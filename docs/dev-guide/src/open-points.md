@@ -36,9 +36,6 @@ a node; each is a change to the crate named.
 
 ## tutti-dsp
 
-- **The delay's tail is to 60 dB only.** `Delay::tail` takes no floor (it is to `TAIL_FLOOR`, 60 dB down), where `Filter::tail`
-  and `Dynamics::tail` take one. `FeedbackDelay` stretches it to `Idle::FLOOR` by the ratio of the two depths (twice), which is
-  exact for the trips of a loop and never short; a `Delay::tail(floor)` would remove the factor.
 - **`Delay::process` takes a per-frame time and feedback, and `ModulatedDelay` takes none.** `FeedbackDelay` aims both on the
   grid and lets the dsp's ramps carry them (the time at `DELAY_SLEW`), because a signal frame is not ramped and a time that
   jumped with the cell would click; the signal path of `DelaySignals` is therefore not used, and a flanger swept by a control

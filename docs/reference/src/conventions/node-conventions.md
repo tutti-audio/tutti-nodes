@@ -93,7 +93,9 @@ down, below what an `f32` sample resolves): `Filter::tail` for the filter and `D
 again each silent block (`Idle::set_tail` ignores it once the node has reported), because the tail follows the design the controls aim at (N8 says what follows
 a report). A node shall not estimate the tail from a time constant of its own: where a dsp runner's own tail is too costly to
 ask on the audio thread (`Crossover::tail` runs the filter over the ring-out of every band), the node asks the tail of the
-sections the runner runs (`Section::tail`), once for each design. The two exceptions are N35 and N36.
+sections the runner runs (`Section::tail`), once for each design. A dsp type that states its tail to 60 dB only (`TAIL_FLOOR`:
+`ModulatedDelay::tail`, `Phaser::tail`, `FrequencyShifter::tail`, `DiodeClipper::tail`) has the count doubled by `Idle::from_60_db`,
+which a geometric decay makes exact. The two exceptions are N35 and N36.
 
 *Test* (`tutti-nodes-idle`): `a_tail_of_100_frames_is_rung_out_on_the_second_silent_block_of_64`; `a_tail_is_rung_out_at_exactly_its_length`;
 `a_block_with_sound_starts_the_count_again`; `no_tail_is_rung_out_on_the_first_silent_block_and_not_on_a_block_with_sound`;
@@ -304,10 +306,9 @@ dsp's `DELAY_SLEW`, an eighth of a frame of delay per frame, because a delay tha
 *Test* (`tutti-nodes-delay`): `an_impulse_appears_at_exactly_the_delay_in_frames`; `echo_k_has_amplitude_feedback_to_the_k`;
 `a_time_written_to_the_cell_glides_at_an_eighth_of_a_frame_per_frame`.
 
-<a id="n23"></a>**N23.** Where the dsp states a tail to a floor other than `Idle::FLOOR`, the node shall stretch it to
-`Idle::FLOOR` by the ratio of the two depths in decibels, because a loop falls the same number of decibels in each trip: the
-feedback delay's tail is twice the dsp delay's, which is to 60 dB down. The stretched tail is never shorter than the ring-out to
-`Idle::FLOOR`.
+<a id="n23"></a>**N23.** The feedback delay's tail shall be the dsp delay's to `Idle::FLOOR` (`Delay::tail`), which follows the time and the
+feedback the delay is aimed at and is never shorter than the ring-out to that floor, so the node reports idle only once the echoes
+are 120 dB down and a ring-out longer than the silence counted so far is never reported as idle.
 
 *Test* (`tutti-nodes-delay`): `the_output_is_the_echo_train_until_the_ring_out_is_over_and_exact_zero_after_it`;
 `a_ring_out_longer_than_the_silence_is_never_reported_as_idle`.

@@ -9,14 +9,11 @@ use tutti_graph_node::{
 use tutti_nodes_control::{Aimed, Control, Grid, Offset, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
-use tutti_units::{Db, Feedback, Samples, Seconds, Tail};
+use tutti_units::{Feedback, Samples, Seconds, Tail};
 
 /// The frames between two reads of the controls: the length of the dsp's feedback ramps and
 /// the step of the control grid.
 pub const GRID: usize = 16;
-
-/// The floor the tail is asked at, 60 dB down.
-const DSP_FLOOR: Db = Db::new(-60.0);
 
 /// The cells an app writes to move a [`FeedbackDelay`]; clones share the cells.
 ///
@@ -73,8 +70,8 @@ pub struct FeedbackDelayControls {
 /// The latency is none: the echo is the effect and not processing delay. With the signal and both
 /// control inputs silent for the delay's tail to 120 dB down the node reports idle and clears the
 /// lines in that call, so that the calls the renderer then skips and calls that would have
-/// delayed silence give the same bits. The tail is twice the dsp delay's (`Delay::tail`, which is
-/// to 60 dB down) and follows the controls. The first call after a skip takes the time and the
+/// delayed silence give the same bits. The tail is the dsp delay's to 120 dB down (`Delay::tail` at
+/// `Idle::FLOOR`) and follows the controls. The first call after a skip takes the time and the
 /// feedback to their aims at once.
 ///
 /// # Example
@@ -228,8 +225,7 @@ impl<F: Float> Processor<F> for FeedbackDelayProcessor<F> {
             }
         }
         if quiet {
-            self.idle
-                .set_tail(Idle::from_60_db(self.delay.tail(DSP_FLOOR)));
+            self.idle.set_tail(self.delay.tail(Idle::FLOOR));
         }
         if self.idle.rest(quiet, frames, || self.delay.reset()) {
             io.report_idle();
