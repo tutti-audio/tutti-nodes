@@ -1,6 +1,6 @@
 //! The state-variable filter node.
 
-use crate::design::{GRID, Response, design};
+use crate::design::{GRID, Response, cutoff_range, design};
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_section::{Filter, Svf as Design, SvfCoefficients};
@@ -14,8 +14,9 @@ use tutti_units::{Hz, Q, SampleRate, Samples, Tail};
 
 /// The cells an app writes to move a [`Svf`]; clones share the cells.
 ///
-/// The cutoff is clamped to the dsp design's `Svf::cutoff_range` at the sample rate, and the
-/// resonance to its `Svf::MIN_Q` up to `Svf::MAX_Q`, where the filter reads them, after the
+/// The cutoff is clamped to [`MIN_CUTOFF`](crate::MIN_CUTOFF) up to the upper edge of the dsp
+/// design's `Svf::cutoff_range` at the sample rate, and the resonance to its `Svf::MIN_Q` up to
+/// `Svf::MAX_Q`, where the filter reads them, after the
 /// control input has moved them; a cell keeps what was written.
 #[derive(Clone, Debug)]
 pub struct SvfControls {
@@ -124,7 +125,7 @@ impl<F: Float> Node<F> for Svf<F> {
             &mut ports,
             self.cutoff.clone(),
             Offset::Octaves,
-            Design::<F>::cutoff_range(rate),
+            cutoff_range(*Design::<F>::cutoff_range(rate).end()),
         );
         let resonance = Control::declare(
             &mut ports,

@@ -8,6 +8,15 @@ use tutti_units::{Hz, Q, SampleRate};
 /// step of the control grid.
 pub const GRID: usize = 16;
 
+/// The lowest cutoff or centre frequency of any filter of this crate, 20 Hz: the bottom of the
+/// audible band. A cutoff control reads a value below it as this one.
+pub const MIN_CUTOFF: Hz = Hz::new(20.0);
+
+/// The range of a cutoff control: [`MIN_CUTOFF`] up to `upper`, the highest the dsp design takes.
+pub(crate) fn cutoff_range(upper: Hz) -> core::ops::RangeInclusive<Hz> {
+    MIN_CUTOFF..=upper
+}
+
 /// What the filter passes, a response of the trapezoidal state-variable filter.
 ///
 /// The cutoff control is the corner of a low-pass or a high-pass and the centre of the others;

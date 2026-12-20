@@ -4,5 +4,5 @@
 mod design;
 mod svf;
 
-pub use design::{GRID, Response};
+pub use design::{GRID, MIN_CUTOFF, Response};
 pub use svf::{Svf, SvfControls};

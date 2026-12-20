@@ -27,6 +27,6 @@ assert_eq!(declaration.audio_outputs().len(), 1);
 # Ok::<(), tutti_graph_node::PrepareError>(())
 ```
 
-Both controls are clamped where the filter reads them, after the offset, to the ranges of the dsp design: the cutoff to `Svf::cutoff_range` at the sample rate it is prepared for (1 Hz up to 0.499 of the rate), the resonance to `Svf::MIN_Q` up to `Svf::MAX_Q` (0.01 to 1000). The filter is aimed every 16 frames (`GRID`) at the control inputs' values, counted from frame 0 of the graph's outputs, so the output is the same bits whatever the renderer's block length, and the design is made again only when a value moved. The node reports idle once the signal and both control inputs have been silent for the filter's tail (`Filter::tail`).
+Both controls are clamped where the filter reads them, after the offset, to the ranges of the dsp design: the cutoff to `MIN_CUTOFF` (20 Hz) up to the upper edge of `Svf::cutoff_range` at the sample rate it is prepared for (0.499 of the rate), the resonance to `Svf::MIN_Q` up to `Svf::MAX_Q` (0.01 to 1000). The filter is aimed every 16 frames (`GRID`) at the control inputs' values, counted from frame 0 of the graph's outputs, so the output is the same bits whatever the renderer's block length, and the design is made again only when a value moved. The node reports idle once the signal and both control inputs have been silent for the filter's tail (`Filter::tail`).
 
 The crate adapts an algorithm to the node interface and holds no algorithm of its own.
