@@ -379,6 +379,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-dsp-oscillator"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=e4dfcec545051b28f99aefa6b8c422689c78c314#e4dfcec545051b28f99aefa6b8c422689c78c314"
+dependencies = [
+ "tutti-units",
+]
+
+[[package]]
 name = "tutti-dsp-section"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=e4dfcec545051b28f99aefa6b8c422689c78c314#e4dfcec545051b28f99aefa6b8c422689c78c314"
@@ -488,6 +496,20 @@ dependencies = [
 name = "tutti-nodes-idle"
 version = "0.1.0"
 dependencies = [
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-nodes-oscillator"
+version = "0.1.0"
+dependencies = [
+ "assert_no_alloc",
+ "tutti-buffers",
+ "tutti-dsp-oscillator",
+ "tutti-graph-node",
+ "tutti-nodes-contract",
+ "tutti-nodes-control",
+ "tutti-param",
  "tutti-units",
 ]
 
