@@ -14,4 +14,5 @@ mod mid_side;
 mod panner;
 mod polarity;
 mod support;
+mod vbap;
 mod width;
