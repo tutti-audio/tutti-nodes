@@ -345,6 +345,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "342e1478a6e1c839e7405033eabfdc954d4d5dabd39f34e83420a43a95acfb04"
 
 [[package]]
+name = "rtrb"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5974e397833d890f2f74963408e0d4a6cd8eda2f6a445ae06750291b5d7a997e"
+
+[[package]]
 name = "rustfft"
 version = "6.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1125,6 +1131,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-nodes-tap"
+version = "0.1.0"
+dependencies = [
+ "assert_no_alloc",
+ "rtrb 0.4.1",
+ "tutti-buffers",
+ "tutti-events",
+ "tutti-graph-node",
+ "tutti-nodes-contract",
+ "tutti-rt-metrics",
+ "tutti-rt-slot",
+ "tutti-ump",
+ "tutti-units",
+]
+
+[[package]]
 name = "tutti-param"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-units?rev=f915eb9bddb4deac51422e20021c9a5181badb6f#f915eb9bddb4deac51422e20021c9a5181badb6f"
@@ -1147,7 +1169,7 @@ name = "tutti-rt-log"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-rt?rev=870049428acf06553fdebe460280c9522e4b7699#870049428acf06553fdebe460280c9522e4b7699"
 dependencies = [
- "rtrb",
+ "rtrb 0.3.6",
  "tracing",
  "tutti-rt-lock",
  "tutti-rt-metrics",

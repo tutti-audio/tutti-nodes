@@ -587,8 +587,6 @@ next block. A peak reading is the highest level the follower had within the bloc
 *Test* (`tutti-nodes-meter`): `the_rms_reading_is_the_same_bits_at_every_cut`; `the_stereo_readings_are_the_same_at_every_cut`;
 `the_momentary_loudness_is_the_same_at_every_cut`; `a_zero_time_follows_the_signal_at_once`.
 
-[R13 and R17 of the graph reference]: https://github.com/tutti-audio/tutti-graph/blob/main/docs/reference/src/requirements/nodes-wires.md
-
 ## 1.13 Sources
 
 A *source* is a node with no signal input: its output is a stream (a wave, a table, noise, an orbit) scaled by an amplitude.
@@ -666,9 +664,56 @@ system's own parameters fixing how fast it moves.
 `every_classical_system_stays_within_the_amplitude_and_keeps_moving`; `the_same_system_gives_the_same_samples_bit_for_bit`;
 `a_start_outside_the_systems_bound_is_refused`; `an_amplitude_input_of_minus_20_db_divides_the_logistic_output_by_ten`.
 
-## 1.14 Feedback
+## 1.14 Taps
 
-<a id="n49"></a>**N49.** A loop shall re-enter the graph through a pair of nodes around one ring, never a cycle: a send, which has
+<a id="n49"></a>**N49.** A node that is one end of a ring (a tap, and the nodes of the framework that feed or drain one) shall never report
+idle, whether the ring's other end is an app or another node (the halves of a feedback pair). A tap that was skipped leaves a
+hole in a recording that nothing in the ring marks, and nothing in a ring can wake a node the renderer skips; a node that sends
+into a ring that is read elsewhere would starve its return, and a return that is skipped lets its send write past frames nobody
+read. Its documentation says so.
+
+*Test* (`tutti-nodes-tap`): `a_tap_never_reports_idle_so_silence_is_recorded_at_its_frames`;
+`an_event_tap_is_called_every_block_even_with_no_event`; (`tutti-nodes-feedback`):
+`neither_half_reports_idle_over_a_silent_input`.
+
+<a id="n50"></a>**N50.** An audio tap shall copy every frame of every block it is called for into its ring with the output frame
+the frame comes out at (`Io::output_frame`), and a read shall give the frames back bit for bit in order, whatever the block
+lengths, with the output frame of the first frame of the span. A read never crosses a gap: where the frames written do not
+continue the frames before (a loss, or a jump of the output frame), the span ends and the next read starts the next one. A tap has
+one processor at a time: a `prepare` while the processor of an earlier one is alive is refused by name, and one after it dropped
+gives the new processor the same rings, whose first frames start a new span.
+
+*Test* (`tutti-nodes-tap`): `the_frames_read_are_the_frames_written_bit_for_bit_with_their_stamps_f32`;
+`the_frames_read_are_the_frames_written_bit_for_bit_with_their_stamps_f64`;
+`a_read_into_a_short_buffer_takes_the_span_in_pieces_without_a_gap`;
+`a_jump_of_the_output_frame_starts_a_span_and_a_jump_forward_is_a_gap`;
+`a_tap_prepared_again_while_its_processor_is_alive_is_refused_by_name`;
+`a_tap_prepared_again_after_its_processor_dropped_goes_on_with_a_new_span`.
+
+<a id="n51"></a>**N51.** A tap whose ring is full shall refuse the newest: of a block that does not fit, the frames from the first
+that does not fit to the last of the block are lost (a ring with no room loses the whole block), and of the events of a block the
+first that does not fit and every one after it. Every lost frame or event is added to `Losses::lost` of a cumulative counter
+that a read never resets, and the next span the reader gets reports the gap of exactly the frames lost. A block whose span the
+ring has no room to note is lost whole and counted the same. Nothing is allocated or waited on for any of it.
+
+*Test* (`tutti-nodes-tap`): `a_full_ring_loses_exactly_the_newest_frames_and_counts_them`;
+`a_block_into_a_full_ring_is_lost_whole_and_counted`; `a_gap_appears_exactly_where_frames_were_lost`;
+`a_span_the_mark_ring_cannot_note_is_lost_whole_and_counted`; `a_full_ring_loses_exactly_the_newest_events_and_counts_them`;
+`the_contract_finds_no_allocation_in_process_with_a_ring_that_fills`.
+
+<a id="n52"></a>**N52.** An event tap shall give each event with the output frame of its offset (the block's output frame and the
+event's offset in the block), in order. A read answers `Starved` while the ring is empty and the tap is there and `Ended` once
+the tap is gone and the ring is empty; it never waits.
+
+*Test* (`tutti-nodes-tap`): `events_come_out_with_the_output_frame_of_their_offset`;
+`a_read_answers_starved_until_the_tap_is_gone_and_ended_after`;
+`an_event_tap_prepared_again_is_refused_while_alive_and_goes_on_after_the_drop`.
+
+[R13 and R17 of the graph reference]: https://github.com/tutti-audio/tutti-graph/blob/main/docs/reference/src/requirements/nodes-wires.md
+
+## 1.15 Feedback
+
+<a id="n53"></a>**N53.** A loop shall re-enter the graph through a pair of nodes around one ring, never a cycle: a send, which has
 an input and no output, and a return, which has an output and no input. The ring holds `D` frames at the start of every block
 with `D` no less than the graph's largest block, and starts with `D` frames of silence, so the return's output is the send's input
 delayed by exactly `D` frames, bit for bit, at every block length. `prepare` of either half shall refuse a `D` shorter than the
@@ -685,7 +730,7 @@ are prepared again the ring holds `D` frames as at the first `prepare`; the drop
 `the_delay_is_not_latency`; `a_prepare_starts_a_half_over_and_the_ring_with_it`;
 `a_loop_through_a_gain_of_a_half_echoes_the_impulse_at_each_multiple_of_the_delay`.
 
-<a id="n50"></a>**N50.** The two halves of a pair shall read and write frames no block can share, so the result does not depend on
+<a id="n54"></a>**N54.** The two halves of a pair shall read and write frames no block can share, so the result does not depend on
 which half runs first or on whether they run at the same time: the send writes the `D` frames ahead of the ones the return
 reads, in samples that are atomic words. A graph with a loop shall render the same bits on one participant and on many.
 
@@ -693,7 +738,7 @@ reads, in samples that are atomic words. A graph with a loop shall render the sa
 `the_two_halves_called_at_once_on_two_threads_play_the_same_bits`;
 `loops_render_the_same_bits_on_one_participant_and_on_many`.
 
-<a id="n51"></a>**N51.** A half that finds the other called a different number of times, or for a different block length, shall
+<a id="n55"></a>**N55.** A half that finds the other called a different number of times, or for a different block length, shall
 count the block as lost and go on without waiting: the return writes silence and the send writes nothing. A pair called in step
 loses nothing, a non-finite sample is passed on once and kept nowhere, and neither half allocates.
 
@@ -703,10 +748,3 @@ loses nothing, a non-finite sample is passed on once and kept nowhere, and neith
 `halves_called_for_different_block_lengths_count_the_blocks`;
 `a_return_whose_send_is_gone_plays_silence_and_counts_every_block_after_the_first`;
 `a_non_finite_sample_comes_out_once_and_latches_nothing`.
-
-<a id="n52"></a>**N52.** A node that holds an end of a carrier outside the graph (a ring a feedback half shares, or one an app or
-another node reads or writes: a tap, an inlet) shall never report idle. A skipped call leaves the other end reading frames nobody
-wrote or writing frames nobody read, or leaves a gap in what a reader records, and nothing in the carrier can wake the node, so
-the renderer would never call it again.
-
-*Test* (`tutti-nodes-feedback`): `neither_half_reports_idle_over_a_silent_input`.

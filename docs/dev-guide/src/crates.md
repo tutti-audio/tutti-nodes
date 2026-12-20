@@ -4,6 +4,7 @@
 |---|---|---|
 | 0 | `tutti-nodes-control` | none (std; depends on `tutti-graph-node`) |
 | 0 | `tutti-nodes-idle` | none (`no_std`) |
+| 0 | `tutti-nodes-tap` | none (std; depends on `tutti-graph-node`) |
 | 1 | `tutti-nodes-filter` | `-control`, `-idle` |
 | 1 | `tutti-nodes-oscillator` | `-control` |
 | 1 | `tutti-nodes-gain` | `-control`, `-idle` |
