@@ -1,7 +1,7 @@
 //! The diode clipper node.
 
 use crate::GRID;
-use crate::stage::{Stage, to_120_db};
+use crate::stage::Stage;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_fir::OversamplingFactor;
@@ -230,7 +230,7 @@ impl<F: Float> Processor<F> for DiodeClipperProcessor<F> {
         }
         if quiet {
             self.idle
-                .set_tail(self.stage.behind(to_120_db(self.circuit.tail())));
+                .set_tail(self.stage.behind(Idle::from_60_db(self.circuit.tail())));
         }
         if self.idle.rest(quiet, frames, || {
             self.circuit.reset();

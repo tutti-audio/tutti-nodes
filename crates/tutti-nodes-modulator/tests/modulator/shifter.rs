@@ -10,9 +10,9 @@ use tutti_buffers::{ChannelCount, ChannelMap, Float, MaxBlock};
 use tutti_dsp_modulator as dsp;
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, f32_agrees_with_f64, non_finite_input_does_not_latch,
-    output_does_not_depend_on_the_cut, process_does_not_allocate, render_honouring_idle,
-    silent_control_equals_cell, writes_every_output_sample,
+    Instance, Shape, Source, Step, f32_agrees_with_f64, idle_is_honest,
+    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
+    silent_control_equals_cell, sound_between_silences, writes_every_output_sample,
 };
 use tutti_nodes_modulator::{FrequencyShifter, FrequencyShifterControls};
 use tutti_units::{Hz, SampleRate, Samples};
@@ -222,13 +222,23 @@ fn the_ports_are_the_signal_then_the_shift_input_then_the_output() {
 }
 
 #[test]
-fn a_frequency_shifter_never_reports_idle_however_long_the_silence() {
-    let (node, _) = shifter::<f64>(100.0);
-    let mut steps = script(1, 64, Source::Impulse(0), Source::Silence);
-    steps.extend(script(400, 64, Source::Silence, Source::Silence));
-    let rendered =
-        render_honouring_idle(Instance::new(node), SHAPE, RenderConfig::default(), &steps);
-    assert_eq!((rendered.skipped, rendered.reported), (0, 0));
+fn a_frequency_shifter_is_skipped_once_its_networks_have_rung_out_and_honouring_it_gives_the_same_bits()
+ {
+    // The networks ring for 15392 frames to 60 dB down, so 30784 to 120 dB: 481 blocks of 64.
+    let summary = idle_is_honest(
+        || {
+            let (node, _) = shifter::<f32>(100.0);
+            Instance::new(node)
+        },
+        SHAPE,
+        RenderConfig::default(),
+        &sound_between_silences(64, 800),
+    );
+    assert!(
+        summary.skipped > 500,
+        "skipped in {} blocks",
+        summary.skipped
+    );
 }
 
 /// A frequency shifter whose cell moves before every block.

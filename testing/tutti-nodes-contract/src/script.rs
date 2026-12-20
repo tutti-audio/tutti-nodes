@@ -151,6 +151,21 @@ pub fn standard_script(max_block: usize, control: Source) -> Vec<Step> {
         .collect()
 }
 
+/// Three blocks of noise on every signal input, `silent_blocks` blocks of silence, three of noise
+/// again and `silent_blocks` of silence, all of `block` frames, with the control inputs silent: a
+/// node that rings out is called, reports idle, is skipped through the silence and is called
+/// again with sound, twice.
+#[must_use]
+pub fn sound_between_silences(block: usize, silent_blocks: usize) -> Vec<Step> {
+    let step = |signal| Step::new(block, signal, Source::Silence);
+    let mut script = Vec::new();
+    for _ in 0..2 {
+        script.extend(vec![step(Source::Noise(0.5)); 3]);
+        script.extend(vec![step(Source::Silence); silent_blocks]);
+    }
+    script
+}
+
 /// The ports of a declaration, split by the shape.
 pub(crate) struct Wiring {
     pub(crate) signals: Vec<AudioInput>,

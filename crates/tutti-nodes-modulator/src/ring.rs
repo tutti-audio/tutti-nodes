@@ -8,8 +8,9 @@ use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
 use tutti_nodes_control::{Aimed, Control, Grid, Offset, run_range};
+use tutti_nodes_idle::Idle;
 use tutti_param::Param;
-use tutti_units::{Hz, SampleRate};
+use tutti_units::{Hz, SampleRate, Tail};
 
 /// The cell an app writes to move a [`RingModulator`]; clones share the cell.
 ///
@@ -51,9 +52,12 @@ pub struct RingModulatorControls {
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is none and the tail is none: the modulator has no memory. The node never reports
-/// idle, because the carrier's phase runs with the frames and the dsp cannot move it, so a node that
-/// was skipped would be behind one that was called through the silence.
+/// The latency is none and the tail is none: the modulator has no memory. The node reports idle in
+/// the first call whose signal and control input are both silent. The carrier's phase runs with
+/// the frames: the first call after a skip takes the frequency to its cell's value and moves the
+/// carrier on by the frames skipped (`RingModulator::advance`), so honouring a report and dropping
+/// it give the same bits. A frequency written to the cell while the node is skipped runs the
+/// whole skip at the new frequency.
 ///
 /// # Example
 ///
@@ -120,6 +124,7 @@ impl<F: Float> Node<F> for RingModulator<F> {
         let processor = RingProcessor {
             ring,
             aimed: Aimed::new([aimed]),
+            idle: Idle::new(Tail::None),
             signal,
             frequency,
             out,
@@ -131,6 +136,7 @@ impl<F: Float> Node<F> for RingModulator<F> {
 struct RingProcessor {
     ring: dsp::RingModulator,
     aimed: Aimed<1>,
+    idle: Idle,
     signal: AudioInput,
     frequency: Control<Hz>,
     out: AudioOutput,
@@ -138,20 +144,44 @@ struct RingProcessor {
 
 impl<F: Float> Processor<F> for RingProcessor {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
+        let resumed = self.idle.resumed();
         let (first, frames) = (io.output_frame(), io.block_frames());
-        let (inputs, mut outputs) = io.audio();
-        let input = inputs.get(self.signal);
-        let mut output = outputs.get_mut(self.out);
-        for cell in Grid::new(GRID).cells(first, frames) {
-            if cell.on_grid {
-                let value = self.frequency.at(&inputs, cell.range.start);
-                if self.aimed.moved([value]) {
-                    self.ring.retarget(&aim(value));
+        let skipped = self.idle.skipped(first, frames);
+        let quiet;
+        {
+            let (inputs, mut outputs) = io.audio();
+            let signal_silent = inputs.is_silent(self.signal);
+            quiet = signal_silent && self.frequency.is_silent(&inputs);
+            let input = inputs.get(self.signal);
+            let mut output = outputs.get_mut(self.out);
+            for cell in Grid::new(GRID).cells(first, frames) {
+                let start = cell.range.start;
+                if resumed && start == 0 {
+                    // The calls that were skipped ran on a silent control input: the carrier is at
+                    // the cell's frequency and the skipped frames on.
+                    let rest = self.frequency.value();
+                    self.ring.retarget(&aim(rest));
+                    self.ring.advance(skipped);
+                    self.aimed = Aimed::new([rest]);
+                }
+                if cell.on_grid {
+                    let value = self.frequency.at(&inputs, start);
+                    if self.aimed.moved([value]) {
+                        self.ring.retarget(&aim(value));
+                    }
+                }
+                let range = cell.range;
+                run_range(&input, &mut output, range.clone(), |block| {
+                    self.ring.process(block)
+                });
+                if signal_silent {
+                    // The product of silence and the carrier is exact zeros, whatever its sign.
+                    output.slice_mut(range).silence();
                 }
             }
-            run_range(&input, &mut output, cell.range, |block| {
-                self.ring.process(block)
-            });
+        }
+        if self.idle.rest(quiet, frames, || {}) {
+            io.report_idle();
         }
     }
 }

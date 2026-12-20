@@ -8,9 +8,9 @@ use tutti_buffers::{ChannelCount, ChannelMap, Float, MaxBlock};
 use tutti_dsp_modulator as dsp;
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, f32_agrees_with_f64, non_finite_input_does_not_latch,
-    output_does_not_depend_on_the_cut, process_does_not_allocate, render_honouring_idle,
-    silent_control_equals_cell, writes_every_output_sample,
+    Instance, Shape, Source, Step, f32_agrees_with_f64, idle_is_honest,
+    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
+    silent_control_equals_cell, sound_between_silences, writes_every_output_sample,
 };
 use tutti_nodes_modulator::{LfoWave, Tremolo, TremoloControls};
 use tutti_units::{Bipolar, Hz, SampleRate, Samples};
@@ -252,13 +252,32 @@ fn the_ports_are_the_signal_then_the_rate_input_then_the_depth_input_then_the_ou
 }
 
 #[test]
-fn a_tremolo_never_reports_idle_however_long_the_silence() {
-    let (node, _) = tremolo::<f64>(1.0, 0.5);
-    let mut steps = script(1, 64, Source::Impulse(0), Source::Silence);
-    steps.extend(script(400, 64, Source::Silence, Source::Silence));
-    let rendered =
-        render_honouring_idle(Instance::new(node), SHAPE, RenderConfig::default(), &steps);
-    assert_eq!((rendered.skipped, rendered.reported), (0, 0));
+fn a_tremolo_is_skipped_after_the_first_silent_block_and_honouring_it_gives_the_same_bits() {
+    // A triangle at 7 Hz over a stereo signal: a node that was skipped and not moved on would play
+    // the second sound at the wrong phase. The depth moves in the middle of a silence.
+    let summary = idle_is_honest(
+        || {
+            let (node, controls) = Tremolo::<f32>::new(
+                ChannelMap::STEREO,
+                LfoWave::Triangle,
+                Hz::new(7.0),
+                depth(0.8),
+            );
+            Instance::new(node).with_tweak(move |block| {
+                if block == 150 {
+                    controls.depth.store(depth(-0.5));
+                }
+            })
+        },
+        SHAPE,
+        RenderConfig::default(),
+        &sound_between_silences(64, 400),
+    );
+    assert!(
+        summary.skipped > 600,
+        "skipped in {} blocks",
+        summary.skipped
+    );
 }
 
 /// A tremolo whose cells move before every block.

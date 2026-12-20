@@ -11,8 +11,9 @@ use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
 use tutti_nodes_control::{Aimed, Control, Grid, Offset, run_range};
+use tutti_nodes_idle::Idle;
 use tutti_param::Param;
-use tutti_units::{Feedback, Hz, Normalized, Phase, Samples};
+use tutti_units::{Feedback, Hz, Normalized, Phase, Samples, Tail};
 
 /// The fastest sweep the rate control allows.
 const MAX_RATE: Hz = Hz::new(20.0);
@@ -75,9 +76,12 @@ pub struct PhaserControls {
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is none: the sweep is the effect. The node never reports idle: the oscillator's
-/// phase runs with the frames and the dsp cannot move it, so a node that was skipped would be
-/// behind one that was called through the silence.
+/// The latency is none: the sweep is the effect. The node reports idle once the signal and the
+/// three control inputs have been silent for the dsp's tail (`Phaser::tail`, to 60 dB down, taken
+/// twice to reach 120 dB), clearing the chains in that call, and the first call after a skip moves
+/// the oscillator on by the frames skipped (`Phaser::advance`), so honouring a report and
+/// dropping it give the same bits. A rate written to the cell while the node is skipped sweeps
+/// the whole skip at the new rate.
 ///
 /// # Example
 ///
@@ -201,6 +205,7 @@ impl<F: Float> Node<F> for Phaser<F> {
         let processor = PhaserProcessor {
             phaser,
             aimed: Aimed::new(aimed),
+            idle: Idle::new(Tail::Unknown),
             signal,
             rate: sweep,
             depth,
@@ -214,6 +219,7 @@ impl<F: Float> Node<F> for Phaser<F> {
 struct PhaserProcessor<F: Float> {
     phaser: Design<F>,
     aimed: Aimed<3>,
+    idle: Idle,
     signal: AudioInput,
     rate: Control<Hz>,
     depth: Control<Normalized>,
@@ -223,25 +229,49 @@ struct PhaserProcessor<F: Float> {
 
 impl<F: Float> Processor<F> for PhaserProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
+        let resumed = self.idle.resumed();
         let (first, frames) = (io.output_frame(), io.block_frames());
-        let (inputs, mut outputs) = io.audio();
-        let input = inputs.get(self.signal);
-        let mut output = outputs.get_mut(self.out);
-        for cell in Grid::new(GRID).cells(first, frames) {
-            let start = cell.range.start;
-            if cell.on_grid {
-                let values = [
-                    self.rate.at(&inputs, start),
-                    self.depth.at(&inputs, start),
-                    self.feedback.at(&inputs, start),
-                ];
-                if self.aimed.moved(values) {
-                    self.phaser.retarget(&aim(values));
+        let skipped = self.idle.skipped(first, frames);
+        let quiet;
+        {
+            let (inputs, mut outputs) = io.audio();
+            quiet = inputs.is_silent(self.signal)
+                && self.rate.is_silent(&inputs)
+                && self.depth.is_silent(&inputs)
+                && self.feedback.is_silent(&inputs);
+            let input = inputs.get(self.signal);
+            let mut output = outputs.get_mut(self.out);
+            for cell in Grid::new(GRID).cells(first, frames) {
+                let start = cell.range.start;
+                if resumed && start == 0 {
+                    // The calls that were skipped ran on silent control inputs: the phaser is at
+                    // the cells' values, and its oscillator is the skipped frames on.
+                    let rest = [self.rate.value(), self.depth.value(), self.feedback.value()];
+                    self.phaser.retarget(&aim(rest));
+                    self.phaser.jump_to_target();
+                    self.phaser.advance(skipped);
+                    self.aimed = Aimed::new(rest);
                 }
+                if cell.on_grid {
+                    let values = [
+                        self.rate.at(&inputs, start),
+                        self.depth.at(&inputs, start),
+                        self.feedback.at(&inputs, start),
+                    ];
+                    if self.aimed.moved(values) {
+                        self.phaser.retarget(&aim(values));
+                    }
+                }
+                run_range(&input, &mut output, cell.range, |block| {
+                    self.phaser.process(block)
+                });
             }
-            run_range(&input, &mut output, cell.range, |block| {
-                self.phaser.process(block)
-            });
+        }
+        if quiet {
+            self.idle.set_tail(Idle::from_60_db(self.phaser.tail()));
+        }
+        if self.idle.rest(quiet, frames, || self.phaser.reset()) {
+            io.report_idle();
         }
     }
 }

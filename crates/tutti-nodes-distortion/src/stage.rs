@@ -133,12 +133,3 @@ impl<F: Float> Stage<F> {
         }
     }
 }
-
-/// A ring-out measured to 60 dB down, counted to 120 dB: a geometric decay is twice as long to
-/// twice the depth.
-pub(crate) fn to_120_db(tail: Tail) -> Tail {
-    match tail {
-        Tail::Finite(frames) => Tail::Finite(Samples::new(frames.get().saturating_mul(2))),
-        other => other,
-    }
-}

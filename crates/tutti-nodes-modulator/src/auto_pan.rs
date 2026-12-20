@@ -9,8 +9,9 @@ use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
 use tutti_nodes_control::{Aimed, Control, Grid, Offset, run_range};
+use tutti_nodes_idle::Idle;
 use tutti_param::Param;
-use tutti_units::{Bipolar, Hz, Samples};
+use tutti_units::{Bipolar, Hz, Samples, Tail};
 
 /// The cells an app writes to move an [`AutoPan`]; clones share the cells.
 ///
@@ -56,9 +57,9 @@ pub struct AutoPanControls {
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is none and the tail is none. The node never reports idle, for the reason
-/// [`Tremolo`](crate::Tremolo) gives: the wave's phase runs with the frames and the dsp cannot
-/// move it.
+/// The latency is none and the tail is none. The node reports idle in the first call whose
+/// signal and control inputs are all silent and moves its wave on by the frames it was skipped,
+/// as [`Tremolo`](crate::Tremolo) does (`AutoPan::advance`).
 ///
 /// # Example
 ///
@@ -135,6 +136,7 @@ impl<F: Float> Node<F> for AutoPan<F> {
         let processor = AutoPanProcessor {
             pan,
             aimed: Aimed::new(aimed),
+            idle: Idle::new(Tail::None),
             signal,
             rate,
             depth,
@@ -147,6 +149,7 @@ impl<F: Float> Node<F> for AutoPan<F> {
 struct AutoPanProcessor {
     pan: dsp::AutoPan,
     aimed: Aimed<2>,
+    idle: Idle,
     signal: AudioInput,
     rate: Control<Hz>,
     depth: Control<Bipolar>,
@@ -155,21 +158,41 @@ struct AutoPanProcessor {
 
 impl<F: Float> Processor<F> for AutoPanProcessor {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
+        let resumed = self.idle.resumed();
         let (first, frames) = (io.output_frame(), io.block_frames());
-        let (inputs, mut outputs) = io.audio();
-        let input = inputs.get(self.signal);
-        let mut output = outputs.get_mut(self.out);
-        for cell in Grid::new(GRID).cells(first, frames) {
-            let start = cell.range.start;
-            if cell.on_grid {
-                let values = [self.rate.at(&inputs, start), self.depth.at(&inputs, start)];
-                if self.aimed.moved(values) {
-                    self.pan.retarget(&aim(values));
+        let skipped = self.idle.skipped(first, frames);
+        let quiet;
+        {
+            let (inputs, mut outputs) = io.audio();
+            quiet = inputs.is_silent(self.signal)
+                && self.rate.is_silent(&inputs)
+                && self.depth.is_silent(&inputs);
+            let input = inputs.get(self.signal);
+            let mut output = outputs.get_mut(self.out);
+            for cell in Grid::new(GRID).cells(first, frames) {
+                let start = cell.range.start;
+                if resumed && start == 0 {
+                    // The calls that were skipped ran on silent control inputs: the effect is at
+                    // the cells' values and its wave is the skipped frames on.
+                    let rest = [self.rate.value(), self.depth.value()];
+                    self.pan.retarget(&aim(rest));
+                    self.pan.jump_to_target();
+                    self.pan.advance(skipped);
+                    self.aimed = Aimed::new(rest);
                 }
+                if cell.on_grid {
+                    let values = [self.rate.at(&inputs, start), self.depth.at(&inputs, start)];
+                    if self.aimed.moved(values) {
+                        self.pan.retarget(&aim(values));
+                    }
+                }
+                run_range(&input, &mut output, cell.range, |block| {
+                    self.pan.process(block)
+                });
             }
-            run_range(&input, &mut output, cell.range, |block| {
-                self.pan.process(block)
-            });
+        }
+        if self.idle.rest(quiet, frames, || {}) {
+            io.report_idle();
         }
     }
 }

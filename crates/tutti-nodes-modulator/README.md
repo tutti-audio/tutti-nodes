@@ -29,6 +29,6 @@ assert_eq!(declaration.audio_outputs().len(), 1);
 
 The controls are aimed every 16 frames (`GRID`) at the control inputs' values, counted from frame 0 of the graph's outputs, so the output is the same bits whatever the renderer's block length. The dsp takes a rate, a depth, a carrier frequency or a shift once per call and no signal per frame, so a control input is read at the grid and not at every frame. Each is clamped where the effect reads it, after the offset: a rate to plus or minus half the sample rate, a depth to `-1..=1`, a carrier frequency to `0..=` half the sample rate, a shift to plus or minus half the sample rate.
 
-None of the four reports idle: the phase of the LFO or of the carrier runs with the frames and the dsp cannot move it, so a node that was skipped would be behind one that was called through the silence. The latency of each is none.
+Each of the four reports idle like any other node: the tremolo, the auto-pan and the ring modulator in the first call whose inputs are all silent, the frequency shifter once its phase networks have rung out. The phase of the LFO or of the carrier runs with the frames, so the first call after a skip moves it on by the frames that were skipped (the dsp's `advance`, from `Idle::skipped`) and honouring a report gives the same bits as dropping it. The latency of each is none.
 
 The crate adapts algorithms to the node interface and holds no algorithm of its own.

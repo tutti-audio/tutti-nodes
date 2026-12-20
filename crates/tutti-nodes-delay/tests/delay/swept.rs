@@ -9,9 +9,9 @@ use tutti_dsp_delay_line::{DelayTime, InterpolationMode};
 use tutti_dsp_time_varying_delay::{ModulatedDelay, ModulatedDelayLayout, Sweep};
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, f32_agrees_with_f64, non_finite_input_does_not_latch,
-    output_does_not_depend_on_the_cut, process_does_not_allocate, render_honouring_idle,
-    silent_control_equals_cell, writes_every_output_sample,
+    Instance, Shape, Source, Step, f32_agrees_with_f64, idle_is_honest,
+    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
+    silent_control_equals_cell, sound_between_silences, writes_every_output_sample,
 };
 use tutti_nodes_delay::{SweptDelay, SweptDelayControls};
 use tutti_units::{Feedback, Hz, Phase, SampleRate, Samples, Seconds};
@@ -377,15 +377,33 @@ fn the_two_widths_play_the_same_swept_stream() {
 }
 
 #[test]
-fn a_swept_delay_never_reports_idle_however_long_the_silence() {
-    // The oscillator's phase runs with the frames and the dsp cannot move it, so a skipped node
-    // would be behind: the node never reports.
-    let (node, _) = swept::<f64>(ChannelMap::MONO, sweep(20.0, 8.0, 1.0, 0.0), 0.0);
-    let mut steps = script(1, 64, Source::Impulse(0), Source::Silence);
-    steps.extend(script(400, 64, Source::Silence, Source::Silence));
-    let rendered =
-        render_honouring_idle(Instance::new(node), SHAPE, RenderConfig::default(), &steps);
-    assert_eq!((rendered.skipped, rendered.reported), (0, 0));
+fn a_swept_delay_is_skipped_once_it_has_rung_out_and_honouring_it_gives_the_same_bits() {
+    // Sound, 400 blocks of silence (a feedback of 0.5 rings out in a few), sound, silence. The
+    // oscillator runs at 1 Hz with a quarter cycle between the channels, so a node that was skipped
+    // and not moved on would play the second sound at the wrong phase. The cells move in the
+    // middle of a silence.
+    for map in [ChannelMap::MONO, ChannelMap::STEREO] {
+        let summary = idle_is_honest(
+            || {
+                let (node, controls) = swept::<f32>(map, sweep(20.0, 8.0, 1.0, 0.5), 0.25);
+                Instance::new(node).with_tweak(move |block| {
+                    if block == 150 {
+                        controls.centre.store(seconds(30.0));
+                        controls.depth.store(seconds(3.0));
+                        controls.feedback.store(Feedback::new(0.3).unwrap());
+                    }
+                })
+            },
+            SHAPE,
+            RenderConfig::default(),
+            &sound_between_silences(64, 400),
+        );
+        assert!(
+            summary.skipped > 600,
+            "{map:?}: skipped in {} blocks",
+            summary.skipped
+        );
+    }
 }
 
 #[test]

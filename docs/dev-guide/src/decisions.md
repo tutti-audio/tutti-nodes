@@ -126,3 +126,14 @@ entry on the final upstream shapes where it changes a bullet of it.
 - **The idle latch is `Idle`'s.** `set_tail` does nothing while the last call reported, so every node stays idle through the
   silent calls after a report whatever its cells do, and no node carries the rule (it replaces the filter runner's "set the tail
   only in the calls that do not follow a report" bullet of that entry).
+- **The nodes with an oscillator report idle and move it on by the frames skipped.** `Idle::skipped(first, frames)` is the
+  distance from the end of the call that reported to the first frame of the call (0 for a call that follows one that did not
+  report), and the node passes it to the dsp's `advance` after it has taken the runner to its cells' values (the chorus, the
+  flanger, the vibrato, the phaser, the tremolo, the auto-pan, the ring modulator and the frequency shifter; the first
+  three and the shifter ring and report once their tail is out, the other three in the first silent call). A rate, a shift or
+  a frequency written to its cell while the node is skipped is taken to apply to the whole skip, because the call that resumes
+  cannot know when it was written; the other cells jump to their values, as for every node. The ring modulator writes exact
+  zeros for a silent signal, because its product with a negative carrier is `-0.0` and a skipped call writes `+0.0`.
+- **One count for a tail the dsp states to 60 dB.** `Idle::from_60_db` doubles a finite tail (a geometric ring falls the same
+  number of decibels in each step) and replaces the copies in the delay and distortion crates; it is for the dsp types that take
+  no floor (`ModulatedDelay::tail`, `Phaser::tail`, `FrequencyShifter::tail`, `DiodeClipper::tail`).

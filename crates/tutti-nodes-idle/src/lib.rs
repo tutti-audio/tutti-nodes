@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #![no_std]
 
-use tutti_units::{Db, Samples, Tail};
+use tutti_units::{Db, Frame, Samples, Tail};
 
 /// Counts the frames an input has been silent against a node's tail, and says when the node has
 /// rung out.
@@ -90,6 +90,7 @@ pub struct Idle {
     ring: RingOut,
     reported: bool,
     latched: bool,
+    next: u64,
 }
 
 impl Idle {
@@ -98,6 +99,18 @@ impl Idle {
     /// a downstream node could tell from silence. A node asks its dsp type for the tail to it.
     pub const FLOOR: Db = Db::new(-120.0);
 
+    /// A ring-out the dsp states to 60 dB down (`TAIL_FLOOR`), counted to [`FLOOR`](Self::FLOOR),
+    /// 120 dB down: a geometric decay falls by the same number of decibels in each step, so it takes
+    /// twice the steps to fall twice as far. A tail that is not a finite count is returned as it is.
+    /// A dsp type that takes the floor is asked for [`FLOOR`](Self::FLOOR) and does not need this.
+    #[must_use]
+    pub const fn from_60_db(tail: Tail) -> Tail {
+        match tail {
+            Tail::Finite(frames) => Tail::Finite(Samples::new(frames.get().saturating_mul(2))),
+            other => other,
+        }
+    }
+
     /// A rule that has not reported, against `tail`.
     #[must_use]
     pub const fn new(tail: Tail) -> Self {
@@ -105,6 +118,7 @@ impl Idle {
             ring: RingOut::new(tail),
             reported: false,
             latched: false,
+            next: 0,
         }
     }
 
@@ -121,6 +135,22 @@ impl Idle {
     /// `true` once per report.
     pub const fn resumed(&mut self) -> bool {
         core::mem::replace(&mut self.reported, false)
+    }
+
+    /// The frames the renderer skipped before this call: the call starts at graph output frame
+    /// `first` and is `frames` long. It is the distance from the end of the last call when
+    /// that call reported idle, and 0 otherwise (a node that was called on every block was skipped
+    /// for none). A node whose oscillator runs with the frames moves it on by this many when it
+    /// resumes. Call it once per block, before [`rest`](Self::rest).
+    pub fn skipped(&mut self, first: Frame, frames: Samples) -> Samples {
+        let first = first.get();
+        let gap = if self.latched {
+            first.saturating_sub(self.next)
+        } else {
+            0
+        };
+        self.next = first.saturating_add(frames.get() as u64);
+        Samples::new(usize::try_from(gap).unwrap_or(usize::MAX))
     }
 
     /// Counts a block of `frames` frames that was `quiet` (the signal and every control input

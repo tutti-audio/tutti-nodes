@@ -1,5 +1,5 @@
 use tutti_nodes_idle::Idle;
-use tutti_units::{Samples, Tail};
+use tutti_units::{Frame, Samples, Tail};
 
 const BLOCK: Samples = Samples::new(64);
 
@@ -78,5 +78,54 @@ fn a_tail_set_before_any_report_applies_at_once() {
     assert!(
         idle.rest(true, BLOCK, || {}),
         "a shorter tail applies while ringing"
+    );
+}
+
+#[test]
+fn the_frames_skipped_are_the_distance_from_the_end_of_the_call_that_reported() {
+    let mut idle = Idle::new(Tail::None);
+    assert_eq!(idle.skipped(Frame::new(0), BLOCK), Samples::ZERO);
+    assert!(idle.rest(true, BLOCK, || {}));
+    // The renderer skipped three blocks of 64: the next call starts at 256.
+    assert_eq!(idle.skipped(Frame::new(256), BLOCK), Samples::new(192));
+}
+
+#[test]
+fn a_call_that_follows_a_call_that_did_not_report_skipped_nothing() {
+    let mut idle = Idle::new(Tail::Unbounded);
+    assert_eq!(idle.skipped(Frame::new(0), BLOCK), Samples::ZERO);
+    assert!(!idle.rest(true, BLOCK, || {}));
+    assert_eq!(idle.skipped(Frame::new(64), BLOCK), Samples::ZERO);
+    assert!(!idle.rest(false, BLOCK, || {}));
+    assert_eq!(
+        idle.skipped(Frame::new(10_000), BLOCK),
+        Samples::ZERO,
+        "a jump of the frame counter with no report before it is not a skip",
+    );
+}
+
+#[test]
+fn a_report_that_goes_on_skips_nothing_between_calls_that_follow_each_other() {
+    let mut idle = Idle::new(Tail::None);
+    assert_eq!(idle.skipped(Frame::new(0), BLOCK), Samples::ZERO);
+    assert!(idle.rest(true, BLOCK, || {}));
+    assert_eq!(idle.skipped(Frame::new(64), BLOCK), Samples::ZERO);
+    assert!(idle.rest(true, BLOCK, || {}));
+    assert_eq!(idle.skipped(Frame::new(128), BLOCK), Samples::ZERO);
+}
+
+#[test]
+fn a_tail_to_60_db_counts_to_120_db_as_twice_and_the_others_are_kept() {
+    assert_eq!(
+        Idle::from_60_db(Tail::Finite(Samples::new(300))),
+        Tail::Finite(Samples::new(600)),
+    );
+    for tail in [Tail::None, Tail::Unbounded, Tail::Unknown] {
+        assert_eq!(Idle::from_60_db(tail), tail);
+    }
+    assert_eq!(
+        Idle::from_60_db(Tail::Finite(Samples::new(usize::MAX))),
+        Tail::Finite(Samples::new(usize::MAX)),
+        "a count that does not double saturates",
     );
 }

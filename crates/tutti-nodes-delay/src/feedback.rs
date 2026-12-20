@@ -15,12 +15,6 @@ use tutti_units::{Db, Feedback, Samples, Seconds, Tail};
 /// the step of the control grid.
 pub const GRID: usize = 16;
 
-/// How much deeper in decibels the idle floor is than the floor of the dsp delay's tail.
-///
-/// The dsp states the ring-out of a loop to 60 dB down. A loop falls by the same number of
-/// decibels each trip, so a ring-out to `Idle::FLOOR` (120 dB down) takes twice the trips.
-const IDLE_FLOOR_OVER_DSP_FLOOR: usize = 2;
-
 /// The floor the tail is asked at, 60 dB down.
 const DSP_FLOOR: Db = Db::new(-60.0);
 
@@ -148,16 +142,6 @@ fn aim(values: [f64; 2]) -> DelayControls {
     }
 }
 
-/// The tail the dsp states, which is to 60 dB down, stretched to the idle floor.
-fn to_idle_floor(tail: Tail) -> Tail {
-    match tail {
-        Tail::Finite(frames) => Tail::Finite(Samples::new(
-            frames.get().saturating_mul(IDLE_FLOOR_OVER_DSP_FLOOR),
-        )),
-        other => other,
-    }
-}
-
 impl<F: Float> Node<F> for FeedbackDelay<F> {
     fn prepare(
         &mut self,
@@ -245,7 +229,7 @@ impl<F: Float> Processor<F> for FeedbackDelayProcessor<F> {
         }
         if quiet {
             self.idle
-                .set_tail(to_idle_floor(self.delay.tail(DSP_FLOOR)));
+                .set_tail(Idle::from_60_db(self.delay.tail(DSP_FLOOR)));
         }
         if self.idle.rest(quiet, frames, || self.delay.reset()) {
             io.report_idle();

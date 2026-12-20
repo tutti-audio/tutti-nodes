@@ -5,9 +5,9 @@ use crate::support::{RATE, near, played, played_unwired, same_after, script, sec
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, f32_agrees_with_f64, non_finite_input_does_not_latch,
-    output_does_not_depend_on_the_cut, process_does_not_allocate, render_honouring_idle,
-    silent_control_equals_cell, writes_every_output_sample,
+    Instance, Shape, Source, Step, f32_agrees_with_f64, idle_is_honest,
+    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
+    silent_control_equals_cell, sound_between_silences, writes_every_output_sample,
 };
 use tutti_nodes_delay::{Vibrato, VibratoControls};
 use tutti_units::{Cents, Hz, SampleRate, Samples, Seconds};
@@ -269,13 +269,28 @@ fn the_two_widths_play_the_same_vibrato_stream() {
 }
 
 #[test]
-fn a_vibrato_never_reports_idle_however_long_the_silence() {
-    let (node, _) = vibrato::<f64>(20.0, Cents::new(50.0), 1.0);
-    let mut steps = script(1, 64, Source::Impulse(0), Source::Silence);
-    steps.extend(script(400, 64, Source::Silence, Source::Silence));
-    let rendered =
-        render_honouring_idle(Instance::new(node), SHAPE, RenderConfig::default(), &steps);
-    assert_eq!((rendered.skipped, rendered.reported), (0, 0));
+fn a_vibrato_is_skipped_once_its_line_is_clear_and_honouring_it_gives_the_same_bits() {
+    // A swing of 50 cents at 5 Hz: a node that was skipped and not moved on would play the second
+    // sound at the wrong phase. The centre moves in the middle of a silence.
+    let summary = idle_is_honest(
+        || {
+            let (node, controls) = vibrato::<f32>(20.0, Cents::new(50.0), 5.0);
+            Instance::new(node).with_tweak(move |block| {
+                if block == 150 {
+                    controls.centre.store(seconds(30.0));
+                    controls.swing.store(Cents::new(20.0));
+                }
+            })
+        },
+        SHAPE,
+        RenderConfig::default(),
+        &sound_between_silences(64, 400),
+    );
+    assert!(
+        summary.skipped > 600,
+        "skipped in {} blocks",
+        summary.skipped
+    );
 }
 
 #[test]

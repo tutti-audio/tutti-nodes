@@ -29,4 +29,7 @@ pub use check::{
     non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
     render, render_honouring_idle, silent_control_equals_cell, writes_every_output_sample,
 };
-pub use script::{Instance, MAX_CONTROLS, MAX_SIGNALS, Shape, Source, Step, standard_script};
+pub use script::{
+    Instance, MAX_CONTROLS, MAX_SIGNALS, Shape, Source, Step, sound_between_silences,
+    standard_script,
+};

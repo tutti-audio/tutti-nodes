@@ -21,9 +21,11 @@ workspace = true
 [dependencies]
 # `Control`, `Grid`, `Aimed` and `Offset`: the controls, where they are read and when the effect is aimed.
 tutti-nodes-control.workspace = true
+# `Idle`: when the modulator has rung out and may report idle.
+tutti-nodes-idle.workspace = true
 # `Node`, `Processor`, `Declaration` and `Io`.
 tutti-graph-node.workspace = true
-# `Hz`, `Bipolar` and `Samples`.
+# `Hz`, `Bipolar`, `Samples` and `Tail`.
 tutti-units.workspace = true
 # `Param`, the cell of each control.
 tutti-param.workspace = true

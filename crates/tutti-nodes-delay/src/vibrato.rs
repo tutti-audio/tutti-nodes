@@ -9,8 +9,9 @@ use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
 use tutti_nodes_control::{Aimed, Control, Grid, Offset, run_range};
+use tutti_nodes_idle::Idle;
 use tutti_param::Param;
-use tutti_units::{Cents, Hz, Samples, Seconds};
+use tutti_units::{Cents, Hz, Samples, Seconds, Tail};
 
 /// The longest delay the line holds, which no centre and depth of the controls' ranges pass.
 const LONGEST: DelayTime = DelayTime::new(Seconds::new(0.05)).unwrap();
@@ -88,9 +89,10 @@ pub struct VibratoControls {
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is none: the sweep is the effect and not processing delay. The node never reports
-/// idle, for the reason [`SweptDelay`](crate::SweptDelay) gives: the oscillator's phase runs with
-/// the frames and the dsp cannot move it.
+/// The latency is none: the sweep is the effect and not processing delay. The node reports idle
+/// and moves its oscillator on by the frames it was skipped, as [`SweptDelay`](crate::SweptDelay)
+/// does: the tail is the dsp's (`ModulatedDelay::tail`, taken twice to reach 120 dB down) and the
+/// three control inputs and the signal must be silent for it.
 ///
 /// # Example
 ///
@@ -196,6 +198,7 @@ impl<F: Float> Node<F> for Vibrato<F> {
         let processor = VibratoProcessor {
             delay,
             aimed: Aimed::new(aimed),
+            idle: Idle::new(Tail::Unknown),
             signal,
             centre,
             swing,
@@ -209,6 +212,7 @@ impl<F: Float> Node<F> for Vibrato<F> {
 struct VibratoProcessor<F: Float> {
     delay: ModulatedDelay<F>,
     aimed: Aimed<3>,
+    idle: Idle,
     signal: AudioInput,
     centre: Control<Seconds>,
     swing: Control<Cents>,
@@ -218,27 +222,53 @@ struct VibratoProcessor<F: Float> {
 
 impl<F: Float> Processor<F> for VibratoProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
+        let resumed = self.idle.resumed();
         let (first, frames) = (io.output_frame(), io.block_frames());
-        let (inputs, mut outputs) = io.audio();
-        let input = inputs.get(self.signal);
-        let mut output = outputs.get_mut(self.out);
-        for cell in Grid::new(GRID).cells(first, frames) {
-            let start = cell.range.start;
-            if cell.on_grid {
-                let values = [
-                    self.centre.at(&inputs, start),
-                    self.swing.at(&inputs, start),
-                    self.rate.at(&inputs, start),
-                ];
-                if self.aimed.moved(values)
-                    && let Some(sweep) = aim(values)
-                {
-                    self.delay.retarget(&sweep);
+        let skipped = self.idle.skipped(first, frames);
+        let quiet;
+        {
+            let (inputs, mut outputs) = io.audio();
+            quiet = inputs.is_silent(self.signal)
+                && self.centre.is_silent(&inputs)
+                && self.swing.is_silent(&inputs)
+                && self.rate.is_silent(&inputs);
+            let input = inputs.get(self.signal);
+            let mut output = outputs.get_mut(self.out);
+            for cell in Grid::new(GRID).cells(first, frames) {
+                let start = cell.range.start;
+                if resumed && start == 0 {
+                    // The calls that were skipped ran on silent control inputs: the sweep is at the
+                    // cells' values, and its oscillator is the skipped frames on.
+                    let rest = [self.centre.value(), self.swing.value(), self.rate.value()];
+                    if let Some(sweep) = aim(rest) {
+                        self.delay.retarget(&sweep);
+                        self.delay.jump_to_target();
+                    }
+                    self.delay.advance(skipped);
+                    self.aimed = Aimed::new(rest);
                 }
+                if cell.on_grid {
+                    let values = [
+                        self.centre.at(&inputs, start),
+                        self.swing.at(&inputs, start),
+                        self.rate.at(&inputs, start),
+                    ];
+                    if self.aimed.moved(values)
+                        && let Some(sweep) = aim(values)
+                    {
+                        self.delay.retarget(&sweep);
+                    }
+                }
+                run_range(&input, &mut output, cell.range, |block| {
+                    self.delay.process(block)
+                });
             }
-            run_range(&input, &mut output, cell.range, |block| {
-                self.delay.process(block)
-            });
+        }
+        if quiet {
+            self.idle.set_tail(Idle::from_60_db(self.delay.tail()));
+        }
+        if self.idle.rest(quiet, frames, || self.delay.reset()) {
+            io.report_idle();
         }
     }
 }

@@ -8,9 +8,9 @@ use tutti_buffers::{ChannelCount, ChannelMap, Float, MaxBlock};
 use tutti_dsp_modulator as dsp;
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, f32_agrees_with_f64, non_finite_input_does_not_latch,
-    output_does_not_depend_on_the_cut, process_does_not_allocate, render_honouring_idle,
-    silent_control_equals_cell, writes_every_output_sample,
+    Instance, Shape, Source, Step, f32_agrees_with_f64, idle_is_honest,
+    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
+    silent_control_equals_cell, sound_between_silences, writes_every_output_sample,
 };
 use tutti_nodes_modulator::{RingModulator, RingModulatorControls};
 use tutti_units::{Hz, SampleRate, Samples};
@@ -184,13 +184,23 @@ fn the_ports_are_the_signal_then_the_frequency_input_then_the_output() {
 }
 
 #[test]
-fn a_ring_modulator_never_reports_idle_however_long_the_silence() {
-    let (node, _) = ring::<f64>(440.0);
-    let mut steps = script(1, 64, Source::Impulse(0), Source::Silence);
-    steps.extend(script(400, 64, Source::Silence, Source::Silence));
-    let rendered =
-        render_honouring_idle(Instance::new(node), SHAPE, RenderConfig::default(), &steps);
-    assert_eq!((rendered.skipped, rendered.reported), (0, 0));
+fn a_ring_modulator_is_skipped_after_the_first_silent_block_and_honouring_it_gives_the_same_bits() {
+    // A carrier at 440 Hz, a negative sine half the time: the product of silence with it is a
+    // negative zero where a skipped call writes a positive one, so the node writes exact zeros.
+    let summary = idle_is_honest(
+        || {
+            let (node, _) = ring::<f32>(440.0);
+            Instance::new(node)
+        },
+        SHAPE,
+        RenderConfig::default(),
+        &sound_between_silences(64, 400),
+    );
+    assert!(
+        summary.skipped > 600,
+        "skipped in {} blocks",
+        summary.skipped
+    );
 }
 
 /// A ring modulator whose cell moves before every block.

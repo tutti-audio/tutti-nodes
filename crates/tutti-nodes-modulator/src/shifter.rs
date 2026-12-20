@@ -7,8 +7,9 @@ use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
 use tutti_nodes_control::{Aimed, Control, Grid, Offset, run_range};
+use tutti_nodes_idle::Idle;
 use tutti_param::Param;
-use tutti_units::Hz;
+use tutti_units::{Hz, Samples, Tail};
 
 /// The cell an app writes to move a [`FrequencyShifter`]; clones share the cell.
 ///
@@ -53,9 +54,12 @@ pub struct FrequencyShifterControls {
 /// # Latency, tail and idle
 ///
 /// The latency is none: the network is a phase network and not a delay. The network rings for
-/// the dsp's `tail`, but the node never reports idle, because the carrier's phase runs with the
-/// frames and the dsp cannot move it, so a node that was skipped would be behind one that was called
-/// through the silence.
+/// the dsp's `tail` (to 60 dB down, taken twice to reach 120 dB), and the node reports idle once
+/// the signal and the control input have been silent for it, clearing the networks in that call.
+/// The carrier's phase runs with the frames: the first call after a skip takes the shift to its
+/// cell's value and moves the carrier on by the frames skipped (`FrequencyShifter::advance`), so
+/// honouring a report and dropping it give the same bits. A shift written to the cell while the
+/// node is skipped runs the whole skip at the new shift.
 ///
 /// # Example
 ///
@@ -63,7 +67,7 @@ pub struct FrequencyShifterControls {
 /// use tutti_buffers::ChannelMap;
 /// use tutti_graph_node::{Node, RenderConfig};
 /// use tutti_nodes_modulator::FrequencyShifter;
-/// use tutti_units::Hz;
+/// use tutti_units::{Hz, Samples, Tail};
 ///
 /// let (mut shifter, controls) = FrequencyShifter::<f32>::new(ChannelMap::STEREO, Hz::new(100.0));
 /// controls.shift.store(Hz::new(-50.0));
@@ -118,6 +122,7 @@ impl<F: Float> Node<F> for FrequencyShifter<F> {
         let processor = ShifterProcessor {
             shifter,
             aimed: Aimed::new([aimed]),
+            idle: Idle::new(Tail::Unknown),
             signal,
             shift,
             out,
@@ -129,6 +134,7 @@ impl<F: Float> Node<F> for FrequencyShifter<F> {
 struct ShifterProcessor<F: Float> {
     shifter: dsp::FrequencyShifter<F>,
     aimed: Aimed<1>,
+    idle: Idle,
     signal: AudioInput,
     shift: Control<Hz>,
     out: AudioOutput,
@@ -136,20 +142,51 @@ struct ShifterProcessor<F: Float> {
 
 impl<F: Float> Processor<F> for ShifterProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
+        let resumed = self.idle.resumed();
         let (first, frames) = (io.output_frame(), io.block_frames());
-        let (inputs, mut outputs) = io.audio();
-        let input = inputs.get(self.signal);
-        let mut output = outputs.get_mut(self.out);
-        for cell in Grid::new(GRID).cells(first, frames) {
-            if cell.on_grid {
-                let value = self.shift.at(&inputs, cell.range.start);
-                if self.aimed.moved([value]) {
-                    self.shifter.retarget(&aim(value));
+        let skipped = self.idle.skipped(first, frames);
+        let quiet;
+        {
+            let (inputs, mut outputs) = io.audio();
+            let signal_silent = inputs.is_silent(self.signal);
+            quiet = signal_silent && self.shift.is_silent(&inputs);
+            let input = inputs.get(self.signal);
+            let mut output = outputs.get_mut(self.out);
+            for cell in Grid::new(GRID).cells(first, frames) {
+                let start = cell.range.start;
+                if resumed && start == 0 {
+                    // The calls that were skipped ran on a silent control input: the carrier is at
+                    // the cell's shift and the skipped frames on.
+                    let rest = self.shift.value();
+                    self.shifter.retarget(&aim(rest));
+                    self.shifter.advance(skipped);
+                    self.aimed = Aimed::new([rest]);
+                }
+                if cell.on_grid {
+                    let value = self.shift.at(&inputs, start);
+                    if self.aimed.moved([value]) {
+                        self.shifter.retarget(&aim(value));
+                    }
+                }
+                let range = cell.range;
+                run_range(&input, &mut output, range.clone(), |block| {
+                    self.shifter.process(block)
+                });
+                if resumed && signal_silent {
+                    // The networks are clear: the output is exact zeros, whatever sign they give.
+                    output.slice_mut(range).silence();
                 }
             }
-            run_range(&input, &mut output, cell.range, |block| {
-                self.shifter.process(block)
-            });
+        }
+        if quiet {
+            self.idle.set_tail(Idle::from_60_db(self.shifter.tail()));
+        }
+        // `advance` by no frames silences the networks and leaves the carrier where it is.
+        if self
+            .idle
+            .rest(quiet, frames, || self.shifter.advance(Samples::ZERO))
+        {
+            io.report_idle();
         }
     }
 }

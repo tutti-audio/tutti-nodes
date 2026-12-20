@@ -748,6 +748,7 @@ dependencies = [
  "tutti-graph-node",
  "tutti-nodes-contract",
  "tutti-nodes-control",
+ "tutti-nodes-idle",
  "tutti-param",
  "tutti-units",
 ]

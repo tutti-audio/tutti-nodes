@@ -90,7 +90,7 @@ signal input, its key if it has one and every control input have been silent for
 the silent frames against a `Tail` and says when. With `Tail::None` the first silent block is enough, and with `Tail::Unbounded`
 or `Tail::Unknown` the node never reports. The tail shall be the dsp type's own answer to the floor `Idle::FLOOR` (120 dB
 down, below what an `f32` sample resolves): `Filter::tail` for the filter and `Dynamics::tail` for the compressor, asked
-again each silent block until it has reported, because the tail follows the design the controls aim at (N8 says what follows
+again each silent block (`Idle::set_tail` ignores it once the node has reported), because the tail follows the design the controls aim at (N8 says what follows
 a report). A node shall not estimate the tail from a time constant of its own: where a dsp runner's own tail is too costly to
 ask on the audio thread (`Crossover::tail` runs the filter over the ring-out of every band), the node asks the tail of the
 sections the runner runs (`Section::tail`), once for each design. The two exceptions are N35 and N36.
@@ -120,7 +120,7 @@ run on silent control inputs, at the cells' values. `Idle` holds the rule for ev
 last call reported, and a call with sound ends that.
 
 *Test* (`tutti-nodes-contract`): `idle_is_honest`; `an_idle_report_over_a_kept_state_is_caught`;
-(`tutti-nodes-idle`): `the_state_is_cleared_in_the_call_that_reports_and_in_no_other`; `the_call_after_a_report_is_the_only_one_that_resumes`; `a_tail_that_grows_after_a_report_does_not_take_it_back`; `a_block_with_sound_ends_the_latch_and_the_next_tail_applies`; `a_tail_set_before_any_report_applies_at_once`;
+(`tutti-nodes-idle`): `the_state_is_cleared_in_the_call_that_reports_and_in_no_other`; `the_call_after_a_report_is_the_only_one_that_resumes`; `a_tail_that_grows_after_a_report_does_not_take_it_back`; `a_block_with_sound_ends_the_latch_and_the_next_tail_applies`; `a_tail_set_before_any_report_applies_at_once`; `a_tail_to_60_db_counts_to_120_db_as_twice_and_the_others_are_kept`;
 `a_report_that_goes_on_resumes_after_each_call`; (`tutti-nodes-dynamics`): `honouring_the_idle_reports_gives_the_same_bits_as_dropping_them`; `a_makeup_written_while_the_compressor_is_skipped_is_heard_in_full_from_the_first_call_after_it`;
 (`tutti-nodes-filter`): `honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_for_every_response`; `the_idle_reports_are_honest_for_every_family`;
 `the_idle_reports_are_honest_for_every_layout`; `the_idle_reports_are_honest_for_every_bank`; `the_idle_reports_are_honest_for_every_tap`;
@@ -322,12 +322,24 @@ seconds. A swept delay reads between frames with a cubic Hermite spline.
 `a_delay_between_two_frames_is_read_with_a_cubic_hermite_spline`;
 `a_vibrato_reads_at_the_centre_plus_the_depth_of_its_swing_times_the_sine_of_the_frame`.
 
-<a id="n25"></a>**N25.** A node whose dsp runner has an oscillator that runs with the frames and no way to move its phase shall never
-report idle, because a node that was skipped would be behind one that was called through the silence, and honouring a report
-would not give the bits that dropping it does (N8). The doc of the node says so.
+<a id="n25"></a>**N25.** A node whose dsp runner has an oscillator that runs with the frames shall report idle by the same rule as any
+other node (N7) and shall move the oscillator on, in the first call after a skip, by the frames that were skipped: the distance
+from the end of the call that reported to the `output_frame` of the call (`Idle::skipped`), through the dsp's `advance`, after the
+call has taken the runner to its cells' values and before it plays. The first call after a skip then gives the bits of the calls
+the renderer skipped (N8). A rate (or a shift, or a frequency) written to a cell while the node is skipped runs the whole skip, so
+the skipped calls and the resumed one agree only for a rate that is not written during the skip. A node whose product with
+silence is a negative zero (the ring modulator's carrier is negative half the time) writes exact zeros for a silent signal, because
+a skipped call writes `+0.0`.
 
-*Test* (`tutti-nodes-delay`): `a_swept_delay_never_reports_idle_however_long_the_silence`;
-`a_vibrato_never_reports_idle_however_long_the_silence`; `a_phaser_never_reports_idle_however_long_the_silence`; (`tutti-nodes-modulator`): `a_tremolo_never_reports_idle_however_long_the_silence`; `an_auto_pan_never_reports_idle_however_long_the_silence`; `a_ring_modulator_never_reports_idle_however_long_the_silence`; `a_frequency_shifter_never_reports_idle_however_long_the_silence`.
+*Test* (`tutti-nodes-idle`): `the_frames_skipped_are_the_distance_from_the_end_of_the_call_that_reported`;
+`a_call_that_follows_a_call_that_did_not_report_skipped_nothing`; `a_report_that_goes_on_skips_nothing_between_calls_that_follow_each_other`;
+(`tutti-nodes-delay`): `a_swept_delay_is_skipped_once_it_has_rung_out_and_honouring_it_gives_the_same_bits`;
+`a_vibrato_is_skipped_once_its_line_is_clear_and_honouring_it_gives_the_same_bits`;
+`a_phaser_is_skipped_once_its_chains_have_rung_out_and_honouring_it_gives_the_same_bits`; (`tutti-nodes-modulator`):
+`a_tremolo_is_skipped_after_the_first_silent_block_and_honouring_it_gives_the_same_bits`;
+`an_auto_pan_is_skipped_after_the_first_silent_block_and_honouring_it_gives_the_same_bits`;
+`a_ring_modulator_is_skipped_after_the_first_silent_block_and_honouring_it_gives_the_same_bits`;
+`a_frequency_shifter_is_skipped_once_its_networks_have_rung_out_and_honouring_it_gives_the_same_bits`.
 
 <a id="n26"></a>**N26.** A phaser's chain of `N` all-pass sections `(c + z^-1) / (1 + c z^-1)`, `c = (g - 1) / (g + 1)` and `g = tan(pi f /
 fs)` for the break frequency `f`, shall sweep `f = min + (max - min) * depth * (1 + sin(2 pi (rate n / fs + c * spread))) / 2` and

@@ -12,9 +12,9 @@ use tutti_dsp_time_varying_delay::{
 };
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, f32_agrees_with_f64, non_finite_input_does_not_latch,
-    output_does_not_depend_on_the_cut, process_does_not_allocate, render_honouring_idle,
-    silent_control_equals_cell, writes_every_output_sample,
+    Instance, Shape, Source, Step, f32_agrees_with_f64, idle_is_honest,
+    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
+    silent_control_equals_cell, sound_between_silences, writes_every_output_sample,
 };
 use tutti_nodes_delay::{Phaser, PhaserControls};
 use tutti_units::{Feedback, Hz, Normalized, Phase, SampleRate, Samples};
@@ -442,11 +442,32 @@ fn the_two_widths_play_the_same_phaser_stream() {
 }
 
 #[test]
-fn a_phaser_never_reports_idle_however_long_the_silence() {
-    let (node, _) = phaser::<f64>(4, SweepRange::DEFAULT, 1.0, 0.5, 0.5);
-    let mut steps = script(1, 64, Source::Impulse(0), Source::Silence);
-    steps.extend(script(400, 64, Source::Silence, Source::Silence));
-    let rendered =
-        render_honouring_idle(Instance::new(node), SHAPE, RenderConfig::default(), &steps);
-    assert_eq!((rendered.skipped, rendered.reported), (0, 0));
+fn a_phaser_is_skipped_once_its_chains_have_rung_out_and_honouring_it_gives_the_same_bits() {
+    // A rate of 1 Hz and feedback 0.5 over a stereo phaser with its channels a quarter cycle apart:
+    // a node that was skipped and not moved on would play the second sound at the wrong phase. The
+    // depth and the feedback move in the middle of a silence.
+    let summary = idle_is_honest(
+        || {
+            let (node, controls) =
+                Phaser::<f32>::new(ChannelMap::STEREO, stages(4), SweepRange::DEFAULT);
+            let node = node.with_spread(Phase::new(0.25).unwrap());
+            controls.rate.store(Hz::new(1.0));
+            controls.depth.store(Normalized::new(0.8).unwrap());
+            controls.feedback.store(Feedback::new(0.5).unwrap());
+            Instance::new(node).with_tweak(move |block| {
+                if block == 150 {
+                    controls.depth.store(Normalized::new(0.4).unwrap());
+                    controls.feedback.store(Feedback::new(0.3).unwrap());
+                }
+            })
+        },
+        SHAPE,
+        RenderConfig::default(),
+        &sound_between_silences(64, 400),
+    );
+    assert!(
+        summary.skipped > 400,
+        "skipped in {} blocks",
+        summary.skipped
+    );
 }

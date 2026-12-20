@@ -9,8 +9,9 @@ use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
 use tutti_nodes_control::{Aimed, Control, Grid, Offset, run_range};
+use tutti_nodes_idle::Idle;
 use tutti_param::Param;
-use tutti_units::{Feedback, Hz, Phase, Samples, Seconds};
+use tutti_units::{Feedback, Hz, Phase, Samples, Seconds, Tail};
 
 /// The fastest sweep the rate control allows. The dsp holds the oscillator's step under half a
 /// cycle a frame; a sweep is slow, and this is a node's limit and not the dsp's.
@@ -74,10 +75,13 @@ pub struct SweptDelayControls {
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is none: the sweep is the effect and not processing delay. The node never reports
-/// idle. The oscillator runs with the frames, and the dsp cannot move its phase, so a node that
-/// was skipped and then called would be behind the one that was called through the silence;
-/// honouring a report would not give the same bits as dropping it.
+/// The latency is none: the sweep is the effect and not processing delay. With the signal and all
+/// four control inputs silent for the dsp's tail (`ModulatedDelay::tail`, to 60 dB down, taken
+/// twice to reach 120 dB) the node reports idle and clears the line in that call. The oscillator
+/// runs with the frames: the first call after a skip takes the controls to their cells' values
+/// and moves the oscillator and the ramps on by the frames skipped (`ModulatedDelay::advance`),
+/// so honouring a report and dropping it give the same bits. A rate written to the cell while the
+/// node is skipped sweeps the whole skip at the new rate.
 ///
 /// # Example
 ///
@@ -213,6 +217,7 @@ impl<F: Float> Node<F> for SweptDelay<F> {
         let processor = SweptDelayProcessor {
             delay,
             aimed: Aimed::new(aimed),
+            idle: Idle::new(Tail::Unknown),
             signal,
             centre,
             depth,
@@ -227,6 +232,7 @@ impl<F: Float> Node<F> for SweptDelay<F> {
 struct SweptDelayProcessor<F: Float> {
     delay: ModulatedDelay<F>,
     aimed: Aimed<4>,
+    idle: Idle,
     signal: AudioInput,
     centre: Control<Seconds>,
     depth: Control<Seconds>,
@@ -237,26 +243,56 @@ struct SweptDelayProcessor<F: Float> {
 
 impl<F: Float> Processor<F> for SweptDelayProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
+        let resumed = self.idle.resumed();
         let (first, frames) = (io.output_frame(), io.block_frames());
-        let (inputs, mut outputs) = io.audio();
-        let input = inputs.get(self.signal);
-        let mut output = outputs.get_mut(self.out);
-        for cell in Grid::new(GRID).cells(first, frames) {
-            let start = cell.range.start;
-            if cell.on_grid {
-                let values = [
-                    self.centre.at(&inputs, start),
-                    self.depth.at(&inputs, start),
-                    self.rate.at(&inputs, start),
-                    self.feedback.at(&inputs, start),
-                ];
-                if self.aimed.moved(values) {
-                    self.delay.retarget(&aim(values));
+        let skipped = self.idle.skipped(first, frames);
+        let quiet;
+        {
+            let (inputs, mut outputs) = io.audio();
+            quiet = inputs.is_silent(self.signal)
+                && self.centre.is_silent(&inputs)
+                && self.depth.is_silent(&inputs)
+                && self.rate.is_silent(&inputs)
+                && self.feedback.is_silent(&inputs);
+            let input = inputs.get(self.signal);
+            let mut output = outputs.get_mut(self.out);
+            for cell in Grid::new(GRID).cells(first, frames) {
+                let start = cell.range.start;
+                if resumed && start == 0 {
+                    // The calls that were skipped ran on silent control inputs: the sweep is at the
+                    // cells' values, and its oscillator is the skipped frames on.
+                    let rest = [
+                        self.centre.value(),
+                        self.depth.value(),
+                        self.rate.value(),
+                        self.feedback.value(),
+                    ];
+                    self.delay.retarget(&aim(rest));
+                    self.delay.jump_to_target();
+                    self.delay.advance(skipped);
+                    self.aimed = Aimed::new(rest);
                 }
+                if cell.on_grid {
+                    let values = [
+                        self.centre.at(&inputs, start),
+                        self.depth.at(&inputs, start),
+                        self.rate.at(&inputs, start),
+                        self.feedback.at(&inputs, start),
+                    ];
+                    if self.aimed.moved(values) {
+                        self.delay.retarget(&aim(values));
+                    }
+                }
+                run_range(&input, &mut output, cell.range, |block| {
+                    self.delay.process(block)
+                });
             }
-            run_range(&input, &mut output, cell.range, |block| {
-                self.delay.process(block)
-            });
+        }
+        if quiet {
+            self.idle.set_tail(Idle::from_60_db(self.delay.tail()));
+        }
+        if self.idle.rest(quiet, frames, || self.delay.reset()) {
+            io.report_idle();
         }
     }
 }
