@@ -4,6 +4,7 @@
 mod analog;
 mod bell;
 mod comb;
+mod crossover;
 mod cut;
 mod dc_blocker;
 mod design;
@@ -20,6 +21,7 @@ mod tilt;
 pub use analog::AnalogControls;
 pub use bell::Bell;
 pub use comb::{Comb, CombControls, CombForm};
+pub use crossover::{Crossover, CrossoverControls, SplitCountError};
 pub use cut::{Cut, CutControls};
 pub use dc_blocker::{DcBlocker, DcBlockerControls};
 pub use design::{GRID, MAX_DRIVE, MIN_CUTOFF, Response};

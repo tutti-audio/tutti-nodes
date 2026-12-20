@@ -281,3 +281,38 @@ fn a_damping_control_input_adds_to_the_damping() {
     near(out[2 * DELAY], g * (1.0 - d), 1e-12, "second echo");
     near(out[2 * DELAY + 1], g * d * (1.0 - d), 1e-12, "its smear");
 }
+
+#[test]
+fn a_feedforward_comb_reports_idle_once_the_delay_has_passed_after_the_sound() {
+    use tutti_nodes_contract::render_honouring_idle;
+    // A delay of 480 frames in blocks of 64: the call that ends 512 frames after the loud block's
+    // end is the first to have had 480 silent frames, so the nine calls through it are made and
+    // the rest of the 30 are skipped.
+    let (node, _) = comb::<f64>(ChannelMap::MONO, CombForm::Feedforward, 480, 0.5);
+    let mut steps = vec![Step::new(64, Source::Impulse(0), Source::Silence)];
+    steps.extend(vec![Step::new(64, Source::Silence, Source::Silence); 29]);
+    let rendered = render_honouring_idle(
+        Instance::new(node),
+        shape(CombForm::Feedforward),
+        RenderConfig::default(),
+        &steps,
+    );
+    assert_eq!(rendered.skipped, 30 - 9);
+    // The echo at frame 480 is heard.
+    assert_eq!(rendered.blocks[7][480 - 7 * 64], 0.5);
+}
+
+#[test]
+fn a_feedback_comb_whose_loop_outlasts_the_silence_is_never_reported_as_idle() {
+    use tutti_nodes_contract::render_honouring_idle;
+    let (node, _) = comb::<f64>(ChannelMap::MONO, CombForm::Feedback, 4_800, 0.99);
+    let mut steps = vec![Step::new(64, Source::Impulse(0), Source::Silence)];
+    steps.extend(vec![Step::new(64, Source::Silence, Source::Silence); 99]);
+    let rendered = render_honouring_idle(
+        Instance::new(node),
+        shape(CombForm::Feedback),
+        RenderConfig::default(),
+        &steps,
+    );
+    assert_eq!((rendered.skipped, rendered.reported), (0, 0));
+}
