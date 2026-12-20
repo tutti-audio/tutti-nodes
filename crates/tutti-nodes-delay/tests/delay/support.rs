@@ -80,3 +80,29 @@ pub(crate) fn channel(out: &[f64], block: usize, channels: usize, channel: usize
         })
         .collect()
 }
+
+/// The output of `instance` over `script` at `config`, as one sequence of samples.
+pub(crate) fn played_at<F: Float>(
+    instance: Instance<F>,
+    shape: tutti_nodes_contract::Shape,
+    config: RenderConfig,
+    script: &[Step],
+) -> Vec<f64> {
+    render(instance, shape, config, script)
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+/// The amplitude of the sinusoid of `cycles` per frame in the last `window` samples of `signal` (a
+/// sine from frame 0 of the script), by correlation with a sine and a cosine of it.
+pub(crate) fn amplitude(signal: &[f64], cycles: f64, window: usize) -> f64 {
+    let first = signal.len() - window;
+    let (mut s, mut c) = (0.0, 0.0);
+    for (n, y) in signal[first..].iter().enumerate() {
+        let phase = std::f64::consts::TAU * cycles * (first + n) as f64;
+        s += y * phase.sin();
+        c += y * phase.cos();
+    }
+    2.0 * s.hypot(c) / window as f64
+}

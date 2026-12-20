@@ -10,6 +10,7 @@ use assert_no_alloc::AllocDisabler;
 static ALLOC: AllocDisabler = AllocDisabler;
 
 mod feedback;
+mod phaser;
 mod support;
 mod swept;
 mod vibrato;

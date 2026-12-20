@@ -25,7 +25,7 @@ tutti-nodes-control.workspace = true
 tutti-nodes-idle.workspace = true
 # `Node`, `Processor`, `Declaration` and `Io`.
 tutti-graph-node.workspace = true
-# `Seconds`, `Feedback`, `Hz`, `Phase`, `Samples` and `Tail`.
+# `Seconds`, `Feedback`, `Hz`, `Normalized`, `Phase`, `Samples` and `Tail`.
 tutti-units.workspace = true
 # `Param`, the cell of each control.
 tutti-param.workspace = true
@@ -33,7 +33,7 @@ tutti-param.workspace = true
 tutti-buffers.workspace = true
 # `Delay`, its layout and its controls: the feedback delay.
 tutti-dsp-delay-line.workspace = true
-# `ModulatedDelay` and `Sweep`: the swept delay.
+# `ModulatedDelay` and `Sweep`: the swept delay; `Phaser` and its layout: the chain of swept all-passes.
 tutti-dsp-time-varying-delay.workspace = true
 
 [dev-dependencies]
