@@ -13,7 +13,7 @@ a node; each is a change to the crate named.
   cells' values (`Idle::resumed`), which is what the skipped calls would have done if they were longer than the ramp. A ramp
   longer than the stretch of silence before the sound (the compressor's makeup ramp of 5 ms, against a skip of one block) has
   not finished in a node that was called through the silence, so the two differ for a cell written shortly before the
-  sound. The contract moves the compressor's makeup only in the checks that do not skip.
+  sound; a fade is the same case with its own length. The contract moves the compressor's makeup only in the checks that do not skip.
 - **`Source::Constant(f64::INFINITY)` through `Real::from_design` becomes `f64::MAX`**, which is documented but easy to
   miss when a test feeds a non-finite block (`Float::from_f32` keeps an infinity).
 
@@ -31,3 +31,7 @@ a node; each is a change to the crate named.
   same rule for a frame that is not finite, would let the compressor read them per frame too.
 - **The makeup ramp has one length.** `Dynamics` ramps the makeup over the `steps` it was built with, so a node cannot
   change the ramp with the block or the control rate.
+- **`FadeLaw` has no form for a position.** `FadeLaw::gains` is the pair of gains at frame `k` of an `n`-frame fade, at the
+  position `(k + 1) / (n + 1)`, so it never gives the two ends. The crossfade reads it as a fade of 1023 frames, at the
+  position rounded to a multiple of 1/1024, and gives the ends itself (the first signal alone at 0, the second alone at 1).
+  A `FadeLaw::gains_at(position)` over `Normalized` would drop the rounding and the two special cases.

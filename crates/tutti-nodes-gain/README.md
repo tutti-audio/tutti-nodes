@@ -1,12 +1,17 @@
 # tutti-nodes-gain
 
-Gain nodes for the tutti graph.
+Gain nodes for the tutti graph: four nodes that multiply signals by gains that ramp to their targets.
 
-`Gain<F>` multiplies a signal by a gain in decibels (`Param<Db>`) that ramps to each new value. The cell is a
-`GainControls` field the app writes, and the node always declares a mono control input that adds decibels to it. A gain
-at `GainControls::MIN` (-144 dB) is exactly silence.
+| Node | What it does | Ports, in order |
+|---|---|---|
+| `Gain<F>` | The signal times a gain in decibels (`Param<Db>`, -144 dB, which is exact silence, up to +60 dB). | signal, gain control input, output |
+| `Mix<F>` | The sum of N signals (N is the number of weights it is built with), each times its weight (`Param<Gain>`, -16 to 16). | N signals, N weight control inputs, output |
+| `Crossfade<F>` | Two signals blended by a position (`Param<Normalized>`: 0 the first alone, 1 the second alone) under a `FadeLaw` chosen when it is built. | first signal, second signal, position control input, output |
+| `Fade<F>` | The signal times a level (`Param<Normalized>`) that takes a length in frames, chosen when it is built, to reach each new level: a fade in is a write of 1 and a fade out a write of 0. | signal, level control input, output |
 
-The ports are, in this order: the signal input, the gain control input and the signal output.
+Each control is a cell the app writes through the node's `*Controls` struct and a mono control input that the node always
+declares; the value on the input is added to the cell in the cell's own unit (`tutti-nodes-control`'s `Linear`: decibels for
+the gain, the weight for a mix), and an unwired input adds nothing.
 
 ```rust
 use tutti_buffers::ChannelMap;
@@ -24,9 +29,10 @@ assert_eq!(declaration.audio_outputs().len(), 1);
 # Ok::<(), tutti_graph_node::PrepareError>(())
 ```
 
-The gain is aimed every 16 frames (`GRID`) at the control input's value, counted from frame 0 of the graph's outputs, so the
-output is the same bits whatever the renderer's block length, and the amplitude moves in a straight line
-(`tutti_dsp_interpolation::Ramp`) to the aim in 16 frames. The node reports idle once the signal and the control input are
-silent and the amplitude has arrived.
+Each gain is aimed every 16 frames (`GRID`) at the value of its control, counted from frame 0 of the graph's outputs, so the
+output is the same bits whatever the renderer's block length, and moves in a straight line (`tutti_dsp_interpolation::Ramp`) to
+the aim: in 16 frames for a gain, a weight and a crossfade, and in the fade's own length for a fade, which reaches its level at
+exactly that many frames. A node reports idle once its signals and control inputs are silent and every gain has arrived; it
+has no tail.
 
 The crate adapts an algorithm to the node interface and holds no algorithm of its own.
