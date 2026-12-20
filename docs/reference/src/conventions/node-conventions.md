@@ -708,6 +708,8 @@ the tap is gone and the ring is empty; it never waits.
 *Test* (`tutti-nodes-tap`): `events_come_out_with_the_output_frame_of_their_offset`;
 `a_read_answers_starved_until_the_tap_is_gone_and_ended_after`;
 `an_event_tap_prepared_again_is_refused_while_alive_and_goes_on_after_the_drop`.
+
+
 ## 1.15 Feedback
 
 <a id="n53"></a>**N53.** A loop shall re-enter the graph through a pair of nodes around one ring, never a cycle: a send, which has
@@ -746,9 +748,140 @@ loses nothing, a non-finite sample is passed on once and kept nowhere, and neith
 `a_return_whose_send_is_gone_plays_silence_and_counts_every_block_after_the_first`;
 `a_non_finite_sample_comes_out_once_and_latches_nothing`.
 
-## 1.16 Reverb
+## 1.16 Spatial
 
-<a id="n56"></a>**N56.** The reverb nodes that take a signal through a dsp reverb (Freeverb, the feedback delay network, the plate and the
+<a id="n56"></a>**N56.** A node that changes the width of its signal shall declare the map of each port, and shall refuse at its
+construction a map that does not fit what it was built with (a speaker map as wide as the layout has speakers, an ambisonic format
+the coders support); the graph refuses a wire to a port of another map, so no node converts a width it was not asked to. The
+panner, the VBAP panner, the ambisonic encoder and the HRTF renderer take a mono port and write a wider one; the ambisonic decoder
+and the fold take one map and write another.
+
+*Test* (`tutti-nodes-spatial`): `the_ports_are_the_mono_source_then_the_position_input_then_the_stereo_output`;
+`the_ports_are_the_source_then_the_two_inputs_then_one_output_of_the_speaker_map`;
+`the_ports_are_the_source_then_the_two_inputs_then_the_field`; `the_ports_are_the_field_then_one_output_of_the_speaker_map`;
+`the_ports_are_the_source_map_then_the_destination_map`; `the_ports_are_the_source_then_the_two_inputs_then_the_stereo_output`;
+`a_map_of_another_width_than_the_layout_is_refused_where_the_node_is_built`;
+`a_format_that_is_not_acn_with_sn3d_or_n3d_is_refused_where_the_node_is_built`;
+`speakers_and_a_field_are_not_folded_into_each_other_and_a_channel_without_a_place_is_refused`.
+
+<a id="n57"></a>**N57.** The panner shall give the gains of `tutti_dsp_spatial::pan_gains` for the position and the law, written as
+the source times each gain: the centre is 0.5 on each side (6.02 dB down) under the linear law, `1/sqrt(2)` (3.01 dB down) under the
+square-root and sine laws and `sqrt(cos(pi/4) / 2)` (4.5 dB down) under the compromise law; the gains sum to 1 under the linear
+law and their squares under the power laws at every position; the hard ends are exactly 1 and exactly 0 under every law.
+
+*Test* (`tutti-nodes-spatial`): `the_centre_is_half_each_under_the_linear_law_which_is_6_db_down`;
+`the_centre_is_one_over_root_two_each_under_the_constant_power_laws_which_is_3_db_down`;
+`the_centre_of_the_compromise_law_is_4_5_db_down`; `a_position_of_a_half_has_the_gains_of_each_law`;
+`the_gains_sum_to_one_under_the_linear_law_and_their_squares_under_the_power_laws`;
+`the_hard_ends_are_one_and_exact_zero_under_every_law`.
+
+<a id="n58"></a>**N58.** The mid/side node shall write `M = (L + R) / 2` and `S = (L - R) / 2`, or `L = M + S` and `R = M - S`, so that
+decoding what encoding wrote returns the pair to within a rounding and bit for bit where the sum and the difference are exact. The
+width node shall write `L' = M + w S` and `R' = M - w S`: at 0 the two channels are the same bits, at 1 the pair, and a larger width
+keeps the mid. The polarity node shall write the input times -1 exactly on the channels it was built to invert and copy the others
+bit for bit. A node whose output for a silent input is not the zero of its sign (a flip of zeros is -0.0) shall write +0.0 to it.
+
+*Test* (`tutti-nodes-spatial`): `the_mid_is_the_half_sum_and_the_side_the_half_difference`;
+`decoding_adds_and_subtracts_the_side`; `decoding_what_encoding_wrote_gives_the_pair_back_to_the_rounding`;
+`a_width_of_zero_gives_two_identical_channels_the_mid`; `a_width_of_one_leaves_the_pair_as_it_is`;
+`a_larger_width_scales_the_side_and_keeps_the_mid`;
+`an_inverted_channel_is_its_input_times_minus_one_exactly_and_the_others_are_copied`;
+`every_channel_of_a_node_that_inverts_all_is_negated_bit_for_bit`;
+`a_zero_becomes_a_zero_of_the_other_sign_and_a_nan_stays_a_nan`;
+`a_channel_the_map_lacks_is_refused_where_the_node_is_built`.
+
+<a id="n59"></a>**N59.** The distance node shall delay the input by `r / c` and scale it by `r_ref / max(r, r_ref)`, so that a source at
+3.43 m is 480 frames late at 48 kHz and `1/3.43` as loud, doubling the distance beyond the reference is 6.02 dB down and a source
+inside the reference is not louder than at it. With an air cutoff the output shall pass the one-pole low-pass of DC gain 1 whose
+cutoff is `fc_ref r_ref / max(r, r_ref)`, limited to Nyquist, and a moving distance shall bend the pitch by `1 - u / c` for a path
+that grows at `u`. The node declares no latency (the delay is the effect, exempt from N12), reports the dsp's tail (exact without
+air, to 60 dB and taken twice with it) and reports idle only after the distance has arrived: the longest move the design allows
+(its glide, or the farthest delay at its slew) has had its frames, and the silence has lasted the tail from then.
+
+*Test* (`tutti-nodes-spatial`): `an_impulse_at_3_43_m_arrives_480_frames_later_at_one_over_3_43`;
+`the_level_is_the_reference_over_the_distance_and_never_more_than_one`;
+`doubling_the_distance_beyond_the_reference_is_6_db_down`;
+`a_reference_of_100_m_passes_a_source_at_10_m_at_full_level_and_one_at_200_m_at_half`;
+`the_air_has_unit_gain_at_dc_and_a_cutoff_that_falls_with_the_distance`;
+`a_source_inside_the_reference_has_the_air_of_the_reference`; `a_cutoff_beyond_nyquist_is_limited_to_it`;
+`a_receding_source_plays_flat_by_the_speed_over_the_speed_of_sound`;
+`the_delayed_sound_is_heard_through_blocks_whose_input_is_marked_silent`;
+`a_distance_reports_idle_once_the_delay_and_the_read_have_rung_out`; `the_tail_with_air_is_longer_than_the_tail_without`;
+`a_distance_does_not_report_idle_before_it_has_arrived`.
+
+<a id="n60"></a>**N60.** The VBAP node shall give the gains of `SpeakerLayout::gains` for the direction the controls give, scaled to
+unit power: a source on a speaker is that speaker alone, one half way between the two speakers of a pair is `1/sqrt(2)` on each, a
+source between a stereo pair follows the tangent law, and a source at the middle of a triplet of orthogonal speakers is `1/sqrt(3)`
+on each. The gains of a direction no pair or triplet contains shall be those of the direction before it, and the starting direction
+shall be refused at the node's construction.
+
+*Test* (`tutti-nodes-spatial`): `a_source_on_a_speaker_is_that_speaker_alone`;
+`a_source_half_way_between_two_speakers_is_one_over_root_two_on_each`;
+`a_source_between_a_stereo_pair_follows_the_tangent_law_at_unit_power`;
+`the_squares_of_the_gains_sum_to_one_wherever_the_source_sits_in_a_base`;
+`a_source_at_the_middle_of_an_octant_is_one_over_root_three_on_its_three_speakers`;
+`a_direction_no_base_contains_keeps_the_gains_of_the_one_before`;
+`a_starting_direction_no_base_contains_is_refused_where_the_node_is_built`; `a_direction_no_base_contains_keeps_the_weights_of_the_one_before`.
+
+<a id="n61"></a>**N61.** The ambisonic nodes shall be in the AmbiX convention: ACN order, `acn = n^2 + n + m`, the real spherical
+harmonics without the Condon-Shortley phase, scaled SN3D or N3D (SN3D times `sqrt(2n + 1)` in degree `n`), the first four channels
+`1, y, z, x` with `y = sin(az) cos(el)`, `z = sin(el)` and `x = cos(az) cos(el)`, and the degree-2 channels the table of the AmbiX
+paper. A format of another order or scaling shall be refused at the node's construction. A rotation shall carry a source at a bearing
+to the bearing plus the turn of the front, a roll shall be positive from the left toward the top, and a rotation shall keep the
+energy of every degree in every frame once arrived; during a glide the blend of the two matrices dips below the input's energy by
+`(1 - k)^2 + k^2` at step `k` of a straight glide between two orthogonal first-order fields. The sampling decoder shall give a plane wave
+the gains `(1 + 3 cos g) / 8` on the vertices of a cube at first order.
+
+*Test* (`tutti-nodes-spatial`): `first_order_is_one_y_z_x_for_a_source_at_the_front_left_up_and_back`;
+`first_order_at_45_degrees_is_the_sine_and_cosine_of_the_bearing_times_the_cosine_of_the_height`;
+`second_order_is_the_ambix_table_at_the_front_left_and_up`;
+`n3d_is_sn3d_times_the_root_of_two_n_plus_one_in_degree_n`;
+`a_quarter_turn_of_the_front_carries_a_source_ahead_to_the_left`;
+`a_turn_of_the_front_along_the_horizon_by_t_carries_a_source_at_a_bearing_to_that_bearing_plus_t`;
+`raising_the_front_to_the_top_carries_a_source_ahead_up`;
+`a_roll_of_90_degrees_about_the_front_carries_a_source_on_the_left_up`;
+`second_order_follows_the_turn_of_the_front_along_the_horizon`;
+`a_rotation_keeps_the_energy_of_every_degree_in_every_frame`;
+`a_glide_blends_the_two_matrices_so_the_energy_dips_between_and_returns_after`;
+`the_same_rotation_turns_an_n3d_field_as_it_turns_an_sn3d_one`;
+`the_sampling_decoder_of_a_cube_gives_one_plus_three_cosine_over_eight`;
+`an_n3d_field_decodes_to_the_same_feeds_as_the_sn3d_field_of_the_same_wave`;
+`the_all_round_decoder_of_a_ring_puts_a_source_on_a_speaker_loudest_on_it`.
+
+<a id="n62"></a>**N62.** The fold node shall have the coefficients of `tutti_dsp_spatial::Fold`, which for a 5.1 signal and a stereo
+destination are those of ITU-R BS.775-2 (Annex 4, Table 2): `L' = L + 0.7071 C + 0.7071 LS`, `R' = R + 0.7071 C + 0.7071 RS`, the
+low-frequency channel dropped unless the levels ask for it. A speaker both maps have shall go across at gain 1, the same map shall be
+copied bit for bit, a destination speaker nothing feeds shall be silent, and one ambisonic format shall be converted to another
+by the scale of each degree.
+
+*Test* (`tutti-nodes-spatial`): `a_5_1_signal_folds_to_stereo_by_bs_775_at_minus_3_db_and_the_lfe_is_dropped`;
+`only_the_centre_of_a_5_1_signal_is_minus_3_db_on_each_side`;
+`a_level_the_caller_states_replaces_the_standard_and_the_lfe_can_be_sent_to_the_front`;
+`a_lone_centre_feeds_the_front_pair_at_gain_one_and_a_5_1_destination_leaves_the_rest_silent`;
+`a_stereo_pair_folds_to_mono_as_its_average`;
+`the_same_map_is_copied_bit_for_bit_and_a_speaker_in_both_maps_goes_across_at_one`;
+`an_ambisonic_format_is_converted_to_another_by_the_scale_of_each_degree`.
+
+<a id="n63"></a>**N63.** A spatial node that glides its coefficients (the panner, the width, the distance, VBAP, the ambisonic encoder
+and rotator, the HRTF renderer) shall aim them on the grid (N15), reach the aim in 16 frames in a straight line unless the dsp says
+otherwise, and report idle only once the glide has arrived. A node whose gain for a silent input could be a negative zero shall
+write +0.0, and a node that clears a convolver or a delay line after a block that wrote a NaN or an infinity shall pass the
+non-finite block on and clear it (N10). The responses of the HRTF renderer shall be those of the set it is given: a source on a
+measured direction is that measurement's pair of responses, and one between two is their blend by the tangent law.
+
+*Test* (`tutti-nodes-spatial`): `a_new_position_is_reached_in_16_frames_in_a_straight_line_from_the_next_grid_point`;
+`a_new_width_is_reached_in_16_frames_in_a_straight_line_from_the_next_grid_point`;
+`a_new_direction_is_reached_in_16_frames_in_a_straight_line_from_the_next_grid_point`;
+`a_panner_does_not_report_idle_before_its_gains_have_arrived`; `a_width_does_not_report_idle_before_it_has_arrived`;
+`an_encoder_does_not_report_idle_before_its_coefficients_have_arrived`; `a_rotator_does_not_report_idle_before_it_has_arrived`;
+`a_nan_in_the_signal_is_passed_on_and_the_convolvers_are_cleared_after_it`;
+`a_source_on_a_measured_direction_is_heard_through_that_measurements_responses`;
+`a_source_between_two_measurements_is_the_blend_of_their_responses_by_the_tangent_law`;
+`a_renderer_reports_idle_once_the_response_has_rung_out_and_not_while_it_sounds`.
+
+## 1.17 Reverb
+
+<a id="n64"></a>**N64.** The reverb nodes that take a signal through a dsp reverb (Freeverb, the feedback delay network, the plate and the
 spring) shall compose what the dsp leaves to the caller around it: a pre-delay before it, a width behind it and a wet level behind that,
 each a control by N1, and shall output the wet signal alone, because the blend with the dry input is the graph's mix. The pre-delay is
 `tutti-dsp-delay-line`'s `Delay` with no feedback, from 0 to `MAX_PRE_DELAY` (0.5 s) in seconds: an impulse that enters at frame `n`
@@ -769,7 +902,7 @@ documentation gives, then the pre-delay, the width where there is one and the we
 `a_decay_input_adds_seconds_to_the_three_bands`; `a_decay_input_adds_seconds_to_the_cell`; `a_pre_delay_above_the_longest_reads_as_the_longest`;
 `a_wet_level_above_the_greatest_reads_as_the_greatest`.
 
-<a id="n57"></a>**N57.** A reverb node shall start its response where its runner does, and the figure of each node is stated in frames at the
+<a id="n65"></a>**N65.** A reverb node shall start its response where its runner does, and the figure of each node is stated in frames at the
 sample rate: Freeverb's first sound is its shortest comb of each channel (1116 and 1139 frames at 44.1 kHz, scaled and rounded) at the
 input gain 0.015; the network's is its shortest line at the size, the length scaled by `0.5 + size`, at `sqrt(2) / N` for `N` lines, which the input
 scales by `1 / sqrt(N)` and the channel pair by `sqrt(2 / N)`; the plate's is its earliest output tap of each channel, 266 and 353 frames at 29761 Hz, scaled and rounded; the
@@ -782,7 +915,7 @@ amplitude of the loop gain to the `k`. The reverbs have no latency (N12): the pr
 `the_first_echo_is_the_loop_and_the_stages_at_no_dispersion_and_the_loop_alone_at_full`; `echo_k_has_the_loop_gain_of_a_trip_to_the_k`;
 `the_reverb_is_not_latency`; `the_network_is_not_latency`; `the_plate_is_not_latency`; `the_spring_is_not_latency`.
 
-<a id="n58"></a>**N58.** The decay time of a reverb node shall be measured by Schroeder's backward integration of the squared impulse response,
+<a id="n66"></a>**N66.** The decay time of a reverb node shall be measured by Schroeder's backward integration of the squared impulse response,
 `edc[n] = sum over m >= n of h[m]^2`, from the first sound of the response to the first frame where the curve is 60 dB under its start, and
 shall be the dsp's own figure within the stated tolerance: the network falls 60 dB in the decay it was given within 5 percent, whatever the
 decay between 0.5 s and 4 s, and a mid or a high above the band before it is read as that band; the plate falls 60 dB in no less than the decay
@@ -799,7 +932,7 @@ falls 60 dB between the 60 dB times of its shortest and its longest comb, `L / f
 `with_dispersion_the_energy_falls_60_db_in_no_more_than_the_decay_and_a_larger_dispersion_in_less`;
 `the_energy_falls_60_db_between_the_decay_times_of_the_shortest_and_the_longest_comb`; `a_larger_room_rings_longer`.
 
-<a id="n59"></a>**N59.** A reverb node shall report idle by N7 with the dsp reverb's tail, which the dsp states to 60 dB (`TAIL_FLOOR`) and the node
+<a id="n67"></a>**N67.** A reverb node shall report idle by N7 with the dsp reverb's tail, which the dsp states to 60 dB (`TAIL_FLOOR`) and the node
 doubles to `Idle::FLOOR` by `Idle::from_60_db`, and with the longest the pre-delay can be at present added to it: the aim of the pre-delay, or
 the last longest less an eighth of a frame for each frame since (the slew), whichever is more, and two frames for the read between two. A pre-delay
 written down glides, so the impulse that entered at the longer delay is still in the line while the cell reads 0, and the tail covers it. The
@@ -831,7 +964,7 @@ idle report, which no listener can hear because the network is empty then. Freev
 `a_pre_delay_longer_than_the_springs_tail_is_not_cut_off_by_the_report`;
 `a_pre_delay_written_down_keeps_the_longer_delay_in_the_tail_while_it_glides`.
 
-<a id="n60"></a>**N60.** The early reflections node shall put each tap's signal at its frame with its gain on its channel: an impulse puts `g` at
+<a id="n68"></a>**N68.** The early reflections node shall put each tap's signal at its frame with its gain on its channel: an impulse puts `g` at
 the frame of a whole delay and `g (1 - f)` and `g f` at it and the next for a delay with the fraction `f`, and nothing anywhere else; the input is
 the mean of its channels; the output has one channel more than the highest a tap feeds. The list of taps is the node's: a tap the dsp refuses is
 refused when the node is built, and the delays are in frames, so a list is for one sample rate. The node has no control and reports idle after
@@ -843,7 +976,7 @@ the dsp's exact tail, the last tap's delay rounded up and one frame more.
 `the_reflections_report_idle_once_the_last_tap_has_passed_and_not_before`; `a_reflection_never_reports_idle_while_its_input_has_sound`;
 `the_reflections_are_not_latency`.
 
-<a id="n61"></a>**N61.** The decorrelator node shall give each channel a sparse filter of its own whose energy gain is 1, so that equal energy leaves
+<a id="n69"></a>**N69.** The decorrelator node shall give each channel a sparse filter of its own whose energy gain is 1, so that equal energy leaves
 every channel, and whose zero-lag correlation with the filter of another channel is under 0.2 for the default density (2000 a second) and length
 (50 ms) at each of the seeds 0 to 7: a filter of 100 pulses all inside its length. A density above the sample rate is refused when the node is prepared. A feedforward
 node whose line keeps its input for longer than a block (the decorrelator and the early reflections) shall clear the line after a block that had a NaN

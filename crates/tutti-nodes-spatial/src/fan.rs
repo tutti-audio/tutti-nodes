@@ -1,0 +1,60 @@
+//! A mono signal sent to several outputs, each at a gain that glides to its target.
+
+use tutti_buffers::{Block, BlockMismatch, ChannelCount, Float};
+use tutti_dsp_interpolation::Ramp;
+use tutti_units::Samples;
+
+use crate::steer::GRID;
+
+/// One gain for each output, each moving in a straight line to its target in [`GRID`] frames.
+pub(crate) struct Fan {
+    ramps: Vec<Ramp<f64>>,
+}
+
+impl Fan {
+    /// A fan at rest on `gains`, one per output.
+    pub(crate) fn new(gains: &[f64]) -> Self {
+        Self {
+            ramps: gains.iter().map(|&gain| Ramp::new(gain)).collect(),
+        }
+    }
+
+    /// Aims every gain at the gain of `gains` at its position; a gain `gains` lacks keeps its aim.
+    pub(crate) fn aim(&mut self, gains: &[f64]) {
+        for (ramp, &gain) in self.ramps.iter_mut().zip(gains) {
+            ramp.retarget_in(gain, Samples::new(GRID));
+        }
+    }
+
+    /// Takes every gain to its aim at once.
+    pub(crate) fn jump(&mut self) {
+        for ramp in &mut self.ramps {
+            ramp.jump_to_target();
+        }
+    }
+
+    /// Writes output `c` as the block's mono input times gain `c`.
+    pub(crate) fn process<F: Float>(
+        &mut self,
+        block: &mut Block<'_, F>,
+    ) -> Result<(), BlockMismatch> {
+        block.check_channels(ChannelCount::MONO, ChannelCount::clamped(self.ramps.len()))?;
+        let frames = block.frames();
+        let (input, mut output) = block.split();
+        let x = input.plane(0);
+        for (c, ramp) in self.ramps.iter_mut().enumerate() {
+            let gain = ramp.block(frames);
+            let moving = gain.blended().get();
+            let steady = F::from_design(gain.target());
+            for (frame, (y, &x)) in output.plane_mut(c).iter_mut().zip(x).enumerate() {
+                let gain = if frame < moving {
+                    F::from_design(gain.at(frame))
+                } else {
+                    steady
+                };
+                *y = x * gain;
+            }
+        }
+        Ok(())
+    }
+}
