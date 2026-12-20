@@ -100,3 +100,27 @@ a node; each is a change to the crate named.
   grid and audio-rate frequency modulation of the carrier is not played; a `RingModulator` or a `FrequencyShifter` that takes a
   frequency or a shift per frame (as `Delay::process` does its time) would let the node read the input at every frame. The
   tremolo's and the auto-pan's rate and depth are in the same case, which suits a rate that sweeps slowly.
+- **`Rotation::new` and `AmbisonicRotator::retarget` return a `Result` for what the node fixes.** `Rotation::new` refuses an angle that is
+  NaN or infinite, which the clamped controls rule out, and `retarget` an order other than the rotator's, which the node builds
+  every rotation with; `AmbisonicEncoder::retarget` refuses a NaN bearing likewise. The nodes keep the previous target when the dsp
+  refuses. A clamped form would leave no branch.
+- **`SpeakerLayout::gains` and `HrtfBinaural::retarget` refuse a direction no base contains.** The VBAP and HRTF nodes keep the
+  previous gains or weights for it, and the stale target is part of the state: a stream that skips its silent blocks and one that
+  does not give the same bits only when the control reads a direction a base contains at the call that resumes. A layout whose
+  bases cover the sphere (or a gain function that is total, a nearest speaker outside the hull) would remove the branch.
+- **`Distance` has no way to say whether its distance has arrived.** The node reports idle once the longest move the design allows
+  (its glide, or the farthest delay at its slew) has had its frames since the last write that moved the distance, because
+  `Distance::retarget` takes the longer of the glide and the frames the delay needs at the slew from where the ramp is, which the
+  node cannot read. An `is_moving` (as `Ramp` has) would let it report after the move that was made.
+- **`Distance::tail` takes no floor.** The delay and the read are exact frames and the air's ring-out is stated to 60 dB
+  (`TAIL_FLOOR`); the node uses the exact count without air and takes it twice with it, which errs long for the delay it contains.
+  A `tail(floor)` would remove the factor.
+- **`HrtfSet` states no rate.** A `HrtfSet` is built for one rate and does not say which, so the HRTF node cannot
+  check it against the graph's rate in `prepare`; the app builds the set at the rate it runs the graph at. A set that carries its
+  rate, or a node that builds the set from the measurements in `prepare`, would let the node refuse a mismatch.
+- **`ArcDegrees` is not a `ParamValue`.** The rotator's roll is a `Param<Azimuth>` (degrees, wrapped) because a cell of the
+  roll's own unit does not exist; a `ParamValue` for `ArcDegrees` would let the cell say it is an arc.
+- **`VbapGains` and the spread of `SpeakerLayout::mdap_gains` are not controls.** `SpreadAngle` is not a `ParamValue`, so the VBAP
+  node has no spread control and pans a point source; a `Spread` (0 to 1) of the units crate converts to no `SpreadAngle`.
+- **`Fold` has no per-channel gain control.** It is a matrix built once; a fold that follows a cell (a downmix level an app moves)
+  would be a new node over `FoldLevels`, built again at a control's value.
