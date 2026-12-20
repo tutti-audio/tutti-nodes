@@ -1,11 +1,13 @@
 //! The event tap: a node that copies its events into a ring.
 
 use crate::Pull;
+use crate::handoff::Handoff;
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::fmt;
 use tutti_buffers::Float;
 use tutti_graph_node::{Declaration, EventInput, Io, Node, PrepareError, Processor, RenderConfig};
 use tutti_rt_metrics::{Counter, CounterWriter, counter};
+use tutti_rt_slot::SlotReceiver;
 use tutti_ump::Ump;
 use tutti_units::{Frame, Losses};
 
@@ -36,7 +38,9 @@ pub struct TapEvent {
 ///
 /// The tap adds no latency. It never reports idle, so no block of events is skipped.
 ///
-/// A tap is prepared once: its ring has one writer, which the first `prepare` takes.
+/// A tap has one processor at a time: `prepare` is refused while the processor of an earlier
+/// `prepare` is alive. Once that processor drops, `prepare` hands the same ring to a new one and
+/// the reader goes on.
 ///
 /// # Example
 ///
@@ -51,14 +55,14 @@ pub struct TapEvent {
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
 pub struct EventTap<F> {
-    writer: Option<Writer>,
+    writer: Handoff<Writer>,
     float: std::marker::PhantomData<fn() -> F>,
 }
 
 impl<F> fmt::Debug for EventTap<F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("EventTap")
-            .field("prepared", &self.writer.is_none())
+            .field("processor_alive", &self.writer.is_lent())
             .finish()
     }
 }
@@ -70,7 +74,7 @@ impl<F: Float> EventTap<F> {
         let (events, drain) = RingBuffer::new(capacity.max(1));
         let (lost, losses) = counter::<Losses>();
         let tap = Self {
-            writer: Some(Writer { events, lost }),
+            writer: Handoff::new(Writer { events, lost }),
             float: std::marker::PhantomData,
         };
         (
@@ -88,12 +92,10 @@ impl<F: Float> Node<F> for EventTap<F> {
         &mut self,
         _config: &RenderConfig,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let writer = self.writer.take().ok_or_else(|| {
-            PrepareError::failed("a tap is prepared once: its ring has one writer")
-        })?;
+        let slot = self.writer.lend(|_| {})?;
         let mut ports = Declaration::new();
         let input = ports.event_input();
-        Ok((ports, Box::new(Tap { input, writer })))
+        Ok((ports, Box::new(Tap { input, slot })))
     }
 }
 
@@ -104,13 +106,15 @@ struct Writer {
 
 struct Tap {
     input: EventInput,
-    writer: Writer,
+    slot: SlotReceiver<Writer>,
 }
 
 impl<F: Float> Processor<F> for Tap {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
+        let Some(w) = self.slot.receive(|_| {}, |_, _| {}) else {
+            return;
+        };
         let start = io.output_frame();
-        let w = &mut self.writer;
         let mut lost = 0u64;
         for (frame, event) in io.event_input(self.input).stamped(start) {
             // After a refusal the rest of the block is refused, so the ring never holds an

@@ -71,6 +71,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
+name = "crossbeam-queue"
+version = "0.3.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "03e8bd762f7479489c70ed6c768ddca99d7296857de437a68dcb2a94365b3fae"
+dependencies = [
+ "crossbeam-utils",
+]
+
+[[package]]
+name = "crossbeam-utils"
+version = "0.8.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
+
+[[package]]
 name = "flush-denormals"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/flush-denormals?rev=b438703814f8e762ef4a953408e132473f42f267#b438703814f8e762ef4a953408e132473f42f267"
@@ -785,6 +800,7 @@ dependencies = [
  "tutti-graph-node",
  "tutti-nodes-contract",
  "tutti-rt-metrics",
+ "tutti-rt-slot",
  "tutti-ump",
  "tutti-units",
 ]
@@ -823,6 +839,16 @@ dependencies = [
 name = "tutti-rt-scope"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-rt?rev=870049428acf06553fdebe460280c9522e4b7699#870049428acf06553fdebe460280c9522e4b7699"
+
+[[package]]
+name = "tutti-rt-slot"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-rt?rev=870049428acf06553fdebe460280c9522e4b7699#870049428acf06553fdebe460280c9522e4b7699"
+dependencies = [
+ "crossbeam-queue",
+ "crossbeam-utils",
+ "tutti-rt-scope",
+]
 
 [[package]]
 name = "tutti-ump"

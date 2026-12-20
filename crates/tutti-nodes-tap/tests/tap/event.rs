@@ -2,6 +2,7 @@
 
 use crate::support::{event_input, rig, run};
 use tutti_events::Timed;
+use tutti_graph_node::Node;
 use tutti_nodes_tap::{EventTap, EventTapReader, Pull, TapEvent};
 use tutti_ump::Ump;
 use tutti_units::{Frame, Losses, Samples};
@@ -116,4 +117,30 @@ fn an_event_tap_is_called_every_block_even_with_no_event() {
         run(&mut rig, 8, block * 8);
         assert!(!rig.skipped(), "block {block} is called");
     }
+}
+
+#[test]
+fn an_event_tap_prepared_again_is_refused_while_alive_and_goes_on_after_the_drop() {
+    let (mut tap, mut reader) = EventTap::<f32>::new(8);
+    let config = crate::support::config();
+    let first = tap.prepare(&config).expect("the first prepare");
+    let refused = tap
+        .prepare(&config)
+        .err()
+        .expect("the second prepare is refused");
+    assert!(
+        refused.to_string().contains("one processor at a time"),
+        "{refused}"
+    );
+    drop(first);
+    let mut rig = rig(&mut tap);
+    send(&mut rig, &[(2, 7)], 8);
+    run(&mut rig, 8, 50);
+    assert_eq!(
+        drain(&mut reader),
+        [TapEvent {
+            frame: Frame::new(52),
+            event: note(7)
+        }]
+    );
 }

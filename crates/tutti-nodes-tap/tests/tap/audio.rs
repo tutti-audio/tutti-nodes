@@ -246,11 +246,50 @@ fn a_read_answers_starved_until_the_tap_is_gone_and_ended_after() {
 }
 
 #[test]
-fn a_tap_prepares_once() {
+fn a_tap_prepared_again_while_its_processor_is_alive_is_refused_by_name() {
     let (mut tap, _reader) = AudioTap::<f32>::new(STEREO, Samples::new(16));
     let config = crate::support::config();
-    assert!(tap.prepare(&config).is_ok());
-    assert!(tap.prepare(&config).is_err());
+    let first = tap.prepare(&config).expect("the first prepare");
+    let refused = tap
+        .prepare(&config)
+        .err()
+        .expect("the second prepare is refused");
+    assert!(
+        refused.to_string().contains("one processor at a time"),
+        "{refused}"
+    );
+    drop(first);
+    assert!(tap.prepare(&config).is_ok(), "the processor dropped");
+}
+
+#[test]
+fn a_tap_prepared_again_after_its_processor_dropped_goes_on_with_a_new_span() {
+    let (mut tap, mut reader) = AudioTap::<f32>::new(STEREO, Samples::new(64));
+    let mut first = rig(&mut tap);
+    let port = audio_input(&first);
+    fill(&mut first, port, 8, 0);
+    run(&mut first, 8, 0);
+    drop(first);
+    // The second processor starts at frame 100, and the ring still holds the first's frames.
+    let mut second = rig(&mut tap);
+    fill(&mut second, port, 8, 100);
+    run(&mut second, 8, 100);
+    // The third processor starts where the second ended: a new span all the same, with no gap.
+    drop(second);
+    let mut third = rig(&mut tap);
+    fill(&mut third, port, 8, 108);
+    run(&mut third, 8, 108);
+    let span = |start, gap| Span {
+        start: Frame::new(start),
+        frames: Samples::new(8),
+        gap: Samples::new(gap),
+    };
+    let spans: Vec<Span> = drain(&mut reader, 16)
+        .into_iter()
+        .map(|(span, _)| span)
+        .collect();
+    assert_eq!(spans, [span(0, 0), span(100, 92), span(108, 0)]);
+    assert_eq!(reader.losses(), Losses::ZERO);
 }
 
 #[test]

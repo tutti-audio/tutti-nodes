@@ -29,6 +29,8 @@ tutti-buffers.workspace = true
 tutti-ump.workspace = true
 # `Counter<Losses>`, the count of what a full ring refused.
 tutti-rt-metrics.workspace = true
+# The pair that hands the writing end to a processor and takes it back when the processor drops.
+tutti-rt-slot.workspace = true
 # The ring.
 rtrb.workspace = true
 

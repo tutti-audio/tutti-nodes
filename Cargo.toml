@@ -46,6 +46,8 @@ tutti-param = { git = "https://github.com/tutti-audio/tutti-units", rev = "f915e
 tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "404373753210178b7a3ef3de2bb65311d95d6c51", version = "0.1.0", default-features = false }
 # `Counter<Losses>`, the count a tap keeps of what its ring refused.
 tutti-rt-metrics = { git = "https://github.com/tutti-audio/tutti-rt", rev = "870049428acf06553fdebe460280c9522e4b7699", version = "0.1.0" }
+# `slot`: the pair that hands a tap's writing end to its processor and back.
+tutti-rt-slot = { git = "https://github.com/tutti-audio/tutti-rt", rev = "870049428acf06553fdebe460280c9522e4b7699", version = "0.1.0" }
 # The single-producer single-consumer ring between a tap and its app.
 rtrb = { version = "0.4.1" }
 # `Timed`, the event of a block (a tap's tests send them).

@@ -1,11 +1,13 @@
 //! The audio tap: a node that copies its input into a ring.
 
 use crate::Pull;
+use crate::handoff::Handoff;
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::fmt;
 use tutti_buffers::{ChannelCount, ChannelMap, Float, PlanesMut};
 use tutti_graph_node::{AudioInput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
 use tutti_rt_metrics::{Counter, CounterWriter, counter};
+use tutti_rt_slot::SlotReceiver;
 use tutti_units::{Frame, Losses, Samples};
 
 /// The spans the ring of a tap holds at once: a span is a run of frames at consecutive output
@@ -48,7 +50,9 @@ struct Mark {
 /// The tap adds no latency. It never reports idle: a block the renderer skipped would be a hole in
 /// the recording that nothing marks, and nothing in the ring can wake a skipped tap.
 ///
-/// A tap is prepared once: its ring has one writer, which the first `prepare` takes.
+/// A tap has one processor at a time: `prepare` is refused while the processor of an earlier
+/// `prepare` is alive. Once that processor drops, `prepare` hands the same rings to a new one, the
+/// reader goes on, and the first frames of the new processor start a new span.
 ///
 /// # Example
 ///
@@ -67,14 +71,14 @@ struct Mark {
 /// ```
 pub struct AudioTap<F: Float> {
     map: ChannelMap,
-    writer: Option<Writer<F>>,
+    writer: Handoff<Writer<F>>,
 }
 
 impl<F: Float> fmt::Debug for AudioTap<F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AudioTap")
             .field("map", &self.map)
-            .field("prepared", &self.writer.is_none())
+            .field("processor_alive", &self.writer.is_lent())
             .finish()
     }
 }
@@ -109,7 +113,7 @@ impl<F: Float> AudioTap<F> {
         (
             Self {
                 map,
-                writer: Some(writer),
+                writer: Handoff::new(writer),
             },
             reader,
         )
@@ -121,12 +125,10 @@ impl<F: Float> Node<F> for AudioTap<F> {
         &mut self,
         _config: &RenderConfig,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let writer = self.writer.take().ok_or_else(|| {
-            PrepareError::failed("a tap is prepared once: its ring has one writer")
-        })?;
+        let slot = self.writer.lend(|writer| writer.next = None)?;
         let mut ports = Declaration::new();
         let input = ports.audio_input(self.map);
-        Ok((ports, Box::new(Tap { input, writer })))
+        Ok((ports, Box::new(Tap { input, slot })))
     }
 }
 
@@ -144,15 +146,17 @@ struct Writer<F: Float> {
 
 struct Tap<F: Float> {
     input: AudioInput,
-    writer: Writer<F>,
+    slot: SlotReceiver<Writer<F>>,
 }
 
 impl<F: Float> Processor<F> for Tap<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
+        let Some(w) = self.slot.receive(|_| {}, |_, _| {}) else {
+            return;
+        };
         let frames = io.block_frames().get();
         let start = io.output_frame();
         let input = io.audio_input(self.input);
-        let w = &mut self.writer;
         let channels = w.channels.count();
         let mut take = frames.min(w.samples.slots() / channels);
         if take > 0 && w.next != Some(start) {
