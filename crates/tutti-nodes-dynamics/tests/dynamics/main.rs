@@ -10,6 +10,7 @@ static ALLOC: AllocDisabler = AllocDisabler;
 
 mod brickwall;
 mod gate;
+mod leveller;
 mod limiter;
 mod support;
 mod transient;
