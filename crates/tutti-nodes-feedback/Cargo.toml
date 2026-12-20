@@ -1,0 +1,44 @@
+[package]
+name = "tutti-nodes-feedback"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "A feedback loop for the tutti graph: a send node and a return node around one ring, made as a pair, so a signal re-enters the graph a fixed delay later without a cycle"
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["audio", "feedback", "delay", "node"]
+categories = ["multimedia::audio"]
+exclude.workspace = true
+
+[package.metadata.tutti]
+# `tutti-graph-node` needs std (`PrepareError::Failed` boxes a `std::error::Error`).
+std-only = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# `Node`, `Processor`, `Declaration` and `Io`.
+tutti-graph-node.workspace = true
+# `Samples` and `Blocks`.
+tutti-units.workspace = true
+# `ChannelMap`, `Float` and the atomic samples the ring is made of.
+tutti-buffers.workspace = true
+# `SharedCounter`, the count of the blocks in which a half found the other out of step.
+tutti-rt-metrics.workspace = true
+
+[dev-dependencies]
+# The graph the loops are built and rendered in.
+tutti-graph.workspace = true
+# The allocation gate: the test binary installs `AllocDisabler`.
+assert_no_alloc.workspace = true
+tutti-graph-node = { workspace = true, features = ["testing"] }
+
+[[test]]
+name = "feedback"
+path = "tests/feedback/main.rs"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

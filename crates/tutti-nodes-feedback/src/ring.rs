@@ -1,0 +1,202 @@
+//! The ring a pair shares: a ring of atomic samples per channel and the two positions that say
+//! whether the halves are in step.
+
+use core::fmt;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use tutti_buffers::{AtomicSamples, Float};
+use tutti_rt_metrics::SharedCounter;
+use tutti_units::Blocks;
+
+/// The delay of a pair is shorter than the largest block its graph renders, so the ring cannot
+/// hold a whole block ahead of the read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DelayShorterThanBlock {
+    /// The delay of the pair, in frames.
+    pub delay: usize,
+    /// The largest block of the graph, in frames.
+    pub max_block: usize,
+}
+
+impl fmt::Display for DelayShorterThanBlock {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "a feedback delay of {} frames is shorter than the largest block of {} frames",
+            self.delay, self.max_block
+        )
+    }
+}
+
+impl core::error::Error for DelayShorterThanBlock {}
+
+/// A half of a pair is prepared again while the processor its last `prepare` made is alive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PreviousProcessorAlive;
+
+impl fmt::Display for PreviousProcessorAlive {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the processor of this half's last prepare is still alive")
+    }
+}
+
+impl core::error::Error for PreviousProcessorAlive {}
+
+/// The state the two halves of a pair share.
+///
+/// Stream position `q` of a channel is the sample at index `q % capacity` of its ring. The send
+/// writes stream positions `delay + at ..` and the return reads `at ..`, where `at` is the number
+/// of frames each half has been called for. The ring holds `2 * delay` frames, so for a block of
+/// `n <= delay` frames the two ranges are `delay` apart and never share an index: either half may
+/// run first, or both at once. The stream positions under `delay` are the silence the ring starts
+/// with.
+pub(crate) struct Ring<F: Float> {
+    cells: Box<[F::Atom]>,
+    channels: usize,
+    /// Frames of one channel: twice the delay.
+    capacity: usize,
+    delay: usize,
+    /// Frames the send has been called for, published at the end of each block.
+    sent: AtomicU64,
+    /// Frames the return has been called for, published at the end of each block.
+    returned: AtomicU64,
+    lost: SharedCounter<Blocks>,
+    /// Whether the processor of each half's last `prepare` is alive: send, return.
+    alive: [AtomicBool; 2],
+}
+
+impl<F: Float> fmt::Debug for Ring<F> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Ring")
+            .field("channels", &self.channels)
+            .field("delay", &self.delay)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The half of a pair a call is for.
+#[derive(Clone, Copy)]
+pub(crate) enum Half {
+    Send = 0,
+    Return = 1,
+}
+
+impl<F: Float> Ring<F> {
+    /// A ring of `channels` channels for a delay of `delay` frames, holding silence.
+    pub(crate) fn new(channels: usize, delay: usize) -> Self {
+        let capacity = (2 * delay).max(1);
+        Self {
+            cells: (0..channels * capacity)
+                .map(|_| F::atom(F::SILENCE))
+                .collect(),
+            channels,
+            capacity,
+            delay,
+            sent: AtomicU64::new(0),
+            returned: AtomicU64::new(0),
+            lost: SharedCounter::new(),
+            alive: [AtomicBool::new(false), AtomicBool::new(false)],
+        }
+    }
+
+    pub(crate) const fn delay(&self) -> usize {
+        self.delay
+    }
+
+    pub(crate) fn lost(&self) -> SharedCounter<Blocks> {
+        self.lost.clone()
+    }
+
+    /// Takes the half back for a processor and starts it over: it has been called for no frames.
+    /// The return also fills the ring with silence, so that after both halves are prepared again
+    /// the ring holds exactly the delay's frames of silence, as at the first `prepare`.
+    ///
+    /// # Errors
+    ///
+    /// [`PreviousProcessorAlive`] while the processor of the half's last call is not dropped.
+    pub(crate) fn restart(&self, half: Half) -> Result<(), PreviousProcessorAlive> {
+        if self.alive[half as usize].swap(true, Ordering::AcqRel) {
+            return Err(PreviousProcessorAlive);
+        }
+        match half {
+            Half::Send => self.sent.store(0, Ordering::Release),
+            Half::Return => {
+                for cell in &*self.cells {
+                    F::store(cell, F::SILENCE);
+                }
+                self.returned.store(0, Ordering::Release);
+            }
+        }
+        Ok(())
+    }
+
+    /// Gives the half back: its processor is dropped. A store, never a free.
+    pub(crate) fn release(&self, half: Half) {
+        self.alive[half as usize].store(false, Ordering::Release);
+    }
+
+    fn position(&self, half: Half) -> &AtomicU64 {
+        match half {
+            Half::Send => &self.sent,
+            Half::Return => &self.returned,
+        }
+    }
+
+    /// Whether the half that is not `half` has been called for as many frames as `half`, or for
+    /// the block `half` is about to run as well. Anything else means the two have been called a
+    /// different number of times or for different lengths, and the block is counted as lost.
+    pub(crate) fn in_step(&self, half: Half, at: u64, frames: usize) -> bool {
+        let other = match half {
+            Half::Send => &self.returned,
+            Half::Return => &self.sent,
+        }
+        .load(Ordering::Acquire);
+        let in_step = other == at || other == at + frames as u64;
+        if !in_step {
+            self.lost.add(Blocks::new(1));
+        }
+        in_step
+    }
+
+    /// Records that `half` has run the block of `frames` frames that starts at `at`.
+    pub(crate) fn finish(&self, half: Half, at: u64, frames: usize) {
+        self.position(half)
+            .store(at + frames as u64, Ordering::Release);
+    }
+
+    /// The words of `channel` from stream position `from`, as the run up to the end of the ring
+    /// and the run from its start that `frames` frames take.
+    fn runs(
+        &self,
+        channel: usize,
+        from: u64,
+        frames: usize,
+    ) -> (AtomicSamples<'_, F>, AtomicSamples<'_, F>) {
+        let start = (from % self.capacity as u64) as usize;
+        let first = frames.min(self.capacity - start);
+        let base = channel * self.capacity;
+        (
+            AtomicSamples::new(&self.cells[base + start..base + start + first]),
+            AtomicSamples::new(&self.cells[base..base + (frames - first)]),
+        )
+    }
+
+    /// Writes `src` into `channel` at stream position `delay + at`.
+    pub(crate) fn write(&self, channel: usize, at: u64, src: &[F]) {
+        let (head, tail) = self.runs(channel, self.delay as u64 + at, src.len());
+        let split = head.len().get();
+        head.store_from(&src[..split]);
+        tail.store_from(&src[split..]);
+    }
+
+    /// Reads `dst.len()` frames of `channel` from stream position `at`.
+    pub(crate) fn read(&self, channel: usize, at: u64, dst: &mut [F]) {
+        let (head, tail) = self.runs(channel, at, dst.len());
+        let split = head.len().get();
+        head.load_into(&mut dst[..split]);
+        tail.load_into(&mut dst[split..]);
+    }
+
+    pub(crate) const fn channels(&self) -> usize {
+        self.channels
+    }
+}

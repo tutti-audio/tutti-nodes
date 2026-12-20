@@ -4,6 +4,7 @@
 |---|---|---|
 | 0 | `tutti-nodes-control` | none (std; depends on `tutti-graph-node`) |
 | 0 | `tutti-nodes-idle` | none (`no_std`) |
+| 0 | `tutti-nodes-tap` | none (std; depends on `tutti-graph-node`) |
 | 1 | `tutti-nodes-filter` | `-control`, `-idle` |
 | 1 | `tutti-nodes-oscillator` | `-control` |
 | 1 | `tutti-nodes-gain` | `-control`, `-idle` |
@@ -11,6 +12,8 @@
 | 1 | `tutti-nodes-delay` | `-control`, `-idle` |
 | 1 | `tutti-nodes-distortion` | `-control`, `-idle` |
 | 1 | `tutti-nodes-modulator` | `-control` |
+| 1 | `tutti-nodes-meter` | `-control` |
+| 1 | `tutti-nodes-feedback` | none |
 | 1 | `tutti-nodes-spatial` | `-control`, `-idle` |
 | | `tutti-nodes-contract` (`testing/`, never published) | none; dev-dependency of every node crate |
 

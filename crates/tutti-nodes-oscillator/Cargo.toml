@@ -3,11 +3,11 @@ name = "tutti-nodes-oscillator"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "An oscillator node for the tutti graph: the band-limited sine, saw, square and triangle of tutti-dsp-oscillator with a frequency and an amplitude control, each a cell and a control input"
+description = "Source nodes for the tutti graph: the band-limited and minBLEP oscillators, a wavetable oscillator, seeded noise and chaos generators, each control a cell and a control input"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
-keywords = ["audio", "dsp", "oscillator", "synthesis", "node"]
+keywords = ["audio", "dsp", "oscillator", "noise", "node"]
 categories = ["multimedia::audio"]
 exclude.workspace = true
 
@@ -31,10 +31,20 @@ tutti-param.workspace = true
 tutti-buffers.workspace = true
 # The band-limited oscillator and its waves; `OscillatorWave` is in this crate's public API.
 tutti-dsp-oscillator.workspace = true
+# The wavetable and its table, which `WavetableOscillator`'s public API takes; `fft` builds a table.
+tutti-dsp-synthesis = { workspace = true, features = ["fft"] }
+# The seeded noise and its colours; `NoiseColour` is in this crate's public API.
+tutti-dsp-noise.workspace = true
+# The chaos maps and flows and their range-checked parameters, which `ChaosSystem` takes.
+tutti-dsp-chaos.workspace = true
 
 [dev-dependencies]
 # The checks every node passes.
 tutti-nodes-contract = { path = "../../testing/tutti-nodes-contract" }
+# The spectrum estimate of the noise tests.
+tutti-dsp-fixtures.workspace = true
+# The minBLEP table of the tests: `MinBlepTable::design`.
+tutti-dsp-oscillator = { workspace = true, features = ["design"] }
 # The allocation gate: the test binary installs `AllocDisabler`.
 assert_no_alloc.workspace = true
 

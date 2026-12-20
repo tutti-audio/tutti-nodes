@@ -1,10 +1,21 @@
 # tutti-nodes-oscillator
 
-An oscillator node for the tutti graph.
+Source nodes for the tutti graph: nodes with no signal input whose output is a stream scaled by an amplitude.
 
-`Oscillator<F>` is the band-limited oscillator of `tutti-dsp-oscillator` (sine, saw, square or triangle, chosen when it is built) as a source node with one mono output. Its two controls are the frequency (`Param<Hz>`) and the amplitude (`Param<Amplitude>`, a linear gain). Each is a cell the app writes through `OscillatorControls` and a mono control input that the node always declares; the value on the input is added to the cell as an offset (octaves for the frequency, decibels for the amplitude, as `tutti-nodes-control` defines), and an unwired input adds nothing.
+| Node | Output | Controls (each a cell and a mono control input) |
+|---|---|---|
+| `Oscillator<F>` | the band-limited sine, saw, square or triangle of `tutti-dsp-oscillator` | frequency, amplitude |
+| `MinBlepOscillator<F>` | a saw or square whose jumps are corrected with a minBLEP table the app designs | frequency, amplitude |
+| `WavetableOscillator<F>` | a shared, band-limited `Wavetable` of single-cycle waveforms of `tutti-dsp-synthesis` | frequency, amplitude, position |
+| `Noise<F>` | white, pink, brown, blue or violet noise of `tutti-dsp-noise` from a seed | amplitude |
+| `Chaos<F>` | a logistic or Henon map or a Lorenz or Rossler flow of `tutti-dsp-chaos`, one step a sample | amplitude |
 
-The ports are, in this order: the frequency control input, the amplitude control input, and the output.
+The frequency is a `Param<Hz>` and the amplitude a `Param<Amplitude>`, a linear gain; the position is a `Param<Normalized>`.
+Each is a cell an app writes through the node's `*Controls` and a mono control input that the node always declares; the value on
+the input is added to the cell as an offset (octaves for the frequency, decibels for the amplitude, linear for the position, as
+`tutti-nodes-control` defines), and an unwired input adds nothing. The ports are, in this order, the control inputs in the order of
+the table's controls and then the one mono output. A choice that is not a control (a wave, a table, a colour and a seed, a chaos
+system and its start) is made when the node is built.
 
 ```rust
 use tutti_graph_node::{Node, RenderConfig};
@@ -25,6 +36,10 @@ assert_eq!(declaration.audio_outputs().len(), 1);
 # Ok::<(), tutti_graph_node::PrepareError>(())
 ```
 
-The control inputs are read at every frame, so a modulator wired to the frequency input at audio rate is frequency modulation, and a +1 on it plays an octave above the cell. At an amplitude of exactly zero, with nothing on the amplitude input, the node writes silence and marks its output silent. It never reports idle, because the renderer would skip an idle node until an input has sound, and a write to the amplitude cell is not an input.
+The control inputs are read at every frame, so a modulator wired to a frequency input at audio rate is frequency modulation, and a
++1 on it plays an octave above the cell. A minBLEP table (`MinBlepTable::design`) and a wavetable (`Wavetable::new`) allocate and
+transform, so the app builds them on its own thread and gives the node an `Arc`. At an amplitude of exactly zero, with nothing on
+the amplitude input, a source writes silence, marks its output silent and leaves its stream where it was. No source reports idle,
+because the renderer would skip an idle node until an input has sound, and a write to an amplitude cell is not an input.
 
 The crate adapts an algorithm to the node interface and holds no algorithm of its own.
