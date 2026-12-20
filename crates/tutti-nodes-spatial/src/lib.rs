@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 #![forbid(unsafe_code)]
 
+mod distance;
 mod fan;
 mod mid_side;
 mod panner;
@@ -9,10 +10,11 @@ mod steer;
 mod through;
 mod width;
 
+pub use distance::{Distance, DistanceControls};
 pub use mid_side::{Conversion, MidSide};
 pub use panner::{Panner, PannerControls};
 pub use polarity::{ChannelOutOfRange, Polarity};
 pub use steer::GRID;
 pub use width::{Width, WidthControls};
 
-pub use tutti_dsp_spatial::PanLaw;
+pub use tutti_dsp_spatial::{DistanceDesign, PanLaw, ReferenceDistance};

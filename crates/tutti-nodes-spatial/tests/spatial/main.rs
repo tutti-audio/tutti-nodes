@@ -9,6 +9,7 @@ use assert_no_alloc::AllocDisabler;
 #[global_allocator]
 static ALLOC: AllocDisabler = AllocDisabler;
 
+mod distance;
 mod mid_side;
 mod panner;
 mod polarity;
