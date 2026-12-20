@@ -10,6 +10,7 @@ static ALLOC: AllocDisabler = AllocDisabler;
 
 mod brickwall;
 mod dynamic_eq;
+mod envelope_filter;
 mod gate;
 mod leveller;
 mod limiter;
