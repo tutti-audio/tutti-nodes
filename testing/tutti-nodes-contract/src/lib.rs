@@ -21,7 +21,7 @@
 //! | [`f32_agrees_with_f64`] | the two widths play the same stream to within a stated bound |
 //! | [`process_does_not_allocate`] | `process` allocates and frees nothing |
 //!
-//! The figures the test binaries of the node crates share are here too ([`script`], [`played`], [`near`],
+//! The figures the test binaries of the node crates share are here too ([`script()`], [`played`], [`near`],
 //! [`amplitude`], [`tone`], [`through_runner`] and the rest of the measuring helpers).
 #![forbid(unsafe_code)]
 
