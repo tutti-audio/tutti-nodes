@@ -199,6 +199,6 @@ a node; each is a change to the crate named.
 - **`ArcDegrees` is not a `ParamValue`.** The rotator's roll is a `Param<Azimuth>` (degrees, wrapped) because a cell of the
   roll's own unit does not exist; a `ParamValue` for `ArcDegrees` would let the cell say it is an arc.
 - **`VbapGains` and the spread of `SpeakerLayout::mdap_gains` are not controls.** `SpreadAngle` is not a `ParamValue`, so the VBAP
-  node has no spread control and pans a point source; a `Spread` (0 to 1) of the units crate converts to no `SpreadAngle`.
+  node has no spread control and pans a point source; a `Normalized` (0 to 1) converts to no `SpreadAngle`.
 - **`Fold` has no per-channel gain control.** It is a matrix built once; a fold that follows a cell (a downmix level an app moves)
   would be a new node over `FoldLevels`, built again at a control's value.
