@@ -173,3 +173,53 @@ entry on the final upstream shapes where it changes a bullet of it.
   nodes and the multiband use it. `with_tweak` by block index stays for the cells that move on every block.
 - **The helpers of the test binaries are the contract's.** `script`, `played`, `near`, `same_after`, `amplitude`, `tone`,
   `channel`, `through_runner` and the rest of `measure` replace the copies in each crate's `support` module.
+
+## 2026-12-21: the sources
+
+The choices of the oscillator crate's second pass, which added the minBLEP oscillator, the wavetable oscillator, the noise node
+and the chaos node beside the oscillator.
+
+- **A source never reports idle, and the dsp's `advance` does not change that.** The existing oscillator's rule holds for all five
+  (N45): the renderer skips an idle node until an input has sound, and a source's only inputs are control inputs a cell write does
+  not touch. `advance` answers where the phase is after a skip; the open question of a source is who ends the skip.
+- **The minBLEP oscillator is a type of its own and the wave is a setting.** Its runner takes a table and keeps a ring of pending
+  corrections, so it is a different runner from `Oscillator`; the two share the processor (`PitchedProcessor`, over a `Tone`) and the
+  `OscillatorControls`, and `MinBlepWave` (saw, square) is a construction-time choice as `OscillatorWave` is.
+- **The noise colour and the chaos system are construction-time choices.** The colours differ in the stream only, and the four
+  systems differ in the state they iterate; each has the ports of its crate's node and one control, the amplitude, so one type each
+  (`Noise`, `Chaos` over `ChaosSystem`) with the kind as a value (the style of `OscillatorWave`).
+- **The seed and the start are the node's, not a control.** A noise node starts its stream at its seed in every prepare, and a chaos
+  node starts its orbit at the start of its system in every prepare. Neither stream is a function of a cell, so neither seed nor
+  start is one.
+- **The amplitude is shared.** `amplitude_control` and `scaled_by_amplitude` (the crate's `source` module) are the amplitude of the
+  noise and the chaos nodes, which fill the plane from the runner and scale it; the oscillators read the amplitude with the frequency
+  in one loop.
+
+## 2026-12-21: the meter family
+
+The family took the plainest option where the owner was silent.
+
+- **A meter is a sink.** It declares its inputs and no output (N45). The graph runs a node with no outputs every block and
+  gives one source to any number of sinks, so nothing is gained by passing the signal through, and a meter that did would pay a
+  copy in every strip. The contract's checks of an output (every sample written, no latched NaN, the same bits at every cut, `f32` against `f64`, idle honesty) have nothing to compare on a sink, so the meter tests run them for the panics and the allocation they still catch, and pin the readings themselves (stamps, figures, the same bits of a reading at every cut, the two float widths) in their own tests; the contract is not changed.
+- **A reading is a `Reading<Q>` in a `Gauge`.** A gauge is one atomic word of 8 bytes at the pinned `tutti-rt-metrics`, so a level and
+  the output frame it covers cannot be two gauges (a reader could pair them wrongly) and cannot be a `f32` and a `u64`. The word
+  is a 48-bit frame (186 years at 48 kHz) and a 16-bit step (0.01 dB for a level, 1/32000 for a correlation or a balance),
+  with a step for silence (`-inf`) and one for nothing measured yet. The quantity is a type parameter so that a gauge of levels is
+  not read as one of correlations.
+- **The stamp is the frame at the end of the block.** `Io::output_frame()` plus the block's frames: the reading is current at
+  that frame, and the measurement covers every frame before it. The stereo meter takes its readings over stretches of 16 frames
+  and stamps the frame of its last complete stretch.
+- **No meter reports idle** (N40). The stamp is the liveness a reader needs, and the integrated loudness and the true-peak hold
+  are state that a skipped silence leaves stale.
+- **The peak meter's reading is the highest level within the block.** A peak shorter than the block shows, which a level at
+  the end of the block would let the fall hide. The RMS reading is the level at the end of the block.
+- **Controls.** The peak and RMS meters and the stereo meter have one control, a time constant (`Linear`, seconds, 0 to 60 s),
+  with a control input as every control has (N1). The true-peak and loudness meters have no value an app moves while they run, so
+  they have no control input; their only control is the `Reset` request (N42), a `tutti_rt_request_flags` flag, not a cell: a
+  cell written to a value and back between two blocks would not be seen.
+- **The loudness meter refuses a map with no speakers** when it is built (`ChannelWeightError`), because the weights of BS.1770
+  are per speaker. Its integrated loudness and range are written once per second (N41).
+- **`tutti-dsp-analysis` is used for `stereo_reading` only.** The rest of the crate (spectral features, mel bands, onsets, tempo,
+  the constant-Q transform) are offline analyses over a buffer with an allocation, an FFT or a long window, which `tutti-measure`
+  and the spectral family own; a spectrum analyser is a node of the `fft` family, not a level meter.

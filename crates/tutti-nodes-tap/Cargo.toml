@@ -1,0 +1,52 @@
+[package]
+name = "tutti-nodes-tap"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Tap nodes for the tutti graph: an audio tap and an event tap that copy their input into a ring the app drains, stamping what they copy with its output frame and counting what the ring refuses"
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["audio", "tap", "recorder", "midi", "node"]
+categories = ["multimedia::audio"]
+exclude.workspace = true
+
+[package.metadata.tutti]
+# `tutti-graph-node` needs std (`PrepareError::Failed` boxes a `std::error::Error`).
+std-only = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# `Node`, `Processor`, `Declaration` and `Io`.
+tutti-graph-node.workspace = true
+# `Frame`, `Samples` and `Losses`.
+tutti-units.workspace = true
+# `ChannelMap`, `ChannelCount`, `Float` and `PlanesMut`: the width of the tap and the buffer it fills.
+tutti-buffers.workspace = true
+# `Ump`, the event the event tap copies.
+tutti-ump.workspace = true
+# `Counter<Losses>`, the count of what a full ring refused.
+tutti-rt-metrics.workspace = true
+# The pair that hands the writing end to a processor and takes it back when the processor drops.
+tutti-rt-slot.workspace = true
+# The ring.
+rtrb.workspace = true
+
+[dev-dependencies]
+# `Timed`, the event a test sends.
+tutti-events.workspace = true
+# The allocation gate: the test binary installs `AllocDisabler`.
+assert_no_alloc.workspace = true
+# The rig that runs a node as the renderer does.
+tutti-graph-node = { workspace = true, features = ["testing"] }
+tutti-nodes-contract = { path = "../../testing/tutti-nodes-contract" }
+
+[[test]]
+name = "tap"
+path = "tests/tap/main.rs"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

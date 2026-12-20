@@ -8,8 +8,13 @@ use assert_no_alloc::AllocDisabler;
 #[global_allocator]
 static ALLOC: AllocDisabler = AllocDisabler;
 
+mod chaos;
 mod contract;
 mod figures;
+mod minblep;
 mod modulation;
+mod noise;
 mod silence;
+mod sources;
 mod support;
+mod wavetable;

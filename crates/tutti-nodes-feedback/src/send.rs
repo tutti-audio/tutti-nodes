@@ -1,0 +1,98 @@
+//! The send half of a pair.
+
+use crate::ring::{DelayShorterThanBlock, Half, Ring};
+use std::sync::Arc;
+use tutti_buffers::{ChannelMap, Float};
+use tutti_graph_node::{AudioInput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
+use tutti_rt_metrics::SharedCounter;
+use tutti_units::Blocks;
+
+/// The send half of a feedback pair: it writes its input into the ring and has no output.
+///
+/// Make the pair with [`feedback`](crate::feedback).
+///
+/// # Ports
+///
+/// The declaration is audio input 0, the signal, of the [`ChannelMap`] the pair was made with.
+/// There is no output.
+///
+/// # Latency, tail and idle
+///
+/// The latency is none: the delay is musical, not processing. The node never reports idle, as
+/// a skipped send leaves the return reading frames nothing wrote.
+#[derive(Debug)]
+pub struct FeedbackSend<F: Float> {
+    pub(crate) ring: Arc<Ring<F>>,
+    pub(crate) map: ChannelMap,
+}
+
+impl<F: Float> FeedbackSend<F> {
+    /// The count of blocks in which this half found the return out of step with it; the return
+    /// adds to the same count.
+    #[must_use]
+    pub fn losses(&self) -> SharedCounter<Blocks> {
+        self.ring.lost()
+    }
+}
+
+impl<F: Float> Node<F> for FeedbackSend<F> {
+    fn prepare(
+        &mut self,
+        config: &RenderConfig,
+    ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
+        refuse_a_short_delay(&self.ring, config)?;
+        self.ring
+            .restart(Half::Send)
+            .map_err(PrepareError::failed)?;
+        let mut ports = Declaration::new();
+        let signal = ports.audio_input(self.map);
+        let processor = SendProcessor {
+            ring: Arc::clone(&self.ring),
+            signal,
+            at: 0,
+        };
+        Ok((ports, Box::new(processor)))
+    }
+}
+
+/// Refuses a configuration whose largest block is longer than the delay.
+pub(crate) fn refuse_a_short_delay<F: Float>(
+    ring: &Ring<F>,
+    config: &RenderConfig,
+) -> Result<(), PrepareError> {
+    let max_block = config.max_block().get();
+    if ring.delay() < max_block {
+        return Err(PrepareError::failed(DelayShorterThanBlock {
+            delay: ring.delay(),
+            max_block,
+        }));
+    }
+    Ok(())
+}
+
+struct SendProcessor<F: Float> {
+    ring: Arc<Ring<F>>,
+    signal: AudioInput,
+    at: u64,
+}
+
+impl<F: Float> Processor<F> for SendProcessor<F> {
+    fn process(&mut self, io: &mut Io<'_, '_, F>) {
+        let frames = io.block_frames().get();
+        let (inputs, _) = io.audio();
+        let signal = inputs.get(self.signal);
+        if self.ring.in_step(Half::Send, self.at, frames) {
+            for channel in 0..self.ring.channels() {
+                self.ring.write(channel, self.at, signal.plane(channel));
+            }
+        }
+        self.ring.finish(Half::Send, self.at, frames);
+        self.at += frames as u64;
+    }
+}
+
+impl<F: Float> Drop for SendProcessor<F> {
+    fn drop(&mut self) {
+        self.ring.release(Half::Send);
+    }
+}
