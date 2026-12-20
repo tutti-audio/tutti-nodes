@@ -1,0 +1,163 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  # `build.rustflags` by the environment: a `--config build.rustflags=...` replaces it, where
+  # `RUSTFLAGS` would win over that `--config`.
+  CARGO_BUILD_RUSTFLAGS: -D warnings
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --all-features --locked
+      - run: cargo nextest run --workspace --all-features --locked --no-tests=pass
+      # The allocation gate of the tests is on in a release build too.
+      - run: cargo nextest run --workspace --all-features --locked --no-tests=pass --release
+      # nextest does not run doctests.
+      - run: cargo test --workspace --all-features --doc --locked
+      - run: cargo clippy --workspace --all-targets --no-default-features --locked
+      - run: cargo nextest run --workspace --no-default-features --locked --no-tests=pass
+      - run: cargo test --workspace --no-default-features --doc --locked
+      - run: cargo doc --workspace --no-deps --all-features --locked
+        env:
+          RUSTDOCFLAGS: -D warnings
+      # A link to an item behind a feature must hold with the feature off.
+      - run: cargo doc --workspace --no-deps --locked
+        env:
+          RUSTDOCFLAGS: -D warnings
+      # The private items' docs link to each other too: a broken or redundant link there fails the build.
+      - run: cargo doc --workspace --no-deps --all-features --document-private-items --locked
+        env:
+          RUSTDOCFLAGS: -D warnings
+
+  # A crate is `no_std` (alloc comes with it) unless marked std only: build the crates for a target
+  # with no std, and for the browser.
+  targets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show
+      - run: cargo check --workspace --all-features --target wasm32-unknown-unknown --locked
+      # A crate that needs std says so in its manifest: `[package.metadata.tutti] std-only = true`.
+      - run: |
+          for crate in $(cargo metadata --no-deps --format-version 1 --locked | jq -r '.packages[] | select(.publish != []) | select(.metadata.tutti["std-only"] != true) | .name'); do
+            cargo build -p "$crate" --target x86_64-unknown-none --locked
+          done
+
+  # Each dependency's declared lower bound is a version that builds: resolve every direct
+  # dependency to its minimum and check all targets.
+  min-versions:
+    runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: nightly
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install nightly --profile minimal
+      - run: cargo update -Zdirect-minimal-versions
+      - run: cargo check --workspace --all-features --all-targets
+
+  # The `rust-version` of Cargo.toml builds: install exactly that toolchain and check everything.
+  # Lower the number only after this job passes at the lower one (the upstream crates name their
+  # own minimum, which bounds this one).
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          msrv=$(cargo metadata --no-deps --format-version 1 | jq -r '[.packages[].rust_version] | unique | .[0] // "1.100"')
+          echo "RUSTUP_TOOLCHAIN=$msrv" >> "$GITHUB_ENV"
+          rustup toolchain install "$msrv" --profile minimal
+      - run: cargo check --workspace --all-features --all-targets --locked
+
+  # What each published crate holds: the files it names exist, and nothing of the development
+  # tree (tests, benches, workflows, the CI configuration) goes with it.
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show
+      # crates.io takes at most five keywords of at most 20 characters each; a publish with more is
+      # refused after the crates before it have gone out.
+      - run: |
+          bad=$(cargo metadata --no-deps --format-version 1 --locked | jq -r '.packages[] | select(.publish != []) | select((.keywords | length > 5) or (.keywords | any(length > 20))) | .name')
+          test -z "$bad" || { echo "too many or too long keywords: $bad"; exit 1; }
+      # Every crate of an upstream repository takes one revision, or its types do not unify.
+      - run: |
+          for repo in tutti-units tutti-buffers tutti-graph tutti-dsp; do
+            revs=$(grep -E "^[a-z_-]+ = \{ git = \"https://github.com/tutti-audio/$repo\"" Cargo.toml | grep -o 'rev = "[0-9a-f]*"' | sort -u | wc -l)
+            test "$revs" = 1 || { echo "the crates of $repo need exactly one rev, found $revs"; exit 1; }
+          done
+      - run: |
+          for dir in crates/*; do
+            [ -d "$dir" ] || continue
+            crate=$(basename "$dir")
+            files=$(cargo package -p "$crate" --list --locked)
+            for required in Cargo.toml README.md LICENSE-MIT LICENSE-APACHE src/lib.rs; do
+              echo "$files" | grep -qx "$required" || { echo "missing from the $crate package: $required"; exit 1; }
+            done
+            if echo "$files" | grep -E '^(tests|benches|\.github)/|^(deny\.toml|release-plz\.toml|rust-toolchain\.toml)$'; then
+              echo "development files in the $crate package"; exit 1
+            fi
+          done
+      # Builds the packaged crates the way crates.io would. The upstream crates are git
+      # dependencies until they are on crates.io, and `cargo package` resolves them there, so this
+      # step fails until they are: it is reported and does not fail the job.
+      - run: cargo package --workspace --locked
+        continue-on-error: true
+
+  # Licences, advisories, bans and sources of the dependency tree, from deny.toml.
+  deny:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # The binary, not the Docker action: the action pulls its image from Docker Hub, which
+      # refuses the runners at times. Same deny.toml, same version as a local `cargo deny`.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny@0.20.2
+      - run: cargo deny check
+
+  # The two books build with no warning, and every test the reference names exists. Needs no
+  # Rust build.
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: mdbook@0.5.3
+      - run: mdbook build docs/reference
+      - run: mdbook build docs/dev-guide
+      - run: bash docs/check-tests.sh
+
+  # The one job a branch rule requires: it fails when any job above did not succeed.
+  result:
+    name: CI result
+    if: always()
+    needs: [check, targets, min-versions, msrv, package, deny, docs]
+    runs-on: ubuntu-latest
+    steps:
+      # A failed or cancelled job does not count as passed.
+      - run: |
+          for result in "${{ needs.check.result }}" "${{ needs.targets.result }}" "${{ needs.min-versions.result }}" "${{ needs.msrv.result }}" "${{ needs.package.result }}" "${{ needs.deny.result }}" "${{ needs.docs.result }}"; do
+            case "$result" in success) ;; *) echo "a job ended $result"; exit 1;; esac
+          done

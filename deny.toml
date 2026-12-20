@@ -1,0 +1,45 @@
+# cargo-deny: what the crates' dependency tree may hold. CI runs `cargo deny check`.
+
+[graph]
+# The crates' own features, and the dev-dependencies (assert_no_alloc) a build of their tests pulls in.
+all-features = true
+
+[advisories]
+# A yanked or unmaintained crate in the tree is an advisory like a vulnerability.
+yanked = "deny"
+unmaintained = "workspace"
+
+[licenses]
+# The crates are MIT OR Apache-2.0; their dependencies' licences are permissive ones that
+# combine with them.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Unicode-3.0",
+    "Zlib",
+    "BSD-1-Clause",
+]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# A path dependency of the same repository has no version to pin.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# The units, the buffers, the MIDI spec types, the runtime crates, the denormal control, the graph
+# and the DSP come from the tutti-audio organisation's repositories, pinned by revision in
+# Cargo.toml, until they are on crates.io.
+allow-git = [
+    "https://github.com/tutti-audio/tutti-units",
+    "https://github.com/tutti-audio/tutti-buffers",
+    "https://github.com/tutti-audio/tutti-midi-spec",
+    "https://github.com/tutti-audio/tutti-rt",
+    "https://github.com/tutti-audio/flush-denormals",
+    "https://github.com/tutti-audio/tutti-graph",
+    "https://github.com/tutti-audio/tutti-dsp",
+]

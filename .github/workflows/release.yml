@@ -1,0 +1,67 @@
+name: release
+
+# Runs only on a commit of main that the `ci` workflow passed (the `conclusion` check below), or by
+# hand. `workflow_run` always runs the workflow file of the default branch, and the steps check out
+# the exact commit CI ran on, so a later push cannot slip in between.
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # Publishes every crate whose version on main is not on crates.io yet, tags it
+  # `<crate>-v<version>` and opens its GitHub release.
+  # Needs the repository secret CARGO_REGISTRY_TOKEN.
+  release:
+    # Waits until RELEASE_ENABLED is set.
+    if: ${{ vars.RELEASE_ENABLED == 'true' && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release-plz
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - run: rustup show
+      - uses: release-plz/action@v0.5
+        with:
+          command: release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+  # Opens or updates the release PR: the version bump and changelog of each crate that changed.
+  # Needs the repository secret RELEASE_PLZ_TOKEN, a personal access token or GitHub App token with
+  # contents and pull-requests write: a pull request opened with GITHUB_TOKEN triggers no workflow, so
+  # the required `CI result` check would never run on it.
+  release-pr:
+    if: ${{ vars.RELEASE_ENABLED == 'true' && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    concurrency:
+      group: release-plz-pr
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - run: rustup show
+      - uses: release-plz/action@v0.5
+        with:
+          command: release-pr
+        env:
+          GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
