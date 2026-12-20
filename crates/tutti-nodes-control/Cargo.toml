@@ -3,20 +3,33 @@ name = "tutti-nodes-control"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "How a control input moves a control of a tutti node: the offset, in the control's own unit, that an audio-rate control input adds to the value an app wrote"
+description = "How a control input moves a control of a tutti node: a control of a tutti node: a cell an app writes, the control input that moves it, the range it stays in, the grid it is read on and the values the design was last made for"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
-keywords = ["audio", "dsp", "node", "modulation", "no_std"]
-categories = ["multimedia::audio", "no-std"]
+keywords = ["audio", "dsp", "node", "modulation", "control"]
+categories = ["multimedia::audio"]
 exclude.workspace = true
+
+[package.metadata.tutti]
+# `tutti-graph-node` needs std (`PrepareError::Failed` boxes a `std::error::Error`).
+std-only = true
 
 [lints]
 workspace = true
 
 [dependencies]
-# `Real`, the float math (`exp2`, `powf`) of an offset, which keeps the crate `no_std`.
+# `AudioInput`, `AudioInputs` and `Declaration`: the control input a control declares and reads.
+tutti-graph-node.workspace = true
+# `Real`, the float math (`exp2`, `powf`) of an offset, `Quantity`, `Frame` and `Samples`.
 tutti-units.workspace = true
+# `Param`, the cell of a control.
+tutti-param.workspace = true
+# `ChannelMap`, `Float`, `Block` and the views a grid cell runs over.
+tutti-buffers.workspace = true
+
+[dev-dependencies]
+tutti-graph-node = { workspace = true, features = ["testing"] }
 
 [[test]]
 name = "offset"

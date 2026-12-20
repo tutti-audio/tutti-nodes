@@ -1,14 +1,20 @@
 #![doc = include_str!("../README.md")]
 #![forbid(unsafe_code)]
-#![no_std]
+
+mod aimed;
+mod control;
+mod grid;
+
+pub use aimed::Aimed;
+pub use control::Control;
+pub use grid::{Grid, GridCell, run_range};
 
 use tutti_units::Real;
 
 /// How a control input moves a control: the value read off the input is an offset in the control's
 /// own unit, applied to the value the app wrote.
 ///
-/// A node reads its control's cell (a `tutti_param::Param`) and its control input, and passes both
-/// to [`apply`](Self::apply). An unwired input reads silence, which is the offset 0, and every
+/// A [`Control`] applies it for a node. An unwired input reads silence, which is the offset 0, and every
 /// variant maps the offset 0 to the value itself, so a node never needs to know whether anything
 /// is wired.
 ///

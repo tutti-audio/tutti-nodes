@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #![no_std]
 
-use tutti_units::{Samples, Tail};
+use tutti_units::{Db, Samples, Tail};
 
 /// Counts the frames an input has been silent against a node's tail, and says when the node has
 /// rung out.
@@ -55,5 +55,74 @@ impl RingOut {
             Tail::Finite(tail) => self.silent >= tail.get(),
             Tail::Unbounded | Tail::Unknown => false,
         }
+    }
+}
+
+/// The idle rule of a node: counts the frames its inputs have been silent against its tail, says
+/// when to report idle, clears the node's state in that call, and says when the next call is the
+/// first after a report.
+///
+/// A node whose output rings after its input stops calls [`resumed`](Self::resumed) once at the
+/// start of a block, and [`rest`](Self::rest) once at its end. Honouring a report and dropping it
+/// then give the same bits: `rest` takes the clearing of the state as an argument, so a report
+/// never leaves a state behind, and `resumed` is `true` for the call that follows a report, which
+/// jumps the node's smoothing to its controls' values, as the calls the renderer skipped would
+/// have let it finish.
+///
+/// ```
+/// use tutti_nodes_idle::Idle;
+/// use tutti_units::{Samples, Tail};
+///
+/// let mut idle = Idle::new(Tail::None);
+/// let mut cleared = false;
+/// assert!(!idle.resumed());
+/// assert!(idle.rest(true, Samples::new(64), || cleared = true));
+/// assert!(cleared);
+/// assert!(idle.resumed());
+/// assert!(!idle.resumed());
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Idle {
+    ring: RingOut,
+    reported: bool,
+}
+
+impl Idle {
+    /// How far down a ring-out is followed before a node reports idle: 120 dB, below the
+    /// resolution of an `f32` sample of full scale, so that the report cuts nothing a listener or
+    /// a downstream node could tell from silence. A node asks its dsp type for the tail to it.
+    pub const FLOOR: Db = Db::new(-120.0);
+
+    /// A rule that has not reported, against `tail`.
+    #[must_use]
+    pub const fn new(tail: Tail) -> Self {
+        Self {
+            ring: RingOut::new(tail),
+            reported: false,
+        }
+    }
+
+    /// Measures the count against `tail` from now on, for a node whose tail follows its controls.
+    /// The count is kept.
+    pub const fn set_tail(&mut self, tail: Tail) {
+        self.ring.set_tail(tail);
+    }
+
+    /// Whether the last call reported idle, so this one is the first after a skip; it answers
+    /// `true` once per report.
+    pub const fn resumed(&mut self) -> bool {
+        core::mem::replace(&mut self.reported, false)
+    }
+
+    /// Counts a block of `frames` frames that was `quiet` (the signal and every control input
+    /// silent) and returns whether the node reports idle. When it does it has called `clear`
+    /// first, and the node reports on its `Io`.
+    pub fn rest(&mut self, quiet: bool, frames: Samples, clear: impl FnOnce()) -> bool {
+        let rung_out = self.ring.after(quiet, frames);
+        if rung_out {
+            clear();
+            self.reported = true;
+        }
+        rung_out
     }
 }
