@@ -1,0 +1,195 @@
+//! What a check feeds a node: the node, the shape of its inputs and the blocks of a script.
+
+use std::fmt;
+use tutti_buffers::{Float, PlanesMut};
+use tutti_graph_node::{AudioInput, AudioOutput, Declaration, Node};
+
+/// A node under test, with the hook that moves its controls between blocks.
+pub struct Instance<F: Float> {
+    pub(crate) node: Box<dyn Node<F>>,
+    pub(crate) tweak: Box<dyn FnMut(usize)>,
+}
+
+impl<F: Float> fmt::Debug for Instance<F> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Instance").finish_non_exhaustive()
+    }
+}
+
+impl<F: Float> Instance<F> {
+    /// A node whose controls stay where its constructor put them.
+    pub fn new(node: impl Node<F> + 'static) -> Self {
+        Self {
+            node: Box::new(node),
+            tweak: Box::new(|_| {}),
+        }
+    }
+
+    /// Calls `tweak` with the index of the block before each block of a run, so a check also runs
+    /// a node whose cells move: `tweak` writes the cells the node's controls handle holds.
+    #[must_use]
+    pub fn with_tweak(mut self, tweak: impl FnMut(usize) + 'static) -> Self {
+        self.tweak = Box::new(tweak);
+        self
+    }
+}
+
+/// The audio inputs of a node: `signals` ports of any width, then `controls` mono control inputs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shape {
+    /// The audio input ports that carry sound.
+    pub signals: usize,
+    /// The mono control inputs that follow them.
+    pub controls: usize,
+}
+
+/// What an input reads over a block.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Source {
+    /// Exact zeros, flagged silent where a driver flags.
+    Silence,
+    /// Noise in `-amplitude..amplitude`, the same for the same port, channel and frame.
+    Noise(f64),
+    /// One value in every sample, a NaN or an infinity for a block of non-finite input.
+    Constant(f64),
+    /// A 1.0 at this frame of the run (counted from the first block) and zeros elsewhere.
+    Impulse(u64),
+}
+
+impl Source {
+    /// The sample of `port`, `channel` at the `frame` of the run.
+    pub(crate) fn at(self, port: usize, channel: usize, frame: u64) -> f64 {
+        match self {
+            Self::Silence => 0.0,
+            Self::Noise(amplitude) => {
+                let key = frame
+                    ^ ((port as u64) << 56)
+                    ^ ((channel as u64) << 48)
+                    ^ 0x9E37_79B9_7F4A_7C15;
+                amplitude * (2.0 * unit_interval(splitmix(key)) - 1.0)
+            }
+            Self::Constant(value) => value,
+            Self::Impulse(at) => f64::from(frame == at),
+        }
+    }
+}
+
+/// One block of a script.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Step {
+    /// The frames of the block.
+    pub frames: usize,
+    /// What every signal input reads.
+    pub signal: Source,
+    /// What every control input reads.
+    pub control: Source,
+}
+
+/// A run of blocks of every length from one frame to the largest block, with noise on the signal
+/// inputs and the control inputs at `control`.
+#[must_use]
+pub fn standard_script(max_block: usize, control: Source) -> Vec<Step> {
+    let lengths = [
+        max_block,
+        1,
+        17.min(max_block),
+        (max_block / 2).max(1),
+        64.min(max_block),
+        3.min(max_block),
+        max_block,
+        max_block,
+        7.min(max_block),
+        max_block,
+    ];
+    lengths
+        .into_iter()
+        .map(|frames| Step {
+            frames,
+            signal: Source::Noise(0.5),
+            control,
+        })
+        .collect()
+}
+
+/// The ports of a declaration, split by the shape.
+pub(crate) struct Wiring {
+    pub(crate) signals: Vec<AudioInput>,
+    pub(crate) controls: Vec<AudioInput>,
+    pub(crate) outputs: Vec<AudioOutput>,
+}
+
+impl Wiring {
+    /// The ports of `declaration`; panics when it does not fit `shape` or has a port the checks
+    /// do not drive.
+    pub(crate) fn of(declaration: &Declaration, shape: Shape) -> Self {
+        assert!(
+            declaration.audio_in_place().is_empty()
+                && declaration.event_inputs().is_empty()
+                && declaration.event_outputs().is_empty()
+                && declaration.event_in_place().is_empty(),
+            "the contract drives audio inputs and outputs only",
+        );
+        let inputs: Vec<_> = declaration.audio_inputs().iter().collect();
+        assert_eq!(
+            inputs.len(),
+            shape.signals + shape.controls,
+            "the node declares {} audio inputs, the shape names {} signals and {} controls",
+            inputs.len(),
+            shape.signals,
+            shape.controls,
+        );
+        let (signals, controls) = inputs.split_at(shape.signals);
+        for (port, map) in controls {
+            assert_eq!(
+                map.channels().count(),
+                1,
+                "control input {port:?} is not mono",
+            );
+        }
+        Self {
+            signals: signals.iter().map(|&(port, _)| port).collect(),
+            controls: controls.iter().map(|&(port, _)| port).collect(),
+            outputs: declaration
+                .audio_outputs()
+                .iter()
+                .map(|(port, _)| port)
+                .collect(),
+        }
+    }
+
+    /// Every input in declaration order with whether it is a control.
+    pub(crate) fn inputs(&self) -> impl Iterator<Item = (AudioInput, bool)> + '_ {
+        self.signals
+            .iter()
+            .map(|&port| (port, false))
+            .chain(self.controls.iter().map(|&port| (port, true)))
+    }
+}
+
+/// Writes `frames` frames of `source` into `planes`, from the `frame0`th frame of the run.
+pub(crate) fn fill<F: Float>(
+    planes: &mut PlanesMut<'_, F>,
+    source: Source,
+    port: usize,
+    frame0: u64,
+    frames: usize,
+) {
+    for channel in 0..planes.channels().count() {
+        let plane = planes.plane_mut(channel);
+        for (at, sample) in plane.iter_mut().take(frames).enumerate() {
+            *sample = F::from_design(source.at(port, channel, frame0 + at as u64));
+        }
+    }
+}
+
+fn splitmix(mut x: u64) -> u64 {
+    x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^ (x >> 31)
+}
+
+/// The top 53 bits of `x` as a number in `0..1`.
+fn unit_interval(x: u64) -> f64 {
+    (x >> 11) as f64 / (1u64 << 53) as f64
+}

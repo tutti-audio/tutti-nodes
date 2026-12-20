@@ -1,0 +1,30 @@
+[package]
+name = "tutti-nodes-contract"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "The checks every tutti node passes, built on the node rig of tutti-graph-node"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+tutti-units.workspace = true
+tutti-buffers.workspace = true
+# `NodeRig`, which runs a node the way the renderer does, and the `Io` and `PortViews` it is built on.
+tutti-graph-node = { workspace = true, features = ["testing"] }
+# The renderer runs every node under it, so a check does too.
+flush-denormals.workspace = true
+# The allocation gate: the test binary of a node installs `AllocDisabler`.
+assert_no_alloc.workspace = true
+
+[[test]]
+name = "checks"
+path = "tests/checks/main.rs"
+
+[[test]]
+name = "alloc"
+path = "tests/alloc/main.rs"
