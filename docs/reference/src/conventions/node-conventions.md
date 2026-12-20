@@ -520,4 +520,41 @@ processing latency and is declared (N12).
 `bands_with_no_reduction_and_no_makeup_sum_to_an_all_pass`; `a_fixed_cutoff_has_the_gain_of_its_response_at_the_cutoff`;
 `a_full_scale_level_moves_the_cutoff_by_the_depth`.
 
+## 1.12 Taps
+
+<a id="n38"></a>**N38.** A node that is one end of a ring (a tap, and the nodes of the framework that feed or drain one) shall never report
+idle. A tap that was skipped leaves a hole in a recording that nothing in the ring marks, and nothing in a ring can wake a node
+the renderer skips; a node that sends into a ring that is read elsewhere would starve its return. Its documentation says so.
+
+*Test* (`tutti-nodes-tap`): `a_tap_never_reports_idle_so_silence_is_recorded_at_its_frames`;
+`an_event_tap_is_called_every_block_even_with_no_event`.
+
+<a id="n39"></a>**N39.** An audio tap shall copy every frame of every block it is called for into its ring with the output frame
+the frame comes out at (`Io::output_frame`), and a read shall give the frames back bit for bit in order, whatever the block
+lengths, with the output frame of the first frame of the span. A read never crosses a gap: where the frames written do not
+continue the frames before (a loss, or a jump of the output frame), the span ends and the next read starts the next one.
+
+*Test* (`tutti-nodes-tap`): `the_frames_read_are_the_frames_written_bit_for_bit_with_their_stamps_f32`;
+`the_frames_read_are_the_frames_written_bit_for_bit_with_their_stamps_f64`;
+`a_read_into_a_short_buffer_takes_the_span_in_pieces_without_a_gap`;
+`a_jump_of_the_output_frame_starts_a_span_and_a_jump_forward_is_a_gap`.
+
+<a id="n40"></a>**N40.** A tap whose ring is full shall refuse the newest: of a block that does not fit, the frames from the first
+that does not fit to the last of the block are lost (a ring with no room loses the whole block), and of the events of a block the
+first that does not fit and every one after it. Every lost frame or event is added to `Losses::lost` of a cumulative counter
+that a read never resets, and the next span the reader gets reports the gap of exactly the frames lost. A block whose span the
+ring has no room to note is lost whole and counted the same. Nothing is allocated or waited on for any of it.
+
+*Test* (`tutti-nodes-tap`): `a_full_ring_loses_exactly_the_newest_frames_and_counts_them`;
+`a_block_into_a_full_ring_is_lost_whole_and_counted`; `a_gap_appears_exactly_where_frames_were_lost`;
+`a_span_the_mark_ring_cannot_note_is_lost_whole_and_counted`; `a_full_ring_loses_exactly_the_newest_events_and_counts_them`;
+`the_contract_finds_no_allocation_in_process_with_a_ring_that_fills`.
+
+<a id="n41"></a>**N41.** An event tap shall give each event with the output frame of its offset (the block's output frame and the
+event's offset in the block), in order. A read answers `Starved` while the ring is empty and the tap is there and `Ended` once
+the tap is gone and the ring is empty; it never waits.
+
+*Test* (`tutti-nodes-tap`): `events_come_out_with_the_output_frame_of_their_offset`;
+`a_read_answers_starved_until_the_tap_is_gone_and_ended_after`.
+
 [R13 and R17 of the graph reference]: https://github.com/tutti-audio/tutti-graph/blob/main/docs/reference/src/requirements/nodes-wires.md
