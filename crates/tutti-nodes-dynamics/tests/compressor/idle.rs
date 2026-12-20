@@ -2,9 +2,9 @@
 
 use crate::support::{OWN, SIDE_CHAIN, compressor};
 use tutti_graph_node::RenderConfig;
-use tutti_nodes_contract::{Instance, Source, Step, render_honouring_idle};
+use tutti_nodes_contract::{Instance, Source, Step, idle_is_honest, render_honouring_idle};
 use tutti_nodes_dynamics::Key;
-use tutti_units::Seconds;
+use tutti_units::{Db, Seconds};
 
 const BLOCK: usize = 64;
 
@@ -107,4 +107,27 @@ fn a_compressor_never_reports_idle_while_its_signal_has_sound() {
     let rendered =
         render_honouring_idle(Instance::new(node), OWN, RenderConfig::default(), &all_loud);
     assert_eq!((rendered.skipped, rendered.reported), (0, 0));
+}
+
+#[test]
+fn a_makeup_written_while_the_compressor_is_skipped_is_heard_in_full_from_the_first_call_after_it()
+{
+    // A release of 5 ms rings out in about 52 blocks of 64, so the compressor is skipped from block
+    // 55 on. The makeup is written at block 60, and the sound returns at block 83, well after the
+    // ramp of 5 ms the calls the renderer skipped would have finished.
+    let make = || {
+        let (node, controls) = compressor::<f32>(Key::Own);
+        controls.release.store(Seconds::new(0.005));
+        Instance::new(node).with_tweak(move |block| {
+            if block == 60 {
+                controls.makeup.store(Db::new(6.0));
+            }
+        })
+    };
+    let step = |signal| Step::new(BLOCK, signal, Source::Silence);
+    let mut script = vec![step(Source::Noise(0.5)); 3];
+    script.extend(vec![step(Source::Silence); 80]);
+    script.extend(vec![step(Source::Noise(0.5)); 3]);
+    let summary = idle_is_honest(make, OWN, RenderConfig::default(), &script);
+    assert!(summary.skipped > 20, "{} blocks skipped", summary.skipped);
 }
