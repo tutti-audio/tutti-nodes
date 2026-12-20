@@ -1,21 +1,16 @@
 //! The Linkwitz-Riley crossover node: one signal in, one output for each band.
 
-use crate::design::{GRID, MIN_CUTOFF, cutoff_range};
+use crate::design::{GRID, cutoff_range};
 use core::fmt;
 use core::marker::PhantomData;
 use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, PlanesBuf};
-use tutti_dsp_recursive_design::{Crossover as Dsp, CrossoverDesign, CrossoverError, MAX_SPLITS};
-use tutti_dsp_section::Section;
+use tutti_dsp_lti::Lti;
+use tutti_dsp_recursive_design::{Crossover as Dsp, CrossoverDesign, MAX_SPLITS};
 use tutti_graph_node::{AudioInput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
 use tutti_nodes_control::{Aimed, Control, Grid, Offset};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Hz, SampleRate, Samples, Tail};
-
-/// The most sections of one band: a band of five splits has two high-pass sections for each
-/// earlier split, two low-pass sections of its own and an all-pass section for each later one,
-/// and the dsp holds at most this many sections of any cascade.
-const SECTIONS: usize = 32;
 
 /// How much higher than the split before it a split reads at least: 1 percent.
 const SPACING: f64 = 1.01;
@@ -92,7 +87,7 @@ impl core::error::Error for SplitCountError {}
 /// # Latency, tail and idle
 ///
 /// The latency is none. With the signal and every control input silent for the longest tail of the
-/// bands, to 120 dB down (the tail of each band's sections), the node reports idle and clears the
+/// bands, to 120 dB down (`CrossoverDesign`'s tail, read from the poles of each band's sections), the node reports idle and clears the
 /// states in that call. The bands are written through a scratch buffer of the largest block that
 /// the node allocates when it is prepared.
 ///
@@ -176,16 +171,12 @@ impl<F: Float> Node<F> for Crossover<F> {
         let width = self.map.channels();
         let aim = CrossoverAim { splits, rate };
         let values = aim.values();
-        let initial = aim
-            .design(values)
-            .map_or_else(|| aim.fallback(), Ok)
-            .map_err(|error| PrepareError::Failed(Box::new(error)))?;
+        let initial = aim.design(values);
         let channels = ChannelCount::clamped(width.count() * bands);
         let crossover = Dsp::new(width, initial, Samples::new(GRID), Samples::new(GRID))
             .map_err(|error| PrepareError::Failed(Box::new(error)))?;
         let processor = CrossoverProcessor {
             aimed: Aimed::new(values),
-            tail: None,
             target: initial,
             scratch: PlanesBuf::zero(channels, Samples::new(config.max_block().get())),
             crossover,
@@ -225,8 +216,8 @@ impl CrossoverAim {
     }
 
     /// The design of the splits `values`, each at least [`SPACING`] above the one before it and
-    /// all below the top of the range, or `None` when the dsp refuses it.
-    fn design(&self, values: [f64; MAX_SPLITS]) -> Option<CrossoverDesign> {
+    /// all below the top of the range, through the dsp's clamped design.
+    fn design(&self, values: [f64; MAX_SPLITS]) -> CrossoverDesign {
         let count = self.splits.len();
         let top = *cutoff_range(self.rate).end();
         let mut splits = [Hz::new(0.0); MAX_SPLITS];
@@ -242,29 +233,7 @@ impl CrossoverAim {
             *split = Hz::new(ceiling);
             ceiling /= SPACING;
         }
-        CrossoverDesign::new(&splits[..count], self.rate).ok()
-    }
-
-    /// The design of splits each [`SPACING`] above the one before it from the lowest cutoff, for a
-    /// crossover whose controls the dsp refused at the start.
-    fn fallback(&self) -> Result<CrossoverDesign, CrossoverError> {
-        let mut splits = [Hz::new(0.0); MAX_SPLITS];
-        let mut at = MIN_CUTOFF.get();
-        for split in &mut splits[..self.splits.len()] {
-            at *= SPACING;
-            *split = Hz::new(at);
-        }
-        CrossoverDesign::new(&splits[..self.splits.len()], self.rate)
-    }
-
-    /// The longest tail of the bands of `design`, to [`Idle::FLOOR`].
-    fn tail<F: Float>(design: &CrossoverDesign) -> Tail {
-        (0..design.bands()).fold(Tail::None, |tail, band| {
-            let sections = design
-                .band(band)
-                .and_then(|sos| sos.svf::<F, SECTIONS>().ok());
-            tail.max(sections.map_or(Tail::Unknown, |series| series.tail(Idle::FLOOR)))
-        })
+        CrossoverDesign::clamped(splits[0], &splits[1..count], self.rate)
     }
 }
 
@@ -272,9 +241,8 @@ struct CrossoverProcessor<F: Float> {
     crossover: Dsp<F>,
     aim: CrossoverAim,
     aimed: Aimed<MAX_SPLITS>,
-    /// The design the crossover is moving to, and its tail once asked for.
+    /// The design the crossover is moving to.
     target: CrossoverDesign,
-    tail: Option<Tail>,
     scratch: PlanesBuf<F>,
     idle: Idle,
     signal: AudioInput,
@@ -283,9 +251,9 @@ struct CrossoverProcessor<F: Float> {
 
 impl<F: Float> CrossoverProcessor<F> {
     fn retarget(&mut self, design: CrossoverDesign) {
+        // The band count of every design is the one the crossover was built with.
         if self.crossover.retarget(design).is_ok() {
             self.target = design;
-            self.tail = None;
         }
     }
 }
@@ -307,18 +275,14 @@ impl<F: Float> Processor<F> for CrossoverProcessor<F> {
                     // crossover is at the design of the cells' values, and what the controls read
                     // at this frame moves it from there.
                     let rest = self.aim.values();
-                    if let Some(design) = self.aim.design(rest) {
-                        self.retarget(design);
-                        self.crossover.jump_to_target();
-                    }
+                    self.retarget(self.aim.design(rest));
+                    self.crossover.jump_to_target();
                     self.aimed = Aimed::new(rest);
                 }
                 if cell.on_grid {
                     let values = self.aim.at(&inputs, start);
-                    if self.aimed.moved(values)
-                        && let Some(design) = self.aim.design(values)
-                    {
-                        self.retarget(design);
+                    if self.aimed.moved(values) {
+                        self.retarget(self.aim.design(values));
                     }
                 }
                 let range = cell.range;
@@ -344,10 +308,7 @@ impl<F: Float> Processor<F> for CrossoverProcessor<F> {
             }
         }
         if quiet {
-            let tail = *self
-                .tail
-                .get_or_insert_with(|| CrossoverAim::tail::<F>(&self.target));
-            self.idle.set_tail(tail);
+            self.idle.set_tail(self.target.tail(Idle::FLOOR));
         }
         if self.idle.rest(quiet, frames, || self.crossover.reset()) {
             io.report_idle();

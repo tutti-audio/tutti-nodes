@@ -116,13 +116,13 @@ impl<F: Float> Circuit<F> for DiodeCircuit {
         resonance: Resonance,
         drive: Drive,
         rate: SampleRate,
-    ) -> Option<DiodeLadderCoefficients<F>> {
+    ) -> DiodeLadderCoefficients<F> {
         let controls = DiodeLadderControls {
             cutoff,
             resonance,
             drive,
             saturation: self.saturation,
         };
-        DiodeLadderCoefficients::new(&controls, rate).ok()
+        DiodeLadderCoefficients::new_clamped(&controls, rate)
     }
 }

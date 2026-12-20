@@ -71,13 +71,14 @@ up to `MAX_THRESHOLD`; the oscillator's amplitude is at most 1 000 000. The clam
 keeps what was written. A value above the top shall play at the top, not at the last value that worked. A dsp design the
 node makes from values in range shall be a clamped constructor (`Svf::lowpass_clamped`, `CompressorCurve::clamped`,
 `Dynamics::retarget_clamped`), so that the node has no error branch to carry. A control whose range depends on another control
-(the crossover's splits, each above the one before it) shall be moved into its range by the node as well, so that the dsp is
-never given a value it refuses: a split at or below the one before it is read as 1 percent above it, and splits that would pass
-the top of the range are read just under it. A cutoff, centre or corner control of the filter crate shares the one floor, 20 Hz.
+(the crossover's splits, each above the one before it) shall be moved into its range as well: the filter crossover reads a split at
+or below the one before it as 1 percent above it, and splits that would pass the top of the range just under it, and the dsp's
+clamped design (`CrossoverDesign::clamped`) does the rest. A cutoff, centre or corner control of the filter crate shares the one
+floor, 20 Hz, which narrows the dsp's 1 Hz on purpose; its drive controls take the dsp's range, `MIN_DRIVE` up to `MAX_DRIVE`.
 
 *Test* (`tutti-nodes-filter`): `a_cutoff_below_the_lowest_reads_as_the_lowest`; `a_cutoff_above_the_highest_reads_as_the_highest_not_as_the_last_design_that_worked`;
 `a_resonance_below_the_lowest_reads_as_the_lowest`; `a_resonance_above_the_highest_reads_as_the_highest`; `a_cell_outside_the_range_is_clamped_where_the_filter_reads_it`;
-`a_split_at_or_below_the_one_before_it_reads_as_one_percent_above_it`; `splits_past_the_top_read_just_under_it`; `a_gain_above_the_highest_reads_as_the_highest`;
+`a_split_at_or_below_the_one_before_it_reads_as_one_percent_above_it`; `splits_past_the_top_read_just_under_it`; `a_drive_above_the_highest_reads_as_the_highest`; `a_gain_above_the_highest_reads_as_the_highest`;
 (`tutti-nodes-control`): `the_result_is_kept_inside_the_range`; `a_cell_outside_the_range_reads_as_the_nearest_end`;
 (`tutti-nodes-oscillator`): `an_amplitude_past_the_largest_reads_as_the_largest_and_stays_finite_at_f32`; `an_amplitude_input_cannot_take_the_gain_past_the_largest`;
 (`tutti-nodes-dynamics`): `a_makeup_past_the_largest_reads_as_the_largest`; `a_ratio_below_one_reads_as_one_and_cuts_nothing`; `a_cell_outside_the_range_is_clamped_where_the_compressor_reads_it`;
@@ -91,11 +92,11 @@ the silent frames against a `Tail` and says when. With `Tail::None` the first si
 or `Tail::Unknown` the node never reports. The tail shall be the dsp type's own answer to the floor `Idle::FLOOR` (120 dB
 down, below what an `f32` sample resolves): `Filter::tail` for the filter and `Dynamics::tail` for the compressor, asked
 again each silent block (`Idle::set_tail` ignores it once the node has reported), because the tail follows the design the controls aim at (N8 says what follows
-a report). A node shall not estimate the tail from a time constant of its own: where a dsp runner's own tail is too costly to
-ask on the audio thread (`Crossover::tail` runs the filter over the ring-out of every band), the node asks the tail of the
-sections the runner runs (`Section::tail`), once for each design. A dsp type that states its tail to 60 dB only (`TAIL_FLOOR`:
-`ModulatedDelay::tail`, `Phaser::tail`, `FrequencyShifter::tail`, `DiodeClipper::tail`) has the count doubled by `Idle::from_60_db`,
-which a geometric decay makes exact. The two exceptions are N35 and N36.
+a report). A node shall not estimate the tail from a time constant of its own, and shall not run a filter over a ring-out to find it on the
+audio thread: the tail it asks is the dsp type's answer at the floor `Idle::FLOOR`, which is read from the poles (the crossover design's
+`Lti::tail`, for the crossover and the multiband compressor) or is cheap by construction. A dsp type that states its tail to 60 dB only
+(`TAIL_FLOOR`: `ModulatedDelay::tail`, `Phaser::tail`, `FrequencyShifter::tail`, `DiodeClipper::tail`) has the count doubled by
+`Idle::from_60_db`, which a geometric decay makes exact. The exception is N35.
 
 *Test* (`tutti-nodes-idle`): `a_tail_of_100_frames_is_rung_out_on_the_second_silent_block_of_64`; `a_tail_is_rung_out_at_exactly_its_length`;
 `a_block_with_sound_starts_the_count_again`; `no_tail_is_rung_out_on_the_first_silent_block_and_not_on_a_block_with_sound`;
@@ -454,11 +455,18 @@ kind reports once its curve leaves silence alone, and says in its documentation 
 `a_leveller_that_cut_the_programme_never_reports_idle`;
 `a_leveller_whose_range_is_zero_is_skipped_once_its_window_has_emptied`.
 
-<a id="n36"></a>**N36.** A node shall not ask the dsp for a tail whose cost it cannot bound by a block. The tail of a multiband
-compressor runs its crossover's filter over the ring-out of every band, up to a second of work for each, so the node never reports idle
-and says so; the tail of the crossover's sections (`Section::tail`), asked once for each design, would let it report.
+<a id="n36"></a>**N36.** The crossover and the multiband compressor shall report idle by N7 with the tail of their crossover design to
+`Idle::FLOOR` (`CrossoverDesign`'s `Lti::tail`, read from the poles of each band's sections and never short), which the
+multiband takes together with its compressors' gains coming to rest (`Multiband::tail`). Both clear their states in the call that
+reports, and the first call after a skip takes every control to its cell's value at once. A split the cells hold out of order or
+out of range is moved into the crossover's range by the dsp's clamped design (`CrossoverDesign::clamped`, each split at least
+0.1 percent above the one before it and under 0.499 of the rate); the crossover node keeps its own spacing of 1 percent first.
 
-*Test* (`tutti-nodes-dynamics`): `the_multiband_never_reports_idle`.
+*Test* (`tutti-nodes-dynamics`): `the_multiband_is_skipped_once_its_crossover_and_gains_have_rung_out`;
+`a_multiband_never_reports_idle_while_a_signal_or_control_input_has_sound`; `a_split_below_the_one_before_it_is_read_just_above_it`;
+`a_split_past_the_top_is_read_just_under_it`; `a_count_of_splits_the_crossover_cannot_make_is_refused_when_the_node_is_prepared`;
+(`tutti-nodes-filter`): `the_output_is_the_dsp_crossovers_until_the_ring_out_is_over_and_exact_zero_after_it`;
+`the_idle_reports_are_honest_for_every_layout`.
 
 <a id="n37"></a>**N37.** The figures of the dynamics nodes shall be the static curves of their runners at a stated level, in the
 analytic form: the gain of a closed gate is its range; the gain of an expander `ratio - 1` dB for each dB under the threshold,

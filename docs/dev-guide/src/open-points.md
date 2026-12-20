@@ -42,15 +42,15 @@ a node; each is a change to the crate named.
   input moves at the dsp's slew and not at audio rate.
 - **`Sweep::vibrato` has no clamped form.** It refuses a swing or a rate of zero, so the vibrato's controls stop at 0.001 cents
   and 0.5 Hz instead of at zero, and the node keeps the previous sweep when the dsp refuses (which its ranges rule out).
-- **`EnvelopeFilter` and `Multiband` have no clamped form.** Every other dynamics runner has `retarget_clamped` and a clamped
-  curve; `EnvelopeFilter::retarget` and `Multiband::retarget` return a `Result`, and `CrossoverDesign::new` refuses splits that do
-  not increase or reach Nyquist. The nodes keep every value in the range the dsp accepts (`Svf::cutoff_range`, `MIN_Q`,
-  `MAX_Q`, the depth's `MAX_DEPTH`, the band controls clamped by `CompressorCurve::clamped` and `clamped_ballistics`), and keep
-  the previous controls (the envelope filter) or the previous splits (the multiband) when the dsp still refuses; splits an app
-  writes out of order therefore do nothing.
-- **`Multiband::tail` is too dear for a block.** It runs the crossover's filter over the ring-out of every band (up to a second
-  a band, as `Crossover::tail` says), so the node never reports idle. A tail from the poles of the sections (a closed form of
-  their spectral radius) on `CrossoverDesign` would let it report.
+- **`EnvelopeFilter` has no clamped form.** Every other dynamics runner has `retarget_clamped` and a clamped curve;
+  `EnvelopeFilter::retarget` returns a `Result`. The node keeps every value in the range the dsp accepts (`Svf::cutoff_range`,
+  `MIN_Q`, `MAX_Q`, the depth's `MAX_DEPTH`) and keeps the previous controls when the dsp still refuses.
+- **`Multiband::retarget`, `Crossover::retarget` and `Sos::svf` return a `Result` for what the node fixes.** The first two
+  refuse a design of another band count than the one they were built with, and the nodes make every design from the splits they
+  were built with, so it never happens; `Sos::svf::<F, N>` refuses a cascade of more than `N` sections, and each node picks `N`
+  for the largest cascade of its design (16 for a cut filter, 31 for the graphic bank, 1 for a bell and a tilt). The multiband
+  node drops the first result and the filter crate reads the second as the empty series when it is refused (`design::series`);
+  an infallible `retarget` and an `svf` over a const that the design bounds would remove both.
 - **`Dynamics::reset` and the runners' resets clear the gain to 0 dB.** A gain that rests elsewhere while the key is silent (an
   upward compressor or an upward band that lifts the level of silence, a leveller that cut the programme and a gate whose
   threshold is the level of silence) cannot be cleared to its rest, so those nodes never report idle (N35). A reset to the gain a
@@ -69,24 +69,10 @@ a node; each is a change to the crate named.
   same rule for a frame that is not finite, would let the compressor read them per frame too.
 - **The makeup ramp has one length.** `Dynamics` ramps the makeup over the `steps` it was built with, so a node cannot
   change the ramp with the block or the control rate.
-- **The cut, bell, tilt, graphic, EQ band, DC blocker, crossover and analog-circuit designs have no clamped form.** Each
-  returns a `Result` for a frequency outside `(0, Nyquist)` or a gain past `MAX_GAIN`, and the nodes move their controls
-  into the range first (20 Hz up to 0.499 of the rate, the gain range of the design), so the refusal cannot happen from a
-  control; the nodes still carry a `None` that keeps the design they have (or the identity at the start). A clamped
-  constructor beside each (`CutDesign::design_clamped`, `Svf::peaking_clamped` and the shelves, `FirstOrder::dc_blocker_clamped`,
-  `LadderCoefficients::new_clamped`) would remove the branch. The one refusal a control can reach is the matched bell's
-  `BellError::Narrow` (a low centre with a high Q and a large gain, poles closer to the unit circle than `MIN_DECAY`): the bell
-  keeps its design; a clamp that lowers the Q or the gain to what the design places accurately would play the value.
-- **`Crossover::tail` runs the filter over the ring-out of every band** (up to a second a band), so it cannot be asked on the
-  audio thread. The node asks the tail of each band's sections (`Sos::svf` and `Section::tail`), once for each design; a
-  `CrossoverDesign::tail` of the same closed form would do it without the node building the sections.
 - **`Sos::svf` and `Series` take their section count as a const.** A cut filter of a chosen family and order, whose order is a
   value of the app, runs as `Series<_, 16>` (the sections of a Linkwitz-Riley filter of order 32), and the graphic equalizer
   as `Series<_, 31>`; a smaller design pads the series with the identity, which costs nothing past the sections it has.
   A series whose capacity is a value of the node, without a const, would let one type serve every order.
-- **A `Param<Drive>` has no range.** `Drive` is any float; the filter crate limits its drive controls to 0 up to
-  `MAX_DRIVE` (16), which the dsp does not state.
-
 - **`TubeStage` does not rest at exactly 0.** The solve of the bias point leaves its output at about -1.29e-12 with a silent
   input, so a skipped call (+0.0) differs from a call on silence and the node never reports idle. A rest output of exactly
   zero (the residual subtracted, or the stage's rest solved to the float) would let it report once the coupling capacitor

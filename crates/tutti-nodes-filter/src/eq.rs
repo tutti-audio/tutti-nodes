@@ -44,8 +44,8 @@ pub(crate) trait Band<F: Float>: Send + 'static {
     /// The section the dsp `Filter` runs.
     type Design: Section<Sample = F, State: Send> + Send;
 
-    /// The design, or `None` when the dsp refuses it.
-    fn design(&self, frequency: Hz, q: Q, gain: Db, rate: SampleRate) -> Option<Self::Design>;
+    /// The design, with the centre, the quality factor and the gain moved into the dsp's ranges.
+    fn design(&self, frequency: Hz, q: Q, gain: Db, rate: SampleRate) -> Self::Design;
 }
 
 struct Voiced<B> {
@@ -59,7 +59,7 @@ impl<F: Float, B: Band<F>> Aim<F, 3> for Voiced<B> {
     type Design = B::Design;
     type Engine = Filter<B::Design>;
 
-    fn engine(&self, initial: Option<B::Design>, width: ChannelCount) -> Filter<B::Design> {
+    fn engine(&self, initial: B::Design, width: ChannelCount) -> Filter<B::Design> {
         section_engine(initial, width)
     }
 
@@ -79,7 +79,7 @@ impl<F: Float, B: Band<F>> Aim<F, 3> for Voiced<B> {
         [self.frequency.value(), self.q.value(), self.gain.value()]
     }
 
-    fn design(&self, values: [f64; 3], rate: SampleRate) -> Option<B::Design> {
+    fn design(&self, values: [f64; 3], rate: SampleRate) -> B::Design {
         self.band.design(
             Hz::new(values[0]),
             Q::clamped(values[1]),

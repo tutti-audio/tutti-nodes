@@ -14,7 +14,7 @@ use tutti_units::{Drive, Hz, Resonance, SampleRate};
 /// cells.
 ///
 /// The cutoff is clamped to [`MIN_CUTOFF`](crate::MIN_CUTOFF) up to 0.499 of the sample rate, the
-/// resonance to 0 up to 1 and the drive to 0 up to [`MAX_DRIVE`](crate::MAX_DRIVE), where the
+/// resonance to 0 up to 1 and the drive to [`MIN_DRIVE`](crate::MIN_DRIVE) (0) up to [`MAX_DRIVE`](crate::MAX_DRIVE) (1000, 60 dB), where the
 /// filter reads them, after the control input has moved them; a cell keeps what was written.
 #[derive(Clone, Debug)]
 pub struct AnalogControls {
@@ -43,14 +43,14 @@ pub(crate) trait Circuit<F: Float>: Send + 'static {
     /// The section the dsp `Filter` runs.
     type Design: Section<Sample = F, State: Send> + Send;
 
-    /// The design, or `None` when the dsp refuses it.
+    /// The design, with the cutoff and the drive moved into the dsp's ranges.
     fn design(
         &self,
         cutoff: Hz,
         resonance: Resonance,
         drive: Drive,
         rate: SampleRate,
-    ) -> Option<Self::Design>;
+    ) -> Self::Design;
 }
 
 struct Voiced<C> {
@@ -64,7 +64,7 @@ impl<F: Float, C: Circuit<F>> Aim<F, 3> for Voiced<C> {
     type Design = C::Design;
     type Engine = Filter<C::Design>;
 
-    fn engine(&self, initial: Option<C::Design>, width: ChannelCount) -> Filter<C::Design> {
+    fn engine(&self, initial: C::Design, width: ChannelCount) -> Filter<C::Design> {
         section_engine(initial, width)
     }
 
@@ -90,7 +90,7 @@ impl<F: Float, C: Circuit<F>> Aim<F, 3> for Voiced<C> {
         ]
     }
 
-    fn design(&self, values: [f64; 3], rate: SampleRate) -> Option<C::Design> {
+    fn design(&self, values: [f64; 3], rate: SampleRate) -> C::Design {
         self.circuit.design(
             Hz::new(values[0]),
             Resonance::clamped(values[1]),

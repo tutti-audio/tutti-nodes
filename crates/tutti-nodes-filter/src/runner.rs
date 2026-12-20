@@ -63,10 +63,9 @@ impl<F: Float, S: Section<Sample = F, State: Send> + Send> Engine<F> for Filter<
     }
 }
 
-/// The filter of `width` channels that starts at `initial`, or at the identity when the dsp refused
-/// the design of the controls' values.
-pub(crate) fn section_engine<S: Section>(initial: Option<S>, width: ChannelCount) -> Filter<S> {
-    Filter::new(width, initial.unwrap_or(S::IDENTITY), Samples::new(GRID))
+/// The filter of `width` channels that starts at `initial`.
+pub(crate) fn section_engine<S: Section>(initial: S, width: ChannelCount) -> Filter<S> {
+    Filter::new(width, initial, Samples::new(GRID))
 }
 
 /// What a node tells the [`Runner`] about its `N` controls and the engine they design.
@@ -77,9 +76,8 @@ pub(crate) trait Aim<F: Float, const N: usize>: Send + 'static {
     /// The dsp processor.
     type Engine: Engine<F, Design = Self::Design>;
 
-    /// The engine over `width` channels, at `initial` (`None` when the dsp refused the design of
-    /// the controls' values).
-    fn engine(&self, initial: Option<Self::Design>, width: ChannelCount) -> Self::Engine;
+    /// The engine over `width` channels, at the design of the controls' values `initial`.
+    fn engine(&self, initial: Self::Design, width: ChannelCount) -> Self::Engine;
 
     /// Whether every control input is silent in this block.
     fn is_silent(&self, inputs: &AudioInputs<'_, '_, F>) -> bool;
@@ -90,9 +88,8 @@ pub(crate) trait Aim<F: Float, const N: usize>: Send + 'static {
     /// The value of each control with its inputs silent.
     fn values(&self) -> [f64; N];
 
-    /// The design for `values`, or `None` when the dsp refuses them (the engine then keeps its
-    /// target).
-    fn design(&self, values: [f64; N], rate: SampleRate) -> Option<Self::Design>;
+    /// The design for `values`, which the dsp's clamped forms move into the ranges it takes.
+    fn design(&self, values: [f64; N], rate: SampleRate) -> Self::Design;
 }
 
 /// The processor of a node that is one signal input, its control inputs and one signal output
@@ -151,18 +148,14 @@ impl<F: Float, A: Aim<F, N>, const N: usize> Processor<F> for Runner<F, A, N> {
                     // engine is at the design of the cells' values, and what the controls read at
                     // this frame ramps from there.
                     let rest = self.aim.values();
-                    if let Some(design) = self.aim.design(rest, self.rate) {
-                        self.engine.retarget(design);
-                        self.engine.jump_to_target();
-                    }
+                    self.engine.retarget(self.aim.design(rest, self.rate));
+                    self.engine.jump_to_target();
                     self.aimed = Aimed::new(rest);
                 }
                 if cell.on_grid {
                     let values = self.aim.at(&inputs, start);
-                    if self.aimed.moved(values)
-                        && let Some(design) = self.aim.design(values, self.rate)
-                    {
-                        self.engine.retarget(design);
+                    if self.aimed.moved(values) {
+                        self.engine.retarget(self.aim.design(values, self.rate));
                     }
                 }
                 run_range(&input, &mut output, cell.range, |block| {

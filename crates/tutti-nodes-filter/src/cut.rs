@@ -1,6 +1,6 @@
 //! The cut filter node: a low-pass or a high-pass of a chosen family and order.
 
-use crate::design::cutoff_range;
+use crate::design::{cutoff_range, series};
 use crate::runner::{Aim, Runner, section_engine};
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
@@ -141,7 +141,7 @@ impl<F: Float> Aim<F, 1> for CutAim {
     type Design = Series<SvfCoefficients<F>, SECTIONS>;
     type Engine = Filter<Series<SvfCoefficients<F>, SECTIONS>>;
 
-    fn engine(&self, initial: Option<Self::Design>, width: ChannelCount) -> Self::Engine {
+    fn engine(&self, initial: Self::Design, width: ChannelCount) -> Self::Engine {
         section_engine(initial, width)
     }
 
@@ -157,8 +157,7 @@ impl<F: Float> Aim<F, 1> for CutAim {
         [self.cutoff.value()]
     }
 
-    fn design(&self, values: [f64; 1], rate: SampleRate) -> Option<Self::Design> {
-        let sos = self.design.design(Hz::new(values[0]), rate).ok()?;
-        sos.svf::<F, SECTIONS>().ok()
+    fn design(&self, values: [f64; 1], rate: SampleRate) -> Self::Design {
+        series(&self.design.design_clamped(Hz::new(values[0]), rate))
     }
 }

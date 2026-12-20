@@ -2,7 +2,9 @@
 
 use core::ops::RangeInclusive;
 use tutti_buffers::Float;
-use tutti_dsp_section::{Svf, SvfCoefficients};
+use tutti_dsp_analog_filter::{MAX_DRIVE, MIN_DRIVE};
+use tutti_dsp_recursive_design::Sos;
+use tutti_dsp_section::{Series, Svf, SvfCoefficients};
 use tutti_units::{Drive, Hz, Q, SampleRate};
 
 /// The frames between two retargets of the filter: the length of the dsp `Filter`'s ramp and the
@@ -13,18 +15,15 @@ pub const GRID: usize = 16;
 /// audible band. A cutoff control reads a value below it as this one.
 pub const MIN_CUTOFF: Hz = Hz::new(20.0);
 
-/// The most a drive control takes, 16 (24 dB into the saturators).
-pub const MAX_DRIVE: Drive = Drive::new(16.0);
-
 /// The range of a cutoff or centre control at `rate`: [`MIN_CUTOFF`] up to the highest the dsp's
 /// state-variable design takes, 0.499 of the rate.
 pub(crate) fn cutoff_range(rate: SampleRate) -> RangeInclusive<Hz> {
     MIN_CUTOFF..=Hz::new(Svf::<f64>::MAX_CUTOFF_OF_RATE * rate.get())
 }
 
-/// The range of a drive control: 0 up to [`MAX_DRIVE`].
+/// The range of a drive control: the dsp's [`MIN_DRIVE`] up to [`MAX_DRIVE`].
 pub(crate) fn drive_range() -> RangeInclusive<Drive> {
-    Drive::new(0.0)..=MAX_DRIVE
+    MIN_DRIVE..=MAX_DRIVE
 }
 
 /// What the filter passes, a response of the trapezoidal state-variable filter.
@@ -67,4 +66,11 @@ pub(crate) fn design<F: Float>(
         Response::AllPass => Svf::<F>::allpass_clamped(cutoff, q, rate),
     };
     SvfCoefficients::from(svf)
+}
+
+/// The state-variable sections of `sos` as a series of room for `N`. Every design of this crate
+/// has at most `N` sections by construction (a cut filter of the largest order is 16, the graphic
+/// bank 31, a bell or a tilt 1), so the series holds all of them.
+pub(crate) fn series<F: Float, const N: usize>(sos: &Sos) -> Series<SvfCoefficients<F>, N> {
+    sos.svf().unwrap_or_default()
 }

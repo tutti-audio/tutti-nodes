@@ -1,5 +1,6 @@
 //! The graphic equalizer node.
 
+use crate::design::series;
 use crate::runner::{Aim, Runner, section_engine};
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
@@ -141,7 +142,7 @@ impl<F: Float> Aim<F, MAX_BANDS> for GraphicAim {
     type Design = Series<SvfCoefficients<F>, MAX_BANDS>;
     type Engine = Filter<Series<SvfCoefficients<F>, MAX_BANDS>>;
 
-    fn engine(&self, initial: Option<Self::Design>, width: ChannelCount) -> Self::Engine {
+    fn engine(&self, initial: Self::Design, width: ChannelCount) -> Self::Engine {
         section_engine(initial, width)
     }
 
@@ -165,9 +166,12 @@ impl<F: Float> Aim<F, MAX_BANDS> for GraphicAim {
         values
     }
 
-    fn design(&self, values: [f64; MAX_BANDS], rate: SampleRate) -> Option<Self::Design> {
+    fn design(&self, values: [f64; MAX_BANDS], rate: SampleRate) -> Self::Design {
         let gains = values.map(Db::new);
-        let sos = self.bands.design(&gains[..self.bands.count()], rate).ok()?;
-        sos.svf::<F, MAX_BANDS>().ok()
+        series(
+            &self
+                .bands
+                .design_clamped(&gains[..self.bands.count()], rate),
+        )
     }
 }

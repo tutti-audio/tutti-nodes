@@ -141,3 +141,21 @@ entry on the final upstream shapes where it changes a bullet of it.
   has no rounding to a 1024th and no case for the two ends; a position between two 1024ths is read as it is.
 - **The feedback delay asks `Delay::tail(Idle::FLOOR)`.** The doubling of a 60 dB tail stays only for the dsp types that take no
   floor (`Idle::from_60_db`); the feedback delay has none.
+- **The filter family designs with the dsp's clamped forms and keeps no earlier design.** The ladder, the diode ladder, the
+  Sallen-Key filter, the cut filters, the bell, the tilt, the equalizer band, the graphic equalizer, the DC blocker and the crossover
+  take `new_clamped`, `design_clamped`, `Svf::*_clamped`, `dc_blocker_clamped` and `CrossoverDesign::clamped`, so the `Aim` of the
+  runner returns a design and the first design is the one of the cells' values. The multiband takes `CrossoverDesign::clamped` too,
+  so splits an app writes out of order are moved above each other and not ignored.
+- **The cutoff floor of 20 Hz stays; the drive floor and ceiling are the dsp's.** The 20 Hz floor narrows the dsp's 1 Hz on purpose
+  (owner, 2026-12-21: a gain at the floor is measurable in a test of a few cycles, and every cutoff control of the crate shares
+  one constant). The drive limit of 16 the crate invented, because the dsp stated none, is dropped for the dsp's `MIN_DRIVE`
+  to `MAX_DRIVE` (0 to 1000, 60 dB): the saturators are a hard clip past a few, no product reason stands for a second limit, and
+  the crate re-exports the dsp's two constants where it exported its own.
+- **The crossover node keeps its spacing of 1 percent.** A split reads at least 1 percent above the one before it, wider than the
+  dsp's 0.1 percent: a band narrower than that holds nothing a listener could pick out, and the figure is the one the node's test
+  pins. The dsp's clamp then only moves what the node's spacing did not (a split under 1 Hz is not reachable, the controls start at
+  20 Hz); the multiband has no spacing of its own and takes the dsp's.
+- **The crossover and the multiband report idle by the dsp's analytic tail.** `CrossoverDesign`'s `Lti::tail` is read from the
+  poles and costs a few operations a section, so the node asks it at every silent call with the idle rule's latch around it, and
+  the `Crossover::tail` and the `Sos::svf` series of the node are gone. The crossover node takes a `tutti-dsp-lti` dependency for
+  the `Lti` trait.

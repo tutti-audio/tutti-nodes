@@ -39,6 +39,8 @@ tutti-dsp-analog-filter.workspace = true
 tutti-dsp-recursive-design.workspace = true
 # The comb.
 tutti-dsp-delay-line.workspace = true
+# `Lti`, whose `tail` the crossover design answers to a floor.
+tutti-dsp-lti.workspace = true
 
 [dev-dependencies]
 # The checks every node passes.

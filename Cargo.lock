@@ -705,6 +705,7 @@ dependencies = [
  "tutti-buffers",
  "tutti-dsp-analog-filter",
  "tutti-dsp-delay-line",
+ "tutti-dsp-lti",
  "tutti-dsp-recursive-design",
  "tutti-dsp-section",
  "tutti-graph-node",

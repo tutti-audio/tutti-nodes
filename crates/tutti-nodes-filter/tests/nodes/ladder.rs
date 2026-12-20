@@ -234,6 +234,29 @@ fn the_drive_multiplies_the_input_of_a_linear_ladder() {
 }
 
 #[test]
+fn a_drive_above_the_highest_reads_as_the_highest() {
+    // A linear 24 dB ladder at no resonance has a gain of `drive / 4` at the cutoff. The dsp's
+    // highest drive is 1000, so a cell of 100 plays at 100 (a gain of 25) and one of 1e9 at 1000
+    // (a gain of 250).
+    for (drive, want) in [(100.0, 25.0), (1.0e9, 250.0)] {
+        let (node, _) = ladder::<f64>(
+            ChannelMap::MONO,
+            LadderType::LP24,
+            LadderSaturation::Linear,
+            1_000.0,
+            0.0,
+            drive,
+        );
+        near(
+            gain_at(node, SHAPE, 1_000.0, &[]),
+            want,
+            1e-6 * want,
+            &format!("gain at the cutoff at drive {drive}"),
+        );
+    }
+}
+
+#[test]
 fn a_drive_control_input_adds_to_the_drive() {
     // A cell of 1 and an input of +1 is a drive of 2: a gain of 0.5 at the cutoff.
     near(

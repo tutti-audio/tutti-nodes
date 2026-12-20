@@ -43,7 +43,7 @@ assert_eq!(declaration.audio_inputs().len(), 7);
 The thresholds and ceilings are read at every frame where the runner takes them per frame, and the other controls every 16
 frames from frame 0 of the graph's outputs, so the output is the same bits whatever the renderer's block length. A node reports
 idle once its inputs have been silent for the runner's tail (`tail(Idle::FLOOR)`) and clears the runner's state in that call, except
-where a gain rests away from 0 dB or the tail costs too much to ask for: the upward nodes that lift silence, a leveller whose gain is
-cut and the multiband never report.
+where a gain rests away from 0 dB: the upward nodes that lift silence and a leveller whose gain is cut never report. The multiband
+reports once its crossover (whose tail the dsp reads from the poles of its sections) and its band gains have rung out.
 
 The crate adapts algorithms to the node interface and holds no algorithm of its own.

@@ -24,7 +24,7 @@ pub use comb::{Comb, CombControls, CombForm};
 pub use crossover::{Crossover, CrossoverControls, SplitCountError};
 pub use cut::{Cut, CutControls};
 pub use dc_blocker::{DcBlocker, DcBlockerControls};
-pub use design::{GRID, MAX_DRIVE, MIN_CUTOFF, Response};
+pub use design::{GRID, MIN_CUTOFF, Response};
 pub use diode::{DiodeLadder, DiodeSaturation};
 pub use eq::EqControls;
 pub use eq_band::{BandShape, EqBand};
@@ -34,6 +34,7 @@ pub use sallen_key::{SallenKey, SallenKeyMode, SallenKeySaturation};
 pub use svf::{Svf, SvfControls};
 pub use tilt::{Tilt, TiltControls};
 
+pub use tutti_dsp_analog_filter::{MAX_DRIVE, MIN_DRIVE};
 pub use tutti_dsp_recursive_design::{
     CutAlignment, CutDesign, EllipticTolerances, FilterType, LinkwitzRileyOrder, Order,
     PassbandRipple, StopbandAttenuation,

@@ -1,5 +1,6 @@
 //! The matched bell node.
 
+use crate::design::series;
 use crate::eq::{Band, EqControls, declare};
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
@@ -99,9 +100,8 @@ struct Matched;
 impl<F: Float> Band<F> for Matched {
     type Design = Series<SvfCoefficients<F>, 1>;
 
-    fn design(&self, centre: Hz, q: Q, gain: Db, rate: SampleRate) -> Option<Self::Design> {
-        let gain = BellGain::new(gain.get())?;
-        let sos = MatchedBell::new(q, gain).design(centre, rate).ok()?;
-        sos.svf::<F, 1>().ok()
+    fn design(&self, centre: Hz, q: Q, gain: Db, rate: SampleRate) -> Self::Design {
+        let gain = BellGain::clamped(gain.get());
+        series(&MatchedBell::new(q, gain).design_clamped(centre, rate))
     }
 }

@@ -134,7 +134,7 @@ impl<F: Float> Circuit<F> for LadderCircuit {
         resonance: Resonance,
         drive: Drive,
         rate: SampleRate,
-    ) -> Option<LadderCoefficients<F>> {
+    ) -> LadderCoefficients<F> {
         let controls = LadderControls {
             ty: self.ty,
             cutoff,
@@ -142,6 +142,6 @@ impl<F: Float> Circuit<F> for LadderCircuit {
             drive,
             saturation: self.saturation,
         };
-        LadderCoefficients::new(&controls, rate).ok()
+        LadderCoefficients::new_clamped(&controls, rate)
     }
 }

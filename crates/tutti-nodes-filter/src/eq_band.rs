@@ -126,18 +126,11 @@ struct Shaped(BandShape);
 impl<F: Float> Band<F> for Shaped {
     type Design = SvfCoefficients<F>;
 
-    fn design(
-        &self,
-        frequency: Hz,
-        q: Q,
-        gain: Db,
-        rate: SampleRate,
-    ) -> Option<SvfCoefficients<F>> {
-        let design = match self.0 {
-            BandShape::Peak => Svf::<F>::peaking(frequency, q, gain, rate),
-            BandShape::LowShelf => Svf::<F>::low_shelf(frequency, q, gain, rate),
-            BandShape::HighShelf => Svf::<F>::high_shelf(frequency, q, gain, rate),
-        };
-        design.ok().map(SvfCoefficients::from)
+    fn design(&self, frequency: Hz, q: Q, gain: Db, rate: SampleRate) -> SvfCoefficients<F> {
+        SvfCoefficients::from(match self.0 {
+            BandShape::Peak => Svf::<F>::peaking_clamped(frequency, q, gain, rate),
+            BandShape::LowShelf => Svf::<F>::low_shelf_clamped(frequency, q, gain, rate),
+            BandShape::HighShelf => Svf::<F>::high_shelf_clamped(frequency, q, gain, rate),
+        })
     }
 }

@@ -124,7 +124,7 @@ impl<F: Float> Circuit<F> for SallenKeyCircuit {
         resonance: Resonance,
         drive: Drive,
         rate: SampleRate,
-    ) -> Option<SallenKeyCoefficients<F>> {
+    ) -> SallenKeyCoefficients<F> {
         let controls = SallenKeyControls {
             mode: self.mode,
             cutoff,
@@ -132,6 +132,6 @@ impl<F: Float> Circuit<F> for SallenKeyCircuit {
             drive,
             saturation: self.saturation,
         };
-        SallenKeyCoefficients::new(&controls, rate).ok()
+        SallenKeyCoefficients::new_clamped(&controls, rate)
     }
 }

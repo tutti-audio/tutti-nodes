@@ -1,6 +1,6 @@
 //! The tilt equalizer node.
 
-use crate::design::cutoff_range;
+use crate::design::{cutoff_range, series};
 use crate::runner::{Aim, Runner, section_engine};
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
@@ -134,7 +134,7 @@ impl<F: Float> Aim<F, 2> for TiltAim {
     type Design = Series<SvfCoefficients<F>, 1>;
     type Engine = Filter<Series<SvfCoefficients<F>, 1>>;
 
-    fn engine(&self, initial: Option<Self::Design>, width: ChannelCount) -> Self::Engine {
+    fn engine(&self, initial: Self::Design, width: ChannelCount) -> Self::Engine {
         section_engine(initial, width)
     }
 
@@ -150,10 +150,7 @@ impl<F: Float> Aim<F, 2> for TiltAim {
         [self.centre.value(), self.gain.value()]
     }
 
-    fn design(&self, values: [f64; 2], rate: SampleRate) -> Option<Self::Design> {
-        let sos = Design::new(Db::new(values[1]))
-            .design(Hz::new(values[0]), rate)
-            .ok()?;
-        sos.svf::<F, 1>().ok()
+    fn design(&self, values: [f64; 2], rate: SampleRate) -> Self::Design {
+        series(&Design::new(Db::new(values[1])).design_clamped(Hz::new(values[0]), rate))
     }
 }

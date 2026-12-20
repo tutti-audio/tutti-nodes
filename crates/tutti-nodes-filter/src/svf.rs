@@ -155,7 +155,7 @@ impl<F: Float> Aim<F, 2> for SvfAim {
     type Design = SvfCoefficients<F>;
     type Engine = Filter<SvfCoefficients<F>>;
 
-    fn engine(&self, initial: Option<SvfCoefficients<F>>, width: ChannelCount) -> Self::Engine {
+    fn engine(&self, initial: SvfCoefficients<F>, width: ChannelCount) -> Self::Engine {
         section_engine(initial, width)
     }
 
@@ -174,7 +174,7 @@ impl<F: Float> Aim<F, 2> for SvfAim {
         [self.cutoff.value(), self.resonance.value()]
     }
 
-    fn design(&self, values: [f64; 2], rate: SampleRate) -> Option<SvfCoefficients<F>> {
-        Some(design(self.response, values[0], values[1], rate))
+    fn design(&self, values: [f64; 2], rate: SampleRate) -> SvfCoefficients<F> {
+        design(self.response, values[0], values[1], rate)
     }
 }

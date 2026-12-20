@@ -175,13 +175,16 @@ impl<F: Float> Aim<F, 2> for CombAim {
     type Design = CombDesign<F>;
     type Engine = CombEngine<F>;
 
-    fn engine(&self, initial: Option<CombDesign<F>>, width: ChannelCount) -> CombEngine<F> {
-        let gain = initial.map_or(Bipolar::NEUTRAL, |design| design.gain);
-        let comb = Dsp::new(width, self.form, self.delay, gain, Samples::new(GRID));
+    fn engine(&self, initial: CombDesign<F>, width: ChannelCount) -> CombEngine<F> {
+        let comb = Dsp::new(
+            width,
+            self.form,
+            self.delay,
+            initial.gain,
+            Samples::new(GRID),
+        );
         let mut engine = CombEngine { comb };
-        if let Some(design) = initial {
-            engine.retarget(design);
-        }
+        engine.retarget(initial);
         engine.jump_to_target();
         engine
     }
@@ -210,12 +213,12 @@ impl<F: Float> Aim<F, 2> for CombAim {
         ]
     }
 
-    fn design(&self, values: [f64; 2], _rate: SampleRate) -> Option<CombDesign<F>> {
-        Some(CombDesign {
+    fn design(&self, values: [f64; 2], _rate: SampleRate) -> CombDesign<F> {
+        CombDesign {
             gain: Bipolar::clamped(values[0]),
             // The loop's low-pass covers the fraction `1 - d` of the distance to its input.
             damping: OnePole::from_coefficient(1.0 - values[1]),
-        })
+        }
     }
 }
 

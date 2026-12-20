@@ -2,7 +2,7 @@
 //! inputs and the idle rule.
 
 use crate::support::{
-    BLOCK, amplitude, bits, blocks, db, every_check, idle_of, near, played, played_unwired,
+    BLOCK, amplitude, blocks, db, every_check, honest, idle_of, idle_script, near, played_unwired,
     widths_agree,
 };
 use tutti_buffers::{ChannelMap, Float};
@@ -208,28 +208,46 @@ fn a_ratio_input_of_plus_two_octaves_makes_four_to_one_of_one_to_one_on_its_band
 }
 
 #[test]
-fn splits_that_do_not_increase_leave_the_crossover_where_it_was() {
-    let step = Step::new(480, KILOHERTZ, Source::Silence);
-    let want = played(three::<f64>().0, THREE, &blocks(10, step));
+fn a_split_below_the_one_before_it_is_read_just_above_it() {
+    // The splits are 100 Hz and 50 Hz: the second reads just above the first, so the middle band is
+    // empty and a sine of 1 kHz is in the top band alone. With the middle band 20 dB down it
+    // passes at amplitude 1; with the second split kept at 10 kHz it would be in the middle band
+    // and come out at a tenth.
     let (node, controls) = three::<f64>();
     controls.splits[1].store(Hz::new(50.0));
-    let got = played(node, THREE, &blocks(10, step));
-    assert_eq!(bits(&got), bits(&want));
+    controls.bands[1].makeup.store(Db::new(-20.0));
+    let peak = steady_peak(node, THREE, Step::new(480, KILOHERTZ, Source::Silence));
+    near(peak, 1.0, 2e-3, "the sine in the top band");
 }
 
 #[test]
-fn splits_the_crossover_cannot_take_are_refused_when_the_node_is_prepared() {
+fn a_split_past_the_top_is_read_just_under_it() {
+    // The only split is a cell of 30 kHz: it reads at 0.499 of the rate (23952 Hz), so a sine of
+    // 1 kHz is in the low band and 20 dB down there.
+    let (node, controls) = Multiband::<f64>::new(ChannelMap::MONO, &[Hz::new(1_000.0)]);
+    for band in &controls.bands {
+        band.ratio.store(CompressionRatio::new(1.0).unwrap());
+    }
+    controls.bands[0].makeup.store(Db::new(-20.0));
+    controls.splits[0].store(Hz::new(30_000.0));
+    let peak = steady_peak(node, TWO, Step::new(480, KILOHERTZ, Source::Silence));
+    near(peak, 0.1, 2e-3, "the sine in the low band");
+}
+
+#[test]
+fn a_count_of_splits_the_crossover_cannot_make_is_refused_when_the_node_is_prepared() {
     let refused = |splits: &[Hz]| {
         let (mut node, _) = Multiband::<f32>::new(ChannelMap::MONO, splits);
         node.prepare(&RenderConfig::default()).is_err()
     };
     assert!(refused(&[]));
-    assert!(refused(&[Hz::new(100.0); 2]));
-    assert!(refused(&[Hz::new(1_000.0), Hz::new(100.0)]));
-    assert!(refused(&[Hz::new(30_000.0)]));
     let six: Vec<Hz> = (1..=6).map(|n| Hz::new(1_000.0 * f64::from(n))).collect();
     assert!(refused(&six));
     assert!(!refused(&six[..5]));
+    // Splits in any order and anywhere are moved into range, not refused.
+    assert!(!refused(&[Hz::new(100.0); 2]));
+    assert!(!refused(&[Hz::new(1_000.0), Hz::new(100.0)]));
+    assert!(!refused(&[Hz::new(30_000.0)]));
 }
 
 #[test]
@@ -247,11 +265,34 @@ fn the_ports_are_the_signal_the_splits_the_band_controls_then_the_output() {
 }
 
 #[test]
-fn the_multiband_never_reports_idle() {
-    let mut script = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); 4];
-    script.extend(vec![
-        Step::new(BLOCK, Source::Silence, Source::Silence);
-        3_000
-    ]);
-    assert_eq!(idle_of(three::<f64>().0, THREE, &script), (0, 0));
+fn the_multiband_is_skipped_once_its_crossover_and_gains_have_rung_out() {
+    // The default bands compress at 4:1 with a release of 100 ms, so the gains rest after the
+    // release's tail, and the crossover rings out before that. Honouring the reports gives the
+    // bits of dropping them, with the splits and the ratios moved in the middle of a silence.
+    let skipped = honest(
+        || {
+            let (node, controls) =
+                Multiband::<f32>::new(ChannelMap::MONO, &[Hz::new(100.0), Hz::new(10_000.0)]);
+            Instance::new(node).with_tweak(move |block| {
+                if block == 400 {
+                    controls.splits[0].store(Hz::new(300.0));
+                    controls.bands[1].threshold.store(Db::new(-30.0));
+                    controls.bands[2].makeup.store(Db::new(3.0));
+                }
+            })
+        },
+        THREE,
+        &idle_script(1, 2_500, 0.5),
+    );
+    assert!(skipped > 500, "{skipped} blocks skipped");
+}
+
+#[test]
+fn a_multiband_never_reports_idle_while_a_signal_or_control_input_has_sound() {
+    let (node, _) = three::<f64>();
+    let loud = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); 2_600];
+    assert_eq!(idle_of(node, THREE, &loud), (0, 0));
+    let (node, _) = three::<f64>();
+    let controls = vec![Step::new(BLOCK, Source::Silence, Source::Noise(0.5)); 2_600];
+    assert_eq!(idle_of(node, THREE, &controls), (0, 0));
 }

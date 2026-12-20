@@ -126,7 +126,7 @@ impl<F: Float> Aim<F, 1> for BlockerAim {
     type Design = FirstOrder<F>;
     type Engine = Filter<FirstOrder<F>>;
 
-    fn engine(&self, initial: Option<FirstOrder<F>>, width: ChannelCount) -> Self::Engine {
+    fn engine(&self, initial: FirstOrder<F>, width: ChannelCount) -> Self::Engine {
         section_engine(initial, width)
     }
 
@@ -142,7 +142,7 @@ impl<F: Float> Aim<F, 1> for BlockerAim {
         [self.corner.value()]
     }
 
-    fn design(&self, values: [f64; 1], rate: SampleRate) -> Option<FirstOrder<F>> {
-        FirstOrder::dc_blocker(Hz::new(values[0]), rate).ok()
+    fn design(&self, values: [f64; 1], rate: SampleRate) -> FirstOrder<F> {
+        FirstOrder::dc_blocker_clamped(Hz::new(values[0]), rate)
     }
 }
