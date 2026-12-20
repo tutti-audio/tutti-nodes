@@ -105,11 +105,13 @@ fn a_triangle_is_the_closed_form_one_minus_four_times_the_distance_from_half_awa
 }
 
 #[test]
-fn a_frequency_above_nyquist_plays_at_nyquist() {
-    let (node, _) = oscillator::<f64>(OscillatorWave::Sine, 90_000.0, 1.0);
-    let at_nyquist = play_plain(node, 64);
-    let (node, _) = oscillator::<f64>(OscillatorWave::Sine, 24_000.0, 1.0);
-    assert_eq!(at_nyquist, play_plain(node, 64));
+fn a_frequency_above_nyquist_plays_at_nyquist_where_a_sine_is_zero_at_every_frame() {
+    // At Nyquist the phase moves half a cycle a frame, so a sine from phase 0 is `sin(pi n)`.
+    for hz in [24_000.0, 90_000.0] {
+        let (node, _) = oscillator::<f64>(OscillatorWave::Sine, hz, 1.0);
+        let out = play_plain(node, 64);
+        assert!(out.iter().all(|y| y.abs() < 1e-9), "{hz} Hz: {out:?}");
+    }
 }
 
 #[test]
