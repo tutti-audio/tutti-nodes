@@ -1,5 +1,6 @@
 //! The oscillator node.
 
+use crate::source::amplitude_control;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_oscillator as dsp;
@@ -7,10 +8,6 @@ use tutti_graph_node::{AudioOutput, Declaration, Io, Node, PrepareError, Process
 use tutti_nodes_control::{Control, Offset};
 use tutti_param::Param;
 use tutti_units::{Amplitude, Hz, SampleRate};
-
-/// The largest amplitude the node plays, a linear gain of one million (120 dB): a larger amplitude
-/// reads as this, so the output of an `f32` graph stays finite.
-pub const MAX_AMPLITUDE: f64 = 1.0e6;
 
 /// The cells an app writes to move an [`Oscillator`]; clones share the cells.
 ///
@@ -21,7 +18,7 @@ pub struct OscillatorControls {
     /// The frequency. A control input moves it in octaves, at every frame.
     pub frequency: Param<Hz>,
     /// The amplitude, a linear gain. A control input moves it in decibels, at every frame, and
-    /// the result is kept at or below [`MAX_AMPLITUDE`].
+    /// the result is kept at or below [`MAX_AMPLITUDE`](crate::MAX_AMPLITUDE).
     pub amplitude: Param<Amplitude>,
 }
 
@@ -108,15 +105,10 @@ impl<F: Float> Node<F> for Oscillator<F> {
             Offset::Octaves,
             Hz::new(f64::NEG_INFINITY)..=Hz::new(f64::INFINITY),
         );
-        let amplitude = Control::declare(
-            &mut ports,
-            self.amplitude.clone(),
-            Offset::Decibels,
-            Amplitude::MIN..=Amplitude::clamped(MAX_AMPLITUDE),
-        );
+        let amplitude = amplitude_control(&mut ports, self.amplitude.clone());
         let out = ports.audio_output(ChannelMap::MONO);
-        let processor = OscillatorProcessor {
-            oscillator: dsp::Oscillator::new(self.wave),
+        let processor = PitchedProcessor {
+            wave: dsp::Oscillator::new(self.wave),
             rate: config.sample_rate(),
             frequency,
             amplitude,
@@ -126,15 +118,28 @@ impl<F: Float> Node<F> for Oscillator<F> {
     }
 }
 
-struct OscillatorProcessor {
-    oscillator: dsp::Oscillator,
-    rate: SampleRate,
-    frequency: Control<Hz>,
-    amplitude: Control<Amplitude>,
-    out: AudioOutput,
+/// A wave that plays one sample for the step of the frequency it is given.
+pub(crate) trait Tone: Send + 'static {
+    /// The next sample, and the phase moved on by `step`.
+    fn tick<F: Float>(&mut self, step: dsp::OscillatorStep<F>) -> F;
 }
 
-impl<F: Float> Processor<F> for OscillatorProcessor {
+impl Tone for dsp::Oscillator {
+    fn tick<F: Float>(&mut self, step: dsp::OscillatorStep<F>) -> F {
+        dsp::Oscillator::tick(self, step)
+    }
+}
+
+/// The processor of a node whose output is a [`Tone`] at a frequency and an amplitude.
+pub(crate) struct PitchedProcessor<W> {
+    pub(crate) wave: W,
+    pub(crate) rate: SampleRate,
+    pub(crate) frequency: Control<Hz>,
+    pub(crate) amplitude: Control<Amplitude>,
+    pub(crate) out: AudioOutput,
+}
+
+impl<F: Float, W: Tone> Processor<F> for PitchedProcessor<W> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let off;
         {
@@ -150,14 +155,14 @@ impl<F: Float> Processor<F> for OscillatorProcessor {
                     dsp::OscillatorStep::<F>::new(Hz::new(self.frequency.value()), self.rate);
                 let gain = F::from_design(self.amplitude.value());
                 for sample in samples {
-                    *sample = self.oscillator.tick(step) * gain;
+                    *sample = self.wave.tick(step) * gain;
                 }
             } else {
                 for (frame, sample) in samples.iter_mut().enumerate() {
                     let hz = self.frequency.at(&inputs, frame);
                     let gain = self.amplitude.at(&inputs, frame);
                     let step = dsp::OscillatorStep::<F>::new(Hz::new(hz), self.rate);
-                    *sample = self.oscillator.tick(step) * F::from_design(gain);
+                    *sample = self.wave.tick(step) * F::from_design(gain);
                 }
             }
         }
