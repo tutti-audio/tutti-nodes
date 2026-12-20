@@ -13,6 +13,8 @@ pub(crate) struct Driven {
     pub(crate) skipped: usize,
     /// How many outputs of how many calls the node marked silent.
     pub(crate) silenced: usize,
+    /// The calls after which the node had reported idle.
+    pub(crate) reported: usize,
 }
 
 /// How the driver treats the flags and the idle report.
@@ -55,6 +57,7 @@ pub(crate) fn drive<F: Float>(
         bits: Vec::new(),
         skipped: 0,
         silenced: 0,
+        reported: 0,
     };
     let mut frame0 = 0u64;
     let mut idle = false;
@@ -106,6 +109,7 @@ pub(crate) fn drive<F: Float>(
             frame0,
         );
         idle = marked.idle;
+        driven.reported += usize::from(marked.idle);
         driven.silenced += marked
             .outputs_silent
             .iter()

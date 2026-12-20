@@ -77,7 +77,7 @@ fn the_checks_hold_in_blocks_of_one_frame_and_at_the_largest_block() {
 }
 
 /// Sound, a long silence on every input (the cells move during it), sound again, a burst on the
-/// control inputs over a silent signal, silence, sound.
+/// control inputs over a silent signal, silence, sound on the signal and on the control inputs.
 fn idle_script(block: usize) -> Vec<Step> {
     let step = |signal, control| Step::new(block, signal, control);
     let mut script = vec![step(Source::Noise(0.5), Source::Silence); 3];
@@ -86,7 +86,7 @@ fn idle_script(block: usize) -> Vec<Step> {
     script.extend(vec![step(Source::Silence, Source::Silence); 60]);
     script.extend(vec![step(Source::Silence, Source::Noise(0.5)); 4]);
     script.extend(vec![step(Source::Silence, Source::Silence); 60]);
-    script.extend(vec![step(Source::Noise(0.5), Source::Silence); 3]);
+    script.extend(vec![step(Source::Noise(0.5), Source::Noise(0.5)); 3]);
     script
 }
 

@@ -2,7 +2,7 @@
 
 use tutti_buffers::Float;
 use tutti_graph_node::RenderConfig;
-use tutti_nodes_contract::{Instance, Shape, Source, Step, render};
+use tutti_nodes_contract::{Instance, Shape, Source, Step, render, render_honouring_idle};
 use tutti_nodes_oscillator::{Oscillator, OscillatorControls, OscillatorWave};
 use tutti_units::{Amplitude, Hz};
 
@@ -52,16 +52,15 @@ pub(crate) fn play<F: Float>(
     .collect()
 }
 
-/// `play` with both control inputs silent, over `frames` frames.
+/// What the oscillator plays over `frames` frames with both control inputs unwired: flagged
+/// silent, as the renderer calls a node whose control inputs have nothing wired to them.
 pub(crate) fn play_plain<F: Float>(node: Oscillator<F>, frames: usize) -> Vec<f64> {
     let block = frames.min(256);
-    let mut out = play(
-        node,
-        frames.div_ceil(block),
-        block,
-        Source::Silence,
-        Source::Silence,
-    );
+    let step = Step::new(block, Source::Silence, Source::Silence);
+    let script = vec![step; frames.div_ceil(block)];
+    let rendered =
+        render_honouring_idle(Instance::new(node), SHAPE, RenderConfig::default(), &script);
+    let mut out: Vec<f64> = rendered.blocks.into_iter().flatten().collect();
     out.truncate(frames);
     out
 }

@@ -395,6 +395,8 @@ pub struct Rendered {
     pub skipped: usize,
     /// The outputs the node marked silent, summed over the calls.
     pub silenced: usize,
+    /// The calls after which the node reported idle, whether the driver then skipped it or not.
+    pub reported: usize,
 }
 
 /// The output of the node over `script` as the driver calls it, honouring the idle reports: an
@@ -422,5 +424,6 @@ pub fn render_honouring_idle<F: Float>(
         blocks,
         skipped: driven.skipped,
         silenced: driven.silenced,
+        reported: driven.reported,
     }
 }

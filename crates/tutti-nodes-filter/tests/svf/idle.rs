@@ -21,7 +21,7 @@ fn script(loud: usize, silent: usize, control: Source) -> Vec<Step> {
 fn the_output_is_the_dsp_filters_until_the_ring_out_is_over_and_exact_zero_after_it() {
     let butterworth = std::f64::consts::FRAC_1_SQRT_2;
     let blocks = 60;
-    let (node, _) = filter::<f64>(Response::LowPass, 1_000.0, butterworth);
+    let (node, _) = filter::<f64>(Response::LowPass, 200.0, butterworth);
     let rendered = render_honouring_idle(
         Instance::new(node),
         SHAPE,
@@ -34,7 +34,7 @@ fn the_output_is_the_dsp_filters_until_the_ring_out_is_over_and_exact_zero_after
     // The dsp filter over the same signal is the oracle for what the node leaves out.
     let design = SvfCoefficients::from(
         Design::<f64>::lowpass(
-            Hz::new(1_000.0),
+            Hz::new(200.0),
             Q::new(butterworth).unwrap(),
             SampleRate::HZ_48000,
         )
@@ -73,42 +73,39 @@ fn the_output_is_the_dsp_filters_until_the_ring_out_is_over_and_exact_zero_after
 }
 
 #[test]
-fn a_ring_out_longer_than_the_silence_is_never_skipped() {
+fn a_ring_out_longer_than_the_silence_is_never_reported_as_idle() {
     // A cutoff of 20 Hz at a Q of 1000 rings for tens of seconds.
     let (node, _) = filter::<f64>(Response::LowPass, 20.0, 1_000.0);
-    let skipped = render_honouring_idle(
+    let rendered = render_honouring_idle(
         Instance::new(node),
         SHAPE,
         RenderConfig::default(),
         &script(1, 400, Source::Silence),
-    )
-    .skipped;
-    assert_eq!(skipped, 0);
+    );
+    assert_eq!((rendered.skipped, rendered.reported), (0, 0));
 }
 
 #[test]
-fn a_filter_is_never_skipped_while_a_control_input_has_sound() {
+fn a_filter_never_reports_idle_while_a_control_input_has_sound() {
     let (node, _) = filter::<f64>(Response::LowPass, 1_000.0, 0.7);
-    let skipped = render_honouring_idle(
+    let rendered = render_honouring_idle(
         Instance::new(node),
         SHAPE,
         RenderConfig::default(),
         &script(1, 100, Source::Noise(0.1)),
-    )
-    .skipped;
-    assert_eq!(skipped, 0);
+    );
+    assert_eq!((rendered.skipped, rendered.reported), (0, 0));
 }
 
 #[test]
-fn a_filter_whose_input_has_sound_is_never_skipped() {
+fn a_filter_never_reports_idle_while_its_input_has_sound() {
     let (node, _) = filter::<f64>(Response::LowPass, 1_000.0, 0.7);
     let all_loud = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); 100];
-    let skipped = render_honouring_idle(
+    let rendered = render_honouring_idle(
         Instance::new(node),
         SHAPE,
         RenderConfig::default(),
         &all_loud,
-    )
-    .skipped;
-    assert_eq!(skipped, 0);
+    );
+    assert_eq!((rendered.skipped, rendered.reported), (0, 0));
 }
