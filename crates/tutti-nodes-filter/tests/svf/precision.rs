@@ -4,8 +4,8 @@ use crate::support::{RESPONSES, filter, samples, script};
 use tutti_nodes_contract::Source;
 
 /// The bound on the difference of the f32 and f64 output of a filter fed noise of amplitude 0.5,
-/// for a Q of at most 2: the f32 coefficients carry 24 bits.
-const BOUND: f64 = 3e-6;
+/// for a Q of at most 2: a few units in the last place of an f32.
+const BOUND: f64 = 1e-6;
 
 #[test]
 fn f32_and_f64_agree_to_the_bound_for_every_response() {

@@ -329,7 +329,7 @@ pub fn silent_control_equals_cell<F: Float>(
 /// the process on an allocation or a free. It checks nothing unless the test binary installs
 /// `assert_no_alloc::AllocDisabler` as its global allocator:
 ///
-/// ```ignore
+/// ```no_run
 /// #[global_allocator]
 /// static ALLOC: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 /// ```
