@@ -33,9 +33,9 @@ pub(crate) fn widths_agree(
     f32_agrees_with_f64(make32, make64, shape, RenderConfig::default(), bound);
 }
 
-/// Sound on every signal input, `silent` blocks of silence on every input, sound again, a burst on
-/// the control inputs over silent signals, silence, sound on both.
-pub(crate) fn idle_script(signals: usize, silent: usize) -> Vec<Step> {
+/// Noise of amplitude `level` on every signal input, `silent` blocks of silence on every input,
+/// sound again, a burst on the control inputs over silent signals, silence, sound on both.
+pub(crate) fn idle_script(signals: usize, silent: usize, level: f64) -> Vec<Step> {
     let step = |signal, control| {
         let mut step = Step::new(BLOCK, signal, control);
         for index in 0..signals {
@@ -43,13 +43,13 @@ pub(crate) fn idle_script(signals: usize, silent: usize) -> Vec<Step> {
         }
         step
     };
-    let mut script = vec![step(Source::Noise(0.5), Source::Silence); 3];
+    let mut script = vec![step(Source::Noise(level), Source::Silence); 3];
     script.extend(vec![step(Source::Silence, Source::Silence); silent]);
-    script.extend(vec![step(Source::Noise(0.5), Source::Silence); 3]);
+    script.extend(vec![step(Source::Noise(level), Source::Silence); 3]);
     script.extend(vec![step(Source::Silence, Source::Silence); silent]);
     script.extend(vec![step(Source::Silence, Source::Noise(0.5)); 4]);
     script.extend(vec![step(Source::Silence, Source::Silence); silent]);
-    script.extend(vec![step(Source::Noise(0.5), Source::Noise(0.5)); 3]);
+    script.extend(vec![step(Source::Noise(level), Source::Noise(0.5)); 3]);
     script
 }
 

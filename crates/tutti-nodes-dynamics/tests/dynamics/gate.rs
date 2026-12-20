@@ -417,7 +417,7 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
             Instance::new(node)
         },
         OWN,
-        &idle_script(1, 100),
+        &idle_script(1, 100, 0.5),
     );
     assert!(skipped > 100, "{skipped} blocks skipped");
 }
