@@ -12,25 +12,29 @@ use tutti_dsp_recursive_design::{CrossoverDesign, MAX_SPLITS};
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Aimed, Control, Grid, Offset, run_range};
+use tutti_nodes_control::{Aimed, Control, Grid, Offset, Setting, run_range};
 use tutti_nodes_idle::Idle;
-use tutti_param::Param;
+use tutti_param::{Param, Stepped};
 use tutti_units::{CompressionRatio, Db, Hz, Samples, Seconds, Tail};
 
 /// The frames between two reads of the controls, and between two solutions of a moving split: the
 /// controls are aimed at every frame that is a multiple of it.
 const GRID: usize = 16;
 
-/// The values of the controls: a split for each of at most `MAX_SPLITS` splits and five for each of
-/// at most `MAX_SPLITS + 1` bands.
-const VALUES: usize = MAX_SPLITS + 5 * (MAX_SPLITS + 1);
+/// The values of a band: its five controls, then its bypass and its solo as steps.
+const BAND: usize = 7;
+
+/// The values of the controls and settings: a split for each of at most `MAX_SPLITS` splits and
+/// `BAND` for each of at most `MAX_SPLITS + 1` bands.
+const VALUES: usize = MAX_SPLITS + BAND * (MAX_SPLITS + 1);
 
 /// The controls of one band of a [`Multiband`], the cells an app writes; clones share the cells.
 ///
 /// Each control is read where the node's control input has moved it, and kept inside its range:
 /// the threshold from the level of silence (`Db::FLOOR`, -144 dB) up to the dsp's
 /// `MAX_THRESHOLD`, the ratio from 1 up, the times from zero up and the makeup within the dsp's
-/// `MAX_MAKEUP` either way.
+/// `MAX_MAKEUP` either way. The bypass and the solo are settings, read at the same points and
+/// with no control input.
 #[derive(Clone, Debug)]
 pub struct BandControls {
     /// The level above which the band is compressed, in dB. A control input adds dB, at every
@@ -44,6 +48,11 @@ pub struct BandControls {
     pub release: Param<Seconds>,
     /// The gain added after the compression, in dB. A control input adds dB.
     pub makeup: Param<Db>,
+    /// Whether the band passes as it is, with no compression and no makeup. The change ramps.
+    pub bypass: Param<bool>,
+    /// Whether the band is soloed: while any band is, only the soloed bands are in the output.
+    /// The change ramps.
+    pub solo: Param<bool>,
 }
 
 /// The cells an app writes to move a [`Multiband`]; clones share the cells.
@@ -77,25 +86,26 @@ pub struct MultibandControls {
 /// 4. audio output 0: the compressed signal, of the signal's map.
 ///
 /// A control input left unwired reads silence, which moves nothing. There is no side chain: each
-/// band measures itself, and there is no bypass or solo of a band (a band's ratio of 1 and makeup
-/// of 0 dB leave it alone).
+/// band measures itself. The bypass and the solo of a band have no control input, since an offset
+/// to a switch means nothing.
 ///
 /// # Controls
 ///
 /// The thresholds are read at every frame (`MultibandSignals`), so a threshold control input at audio
 /// rate moves a band's threshold per frame and a write to its cell is heard from the next block's
-/// first frame. The splits, ratios, times and makeups are aimed at every frame that is a multiple
-/// of 16 counted from frame 0 of the graph's outputs, so the output does not depend on where the
-/// blocks were cut; a moving split ramps its coefficients over 16 frames and a makeup over 5 ms. The
-/// design is made again only when a value moved.
+/// first frame. The splits, ratios, times, makeups, bypasses and solos are aimed at every frame
+/// that is a multiple of 16 counted from frame 0 of the graph's outputs, so the output does not
+/// depend on where the blocks were cut; a moving split ramps its coefficients over 16 frames, a
+/// makeup over 5 ms, and a bypass or a solo over the dsp's gain ramp. The design is made again
+/// only when a value moved.
 ///
 /// # Latency, tail and idle
 ///
 /// There is no latency. With the signal and every control input silent for the dsp's
 /// `Multiband::tail` to 120 dB down (the crossover's ring-out, read from the poles of its sections,
 /// then the bands' gains coming to rest) the node reports idle and clears the crossover and the
-/// compressors in that call. The first call after a skip takes every control to its cell's value at
-/// once.
+/// compressors in that call. The first call after a skip takes every control and setting to its
+/// cell's value at once.
 ///
 /// # Example
 ///
@@ -135,6 +145,8 @@ impl<F: Float> Multiband<F> {
             attack: Param::new(Seconds::new(0.01)),
             release: Param::new(Seconds::new(0.1)),
             makeup: Param::new(Db::new(0.0)),
+            bypass: Param::new(false),
+            solo: Param::new(false),
         };
         let controls = MultibandControls {
             splits: splits.iter().map(|&hz| Param::new(hz)).collect(),
@@ -169,13 +181,15 @@ impl fmt::Display for SplitCountError {
 
 impl core::error::Error for SplitCountError {}
 
-/// The ports of one band.
+/// The ports and settings of one band.
 struct BandPorts {
     threshold: Control<Db>,
     ratio: Control<CompressionRatio>,
     attack: Control<Seconds>,
     release: Control<Seconds>,
     makeup: Control<Db>,
+    bypass: Setting<bool>,
+    solo: Setting<bool>,
 }
 
 impl BandPorts {
@@ -207,6 +221,8 @@ impl BandPorts {
                 Offset::Linear,
                 -MAX_MAKEUP..=MAX_MAKEUP,
             ),
+            bypass: Setting::new(cells.bypass.clone()),
+            solo: Setting::new(cells.solo.clone()),
         }
     }
 
@@ -219,35 +235,39 @@ impl BandPorts {
             && self.makeup.is_silent(inputs)
     }
 
-    /// The five values at the cells, with nothing on the control inputs.
-    fn values(&self) -> [f64; 5] {
+    /// The values at the cells, with nothing on the control inputs.
+    fn values(&self) -> [f64; BAND] {
         [
             self.threshold.value(),
             self.ratio.value(),
             self.attack.value(),
             self.release.value(),
             self.makeup.value(),
+            self.bypass.step(),
+            self.solo.step(),
         ]
     }
 
-    /// The five values at `frame`.
+    /// The values at `frame`.
     fn at<F: Float>(
         &self,
         inputs: &tutti_graph_node::AudioInputs<'_, '_, F>,
         frame: usize,
-    ) -> [f64; 5] {
+    ) -> [f64; BAND] {
         [
             self.threshold.at(inputs, frame),
             self.ratio.at(inputs, frame),
             self.attack.at(inputs, frame),
             self.release.at(inputs, frame),
             self.makeup.at(inputs, frame),
+            self.bypass.step(),
+            self.solo.step(),
         ]
     }
 }
 
-/// The dsp controls of one band for its threshold, ratio, attack, release and makeup.
-fn band_of([threshold, ratio, attack, release, makeup]: [f64; 5]) -> RunnerBand {
+/// The dsp controls of one band for its threshold, ratio, attack, release, makeup, bypass and solo.
+fn band_of([threshold, ratio, attack, release, makeup, bypass, solo]: [f64; BAND]) -> RunnerBand {
     let curve = CompressorCurve::clamped(
         Db::new(threshold),
         Some(CompressionRatio::clamped(ratio)),
@@ -258,7 +278,8 @@ fn band_of([threshold, ratio, attack, release, makeup]: [f64; 5]) -> RunnerBand 
     compressor.makeup = Db::new(makeup);
     RunnerBand {
         compressor,
-        ..RunnerBand::default()
+        bypass: bool::from_step(bypass as u32),
+        solo: bool::from_step(solo as u32),
     }
 }
 
@@ -308,8 +329,8 @@ impl<F: Float> Node<F> for Multiband<F> {
             *value = control.value();
         }
         for (band, ports) in bands.iter().enumerate() {
-            let at = splits.len() + 5 * band;
-            aimed[at..at + 5].copy_from_slice(&ports.values());
+            let at = splits.len() + BAND * band;
+            aimed[at..at + BAND].copy_from_slice(&ports.values());
         }
         let mut processor = MultibandProcessor {
             multiband,
@@ -356,9 +377,8 @@ impl<F: Float> MultibandProcessor<F> {
         self.design = CrossoverDesign::clamped(hz[0], &hz[1..count], self.rate);
         let mut controls = RunnerControls::new(self.design);
         for (band, slot) in controls.bands.iter_mut().take(self.bands.len()).enumerate() {
-            let at = count + 5 * band;
-            let five: [f64; 5] = core::array::from_fn(|k| values[at + k]);
-            *slot = band_of(five);
+            let at = count + BAND * band;
+            *slot = band_of(core::array::from_fn(|k| values[at + k]));
         }
         // The design has the band count the multiband was built with, the one thing it refuses.
         let _ = self.multiband.retarget(&controls);
@@ -372,8 +392,8 @@ impl<F: Float> MultibandProcessor<F> {
             *value = control.value();
         }
         for (band, ports) in self.bands.iter().enumerate() {
-            let at = count + 5 * band;
-            values[at..at + 5].copy_from_slice(&ports.values());
+            let at = count + BAND * band;
+            values[at..at + BAND].copy_from_slice(&ports.values());
         }
         values
     }
@@ -413,8 +433,8 @@ impl<F: Float> Processor<F> for MultibandProcessor<F> {
                         *value = control.at(&inputs, start);
                     }
                     for (band, ports) in self.bands.iter().enumerate() {
-                        let at = count + 5 * band;
-                        values[at..at + 5].copy_from_slice(&ports.at(&inputs, start));
+                        let at = count + BAND * band;
+                        values[at..at + BAND].copy_from_slice(&ports.at(&inputs, start));
                     }
                     if self.aimed.moved(values) {
                         self.retarget(&values);

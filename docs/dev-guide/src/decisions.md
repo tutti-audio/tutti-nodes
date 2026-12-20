@@ -112,8 +112,8 @@ The family took the plainest option where the owner was silent.
 - **The thresholds and ceilings are read at every frame and the rest on the grid.** The gate's, the upward nodes', the limiter's
   (threshold and ceiling), the brickwall's ceiling and each multiband band's threshold take a per-frame signal of the runner;
   everything else is aimed every 16 frames.
-- **The multiband has no bypass or solo.** A band's ratio of 1 and makeup of 0 dB leave it alone, and the bypass and the solo are
-  booleans a cell of this repository's units does not carry; the session's composition of gain nodes does the muting.
+- **The multiband has a bypass and a solo for each band.** They are settings (see the decision of 2026-12-21 on controls and
+  readings): `Param<bool>` cells with no control input.
 - **The leveller reports idle only at 0 dB and the multiband never.** See N35 and N36.
 - **The contract's step names up to 35 control inputs,** the controls of a multiband compressor of six bands (five splits and
   five controls for each band).
@@ -237,3 +237,18 @@ The owner approved four changes to how nodes publish and take values. Each is re
   that a write overlapped, and the reader makes it again). `reading.rs`'s quantization is deleted with its tests. A seqlock has no
   `reopen`, so a node keeps its writers and lends them to each processor through `tutti_rt_slot`, as the tap does, and a node
   prepared again writes the same cells; the count of dropped blocks of the loudness meter stays a `Gauge<u32>`, a plain count.
+- **A choice or a switch is a `Setting` (owner).** `tutti_param::Param` takes a `Stepped` value (a `bool`, an enum with
+  `#[derive(Stepped)]`) stored as its step, but `Control::declare` needs a continuous `Quantity` and a control input, and an
+  offset to a choice means nothing. `tutti_nodes_control::Setting` is the cell without the port: the node reads `value` at the
+  points of its grid and records `step` in the `Aimed` of its design, so a write is taken at the next grid point, and the first
+  call after a skip reads it with the controls and jumps to it. It is used where the dsp can change the choice while running
+  without a different state: the multiband's bypass and solo of each band, the freeze of the freeverb, the network and the
+  plate (the spring has none), and the response of the state-variable filter (every response is the same section, so the
+  coefficients ramp from one to the other with the state kept). The other kinds stay construction-time choices: a cut filter's
+  order and family are a number of sections of a series of a fixed length, the crossover's and the graphic equalizer's layout
+  are a count of bands, and the ladder, the Sallen-Key, the equalizer band's shape and the comb's form share the analog
+  circuit path (`AnalogControls`) or a design of their own that this change leaves as it was, so they wait for a setting of
+  their own.
+- **A reverb that never rings out does not count silence.** A frozen reverb has the tail `Unbounded`; the count of silent
+  frames stayed running under it, so a thaw found the count over the tail it then had and reported idle over the sound the
+  reverb still rang. The shared reverb processor counts a block as silent only while the tail is finite.

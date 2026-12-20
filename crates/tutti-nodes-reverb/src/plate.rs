@@ -5,7 +5,7 @@ use core::marker::PhantomData;
 use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_reverb::{MaxDecay, PlateControls as Aim, PlateLayout, PlateReverb as Dsp};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::{Aimed, Control, Offset};
+use tutti_nodes_control::{Aimed, Control, Offset, Setting};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Db, Hz, Mix, Seconds, StereoWidth, Tail};
@@ -44,6 +44,10 @@ pub struct PlateControls {
     pub depth: Param<Mix>,
     /// The rate of that modulation, 0.05 Hz to 5 Hz. A control input moves it in octaves.
     pub rate: Param<Hz>,
+    /// Whether the reverb is frozen: the loop at gain one and the input muted, so what is in the
+    /// reverb goes round for ever. The change ramps over 20 ms; the controls written while frozen
+    /// apply when it thaws. A frozen reverb never reports idle. No control input moves it.
+    pub frozen: Param<bool>,
     /// The pre-delay, `0` to [`MAX_PRE_DELAY`](crate::MAX_PRE_DELAY). A control input adds seconds.
     pub pre_delay: Param<Seconds>,
     /// The width of the stereo image, `0` (mono) to [`WIDTH_MAX`](crate::WIDTH_MAX); `1` leaves the
@@ -87,7 +91,7 @@ pub struct PlateControls {
 /// none, the width at 1 and the level at 0 dB. The reverb reads the controls every 16 frames
 /// (counted from frame 0 of the graph's outputs, so the output does not depend on where the blocks
 /// were cut) and moves them on ramps of its own over 20 ms; the pre-delay moves at no more than the
-/// dsp delay's `DELAY_SLEW`. The reverb's freeze mode is not offered.
+/// dsp delay's `DELAY_SLEW`. The reverb's freeze mode is the `frozen` setting.
 ///
 /// # Latency, tail and idle
 ///
@@ -130,6 +134,7 @@ pub struct Plate<F> {
     diffusion: Param<Mix>,
     depth: Param<Mix>,
     rate: Param<Hz>,
+    frozen: Param<bool>,
     float: PhantomData<fn() -> F>,
 }
 
@@ -146,6 +151,7 @@ impl<F: Float> Plate<F> {
             diffusion: Param::new(start.diffusion),
             depth: Param::new(start.depth),
             rate: Param::new(start.rate),
+            frozen: Param::new(false),
             pre_delay: cells.pre_delay.clone(),
             width: cells.width.clone(),
             wet: cells.wet.clone(),
@@ -159,6 +165,7 @@ impl<F: Float> Plate<F> {
             diffusion: controls.diffusion.clone(),
             depth: controls.depth.clone(),
             rate: controls.rate.clone(),
+            frozen: controls.frozen.clone(),
             cells,
             float: PhantomData,
         };
@@ -231,6 +238,7 @@ impl<F: Float> Node<F> for Plate<F> {
             config,
         );
         let mut reverb = Dsp::new(&PlateLayout::new(self.max_decay), config.sample_rate());
+        let frozen = Setting::new(self.frozen.clone());
         let aimed = [
             decay.value(),
             damping.value(),
@@ -238,9 +246,11 @@ impl<F: Float> Node<F> for Plate<F> {
             diffusion.value(),
             depth.value(),
             rate.value(),
+            frozen.step(),
         ];
         // The ranges keep every value finite, which the plate takes.
-        let _ = reverb.retarget(&aim(aimed));
+        let _ = reverb.retarget(&aim(core::array::from_fn(|n| aimed[n])));
+        reverb.set_frozen(frozen.value());
         reverb.jump_to_target();
         let engine = PlateEngine {
             reverb,
@@ -251,6 +261,7 @@ impl<F: Float> Node<F> for Plate<F> {
             diffusion,
             depth,
             rate,
+            frozen,
         };
         Ok((ports, Box::new(Reverb::new(engine, stage, signal))))
     }
@@ -258,13 +269,14 @@ impl<F: Float> Node<F> for Plate<F> {
 
 struct PlateEngine<F: Float> {
     reverb: Dsp<F>,
-    aimed: Aimed<6>,
+    aimed: Aimed<7>,
     decay: Control<Seconds>,
     damping: Control<Mix>,
     bandwidth: Control<Hz>,
     diffusion: Control<Mix>,
     depth: Control<Mix>,
     rate: Control<Hz>,
+    frozen: Setting<bool>,
 }
 
 impl<F: Float> Engine<F> for PlateEngine<F> {
@@ -276,11 +288,15 @@ impl<F: Float> Engine<F> for PlateEngine<F> {
             self.diffusion.at(inputs, frame),
             self.depth.at(inputs, frame),
             self.rate.at(inputs, frame),
+            self.frozen.step(),
         ];
         if self.aimed.moved(values) {
             // The ranges keep every value finite, which the plate takes; a refusal leaves the plate
             // at the target it had.
-            let _ = self.reverb.retarget(&aim(values));
+            let _ = self
+                .reverb
+                .retarget(&aim(core::array::from_fn(|n| values[n])));
+            self.reverb.set_frozen(self.frozen.value());
         }
         if jump {
             self.reverb.jump_to_target();

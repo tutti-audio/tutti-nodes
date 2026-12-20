@@ -2,7 +2,8 @@
 //! and their ranges, the checks every node passes and idle.
 
 use crate::support::{
-    BLOCK, RATE, channel, correlation, first_nonzero, impulse_response, near, played, schroeder_t60,
+    BLOCK, RATE, channel, correlation, first_nonzero, freeze, impulse_response, near, played,
+    schroeder_t60,
 };
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
@@ -552,4 +553,54 @@ fn a_room_written_while_the_reverb_is_skipped_is_heard_from_the_first_call_after
         0.2,
         "the second echo at room 1",
     );
+}
+
+/// A mono Freeverb at its defaults whose `frozen` setting is written at output frame `at`.
+fn freezing<F: Float>(at: Option<u64>) -> Instance<F> {
+    let (node, controls) = Freeverb::<F>::new(ChannelMap::MONO);
+    let instance = Instance::new(node);
+    match at {
+        Some(frame) => instance.with_tweak_at(frame, move || controls.frozen.store(true)),
+        None => instance,
+    }
+}
+
+#[test]
+fn a_freeze_written_inside_a_stretch_is_taken_at_the_next_grid_point_and_holds_the_sound() {
+    freeze::a_write_is_taken_at_the_next_grid_point(freezing::<f64>, SHAPE, 2);
+}
+
+#[test]
+fn a_freeze_written_while_the_freeverb_is_skipped_is_heard_from_the_first_call_after_it() {
+    freeze::a_write_while_skipped_is_heard_from_the_first_call_after_it(freezing::<f32>, SHAPE, 2);
+}
+
+#[test]
+fn silence_counted_while_frozen_does_not_cut_the_ring_after_a_thaw() {
+    // Noise, then a freeze and 3500 blocks of silence (over the tail of the thawed reverb, 186416 frames), then
+    // a thaw: the reverb still holds its sound and rings from there, so the blocks after the
+    // thaw are not zero, and the node has reported idle in none of the blocks.
+    let freeze_at = 3 * BLOCK as u64;
+    let thaw_at = (3 + 3_500) * BLOCK as u64;
+    let (node, controls) = Freeverb::<f64>::new(ChannelMap::MONO);
+    let instance = Instance::new(node)
+        .with_tweak_at(freeze_at, {
+            let controls = controls.clone();
+            move || controls.frozen.store(true)
+        })
+        .with_tweak_at(thaw_at, move || controls.frozen.store(false));
+    let mut script = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); 3];
+    script.extend(vec![
+        Step::new(BLOCK, Source::Silence, Source::Silence);
+        3_600
+    ]);
+    let rendered = render_honouring_idle(instance, SHAPE, RenderConfig::default(), &script);
+    assert_eq!(rendered.skipped, 0, "a frozen reverb is never skipped");
+    assert_eq!(rendered.reported, 0, "the reverb is ringing, not rung out");
+    let after_thaw = &rendered.blocks[3 + 3_501..3 + 3_511];
+    let peak = after_thaw
+        .iter()
+        .flatten()
+        .fold(0.0, |peak: f64, y| peak.max(y.abs()));
+    assert!(peak > 1e-3, "{peak:e}");
 }

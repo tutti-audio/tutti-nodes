@@ -5,6 +5,7 @@ use tutti_buffers::Float;
 use tutti_dsp_analog_filter::{MAX_DRIVE, MIN_DRIVE};
 use tutti_dsp_recursive_design::Sos;
 use tutti_dsp_section::{Series, Svf, SvfCoefficients};
+use tutti_param::Stepped;
 use tutti_units::{Drive, Hz, Q, SampleRate};
 
 /// The frames between two retargets of the filter: the length of the dsp `Filter`'s ramp and the
@@ -30,7 +31,7 @@ pub(crate) fn drive_range() -> RangeInclusive<Drive> {
 ///
 /// The cutoff control is the corner of a low-pass or a high-pass and the centre of the others;
 /// the resonance control is the quality factor `Q` of all of them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Stepped)]
 #[non_exhaustive]
 pub enum Response {
     /// Passes what is below the cutoff (a gain of 1 at DC), 12 dB per octave above it.

@@ -6,8 +6,8 @@ use core::marker::PhantomData;
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
 use tutti_dsp_section::{Filter, Svf as Design, SvfCoefficients};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::{Control, Offset};
-use tutti_param::Param;
+use tutti_nodes_control::{Control, Offset, Setting};
+use tutti_param::{Param, Stepped};
 use tutti_units::{Hz, Q, SampleRate};
 
 /// The cells an app writes to move a [`Svf`]; clones share the cells.
@@ -22,6 +22,10 @@ pub struct SvfControls {
     pub cutoff: Param<Hz>,
     /// The quality factor. A control input moves it linearly.
     pub resonance: Param<Q>,
+    /// What the filter passes. No control input moves it. A write is taken at the next grid point
+    /// and the filter ramps to the coefficients of the new response in [`GRID`](crate::GRID)
+    /// frames, with the state it has: every response is the same state-variable section.
+    pub response: Param<Response>,
 }
 
 /// A state-variable filter over tutti-dsp-section's trapezoidal design, of a response and a
@@ -36,6 +40,7 @@ pub struct SvfControls {
 /// 3. audio input 2: the resonance control input, mono, an offset added to the resonance;
 /// 4. audio output 0: the filtered signal, of the signal's map.
 ///
+/// The response is a setting with no control input, since an offset to a choice means nothing.
 /// The signal has a port of its input and one of its output, not an in-place port, because the
 /// dsp `Filter` reads one block and writes another and has no in-place form. A control input left
 /// unwired reads silence, which moves nothing.
@@ -82,7 +87,7 @@ pub struct SvfControls {
 #[derive(Debug)]
 pub struct Svf<F> {
     map: ChannelMap,
-    response: Response,
+    response: Param<Response>,
     cutoff: Param<Hz>,
     resonance: Param<Q>,
     float: PhantomData<fn() -> F>,
@@ -101,10 +106,11 @@ impl<F: Float> Svf<F> {
         let controls = SvfControls {
             cutoff: Param::new(cutoff),
             resonance: Param::new(resonance),
+            response: Param::new(response),
         };
         let node = Self {
             map,
-            response,
+            response: controls.response.clone(),
             cutoff: controls.cutoff.clone(),
             resonance: controls.resonance.clone(),
             float: PhantomData,
@@ -135,7 +141,7 @@ impl<F: Float> Node<F> for Svf<F> {
         );
         let out = ports.audio_output(self.map);
         let aim = SvfAim {
-            response: self.response,
+            response: Setting::new(self.response.clone()),
             cutoff,
             resonance,
         };
@@ -146,12 +152,12 @@ impl<F: Float> Node<F> for Svf<F> {
 }
 
 struct SvfAim {
-    response: Response,
+    response: Setting<Response>,
     cutoff: Control<Hz>,
     resonance: Control<Q>,
 }
 
-impl<F: Float> Aim<F, 2> for SvfAim {
+impl<F: Float> Aim<F, 3> for SvfAim {
     type Design = SvfCoefficients<F>;
     type Engine = Filter<SvfCoefficients<F>>;
 
@@ -163,18 +169,29 @@ impl<F: Float> Aim<F, 2> for SvfAim {
         self.cutoff.is_silent(inputs) && self.resonance.is_silent(inputs)
     }
 
-    fn at(&self, inputs: &AudioInputs<'_, '_, F>, frame: usize) -> [f64; 2] {
+    fn at(&self, inputs: &AudioInputs<'_, '_, F>, frame: usize) -> [f64; 3] {
         [
             self.cutoff.at(inputs, frame),
             self.resonance.at(inputs, frame),
+            self.response.step(),
         ]
     }
 
-    fn values(&self) -> [f64; 2] {
-        [self.cutoff.value(), self.resonance.value()]
+    fn values(&self) -> [f64; 3] {
+        [
+            self.cutoff.value(),
+            self.resonance.value(),
+            self.response.step(),
+        ]
     }
 
-    fn design(&self, values: [f64; 2], rate: SampleRate) -> SvfCoefficients<F> {
-        design(self.response, values[0], values[1], rate)
+    fn design(&self, values: [f64; 3], rate: SampleRate) -> SvfCoefficients<F> {
+        // The step is a whole number below the count, which `from_step` reads exactly.
+        design(
+            Response::from_step(values[2] as u32),
+            values[0],
+            values[1],
+            rate,
+        )
     }
 }

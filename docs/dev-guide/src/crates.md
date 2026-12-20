@@ -24,7 +24,7 @@ and states the runner's latency in its `Declaration`. Nothing a runner computes 
 re-derived here.
 
 The level-0 crates are the two rules every node shares. `tutti-nodes-control` is a control (`Control`: the cell, its control
-input on the node's `Declaration`, the range), how an input moves it (`Offset`), the grid it is read on (`Grid`,
+input on the node's `Declaration`, the range), how an input moves it (`Offset`), a choice or a switch read on that grid with no control input (`Setting`), the grid it is read on (`Grid`,
 `run_range`) and the record of the values a design was made for (`Aimed`). It is std and depends on the node interface,
 because a `Control` adds a port to a `Declaration` and reads an `AudioInputs`. `tutti-nodes-idle` is `RingOut`, the count,
 and `Idle`, the rule that clears the node's state in the call that reports, keeps the report against a tail that grows after it and says how many frames the renderer skipped; it takes the block's length and whether it was

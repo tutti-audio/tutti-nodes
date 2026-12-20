@@ -13,4 +13,5 @@ mod figures;
 mod idle;
 mod modulation;
 mod precision;
+mod response;
 mod support;

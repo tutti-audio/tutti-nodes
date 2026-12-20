@@ -2,7 +2,8 @@
 //! their ranges, the checks every node passes and idle.
 
 use crate::support::{
-    BLOCK, RATE, channel, correlation, first_nonzero, impulse_response, near, played, schroeder_t60,
+    BLOCK, RATE, channel, correlation, first_nonzero, freeze, impulse_response, near, played,
+    schroeder_t60,
 };
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
 use tutti_dsp_reverb::MaxDecay;
@@ -421,4 +422,24 @@ fn a_decay_written_while_the_plate_is_skipped_is_heard_in_full_from_the_first_ca
     let second = both(&[left[from..].to_vec(), right[from..].to_vec()]);
     let t60 = schroeder_t60(&second);
     assert!((3.0..=1.75 * 3.0).contains(&t60), "{t60} s");
+}
+
+/// A mono plate of a decay of 0.2 s whose `frozen` setting is written at output frame `at`.
+fn freezing<F: Float>(at: Option<u64>) -> Instance<F> {
+    let (node, controls) = plate::<F>(0.2);
+    let instance = Instance::new(node);
+    match at {
+        Some(frame) => instance.with_tweak_at(frame, move || controls.frozen.store(true)),
+        None => instance,
+    }
+}
+
+#[test]
+fn a_freeze_written_inside_a_stretch_is_taken_at_the_next_grid_point_and_holds_the_sound() {
+    freeze::a_write_is_taken_at_the_next_grid_point(freezing::<f64>, SHAPE, 2);
+}
+
+#[test]
+fn a_freeze_written_while_the_plate_is_skipped_is_heard_from_the_first_call_after_it() {
+    freeze::a_write_while_skipped_is_heard_from_the_first_call_after_it(freezing::<f32>, SHAPE, 2);
 }

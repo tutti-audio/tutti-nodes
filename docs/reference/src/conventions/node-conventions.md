@@ -19,7 +19,19 @@ app together with the node, so that a write to a clone of the handle is a write 
 add its signal ports first, then its control inputs, in the order its documentation gives; a node with no signal input adds
 the control inputs first.
 
-*Test* (`tutti-nodes-filter`): `the_ports_are_the_signal_then_the_cutoff_input_then_the_resonance_input`; `a_write_to_the_cutoff_cell_after_prepare_moves_the_response_from_the_next_block`;
+A choice or a switch of a node (a `bool`, an enum with `#[derive(Stepped)]`) shall be a `tutti_nodes_control::Setting` over a
+`Param` of that type, and has no control input: an offset to a choice means nothing. The node reads it where it reads its
+controls, at the points of its grid, records `Setting::step` in the `Aimed` of its design, and so takes a write at the next grid
+point; the first call after a skip takes it with the controls (N8). The multiband's bypass and solo of each band, the three
+reverbs' freeze and the state-variable filter's response are settings; a kind that cannot be a setting is a construction-time
+choice, because the dsp's runner has a different state for each (a cut filter's order is a number of sections).
+
+*Test* (`tutti-nodes-control`): `a_setting_reads_the_value_and_the_step_of_its_cell`; `a_write_to_a_setting_moves_an_aimed_once`;
+(`tutti-nodes-dynamics`): `a_bypass_written_inside_a_stretch_changes_the_output_from_the_next_grid_point`;
+`a_solo_written_inside_a_stretch_changes_the_output_from_the_next_grid_point`;
+(`tutti-nodes-reverb`): `a_freeze_written_inside_a_stretch_is_taken_at_the_next_grid_point_and_holds_the_sound`;
+(`tutti-nodes-filter`): `a_response_written_inside_a_stretch_changes_the_output_from_the_next_grid_point`; `every_response_written_to_a_running_filter_has_its_gain_at_the_cutoff`;
+`the_ports_are_the_signal_then_the_cutoff_input_then_the_resonance_input`; `a_write_to_the_cutoff_cell_after_prepare_moves_the_response_from_the_next_block`;
 (`tutti-nodes-oscillator`): `the_ports_are_the_frequency_input_then_the_amplitude_input_then_the_output`; `a_write_to_the_frequency_cell_after_prepare_moves_the_pitch_from_the_next_block`;
 (`tutti-nodes-gain`): `the_ports_are_the_signal_then_the_gain_input_then_the_output`; `the_ports_are_the_two_signals_then_the_position_input_then_the_output`; `the_ports_are_the_signals_then_a_weight_input_for_each_then_the_output`; `the_ports_are_the_signal_then_the_level_input_then_the_output`; (`tutti-nodes-delay`): `the_ports_are_the_signal_then_the_time_input_then_the_feedback_input_then_the_output`; `a_time_written_to_the_cell_glides_at_an_eighth_of_a_frame_per_frame`; `the_ports_are_the_signal_then_the_four_control_inputs_then_the_output`; `a_centre_written_to_the_cell_moves_the_delay_from_the_next_block`; `the_ports_are_the_signal_then_the_three_control_inputs_then_the_output`; `the_ports_are_the_signal_then_the_rate_input_then_the_depth_input_then_the_feedback_input`; `a_depth_written_to_the_cell_moves_the_sweep_from_the_next_block`; (`tutti-nodes-modulator`): `the_ports_are_the_signal_then_the_rate_input_then_the_depth_input_then_the_output`; `a_depth_written_to_the_cell_reaches_its_value_in_one_grid_step`; `the_ports_are_the_stereo_signal_then_the_rate_input_then_the_depth_input_then_the_output`; `the_ports_are_the_signal_then_the_frequency_input_then_the_output`; `a_frequency_written_to_the_cell_moves_the_carrier_from_the_next_block`; `the_ports_are_the_signal_then_the_shift_input_then_the_output`; `a_shift_written_to_the_cell_moves_the_output_from_the_next_block`.
 
@@ -122,6 +134,9 @@ that then rang again in the call that is not skipped would differ from the skipp
 run on silent control inputs, at the cells' values. `Idle` holds the rule for every node: `set_tail` does nothing while the
 last call reported, and a call with sound ends that.
 
+A node whose tail is not finite (a frozen reverb holds its sound for ever) shall not count the silence it is given towards
+a tail it may have later, so that a thaw is not reported idle at once over the sound it holds.
+
 A report shall come after the ring-out: the last frame of the call that reports idle, and every frame of the calls after it
 while every input is silent, shall be within the idle floor of the loudest output so far (20 dB over `Idle::FLOOR`, for a tail that
 follows a control moving during the ring-out). Honouring and dropping a report give the same bits for a node that reports too early
@@ -131,7 +146,9 @@ as well, because the node clears its state in the call that reports; the floor i
 `a_report_before_the_ring_out_is_caught_though_both_runs_clear_at_the_same_call`;
 `a_node_that_reports_idle_once_its_ring_is_under_the_floor_is_honest_and_is_skipped`;
 (`tutti-nodes-idle`): `the_state_is_cleared_in_the_call_that_reports_and_in_no_other`; `the_call_after_a_report_is_the_only_one_that_resumes`; `a_tail_that_grows_after_a_report_does_not_take_it_back`; `a_block_with_sound_ends_the_latch_and_the_next_tail_applies`; `a_tail_set_before_any_report_applies_at_once`; `a_tail_to_60_db_counts_to_120_db_as_twice_and_the_others_are_kept`;
-`a_report_that_goes_on_resumes_after_each_call`; (`tutti-nodes-dynamics`): `honouring_the_idle_reports_gives_the_same_bits_as_dropping_them`; `a_makeup_written_while_the_compressor_is_skipped_is_heard_in_full_from_the_first_call_after_it`;
+`a_report_that_goes_on_resumes_after_each_call`; (`tutti-nodes-dynamics`): `honouring_the_idle_reports_gives_the_same_bits_as_dropping_them`; `a_bypass_and_a_solo_written_while_the_multiband_is_skipped_are_heard_from_the_first_call_after_it`;
+(`tutti-nodes-reverb`): `a_freeze_written_while_the_freeverb_is_skipped_is_heard_from_the_first_call_after_it`; `a_freeze_written_while_the_fdn_is_skipped_is_heard_from_the_first_call_after_it`; `a_freeze_written_while_the_plate_is_skipped_is_heard_from_the_first_call_after_it`; `silence_counted_while_frozen_does_not_cut_the_ring_after_a_thaw`;
+(`tutti-nodes-filter`): `a_response_written_while_the_filter_is_skipped_is_heard_from_the_first_call_after_it`; `a_makeup_written_while_the_compressor_is_skipped_is_heard_in_full_from_the_first_call_after_it`;
 (`tutti-nodes-filter`): `honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_for_every_response`; `the_idle_reports_are_honest_for_every_family`;
 `the_idle_reports_are_honest_for_every_layout`; `the_idle_reports_are_honest_for_every_bank`; `the_idle_reports_are_honest_for_every_tap`;
 (`tutti-nodes-oscillator`): `a_write_to_the_amplitude_cell_is_heard_after_the_oscillator_has_been_silent`;

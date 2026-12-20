@@ -323,11 +323,16 @@ impl<F: Float, E: Engine<F> + 'static> Processor<F> for Reverb<F, E> {
                     .run(&mut self.engine, &input, &mut output, cell.range);
             }
         }
+        // A reverb that never rings out (a frozen one) holds its sound: the silence it is given
+        // does not count towards a tail it may have once it thaws.
+        let mut rings_out = true;
         if quiet {
-            self.idle.set_tail(self.stage.tail(self.engine.tail()));
+            let tail = self.stage.tail(self.engine.tail());
+            self.idle.set_tail(tail);
+            rings_out = !matches!(tail, Tail::Unbounded | Tail::Unknown);
         }
         let (engine, stage) = (&mut self.engine, &mut self.stage);
-        if self.idle.rest(quiet, frames, || {
+        if self.idle.rest(quiet && rings_out, frames, || {
             engine.reset();
             stage.reset();
         }) {

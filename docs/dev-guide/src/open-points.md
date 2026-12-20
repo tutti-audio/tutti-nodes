@@ -119,7 +119,7 @@ a node; each is a change to the crate named.
   feedback with a stated tail would let a node call them.
 - **`FdnReverb::new` takes a table of at most 16 line lengths in `FdnLayout::tuned`, and the layout is for a rate.** The
   node takes a count of lines and builds the layout in `prepare`, so a layout of its own lengths (`FdnLayout::new`) is not
-  offered, and neither is a Hadamard matrix or the freeze mode of the three reverbs that have one.
+  offered, and neither is a Hadamard matrix.
 - **The reverbs' tails are to `TAIL_FLOOR` only, and the plate's does not follow its decay.** `Freeverb::tail`,
   `FdnReverb::tail`, `PlateReverb::tail` and `SpringReverb::tail` state 60 dB, doubled by `Idle::from_60_db`. The plate's
   is 2.7 s (5.4 s doubled) at 48 kHz for a decay anywhere from 50 ms to 0.5 s, because its model of the loop counts the trip

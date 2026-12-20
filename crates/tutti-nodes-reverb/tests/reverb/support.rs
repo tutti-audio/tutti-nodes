@@ -61,3 +61,138 @@ pub(crate) fn correlation(a: &[f64], b: &[f64]) -> f64 {
     let (ea, eb): (f64, f64) = (a.iter().map(|x| x * x).sum(), b.iter().map(|y| y * y).sum());
     dot / (ea * eb).sqrt()
 }
+
+/// What every reverb with a `frozen` setting does with it. `make(at)` builds the node at its
+/// defaults, with the setting written to `true` at output frame `at` when there is one, and
+/// `channels` is its output width.
+pub(crate) mod freeze {
+    use super::{BLOCK, played};
+    use tutti_graph_node::RenderConfig;
+    use tutti_nodes_contract::{Instance, Shape, Source, Step, idle_is_honest};
+
+    /// The frame the setting is written at: inside the stretch 2592 to 2608 of the grid of 16.
+    const WRITE: u64 = 2_596;
+    /// The next multiple of 16.
+    const GRID_POINT: usize = 2_608;
+
+    /// The output of a render of noise for 50 blocks, then silence for 3000.
+    fn rendered(
+        make: &impl Fn(Option<u64>) -> Instance<f64>,
+        shape: Shape,
+        at: Option<u64>,
+        channels: usize,
+    ) -> Vec<Vec<f64>> {
+        let mut script = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); 50];
+        script.extend(vec![
+            Step::new(BLOCK, Source::Silence, Source::Silence);
+            3_000
+        ]);
+        let out = played(make(at), shape, &script);
+        planes(&out, script.len(), at, channels)
+    }
+
+    /// The channels of `out`, which holds `blocks` blocks of `BLOCK` frames of `channels` planes
+    /// each, the block that `cut` falls inside played as two runs.
+    fn planes(out: &[f64], blocks: usize, cut: Option<u64>, channels: usize) -> Vec<Vec<f64>> {
+        let mut planes = vec![Vec::new(); channels];
+        let mut at = 0;
+        for block in 0..blocks {
+            let start = (block * BLOCK) as u64;
+            let runs = match cut {
+                Some(frame) if frame > start && frame < start + BLOCK as u64 => {
+                    let head = (frame - start) as usize;
+                    vec![head, BLOCK - head]
+                }
+                _ => vec![BLOCK],
+            };
+            for frames in runs {
+                for plane in &mut planes {
+                    plane.extend_from_slice(&out[at..at + frames]);
+                    at += frames;
+                }
+            }
+        }
+        planes
+    }
+
+    fn energy(signal: &[f64]) -> f64 {
+        signal.iter().map(|y| y * y).sum()
+    }
+
+    /// A write inside a stretch changes nothing before the next grid point, and from there the
+    /// reverb holds what is in it: it rings on at the energy it had, where the same reverb thawed
+    /// has fallen away.
+    pub(crate) fn a_write_is_taken_at_the_next_grid_point(
+        make: impl Fn(Option<u64>) -> Instance<f64>,
+        shape: Shape,
+        channels: usize,
+    ) {
+        let thawed = rendered(&make, shape, None, channels);
+        let frozen = rendered(&make, shape, Some(WRITE), channels);
+        for (before, after) in thawed.iter().zip(&frozen) {
+            assert!(
+                before[..GRID_POINT]
+                    .iter()
+                    .zip(after)
+                    .all(|(a, b)| a.to_bits() == b.to_bits()),
+                "the output moved before frame {GRID_POINT}: at {:?}",
+                before
+                    .iter()
+                    .zip(after)
+                    .position(|(a, b)| a.to_bits() != b.to_bits())
+            );
+            let first = before
+                .iter()
+                .zip(after)
+                .position(|(a, b)| a.to_bits() != b.to_bits());
+            let first = first.expect("the write is heard");
+            assert!(first >= GRID_POINT, "the output moved at {first}");
+            // The last 0.2 s, 4 s after the noise, in which the thawed reverb has fallen under a
+            // thousandth of the frozen one's energy.
+            let end = before.len() - 9_600;
+            assert!(
+                energy(&after[end..]) > 1e3 * energy(&before[end..]),
+                "frozen {:e} against thawed {:e}",
+                energy(&after[end..]),
+                energy(&before[end..])
+            );
+        }
+    }
+
+    /// A write while the node is skipped is heard from the first call after it, and honouring the
+    /// reports gives the bits of dropping them: the sound that follows the write is muted to under
+    /// -160 dB of what the unwritten reverb plays, as the frozen reverb mutes its input.
+    pub(crate) fn a_write_while_skipped_is_heard_from_the_first_call_after_it(
+        make: impl Fn(Option<u64>) -> Instance<f32>,
+        shape: Shape,
+        channels: usize,
+    ) {
+        let sound = |n| vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); n];
+        let silence = |n| vec![Step::new(BLOCK, Source::Silence, Source::Silence); n];
+        let mut script = sound(3);
+        script.extend(silence(10_000));
+        script.extend(sound(3));
+        script.extend(silence(60));
+        // The write is well inside the silence, long after the reverb has rung out and reported.
+        let at = (3 + 6_000) as u64 * BLOCK as u64;
+        let summary = idle_is_honest(|| make(Some(at)), shape, RenderConfig::default(), &script);
+        assert!(
+            summary.skipped > 500,
+            "skipped in {} blocks",
+            summary.skipped
+        );
+        let peak = |at| {
+            let out = played(make(at), shape, &script);
+            let heard = planes(&out, script.len(), at, channels);
+            heard[0][heard[0].len() - 60 * BLOCK..]
+                .iter()
+                .fold(0.0, |peak: f64, y| peak.max(y.abs()))
+        };
+        let (thawed, frozen) = (peak(None), peak(Some(at)));
+        assert!(thawed > 1e-4, "the thawed reverb is heard: {thawed:e}");
+        assert!(
+            frozen < 1e-8 * thawed,
+            "the frozen reverb mutes its input: {frozen:e}"
+        );
+    }
+}

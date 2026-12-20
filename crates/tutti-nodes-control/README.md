@@ -6,6 +6,8 @@ A control of a node is a cell the node owns and an app writes (a `tutti_param::P
 
 `Control::declare(&mut ports, cell, offset, range)` adds the control input to the node's `Declaration` and returns the `Control`, which keeps the port the declaration returned, so the node names the port once. `control.at(&inputs, frame)` is the cell moved by the input at a frame and kept inside the range; a silent input reads as the cell without being read.
 
+A choice or a switch (a `tutti_param::Stepped` value: a `bool`, an enum with `#[derive(Stepped)]`) has no control input, since an offset to a choice means nothing: `Setting::new(cell)` is the cell alone, a node reads `value()` where it reads its controls, and records `step()` in the same `Aimed`, so a write is taken at the next grid point and the first call after a skip takes it with the controls.
+
 `Offset` names the three units an offset can be in:
 
 | `Offset` | Result | For |

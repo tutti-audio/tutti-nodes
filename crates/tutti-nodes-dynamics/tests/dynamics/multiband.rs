@@ -294,3 +294,105 @@ fn a_multiband_never_reports_idle_while_a_signal_or_control_input_has_sound() {
     let controls = vec![Step::new(BLOCK, Source::Silence, Source::Noise(0.5)); 2_600];
     assert_eq!(idle_of(node, THREE, &controls), (0, 0));
 }
+
+/// A multiband of three bands whose middle band compresses a 1 kHz sine of amplitude 1 at 8:1, and
+/// whose cells `tweak` writes at frame `at`.
+fn compressed_middle(
+    at: Option<u64>,
+    tweak: impl Fn(&MultibandControls) + Send + 'static,
+) -> Vec<f64> {
+    let (node, controls) = three::<f64>();
+    controls.bands[1]
+        .ratio
+        .store(CompressionRatio::new(8.0).unwrap());
+    let instance = match at {
+        Some(frame) => Instance::new(node).with_tweak_at(frame, move || tweak(&controls)),
+        None => Instance::new(node),
+    };
+    let step = Step::new(480, KILOHERTZ, Source::Silence);
+    tutti_nodes_contract::played_unwired(instance, THREE, &blocks(20, step))
+}
+
+/// The first frame at which `a` and `b` differ.
+fn first_difference(a: &[f64], b: &[f64]) -> Option<usize> {
+    a.iter()
+        .zip(b)
+        .position(|(x, y)| x.to_bits() != y.to_bits())
+}
+
+#[test]
+fn a_bypass_written_inside_a_stretch_changes_the_output_from_the_next_grid_point() {
+    // The write lands at frame 100, inside the stretch 96 to 112: the output is the bits of the
+    // unwritten render up to frame 112, the next multiple of 16, and differs from there. The
+    // bypassed band is out of the compression, so the bands sum to an all-pass again.
+    let before = compressed_middle(None, |_| {});
+    let after = compressed_middle(Some(100), |controls| controls.bands[1].bypass.store(true));
+    let first = first_difference(&before, &after).unwrap();
+    assert!((112..128).contains(&first), "first difference at {first}");
+    let peak = |out: &[f64]| {
+        out[out.len() - 480..]
+            .iter()
+            .fold(0.0, |p, x| f64::max(p, x.abs()))
+    };
+    assert!(peak(&before) < 0.5, "{}", peak(&before));
+    near(peak(&after), 1.0, 2e-3, "the bypassed band passes as it is");
+}
+
+#[test]
+fn a_solo_written_inside_a_stretch_changes_the_output_from_the_next_grid_point() {
+    // With the low band alone in the output, a 1 kHz sine (a decade over its 100 Hz split, so
+    // 80 dB down in the low band of a fourth-order crossover) is nearly gone.
+    let before = compressed_middle(None, |_| {});
+    let after = compressed_middle(Some(100), |controls| controls.bands[0].solo.store(true));
+    let first = first_difference(&before, &after).unwrap();
+    assert!((112..128).contains(&first), "first difference at {first}");
+    let peak = |out: &[f64]| {
+        out[out.len() - 480..]
+            .iter()
+            .fold(0.0, |p, x| f64::max(p, x.abs()))
+    };
+    assert!(peak(&after) < 1e-3, "{}", peak(&after));
+    // Soloing the band that holds the sine leaves it alone: only the soloed band is heard, and the
+    // other bands hold none of it.
+    let middle = compressed_middle(Some(100), |controls| controls.bands[1].solo.store(true));
+    near(peak(&middle), peak(&before), 5e-3, "the middle band alone");
+}
+
+#[test]
+fn a_bypass_and_a_solo_written_while_the_multiband_is_skipped_are_heard_from_the_first_call_after_it()
+ {
+    // The writes land in the middle of the silence, after the multiband has reported idle. Honouring
+    // the reports gives the bits of dropping them, and the first sound that follows is the soloed
+    // band's alone from its first frame: a 1 kHz sine, which the low band holds 80 dB down, is gone
+    // at once, where a solo that ramped in after the call began would let it through.
+    let sound = |n| vec![Step::new(BLOCK, KILOHERTZ, Source::Silence); n];
+    let silence = |n| vec![Step::new(BLOCK, Source::Silence, Source::Silence); n];
+    let mut script = sound(3);
+    script.extend(silence(2_500));
+    script.extend(sound(3));
+    let make = |write: bool| {
+        move || {
+            let (node, controls) =
+                Multiband::<f32>::new(ChannelMap::MONO, &[Hz::new(100.0), Hz::new(10_000.0)]);
+            let instance = Instance::new(node);
+            if write {
+                instance.with_tweak_at(96_000, move || {
+                    controls.bands[0].solo.store(true);
+                    controls.bands[2].bypass.store(true);
+                })
+            } else {
+                instance
+            }
+        }
+    };
+    let skipped = honest(make(true), THREE, &script);
+    assert!(skipped > 500, "{skipped} blocks skipped");
+    let first_block = |write| {
+        let out = tutti_nodes_contract::played(make(write)(), THREE, &script);
+        out[out.len() - 3 * BLOCK..out.len() - 2 * BLOCK]
+            .iter()
+            .fold(0.0, |peak: f64, y| peak.max(y.abs()))
+    };
+    assert!(first_block(false) > 0.1, "{}", first_block(false));
+    assert!(first_block(true) < 1e-3, "{}", first_block(true));
+}

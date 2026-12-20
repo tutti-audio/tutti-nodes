@@ -5,7 +5,7 @@ use core::marker::PhantomData;
 use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_reverb::{Freeverb as Dsp, FreeverbControls as Aim};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::{Aimed, Control, Offset};
+use tutti_nodes_control::{Aimed, Control, Offset, Setting};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Db, Mix, Seconds, StereoWidth, Tail};
@@ -22,6 +22,10 @@ pub struct FreeverbControls {
     /// The damping, `0` to `1`: the pole of the one-pole in each comb's loop is `damp * 0.4`. A
     /// control input adds to it.
     pub damp: Param<Mix>,
+    /// Whether the reverb is frozen: the loop at gain one and the input muted, so what is in the
+    /// reverb goes round for ever. The change ramps over 20 ms; the controls written while frozen
+    /// apply when it thaws. A frozen reverb never reports idle. No control input moves it.
+    pub frozen: Param<bool>,
     /// The pre-delay, `0` to [`MAX_PRE_DELAY`](crate::MAX_PRE_DELAY). A control input adds seconds.
     pub pre_delay: Param<Seconds>,
     /// The width of the stereo image, `0` (mono) to [`WIDTH_MAX`](crate::WIDTH_MAX); `1` leaves the
@@ -64,7 +68,7 @@ pub struct FreeverbControls {
 /// than the dsp delay's `DELAY_SLEW`, an eighth of a frame of delay per frame. The width scales the
 /// difference of the two output channels against their sum: at 0 the two are the same signal, at 1
 /// they are the reverb's, and the level and the width reach their values in 16 frames. The reverb's
-/// freeze mode is not offered.
+/// freeze mode is the `frozen` setting.
 ///
 /// # Latency, tail and idle
 ///
@@ -96,6 +100,7 @@ pub struct Freeverb<F> {
     map: ChannelMap,
     room: Param<Mix>,
     damp: Param<Mix>,
+    frozen: Param<bool>,
     cells: Cells,
     float: PhantomData<fn() -> F>,
 }
@@ -109,6 +114,7 @@ impl<F: Float> Freeverb<F> {
         let controls = FreeverbControls {
             room: Param::new(start.room),
             damp: Param::new(start.damp),
+            frozen: Param::new(false),
             pre_delay: cells.pre_delay.clone(),
             width: cells.width.clone(),
             wet: cells.wet.clone(),
@@ -117,6 +123,7 @@ impl<F: Float> Freeverb<F> {
             map,
             room: controls.room.clone(),
             damp: controls.damp.clone(),
+            frozen: controls.frozen.clone(),
             cells,
             float: PhantomData,
         };
@@ -157,15 +164,18 @@ impl<F: Float> Node<F> for Freeverb<F> {
             ChannelMap::STEREO,
             config,
         );
-        let aimed = [room.value(), damp.value()];
+        let frozen = Setting::new(self.frozen.clone());
+        let aimed = [room.value(), damp.value(), frozen.step()];
         let mut reverb = Dsp::new(config.sample_rate());
-        reverb.retarget(&aim(aimed));
+        reverb.retarget(&aim([aimed[0], aimed[1]]));
+        reverb.set_frozen(frozen.value());
         reverb.jump_to_target();
         let engine = FreeverbEngine {
             reverb,
             aimed: Aimed::new(aimed),
             room,
             damp,
+            frozen,
         };
         Ok((ports, Box::new(Reverb::new(engine, stage, signal))))
     }
@@ -173,16 +183,22 @@ impl<F: Float> Node<F> for Freeverb<F> {
 
 struct FreeverbEngine<F: Float> {
     reverb: Dsp<F>,
-    aimed: Aimed<2>,
+    aimed: Aimed<3>,
     room: Control<Mix>,
     damp: Control<Mix>,
+    frozen: Setting<bool>,
 }
 
 impl<F: Float> Engine<F> for FreeverbEngine<F> {
     fn aim(&mut self, inputs: &AudioInputs<'_, '_, F>, frame: usize, jump: bool) {
-        let values = [self.room.at(inputs, frame), self.damp.at(inputs, frame)];
+        let values = [
+            self.room.at(inputs, frame),
+            self.damp.at(inputs, frame),
+            self.frozen.step(),
+        ];
         if self.aimed.moved(values) {
-            self.reverb.retarget(&aim(values));
+            self.reverb.retarget(&aim([values[0], values[1]]));
+            self.reverb.set_frozen(self.frozen.value());
         }
         if jump {
             self.reverb.jump_to_target();
