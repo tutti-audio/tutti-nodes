@@ -45,3 +45,38 @@ pub(crate) fn near(got: f64, want: f64, bound: f64, what: &str) {
         "{what}: got {got}, want {want} within {bound}"
     );
 }
+
+/// `frames` frames of delay as seconds at the rate of the tests.
+pub(crate) fn seconds(frames: f64) -> tutti_units::Seconds {
+    tutti_units::Seconds::new(frames / RATE)
+}
+
+/// Whether the two streams hold the same bits from frame `from` on.
+pub(crate) fn same_after(a: &[f64], b: &[f64], from: usize, bound: f64, what: &str) {
+    assert_eq!(a.len(), b.len(), "{what}: the lengths differ");
+    for (n, (x, y)) in a.iter().zip(b).enumerate().skip(from) {
+        assert!((x - y).abs() <= bound, "{what}: frame {n}: {x} against {y}");
+    }
+}
+
+/// The frame of the loudest sample of `signal`.
+pub(crate) fn loudest(signal: &[f64]) -> usize {
+    signal
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1.abs().total_cmp(&b.1.abs()))
+        .map(|(n, _)| n)
+        .unwrap()
+}
+
+/// Channel `channel` of an output of `channels` planes per block of `block` frames, as one stream:
+/// the renderer's output lists the planes of each block one after the other.
+pub(crate) fn channel(out: &[f64], block: usize, channels: usize, channel: usize) -> Vec<f64> {
+    out.chunks(block * channels)
+        .flat_map(|chunk| {
+            chunk[channel * block..(channel + 1) * block]
+                .iter()
+                .copied()
+        })
+        .collect()
+}

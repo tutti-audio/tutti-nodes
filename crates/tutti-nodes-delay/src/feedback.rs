@@ -11,7 +11,7 @@ use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Feedback, Samples, Seconds, Tail};
 
-/// The frames between two reads of the controls: the length of the dsp delay's feedback ramp and
+/// The frames between two reads of the controls: the length of the dsp's feedback ramps and
 /// the step of the control grid.
 pub const GRID: usize = 16;
 

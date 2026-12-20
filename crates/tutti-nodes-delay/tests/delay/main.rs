@@ -11,3 +11,5 @@ static ALLOC: AllocDisabler = AllocDisabler;
 
 mod feedback;
 mod support;
+mod swept;
+mod vibrato;

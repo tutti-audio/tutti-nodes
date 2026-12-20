@@ -1,0 +1,296 @@
+//! The vibrato: where the delay reads for a stated swing, the controls and their ranges, and the
+//! checks every node passes.
+
+use crate::support::{RATE, near, played, played_unwired, same_after, script, seconds};
+use tutti_buffers::{ChannelMap, Float, MaxBlock};
+use tutti_graph_node::{Node, RenderConfig, RenderMode};
+use tutti_nodes_contract::{
+    Instance, Shape, Source, Step, f32_agrees_with_f64, non_finite_input_does_not_latch,
+    output_does_not_depend_on_the_cut, process_does_not_allocate, render_honouring_idle,
+    silent_control_equals_cell, writes_every_output_sample,
+};
+use tutti_nodes_delay::{Vibrato, VibratoControls};
+use tutti_units::{Cents, Hz, SampleRate, Samples, Seconds};
+
+/// One signal input and the centre, swing and rate control inputs.
+const SHAPE: Shape = Shape {
+    signals: 1,
+    controls: 3,
+};
+
+/// The swing that makes the delay move `depth` frames either side of its centre at `rate`: the
+/// depth is `(2^(swing / 1200) - 1) / (2 pi rate)` seconds, so the swing is its inverse.
+fn swing_for(depth: f64, rate: f64) -> Cents {
+    let rise = 1.0 + std::f64::consts::TAU * rate * depth / RATE;
+    Cents::new(1_200.0 * rise.log2())
+}
+
+/// A mono vibrato at `centre` frames, `swing` and `rate`, and its cells.
+fn vibrato<F: Float>(centre: f64, swing: Cents, rate: f64) -> (Vibrato<F>, VibratoControls) {
+    Vibrato::new(ChannelMap::MONO, seconds(centre), swing, Hz::new(rate))
+}
+
+#[test]
+fn a_vibrato_reads_at_the_centre_plus_the_depth_of_its_swing_times_the_sine_of_the_frame() {
+    // A swing that moves the delay 8 frames either side of 20 at 20 Hz, a period of 2400 frames:
+    // the delay is 28 frames at frame 600 and 12 at frame 1800.
+    let at = |enters: u64| {
+        let (node, _) = vibrato::<f64>(20.0, swing_for(8.0, 20.0), 20.0);
+        played_unwired(
+            node,
+            SHAPE,
+            &script(12, 400, Source::Impulse(enters), Source::Silence),
+        )
+    };
+    near(at(600 - 28)[600], 1.0, 1e-9, "the impulse at the crest");
+    near(
+        at(1_800 - 12)[1_800],
+        1.0,
+        1e-9,
+        "the impulse at the trough",
+    );
+}
+
+#[test]
+fn a_swing_of_zero_reads_as_the_smallest_and_leaves_the_delay_at_the_centre() {
+    // The dsp refuses a swing of zero; the control keeps it at 0.001 cents, a depth under a
+    // thousandth of a frame at 5 Hz.
+    let (node, _) = vibrato::<f64>(20.0, Cents::new(0.0), 5.0);
+    let out = played_unwired(
+        node,
+        SHAPE,
+        &script(8, 64, Source::Impulse(37), Source::Silence),
+    );
+    near(out[37 + 20], 1.0, 1e-5, "the impulse at the centre");
+}
+
+/// The output of a mono vibrato over noise with `controls` on its control inputs.
+fn modulated(centre: f64, swing: f64, rate: f64, controls: &[(usize, Source)]) -> Vec<f64> {
+    let (node, _) = vibrato::<f64>(centre, Cents::new(swing), rate);
+    let mut step = Step::new(480, Source::Noise(0.5), Source::Silence);
+    for &(input, source) in controls {
+        step = step.with_control(input, source);
+    }
+    played_unwired(node, SHAPE, &vec![step; 24])
+}
+
+#[test]
+fn each_control_input_gives_the_output_of_the_cell_at_the_moved_value() {
+    // After the delay has glided the stream is that of the cell at the summed value: the centre adds
+    // seconds, the swing adds cents, the rate adds octaves.
+    let cases: [(&str, usize, Source, [f64; 3]); 3] = [
+        (
+            "centre",
+            0,
+            Source::Constant(10.0 / RATE),
+            [30.0, 50.0, 5.0],
+        ),
+        ("swing", 1, Source::Constant(25.0), [20.0, 75.0, 5.0]),
+        ("rate", 2, Source::Constant(1.0), [20.0, 50.0, 10.0]),
+    ];
+    for (name, input, offset, [centre, swing, rate]) in cases {
+        let by_input = modulated(20.0, 50.0, 5.0, &[(input, offset)]);
+        let by_cell = modulated(centre, swing, rate, &[]);
+        same_after(&by_input, &by_cell, 4_000, 1e-9, name);
+    }
+}
+
+#[test]
+fn a_nan_or_infinite_control_input_moves_nothing() {
+    let plain = modulated(20.0, 50.0, 5.0, &[]);
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        for input in 0..3 {
+            let bent = modulated(20.0, 50.0, 5.0, &[(input, Source::Constant(bad))]);
+            let at = plain
+                .iter()
+                .zip(&bent)
+                .position(|(a, b)| a.to_bits() != b.to_bits());
+            assert_eq!(at, None, "{bad} on input {input}");
+        }
+    }
+}
+
+#[test]
+fn a_rate_outside_its_range_reads_as_the_nearest_end() {
+    let same = |a: &[f64], b: &[f64], what: &str| {
+        assert!(
+            a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits()),
+            "{what}: the streams differ"
+        );
+    };
+    same(
+        &modulated(20.0, 50.0, 100.0, &[]),
+        &modulated(20.0, 50.0, 20.0, &[]),
+        "above 20 Hz",
+    );
+    same(
+        &modulated(20.0, 50.0, 0.1, &[]),
+        &modulated(20.0, 50.0, 0.5, &[]),
+        "below 0.5 Hz",
+    );
+}
+
+#[test]
+fn a_swing_above_the_largest_reads_as_the_largest() {
+    let same = modulated(20.0, 5_000.0, 5.0, &[]);
+    let largest = modulated(20.0, 100.0, 5.0, &[]);
+    assert!(
+        same.iter()
+            .zip(&largest)
+            .all(|(x, y)| x.to_bits() == y.to_bits()),
+        "the streams differ"
+    );
+}
+
+#[test]
+fn a_centre_written_to_the_cell_moves_the_delay_from_the_next_block() {
+    // From 100 to 200 frames at block 32 of 64 frames; the glide takes 800 frames, so an impulse
+    // long after it leaves 200 frames later (the centre is clamped to 30 ms, 1440 frames).
+    let (node, controls) = vibrato::<f64>(100.0, Cents::new(0.001), 5.0);
+    let instance = Instance::new(node).with_tweak(move |block| {
+        if block == 32 {
+            controls.centre.store(seconds(200.0));
+        }
+    });
+    let out = played(
+        instance,
+        SHAPE,
+        &script(96, 64, Source::Impulse(5_000), Source::Silence),
+    );
+    near(out[5_200], 1.0, 1e-5, "the impulse at the written centre");
+}
+
+#[test]
+fn the_ports_are_the_signal_then_the_three_control_inputs_then_the_output() {
+    let (mut node, _) = Vibrato::<f32>::new(
+        ChannelMap::STEREO,
+        Seconds::new(0.002),
+        Cents::new(50.0),
+        Hz::new(5.0),
+    );
+    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let maps: Vec<_> = declaration
+        .audio_inputs()
+        .iter()
+        .map(|(_, map)| *map)
+        .collect();
+    assert_eq!(
+        maps,
+        [
+            ChannelMap::STEREO,
+            ChannelMap::MONO,
+            ChannelMap::MONO,
+            ChannelMap::MONO
+        ]
+    );
+    let outputs: Vec<_> = declaration
+        .audio_outputs()
+        .iter()
+        .map(|(_, map)| *map)
+        .collect();
+    assert_eq!(outputs, [ChannelMap::STEREO]);
+    assert_eq!(declaration.latency(), tutti_units::Latency::ZERO);
+}
+
+/// A vibrato whose cells move before every block.
+fn moving<F: Float>(map: ChannelMap) -> Instance<F> {
+    let (node, controls) =
+        Vibrato::<F>::new(map, Seconds::new(0.002), Cents::new(50.0), Hz::new(5.0));
+    Instance::new(node).with_tweak(move |block| {
+        controls
+            .centre
+            .store(Seconds::new(0.002 * (1 + block % 7) as f64));
+        controls
+            .swing
+            .store(Cents::new(10.0 * (1 + block % 5) as f64));
+        controls.rate.store(Hz::new(1.0 + (block % 4) as f64));
+    })
+}
+
+fn every_check<F: Float>(map: ChannelMap) {
+    let config = RenderConfig::default();
+    let make = || moving::<F>(map);
+    writes_every_output_sample(make, SHAPE, config);
+    non_finite_input_does_not_latch(make, SHAPE, config);
+    silent_control_equals_cell(make, SHAPE, config);
+    output_does_not_depend_on_the_cut(make, SHAPE, config);
+    process_does_not_allocate(make, SHAPE, config);
+}
+
+#[test]
+fn the_vibrato_passes_the_checks_at_f32_mono() {
+    every_check::<f32>(ChannelMap::MONO);
+}
+
+#[test]
+fn the_vibrato_passes_the_checks_at_f64_mono() {
+    every_check::<f64>(ChannelMap::MONO);
+}
+
+#[test]
+fn the_vibrato_passes_the_checks_at_f32_stereo() {
+    every_check::<f32>(ChannelMap::STEREO);
+}
+
+#[test]
+fn the_vibrato_passes_the_checks_at_f64_stereo() {
+    every_check::<f64>(ChannelMap::STEREO);
+}
+
+#[test]
+fn the_vibrato_passes_the_checks_in_blocks_of_one_frame_and_at_the_largest_block() {
+    for max in [1, 16, 17, 4096] {
+        let config = RenderConfig::new(
+            SampleRate::HZ_44100,
+            MaxBlock::new(Samples::new(max)).unwrap(),
+            RenderMode::Realtime,
+        );
+        let make = || moving::<f32>(ChannelMap::MONO);
+        writes_every_output_sample(make, SHAPE, config);
+        non_finite_input_does_not_latch(make, SHAPE, config);
+        silent_control_equals_cell(make, SHAPE, config);
+        output_does_not_depend_on_the_cut(make, SHAPE, config);
+    }
+}
+
+/// The bound on the difference of the f32 and f64 output over noise of amplitude 0.5 while the
+/// cells move.
+const WIDTH_BOUND: f64 = 1e-5;
+
+#[test]
+fn the_two_widths_play_the_same_vibrato_stream() {
+    f32_agrees_with_f64(
+        || moving::<f32>(ChannelMap::STEREO),
+        || moving::<f64>(ChannelMap::STEREO),
+        SHAPE,
+        RenderConfig::default(),
+        WIDTH_BOUND,
+    );
+}
+
+#[test]
+fn a_vibrato_never_reports_idle_however_long_the_silence() {
+    let (node, _) = vibrato::<f64>(20.0, Cents::new(50.0), 1.0);
+    let mut steps = script(1, 64, Source::Impulse(0), Source::Silence);
+    steps.extend(script(400, 64, Source::Silence, Source::Silence));
+    let rendered =
+        render_honouring_idle(Instance::new(node), SHAPE, RenderConfig::default(), &steps);
+    assert_eq!((rendered.skipped, rendered.reported), (0, 0));
+}
+
+#[test]
+fn a_centre_above_the_largest_reads_as_30_ms() {
+    // The centre ranges over 0..=30 ms, 1440 frames, so that the sweep stays inside the 50 ms line.
+    let (node, _) = Vibrato::<f64>::new(
+        ChannelMap::MONO,
+        Seconds::new(1.0),
+        Cents::new(0.001),
+        Hz::new(5.0),
+    );
+    let out = played_unwired(
+        node,
+        SHAPE,
+        &script(40, 64, Source::Impulse(0), Source::Silence),
+    );
+    near(out[1_440], 1.0, 1e-5, "the impulse at the largest centre");
+}

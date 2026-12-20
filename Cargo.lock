@@ -458,6 +458,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-dsp-time-varying-delay"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=a2cfb92f207e52ebf8dad5822ccad4c62b249cca#a2cfb92f207e52ebf8dad5822ccad4c62b249cca"
+dependencies = [
+ "thiserror",
+ "tutti-buffers",
+ "tutti-dsp-delay-line",
+ "tutti-dsp-interpolation",
+ "tutti-dsp-lti",
+ "tutti-dsp-oscillator",
+ "tutti-dsp-section",
+ "tutti-units",
+]
+
+[[package]]
 name = "tutti-dsp-window"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=a2cfb92f207e52ebf8dad5822ccad4c62b249cca#a2cfb92f207e52ebf8dad5822ccad4c62b249cca"
@@ -544,6 +559,7 @@ dependencies = [
  "assert_no_alloc",
  "tutti-buffers",
  "tutti-dsp-delay-line",
+ "tutti-dsp-time-varying-delay",
  "tutti-graph-node",
  "tutti-nodes-contract",
  "tutti-nodes-control",
