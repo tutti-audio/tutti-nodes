@@ -201,36 +201,31 @@ fn a_report_at_rest_is_not_taken_back_by_a_runner_that_moved_after_it() {
 }
 
 #[test]
-fn a_ring_out_that_runs_first_clears_and_reports_whatever_the_runner_says() {
+fn a_ring_out_clears_the_runner_once_and_the_silent_calls_after_it_clear_nothing() {
     let mut idle = Idle::new(Tail::Finite(Samples::new(64)));
     let mut runner = Runner::new(false);
     assert!(call(&mut idle, true, &mut runner));
     assert_eq!(runner.cleared, 1);
     assert_eq!(runner.asked.get(), 0, "the ring-out has said enough");
+    for _ in 0..3 {
+        assert!(call(&mut idle, true, &mut runner));
+    }
+    assert_eq!(runner.cleared, 1, "one clear for the whole report");
+    assert!(!call(&mut idle, false, &mut runner));
+    assert!(
+        call(&mut idle, true, &mut runner),
+        "a tail that has run again"
+    );
+    assert_eq!(runner.cleared, 2);
 }
 
 #[test]
-fn the_frames_skipped_at_rest_are_the_gap_after_a_runner_report_and_none_after_a_clear() {
-    let mut idle = Idle::new(Tail::Unknown);
-    let mut runner = Runner::new(true);
-    assert_eq!(idle.skipped_at_rest(Frame::new(0), BLOCK), Samples::ZERO);
-    assert!(call(&mut idle, true, &mut runner));
-    assert_eq!(
-        idle.skipped_at_rest(Frame::new(256), BLOCK),
-        Samples::new(192)
-    );
+fn the_frames_skipped_after_a_report_that_cleared_once_are_the_gap_between_calls() {
     let mut idle = Idle::new(Tail::None);
     let mut runner = Runner::new(false);
-    assert_eq!(idle.skipped_at_rest(Frame::new(0), BLOCK), Samples::ZERO);
+    assert_eq!(idle.skipped(Frame::new(0), BLOCK), Samples::ZERO);
     assert!(call(&mut idle, true, &mut runner));
-    assert_eq!(
-        idle.skipped_at_rest(Frame::new(256), BLOCK),
-        Samples::ZERO,
-        "the clear put the phase at its start"
-    );
-    assert_eq!(
-        idle.skipped(Frame::new(320), BLOCK),
-        Samples::ZERO,
-        "no gap between calls"
-    );
+    assert_eq!(idle.skipped(Frame::new(256), BLOCK), Samples::new(192));
+    assert!(call(&mut idle, true, &mut runner));
+    assert_eq!(idle.skipped(Frame::new(320), BLOCK), Samples::ZERO);
 }
