@@ -48,6 +48,7 @@ tutti-graph-node = { git = "https://github.com/tutti-audio/tutti-graph", rev = "
 # The algorithms the nodes adapt.
 tutti-dsp-section = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "a2cfb92f207e52ebf8dad5822ccad4c62b249cca", version = "0.1.0" }
 tutti-dsp-analog-filter = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "a2cfb92f207e52ebf8dad5822ccad4c62b249cca", version = "0.1.0" }
+tutti-dsp-recursive-design = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "a2cfb92f207e52ebf8dad5822ccad4c62b249cca", version = "0.1.0" }
 tutti-dsp-dynamics = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "a2cfb92f207e52ebf8dad5822ccad4c62b249cca", version = "0.1.0" }
 tutti-dsp-oscillator = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "a2cfb92f207e52ebf8dad5822ccad4c62b249cca", version = "0.1.0" }
 # The denormal flush the renderer runs every node under; the contract runs a node under it too.

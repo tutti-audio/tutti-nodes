@@ -10,6 +10,7 @@ static ALLOC: AllocDisabler = AllocDisabler;
 
 #[path = "../common/mod.rs"]
 mod common;
+mod cut;
 mod diode;
 mod ladder;
 mod sallen_key;

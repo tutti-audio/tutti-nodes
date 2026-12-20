@@ -81,16 +81,23 @@ impl<F: Float, A: Aim<F, N>, const N: usize> Processor<F> for Runner<F, A, N> {
             let mut output = outputs.get_mut(self.out);
             for cell in Grid::new(GRID).cells(first, frames) {
                 let start = cell.range.start;
-                let first_after_skip = resumed && start == 0;
-                if cell.on_grid || first_after_skip {
+                if resumed && start == 0 {
+                    // The calls that were skipped would have run on silent control inputs: the
+                    // filter is at the design of the cells' values, and what the controls read at
+                    // this frame ramps from there.
+                    let rest = self.aim.values();
+                    if let Some(design) = self.aim.design(rest, self.rate) {
+                        self.filter.retarget(design);
+                        self.filter.jump_to_target();
+                    }
+                    self.aimed = Aimed::new(rest);
+                }
+                if cell.on_grid {
                     let values = self.aim.at(&inputs, start);
                     if self.aimed.moved(values)
                         && let Some(design) = self.aim.design(values, self.rate)
                     {
                         self.filter.retarget(design);
-                    }
-                    if first_after_skip {
-                        self.filter.jump_to_target();
                     }
                 }
                 run_range(&input, &mut output, cell.range, |block| {
@@ -98,7 +105,10 @@ impl<F: Float, A: Aim<F, N>, const N: usize> Processor<F> for Runner<F, A, N> {
                 });
             }
         }
-        if quiet {
+        // The tail follows the design while the node is still ringing; once it has reported idle
+        // it stays idle through the silent calls that follow, whatever the cells do meanwhile, as
+        // the skipped calls would.
+        if quiet && !resumed {
             self.idle.set_tail(self.filter.tail(Idle::FLOOR));
         }
         if self.idle.rest(quiet, frames, || self.filter.reset()) {

@@ -35,6 +35,8 @@ tutti-buffers.workspace = true
 tutti-dsp-section.workspace = true
 # The ladders and the Sallen-Key filter.
 tutti-dsp-analog-filter.workspace = true
+# The cut filters, the bell, the tilt, the graphic equalizer and the crossover.
+tutti-dsp-recursive-design.workspace = true
 
 [dev-dependencies]
 # The checks every node passes.
