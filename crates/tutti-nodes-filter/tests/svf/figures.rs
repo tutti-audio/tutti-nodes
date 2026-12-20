@@ -4,18 +4,12 @@
 //! digital gain at the cutoff is the prototype's gain at `s = j`: a low-pass or a high-pass has gain
 //! `Q`, the constant-skirt band-pass `Q`, the band-pass 1, the notch 0 and the all-pass 1.
 
+use crate::measure::near;
 use crate::support::{gain_at, step_response};
 use tutti_nodes_filter::Response;
 
 const CUTOFF: f64 = 1_000.0;
 const Q: f64 = 2.0;
-
-fn near(got: f64, want: f64, bound: f64, what: &str) {
-    assert!(
-        (got - want).abs() <= bound,
-        "{what}: got {got}, want {want} within {bound}"
-    );
-}
 
 #[test]
 fn a_low_pass_has_gain_one_at_dc_and_q_at_the_cutoff() {

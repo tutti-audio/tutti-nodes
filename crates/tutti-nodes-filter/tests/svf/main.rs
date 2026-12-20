@@ -11,6 +11,8 @@ static ALLOC: AllocDisabler = AllocDisabler;
 mod contract;
 mod figures;
 mod idle;
+#[path = "../common/measure.rs"]
+mod measure;
 mod modulation;
 mod precision;
 mod support;

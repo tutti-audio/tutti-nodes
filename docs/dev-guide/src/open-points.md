@@ -61,6 +61,24 @@ a node; each is a change to the crate named.
   same rule for a frame that is not finite, would let the compressor read them per frame too.
 - **The makeup ramp has one length.** `Dynamics` ramps the makeup over the `steps` it was built with, so a node cannot
   change the ramp with the block or the control rate.
+- **The cut, bell, tilt, graphic, EQ band, DC blocker, crossover and analog-circuit designs have no clamped form.** Each
+  returns a `Result` for a frequency outside `(0, Nyquist)` or a gain past `MAX_GAIN`, and the nodes move their controls
+  into the range first (20 Hz up to 0.499 of the rate, the gain range of the design), so the refusal cannot happen from a
+  control; the nodes still carry a `None` that keeps the design they have (or the identity at the start). A clamped
+  constructor beside each (`CutDesign::design_clamped`, `Svf::peaking_clamped` and the shelves, `FirstOrder::dc_blocker_clamped`,
+  `LadderCoefficients::new_clamped`) would remove the branch. The one refusal a control can reach is the matched bell's
+  `BellError::Narrow` (a low centre with a high Q and a large gain, poles closer to the unit circle than `MIN_DECAY`): the bell
+  keeps its design; a clamp that lowers the Q or the gain to what the design places accurately would play the value.
+- **`Crossover::tail` runs the filter over the ring-out of every band** (up to a second a band), so it cannot be asked on the
+  audio thread. The node asks the tail of each band's sections (`Sos::svf` and `Section::tail`), once for each design; a
+  `CrossoverDesign::tail` of the same closed form would do it without the node building the sections.
+- **`Sos::svf` and `Series` take their section count as a const.** A cut filter of a chosen family and order, whose order is a
+  value of the app, runs as `Series<_, 16>` (the sections of a Linkwitz-Riley filter of order 32), and the graphic equalizer
+  as `Series<_, 31>`; a smaller design pads the series with the identity, which costs nothing past the sections it has.
+  A series whose capacity is a value of the node, without a const, would let one type serve every order.
+- **A `Param<Drive>` has no range.** `Drive` is any float; the filter crate limits its drive controls to 0 up to
+  `MAX_DRIVE` (16), which the dsp does not state.
+
 - **`FadeLaw` has no form for a position.** `FadeLaw::gains` is the pair of gains at frame `k` of an `n`-frame fade, at the
   position `(k + 1) / (n + 1)`, so it never gives the two ends. The crossfade reads it as a fade of 1023 frames, at the
   position rounded to a multiple of 1/1024, and gives the ends itself (the first signal alone at 0, the second alone at 1).
@@ -87,3 +105,20 @@ a node; each is a change to the crate named.
 - **The oversampler keeps a NaN for the length of its filters.** `Oversampler::upsample` has no non-finite rule, so the node
   scans its input and resets the half-bands after a block that had one; an oversampler that reset itself would take the scan
   away.
+- **A tremolo, an auto-pan, a ring modulator and a frequency shifter cannot be told where their oscillator is.** Each owns its
+  `Lfo` or carrier and exposes no `locate` or `skip(frames)`, so a node that was skipped while idle would have its phase behind
+  the frames. The four nodes therefore never report idle, though the first three have no tail and the shifter has one
+  (`FrequencyShifter::tail`); a way to move the phase to the frame the node is called at would let them report once the input
+  is silent for the tail. A dsp change that adds it is in progress separately.
+- **The modulators take their controls once per call and no signal per frame.** `RingModulator::retarget` and
+  `FrequencyShifter::retarget` take a frequency and a shift for the whole call, so a control input reaches the carrier on the
+  grid and audio-rate frequency modulation of the carrier is not played; a `RingModulator` or a `FrequencyShifter` that takes a
+  frequency or a shift per frame (as `Delay::process` does its time) would let the node read the input at every frame. The
+  tremolo's and the auto-pan's rate and depth are in the same case, which suits a rate that sweeps slowly.
+
+## tutti-nodes-idle
+
+- **`Idle::rest` follows the tail it is given at each call, so a tail that grows after a report flips the node back.** The
+  runner of the filter crate sets the tail only in the calls that do not follow a report, so a node that has reported stays
+  idle through the silent calls after it; a node that sets it at every call (the compressor does) can be woken by a cell that
+  lengthens the tail. Latching the report in `Idle` (`set_tail` ignored while `reported`) would give every node the rule.

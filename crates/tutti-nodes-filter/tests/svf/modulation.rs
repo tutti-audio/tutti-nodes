@@ -1,22 +1,16 @@
 //! The control inputs: an offset in the control's own unit, added to the cell.
 
-use crate::support::{RATE, SHAPE, amplitude, filter, samples, script};
+use crate::measure::{amplitude, near};
+use crate::support::{RATE, SHAPE, filter, samples, script};
 use tutti_buffers::ChannelMap;
 use tutti_buffers::{Block, ChannelCount, Planes, PlanesMut};
 use tutti_dsp_section::{Filter, Svf as Design, SvfCoefficients};
 use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_contract::{Source, Step};
-use tutti_nodes_filter::{Response, Svf};
+use tutti_nodes_filter::{MIN_CUTOFF, Response, Svf};
 use tutti_units::{Hz, Q, SampleRate, Samples};
 
 const BUTTERWORTH: f64 = std::f64::consts::FRAC_1_SQRT_2;
-
-fn near(got: f64, want: f64, bound: f64, what: &str) {
-    assert!(
-        (got - want).abs() <= bound,
-        "{what}: got {got}, want {want} within {bound}"
-    );
-}
 
 /// The low-pass of cutoff cell `cutoff` and resonance cell `resonance`, with `cutoff_in` and
 /// `resonance_in` on its control inputs, over `blocks` blocks of 480 frames of `signal`.
@@ -160,27 +154,20 @@ fn a_resonance_above_the_highest_reads_as_the_highest() {
 
 #[test]
 fn a_cutoff_below_the_lowest_reads_as_the_lowest() {
-    // The lowest cutoff is the dsp design's, 1 Hz at every rate: a period of 48 000 frames, too
-    // long to measure a gain at, so the figure is that a cell at the lowest moved 20 octaves down
-    // plays the bits of the cell alone.
-    let lowest = Design::<f64>::cutoff_range(SampleRate::HZ_48000)
-        .start()
-        .get();
-    assert_eq!(lowest, 1.0);
-    let play = |input: Source| {
-        modulated(
-            lowest,
-            BUTTERWORTH,
-            input,
-            Source::Silence,
-            Source::Noise(0.5),
-            8,
-        )
-    };
-    let (moved, alone) = (play(Source::Constant(-20.0)), play(Source::Silence));
-    assert_eq!(
-        moved.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
-        alone.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+    let cycles = MIN_CUTOFF.get() / RATE;
+    let out = modulated(
+        1_000.0,
+        BUTTERWORTH,
+        Source::Constant(-20.0),
+        Source::Silence,
+        Source::Sine(cycles),
+        48,
+    );
+    near(
+        amplitude(&out, cycles, 4_800),
+        BUTTERWORTH,
+        1e-6,
+        "gain at the lowest cutoff",
     );
 }
 
