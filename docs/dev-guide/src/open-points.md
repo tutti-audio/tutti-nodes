@@ -24,6 +24,12 @@ a node; each is a change to the crate named.
 
 ## The contract
 
+- **The checks are about an output.** A sink has none, so `writes_every_output_sample`, `non_finite_input_does_not_latch`,
+  `output_does_not_depend_on_the_cut`, `f32_agrees_with_f64` and `idle_is_honest` compare nothing for a meter, and
+  `impulse_arrives_at_latency` cannot be asked of it. A check that took a reading closure (read after each block, compared at the
+  same frame across cuts, widths and honoured idle) would give a sink the same checks; the meter tests have their own rig
+  (`Played`) for it.
+
 - **`Control` wants `Quantity` and `Param` wants `ParamValue`.** The dsp's drive types (`ClipperDrive`, `TubeDrive`,
   `HysteresisDrive`) are range-checked wrappers of `Db` that are neither, so the cells are `Param<Db>` with the wrappers'
   `MIN` and `MAX` as the range, and the node builds the wrapper with `clamped` where it aims the runner.
@@ -100,3 +106,16 @@ a node; each is a change to the crate named.
   grid and audio-rate frequency modulation of the carrier is not played; a `RingModulator` or a `FrequencyShifter` that takes a
   frequency or a shift per frame (as `Delay::process` does its time) would let the node read the input at every frame. The
   tremolo's and the auto-pan's rate and depth are in the same case, which suits a rate that sweeps slowly.
+- **`LoudnessMeter::integrated` is a pass over every stored gating block.** The dsp's own doc calls it "a call for a display, not
+  for each audio block" (0.4 ms for an hour, 9.6 ms for a day), so the node writes the integrated loudness and the range once per
+  second of output frames. An integrated loudness kept as the histogram the loudness range already is (a fixed number of bins,
+  the two gates read off it) would cost the same on every block and drop the `history` argument and `dropped_blocks`.
+- **`TruePeakMeter` reads the largest peak of every channel together and since the reset only.** A peak for each channel, or a
+  peak of the last block alone, would need the meter to expose its per-channel history; the node has the one gauge.
+- **`stereo_reading` is a pure function of a stretch.** It keeps no state, so the node keeps a stretch of 16 frames of each channel
+  to make the reading independent of the block, and smooths the four readings with a `Follower` over stretches. The smoothed
+  correlation is the mean of the per-stretch correlations and not the correlation of the mean sums, which differ when the
+  levels move; an accumulating form (sums of `l*r`, `l*l` and `r*r` through the follower, the ratio read after) would give the
+  second and not need the stretch.
+- **`clamped_ballistics` is in `tutti-dsp-dynamics`**, where its own doc says it lives until `tutti-units` has the clamped form;
+  the level and stereo meters use it for their one time constant.

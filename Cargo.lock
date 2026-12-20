@@ -386,6 +386,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-dsp-analysis"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=0937dffb211c766e3a0a6783339fccd8648a140f#0937dffb211c766e3a0a6783339fccd8648a140f"
+dependencies = [
+ "thiserror",
+ "tutti-dsp-window",
+ "tutti-spectrum",
+ "tutti-units",
+]
+
+[[package]]
 name = "tutti-dsp-delay-line"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=0937dffb211c766e3a0a6783339fccd8648a140f#0937dffb211c766e3a0a6783339fccd8648a140f"
@@ -739,6 +750,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-nodes-meter"
+version = "0.1.0"
+dependencies = [
+ "assert_no_alloc",
+ "bytemuck",
+ "tutti-buffers",
+ "tutti-dsp-analysis",
+ "tutti-dsp-dynamics",
+ "tutti-dsp-section",
+ "tutti-graph-node",
+ "tutti-nodes-contract",
+ "tutti-nodes-control",
+ "tutti-param",
+ "tutti-rt-metrics",
+ "tutti-rt-request-flags",
+ "tutti-units",
+]
+
+[[package]]
 name = "tutti-nodes-modulator"
 version = "0.1.0"
 dependencies = [
@@ -799,9 +829,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-rt-request-flags"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-rt?rev=870049428acf06553fdebe460280c9522e4b7699#870049428acf06553fdebe460280c9522e4b7699"
+dependencies = [
+ "loom",
+]
+
+[[package]]
 name = "tutti-rt-scope"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-rt?rev=870049428acf06553fdebe460280c9522e4b7699#870049428acf06553fdebe460280c9522e4b7699"
+
+[[package]]
+name = "tutti-spectrum"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-buffers?rev=ecd581c2c84948449579933bd557053db5d13d6f#ecd581c2c84948449579933bd557053db5d13d6f"
+dependencies = [
+ "libm",
+ "num-complex",
+ "thiserror",
+ "tutti-units",
+]
 
 [[package]]
 name = "tutti-ump"
