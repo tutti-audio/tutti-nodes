@@ -233,10 +233,10 @@ fn the_auto_pan_is_aimed_at_the_frames_that_are_multiples_of_16_at_the_value_of_
             bare.process(block).unwrap();
         },
     );
-    for c in 0..2 {
+    for (c, stream) in want.iter().enumerate() {
         same_bits(
             &channel(&got, 128, 2, c),
-            &want[c],
+            stream,
             "the auto-pan against the dsp aimed at 48",
         );
     }
