@@ -268,8 +268,7 @@ struct LevellerProcessor<F: Float> {
 impl<F: Float> Processor<F> for LevellerProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
-        self.leveller
-            .advance(self.idle.skipped(first, frames));
+        self.leveller.advance(self.idle.skipped(first, frames));
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
