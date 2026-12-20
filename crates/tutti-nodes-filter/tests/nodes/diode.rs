@@ -97,7 +97,7 @@ fn every_saturation_passes_the_checks_at_both_widths_mono_and_stereo() {
 #[test]
 fn the_idle_reports_are_honest_for_every_saturation() {
     for saturation in SATURATIONS {
-        idle_reports_are_honest(|| moving::<f32>(ChannelMap::STEREO, saturation), SHAPE);
+        idle_reports_are_honest(|| moving::<f32>(ChannelMap::STEREO, saturation), SHAPE, 64);
     }
 }
 

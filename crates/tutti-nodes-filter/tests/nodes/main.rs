@@ -8,9 +8,13 @@ use assert_no_alloc::AllocDisabler;
 #[global_allocator]
 static ALLOC: AllocDisabler = AllocDisabler;
 
+mod bell;
 #[path = "../common/mod.rs"]
 mod common;
 mod cut;
 mod diode;
+mod eq_band;
+mod graphic;
 mod ladder;
 mod sallen_key;
+mod tilt;

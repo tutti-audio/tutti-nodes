@@ -131,10 +131,10 @@ fn every_family_passes_the_checks_at_both_widths_mono_and_stereo() {
 #[test]
 fn the_idle_reports_are_honest_for_every_family() {
     for alignment in alignments() {
-        eprintln!("ALIGN {alignment:?}");
         idle_reports_are_honest(
             || moving::<f32>(ChannelMap::STEREO, FilterType::LowPass, alignment),
             SHAPE,
+            64,
         );
     }
 }

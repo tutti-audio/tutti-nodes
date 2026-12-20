@@ -128,6 +128,7 @@ fn the_idle_reports_are_honest_for_every_mode() {
             idle_reports_are_honest(
                 || moving::<f32>(ChannelMap::STEREO, mode, saturation),
                 SHAPE,
+                64,
             );
         }
     }

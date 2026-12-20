@@ -62,10 +62,10 @@ pub(crate) fn gain_at(
     amplitude(&samples(node, shape, &vec![step; 200]), cycles, 4_800)
 }
 
-/// The last sample of the mono `node` after 48 blocks of 480 frames of a constant 1.0, the gain at
+/// The last sample of the mono `node` after 200 blocks of 480 frames of a constant 1.0, the gain at
 /// DC of a filter that has come to rest.
 pub(crate) fn at_rest(node: impl Node<f64> + 'static, shape: Shape) -> f64 {
-    let script = vec![Step::new(480, Source::Constant(1.0), Source::Silence); 48];
+    let script = vec![Step::new(480, Source::Constant(1.0), Source::Silence); 200];
     *samples(node, shape, &script).last().unwrap()
 }
 
@@ -111,27 +111,44 @@ pub(crate) fn every_check_at_both_widths(
     }
 }
 
-/// A script of sound, a long silence on every input (the cells move during it), sound again, a
-/// burst on the control inputs over a silent signal, silence, then sound on both.
-pub(crate) fn idle_script(block: usize) -> Vec<Step> {
+/// A script of sound, `silent` blocks of silence on every input (the cells move during it), sound
+/// again, a burst on the control inputs over a silent signal, silence, then sound on both.
+pub(crate) fn idle_script(block: usize, silent: usize) -> Vec<Step> {
     let step = |signal, control| Step::new(block, signal, control);
     let mut script = vec![step(Source::Noise(0.5), Source::Silence); 3];
-    script.extend(vec![step(Source::Silence, Source::Silence); 60]);
+    script.extend(vec![step(Source::Silence, Source::Silence); silent]);
     script.extend(vec![step(Source::Noise(0.5), Source::Silence); 3]);
-    script.extend(vec![step(Source::Silence, Source::Silence); 60]);
+    script.extend(vec![step(Source::Silence, Source::Silence); silent]);
     script.extend(vec![step(Source::Silence, Source::Noise(0.5)); 4]);
-    script.extend(vec![step(Source::Silence, Source::Silence); 60]);
+    script.extend(vec![step(Source::Silence, Source::Silence); silent]);
     script.extend(vec![step(Source::Noise(0.5), Source::Noise(0.5)); 3]);
     script
 }
 
 /// The idle reports of the node `make` builds are honest, and it is skipped in more than 100
-/// blocks of `idle_script`.
+/// blocks of `idle_script` of blocks of `block` frames and 60 silent blocks.
 pub(crate) fn idle_reports_are_honest<F: Float>(
+    make: impl FnMut() -> Instance<F>,
+    shape: Shape,
+    block: usize,
+) {
+    idle_reports_are_honest_after(make, shape, block, 60);
+}
+
+/// The idle reports of the node `make` builds are honest, and it is skipped in more than 100
+/// blocks of `idle_script` of blocks of `block` frames and `silent` silent blocks.
+pub(crate) fn idle_reports_are_honest_after<F: Float>(
     mut make: impl FnMut() -> Instance<F>,
     shape: Shape,
+    block: usize,
+    silent: usize,
 ) {
-    let summary = idle_is_honest(&mut make, shape, RenderConfig::default(), &idle_script(64));
+    let summary = idle_is_honest(
+        &mut make,
+        shape,
+        RenderConfig::default(),
+        &idle_script(block, silent),
+    );
     assert!(
         summary.skipped > 100,
         "skipped in {} blocks",

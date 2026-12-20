@@ -142,7 +142,7 @@ fn the_idle_reports_are_honest_for_every_tap() {
                     .store(Hz::new(500.0 + 250.0 * (block % 7) as f64));
             })
         };
-        idle_reports_are_honest(make, SHAPE);
+        idle_reports_are_honest(make, SHAPE, 64);
     }
 }
 
