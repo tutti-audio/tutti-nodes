@@ -13,6 +13,7 @@ Spatial nodes for the tutti graph: nodes that place a source, widen a pair, dela
 | `AmbisonicEncoder<F>` | A mono source placed in an AmbiX field (ACN order, SN3D or N3D) at a bearing and a height. | source (mono), bearing and height control inputs, field |
 | `AmbisonicRotator<F>` | A field turned: the front carried to a bearing and a height, after a roll. | field, bearing, height and roll control inputs, field |
 | `AmbisonicDecoder<F>` | A field decoded to the speakers of a layout by sampling or all-round decoding (`Decoding`). | field, one feed for each speaker |
+| `Fold<F>` | A signal converted from one `ChannelMap` to another: the ITU-R BS.775 downmix and its upmix, a speaker layout into another, an ambisonic format into another. | signal, signal |
 
 ```rust
 use tutti_graph_node::{Node, RenderConfig};

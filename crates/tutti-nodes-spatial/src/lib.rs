@@ -8,6 +8,7 @@ mod angles;
 mod distance;
 mod error;
 mod fan;
+mod fold;
 mod mid_side;
 mod panner;
 mod polarity;
@@ -21,6 +22,7 @@ pub use ambisonic_encoder::{AmbisonicEncoder, AmbisonicEncoderControls};
 pub use ambisonic_rotator::{AmbisonicRotator, AmbisonicRotatorControls};
 pub use distance::{Distance, DistanceControls};
 pub use error::{DecoderError, SpeakerCount, VbapError};
+pub use fold::Fold;
 pub use mid_side::{Conversion, MidSide};
 pub use panner::{Panner, PannerControls};
 pub use polarity::{ChannelOutOfRange, Polarity};
@@ -29,6 +31,6 @@ pub use vbap::{Vbap, VbapControls};
 pub use width::{Width, WidthControls};
 
 pub use tutti_dsp_spatial::{
-    AmbisonicFormatError, DistanceDesign, HarmonicsError, PanLaw, ReferenceDistance, SpeakerLayout,
-    UncoveredDirection,
+    AmbisonicFormatError, DistanceDesign, FoldError, FoldLevels, HarmonicsError, PanLaw,
+    ReferenceDistance, SpeakerLayout, UncoveredDirection,
 };

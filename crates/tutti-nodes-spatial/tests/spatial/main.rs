@@ -13,6 +13,7 @@ mod ambisonic_decoder;
 mod ambisonic_encoder;
 mod ambisonic_rotator;
 mod distance;
+mod fold;
 mod mid_side;
 mod panner;
 mod polarity;
