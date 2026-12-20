@@ -63,6 +63,26 @@ calls and no builder and no `build`, which the graph checks when it accepts the 
 - **The dsp has no error branch left in a node.** The node designs with `Svf::*_clamped`, `CompressorCurve::clamped`,
   `clamped_ballistics` and `Dynamics::retarget_clamped`, with the ranges the dsp states (`Svf::cutoff_range`, `MIN_Q`,
   `MAX_Q`, `MAX_THRESHOLD`, `MAX_MAKEUP`), and the idle tail is the dsp type's own (`Filter::tail`, `Dynamics::tail`).
+- **The filter crate's cutoff floor is 20 Hz.** `MIN_CUTOFF` narrows the dsp's 1 Hz: a gain at the floor is measurable
+  in a test of a few cycles, and every cutoff control of the crate shares the one constant (owner, 2026-12-21).
+- **The filter nodes share a runner.** `Runner` holds the grid, the aim of the design, the idle report and the restart after
+  a skip; a node gives it an `Aim` (its controls, their ranges and the design they make) and an `Engine` (the dsp processor:
+  a `Filter` of a section, or the comb). The analog-circuit nodes (`Ladder`, `DiodeLadder`, `SallenKey`) share one set of cells
+  (`AnalogControls`) and the equalizer bands (`EqBand`, `Bell`) another (`EqControls`), because their controls are the same
+  three values of the same units; the crossover, which has an output for each band, has its own processor.
+- **A node of several kinds of one runner is one type; a node with another set of ports or another state is its own.** `Ladder`
+  takes its tap and saturation when it is built, `Cut` its family, order and type (a `CutDesign`), `EqBand` its shape,
+  `Comb` its form (a feedback comb has a damping control and input, a feedforward comb none) and `GraphicEq` its bank (ten or
+  thirty-one bands, each with a gain control and input); the diode ladder and the Sallen-Key filter, whose dsp types and
+  resonance scales differ, are not variants of the ladder.
+- **Once a node has reported idle it stays idle through the silent calls that follow.** The runner sets the tail only in the
+  calls that do not follow a report: a cell that lengthens the tail while the node is skipped would otherwise make the call
+  that is not skipped ring where the skipped one does not. The first call after a report takes the runner to the design of the
+  cells' values (what the skipped calls would have run on) and aims at the control inputs' first frame from there.
+- **A crossover split above the top, or at or below the one before it, is moved by the node.** Each split reads at least 1
+  percent above the one before it and under the top of the range, so the design the dsp takes is always valid.
+- **A comb's damping is the Freeverb coefficient.** `s[n] = (1 - d) y[n] + d s[n - 1]` over `Normalized`, 0 passing
+  everything, which is `OnePole::from_coefficient(1 - d)`; a cutoff in hertz would have no value for "none".
 - **The contract drives the node rig only.** The contract's own driver over `PortViews` and `Io` is deleted: the rig marks
   an input silent (`silence_audio_input`), skips an idle node (`honour_idle`, `skipped`) and reads a marked-silent unwritten
   output as zeros.

@@ -1,8 +1,40 @@
 #![doc = include_str!("../README.md")]
 #![forbid(unsafe_code)]
 
+mod analog;
+mod bell;
+mod comb;
+mod crossover;
+mod cut;
+mod dc_blocker;
 mod design;
+mod diode;
+mod eq;
+mod eq_band;
+mod graphic;
+mod ladder;
+mod runner;
+mod sallen_key;
 mod svf;
+mod tilt;
 
-pub use design::{GRID, Response};
+pub use analog::AnalogControls;
+pub use bell::Bell;
+pub use comb::{Comb, CombControls, CombForm};
+pub use crossover::{Crossover, CrossoverControls, SplitCountError};
+pub use cut::{Cut, CutControls};
+pub use dc_blocker::{DcBlocker, DcBlockerControls};
+pub use design::{GRID, MAX_DRIVE, MIN_CUTOFF, Response};
+pub use diode::{DiodeLadder, DiodeSaturation};
+pub use eq::EqControls;
+pub use eq_band::{BandShape, EqBand};
+pub use graphic::{GraphicBands, GraphicControls, GraphicEq};
+pub use ladder::{Ladder, LadderSaturation, LadderType};
+pub use sallen_key::{SallenKey, SallenKeyMode, SallenKeySaturation};
 pub use svf::{Svf, SvfControls};
+pub use tilt::{Tilt, TiltControls};
+
+pub use tutti_dsp_recursive_design::{
+    CutAlignment, CutDesign, EllipticTolerances, FilterType, LinkwitzRileyOrder, Order,
+    PassbandRipple, StopbandAttenuation,
+};

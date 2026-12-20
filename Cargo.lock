@@ -358,6 +358,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-dsp-analog-filter"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=9bba5bc4c9d7480732cebe0a3d571026297c3575#9bba5bc4c9d7480732cebe0a3d571026297c3575"
+dependencies = [
+ "num-complex",
+ "tutti-buffers",
+ "tutti-dsp-interpolation",
+ "tutti-dsp-nonlinear",
+ "tutti-dsp-section",
+ "tutti-units",
+]
+
+[[package]]
 name = "tutti-dsp-delay-line"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=9bba5bc4c9d7480732cebe0a3d571026297c3575#9bba5bc4c9d7480732cebe0a3d571026297c3575"
@@ -434,6 +447,20 @@ dependencies = [
  "tutti-dsp-recursive-design",
  "tutti-dsp-section",
  "tutti-dsp-spatial",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-dsp-nonlinear"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=9bba5bc4c9d7480732cebe0a3d571026297c3575#9bba5bc4c9d7480732cebe0a3d571026297c3575"
+dependencies = [
+ "libm",
+ "tutti-buffers",
+ "tutti-dsp-fir",
+ "tutti-dsp-interpolation",
+ "tutti-dsp-lti",
+ "tutti-dsp-section",
  "tutti-units",
 ]
 
@@ -621,6 +648,9 @@ version = "0.1.0"
 dependencies = [
  "assert_no_alloc",
  "tutti-buffers",
+ "tutti-dsp-analog-filter",
+ "tutti-dsp-delay-line",
+ "tutti-dsp-recursive-design",
  "tutti-dsp-section",
  "tutti-graph-node",
  "tutti-nodes-contract",

@@ -3,11 +3,11 @@ name = "tutti-nodes-filter"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Filter nodes for the tutti graph: the state-variable filter of tutti-dsp-section with a cutoff and a resonance control, each a cell and a control input"
+description = "Filter nodes for the tutti graph: the state-variable filter, the Moog and diode ladders, the Sallen-Key filter, the cut filters, the equalizers, the crossover, the DC blocker and the comb, each control a cell and a control input"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
-keywords = ["audio", "dsp", "filter", "svf", "node"]
+keywords = ["audio", "dsp", "filter", "equalizer", "node"]
 categories = ["multimedia::audio"]
 exclude.workspace = true
 
@@ -33,6 +33,12 @@ tutti-param.workspace = true
 tutti-buffers.workspace = true
 # `Filter` and the state-variable design it applies.
 tutti-dsp-section.workspace = true
+# The ladders and the Sallen-Key filter.
+tutti-dsp-analog-filter.workspace = true
+# The cut filters, the bell, the tilt, the graphic equalizer and the crossover.
+tutti-dsp-recursive-design.workspace = true
+# The comb.
+tutti-dsp-delay-line.workspace = true
 
 [dev-dependencies]
 # The checks every node passes.
@@ -40,6 +46,10 @@ tutti-nodes-contract = { path = "../../testing/tutti-nodes-contract" }
 # The allocation gate: the test binary installs `AllocDisabler`.
 assert_no_alloc.workspace = true
 tutti-graph-node = { workspace = true, features = ["testing"] }
+
+[[test]]
+name = "nodes"
+path = "tests/nodes/main.rs"
 
 [[test]]
 name = "svf"
