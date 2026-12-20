@@ -170,10 +170,7 @@ impl<F: Float, A: Aim<F, N>, const N: usize> Processor<F> for Runner<F, A, N> {
                 });
             }
         }
-        // The tail follows the design while the node is still ringing; once it has reported idle
-        // it stays idle through the silent calls that follow, whatever the cells do meanwhile, as
-        // the skipped calls would.
-        if quiet && !resumed {
+        if quiet {
             self.idle.set_tail(self.engine.tail());
         }
         if self.idle.rest(quiet, frames, || self.engine.reset()) {

@@ -116,10 +116,11 @@ A node that has reported idle shall stay idle through the silent calls that foll
 take the first call after the report to the design of the cells' values before it aims at what the control inputs read at
 that call's first frame. A tail asked again after a cell moved could be longer than the silence counted so far, and a node
 that then rang again in the call that is not skipped would differ from the skipped one; the calls a report skips would have
-run on silent control inputs, at the cells' values.
+run on silent control inputs, at the cells' values. `Idle` holds the rule for every node: `set_tail` does nothing while the
+last call reported, and a call with sound ends that.
 
 *Test* (`tutti-nodes-contract`): `idle_is_honest`; `an_idle_report_over_a_kept_state_is_caught`;
-(`tutti-nodes-idle`): `the_state_is_cleared_in_the_call_that_reports_and_in_no_other`; `the_call_after_a_report_is_the_only_one_that_resumes`;
+(`tutti-nodes-idle`): `the_state_is_cleared_in_the_call_that_reports_and_in_no_other`; `the_call_after_a_report_is_the_only_one_that_resumes`; `a_tail_that_grows_after_a_report_does_not_take_it_back`; `a_block_with_sound_ends_the_latch_and_the_next_tail_applies`; `a_tail_set_before_any_report_applies_at_once`;
 `a_report_that_goes_on_resumes_after_each_call`; (`tutti-nodes-dynamics`): `honouring_the_idle_reports_gives_the_same_bits_as_dropping_them`; `a_makeup_written_while_the_compressor_is_skipped_is_heard_in_full_from_the_first_call_after_it`;
 (`tutti-nodes-filter`): `honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_for_every_response`; `the_idle_reports_are_honest_for_every_family`;
 `the_idle_reports_are_honest_for_every_layout`; `the_idle_reports_are_honest_for_every_bank`; `the_idle_reports_are_honest_for_every_tap`;

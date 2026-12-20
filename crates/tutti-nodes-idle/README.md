@@ -21,7 +21,7 @@ assert!(!ring.after(true, Samples::new(64)));
 assert!(ring.after(true, Samples::new(64)));
 ```
 
-`Idle` is the rule a node follows around the count. The node calls `resumed()` at the top of a block and `rest(quiet, frames, clear)` at the end. `rest` runs `clear` (which clears the node's state) in the call that reports, so a report never leaves a state behind, and `resumed()` is `true` for the one call that follows a report, which jumps the node's smoothing to its controls' values as the calls the renderer skipped would have let it finish. The tail comes from the node's dsp type (`Filter::tail`, `Dynamics::tail`), measured to `Idle::FLOOR`, 120 dB down.
+`Idle` is the rule a node follows around the count. The node calls `resumed()` at the top of a block and `rest(quiet, frames, clear)` at the end. `rest` runs `clear` (which clears the node's state) in the call that reports, so a report never leaves a state behind, and `resumed()` is `true` for the one call that follows a report, which jumps the node's smoothing to its controls' values as the calls the renderer skipped would have let it finish. While the last call reported, `set_tail` does nothing, so a node that sets the tail in every silent call (as the compressor does) stays idle through the silent calls after a report even when a cell it reads lengthens the tail; a call with sound ends that. The tail comes from the node's dsp type (`Filter::tail`, `Dynamics::tail`), measured to `Idle::FLOOR`, 120 dB down.
 
 ```rust
 use tutti_nodes_idle::Idle;

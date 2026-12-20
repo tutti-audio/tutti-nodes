@@ -42,3 +42,41 @@ fn a_new_tail_measures_the_count_so_far() {
     idle.set_tail(Tail::Finite(Samples::new(64)));
     assert!(idle.rest(true, BLOCK, || {}));
 }
+
+#[test]
+fn a_tail_that_grows_after_a_report_does_not_take_it_back() {
+    let mut idle = Idle::new(Tail::Finite(Samples::new(100)));
+    assert!(!idle.rest(true, BLOCK, || {}));
+    assert!(idle.rest(true, BLOCK, || {}));
+    // A cell moved and the dsp now states a tail far past the silence counted.
+    idle.set_tail(Tail::Finite(Samples::new(10_000)));
+    assert!(idle.rest(true, BLOCK, || {}), "the node stays idle");
+    idle.set_tail(Tail::Unbounded);
+    assert!(idle.rest(true, BLOCK, || {}), "whatever the tail grows to");
+}
+
+#[test]
+fn a_block_with_sound_ends_the_latch_and_the_next_tail_applies() {
+    let mut idle = Idle::new(Tail::None);
+    assert!(idle.rest(true, BLOCK, || {}));
+    idle.set_tail(Tail::Finite(Samples::new(500)));
+    assert!(idle.rest(true, BLOCK, || {}), "ignored while latched");
+    assert!(!idle.rest(false, BLOCK, || {}));
+    idle.set_tail(Tail::Finite(Samples::new(500)));
+    for _ in 0..7 {
+        assert!(!idle.rest(true, BLOCK, || {}), "the longer tail counts now");
+    }
+    assert!(idle.rest(true, BLOCK, || {}), "512 frames cover 500");
+}
+
+#[test]
+fn a_tail_set_before_any_report_applies_at_once() {
+    let mut idle = Idle::new(Tail::None);
+    idle.set_tail(Tail::Finite(Samples::new(100)));
+    assert!(!idle.rest(true, BLOCK, || {}));
+    idle.set_tail(Tail::Finite(Samples::new(10)));
+    assert!(
+        idle.rest(true, BLOCK, || {}),
+        "a shorter tail applies while ringing"
+    );
+}

@@ -130,10 +130,3 @@ a node; each is a change to the crate named.
   grid and audio-rate frequency modulation of the carrier is not played; a `RingModulator` or a `FrequencyShifter` that takes a
   frequency or a shift per frame (as `Delay::process` does its time) would let the node read the input at every frame. The
   tremolo's and the auto-pan's rate and depth are in the same case, which suits a rate that sweeps slowly.
-
-## tutti-nodes-idle
-
-- **`Idle::rest` follows the tail it is given at each call, so a tail that grows after a report flips the node back.** The
-  runner of the filter crate sets the tail only in the calls that do not follow a report, so a node that has reported stays
-  idle through the silent calls after it; a node that sets it at every call (the compressor does) can be woken by a cell that
-  lengthens the tail. Latching the report in `Idle` (`set_tail` ignored while `reported`) would give every node the rule.

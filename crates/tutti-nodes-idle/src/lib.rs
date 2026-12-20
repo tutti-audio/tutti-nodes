@@ -80,11 +80,16 @@ impl RingOut {
 /// assert!(cleared);
 /// assert!(idle.resumed());
 /// assert!(!idle.resumed());
-/// ```
+/// A node that has reported idle stays idle through the silent calls that follow: while the last
+/// call reported, [`set_tail`](Self::set_tail) does nothing. A tail asked again after a cell moved
+/// could be longer than the silence counted so far, and a node that rang again in a call the
+/// renderer does not skip would differ from the skipped one. A call with sound ends the latch, and
+/// the tail the node sets in the next silent call applies from then on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Idle {
     ring: RingOut,
     reported: bool,
+    latched: bool,
 }
 
 impl Idle {
@@ -99,13 +104,17 @@ impl Idle {
         Self {
             ring: RingOut::new(tail),
             reported: false,
+            latched: false,
         }
     }
 
     /// Measures the count against `tail` from now on, for a node whose tail follows its controls.
-    /// The count is kept.
+    /// The count is kept. It does nothing while the last call reported idle, so a report is never
+    /// taken back by a tail that grew after it.
     pub const fn set_tail(&mut self, tail: Tail) {
-        self.ring.set_tail(tail);
+        if !self.latched {
+            self.ring.set_tail(tail);
+        }
     }
 
     /// Whether the last call reported idle, so this one is the first after a skip; it answers
@@ -119,6 +128,7 @@ impl Idle {
     /// first, and the node reports on its `Io`.
     pub fn rest(&mut self, quiet: bool, frames: Samples, clear: impl FnOnce()) -> bool {
         let rung_out = self.ring.after(quiet, frames);
+        self.latched = rung_out;
         if rung_out {
             clear();
             self.reported = true;

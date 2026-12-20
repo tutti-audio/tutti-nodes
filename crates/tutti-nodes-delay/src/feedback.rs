@@ -244,7 +244,8 @@ impl<F: Float> Processor<F> for FeedbackDelayProcessor<F> {
             }
         }
         if quiet {
-            self.idle.set_tail(to_idle_floor(self.delay.tail(DSP_FLOOR)));
+            self.idle
+                .set_tail(to_idle_floor(self.delay.tail(DSP_FLOOR)));
         }
         if self.idle.rest(quiet, frames, || self.delay.reset()) {
             io.report_idle();

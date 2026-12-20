@@ -117,3 +117,12 @@ The family took the plainest option where the owner was silent.
 - **The leveller reports idle only at 0 dB and the multiband never.** See N35 and N36.
 - **The contract's step names up to 35 control inputs,** the controls of a multiband compressor of six bands (five splits and
   five controls for each band).
+
+## 2026-12-21: the polish pass over the first six families
+
+The choices of the pass that moved the dsp pin to 0937dff and closed the points the families left open. It names the 2026-12-21
+entry on the final upstream shapes where it changes a bullet of it.
+
+- **The idle latch is `Idle`'s.** `set_tail` does nothing while the last call reported, so every node stays idle through the
+  silent calls after a report whatever its cells do, and no node carries the rule (it replaces the filter runner's "set the tail
+  only in the calls that do not follow a report" bullet of that entry).

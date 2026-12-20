@@ -343,10 +343,7 @@ impl<F: Float> Processor<F> for CrossoverProcessor<F> {
                 }
             }
         }
-        // The tail follows the design while the node is still ringing; once it has reported idle
-        // it stays idle through the silent calls that follow, whatever the cells do meanwhile, as
-        // the skipped calls would.
-        if quiet && !resumed {
+        if quiet {
             let tail = *self
                 .tail
                 .get_or_insert_with(|| CrossoverAim::tail::<F>(&self.target));
