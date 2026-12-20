@@ -538,6 +538,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-nodes-delay"
+version = "0.1.0"
+dependencies = [
+ "assert_no_alloc",
+ "tutti-buffers",
+ "tutti-dsp-delay-line",
+ "tutti-graph-node",
+ "tutti-nodes-contract",
+ "tutti-nodes-control",
+ "tutti-nodes-idle",
+ "tutti-param",
+ "tutti-units",
+]
+
+[[package]]
 name = "tutti-nodes-dynamics"
 version = "0.1.0"
 dependencies = [

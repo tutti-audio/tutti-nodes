@@ -21,6 +21,7 @@ Levels are computed from the dependencies a crate always has (a crate is one abo
 | 1 | [`tutti-nodes-filter`](crates/tutti-nodes-filter) | `Svf`, the state-variable filter of `tutti-dsp-section`: low-pass, high-pass, band-pass, notch and all-pass, with a cutoff and a resonance control. |
 | 1 | [`tutti-nodes-oscillator`](crates/tutti-nodes-oscillator) | `Oscillator`, the band-limited sine, saw, square and triangle of `tutti-dsp-oscillator`, with a frequency and an amplitude control. |
 | 1 | [`tutti-nodes-dynamics`](crates/tutti-nodes-dynamics) | `Compressor`, the feed-forward compressor of `tutti-dsp-dynamics`, with a threshold, ratio, attack, release and makeup control and a key of the signal itself or a side-chain. |
+| 1 | [`tutti-nodes-delay`](crates/tutti-nodes-delay) | `FeedbackDelay`, the feedback delay of `tutti-dsp-delay-line`, with a time (in seconds) and a feedback control. |
 
 `testing/tutti-nodes-contract` is not published: the checks every node passes (every output sample written, no NaN latched, latency delivered as declared, idle honest, a silent control input moves nothing, the same bits at every block length, `f32` and `f64` within a bound, no allocation in `process`), built on the node rig of `tutti-graph-node`.
 

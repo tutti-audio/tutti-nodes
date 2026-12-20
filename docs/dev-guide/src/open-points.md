@@ -17,8 +17,17 @@ a node; each is a change to the crate named.
 - **`Source::Constant(f64::INFINITY)` through `Real::from_design` becomes `f64::MAX`**, which is documented but easy to
   miss when a test feeds a non-finite block (`Float::from_f32` keeps an infinity).
 
+## Transport
+
+- **A delay cannot follow a tempo.** `Delay` and its `DelaySync::Synced` take a tempo, and a node has no transport to read
+  at `output_frame` yet (where the snapshot type lives is undecided). `FeedbackDelay` offers the time in seconds
+  only and leaves `DelaySync::Synced` and `NoteTimes` out until the transport exists.
+
 ## tutti-dsp
 
+- **The delay's tail is to 60 dB only.** `Delay::tail` takes no floor (it is to `TAIL_FLOOR`, 60 dB down), where `Filter::tail`
+  and `Dynamics::tail` take one. `FeedbackDelay` stretches it to `Idle::FLOOR` by the ratio of the two depths (twice), which is
+  exact for the trips of a loop and never short; a `Delay::tail(floor)` would remove the factor.
 - **The clamped constructors are missing for the other dynamics.** `Svf`, `CompressorCurve`, `Dynamics::retarget_clamped`
   and `clamped_ballistics` have them, so the filter and the compressor carry no error branch; `Gate`, `Leveller` and
   `Limiter` still return a `Result` from their controls, and a node over them would carry the branch (or a refusal that
