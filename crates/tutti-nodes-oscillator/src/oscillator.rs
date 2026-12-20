@@ -3,10 +3,8 @@
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_oscillator as dsp;
-use tutti_graph_node::{
-    AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
-};
-use tutti_nodes_control::Offset;
+use tutti_graph_node::{AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
+use tutti_nodes_control::{Control, Offset};
 use tutti_param::Param;
 use tutti_units::{Amplitude, Hz, SampleRate};
 
@@ -43,7 +41,8 @@ pub struct OscillatorControls {
 ///
 /// Both control inputs are read at every frame, so a frequency control input at audio rate is
 /// frequency modulation: a +1 on it plays an octave above the cell. While both read silence the
-/// frequency and the amplitude are read once per block.
+/// frequency and the amplitude are read once per block. No design is made from them, so the node
+/// has no grid and no record of what it was last aimed at.
 ///
 /// # Silence
 ///
@@ -102,64 +101,63 @@ impl<F: Float> Node<F> for Oscillator<F> {
         &mut self,
         config: &RenderConfig,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let declaration = Declaration::builder()
-            .audio_input(ChannelMap::MONO)
-            .audio_input(ChannelMap::MONO)
-            .audio_output(ChannelMap::MONO)
-            .build()?;
-        let [frequency_in, amplitude_in] = declaration.audio_inputs().indices()?;
-        let [out] = declaration.audio_outputs().indices()?;
+        let mut ports = Declaration::new();
+        let frequency = Control::declare(
+            &mut ports,
+            self.frequency.clone(),
+            Offset::Octaves,
+            Hz::new(f64::NEG_INFINITY)..=Hz::new(f64::INFINITY),
+        );
+        let amplitude = Control::declare(
+            &mut ports,
+            self.amplitude.clone(),
+            Offset::Decibels,
+            Amplitude::MIN..=Amplitude::clamped(MAX_AMPLITUDE),
+        );
+        let out = ports.audio_output(ChannelMap::MONO);
         let processor = OscillatorProcessor {
             oscillator: dsp::Oscillator::new(self.wave),
-            frequency: self.frequency.clone(),
-            amplitude: self.amplitude.clone(),
             rate: config.sample_rate(),
-            frequency_in,
-            amplitude_in,
+            frequency,
+            amplitude,
             out,
         };
-        Ok((declaration, Box::new(processor)))
+        Ok((ports, Box::new(processor)))
     }
 }
 
 struct OscillatorProcessor {
     oscillator: dsp::Oscillator,
-    frequency: Param<Hz>,
-    amplitude: Param<Amplitude>,
     rate: SampleRate,
-    frequency_in: AudioInput,
-    amplitude_in: AudioInput,
+    frequency: Control<Hz>,
+    amplitude: Control<Amplitude>,
     out: AudioOutput,
 }
 
 impl<F: Float> Processor<F> for OscillatorProcessor {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
-        let frequency_silent = io.audio_input_is_silent(self.frequency_in);
-        let amplitude_silent = io.audio_input_is_silent(self.amplitude_in);
-        let frequency = self.frequency.load().get();
-        let amplitude = self.amplitude.load().get().min(MAX_AMPLITUDE);
-        let off = amplitude_silent && amplitude == 0.0;
+        let off;
         {
             let (inputs, mut outputs) = io.audio();
+            let steady = self.frequency.is_silent(&inputs) && self.amplitude.is_silent(&inputs);
+            off = self.amplitude.is_silent(&inputs) && self.amplitude.value() == 0.0;
             let mut out = outputs.get_mut(self.out);
             let samples = out.plane_mut(0);
             if off {
                 samples.fill(F::ZERO);
-            } else if frequency_silent && amplitude_silent {
-                let step = dsp::OscillatorStep::<F>::new(Hz::new(frequency), self.rate);
-                let gain = F::from_design(amplitude);
+            } else if steady {
+                let step =
+                    dsp::OscillatorStep::<F>::new(Hz::new(self.frequency.value()), self.rate);
+                let gain = F::from_design(self.amplitude.value());
                 for sample in samples {
                     *sample = self.oscillator.tick(step) * gain;
                 }
             } else {
-                let frequency_in = inputs.get(self.frequency_in);
-                let amplitude_in = inputs.get(self.amplitude_in);
-                let moves = frequency_in.plane(0).iter().zip(amplitude_in.plane(0));
-                for (sample, (&octaves, &decibels)) in samples.iter_mut().zip(moves) {
-                    let hz = Offset::Octaves.apply(frequency, octaves.into());
-                    let gain = Offset::Decibels.apply(amplitude, decibels.into());
+                for (frame, sample) in samples.iter_mut().enumerate() {
+                    let hz = self.frequency.at(&inputs, frame);
+                    let gain = self.amplitude.at(&inputs, frame);
                     let step = dsp::OscillatorStep::<F>::new(Hz::new(hz), self.rate);
-                    *sample = self.oscillator.tick(step) * F::from_design(gain.min(MAX_AMPLITUDE));
+                    *sample = self.oscillator.tick(step) * F::from_design(gain);
                 }
             }
         }

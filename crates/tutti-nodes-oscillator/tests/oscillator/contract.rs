@@ -4,8 +4,9 @@ use crate::support::{SHAPE, WAVES, oscillator};
 use tutti_buffers::Float;
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::{
-    Instance, Source, Step, idle_is_honest, non_finite_input_does_not_latch,
-    process_does_not_allocate, silent_control_equals_cell, writes_every_output_sample,
+    Instance, Source, Step, f32_agrees_with_f64, idle_is_honest, non_finite_input_does_not_latch,
+    output_does_not_depend_on_the_cut, process_does_not_allocate, silent_control_equals_cell,
+    writes_every_output_sample,
 };
 use tutti_nodes_oscillator::OscillatorWave;
 use tutti_units::{Amplitude, Hz};
@@ -30,6 +31,7 @@ fn every_check<F: Float>() {
         writes_every_output_sample(make, SHAPE, config);
         non_finite_input_does_not_latch(make, SHAPE, config);
         silent_control_equals_cell(make, SHAPE, config);
+        output_does_not_depend_on_the_cut(make, SHAPE, config);
         process_does_not_allocate(make, SHAPE, config);
     }
 }
@@ -42,6 +44,26 @@ fn every_wave_passes_the_checks_at_f32() {
 #[test]
 fn every_wave_passes_the_checks_at_f64() {
     every_check::<f64>();
+}
+
+/// The bound on the difference of the f32 and f64 output of a sine or a triangle of amplitude at
+/// most 1 while its cells move: a few units in the last place of an f32 at the phase it has run to.
+/// A saw or a square has an edge that may fall one frame apart in the two widths, so they are not
+/// compared.
+const WIDTH_BOUND: f64 = 1e-4;
+
+#[test]
+fn the_two_widths_play_the_same_sine_and_triangle() {
+    let config = RenderConfig::default();
+    for wave in [OscillatorWave::Sine, OscillatorWave::Triangle] {
+        f32_agrees_with_f64(
+            || moving::<f32>(wave),
+            || moving::<f64>(wave),
+            SHAPE,
+            config,
+            WIDTH_BOUND,
+        );
+    }
 }
 
 #[test]

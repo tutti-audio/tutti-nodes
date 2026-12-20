@@ -19,7 +19,7 @@ std-only = true
 workspace = true
 
 [dependencies]
-# `Offset`: how a control input moves the frequency and the amplitude.
+# `Control` and `Offset`: the two controls and how a control input moves them.
 tutti-nodes-control.workspace = true
 # `Node`, `Processor`, `Declaration` and `Io`.
 tutti-graph-node.workspace = true

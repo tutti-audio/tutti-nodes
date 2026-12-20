@@ -146,7 +146,7 @@ fn the_ports_are_the_frequency_input_then_the_amplitude_input_then_the_output() 
         .map(|(_, map)| *map)
         .collect();
     assert_eq!(outputs, [ChannelMap::MONO]);
-    assert!(declaration.audio_in_place().is_empty());
+    assert!(declaration.audio_in_places().is_empty());
 }
 
 #[test]
