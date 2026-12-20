@@ -159,3 +159,15 @@ entry on the final upstream shapes where it changes a bullet of it.
   poles and costs a few operations a section, so the node asks it at every silent call with the idle rule's latch around it, and
   the `Crossover::tail` and the `Sos::svf` series of the node are gone. The crossover node takes a `tutti-dsp-lti` dependency for
   the `Lti` trait.
+- **The contract checks a symmetric response by its centroid.** `impulse_is_centred_on_latency` takes the energy centroid of the
+  impulse response and allows half a frame (a declared latency is whole frames, and the mean of two inputs is centred half a
+  frame late); a causal response keeps `impulse_arrives_at_latency` (the first frame). A curve applied pointwise to a symmetric
+  response keeps it symmetric, so the check runs on every waveshaper with an oversampler or an order of antialiasing and not only
+  on a nearly linear curve; the circuits keep a state and are not symmetric, and keep the causal check.
+- **A report is read against 1e-5 of the loudest output.** `idle_is_honest` reads the last frame of the call that reports, and the
+  calls after it while the inputs are silent, against the idle floor (-120 dB) with 20 dB of margin: a tail follows the design the
+  controls aim at, so a control that moves during the ring-out leaves it an estimate a few dB over the floor (the diode clipper at
+  four times oversampling is 8 dB over it), and a report before the ring-out is tens of dB over.
+- **A cell is written at a frame and not at a block.** `Instance::with_tweak_at(frame, ..)` splits the block the frame falls
+  inside, so a test says when a cell is written and the write lands there at any block length; the idle tests of the oscillator
+  nodes and the multiband use it. `with_tweak` by block index stays for the cells that move on every block.

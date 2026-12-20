@@ -8,6 +8,7 @@ use tutti_graph_node::{AudioInput, AudioOutput, Declaration, Node};
 pub struct Instance<F: Float> {
     pub(crate) node: Box<dyn Node<F>>,
     pub(crate) tweak: Box<dyn FnMut(usize)>,
+    pub(crate) tweaks_at: Vec<(u64, Option<Box<dyn FnOnce()>>)>,
 }
 
 impl<F: Float> fmt::Debug for Instance<F> {
@@ -22,15 +23,48 @@ impl<F: Float> Instance<F> {
         Self {
             node: Box::new(node),
             tweak: Box::new(|_| {}),
+            tweaks_at: Vec::new(),
         }
     }
 
     /// Calls `tweak` with the index of the block before each block of a script, so a check also
     /// drives a node whose cells move: `tweak` writes the cells the node's controls handle holds.
+    /// Where the block ends is the script's, so a stream cut another way moves the cells at other
+    /// frames: a check of the cut does not call it.
     #[must_use]
     pub fn with_tweak(mut self, tweak: impl FnMut(usize) + 'static) -> Self {
         self.tweak = Box::new(tweak);
         self
+    }
+
+    /// Calls `tweak` once, immediately before the call that starts at `frame` of the script (counted
+    /// from the first block): a block of the script that `frame` falls inside is split in two calls
+    /// there, so the cells move at that frame whatever the script's blocks are. A stream cut another
+    /// way gives the same bits, and a check of the cut calls it.
+    #[must_use]
+    pub fn with_tweak_at(mut self, frame: u64, tweak: impl FnOnce() + 'static) -> Self {
+        self.tweaks_at.push((frame, Some(Box::new(tweak))));
+        self
+    }
+
+    /// The frame, past `start` and before `end`, of the next tweak that has not run, if any.
+    pub(crate) fn next_tweak_frame(&self, start: u64, end: u64) -> Option<u64> {
+        self.tweaks_at
+            .iter()
+            .filter(|(at, tweak)| tweak.is_some() && *at > start && *at < end)
+            .map(|&(at, _)| at)
+            .min()
+    }
+
+    /// Runs the tweaks due at or before `frame`, in the order they were added.
+    pub(crate) fn run_tweaks_due(&mut self, frame: u64) {
+        for (at, tweak) in &mut self.tweaks_at {
+            if *at <= frame
+                && let Some(tweak) = tweak.take()
+            {
+                tweak();
+            }
+        }
     }
 }
 
@@ -58,6 +92,11 @@ pub enum Source {
     Step(u64),
     /// A sine of amplitude 1 and this many cycles per frame, from the first frame of the script.
     Sine(f64),
+    /// One constant for each channel: channel `c` reads `levels[c]`, and a channel past the fourth
+    /// reads 0.
+    Levels([f64; 4]),
+    /// A 1.0 at this frame of the script on this channel only, and zeros elsewhere.
+    ImpulseOn(usize, u64),
 }
 
 impl Source {
@@ -78,6 +117,8 @@ impl Source {
             Self::Impulse(at) => f64::from(frame == at),
             Self::Step(at) => f64::from(frame >= at),
             Self::Sine(cycles) => (std::f64::consts::TAU * cycles * frame as f64).sin(),
+            Self::Levels(levels) => levels.get(channel).copied().unwrap_or(0.0),
+            Self::ImpulseOn(on, at) => f64::from(channel == on && frame == at),
         }
     }
 }

@@ -122,7 +122,14 @@ that then rang again in the call that is not skipped would differ from the skipp
 run on silent control inputs, at the cells' values. `Idle` holds the rule for every node: `set_tail` does nothing while the
 last call reported, and a call with sound ends that.
 
+A report shall come after the ring-out: the last frame of the call that reports idle, and every frame of the calls after it
+while every input is silent, shall be within the idle floor of the loudest output so far (20 dB over `Idle::FLOOR`, for a tail that
+follows a control moving during the ring-out). Honouring and dropping a report give the same bits for a node that reports too early
+as well, because the node clears its state in the call that reports; the floor is what catches it.
+
 *Test* (`tutti-nodes-contract`): `idle_is_honest`; `an_idle_report_over_a_kept_state_is_caught`;
+`a_report_before_the_ring_out_is_caught_though_both_runs_clear_at_the_same_call`;
+`a_node_that_reports_idle_once_its_ring_is_under_the_floor_is_honest_and_is_skipped`;
 (`tutti-nodes-idle`): `the_state_is_cleared_in_the_call_that_reports_and_in_no_other`; `the_call_after_a_report_is_the_only_one_that_resumes`; `a_tail_that_grows_after_a_report_does_not_take_it_back`; `a_block_with_sound_ends_the_latch_and_the_next_tail_applies`; `a_tail_set_before_any_report_applies_at_once`; `a_tail_to_60_db_counts_to_120_db_as_twice_and_the_others_are_kept`;
 `a_report_that_goes_on_resumes_after_each_call`; (`tutti-nodes-dynamics`): `honouring_the_idle_reports_gives_the_same_bits_as_dropping_them`; `a_makeup_written_while_the_compressor_is_skipped_is_heard_in_full_from_the_first_call_after_it`;
 (`tutti-nodes-filter`): `honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_for_every_response`; `the_idle_reports_are_honest_for_every_family`;
@@ -160,9 +167,16 @@ no offset (N4).
 
 <a id="n12"></a>**N12.** A node shall declare the runner's latency, and the first response to an impulse shall be at the
 impulse's frame plus the latency. The filter's runner has none. A node whose effect is a delay declares no latency and
-is exempt from the contract's impulse check (N21).
+is exempt from the contract's impulse check (N21). A node whose response is symmetric (a linear-phase filter such as the
+half-band oversampler, or the mean of two inputs) answers before its centre, and its latency is the centre: the response shall
+be centred on the impulse's frame plus the latency, the centroid of its energy to within half a frame
+(`impulse_is_centred_on_latency`; a declared latency is a whole number of frames).
 
 *Test* (`tutti-nodes-contract`): `impulse_arrives_at_latency`; `a_delay_that_is_not_declared_is_caught`; `a_latency_that_is_not_delivered_is_caught`;
+`impulse_is_centred_on_latency`; `a_source_that_differs_per_channel_reads_each_channel_its_own_value`;
+`a_stereo_pass_through_returns_each_channel_its_own_level`; `a_symmetric_response_is_centred_on_its_declared_latency`;
+`a_response_half_a_frame_late_declared_as_one_frame_is_centred_to_within_half_a_frame`;
+`a_symmetric_response_that_declares_no_latency_is_caught`; `a_response_half_a_frame_late_that_declares_two_frames_is_caught`;
 (`tutti-nodes-filter`): `every_response_passes_the_checks_at_f32_mono`; (`tutti-nodes-gain`): `the_fade_passes_the_checks_at_f32_mono`;
 (`tutti-nodes-dynamics`): `the_declared_latency_is_the_lookahead_and_the_signal_arrives_that_late`; `a_true_peak_limiter_declares_at_least_the_lookahead`.
 
@@ -219,9 +233,12 @@ outputs and never from the first frame of a block. A block that starts between t
 reads nothing and keeps the target the previous block's last stretch aimed at, so the stretches of a stream are the same
 whatever the renderer's cut, and a node's output is the same bits at every block length. The first call after a skip
 (N8) is the one exception: it takes the runner to the cells' values and aims at its first frame from there. A control whose runner takes it per frame (N5) has no grid and
-is cut-independent by construction.
+is cut-independent by construction. A cell written at a stated frame (`Instance::with_tweak_at`) lands at that frame at every
+block length, and the output is still the same bits.
 
-*Test* (`tutti-nodes-control`): `the_points_are_the_multiples_of_the_step_however_the_stream_is_cut`; `the_cells_tile_the_block`;
+*Test* (`tutti-nodes-contract`): `a_tweak_at_a_frame_lands_at_that_frame_whatever_the_blocks_are`;
+`a_node_whose_cell_is_written_at_a_frame_passes_the_check_of_the_cut`;
+(`tutti-nodes-control`): `the_points_are_the_multiples_of_the_step_however_the_stream_is_cut`; `the_cells_tile_the_block`;
 (`tutti-nodes-contract`): `an_output_that_depends_on_where_the_stream_is_cut_is_caught`;
 (`tutti-nodes-filter`): `a_modulated_output_is_the_same_bits_whatever_the_blocks_are_cut_at`;
 (`tutti-nodes-dynamics`): `a_modulated_compressor_is_the_same_bits_whatever_the_blocks_are_cut_at`; (`tutti-nodes-gain`): `the_crossfade_passes_the_checks_at_f64_mono`; `the_other_controls_are_aimed_at_the_frames_that_are_multiples_of_16`;
@@ -304,7 +321,7 @@ on a delay node; the node's own figure (N22) is.
 first as 0) at `k + 1` delays with the amplitude `feedback^k`. A time written to the cell shall move the delay at no more than the
 dsp's `DELAY_SLEW`, an eighth of a frame of delay per frame, because a delay that moves bends the pitch it reads.
 
-*Test* (`tutti-nodes-delay`): `an_impulse_appears_at_exactly_the_delay_in_frames`; `echo_k_has_amplitude_feedback_to_the_k`;
+*Test* (`tutti-nodes-delay`): `an_impulse_appears_at_exactly_the_delay_in_frames`; `echo_k_has_amplitude_feedback_to_the_k`; `each_channel_is_its_own_line`;
 `a_time_written_to_the_cell_glides_at_an_eighth_of_a_frame_per_frame`.
 
 <a id="n23"></a>**N23.** The feedback delay's tail shall be the dsp delay's to `Idle::FLOOR` (`Delay::tail`), which follows the time and the
@@ -412,7 +429,8 @@ others'.
 *Test* (`tutti-nodes-distortion`): `the_latency_is_the_round_trip_of_the_oversampler_in_frames`;
 `an_impulse_through_a_nearly_linear_curve_is_centred_on_the_latency_and_has_unit_dc_gain`; `the_first_order_delays_by_half_a_frame`;
 `the_second_order_is_the_mean_of_three_inputs`; `the_antialiasing_order_and_the_oversampler_add_their_latencies`;
-`an_impulse_arrives_at_the_declared_latency_of_a_node_with_no_delay_of_its_own`.
+`an_impulse_arrives_at_the_declared_latency_of_a_node_with_no_delay_of_its_own`;
+`an_impulse_is_centred_on_the_declared_latency_of_a_waveshaper_that_delays_it`.
 
 <a id="n32"></a>**N32.** Oversampling shall remove the aliasing of a driven signal: a sine of 0.113 cycles a frame through `tanh`
 at drive 8 shall have no alias above 0.03 of its fundamental at twice the rate and above 1e-5 at four and eight times, where

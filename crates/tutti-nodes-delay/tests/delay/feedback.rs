@@ -1,7 +1,7 @@
 //! The feedback delay: where the impulse and each echo appear and how loud they are, the controls
 //! and their ranges, the checks every node passes and idle.
 
-use crate::support::{RATE, near, played, played_unwired, script};
+use crate::support::{RATE, channel, near, played, played_unwired, script};
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
 use tutti_dsp_delay_line::DelayTime;
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
@@ -51,6 +51,36 @@ fn an_impulse_appears_at_exactly_the_delay_in_frames() {
             }
         }
     }
+}
+
+#[test]
+fn each_channel_is_its_own_line() {
+    // An impulse on the right channel only comes out of the right channel only, at the delay and at
+    // each echo, and the left channel is exact silence.
+    let (node, _) = FeedbackDelay::<f64>::new(
+        ChannelMap::STEREO,
+        DelayTime::new(Seconds::new(2.0)).unwrap(),
+        Seconds::new(100.0 / RATE),
+        Feedback::new(0.5).unwrap(),
+    );
+    let out = played(
+        Instance::new(node),
+        SHAPE,
+        &script(8, 64, Source::ImpulseOn(1, 37), Source::Silence),
+    );
+    let (left, right) = (channel(&out, 64, 2, 0), channel(&out, 64, 2, 1));
+    assert!(left.iter().all(|&y| y == 0.0), "the left channel is silent");
+    for k in 0..4 {
+        let at = 37 + (k + 1) * 100;
+        near(
+            right[at],
+            0.5f64.powi(k as i32),
+            1e-12,
+            &format!("echo {k}"),
+        );
+    }
+    let heard = right.iter().filter(|y| y.abs() > 1e-12).count();
+    assert_eq!(heard, 4, "no sample but the echoes");
 }
 
 #[test]

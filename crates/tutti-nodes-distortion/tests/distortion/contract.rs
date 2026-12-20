@@ -7,9 +7,9 @@ use tutti_dsp_fir::OversamplingFactor;
 use tutti_dsp_nonlinear::{Antialiasing, Curve, SecondOrderCurve, Waveshape};
 use tutti_graph_node::{RenderConfig, RenderMode};
 use tutti_nodes_contract::{
-    Instance, f32_agrees_with_f64, impulse_arrives_at_latency, non_finite_input_does_not_latch,
-    output_does_not_depend_on_the_cut, process_does_not_allocate, silent_control_equals_cell,
-    writes_every_output_sample,
+    Instance, f32_agrees_with_f64, impulse_arrives_at_latency, impulse_is_centred_on_latency,
+    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
+    silent_control_equals_cell, writes_every_output_sample,
 };
 use tutti_nodes_distortion::BitCrusher;
 use tutti_units::{SampleRate, Samples};
@@ -106,6 +106,28 @@ fn an_impulse_arrives_at_the_declared_latency_of_a_node_with_no_delay_of_its_own
         impulse_arrives_at_latency(make, kind.shape(), config);
         let make = || node::<f32>(kind, ChannelMap::STEREO, None, false);
         impulse_arrives_at_latency(make, kind.shape(), config);
+    }
+}
+
+/// The response of a waveshaper that delays by a linear-phase filter (the half-band oversampler) or
+/// by half a frame (the first order of antialiasing, the second's mean of three) is centred on the
+/// declared latency. A curve applied to a symmetric response keeps it symmetric, so the check holds
+/// for every curve and not only for a nearly linear one. The circuits keep a state a filter of
+/// the oversampler does not make symmetric, and the tube stage's rest output is not exactly 0.
+#[test]
+fn an_impulse_is_centred_on_the_declared_latency_of_a_waveshaper_that_delays_it() {
+    let config = RenderConfig::default();
+    for kind in kinds() {
+        let Kind::Shaper(shape) = kind else { continue };
+        for factor in FACTORS {
+            if factor.is_none() && shape.antialiasing() == Antialiasing::Off {
+                continue;
+            }
+            let make = || node::<f64>(kind, ChannelMap::MONO, factor, false);
+            impulse_is_centred_on_latency(make, kind.shape(), config);
+            let make = || node::<f32>(kind, ChannelMap::STEREO, factor, false);
+            impulse_is_centred_on_latency(make, kind.shape(), config);
+        }
     }
 }
 

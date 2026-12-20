@@ -58,42 +58,51 @@ fn through_rig<F: Float>(
     let mut frame0 = 0u64;
     for (block, step) in script.iter().enumerate() {
         (instance.tweak)(block);
-        for (position, (port, is_control)) in wiring.inputs().enumerate() {
-            let source = if is_control {
-                step.controls[position - shape.signals]
-            } else {
-                step.signals[position]
-            };
-            let mut planes = rig.audio_input_mut(port);
-            fill(&mut planes, source, position, frame0, step.frames);
-            let zeros = planes
-                .as_planes()
-                .slice(..step.frames)
-                .iter()
-                .all(|plane| plane.iter().all(|&x| x == F::ZERO));
-            if pass.flag_silent && zeros {
-                rig.silence_audio_input(port);
+        let end = frame0 + step.frames as u64;
+        let mut start = frame0;
+        while start < end {
+            // A tweak at a frame inside the block splits it there.
+            instance.run_tweaks_due(start);
+            let stop = instance.next_tweak_frame(start, end).unwrap_or(end);
+            let frames = (stop - start) as usize;
+            for (position, (port, is_control)) in wiring.inputs().enumerate() {
+                let source = if is_control {
+                    step.controls[position - shape.signals]
+                } else {
+                    step.signals[position]
+                };
+                let mut planes = rig.audio_input_mut(port);
+                fill(&mut planes, source, position, start, frames);
+                let zeros = planes
+                    .as_planes()
+                    .slice(..frames)
+                    .iter()
+                    .all(|plane| plane.iter().all(|&x| x == F::ZERO));
+                if pass.flag_silent && zeros {
+                    rig.silence_audio_input(port);
+                }
             }
-        }
-        let frames = Samples::new(step.frames);
-        let output = OutputFrame::new(
-            Frame::new(frame0),
-            Alignment::new(Samples::ZERO),
-            Arrival::new(Samples::ZERO),
-        );
-        let ran = flush_denormals::with_no_denormals(|| {
-            if pass.no_alloc {
-                assert_no_alloc(|| rig.run(frames, output))
-            } else {
-                rig.run(frames, output)
+            let output = OutputFrame::new(
+                Frame::new(start),
+                Alignment::new(Samples::ZERO),
+                Arrival::new(Samples::ZERO),
+            );
+            let length = Samples::new(frames);
+            let ran = flush_denormals::with_no_denormals(|| {
+                if pass.no_alloc {
+                    assert_no_alloc(|| rig.run(length, output))
+                } else {
+                    rig.run(length, output)
+                }
+            });
+            ran.unwrap_or_else(|error| panic!("block {block}: the rig refused the call: {error}"));
+            if let Some(message) = rig.panic_message() {
+                panic!("block {block}: the node panicked: {message}");
             }
-        });
-        ran.unwrap_or_else(|error| panic!("block {block}: the rig refused the call: {error}"));
-        if let Some(message) = rig.panic_message() {
-            panic!("block {block}: the node panicked: {message}");
+            after(block, start, &rig, &wiring);
+            start = stop;
         }
-        after(block, frame0, &rig, &wiring);
-        frame0 += step.frames as u64;
+        frame0 = end;
     }
 }
 
@@ -330,6 +339,87 @@ pub fn impulse_arrives_at_latency<F: Float>(
     }
 }
 
+/// How far the centre of a symmetric response may be from the declared latency: half a frame, and a
+/// thousandth for the energy of the response beyond the frames that are read.
+const HALF_A_FRAME: f64 = 0.5 + 1e-3;
+
+/// The response to an impulse at frame `F` of the first signal input is centred on `F` plus the
+/// declared latency, to within half a frame.
+///
+/// [`impulse_arrives_at_latency`] holds for a causal response, whose first frame is the latency. A
+/// linear-phase filter (a half-band oversampler, an interpolator) answers before its centre, and the
+/// centre of a symmetric response is the delay it has. The centre is the centroid of the energy,
+/// `sum(n y(n)^2) / sum(y(n)^2)` over the frames of the response, which is the centre of any response
+/// that is symmetric about a frame or a half frame, and a pointwise curve applied to a symmetric
+/// response keeps it symmetric. A declared latency is a whole number of frames, so a response whose
+/// centre is a half frame later (the mean of two inputs) declares the frame it rounds to: the bound is
+/// half a frame.
+///
+/// A single frame of 1.0 is fed at frame 37 in blocks of at most 64 frames, for long enough for a
+/// response that ends as far after its centre as the latency is before it. Every plane of every
+/// output is checked.
+///
+/// # Panics
+///
+/// When a plane has no energy, or its centroid is further than half a frame from `37 + latency`, or
+/// the node has no signal input.
+pub fn impulse_is_centred_on_latency<F: Float>(
+    mut make: impl FnMut() -> Instance<F>,
+    shape: Shape,
+    config: RenderConfig,
+) {
+    assert!(
+        shape.signals > 0,
+        "the node has no signal input to feed an impulse to"
+    );
+    const AT: u64 = 37;
+    let latency = latency_of(&mut make, config) as u64;
+    let block = max_block(config).min(64);
+    let blocks = ((AT + 2 * latency) as usize).div_ceil(block) + 3;
+    let script: Vec<Step> = (0..blocks)
+        .map(|_| Step::new(block, Source::Impulse(AT), Source::Silence))
+        .collect();
+    for pass in BOTH {
+        // The energy and its first moment of every plane of every output.
+        let mut moments: Vec<(f64, f64)> = Vec::new();
+        through_rig(
+            make(),
+            config,
+            shape,
+            &script,
+            pass,
+            |_, frame0, rig, wiring| {
+                let planes = wiring
+                    .outputs
+                    .iter()
+                    .flat_map(|&port| rig.audio_output(port).iter().collect::<Vec<_>>());
+                for (at, plane) in planes.enumerate() {
+                    if moments.len() <= at {
+                        moments.push((0.0, 0.0));
+                    }
+                    for (n, &y) in plane.iter().enumerate() {
+                        let energy = Into::<f64>::into(y).powi(2);
+                        moments[at].0 += energy;
+                        moments[at].1 += energy * (frame0 + n as u64) as f64;
+                    }
+                }
+            },
+        );
+        let want = (AT + latency) as f64;
+        for (plane, (energy, moment)) in moments.into_iter().enumerate() {
+            assert!(
+                energy > 0.0,
+                "the impulse at frame {AT} never reached plane {plane} of the outputs"
+            );
+            let centre = moment / energy;
+            assert!(
+                (centre - want).abs() <= HALF_A_FRAME,
+                "plane {plane}: the response is centred on frame {centre:.3}, the impulse at {AT} and the declared latency {latency} put it at {want}",
+            );
+        }
+    }
+}
+
 /// What [`idle_is_honest`] saw.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct IdleSummary {
@@ -339,7 +429,8 @@ pub struct IdleSummary {
     pub skipped: usize,
 }
 
-/// Honouring the node's idle reports and dropping them give the same output bits.
+/// Honouring the node's idle reports and dropping them give the same output bits, and every report
+/// comes after the ring-out.
 ///
 /// The rig runs `script` twice with every input of exact zeros marked silent. With
 /// [`honour_idle`](NodeRig::honour_idle) on it skips a block when the node reported idle on its
@@ -347,12 +438,21 @@ pub struct IdleSummary {
 /// renderer; with it off it calls every block. The outputs of the two must agree bit for bit in
 /// every block.
 ///
-/// The summary says how many blocks the honouring pass skipped, so a test of a node that is meant
-/// to report idle asserts it did.
+/// That agreement is blind to a tail that is too short: a node that reports while it still rings
+/// clears its state in the call that reports, so the call is the same in both runs and the calls
+/// after it are zeros in both. The run that calls every block is therefore also read against the
+/// idle floor (`Idle::FLOOR` of `tutti-nodes-idle`, -120 dB, with 20 dB of margin for a tail that follows a control moving during the ring-out, an amplitude of 1e-5): the last frame of a call that reports idle, and every frame
+/// of the calls after it while every input stays silent, must be within the floor of the loudest
+/// output so far (and of a full-scale 1.0). A node that reports before its output has died away
+/// ends the call that reports above it.
+///
+/// The summary says how many calls the honouring run skipped, so a test of a node that is meant to
+/// report idle asserts it did.
 ///
 /// # Panics
 ///
-/// When an output bit differs.
+/// When an output bit differs, or an output is above the floor at the end of the call that reports
+/// idle or after it.
 #[must_use]
 pub fn idle_is_honest<F: Float>(
     mut make: impl FnMut() -> Instance<F>,
@@ -365,10 +465,82 @@ pub fn idle_is_honest<F: Float>(
     assert_same_bits(&honoured, &ignored, |a, b| {
         format!("honouring the idle reports gives {a:e} where dropping them gives {b:e}")
     });
+    assert_reports_follow_the_ring_out(make(), config, shape, script);
     IdleSummary {
         blocks: script.len(),
         skipped,
     }
+}
+
+/// The floor a report is read against: `Idle::FLOOR` of `tutti-nodes-idle` (120 dB down) with 20 dB
+/// of margin, as an amplitude. A tail follows the design the controls aim at, so a control that moves
+/// during the ring-out leaves the tail an estimate for the design it ends at, a few dB over the floor;
+/// a report that comes before the ring-out is tens of dB over it.
+const IDLE_FLOOR: f64 = 1e-5;
+
+/// Whether every input of `step` reads silence.
+fn is_silent_step(step: &Step, shape: Shape) -> bool {
+    step.signals[..shape.signals]
+        .iter()
+        .chain(&step.controls[..shape.controls])
+        .all(|&source| source == Source::Silence)
+}
+
+/// Plays `script` with every block called and reads the calls that report idle, and those after
+/// them, against the idle floor.
+fn assert_reports_follow_the_ring_out<F: Float>(
+    instance: Instance<F>,
+    config: RenderConfig,
+    shape: Shape,
+    script: &[Step],
+) {
+    let mut loudest: f64 = 1.0;
+    let mut reported = false;
+    through_rig(
+        instance,
+        config,
+        shape,
+        script,
+        Pass::FLAGGED,
+        |block, frame0, rig, wiring| {
+            let planes: Vec<Vec<f64>> = wiring
+                .outputs
+                .iter()
+                .flat_map(|&port| {
+                    rig.audio_output(port)
+                        .iter()
+                        .map(|plane| plane.iter().map(|&x| Into::<f64>::into(x)).collect())
+                        .collect::<Vec<Vec<f64>>>()
+                })
+                .collect();
+            let bound = IDLE_FLOOR * loudest;
+            if reported && is_silent_step(&script[block], shape) {
+                for (at, plane) in planes.iter().enumerate() {
+                    if let Some(n) = plane.iter().position(|y| y.abs() > bound) {
+                        panic!(
+                            "frame {}: plane {at} is {:e} after the node reported idle, above the floor {bound:e}",
+                            frame0 + n as u64,
+                            plane[n],
+                        );
+                    }
+                }
+            }
+            if rig.idle_reported() {
+                for (at, plane) in planes.iter().enumerate() {
+                    if let Some(&y) = plane.last().filter(|y| y.abs() > bound) {
+                        panic!(
+                            "the call that ends at frame {} reports idle with plane {at} at {y:e}, above the floor {bound:e}: the tail is too short",
+                            frame0 + plane.len() as u64,
+                        );
+                    }
+                }
+            }
+            for plane in &planes {
+                loudest = plane.iter().fold(loudest, |peak, y| peak.max(y.abs()));
+            }
+            reported = rig.idle_reported();
+        },
+    );
 }
 
 /// A control input that reads silence moves nothing: the node's output with its control inputs
@@ -401,7 +573,8 @@ pub fn silent_control_equals_cell<F: Float>(
 /// laid end to end, must equal the output of the longest cut bit for bit, with the control inputs
 /// silent (marked and not) and with noise on them. The cells stay where the constructor put
 /// them: `make`'s `tweak` is not called, because a cell written between blocks moves the stream at
-/// a block, and where the blocks end is the cut.
+/// a block, and where the blocks end is the cut. A tweak at a frame ([`Instance::with_tweak_at`])
+/// lands at that frame in every cut, so it is called.
 ///
 /// # Panics
 ///

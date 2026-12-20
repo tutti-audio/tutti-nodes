@@ -386,12 +386,10 @@ fn a_swept_delay_is_skipped_once_it_has_rung_out_and_honouring_it_gives_the_same
         let summary = idle_is_honest(
             || {
                 let (node, controls) = swept::<f32>(map, sweep(20.0, 8.0, 1.0, 0.5), 0.25);
-                Instance::new(node).with_tweak(move |block| {
-                    if block == 150 {
-                        controls.centre.store(seconds(30.0));
-                        controls.depth.store(seconds(3.0));
-                        controls.feedback.store(Feedback::new(0.3).unwrap());
-                    }
+                Instance::new(node).with_tweak_at(9600, move || {
+                    controls.centre.store(seconds(30.0));
+                    controls.depth.store(seconds(3.0));
+                    controls.feedback.store(Feedback::new(0.3).unwrap());
                 })
             },
             SHAPE,

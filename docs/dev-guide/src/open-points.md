@@ -19,11 +19,6 @@ a node; each is a change to the crate named.
 
 ## The contract
 
-- **`impulse_arrives_at_latency` cannot hold for a linear-phase delay or a half frame.** The half-band oversampler is a
-  symmetric filter whose response starts before its centre (the declared latency is the centre), and the first order of
-  antialiasing is half a frame late, declared as one. The distortion nodes run the check where it holds (no oversampler, no
-  order) and pin the others by the centre of the response of a nearly linear curve. A check that takes the centre of the
-  response, or a latency that may be a half frame, would cover them.
 - **`Control` wants `Quantity` and `Param` wants `ParamValue`.** The dsp's drive types (`ClipperDrive`, `TubeDrive`,
   `HysteresisDrive`) are range-checked wrappers of `Db` that are neither, so the cells are `Param<Db>` with the wrappers'
   `MIN` and `MAX` as the range, and the node builds the wrapper with `clamped` where it aims the runner.

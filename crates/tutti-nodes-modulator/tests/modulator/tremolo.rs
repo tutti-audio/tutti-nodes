@@ -263,10 +263,8 @@ fn a_tremolo_is_skipped_after_the_first_silent_block_and_honouring_it_gives_the_
                 Hz::new(7.0),
                 depth(0.8),
             );
-            Instance::new(node).with_tweak(move |block| {
-                if block == 150 {
-                    controls.depth.store(depth(-0.5));
-                }
+            Instance::new(node).with_tweak_at(9600, move || {
+                controls.depth.store(depth(-0.5));
             })
         },
         SHAPE,

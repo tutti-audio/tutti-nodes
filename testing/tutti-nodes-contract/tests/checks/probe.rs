@@ -1,5 +1,7 @@
 //! A pass-through node with one fault of choice.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
@@ -45,18 +47,39 @@ pub(crate) enum Fault {
     /// `y = x`, but a silent signal is answered by marking the output silent and writing nothing,
     /// which the renderer reads as zeros.
     MarksSilenceWithoutWriting,
+    /// `y = 0.9 y + x`, which reports idle and clears `y` in the first silent block, long before
+    /// the ring is over: both runs of the idle check clear at the same call.
+    ReportsBeforeTheRingOut,
+    /// `y = 0.9 y + x`, which reports idle and clears `y` once `y` is under 1e-9.
+    ReportsAfterTheRingOut,
+    /// `y = (x + 2 x1 + x2) / 4` over the last three inputs: symmetric about one frame of delay,
+    /// which it declares.
+    SymmetricDeclared,
+    /// The same filter, declaring no latency.
+    SymmetricUndeclared,
+    /// `y = (x + x1) / 2`: centred half a frame late, which it declares as one frame.
+    MeanOfTwoDeclaredAsOne,
+    /// The same filter, declaring two frames.
+    MeanOfTwoDeclaredAsTwo,
+    /// `y = x` plus the value of the cell the test writes, read at every frame of the call.
+    AddsACell,
 }
 
 pub(crate) struct Probe {
     pub(crate) fault: Fault,
+    /// The bits of an `f64` the test writes between calls.
+    pub(crate) cell: Arc<AtomicU64>,
 }
 
 struct ProbeProcessor<F> {
     fault: Fault,
+    cell: Arc<AtomicU64>,
     signal: AudioInput,
     control: AudioInput,
     out: AudioOutput,
     state: F,
+    previous: F,
+    older: F,
 }
 
 impl<F: Float> Node<F> for Probe {
@@ -64,11 +87,13 @@ impl<F: Float> Node<F> for Probe {
         &mut self,
         _config: &RenderConfig,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let latency = if self.fault == Fault::DeclaresWithoutDelaying {
-            Latency::new(Samples::new(5)).expect("a latency")
-        } else {
-            Latency::ZERO
+        let frames = match self.fault {
+            Fault::DeclaresWithoutDelaying => 5,
+            Fault::SymmetricDeclared | Fault::MeanOfTwoDeclaredAsOne => 1,
+            Fault::MeanOfTwoDeclaredAsTwo => 2,
+            _ => 0,
         };
+        let latency = Latency::new(Samples::new(frames)).expect("a latency");
         let mut ports = Declaration::new();
         ports.set_latency(latency);
         let signal = ports.audio_input(ChannelMap::MONO);
@@ -76,10 +101,13 @@ impl<F: Float> Node<F> for Probe {
         let out = ports.audio_output(ChannelMap::MONO);
         let processor = ProbeProcessor {
             fault: self.fault,
+            cell: self.cell.clone(),
             signal,
             control,
             out,
             state: F::ZERO,
+            previous: F::ZERO,
+            older: F::ZERO,
         };
         Ok((ports, Box::new(processor)))
     }
@@ -119,6 +147,24 @@ impl<F: Float> Processor<F> for ProbeProcessor<F> {
                         self.state = input;
                         out
                     }
+                    Fault::ReportsBeforeTheRingOut | Fault::ReportsAfterTheRingOut => {
+                        self.state = F::lit(0.9) * self.state + input;
+                        self.state
+                    }
+                    Fault::SymmetricDeclared | Fault::SymmetricUndeclared => {
+                        let out = (input + F::lit(2.0) * self.previous + self.older) * F::lit(0.25);
+                        self.older = self.previous;
+                        self.previous = input;
+                        out
+                    }
+                    Fault::MeanOfTwoDeclaredAsOne | Fault::MeanOfTwoDeclaredAsTwo => {
+                        let out = (input + self.previous) * F::lit(0.5);
+                        self.previous = input;
+                        out
+                    }
+                    Fault::AddsACell => {
+                        input + F::from_design(f64::from_bits(self.cell.load(Ordering::Relaxed)))
+                    }
                     Fault::KeepsItsSumWhileIdle => {
                         self.state += input;
                         self.state
@@ -137,10 +183,33 @@ impl<F: Float> Processor<F> for ProbeProcessor<F> {
         if matches!(self.fault, Fault::ReportsIdle | Fault::KeepsItsSumWhileIdle) && signal_silent {
             io.report_idle();
         }
+        let rung_out = Into::<f64>::into(self.state).abs() < 1e-9;
+        let reports = match self.fault {
+            Fault::ReportsBeforeTheRingOut => true,
+            Fault::ReportsAfterTheRingOut => rung_out,
+            _ => false,
+        };
+        if reports && signal_silent {
+            self.state = F::ZERO;
+            io.report_idle();
+        }
     }
 }
 
 /// A fresh instance of a probe with `fault`.
 pub(crate) fn instance<F: Float>(fault: Fault) -> Instance<F> {
-    Instance::new(Probe { fault })
+    Instance::new(Probe {
+        fault,
+        cell: Arc::default(),
+    })
+}
+
+/// A fresh instance of a probe with `fault` and the cell it reads.
+pub(crate) fn instance_with_cell<F: Float>(fault: Fault) -> (Instance<F>, Arc<AtomicU64>) {
+    let cell = Arc::new(AtomicU64::new(0.0f64.to_bits()));
+    let probe = Probe {
+        fault,
+        cell: cell.clone(),
+    };
+    (Instance::new(probe), cell)
 }

@@ -4,8 +4,8 @@ use crate::probe::{Fault, SHAPE, instance};
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::{
     Source, Step, f32_agrees_with_f64, idle_is_honest, impulse_arrives_at_latency,
-    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, silent_control_equals_cell,
-    writes_every_output_sample,
+    impulse_is_centred_on_latency, non_finite_input_does_not_latch,
+    output_does_not_depend_on_the_cut, silent_control_equals_cell, writes_every_output_sample,
 };
 
 #[test]
@@ -114,5 +114,42 @@ fn a_node_whose_f32_output_strays_from_its_f64_output_is_caught() {
         SHAPE,
         RenderConfig::default(),
         1e-6,
+    );
+}
+
+#[test]
+#[should_panic(expected = "the tail is too short")]
+fn a_report_before_the_ring_out_is_caught_though_both_runs_clear_at_the_same_call() {
+    let step = |signal| Step::new(64, signal, Source::Silence);
+    let script = [
+        step(Source::Noise(0.5)),
+        step(Source::Silence),
+        step(Source::Silence),
+    ];
+    let _ = idle_is_honest(
+        || instance::<f64>(Fault::ReportsBeforeTheRingOut),
+        SHAPE,
+        RenderConfig::default(),
+        &script,
+    );
+}
+
+#[test]
+#[should_panic(expected = "centred on frame")]
+fn a_symmetric_response_that_declares_no_latency_is_caught() {
+    impulse_is_centred_on_latency(
+        || instance::<f64>(Fault::SymmetricUndeclared),
+        SHAPE,
+        RenderConfig::default(),
+    );
+}
+
+#[test]
+#[should_panic(expected = "centred on frame")]
+fn a_response_half_a_frame_late_that_declares_two_frames_is_caught() {
+    impulse_is_centred_on_latency(
+        || instance::<f32>(Fault::MeanOfTwoDeclaredAsTwo),
+        SHAPE,
+        RenderConfig::default(),
     );
 }

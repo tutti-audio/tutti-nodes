@@ -273,12 +273,10 @@ fn the_multiband_is_skipped_once_its_crossover_and_gains_have_rung_out() {
         || {
             let (node, controls) =
                 Multiband::<f32>::new(ChannelMap::MONO, &[Hz::new(100.0), Hz::new(10_000.0)]);
-            Instance::new(node).with_tweak(move |block| {
-                if block == 400 {
-                    controls.splits[0].store(Hz::new(300.0));
-                    controls.bands[1].threshold.store(Db::new(-30.0));
-                    controls.bands[2].makeup.store(Db::new(3.0));
-                }
+            Instance::new(node).with_tweak_at(25600, move || {
+                controls.splits[0].store(Hz::new(300.0));
+                controls.bands[1].threshold.store(Db::new(-30.0));
+                controls.bands[2].makeup.store(Db::new(3.0));
             })
         },
         THREE,

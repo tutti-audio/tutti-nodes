@@ -14,7 +14,8 @@
 //! | [`writes_every_output_sample`] | every sample of every output is written, on every call |
 //! | [`non_finite_input_does_not_latch`] | a NaN or an infinity is passed on and nothing is kept |
 //! | [`impulse_arrives_at_latency`] | the first response is at the declared latency |
-//! | [`idle_is_honest`] | honouring or dropping the idle reports gives the same bits |
+//! | [`impulse_is_centred_on_latency`] | the response of a linear-phase node is centred on the declared latency |
+//! | [`idle_is_honest`] | honouring or dropping the idle reports gives the same bits, and a report comes after the ring-out |
 //! | [`silent_control_equals_cell`] | a silent control input moves nothing |
 //! | [`output_does_not_depend_on_the_cut`] | the same stream gives the same bits in blocks of any length |
 //! | [`f32_agrees_with_f64`] | the two widths play the same stream to within a stated bound |
@@ -26,8 +27,9 @@ mod script;
 
 pub use check::{
     IdleSummary, Rendered, f32_agrees_with_f64, idle_is_honest, impulse_arrives_at_latency,
-    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
-    render, render_honouring_idle, silent_control_equals_cell, writes_every_output_sample,
+    impulse_is_centred_on_latency, non_finite_input_does_not_latch,
+    output_does_not_depend_on_the_cut, process_does_not_allocate, render, render_honouring_idle,
+    silent_control_equals_cell, writes_every_output_sample,
 };
 pub use script::{
     Instance, MAX_CONTROLS, MAX_SIGNALS, Shape, Source, Step, sound_between_silences,

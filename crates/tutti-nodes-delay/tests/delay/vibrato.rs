@@ -275,11 +275,9 @@ fn a_vibrato_is_skipped_once_its_line_is_clear_and_honouring_it_gives_the_same_b
     let summary = idle_is_honest(
         || {
             let (node, controls) = vibrato::<f32>(20.0, Cents::new(50.0), 5.0);
-            Instance::new(node).with_tweak(move |block| {
-                if block == 150 {
-                    controls.centre.store(seconds(30.0));
-                    controls.swing.store(Cents::new(20.0));
-                }
+            Instance::new(node).with_tweak_at(9600, move || {
+                controls.centre.store(seconds(30.0));
+                controls.swing.store(Cents::new(20.0));
             })
         },
         SHAPE,

@@ -269,10 +269,8 @@ fn an_auto_pan_is_skipped_after_the_first_silent_block_and_honouring_it_gives_th
     let summary = idle_is_honest(
         || {
             let (node, controls) = AutoPan::<f32>::new(LfoWave::Triangle, Hz::new(3.0), depth(1.0));
-            Instance::new(node).with_tweak(move |block| {
-                if block == 150 {
-                    controls.depth.store(depth(0.4));
-                }
+            Instance::new(node).with_tweak_at(9600, move || {
+                controls.depth.store(depth(0.4));
             })
         },
         SHAPE,

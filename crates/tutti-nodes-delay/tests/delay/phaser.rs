@@ -454,11 +454,9 @@ fn a_phaser_is_skipped_once_its_chains_have_rung_out_and_honouring_it_gives_the_
             controls.rate.store(Hz::new(1.0));
             controls.depth.store(Normalized::new(0.8).unwrap());
             controls.feedback.store(Feedback::new(0.5).unwrap());
-            Instance::new(node).with_tweak(move |block| {
-                if block == 150 {
-                    controls.depth.store(Normalized::new(0.4).unwrap());
-                    controls.feedback.store(Feedback::new(0.3).unwrap());
-                }
+            Instance::new(node).with_tweak_at(9600, move || {
+                controls.depth.store(Normalized::new(0.4).unwrap());
+                controls.feedback.store(Feedback::new(0.3).unwrap());
             })
         },
         SHAPE,
