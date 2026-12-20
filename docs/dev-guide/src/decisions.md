@@ -63,6 +63,8 @@ calls and no builder and no `build`, which the graph checks when it accepts the 
 - **The dsp has no error branch left in a node.** The node designs with `Svf::*_clamped`, `CompressorCurve::clamped`,
   `clamped_ballistics` and `Dynamics::retarget_clamped`, with the ranges the dsp states (`Svf::cutoff_range`, `MIN_Q`,
   `MAX_Q`, `MAX_THRESHOLD`, `MAX_MAKEUP`), and the idle tail is the dsp type's own (`Filter::tail`, `Dynamics::tail`).
+- **The filter crate's cutoff floor is 20 Hz.** `MIN_CUTOFF` narrows the dsp's 1 Hz: a gain at the floor is measurable
+  in a test of a few cycles, and every cutoff control of the crate shares the one constant (owner, 2026-12-21).
 - **The contract drives the node rig only.** The contract's own driver over `PortViews` and `Io` is deleted: the rig marks
   an input silent (`silence_audio_input`), skips an idle node (`honour_idle`, `skipped`) and reads a marked-silent unwritten
   output as zeros.

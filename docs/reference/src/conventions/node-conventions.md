@@ -61,7 +61,8 @@ oscillator's frequency and amplitude, and the compressor's threshold (`DynamicsS
 
 <a id="n6"></a>**N6.** The node, not the offset, shall give each control the range it can play, in the control's own unit,
 as the argument of `Control::declare`, and the range shall be the dsp crate's where the dsp crate states one: the filter's
-cutoff is `Svf::cutoff_range` at the sample rate it is prepared for (1 Hz up to 0.499 of the rate) and its resonance
+cutoff is `MIN_CUTOFF` (20 Hz, the floor of every cutoff control of the filter crate) up to the upper edge of `Svf::cutoff_range`
+at the sample rate it is prepared for (0.499 of the rate) and its resonance
 `Svf::MIN_Q` up to `Svf::MAX_Q`, the compressor's makeup is `MAX_MAKEUP` either way and its threshold runs from `Db::FLOOR`
 up to `MAX_THRESHOLD`; the oscillator's amplitude is at most 1 000 000. The clamp is applied after the offset, and a cell
 keeps what was written. A value above the top shall play at the top, not at the last value that worked. A dsp design the
