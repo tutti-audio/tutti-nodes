@@ -1,0 +1,320 @@
+//! The Moog ladder: its gain at DC and at the cutoff from the analog ladder `1 / ((1 + s)^4 + k)`.
+//!
+//! At `s = j` (the cutoff, which the prewarped bilinear map keeps) `(1 + j)^4 = -4`, so a 24 dB
+//! low-pass has gain `1 / |4 - k|` there and a 12 dB tap `0.5 / |1 - k / 4|`; the high-pass taps
+//! have the same gains at the cutoff and none at DC. `k = 4 resonance`.
+
+use crate::common::{
+    Checks, RATE, at_rest, every_check_at_both_widths, gain_at, idle_reports_are_honest, near,
+    widths_agree,
+};
+use std::f64::consts::PI;
+use tutti_buffers::{ChannelMap, Float};
+use tutti_graph_node::{Node, RenderConfig};
+use tutti_nodes_contract::{Instance, Shape, Source};
+use tutti_nodes_filter::{Ladder, LadderControls, LadderSaturation, LadderType};
+use tutti_units::{Drive, Hz, Resonance};
+
+const SHAPE: Shape = Shape {
+    signals: 1,
+    controls: 3,
+};
+
+const TYPES: [LadderType; 4] = [
+    LadderType::LP12,
+    LadderType::LP24,
+    LadderType::HP12,
+    LadderType::HP24,
+];
+
+const SATURATIONS: [LadderSaturation; 3] = [
+    LadderSaturation::Linear,
+    LadderSaturation::Input,
+    LadderSaturation::PerStage,
+];
+
+fn ladder<F: Float>(
+    map: ChannelMap,
+    ty: LadderType,
+    saturation: LadderSaturation,
+    cutoff: f64,
+    resonance: f64,
+    drive: f64,
+) -> (Ladder<F>, LadderControls) {
+    Ladder::new(
+        map,
+        ty,
+        saturation,
+        Hz::new(cutoff),
+        Resonance::new(resonance).unwrap(),
+        Drive::new(drive),
+    )
+}
+
+/// A linear mono ladder of `ty` at 1 kHz, resonance `resonance`, drive 1.
+fn linear(ty: LadderType, resonance: f64) -> Ladder<f64> {
+    ladder(
+        ChannelMap::MONO,
+        ty,
+        LadderSaturation::Linear,
+        1_000.0,
+        resonance,
+        1.0,
+    )
+    .0
+}
+
+/// A ladder whose cutoff and resonance cells move before every block.
+fn moving<F: Float>(map: ChannelMap, ty: LadderType, saturation: LadderSaturation) -> Instance<F> {
+    let (node, controls) = ladder::<F>(map, ty, saturation, 1_000.0, 0.5, 1.0);
+    Instance::new(node).with_tweak(move |block| {
+        controls
+            .cutoff
+            .store(Hz::new(500.0 + 250.0 * (block % 7) as f64));
+        controls
+            .resonance
+            .store(Resonance::new(0.2 + 0.1 * (block % 5) as f64).unwrap());
+        controls
+            .drive
+            .store(Drive::new(0.5 + 0.25 * (block % 3) as f64));
+    })
+}
+
+#[test]
+fn the_ports_are_the_signal_then_the_cutoff_resonance_and_drive_inputs() {
+    let (mut node, _) = ladder::<f32>(
+        ChannelMap::STEREO,
+        LadderType::LP24,
+        LadderSaturation::Linear,
+        1_000.0,
+        0.5,
+        1.0,
+    );
+    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let inputs: Vec<_> = declaration.audio_inputs().iter().map(|(_, m)| *m).collect();
+    assert_eq!(
+        inputs,
+        [
+            ChannelMap::STEREO,
+            ChannelMap::MONO,
+            ChannelMap::MONO,
+            ChannelMap::MONO
+        ]
+    );
+    let outputs: Vec<_> = declaration
+        .audio_outputs()
+        .iter()
+        .map(|(_, m)| *m)
+        .collect();
+    assert_eq!(outputs, [ChannelMap::STEREO]);
+    assert_eq!(SHAPE.signals + SHAPE.controls, inputs.len());
+}
+
+#[test]
+fn every_tap_and_saturation_passes_the_checks_at_both_widths_mono_and_stereo() {
+    for ty in TYPES {
+        for saturation in SATURATIONS {
+            every_check_at_both_widths(
+                SHAPE,
+                Checks::ALL,
+                |map| moving::<f32>(map, ty, saturation),
+                |map| moving::<f64>(map, ty, saturation),
+            );
+        }
+    }
+}
+
+#[test]
+fn the_idle_reports_are_honest_for_every_tap() {
+    for ty in TYPES {
+        let make = || {
+            let (node, controls) = ladder::<f32>(
+                ChannelMap::STEREO,
+                ty,
+                LadderSaturation::PerStage,
+                1_000.0,
+                0.5,
+                1.0,
+            );
+            Instance::new(node).with_tweak(move |block| {
+                controls
+                    .cutoff
+                    .store(Hz::new(500.0 + 250.0 * (block % 7) as f64));
+            })
+        };
+        idle_reports_are_honest(make, SHAPE);
+    }
+}
+
+#[test]
+fn f32_and_f64_agree_to_a_few_units_in_the_last_place_for_every_tap() {
+    for ty in TYPES {
+        widths_agree(
+            || moving::<f32>(ChannelMap::STEREO, ty, LadderSaturation::Linear),
+            || moving::<f64>(ChannelMap::STEREO, ty, LadderSaturation::Linear),
+            SHAPE,
+            1e-5,
+        );
+    }
+}
+
+#[test]
+fn a_low_pass_at_resonance_zero_has_the_gain_one_half_or_one_quarter_at_the_cutoff() {
+    let at = |ty| gain_at(linear(ty, 0.0), SHAPE, 1_000.0, &[]);
+    near(at(LadderType::LP12), 0.5, 1e-6, "LP12 at the cutoff");
+    near(at(LadderType::LP24), 0.25, 1e-6, "LP24 at the cutoff");
+}
+
+#[test]
+fn a_high_pass_at_resonance_zero_has_the_gain_of_its_low_pass_at_the_cutoff_and_none_at_dc() {
+    let at = |ty| gain_at(linear(ty, 0.0), SHAPE, 1_000.0, &[]);
+    near(at(LadderType::HP12), 0.5, 1e-6, "HP12 at the cutoff");
+    near(at(LadderType::HP24), 0.25, 1e-6, "HP24 at the cutoff");
+    near(
+        at_rest(linear(LadderType::HP12, 0.0), SHAPE),
+        0.0,
+        1e-9,
+        "HP12 at DC",
+    );
+    near(
+        at_rest(linear(LadderType::HP24, 0.0), SHAPE),
+        0.0,
+        1e-9,
+        "HP24 at DC",
+    );
+}
+
+#[test]
+fn a_low_pass_has_the_gain_one_over_one_plus_k_at_dc() {
+    for resonance in [0.0, 0.25, 0.5] {
+        for ty in [LadderType::LP12, LadderType::LP24] {
+            near(
+                at_rest(linear(ty, resonance), SHAPE),
+                1.0 / (1.0 + 4.0 * resonance),
+                1e-9,
+                &format!("{ty:?} at resonance {resonance}"),
+            );
+        }
+    }
+}
+
+#[test]
+fn the_resonance_moves_the_gain_at_the_cutoff_to_one_over_four_minus_k() {
+    // k = 2 at a resonance of 0.5: a 24 dB low-pass has 1 / (4 - 2), a 12 dB one 0.5 / (1 - 0.5).
+    near(
+        gain_at(linear(LadderType::LP24, 0.5), SHAPE, 1_000.0, &[]),
+        0.5,
+        1e-6,
+        "LP24 at resonance 0.5",
+    );
+    near(
+        gain_at(linear(LadderType::LP12, 0.5), SHAPE, 1_000.0, &[]),
+        1.0,
+        1e-6,
+        "LP12 at resonance 0.5",
+    );
+}
+
+#[test]
+fn the_drive_multiplies_the_input_of_a_linear_ladder() {
+    let (node, _) = ladder::<f64>(
+        ChannelMap::MONO,
+        LadderType::LP24,
+        LadderSaturation::Linear,
+        1_000.0,
+        0.0,
+        2.0,
+    );
+    near(
+        gain_at(node, SHAPE, 1_000.0, &[]),
+        0.5,
+        1e-6,
+        "gain at the cutoff at drive 2",
+    );
+}
+
+#[test]
+fn a_drive_control_input_adds_to_the_drive() {
+    // A cell of 1 and an input of +1 is a drive of 2: a gain of 0.5 at the cutoff.
+    near(
+        gain_at(
+            linear(LadderType::LP24, 0.0),
+            SHAPE,
+            1_000.0,
+            &[(2, Source::Constant(1.0))],
+        ),
+        0.5,
+        1e-6,
+        "gain at the cutoff",
+    );
+}
+
+#[test]
+fn a_cutoff_control_input_of_one_octave_puts_the_low_pass_gain_at_twice_the_cutoff() {
+    near(
+        gain_at(
+            linear(LadderType::LP24, 0.0),
+            SHAPE,
+            2_000.0,
+            &[(0, Source::Constant(1.0))],
+        ),
+        0.25,
+        1e-6,
+        "gain at 2 kHz",
+    );
+}
+
+#[test]
+fn a_resonance_control_input_adds_to_the_resonance() {
+    // A cell of 0 and an input of +0.5 is a resonance of 0.5: a gain of 0.5 at the cutoff.
+    near(
+        gain_at(
+            linear(LadderType::LP24, 0.0),
+            SHAPE,
+            1_000.0,
+            &[(1, Source::Constant(0.5))],
+        ),
+        0.5,
+        1e-6,
+        "gain at the cutoff",
+    );
+}
+
+#[test]
+fn a_cutoff_below_the_lowest_reads_as_the_lowest() {
+    let (node, _) = ladder::<f64>(
+        ChannelMap::MONO,
+        LadderType::LP24,
+        LadderSaturation::Linear,
+        1.0,
+        0.0,
+        1.0,
+    );
+    near(
+        gain_at(node, SHAPE, 20.0, &[]),
+        0.25,
+        1e-6,
+        "gain at the lowest cutoff",
+    );
+}
+
+#[test]
+fn a_cutoff_above_the_highest_reads_as_the_highest_not_as_the_last_design_that_worked() {
+    // The highest cutoff is 0.499 of the rate; `(1 + w^2)^-2` is the gain of `1 / (1 + s)^4` at
+    // the analog frequency `w` that the bilinear map gives 10 kHz when the cutoff is the highest.
+    let (node, _) = ladder::<f64>(
+        ChannelMap::MONO,
+        LadderType::LP24,
+        LadderSaturation::Linear,
+        1.0e9,
+        0.0,
+        1.0,
+    );
+    let warp = (PI * 10_000.0 / RATE).tan() / (PI * 0.499).tan();
+    near(
+        gain_at(node, SHAPE, 10_000.0, &[]),
+        (1.0 + warp * warp).powi(-2),
+        1e-6,
+        "gain at 10 kHz",
+    );
+}

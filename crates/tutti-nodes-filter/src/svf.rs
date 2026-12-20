@@ -125,7 +125,7 @@ impl<F: Float> Node<F> for Svf<F> {
             &mut ports,
             self.cutoff.clone(),
             Offset::Octaves,
-            cutoff_range(*Design::<F>::cutoff_range(rate).end()),
+            cutoff_range(rate),
         );
         let resonance = Control::declare(
             &mut ports,

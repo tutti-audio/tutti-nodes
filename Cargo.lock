@@ -358,6 +358,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-dsp-analog-filter"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=a2cfb92f207e52ebf8dad5822ccad4c62b249cca#a2cfb92f207e52ebf8dad5822ccad4c62b249cca"
+dependencies = [
+ "num-complex",
+ "tutti-buffers",
+ "tutti-dsp-interpolation",
+ "tutti-dsp-nonlinear",
+ "tutti-dsp-section",
+ "tutti-units",
+]
+
+[[package]]
 name = "tutti-dsp-delay-line"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=a2cfb92f207e52ebf8dad5822ccad4c62b249cca#a2cfb92f207e52ebf8dad5822ccad4c62b249cca"
@@ -419,6 +432,20 @@ dependencies = [
  "num-complex",
  "thiserror",
  "tutti-buffers",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-dsp-nonlinear"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=a2cfb92f207e52ebf8dad5822ccad4c62b249cca#a2cfb92f207e52ebf8dad5822ccad4c62b249cca"
+dependencies = [
+ "libm",
+ "tutti-buffers",
+ "tutti-dsp-fir",
+ "tutti-dsp-interpolation",
+ "tutti-dsp-lti",
+ "tutti-dsp-section",
  "tutti-units",
 ]
 
@@ -558,6 +585,7 @@ version = "0.1.0"
 dependencies = [
  "assert_no_alloc",
  "tutti-buffers",
+ "tutti-dsp-analog-filter",
  "tutti-dsp-section",
  "tutti-graph-node",
  "tutti-nodes-contract",
