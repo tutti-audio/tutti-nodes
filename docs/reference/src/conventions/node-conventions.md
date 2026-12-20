@@ -339,6 +339,8 @@ stage shall have the impulse response of `(c + z^-1) / (1 + c (1 - f) z^-1 - f z
 `the_feedback_makes_the_impulse_response_of_the_chain_over_its_loop`;
 `the_second_channel_of_a_quarter_cycle_spread_is_a_quarter_cycle_ahead`.
 
+## 1.9 Modulators
+
 <a id="n27"></a>**N27.** A tremolo shall multiply every channel by one gain `g = 1 - d (1 - u) / 2` for a positive depth `d` and the wave `u`
 in `-1..=1` at that frame, and `g = 1 - |d| (1 + u) / 2` for a negative one: the gain is 1 at the crest of the wave and `1 - d` at
 its trough for a positive depth, and the other way for a negative one, and a depth of 0 passes the signal unchanged. A sine and a
