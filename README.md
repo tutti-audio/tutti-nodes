@@ -20,6 +20,7 @@ Levels are computed from the dependencies a crate always has (a crate is one abo
 | 0 | [`tutti-nodes-idle`](crates/tutti-nodes-idle) | `Idle` and `RingOut`: count silent input frames against a `Tail`, say when a node may report idle and clear its state in that call. `no_std`. |
 | 1 | [`tutti-nodes-filter`](crates/tutti-nodes-filter) | `Svf`, the state-variable filter of `tutti-dsp-section`: low-pass, high-pass, band-pass, notch and all-pass, with a cutoff and a resonance control. |
 | 1 | [`tutti-nodes-oscillator`](crates/tutti-nodes-oscillator) | `Oscillator`, the band-limited sine, saw, square and triangle of `tutti-dsp-oscillator`, with a frequency and an amplitude control. |
+| 1 | [`tutti-nodes-gain`](crates/tutti-nodes-gain) | `Gain`, a gain in decibels; `Mix`, a weighted sum of inputs; `Crossfade`, a blend of two signals under a fade law; `Fade`, a level that takes a stated number of frames to move: each ramped by `tutti-dsp-interpolation`, with its levels as cells and control inputs. |
 | 1 | [`tutti-nodes-dynamics`](crates/tutti-nodes-dynamics) | `Compressor`, the feed-forward compressor of `tutti-dsp-dynamics`, with a threshold, ratio, attack, release and makeup control and a key of the signal itself or a side-chain. |
 | 1 | [`tutti-nodes-delay`](crates/tutti-nodes-delay) | `FeedbackDelay`, the feedback delay of `tutti-dsp-delay-line`, with a time (in seconds) and a feedback control; `SweptDelay`, a chorus or a flanger, `Vibrato` and `Phaser`, over `tutti-dsp-time-varying-delay`. |
 
