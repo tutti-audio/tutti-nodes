@@ -3,10 +3,12 @@
 
 mod auto_pan;
 mod ring;
+mod shifter;
 mod tremolo;
 
 pub use auto_pan::{AutoPan, AutoPanControls};
 pub use ring::{RingModulator, RingModulatorControls};
+pub use shifter::{FrequencyShifter, FrequencyShifterControls};
 pub use tremolo::{Tremolo, TremoloControls};
 pub use tutti_dsp_oscillator::LfoWave;
 
