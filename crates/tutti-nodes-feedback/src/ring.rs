@@ -5,7 +5,7 @@ use core::fmt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use tutti_buffers::{AtomicSamples, Float};
 use tutti_rt_metrics::SharedCounter;
-use tutti_units::Blocks;
+use tutti_units::Losses;
 
 /// The delay of a pair is shorter than the largest block its graph renders, so the ring cannot
 /// hold a whole block ahead of the read.
@@ -59,7 +59,7 @@ pub(crate) struct Ring<F: Float> {
     sent: AtomicU64,
     /// Frames the return has been called for, published at the end of each block.
     returned: AtomicU64,
-    lost: SharedCounter<Blocks>,
+    lost: SharedCounter<Losses>,
     /// Whether the processor of each half's last `prepare` is alive: send, return.
     alive: [AtomicBool; 2],
 }
@@ -102,7 +102,7 @@ impl<F: Float> Ring<F> {
         self.delay
     }
 
-    pub(crate) fn lost(&self) -> SharedCounter<Blocks> {
+    pub(crate) fn lost(&self) -> SharedCounter<Losses> {
         self.lost.clone()
     }
 
@@ -143,7 +143,7 @@ impl<F: Float> Ring<F> {
 
     /// Whether the half that is not `half` has been called for as many frames as `half`, or for
     /// the block `half` is about to run as well. Anything else means the two have been called a
-    /// different number of times or for different lengths, and the block is counted as lost.
+    /// different number of times or for different lengths, and the frames of the block are counted as lost.
     pub(crate) fn in_step(&self, half: Half, at: u64, frames: usize) -> bool {
         let other = match half {
             Half::Send => &self.returned,
@@ -152,7 +152,7 @@ impl<F: Float> Ring<F> {
         .load(Ordering::Acquire);
         let in_step = other == at || other == at + frames as u64;
         if !in_step {
-            self.lost.add(Blocks::new(1));
+            self.lost.add(Losses::lost(frames as u64));
         }
         in_step
     }

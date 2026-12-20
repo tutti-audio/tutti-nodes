@@ -6,7 +6,7 @@ use std::sync::Arc;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_node::{AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
 use tutti_rt_metrics::SharedCounter;
-use tutti_units::Blocks;
+use tutti_units::Losses;
 
 /// The return half of a feedback pair: its output is what the send was given a delay earlier, and
 /// it has no input.
@@ -29,10 +29,10 @@ pub struct FeedbackReturn<F: Float> {
 }
 
 impl<F: Float> FeedbackReturn<F> {
-    /// The count of blocks in which this half found the send out of step with it; the send adds
+    /// The count of frames of the blocks in which this half found the send out of step with it; the send adds
     /// to the same count.
     #[must_use]
-    pub fn losses(&self) -> SharedCounter<Blocks> {
+    pub fn losses(&self) -> SharedCounter<Losses> {
         self.ring.lost()
     }
 }

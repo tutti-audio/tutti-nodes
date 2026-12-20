@@ -738,14 +738,14 @@ reads, in samples that are atomic words. A graph with a loop shall render the sa
 `loops_render_the_same_bits_on_one_participant_and_on_many`.
 
 <a id="n55"></a>**N55.** A half that finds the other called a different number of times, or for a different block length, shall
-count the block as lost and go on without waiting: the return writes silence and the send writes nothing. A pair called in step
+count the frames of the block as lost (`Losses::lost` of a cumulative `SharedCounter<Losses>`, which the two halves add to) and go on without waiting: the return writes silence and the send writes nothing. A pair called in step
 loses nothing, a non-finite sample is passed on once and kept nowhere, and neither half allocates.
 
 *Test* (`tutti-nodes-feedback`): `a_pair_called_in_step_for_a_long_run_loses_nothing`;
-`a_return_called_more_often_than_its_send_plays_silence_and_counts_the_blocks`;
-`a_send_called_more_often_than_its_return_skips_the_write_and_counts_the_blocks`;
-`halves_called_for_different_block_lengths_count_the_blocks`;
-`a_return_whose_send_is_gone_plays_silence_and_counts_every_block_after_the_first`;
+`a_return_called_more_often_than_its_send_plays_silence_and_counts_the_frames`;
+`a_send_called_more_often_than_its_return_skips_the_write_and_counts_the_frames`;
+`halves_called_for_different_block_lengths_count_the_frames`;
+`a_return_whose_send_is_gone_plays_silence_and_counts_every_frame_after_the_first`;
 `a_non_finite_sample_comes_out_once_and_latches_nothing`.
 
 ## 1.16 Spatial

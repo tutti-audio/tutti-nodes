@@ -8,7 +8,7 @@ use tutti_graph_node::{
 };
 use tutti_nodes_feedback::{FeedbackReturn, FeedbackSend, feedback};
 use tutti_rt_metrics::SharedCounter;
-use tutti_units::{Blocks, Frame, Samples};
+use tutti_units::{Frame, Losses, Samples};
 
 /// The sample rate and mode of every test: the rate is not read.
 pub(crate) fn config(max_block: usize) -> RenderConfig {
@@ -48,7 +48,7 @@ pub(crate) struct Rigs<F: Wide> {
     pub(crate) input: AudioInput,
     pub(crate) output: AudioOutput,
     pub(crate) channels: usize,
-    pub(crate) losses: SharedCounter<Blocks>,
+    pub(crate) losses: SharedCounter<Losses>,
 }
 
 impl<F: Wide> Rigs<F> {

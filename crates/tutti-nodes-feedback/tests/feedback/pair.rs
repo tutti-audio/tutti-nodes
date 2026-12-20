@@ -7,7 +7,7 @@ use tutti_buffers::ChannelMap;
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Node, PrepareError};
 use tutti_nodes_feedback::{DelayShorterThanBlock, PreviousProcessorAlive, feedback};
-use tutti_units::{Blocks, Samples};
+use tutti_units::{Losses, Samples};
 
 /// Frames the figures play.
 const TOTAL: usize = 400;
@@ -36,7 +36,7 @@ fn figure<F: Wide>(map: ChannelMap, delay: usize, max_block: usize, block: usize
             delay,
             &format!("{order:?}, delay {delay}, blocks of {block}"),
         );
-        assert_eq!(rigs.losses.get(), Blocks::new(0));
+        assert_eq!(rigs.losses.get(), Losses::ZERO);
     }
 }
 
@@ -180,19 +180,19 @@ fn a_pair_called_in_step_for_a_long_run_loses_nothing() {
     {
         rigs.block(order, (n * 5) as u64, 5);
     }
-    assert_eq!(rigs.losses.get(), Blocks::new(0));
+    assert_eq!(rigs.losses.get(), Losses::ZERO);
 }
 
 #[test]
-fn a_return_called_more_often_than_its_send_plays_silence_and_counts_the_blocks() {
+fn a_return_called_more_often_than_its_send_plays_silence_and_counts_the_frames() {
     let mut rigs = Rigs::<f64>::new(ChannelMap::MONO, 64, 64);
     // Block 0 in step; the return then runs three blocks the send does not.
     rigs.block(Order::SendFirst, 0, 16);
-    assert_eq!(rigs.losses.get(), Blocks::new(0));
+    assert_eq!(rigs.losses.get(), Losses::ZERO);
     // The return is called for frame 16 while the send has been called for 16: in step.
     let heard = rigs.run_back(16, 16);
     assert!(heard[0].iter().all(|&x| bits(x) == bits(0.0)));
-    assert_eq!(rigs.losses.get(), Blocks::new(0));
+    assert_eq!(rigs.losses.get(), Losses::ZERO);
     // Now the return is two blocks past the send: out of step, silent, counted.
     for (lost, start) in [(1, 32), (2, 48), (3, 64)] {
         let heard = rigs.run_back(start, 16);
@@ -200,32 +200,32 @@ fn a_return_called_more_often_than_its_send_plays_silence_and_counts_the_blocks(
             heard[0].iter().all(|&x| bits(x) == bits(0.0)),
             "block at {start}"
         );
-        assert_eq!(rigs.losses.get(), Blocks::new(lost));
+        assert_eq!(rigs.losses.get(), Losses::lost(lost * 16));
     }
 }
 
 #[test]
-fn a_send_called_more_often_than_its_return_skips_the_write_and_counts_the_blocks() {
+fn a_send_called_more_often_than_its_return_skips_the_write_and_counts_the_frames() {
     let mut rigs = Rigs::<f64>::new(ChannelMap::MONO, 64, 64);
     rigs.block(Order::ReturnFirst, 0, 16);
     rigs.run_send(16, 16);
-    assert_eq!(rigs.losses.get(), Blocks::new(0));
+    assert_eq!(rigs.losses.get(), Losses::ZERO);
     rigs.run_send(32, 16);
-    assert_eq!(rigs.losses.get(), Blocks::new(1));
+    assert_eq!(rigs.losses.get(), Losses::lost(16));
     rigs.run_send(48, 16);
-    assert_eq!(rigs.losses.get(), Blocks::new(2));
+    assert_eq!(rigs.losses.get(), Losses::lost(32));
 }
 
 #[test]
-fn halves_called_for_different_block_lengths_count_the_blocks() {
+fn halves_called_for_different_block_lengths_count_the_frames() {
     let mut rigs = Rigs::<f32>::new(ChannelMap::MONO, 64, 64);
     rigs.run_send(0, 16);
     rigs.run_back(0, 8);
-    assert_eq!(rigs.losses.get(), Blocks::new(1));
+    assert_eq!(rigs.losses.get(), Losses::lost(8));
 }
 
 #[test]
-fn a_return_whose_send_is_gone_plays_silence_and_counts_every_block_after_the_first() {
+fn a_return_whose_send_is_gone_plays_silence_and_counts_every_frame_after_the_first() {
     let (send, mut back) = feedback::<f32>(ChannelMap::MONO, Samples::new(64));
     let losses = back.losses();
     drop(send);
@@ -239,7 +239,7 @@ fn a_return_whose_send_is_gone_plays_silence_and_counts_every_block_after_the_fi
                 .all(|&x| bits(x) == bits(0.0))
         );
     }
-    assert_eq!(losses.get(), Blocks::new(3));
+    assert_eq!(losses.get(), Losses::lost(48));
 }
 
 #[test]
@@ -250,7 +250,7 @@ fn a_prepare_starts_a_half_over_and_the_ring_with_it() {
     let mut rigs = Rigs::of(&mut send, &mut back, 64);
     let heard = rigs.play(Order::SendFirst, 16, TOTAL);
     assert_delayed(&heard, 64, "after a second prepare");
-    assert_eq!(rigs.losses.get(), Blocks::new(0));
+    assert_eq!(rigs.losses.get(), Losses::ZERO);
 }
 
 #[test]
@@ -319,7 +319,7 @@ fn a_pair_prepared_again_after_both_processors_are_dropped_holds_the_delay_bit_f
         let mut rigs = Rigs::of(&mut send, &mut back, max_block);
         let heard = rigs.play(Order::ReturnFirst, max_block.min(17), TOTAL);
         assert_delayed(&heard, 128, &format!("restart with blocks of {max_block}"));
-        assert_eq!(rigs.losses.get(), Blocks::new(0));
+        assert_eq!(rigs.losses.get(), Losses::ZERO);
     }
 }
 

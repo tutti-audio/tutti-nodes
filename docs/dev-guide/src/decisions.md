@@ -223,3 +223,12 @@ The family took the plainest option where the owner was silent.
 - **`tutti-dsp-analysis` is used for `stereo_reading` only.** The rest of the crate (spectral features, mel bands, onsets, tempo,
   the constant-Q transform) are offline analyses over a buffer with an allocation, an FFT or a long window, which `tutti-measure`
   and the spectral family own; a spectrum analyser is a node of the `fft` family, not a level meter.
+
+## 2026-12-21: controls and readings (owner)
+
+The owner approved four changes to how nodes publish and take values. Each is recorded as it lands.
+
+- **Every loss count is `Losses` (owner).** The tap and the inlet count in a `Counter<Losses>`; the feedback pair counts in a
+  `SharedCounter<Losses>` (`tutti-rt-metrics`' many-writer counter, because both halves add). A lost unit of the pair is a
+  frame: a half that finds the other out of step adds `Losses::lost` of the frames of its own block, which is exact (the return
+  plays that many frames of silence, the send skips that many frames of writing), and is the unit the tap and the inlet count.

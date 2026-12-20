@@ -21,11 +21,11 @@ workspace = true
 [dependencies]
 # `Node`, `Processor`, `Declaration` and `Io`.
 tutti-graph-node.workspace = true
-# `Samples` and `Blocks`.
+# `Samples` and `Losses`.
 tutti-units.workspace = true
 # `ChannelMap`, `Float` and the atomic samples the ring is made of.
 tutti-buffers.workspace = true
-# `SharedCounter`, the count of the blocks in which a half found the other out of step.
+# `SharedCounter`, the count of the frames of the blocks in which a half found the other out of step.
 tutti-rt-metrics.workspace = true
 
 [dev-dependencies]
