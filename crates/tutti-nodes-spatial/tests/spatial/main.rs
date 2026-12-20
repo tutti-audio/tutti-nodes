@@ -14,6 +14,8 @@ mod ambisonic_encoder;
 mod ambisonic_rotator;
 mod distance;
 mod fold;
+#[cfg(feature = "fft")]
+mod hrtf;
 mod mid_side;
 mod panner;
 mod polarity;

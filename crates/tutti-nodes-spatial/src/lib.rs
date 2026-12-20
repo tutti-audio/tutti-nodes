@@ -9,6 +9,8 @@ mod distance;
 mod error;
 mod fan;
 mod fold;
+#[cfg(feature = "fft")]
+mod hrtf;
 mod mid_side;
 mod panner;
 mod polarity;
@@ -23,6 +25,8 @@ pub use ambisonic_rotator::{AmbisonicRotator, AmbisonicRotatorControls};
 pub use distance::{Distance, DistanceControls};
 pub use error::{DecoderError, SpeakerCount, VbapError};
 pub use fold::Fold;
+#[cfg(feature = "fft")]
+pub use hrtf::{Hrtf, HrtfControls};
 pub use mid_side::{Conversion, MidSide};
 pub use panner::{Panner, PannerControls};
 pub use polarity::{ChannelOutOfRange, Polarity};
@@ -34,3 +38,5 @@ pub use tutti_dsp_spatial::{
     AmbisonicFormatError, DistanceDesign, FoldError, FoldLevels, HarmonicsError, PanLaw,
     ReferenceDistance, SpeakerLayout, UncoveredDirection,
 };
+#[cfg(feature = "fft")]
+pub use tutti_dsp_spatial::{HrtfError, HrtfMeasurement, HrtfSet};
