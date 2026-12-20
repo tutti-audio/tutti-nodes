@@ -7,9 +7,9 @@ use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig};
 use tutti_units::{Frame, Samples};
 
-/// How the rig is driven for one pass of a script.
+/// How the rig is driven for one pass over a script.
 #[derive(Clone, Copy)]
-struct Run {
+struct Pass {
     /// Whether an input whose block is exact zeros is marked silent, as the renderer marks an
     /// unwired one.
     flag_silent: bool,
@@ -19,7 +19,7 @@ struct Run {
     no_alloc: bool,
 }
 
-impl Run {
+impl Pass {
     /// Every block is called and no input is marked.
     const UNFLAGGED: Self = Self {
         flag_silent: false,
@@ -39,21 +39,21 @@ impl Run {
 }
 
 /// Both ways of presenting an input of zeros: unmarked, and marked silent.
-const BOTH: [Run; 2] = [Run::UNFLAGGED, Run::FLAGGED];
+const BOTH: [Pass; 2] = [Pass::UNFLAGGED, Pass::FLAGGED];
 
-/// The rig over the node of `instance`, and the script run through it; `after` sees the rig after
+/// The rig over the node of `instance`, and the script played through it; `after` sees the rig after
 /// each block, with the index of the block and its first frame.
 fn through_rig<F: Float>(
     mut instance: Instance<F>,
     config: RenderConfig,
     shape: Shape,
     script: &[Step],
-    run: Run,
+    pass: Pass,
     mut after: impl FnMut(usize, u64, &NodeRig<F>, &Wiring),
 ) {
     let mut rig = NodeRig::<F>::prepare(&mut instance.node, config)
         .expect("the node prepares for the config");
-    rig.honour_idle(run.honour_idle);
+    rig.honour_idle(pass.honour_idle);
     let wiring = Wiring::of(rig.declaration(), shape);
     let mut frame0 = 0u64;
     for (block, step) in script.iter().enumerate() {
@@ -71,7 +71,7 @@ fn through_rig<F: Float>(
                 .slice(..step.frames)
                 .iter()
                 .all(|plane| plane.iter().all(|&x| x == F::ZERO));
-            if run.flag_silent && zeros {
+            if pass.flag_silent && zeros {
                 rig.silence_audio_input(port);
             }
         }
@@ -82,7 +82,7 @@ fn through_rig<F: Float>(
             Arrival::new(Samples::ZERO),
         );
         let ran = flush_denormals::with_no_denormals(|| {
-            if run.no_alloc {
+            if pass.no_alloc {
                 assert_no_alloc(|| rig.run(frames, output))
             } else {
                 rig.run(frames, output)
@@ -129,13 +129,20 @@ fn bits_of<F: Float>(
     config: RenderConfig,
     shape: Shape,
     script: &[Step],
-    run: Run,
+    pass: Pass,
 ) -> (Vec<Vec<u64>>, usize) {
     let (mut blocks, mut skipped) = (Vec::new(), 0);
-    through_rig(instance, config, shape, script, run, |_, _, rig, wiring| {
-        skipped += usize::from(rig.skipped());
-        blocks.push(output_bits(rig, wiring));
-    });
+    through_rig(
+        instance,
+        config,
+        shape,
+        script,
+        pass,
+        |_, _, rig, wiring| {
+            skipped += usize::from(rig.skipped());
+            blocks.push(output_bits(rig, wiring));
+        },
+    );
     (blocks, skipped)
 }
 
@@ -172,13 +179,13 @@ pub fn writes_every_output_sample<F: Float>(
 ) {
     for control in [Source::Silence, Source::Noise(0.25)] {
         let script = standard_script(max_block(config), control);
-        for run in BOTH {
-            through_rig(make(), config, shape, &script, run, |block, _, rig, _| {
+        for pass in BOTH {
+            through_rig(make(), config, shape, &script, pass, |block, _, rig, _| {
                 assert!(
                     rig.outputs_finite(),
                     "block {block} ({} frames, control {control:?}, marked {}): an output sample was left unwritten or is not finite",
                     script[block].frames,
-                    run.flag_silent,
+                    pass.flag_silent,
                 );
             });
         }
@@ -222,13 +229,13 @@ pub fn non_finite_input_does_not_latch<F: Float>(
             let clear_from = script.len();
             let blocks_for_latency = latency.div_ceil(block) + 2;
             script.extend(std::iter::repeat_n(quiet, blocks_for_latency + 2));
-            for run in BOTH {
+            for pass in BOTH {
                 through_rig(
                     make(),
                     config,
                     shape,
                     &script,
-                    run,
+                    pass,
                     |index, frame0, rig, _| {
                         let first_clear =
                             (clear_from * block) as u64 + latency as u64 + block as u64;
@@ -286,14 +293,14 @@ pub fn impulse_arrives_at_latency<F: Float>(
     let script: Vec<Step> = (0..blocks)
         .map(|_| Step::new(block, Source::Impulse(AT), Source::Silence))
         .collect();
-    for run in BOTH {
+    for pass in BOTH {
         let mut first: Option<u64> = None;
         through_rig(
             make(),
             config,
             shape,
             &script,
-            run,
+            pass,
             |_, frame0, rig, wiring| {
                 if first.is_some() {
                     return;
@@ -353,8 +360,8 @@ pub fn idle_is_honest<F: Float>(
     config: RenderConfig,
     script: &[Step],
 ) -> IdleSummary {
-    let (honoured, skipped) = bits_of(make(), config, shape, script, Run::HONOURING);
-    let (ignored, _) = bits_of(make(), config, shape, script, Run::FLAGGED);
+    let (honoured, skipped) = bits_of(make(), config, shape, script, Pass::HONOURING);
+    let (ignored, _) = bits_of(make(), config, shape, script, Pass::FLAGGED);
     assert_same_bits(&honoured, &ignored, |a, b| {
         format!("honouring the idle reports gives {a:e} where dropping them gives {b:e}")
     });
@@ -380,8 +387,8 @@ pub fn silent_control_equals_cell<F: Float>(
 ) {
     assert!(shape.controls > 0, "the node has no control input");
     let script = standard_script(max_block(config), Source::Silence);
-    let (marked, _) = bits_of(make(), config, shape, &script, Run::FLAGGED);
-    let (unmarked, _) = bits_of(make(), config, shape, &script, Run::UNFLAGGED);
+    let (marked, _) = bits_of(make(), config, shape, &script, Pass::FLAGGED);
+    let (unmarked, _) = bits_of(make(), config, shape, &script, Pass::UNFLAGGED);
     assert_same_bits(&marked, &unmarked, |a, b| {
         format!("a silent control input gives {a:e}, the same zeros not marked silent give {b:e}")
     });
@@ -408,7 +415,7 @@ pub fn output_does_not_depend_on_the_cut<F: Float>(
     let longest = max_block(config).min(FRAMES);
     let cuts = [1, 7, 16, 17, 64].map(|cut| cut.min(longest));
     for control in [Source::Silence, Source::Noise(0.25)] {
-        for run in BOTH {
+        for pass in BOTH {
             let mut stream = |cut: usize| {
                 let mut script = vec![Step::new(cut, Source::Noise(0.5), control); FRAMES / cut];
                 if !FRAMES.is_multiple_of(cut) {
@@ -423,7 +430,7 @@ pub fn output_does_not_depend_on_the_cut<F: Float>(
                     config,
                     shape,
                     &script,
-                    run,
+                    pass,
                     |_, _, rig, wiring| {
                         for (at, block) in plane_bits(rig, wiring).into_iter().enumerate() {
                             if planes.len() <= at {
@@ -441,7 +448,7 @@ pub fn output_does_not_depend_on_the_cut<F: Float>(
                 if let Some(at) = whole.iter().zip(&cut_stream).position(|(a, b)| a != b) {
                     panic!(
                         "control {control:?}, marked {}: cut into blocks of {cut} frames the output differs from blocks of {longest} at position {at}: {:e} against {:e}",
-                        run.flag_silent,
+                        pass.flag_silent,
                         f64::from_bits(cut_stream[at]),
                         f64::from_bits(whole[at]),
                     );
@@ -468,8 +475,8 @@ pub fn f32_agrees_with_f64(
     bound: f64,
 ) {
     let script = standard_script(max_block(config), Source::Silence);
-    let (narrow, _) = bits_of(narrow(), config, shape, &script, Run::FLAGGED);
-    let (wide, _) = bits_of(wide(), config, shape, &script, Run::FLAGGED);
+    let (narrow, _) = bits_of(narrow(), config, shape, &script, Pass::FLAGGED);
+    let (wide, _) = bits_of(wide(), config, shape, &script, Pass::FLAGGED);
     for (block, (a, b)) in narrow.iter().zip(&wide).enumerate() {
         for (at, (&a, &b)) in a.iter().zip(b).enumerate() {
             let (a, b) = (f64::from_bits(a), f64::from_bits(b));
@@ -503,19 +510,19 @@ pub fn process_does_not_allocate<F: Float>(
     shape: Shape,
     config: RenderConfig,
 ) {
-    let guarded = |run: Run| Run {
+    let guarded = |pass: Pass| Pass {
         no_alloc: true,
-        ..run
+        ..pass
     };
     for control in [Source::Silence, Source::Noise(0.25)] {
         let script = standard_script(max_block(config), control);
-        for run in BOTH {
+        for pass in BOTH {
             through_rig(
                 make(),
                 config,
                 shape,
                 &script,
-                guarded(run),
+                guarded(pass),
                 |_, _, _, _| {},
             );
         }
@@ -525,7 +532,7 @@ pub fn process_does_not_allocate<F: Float>(
         config,
         shape,
         &quiet_between_sound(max_block(config).min(64)),
-        guarded(Run::HONOURING),
+        guarded(Pass::HONOURING),
         |_, _, _, _| {},
     );
 }
@@ -557,7 +564,7 @@ pub fn render<F: Float>(
         config,
         shape,
         script,
-        Run::UNFLAGGED,
+        Pass::UNFLAGGED,
         |_, _, rig, wiring| {
             blocks.push(
                 output_bits(rig, wiring)
@@ -608,7 +615,7 @@ pub fn render_honouring_idle<F: Float>(
         config,
         shape,
         script,
-        Run::HONOURING,
+        Pass::HONOURING,
         |_, _, rig, wiring| {
             seen.blocks.push(
                 output_bits(rig, wiring)
