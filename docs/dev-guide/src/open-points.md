@@ -100,3 +100,24 @@ a node; each is a change to the crate named.
   grid and audio-rate frequency modulation of the carrier is not played; a `RingModulator` or a `FrequencyShifter` that takes a
   frequency or a shift per frame (as `Delay::process` does its time) would let the node read the input at every frame. The
   tremolo's and the auto-pan's rate and depth are in the same case, which suits a rate that sweeps slowly.
+- **The chaos runners take their parameters once and expose no start that is always inside.** `Iterated` and `Integrated` keep the
+  map or the flow they were built with and have no `retarget`, so a chaos node has no control but its amplitude, and the app
+  chooses the system when it builds the node. Their `new` returns `None` for a start outside the bound, and the bound of
+  `Lorenz` (a ball about `(0, 0, sigma + rho)` of a radius that is private) depends on the coefficients, so the node cannot name
+  a start that is always inside: `ChaosSystem` carries the start, its constructors use the classical one, and `Chaos::new`
+  returns `None` for a start the dsp refuses. A start accessor (`Lorenz::start`) or a `retarget` that keeps the state would let
+  the node offer the coefficients as controls.
+- **`Iterated::resets` and `Integrated::resets` have no reader.** An orbit that leaves the bound is put back at its start and
+  counted in the runner, which the node owns on the audio thread, and a node has no way to publish a count an app can read
+  (the same missing path as any node's loss count), so the count is dropped.
+- **`MinBlepTable::design` is not a node's to call.** It allocates and transforms several hundred thousand points, so the minBLEP
+  node takes the table in an `Arc` and the app designs it (tutti-dsp-oscillator's `design` feature, which makes that crate need
+  `std`); the node crate takes the feature only as a dev-dependency. A table made once and shared by every voice is what the
+  node asks for, but nothing in the dsp names a default pair of oversampling and crossings (the tests use 64 and 16, Brandt's).
+- **The wavetable's step is made for every frame a control input moves.** `WavetableStep::new` takes a frequency and a position
+  and chooses the levels and the waveforms with a `log2`, and the oscillator takes one step a sample, so a frequency or a
+  position control input at audio rate costs a `log2` a frame; the dsp offers no cheaper update of a step for a new frequency
+  at the same table.
+- **No source but the oscillator has `advance`.** The minBLEP oscillator, the wavetable oscillator, the noise and the chaos
+  runners cannot move on by a count of frames without playing them. It would not change the sources (they never report idle,
+  because nothing wakes them), and the minBLEP oscillator's pending corrections would need to be dropped by it.

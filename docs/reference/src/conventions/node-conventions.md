@@ -521,3 +521,80 @@ processing latency and is declared (N12).
 `a_full_scale_level_moves_the_cutoff_by_the_depth`.
 
 [R13 and R17 of the graph reference]: https://github.com/tutti-audio/tutti-graph/blob/main/docs/reference/src/requirements/nodes-wires.md
+
+## 1.12 Sources
+
+A *source* is a node with no signal input: its output is a stream (a wave, a table, noise, an orbit) scaled by an amplitude.
+The oscillator, the minBLEP oscillator, the wavetable oscillator, the noise node and the chaos node are the sources.
+
+<a id="n38"></a>**N38.** A source shall never report idle, whatever its dsp offers. The dsp's `advance` (the oscillator's
+and the LFO's) moves a phase on by the frames that were skipped, which is what N25 uses for a node with a signal input; it does
+not give a source what it lacks, which is something to wake it. A source has nothing but control inputs and cells, a write to a
+cell wakes nothing, and a skipped source would stay silent after its amplitude is raised. With the amplitude at exactly zero
+and its control input silent a source shall write `+0.0` to the whole block, mark the output silent for the renderer, and leave
+its stream where it was (the phase, the corrections, the orbit, the generator): the first block with an amplitude is the
+stream's next block. With sound on the control input at an amplitude of zero it shall not mark the output.
+
+*Test* (`tutti-nodes-oscillator`): `a_source_with_no_signal_input_is_honest_about_idle_and_is_never_skipped`;
+`an_amplitude_of_zero_writes_positive_zero_and_marks_the_output_silent`;
+`an_amplitude_of_zero_with_sound_on_the_amplitude_input_is_not_marked_silent`;
+`a_nonzero_amplitude_does_not_mark_the_output_silent`; `a_write_to_the_amplitude_cell_is_heard_after_a_source_has_been_silent`;
+`the_orbit_stays_at_its_start_while_the_amplitude_is_zero`.
+
+<a id="n39"></a>**N39.** The band-limited sources shall play the wave of their dsp at a stated figure. A minBLEP saw or square is
+the naive wave exactly at every frame outside the table's span after a jump, and its jumps are one a cycle (a saw's rising
+zero crossings over a second count the frequency); a saw or square of 7007.8125 Hz, which has three harmonics below Nyquist
+at 48 kHz, has everything off its three lines more than 85 dB under the fundamental with a table of 16 crossings at 64 entries
+to the sample, where the naive saw has it over -40 dB. A wavetable oscillator at one table sample a frame (750 Hz at 48 kHz for
+64 samples) plays its first level, which is the waveform sample for sample, at a position of 0; a position of 1 plays the last
+waveform, one half of three the middle one, and a position between two is their linear blend; at half a sample a frame it is
+within the dsp's interpolation bound of the waveform's formula; a table of a naive saw played at that note has everything off
+its lines more than 120 dB under the fundamental. The table of either is built on the control side and given to the node in an
+`Arc`: the node builds nothing that allocates a transform.
+
+*Test* (`tutti-nodes-oscillator`): `a_saw_away_from_its_jumps_is_the_ramp_of_the_phase_at_every_frame`;
+`a_saw_wraps_once_a_cycle_so_its_rising_zero_crossings_count_the_frequency`;
+`a_square_is_plus_amplitude_for_half_a_period_then_minus_away_from_its_edges`;
+`a_saw_at_7007_8125_hz_has_its_aliases_more_than_85_db_under_its_fundamental`;
+`a_square_at_7007_8125_hz_has_its_aliases_more_than_85_db_under_its_fundamental`;
+`a_table_that_is_the_ideal_step_leaves_the_aliases_of_the_naive_saw`;
+`a_frequency_input_of_plus_one_octave_doubles_the_frequency_of_a_minblep_wave`;
+`at_one_table_sample_a_frame_the_first_waveform_is_played_sample_for_sample`;
+`a_position_of_one_plays_the_last_waveform_and_one_half_plays_the_middle_one`;
+`a_position_between_two_waveforms_is_their_linear_blend`;
+`half_the_step_reads_between_the_samples_at_the_dsps_interpolation_bound`;
+`a_frequency_input_of_plus_one_octave_doubles_the_step_to_one_sample_a_frame`;
+`a_position_input_of_one_half_plays_the_middle_waveform`; `a_position_input_past_the_last_waveform_reads_as_the_last`;
+`a_saw_table_at_7007_8125_hz_has_its_aliases_more_than_120_db_under_its_fundamental`.
+
+<a id="n40"></a>**N40.** A noise node shall be seeded when it is built, and the seed shall decide the stream: the same seed gives the
+same samples bit for bit, another seed other samples, and every prepare of the node starts the stream again at the seed. At
+amplitude `a` white noise is in `-a..a` with a variance of `a^2 / 3` and a power of that per bin at every frequency; pink
+falls 3.01 dB for each octave of frequency (the power per hertz halves) and brown 6.02 dB, each within half a decibel from one
+octave band to the next over the bands the dsp states (94 Hz to 1.5 kHz for pink, to 6 kHz for brown, at 48 kHz), by a Welch
+estimate of 2^20 frames of a fixed seed in segments of 8192; brown stays within 10.24 `a`. A control input of +20 dB multiplies the
+variance by 100.
+
+*Test* (`tutti-nodes-oscillator`): `the_same_seed_gives_the_same_stream_and_another_seed_another`;
+`white_noise_of_amplitude_a_has_a_variance_of_a_squared_over_three_and_a_flat_spectrum_at_it`;
+`pink_noise_falls_3_01_db_an_octave_within_half_a_decibel`;
+`brown_noise_falls_6_02_db_an_octave_within_half_a_decibel_above_its_corner`;
+`brown_noise_stays_within_the_leaky_integrators_bound`;
+`an_amplitude_input_of_plus_20_db_multiplies_the_variance_by_one_hundred`.
+
+<a id="n41"></a>**N41.** A chaos node shall run its system one step a sample from a start the system's bound contains, and refuse a
+start it does not at construction, never later. Its output is the dsp's, within `-1..1`, times the amplitude, and the same
+system and start give the same samples bit for bit. The figures are the closed forms of the system: the logistic map at a rate of
+2.5 converges to its fixed point `1 - 1/r`, whose output is 0.2, and its first step from 0.3 has the output `2 * 0.525 - 1`; the
+Henon map leaves the origin for (1, 0) and stays at its fixed point; the Lorenz and Rossler systems stay at their fixed points
+for two units of time, and their first step from (1, 1, 1) follows the Taylor series of `x`. A node has no frequency control, the
+system's own parameters fixing how fast it moves.
+
+*Test* (`tutti-nodes-oscillator`):
+`the_logistic_map_at_rate_two_and_a_half_converges_to_its_fixed_point_one_minus_one_over_r`;
+`the_henon_map_leaves_the_origin_for_the_point_one_zero_and_is_fixed_at_its_fixed_point`;
+`the_lorenz_system_started_on_a_fixed_point_stays_on_it_for_two_time_units`;
+`the_rossler_system_started_on_a_fixed_point_stays_on_it_for_two_time_units`;
+`the_flows_start_at_one_one_one_where_the_first_step_follows_the_taylor_series_of_x`;
+`every_classical_system_stays_within_the_amplitude_and_keeps_moving`; `the_same_system_gives_the_same_samples_bit_for_bit`;
+`a_start_outside_the_systems_bound_is_refused`; `an_amplitude_input_of_minus_20_db_divides_the_logistic_output_by_ten`.
