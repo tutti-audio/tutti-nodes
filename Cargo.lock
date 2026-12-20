@@ -358,9 +358,53 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-dsp-delay-line"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=a2cfb92f207e52ebf8dad5822ccad4c62b249cca#a2cfb92f207e52ebf8dad5822ccad4c62b249cca"
+dependencies = [
+ "thiserror",
+ "tutti-buffers",
+ "tutti-dsp-interpolation",
+ "tutti-dsp-lti",
+ "tutti-dsp-section",
+ "tutti-music",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-dsp-dynamics"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=a2cfb92f207e52ebf8dad5822ccad4c62b249cca#a2cfb92f207e52ebf8dad5822ccad4c62b249cca"
+dependencies = [
+ "num-complex",
+ "thiserror",
+ "tutti-buffers",
+ "tutti-dsp-delay-line",
+ "tutti-dsp-fir",
+ "tutti-dsp-interpolation",
+ "tutti-dsp-lti",
+ "tutti-dsp-recursive-design",
+ "tutti-dsp-section",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-dsp-fir"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=a2cfb92f207e52ebf8dad5822ccad4c62b249cca#a2cfb92f207e52ebf8dad5822ccad4c62b249cca"
+dependencies = [
+ "num-complex",
+ "thiserror",
+ "tutti-buffers",
+ "tutti-dsp-lti",
+ "tutti-dsp-window",
+ "tutti-units",
+]
+
+[[package]]
 name = "tutti-dsp-interpolation"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-dsp?rev=e4dfcec545051b28f99aefa6b8c422689c78c314#e4dfcec545051b28f99aefa6b8c422689c78c314"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=a2cfb92f207e52ebf8dad5822ccad4c62b249cca#a2cfb92f207e52ebf8dad5822ccad4c62b249cca"
 dependencies = [
  "tutti-curve",
  "tutti-dsp-window",
@@ -370,7 +414,7 @@ dependencies = [
 [[package]]
 name = "tutti-dsp-lti"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-dsp?rev=e4dfcec545051b28f99aefa6b8c422689c78c314#e4dfcec545051b28f99aefa6b8c422689c78c314"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=a2cfb92f207e52ebf8dad5822ccad4c62b249cca#a2cfb92f207e52ebf8dad5822ccad4c62b249cca"
 dependencies = [
  "num-complex",
  "thiserror",
@@ -381,28 +425,42 @@ dependencies = [
 [[package]]
 name = "tutti-dsp-oscillator"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-dsp?rev=e4dfcec545051b28f99aefa6b8c422689c78c314#e4dfcec545051b28f99aefa6b8c422689c78c314"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=a2cfb92f207e52ebf8dad5822ccad4c62b249cca#a2cfb92f207e52ebf8dad5822ccad4c62b249cca"
 dependencies = [
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-dsp-recursive-design"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=a2cfb92f207e52ebf8dad5822ccad4c62b249cca#a2cfb92f207e52ebf8dad5822ccad4c62b249cca"
+dependencies = [
+ "libm",
+ "num-complex",
+ "thiserror",
+ "tutti-buffers",
+ "tutti-dsp-interpolation",
+ "tutti-dsp-lti",
+ "tutti-dsp-section",
  "tutti-units",
 ]
 
 [[package]]
 name = "tutti-dsp-section"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-dsp?rev=e4dfcec545051b28f99aefa6b8c422689c78c314#e4dfcec545051b28f99aefa6b8c422689c78c314"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=a2cfb92f207e52ebf8dad5822ccad4c62b249cca#a2cfb92f207e52ebf8dad5822ccad4c62b249cca"
 dependencies = [
  "num-complex",
  "thiserror",
  "tutti-buffers",
  "tutti-dsp-interpolation",
- "tutti-dsp-lti",
  "tutti-units",
 ]
 
 [[package]]
 name = "tutti-dsp-window"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-dsp?rev=e4dfcec545051b28f99aefa6b8c422689c78c314#e4dfcec545051b28f99aefa6b8c422689c78c314"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=a2cfb92f207e52ebf8dad5822ccad4c62b249cca#a2cfb92f207e52ebf8dad5822ccad4c62b249cca"
 dependencies = [
  "tutti-units",
 ]
@@ -420,7 +478,7 @@ dependencies = [
 [[package]]
 name = "tutti-graph-node"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-graph?rev=360edd073c1f1b8b43e2cd18fb0c46693418fd2f#360edd073c1f1b8b43e2cd18fb0c46693418fd2f"
+source = "git+https://github.com/tutti-audio/tutti-graph?rev=3e119037409c57ba50957ef4be3f835b938e8a68#3e119037409c57ba50957ef4be3f835b938e8a68"
 dependencies = [
  "arrayvec",
  "thiserror",
@@ -473,6 +531,24 @@ dependencies = [
 name = "tutti-nodes-control"
 version = "0.1.0"
 dependencies = [
+ "tutti-buffers",
+ "tutti-graph-node",
+ "tutti-param",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-nodes-dynamics"
+version = "0.1.0"
+dependencies = [
+ "assert_no_alloc",
+ "tutti-buffers",
+ "tutti-dsp-dynamics",
+ "tutti-graph-node",
+ "tutti-nodes-contract",
+ "tutti-nodes-control",
+ "tutti-nodes-idle",
+ "tutti-param",
  "tutti-units",
 ]
 
@@ -482,7 +558,6 @@ version = "0.1.0"
 dependencies = [
  "assert_no_alloc",
  "tutti-buffers",
- "tutti-dsp-interpolation",
  "tutti-dsp-section",
  "tutti-graph-node",
  "tutti-nodes-contract",

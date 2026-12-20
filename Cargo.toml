@@ -44,11 +44,11 @@ tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "f915e
 tutti-param = { git = "https://github.com/tutti-audio/tutti-units", rev = "f915eb9bddb4deac51422e20021c9a5181badb6f", version = "0.1.0" }
 tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "ecd581c2c84948449579933bd557053db5d13d6f", version = "0.1.0", default-features = false }
 # The node interface: `Node`, `Processor`, `Declaration`, `Io`, and with `testing` the `NodeRig`.
-tutti-graph-node = { git = "https://github.com/tutti-audio/tutti-graph", rev = "360edd073c1f1b8b43e2cd18fb0c46693418fd2f", version = "0.1.0" }
+tutti-graph-node = { git = "https://github.com/tutti-audio/tutti-graph", rev = "3e119037409c57ba50957ef4be3f835b938e8a68", version = "0.1.0" }
 # The algorithms the nodes adapt.
-tutti-dsp-section = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "e4dfcec545051b28f99aefa6b8c422689c78c314", version = "0.1.0" }
-tutti-dsp-interpolation = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "e4dfcec545051b28f99aefa6b8c422689c78c314", version = "0.1.0" }
-tutti-dsp-oscillator = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "e4dfcec545051b28f99aefa6b8c422689c78c314", version = "0.1.0" }
+tutti-dsp-section = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "a2cfb92f207e52ebf8dad5822ccad4c62b249cca", version = "0.1.0" }
+tutti-dsp-dynamics = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "a2cfb92f207e52ebf8dad5822ccad4c62b249cca", version = "0.1.0" }
+tutti-dsp-oscillator = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "a2cfb92f207e52ebf8dad5822ccad4c62b249cca", version = "0.1.0" }
 # The denormal flush the renderer runs every node under; the contract runs a node under it too.
 flush-denormals = { git = "https://github.com/tutti-audio/flush-denormals", rev = "b438703814f8e762ef4a953408e132473f42f267", version = "0.1.0" }
 # The allocation gate of the per-block paths: a test binary installs `AllocDisabler`.
