@@ -11,6 +11,7 @@
 | 1 | `tutti-nodes-delay` | `-control`, `-idle` |
 | 1 | `tutti-nodes-distortion` | `-control`, `-idle` |
 | 1 | `tutti-nodes-modulator` | `-control` |
+| 1 | `tutti-nodes-meter` | `-control` |
 | 1 | `tutti-nodes-feedback` | none |
 | | `tutti-nodes-contract` (`testing/`, never published) | none; dev-dependency of every node crate |
 

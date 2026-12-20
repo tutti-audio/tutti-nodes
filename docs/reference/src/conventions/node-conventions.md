@@ -520,9 +520,155 @@ processing latency and is declared (N12).
 `bands_with_no_reduction_and_no_makeup_sum_to_an_all_pass`; `a_fixed_cutoff_has_the_gain_of_its_response_at_the_cutoff`;
 `a_full_scale_level_moves_the_cutoff_by_the_depth`.
 
-## 1.12 Feedback
+## 1.12 Meters
 
-<a id="n38"></a>**N38.** A loop shall re-enter the graph through a pair of nodes around one ring, never a cycle: a send, which has
+<a id="n38"></a>**N38.** A meter shall be a sink: a node whose declaration has its signal input (and control inputs, by N1) and no
+audio output. The graph runs a node with no outputs on every block and reads the same source into any number of sinks, so a meter
+is wired beside the path it measures and a pass-through would only copy the signal. A meter that measures speakers shall take its
+weights from the sound system of the `ChannelMap` it is built over and refuse a map with no speakers when it is built.
+
+*Test* (`tutti-nodes-meter`): `the_level_meters_pass_the_checks`; `the_loudness_meter_passes_the_checks`; `the_true_peak_meter_passes_the_checks`;
+`the_stereo_meter_passes_the_checks`; `a_discrete_map_is_refused`; `the_channels_of_a_5_1_map_weigh_as_the_table_says`.
+
+<a id="n39"></a>**N39.** A meter's reading shall leave the audio thread in a `tutti_rt_metrics::Gauge` of a `Reading`, which holds the
+quantity and the output frame it is current at in one 8-byte word, so that a reader never sees a quantity with another reading's
+frame. The frame is `Io::output_frame()` plus the block's frames, the frame at the end of the block, less the frames of a
+partial stretch the reading has not taken in. The node writes each gauge once per block (the readings of N41 once per second of
+output frames) with no allocation, no lock and no log. The writers of the gauges are taken when the node is prepared, from the
+gauges the constructor returns, and a node whose writers are still taken by a processor refuses to prepare.
+
+*Test* (`tutti-nodes-meter`): `the_reading_is_stamped_with_the_output_frame_at_the_end_of_the_block`;
+`the_stamp_leaves_out_the_frames_of_an_incomplete_stretch`; `a_level_is_kept_to_a_hundredth_of_a_decibel`;
+`a_bipolar_value_is_kept_to_a_32000th`; `the_frame_has_48_bits`; `the_level_meters_pass_the_checks`.
+
+<a id="n40"></a>**N40.** A meter shall never report idle. Its reading is stamped with the frame of every block, and a reader
+tells a quiet signal from a stalled graph by the stamp advancing, which a skipped node would stop; the integrated loudness and
+the kept true peak are running state that a skipped silence would leave stale; and the work of a block of silence is the
+followers' one multiply a sample. The contract's idle check, which needs the report to be honest, therefore expects no block
+skipped.
+
+*Test* (`tutti-nodes-meter`): `the_level_meters_pass_the_checks`; `the_loudness_meter_passes_the_checks`;
+`the_true_peak_meter_passes_the_checks`; `the_stereo_meter_passes_the_checks`.
+
+<a id="n41"></a>**N41.** A reading that takes a pass over a store (the integrated loudness over its gating blocks, the loudness
+range over its histogram) shall be written once per second of output frames, at the first block that ends in a new second, and the
+pass shall be bounded by what the meter was built with: the integrated loudness by the `history` of the constructor, one block per
+100 ms and at most a day (0.4 ms for an hour, 9.6 ms for a day). A cheaper reading (the momentary and short-term loudness) is
+written every block.
+
+*Test* (`tutti-nodes-meter`): `the_slow_readings_are_refreshed_once_per_second`; `the_blocks_past_the_history_are_counted`.
+
+<a id="n42"></a>**N42.** A measurement that runs from the start of the signal (the true peak's hold, the integrated loudness and the
+loudness range) shall be started again by a `Reset` the app raises from any thread and the node takes once per block; the block that
+takes it measures from nothing and a reading of nothing yet is `None`.
+
+*Test* (`tutti-nodes-meter`): `a_reset_starts_the_measurement_again`; `a_reset_clears_the_hold`.
+
+<a id="n43"></a>**N43.** The figures of the meters shall be those the standards give, through the node: a full-scale sine reads 0 dBFS
+on the peak meter (a quarter-rate sine of samples 0, 1, 0, -1) and -3.01 dBFS on the RMS meter; the peak meter's default fall is 20 dB in 1.7 s
+(IEC 60268-18) and the RMS meter's default rise is 99% of the power in 300 ms (the VU meter of IEC 60268-17); a 0 dBFS 997 Hz sine
+in one channel reads -3.01 LKFS (BS.1770-5 Annex 1) and a stereo sine at -23.0 dBFS reads -23.0 LUFS momentary, short-term and
+integrated within 0.1 LU (EBU Tech 3341); a part 30 dB under the rest is under the relative gate and leaves the integrated loudness
+where it was (BS.1770-5 eq. 6); two tones 10 LU apart have a loudness range of 10 LU within 1 LU (EBU Tech 3342 V4, table 1, case 1); a full-scale tone at a quarter of the
+sample rate with its samples 45 degrees from its peaks reads 0 dB TP where the samples read -3.01 dBFS (BS.1770-5 Annex 2,
+Attachment 1); a surround channel weighs 1.41 and the LFE nothing (Table 4).
+
+*Test* (`tutti-nodes-meter`): `a_full_scale_sine_peaks_at_0_dbfs`; `a_full_scale_sine_reads_minus_3_01_dbfs_on_an_rms_meter`;
+`the_peak_falls_20_db_in_1_7_seconds`; `the_rms_reaches_99_percent_of_the_power_in_300_ms`;
+`a_full_scale_997_hz_sine_in_one_channel_reads_minus_3_01_lkfs`; `a_stereo_sine_at_minus_23_dbfs_reads_minus_23_lufs`;
+`a_part_30_db_under_the_rest_is_gated_out_of_the_integrated_loudness`; `two_tones_10_lu_apart_have_a_range_of_10_lu`;
+`a_tone_with_samples_45_degrees_from_its_peaks_reads_0_db_tp_not_minus_3`; `the_channels_of_a_5_1_map_weigh_as_the_table_says`.
+
+<a id="n44"></a>**N44.** A reading shall not depend on where the blocks were cut: an RMS level, the stereo readings and the momentary
+loudness at a frame are the same bits at every block length. A reading of two channels that the dsp takes over a stretch of frames
+shall be taken over stretches anchored to frame 0 of the graph's outputs, a stretch that a block ends inside being kept for the
+next block. A peak reading is the highest level the follower had within the block, so it is the block's.
+
+*Test* (`tutti-nodes-meter`): `the_rms_reading_is_the_same_bits_at_every_cut`; `the_stereo_readings_are_the_same_at_every_cut`;
+`the_momentary_loudness_is_the_same_at_every_cut`; `a_zero_time_follows_the_signal_at_once`.
+
+[R13 and R17 of the graph reference]: https://github.com/tutti-audio/tutti-graph/blob/main/docs/reference/src/requirements/nodes-wires.md
+
+## 1.13 Sources
+
+A *source* is a node with no signal input: its output is a stream (a wave, a table, noise, an orbit) scaled by an amplitude.
+The oscillator, the minBLEP oscillator, the wavetable oscillator, the noise node and the chaos node are the sources.
+
+<a id="n45"></a>**N45.** A source shall never report idle, whatever its dsp offers. The dsp's `advance` (the oscillator's
+and the LFO's) moves a phase on by the frames that were skipped, which is what N25 uses for a node with a signal input; it does
+not give a source what it lacks, which is something to wake it. A source has nothing but control inputs and cells, a write to a
+cell wakes nothing, and a skipped source would stay silent after its amplitude is raised. With the amplitude at exactly zero
+and its control input silent a source shall write `+0.0` to the whole block, mark the output silent for the renderer, and leave
+its stream where it was (the phase, the corrections, the orbit, the generator): the first block with an amplitude is the
+stream's next block. With sound on the control input at an amplitude of zero it shall not mark the output.
+
+*Test* (`tutti-nodes-oscillator`): `a_source_with_no_signal_input_is_honest_about_idle_and_is_never_skipped`;
+`an_amplitude_of_zero_writes_positive_zero_and_marks_the_output_silent`;
+`an_amplitude_of_zero_with_sound_on_the_amplitude_input_is_not_marked_silent`;
+`a_nonzero_amplitude_does_not_mark_the_output_silent`; `a_write_to_the_amplitude_cell_is_heard_after_a_source_has_been_silent`;
+`the_orbit_stays_at_its_start_while_the_amplitude_is_zero`.
+
+<a id="n46"></a>**N46.** The band-limited sources shall play the wave of their dsp at a stated figure. A minBLEP saw or square is
+the naive wave exactly at every frame outside the table's span after a jump, and its jumps are one a cycle (a saw's rising
+zero crossings over a second count the frequency); a saw or square of 7007.8125 Hz, which has three harmonics below Nyquist
+at 48 kHz, has everything off its three lines more than 85 dB under the fundamental with a table of 16 crossings at 64 entries
+to the sample, where the naive saw has it over -40 dB. A wavetable oscillator at one table sample a frame (750 Hz at 48 kHz for
+64 samples) plays its first level, which is the waveform sample for sample, at a position of 0; a position of 1 plays the last
+waveform, one half of three the middle one, and a position between two is their linear blend; at half a sample a frame it is
+within the dsp's interpolation bound of the waveform's formula; a table of a naive saw played at that note has everything off
+its lines more than 120 dB under the fundamental. The table of either is built on the control side and given to the node in an
+`Arc`: the node builds nothing that allocates a transform.
+
+*Test* (`tutti-nodes-oscillator`): `a_saw_away_from_its_jumps_is_the_ramp_of_the_phase_at_every_frame`;
+`a_saw_wraps_once_a_cycle_so_its_rising_zero_crossings_count_the_frequency`;
+`a_square_is_plus_amplitude_for_half_a_period_then_minus_away_from_its_edges`;
+`a_saw_at_7007_8125_hz_has_its_aliases_more_than_85_db_under_its_fundamental`;
+`a_square_at_7007_8125_hz_has_its_aliases_more_than_85_db_under_its_fundamental`;
+`a_table_that_is_the_ideal_step_leaves_the_aliases_of_the_naive_saw`;
+`a_frequency_input_of_plus_one_octave_doubles_the_frequency_of_a_minblep_wave`;
+`at_one_table_sample_a_frame_the_first_waveform_is_played_sample_for_sample`;
+`a_position_of_one_plays_the_last_waveform_and_one_half_plays_the_middle_one`;
+`a_position_between_two_waveforms_is_their_linear_blend`;
+`half_the_step_reads_between_the_samples_at_the_dsps_interpolation_bound`;
+`a_frequency_input_of_plus_one_octave_doubles_the_step_to_one_sample_a_frame`;
+`a_position_input_of_one_half_plays_the_middle_waveform`; `a_position_input_past_the_last_waveform_reads_as_the_last`;
+`a_saw_table_at_7007_8125_hz_has_its_aliases_more_than_120_db_under_its_fundamental`.
+
+<a id="n47"></a>**N47.** A noise node shall be seeded when it is built, and the seed shall decide the stream: the same seed gives the
+same samples bit for bit, another seed other samples, and every prepare of the node starts the stream again at the seed. At
+amplitude `a` white noise is in `-a..a` with a variance of `a^2 / 3` and a power of that per bin at every frequency; pink
+falls 3.01 dB for each octave of frequency (the power per hertz halves) and brown 6.02 dB, each within half a decibel from one
+octave band to the next over the bands the dsp states (94 Hz to 1.5 kHz for pink, to 6 kHz for brown, at 48 kHz), by a Welch
+estimate of 2^20 frames of a fixed seed in segments of 8192; brown stays within 10.24 `a`. A control input of +20 dB multiplies the
+variance by 100.
+
+*Test* (`tutti-nodes-oscillator`): `the_same_seed_gives_the_same_stream_and_another_seed_another`;
+`white_noise_of_amplitude_a_has_a_variance_of_a_squared_over_three_and_a_flat_spectrum_at_it`;
+`pink_noise_falls_3_01_db_an_octave_within_half_a_decibel`;
+`brown_noise_falls_6_02_db_an_octave_within_half_a_decibel_above_its_corner`;
+`brown_noise_stays_within_the_leaky_integrators_bound`;
+`an_amplitude_input_of_plus_20_db_multiplies_the_variance_by_one_hundred`.
+
+<a id="n48"></a>**N48.** A chaos node shall run its system one step a sample from a start the system's bound contains, and refuse a
+start it does not at construction, never later. Its output is the dsp's, within `-1..1`, times the amplitude, and the same
+system and start give the same samples bit for bit. The figures are the closed forms of the system: the logistic map at a rate of
+2.5 converges to its fixed point `1 - 1/r`, whose output is 0.2, and its first step from 0.3 has the output `2 * 0.525 - 1`; the
+Henon map leaves the origin for (1, 0) and stays at its fixed point; the Lorenz and Rossler systems stay at their fixed points
+for two units of time, and their first step from (1, 1, 1) follows the Taylor series of `x`. A node has no frequency control, the
+system's own parameters fixing how fast it moves.
+
+*Test* (`tutti-nodes-oscillator`):
+`the_logistic_map_at_rate_two_and_a_half_converges_to_its_fixed_point_one_minus_one_over_r`;
+`the_henon_map_leaves_the_origin_for_the_point_one_zero_and_is_fixed_at_its_fixed_point`;
+`the_lorenz_system_started_on_a_fixed_point_stays_on_it_for_two_time_units`;
+`the_rossler_system_started_on_a_fixed_point_stays_on_it_for_two_time_units`;
+`the_flows_start_at_one_one_one_where_the_first_step_follows_the_taylor_series_of_x`;
+`every_classical_system_stays_within_the_amplitude_and_keeps_moving`; `the_same_system_gives_the_same_samples_bit_for_bit`;
+`a_start_outside_the_systems_bound_is_refused`; `an_amplitude_input_of_minus_20_db_divides_the_logistic_output_by_ten`.
+
+## 1.14 Feedback
+
+<a id="n49"></a>**N49.** A loop shall re-enter the graph through a pair of nodes around one ring, never a cycle: a send, which has
 an input and no output, and a return, which has an output and no input. The ring holds `D` frames at the start of every block
 with `D` no less than the graph's largest block, and starts with `D` frames of silence, so the return's output is the send's input
 delayed by exactly `D` frames, bit for bit, at every block length. `prepare` of either half shall refuse a `D` shorter than the
@@ -539,7 +685,7 @@ are prepared again the ring holds `D` frames as at the first `prepare`; the drop
 `the_delay_is_not_latency`; `a_prepare_starts_a_half_over_and_the_ring_with_it`;
 `a_loop_through_a_gain_of_a_half_echoes_the_impulse_at_each_multiple_of_the_delay`.
 
-<a id="n39"></a>**N39.** The two halves of a pair shall read and write frames no block can share, so the result does not depend on
+<a id="n50"></a>**N50.** The two halves of a pair shall read and write frames no block can share, so the result does not depend on
 which half runs first or on whether they run at the same time: the send writes the `D` frames ahead of the ones the return
 reads, in samples that are atomic words. A graph with a loop shall render the same bits on one participant and on many.
 
@@ -547,7 +693,7 @@ reads, in samples that are atomic words. A graph with a loop shall render the sa
 `the_two_halves_called_at_once_on_two_threads_play_the_same_bits`;
 `loops_render_the_same_bits_on_one_participant_and_on_many`.
 
-<a id="n40"></a>**N40.** A half that finds the other called a different number of times, or for a different block length, shall
+<a id="n51"></a>**N51.** A half that finds the other called a different number of times, or for a different block length, shall
 count the block as lost and go on without waiting: the return writes silence and the send writes nothing. A pair called in step
 loses nothing, a non-finite sample is passed on once and kept nowhere, and neither half allocates.
 
@@ -558,10 +704,9 @@ loses nothing, a non-finite sample is passed on once and kept nowhere, and neith
 `a_return_whose_send_is_gone_plays_silence_and_counts_every_block_after_the_first`;
 `a_non_finite_sample_comes_out_once_and_latches_nothing`.
 
-<a id="n41"></a>**N41.** A node that is one end of a carrier outside the graph (a ring a feedback half shares, a tap, an inlet) shall
-never report idle: a skipped call leaves the other end reading frames nobody wrote or writing frames nobody read, and nothing
-in the carrier can wake it.
+<a id="n52"></a>**N52.** A node that holds an end of a carrier outside the graph (a ring a feedback half shares, or one an app or
+another node reads or writes: a tap, an inlet) shall never report idle. A skipped call leaves the other end reading frames nobody
+wrote or writing frames nobody read, or leaves a gap in what a reader records, and nothing in the carrier can wake the node, so
+the renderer would never call it again.
 
 *Test* (`tutti-nodes-feedback`): `neither_half_reports_idle_over_a_silent_input`.
-
-[R13 and R17 of the graph reference]: https://github.com/tutti-audio/tutti-graph/blob/main/docs/reference/src/requirements/nodes-wires.md
