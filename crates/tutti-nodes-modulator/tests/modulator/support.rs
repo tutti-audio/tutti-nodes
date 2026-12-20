@@ -69,3 +69,19 @@ pub(crate) fn channel(out: &[f64], block: usize, channels: usize, channel: usize
         })
         .collect()
 }
+
+/// The sinusoid of `cycles` per frame in `window` samples of `signal` from frame `from`, by
+/// correlation with a sine and a cosine of it: its amplitude and its phase in radians (the phase of
+/// `a sin(2 pi cycles n + phase)` at frame `n` of the script).
+///
+/// With `window` a whole number of cycles of `cycles`, and of every other sinusoid in the signal,
+/// the others correlate to zero.
+pub(crate) fn tone(signal: &[f64], cycles: f64, from: usize, window: usize) -> (f64, f64) {
+    let (mut s, mut c) = (0.0, 0.0);
+    for (n, y) in signal[from..from + window].iter().enumerate() {
+        let phase = std::f64::consts::TAU * cycles * (from + n) as f64;
+        s += y * phase.sin();
+        c += y * phase.cos();
+    }
+    (2.0 * s.hypot(c) / window as f64, c.atan2(s))
+}
