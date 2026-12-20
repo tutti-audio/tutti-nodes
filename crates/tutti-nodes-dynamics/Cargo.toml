@@ -33,6 +33,8 @@ tutti-param.workspace = true
 tutti-buffers.workspace = true
 # `Dynamics`, its curve and its controls.
 tutti-dsp-dynamics.workspace = true
+# `Svf`: the ranges of the centre and the quality of a dynamic equalizer's band.
+tutti-dsp-section.workspace = true
 
 [dev-dependencies]
 # The checks every node passes.

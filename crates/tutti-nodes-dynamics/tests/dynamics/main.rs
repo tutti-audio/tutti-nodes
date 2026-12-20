@@ -9,6 +9,7 @@ use assert_no_alloc::AllocDisabler;
 static ALLOC: AllocDisabler = AllocDisabler;
 
 mod brickwall;
+mod dynamic_eq;
 mod gate;
 mod leveller;
 mod limiter;

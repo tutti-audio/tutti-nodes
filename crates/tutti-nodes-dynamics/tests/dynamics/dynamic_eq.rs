@@ -1,0 +1,360 @@
+//! The dynamic equalizer: the cut or the lift at the centre at a stated level, the key, the control
+//! inputs and idle.
+
+use crate::support::{
+    BLOCK, amplitude, blocks, every_check, honest, idle_of, idle_script, near, played,
+    played_unwired, widths_agree,
+};
+use tutti_buffers::{ChannelCount, ChannelMap, Float};
+use tutti_dsp_dynamics::{DynamicEq as Dsp, DynamicEqControls as DspControls};
+use tutti_graph_node::{Node, RenderConfig};
+use tutti_nodes_contract::{Instance, Shape, Source, Step};
+use tutti_nodes_dynamics::{DynamicEq, DynamicEqControls, DynamicMode, Key};
+use tutti_units::{CompressionRatio, Db, Hz, Q, Samples, Seconds};
+
+const OWN: Shape = Shape {
+    signals: 1,
+    controls: 7,
+};
+const SIDE_CHAIN: Shape = Shape {
+    signals: 2,
+    controls: 7,
+};
+
+/// A sine of amplitude 1 at 1 kHz at the rate of the tests: a level of 0 dB in the band at 1 kHz.
+const CENTRE: Source = Source::Sine(1_000.0 / 48_000.0);
+
+/// A sine of amplitude 1 at 12 kHz, three and a half octaves over the band.
+const FAR: Source = Source::Sine(12_000.0 / 48_000.0);
+
+/// A mono band at 1 kHz moving `mode` with a threshold of -20 dB, 4:1, times of 2 ms and a range of
+/// 24 dB, and its cells.
+fn band<F: Float>(key: Key, mode: DynamicMode) -> (DynamicEq<F>, DynamicEqControls) {
+    let (node, controls) = DynamicEq::new(ChannelMap::MONO, key, mode);
+    controls.centre.store(Hz::new(1_000.0));
+    controls.quality.store(Q::BUTTERWORTH);
+    controls.threshold.store(Db::new(-20.0));
+    controls.ratio.store(CompressionRatio::new(4.0).unwrap());
+    controls.attack.store(Seconds::new(0.002));
+    controls.release.store(Seconds::new(0.002));
+    controls.range.store(Db::new(24.0));
+    (node, controls)
+}
+
+fn moving<F: Float>(map: ChannelMap, key: Key, mode: DynamicMode) -> Instance<F> {
+    let (node, controls) = DynamicEq::<F>::new(map, key, mode);
+    Instance::new(node).with_tweak(move |block| {
+        controls
+            .centre
+            .store(Hz::new(500.0 * (1 + block % 4) as f64));
+        controls
+            .quality
+            .store(Q::new(0.5 + (block % 3) as f64).unwrap());
+        controls
+            .threshold
+            .store(Db::new(-6.0 * (1 + block % 5) as f64));
+        controls
+            .ratio
+            .store(CompressionRatio::new(1.0 + (block % 4) as f64).unwrap());
+        controls
+            .attack
+            .store(Seconds::new(0.001 * (1 + block % 3) as f64));
+        controls
+            .release
+            .store(Seconds::new(0.001 * (1 + block % 5) as f64));
+        controls.range.store(Db::new(6.0 * (1 + block % 4) as f64));
+    })
+}
+
+#[test]
+fn the_dynamic_eq_passes_the_checks() {
+    for mode in [DynamicMode::Downward, DynamicMode::Upward] {
+        every_check::<f32>(|| moving(ChannelMap::MONO, Key::Own, mode), OWN);
+        every_check::<f64>(
+            || moving(ChannelMap::STEREO, Key::SideChain, mode),
+            SIDE_CHAIN,
+        );
+    }
+}
+
+#[test]
+fn the_two_widths_play_the_same_stream() {
+    widths_agree(
+        || moving::<f32>(ChannelMap::STEREO, Key::Own, DynamicMode::Downward),
+        || moving::<f64>(ChannelMap::STEREO, Key::Own, DynamicMode::Downward),
+        OWN,
+        1e-3,
+    );
+}
+
+/// The peak of the last 480 frames of `node` over 40 blocks of 480 frames of `step`.
+fn settled_peak(node: impl Node<f64> + 'static, shape: Shape, step: Step) -> f64 {
+    let out = played_unwired(node, shape, &blocks(40, step));
+    out[out.len() - 480..]
+        .iter()
+        .fold(0.0, |peak, x: &f64| peak.max(x.abs()))
+}
+
+#[test]
+fn a_band_level_over_the_threshold_cuts_the_centre_by_the_height_over_it_times_one_less_the_inverse_ratio()
+ {
+    // A sine of 0 dB at the centre is 20 dB over the threshold of -20 dB: at 4:1 the band is cut by
+    // 15 dB, under the range of 24 dB, and the bell at its centre is the cut.
+    let peak = settled_peak(
+        band::<f64>(Key::Own, DynamicMode::Downward).0,
+        OWN,
+        Step::new(480, CENTRE, Source::Silence),
+    );
+    near(
+        peak,
+        amplitude(-15.0),
+        0.01 * amplitude(-15.0),
+        "a cut of 15 dB",
+    );
+}
+
+#[test]
+fn the_cut_stops_at_the_range() {
+    let (node, controls) = band::<f64>(Key::Own, DynamicMode::Downward);
+    controls.range.store(Db::new(9.0));
+    let peak = settled_peak(node, OWN, Step::new(480, CENTRE, Source::Silence));
+    near(
+        peak,
+        amplitude(-9.0),
+        0.01 * amplitude(-9.0),
+        "a cut of 9 dB",
+    );
+}
+
+#[test]
+fn a_band_level_under_the_threshold_is_not_cut() {
+    let (node, controls) = band::<f64>(Key::Own, DynamicMode::Downward);
+    controls.threshold.store(Db::new(6.0));
+    let peak = settled_peak(node, OWN, Step::new(480, CENTRE, Source::Silence));
+    near(peak, 1.0, 0.01, "no cut under the threshold");
+}
+
+#[test]
+fn an_upward_band_under_the_threshold_is_lifted_by_the_depth_under_it_times_one_less_the_inverse_ratio()
+ {
+    // The level of 0 dB is 10 dB under a threshold of +10 dB: at 2:1 the band is lifted by 5 dB.
+    let (node, controls) = band::<f64>(Key::Own, DynamicMode::Upward);
+    controls.threshold.store(Db::new(10.0));
+    controls.ratio.store(CompressionRatio::new(2.0).unwrap());
+    let peak = settled_peak(node, OWN, Step::new(480, CENTRE, Source::Silence));
+    near(
+        peak,
+        amplitude(5.0),
+        0.01 * amplitude(5.0),
+        "a lift of 5 dB",
+    );
+}
+
+#[test]
+fn a_level_far_from_the_band_does_not_move_it() {
+    // A sine of 0 dB at 12 kHz is about 45 dB down in the band-pass at 1 kHz, under the threshold of
+    // -20 dB: the band is not cut, and the sine is far from the bell.
+    let peak = settled_peak(
+        band::<f64>(Key::Own, DynamicMode::Downward).0,
+        OWN,
+        Step::new(480, FAR, Source::Silence),
+    );
+    near(peak, 1.0, 0.01, "a sine far from the band");
+}
+
+#[test]
+fn the_key_decides_the_cut_and_the_signal_is_cut() {
+    // The signal is the sine at the centre, 0 dB. A key of the same sine cuts it by 15 dB; a silent key
+    // and a key far from the band do not.
+    let step = |key| Step::new(480, CENTRE, Source::Silence).with_signal(1, key);
+    let cut = settled_peak(
+        band::<f64>(Key::SideChain, DynamicMode::Downward).0,
+        SIDE_CHAIN,
+        step(CENTRE),
+    );
+    near(
+        cut,
+        amplitude(-15.0),
+        0.01 * amplitude(-15.0),
+        "a keyed cut",
+    );
+    for key in [Source::Silence, FAR] {
+        let peak = settled_peak(
+            band::<f64>(Key::SideChain, DynamicMode::Downward).0,
+            SIDE_CHAIN,
+            step(key),
+        );
+        near(peak, 1.0, 0.01, "a key that does not cut");
+    }
+}
+
+#[test]
+fn a_centre_input_of_plus_one_octave_moves_the_band_to_the_signal() {
+    // A band at 500 Hz is not moved by the sine at 1 kHz as far as one at 1 kHz is; with an input of
+    // +1 octave it is the band at 1 kHz.
+    let (node, controls) = band::<f64>(Key::Own, DynamicMode::Downward);
+    controls.centre.store(Hz::new(500.0));
+    let step = Step::new(480, CENTRE, Source::Silence).with_control(0, Source::Constant(1.0));
+    let peak = settled_peak(node, OWN, step);
+    near(
+        peak,
+        amplitude(-15.0),
+        0.01 * amplitude(-15.0),
+        "the band at 1 kHz",
+    );
+}
+
+#[test]
+fn a_threshold_input_of_plus_twenty_db_lifts_the_threshold_over_the_level() {
+    let step = Step::new(480, CENTRE, Source::Silence).with_control(2, Source::Constant(20.0));
+    let peak = settled_peak(band::<f64>(Key::Own, DynamicMode::Downward).0, OWN, step);
+    near(peak, 1.0, 0.01, "a threshold of 0 dB");
+}
+
+#[test]
+fn a_ratio_input_of_plus_one_octave_doubles_the_ratio() {
+    // 8:1 cuts by 20 (1 - 1/8) = 17.5 dB, under the range of 24 dB.
+    let step = Step::new(480, CENTRE, Source::Silence).with_control(3, Source::Constant(1.0));
+    let peak = settled_peak(band::<f64>(Key::Own, DynamicMode::Downward).0, OWN, step);
+    near(
+        peak,
+        amplitude(-17.5),
+        0.01 * amplitude(-17.5),
+        "a cut of 17.5 dB",
+    );
+}
+
+#[test]
+fn a_range_input_of_minus_fifteen_db_cuts_the_range_to_nine() {
+    let step = Step::new(480, CENTRE, Source::Silence).with_control(6, Source::Constant(-15.0));
+    let peak = settled_peak(band::<f64>(Key::Own, DynamicMode::Downward).0, OWN, step);
+    near(
+        peak,
+        amplitude(-9.0),
+        0.01 * amplitude(-9.0),
+        "a range of 9 dB",
+    );
+}
+
+#[test]
+fn the_ports_are_the_signal_the_key_the_control_inputs_then_the_output() {
+    for (key, signals) in [(Key::Own, 1), (Key::SideChain, 2)] {
+        let (mut node, _) = DynamicEq::<f32>::new(ChannelMap::STEREO, key, DynamicMode::Downward);
+        let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+        let maps: Vec<_> = declaration.audio_inputs().iter().map(|(_, m)| *m).collect();
+        let mut want = vec![ChannelMap::MONO; signals + 7];
+        want[..signals].fill(ChannelMap::STEREO);
+        assert_eq!(maps, want);
+        assert_eq!(declaration.audio_outputs().len(), 1);
+        assert_eq!(declaration.latency(), tutti_units::Latency::ZERO);
+    }
+}
+
+/// The sound of `script`, then `silent` blocks of silence on every input.
+fn script(loud: usize, silent: usize, key: Source, control: Source) -> Vec<Step> {
+    let mut script = vec![Step::new(BLOCK, CENTRE, Source::Silence).with_signal(1, CENTRE); loud];
+    script.extend(vec![
+        Step::new(BLOCK, Source::Silence, control)
+            .with_signal(1, key);
+        silent
+    ]);
+    script
+}
+
+/// The blocks of 64 frames the dsp equalizer's tail to 120 dB takes with the controls of `band`.
+fn tail_blocks(mode: DynamicMode) -> usize {
+    let mut eq = Dsp::<f64>::new(
+        ChannelCount::MONO,
+        tutti_units::SampleRate::HZ_48000,
+        Samples::new(16),
+    )
+    .unwrap();
+    eq.retarget(&DspControls {
+        mode,
+        threshold: Db::new(-20.0),
+        ratio: Some(CompressionRatio::new(4.0).unwrap()),
+        times: tutti_units::Ballistics::new(Seconds::new(0.002), Seconds::new(0.002)).unwrap(),
+        range: Db::new(24.0),
+        ..DspControls::default()
+    })
+    .unwrap();
+    match eq.tail(Db::new(-120.0)) {
+        tutti_units::Tail::Finite(frames) => frames.get().div_ceil(BLOCK),
+        other => panic!("the tail is {other:?}"),
+    }
+}
+
+#[test]
+fn the_band_is_skipped_once_the_dsp_tail_has_run_out() {
+    let silent = 200;
+    let (node, _) = band::<f64>(Key::Own, DynamicMode::Downward);
+    let (skipped, reported) = idle_of(
+        node,
+        OWN,
+        &script(8, silent, Source::Silence, Source::Silence),
+    );
+    let tail = tail_blocks(DynamicMode::Downward);
+    assert!(tail < silent, "the tail is {tail} blocks");
+    assert_eq!(reported, 1, "one call reports");
+    assert!(
+        (silent - tail - 1..=silent - tail + 1).contains(&skipped),
+        "{skipped} blocks skipped, want {}",
+        silent - tail
+    );
+}
+
+#[test]
+fn an_upward_band_that_lifts_silence_never_reports_idle() {
+    let (node, _) = band::<f64>(Key::Own, DynamicMode::Upward);
+    assert_eq!(
+        idle_of(node, OWN, &script(8, 300, Source::Silence, Source::Silence)),
+        (0, 0)
+    );
+}
+
+#[test]
+fn an_upward_band_that_leaves_silence_alone_is_skipped() {
+    let (node, controls) = band::<f64>(Key::Own, DynamicMode::Upward);
+    controls.ratio.store(CompressionRatio::new(1.0).unwrap());
+    let (skipped, reported) = idle_of(node, OWN, &script(8, 300, Source::Silence, Source::Silence));
+    assert_eq!(reported, 1);
+    assert!(skipped > 100, "{skipped} blocks skipped");
+}
+
+#[test]
+fn the_band_never_reports_idle_while_an_input_has_sound() {
+    let (node, _) = band::<f64>(Key::SideChain, DynamicMode::Downward);
+    assert_eq!(
+        idle_of(
+            node,
+            SIDE_CHAIN,
+            &script(1, 300, Source::Noise(0.1), Source::Silence)
+        ),
+        (0, 0)
+    );
+    let (node, _) = band::<f64>(Key::Own, DynamicMode::Downward);
+    assert_eq!(
+        idle_of(
+            node,
+            OWN,
+            &script(1, 300, Source::Silence, Source::Noise(0.1))
+        ),
+        (0, 0)
+    );
+}
+
+#[test]
+fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
+    let skipped = honest(
+        || {
+            let (node, controls) =
+                DynamicEq::<f32>::new(ChannelMap::STEREO, Key::Own, DynamicMode::Downward);
+            controls.attack.store(Seconds::new(0.002));
+            controls.release.store(Seconds::new(0.002));
+            Instance::new(node)
+        },
+        OWN,
+        &idle_script(1, 150, 0.5),
+    );
+    assert!(skipped > 50, "{skipped} blocks skipped");
+}
