@@ -1,8 +1,10 @@
 #![doc = include_str!("../README.md")]
 #![forbid(unsafe_code)]
 
+mod auto_pan;
 mod tremolo;
 
+pub use auto_pan::{AutoPan, AutoPanControls};
 pub use tremolo::{Tremolo, TremoloControls};
 pub use tutti_dsp_oscillator::LfoWave;
 
