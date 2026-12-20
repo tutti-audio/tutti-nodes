@@ -2,9 +2,12 @@
 //! with a sine of the wanted frequency, the image it leaves, the controls, and the checks every
 //! node passes.
 
-use crate::support::{channel, near, played, played_unwired, same_after, same_bits, script, tone};
+use crate::support::{
+    channel, near, played, played_unwired, same_after, same_bits, script, through_runner, tone,
+};
 use std::f64::consts::TAU;
-use tutti_buffers::{ChannelMap, Float, MaxBlock};
+use tutti_buffers::{ChannelCount, ChannelMap, Float, MaxBlock};
+use tutti_dsp_modulator as dsp;
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{
     Instance, Shape, Source, Step, f32_agrees_with_f64, non_finite_input_does_not_latch,
@@ -163,6 +166,39 @@ fn every_channel_is_shifted_by_the_same_carrier() {
         &channel(&out, 480, 2, 0),
         &channel(&out, 480, 2, 1),
         "the two channels",
+    );
+}
+
+#[test]
+fn the_carrier_is_aimed_at_the_frames_that_are_multiples_of_16_at_the_value_of_the_first_frame() {
+    // The shift input steps from 0 to +1 Hz at frame 40, inside the stretch 32..48 whose first frame
+    // still reads 0: the shift is 1001 Hz from frame 48.
+    let signal = Source::Noise(0.5);
+    let step = Step::new(128, signal, Source::Silence).with_control(0, Source::Step(40));
+    let (node, _) = shifter::<f64>(1_000.0);
+    let got = played_unwired(node, SHAPE, &[step]);
+
+    let aim = |shift| dsp::FrequencyShifterControls {
+        shift: Hz::new(shift),
+    };
+    let mut bare =
+        dsp::FrequencyShifter::<f64>::new(ChannelCount::MONO, SampleRate::HZ_48000, &aim(1_000.0));
+    let want = through_runner(
+        ChannelCount::MONO,
+        signal,
+        128,
+        &[0..48, 48..128],
+        |i, block| {
+            if i == 1 {
+                bare.retarget(&aim(1_001.0));
+            }
+            bare.process(block).unwrap();
+        },
+    );
+    same_bits(
+        &got,
+        &want[0],
+        "the frequency shifter against the dsp aimed at 48",
     );
 }
 

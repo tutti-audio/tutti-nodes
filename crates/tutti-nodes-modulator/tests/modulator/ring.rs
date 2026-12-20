@@ -1,8 +1,11 @@
 //! The ring modulator: the sum and difference frequencies of two sines at stated amplitudes, the
 //! carrier of a stated frequency, the controls and their ranges, and the checks every node passes.
 
-use crate::support::{channel, near, played, played_unwired, same_after, same_bits, script, tone};
-use tutti_buffers::{ChannelMap, Float, MaxBlock};
+use crate::support::{
+    channel, near, played, played_unwired, same_after, same_bits, script, through_runner, tone,
+};
+use tutti_buffers::{ChannelCount, ChannelMap, Float, MaxBlock};
+use tutti_dsp_modulator as dsp;
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{
     Instance, Shape, Source, Step, f32_agrees_with_f64, non_finite_input_does_not_latch,
@@ -127,6 +130,38 @@ fn a_frequency_written_to_the_cell_moves_the_carrier_from_the_next_block() {
     }
     near(out[65], 1.0, 1e-9, "a quarter turn on");
     near(out[67], -1.0, 1e-9, "three quarters on");
+}
+
+#[test]
+fn the_carrier_is_aimed_at_the_frames_that_are_multiples_of_16_at_the_value_of_the_first_frame() {
+    // The frequency input steps from 0 to +1 octave at frame 40, inside the stretch 32..48 whose
+    // first frame still reads 0: the carrier doubles at frame 48.
+    let signal = Source::Noise(0.5);
+    let step = Step::new(128, signal, Source::Silence).with_control(0, Source::Step(40));
+    let (node, _) = ring::<f64>(1_000.0);
+    let got = played_unwired(node, SHAPE, &[step]);
+
+    let aim = |frequency| dsp::RingModulatorControls {
+        frequency: Hz::new(frequency),
+    };
+    let mut bare = dsp::RingModulator::new(ChannelCount::MONO, SampleRate::HZ_48000, &aim(1_000.0));
+    let want = through_runner(
+        ChannelCount::MONO,
+        signal,
+        128,
+        &[0..48, 48..128],
+        |i, block| {
+            if i == 1 {
+                bare.retarget(&aim(2_000.0));
+            }
+            bare.process(block).unwrap();
+        },
+    );
+    same_bits(
+        &got,
+        &want[0],
+        "the ring modulator against the dsp aimed at 48",
+    );
 }
 
 #[test]

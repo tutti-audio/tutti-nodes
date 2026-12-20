@@ -1,7 +1,8 @@
 //! What the tests of the modulator nodes share: rendering a node over a script and reading the
 //! output.
 
-use tutti_buffers::Float;
+use std::ops::Range;
+use tutti_buffers::{Block, ChannelCount, Float, Planes, PlanesMut};
 use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_contract::{Instance, Shape, Source, Step, render, render_honouring_idle};
 
@@ -84,4 +85,37 @@ pub(crate) fn tone(signal: &[f64], cycles: f64, from: usize, window: usize) -> (
         c += y * phase.cos();
     }
     (2.0 * s.hypot(c) / window as f64, c.atan2(s))
+}
+
+/// The output of a dsp runner over `frames` frames of `signal` of `channels` channels, one call per
+/// stretch of `stretches` (which tile `0..frames`): `each` gets the index of the stretch and its
+/// block, where it retargets the runner and processes the block. One stream per channel.
+pub(crate) fn through_runner(
+    channels: ChannelCount,
+    signal: Source,
+    frames: usize,
+    stretches: &[Range<usize>],
+    mut each: impl FnMut(usize, &mut Block<'_, f64>),
+) -> Vec<Vec<f64>> {
+    let width = channels.count();
+    let mut out = vec![vec![0.0; frames]; width];
+    for (index, range) in stretches.iter().enumerate() {
+        let len = range.len();
+        let input: Vec<f64> = (0..width)
+            .flat_map(|c| range.clone().map(move |n| signal.at(0, c, n as u64)))
+            .collect();
+        let mut planes = vec![0.0; width * len];
+        {
+            let mut block = Block::new(
+                Planes::new(&input, channels).unwrap(),
+                PlanesMut::new(&mut planes, channels).unwrap(),
+            )
+            .unwrap();
+            each(index, &mut block);
+        }
+        for (c, stream) in out.iter_mut().enumerate() {
+            stream[range.clone()].copy_from_slice(&planes[c * len..(c + 1) * len]);
+        }
+    }
+    out
 }

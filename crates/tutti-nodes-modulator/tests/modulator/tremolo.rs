@@ -1,8 +1,11 @@
 //! The tremolo: the gain at the crest and the trough of the wave for a stated depth, the controls and
 //! their ranges, and the checks every node passes.
 
-use crate::support::{channel, near, played, played_unwired, same_after, same_bits, script};
-use tutti_buffers::{ChannelMap, Float, MaxBlock};
+use crate::support::{
+    channel, near, played, played_unwired, same_after, same_bits, script, through_runner,
+};
+use tutti_buffers::{ChannelCount, ChannelMap, Float, MaxBlock};
+use tutti_dsp_modulator as dsp;
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{
     Instance, Shape, Source, Step, f32_agrees_with_f64, non_finite_input_does_not_latch,
@@ -188,6 +191,41 @@ fn a_depth_written_to_the_cell_reaches_its_value_in_one_grid_step() {
     for gain in &out[80..] {
         near(*gain, 0.5, 1e-12, "after the ramp");
     }
+}
+
+#[test]
+fn the_tremolo_is_aimed_at_the_frames_that_are_multiples_of_16_at_the_value_of_the_first_frame() {
+    // The rate input steps from 0 to +1 octave at frame 40, inside the stretch 32..48 whose first
+    // frame still reads 0: the rate doubles at frame 48.
+    let signal = Source::Noise(0.5);
+    let step = Step::new(128, signal, Source::Silence).with_control(0, Source::Step(40));
+    let (node, _) = tremolo::<f64>(RATE_HZ, 0.5);
+    let got = played_unwired(node, SHAPE, &[step]);
+
+    let aim = |rate| dsp::TremoloControls {
+        rate: Hz::new(rate),
+        depth: depth(0.5),
+    };
+    let mut bare = dsp::Tremolo::new(
+        ChannelCount::MONO,
+        SampleRate::HZ_48000,
+        LfoWave::Sine,
+        &aim(RATE_HZ),
+        Samples::new(16),
+    );
+    let want = through_runner(
+        ChannelCount::MONO,
+        signal,
+        128,
+        &[0..48, 48..128],
+        |i, block| {
+            if i == 1 {
+                bare.retarget(&aim(2.0 * RATE_HZ));
+            }
+            bare.process(block).unwrap();
+        },
+    );
+    same_bits(&got, &want[0], "the tremolo against the dsp aimed at 48");
 }
 
 #[test]

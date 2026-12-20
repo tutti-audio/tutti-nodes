@@ -1,9 +1,12 @@
 //! The auto-pan: the equal-power gains at stated positions, the controls and their ranges, and the
 //! checks every node passes.
 
-use crate::support::{channel, near, played, played_unwired, same_after, same_bits, script};
+use crate::support::{
+    channel, near, played, played_unwired, same_after, same_bits, script, through_runner,
+};
 use std::f64::consts::FRAC_1_SQRT_2;
-use tutti_buffers::{ChannelMap, Float, MaxBlock};
+use tutti_buffers::{ChannelCount, ChannelMap, Float, MaxBlock};
+use tutti_dsp_modulator as dsp;
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{
     Instance, Shape, Source, Step, f32_agrees_with_f64, non_finite_input_does_not_latch,
@@ -197,6 +200,46 @@ fn a_depth_written_to_the_cell_reaches_its_value_in_one_grid_step() {
         "frame {early}: {} is the full depth's gain",
         left[early]
     );
+}
+
+#[test]
+fn the_auto_pan_is_aimed_at_the_frames_that_are_multiples_of_16_at_the_value_of_the_first_frame() {
+    // The rate input steps from 0 to +1 octave at frame 40, inside the stretch 32..48 whose first
+    // frame still reads 0: the rate doubles at frame 48.
+    let signal = Source::Noise(0.5);
+    let step = Step::new(128, signal, Source::Silence).with_control(0, Source::Step(40));
+    let (node, _) = pan::<f64>(RATE_HZ, 0.5);
+    let got = played_unwired(node, SHAPE, &[step]);
+
+    let aim = |rate| dsp::AutoPanControls {
+        rate: Hz::new(rate),
+        depth: depth(0.5),
+    };
+    let mut bare = dsp::AutoPan::new(
+        SampleRate::HZ_48000,
+        LfoWave::Sine,
+        &aim(RATE_HZ),
+        Samples::new(16),
+    );
+    let want = through_runner(
+        ChannelCount::STEREO,
+        signal,
+        128,
+        &[0..48, 48..128],
+        |i, block| {
+            if i == 1 {
+                bare.retarget(&aim(2.0 * RATE_HZ));
+            }
+            bare.process(block).unwrap();
+        },
+    );
+    for c in 0..2 {
+        same_bits(
+            &channel(&got, 128, 2, c),
+            &want[c],
+            "the auto-pan against the dsp aimed at 48",
+        );
+    }
 }
 
 #[test]
