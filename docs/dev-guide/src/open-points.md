@@ -14,6 +14,11 @@ a node; each is a change to the crate named.
   longer than the stretch of silence before the sound (the compressor's makeup ramp of 5 ms, against a skip of one block) has
   not finished in a node that was called through the silence, so the two differ for a cell written shortly before the
   sound; a fade is the same case with its own length. The contract moves the compressor's makeup only in the checks that do not skip.
+- **A rate written while an oscillator node is skipped plays the whole skip.** The first call after a skip moves the oscillator on
+  by the frames skipped at the rate of the cell at that call (`Idle::skipped`, the dsp's `advance`), because the call cannot know
+  when the cell was written; the skipped calls, called as dropped reports, would have swept the stretch before the write at the old
+  rate. The idle tests of these nodes write the other cells during a skip, and a rate before it. A write that carried its frame
+  (the graph's) would let the node advance in two steps.
 - **`Source::Constant(f64::INFINITY)` through `Real::from_design` becomes `f64::MAX`**, which is documented but easy to
   miss when a test feeds a non-finite block (`Float::from_f32` keeps an infinity).
 
