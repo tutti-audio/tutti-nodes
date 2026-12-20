@@ -12,6 +12,7 @@
 | 1 | `tutti-nodes-delay` | `-control`, `-idle` |
 | 1 | `tutti-nodes-distortion` | `-control`, `-idle` |
 | 1 | `tutti-nodes-modulator` | `-control` |
+| 1 | `tutti-nodes-reverb` | `-control`, `-idle` |
 | 0 | `tutti-nodes-inlet` | none (std; depends on `tutti-graph-node`; the one crate that names `rubato`) |
 | 1 | `tutti-nodes-meter` | `-control` |
 | 1 | `tutti-nodes-feedback` | none |

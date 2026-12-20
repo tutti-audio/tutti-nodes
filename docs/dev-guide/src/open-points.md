@@ -106,6 +106,29 @@ a node; each is a change to the crate named.
   grid and audio-rate frequency modulation of the carrier is not played; a `RingModulator` or a `FrequencyShifter` that takes a
   frequency or a shift per frame (as `Delay::process` does its time) would let the node read the input at every frame. The
   tremolo's and the auto-pan's rate and depth are in the same case, which suits a rate that sweeps slowly.
+- **`FdnReverb`, `PlateReverb` and `SpringReverb` have no `advance`, and their `retarget` returns a `Result`.** The modulated
+  network and plate keep the phase of their modulation in chunks of 32 frames since `reset`, and a node cannot move it on
+  by the frames it skipped, so both clear themselves in every call that reports idle, which starts the phase again at 0
+  (N67). An `advance(Samples)` that moved the phase and the chunk count on, bit for bit as running the silence would, would
+  keep the phase through a skip. `FdnControls`, `PlateControls` and `SpringControls` have no clamped form either: `retarget`
+  refuses a decay that is not above zero and a rate or a bandwidth that is not finite, and the network refuses bands that
+  are not in falling order. The nodes keep every value inside the range the dsp takes, put the mid and the high under the
+  band before them, and keep the previous target when the dsp still refuses (which the ranges rule out).
+- **A pre-delay, a width and a wet level are not in the dsp reverbs.** The reverb nodes compose them (N64) from `Delay` and
+  a mid/side gain of their own, which is a few lines of arithmetic over two planes; a `Width` runner and a `Delay` of no
+  feedback with a stated tail would let a node call them.
+- **`FdnReverb::new` takes a table of at most 16 line lengths in `FdnLayout::tuned`, and the layout is for a rate.** The
+  node takes a count of lines and builds the layout in `prepare`, so a layout of its own lengths (`FdnLayout::new`) is not
+  offered, and neither is a Hadamard matrix or the freeze mode of the three reverbs that have one.
+- **The reverbs' tails are to `TAIL_FLOOR` only, and the plate's does not follow its decay.** `Freeverb::tail`,
+  `FdnReverb::tail`, `PlateReverb::tail` and `SpringReverb::tail` state 60 dB, doubled by `Idle::from_60_db`. The plate's
+  is 2.7 s (5.4 s doubled) at 48 kHz for a decay anywhere from 50 ms to 0.5 s, because its model of the loop counts the trip
+  of the longest group delay of four lattices; a plate that fell sooner is reported idle seconds after it has.
+- **There is no shimmer.** `tutti-dsp-reverb` has no shimmer type: `FdnReverb::process_with` and `set_loop_delay` give a caller the
+  feedback and the loop's delay, and a shimmer is the loop around them, a `PitchShifter` of `tutti-dsp-stft` (which needs
+  `fft`) fed the feedback in chunks of 32 frames, its latency counted into the loop delay. That is an algorithm (the
+  chunking, the gains that keep the loop under 1 and the clearing of the shifter), and a node crate holds none, so it
+  belongs in the dsp first.
 
 ## The inlets
 

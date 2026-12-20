@@ -1,0 +1,337 @@
+//! What the reverb nodes that take a pre-delay, a width and a wet level share: the stage around the
+//! runner, the processor that drives both, and the cells of the three controls.
+
+use core::ops::Range;
+use tutti_buffers::{Block, BlockMismatch, ChannelCount, ChannelMap, Float, Planes, PlanesMut};
+use tutti_dsp_delay_line::{
+    DELAY_SLEW, Delay, DelayControls, DelayLayout, DelaySignals, DelayTime,
+};
+use tutti_dsp_interpolation::Ramp;
+use tutti_graph_node::{
+    AudioInput, AudioInputs, AudioOutput, Declaration, Io, Processor, RenderConfig,
+};
+use tutti_nodes_control::{Aimed, Control, Grid, Offset};
+use tutti_nodes_idle::Idle;
+use tutti_param::Param;
+use tutti_units::{Db, Samples, Seconds, StereoWidth, Tail};
+
+/// The frames between two reads of the controls: the step of the control grid and the length of
+/// the ramps of the width and the wet level.
+pub const GRID: usize = 16;
+
+/// The longest pre-delay a reverb node takes, 0.5 s: the upper end of the pre-delay control.
+pub const MAX_PRE_DELAY: Seconds = Seconds::new(0.5);
+
+/// The least wet level a reverb node takes: [`Db::FLOOR`], which is silence.
+pub const WET_MIN: Db = Db::FLOOR;
+
+/// The greatest wet level a reverb node takes, 24 dB.
+pub const WET_MAX: Db = Db::new(24.0);
+
+/// The widest image a reverb node takes, twice the reverb's own.
+pub const WIDTH_MAX: StereoWidth = StereoWidth::new(2.0).unwrap();
+
+/// The longest pre-delay as the delay line's own type.
+const LONGEST: DelayTime = DelayTime::new(MAX_PRE_DELAY).unwrap();
+
+/// The cells of the three controls of the stage; clones share the cells.
+#[derive(Clone, Debug)]
+pub(crate) struct Cells {
+    pub(crate) pre_delay: Param<Seconds>,
+    /// The width, read only when the output is stereo.
+    pub(crate) width: Param<StereoWidth>,
+    pub(crate) stereo: bool,
+    pub(crate) wet: Param<Db>,
+}
+
+impl Cells {
+    /// No pre-delay, the reverb's own width (when the output is stereo) and 0 dB.
+    pub(crate) fn new(stereo: bool) -> Self {
+        Self {
+            pre_delay: Param::new(Seconds::ZERO),
+            width: Param::new(StereoWidth::NEUTRAL),
+            stereo,
+            wet: Param::new(Db::new(0.0)),
+        }
+    }
+}
+
+/// The amplitude of a wet level in decibels; the floor is silence.
+fn amplitude(db: f64) -> f64 {
+    if db <= Db::FLOOR.get() {
+        0.0
+    } else {
+        Db::new(db).to_amplitude().get()
+    }
+}
+
+/// A runner of a reverb node: what the processor asks of the dsp type, so that one processor drives
+/// them all.
+pub(crate) trait Engine<F: Float>: Send {
+    /// Reads the runner's controls at `frame` of the block and aims it at them; with `jump` it takes
+    /// them at once.
+    fn aim(&mut self, inputs: &AudioInputs<'_, '_, F>, frame: usize, jump: bool);
+    /// Whether every control input of the runner is silent in this block.
+    fn is_silent(&self, inputs: &AudioInputs<'_, '_, F>) -> bool;
+    /// Runs the block.
+    fn run(&mut self, block: &mut Block<'_, F>) -> Result<(), BlockMismatch>;
+    /// The ring-out to `Idle::FLOOR`.
+    fn tail(&self) -> Tail;
+    /// Clears the state.
+    fn reset(&mut self);
+}
+
+/// The pre-delay in front of a runner, and the width and the wet level behind it.
+pub(crate) struct Stage<F: Float> {
+    pre: Delay<F>,
+    pre_delay: Control<Seconds>,
+    width: Option<Control<StereoWidth>>,
+    wet: Control<Db>,
+    aimed: Aimed<3>,
+    width_ramp: Ramp<f64>,
+    wet_ramp: Ramp<f64>,
+    /// The most frames the pre-delay's present delay can be: the aim, or the last reach less the
+    /// slew of the frames since.
+    reach: f64,
+    /// The pre-delay aimed at, in frames.
+    target: f64,
+    rate: f64,
+    scratch: Vec<F>,
+    channels: ChannelCount,
+    out: AudioOutput,
+}
+
+impl<F: Float> Stage<F> {
+    /// Adds the control inputs of the stage (the pre-delay, the width when there are cells for it,
+    /// the wet level) and the output of `out_map` to `ports`.
+    pub(crate) fn declare(
+        ports: &mut Declaration,
+        cells: &Cells,
+        input: ChannelMap,
+        out_map: ChannelMap,
+        config: &RenderConfig,
+    ) -> Self {
+        let pre_delay = Control::declare(
+            ports,
+            cells.pre_delay.clone(),
+            Offset::Linear,
+            Seconds::ZERO..=MAX_PRE_DELAY,
+        );
+        let width = cells.stereo.then(|| {
+            Control::declare(
+                ports,
+                cells.width.clone(),
+                Offset::Linear,
+                StereoWidth::MONO..=WIDTH_MAX,
+            )
+        });
+        let wet = Control::declare(ports, cells.wet.clone(), Offset::Linear, WET_MIN..=WET_MAX);
+        let out = ports.audio_output(out_map);
+        let channels = input.channels();
+        let rate = config.sample_rate();
+        let mut pre = Delay::new(
+            &DelayLayout::new(channels, LONGEST),
+            rate,
+            Samples::new(GRID),
+        );
+        let (time, gain) = (pre_delay.value(), wet.value());
+        let width_now = width.as_ref().map_or(1.0, Control::value);
+        pre.retarget(&Self::pre_controls(time), None);
+        pre.jump_to_target();
+        Self {
+            pre,
+            aimed: Aimed::new([time, width_now, gain]),
+            width_ramp: Ramp::new(width_now),
+            wet_ramp: Ramp::new(amplitude(gain)),
+            reach: time * rate.get(),
+            target: time * rate.get(),
+            rate: rate.get(),
+            scratch: vec![F::ZERO; channels.count() * GRID],
+            channels,
+            pre_delay,
+            width,
+            wet,
+            out,
+        }
+    }
+
+    fn pre_controls(time: f64) -> DelayControls {
+        DelayControls {
+            time: Seconds::new(time),
+            ..DelayControls::DEFAULT
+        }
+    }
+
+    /// The output port.
+    pub(crate) fn out(&self) -> AudioOutput {
+        self.out
+    }
+
+    /// Whether every control input of the stage is silent in this block.
+    pub(crate) fn is_silent(&self, inputs: &AudioInputs<'_, '_, F>) -> bool {
+        self.pre_delay.is_silent(inputs)
+            && self.width.as_ref().is_none_or(|w| w.is_silent(inputs))
+            && self.wet.is_silent(inputs)
+    }
+
+    /// Aims the pre-delay, the width and the wet level at the controls at `frame`; with `jump` they
+    /// are there at once.
+    pub(crate) fn aim(&mut self, inputs: &AudioInputs<'_, '_, F>, frame: usize, jump: bool) {
+        let time = self.pre_delay.at(inputs, frame);
+        let width = self.width.as_ref().map_or(1.0, |w| w.at(inputs, frame));
+        let gain = self.wet.at(inputs, frame);
+        if self.aimed.moved([time, width, gain]) {
+            self.pre.retarget(&Self::pre_controls(time), None);
+            self.width_ramp.retarget_in(width, Samples::new(GRID));
+            self.wet_ramp
+                .retarget_in(amplitude(gain), Samples::new(GRID));
+            self.target = time * self.rate;
+            self.reach = self.reach.max(self.target);
+        }
+        if jump {
+            self.pre.jump_to_target();
+            self.width_ramp.jump_to_target();
+            self.wet_ramp.jump_to_target();
+            self.reach = self.target;
+        }
+    }
+
+    /// Runs the frames `range` of `input` through the pre-delay, `engine` and the width and level
+    /// into `output`; a range a runner refuses is written as silence.
+    pub(crate) fn run<E: Engine<F>>(
+        &mut self,
+        engine: &mut E,
+        input: &Planes<'_, F>,
+        output: &mut PlanesMut<'_, F>,
+        range: Range<usize>,
+    ) {
+        let frames = range.len();
+        let gain = self.wet_ramp.block(Samples::new(frames));
+        let width = self.width_ramp.block(Samples::new(frames));
+        self.reach = (self.reach - DELAY_SLEW * frames as f64).max(self.target);
+        let mut cell = output.slice_mut(range.clone());
+        let input = input.slice(range);
+        if !self.render(engine, input, &mut cell) {
+            cell.silence();
+            return;
+        }
+        if self.width.is_some() {
+            let (mut left, mut right) = cell.split_channels_mut(1);
+            let (l, r) = (left.plane_mut(0), right.plane_mut(0));
+            for (n, (l, r)) in l.iter_mut().zip(r.iter_mut()).enumerate() {
+                let (a, b): (f64, f64) = ((*l).into(), (*r).into());
+                let (mid, side) = (0.5 * (a + b), 0.5 * (a - b) * width.at(n));
+                let g = gain.at(n);
+                *l = F::from_design(g * (mid + side));
+                *r = F::from_design(g * (mid - side));
+            }
+        } else {
+            for c in 0..cell.channels().count() {
+                for (n, y) in cell.plane_mut(c).iter_mut().enumerate() {
+                    *y = F::from_design(gain.at(n) * Into::<f64>::into(*y));
+                }
+            }
+        }
+    }
+
+    /// The pre-delay and the runner over one cell; whether both took it.
+    fn render<E: Engine<F>>(
+        &mut self,
+        engine: &mut E,
+        input: Planes<'_, F>,
+        cell: &mut PlanesMut<'_, F>,
+    ) -> bool {
+        let used = self.channels.count() * input.frames().get();
+        let Ok(scratch) = PlanesMut::new(&mut self.scratch[..used], self.channels) else {
+            return false;
+        };
+        let Ok(mut block) = Block::new(input, scratch) else {
+            return false;
+        };
+        let signals = DelaySignals {
+            time: None,
+            feedback: None,
+        };
+        if self.pre.process(signals, &mut block).is_err() {
+            return false;
+        }
+        let Ok(delayed) = Planes::new(&self.scratch[..used], self.channels) else {
+            return false;
+        };
+        let Ok(mut block) = Block::new(delayed, cell.reborrow()) else {
+            return false;
+        };
+        engine.run(&mut block).is_ok()
+    }
+
+    /// The ring-out of the pre-delay and `engine`: the longest the pre-delay can be at present, and
+    /// two frames for the read between two, added to the runner's.
+    pub(crate) fn tail(&self, engine: Tail) -> Tail {
+        match engine {
+            Tail::Finite(frames) => {
+                Tail::Finite(frames + Samples::new(self.reach.ceil() as usize + 2))
+            }
+            other => other,
+        }
+    }
+
+    /// Clears the pre-delay's line.
+    pub(crate) fn reset(&mut self) {
+        self.pre.reset();
+    }
+}
+
+/// The processor of a reverb node: the stage around a runner, the idle rule and the grid.
+pub(crate) struct Reverb<F: Float, E: Engine<F>> {
+    engine: E,
+    stage: Stage<F>,
+    idle: Idle,
+    signal: AudioInput,
+}
+
+impl<F: Float, E: Engine<F>> Reverb<F, E> {
+    pub(crate) fn new(engine: E, stage: Stage<F>, signal: AudioInput) -> Self {
+        Self {
+            engine,
+            stage,
+            idle: Idle::new(Tail::Unknown),
+            signal,
+        }
+    }
+}
+
+impl<F: Float, E: Engine<F> + 'static> Processor<F> for Reverb<F, E> {
+    fn process(&mut self, io: &mut Io<'_, '_, F>) {
+        let resumed = self.idle.resumed();
+        let (first, frames) = (io.output_frame(), io.block_frames());
+        let quiet;
+        {
+            let (inputs, mut outputs) = io.audio();
+            quiet = inputs.is_silent(self.signal)
+                && self.engine.is_silent(&inputs)
+                && self.stage.is_silent(&inputs);
+            let input = inputs.get(self.signal);
+            let mut output = outputs.get_mut(self.stage.out());
+            for cell in Grid::new(GRID).cells(first, frames) {
+                let start = cell.range.start;
+                let first_after_skip = resumed && start == 0;
+                if cell.on_grid || first_after_skip {
+                    self.engine.aim(&inputs, start, first_after_skip);
+                    self.stage.aim(&inputs, start, first_after_skip);
+                }
+                self.stage
+                    .run(&mut self.engine, &input, &mut output, cell.range);
+            }
+        }
+        if quiet {
+            self.idle.set_tail(self.stage.tail(self.engine.tail()));
+        }
+        let (engine, stage) = (&mut self.engine, &mut self.stage);
+        if self.idle.rest(quiet, frames, || {
+            engine.reset();
+            stage.reset();
+        }) {
+            io.report_idle();
+        }
+    }
+}

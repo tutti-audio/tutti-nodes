@@ -1,0 +1,555 @@
+//! Freeverb: where the response starts, how long it rings, the width and the level, the controls
+//! and their ranges, the checks every node passes and idle.
+
+use crate::support::{
+    BLOCK, RATE, channel, correlation, first_nonzero, impulse_response, near, played, schroeder_t60,
+};
+use tutti_buffers::{ChannelMap, Float, MaxBlock};
+use tutti_graph_node::{Node, RenderConfig, RenderMode};
+use tutti_nodes_contract::{
+    Instance, Shape, Source, Step, f32_agrees_with_f64, idle_is_honest,
+    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
+    render_honouring_idle, silent_control_equals_cell, writes_every_output_sample,
+};
+use tutti_nodes_reverb::{Freeverb, FreeverbControls};
+use tutti_units::{Db, Mix, SampleRate, Samples, Seconds, StereoWidth};
+
+/// One signal input and the room, damping, pre-delay, width and wet control inputs.
+const SHAPE: Shape = Shape {
+    signals: 1,
+    controls: 5,
+};
+
+/// A mono Freeverb at a room and a damping, and its cells.
+fn reverb<F: Float>(room: f64, damp: f64) -> (Freeverb<F>, FreeverbControls) {
+    let (node, controls) = Freeverb::new(ChannelMap::MONO);
+    controls.room.store(Mix::new(room).unwrap());
+    controls.damp.store(Mix::new(damp).unwrap());
+    (node, controls)
+}
+
+/// The two output channels of `frames` frames of the response of a mono Freeverb.
+fn response(node: Freeverb<f64>, frames: usize) -> Vec<Vec<f64>> {
+    impulse_response(node, SHAPE, 2, frames)
+}
+
+#[test]
+fn the_ports_are_the_signal_then_the_five_control_inputs_then_the_output() {
+    let (mut node, _) = Freeverb::<f32>::new(ChannelMap::STEREO);
+    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let maps: Vec<_> = declaration
+        .audio_inputs()
+        .iter()
+        .map(|(_, map)| *map)
+        .collect();
+    let mut want = vec![ChannelMap::STEREO];
+    want.extend([ChannelMap::MONO; 5]);
+    assert_eq!(maps, want);
+    let outputs: Vec<_> = declaration
+        .audio_outputs()
+        .iter()
+        .map(|(_, map)| *map)
+        .collect();
+    assert_eq!(outputs, [ChannelMap::STEREO]);
+    assert!(declaration.audio_in_places().is_empty());
+}
+
+#[test]
+fn the_reverb_is_not_latency() {
+    let (mut node, _) = reverb::<f32>(0.5, 0.5);
+    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    assert_eq!(declaration.latency(), tutti_units::Latency::ZERO);
+}
+
+#[test]
+fn the_first_sound_is_the_shortest_comb_of_each_channel_at_the_rate() {
+    // The combs are 1116 frames (left) and 1139 (right) at 44.1 kHz, scaled to 48 kHz and rounded:
+    // 1215 and 1240. The impulse, through the four all-passes of the original, comes out at
+    // Freeverb's input gain 0.015.
+    let (node, _) = reverb::<f64>(0.5, 0.5);
+    let out = response(node, 2_000);
+    assert_eq!(first_nonzero(&out[0]), Some(1_215));
+    assert_eq!(first_nonzero(&out[1]), Some(1_240));
+    near(out[0][1_215], 0.015, 1e-12, "the left impulse");
+}
+
+#[test]
+fn the_pre_delay_moves_the_first_sound_by_exactly_its_frames() {
+    for frames in [1.0, 100.0, 480.0, 2_400.0] {
+        let (node, controls) = reverb::<f64>(0.5, 0.5);
+        controls.pre_delay.store(Seconds::new(frames / RATE));
+        let out = response(node, 4_000);
+        assert_eq!(
+            first_nonzero(&out[0]),
+            Some(1_215 + frames as usize),
+            "{frames} frames of pre-delay"
+        );
+    }
+}
+
+#[test]
+fn the_wet_level_scales_the_impulse_by_its_decibels() {
+    for db in [-20.0, -6.0, 6.0, 12.0] {
+        let (node, controls) = reverb::<f64>(0.5, 0.5);
+        controls.wet.store(Db::new(db));
+        let out = response(node, 1_300);
+        near(
+            out[0][1_215],
+            0.015 * 10f64.powf(db / 20.0),
+            1e-12,
+            &format!("{db} dB"),
+        );
+    }
+}
+
+#[test]
+fn a_pre_delay_above_the_longest_reads_as_the_longest() {
+    // The longest pre-delay is 0.5 s, 24000 frames, and the cell asks for 5 s.
+    let (node, controls) = reverb::<f64>(0.5, 0.5);
+    controls.pre_delay.store(Seconds::new(5.0));
+    let out = response(node, 26_000);
+    assert_eq!(first_nonzero(&out[0]), Some(1_215 + 24_000));
+}
+
+/// The left channel of a mono Freeverb over 200 blocks of silence and then an impulse at the first
+/// frame of the 201st, with control input `input` reading `value` throughout.
+fn response_with_input(node: Freeverb<f64>, input: usize, value: f64) -> Vec<f64> {
+    let steps = |signal| {
+        Step::new(BLOCK, signal, Source::Silence).with_control(input, Source::Constant(value))
+    };
+    let mut script = vec![steps(Source::Silence); 200];
+    script.push(steps(Source::Impulse(64 * 200)));
+    script.extend(vec![steps(Source::Silence); 800]);
+    let out = played(Instance::new(node), SHAPE, &script);
+    channel(&out, BLOCK, 2, 0)[64 * 200..].to_vec()
+}
+
+#[test]
+fn a_pre_delay_input_adds_seconds_to_the_cell() {
+    // 480 frames of input on a cell of 0: the delay glides there in 3840 frames, before the impulse.
+    let (node, _) = reverb::<f64>(0.5, 0.5);
+    let out = response_with_input(node, 2, 480.0 / RATE);
+    assert_eq!(first_nonzero(&out), Some(1_215 + 480));
+}
+
+#[test]
+fn a_wet_input_adds_decibels_to_the_cell() {
+    let (node, _) = reverb::<f64>(0.5, 0.5);
+    let out = response_with_input(node, 4, 20.0);
+    near(out[1_215], 0.15, 1e-12, "the first sound at +20 dB");
+}
+
+#[test]
+fn a_width_input_adds_to_the_cell() {
+    // A width of 1 and an input of -1 is a width of 0: the two channels are one signal.
+    let (node, _) = reverb::<f64>(0.5, 0.5);
+    let steps =
+        |signal| Step::new(BLOCK, signal, Source::Silence).with_control(3, Source::Constant(-1.0));
+    let mut script = vec![steps(Source::Silence); 10];
+    script.push(steps(Source::Impulse(640)));
+    script.extend(vec![steps(Source::Silence); 300]);
+    let out = played(Instance::new(node), SHAPE, &script);
+    let (left, right) = (channel(&out, BLOCK, 2, 0), channel(&out, BLOCK, 2, 1));
+    assert!(left.iter().any(|&y| y != 0.0));
+    assert_eq!(left, right);
+}
+
+#[test]
+fn a_room_input_adds_to_the_cell_and_stops_at_the_largest() {
+    // A room of 0 and an input of 5 is a room of 1: the energy of the response falls tens of decibels,
+    // not 120, in 3 s.
+    let (node, _) = reverb::<f64>(0.0, 0.0);
+    let steps =
+        |signal| Step::new(BLOCK, signal, Source::Silence).with_control(0, Source::Constant(5.0));
+    let mut script = vec![steps(Source::Impulse(0))];
+    script.extend(vec![steps(Source::Silence); 3 * 48_000 / BLOCK]);
+    let out = played(Instance::new(node), SHAPE, &script);
+    let left = channel(&out, BLOCK, 2, 0);
+    let energy = |from: usize, to: usize| left[from..to].iter().map(|y| y * y).sum::<f64>();
+    assert!(energy(2 * 48_000, 3 * 48_000) > energy(0, 48_000) * 1e-3);
+}
+
+#[test]
+fn a_nan_in_the_signal_is_cleared_from_the_pre_delay_and_never_comes_out() {
+    // A pre-delay of 0.1 s keeps its input for 4800 frames: the block with a NaN is passed on, and the
+    // line is cleared after it, so that the NaN never leaves it.
+    let (node, controls) = reverb::<f64>(0.5, 0.5);
+    controls.pre_delay.store(Seconds::new(0.1));
+    let mut steps = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence)];
+    steps.push(Step::new(
+        BLOCK,
+        Source::Constant(f64::NAN),
+        Source::Silence,
+    ));
+    steps.extend(vec![
+        Step::new(BLOCK, Source::Silence, Source::Silence);
+        400
+    ]);
+    let out = played(Instance::new(node), SHAPE, &steps);
+    assert!(out.iter().all(|y| y.is_finite()));
+}
+
+#[test]
+fn a_wet_level_above_the_greatest_reads_as_the_greatest() {
+    // The greatest level is 24 dB.
+    let (node, controls) = reverb::<f64>(0.5, 0.5);
+    controls.wet.store(Db::new(40.0));
+    let out = response(node, 1_300);
+    near(
+        out[0][1_215],
+        0.015 * 10f64.powf(24.0 / 20.0),
+        1e-12,
+        "the level at the greatest",
+    );
+}
+
+#[test]
+fn the_wet_level_at_the_floor_is_silence() {
+    let (node, controls) = reverb::<f64>(0.5, 0.5);
+    controls.wet.store(Db::FLOOR);
+    let out = response(node, 4_000);
+    assert!(out.iter().flatten().all(|&y| y == 0.0));
+}
+
+/// The decay times of the combs at the room 0 and no damping, in seconds: each comb loses 20
+/// `log10(0.7)` dB a trip of its length, which is 60 dB in `60 / (-20 log10 0.7)` trips.
+fn comb_t60s() -> (f64, f64) {
+    let trips = 60.0 / (-20.0 * 0.7f64.log10());
+    let length = |tuning: f64| (tuning * 48_000.0 / 44_100.0).round() / RATE;
+    // The shortest comb of the left channel and the longest of the right.
+    (length(1_116.0) * trips, length(1_617.0 + 23.0) * trips)
+}
+
+#[test]
+fn the_energy_falls_60_db_between_the_decay_times_of_the_shortest_and_the_longest_comb() {
+    // The energy of the response is the sum of the energies of eight combs, each falling at its own
+    // rate, so the curve falls 60 dB after the fastest comb's time and no later than the slowest's.
+    let (node, _) = reverb::<f64>(0.0, 0.0);
+    let out = response(node, 4 * 48_000);
+    let (fastest, slowest) = comb_t60s();
+    let t60 = schroeder_t60(&out[0]);
+    assert!(
+        (fastest * 0.95..=slowest * 1.1).contains(&t60),
+        "{t60} s is not in {fastest} s to {slowest} s"
+    );
+}
+
+#[test]
+fn a_larger_room_rings_longer() {
+    let t60 = |room| {
+        let (node, _) = reverb::<f64>(room, 0.0);
+        schroeder_t60(&response(node, 12 * 48_000)[0])
+    };
+    assert!(t60(0.0) < t60(0.5) && t60(0.5) < t60(1.0));
+}
+
+#[test]
+fn a_width_of_zero_makes_the_two_channels_the_same_signal() {
+    let (node, controls) = reverb::<f64>(0.5, 0.5);
+    controls.width.store(StereoWidth::MONO);
+    let out = response(node, 20_000);
+    assert!(out[0].iter().any(|&y| y != 0.0));
+    assert_eq!(out[0], out[1], "the channels are one signal");
+    near(correlation(&out[0], &out[1]), 1.0, 1e-12, "correlation");
+}
+
+#[test]
+fn a_width_of_one_leaves_the_channels_nearly_uncorrelated() {
+    // The right channel's lines are 23 frames (at 44.1 kHz) longer than the left's, so the two
+    // channels are the response of different combs: their correlation at lag 0 is under 0.2.
+    let (node, _) = reverb::<f64>(0.5, 0.5);
+    let out = response(node, 2 * 48_000);
+    let rho = correlation(&out[0], &out[1]);
+    assert!(rho.abs() < 0.2, "correlation {rho}");
+}
+
+#[test]
+fn a_room_written_after_prepare_is_heard_from_the_next_block() {
+    // A room of 1 loses 0.175 dB a trip of at most 37 ms, so after 3 s the energy has fallen by tens
+    // of decibels and not by the 120 a room of 0 reaches.
+    let (node, controls) = reverb::<f64>(0.0, 0.0);
+    let instance = Instance::new(node).with_tweak(move |block| {
+        if block == 0 {
+            controls.room.store(Mix::WET);
+        }
+    });
+    let steps = vec![Step::new(BLOCK, Source::Impulse(0), Source::Silence); 3 * 48_000 / BLOCK];
+    let out = played(instance, SHAPE, &steps);
+    let left = channel(&out, BLOCK, 2, 0);
+    let energy = |from: usize, to: usize| left[from..to].iter().map(|y| y * y).sum::<f64>();
+    let (head, tail) = (energy(0, 48_000), energy(2 * 48_000, 3 * 48_000));
+    assert!(tail > head * 1e-3, "tail {tail:e} against head {head:e}");
+}
+
+/// A Freeverb whose cells move before every block, so a check also covers cells that change, in
+/// blocks where the control inputs are silent and where they are not.
+fn moving<F: Float>(map: ChannelMap) -> Instance<F> {
+    let (node, controls) = Freeverb::<F>::new(map);
+    Instance::new(node).with_tweak(move |block| {
+        controls
+            .room
+            .store(Mix::new(0.1 * (1 + block % 9) as f64).unwrap());
+        controls
+            .damp
+            .store(Mix::new(0.2 * (block % 5) as f64).unwrap());
+        controls
+            .pre_delay
+            .store(Seconds::new(0.0005 * (block % 7) as f64));
+        controls
+            .width
+            .store(StereoWidth::new(0.5 * (block % 4) as f64).unwrap());
+        controls.wet.store(Db::new(-3.0 * (block % 3) as f64));
+    })
+}
+
+fn every_check<F: Float>(map: ChannelMap) {
+    // The first response of a reverb is a comb's trip after the impulse, so the latency check is
+    // not one of them.
+    let config = RenderConfig::default();
+    let make = || moving::<F>(map);
+    writes_every_output_sample(make, SHAPE, config);
+    non_finite_input_does_not_latch(make, SHAPE, config);
+    silent_control_equals_cell(make, SHAPE, config);
+    output_does_not_depend_on_the_cut(make, SHAPE, config);
+    process_does_not_allocate(make, SHAPE, config);
+}
+
+#[test]
+fn freeverb_passes_the_checks_at_f32_mono() {
+    every_check::<f32>(ChannelMap::MONO);
+}
+
+#[test]
+fn freeverb_passes_the_checks_at_f64_mono() {
+    every_check::<f64>(ChannelMap::MONO);
+}
+
+#[test]
+fn freeverb_passes_the_checks_at_f32_stereo() {
+    every_check::<f32>(ChannelMap::STEREO);
+}
+
+#[test]
+fn freeverb_passes_the_checks_at_f64_stereo() {
+    every_check::<f64>(ChannelMap::STEREO);
+}
+
+#[test]
+fn freeverb_passes_the_checks_in_blocks_of_one_frame_and_at_the_largest_block() {
+    for max in [1, 16, 17, 4096] {
+        let config = RenderConfig::new(
+            SampleRate::HZ_44100,
+            MaxBlock::new(Samples::new(max)).unwrap(),
+            RenderMode::Realtime,
+        );
+        let make = || moving::<f32>(ChannelMap::MONO);
+        writes_every_output_sample(make, SHAPE, config);
+        non_finite_input_does_not_latch(make, SHAPE, config);
+        silent_control_equals_cell(make, SHAPE, config);
+        output_does_not_depend_on_the_cut(make, SHAPE, config);
+    }
+}
+
+/// The bound on the difference of the f32 and f64 output over noise of amplitude 0.5 while the cells
+/// move: a few units in the last place of an `f32` at an output of about 1.
+const WIDTH_BOUND: f64 = 1e-4;
+
+#[test]
+fn the_two_widths_play_the_same_stream() {
+    f32_agrees_with_f64(
+        || moving::<f32>(ChannelMap::STEREO),
+        || moving::<f64>(ChannelMap::STEREO),
+        SHAPE,
+        RenderConfig::default(),
+        WIDTH_BOUND,
+    );
+}
+
+/// `loud` blocks of an impulse at the first frame, then `silent` blocks of silence.
+fn ring_script(loud: usize, silent: usize) -> Vec<Step> {
+    let mut script = vec![Step::new(BLOCK, Source::Impulse(0), Source::Silence); loud];
+    script.extend(vec![
+        Step::new(BLOCK, Source::Silence, Source::Silence);
+        silent
+    ]);
+    script
+}
+
+#[test]
+fn the_output_is_the_reverbs_until_the_ring_out_is_over_and_exact_zero_after_it() {
+    // Room 0 and damping 0 ring for under a second; the node is skipped some time after that and
+    // what it did not render is 120 dB under the impulse.
+    let (node, _) = reverb::<f64>(0.0, 0.0);
+    let silent = 3_000;
+    let rendered = render_honouring_idle(
+        Instance::new(node),
+        SHAPE,
+        RenderConfig::default(),
+        &ring_script(1, silent),
+    );
+    assert!(
+        rendered.skipped > 0 && rendered.skipped < silent,
+        "{} blocks skipped",
+        rendered.skipped
+    );
+    let heard: Vec<f64> = rendered.blocks.iter().flatten().copied().collect();
+    let first_skipped = heard.len() - rendered.skipped * BLOCK * 2;
+    assert!(heard[first_skipped..].iter().all(|y| y.to_bits() == 0));
+    let before = &heard[..first_skipped];
+    assert!(before.iter().any(|&y| y != 0.0));
+}
+
+#[test]
+fn a_ring_out_longer_than_the_silence_is_never_reported_as_idle() {
+    // A room of 1 rings for over 8 s; the silence is 4 s.
+    let (node, _) = reverb::<f64>(1.0, 0.0);
+    let rendered = render_honouring_idle(
+        Instance::new(node),
+        SHAPE,
+        RenderConfig::default(),
+        &ring_script(1, 3_000),
+    );
+    assert_eq!((rendered.skipped, rendered.reported), (0, 0));
+}
+
+#[test]
+fn a_freeverb_never_reports_idle_while_a_control_input_has_sound() {
+    for input in 0..5 {
+        let (node, _) = reverb::<f64>(0.0, 0.0);
+        let mut steps = ring_script(1, 0);
+        steps.extend(vec![
+            Step::new(BLOCK, Source::Silence, Source::Silence)
+                .with_control(input, Source::Noise(0.0001));
+            3_500
+        ]);
+        let rendered =
+            render_honouring_idle(Instance::new(node), SHAPE, RenderConfig::default(), &steps);
+        assert_eq!(
+            (rendered.skipped, rendered.reported),
+            (0, 0),
+            "control input {input}"
+        );
+    }
+}
+
+#[test]
+fn a_freeverb_never_reports_idle_while_its_input_has_sound() {
+    let (node, _) = reverb::<f64>(0.0, 0.0);
+    let all_loud = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); 3_500];
+    let rendered = render_honouring_idle(
+        Instance::new(node),
+        SHAPE,
+        RenderConfig::default(),
+        &all_loud,
+    );
+    assert_eq!((rendered.skipped, rendered.reported), (0, 0));
+}
+
+#[test]
+fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
+    let sound = |n| vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); n];
+    let silence = |n| vec![Step::new(BLOCK, Source::Silence, Source::Silence); n];
+    let mut steps = sound(3);
+    steps.extend(silence(3_000));
+    steps.extend(sound(3));
+    steps.extend(silence(3_000));
+    for map in [ChannelMap::STEREO, ChannelMap::MONO] {
+        let summary = idle_is_honest(
+            || {
+                let (node, controls) = Freeverb::<f32>::new(map);
+                controls.room.store(Mix::new(0.1).unwrap());
+                controls.damp.store(Mix::new(0.1).unwrap());
+                controls.pre_delay.store(Seconds::new(0.01));
+                Instance::new(node)
+            },
+            SHAPE,
+            RenderConfig::default(),
+            &steps,
+        );
+        assert!(
+            summary.skipped > 100,
+            "the reverb was skipped in {} blocks",
+            summary.skipped
+        );
+    }
+}
+
+#[test]
+fn a_pre_delay_written_while_the_reverb_is_skipped_is_heard_in_full_from_the_first_call_after_it() {
+    // The pre-delay is 0 while the reverb rings out and is skipped, 960 frames after block 3 400, and
+    // an impulse follows: the first sound is the comb's 1215 frames and the 960 after the impulse, not
+    // a pre-delay that glides up at an eighth of a frame per frame from 0.
+    let impulse = 64 * 3_501;
+    let mut steps = ring_script(1, 3_500);
+    steps.push(Step::new(
+        BLOCK,
+        Source::Impulse(impulse as u64),
+        Source::Silence,
+    ));
+    steps.extend(vec![
+        Step::new(BLOCK, Source::Silence, Source::Silence);
+        100
+    ]);
+    let (node, controls) = reverb::<f64>(0.0, 0.0);
+    let instance = Instance::new(node).with_tweak(move |block| {
+        if block == 3_400 {
+            controls.pre_delay.store(Seconds::new(960.0 / RATE));
+        }
+    });
+    let out = tutti_nodes_contract::played_unwired(instance, SHAPE, &steps);
+    let left = channel(&out, BLOCK, 2, 0);
+    let after = first_nonzero(&left[impulse..]);
+    assert_eq!(after, Some(1_215 + 960));
+}
+
+#[test]
+fn a_room_written_while_the_reverb_is_skipped_is_heard_from_the_first_call_after_it() {
+    // The room is 0 while the reverb rings out and is skipped, 1 after block 3_400, and an impulse
+    // follows: the response is the room 1's from its first frame, not a ramp from 0.
+    let steps = |impulse: bool| {
+        let mut script = ring_script(1, 3_500);
+        script.push(Step::new(
+            BLOCK,
+            if impulse {
+                Source::Impulse(64 * 3_501)
+            } else {
+                Source::Silence
+            },
+            Source::Silence,
+        ));
+        script.extend(vec![
+            Step::new(BLOCK, Source::Silence, Source::Silence);
+            200
+        ]);
+        script
+    };
+    let play = |room_after: f64| {
+        let (node, controls) = reverb::<f64>(0.0, 0.0);
+        let instance = Instance::new(node).with_tweak(move |block| {
+            if block == 3_400 {
+                controls.room.store(Mix::new(room_after).unwrap());
+            }
+        });
+        let out = tutti_nodes_contract::played_unwired(instance, SHAPE, &steps(true));
+        tutti_nodes_contract::channel(&out, BLOCK, 2, 0)
+    };
+    let (zero, one) = (play(0.0), play(1.0));
+    // The first sound after the second impulse is the shortest comb at either room; the second
+    // trip of that comb differs by the gain 0.7 against 0.98.
+    let at = 64 * 3_501 + 1_215;
+    near(zero[at], 0.015, 1e-8, "the first echo at room 0");
+    near(one[at], 0.015, 1e-8, "the first echo at room 1");
+    let second = at + 1_215;
+    near(
+        zero[second] / zero[at],
+        0.7,
+        0.2,
+        "the second echo at room 0",
+    );
+    near(
+        one[second] / one[at],
+        0.98,
+        0.2,
+        "the second echo at room 1",
+    );
+}
