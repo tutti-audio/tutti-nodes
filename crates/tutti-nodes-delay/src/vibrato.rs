@@ -16,28 +16,21 @@ use tutti_units::{Cents, Hz, Samples, Seconds, Tail};
 /// The longest delay the line holds, which no centre and depth of the controls' ranges pass.
 const LONGEST: DelayTime = DelayTime::new(Seconds::new(0.05)).unwrap();
 
-/// The largest centre: the line less the largest depth (the swing of 100 cents at the lowest
-/// rate, 19 ms), so that a sweep never reaches past the line.
+/// The largest centre: the line less a depth of 20 ms, which the swing of 100 cents holds down to
+/// a rate of about 0.5 Hz.
 const MAX_CENTRE: Seconds = Seconds::new(0.03);
-
-/// The smallest swing, which stands for none: the dsp refuses a swing of zero.
-const MIN_SWING: Cents = Cents::new(0.001);
 
 /// The largest swing.
 const MAX_SWING: Cents = Cents::new(100.0);
-
-/// The slowest rate: the dsp refuses a rate of zero, and a swing of 100 cents at a rate of 0.5 Hz
-/// is the depth the line holds.
-const MIN_RATE: Hz = Hz::new(0.5);
 
 /// The fastest rate.
 const MAX_RATE: Hz = Hz::new(20.0);
 
 /// The cells an app writes to move a [`Vibrato`]; clones share the cells.
 ///
-/// The centre is clamped to `0..=30` ms, the swing to `0.001..=100` cents and the rate to
-/// `0.5..=20` Hz, where the delay reads them, after the control input has moved them; a cell keeps
-/// what was written.
+/// The centre is clamped to `0..=30` ms, the swing to `0..=100` cents and the rate to `0..=20` Hz,
+/// where the delay reads them, after the control input has moved them; a cell keeps what was
+/// written.
 #[derive(Clone, Debug)]
 pub struct VibratoControls {
     /// The delay the sweep is centred on. A control input adds seconds.
@@ -77,9 +70,10 @@ pub struct VibratoControls {
 /// # Controls
 ///
 /// The line is built in `prepare` for 50 ms. The centre ranges over `0..=30` ms, the swing over
-/// `0.001..=100` cents (the dsp refuses a swing of zero, so the smallest stands for none) and the
-/// rate over `0.5..=20` Hz (the dsp refuses a rate of zero); the largest depth, a swing of 100
-/// cents at 0.5 Hz, is 19 ms, so the sweep stays inside the line.
+/// `0..=100` cents and the rate over `0..=20` Hz; a swing of zero or a rate of zero is a plain delay
+/// at the centre. The depth of a swing at a slow rate is large (100 cents at 0.5 Hz is 19 ms), and
+/// the dsp keeps the sweep inside the line, so under about 0.5 Hz a swing of 100 cents is less
+/// than it says.
 ///
 /// The delay is aimed at every frame that is a multiple of [`GRID`], counted from frame 0 of the
 /// graph's outputs, at the value each control has at that frame. The centre and the depth move
@@ -148,15 +142,13 @@ impl<F: Float> Vibrato<F> {
     }
 }
 
-/// The dsp sweep for the centre, the swing and the rate, in that order, or `None` when the dsp
-/// refuses them. The controls' ranges keep them inside what it takes, so it does not.
-fn aim(values: [f64; 3]) -> Option<Sweep> {
-    Sweep::vibrato(
+/// The dsp sweep for the centre, the swing and the rate, in that order.
+fn aim(values: [f64; 3]) -> Sweep {
+    Sweep::vibrato_clamped(
         Seconds::new(values[0]),
         Cents::new(values[1]),
         Hz::new(values[2]),
     )
-    .ok()
 }
 
 impl<F: Float> Node<F> for Vibrato<F> {
@@ -176,13 +168,13 @@ impl<F: Float> Node<F> for Vibrato<F> {
             &mut ports,
             self.swing.clone(),
             Offset::Linear,
-            MIN_SWING..=MAX_SWING,
+            Cents::new(0.0)..=MAX_SWING,
         );
         let rate = Control::declare(
             &mut ports,
             self.rate.clone(),
             Offset::Octaves,
-            MIN_RATE..=MAX_RATE,
+            Hz::new(0.0)..=MAX_RATE,
         );
         let out = ports.audio_output(self.map);
         let aimed = [centre.value(), swing.value(), rate.value()];
@@ -193,7 +185,7 @@ impl<F: Float> Node<F> for Vibrato<F> {
             Samples::new(GRID),
         )
         .with_interpolation(InterpolationMode::CubicHermite);
-        let delay = ModulatedDelay::new(&layout, &aim(aimed).unwrap_or_default());
+        let delay = ModulatedDelay::new(&layout, &aim(aimed));
         ports.set_latency(delay.latency());
         let processor = VibratoProcessor {
             delay,
@@ -240,10 +232,8 @@ impl<F: Float> Processor<F> for VibratoProcessor<F> {
                     // The calls that were skipped ran on silent control inputs: the sweep is at the
                     // cells' values, and its oscillator is the skipped frames on.
                     let rest = [self.centre.value(), self.swing.value(), self.rate.value()];
-                    if let Some(sweep) = aim(rest) {
-                        self.delay.retarget(&sweep);
-                        self.delay.jump_to_target();
-                    }
+                    self.delay.retarget(&aim(rest));
+                    self.delay.jump_to_target();
                     self.delay.advance(skipped);
                     self.aimed = Aimed::new(rest);
                 }
@@ -253,10 +243,8 @@ impl<F: Float> Processor<F> for VibratoProcessor<F> {
                         self.swing.at(&inputs, start),
                         self.rate.at(&inputs, start),
                     ];
-                    if self.aimed.moved(values)
-                        && let Some(sweep) = aim(values)
-                    {
-                        self.delay.retarget(&sweep);
+                    if self.aimed.moved(values) {
+                        self.delay.retarget(&aim(values));
                     }
                 }
                 run_range(&input, &mut output, cell.range, |block| {

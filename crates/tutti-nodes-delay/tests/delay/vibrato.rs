@@ -52,16 +52,22 @@ fn a_vibrato_reads_at_the_centre_plus_the_depth_of_its_swing_times_the_sine_of_t
 }
 
 #[test]
-fn a_swing_of_zero_reads_as_the_smallest_and_leaves_the_delay_at_the_centre() {
-    // The dsp refuses a swing of zero; the control keeps it at 0.001 cents, a depth under a
-    // thousandth of a frame at 5 Hz.
-    let (node, _) = vibrato::<f64>(20.0, Cents::new(0.0), 5.0);
-    let out = played_unwired(
-        node,
-        SHAPE,
-        &script(8, 64, Source::Impulse(37), Source::Silence),
-    );
-    near(out[37 + 20], 1.0, 1e-5, "the impulse at the centre");
+fn a_swing_of_zero_or_a_rate_of_zero_is_a_plain_delay_at_the_centre() {
+    for (swing, rate) in [(0.0, 5.0), (100.0, 0.0)] {
+        let (node, _) = vibrato::<f64>(20.0, Cents::new(swing), rate);
+        let out = played_unwired(
+            node,
+            SHAPE,
+            &script(8, 64, Source::Impulse(37), Source::Silence),
+        );
+        near(out[37 + 20], 1.0, 1e-12, "the impulse at the centre");
+        let elsewhere = out
+            .iter()
+            .enumerate()
+            .filter(|&(at, _)| at != 37 + 20)
+            .fold(0.0f64, |peak, (_, y)| peak.max(y.abs()));
+        assert!(elsewhere < 1e-12, "{swing} cents at {rate} Hz: {elsewhere}");
+    }
 }
 
 /// The output of a mono vibrato over noise with `controls` on its control inputs.
@@ -124,9 +130,9 @@ fn a_rate_outside_its_range_reads_as_the_nearest_end() {
         "above 20 Hz",
     );
     same(
-        &modulated(20.0, 50.0, 0.1, &[]),
-        &modulated(20.0, 50.0, 0.5, &[]),
-        "below 0.5 Hz",
+        &modulated(20.0, 50.0, -3.0, &[]),
+        &modulated(20.0, 50.0, 0.0, &[]),
+        "below 0 Hz",
     );
 }
 
