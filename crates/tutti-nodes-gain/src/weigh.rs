@@ -1,0 +1,47 @@
+//! The weighted sum every node of the crate writes: each output sample is the sum over the inputs
+//! of the input sample times that input's gain at the frame.
+
+use core::ops::Range;
+use tutti_buffers::{Float, Planes, PlanesMut};
+use tutti_dsp_interpolation::RampBlock;
+
+/// The frames between two points at which a node aims its gains at its controls, and the steps of
+/// the ramp each aim takes.
+pub const GRID: usize = 16;
+
+/// Writes +0.0 to the frames `range` of every channel of `output`, the start of a sum.
+pub(crate) fn clear<F: Float>(output: &mut PlanesMut<'_, F>, range: Range<usize>) {
+    output.slice_mut(range).silence();
+}
+
+/// Adds `input` times `gain` to the frames `range` of `output`, channel by channel: frame `f` of
+/// `range` takes the gain at frame `f - range.start` of `gain`. A channel `input` lacks adds
+/// nothing.
+///
+/// The gain is a constant multiply once the ramp has arrived, and a read per frame while it moves.
+pub(crate) fn accumulate<F: Float>(
+    output: &mut PlanesMut<'_, F>,
+    input: &Planes<'_, F>,
+    range: Range<usize>,
+    gain: &RampBlock<f64>,
+) {
+    let moving = gain.blended().get();
+    let steady = F::from_design(gain.target());
+    for channel in 0..output.channels().count() {
+        let Some(source) = input.get_plane(channel) else {
+            continue;
+        };
+        let (source, sink) = (
+            &source[range.clone()],
+            &mut output.plane_mut(channel)[range.clone()],
+        );
+        for (frame, (sink, &sample)) in sink.iter_mut().zip(source).enumerate() {
+            let gain = if frame < moving {
+                F::from_design(gain.at(frame))
+            } else {
+                steady
+            };
+            *sink += sample * gain;
+        }
+    }
+}

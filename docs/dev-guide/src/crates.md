@@ -6,7 +6,9 @@
 | 0 | `tutti-nodes-idle` | none (`no_std`) |
 | 1 | `tutti-nodes-filter` | `-control`, `-idle` |
 | 1 | `tutti-nodes-oscillator` | `-control` |
+| 1 | `tutti-nodes-gain` | `-control`, `-idle` |
 | 1 | `tutti-nodes-dynamics` | `-control`, `-idle` |
+| 1 | `tutti-nodes-delay` | `-control`, `-idle` |
 | | `tutti-nodes-contract` (`testing/`, never published) | none; dev-dependency of every node crate |
 
 A node crate holds adapters. It owns the cells of its controls, reads its ports through `Io`, calls a runner of tutti-dsp

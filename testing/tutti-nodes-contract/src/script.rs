@@ -95,8 +95,9 @@ pub struct Step {
     pub controls: [Source; MAX_CONTROLS],
 }
 
-/// The most signal inputs a step names: the signal and the key of a side-chain compressor.
-pub const MAX_SIGNALS: usize = 2;
+/// The most signal inputs a step names: the signal and the key of a side-chain compressor, and the
+/// four inputs of a mix.
+pub const MAX_SIGNALS: usize = 4;
 
 /// The most control inputs a step names: the thirty-one bands of a third-octave graphic equalizer.
 pub const MAX_CONTROLS: usize = 31;

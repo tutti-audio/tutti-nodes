@@ -1,6 +1,7 @@
 //! The control inputs: an offset in the control's own unit, added to the cell.
 
-use crate::support::{RATE, SHAPE, amplitude, filter, samples, script};
+use crate::measure::{amplitude, near};
+use crate::support::{RATE, SHAPE, filter, samples, script};
 use tutti_buffers::ChannelMap;
 use tutti_buffers::{Block, ChannelCount, Planes, PlanesMut};
 use tutti_dsp_section::{Filter, Svf as Design, SvfCoefficients};
@@ -10,13 +11,6 @@ use tutti_nodes_filter::{MIN_CUTOFF, Response, Svf};
 use tutti_units::{Hz, Q, SampleRate, Samples};
 
 const BUTTERWORTH: f64 = std::f64::consts::FRAC_1_SQRT_2;
-
-fn near(got: f64, want: f64, bound: f64, what: &str) {
-    assert!(
-        (got - want).abs() <= bound,
-        "{what}: got {got}, want {want} within {bound}"
-    );
-}
 
 /// The low-pass of cutoff cell `cutoff` and resonance cell `resonance`, with `cutoff_in` and
 /// `resonance_in` on its control inputs, over `blocks` blocks of 480 frames of `signal`.

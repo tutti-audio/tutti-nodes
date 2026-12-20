@@ -1,0 +1,417 @@
+//! The chorus and the flanger: where a swept delay reads, the controls and their ranges, the
+//! checks every node passes and the dsp swept delay as the oracle of the grid.
+
+use crate::support::{
+    RATE, channel, loudest, near, played, played_unwired, same_after, script, seconds,
+};
+use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, MaxBlock, Planes, PlanesMut};
+use tutti_dsp_delay_line::{DelayTime, InterpolationMode};
+use tutti_dsp_time_varying_delay::{ModulatedDelay, ModulatedDelayLayout, Sweep};
+use tutti_graph_node::{Node, RenderConfig, RenderMode};
+use tutti_nodes_contract::{
+    Instance, Shape, Source, Step, f32_agrees_with_f64, non_finite_input_does_not_latch,
+    output_does_not_depend_on_the_cut, process_does_not_allocate, render_honouring_idle,
+    silent_control_equals_cell, writes_every_output_sample,
+};
+use tutti_nodes_delay::{SweptDelay, SweptDelayControls};
+use tutti_units::{Feedback, Hz, Phase, SampleRate, Samples, Seconds};
+
+/// One signal input and the centre, depth, rate and feedback control inputs.
+const SHAPE: Shape = Shape {
+    signals: 1,
+    controls: 4,
+};
+
+/// The sweep of `centre` and `depth` frames at `rate` Hz and `feedback`.
+fn sweep(centre: f64, depth: f64, rate: f64, feedback: f64) -> Sweep {
+    Sweep {
+        centre: seconds(centre),
+        depth: seconds(depth),
+        rate: Hz::new(rate),
+        feedback: Feedback::new(feedback).unwrap(),
+    }
+}
+
+/// A swept delay of a line of 10 ms (480 frames), its channels `spread` cycles apart.
+fn swept<F: Float>(
+    map: ChannelMap,
+    sweep: Sweep,
+    spread: f64,
+) -> (SweptDelay<F>, SweptDelayControls) {
+    SweptDelay::new(
+        map,
+        DelayTime::new(Seconds::new(0.01)).unwrap(),
+        sweep,
+        Phase::new(spread).unwrap(),
+    )
+}
+
+/// The output of a mono swept delay of `sweep` over `blocks` blocks of `block` frames of `signal`.
+fn mono(sweep: Sweep, signal: Source, block: usize, blocks: usize) -> Vec<f64> {
+    let (node, _) = swept::<f64>(ChannelMap::MONO, sweep, 0.0);
+    played_unwired(node, SHAPE, &script(blocks, block, signal, Source::Silence))
+}
+
+#[test]
+fn a_swept_delay_reads_at_the_centre_plus_the_depth_times_the_sine_of_the_frame() {
+    // A line of 20 frames swept by 8 frames at 20 Hz, a period of 2400 frames: the sine is +1 at
+    // frame 600 and -1 at frame 1800, so the delay is 28 and 12 frames there. An impulse that
+    // enters at 600 - 28 leaves at frame 600, and one that enters at 1800 - 12 leaves at frame 1800.
+    let at = |enters: u64| {
+        mono(
+            sweep(20.0, 8.0, 20.0, 0.0),
+            Source::Impulse(enters),
+            400,
+            12,
+        )
+    };
+    near(
+        at(600 - 28)[600],
+        1.0,
+        1e-9,
+        "the impulse at the crest of the sweep",
+    );
+    near(
+        at(1_800 - 12)[1_800],
+        1.0,
+        1e-9,
+        "the impulse at the trough of the sweep",
+    );
+}
+
+#[test]
+fn the_second_channel_of_a_quarter_cycle_spread_is_a_quarter_cycle_ahead() {
+    // Channel 1 sweeps `20 + 8 sin(2 pi (20 n / 48000 + 1 / 4))`, a cosine: the trough is at frame
+    // 1200, where the delay is 12 frames. An impulse that enters at 1200 - 12 leaves channel 1 at
+    // 1200.
+    let (node, _) = swept::<f64>(ChannelMap::STEREO, sweep(20.0, 8.0, 20.0, 0.0), 0.25);
+    let out = played_unwired(
+        node,
+        SHAPE,
+        &script(12, 400, Source::Impulse(1_200 - 12), Source::Silence),
+    );
+    near(
+        channel(&out, 400, 2, 1)[1_200],
+        1.0,
+        1e-9,
+        "channel 1 at its trough",
+    );
+}
+
+#[test]
+fn echo_k_of_a_swept_delay_has_amplitude_feedback_to_the_k() {
+    let out = mono(sweep(100.0, 0.0, 1.0, 0.5), Source::Impulse(0), 64, 16);
+    for k in 0..8 {
+        near(
+            out[(k + 1) * 100],
+            0.5f64.powi(k as i32),
+            1e-9,
+            &format!("echo {k}"),
+        );
+    }
+}
+
+#[test]
+fn the_line_is_the_longest_the_node_was_built_with() {
+    // A centre of one second, past the line of every swept delay, reads as its end.
+    let leaves = |node: SweptDelay<f64>| {
+        let out = played_unwired(
+            node,
+            SHAPE,
+            &script(100, 64, Source::Impulse(0), Source::Silence),
+        );
+        loudest(&out)
+    };
+    let (chorus, controls) = SweptDelay::<f64>::chorus(ChannelMap::MONO);
+    controls.centre.store(Seconds::new(1.0));
+    controls.depth.store(Seconds::ZERO);
+    assert_eq!(leaves(chorus), 2_400, "a chorus holds 50 ms");
+    let (flanger, controls) = SweptDelay::<f64>::flanger(ChannelMap::MONO);
+    controls.centre.store(Seconds::new(1.0));
+    controls.depth.store(Seconds::ZERO);
+    assert_eq!(leaves(flanger), 480, "a flanger holds 10 ms");
+}
+
+#[test]
+fn the_chorus_and_the_flanger_start_at_the_dsp_presets() {
+    for (node, preset) in [
+        (SweptDelay::<f32>::chorus(ChannelMap::MONO), Sweep::CHORUS),
+        (SweptDelay::<f32>::flanger(ChannelMap::MONO), Sweep::FLANGER),
+    ] {
+        let (_, controls) = node;
+        assert_eq!(controls.centre.load(), preset.centre);
+        assert_eq!(controls.depth.load(), preset.depth);
+        assert_eq!(controls.rate.load(), preset.rate);
+        assert_eq!(controls.feedback.load(), preset.feedback);
+    }
+}
+
+/// The output of a mono swept delay at `base` over noise with `step` of its control inputs.
+fn modulated(base: Sweep, controls: &[(usize, Source)]) -> Vec<f64> {
+    let (node, _) = swept::<f64>(ChannelMap::MONO, base, 0.0);
+    let mut step = Step::new(480, Source::Noise(0.5), Source::Silence);
+    for &(input, source) in controls {
+        step = step.with_control(input, source);
+    }
+    played_unwired(node, SHAPE, &vec![step; 24])
+}
+
+#[test]
+fn each_control_input_gives_the_output_of_the_cell_at_the_moved_value() {
+    // After the delay has glided and the loop has died away the stream is that of the cell at the
+    // summed value: centre and depth add seconds, the rate adds octaves, the feedback adds.
+    let base = sweep(20.0, 4.0, 5.0, 0.2);
+    let cases: [(&str, usize, Source, Sweep); 4] = [
+        (
+            "centre",
+            0,
+            Source::Constant(10.0 / RATE),
+            sweep(30.0, 4.0, 5.0, 0.2),
+        ),
+        (
+            "depth",
+            1,
+            Source::Constant(4.0 / RATE),
+            sweep(20.0, 8.0, 5.0, 0.2),
+        ),
+        (
+            "rate",
+            2,
+            Source::Constant(1.0),
+            sweep(20.0, 4.0, 10.0, 0.2),
+        ),
+        (
+            "feedback",
+            3,
+            Source::Constant(0.3),
+            sweep(20.0, 4.0, 5.0, 0.5),
+        ),
+    ];
+    for (name, input, offset, moved) in cases {
+        let by_input = modulated(base, &[(input, offset)]);
+        let by_cell = modulated(moved, &[]);
+        same_after(&by_input, &by_cell, 8_000, 1e-9, name);
+    }
+}
+
+#[test]
+fn a_nan_or_infinite_control_input_moves_nothing() {
+    let base = sweep(20.0, 8.0, 20.0, 0.4);
+    let plain = modulated(base, &[]);
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let bent: Vec<_> = (0..4)
+            .map(|input| modulated(base, &[(input, Source::Constant(bad))]))
+            .collect();
+        for (input, bent) in bent.iter().enumerate() {
+            let at = plain
+                .iter()
+                .zip(bent)
+                .position(|(a, b)| a.to_bits() != b.to_bits());
+            assert_eq!(at, None, "{bad} on input {input}");
+        }
+    }
+}
+
+#[test]
+fn a_centre_written_to_the_cell_moves_the_delay_from_the_next_block() {
+    // The cell moves from 100 to 200 frames at block 32 of 64 frames; the glide of 100 frames takes
+    // 800, so an impulse long after it leaves 200 frames later.
+    let (node, controls) = swept::<f64>(ChannelMap::MONO, sweep(100.0, 0.0, 1.0, 0.0), 0.0);
+    let instance = Instance::new(node).with_tweak(move |block| {
+        if block == 32 {
+            controls.centre.store(seconds(200.0));
+        }
+    });
+    let out = played(
+        instance,
+        SHAPE,
+        &script(96, 64, Source::Impulse(5_000), Source::Silence),
+    );
+    near(out[5_200], 1.0, 1e-9, "the impulse at the written centre");
+}
+
+#[test]
+fn the_sweep_is_aimed_at_the_frames_that_are_multiples_of_16_at_the_value_of_the_first_frame() {
+    // The depth input steps from 0 to 1 s at frame 40, which the depth control keeps at the line (480
+    // frames), inside the stretch 32..48 whose first frame still reads 0: the swept delay moves to
+    // its depth at frame 48.
+    let signal = Source::Noise(0.5);
+    let base = sweep(10.0, 0.0, 20.0, 0.3);
+    let step = Step::new(128, signal, Source::Silence).with_control(1, Source::Step(40));
+    let (node, _) = swept::<f64>(ChannelMap::MONO, base, 0.0);
+    let got = played_unwired(node, SHAPE, &[step]);
+
+    let layout = ModulatedDelayLayout::new(
+        ChannelCount::MONO,
+        SampleRate::HZ_48000,
+        DelayTime::new(Seconds::new(0.01)).unwrap(),
+        Samples::new(16),
+    )
+    .with_interpolation(InterpolationMode::CubicHermite);
+    let mut bare = ModulatedDelay::<f64>::new(&layout, &base);
+    let input: Vec<f64> = (0..128).map(|n| signal.at(0, 0, n)).collect();
+    let mut want = vec![0.0; 128];
+    for (range, depth) in [(0..48, 0.0), (48..128, 0.01)] {
+        bare.retarget(&Sweep {
+            depth: Seconds::new(depth),
+            ..base
+        });
+        let mut block = Block::new(
+            Planes::new(&input[range.clone()], ChannelCount::MONO).unwrap(),
+            PlanesMut::new(&mut want[range], ChannelCount::MONO).unwrap(),
+        )
+        .unwrap();
+        bare.process(&mut block).unwrap();
+    }
+    assert_eq!(
+        got.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+        want.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+    );
+}
+
+#[test]
+fn the_ports_are_the_signal_then_the_four_control_inputs_then_the_output() {
+    let (mut node, _) = SweptDelay::<f32>::chorus(ChannelMap::STEREO);
+    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let maps: Vec<_> = declaration
+        .audio_inputs()
+        .iter()
+        .map(|(_, map)| *map)
+        .collect();
+    assert_eq!(
+        maps,
+        [
+            ChannelMap::STEREO,
+            ChannelMap::MONO,
+            ChannelMap::MONO,
+            ChannelMap::MONO,
+            ChannelMap::MONO
+        ]
+    );
+    let outputs: Vec<_> = declaration
+        .audio_outputs()
+        .iter()
+        .map(|(_, map)| *map)
+        .collect();
+    assert_eq!(outputs, [ChannelMap::STEREO]);
+    assert_eq!(declaration.latency(), tutti_units::Latency::ZERO);
+}
+
+/// A swept delay whose cells move before every block, so a check also covers cells that change, in
+/// blocks where the control inputs are silent and where they are not.
+fn moving<F: Float>(map: ChannelMap) -> Instance<F> {
+    let (node, controls) = SweptDelay::<F>::chorus(map);
+    Instance::new(node).with_tweak(move |block| {
+        controls
+            .centre
+            .store(Seconds::new(0.002 * (1 + block % 7) as f64));
+        controls
+            .depth
+            .store(Seconds::new(0.0005 * (block % 5) as f64));
+        controls.rate.store(Hz::new(0.5 + (block % 4) as f64));
+        controls
+            .feedback
+            .store(Feedback::new(0.1 * (block % 6) as f64).unwrap());
+    })
+}
+
+fn every_check<F: Float>(map: ChannelMap) {
+    let config = RenderConfig::default();
+    let make = || moving::<F>(map);
+    writes_every_output_sample(make, SHAPE, config);
+    non_finite_input_does_not_latch(make, SHAPE, config);
+    silent_control_equals_cell(make, SHAPE, config);
+    output_does_not_depend_on_the_cut(make, SHAPE, config);
+    process_does_not_allocate(make, SHAPE, config);
+}
+
+#[test]
+fn the_swept_delay_passes_the_checks_at_f32_mono() {
+    every_check::<f32>(ChannelMap::MONO);
+}
+
+#[test]
+fn the_swept_delay_passes_the_checks_at_f64_mono() {
+    every_check::<f64>(ChannelMap::MONO);
+}
+
+#[test]
+fn the_swept_delay_passes_the_checks_at_f32_stereo() {
+    every_check::<f32>(ChannelMap::STEREO);
+}
+
+#[test]
+fn the_swept_delay_passes_the_checks_at_f64_stereo() {
+    every_check::<f64>(ChannelMap::STEREO);
+}
+
+#[test]
+fn the_swept_delay_passes_the_checks_in_blocks_of_one_frame_and_at_the_largest_block() {
+    for max in [1, 16, 17, 4096] {
+        let config = RenderConfig::new(
+            SampleRate::HZ_44100,
+            MaxBlock::new(Samples::new(max)).unwrap(),
+            RenderMode::Realtime,
+        );
+        let make = || moving::<f32>(ChannelMap::MONO);
+        writes_every_output_sample(make, SHAPE, config);
+        non_finite_input_does_not_latch(make, SHAPE, config);
+        silent_control_equals_cell(make, SHAPE, config);
+        output_does_not_depend_on_the_cut(make, SHAPE, config);
+    }
+}
+
+/// The bound on the difference of the f32 and f64 output over noise of amplitude 0.5 with the
+/// feedback at most 0.5 while the cells move.
+const WIDTH_BOUND: f64 = 1e-5;
+
+#[test]
+fn the_two_widths_play_the_same_swept_stream() {
+    f32_agrees_with_f64(
+        || moving::<f32>(ChannelMap::STEREO),
+        || moving::<f64>(ChannelMap::STEREO),
+        SHAPE,
+        RenderConfig::default(),
+        WIDTH_BOUND,
+    );
+}
+
+#[test]
+fn a_swept_delay_never_reports_idle_however_long_the_silence() {
+    // The oscillator's phase runs with the frames and the dsp cannot move it, so a skipped node
+    // would be behind: the node never reports.
+    let (node, _) = swept::<f64>(ChannelMap::MONO, sweep(20.0, 8.0, 1.0, 0.0), 0.0);
+    let mut steps = script(1, 64, Source::Impulse(0), Source::Silence);
+    steps.extend(script(400, 64, Source::Silence, Source::Silence));
+    let rendered =
+        render_honouring_idle(Instance::new(node), SHAPE, RenderConfig::default(), &steps);
+    assert_eq!((rendered.skipped, rendered.reported), (0, 0));
+}
+
+#[test]
+fn a_rate_above_the_highest_reads_as_the_highest() {
+    // The rate ranges over 0..=20 Hz: a cell of 100 Hz sweeps as one of 20 Hz.
+    let fast = modulated(sweep(20.0, 8.0, 100.0, 0.4), &[]);
+    let highest = modulated(sweep(20.0, 8.0, 20.0, 0.4), &[]);
+    assert!(
+        fast.iter()
+            .zip(&highest)
+            .all(|(a, b)| a.to_bits() == b.to_bits()),
+        "the two streams differ"
+    );
+}
+
+#[test]
+fn a_delay_between_two_frames_is_read_with_a_cubic_hermite_spline() {
+    // A delay of 20.5 frames with no sweep reads at the middle of a cell, where the Catmull-Rom
+    // weights of the four frames around it are -1/16, 9/16, 9/16 and -1/16.
+    let out = mono(sweep(20.5, 0.0, 1.0, 0.0), Source::Impulse(0), 64, 2);
+    for (n, want) in [
+        (19, -1.0 / 16.0),
+        (20, 9.0 / 16.0),
+        (21, 9.0 / 16.0),
+        (22, -1.0 / 16.0),
+    ] {
+        near(out[n], want, 1e-9, &format!("frame {n}"));
+    }
+}

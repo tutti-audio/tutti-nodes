@@ -13,12 +13,31 @@ a node; each is a change to the crate named.
   cells' values (`Idle::resumed`), which is what the skipped calls would have done if they were longer than the ramp. A ramp
   longer than the stretch of silence before the sound (the compressor's makeup ramp of 5 ms, against a skip of one block) has
   not finished in a node that was called through the silence, so the two differ for a cell written shortly before the
-  sound. The contract moves the compressor's makeup only in the checks that do not skip.
+  sound; a fade is the same case with its own length. The contract moves the compressor's makeup only in the checks that do not skip.
 - **`Source::Constant(f64::INFINITY)` through `Real::from_design` becomes `f64::MAX`**, which is documented but easy to
   miss when a test feeds a non-finite block (`Float::from_f32` keeps an infinity).
 
+## Transport
+
+- **A delay cannot follow a tempo.** `Delay` and its `DelaySync::Synced` take a tempo, and a node has no transport to read
+  at `output_frame` yet (where the snapshot type lives is undecided). `FeedbackDelay` offers the time in seconds
+  only and leaves `DelaySync::Synced` and `NoteTimes` out until the transport exists.
+
 ## tutti-dsp
 
+- **The delay's tail is to 60 dB only.** `Delay::tail` takes no floor (it is to `TAIL_FLOOR`, 60 dB down), where `Filter::tail`
+  and `Dynamics::tail` take one. `FeedbackDelay` stretches it to `Idle::FLOOR` by the ratio of the two depths (twice), which is
+  exact for the trips of a loop and never short; a `Delay::tail(floor)` would remove the factor.
+- **A swept delay and a phaser cannot be told where their oscillator is.** `ModulatedDelay` and `Phaser` own their `Lfo`s and
+  expose no `locate` or `skip(frames)`, so a node that was skipped while idle would have its oscillator behind the frames. The
+  chorus, the flanger, the vibrato and the phaser therefore never report idle (and have no tail to report); a way to move the
+  phase to the frame the node is called at would let them report once the tail is out.
+- **`Delay::process` takes a per-frame time and feedback, and `ModulatedDelay` takes none.** `FeedbackDelay` aims both on the
+  grid and lets the dsp's ramps carry them (the time at `DELAY_SLEW`), because a signal frame is not ramped and a time that
+  jumped with the cell would click; the signal path of `DelaySignals` is therefore not used, and a flanger swept by a control
+  input moves at the dsp's slew and not at audio rate.
+- **`Sweep::vibrato` has no clamped form.** It refuses a swing or a rate of zero, so the vibrato's controls stop at 0.001 cents
+  and 0.5 Hz instead of at zero, and the node keeps the previous sweep when the dsp refuses (which its ranges rule out).
 - **The clamped constructors are missing for the other dynamics.** `Svf`, `CompressorCurve`, `Dynamics::retarget_clamped`
   and `clamped_ballistics` have them, so the filter and the compressor carry no error branch; `Gate`, `Leveller` and
   `Limiter` still return a `Result` from their controls, and a node over them would carry the branch (or a refusal that
@@ -49,10 +68,14 @@ a node; each is a change to the crate named.
 - **A `Param<Drive>` has no range.** `Drive` is any float; the filter crate limits its drive controls to 0 up to
   `MAX_DRIVE` (16), which the dsp does not state.
 
+- **`FadeLaw` has no form for a position.** `FadeLaw::gains` is the pair of gains at frame `k` of an `n`-frame fade, at the
+  position `(k + 1) / (n + 1)`, so it never gives the two ends. The crossfade reads it as a fade of 1023 frames, at the
+  position rounded to a multiple of 1/1024, and gives the ends itself (the first signal alone at 0, the second alone at 1).
+  A `FadeLaw::gains_at(position)` over `Normalized` would drop the rounding and the two special cases.
+
 ## tutti-nodes-idle
 
 - **`Idle::rest` follows the tail it is given at each call, so a tail that grows after a report flips the node back.** The
   runner of the filter crate sets the tail only in the calls that do not follow a report, so a node that has reported stays
   idle through the silent calls after it; a node that sets it at every call (the compressor does) can be woken by a cell that
   lengthens the tail. Latching the report in `Idle` (`set_tail` ignored while `reported`) would give every node the rule.
-

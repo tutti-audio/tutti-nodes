@@ -1,0 +1,51 @@
+# tutti-nodes-delay
+
+Delay nodes for the tutti graph: a feedback delay, a chorus, a flanger, a vibrato and a phaser.
+
+`FeedbackDelay<F>` is the feedback delay of `tutti-dsp-delay-line` as a node, of a width (a `ChannelMap`) and a longest delay chosen when it is built. It has two controls, the time (`Param<Seconds>`) and the feedback (`Param<Feedback>`), each a cell the app writes through `FeedbackDelayControls` and a mono control input that the node always declares; the value on the input is added to the cell (seconds for the time, linear for the feedback, as `tutti-nodes-control` defines), and an unwired input adds nothing.
+
+The ports are, in this order: the signal input, the time control input, the feedback control input, and the signal output. The output is the delayed signal alone; the blend with the dry input is the graph's mix.
+
+```rust
+use tutti_buffers::ChannelMap;
+use tutti_dsp_delay_line::DelayTime;
+use tutti_graph_node::{Node, RenderConfig};
+use tutti_nodes_delay::FeedbackDelay;
+use tutti_units::{Feedback, Seconds};
+
+let (mut delay, controls) = FeedbackDelay::<f32>::new(
+    ChannelMap::STEREO,
+    DelayTime::new(Seconds::new(2.0)).unwrap(),
+    Seconds::new(0.25),
+    Feedback::new(0.5).unwrap(),
+);
+// An app moves the time through the cell, from any thread.
+controls.time.store(Seconds::new(0.5));
+
+let (declaration, _processor) = delay.prepare(&RenderConfig::default())?;
+assert_eq!(declaration.audio_inputs().len(), 3);
+assert_eq!(declaration.audio_outputs().len(), 1);
+# Ok::<(), tutti_graph_node::PrepareError>(())
+```
+
+The line is allocated in `prepare` for the longest time the time control allows, the `max_delay` of the constructor (at most 10 s). The time is in seconds: a time that follows a tempo needs the transport, which a node does not read yet.
+
+`SweptDelay<F>` is `tutti-dsp-time-varying-delay`'s `ModulatedDelay` as a node: a delay line read at a delay an oscillator sweeps, built as a `chorus` (a 50 ms line swept around 10 ms), a `flanger` (a 10 ms line swept around 1 ms) or from any `Sweep`. Its controls are the centre, the depth, the rate and the feedback. `Vibrato<F>` is the same line with no feedback and a swing in cents in place of the depth, so that its pitch swings by that much: its controls are the centre, the swing and the rate. Their ports are the signal input, the control inputs in the order named, and the signal output. `Phaser<F>` is the chain of swept all-pass sections of the same dsp crate, of a number of stages and a `SweepRange` chosen when it is built, with a rate, a depth and a feedback control; its notches sit where the chain's phase passes an odd multiple of a half turn. None of the three reports idle: the oscillator's phase runs with the frames and the dsp cannot move it.
+
+```rust
+use tutti_buffers::ChannelMap;
+use tutti_graph_node::{Node, RenderConfig};
+use tutti_nodes_delay::SweptDelay;
+use tutti_units::Hz;
+
+let (mut chorus, controls) = SweptDelay::<f32>::chorus(ChannelMap::STEREO);
+controls.rate.store(Hz::new(0.8));
+
+let (declaration, _processor) = chorus.prepare(&RenderConfig::default())?;
+assert_eq!(declaration.audio_inputs().len(), 5);
+# Ok::<(), tutti_graph_node::PrepareError>(())
+```
+
+The centre and the depth move at no more than an eighth of a frame of delay per frame, because a delay that moves bends the pitch it reads; the oscillator itself is the effect and is not limited.
+
+The crate adapts algorithms to the node interface and holds no algorithm of its own.
