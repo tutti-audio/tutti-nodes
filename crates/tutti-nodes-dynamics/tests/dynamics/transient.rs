@@ -1,0 +1,269 @@
+//! The transient shaper: the gain of the onset and of the decay at a stated frame, the control
+//! inputs and idle.
+
+use crate::support::{
+    BLOCK, amplitude, blocks, db, every_check, honest, idle_of, idle_script, near, played,
+    widths_agree,
+};
+use tutti_buffers::{ChannelMap, Float};
+use tutti_graph_node::{Node, RenderConfig};
+use tutti_nodes_contract::{Instance, Shape, Source, Step};
+use tutti_nodes_dynamics::{TransientControls, TransientShaper, TransientTime, TransientTimes};
+use tutti_units::{Db, Seconds};
+
+const SHAPE: Shape = Shape {
+    signals: 1,
+    controls: 2,
+};
+
+/// The envelopes of 1 ms (48 frames) and 30 ms (1440 frames).
+fn times() -> TransientTimes {
+    TransientTimes::default()
+}
+
+fn shaper<F: Float>(attack: f64, sustain: f64) -> (TransientShaper<F>, TransientControls) {
+    let (node, controls) = TransientShaper::new(ChannelMap::MONO, times());
+    controls.attack.store(Db::new(attack));
+    controls.sustain.store(Db::new(sustain));
+    (node, controls)
+}
+
+fn moving<F: Float>(map: ChannelMap) -> Instance<F> {
+    let (node, controls) = TransientShaper::<F>::new(map, times());
+    Instance::new(node).with_tweak(move |block| {
+        controls
+            .attack
+            .store(Db::new(6.0 * (block % 5) as f64 - 12.0));
+        controls
+            .sustain
+            .store(Db::new(6.0 * (block % 4) as f64 - 9.0));
+    })
+}
+
+#[test]
+fn the_transient_shaper_passes_the_checks() {
+    every_check::<f32>(|| moving(ChannelMap::MONO), SHAPE);
+    every_check::<f64>(|| moving(ChannelMap::STEREO), SHAPE);
+}
+
+#[test]
+fn the_two_widths_play_the_same_stream() {
+    widths_agree(
+        || moving::<f32>(ChannelMap::STEREO),
+        || moving::<f64>(ChannelMap::STEREO),
+        SHAPE,
+        1e-4,
+    );
+}
+
+/// The fast and the slow envelope of a constant 1 after `n` frames of it, from rest.
+fn rising(n: usize) -> (f64, f64) {
+    (
+        1.0 - (-(n as f64) / 48.0).exp(),
+        1.0 - (-(n as f64) / 1440.0).exp(),
+    )
+}
+
+#[test]
+fn the_onset_of_a_constant_is_lifted_by_the_attack_times_one_less_the_ratio_of_the_envelopes() {
+    // A constant 1 from frame 0, an attack of 12 dB and a sustain of 6 dB that does not act while the
+    // fast envelope is over the slow one. After 48 frames (the fast time) the fast envelope is
+    // 1 - 1/e and the slow one 1 - e^(-1/30): the gain is 12 (1 - s / f) dB.
+    let script = blocks(1, Step::new(480, Source::Constant(1.0), Source::Silence));
+    let out = played(shaper::<f64>(12.0, 6.0).0, SHAPE, &script);
+    for n in [1, 10, 48, 200] {
+        let (fast, slow) = rising(n);
+        let want = amplitude(12.0 * (1.0 - slow / fast));
+        near(
+            out[n - 1],
+            want,
+            1e-9,
+            &format!("the gain at frame {}", n - 1),
+        );
+    }
+}
+
+#[test]
+fn a_negative_attack_cuts_the_onset() {
+    let script = blocks(1, Step::new(480, Source::Constant(1.0), Source::Silence));
+    let out = played(shaper::<f64>(-12.0, 0.0).0, SHAPE, &script);
+    let (fast, slow) = rising(48);
+    near(
+        out[47],
+        amplitude(-12.0 * (1.0 - slow / fast)),
+        1e-9,
+        "a cut onset",
+    );
+}
+
+#[test]
+fn a_steady_level_is_not_changed() {
+    let script = blocks(80, Step::new(480, Source::Constant(0.5), Source::Silence));
+    let out = played(shaper::<f64>(12.0, -12.0).0, SHAPE, &script);
+    near(*out.last().unwrap(), 0.5, 1e-4, "a steady level");
+}
+
+#[test]
+fn the_decay_of_a_fall_is_moved_by_the_sustain_times_one_less_the_ratio_of_the_envelopes() {
+    // A constant 1 for 80 blocks, then a constant 0.1: the fast envelope falls to 0.1 faster than the
+    // slow one, which is over it, and the gain is sustain * (1 - f / s) dB.
+    let loud = Step::new(480, Source::Constant(1.0), Source::Silence);
+    let quiet = Step::new(480, Source::Constant(0.1), Source::Silence);
+    let mut script = blocks(80, loud);
+    script.extend(blocks(1, quiet));
+    let out = played(shaper::<f64>(6.0, -12.0).0, SHAPE, &script);
+    let from = 80 * 480;
+    for n in [1, 10, 48, 200] {
+        // The levels at rest are 1 for the gap, so the two envelopes fall to 0.1 from near 1.
+        let fall = |tau: f64| 0.1 + 0.9 * (-(n as f64) / tau).exp();
+        let (fast, slow) = (fall(48.0), fall(1440.0));
+        let want = 0.1 * amplitude(-12.0 * (1.0 - fast / slow));
+        near(
+            out[from + n - 1],
+            want,
+            2e-4,
+            &format!("the gain {n} frames into the fall"),
+        );
+    }
+}
+
+#[test]
+fn the_amount_is_the_most_the_gain_adds() {
+    // The gain at any frame of a rising constant is under the attack: the output is under 1 plus it.
+    let script = blocks(1, Step::new(480, Source::Constant(1.0), Source::Silence));
+    let out = played(shaper::<f64>(12.0, 0.0).0, SHAPE, &script);
+    assert!(out.iter().all(|&x| db(x) <= 12.0 + 1e-9));
+}
+
+#[test]
+fn an_attack_past_the_largest_amount_reads_as_the_largest() {
+    let script = blocks(1, Step::new(480, Source::Constant(1.0), Source::Silence));
+    let past = played(shaper::<f64>(100.0, 0.0).0, SHAPE, &script);
+    let largest = played(shaper::<f64>(24.0, 0.0).0, SHAPE, &script);
+    assert_eq!(past, largest);
+}
+
+#[test]
+fn an_attack_input_of_plus_six_db_adds_six_db_to_the_amount() {
+    // The onset is at frame 480, after the amount's ramp of 5 ms (240 frames) to the input's 6 dB.
+    let step =
+        Step::new(480, Source::Step(480), Source::Silence).with_control(0, Source::Constant(6.0));
+    let out = played(shaper::<f64>(6.0, 0.0).0, SHAPE, &[step; 2]);
+    let (fast, slow) = rising(48);
+    near(
+        out[480 + 47],
+        amplitude(12.0 * (1.0 - slow / fast)),
+        1e-9,
+        "an attack of 12 dB",
+    );
+}
+
+#[test]
+fn a_sustain_input_of_minus_six_db_adds_minus_six_db_to_the_amount() {
+    let loud = Step::new(480, Source::Constant(1.0), Source::Silence);
+    let quiet = Step::new(480, Source::Constant(0.1), Source::Silence)
+        .with_control(1, Source::Constant(-6.0));
+    let mut script = blocks(80, loud);
+    script.extend(blocks(1, quiet));
+    // The control input of the loud blocks is silent, so the sustain is -6 dB there and -12 dB in the
+    // fall, which the ramp of 5 ms (240 frames) takes: read the fall after the ramp.
+    let out = played(shaper::<f64>(0.0, -6.0).0, SHAPE, &script);
+    let n = 400;
+    let fall = |tau: f64| 0.1 + 0.9 * (-(n as f64) / tau).exp();
+    let want = 0.1 * amplitude(-12.0 * (1.0 - fall(48.0) / fall(1440.0)));
+    near(out[80 * 480 + n - 1], want, 2e-4, "a sustain of -12 dB");
+}
+
+#[test]
+fn the_envelope_times_set_how_fast_the_onset_is_read() {
+    // With a fast time of 2 ms (96 frames) the onset at frame 96 reads as 1 - 1/e.
+    let fast = TransientTime::new(Seconds::new(0.002)).unwrap();
+    let slow = TransientTime::new(Seconds::new(0.03)).unwrap();
+    let times = TransientTimes::new(fast, slow).unwrap();
+    let (node, controls) = TransientShaper::<f64>::new(ChannelMap::MONO, times);
+    controls.attack.store(Db::new(12.0));
+    let out = played(
+        node,
+        SHAPE,
+        &[Step::new(480, Source::Constant(1.0), Source::Silence)],
+    );
+    let f = 1.0 - (-1.0f64).exp();
+    let s = 1.0 - (-96.0f64 / 1440.0).exp();
+    near(
+        out[95],
+        amplitude(12.0 * (1.0 - s / f)),
+        1e-9,
+        "a fast time of 2 ms",
+    );
+}
+
+#[test]
+fn the_ports_are_the_signal_the_two_control_inputs_then_the_output() {
+    let (mut node, _) = TransientShaper::<f32>::new(ChannelMap::STEREO, times());
+    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let maps: Vec<_> = declaration.audio_inputs().iter().map(|(_, m)| *m).collect();
+    assert_eq!(
+        maps,
+        [ChannelMap::STEREO, ChannelMap::MONO, ChannelMap::MONO]
+    );
+    assert_eq!(declaration.audio_outputs().len(), 1);
+    assert_eq!(declaration.latency(), tutti_units::Latency::ZERO);
+}
+
+fn script(loud: usize, silent: usize, control: Source) -> Vec<Step> {
+    let mut script = vec![Step::new(BLOCK, Source::Constant(0.5), Source::Silence); loud];
+    script.extend(vec![Step::new(BLOCK, Source::Silence, control); silent]);
+    script
+}
+
+#[test]
+fn the_shaper_is_skipped_once_its_slow_envelope_has_run_out() {
+    // The slow envelope of 1440 frames to 120 dB down takes ceil(ln(1e6) * 1440) = 19 896 frames and
+    // one more: 312 blocks of 64. The 400 silent blocks after the 312th are skipped.
+    let (skipped, reported) = idle_of(
+        shaper::<f64>(6.0, 6.0).0,
+        SHAPE,
+        &script(8, 400, Source::Silence),
+    );
+    assert_eq!(reported, 1, "one call reports");
+    assert!(
+        (87..=89).contains(&skipped),
+        "{skipped} blocks skipped, want 88"
+    );
+}
+
+#[test]
+fn the_shaper_never_reports_idle_while_an_input_has_sound() {
+    assert_eq!(
+        idle_of(
+            shaper::<f64>(6.0, 6.0).0,
+            SHAPE,
+            &script(1, 500, Source::Noise(0.1))
+        ),
+        (0, 0)
+    );
+    let loud = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); 500];
+    assert_eq!(idle_of(shaper::<f64>(6.0, 6.0).0, SHAPE, &loud), (0, 0));
+}
+
+#[test]
+fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
+    let skipped = honest(
+        || {
+            let (node, controls) = TransientShaper::<f32>::new(
+                ChannelMap::STEREO,
+                TransientTimes::new(
+                    TransientTime::new(Seconds::new(0.0005)).unwrap(),
+                    TransientTime::new(Seconds::new(0.002)).unwrap(),
+                )
+                .unwrap(),
+            );
+            controls.attack.store(Db::new(6.0));
+            controls.sustain.store(Db::new(-6.0));
+            Instance::new(node)
+        },
+        SHAPE,
+        &idle_script(1, 100, 0.5),
+    );
+    assert!(skipped > 80, "{skipped} blocks skipped");
+}
