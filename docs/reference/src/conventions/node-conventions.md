@@ -67,10 +67,14 @@ at the sample rate it is prepared for (0.499 of the rate) and its resonance
 up to `MAX_THRESHOLD`; the oscillator's amplitude is at most 1 000 000. The clamp is applied after the offset, and a cell
 keeps what was written. A value above the top shall play at the top, not at the last value that worked. A dsp design the
 node makes from values in range shall be a clamped constructor (`Svf::lowpass_clamped`, `CompressorCurve::clamped`,
-`Dynamics::retarget_clamped`), so that the node has no error branch to carry.
+`Dynamics::retarget_clamped`), so that the node has no error branch to carry. A control whose range depends on another control
+(the crossover's splits, each above the one before it) shall be moved into its range by the node as well, so that the dsp is
+never given a value it refuses: a split at or below the one before it is read as 1 percent above it, and splits that would pass
+the top of the range are read just under it. A cutoff, centre or corner control of the filter crate shares the one floor, 20 Hz.
 
 *Test* (`tutti-nodes-filter`): `a_cutoff_below_the_lowest_reads_as_the_lowest`; `a_cutoff_above_the_highest_reads_as_the_highest_not_as_the_last_design_that_worked`;
 `a_resonance_below_the_lowest_reads_as_the_lowest`; `a_resonance_above_the_highest_reads_as_the_highest`; `a_cell_outside_the_range_is_clamped_where_the_filter_reads_it`;
+`a_split_at_or_below_the_one_before_it_reads_as_one_percent_above_it`; `splits_past_the_top_read_just_under_it`; `a_gain_above_the_highest_reads_as_the_highest`;
 (`tutti-nodes-control`): `the_result_is_kept_inside_the_range`; `a_cell_outside_the_range_reads_as_the_nearest_end`;
 (`tutti-nodes-oscillator`): `an_amplitude_past_the_largest_reads_as_the_largest_and_stays_finite_at_f32`; `an_amplitude_input_cannot_take_the_gain_past_the_largest`;
 (`tutti-nodes-dynamics`): `a_makeup_past_the_largest_reads_as_the_largest`; `a_ratio_below_one_reads_as_one_and_cuts_nothing`; `a_cell_outside_the_range_is_clamped_where_the_compressor_reads_it`.
@@ -82,8 +86,10 @@ signal input, its key if it has one and every control input have been silent for
 the silent frames against a `Tail` and says when. With `Tail::None` the first silent block is enough, and with `Tail::Unbounded`
 or `Tail::Unknown` the node never reports. The tail shall be the dsp type's own answer to the floor `Idle::FLOOR` (120 dB
 down, below what an `f32` sample resolves): `Filter::tail` for the filter and `Dynamics::tail` for the compressor, asked
-again each silent block because the tail follows the design the controls aim at. A node shall not estimate the tail from a
-time constant of its own.
+again each silent block until it has reported, because the tail follows the design the controls aim at (N8 says what follows
+a report). A node shall not estimate the tail from a time constant of its own: where a dsp runner's own tail is too costly to
+ask on the audio thread (`Crossover::tail` runs the filter over the ring-out of every band), the node asks the tail of the
+sections the runner runs (`Section::tail`), once for each design.
 
 *Test* (`tutti-nodes-idle`): `a_tail_of_100_frames_is_rung_out_on_the_second_silent_block_of_64`; `a_tail_is_rung_out_at_exactly_its_length`;
 `a_block_with_sound_starts_the_count_again`; `no_tail_is_rung_out_on_the_first_silent_block_and_not_on_a_block_with_sound`;
@@ -100,10 +106,17 @@ is true for the call that follows a report). A node that has no input to wake it
 wakes nothing, so a skipped oscillator would stay silent after its amplitude is raised. The contract checks the honesty
 with the rig's `honour_idle` on and off.
 
+A node that has reported idle shall stay idle through the silent calls that follow, whatever its cells do meanwhile, and shall
+take the first call after the report to the design of the cells' values before it aims at what the control inputs read at
+that call's first frame. A tail asked again after a cell moved could be longer than the silence counted so far, and a node
+that then rang again in the call that is not skipped would differ from the skipped one; the calls a report skips would have
+run on silent control inputs, at the cells' values.
+
 *Test* (`tutti-nodes-contract`): `idle_is_honest`; `an_idle_report_over_a_kept_state_is_caught`;
 (`tutti-nodes-idle`): `the_state_is_cleared_in_the_call_that_reports_and_in_no_other`; `the_call_after_a_report_is_the_only_one_that_resumes`;
 `a_report_that_goes_on_resumes_after_each_call`; (`tutti-nodes-dynamics`): `honouring_the_idle_reports_gives_the_same_bits_as_dropping_them`; `a_makeup_written_while_the_compressor_is_skipped_is_heard_in_full_from_the_first_call_after_it`;
-(`tutti-nodes-filter`): `honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_for_every_response`;
+(`tutti-nodes-filter`): `honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_for_every_response`; `the_idle_reports_are_honest_for_every_family`;
+`the_idle_reports_are_honest_for_every_layout`; `the_idle_reports_are_honest_for_every_bank`; `the_idle_reports_are_honest_for_every_tap`;
 (`tutti-nodes-oscillator`): `a_write_to_the_amplitude_cell_is_heard_after_the_oscillator_has_been_silent`;
 `a_source_with_no_signal_input_is_honest_about_idle_and_is_never_skipped`.
 
@@ -153,7 +166,28 @@ design pre-warps the cutoff: a low-pass and a high-pass have gain `Q`, the band-
 notch 0 and the all-pass 1; a low-pass has gain 1 and a high-pass 0 at DC. A sine at 1 kHz at 48 kHz shall have a period of 48
 frames and its peak at the amplitude.
 
-*Test* (`tutti-nodes-filter`): `a_low_pass_has_gain_one_at_dc_and_q_at_the_cutoff`; `a_butterworth_low_pass_is_3_db_down_at_the_cutoff`;
+The other filters of the crate shall have the gain their design states at its stated point, measured against the analytic
+value: a Butterworth cut filter 3.01 dB down at the cutoff and a Linkwitz-Riley one 6.02 dB down, with a low-pass and a
+high-pass that sum to a flat magnitude; a Chebyshev I or an elliptic cut filter its ripple down at the passband edge and a
+Chebyshev II one its attenuation down at the stopband edge; the ladders and the Sallen-Key filter the gain of the analog
+circuit at DC and at the cutoff (`1 / |4 - k|`, `1 / |(k - 31) - 16 j|`, `1 / (2 - k)` at the cutoff for resonance `k`); a
+bell, a peak or a shelf its gain in decibels at its centre and at DC; a tilt 0 dB at its centre and minus half its gain at DC;
+a crossover 6.02 dB down in both bands at a split, with the bands summing to a flat magnitude; a DC blocker no gain at DC and
+a constant input decaying as the pole to the frame; a comb its delay in frames in the response of an impulse. A figure that
+cannot be measured by a sine (a gain at Nyquist) is pinned at a point the prewarped map keeps.
+
+*Test* (`tutti-nodes-filter`): `a_butterworth_filter_of_every_order_is_3_db_down_at_the_cutoff`; `a_linkwitz_riley_filter_is_6_db_down_at_the_cutoff`;
+`a_linkwitz_riley_low_pass_and_high_pass_sum_to_a_flat_magnitude`; `a_chebyshev_one_filter_is_its_ripple_down_at_the_cutoff`;
+`a_chebyshev_two_filter_is_its_attenuation_down_at_the_cutoff`; `an_elliptic_filter_is_its_ripple_down_at_the_passband_edge`;
+`a_low_pass_at_resonance_zero_has_the_gain_one_half_or_one_quarter_at_the_cutoff`; `the_resonance_moves_the_gain_at_the_cutoff_to_one_over_four_minus_k`;
+`the_gain_at_the_cutoff_is_one_over_the_modulus_of_k_minus_31_minus_16_j`; `every_mode_has_the_gain_one_over_two_minus_k_at_the_cutoff`;
+`a_peak_has_its_gain_at_the_frequency_and_gain_one_at_dc`; `a_bell_has_its_gain_at_the_centre_and_gain_one_at_dc`;
+`a_low_shelf_has_its_gain_at_dc_and_half_the_decibels_at_the_frequency`; `a_tilt_has_gain_one_at_the_centre_and_minus_half_its_decibels_at_dc`;
+`a_band_boosted_with_the_others_flat_has_its_gain_at_its_centre`; `both_bands_of_a_split_are_6_db_down_at_the_split`; `the_bands_sum_to_a_flat_magnitude`;
+`the_gain_at_dc_is_zero`; `a_constant_input_decays_as_the_pole_to_the_frame`;
+`a_feedforward_comb_answers_an_impulse_at_frame_zero_and_again_at_the_delay_with_its_gain`;
+`a_feedback_comb_answers_an_impulse_at_each_multiple_of_the_delay_with_a_power_of_its_gain`;
+`a_low_pass_has_gain_one_at_dc_and_q_at_the_cutoff`; `a_butterworth_low_pass_is_3_db_down_at_the_cutoff`;
 `a_low_pass_two_octaves_above_the_cutoff_has_the_warped_prototype_gain`; `a_high_pass_has_gain_zero_at_dc_and_q_at_the_cutoff`;
 `a_band_pass_has_gain_one_at_its_centre_and_zero_at_dc`; `a_constant_skirt_band_pass_has_gain_q_at_its_centre`;
 `a_notch_has_gain_one_at_dc_and_zero_at_its_centre`; `an_all_pass_has_gain_one_everywhere`;
@@ -167,7 +201,7 @@ its runner at every frame that is a multiple of the step (`Grid::new(step).cells
 outputs and never from the first frame of a block. A block that starts between two points begins with a partial stretch that
 reads nothing and keeps the target the previous block's last stretch aimed at, so the stretches of a stream are the same
 whatever the renderer's cut, and a node's output is the same bits at every block length. The first call after a skip
-(N8) is the one exception: it aims at its first frame. A control whose runner takes it per frame (N5) has no grid and
+(N8) is the one exception: it takes the runner to the cells' values and aims at its first frame from there. A control whose runner takes it per frame (N5) has no grid and
 is cut-independent by construction.
 
 *Test* (`tutti-nodes-control`): `the_points_are_the_multiples_of_the_step_however_the_stream_is_cut`; `the_cells_tile_the_block`;

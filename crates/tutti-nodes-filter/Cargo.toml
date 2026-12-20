@@ -3,11 +3,11 @@ name = "tutti-nodes-filter"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Filter nodes for the tutti graph: the state-variable filter of tutti-dsp-section with a cutoff and a resonance control, each a cell and a control input"
+description = "Filter nodes for the tutti graph: the state-variable filter, the Moog and diode ladders, the Sallen-Key filter, the cut filters, the equalizers, the crossover, the DC blocker and the comb, each control a cell and a control input"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
-keywords = ["audio", "dsp", "filter", "svf", "node"]
+keywords = ["audio", "dsp", "filter", "equalizer", "node"]
 categories = ["multimedia::audio"]
 exclude.workspace = true
 

@@ -126,9 +126,8 @@ fn a_bank_with_every_band_boosted_has_gain_one_at_dc() {
 }
 
 #[test]
-fn one_octave_band_boosted_has_its_gain_within_a_bell_of_its_neighbours_at_its_centre() {
-    // The 1 kHz band at +12 dB with every other band flat: the other bells have gain close to 1
-    // there, within the skirt of a bell an octave away (a Q of 1.414 for the octave bank).
+fn a_band_boosted_with_the_others_flat_has_its_gain_at_its_centre() {
+    // The 1 kHz band at +12 dB with every other band at 0 dB, which is the identity.
     let bands = GraphicBands::Octave;
     let (node, controls) = eq::<f64>(ChannelMap::MONO, bands);
     controls.gains[5].store(Db::new(12.0));

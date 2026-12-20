@@ -1,10 +1,25 @@
 # tutti-nodes-filter
 
-Filter nodes for the tutti graph.
+Filter nodes for the tutti graph. Each is a node over a runner of `tutti-dsp-section`, `tutti-dsp-analog-filter`, `tutti-dsp-recursive-design` or `tutti-dsp-delay-line`, of a width (a `ChannelMap`) and a kind chosen when it is built, with one `Param` cell for each control and a mono control input for each cell.
 
-`Svf<F>` is the trapezoidal state-variable filter of `tutti-dsp-section` as a node. Its response (low-pass, high-pass, band-pass, constant-skirt band-pass, notch or all-pass) and its width (a `ChannelMap`) are chosen when it is built, and it has two controls, the cutoff (`Param<Hz>`) and the resonance (`Param<Q>`). Each control is a cell the app writes through `SvfControls` and a mono control input that the node always declares; the value on the input is added to the cell as an offset (octaves for the cutoff, linear for the resonance, as `tutti-nodes-control` defines), and an unwired input adds nothing.
+| Node | What it is | Controls (cell, offset of its control input) |
+|---|---|---|
+| `Svf` | the trapezoidal state-variable filter: low-pass, high-pass, band-pass, constant-skirt band-pass, notch or all-pass | cutoff (octaves), resonance `Q` (linear) |
+| `Ladder` | the four-stage Moog ladder: 12 or 24 dB low-pass or high-pass, linear or saturating | cutoff (octaves), resonance (linear), drive (linear) |
+| `DiodeLadder` | the four-element diode ladder, linear or `tanh` | cutoff, resonance, drive |
+| `SallenKey` | the two-pole Sallen-Key filter: low-pass, band-pass or high-pass, linear or `asinh` | cutoff, resonance, drive |
+| `Cut` | a Butterworth, Chebyshev I or II, elliptic or Linkwitz-Riley low-pass or high-pass of a chosen order | cutoff |
+| `EqBand` | a parametric band: peak, low shelf or high shelf | frequency (octaves), `Q`, gain (decibels) |
+| `Bell` | the bell whose gain at DC, the centre and Nyquist matches the analog bell | centre, `Q`, gain |
+| `Tilt` | a first-order tilt pivoting about a centre | centre, gain |
+| `GraphicEq` | ten octave or thirty-one third-octave bells at the ISO 266 centres | the gain of each band |
+| `Crossover` | a Linkwitz-Riley band tree of two to six bands, an output for each band | the frequency of each split |
+| `DcBlocker` | `(1 - z^-1) / (1 - R z^-1)` | corner |
+| `Comb` | a feedforward or feedback comb of a delay in frames | gain, and for a feedback comb the damping of its loop |
 
-The ports are, in this order: the signal input, the cutoff control input, the resonance control input, and the signal output.
+The ports of a node are, in this order, the signal input, the control inputs in the order of the table, and the signal output (an output for each band for `Crossover`). Each node's rustdoc says its ports, its ranges, its latency and its idle behaviour. Every cutoff, centre, corner and split control reads at least `MIN_CUTOFF` (20 Hz) and at most 0.499 of the sample rate; the other ranges are the dsp's.
+
+`Svf` as an example:
 
 ```rust
 use tutti_buffers::ChannelMap;
@@ -27,6 +42,6 @@ assert_eq!(declaration.audio_outputs().len(), 1);
 # Ok::<(), tutti_graph_node::PrepareError>(())
 ```
 
-Both controls are clamped where the filter reads them, after the offset, to the ranges of the dsp design: the cutoff to `MIN_CUTOFF` (20 Hz) up to the upper edge of `Svf::cutoff_range` at the sample rate it is prepared for (0.499 of the rate), the resonance to `Svf::MIN_Q` up to `Svf::MAX_Q` (0.01 to 1000). The filter is aimed every 16 frames (`GRID`) at the control inputs' values, counted from frame 0 of the graph's outputs, so the output is the same bits whatever the renderer's block length, and the design is made again only when a value moved. The node reports idle once the signal and both control inputs have been silent for the filter's tail (`Filter::tail`).
+The two controls of `Svf` are clamped where the filter reads them, after the offset, to the ranges of the dsp design: the cutoff to `MIN_CUTOFF` (20 Hz) up to the upper edge of `Svf::cutoff_range` at the sample rate it is prepared for (0.499 of the rate), the resonance to `Svf::MIN_Q` up to `Svf::MAX_Q` (0.01 to 1000). The filter is aimed every 16 frames (`GRID`) at the control inputs' values, counted from frame 0 of the graph's outputs, so the output is the same bits whatever the renderer's block length, and the design is made again only when a value moved. The node reports idle once the signal and both control inputs have been silent for the filter's tail (`Filter::tail`).
 
 The crate adapts an algorithm to the node interface and holds no algorithm of its own.

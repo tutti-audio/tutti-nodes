@@ -22,10 +22,10 @@ const SPACING: f64 = 1.01;
 
 /// The cells an app writes to move a [`Crossover`]; clones share the cells.
 ///
-/// Each split is clamped to [`MIN_CUTOFF`](crate::MIN_CUTOFF) up to 0.499 of the sample rate where
+/// Each split is clamped to [`MIN_CUTOFF`] up to 0.499 of the sample rate where
 /// the crossover reads it, after the control input has moved it, and then to at least 1 percent
 /// above the split before it (a split that would be lower or the same is read just above it, and
-/// a run of splits that would pass the top is read just below it); a cell keeps what was written.
+/// splits that would pass the top are read just below it); a cell keeps what was written.
 #[derive(Clone, Debug)]
 pub struct CrossoverControls {
     /// The frequency of each split, lowest band's edge first. A control input moves it in octaves.
@@ -235,7 +235,7 @@ impl CrossoverAim {
             floor = f64::max(value, floor * SPACING);
             *split = Hz::new(floor);
         }
-        // A run that passed the top is read just under it, each split under the next.
+        // Splits that passed the top are read just under it, each under the next.
         let mut ceiling = top.get();
         for split in splits[..count].iter_mut().rev() {
             ceiling = f64::min(split.get(), ceiling);

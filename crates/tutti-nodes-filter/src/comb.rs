@@ -56,9 +56,9 @@ pub struct CombControls {
 ///
 /// # Controls
 ///
-/// The comb is aimed at every frame that is a multiple of [`GRID`](crate::GRID) (counted from frame
+/// The comb is aimed at every frame that is a multiple of [`GRID`] (counted from frame
 /// 0 of the graph's outputs, so the output does not depend on where the blocks were cut), at the
-/// value each control has at that frame, and the dsp ramps the gain to it in [`GRID`](crate::GRID)
+/// value each control has at that frame, and the dsp ramps the gain to it in [`GRID`]
 /// frames; the damping takes effect at once. A control input that is NaN or infinite at that frame
 /// moves nothing. The design is made again only when a value moved.
 ///

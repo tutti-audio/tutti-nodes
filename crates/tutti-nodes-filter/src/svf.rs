@@ -42,9 +42,9 @@ pub struct SvfControls {
 ///
 /// # Controls
 ///
-/// The filter is aimed at every frame that is a multiple of [`GRID`] (counted from frame 0 of the
+/// The filter is aimed at every frame that is a multiple of [`GRID`](crate::GRID) (counted from frame 0 of the
 /// graph's outputs, so the output does not depend on where the blocks were cut), at the value each
-/// control has at that frame, and the dsp `Filter` ramps to it in [`GRID`] frames. A block that
+/// control has at that frame, and the dsp `Filter` ramps to it in [`GRID`](crate::GRID) frames. A block that
 /// starts between two points begins with a stretch that keeps the aim of the block before. A
 /// control input that is NaN or infinite at that frame moves nothing. The design is made again
 /// only when a value it is made from moved, so a filter whose control inputs are silent and whose

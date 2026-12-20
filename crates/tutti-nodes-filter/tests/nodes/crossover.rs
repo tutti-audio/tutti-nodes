@@ -266,7 +266,7 @@ fn a_split_at_or_below_the_one_before_it_reads_as_one_percent_above_it() {
 }
 
 #[test]
-fn a_run_of_splits_past_the_top_reads_just_under_it() {
+fn splits_past_the_top_read_just_under_it() {
     // Two splits at 1e9 Hz: the upper reads the top of the range, 0.499 of the rate, and the lower
     // 1 percent under it. The top band is the high-pass of order 4 of both.
     let top = 0.499 * RATE;

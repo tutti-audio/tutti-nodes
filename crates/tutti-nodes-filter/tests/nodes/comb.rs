@@ -239,7 +239,7 @@ fn a_gain_control_input_adds_to_the_gain() {
 
 #[test]
 fn damping_keeps_the_gain_at_dc() {
-    // The loop's low-pass has gain 1 at DC, so a constant input settles at 1 / (1 - g) whatever
+    // The loop's low-pass has gain 1 at DC, so a constant input comes to 1 / (1 - g) whatever
     // the damping.
     for damping in [0.0, 0.5, 0.9] {
         let (node, controls) = comb::<f64>(ChannelMap::MONO, CombForm::Feedback, DELAY, 0.5);
