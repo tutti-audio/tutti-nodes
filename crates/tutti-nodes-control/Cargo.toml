@@ -1,0 +1,27 @@
+[package]
+name = "tutti-nodes-control"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "How a control input moves a control of a tutti node: the offset, in the control's own unit, that an audio-rate control input adds to the value an app wrote"
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["audio", "dsp", "node", "modulation", "no_std"]
+categories = ["multimedia::audio", "no-std"]
+exclude.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# `Real`, the float math (`exp2`, `powf`) of an offset, which keeps the crate `no_std`.
+tutti-units.workspace = true
+
+[[test]]
+name = "offset"
+path = "tests/offset/main.rs"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

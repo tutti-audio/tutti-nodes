@@ -1,0 +1,27 @@
+[package]
+name = "tutti-nodes-idle"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "When a tutti node may report idle: the count of silent input frames against the node's tail"
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["audio", "dsp", "node", "idle", "no_std"]
+categories = ["multimedia::audio", "no-std"]
+exclude.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# `Tail` and `Samples`: the ring-out the count is measured against and the frames it counts.
+tutti-units.workspace = true
+
+[[test]]
+name = "ring_out"
+path = "tests/ring_out/main.rs"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
