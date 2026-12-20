@@ -9,6 +9,9 @@ use assert_no_alloc::AllocDisabler;
 #[global_allocator]
 static ALLOC: AllocDisabler = AllocDisabler;
 
+mod ambisonic_decoder;
+mod ambisonic_encoder;
+mod ambisonic_rotator;
 mod distance;
 mod mid_side;
 mod panner;

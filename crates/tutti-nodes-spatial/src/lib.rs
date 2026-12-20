@@ -1,6 +1,9 @@
 #![doc = include_str!("../README.md")]
 #![forbid(unsafe_code)]
 
+mod ambisonic_decoder;
+mod ambisonic_encoder;
+mod ambisonic_rotator;
 mod angles;
 mod distance;
 mod error;
@@ -13,6 +16,9 @@ mod through;
 mod vbap;
 mod width;
 
+pub use ambisonic_decoder::{AmbisonicDecoder, Decoding};
+pub use ambisonic_encoder::{AmbisonicEncoder, AmbisonicEncoderControls};
+pub use ambisonic_rotator::{AmbisonicRotator, AmbisonicRotatorControls};
 pub use distance::{Distance, DistanceControls};
 pub use error::{DecoderError, SpeakerCount, VbapError};
 pub use mid_side::{Conversion, MidSide};
@@ -23,5 +29,6 @@ pub use vbap::{Vbap, VbapControls};
 pub use width::{Width, WidthControls};
 
 pub use tutti_dsp_spatial::{
-    DistanceDesign, PanLaw, ReferenceDistance, SpeakerLayout, UncoveredDirection,
+    AmbisonicFormatError, DistanceDesign, HarmonicsError, PanLaw, ReferenceDistance, SpeakerLayout,
+    UncoveredDirection,
 };

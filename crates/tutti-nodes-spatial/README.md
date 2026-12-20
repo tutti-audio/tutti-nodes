@@ -10,6 +10,9 @@ Spatial nodes for the tutti graph: nodes that place a source, widen a pair, dela
 | `Polarity<F>` | The sign of chosen channels flipped, of any `ChannelMap`. | signal, signal |
 | `Distance<F>` | A source at a distance (`Param<Metres>`): delayed by the travel time, attenuated by the inverse-distance law, optionally low-passed by the air. | signal, distance control input, signal |
 | `Vbap<F>` | A mono source panned to the speakers of a `SpeakerLayout` by vector base amplitude panning (`Param<Azimuth>`, `Param<Elevation>`). | source (mono), bearing and height control inputs, one feed for each speaker |
+| `AmbisonicEncoder<F>` | A mono source placed in an AmbiX field (ACN order, SN3D or N3D) at a bearing and a height. | source (mono), bearing and height control inputs, field |
+| `AmbisonicRotator<F>` | A field turned: the front carried to a bearing and a height, after a roll. | field, bearing, height and roll control inputs, field |
+| `AmbisonicDecoder<F>` | A field decoded to the speakers of a layout by sampling or all-round decoding (`Decoding`). | field, one feed for each speaker |
 
 ```rust
 use tutti_graph_node::{Node, RenderConfig};
