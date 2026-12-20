@@ -61,7 +61,7 @@ pub(crate) fn drive<F: Float>(
         let mut silent = Vec::new();
         for (position, (_, is_control)) in wiring.inputs().enumerate() {
             let source = if is_control {
-                step.control
+                step.controls[position - shape.signals]
             } else {
                 step.signal
             };

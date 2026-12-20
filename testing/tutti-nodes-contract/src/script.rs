@@ -25,8 +25,8 @@ impl<F: Float> Instance<F> {
         }
     }
 
-    /// Calls `tweak` with the index of the block before each block of a run, so a check also runs
-    /// a node whose cells move: `tweak` writes the cells the node's controls handle holds.
+    /// Calls `tweak` with the index of the block before each block of a script, so a check also
+    /// drives a node whose cells move: `tweak` writes the cells the node's controls handle holds.
     #[must_use]
     pub fn with_tweak(mut self, tweak: impl FnMut(usize) + 'static) -> Self {
         self.tweak = Box::new(tweak);
@@ -52,13 +52,19 @@ pub enum Source {
     Noise(f64),
     /// One value in every sample, a NaN or an infinity for a block of non-finite input.
     Constant(f64),
-    /// A 1.0 at this frame of the run (counted from the first block) and zeros elsewhere.
+    /// A 1.0 at this frame of the script (counted from the first block) and zeros elsewhere.
     Impulse(u64),
+    /// Zeros before this frame of the script and 1.0 from it on.
+    Step(u64),
+    /// A sine of amplitude 1 and this many cycles per frame, from the first frame of the script.
+    Sine(f64),
 }
 
 impl Source {
-    /// The sample of `port`, `channel` at the `frame` of the run.
-    pub(crate) fn at(self, port: usize, channel: usize, frame: u64) -> f64 {
+    /// The sample of the input at position `port` (signals first, then controls), `channel` at
+    /// the `frame` of the script.
+    #[must_use]
+    pub fn at(self, port: usize, channel: usize, frame: u64) -> f64 {
         match self {
             Self::Silence => 0.0,
             Self::Noise(amplitude) => {
@@ -70,6 +76,8 @@ impl Source {
             }
             Self::Constant(value) => value,
             Self::Impulse(at) => f64::from(frame == at),
+            Self::Step(at) => f64::from(frame >= at),
+            Self::Sine(cycles) => (std::f64::consts::TAU * cycles * frame as f64).sin(),
         }
     }
 }
@@ -81,11 +89,34 @@ pub struct Step {
     pub frames: usize,
     /// What every signal input reads.
     pub signal: Source,
-    /// What every control input reads.
-    pub control: Source,
+    /// What each control input reads, in the order of the ports; a node has at most four.
+    pub controls: [Source; MAX_CONTROLS],
 }
 
-/// A run of blocks of every length from one frame to the largest block, with noise on the signal
+/// The most control inputs a step names.
+pub const MAX_CONTROLS: usize = 4;
+
+impl Step {
+    /// A block of `frames` frames with `signal` on every signal input and `control` on every
+    /// control input.
+    #[must_use]
+    pub const fn new(frames: usize, signal: Source, control: Source) -> Self {
+        Self {
+            frames,
+            signal,
+            controls: [control; MAX_CONTROLS],
+        }
+    }
+
+    /// The same block with the control input `index` (from 0) reading `source`.
+    #[must_use]
+    pub const fn with_control(mut self, index: usize, source: Source) -> Self {
+        self.controls[index] = source;
+        self
+    }
+}
+
+/// A script of blocks of every length from one frame to the largest block, with noise on the signal
 /// inputs and the control inputs at `control`.
 #[must_use]
 pub fn standard_script(max_block: usize, control: Source) -> Vec<Step> {
@@ -103,11 +134,7 @@ pub fn standard_script(max_block: usize, control: Source) -> Vec<Step> {
     ];
     lengths
         .into_iter()
-        .map(|frames| Step {
-            frames,
-            signal: Source::Noise(0.5),
-            control,
-        })
+        .map(|frames| Step::new(frames, Source::Noise(0.5), control))
         .collect()
 }
 
@@ -139,6 +166,10 @@ impl Wiring {
             shape.controls,
         );
         let (signals, controls) = inputs.split_at(shape.signals);
+        assert!(
+            shape.controls <= MAX_CONTROLS,
+            "a step names at most {MAX_CONTROLS} control inputs"
+        );
         for (port, map) in controls {
             assert_eq!(
                 map.channels().count(),
@@ -177,7 +208,13 @@ pub(crate) fn fill<F: Float>(
     for channel in 0..planes.channels().count() {
         let plane = planes.plane_mut(channel);
         for (at, sample) in plane.iter_mut().take(frames).enumerate() {
-            *sample = F::from_design(source.at(port, channel, frame0 + at as u64));
+            let value = source.at(port, channel, frame0 + at as u64);
+            // `from_design` saturates an infinity to the largest finite value.
+            *sample = if value.is_finite() {
+                F::from_design(value)
+            } else {
+                F::from_f32(value as f32)
+            };
         }
     }
 }

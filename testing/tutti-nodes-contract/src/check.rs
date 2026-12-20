@@ -35,7 +35,7 @@ fn through_rig<F: Float>(
         (instance.tweak)(block);
         for (position, (port, is_control)) in wiring.inputs().enumerate() {
             let source = if is_control {
-                step.control
+                step.controls[position - shape.signals]
             } else {
                 step.signal
             };
@@ -139,41 +139,18 @@ pub fn non_finite_input_does_not_latch<F: Float>(
             }
             let (loud, quiet) = if on_controls {
                 (
-                    Step {
-                        frames: block,
-                        signal: Source::Noise(0.5),
-                        control: Source::Constant(bad),
-                    },
-                    Step {
-                        frames: block,
-                        signal: Source::Noise(0.5),
-                        control: Source::Silence,
-                    },
+                    Step::new(block, Source::Noise(0.5), Source::Constant(bad)),
+                    Step::new(block, Source::Noise(0.5), Source::Silence),
                 )
             } else {
                 (
-                    Step {
-                        frames: block,
-                        signal: Source::Constant(bad),
-                        control: Source::Silence,
-                    },
-                    Step {
-                        frames: block,
-                        signal: Source::Silence,
-                        control: Source::Silence,
-                    },
+                    Step::new(block, Source::Constant(bad), Source::Silence),
+                    Step::new(block, Source::Silence, Source::Silence),
                 )
             };
             let latency = latency_of(&mut make, config);
             let instance = make();
-            let mut script = vec![
-                Step {
-                    frames: block,
-                    signal: Source::Noise(0.5),
-                    control: Source::Silence,
-                },
-                loud,
-            ];
+            let mut script = vec![Step::new(block, Source::Noise(0.5), Source::Silence), loud];
             let clear_from = script.len();
             let blocks_for_latency = latency.div_ceil(block) + 2;
             script.extend(std::iter::repeat_n(quiet, blocks_for_latency + 2));
@@ -236,11 +213,7 @@ pub fn impulse_arrives_at_latency<F: Float>(
     let block = max_block(config).min(64);
     let blocks = ((AT + latency) as usize).div_ceil(block) + 3;
     let script: Vec<Step> = (0..blocks)
-        .map(|_| Step {
-            frames: block,
-            signal: Source::Impulse(AT),
-            control: Source::Silence,
-        })
+        .map(|_| Step::new(block, Source::Impulse(AT), Source::Silence))
         .collect();
     let mut first: Option<u64> = None;
     through_rig(
@@ -411,4 +384,30 @@ pub fn render<F: Float>(
         },
     );
     blocks
+}
+
+/// The output of the node over `script` as the driver calls it, honouring the idle reports: an
+/// input is flagged silent when every sample reads exactly zero, and a block is skipped, with
+/// zeros as outputs, when the node reported idle on its last call and every input is silent.
+///
+/// Returns the output samples of every block (the planes of the outputs one after the other) and
+/// the number of blocks skipped.
+///
+/// # Panics
+///
+/// When the node panics.
+#[must_use]
+pub fn render_honouring_idle<F: Float>(
+    instance: Instance<F>,
+    shape: Shape,
+    config: RenderConfig,
+    script: &[Step],
+) -> (Vec<Vec<f64>>, usize) {
+    let driven = drive(instance, config, shape, script, Mode::Honour);
+    let blocks = driven
+        .bits
+        .iter()
+        .map(|bits| bits.iter().map(|&bits| f64::from_bits(bits)).collect())
+        .collect();
+    (blocks, driven.skipped)
 }

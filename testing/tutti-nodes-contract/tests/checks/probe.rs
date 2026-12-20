@@ -30,6 +30,8 @@ pub(crate) enum Fault {
     DeclaresWithoutDelaying,
     /// `y` is the running sum of `x`, which it reports idle on silence while keeping.
     KeepsItsSumWhileIdle,
+    /// Panics on an input that is infinite, so a check that feeds infinity is seen to deliver it.
+    PanicsOnInfinity,
     /// `y = x`, plus a little when the control input is not flagged silent.
     ReadsTheSilenceFlag,
     /// `y = x` unless the control input is not flagged silent, then the output is `x` plus the
@@ -95,6 +97,12 @@ impl<F: Float> Processor<F> for ProbeProcessor<F> {
             for i in 0..written {
                 let input = x.plane(0)[i];
                 y.plane_mut(0)[i] = match self.fault {
+                    Fault::PanicsOnInfinity
+                        if !input.is_finite()
+                            && Into::<f64>::into(input) == Into::<f64>::into(input) =>
+                    {
+                        panic!("an infinite input")
+                    }
                     Fault::LatchesNan => {
                         self.state = F::lit(0.5) * self.state + input;
                         self.state

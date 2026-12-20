@@ -8,11 +8,7 @@ use tutti_nodes_contract::{
 };
 
 fn loud_silent_loud(block: usize) -> Vec<Step> {
-    let step = |signal| Step {
-        frames: block,
-        signal,
-        control: Source::Silence,
-    };
+    let step = |signal| Step::new(block, signal, Source::Silence);
     let mut script = vec![step(Source::Noise(0.5)); 3];
     script.extend(vec![step(Source::Silence); 4]);
     script.extend(vec![step(Source::Noise(0.5)); 3]);

@@ -50,11 +50,7 @@ fn a_latency_that_is_not_delivered_is_caught() {
 #[test]
 #[should_panic(expected = "honouring the idle reports")]
 fn an_idle_report_over_a_kept_state_is_caught() {
-    let step = |signal| Step {
-        frames: 64,
-        signal,
-        control: Source::Silence,
-    };
+    let step = |signal| Step::new(64, signal, Source::Silence);
     let script = [
         step(Source::Noise(0.5)),
         step(Source::Silence),
@@ -73,6 +69,26 @@ fn an_idle_report_over_a_kept_state_is_caught() {
 fn a_node_that_reads_the_silence_flag_as_a_value_is_caught() {
     silent_control_equals_cell(
         || instance::<f32>(Fault::ReadsTheSilenceFlag),
+        SHAPE,
+        RenderConfig::default(),
+    );
+}
+
+#[test]
+#[should_panic(expected = "an infinite input")]
+fn an_infinity_is_delivered_to_the_node_as_an_infinity_at_f32() {
+    non_finite_input_does_not_latch(
+        || instance::<f32>(Fault::PanicsOnInfinity),
+        SHAPE,
+        RenderConfig::default(),
+    );
+}
+
+#[test]
+#[should_panic(expected = "an infinite input")]
+fn an_infinity_is_delivered_to_the_node_as_an_infinity_at_f64() {
+    non_finite_input_does_not_latch(
+        || instance::<f64>(Fault::PanicsOnInfinity),
         SHAPE,
         RenderConfig::default(),
     );
