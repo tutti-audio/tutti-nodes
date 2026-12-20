@@ -2,8 +2,8 @@
 //! inputs and idle.
 
 use crate::support::{
-    BLOCK, amplitude, blocks, every_check, honest, idle_of, idle_script, near, played,
-    played_unwired, widths_agree,
+    BLOCK, amplitude, blocks, every_check, honest, idle_of, idle_script, near, played_unwired,
+    widths_agree,
 };
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
 use tutti_dsp_dynamics::{DynamicEq as Dsp, DynamicEqControls as DspControls};
