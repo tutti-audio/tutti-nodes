@@ -1,0 +1,34 @@
+# tutti-nodes-spatial
+
+Spatial nodes for the tutti graph: nodes that place a source, widen a pair, delay and attenuate it by distance, and convert it between channel maps, over `tutti-dsp-spatial`.
+
+| Node | What it does | Ports, in order |
+|---|---|---|
+| `Panner<F>` | A mono source between two speakers under a `PanLaw` chosen when it is built (`Param<Pan>`, -1 to 1). | source (mono), position control input, feeds (stereo) |
+| `MidSide<F>` | A stereo pair to mid/side or back, as the `Conversion` says: `M = (L + R) / 2`, `S = (L - R) / 2`. | pair (stereo), pair (stereo) |
+| `Width<F>` | The side of a pair scaled by a `Param<StereoWidth>` (0, the mono sum, up to 12). | pair (stereo), width control input, pair (stereo) |
+| `Polarity<F>` | The sign of chosen channels flipped, of any `ChannelMap`. | signal, signal |
+
+```rust
+use tutti_graph_node::{Node, RenderConfig};
+use tutti_nodes_spatial::{PanLaw, Panner};
+use tutti_units::Pan;
+
+let (mut panner, controls) = Panner::<f32>::new(PanLaw::Sine, Pan::default());
+// An app moves the position through the cell, from any thread.
+controls.pan.store(Pan::LEFT);
+
+let (declaration, _processor) = panner.prepare(&RenderConfig::default())?;
+assert_eq!(declaration.audio_inputs().len(), 2);
+assert_eq!(declaration.audio_outputs().len(), 1);
+# Ok::<(), tutti_graph_node::PrepareError>(())
+```
+
+Each node that changes width declares its input and output maps explicitly, and the graph refuses a wire to a port of another width: the node never guesses what the app wired. A node that converts a width the app has not chosen does not exist; `Fold` is the node the app places where two maps differ.
+
+Each control is a cell the app writes through the node's `*Controls` struct and a mono control input that the node always declares; the value on the input is added to the cell in the cell's own unit (`tutti-nodes-control`'s `Linear`: a pan position, a width, metres, degrees), and an unwired input adds nothing. A bearing, a height and a roll are in degrees, counter-clockwise from the front, and a bearing wraps.
+
+Every node that has a control aims it every 16 frames (`GRID`) at the value of its control, counted from frame 0 of the graph's outputs, so the output is the same bits whatever the renderer's block length, and the dsp glides to the aim in 16 frames. The first call after a skip jumps the glide to the cells' values. A node reports idle once its signal and control inputs are silent and every glide has arrived. None of them has a tail.
+
+
+The crate adapts an algorithm to the node interface and holds no algorithm of its own.
