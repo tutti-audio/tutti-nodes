@@ -1,0 +1,119 @@
+//! The event tap.
+
+use crate::support::{event_input, rig, run};
+use tutti_events::Timed;
+use tutti_nodes_tap::{EventTap, EventTapReader, Pull, TapEvent};
+use tutti_ump::Ump;
+use tutti_units::{Frame, Losses, Samples};
+
+/// A MIDI 1.0 note on of `note`, distinct for each note.
+fn note(note: u32) -> Ump {
+    Ump::masked([0x2090_0040 | (note << 8), 0, 0, 0])
+}
+
+fn drain(reader: &mut EventTapReader) -> Vec<TapEvent> {
+    let mut events = Vec::new();
+    while let Pull::Ready(event) = reader.pull() {
+        events.push(event);
+    }
+    events
+}
+
+fn send(rig: &mut tutti_graph_node::testing::NodeRig<f32>, events: &[(usize, u32)], frames: usize) {
+    let port = event_input(rig);
+    let slots = rig.event_input_mut(port);
+    slots.clear();
+    let mut writer = slots.events_mut(Samples::new(frames));
+    for &(offset, n) in events {
+        writer
+            .push(Timed::new(Samples::new(offset), note(n)))
+            .expect("the event fits");
+    }
+}
+
+#[test]
+fn events_come_out_with_the_output_frame_of_their_offset() {
+    let (mut tap, mut reader) = EventTap::<f32>::new(64);
+    let mut rig = rig(&mut tap);
+    let mut seen = Vec::new();
+    for (start, events) in [
+        (0u64, vec![(0usize, 1u32), (5, 2), (5, 3)]),
+        (16, vec![]),
+        (32, vec![(15, 4)]),
+        (1000, vec![(0, 5), (7, 6)]),
+    ] {
+        send(&mut rig, &events, 16);
+        run(&mut rig, 16, start);
+        seen.extend(drain(&mut reader));
+    }
+    let at = |frame, n| TapEvent {
+        frame: Frame::new(frame),
+        event: note(n),
+    };
+    assert_eq!(
+        seen,
+        [
+            at(0, 1),
+            at(5, 2),
+            at(5, 3),
+            at(47, 4),
+            at(1000, 5),
+            at(1007, 6)
+        ]
+    );
+    assert_eq!(reader.losses(), Losses::ZERO);
+}
+
+#[test]
+fn a_full_ring_loses_exactly_the_newest_events_and_counts_them() {
+    let (mut tap, mut reader) = EventTap::<f32>::new(3);
+    let mut rig = rig(&mut tap);
+    // Five events against room for three: the first three come in, the last two are lost.
+    send(&mut rig, &[(0, 1), (2, 2), (4, 3), (6, 4), (8, 5)], 16);
+    run(&mut rig, 16, 100);
+    assert_eq!(reader.losses(), Losses::lost(2));
+    let notes: Vec<Ump> = drain(&mut reader).into_iter().map(|e| e.event).collect();
+    assert_eq!(notes, [note(1), note(2), note(3)]);
+    // The ring has room again for the next block.
+    send(&mut rig, &[(1, 6)], 16);
+    run(&mut rig, 16, 116);
+    assert_eq!(
+        drain(&mut reader),
+        [TapEvent {
+            frame: Frame::new(117),
+            event: note(6)
+        }]
+    );
+    assert_eq!(reader.losses(), Losses::lost(2));
+}
+
+#[test]
+fn a_read_answers_starved_until_the_tap_is_gone_and_ended_after() {
+    let (mut tap, mut reader) = EventTap::<f32>::new(4);
+    let mut rig = rig(&mut tap);
+    assert_eq!(reader.pull(), Pull::Starved);
+    send(&mut rig, &[(3, 9)], 8);
+    run(&mut rig, 8, 0);
+    drop(rig);
+    drop(tap);
+    assert_eq!(
+        reader.pull(),
+        Pull::Ready(TapEvent {
+            frame: Frame::new(3),
+            event: note(9)
+        })
+    );
+    assert_eq!(reader.pull(), Pull::Ended);
+}
+
+#[test]
+fn an_event_tap_is_called_every_block_even_with_no_event() {
+    let (mut tap, _reader) = EventTap::<f32>::new(4);
+    let mut rig = rig(&mut tap);
+    rig.honour_idle(true);
+    for block in 0..5u64 {
+        send(&mut rig, &[], 8);
+        run(&mut rig, 8, block * 8);
+        assert!(!rig.skipped(), "block {block} is called");
+    }
+}

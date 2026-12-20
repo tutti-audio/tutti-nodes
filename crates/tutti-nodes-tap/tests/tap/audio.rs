@@ -1,0 +1,287 @@
+//! The audio tap.
+
+use crate::support::{STEREO, audio_input, fill, rig, run, sample};
+use tutti_buffers::{ChannelCount, Float, PlanesBuf};
+use tutti_graph_node::Node;
+use tutti_nodes_tap::{AudioTap, AudioTapReader, MARKS, Pull, Span};
+use tutti_units::{Frame, Losses, Samples};
+
+/// Every span the reader has now, read into a buffer of `room` frames, with the samples each
+/// span carried.
+fn drain<F: Float>(reader: &mut AudioTapReader<F>, room: usize) -> Vec<(Span, Vec<Vec<f64>>)> {
+    let mut buffer = PlanesBuf::<F>::zero(reader.channels(), Samples::new(room));
+    let mut spans = Vec::new();
+    while let Pull::Ready(span) = reader.pull(buffer.as_planes_mut()) {
+        let planes = buffer.as_planes();
+        let carried = (0..reader.channels().count())
+            .map(|c| {
+                planes.plane(c)[..span.frames.get()]
+                    .iter()
+                    .map(|&x| x.into())
+                    .collect()
+            })
+            .collect();
+        spans.push((span, carried));
+    }
+    spans
+}
+
+/// The frames of `spans` as `(output frame, channel 0, channel 1)`.
+fn frames_of(spans: &[(Span, Vec<Vec<f64>>)]) -> Vec<(u64, f64, f64)> {
+    spans
+        .iter()
+        .flat_map(|(span, planes)| {
+            (0..span.frames.get())
+                .map(move |i| (span.start.get() + i as u64, planes[0][i], planes[1][i]))
+        })
+        .collect()
+}
+
+fn frames_written_equal_frames_read<F: Float>() {
+    for block in [1usize, 3, 16, 17, 31, 64] {
+        let (mut tap, mut reader) = AudioTap::<F>::new(STEREO, Samples::new(512));
+        let mut rig = rig(&mut tap);
+        let port = audio_input(&rig);
+        let mut seen = Vec::new();
+        let mut start = 0u64;
+        while start < 1000 {
+            fill(&mut rig, port, block, start);
+            run(&mut rig, block, start);
+            start += block as u64;
+            seen.extend(drain(&mut reader, 40));
+        }
+        let frames = frames_of(&seen);
+        assert_eq!(
+            frames.len() as u64,
+            start,
+            "block {block}: every frame arrives"
+        );
+        for (index, (frame, left, right)) in frames.into_iter().enumerate() {
+            assert_eq!(
+                frame, index as u64,
+                "block {block}: the stamp of frame {index}"
+            );
+            let (l, r): (f64, f64) = (sample::<F>(0, frame).into(), sample::<F>(1, frame).into());
+            assert_eq!(
+                left.to_bits(),
+                l.to_bits(),
+                "block {block}: left at {frame}"
+            );
+            assert_eq!(
+                right.to_bits(),
+                r.to_bits(),
+                "block {block}: right at {frame}"
+            );
+        }
+        assert!(
+            seen.iter().all(|(span, _)| span.gap == Samples::ZERO),
+            "block {block}: no gap"
+        );
+        assert_eq!(reader.losses(), Losses::ZERO, "block {block}: nothing lost");
+    }
+}
+
+#[test]
+fn the_frames_read_are_the_frames_written_bit_for_bit_with_their_stamps_f32() {
+    frames_written_equal_frames_read::<f32>();
+}
+
+#[test]
+fn the_frames_read_are_the_frames_written_bit_for_bit_with_their_stamps_f64() {
+    frames_written_equal_frames_read::<f64>();
+}
+
+#[test]
+fn a_full_ring_loses_exactly_the_newest_frames_and_counts_them() {
+    let (mut tap, mut reader) = AudioTap::<f32>::new(STEREO, Samples::new(10));
+    let mut rig = rig(&mut tap);
+    let port = audio_input(&rig);
+    // A block of 16 against room for 10: frames 0..10 come in, frames 10..16 are lost.
+    fill(&mut rig, port, 16, 0);
+    run(&mut rig, 16, 0);
+    assert_eq!(reader.losses(), Losses::lost(6));
+    assert_eq!(reader.available(), Samples::new(10));
+    let frames = frames_of(&drain(&mut reader, 16));
+    let stamps: Vec<u64> = frames.iter().map(|f| f.0).collect();
+    assert_eq!(stamps, (0..10).collect::<Vec<_>>());
+    for (frame, left, _) in frames {
+        assert_eq!(left, f64::from(sample::<f32>(0, frame)));
+    }
+}
+
+#[test]
+fn a_block_into_a_full_ring_is_lost_whole_and_counted() {
+    let (mut tap, mut reader) = AudioTap::<f32>::new(STEREO, Samples::new(8));
+    let mut rig = rig(&mut tap);
+    let port = audio_input(&rig);
+    fill(&mut rig, port, 8, 0);
+    run(&mut rig, 8, 0);
+    fill(&mut rig, port, 5, 8);
+    run(&mut rig, 5, 8);
+    assert_eq!(reader.losses(), Losses::lost(5));
+    assert_eq!(frames_of(&drain(&mut reader, 16)).len(), 8);
+}
+
+#[test]
+fn a_gap_appears_exactly_where_frames_were_lost() {
+    let (mut tap, mut reader) = AudioTap::<f32>::new(STEREO, Samples::new(10));
+    let mut rig = rig(&mut tap);
+    let port = audio_input(&rig);
+    let mut spans = Vec::new();
+    let mut block = |rig: &mut _, start: u64, frames: usize, drained: bool| {
+        fill(rig, port, frames, start);
+        run(rig, frames, start);
+        if drained {
+            spans.extend(drain(&mut reader, 16).into_iter().map(|(span, _)| span));
+        }
+        reader.losses().lost
+    };
+    // 0..10 fit and 10..16 are lost.
+    assert_eq!(block(&mut rig, 0, 16, true), 6);
+    // 16..20 fit after the drain, with the 6 lost frames before them.
+    assert_eq!(block(&mut rig, 16, 4, true), 6);
+    // 20..30 fill the ring and 30..34 find it full, so all four are lost.
+    assert_eq!(block(&mut rig, 20, 10, false), 6);
+    assert_eq!(block(&mut rig, 30, 4, true), 10);
+    // 34..38 fit and follow the 4 lost frames.
+    assert_eq!(block(&mut rig, 34, 4, true), 10);
+    let span = |start, frames, gap| Span {
+        start: Frame::new(start),
+        frames: Samples::new(frames),
+        gap: Samples::new(gap),
+    };
+    assert_eq!(
+        spans,
+        [
+            span(0, 10, 0),
+            span(16, 4, 6),
+            span(20, 10, 0),
+            span(34, 4, 4)
+        ]
+    );
+}
+
+#[test]
+fn a_jump_of_the_output_frame_starts_a_span_and_a_jump_forward_is_a_gap() {
+    let (mut tap, mut reader) = AudioTap::<f32>::new(STEREO, Samples::new(64));
+    let mut rig = rig(&mut tap);
+    let port = audio_input(&rig);
+    let mut spans = Vec::new();
+    for (start, frames) in [(0u64, 8usize), (8, 8), (100, 8), (40, 8)] {
+        fill(&mut rig, port, frames, start);
+        run(&mut rig, frames, start);
+        spans.extend(drain(&mut reader, 64).into_iter().map(|(span, _)| span));
+    }
+    let span = |start, frames, gap| Span {
+        start: Frame::new(start),
+        frames: Samples::new(frames),
+        gap: Samples::new(gap),
+    };
+    // A jump back to frame 40 is a new span that no frames lie before.
+    assert_eq!(
+        spans,
+        [
+            span(0, 8, 0),
+            span(8, 8, 0),
+            span(100, 8, 84),
+            span(40, 8, 0)
+        ]
+    );
+    assert_eq!(reader.losses(), Losses::ZERO);
+}
+
+#[test]
+fn a_read_into_a_short_buffer_takes_the_span_in_pieces_without_a_gap() {
+    let (mut tap, mut reader) = AudioTap::<f32>::new(STEREO, Samples::new(64));
+    let mut rig = rig(&mut tap);
+    let port = audio_input(&rig);
+    fill(&mut rig, port, 10, 500);
+    run(&mut rig, 10, 500);
+    let spans = drain(&mut reader, 3);
+    let starts: Vec<(u64, usize, usize)> = spans
+        .iter()
+        .map(|(span, _)| (span.start.get(), span.frames.get(), span.gap.get()))
+        .collect();
+    assert_eq!(starts, [(500, 3, 0), (503, 3, 0), (506, 3, 0), (509, 1, 0)]);
+    let left: Vec<f64> = frames_of(&spans).into_iter().map(|f| f.1).collect();
+    let expected: Vec<f64> = (500..510).map(|f| f64::from(sample::<f32>(0, f))).collect();
+    assert_eq!(left, expected);
+}
+
+#[test]
+fn a_span_the_mark_ring_cannot_note_is_lost_whole_and_counted() {
+    let (mut tap, mut reader) = AudioTap::<f32>::new(STEREO, Samples::new(4096));
+    let mut rig = rig(&mut tap);
+    let port = audio_input(&rig);
+    // Every block starts two frames after the one before ends: each is a span of its own.
+    for index in 0..=MARKS as u64 {
+        fill(&mut rig, port, 1, index * 2);
+        run(&mut rig, 1, index * 2);
+    }
+    assert_eq!(reader.losses(), Losses::lost(1));
+    let spans = drain(&mut reader, 4);
+    assert_eq!(spans.len(), MARKS);
+    assert!(
+        spans
+            .iter()
+            .skip(1)
+            .all(|(span, _)| span.gap == Samples::new(1))
+    );
+}
+
+#[test]
+fn a_read_answers_starved_until_the_tap_is_gone_and_ended_after() {
+    let (mut tap, mut reader) = AudioTap::<f32>::new(STEREO, Samples::new(16));
+    let mut rig = rig(&mut tap);
+    let port = audio_input(&rig);
+    let mut buffer = PlanesBuf::<f32>::zero(ChannelCount::STEREO, Samples::new(8));
+    assert_eq!(reader.pull(buffer.as_planes_mut()), Pull::Starved);
+    fill(&mut rig, port, 4, 0);
+    run(&mut rig, 4, 0);
+    drop(rig);
+    drop(tap);
+    let first = reader.pull(buffer.as_planes_mut()).ready().unwrap();
+    assert_eq!(first.frames, Samples::new(4));
+    assert_eq!(reader.pull(buffer.as_planes_mut()), Pull::Ended);
+}
+
+#[test]
+fn a_tap_prepares_once() {
+    let (mut tap, _reader) = AudioTap::<f32>::new(STEREO, Samples::new(16));
+    let config = crate::support::config();
+    assert!(tap.prepare(&config).is_ok());
+    assert!(tap.prepare(&config).is_err());
+}
+
+#[test]
+fn the_contract_finds_no_allocation_in_process_with_a_ring_that_fills() {
+    use tutti_nodes_contract::{Instance, Shape, process_does_not_allocate};
+    let shape = Shape {
+        signals: 1,
+        controls: 0,
+    };
+    // A ring of 40 frames against scripts of thousands: it fills and refuses most of them.
+    process_does_not_allocate::<f32>(
+        || Instance::new(AudioTap::<f32>::new(STEREO, Samples::new(40)).0),
+        shape,
+        crate::support::config(),
+    );
+}
+
+#[test]
+fn a_tap_never_reports_idle_so_silence_is_recorded_at_its_frames() {
+    let (mut tap, mut reader) = AudioTap::<f32>::new(STEREO, Samples::new(64));
+    let mut rig = rig(&mut tap);
+    rig.honour_idle(true);
+    let port = audio_input(&rig);
+    for block in 0..5u64 {
+        fill(&mut rig, port, 8, block * 8);
+        rig.audio_input_mut(port).silence();
+        rig.silence_audio_input(port);
+        run(&mut rig, 8, block * 8);
+        assert!(!rig.skipped(), "block {block} is called");
+    }
+    let spans = drain(&mut reader, 64);
+    assert_eq!(frames_of(&spans).len(), 40);
+    assert!(frames_of(&spans).iter().all(|f| f.1 == 0.0 && f.2 == 0.0));
+}

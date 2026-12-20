@@ -42,6 +42,14 @@ tutti-nodes-idle = { path = "crates/tutti-nodes-idle", version = "0.1.0" }
 tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "f915eb9bddb4deac51422e20021c9a5181badb6f", version = "0.1.0", default-features = false }
 # `Param<U>`, the cell a control is.
 tutti-param = { git = "https://github.com/tutti-audio/tutti-units", rev = "f915eb9bddb4deac51422e20021c9a5181badb6f", version = "0.1.0" }
+# `Ump`, the event a tap copies out.
+tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "404373753210178b7a3ef3de2bb65311d95d6c51", version = "0.1.0", default-features = false }
+# `Counter<Losses>`, the count a tap keeps of what its ring refused.
+tutti-rt-metrics = { git = "https://github.com/tutti-audio/tutti-rt", rev = "870049428acf06553fdebe460280c9522e4b7699", version = "0.1.0" }
+# The single-producer single-consumer ring between a tap and its app.
+rtrb = { version = "0.4.1" }
+# `Timed`, the event of a block (a tap's tests send them).
+tutti-events = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "ecd581c2c84948449579933bd557053db5d13d6f", version = "0.1.0", default-features = false }
 tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "ecd581c2c84948449579933bd557053db5d13d6f", version = "0.1.0", default-features = false }
 # The node interface: `Node`, `Processor`, `Declaration`, `Io`, and with `testing` the `NodeRig`.
 tutti-graph-node = { git = "https://github.com/tutti-audio/tutti-graph", rev = "3e119037409c57ba50957ef4be3f835b938e8a68", version = "0.1.0" }
