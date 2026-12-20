@@ -3,7 +3,7 @@
 
 use crate::support::{
     BLOCK, amplitude, blocks, every_check, honest, idle_of, idle_script, near, played_unwired,
-    widths_agree,
+    skipping_equals_running, sound_between_silences, widths_agree,
 };
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
 use tutti_dsp_dynamics::{DynamicEq as Dsp, DynamicEqControls as DspControls};
@@ -304,12 +304,18 @@ fn the_band_is_skipped_once_the_dsp_tail_has_run_out() {
 }
 
 #[test]
-fn an_upward_band_that_lifts_silence_never_reports_idle() {
-    let (node, _) = band::<f64>(Key::Own, DynamicMode::Upward);
-    assert_eq!(
-        idle_of(node, OWN, &script(8, 300, Source::Silence, Source::Silence)),
-        (0, 0)
+fn an_upward_band_that_lifts_silence_is_skipped_once_its_detector_has_fallen_to_rest() {
+    // The band rests at the lift of silence, which a clear (0 dB) would not leave, so the node
+    // reports when the dsp band says it is at rest: once its detector has fallen to the smallest
+    // floats of the float, which the renderer's flush-to-zero takes to 0.
+    let (node, _) = band::<f32>(Key::Own, DynamicMode::Upward);
+    let (skipped, reported) = idle_of(
+        node,
+        OWN,
+        &script(8, 1_500, Source::Silence, Source::Silence),
     );
+    assert_eq!(reported, 1, "one call reports");
+    assert!(skipped > 500, "{skipped} blocks skipped");
 }
 
 #[test]
@@ -357,4 +363,21 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
         &idle_script(1, 150, 0.5),
     );
     assert!(skipped > 50, "{skipped} blocks skipped");
+}
+
+#[test]
+fn an_upward_band_that_lifts_silence_skips_to_the_bits_of_the_run_of_silence_but_under_the_bound() {
+    let skipped = skipping_equals_running(
+        || {
+            let (node, controls) =
+                DynamicEq::<f32>::new(ChannelMap::STEREO, Key::Own, DynamicMode::Upward);
+            controls.attack.store(Seconds::new(0.002));
+            controls.release.store(Seconds::new(0.002));
+            Instance::new(node)
+        },
+        OWN,
+        &sound_between_silences(17, 1, 3, 2_500, 0.5),
+        1e-19,
+    );
+    assert!(skipped > 1_000, "{skipped} blocks skipped");
 }

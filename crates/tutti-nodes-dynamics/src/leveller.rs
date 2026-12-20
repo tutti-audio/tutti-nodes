@@ -92,12 +92,15 @@ impl core::error::Error for WeightCount {}
 ///
 /// # Latency, tail and idle
 ///
-/// There is no latency. The dsp leveller's tail (`Leveller::tail`: the 3 s window emptying, or the
-/// release of a gain over its aim) is to the gain and not the output, and a gain that a programme
-/// cut stays where it is while the input is silent, because silence is under every gate. The node
-/// therefore reports idle only when the signal and every control input have been silent for the
-/// tail and the gain is at 0 dB, which is where the dsp leveller's reset puts it: a leveller whose
-/// boost and cut are both 0 dB, or that has not yet moved the gain. Otherwise it never reports idle.
+/// There is no latency. A gain that a programme cut stays where it is while the input is silent,
+/// because silence is under every gate. A leveller whose gain is at 0 dB reports idle once the
+/// signal and every control input have been silent for the dsp leveller's tail to 120 dB down
+/// (`Leveller::tail`: the 3 s window emptying, or the release of a gain over its aim), and clears
+/// the leveller in that call. One whose gain is elsewhere keeps it, and reports idle once the dsp
+/// leveller says it is at rest (`Leveller::is_at_rest`: its window of 3 s holds only silence, the
+/// weighting has rung out and the gain has come to its aim); the first call after that skip moves
+/// the leveller's hop on by the frames skipped (`Leveller::advance`). In `f32` the weighting's
+/// ring is not counted out for minutes, so a cut leveller in `f32` does not report in practice.
 ///
 /// # Example
 ///
@@ -265,6 +268,8 @@ struct LevellerProcessor<F: Float> {
 impl<F: Float> Processor<F> for LevellerProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
+        self.leveller
+            .advance(self.idle.skipped_at_rest(first, frames));
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -298,15 +303,23 @@ impl<F: Float> Processor<F> for LevellerProcessor<F> {
             }
         }
         // A gain a programme cut stays cut through silence, where the cleared leveller would start
-        // from 0 dB: only a leveller at 0 dB may be cleared.
-        let at_rest = self.leveller.gain().get() == 0.0;
-        if quiet && at_rest {
-            self.idle.set_tail(self.leveller.tail(Idle::FLOOR));
+        // from 0 dB: a leveller at 0 dB is cleared when its tail has run, and one that is not
+        // reports when the runner says it is at rest, and is not cleared.
+        if quiet {
+            let tail = if self.leveller.gain().get() == 0.0 {
+                self.leveller.tail(Idle::FLOOR)
+            } else {
+                Tail::Unknown
+            };
+            self.idle.set_tail(tail);
         }
-        if self
-            .idle
-            .rest(quiet && at_rest, frames, || self.leveller.reset())
-        {
+        if self.idle.rest_at(
+            quiet,
+            frames,
+            &mut self.leveller,
+            Runner::is_at_rest,
+            Runner::reset,
+        ) {
             io.report_idle();
         }
     }

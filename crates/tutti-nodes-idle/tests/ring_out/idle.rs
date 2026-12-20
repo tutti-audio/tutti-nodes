@@ -1,3 +1,4 @@
+use core::cell::Cell;
 use tutti_nodes_idle::Idle;
 use tutti_units::{Frame, Samples, Tail};
 
@@ -127,5 +128,109 @@ fn a_tail_to_60_db_counts_to_120_db_as_twice_and_the_others_are_kept() {
         Idle::from_60_db(Tail::Finite(Samples::new(usize::MAX))),
         Tail::Finite(Samples::new(usize::MAX)),
         "a count that does not double saturates",
+    );
+}
+
+/// A runner that says whether it is at rest, counting what it is asked and how often it is cleared.
+struct Runner {
+    rests: bool,
+    asked: Cell<u32>,
+    cleared: u32,
+}
+
+impl Runner {
+    fn new(rests: bool) -> Self {
+        Self {
+            rests,
+            asked: Cell::new(0),
+            cleared: 0,
+        }
+    }
+}
+
+/// One call of `idle` over `runner`, at rest as `runner` says.
+fn call(idle: &mut Idle, quiet: bool, runner: &mut Runner) -> bool {
+    idle.rest_at(
+        quiet,
+        BLOCK,
+        runner,
+        |runner| {
+            runner.asked.set(runner.asked.get() + 1);
+            runner.rests
+        },
+        |runner| runner.cleared += 1,
+    )
+}
+
+#[test]
+fn a_runner_at_rest_reports_without_clearing_and_a_runner_not_at_rest_does_not() {
+    let mut idle = Idle::new(Tail::Unknown);
+    let mut runner = Runner::new(false);
+    assert!(!call(&mut idle, true, &mut runner));
+    runner.rests = true;
+    assert!(call(&mut idle, true, &mut runner));
+    assert_eq!(
+        runner.cleared, 0,
+        "the runner rests where the silence leaves it"
+    );
+    assert!(idle.resumed());
+}
+
+#[test]
+fn a_block_with_sound_reports_nothing_even_for_a_runner_at_rest() {
+    let mut idle = Idle::new(Tail::Unknown);
+    let mut runner = Runner::new(true);
+    assert!(!call(&mut idle, false, &mut runner));
+    assert_eq!(runner.asked.get(), 0, "a block with sound does not ask");
+    assert!(!idle.resumed());
+}
+
+#[test]
+fn a_report_at_rest_is_not_taken_back_by_a_runner_that_moved_after_it() {
+    let mut idle = Idle::new(Tail::Unknown);
+    let mut runner = Runner::new(true);
+    assert!(call(&mut idle, true, &mut runner));
+    runner.rests = false;
+    assert!(call(&mut idle, true, &mut runner), "the node stays idle");
+    assert_eq!(runner.asked.get(), 1, "the runner is not asked again");
+    assert!(!call(&mut idle, false, &mut runner));
+    assert!(
+        !call(&mut idle, true, &mut runner),
+        "a block with sound ends the latch"
+    );
+}
+
+#[test]
+fn a_ring_out_that_runs_first_clears_and_reports_whatever_the_runner_says() {
+    let mut idle = Idle::new(Tail::Finite(Samples::new(64)));
+    let mut runner = Runner::new(false);
+    assert!(call(&mut idle, true, &mut runner));
+    assert_eq!(runner.cleared, 1);
+    assert_eq!(runner.asked.get(), 0, "the ring-out has said enough");
+}
+
+#[test]
+fn the_frames_skipped_at_rest_are_the_gap_after_a_runner_report_and_none_after_a_clear() {
+    let mut idle = Idle::new(Tail::Unknown);
+    let mut runner = Runner::new(true);
+    assert_eq!(idle.skipped_at_rest(Frame::new(0), BLOCK), Samples::ZERO);
+    assert!(call(&mut idle, true, &mut runner));
+    assert_eq!(
+        idle.skipped_at_rest(Frame::new(256), BLOCK),
+        Samples::new(192)
+    );
+    let mut idle = Idle::new(Tail::None);
+    let mut runner = Runner::new(false);
+    assert_eq!(idle.skipped_at_rest(Frame::new(0), BLOCK), Samples::ZERO);
+    assert!(call(&mut idle, true, &mut runner));
+    assert_eq!(
+        idle.skipped_at_rest(Frame::new(256), BLOCK),
+        Samples::ZERO,
+        "the clear put the phase at its start"
+    );
+    assert_eq!(
+        idle.skipped(Frame::new(320), BLOCK),
+        Samples::ZERO,
+        "no gap between calls"
     );
 }

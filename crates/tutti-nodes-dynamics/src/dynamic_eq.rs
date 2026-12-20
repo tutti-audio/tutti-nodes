@@ -81,11 +81,14 @@ pub struct DynamicEqControls {
 ///
 /// # Latency, tail and idle
 ///
-/// There is no latency. With the signal, the key and every control input silent for the dsp
-/// equalizer's tail to 120 dB down (`DynamicEq::tail`: the bell's ring-out and the band's movement
-/// coming to rest) the node reports idle and clears the equalizer's state in that call, which puts
-/// the bell at 0 dB. An upward band whose curve lifts silence (a threshold over -144 dB, a ratio
-/// over 1 and a range over 0 dB) rests away from 0 dB and never reports idle.
+/// There is no latency. A band that rests at 0 dB on silence reports idle once the signal, the key
+/// and every control input have been silent for the dsp equalizer's tail to 120 dB down
+/// (`DynamicEq::tail`: the bell's ring-out and the band's movement coming to rest), and clears the
+/// equalizer's state in that call, which puts the bell at 0 dB. An upward band whose curve lifts
+/// silence (a threshold over -144 dB, a ratio over 1 and a range over 0 dB) rests away from 0 dB,
+/// and reports idle once the dsp equalizer says it is at rest (`DynamicEq::is_at_rest`), keeping
+/// its state. The first call after a skip moves the equalizer's design interval on by the frames
+/// skipped.
 ///
 /// # Example
 ///
@@ -149,16 +152,6 @@ fn aim(values: [f64; 7], mode: DynamicMode) -> RunnerControls {
         ratio: Some(CompressionRatio::clamped(ratio)),
         times: clamped_ballistics(Seconds::new(attack), Seconds::new(release)),
         range: Db::new(range),
-    }
-}
-
-/// Whether a band moving `mode` is at 0 dB when its key is silent: a downward band is (the level
-/// of silence is under any threshold), and an upward band is when its curve lifts nothing there.
-fn rests_at_zero(values: [f64; 7], mode: DynamicMode) -> bool {
-    let [_, _, threshold, ratio, _, _, range] = values;
-    match mode {
-        DynamicMode::Upward => threshold <= Db::FLOOR.get() || ratio <= 1.0 || range <= 0.0,
-        _ => true,
     }
 }
 
@@ -229,7 +222,6 @@ impl<F: Float> Node<F> for DynamicEq<F> {
             eq,
             mode: self.mode,
             aimed: Aimed::new(aimed),
-            rests_at_zero: rests_at_zero(aimed, self.mode),
             idle: Idle::new(Tail::Unknown),
             signal,
             key,
@@ -250,8 +242,6 @@ struct DynamicEqProcessor<F: Float> {
     eq: Runner<F>,
     mode: DynamicMode,
     aimed: Aimed<7>,
-    /// Whether the aimed band is at 0 dB when its key is silent.
-    rests_at_zero: bool,
     idle: Idle,
     signal: AudioInput,
     key: Option<AudioInput>,
@@ -269,11 +259,11 @@ impl<F: Float> Processor<F> for DynamicEqProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let resumed = self.idle.resumed();
         let (first, frames) = (io.output_frame(), io.block_frames());
+        self.eq.advance(self.idle.skipped_at_rest(first, frames));
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
-            quiet = self.rests_at_zero
-                && inputs.is_silent(self.signal)
+            quiet = inputs.is_silent(self.signal)
                 && self.key.is_none_or(|port| inputs.is_silent(port))
                 && self.centre.is_silent(&inputs)
                 && self.quality.is_silent(&inputs)
@@ -298,7 +288,6 @@ impl<F: Float> Processor<F> for DynamicEqProcessor<F> {
                         self.range.at(&inputs, start),
                     ];
                     if self.aimed.moved(values) {
-                        self.rests_at_zero = rests_at_zero(values, self.mode);
                         self.eq.retarget_clamped(&aim(values, self.mode));
                     }
                     if first_after_skip {
@@ -316,9 +305,22 @@ impl<F: Float> Processor<F> for DynamicEqProcessor<F> {
             }
         }
         if quiet {
-            self.idle.set_tail(self.eq.tail(Idle::FLOOR));
+            // A band at 0 dB on silence is cleared to it when the tail has run; one that rests
+            // elsewhere is at rest when the runner says so.
+            let tail = if self.eq.rest().get() == 0.0 {
+                self.eq.tail(Idle::FLOOR)
+            } else {
+                Tail::Unknown
+            };
+            self.idle.set_tail(tail);
         }
-        if self.idle.rest(quiet, frames, || self.eq.reset()) {
+        if self.idle.rest_at(
+            quiet,
+            frames,
+            &mut self.eq,
+            Runner::is_at_rest,
+            Runner::reset,
+        ) {
             io.report_idle();
         }
     }

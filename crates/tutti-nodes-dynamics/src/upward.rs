@@ -150,7 +150,6 @@ impl Cells {
             dynamics,
             thresholds: vec![F::ZERO; config.max_block().get()],
             aimed: Aimed::new(aimed),
-            rests_at_zero: rests_at_zero(&controls.curve),
             idle: Idle::new(Tail::Unknown),
             signal,
             key,
@@ -178,12 +177,6 @@ fn aim<C: Lift>(values: [f64; 6]) -> DynamicsControls<C> {
     controls.times = clamped_ballistics(Seconds::new(attack), Seconds::new(release));
     controls.makeup = Db::new(makeup);
     controls
-}
-
-/// Whether the curve asks for no gain change at the level of silence, so that the gain of a
-/// silent key rests at 0 dB, where the processor's reset puts it.
-fn rests_at_zero<C: GainCurve>(curve: &C) -> bool {
-    curve.gain_change(Db::FLOOR.get(), curve.threshold().get()) == 0.0
 }
 
 /// A feed-forward upward compressor over tutti-dsp-dynamics, of a width and a key chosen when it
@@ -215,11 +208,13 @@ fn rests_at_zero<C: GainCurve>(curve: &C) -> bool {
 ///
 /// There is no latency. A key with nothing on it is at the level of silence, which the curve lifts
 /// when its threshold is over -144 dB, its ratio over 1 and its range over 0 dB: the gain then
-/// rests away from 0 dB, where the processor's reset puts it, and the node never reports idle. For a
-/// curve that leaves silence alone the node reports idle once the signal, the key and every control
-/// input have been silent for the dsp processor's tail to 120 dB down (`Dynamics::tail`: the slower
-/// of the attack and the release), and clears the processor's state in that call. The first call
-/// after a skip takes the makeup to its aim at once.
+/// rests away from 0 dB, and the node reports idle once the signal, the key and every control
+/// input are silent and the dsp processor says it is at rest (`Dynamics::is_at_rest`), keeping its
+/// state, which is where the silence leaves it. For a curve that leaves silence alone the gain rests
+/// at 0 dB and the node reports idle once the signal, the key and every control input have been
+/// silent for the dsp processor's tail to 120 dB down (`Dynamics::tail`: the slower of the attack
+/// and the release), and clears the processor's state in that call. The first call after a skip
+/// takes the makeup to its aim at once.
 ///
 /// # Example
 ///
@@ -325,8 +320,6 @@ struct UpwardProcessor<F: Float, C: Lift> {
     /// The threshold at each frame of the block, in dB.
     thresholds: Vec<F>,
     aimed: Aimed<6>,
-    /// Whether the aimed curve leaves the level of silence alone.
-    rests_at_zero: bool,
     idle: Idle,
     signal: AudioInput,
     key: Option<AudioInput>,
@@ -346,8 +339,7 @@ impl<F: Float, C: Lift> Processor<F> for UpwardProcessor<F, C> {
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
-            quiet = self.rests_at_zero
-                && inputs.is_silent(self.signal)
+            quiet = inputs.is_silent(self.signal)
                 && self.key.is_none_or(|port| inputs.is_silent(port))
                 && self.threshold.is_silent(&inputs)
                 && self.ratio.is_silent(&inputs)
@@ -374,7 +366,6 @@ impl<F: Float, C: Lift> Processor<F> for UpwardProcessor<F, C> {
                     ];
                     if self.aimed.moved(values) {
                         let controls = aim::<C>(values);
-                        self.rests_at_zero = rests_at_zero(&controls.curve);
                         self.dynamics.retarget_clamped(&controls);
                     }
                     if first_after_skip {
@@ -395,9 +386,22 @@ impl<F: Float, C: Lift> Processor<F> for UpwardProcessor<F, C> {
             }
         }
         if quiet {
-            self.idle.set_tail(self.dynamics.tail(Idle::FLOOR));
+            // A gain that rests at 0 dB is cleared to it when the tail has run; one that rests
+            // elsewhere is at rest when the runner says so.
+            let tail = if self.dynamics.rest().get() == 0.0 {
+                self.dynamics.tail(Idle::FLOOR)
+            } else {
+                Tail::Unknown
+            };
+            self.idle.set_tail(tail);
         }
-        if self.idle.rest(quiet, frames, || self.dynamics.reset()) {
+        if self.idle.rest_at(
+            quiet,
+            frames,
+            &mut self.dynamics,
+            Dynamics::is_at_rest,
+            Dynamics::reset,
+        ) {
             io.report_idle();
         }
     }

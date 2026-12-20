@@ -65,9 +65,7 @@ pub struct EnvelopeFilterControls {
 ///
 /// Every control is aimed at every frame that is a multiple of 16 counted from frame 0 of the
 /// graph's outputs, so the output does not depend on where the blocks were cut. The design is made
-/// again only when a value moved. The dsp filter has no clamped form of its controls; the node keeps
-/// them inside the ranges above, which the dsp accepts, and a value it still refused would leave the
-/// previous controls in force.
+/// again only when a value moved, through the dsp's `retarget_clamped`.
 ///
 /// # Latency, tail and idle
 ///
@@ -133,12 +131,6 @@ fn aim(values: [f64; 5]) -> RunnerControls {
     }
 }
 
-/// Aims `filter` at `values`; controls the dsp refuses leave the ones it has.
-fn retarget<F: Float>(filter: &mut Runner<F>, values: [f64; 5]) {
-    let applied = filter.retarget(&aim(values));
-    debug_assert!(applied.is_ok(), "the values are inside the dsp's ranges");
-}
-
 impl<F: Float> Node<F> for EnvelopeFilter<F> {
     fn prepare(
         &mut self,
@@ -184,7 +176,7 @@ impl<F: Float> Node<F> for EnvelopeFilter<F> {
         ];
         let mut filter = Runner::new(self.map.channels(), rate, self.response, Samples::new(GRID))
             .map_err(PrepareError::failed)?;
-        retarget(&mut filter, aimed);
+        filter.retarget_clamped(&aim(aimed));
         filter.jump_to_target();
         ports.set_latency(filter.latency());
         let processor = EnvelopeFilterProcessor {
@@ -243,7 +235,7 @@ impl<F: Float> Processor<F> for EnvelopeFilterProcessor<F> {
                         self.release.at(&inputs, start),
                     ];
                     if self.aimed.moved(values) {
-                        retarget(&mut self.filter, values);
+                        self.filter.retarget_clamped(&aim(values));
                     }
                     if first_after_skip {
                         self.filter.jump_to_target();

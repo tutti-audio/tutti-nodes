@@ -3,7 +3,7 @@
 
 use crate::support::{
     BLOCK, amplitude, bits, blocks, db, every_check, honest, idle_of, idle_script, near, played,
-    played_unwired, widths_agree,
+    played_unwired, skipping_equals_running, sound_between_silences, widths_agree,
 };
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_node::{Node, RenderConfig};
@@ -399,12 +399,63 @@ fn a_gate_never_reports_idle_while_an_input_has_sound() {
 }
 
 #[test]
-fn a_gate_at_the_level_of_silence_never_reports_idle() {
-    // A threshold at -144 dB opens the gate on silence, so the gate has not closed when it goes quiet.
+fn a_gate_at_the_level_of_silence_is_skipped_once_it_is_open() {
+    // A threshold at -144 dB opens the gate on silence: it rests open, which a clear (closed) would
+    // not leave, so the node reports when the dsp gate says it is at rest, and keeps its state.
     let (node, controls) = gate::<f64>(Key::Own);
     controls.threshold.store(Db::FLOOR);
     let (skipped, reported) = idle_of(node, OWN, &script(8, 200, Source::Silence, Source::Silence));
-    assert_eq!((skipped, reported), (0, 0));
+    assert_eq!(reported, 1, "one call reports");
+    assert!(skipped > 100, "{skipped} blocks skipped");
+}
+
+#[test]
+fn an_expander_that_rests_part_open_is_skipped_once_it_is_at_rest() {
+    // A ratio of 1.01 under a threshold 104 dB over the level of silence rests a dB under open.
+    let (node, controls) = Expander::<f64>::new(ChannelMap::MONO, Key::Own);
+    controls.threshold.store(Db::new(-40.0));
+    controls.ratio.store(CompressionRatio::new(1.01).unwrap());
+    controls.attack.store(Seconds::new(0.001));
+    controls.release.store(Seconds::new(0.005));
+    controls.hold.store(Seconds::new(0.01));
+    let (skipped, reported) = idle_of(
+        node,
+        EXPANDER,
+        &script(8, 400, Source::Silence, Source::Silence),
+    );
+    assert_eq!(reported, 1, "one call reports");
+    assert!(skipped > 100, "{skipped} blocks skipped");
+}
+
+#[test]
+fn a_gate_that_rests_open_gives_the_bits_of_one_that_runs_the_silence() {
+    let make = || {
+        let (node, controls) = Gate::<f32>::new(ChannelMap::STEREO, Key::Own);
+        controls.threshold.store(Db::FLOOR);
+        controls.attack.store(Seconds::new(0.001));
+        Instance::new(node)
+    };
+    let script = sound_between_silences(BLOCK, 1, 3, 100, 0.5);
+    assert!(honest(make, OWN, &script) > 100);
+    let skipped = skipping_equals_running(make, OWN, &script, 0.0);
+    assert!(skipped > 100, "{skipped} blocks skipped");
+}
+
+#[test]
+fn an_expander_that_rests_part_open_gives_the_bits_of_one_that_runs_the_silence() {
+    let make = || {
+        let (node, controls) = Expander::<f32>::new(ChannelMap::STEREO, Key::Own);
+        controls.threshold.store(Db::new(-40.0));
+        controls.ratio.store(CompressionRatio::new(1.01).unwrap());
+        controls.attack.store(Seconds::new(0.001));
+        controls.release.store(Seconds::new(0.005));
+        controls.hold.store(Seconds::new(0.01));
+        Instance::new(node)
+    };
+    let script = sound_between_silences(BLOCK, 1, 3, 400, 0.5);
+    assert!(honest(make, EXPANDER, &script) > 100);
+    let skipped = skipping_equals_running(make, EXPANDER, &script, 0.0);
+    assert!(skipped > 100, "{skipped} blocks skipped");
 }
 
 #[test]

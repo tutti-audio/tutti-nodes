@@ -2,7 +2,8 @@
 //! and idle.
 
 use crate::support::{
-    BLOCK, amplitude, blocks, every_check, honest, idle_of, idle_script, near, played, widths_agree,
+    BLOCK, amplitude, blocks, every_check, honest, idle_of, idle_script, near, played,
+    skipping_equals_running, sound_between_silences, widths_agree,
 };
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
 use tutti_dsp_dynamics::{ChannelWeight, ChannelWeights};
@@ -283,11 +284,17 @@ fn a_leveller_whose_range_is_zero_is_skipped_once_its_window_has_emptied() {
 }
 
 #[test]
-fn a_leveller_that_cut_the_programme_never_reports_idle() {
-    // The gain stays cut through the silence that follows.
+fn a_leveller_that_cut_the_programme_is_skipped_once_it_is_at_rest() {
+    // The gain stays cut through the silence that follows, where a clear would put it at 0 dB: the
+    // node reports once the runner says it is at rest, and keeps the cut.
     let (node, _) = leveller::<f64>(-23.0, 12.0, 12.0, -50.0);
-    let (skipped, reported) = idle_of(node, SHAPE, &script(400, 2_600, Source::Silence));
-    assert_eq!((skipped, reported), (0, 0));
+    let (skipped, reported) = idle_of(node, SHAPE, &script(400, 3_600, Source::Silence));
+    assert_eq!(reported, 1, "one call reports");
+    assert!(
+        (1..=3_600 - 2_325).contains(&skipped),
+        "{skipped} blocks skipped, want between 1 and {}",
+        3_600 - 2_325
+    );
 }
 
 #[test]
@@ -313,4 +320,19 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
         &idle_script(1, 2_500, 0.5),
     );
     assert!(skipped > 500, "{skipped} blocks skipped");
+}
+
+#[test]
+fn a_cut_that_the_silence_keeps_gives_the_same_bits_when_the_leveller_is_skipped() {
+    // The programme of the script is cut by 12 dB, and the cut is still there when the sound
+    // returns, in the leveller that was skipped and in the one that ran the silence; the hop of the
+    // window falls where the run of silence puts it.
+    let make = || {
+        let (node, _) = leveller::<f64>(-23.0, 12.0, 12.0, -50.0);
+        Instance::new(node)
+    };
+    let script = sound_between_silences(BLOCK, 1, 400, 3_600, 0.5);
+    assert!(honest(make, SHAPE, &script) > 100);
+    let skipped = skipping_equals_running(make, SHAPE, &script, 0.0);
+    assert!(skipped > 100, "{skipped} blocks skipped");
 }

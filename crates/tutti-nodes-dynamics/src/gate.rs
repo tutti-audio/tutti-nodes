@@ -195,11 +195,13 @@ fn aim(values: [f64; 6], expands: bool) -> RunnerControls {
 ///
 /// # Latency, tail and idle
 ///
-/// There is no latency. With the signal, the key and every control input silent for the dsp
-/// gate's tail to 120 dB down (`Gate::tail`: the hold, then the release) the node reports idle and
-/// clears the gate's state in that call. A threshold at the level of silence or under it opens the
-/// gate on silence, so a node at that threshold never reports idle. The first call after a skip takes the range to its aim
-/// at once.
+/// There is no latency. A gate that is closed on silence reports idle once the signal, the key and
+/// every control input have been silent for the dsp gate's tail to 120 dB down (`Gate::tail`: the
+/// hold, then the release), and clears the gate's state in that call. A gate that rests open (a
+/// threshold at the level of silence or under it opens the gate on silence) or part open (an
+/// expander) reports idle once the dsp gate says it is at rest (`Gate::is_at_rest`), and keeps its
+/// state, which is where the silence leaves it. The first call after a skip takes the range to its
+/// aim at once.
 ///
 /// # Example
 ///
@@ -358,7 +360,6 @@ impl<F: Float> Processor<F> for GateProcessor<F> {
             quiet = inputs.is_silent(self.signal)
                 && self.key.is_none_or(|port| inputs.is_silent(port))
                 && self.threshold.is_silent(&inputs)
-                && self.threshold.value() > Db::FLOOR.get()
                 && self.ratio.as_ref().is_none_or(|c| c.is_silent(&inputs))
                 && self.attack.is_silent(&inputs)
                 && self.release.is_silent(&inputs)
@@ -403,9 +404,23 @@ impl<F: Float> Processor<F> for GateProcessor<F> {
             }
         }
         if quiet {
-            self.idle.set_tail(self.gate.tail(Idle::FLOOR));
+            // A gate that closes on silence is cleared to closed when the tail has run; one that
+            // opens on silence (or, as an expander, rests part open) is at rest when the runner
+            // says so.
+            let tail = if self.gate.rest() == 0.0 {
+                self.gate.tail(Idle::FLOOR)
+            } else {
+                Tail::Unknown
+            };
+            self.idle.set_tail(tail);
         }
-        if self.idle.rest(quiet, frames, || self.gate.reset()) {
+        if self.idle.rest_at(
+            quiet,
+            frames,
+            &mut self.gate,
+            Runner::is_at_rest,
+            Runner::reset,
+        ) {
             io.report_idle();
         }
     }

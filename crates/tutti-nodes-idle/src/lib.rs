@@ -92,6 +92,8 @@ pub struct Idle {
     ring: RingOut,
     reported: bool,
     latched: bool,
+    /// Whether the last report was the runner's rest and not a ring-out that cleared the state.
+    kept: bool,
     next: u64,
 }
 
@@ -120,6 +122,7 @@ impl Idle {
             ring: RingOut::new(tail),
             reported: false,
             latched: false,
+            kept: false,
             next: 0,
         }
     }
@@ -145,8 +148,21 @@ impl Idle {
     /// for none). A node whose oscillator runs with the frames moves it on by this many when it
     /// resumes. Call it once per block, before [`rest`](Self::rest).
     pub fn skipped(&mut self, first: Frame, frames: Samples) -> Samples {
+        self.gap(first, frames, self.latched)
+    }
+
+    /// The frames the renderer skipped before this call, as [`skipped`](Self::skipped) counts them,
+    /// for a report that [`rest_at`](Self::rest_at) made because the runner was at rest: the state
+    /// was not cleared, so a runner with an `advance(Samples)` moves its phase on by this many. After
+    /// a report that cleared the state (a ring-out) it is zero, as the clearing put the phase at its
+    /// start. Call it once per block, before [`rest_at`](Self::rest_at), in place of `skipped`.
+    pub fn skipped_at_rest(&mut self, first: Frame, frames: Samples) -> Samples {
+        self.gap(first, frames, self.latched && self.kept)
+    }
+
+    fn gap(&mut self, first: Frame, frames: Samples, skipped: bool) -> Samples {
         let first = first.get();
-        let gap = if self.latched {
+        let gap = if skipped {
             first.saturating_sub(self.next)
         } else {
             0
@@ -166,5 +182,38 @@ impl Idle {
             self.reported = true;
         }
         rung_out
+    }
+
+    /// As [`rest`](Self::rest), for a runner that says itself when one more frame of silence would
+    /// change no state (`is_at_rest` of the dsp's dynamics runners). The call reports when the
+    /// ring-out of the tail has run, after `clear`, or, if it has not, when `quiet` and `at_rest`
+    /// returns `true`: the state is not cleared then, because the runner rests where the silence
+    /// leaves it, which a clear would move. A node whose rest is not where its clear puts it sets
+    /// [`Tail::Unknown`], so that only the runner's word reports; one that rests at the clear sets
+    /// the tail, which reports before a runner that only reaches its rest at the smallest floats.
+    ///
+    /// `runner` is the node's dsp runner: `at_rest` reads it and `clear` clears it, which two
+    /// closures over the one runner could not do together. `at_rest` is asked only in a quiet call whose tail has not run out, and not again while the
+    /// last call reported on it: a report is never taken back, as with [`rest`](Self::rest). A
+    /// runner that has an `advance` is moved on by [`skipped_at_rest`](Self::skipped_at_rest).
+    pub fn rest_at<R>(
+        &mut self,
+        quiet: bool,
+        frames: Samples,
+        runner: &mut R,
+        at_rest: impl FnOnce(&R) -> bool,
+        clear: impl FnOnce(&mut R),
+    ) -> bool {
+        if quiet && self.latched && self.kept {
+            self.reported = true;
+            return true;
+        }
+        if self.rest(quiet, frames, || clear(runner)) {
+            return true;
+        }
+        self.kept = quiet && at_rest(runner);
+        self.latched = self.kept;
+        self.reported |= self.kept;
+        self.kept
     }
 }

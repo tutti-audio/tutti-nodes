@@ -3,7 +3,7 @@
 
 use crate::support::{
     BLOCK, amplitude, blocks, every_check, honest, idle_of, idle_script, near, played_unwired,
-    widths_agree,
+    skipping_equals_running, sound_between_silences, widths_agree,
 };
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_node::{Node, RenderConfig};
@@ -283,10 +283,13 @@ fn an_upward_expander_is_skipped_once_its_gain_has_eased_back() {
 }
 
 #[test]
-fn an_upward_compressor_that_lifts_silence_never_reports_idle() {
+fn an_upward_compressor_that_lifts_silence_is_skipped_once_its_gain_is_at_rest() {
+    // The curve lifts the level of silence by the range: the gain rests there, which a clear (0 dB)
+    // would not leave, so the node reports when the dsp processor says it is at rest.
     let (node, _) = compressor::<f64>(Key::Own);
-    let (skipped, reported) = idle_of(node, OWN, &script(8, 200, Source::Silence, Source::Silence));
-    assert_eq!((skipped, reported), (0, 0));
+    let (skipped, reported) = idle_of(node, OWN, &script(8, 400, Source::Silence, Source::Silence));
+    assert_eq!(reported, 1, "one call reports");
+    assert!(skipped > 100, "{skipped} blocks skipped");
 }
 
 #[test]
@@ -326,5 +329,19 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
         OWN,
         &idle_script(1, 100, 0.5),
     );
+    assert!(skipped > 100, "{skipped} blocks skipped");
+}
+
+#[test]
+fn an_upward_compressor_that_lifts_silence_gives_the_bits_of_one_that_runs_the_silence() {
+    let make = || {
+        let (node, controls) = UpwardCompressor::<f32>::new(ChannelMap::STEREO, Key::Own);
+        controls.attack.store(Seconds::new(0.005));
+        controls.release.store(Seconds::new(0.005));
+        Instance::new(node)
+    };
+    let script = sound_between_silences(BLOCK, 1, 3, 150, 0.5);
+    assert!(honest(make, OWN, &script) > 100);
+    let skipped = skipping_equals_running(make, OWN, &script, 0.0);
     assert!(skipped > 100, "{skipped} blocks skipped");
 }

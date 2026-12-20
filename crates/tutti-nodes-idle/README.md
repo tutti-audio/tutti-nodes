@@ -34,6 +34,8 @@ assert!(idle.rest(true, Samples::new(64), || cleared = true));
 assert!(cleared && idle.resumed());
 ```
 
+A dsp runner that says itself when one more frame of silence would change no state (`is_at_rest` of the dynamics runners) is asked through `rest_at(quiet, frames, &mut runner, Runner::is_at_rest, Runner::reset)`: the call reports when the tail has run, after clearing the runner, or, if it has not, when the call was quiet and the runner is at rest, without clearing it, because the runner rests where the silence leaves it. A node whose rest is not where its clear puts it sets `Tail::Unknown`, so that only the runner reports; one that rests at the clear sets its tail, which reports before a runner that reaches its rest only at the smallest floats. The runner is not asked while the last call reported on its rest, so a report is not taken back. A runner with an `advance(Samples)` is moved on by `skipped_at_rest(first, frames)` at the top of the block, which is the frames skipped after a report that did not clear the runner and zero after one that did, since the clear put the phase at its start.
+
 `skipped(first, frames)` is the number of frames the renderer skipped before a call (the distance from the end of the call that reported), which a node whose oscillator runs with the frames passes to the dsp's `advance`. `Idle::from_60_db` counts a tail the dsp states to 60 dB to the 120 dB of `Idle::FLOOR`.
 
 The crate is `no_std` and depends on `tutti-units` only.

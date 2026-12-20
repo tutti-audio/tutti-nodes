@@ -54,6 +54,33 @@ pub(crate) fn idle_script(signals: usize, silent: usize, level: f64) -> Vec<Step
     script
 }
 
+/// Noise of amplitude `level` on every signal input in `loud` blocks of `block` frames, `silent` blocks of silence on
+/// every input, and so twice more, with no sound on a control input: a node that is skipped through
+/// the silence resumes where a node that runs it is, which a control moving at the resume would
+/// not leave (a ramp that a skip jumps over).
+pub(crate) fn sound_between_silences(
+    block: usize,
+    signals: usize,
+    loud: usize,
+    silent: usize,
+    level: f64,
+) -> Vec<Step> {
+    let step = |signal| {
+        let mut step = Step::new(block, signal, Source::Silence);
+        for index in 0..signals {
+            step = step.with_signal(index, signal);
+        }
+        step
+    };
+    let mut script = Vec::new();
+    for _ in 0..3 {
+        script.extend(vec![step(Source::Noise(level)); loud]);
+        script.extend(vec![step(Source::Silence); silent]);
+    }
+    script.extend(vec![step(Source::Noise(level)); loud]);
+    script
+}
+
 /// `blocks` blocks of `step`.
 pub(crate) fn blocks(blocks: usize, step: Step) -> Vec<Step> {
     vec![step; blocks]
@@ -105,4 +132,34 @@ pub(crate) fn played_unwired<F: Float>(
     script: &[Step],
 ) -> Vec<f64> {
     tutti_nodes_contract::played_unwired(Instance::new(node), shape, script)
+}
+
+/// The blocks skipped by `make`'s node over `script` as the renderer calls it, and the output of
+/// every sample agreeing, bit for bit, with the node called through every block (with no input
+/// marked silent, so that it never reports and runs every silence), but for samples that are both
+/// under `bound`. The contract's `idle_is_honest` compares a skipped node with one that reports and
+/// is called anyway, which clears in each call; this one compares it with a node that never reports,
+/// so a clear that is not the rest of the silence is caught.
+///
+/// A dsp runner that is at rest under a bound (1e-19 in `f32`, 1e-150 in `f64`: its filter states
+/// are under it, and keep a limit cycle near the smallest float) skips to the same bits as the run
+/// of silence but for output samples under that bound, which the contract's `idle_is_honest`, exact
+/// to the bit, does not tolerate.
+pub(crate) fn skipping_equals_running<F: Float>(
+    mut make: impl FnMut() -> Instance<F>,
+    shape: Shape,
+    script: &[Step],
+    bound: f64,
+) -> usize {
+    let skipped = render_honouring_idle(make(), shape, RenderConfig::default(), script);
+    let ran = tutti_nodes_contract::played(make(), shape, script);
+    let honoured: Vec<f64> = skipped.blocks.into_iter().flatten().collect();
+    assert_eq!(honoured.len(), ran.len());
+    for (at, (a, b)) in honoured.iter().zip(&ran).enumerate() {
+        assert!(
+            a.to_bits() == b.to_bits() || (a.abs() < bound && b.abs() < bound),
+            "sample {at}: skipping gives {a:e} where running gives {b:e}",
+        );
+    }
+    skipped.skipped
 }
