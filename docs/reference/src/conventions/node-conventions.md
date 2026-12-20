@@ -274,7 +274,7 @@ node's own value, not a limit: `Gain` at its lowest setting writes `+0.0`.
 exactly. A crossfade at position 0 is the first signal alone and at 1 the second alone, under both laws; at the middle the
 equal-amplitude gains are 0.5 and 0.5 and the equal-power gains are `1/sqrt(2)` (3.01 dB down); the equal-amplitude gains sum to
 1 and the equal-power gains have squares that sum to 1 at every position, and the equal-amplitude gains are the smootherstep
-`6x^5 - 15x^4 + 10x^3` of the position, which the law reads at multiples of 1/1024. A fade reaches its level at exactly its
+`6x^5 - 15x^4 + 10x^3` of the position, read at the position as it is (`FadeLaw::gains_at`, with no rounding) and exact at the two ends and at the middle of the equal-amplitude law. A fade reaches its level at exactly its
 length in frames: the sample `k` frames after the aim, counting from 1, is `k / length` of the way, and the level is exact from
 `k = length` on, with a length of 0 reaching it at the aim.
 
@@ -282,7 +282,7 @@ length in frames: the sample `k` frames after the aim, counting from 1, is `k / 
 `a_gain_of_minus_6_db_is_the_amplitude_0_501_and_plus_6_db_is_1_995`; `each_input_adds_itself_times_its_weight`;
 `position_0_is_the_first_signal_and_position_1_the_second_for_each_law`; `the_equal_power_law_is_3_db_down_on_each_signal_at_the_middle`;
 `the_equal_amplitude_law_is_half_of_each_signal_at_the_middle`; `the_gains_sum_to_one_under_equal_amplitude_and_their_squares_under_equal_power`;
-`the_equal_amplitude_gains_follow_the_smootherstep_of_the_position`; `a_position_is_read_to_a_1024th`;
+`the_equal_amplitude_gains_follow_the_smootherstep_of_the_position`; `a_position_between_two_1024ths_is_read_as_it_is`; `the_ends_and_the_middle_of_each_law_are_exact`;
 `a_fade_in_reaches_its_level_at_exactly_its_length_in_frames`; `a_fade_out_reaches_exact_silence_at_exactly_its_length_in_frames`;
 `a_fade_of_no_frames_reaches_its_level_at_the_first_frame_after_the_write`;
 `a_level_written_during_a_fade_starts_a_new_fade_from_where_the_level_is`.

@@ -20,24 +20,6 @@ pub struct CrossfadeControls {
     pub position: Param<Normalized>,
 }
 
-/// The positions the fade law is read at: a position is rounded to a multiple of `1 / STEPS`.
-const STEPS: usize = 1024;
-
-/// The gains of the first and the second signal at `position`, from `law`.
-///
-/// `FadeLaw::gains` is the gain at frame `k` of an `n`-frame fade, at the position `(k + 1) / (n +
-/// 1)`; a fade of `STEPS - 1` frames has the positions `1 / STEPS` up to `(STEPS - 1) / STEPS`, and
-/// the two ends of the law are the signals alone.
-fn gains(law: FadeLaw, position: f64) -> (f64, f64) {
-    // `position` is in 0..=1, so the product is in 0..=STEPS.
-    let step = (position * STEPS as f64).round() as usize;
-    match step {
-        0 => (1.0, 0.0),
-        STEPS => (0.0, 1.0),
-        _ => law.gains::<f64>(Samples::new(step - 1), Samples::new(STEPS - 1)),
-    }
-}
-
 /// A blend of two signals by a position, under a fade law chosen when it is built.
 ///
 /// # Ports
@@ -54,12 +36,12 @@ fn gains(law: FadeLaw, position: f64) -> (f64, f64) {
 /// # Controls
 ///
 /// The output is the first signal times `out` plus the second times `in`, where `(out, in)` are the
-/// gains `tutti_dsp_interpolation::FadeLaw::gains` gives at the position: at position 0 the first
+/// gains `tutti_dsp_interpolation::FadeLaw::gains_at` gives at the position: at position 0 the first
 /// signal alone and at 1 the second alone, and between them a smootherstep of the position under
 /// [`FadeLaw::EqualAmplitude`] (the gains sum to 1, so two copies of one signal come through at
 /// their level; 0.5 at the middle) or [`FadeLaw::EqualPower`] (the squares of the gains sum to 1, so
 /// two unrelated signals keep their loudness; each is 1/sqrt(2), 3.01 dB down, at the middle).
-/// The law is read at the position rounded to a multiple of 1/1024.
+/// The law is read at the position as it is, with no rounding.
 ///
 /// The gains are aimed at every frame that is a multiple of [`GRID`] (counted from frame 0 of the
 /// graph's outputs, so the output does not depend on where the blocks were cut), at the position the
@@ -131,7 +113,7 @@ impl<F: Float> Node<F> for Crossfade<F> {
             Normalized::MIN..=Normalized::MAX,
         );
         let out = ports.audio_output(self.map);
-        let (first_gain, second_gain) = gains(self.law, position.value());
+        let (first_gain, second_gain) = self.law.gains_at::<f64>(position.value());
         let processor = CrossfadeProcessor {
             law: self.law,
             first_gain: Ramp::new(first_gain),
@@ -177,7 +159,7 @@ impl<F: Float> Processor<F> for CrossfadeProcessor {
                 if cell.on_grid || first_after_skip {
                     let position = self.position.at(&inputs, start);
                     if self.aimed.moved([position]) {
-                        let (out, incoming) = gains(self.law, position);
+                        let (out, incoming) = self.law.gains_at::<f64>(position);
                         let steps = Samples::new(GRID);
                         self.first_gain.retarget_in(out, steps);
                         self.second_gain.retarget_in(incoming, steps);

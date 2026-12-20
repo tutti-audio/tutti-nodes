@@ -90,10 +90,6 @@ a node; each is a change to the crate named.
 - **A `Param<Drive>` has no range.** `Drive` is any float; the filter crate limits its drive controls to 0 up to
   `MAX_DRIVE` (16), which the dsp does not state.
 
-- **`FadeLaw` has no form for a position.** `FadeLaw::gains` is the pair of gains at frame `k` of an `n`-frame fade, at the
-  position `(k + 1) / (n + 1)`, so it never gives the two ends. The crossfade reads it as a fade of 1023 frames, at the
-  position rounded to a multiple of 1/1024, and gives the ends itself (the first signal alone at 0, the second alone at 1).
-  A `FadeLaw::gains_at(position)` over `Normalized` would drop the rounding and the two special cases.
 - **`TubeStage` does not rest at exactly 0.** The solve of the bias point leaves its output at about -1.29e-12 with a silent
   input, so a skipped call (+0.0) differs from a call on silence and the node never reports idle. A rest output of exactly
   zero (the residual subtracted, or the stage's rest solved to the float) would let it report once the coupling capacitor

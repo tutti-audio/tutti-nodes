@@ -201,10 +201,37 @@ fn smootherstep(x: f64) -> f64 {
 }
 
 #[test]
-fn a_position_is_read_to_a_1024th() {
-    // 257.3 / 1024 rounds to 257 / 1024.
-    let gain = blend(FadeLaw::EqualAmplitude, 257.3 / 1024.0, 0.0, 1.0);
-    near(gain, smootherstep(257.0 / 1024.0), 1e-12, "the gain");
+fn a_position_between_two_1024ths_is_read_as_it_is() {
+    // The smootherstep at 257.3 / 1024 is 0.0136.. and at 257 / 1024 is 0.0135..: the two differ by
+    // far more than the bound, so a position rounded to a multiple of 1/1024 would fail.
+    let at = 257.3 / 1024.0;
+    let gain = blend(FadeLaw::EqualAmplitude, at, 0.0, 1.0);
+    near(gain, smootherstep(at), 1e-12, "the gain");
+    assert!(
+        (smootherstep(at) - smootherstep(257.0 / 1024.0)).abs() > 1e-5,
+        "the oracle tells the rounded position from the exact one"
+    );
+}
+
+#[test]
+fn the_ends_and_the_middle_of_each_law_are_exact() {
+    // Position 0 is (1, 0) and 1 is (0, 1) with no residue of a cosine; the middle of the equal
+    // amplitude law is exactly one half of each, and of the equal power law the square root of a half to the last digit.
+    for law in LAWS {
+        assert_eq!(blend(law, 0.0, 1.0, 0.0), 1.0, "{law:?} first at 0");
+        assert_eq!(blend(law, 0.0, 0.0, 1.0), 0.0, "{law:?} second at 0");
+        assert_eq!(blend(law, 1.0, 1.0, 0.0), 0.0, "{law:?} first at 1");
+        assert_eq!(blend(law, 1.0, 0.0, 1.0), 1.0, "{law:?} second at 1");
+    }
+    for (first, second) in [(1.0, 0.0), (0.0, 1.0)] {
+        assert_eq!(blend(FadeLaw::EqualAmplitude, 0.5, first, second), 0.5);
+        near(
+            blend(FadeLaw::EqualPower, 0.5, first, second),
+            std::f64::consts::FRAC_1_SQRT_2,
+            2e-16,
+            "the equal power middle",
+        );
+    }
 }
 
 /// A mono f64 crossfade at 0 under `law` whose cell moves to `to` before block 1 of blocks of

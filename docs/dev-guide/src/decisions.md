@@ -137,3 +137,5 @@ entry on the final upstream shapes where it changes a bullet of it.
 - **One count for a tail the dsp states to 60 dB.** `Idle::from_60_db` doubles a finite tail (a geometric ring falls the same
   number of decibels in each step) and replaces the copies in the delay and distortion crates; it is for the dsp types that take
   no floor (`ModulatedDelay::tail`, `Phaser::tail`, `FrequencyShifter::tail`, `DiodeClipper::tail`).
+- **The crossfade reads the law at the position.** `FadeLaw::gains_at(position)` gives the gains with the ends exact, so the node
+  has no rounding to a 1024th and no case for the two ends; a position between two 1024ths is read as it is.
