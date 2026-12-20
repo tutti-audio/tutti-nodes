@@ -32,11 +32,9 @@ missing_panics_doc = "warn"
 debug_assert_with_mut_call = "warn"
 
 [workspace.dependencies]
-# The crates of this repository, by the level they sit at (see the README).
+# The crates of this repository that another crate depends on, by the level they sit at (see the README).
 tutti-nodes-control = { path = "crates/tutti-nodes-control", version = "0.1.0" }
 tutti-nodes-idle = { path = "crates/tutti-nodes-idle", version = "0.1.0" }
-tutti-nodes-filter = { path = "crates/tutti-nodes-filter", version = "0.1.0" }
-tutti-nodes-oscillator = { path = "crates/tutti-nodes-oscillator", version = "0.1.0" }
 #
 # Pinned by full revision of their repositories until they are on crates.io. Every repository of
 # the build takes the same revision of each upstream, or its types do not unify: the revisions of

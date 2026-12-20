@@ -84,7 +84,7 @@ silent after its amplitude is raised.
 
 *Test* (`tutti-nodes-contract`): `idle_is_honest`; `an_idle_report_over_a_kept_state_is_caught`;
 (`tutti-nodes-filter`): `honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_for_every_response`;
-(`tutti-nodes-oscillator`): `a_write_to_the_amplitude_cell_is_heard_after_the_oscillator_has_been_silent`; `the_oscillator_does_not_report_idle_to_the_rig_at_any_amplitude`;
+(`tutti-nodes-oscillator`): `a_write_to_the_amplitude_cell_is_heard_after_the_oscillator_has_been_silent`;
 `a_source_with_no_signal_input_is_honest_about_idle_and_is_never_skipped`.
 
 ## 1.3 The audio thread

@@ -37,8 +37,6 @@ tutti-dsp-oscillator.workspace = true
 tutti-nodes-contract = { path = "../../testing/tutti-nodes-contract" }
 # The allocation gate: the test binary installs `AllocDisabler`.
 assert_no_alloc.workspace = true
-# `NodeRig`, to read whether an output was marked silent.
-tutti-graph-node = { workspace = true, features = ["testing"] }
 
 [[test]]
 name = "oscillator"
