@@ -202,8 +202,8 @@ fn smootherstep(x: f64) -> f64 {
 
 #[test]
 fn a_position_between_two_1024ths_is_read_as_it_is() {
-    // The smootherstep at 257.3 / 1024 is 0.0136.. and at 257 / 1024 is 0.0135..: the two differ by
-    // far more than the bound, so a position rounded to a multiple of 1/1024 would fail.
+    // The smootherstep at 257.3 / 1024 and at 257 / 1024 differ by about 3e-4, far more than the
+    // bound, so a position rounded to a multiple of 1/1024 would fail.
     let at = 257.3 / 1024.0;
     let gain = blend(FadeLaw::EqualAmplitude, at, 0.0, 1.0);
     near(gain, smootherstep(at), 1e-12, "the gain");
