@@ -17,7 +17,7 @@ const SPACING: f64 = 1.01;
 
 /// The cells an app writes to move a [`Crossover`]; clones share the cells.
 ///
-/// Each split is clamped to [`MIN_CUTOFF`] up to 0.499 of the sample rate where
+/// Each split is clamped to [`MIN_CUTOFF`](crate::MIN_CUTOFF) up to 0.499 of the sample rate where
 /// the crossover reads it, after the control input has moved it, and then to at least 1 percent
 /// above the split before it (a split that would be lower or the same is read just above it, and
 /// splits that would pass the top are read just below it); a cell keeps what was written.

@@ -69,6 +69,12 @@ impl RingOut {
 /// jumps the node's smoothing to its controls' values, as the calls the renderer skipped would
 /// have let it finish.
 ///
+/// A node that has reported idle stays idle through the silent calls that follow: while the last
+/// call reported, [`set_tail`](Self::set_tail) does nothing. A tail asked again after a cell moved
+/// could be longer than the silence counted so far, and a node that rang again in a call the
+/// renderer does not skip would differ from the skipped one. A call with sound ends the latch, and
+/// the tail the node sets in the next silent call applies from then on.
+///
 /// ```
 /// use tutti_nodes_idle::Idle;
 /// use tutti_units::{Samples, Tail};
@@ -80,11 +86,7 @@ impl RingOut {
 /// assert!(cleared);
 /// assert!(idle.resumed());
 /// assert!(!idle.resumed());
-/// A node that has reported idle stays idle through the silent calls that follow: while the last
-/// call reported, [`set_tail`](Self::set_tail) does nothing. A tail asked again after a cell moved
-/// could be longer than the silence counted so far, and a node that rang again in a call the
-/// renderer does not skip would differ from the skipped one. A call with sound ends the latch, and
-/// the tail the node sets in the next silent call applies from then on.
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Idle {
     ring: RingOut,
