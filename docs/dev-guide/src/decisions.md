@@ -114,7 +114,7 @@ The family took the plainest option where the owner was silent.
   everything else is aimed every 16 frames.
 - **The multiband has a bypass and a solo for each band.** They are settings (see the decision of 2026-12-21 on controls and
   readings): `Param<bool>` cells with no control input.
-- **The leveller reports idle only at 0 dB and the multiband never.** See N35 and N36.
+- **The leveller reports by its tail at 0 dB and by the runner's rest elsewhere, and the multiband by its tail.** See N35 and N36.
 - **The contract's step names up to 35 control inputs,** the controls of a multiband compressor of six bands (five splits and
   five controls for each band).
 
@@ -136,7 +136,7 @@ entry on the final upstream shapes where it changes a bullet of it.
   zeros for a silent signal, because its product with a negative carrier is `-0.0` and a skipped call writes `+0.0`.
 - **One count for a tail the dsp states to 60 dB.** `Idle::from_60_db` doubles a finite tail (a geometric ring falls the same
   number of decibels in each step) and replaces the copies in the delay and distortion crates; it is for the dsp types that take
-  no floor (`ModulatedDelay::tail`, `Phaser::tail`, `FrequencyShifter::tail`, `DiodeClipper::tail`).
+  no floor (`ModulatedDelay::tail`, `Phaser::tail`, `FrequencyShifter::tail`).
 - **The crossfade reads the law at the position.** `FadeLaw::gains_at(position)` gives the gains with the ends exact, so the node
   has no rounding to a 1024th and no case for the two ends; a position between two 1024ths is read as it is.
 - **The feedback delay asks `Delay::tail(Idle::FLOOR)`.** The doubling of a 60 dB tail stays only for the dsp types that take no
@@ -148,9 +148,9 @@ entry on the final upstream shapes where it changes a bullet of it.
   so splits an app writes out of order are moved above each other and not ignored.
 - **The cutoff floor of 20 Hz stays; the drive floor and ceiling are the dsp's.** The 20 Hz floor narrows the dsp's 1 Hz on purpose
   (owner, 2026-12-21: a gain at the floor is measurable in a test of a few cycles, and every cutoff control of the crate shares
-  one constant). The drive limit of 16 the crate invented, because the dsp stated none, is dropped for the dsp's `MIN_DRIVE`
-  to `MAX_DRIVE` (0 to 1000, 60 dB): the saturators are a hard clip past a few, no product reason stands for a second limit, and
-  the crate re-exports the dsp's two constants where it exported its own.
+  one constant). The drive limits the crate invented, because the dsp stated none (16, then 1000), are dropped for the dsp's `MIN_DRIVE`
+  to `MAX_DRIVE` (0 to a quarter of the largest `f32`): the saturators are a hard clip past a few, no product reason stands for a
+  second limit, and the crate exports no constant of its own.
 - **The crossover node keeps its spacing of 1 percent.** A split reads at least 1 percent above the one before it, wider than the
   dsp's 0.1 percent: a band narrower than that holds nothing a listener could pick out, and the figure is the one the node's test
   pins. The dsp's clamp then only moves what the node's spacing did not (a split under 1 Hz is not reachable, the controls start at
@@ -253,7 +253,38 @@ The owner approved four changes to how nodes publish and take values. Each is re
   frames stayed running under it, so a thaw found the count over the tail it then had and reported idle over the sound the
   reverb still rang. The shared reverb processor counts a block as silent only while the tail is finite.
 - **A time becomes frames only through the units' converters (owner).** The loudness meter's frames in a second, the reverb
-  stage's pre-delay reach and the distance node's glide reach used a bare float-to-integer cast; each now reads a `Seconds` and
+  stage's pre-delay reach used a bare float-to-integer cast; each now reads a `Seconds` and
   takes `to_samples` or `to_samples_ceil`. The stage keeps its reach and target in seconds, so the tail it adds is
   `Seconds::to_samples_ceil` of the reach. The step of a `Setting` (an index into the choices) is the one other cast of a float:
   it is a whole number below the count of steps, which `Stepped::from_step` reads exactly.
+
+## 2026-12-21: the round that moved the dsp pin to 85437c5
+
+- **A runner that rests away from its clear reports by its own word.** `Idle::rest_at` reports when the tail has run (clearing the
+  runner) or, before that, when the runner says it is at rest (`is_at_rest`), without clearing it: the upward compressor and
+  expander, the gate that opens on silence or rests part open, the upward dynamic equalizer band and the leveller that cut a
+  programme. Whether a runner rests at its clear is its own answer (`Dynamics::rest`, `Gate::rest`, `DynamicEq::rest`), which
+  replaces the figure each node computed from its controls. A runner whose rest is the clear keeps the tail, because it comes before
+  the flush-to-zero has taken a state that falls to 0 to the smallest floats.
+- **A report clears once and the runner is moved on by the frames skipped.** `rest_at` clears in the call that first reports and the
+  silent calls after it report again and clear nothing, so a node called through the silence and a skipped one that `Idle::skipped`
+  moves on (`advance`) are the same runner. The dynamic equalizer and the leveller move the design interval and the hop on, and the
+  network, the plate and the spring move the phase of their modulation, their chunk count and their ramps on; the phase no longer
+  starts again at 0 after each report.
+- **The contract's check stays exact.** A runner at rest under 1e-19 (`f32`) or 1e-150 (`f64`) differs from the run of silence by
+  output samples under that bound, and `idle_is_honest` compares to the bit, so the dynamic equalizer band that lifts silence
+  has a check of the node's own (`skipping_equals_running`, which allows exactly that bound) and the contract is as it was. The
+  nodes that rest elsewhere are also compared with a node that is never skipped, which catches a clear to the wrong gain that the
+  contract's two runs (both clear at the same call) cannot.
+- **The waveshaper's 1000 was a safety limit, not a product range.** The crate had invented it where the dsp stated none, so the
+  control takes the dsp's `MIN_DRIVE` to `MAX_DRIVE` and the crate's own constant is gone.
+- **The vibrato's swing and rate reach 0.** A swing or a rate of zero is a plain delay at the centre (`Sweep::vibrato_clamped`). The
+  dsp keeps the sweep inside the line, so under about 0.5 Hz a swing of 100 cents is less than it says.
+- **Every direction has gains and weights.** The VBAP and HRTF nodes pan a direction no base contains to the nearest speaker or
+  measurement, and a map of the wrong width is the one refusal of `Vbap::new` (a `SpeakerCount`, with no `VbapError`);
+  `Hrtf::new` returns no error.
+- **The distance node is idle as soon as it has arrived.** `Distance::is_arrived` says whether the glide or the move at the slew
+  that the last write asked for has had its frames, so the node no longer waits the longest move the design allows, and the steered
+  nodes ask whether they have arrived and not how many frames an aim takes.
+- **The multiband reports by its tail.** Its bands rest at 0 dB for every threshold the node takes, and `Multiband::is_at_rest`
+  comes after the tail.

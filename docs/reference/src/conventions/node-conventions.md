@@ -82,11 +82,11 @@ at the sample rate it is prepared for (0.499 of the rate) and its resonance
 up to `MAX_THRESHOLD`; the oscillator's amplitude is at most 1 000 000. The clamp is applied after the offset, and a cell
 keeps what was written. A value above the top shall play at the top, not at the last value that worked. A dsp design the
 node makes from values in range shall be a clamped constructor (`Svf::lowpass_clamped`, `CompressorCurve::clamped`,
-`Dynamics::retarget_clamped`), so that the node has no error branch to carry. A control whose range depends on another control
+`Dynamics::retarget_clamped`, `EnvelopeFilter::retarget_clamped`, `DiodeClipper::retarget_clamped`, the reverbs' `retarget_clamped`, `Sweep::vibrato_clamped`), so that the node has no error branch to carry and no previous design to keep. Where the dsp's range is the whole of a quantity the control reaches it (the vibrato's swing and rate, from 0, which is a plain delay). A control whose range depends on another control
 (the crossover's splits, each above the one before it) shall be moved into its range as well: the filter crossover reads a split at
 or below the one before it as 1 percent above it, and splits that would pass the top of the range just under it, and the dsp's
 clamped design (`CrossoverDesign::clamped`) does the rest. A cutoff, centre or corner control of the filter crate shares the one
-floor, 20 Hz, which narrows the dsp's 1 Hz on purpose; its drive controls take the dsp's range, `MIN_DRIVE` up to `MAX_DRIVE`.
+floor, 20 Hz, which narrows the dsp's 1 Hz on purpose; its drive controls take the dsp's range, `MIN_DRIVE` up to `MAX_DRIVE` (the waveshaper's, from 0 to a quarter of the largest `f32`).
 
 *Test* (`tutti-nodes-filter`): `a_cutoff_below_the_lowest_reads_as_the_lowest`; `a_cutoff_above_the_highest_reads_as_the_highest_not_as_the_last_design_that_worked`;
 `a_resonance_below_the_lowest_reads_as_the_lowest`; `a_resonance_above_the_highest_reads_as_the_highest`; `a_cell_outside_the_range_is_clamped_where_the_filter_reads_it`;
@@ -94,7 +94,7 @@ floor, 20 Hz, which narrows the dsp's 1 Hz on purpose; its drive controls take t
 (`tutti-nodes-control`): `the_result_is_kept_inside_the_range`; `a_cell_outside_the_range_reads_as_the_nearest_end`;
 (`tutti-nodes-oscillator`): `an_amplitude_past_the_largest_reads_as_the_largest_and_stays_finite_at_f32`; `an_amplitude_input_cannot_take_the_gain_past_the_largest`;
 (`tutti-nodes-dynamics`): `a_makeup_past_the_largest_reads_as_the_largest`; `a_ratio_below_one_reads_as_one_and_cuts_nothing`; `a_cell_outside_the_range_is_clamped_where_the_compressor_reads_it`;
-(`tutti-nodes-gain`): `a_cell_below_the_lowest_gain_reads_as_silence_and_one_above_the_highest_reads_as_60_db`; `a_weight_outside_the_range_reads_as_the_nearest_end`; (`tutti-nodes-delay`): `a_time_above_the_longest_reads_as_the_longest`; `a_feedback_input_adds_to_the_cell_and_stops_at_the_largest`; `the_line_is_the_longest_the_node_was_built_with`; `a_rate_above_the_highest_reads_as_the_highest`; `a_rate_outside_its_range_reads_as_the_nearest_end`; `a_swing_above_the_largest_reads_as_the_largest`; `a_swing_of_zero_reads_as_the_smallest_and_leaves_the_delay_at_the_centre`; `a_centre_above_the_largest_reads_as_30_ms`; `a_depth_and_a_feedback_past_their_largest_read_as_the_largest`; `a_range_above_the_ceiling_of_the_rate_is_kept_at_90_percent_of_nyquist`; (`tutti-nodes-modulator`): `a_negative_rate_runs_the_wave_backwards`; `a_depth_moved_beyond_one_reads_as_one`; `a_negative_rate_sweeps_the_opposite_way`; `a_sine_shifted_down_by_1_khz_comes_out_at_exactly_2_khz`.
+(`tutti-nodes-gain`): `a_cell_below_the_lowest_gain_reads_as_silence_and_one_above_the_highest_reads_as_60_db`; `a_weight_outside_the_range_reads_as_the_nearest_end`; (`tutti-nodes-delay`): `a_time_above_the_longest_reads_as_the_longest`; `a_feedback_input_adds_to_the_cell_and_stops_at_the_largest`; `the_line_is_the_longest_the_node_was_built_with`; `a_rate_above_the_highest_reads_as_the_highest`; `a_rate_outside_its_range_reads_as_the_nearest_end`; `a_swing_above_the_largest_reads_as_the_largest`; `a_swing_of_zero_or_a_rate_of_zero_is_a_plain_delay_at_the_centre`; `a_centre_above_the_largest_reads_as_30_ms`; `a_depth_and_a_feedback_past_their_largest_read_as_the_largest`; `a_range_above_the_ceiling_of_the_rate_is_kept_at_90_percent_of_nyquist`; (`tutti-nodes-distortion`): `a_drive_below_zero_reads_as_zero_and_one_past_the_dsps_largest_reads_as_the_largest`; `a_drive_of_a_thousand_is_not_the_largest`; (`tutti-nodes-modulator`): `a_negative_rate_runs_the_wave_backwards`; `a_depth_moved_beyond_one_reads_as_one`; `a_negative_rate_sweeps_the_opposite_way`; `a_sine_shifted_down_by_1_khz_comes_out_at_exactly_2_khz`.
 
 ## 1.2 Idle
 
@@ -107,8 +107,9 @@ again each silent block (`Idle::set_tail` ignores it once the node has reported)
 a report). A node shall not estimate the tail from a time constant of its own, and shall not run a filter over a ring-out to find it on the
 audio thread: the tail it asks is the dsp type's answer at the floor `Idle::FLOOR`, which is read from the poles (the crossover design's
 `Lti::tail`, for the crossover and the multiband compressor) or is cheap by construction. A dsp type that states its tail to 60 dB only
-(`TAIL_FLOOR`: `ModulatedDelay::tail`, `Phaser::tail`, `FrequencyShifter::tail`, `DiodeClipper::tail`) has the count doubled by
-`Idle::from_60_db`, which a geometric decay makes exact. The exception is N35.
+(`TAIL_FLOOR`: `ModulatedDelay::tail`, `Phaser::tail`, `FrequencyShifter::tail`) has the count doubled by
+`Idle::from_60_db`, which a geometric decay makes exact; a dsp type that takes the floor is asked for `Idle::FLOOR` and its count is not doubled. The
+exception is N35.
 
 *Test* (`tutti-nodes-idle`): `a_tail_of_100_frames_is_rung_out_on_the_second_silent_block_of_64`; `a_tail_is_rung_out_at_exactly_its_length`;
 `a_block_with_sound_starts_the_count_again`; `no_tail_is_rung_out_on_the_first_silent_block_and_not_on_a_block_with_sound`;
@@ -134,6 +135,11 @@ that then rang again in the call that is not skipped would differ from the skipp
 run on silent control inputs, at the cells' values. `Idle` holds the rule for every node: `set_tail` does nothing while the
 last call reported, and a call with sound ends that.
 
+A runner that is cleared once and moved on by the frames skipped (`advance`), or that says itself when one more frame of silence changes no
+state (`is_at_rest`), takes `Idle::rest_at`: the call that first reports clears the runner when the tail has run, or leaves it when the runner is at rest,
+and the silent calls after it report again and clear nothing, so a node called through the silence and a skipped one that the first call after the skip
+moved on by `Idle::skipped` are the same runner, bit for bit. The runner is not asked again while the report stands.
+
 A node whose tail is not finite (a frozen reverb holds its sound for ever) shall not count the silence it is given towards
 a tail it may have later, so that a thaw is not reported idle at once over the sound it holds.
 
@@ -145,7 +151,9 @@ as well, because the node clears its state in the call that reports; the floor i
 *Test* (`tutti-nodes-contract`): `idle_is_honest`; `an_idle_report_over_a_kept_state_is_caught`;
 `a_report_before_the_ring_out_is_caught_though_both_runs_clear_at_the_same_call`;
 `a_node_that_reports_idle_once_its_ring_is_under_the_floor_is_honest_and_is_skipped`;
-(`tutti-nodes-idle`): `the_state_is_cleared_in_the_call_that_reports_and_in_no_other`; `the_call_after_a_report_is_the_only_one_that_resumes`; `a_tail_that_grows_after_a_report_does_not_take_it_back`; `a_block_with_sound_ends_the_latch_and_the_next_tail_applies`; `a_tail_set_before_any_report_applies_at_once`; `a_tail_to_60_db_counts_to_120_db_as_twice_and_the_others_are_kept`;
+(`tutti-nodes-idle`): `a_runner_at_rest_reports_without_clearing_and_a_runner_not_at_rest_does_not`; `a_block_with_sound_reports_nothing_even_for_a_runner_at_rest`;
+`a_report_at_rest_is_not_taken_back_by_a_runner_that_moved_after_it`; `a_ring_out_clears_the_runner_once_and_the_silent_calls_after_it_clear_nothing`;
+`the_frames_skipped_after_a_report_that_cleared_once_are_the_gap_between_calls`; `the_state_is_cleared_in_the_call_that_reports_and_in_no_other`; `the_call_after_a_report_is_the_only_one_that_resumes`; `a_tail_that_grows_after_a_report_does_not_take_it_back`; `a_block_with_sound_ends_the_latch_and_the_next_tail_applies`; `a_tail_set_before_any_report_applies_at_once`; `a_tail_to_60_db_counts_to_120_db_as_twice_and_the_others_are_kept`;
 `a_report_that_goes_on_resumes_after_each_call`; (`tutti-nodes-dynamics`): `honouring_the_idle_reports_gives_the_same_bits_as_dropping_them`; `a_bypass_and_a_solo_written_while_the_multiband_is_skipped_are_heard_from_the_first_call_after_it`;
 (`tutti-nodes-reverb`): `a_freeze_written_while_the_freeverb_is_skipped_is_heard_from_the_first_call_after_it`; `a_freeze_written_while_the_fdn_is_skipped_is_heard_from_the_first_call_after_it`; `a_freeze_written_while_the_plate_is_skipped_is_heard_from_the_first_call_after_it`; `silence_counted_while_frozen_does_not_cut_the_ring_after_a_thaw`;
 (`tutti-nodes-filter`): `a_response_written_while_the_filter_is_skipped_is_heard_from_the_first_call_after_it`; `a_makeup_written_while_the_compressor_is_skipped_is_heard_in_full_from_the_first_call_after_it`;
@@ -463,31 +471,45 @@ it up-samples (N10).
 `every_node_passes_the_checks_at_f32_mono`; `every_node_passes_the_checks_at_f64_stereo`.
 
 <a id="n34"></a>**N34.** A node that reports idle with an oversampler shall add the round trip's ring-out to the runner's tail
-(rounded up to frames of the graph's rate), and a runner whose tail the dsp states to `TAIL_FLOOR` (60 dB) shall have the count
-doubled to reach `Idle::FLOOR`, which a geometric decay makes exact. A memoryless curve with no oversampler and no order of
-antialiasing has `Tail::None`. A stage whose dsp state does not rest at exactly zero (the tube stage's bias point solves to
--1.3e-12) or never forgets (the hysteresis stage's remanence, `Tail::Unbounded`) shall never report idle, because a skipped
-call would write a zero where the call it replaces writes that rest level (N8).
+(rounded up to frames of the graph's rate), and the runner's tail shall be its dsp answer to `Idle::FLOOR` (`DiodeClipper::tail`,
+`TubeStage::tail`), with no doubling. A memoryless curve with no oversampler and no order of antialiasing has `Tail::None`. The tube
+stage rests at exactly 0 (the dsp solves its bias point to the float), so it reports once its coupling capacitor has rung out, and a stage that
+never forgets (the hysteresis stage's remanence, `Tail::Unbounded` at every floor) shall never report idle, because a skipped call would write
+a zero where the call it replaces writes that rest level (N8).
 
 *Test* (`tutti-nodes-distortion`): `a_memoryless_waveshaper_reports_idle_in_the_first_silent_block`;
 `an_oversampled_waveshaper_reports_idle_after_the_ring_of_its_half_bands`;
-`a_clipper_reports_idle_when_its_ring_is_120_db_down_and_not_before`; `the_tube_stage_never_reports_idle`;
+`a_clipper_reports_idle_when_its_ring_is_120_db_down_and_not_before`; `the_tube_stage_reports_idle_once_its_coupling_capacitor_has_rung_out`; `a_tube_stage_at_rest_outputs_exactly_zero_in_both_floats`;
 `the_hysteresis_stage_never_reports_idle`; `a_crusher_reports_idle_once_its_hold_has_passed`;
 `honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_for_every_node`.
 
 ## 1.11 Dynamics
 
-<a id="n35"></a>**N35.** A node shall report idle only where clearing its runner is what the silence would have done. The dsp
-runners clear to a gain of 0 dB, so a node whose gain rests elsewhere while its key is silent shall not report: an upward
-compressor or an upward band whose curve lifts the level of silence (a threshold over `Db::FLOOR`, a ratio over 1 and a range
-over 0 dB) rests at the lift; a gate whose threshold is at `Db::FLOOR` opens on silence; a leveller keeps the cut a programme
-asked for through the silence that follows, because silence is under every gate, and so reports only at 0 dB. A node of this
-kind reports once its curve leaves silence alone, and says in its documentation when it does not.
+<a id="n35"></a>**N35.** A node shall report idle only where the state it leaves is the state the silence would have left. The dsp runners clear to a
+gain of 0 dB (`Dynamics::reset`), so a node whose gain rests elsewhere while its key is silent reports when the runner says it is at rest
+(`is_at_rest` of `Dynamics`, `Gate`, `DynamicEq` and `Leveller`: one more frame of silence changes no state) and does not clear it, by
+`Idle::rest_at`: an upward compressor or an upward band whose curve lifts the level of silence (a threshold over `Db::FLOOR`, a ratio over 1
+and a range over 0 dB) rests at the lift; a gate whose threshold is at `Db::FLOOR` opens on silence, and an expander rests part open; a
+leveller keeps the cut a programme asked for through the silence that follows, because silence is under every gate. Whether the rest is the
+clear is the runner's answer (`Dynamics::rest`, `Gate::rest`, `DynamicEq::rest`: 0 when it is), not a figure of the node's: a runner whose rest
+is the clear keeps its tail and is cleared when it has run, which comes before a runner that is at rest only once the flush-to-zero has taken its
+states to 0. A runner with an `advance` (`DynamicEq`, `Leveller`: the design interval, the position in the hop of 100 ms) is moved on by the
+frames skipped in the first call after the skip. A runner at rest is at rest under a bound (1e-19 in `f32`, 1e-150 in `f64`): a skipped band gives the bits
+of the run of silence but for output samples under it, which the contract's `idle_is_honest`, exact to the bit, does not tolerate, so the
+dynamic equalizer band that lifts silence is compared with the run of silence by a check of the node's own. The leveller in `f32` is not at rest
+within minutes, and one at 0 dB reports by its tail.
 
-*Test* (`tutti-nodes-dynamics`): `an_upward_compressor_that_lifts_silence_never_reports_idle`;
-`an_upward_compressor_that_leaves_silence_alone_is_skipped`; `an_upward_band_that_lifts_silence_never_reports_idle`;
-`an_upward_band_that_leaves_silence_alone_is_skipped`; `a_gate_at_the_level_of_silence_never_reports_idle`;
-`a_leveller_that_cut_the_programme_never_reports_idle`;
+*Test* (`tutti-nodes-dynamics`): `an_upward_compressor_that_lifts_silence_is_skipped_once_its_gain_is_at_rest`;
+`an_upward_compressor_that_lifts_silence_gives_the_bits_of_one_that_runs_the_silence`;
+`an_upward_compressor_that_leaves_silence_alone_is_skipped`;
+`an_upward_band_that_lifts_silence_is_skipped_once_its_detector_has_fallen_to_rest`;
+`an_upward_band_that_lifts_silence_skips_to_the_bits_of_the_run_of_silence_but_under_the_bound`;
+`an_upward_band_that_leaves_silence_alone_is_skipped`; `a_gate_at_the_level_of_silence_is_skipped_once_it_is_open`;
+`a_gate_that_rests_open_gives_the_bits_of_one_that_runs_the_silence`;
+`an_expander_that_rests_part_open_is_skipped_once_it_is_at_rest`;
+`an_expander_that_rests_part_open_gives_the_bits_of_one_that_runs_the_silence`;
+`a_leveller_that_cut_the_programme_is_skipped_once_it_is_at_rest`;
+`a_cut_that_the_silence_keeps_gives_the_same_bits_when_the_leveller_is_skipped`;
 `a_leveller_whose_range_is_zero_is_skipped_once_its_window_has_emptied`.
 
 <a id="n36"></a>**N36.** The crossover and the multiband compressor shall report idle by N7 with the tail of their crossover design to
@@ -495,7 +517,9 @@ kind reports once its curve leaves silence alone, and says in its documentation 
 multiband takes together with its compressors' gains coming to rest (`Multiband::tail`). Both clear their states in the call that
 reports, and the first call after a skip takes every control to its cell's value at once. A split the cells hold out of order or
 out of range is moved into the crossover's range by the dsp's clamped design (`CrossoverDesign::clamped`, each split at least
-0.1 percent above the one before it and under 0.499 of the rate); the crossover node keeps its own spacing of 1 percent first.
+0.1 percent above the one before it and under 0.499 of the rate); the crossover node keeps its own spacing of 1 percent first. The multiband's bands rest at 0 dB for every threshold the node takes (the
+lowest is `Db::FLOOR`), which the clear reaches, and `Multiband::is_at_rest` comes later than the tail (the flush-to-zero must take the bands'
+states to 0), so the node reports by the tail.
 
 *Test* (`tutti-nodes-dynamics`): `the_multiband_is_skipped_once_its_crossover_and_gains_have_rung_out`;
 `a_multiband_never_reports_idle_while_a_signal_or_control_input_has_sound`; `a_split_below_the_one_before_it_is_read_just_above_it`;
@@ -814,9 +838,10 @@ bit for bit. A node whose output for a silent input is not the zero of its sign 
 3.43 m is 480 frames late at 48 kHz and `1/3.43` as loud, doubling the distance beyond the reference is 6.02 dB down and a source
 inside the reference is not louder than at it. With an air cutoff the output shall pass the one-pole low-pass of DC gain 1 whose
 cutoff is `fc_ref r_ref / max(r, r_ref)`, limited to Nyquist, and a moving distance shall bend the pitch by `1 - u / c` for a path
-that grows at `u`. The node declares no latency (the delay is the effect, exempt from N12), reports the dsp's tail (exact without
-air, to 60 dB and taken twice with it) and reports idle only after the distance has arrived: the longest move the design allows
-(its glide, or the farthest delay at its slew) has had its frames, and the silence has lasted the tail from then.
+that grows at `u`. The node declares no latency (the delay is the effect, exempt from N12), reports the dsp's tail to `Idle::FLOOR`
+(`Distance::tail`: exact without air, the air's ring-out added with it) and reports idle only after the distance has arrived
+(`Distance::is_arrived`: the glide or the move at the slew that the last write that moved it asked for has had its frames), and the
+silence has lasted the tail.
 
 *Test* (`tutti-nodes-spatial`): `an_impulse_at_3_43_m_arrives_480_frames_later_at_one_over_3_43`;
 `the_level_is_the_reference_over_the_distance_and_never_more_than_one`;
@@ -826,22 +851,25 @@ air, to 60 dB and taken twice with it) and reports idle only after the distance 
 `a_source_inside_the_reference_has_the_air_of_the_reference`; `a_cutoff_beyond_nyquist_is_limited_to_it`;
 `a_receding_source_plays_flat_by_the_speed_over_the_speed_of_sound`;
 `the_delayed_sound_is_heard_through_blocks_whose_input_is_marked_silent`;
-`a_distance_reports_idle_once_the_delay_and_the_read_have_rung_out`; `the_tail_with_air_is_longer_than_the_tail_without`;
-`a_distance_does_not_report_idle_before_it_has_arrived`.
+`a_distance_reports_idle_once_the_delay_and_the_read_have_rung_out`; `the_tail_with_air_is_the_dsps_tail_to_the_floor`;
+`a_distance_does_not_report_idle_before_it_has_arrived`; `a_distance_is_idle_as_soon_as_the_move_that_was_made_has_arrived`.
 
 <a id="n60"></a>**N60.** The VBAP node shall give the gains of `SpeakerLayout::gains` for the direction the controls give, scaled to
 unit power: a source on a speaker is that speaker alone, one half way between the two speakers of a pair is `1/sqrt(2)` on each, a
 source between a stereo pair follows the tangent law, and a source at the middle of a triplet of orthogonal speakers is `1/sqrt(3)`
-on each. The gains of a direction no pair or triplet contains shall be those of the direction before it, and the starting direction
-shall be refused at the node's construction.
+on each. The gains of a direction no pair or triplet contains shall be those of the speaker nearest it by angle, at gain 1 (the lowest index of two
+that are as near; a bearing that is NaN or infinite is the front), so every direction has gains, the starting one included, and the HRTF
+node shall weigh a direction no base of its set contains as the measurement nearest it. A map as wide as the layout has speakers is
+the one refusal when the node is built.
 
 *Test* (`tutti-nodes-spatial`): `a_source_on_a_speaker_is_that_speaker_alone`;
 `a_source_half_way_between_two_speakers_is_one_over_root_two_on_each`;
 `a_source_between_a_stereo_pair_follows_the_tangent_law_at_unit_power`;
 `the_squares_of_the_gains_sum_to_one_wherever_the_source_sits_in_a_base`;
 `a_source_at_the_middle_of_an_octant_is_one_over_root_three_on_its_three_speakers`;
-`a_direction_no_base_contains_keeps_the_gains_of_the_one_before`;
-`a_starting_direction_no_base_contains_is_refused_where_the_node_is_built`; `a_direction_no_base_contains_keeps_the_weights_of_the_one_before`.
+`a_direction_no_base_contains_is_panned_to_the_nearest_speaker_at_full_gain`; `a_direction_nearer_the_second_speaker_is_panned_to_it`;
+`a_starting_direction_no_base_contains_starts_on_the_nearest_speaker`; `a_direction_no_base_contains_is_the_nearest_measurement`;
+`a_starting_direction_no_base_contains_starts_on_the_nearest_measurement`.
 
 <a id="n61"></a>**N61.** The ambisonic nodes shall be in the AmbiX convention: ACN order, `acn = n^2 + n + m`, the real spherical
 harmonics without the Condon-Shortley phase, scaled SN3D or N3D (SN3D times `sqrt(2n + 1)` in degree `n`), the first four channels
@@ -952,17 +980,16 @@ falls 60 dB between the 60 dB times of its shortest and its longest comb, `L / f
 `with_dispersion_the_energy_falls_60_db_in_no_more_than_the_decay_and_a_larger_dispersion_in_less`;
 `the_energy_falls_60_db_between_the_decay_times_of_the_shortest_and_the_longest_comb`; `a_larger_room_rings_longer`.
 
-<a id="n67"></a>**N67.** A reverb node shall report idle by N7 with the dsp reverb's tail, which the dsp states to 60 dB (`TAIL_FLOOR`) and the node
-doubles to `Idle::FLOOR` by `Idle::from_60_db`, and with the longest the pre-delay can be at present added to it: the aim of the pre-delay, or
+<a id="n67"></a>**N67.** A reverb node shall report idle by N7 with the dsp reverb's tail to `Idle::FLOOR` (`tail(floor)` of `Freeverb`, `FdnReverb`,
+`PlateReverb` and `SpringReverb`, with no doubling), and with the longest the pre-delay can be at present added to it: the aim of the pre-delay, or
 the last longest less an eighth of a frame for each frame since (the slew), whichever is more, and two frames for the read between two. A pre-delay
 written down glides, so the impulse that entered at the longer delay is still in the line while the cell reads 0, and the tail covers it. The
-node clears the reverb and the pre-delay in every call that reports, and takes the first call after a report as a restart by N8.
+node clears the reverb and the pre-delay in the call that first reports, and takes the first call after a report as a restart by N8.
 
-The feedback delay network and the plate modulate their lines and keep the phase of the modulation in chunks of 32 frames since they were last
-cleared; the dsp has no `advance` for it and could not make one bit-exact. They report idle all the same: the clear of every call that reports
-starts the phase again at 0 (the dsp's `reset`), so the call after a skip and the call after the same silence rendered start at the same phase
-with every line empty, and honouring a report gives the same bits as dropping it for any depth of modulation. The phase therefore restarts after an
-idle report, which no listener can hear because the network is empty then. Freeverb and the spring have no modulation.
+The feedback delay network, the plate and the spring keep the phase of their modulation, the count of their chunks of 32 frames and their ramps since
+they were last cleared. The first call after a skip moves the reverb on by the frames skipped (the dsp's `advance`, bit for bit as running the
+silence would leave them, with the lines empty), so the phase continues through a skip and honouring a report gives the same bits as dropping it
+for any depth of modulation and any length of skip. Freeverb has no phase to move.
 
 *Test* (`tutti-nodes-reverb`): `the_output_is_the_reverbs_until_the_ring_out_is_over_and_exact_zero_after_it`;
 `the_output_is_the_networks_until_the_ring_out_is_over_and_exact_zero_after_it`;
@@ -977,6 +1004,8 @@ idle report, which no listener can hear because the network is empty then. Freev
 `honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_while_the_lattices_are_modulated`;
 `a_room_written_while_the_reverb_is_skipped_is_heard_from_the_first_call_after_it`;
 `a_pre_delay_written_while_the_reverb_is_skipped_is_heard_in_full_from_the_first_call_after_it`;
+`a_plate_reports_idle_when_the_dsps_tail_to_the_floor_has_run`; `a_skip_that_is_not_a_whole_number_of_chunks_gives_the_bits_of_the_run_of_silence`;
+`a_high_longer_than_the_mid_is_read_as_the_mid_and_the_network_still_moves`;
 `a_size_written_while_the_network_is_skipped_is_heard_in_full_from_the_first_call_after_it`;
 `a_decay_written_while_the_network_is_skipped_is_heard_in_full_from_the_first_call_after_it`;
 `a_decay_written_while_the_plate_is_skipped_is_heard_in_full_from_the_first_call_after_it`;
