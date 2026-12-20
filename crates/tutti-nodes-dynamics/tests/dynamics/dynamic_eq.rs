@@ -88,7 +88,7 @@ fn the_two_widths_play_the_same_stream() {
 }
 
 /// The peak of the last 480 frames of `node` over 40 blocks of 480 frames of `step`.
-fn settled_peak(node: impl Node<f64> + 'static, shape: Shape, step: Step) -> f64 {
+fn steady_peak(node: impl Node<f64> + 'static, shape: Shape, step: Step) -> f64 {
     let out = played_unwired(node, shape, &blocks(40, step));
     out[out.len() - 480..]
         .iter()
@@ -100,7 +100,7 @@ fn a_band_level_over_the_threshold_cuts_the_centre_by_the_height_over_it_times_o
  {
     // A sine of 0 dB at the centre is 20 dB over the threshold of -20 dB: at 4:1 the band is cut by
     // 15 dB, under the range of 24 dB, and the bell at its centre is the cut.
-    let peak = settled_peak(
+    let peak = steady_peak(
         band::<f64>(Key::Own, DynamicMode::Downward).0,
         OWN,
         Step::new(480, CENTRE, Source::Silence),
@@ -117,7 +117,7 @@ fn a_band_level_over_the_threshold_cuts_the_centre_by_the_height_over_it_times_o
 fn the_cut_stops_at_the_range() {
     let (node, controls) = band::<f64>(Key::Own, DynamicMode::Downward);
     controls.range.store(Db::new(9.0));
-    let peak = settled_peak(node, OWN, Step::new(480, CENTRE, Source::Silence));
+    let peak = steady_peak(node, OWN, Step::new(480, CENTRE, Source::Silence));
     near(
         peak,
         amplitude(-9.0),
@@ -130,7 +130,7 @@ fn the_cut_stops_at_the_range() {
 fn a_band_level_under_the_threshold_is_not_cut() {
     let (node, controls) = band::<f64>(Key::Own, DynamicMode::Downward);
     controls.threshold.store(Db::new(6.0));
-    let peak = settled_peak(node, OWN, Step::new(480, CENTRE, Source::Silence));
+    let peak = steady_peak(node, OWN, Step::new(480, CENTRE, Source::Silence));
     near(peak, 1.0, 0.01, "no cut under the threshold");
 }
 
@@ -141,7 +141,7 @@ fn an_upward_band_under_the_threshold_is_lifted_by_the_depth_under_it_times_one_
     let (node, controls) = band::<f64>(Key::Own, DynamicMode::Upward);
     controls.threshold.store(Db::new(10.0));
     controls.ratio.store(CompressionRatio::new(2.0).unwrap());
-    let peak = settled_peak(node, OWN, Step::new(480, CENTRE, Source::Silence));
+    let peak = steady_peak(node, OWN, Step::new(480, CENTRE, Source::Silence));
     near(
         peak,
         amplitude(5.0),
@@ -154,7 +154,7 @@ fn an_upward_band_under_the_threshold_is_lifted_by_the_depth_under_it_times_one_
 fn a_level_far_from_the_band_does_not_move_it() {
     // A sine of 0 dB at 12 kHz is about 45 dB down in the band-pass at 1 kHz, under the threshold of
     // -20 dB: the band is not cut, and the sine is far from the bell.
-    let peak = settled_peak(
+    let peak = steady_peak(
         band::<f64>(Key::Own, DynamicMode::Downward).0,
         OWN,
         Step::new(480, FAR, Source::Silence),
@@ -167,7 +167,7 @@ fn the_key_decides_the_cut_and_the_signal_is_cut() {
     // The signal is the sine at the centre, 0 dB. A key of the same sine cuts it by 15 dB; a silent key
     // and a key far from the band do not.
     let step = |key| Step::new(480, CENTRE, Source::Silence).with_signal(1, key);
-    let cut = settled_peak(
+    let cut = steady_peak(
         band::<f64>(Key::SideChain, DynamicMode::Downward).0,
         SIDE_CHAIN,
         step(CENTRE),
@@ -179,7 +179,7 @@ fn the_key_decides_the_cut_and_the_signal_is_cut() {
         "a keyed cut",
     );
     for key in [Source::Silence, FAR] {
-        let peak = settled_peak(
+        let peak = steady_peak(
             band::<f64>(Key::SideChain, DynamicMode::Downward).0,
             SIDE_CHAIN,
             step(key),
@@ -195,7 +195,7 @@ fn a_centre_input_of_plus_one_octave_moves_the_band_to_the_signal() {
     let (node, controls) = band::<f64>(Key::Own, DynamicMode::Downward);
     controls.centre.store(Hz::new(500.0));
     let step = Step::new(480, CENTRE, Source::Silence).with_control(0, Source::Constant(1.0));
-    let peak = settled_peak(node, OWN, step);
+    let peak = steady_peak(node, OWN, step);
     near(
         peak,
         amplitude(-15.0),
@@ -207,7 +207,7 @@ fn a_centre_input_of_plus_one_octave_moves_the_band_to_the_signal() {
 #[test]
 fn a_threshold_input_of_plus_twenty_db_lifts_the_threshold_over_the_level() {
     let step = Step::new(480, CENTRE, Source::Silence).with_control(2, Source::Constant(20.0));
-    let peak = settled_peak(band::<f64>(Key::Own, DynamicMode::Downward).0, OWN, step);
+    let peak = steady_peak(band::<f64>(Key::Own, DynamicMode::Downward).0, OWN, step);
     near(peak, 1.0, 0.01, "a threshold of 0 dB");
 }
 
@@ -215,7 +215,7 @@ fn a_threshold_input_of_plus_twenty_db_lifts_the_threshold_over_the_level() {
 fn a_ratio_input_of_plus_one_octave_doubles_the_ratio() {
     // 8:1 cuts by 20 (1 - 1/8) = 17.5 dB, under the range of 24 dB.
     let step = Step::new(480, CENTRE, Source::Silence).with_control(3, Source::Constant(1.0));
-    let peak = settled_peak(band::<f64>(Key::Own, DynamicMode::Downward).0, OWN, step);
+    let peak = steady_peak(band::<f64>(Key::Own, DynamicMode::Downward).0, OWN, step);
     near(
         peak,
         amplitude(-17.5),
@@ -227,7 +227,7 @@ fn a_ratio_input_of_plus_one_octave_doubles_the_ratio() {
 #[test]
 fn a_range_input_of_minus_fifteen_db_cuts_the_range_to_nine() {
     let step = Step::new(480, CENTRE, Source::Silence).with_control(6, Source::Constant(-15.0));
-    let peak = settled_peak(band::<f64>(Key::Own, DynamicMode::Downward).0, OWN, step);
+    let peak = steady_peak(band::<f64>(Key::Own, DynamicMode::Downward).0, OWN, step);
     near(
         peak,
         amplitude(-9.0),

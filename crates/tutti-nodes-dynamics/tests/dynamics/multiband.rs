@@ -76,7 +76,7 @@ fn the_two_widths_play_the_same_stream() {
 }
 
 /// The peak of the last 480 frames of `node` over 100 blocks of 480 frames of `step`.
-fn settled_peak(node: impl Node<f64> + 'static, shape: Shape, step: Step) -> f64 {
+fn steady_peak(node: impl Node<f64> + 'static, shape: Shape, step: Step) -> f64 {
     let out = played_unwired(node, shape, &blocks(100, step));
     out[out.len() - 480..]
         .iter()
@@ -92,7 +92,7 @@ fn bands_with_no_reduction_and_no_makeup_sum_to_an_all_pass() {
         Source::Sine(0.45),
         Source::Sine(100.0 / 48_000.0),
     ] {
-        let peak = settled_peak(
+        let peak = steady_peak(
             three::<f64>().0,
             THREE,
             Step::new(480, source, Source::Silence),
@@ -129,12 +129,12 @@ fn a_makeup_moves_only_its_own_band() {
         let (node, controls) = three::<f64>();
         controls.bands[band].makeup.store(Db::new(6.0));
         let step = Step::new(480, source, Source::Silence);
-        let peak = settled_peak(node, THREE, step);
+        let peak = steady_peak(node, THREE, step);
         near(peak, want, bound, &format!("the makeup of band {band}"));
         for other in (0..3).filter(|&other| other != band) {
             let (node, controls) = three::<f64>();
             controls.bands[other].makeup.store(Db::new(6.0));
-            let peak = settled_peak(node, THREE, step);
+            let peak = steady_peak(node, THREE, step);
             near(
                 peak,
                 want / gain,
@@ -152,7 +152,7 @@ fn a_split_input_of_plus_four_octaves_moves_the_first_split_from_100_hz_to_1600_
     let (node, controls) = three::<f64>();
     controls.bands[1].makeup.store(Db::new(6.0));
     let step = Step::new(480, KILOHERTZ, Source::Silence).with_control(0, Source::Constant(4.0));
-    let peak = settled_peak(node, THREE, step);
+    let peak = steady_peak(node, THREE, step);
     let m = 0.625f64.powi(4);
     let want = 1.0 / (1.0 + m) + m / (1.0 + m) * amplitude(6.0);
     near(peak, want, 0.005 * want, "the sum of the bands at 1.6 kHz");
@@ -185,7 +185,7 @@ fn a_threshold_input_of_a_later_band_moves_that_band_and_no_other() {
             .store(CompressionRatio::new(8.0).unwrap());
         let step =
             Step::new(480, KILOHERTZ, Source::Silence).with_control(7, Source::Constant(input));
-        settled_peak(node, THREE, step)
+        steady_peak(node, THREE, step)
     };
     assert!(compressed(0.0) < 0.5, "{}", compressed(0.0));
     near(

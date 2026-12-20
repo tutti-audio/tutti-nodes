@@ -260,7 +260,13 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
             );
             controls.attack.store(Db::new(6.0));
             controls.sustain.store(Db::new(-6.0));
-            Instance::new(node)
+            // The attack is written while the shaper is skipped, and ramps over 5 ms in one that is
+            // called through the silence.
+            Instance::new(node).with_tweak(move |block| {
+                if block == 60 {
+                    controls.attack.store(Db::new(12.0));
+                }
+            })
         },
         SHAPE,
         &idle_script(1, 100, 0.5),

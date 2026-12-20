@@ -75,7 +75,7 @@ fn the_two_widths_play_the_same_stream() {
 }
 
 /// The peak of the last 480 frames of `node` over 40 blocks of 480 frames of `step`.
-fn settled_peak(node: impl Node<f64> + 'static, step: Step) -> f64 {
+fn steady_peak(node: impl Node<f64> + 'static, step: Step) -> f64 {
     let out = played_unwired(node, SHAPE, &blocks(40, step));
     out[out.len() - 480..]
         .iter()
@@ -95,7 +95,7 @@ fn a_fixed_cutoff_has_the_gain_of_its_response_at_the_cutoff() {
         (FilterResponse::HighPass, 2.0),
         (FilterResponse::BandPass, 1.0),
     ] {
-        let peak = settled_peak(filter::<f64>(response).0, sine(KILOHERTZ));
+        let peak = steady_peak(filter::<f64>(response).0, sine(KILOHERTZ));
         near(
             peak,
             want,
@@ -109,14 +109,14 @@ fn a_fixed_cutoff_has_the_gain_of_its_response_at_the_cutoff() {
 fn a_fixed_cutoff_passes_or_stops_a_constant_as_its_response_does() {
     let step = sine(Source::Constant(0.5));
     near(
-        settled_peak(filter::<f64>(FilterResponse::LowPass).0, step),
+        steady_peak(filter::<f64>(FilterResponse::LowPass).0, step),
         0.5,
         1e-6,
         "a low-pass at DC",
     );
     for response in [FilterResponse::HighPass, FilterResponse::BandPass] {
         near(
-            settled_peak(filter::<f64>(response).0, step),
+            steady_peak(filter::<f64>(response).0, step),
             0.0,
             1e-6,
             &format!("{response:?} at DC"),
@@ -133,12 +133,12 @@ fn a_full_scale_level_moves_the_cutoff_by_the_depth() {
     let (node, controls) = filter::<f64>(FilterResponse::LowPass);
     controls.depth.store(Semitones::new(12.0));
     near(
-        settled_peak(node, sine(TWO_KILOHERTZ)),
+        steady_peak(node, sine(TWO_KILOHERTZ)),
         2.0,
         0.03,
         "the cutoff at 2 kHz",
     );
-    let fixed = settled_peak(
+    let fixed = steady_peak(
         filter::<f64>(FilterResponse::LowPass).0,
         sine(TWO_KILOHERTZ),
     );
@@ -152,7 +152,7 @@ fn a_negative_depth_sweeps_the_cutoff_down() {
     controls.depth.store(Semitones::new(-12.0));
     let source = Source::Sine(500.0 / 48_000.0);
     near(
-        settled_peak(node, sine(source)),
+        steady_peak(node, sine(source)),
         2.0,
         0.03,
         "the cutoff at 500 Hz",
@@ -162,7 +162,7 @@ fn a_negative_depth_sweeps_the_cutoff_down() {
 #[test]
 fn a_base_input_of_plus_one_octave_doubles_the_cutoff() {
     let step = sine(TWO_KILOHERTZ).with_control(0, Source::Constant(1.0));
-    let peak = settled_peak(filter::<f64>(FilterResponse::LowPass).0, step);
+    let peak = steady_peak(filter::<f64>(FilterResponse::LowPass).0, step);
     near(peak, 2.0, 0.02, "a cutoff at 2 kHz");
 }
 
@@ -172,7 +172,7 @@ fn a_depth_input_of_plus_twelve_semitones_adds_an_octave_of_depth() {
     controls.depth.store(Semitones::new(0.0));
     let step = sine(TWO_KILOHERTZ).with_control(1, Source::Constant(12.0));
     near(
-        settled_peak(node, step),
+        steady_peak(node, step),
         2.0,
         0.03,
         "a depth of 12 semitones",
@@ -184,7 +184,7 @@ fn a_quality_input_of_plus_one_adds_one_to_the_quality() {
     // The quality 2 with an input of +1 is 3: a band-pass of unity gain at its centre is 1 whatever the
     // quality, but a low-pass at its cutoff has a gain of the quality.
     let step = sine(KILOHERTZ).with_control(2, Source::Constant(1.0));
-    let peak = settled_peak(filter::<f64>(FilterResponse::LowPass).0, step);
+    let peak = steady_peak(filter::<f64>(FilterResponse::LowPass).0, step);
     near(peak, 3.0, 0.03, "a quality of 3");
 }
 
@@ -193,12 +193,12 @@ fn a_depth_past_the_largest_reads_as_the_largest() {
     let past = Semitones::new(500.0);
     let (node, controls) = filter::<f64>(FilterResponse::LowPass);
     controls.depth.store(past);
-    let large = settled_peak(node, sine(KILOHERTZ));
+    let large = steady_peak(node, sine(KILOHERTZ));
     let (node, controls) = filter::<f64>(FilterResponse::LowPass);
     controls.depth.store(Semitones::new(120.0));
     assert_eq!(
         large.to_bits(),
-        settled_peak(node, sine(KILOHERTZ)).to_bits()
+        steady_peak(node, sine(KILOHERTZ)).to_bits()
     );
 }
 
@@ -304,7 +304,13 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
                 EnvelopeFilter::<f32>::new(ChannelMap::STEREO, FilterResponse::BandPass);
             controls.attack.store(Seconds::new(0.002));
             controls.release.store(Seconds::new(0.002));
-            Instance::new(node)
+            // The base is written while the filter is skipped, and the filter ramps to the new
+            // cutoff over 16 frames in one that is called through the silence.
+            Instance::new(node).with_tweak(move |block| {
+                if block == 120 {
+                    controls.base.store(Hz::new(2_000.0));
+                }
+            })
         },
         SHAPE,
         &idle_script(1, 150, 0.5),

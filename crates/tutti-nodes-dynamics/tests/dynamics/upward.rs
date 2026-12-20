@@ -106,7 +106,7 @@ fn the_two_widths_play_the_same_stream() {
 }
 
 /// The last sample of `node` over 96 blocks of 480 frames of `step`.
-fn settled<F: Float>(node: impl Node<F> + 'static, shape: Shape, step: Step) -> f64 {
+fn at_rest<F: Float>(node: impl Node<F> + 'static, shape: Shape, step: Step) -> f64 {
     *played_unwired(node, shape, &blocks(96, step))
         .last()
         .unwrap()
@@ -119,39 +119,39 @@ fn constant(level: f64) -> Step {
 #[test]
 fn a_level_under_the_threshold_is_lifted_by_the_depth_under_it_times_one_less_the_inverse_ratio() {
     // -60 dB is 20 dB under -40 dB: at 2:1 the lift is 10 dB.
-    let got = settled(compressor::<f64>(Key::Own).0, OWN, constant(-60.0));
+    let got = at_rest(compressor::<f64>(Key::Own).0, OWN, constant(-60.0));
     near(got, amplitude(-60.0 + 10.0), 1e-12, "the lift at -60 dB");
 }
 
 #[test]
 fn the_upward_compressor_lifts_by_no_more_than_the_range() {
     // -100 dB asks for 30 dB; the range is 12 dB.
-    let got = settled(compressor::<f64>(Key::Own).0, OWN, constant(-100.0));
+    let got = at_rest(compressor::<f64>(Key::Own).0, OWN, constant(-100.0));
     near(got, amplitude(-100.0 + 12.0), 1e-12, "the lift at -100 dB");
 }
 
 #[test]
 fn a_level_over_the_threshold_passes_through_the_upward_compressor() {
-    let got = settled(compressor::<f64>(Key::Own).0, OWN, constant(-20.0));
+    let got = at_rest(compressor::<f64>(Key::Own).0, OWN, constant(-20.0));
     near(got, amplitude(-20.0), 1e-12, "-20 dB");
 }
 
 #[test]
 fn a_level_over_the_threshold_is_lifted_by_the_height_over_it_times_ratio_less_one() {
     // -20 dB is 10 dB over -30 dB: at 2:1 the lift is 10 dB.
-    let got = settled(expander::<f64>(Key::Own).0, OWN, constant(-20.0));
+    let got = at_rest(expander::<f64>(Key::Own).0, OWN, constant(-20.0));
     near(got, amplitude(-20.0 + 10.0), 1e-12, "the lift at -20 dB");
 }
 
 #[test]
 fn the_upward_expander_lifts_by_no_more_than_the_range() {
-    let got = settled(expander::<f64>(Key::Own).0, OWN, constant(-6.0));
+    let got = at_rest(expander::<f64>(Key::Own).0, OWN, constant(-6.0));
     near(got, amplitude(-6.0 + 12.0), 1e-12, "the lift at -6 dB");
 }
 
 #[test]
 fn a_level_under_the_threshold_passes_through_the_upward_expander() {
-    let got = settled(expander::<f64>(Key::Own).0, OWN, constant(-50.0));
+    let got = at_rest(expander::<f64>(Key::Own).0, OWN, constant(-50.0));
     near(got, amplitude(-50.0), 1e-12, "-50 dB");
 }
 
@@ -161,14 +161,14 @@ fn a_silent_key_is_lifted_by_the_range_in_an_upward_compressor_and_by_nothing_in
     // lifted by the range.
     let step =
         Step::new(480, Source::Constant(0.1), Source::Silence).with_signal(1, Source::Silence);
-    let got = settled(compressor::<f64>(Key::SideChain).0, SIDE_CHAIN, step);
+    let got = at_rest(compressor::<f64>(Key::SideChain).0, SIDE_CHAIN, step);
     near(
         got,
         0.1 * amplitude(12.0),
         1e-12,
         "the compressor under a silent key",
     );
-    let got = settled(expander::<f64>(Key::SideChain).0, SIDE_CHAIN, step);
+    let got = at_rest(expander::<f64>(Key::SideChain).0, SIDE_CHAIN, step);
     near(got, 0.1, 1e-12, "the expander under a silent key");
 }
 
@@ -177,7 +177,7 @@ fn a_loud_key_lifts_a_quiet_signal_in_an_upward_expander() {
     // The key at -20 dB is 10 dB over -30 dB: a lift of 10 dB on the signal.
     let step = Step::new(480, Source::Constant(0.001), Source::Silence)
         .with_signal(1, Source::Constant(amplitude(-20.0)));
-    let got = settled(expander::<f64>(Key::SideChain).0, SIDE_CHAIN, step);
+    let got = at_rest(expander::<f64>(Key::SideChain).0, SIDE_CHAIN, step);
     near(
         got,
         0.001 * amplitude(10.0),
@@ -202,7 +202,7 @@ fn the_ports_are_the_signal_the_key_the_control_inputs_then_the_output() {
 #[test]
 fn a_range_input_of_minus_four_db_cuts_the_range_to_eight() {
     let step = constant(-100.0).with_control(5, Source::Constant(-4.0));
-    let got = settled(compressor::<f64>(Key::Own).0, OWN, step);
+    let got = at_rest(compressor::<f64>(Key::Own).0, OWN, step);
     near(got, amplitude(-100.0 + 8.0), 1e-12, "a range of 8 dB");
 }
 
@@ -213,7 +213,7 @@ fn a_ratio_input_of_plus_one_octave_doubles_the_ratio() {
     controls.range.store(Db::new(18.0));
     let step = constant(-60.0).with_control(1, Source::Constant(1.0));
     near(
-        settled(node, OWN, step),
+        at_rest(node, OWN, step),
         amplitude(-60.0 + 15.0),
         1e-12,
         "the ratio at 4",
@@ -223,7 +223,7 @@ fn a_ratio_input_of_plus_one_octave_doubles_the_ratio() {
 #[test]
 fn a_makeup_input_of_plus_six_db_multiplies_the_gain_by_ten_to_the_six_over_twenty() {
     let step = constant(-20.0).with_control(4, Source::Constant(6.0));
-    let got = settled(compressor::<f64>(Key::Own).0, OWN, step);
+    let got = at_rest(compressor::<f64>(Key::Own).0, OWN, step);
     near(got, amplitude(-20.0 + 6.0), 1e-12, "a makeup of 6 dB");
 }
 
@@ -231,7 +231,7 @@ fn a_makeup_input_of_plus_six_db_multiplies_the_gain_by_ten_to_the_six_over_twen
 fn a_threshold_input_of_plus_twenty_db_is_a_threshold_of_minus_twenty_db() {
     // -30 dB is 10 dB under -20 dB: a lift of 5 dB.
     let step = constant(-30.0).with_control(0, Source::Constant(20.0));
-    let got = settled(compressor::<f64>(Key::Own).0, OWN, step);
+    let got = at_rest(compressor::<f64>(Key::Own).0, OWN, step);
     near(
         got,
         amplitude(-30.0 + 5.0),
@@ -242,14 +242,14 @@ fn a_threshold_input_of_plus_twenty_db_is_a_threshold_of_minus_twenty_db() {
 
 #[test]
 fn a_non_finite_control_input_moves_nothing() {
-    let want = settled(compressor::<f64>(Key::Own).0, OWN, constant(-60.0));
+    let want = at_rest(compressor::<f64>(Key::Own).0, OWN, constant(-60.0));
     for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         let step = Step::new(
             480,
             Source::Constant(amplitude(-60.0)),
             Source::Constant(bad),
         );
-        let got = settled(compressor::<f64>(Key::Own).0, OWN, step);
+        let got = at_rest(compressor::<f64>(Key::Own).0, OWN, step);
         assert_eq!(got.to_bits(), want.to_bits(), "{bad}");
     }
 }
@@ -315,7 +315,13 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
         || {
             let (node, controls) = UpwardExpander::<f32>::new(ChannelMap::STEREO, Key::Own);
             set(&controls, -30.0);
-            Instance::new(node)
+            // The makeup is written while the node is skipped, and ramps over 5 ms in one that is
+            // called through the silence.
+            Instance::new(node).with_tweak(move |block| {
+                if block == 80 {
+                    controls.makeup.store(Db::new(6.0));
+                }
+            })
         },
         OWN,
         &idle_script(1, 100, 0.5),

@@ -1,4 +1,4 @@
-//! The leveller: the loudness it settles at, the range and the gate, the times, the control inputs
+//! The leveller: the loudness it levels to, the range and the gate, the times, the control inputs
 //! and idle.
 
 use crate::support::{
@@ -75,7 +75,7 @@ fn the_two_widths_play_the_same_stream() {
 }
 
 /// The peak of the last 480 frames of `leveller` over `seconds` seconds of the sine.
-fn settled_peak(node: impl Node<f64> + 'static, seconds: usize) -> f64 {
+fn steady_peak(node: impl Node<f64> + 'static, seconds: usize) -> f64 {
     let script = blocks(100 * seconds, Step::new(480, SINE, Source::Silence));
     let out = played(node, SHAPE, &script);
     out[out.len() - 480..]
@@ -87,7 +87,7 @@ fn settled_peak(node: impl Node<f64> + 'static, seconds: usize) -> f64 {
 fn a_programme_is_levelled_to_the_target_loudness() {
     // A sine of -3.01 LKFS to a target of -23 LKFS needs 19.99 dB of cut, within the 30 dB allowed:
     // the output is a sine of amplitude 10^((-23 + 3.0103) / 20) = 0.1002.
-    let peak = settled_peak(leveller::<f64>(-23.0, 12.0, 30.0, -50.0).0, 8);
+    let peak = steady_peak(leveller::<f64>(-23.0, 12.0, 30.0, -50.0).0, 8);
     near(
         peak,
         amplitude(-23.0 - LOUDNESS),
@@ -99,7 +99,7 @@ fn a_programme_is_levelled_to_the_target_loudness() {
 #[test]
 fn a_programme_under_the_target_is_boosted_to_it() {
     // A target of +5 LKFS needs 8.01 dB of boost, within 12 dB: the output amplitude is 10^(8.01/20).
-    let peak = settled_peak(leveller::<f64>(5.0, 12.0, 12.0, -50.0).0, 8);
+    let peak = steady_peak(leveller::<f64>(5.0, 12.0, 12.0, -50.0).0, 8);
     near(
         peak,
         amplitude(5.0 - LOUDNESS),
@@ -110,20 +110,20 @@ fn a_programme_under_the_target_is_boosted_to_it() {
 
 #[test]
 fn the_cut_is_limited_to_max_cut() {
-    let peak = settled_peak(leveller::<f64>(-23.0, 12.0, 6.0, -50.0).0, 8);
+    let peak = steady_peak(leveller::<f64>(-23.0, 12.0, 6.0, -50.0).0, 8);
     near(peak, amplitude(-6.0), 1e-6, "a cut of 6 dB");
 }
 
 #[test]
 fn the_boost_is_limited_to_max_boost() {
-    let peak = settled_peak(leveller::<f64>(5.0, 3.0, 12.0, -50.0).0, 8);
+    let peak = steady_peak(leveller::<f64>(5.0, 3.0, 12.0, -50.0).0, 8);
     near(peak, amplitude(3.0), 1e-6, "a boost of 3 dB");
 }
 
 #[test]
 fn a_programme_under_the_gate_is_not_boosted() {
     // The sine's loudness of -3.01 LKFS is under a gate of 0 LKFS: the gain does not rise from 0 dB.
-    let peak = settled_peak(leveller::<f64>(5.0, 12.0, 12.0, 0.0).0, 4);
+    let peak = steady_peak(leveller::<f64>(5.0, 12.0, 12.0, 0.0).0, 4);
     near(peak, 1.0, 1e-12, "the programme under the gate");
 }
 
