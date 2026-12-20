@@ -520,4 +520,115 @@ processing latency and is declared (N12).
 `bands_with_no_reduction_and_no_makeup_sum_to_an_all_pass`; `a_fixed_cutoff_has_the_gain_of_its_response_at_the_cutoff`;
 `a_full_scale_level_moves_the_cutoff_by_the_depth`.
 
+## 1.12 Reverb
+
+<a id="n38"></a>**N38.** The reverb nodes that take a signal through a dsp reverb (Freeverb, the feedback delay network, the plate and the
+spring) shall compose what the dsp leaves to the caller around it: a pre-delay before it, a width behind it and a wet level behind that,
+each a control by N1, and shall output the wet signal alone, because the blend with the dry input is the graph's mix. The pre-delay is
+`tutti-dsp-delay-line`'s `Delay` with no feedback, from 0 to `MAX_PRE_DELAY` (0.5 s) in seconds: an impulse that enters at frame `n`
+leaves it at `n + d` for a delay of `d` frames, and a delay that moves does so at no more than `DELAY_SLEW`. The width scales the
+difference of the two output channels against their sum, `l' = m + w s` and `r' = m - w s` for `m = (l + r) / 2` and `s = (l - r) / 2`:
+at 0 the two channels are one signal, and at 1 they are the reverb's own. The wet level is in decibels, from `Db::FLOOR` (silence) to 24 dB,
+and a level of `x` dB scales every sample by `10^(x / 20)`. The level and the width reach a new value in 16 frames. The spring has no width,
+because each of its channels is a spring of its own, not one image. The ports are the signal, the reverb's controls in the order its
+documentation gives, then the pre-delay, the width where there is one and the wet level, and the output.
+
+*Test* (`tutti-nodes-reverb`): `the_pre_delay_moves_the_first_sound_by_exactly_its_frames`; `the_wet_level_scales_the_impulse_by_its_decibels`;
+`the_wet_level_scales_the_first_sound_by_its_decibels`; `the_wet_level_scales_the_first_echo_by_its_decibels`;
+`the_wet_level_at_the_floor_is_silence`; `a_width_of_zero_makes_the_two_channels_the_same_signal`;
+`a_width_of_one_leaves_the_channels_nearly_uncorrelated`; `each_channel_is_its_own_spring`;
+`the_ports_are_the_signal_then_the_five_control_inputs_then_the_output`; `the_ports_are_the_signal_then_the_ten_control_inputs_then_the_output`;
+`the_ports_are_the_signal_then_the_nine_control_inputs_then_the_output`; `a_pre_delay_input_adds_seconds_to_the_cell`;
+`a_wet_input_adds_decibels_to_the_cell`; `a_width_input_adds_to_the_cell`; `a_room_input_adds_to_the_cell_and_stops_at_the_largest`;
+`a_decay_input_adds_seconds_to_the_three_bands`; `a_decay_input_adds_seconds_to_the_cell`; `a_pre_delay_above_the_longest_reads_as_the_longest`;
+`a_wet_level_above_the_greatest_reads_as_the_greatest`.
+
+<a id="n39"></a>**N39.** A reverb node shall start its response where its runner does, and the figure of each node is stated in frames at the
+sample rate: Freeverb's first sound is its shortest comb of each channel (1116 and 1139 frames at 44.1 kHz, scaled and rounded) at the
+input gain 0.015; the network's is its shortest line at the size, the length scaled by `0.5 + size`, at `sqrt(2) / N` for `N` lines, which the input
+scales by `1 / sqrt(N)` and the channel pair by `sqrt(2 / N)`; the plate's is its earliest output tap of each channel, 266 and 353 frames at 29761 Hz, scaled and rounded; the
+spring's is its loop of 40 ms and the 160 frames of its 40 stages at a dispersion of 0, and the loop alone at 1, and its echo `k` has the
+amplitude of the loop gain to the `k`. The reverbs have no latency (N12): the pre-delay and the first sound are the effect.
+
+*Test* (`tutti-nodes-reverb`): `the_first_sound_is_the_shortest_comb_of_each_channel_at_the_rate`;
+`the_first_sound_is_the_shortest_line_at_the_size_with_the_input_and_output_gains`; `a_size_scales_every_line_from_half_to_one_and_a_half_times`;
+`the_first_sound_is_the_earliest_output_tap_of_each_channel_at_the_rate`;
+`the_first_echo_is_the_loop_and_the_stages_at_no_dispersion_and_the_loop_alone_at_full`; `echo_k_has_the_loop_gain_of_a_trip_to_the_k`;
+`the_reverb_is_not_latency`; `the_network_is_not_latency`; `the_plate_is_not_latency`; `the_spring_is_not_latency`.
+
+<a id="n40"></a>**N40.** The decay time of a reverb node shall be measured by Schroeder's backward integration of the squared impulse response,
+`edc[n] = sum over m >= n of h[m]^2`, from the first sound of the response to the first frame where the curve is 60 dB under its start, and
+shall be the dsp's own figure within the stated tolerance: the network falls 60 dB in the decay it was given within 5 percent, whatever the
+decay between 0.5 s and 4 s, and a mid or a high above the band before it is read as that band; the plate falls 60 dB in no less than the decay
+and no more than 1.75 times it (the dsp's stretch of its lattices) and in the decay within 5 percent with no diffusion; the spring falls 60 dB in
+the decay to within one trip at a dispersion of 0, in no more than the decay with dispersion, and in less as the dispersion rises; Freeverb
+falls 60 dB between the 60 dB times of its shortest and its longest comb, `L / fs * 60 / (-20 log10 g)` for a comb of `L` frames and loop gain
+`g = 0.28 room + 0.7`, within 5 and 10 percent. A decay above the longest the node was built with is read as that longest.
+
+*Test* (`tutti-nodes-reverb`): `the_energy_falls_60_db_in_the_decay_time`; `a_mid_or_a_high_longer_than_the_band_before_it_is_read_as_that_band`;
+`a_decay_above_the_longest_reads_as_the_longest`;
+`the_energy_falls_60_db_in_no_less_than_the_decay_and_no_more_than_one_and_three_quarters_of_it`;
+`with_no_diffusion_the_tank_is_a_plain_loop_that_falls_60_db_in_the_decay`; `a_damped_tank_rings_shorter`;
+`with_no_dispersion_the_energy_falls_60_db_in_the_decay_to_within_a_trip`;
+`with_dispersion_the_energy_falls_60_db_in_no_more_than_the_decay_and_a_larger_dispersion_in_less`;
+`the_energy_falls_60_db_between_the_decay_times_of_the_shortest_and_the_longest_comb`; `a_larger_room_rings_longer`.
+
+<a id="n41"></a>**N41.** A reverb node shall report idle by N7 with the dsp reverb's tail, which the dsp states to 60 dB (`TAIL_FLOOR`) and the node
+doubles to `Idle::FLOOR` by `Idle::from_60_db`, and with the longest the pre-delay can be at present added to it: the aim of the pre-delay, or
+the last longest less an eighth of a frame for each frame since (the slew), whichever is more, and two frames for the read between two. A pre-delay
+written down glides, so the impulse that entered at the longer delay is still in the line while the cell reads 0, and the tail covers it. The
+node clears the reverb and the pre-delay in every call that reports, and takes the first call after a report as a restart by N8.
+
+The feedback delay network and the plate modulate their lines and keep the phase of the modulation in chunks of 32 frames since they were last
+cleared; the dsp has no `advance` for it and could not make one bit-exact. They report idle all the same: the clear of every call that reports
+starts the phase again at 0 (the dsp's `reset`), so the call after a skip and the call after the same silence rendered start at the same phase
+with every line empty, and honouring a report gives the same bits as dropping it for any depth of modulation. The phase therefore restarts after an
+idle report, which no listener can hear because the network is empty then. Freeverb and the spring have no modulation.
+
+*Test* (`tutti-nodes-reverb`): `the_output_is_the_reverbs_until_the_ring_out_is_over_and_exact_zero_after_it`;
+`the_output_is_the_networks_until_the_ring_out_is_over_and_exact_zero_after_it`;
+`the_output_is_the_plates_until_the_ring_out_is_over_and_exact_zero_after_it`;
+`the_output_is_the_springs_until_the_ring_out_is_over_and_exact_zero_after_it`; `a_ring_out_longer_than_the_silence_is_never_reported_as_idle`;
+`a_freeverb_never_reports_idle_while_a_control_input_has_sound`; `a_freeverb_never_reports_idle_while_its_input_has_sound`;
+`a_network_never_reports_idle_while_a_control_input_has_sound`; `a_network_never_reports_idle_while_its_input_has_sound`;
+`a_plate_never_reports_idle_while_a_control_input_has_sound`; `a_plate_never_reports_idle_while_its_input_has_sound`;
+`a_spring_never_reports_idle_while_a_control_input_has_sound`; `a_spring_never_reports_idle_while_its_input_has_sound`;
+`honouring_the_idle_reports_gives_the_same_bits_as_dropping_them`;
+`honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_while_the_lines_are_modulated`;
+`honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_while_the_lattices_are_modulated`;
+`a_room_written_while_the_reverb_is_skipped_is_heard_from_the_first_call_after_it`;
+`a_pre_delay_written_while_the_reverb_is_skipped_is_heard_in_full_from_the_first_call_after_it`;
+`a_size_written_while_the_network_is_skipped_is_heard_in_full_from_the_first_call_after_it`;
+`a_decay_written_while_the_network_is_skipped_is_heard_in_full_from_the_first_call_after_it`;
+`a_decay_written_while_the_plate_is_skipped_is_heard_in_full_from_the_first_call_after_it`;
+`a_decay_written_while_the_spring_is_skipped_is_heard_in_full_from_the_first_call_after_it`;
+`a_pre_delay_longer_than_the_springs_tail_is_not_cut_off_by_the_report`;
+`a_pre_delay_written_down_keeps_the_longer_delay_in_the_tail_while_it_glides`.
+
+<a id="n42"></a>**N42.** The early reflections node shall put each tap's signal at its frame with its gain on its channel: an impulse puts `g` at
+the frame of a whole delay and `g (1 - f)` and `g f` at it and the next for a delay with the fraction `f`, and nothing anywhere else; the input is
+the mean of its channels; the output has one channel more than the highest a tap feeds. The list of taps is the node's: a tap the dsp refuses is
+refused when the node is built, and the delays are in frames, so a list is for one sample rate. The node has no control and reports idle after
+the dsp's exact tail, the last tap's delay rounded up and one frame more.
+
+*Test* (`tutti-nodes-reverb`): `an_impulse_comes_out_at_each_tap_with_its_gain_and_nowhere_else`; `the_input_is_the_mean_of_its_channels`;
+`a_tap_at_a_delay_of_zero_is_the_direct_sound`; `a_tap_that_the_dsp_refuses_is_refused_when_the_node_is_built`;
+`the_ports_are_the_signal_then_the_output_of_the_width_the_taps_feed`;
+`the_reflections_report_idle_once_the_last_tap_has_passed_and_not_before`; `a_reflection_never_reports_idle_while_its_input_has_sound`;
+`the_reflections_are_not_latency`.
+
+<a id="n43"></a>**N43.** The decorrelator node shall give each channel a sparse filter of its own whose energy gain is 1, so that equal energy leaves
+every channel, and whose zero-lag correlation with the filter of another channel is under 0.2 for the default density (2000 a second) and length
+(50 ms) at each of the seeds 0 to 7: a filter of 100 pulses all inside its length. A density above the sample rate is refused when the node is prepared. A feedforward
+node whose line keeps its input for longer than a block (the decorrelator and the early reflections) shall clear the line after a block that had a NaN
+or an infinity in its input, which is passed on (N10); the dsp delay of the reverbs' pre-delay and the reverbs themselves clear
+themselves after such a block.
+
+*Test* (`tutti-nodes-reverb`): `each_channels_filter_has_an_energy_of_exactly_one`; `the_filter_is_no_longer_than_its_length`;
+`the_channels_of_a_stereo_decorrelator_are_nearly_uncorrelated`; `a_density_above_the_rate_is_refused_when_the_node_is_prepared`;
+`the_ports_are_the_signal_then_the_output_of_the_same_map`; `the_output_is_the_filters_until_the_ring_out_is_over_and_exact_zero_after_it`;
+`a_decorrelator_never_reports_idle_while_its_input_has_sound`; `a_nan_in_the_signal_is_cleared_from_the_pre_delay_and_never_comes_out`;
+`the_decorrelator_passes_the_checks_at_f64_stereo`;
+`the_reflections_pass_the_checks_at_f64_stereo`; `the_plate_passes_the_checks_at_f64_stereo`.
+
 [R13 and R17 of the graph reference]: https://github.com/tutti-audio/tutti-graph/blob/main/docs/reference/src/requirements/nodes-wires.md
