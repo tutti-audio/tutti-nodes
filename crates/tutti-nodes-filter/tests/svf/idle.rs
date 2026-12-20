@@ -22,12 +22,13 @@ fn the_output_is_the_dsp_filters_until_the_ring_out_is_over_and_exact_zero_after
     let butterworth = std::f64::consts::FRAC_1_SQRT_2;
     let blocks = 60;
     let (node, _) = filter::<f64>(Response::LowPass, 1_000.0, butterworth);
-    let (heard, skipped) = render_honouring_idle(
+    let rendered = render_honouring_idle(
         Instance::new(node),
         SHAPE,
         RenderConfig::default(),
         &script(1, blocks, Source::Silence),
     );
+    let (heard, skipped) = (rendered.blocks, rendered.skipped);
     assert!(skipped > 0 && skipped < blocks, "{skipped} blocks skipped");
 
     // The dsp filter over the same signal is the oracle for what the node leaves out.
@@ -75,24 +76,26 @@ fn the_output_is_the_dsp_filters_until_the_ring_out_is_over_and_exact_zero_after
 fn a_ring_out_longer_than_the_silence_is_never_skipped() {
     // A cutoff of 20 Hz at a Q of 1000 rings for tens of seconds.
     let (node, _) = filter::<f64>(Response::LowPass, 20.0, 1_000.0);
-    let (_, skipped) = render_honouring_idle(
+    let skipped = render_honouring_idle(
         Instance::new(node),
         SHAPE,
         RenderConfig::default(),
         &script(1, 400, Source::Silence),
-    );
+    )
+    .skipped;
     assert_eq!(skipped, 0);
 }
 
 #[test]
 fn a_filter_is_never_skipped_while_a_control_input_has_sound() {
     let (node, _) = filter::<f64>(Response::LowPass, 1_000.0, 0.7);
-    let (_, skipped) = render_honouring_idle(
+    let skipped = render_honouring_idle(
         Instance::new(node),
         SHAPE,
         RenderConfig::default(),
         &script(1, 100, Source::Noise(0.1)),
-    );
+    )
+    .skipped;
     assert_eq!(skipped, 0);
 }
 
@@ -100,11 +103,12 @@ fn a_filter_is_never_skipped_while_a_control_input_has_sound() {
 fn a_filter_whose_input_has_sound_is_never_skipped() {
     let (node, _) = filter::<f64>(Response::LowPass, 1_000.0, 0.7);
     let all_loud = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); 100];
-    let (_, skipped) = render_honouring_idle(
+    let skipped = render_honouring_idle(
         Instance::new(node),
         SHAPE,
         RenderConfig::default(),
         &all_loud,
-    );
+    )
+    .skipped;
     assert_eq!(skipped, 0);
 }

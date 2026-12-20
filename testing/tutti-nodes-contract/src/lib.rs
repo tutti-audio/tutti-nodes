@@ -25,8 +25,8 @@ mod drive;
 mod script;
 
 pub use check::{
-    IdleSummary, idle_is_honest, impulse_arrives_at_latency, non_finite_input_does_not_latch,
-    process_does_not_allocate, render, render_honouring_idle, silent_control_equals_cell,
-    writes_every_output_sample,
+    IdleSummary, Rendered, idle_is_honest, impulse_arrives_at_latency,
+    non_finite_input_does_not_latch, process_does_not_allocate, render, render_honouring_idle,
+    silent_control_equals_cell, writes_every_output_sample,
 };
 pub use script::{Instance, MAX_CONTROLS, Shape, Source, Step, standard_script};

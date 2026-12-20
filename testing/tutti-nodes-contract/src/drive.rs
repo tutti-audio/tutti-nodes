@@ -11,6 +11,8 @@ use tutti_units::{Frame, Samples};
 pub(crate) struct Driven {
     pub(crate) bits: Vec<Vec<u64>>,
     pub(crate) skipped: usize,
+    /// How many outputs of how many calls the node marked silent.
+    pub(crate) silenced: usize,
 }
 
 /// How the driver treats the flags and the idle report.
@@ -52,6 +54,7 @@ pub(crate) fn drive<F: Float>(
     let mut driven = Driven {
         bits: Vec::new(),
         skipped: 0,
+        silenced: 0,
     };
     let mut frame0 = 0u64;
     let mut idle = false;
@@ -103,6 +106,11 @@ pub(crate) fn drive<F: Float>(
             frame0,
         );
         idle = marked.idle;
+        driven.silenced += marked
+            .outputs_silent
+            .iter()
+            .filter(|&&silent| silent)
+            .count();
         let mut bits = Vec::new();
         for (buf, silenced) in outputs.iter().zip(marked.outputs_silent) {
             for plane in buf.as_planes().slice(..frames).iter() {

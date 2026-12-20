@@ -386,12 +386,21 @@ pub fn render<F: Float>(
     blocks
 }
 
+/// What [`render_honouring_idle`] saw.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rendered {
+    /// The output samples of every block (the planes of the outputs one after the other).
+    pub blocks: Vec<Vec<f64>>,
+    /// The blocks the driver skipped because the node had reported idle.
+    pub skipped: usize,
+    /// The outputs the node marked silent, summed over the calls.
+    pub silenced: usize,
+}
+
 /// The output of the node over `script` as the driver calls it, honouring the idle reports: an
 /// input is flagged silent when every sample reads exactly zero, and a block is skipped, with
-/// zeros as outputs, when the node reported idle on its last call and every input is silent.
-///
-/// Returns the output samples of every block (the planes of the outputs one after the other) and
-/// the number of blocks skipped.
+/// zeros as outputs, when the node reported idle on its last call and every input is silent. An
+/// output the node marks silent reads as zeros.
 ///
 /// # Panics
 ///
@@ -402,12 +411,16 @@ pub fn render_honouring_idle<F: Float>(
     shape: Shape,
     config: RenderConfig,
     script: &[Step],
-) -> (Vec<Vec<f64>>, usize) {
+) -> Rendered {
     let driven = drive(instance, config, shape, script, Mode::Honour);
     let blocks = driven
         .bits
         .iter()
         .map(|bits| bits.iter().map(|&bits| f64::from_bits(bits)).collect())
         .collect();
-    (blocks, driven.skipped)
+    Rendered {
+        blocks,
+        skipped: driven.skipped,
+        silenced: driven.silenced,
+    }
 }
