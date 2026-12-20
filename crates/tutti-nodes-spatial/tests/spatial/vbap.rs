@@ -1,0 +1,370 @@
+//! The VBAP node: the checks every node passes, the gains for a source on a speaker and between
+//! speakers, the glide, the control inputs, the refusals and idle.
+
+use crate::support::{
+    bits, channel, checks_at_every_block, every_check, idle_script, near, played, rendered, script,
+};
+use tutti_buffers::{ChannelCount, ChannelMap, Float};
+use tutti_dsp_spatial::SpeakerLayout;
+use tutti_graph_node::{Node, RenderConfig};
+use tutti_nodes_contract::{Instance, Shape, Source, f32_agrees_with_f64, idle_is_honest};
+use tutti_nodes_spatial::{Vbap, VbapControls, VbapError};
+use tutti_units::{Azimuth, Direction, Elevation};
+
+/// One signal input and the bearing and height control inputs.
+const SHAPE: Shape = Shape {
+    signals: 1,
+    controls: 2,
+};
+
+fn at(azimuth: f64, elevation: f64) -> Direction {
+    Direction::new(Azimuth::new(azimuth), Elevation::new(elevation).unwrap())
+}
+
+/// Speakers at plus and minus 30 degrees.
+fn stereo() -> SpeakerLayout {
+    SpeakerLayout::new(&[at(30.0, 0.0), at(-30.0, 0.0)]).unwrap()
+}
+
+/// Speakers at 45, 135, -135 and -45 degrees.
+fn quad() -> SpeakerLayout {
+    SpeakerLayout::new(&[
+        at(45.0, 0.0),
+        at(135.0, 0.0),
+        at(-135.0, 0.0),
+        at(-45.0, 0.0),
+    ])
+    .unwrap()
+}
+
+/// Speakers on the six half axes: front, left, back, right, up, down.
+fn octahedron() -> SpeakerLayout {
+    SpeakerLayout::new(&[
+        at(0.0, 0.0),
+        at(90.0, 0.0),
+        at(180.0, 0.0),
+        at(-90.0, 0.0),
+        at(0.0, 90.0),
+        at(0.0, -90.0),
+    ])
+    .unwrap()
+}
+
+fn panner<F: Float>(layout: SpeakerLayout, direction: Direction) -> (Vbap<F>, VbapControls, usize) {
+    let width = layout.len();
+    let map = ChannelMap::default_for(ChannelCount::clamped(width));
+    let (node, controls) = Vbap::new(layout, map, direction).unwrap();
+    (node, controls, width)
+}
+
+/// A quad panner whose cells move to a new direction before every block.
+fn moving<F: Float>() -> Instance<F> {
+    let (node, controls, _) = panner::<F>(quad(), at(45.0, 0.0));
+    Instance::new(node).with_tweak(move |block| {
+        controls
+            .azimuth
+            .store(Azimuth::new([45.0, 135.0, 90.0, -170.0, 0.0][block % 5]));
+    })
+}
+
+#[test]
+fn the_panner_passes_the_checks_at_f32() {
+    every_check(moving::<f32>, SHAPE);
+}
+
+#[test]
+fn the_panner_passes_the_checks_at_f64() {
+    every_check(moving::<f64>, SHAPE);
+}
+
+#[test]
+fn the_checks_hold_in_blocks_of_one_frame_and_at_the_largest_block() {
+    checks_at_every_block(moving::<f32>, SHAPE);
+}
+
+#[test]
+fn the_two_widths_play_the_same_stream() {
+    f32_agrees_with_f64(
+        moving::<f32>,
+        moving::<f64>,
+        SHAPE,
+        RenderConfig::default(),
+        1e-6,
+    );
+}
+
+#[test]
+fn the_ports_are_the_source_then_the_two_inputs_then_one_output_of_the_speaker_map() {
+    let (mut node, _, _) = panner::<f32>(quad(), at(45.0, 0.0));
+    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let inputs: Vec<_> = declaration
+        .audio_inputs()
+        .iter()
+        .map(|(_, map)| *map)
+        .collect();
+    assert_eq!(
+        inputs,
+        [ChannelMap::MONO, ChannelMap::MONO, ChannelMap::MONO]
+    );
+    let outputs: Vec<_> = declaration
+        .audio_outputs()
+        .iter()
+        .map(|(_, map)| *map)
+        .collect();
+    assert_eq!(outputs, [ChannelMap::default_for(ChannelCount::clamped(4))]);
+}
+
+/// The gain on each speaker of `layout` for a source at `direction`, once the gains have arrived.
+fn gains(layout: SpeakerLayout, direction: Direction) -> Vec<f64> {
+    let (node, _, width) = panner::<f64>(layout, direction);
+    let out = played(
+        Instance::new(node),
+        SHAPE,
+        &script(4, 64, Source::Constant(1.0), Source::Silence),
+    );
+    (0..width)
+        .map(|c| channel(&out, 64, width, c)[200])
+        .collect()
+}
+
+#[test]
+fn a_source_on_a_speaker_is_that_speaker_alone() {
+    assert_eq!(gains(stereo(), at(30.0, 0.0)), [1.0, 0.0]);
+    assert_eq!(gains(stereo(), at(-30.0, 0.0)), [0.0, 1.0]);
+    let want = [0.0, 1.0, 0.0, 0.0];
+    for (got, want) in gains(quad(), at(135.0, 0.0)).iter().zip(want) {
+        near(*got, want, 1e-12, "quad speaker 1");
+    }
+}
+
+#[test]
+fn a_source_half_way_between_two_speakers_is_one_over_root_two_on_each() {
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    let got = gains(stereo(), at(0.0, 0.0));
+    near(got[0], half, 1e-12, "front left");
+    near(got[1], half, 1e-12, "front right");
+    let got = gains(quad(), at(90.0, 0.0));
+    near(got[0], half, 1e-12, "quad speaker 0");
+    near(got[1], half, 1e-12, "quad speaker 1");
+    assert_eq!((got[2], got[3]), (0.0, 0.0));
+}
+
+#[test]
+fn a_source_between_a_stereo_pair_follows_the_tangent_law_at_unit_power() {
+    // With `t = tan(bearing) / tan(30 degrees)` the gains are `(1 + t)` and `(1 - t)` over
+    // `sqrt(2 (1 + t^2))`.
+    for bearing in [-25.0f64, -10.0, 5.0, 10.0, 20.0] {
+        let t = bearing.to_radians().tan() / 30.0f64.to_radians().tan();
+        let norm = (2.0 * (1.0 + t * t)).sqrt();
+        let got = gains(stereo(), at(bearing, 0.0));
+        near(got[0], (1.0 + t) / norm, 1e-12, &format!("{bearing} left"));
+        near(got[1], (1.0 - t) / norm, 1e-12, &format!("{bearing} right"));
+        near(got[0] * got[0] + got[1] * got[1], 1.0, 1e-12, "power");
+    }
+}
+
+#[test]
+fn the_squares_of_the_gains_sum_to_one_wherever_the_source_sits_in_a_base() {
+    for (azimuth, elevation) in [
+        (10.0, 0.0),
+        (77.0, 20.0),
+        (-120.0, 45.0),
+        (170.0, -30.0),
+        (33.0, 80.0),
+    ] {
+        let got = gains(octahedron(), at(azimuth, elevation));
+        near(
+            got.iter().map(|g| g * g).sum(),
+            1.0,
+            1e-12,
+            &format!("{azimuth}, {elevation}"),
+        );
+        assert!(got.iter().filter(|&&g| g != 0.0).count() <= 3);
+    }
+}
+
+#[test]
+fn a_source_at_the_middle_of_an_octant_is_one_over_root_three_on_its_three_speakers() {
+    // The direction (1, 1, 1) / sqrt(3) lies between front, left and up.
+    let elevation = (1.0f64 / 2.0f64.sqrt()).atan().to_degrees();
+    let got = gains(octahedron(), at(45.0, elevation));
+    let third = 1.0 / 3.0f64.sqrt();
+    for c in [0, 1, 4] {
+        near(got[c], third, 1e-12, &format!("speaker {c}"));
+    }
+    for c in [2, 3, 5] {
+        assert!(got[c].abs() < 1e-12, "speaker {c} sounds: {}", got[c]);
+    }
+}
+
+#[test]
+fn a_bearing_a_turn_away_is_the_same_direction_wrapped() {
+    let wrapped = gains(quad(), at(90.0 - 360.0, 0.0));
+    let plain = gains(quad(), at(90.0, 0.0));
+    for (a, b) in wrapped.iter().zip(&plain) {
+        near(*a, *b, 1e-12, "wrapped");
+    }
+}
+
+/// A stereo panner at the front whose bearing cell moves to `azimuth` before block 1 of constant 1
+/// in blocks of 32 frames, heard as the left and right streams.
+fn moved_to(azimuth: f64) -> (Vec<f64>, Vec<f64>) {
+    let (node, controls, _) = panner::<f64>(stereo(), at(0.0, 0.0));
+    let instance = Instance::new(node).with_tweak(move |index| {
+        if index == 1 {
+            controls.azimuth.store(Azimuth::new(azimuth));
+        }
+    });
+    let out = played(
+        instance,
+        SHAPE,
+        &script(4, 32, Source::Constant(1.0), Source::Silence),
+    );
+    (channel(&out, 32, 2, 0), channel(&out, 32, 2, 1))
+}
+
+#[test]
+fn a_new_direction_is_reached_in_16_frames_in_a_straight_line_from_the_next_grid_point() {
+    // From the front (one over root two on each) to the left speaker (1 and 0), written at frame 32.
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    let (left, right) = moved_to(30.0);
+    assert!(left[..32].iter().all(|&x| x == left[0]));
+    near(left[0], half, 1e-12, "before");
+    for i in 0..16 {
+        let k = (i + 1) as f64 / 16.0;
+        near(
+            left[32 + i],
+            half + (1.0 - half) * k,
+            1e-12,
+            &format!("left ramp {i}"),
+        );
+        near(
+            right[32 + i],
+            half * (1.0 - k),
+            1e-12,
+            &format!("right ramp {i}"),
+        );
+    }
+    assert!(left[48..].iter().all(|&x| x == 1.0));
+    assert!(right[48..].iter().all(|&x| x == 0.0));
+}
+
+#[test]
+fn a_direction_no_base_contains_keeps_the_gains_of_the_one_before() {
+    // Behind a stereo pair there is no base.
+    let (left, right) = moved_to(180.0);
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    assert!(left.iter().all(|&x| (x - half).abs() < 1e-12));
+    assert!(right.iter().all(|&x| (x - half).abs() < 1e-12));
+}
+
+#[test]
+fn a_control_input_adds_degrees_to_the_bearing() {
+    // The cell at 0 and the bearing input at +30: the source is on the left speaker.
+    let (node, _, _) = panner::<f64>(stereo(), at(0.0, 0.0));
+    let steps = script(4, 64, Source::Constant(1.0), Source::Silence);
+    let steps: Vec<_> = steps
+        .into_iter()
+        .map(|s| s.with_control(0, Source::Constant(30.0)))
+        .collect();
+    let out = played(Instance::new(node), SHAPE, &steps);
+    assert_eq!(
+        (channel(&out, 64, 2, 0)[200], channel(&out, 64, 2, 1)[200]),
+        (1.0, 0.0)
+    );
+}
+
+#[test]
+fn a_control_input_adds_degrees_to_the_height() {
+    // Up 90 degrees from the front of an octahedron is the top speaker alone.
+    let (node, _, _) = panner::<f64>(octahedron(), at(0.0, 0.0));
+    let steps = script(4, 64, Source::Constant(1.0), Source::Silence);
+    let steps: Vec<_> = steps
+        .into_iter()
+        .map(|s| s.with_control(1, Source::Constant(90.0)))
+        .collect();
+    let out = played(Instance::new(node), SHAPE, &steps);
+    for c in 0..6 {
+        let want = if c == 4 { 1.0 } else { 0.0 };
+        near(
+            channel(&out, 64, 6, c)[200],
+            want,
+            1e-12,
+            &format!("speaker {c}"),
+        );
+    }
+}
+
+#[test]
+fn a_nan_or_infinite_control_input_moves_nothing() {
+    let cell = |control| {
+        let (node, _, _) = panner::<f64>(quad(), at(100.0, 10.0));
+        played(
+            Instance::new(node),
+            SHAPE,
+            &script(4, 64, Source::Noise(0.5), control),
+        )
+    };
+    let want = bits(&cell(Source::Silence));
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(bits(&cell(Source::Constant(bad))), want, "{bad}");
+    }
+}
+
+#[test]
+fn a_map_of_another_width_than_the_layout_is_refused_where_the_node_is_built() {
+    let error = Vbap::<f32>::new(quad(), ChannelMap::STEREO, at(45.0, 0.0)).unwrap_err();
+    let VbapError::Speakers(count) = error else {
+        panic!("{error:?}");
+    };
+    assert_eq!((count.speakers, count.channels.count()), (4, 2));
+}
+
+#[test]
+fn a_starting_direction_no_base_contains_is_refused_where_the_node_is_built() {
+    let error = Vbap::<f32>::new(stereo(), ChannelMap::STEREO, at(180.0, 0.0)).unwrap_err();
+    assert!(matches!(error, VbapError::Uncovered(_)), "{error:?}");
+}
+
+#[test]
+fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
+    let summary = idle_is_honest(
+        moving::<f32>,
+        SHAPE,
+        RenderConfig::default(),
+        &idle_script(64),
+    );
+    assert!(summary.skipped > 100, "skipped {} blocks", summary.skipped);
+}
+
+#[test]
+fn a_panner_reports_idle_after_the_first_silent_block_and_not_while_it_sounds() {
+    let (node, _, _) = panner::<f64>(quad(), at(45.0, 0.0));
+    let mut steps = script(2, 64, Source::Noise(0.5), Source::Silence);
+    steps.extend(script(10, 64, Source::Silence, Source::Silence));
+    let seen = rendered(Instance::new(node), SHAPE, &steps);
+    assert_eq!((seen.reported, seen.skipped), (1, 9));
+    let (node, _, _) = panner::<f64>(quad(), at(45.0, 0.0));
+    let seen = rendered(
+        Instance::new(node),
+        SHAPE,
+        &script(60, 64, Source::Silence, Source::Noise(0.1)),
+    );
+    assert_eq!((seen.reported, seen.skipped), (0, 0));
+}
+
+#[test]
+fn a_panner_does_not_report_idle_before_its_gains_have_arrived() {
+    // Blocks of 8 frames, the cell written before block 2 (frame 16, a grid point): the glide covers
+    // blocks 2 and 3 over silence, the report comes after block 3 and blocks 4 to 9 are skipped.
+    let (node, controls, _) = panner::<f64>(quad(), at(45.0, 0.0));
+    let mut steps = script(2, 8, Source::Noise(0.5), Source::Silence);
+    steps.extend(script(8, 8, Source::Silence, Source::Silence));
+    let instance = Instance::new(node).with_tweak(move |block| {
+        if block == 2 {
+            controls.azimuth.store(Azimuth::new(-135.0));
+        }
+    });
+    let seen = rendered(instance, SHAPE, &steps);
+    assert_eq!((seen.reported, seen.skipped), (1, 6));
+}

@@ -68,6 +68,7 @@ tutti-dsp-oscillator = { git = "https://github.com/tutti-audio/tutti-dsp", rev =
 tutti-dsp-nonlinear = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "0937dffb211c766e3a0a6783339fccd8648a140f", version = "0.1.0" }
 tutti-dsp-quantization = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "0937dffb211c766e3a0a6783339fccd8648a140f", version = "0.1.0" }
 tutti-dsp-fir = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "0937dffb211c766e3a0a6783339fccd8648a140f", version = "0.1.0" }
+tutti-dsp-spatial = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "0937dffb211c766e3a0a6783339fccd8648a140f", version = "0.1.0" }
 tutti-dsp-modulator = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "0937dffb211c766e3a0a6783339fccd8648a140f", version = "0.1.0" }
 tutti-dsp-noise = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "0937dffb211c766e3a0a6783339fccd8648a140f", version = "0.1.0" }
 tutti-dsp-chaos = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "0937dffb211c766e3a0a6783339fccd8648a140f", version = "0.1.0" }

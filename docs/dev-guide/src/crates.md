@@ -15,6 +15,7 @@
 | 0 | `tutti-nodes-inlet` | none (std; depends on `tutti-graph-node`; the one crate that names `rubato`) |
 | 1 | `tutti-nodes-meter` | `-control` |
 | 1 | `tutti-nodes-feedback` | none |
+| 1 | `tutti-nodes-spatial` | `-control`, `-idle` |
 | | `tutti-nodes-contract` (`testing/`, never published) | none; dev-dependency of every node crate |
 
 A node crate holds adapters. It owns the cells of its controls, reads its ports through `Io`, calls a runner of tutti-dsp

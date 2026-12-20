@@ -851,9 +851,11 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=0937dffb211c766e3a0a6783339fccd8648a140f#0937dffb211c766e3a0a6783339fccd8648a140f"
 dependencies = [
  "num-complex",
+ "realfft",
  "thiserror",
  "tutti-buffers",
  "tutti-dsp-delay-line",
+ "tutti-dsp-fir",
  "tutti-dsp-interpolation",
  "tutti-dsp-lti",
  "tutti-dsp-recursive-design",
@@ -1240,6 +1242,23 @@ dependencies = [
  "tutti-graph-node",
  "tutti-nodes-contract",
  "tutti-nodes-control",
+ "tutti-param",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-nodes-spatial"
+version = "0.1.0"
+dependencies = [
+ "assert_no_alloc",
+ "tutti-buffers",
+ "tutti-dsp-fir",
+ "tutti-dsp-interpolation",
+ "tutti-dsp-spatial",
+ "tutti-graph-node",
+ "tutti-nodes-contract",
+ "tutti-nodes-control",
+ "tutti-nodes-idle",
  "tutti-param",
  "tutti-units",
 ]
