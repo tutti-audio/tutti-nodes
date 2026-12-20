@@ -1,11 +1,11 @@
 //! The cut filter node: a low-pass or a high-pass of a chosen family and order.
 
 use crate::design::cutoff_range;
-use crate::runner::{Aim, Runner};
+use crate::runner::{Aim, Runner, section_engine};
 use core::marker::PhantomData;
-use tutti_buffers::{ChannelMap, Float};
+use tutti_buffers::{ChannelCount, ChannelMap, Float};
 use tutti_dsp_recursive_design::CutDesign;
-use tutti_dsp_section::{Series, SvfCoefficients};
+use tutti_dsp_section::{Filter, Series, SvfCoefficients};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
 use tutti_nodes_control::{Control, Offset};
 use tutti_param::Param;
@@ -139,6 +139,11 @@ struct CutAim {
 
 impl<F: Float> Aim<F, 1> for CutAim {
     type Design = Series<SvfCoefficients<F>, SECTIONS>;
+    type Engine = Filter<Series<SvfCoefficients<F>, SECTIONS>>;
+
+    fn engine(&self, initial: Option<Self::Design>, width: ChannelCount) -> Self::Engine {
+        section_engine(initial, width)
+    }
 
     fn is_silent(&self, inputs: &AudioInputs<'_, '_, F>) -> bool {
         self.cutoff.is_silent(inputs)

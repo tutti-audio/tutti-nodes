@@ -1,9 +1,9 @@
 //! What the analog-circuit filters share: the three controls, the ports and the aim.
 
 use crate::design::{cutoff_range, drive_range};
-use crate::runner::{Aim, Runner};
-use tutti_buffers::{ChannelMap, Float};
-use tutti_dsp_section::Section;
+use crate::runner::{Aim, Runner, section_engine};
+use tutti_buffers::{ChannelCount, ChannelMap, Float};
+use tutti_dsp_section::{Filter, Section};
 use tutti_graph_node::{AudioInputs, Declaration, Processor};
 use tutti_nodes_control::{Control, Offset};
 use tutti_param::Param;
@@ -62,6 +62,11 @@ struct Voiced<C> {
 
 impl<F: Float, C: Circuit<F>> Aim<F, 3> for Voiced<C> {
     type Design = C::Design;
+    type Engine = Filter<C::Design>;
+
+    fn engine(&self, initial: Option<C::Design>, width: ChannelCount) -> Filter<C::Design> {
+        section_engine(initial, width)
+    }
 
     fn is_silent(&self, inputs: &AudioInputs<'_, '_, F>) -> bool {
         self.cutoff.is_silent(inputs)

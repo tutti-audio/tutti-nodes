@@ -1,9 +1,9 @@
 //! The graphic equalizer node.
 
-use crate::runner::{Aim, Runner};
+use crate::runner::{Aim, Runner, section_engine};
 use core::marker::PhantomData;
-use tutti_buffers::{ChannelMap, Float};
-use tutti_dsp_section::{MAX_GAIN, Series, SvfCoefficients};
+use tutti_buffers::{ChannelCount, ChannelMap, Float};
+use tutti_dsp_section::{Filter, MAX_GAIN, Series, SvfCoefficients};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
 use tutti_nodes_control::{Control, Offset};
 use tutti_param::Param;
@@ -139,6 +139,11 @@ struct GraphicAim {
 
 impl<F: Float> Aim<F, MAX_BANDS> for GraphicAim {
     type Design = Series<SvfCoefficients<F>, MAX_BANDS>;
+    type Engine = Filter<Series<SvfCoefficients<F>, MAX_BANDS>>;
+
+    fn engine(&self, initial: Option<Self::Design>, width: ChannelCount) -> Self::Engine {
+        section_engine(initial, width)
+    }
 
     fn is_silent(&self, inputs: &AudioInputs<'_, '_, F>) -> bool {
         self.gains.iter().all(|gain| gain.is_silent(inputs))

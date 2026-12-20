@@ -1,10 +1,10 @@
 //! What the three-control equalizer bands share: the cells, the ports and the aim.
 
 use crate::design::cutoff_range;
-use crate::runner::{Aim, Runner};
+use crate::runner::{Aim, Runner, section_engine};
 use core::ops::RangeInclusive;
-use tutti_buffers::{ChannelMap, Float};
-use tutti_dsp_section::{Section, Svf};
+use tutti_buffers::{ChannelCount, ChannelMap, Float};
+use tutti_dsp_section::{Filter, Section, Svf};
 use tutti_graph_node::{AudioInputs, Declaration, Processor};
 use tutti_nodes_control::{Control, Offset};
 use tutti_param::Param;
@@ -57,6 +57,11 @@ struct Voiced<B> {
 
 impl<F: Float, B: Band<F>> Aim<F, 3> for Voiced<B> {
     type Design = B::Design;
+    type Engine = Filter<B::Design>;
+
+    fn engine(&self, initial: Option<B::Design>, width: ChannelCount) -> Filter<B::Design> {
+        section_engine(initial, width)
+    }
 
     fn is_silent(&self, inputs: &AudioInputs<'_, '_, F>) -> bool {
         self.frequency.is_silent(inputs) && self.q.is_silent(inputs) && self.gain.is_silent(inputs)
