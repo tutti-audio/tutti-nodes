@@ -1,0 +1,129 @@
+//! The checks every node passes, for the plain inlet and the following inlet at both widths.
+//!
+//! An inlet has no input, so the checks that feed one do not apply. The ring is filled with a
+//! sine before each run, enough for the longest script. The following inlet's ratio follows the
+//! ring's fill once per block, so its output depends on where the blocks are cut: it is not
+//! given `output_does_not_depend_on_the_cut`, and the plain inlet is.
+
+use crate::support::{RATE, config};
+use tutti_buffers::{ChannelMap, Float, Interleaved};
+use tutti_graph_node::RenderConfig;
+use tutti_nodes_contract::{
+    Instance, Shape, Source, Step, f32_agrees_with_f64, non_finite_input_does_not_latch,
+    output_does_not_depend_on_the_cut, process_does_not_allocate, render_honouring_idle,
+    writes_every_output_sample,
+};
+use tutti_nodes_inlet::{FollowingInlet, Inlet, Resamplable};
+use tutti_units::Samples;
+
+const SHAPE: Shape = Shape {
+    signals: 0,
+    controls: 0,
+};
+
+/// The frames each ring is filled with: more than any script of the checks plays.
+const PREFILL: usize = 12_000;
+const CAPACITY: usize = 16_384;
+
+/// The same stream at both widths: an f32 sine, carried to f64 exactly.
+fn stream<F: Float>(map: ChannelMap) -> Vec<F> {
+    (0..PREFILL)
+        .flat_map(|n| {
+            (0..map.channels().count())
+                .map(move |c| F::from_f32((0.01 * (n * (c + 1)) as f32).sin() * 0.5))
+        })
+        .collect()
+}
+
+fn plain<F: Float>(map: ChannelMap) -> Instance<F> {
+    let (node, mut writer) = Inlet::<F>::new(map, Samples::new(CAPACITY), RATE);
+    writer
+        .push(Interleaved::new(&stream::<F>(map), map.channels()).unwrap())
+        .unwrap();
+    Instance::new(node)
+}
+
+fn following<F: Resamplable>(map: ChannelMap) -> Instance<F> {
+    let (node, mut writer, _readings) =
+        FollowingInlet::<F>::new(map, Samples::new(CAPACITY), RATE, Samples::new(256));
+    writer
+        .push(Interleaved::new(&stream::<F>(map), map.channels()).unwrap())
+        .unwrap();
+    Instance::new(node)
+}
+
+fn every_plain_check<F: Float>(map: ChannelMap) {
+    let config: RenderConfig = config(512);
+    writes_every_output_sample(|| plain::<F>(map), SHAPE, config);
+    non_finite_input_does_not_latch(|| plain::<F>(map), SHAPE, config);
+    output_does_not_depend_on_the_cut(|| plain::<F>(map), SHAPE, config);
+    process_does_not_allocate(|| plain::<F>(map), SHAPE, config);
+}
+
+fn every_following_check<F: Resamplable>(map: ChannelMap) {
+    let config: RenderConfig = config(512);
+    writes_every_output_sample(|| following::<F>(map), SHAPE, config);
+    non_finite_input_does_not_latch(|| following::<F>(map), SHAPE, config);
+    process_does_not_allocate(|| following::<F>(map), SHAPE, config);
+}
+
+#[test]
+fn the_plain_inlet_passes_the_checks_at_f32_mono() {
+    every_plain_check::<f32>(ChannelMap::MONO);
+}
+
+#[test]
+fn the_plain_inlet_passes_the_checks_at_f64_stereo() {
+    every_plain_check::<f64>(ChannelMap::STEREO);
+}
+
+#[test]
+fn the_following_inlet_passes_the_checks_at_f32_mono() {
+    every_following_check::<f32>(ChannelMap::MONO);
+}
+
+#[test]
+fn the_following_inlet_passes_the_checks_at_f64_stereo() {
+    every_following_check::<f64>(ChannelMap::STEREO);
+}
+
+#[test]
+fn the_plain_inlet_plays_the_same_stream_at_both_widths() {
+    f32_agrees_with_f64(
+        || plain::<f32>(ChannelMap::STEREO),
+        || plain::<f64>(ChannelMap::STEREO),
+        SHAPE,
+        config(512),
+        0.0,
+    );
+}
+
+/// The two widths of the resampler differ by the rounding of an f32 in a 64-tap sum of values under
+/// 0.5, a few units of 6e-8.
+#[test]
+fn the_following_inlet_plays_the_same_stream_at_both_widths() {
+    f32_agrees_with_f64(
+        || following::<f32>(ChannelMap::STEREO),
+        || following::<f64>(ChannelMap::STEREO),
+        SHAPE,
+        config(512),
+        1e-5,
+    );
+}
+
+/// Nothing in a ring wakes a skipped inlet, so none reports idle: a script of sound and long
+/// silences on the (absent) inputs skips no call.
+#[test]
+fn no_inlet_reports_idle() {
+    let script = vec![Step::new(64, Source::Silence, Source::Silence); 200];
+    let rendered =
+        render_honouring_idle(plain::<f32>(ChannelMap::MONO), SHAPE, config(64), &script);
+    assert_eq!((rendered.skipped, rendered.reported), (0, 0));
+    let rendered = render_honouring_idle(
+        following::<f32>(ChannelMap::MONO),
+        SHAPE,
+        config(64),
+        &script,
+    );
+    assert_eq!((rendered.skipped, rendered.reported), (0, 0));
+}

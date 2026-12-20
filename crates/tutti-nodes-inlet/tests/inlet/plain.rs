@@ -1,0 +1,97 @@
+//! The plain inlet: the frames of the ring, bit for bit, and the silence and the losses when it
+//! is short.
+
+use crate::support::{RATE, Rig, mono, ramp};
+use std::sync::mpsc::TrySendError;
+use tutti_buffers::{ChannelMap, Interleaved, Planes};
+use tutti_nodes_inlet::Inlet;
+use tutti_units::{Losses, Samples};
+
+#[test]
+fn the_plain_inlet_passes_frames_bit_for_bit_in_the_order_written() {
+    let (mut inlet, mut writer) = Inlet::<f32>::new(ChannelMap::STEREO, Samples::new(512), RATE);
+    let mut rig = Rig::new(&mut inlet, 64);
+    // Frame n is (n, -n - 0.5), each a value an f32 holds exactly.
+    let frames: Vec<f32> = (0..300)
+        .flat_map(|n| [n as f32, -(n as f32) - 0.5])
+        .collect();
+    writer
+        .push(Interleaved::new(&frames, ChannelMap::STEREO.channels()).unwrap())
+        .unwrap();
+    let mut played = [Vec::new(), Vec::new()];
+    for block in [64, 1, 17, 64, 64, 64, 26] {
+        for (channel, plane) in rig.block(block).into_iter().enumerate() {
+            played[channel].extend(plane);
+        }
+    }
+    let left: Vec<f32> = (0..300).map(|n| n as f32).collect();
+    let right: Vec<f32> = (0..300).map(|n| -(n as f32) - 0.5).collect();
+    assert_eq!(played[0], left);
+    assert_eq!(played[1], right);
+    assert_eq!(writer.losses(), Losses::ZERO);
+}
+
+#[test]
+fn planes_and_interleaved_pushes_write_the_same_frames() {
+    let (mut inlet, mut writer) = Inlet::<f64>::new(ChannelMap::STEREO, Samples::new(64), RATE);
+    let mut rig = Rig::new(&mut inlet, 8);
+    let planes = [1.0, 2.0, 3.0, 10.0, 20.0, 30.0];
+    writer
+        .push_planes(Planes::new(&planes, ChannelMap::STEREO.channels()).unwrap())
+        .unwrap();
+    let out = rig.block(3);
+    assert_eq!(out[0], [1.0, 2.0, 3.0]);
+    assert_eq!(out[1], [10.0, 20.0, 30.0]);
+}
+
+#[test]
+fn an_empty_ring_plays_silence_and_counts_every_missing_frame() {
+    let (mut inlet, writer) = Inlet::<f32>::new(ChannelMap::STEREO, Samples::new(64), RATE);
+    let mut rig = Rig::new(&mut inlet, 64);
+    for plane in rig.block(64) {
+        assert_eq!(plane, [0.0; 64]);
+    }
+    assert_eq!(writer.losses(), Losses::lost(64));
+    rig.block(17);
+    assert_eq!(writer.losses(), Losses::lost(81));
+}
+
+#[test]
+fn a_short_ring_plays_what_it_has_then_silence_and_counts_exactly_the_rest() {
+    let (mut inlet, mut writer) = Inlet::<f32>::new(ChannelMap::MONO, Samples::new(64), RATE);
+    let mut rig = Rig::new(&mut inlet, 64);
+    writer.push(mono(&ramp::<f32>(1, 40))).unwrap();
+    let out = rig.block(64);
+    assert_eq!(out[0][..40], ramp::<f32>(1, 40)[..]);
+    assert_eq!(out[0][40..], [0.0; 24]);
+    assert_eq!(writer.losses(), Losses::lost(24));
+}
+
+#[test]
+fn a_full_ring_refuses_a_push_whole_and_returns_the_frames() {
+    let (_inlet, mut writer) = Inlet::<f32>::new(ChannelMap::MONO, Samples::new(8), RATE);
+    assert_eq!(writer.free(), Samples::new(8));
+    let first = ramp::<f32>(0, 6);
+    writer.push(mono(&first)).unwrap();
+    assert_eq!(writer.free(), Samples::new(2));
+    let second = ramp::<f32>(6, 3);
+    match writer.push(mono(&second)) {
+        Err(TrySendError::Full(back)) => assert_eq!(back.samples(), &second[..]),
+        other => panic!("not refused as full: {other:?}"),
+    }
+    // Nothing of the refused push was written.
+    assert_eq!(writer.free(), Samples::new(2));
+    writer.push(mono(&ramp::<f32>(6, 2))).unwrap();
+    assert_eq!(writer.free(), Samples::ZERO);
+}
+
+#[test]
+fn a_push_after_the_node_is_dropped_comes_back_disconnected() {
+    let (inlet, mut writer) = Inlet::<f32>::new(ChannelMap::MONO, Samples::new(8), RATE);
+    drop(inlet);
+    let frames = ramp::<f32>(0, 2);
+    assert!(matches!(
+        writer.push(mono(&frames)),
+        Err(TrySendError::Disconnected(_))
+    ));
+}

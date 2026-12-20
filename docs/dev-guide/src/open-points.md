@@ -100,3 +100,17 @@ a node; each is a change to the crate named.
   grid and audio-rate frequency modulation of the carrier is not played; a `RingModulator` or a `FrequencyShifter` that takes a
   frequency or a shift per frame (as `Delay::process` does its time) would let the node read the input at every frame. The
   tremolo's and the auto-pan's rate and depth are in the same case, which suits a rate that sweeps slowly.
+
+## The inlets
+
+- **A push of the wrong width panics.** `InletWriter::push` takes a view of runtime width, and a view of another width than the
+  inlet's cannot come back as a `TrySendError` (neither of its two cases is true), so it panics with a named message. A writer
+  typed by width would make it unwritable.
+- **`rubato`'s `output_delay` is a frame over the delay it gives.** The sinc resampler reports 32 frames at ratio 1 with a
+  64-tap sinc and delays its input by 31 (the first call takes a frame more input than it gives); the inlet declares 31 and
+  counts the frame in the ring it needs. Its ratio is output over input, the inverse of the inlet's `ClockRatio`.
+- **A drift of exactly 1000 ppm cannot be corrected inside a band of 1000 ppm.** The loop's ratio overshoots `1 + d` by up
+  to 13.5% of `d`, so a producer more than 880 ppm off leaves the loop's model; one past 1000 ppm pins the ratio.
+- **The following inlet's output depends on where the blocks are cut.** The ratio follows the fill once per block, so it is
+  not given `output_does_not_depend_on_the_cut`.
+- **The contract drives audio ports only.** The event inlet is tested through the node rig directly.

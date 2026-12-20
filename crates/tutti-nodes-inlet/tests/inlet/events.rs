@@ -1,0 +1,144 @@
+//! The event inlet: each event at its frame's offset in its block, late ones at the earliest
+//! offset open and counted, the rate's refusals counted, nothing allocated.
+
+use crate::support::config;
+use assert_no_alloc::assert_no_alloc;
+use std::sync::mpsc::TrySendError;
+use tutti_graph_node::testing::NodeRig;
+use tutti_graph_node::{Alignment, Arrival, OutputFrame};
+use tutti_nodes_inlet::EventInlet;
+use tutti_ump::Ump;
+use tutti_units::{Frame, Losses, Samples};
+
+/// A note-on of `note`, a message each test tells apart by its note.
+fn note(note: u32) -> Ump {
+    Ump::from_words(&[0x2090_0040 | (note << 8)]).unwrap()
+}
+
+/// One call of `frames` frames starting at output frame `start`; the offset and the note of each
+/// event played.
+fn play(rig: &mut NodeRig<f32>, start: u64, frames: usize) -> Vec<(usize, Ump)> {
+    let [port] = rig.declaration().event_outputs().indices().unwrap();
+    let output = OutputFrame::new(
+        Frame::new(start),
+        Alignment::new(Samples::ZERO),
+        Arrival::new(Samples::ZERO),
+    );
+    rig.run(Samples::new(frames), output).unwrap();
+    let frames = Samples::new(frames);
+    rig.event_output(port)
+        .events(frames)
+        .iter()
+        .map(|event| (event.offset.get(), *event.value))
+        .collect()
+}
+
+#[test]
+fn an_event_plays_at_the_offset_of_its_frame_in_the_block_that_holds_it() {
+    let (mut inlet, mut writer) = EventInlet::new(16);
+    let mut rig = NodeRig::<f32>::prepare(&mut inlet, config(64)).unwrap();
+    for (frame, n) in [(3, 1), (3, 2), (40, 3), (64, 4), (130, 5)] {
+        writer.push(Frame::new(frame), note(n)).unwrap();
+    }
+    assert_eq!(
+        play(&mut rig, 0, 64),
+        [(3, note(1)), (3, note(2)), (40, note(3))]
+    );
+    assert_eq!(play(&mut rig, 64, 64), [(0, note(4))]);
+    assert_eq!(play(&mut rig, 128, 64), [(2, note(5))]);
+    assert_eq!(play(&mut rig, 192, 64), []);
+    assert_eq!(writer.losses(), Losses::ZERO);
+}
+
+#[test]
+fn a_block_played_in_pieces_gives_each_event_its_frame_whatever_the_cut() {
+    for cut in [1, 7, 16, 64] {
+        let (mut inlet, mut writer) = EventInlet::new(16);
+        let mut rig = NodeRig::<f32>::prepare(&mut inlet, config(64)).unwrap();
+        for (frame, n) in [(5, 1), (20, 2), (63, 3)] {
+            writer.push(Frame::new(frame), note(n)).unwrap();
+        }
+        let mut frames = Vec::new();
+        for start in (0..64).step_by(cut) {
+            for (offset, event) in play(&mut rig, start as u64, cut.min(64 - start)) {
+                frames.push((start + offset, event));
+            }
+        }
+        assert_eq!(
+            frames,
+            [(5, note(1)), (20, note(2)), (63, note(3))],
+            "cut {cut}"
+        );
+    }
+}
+
+#[test]
+fn an_event_past_its_frame_plays_at_the_first_offset_and_counts_as_late() {
+    let (mut inlet, mut writer) = EventInlet::new(16);
+    let mut rig = NodeRig::<f32>::prepare(&mut inlet, config(64)).unwrap();
+    writer.push(Frame::new(10), note(1)).unwrap();
+    writer.push(Frame::new(70), note(2)).unwrap();
+    // The block starts at 100: the first two events are 90 and 30 frames late.
+    let played = play(&mut rig, 100, 64);
+    assert_eq!(played, [(0, note(1)), (0, note(2))]);
+    assert_eq!(writer.losses(), Losses::late(2));
+}
+
+#[test]
+fn an_event_before_the_one_ahead_of_it_plays_at_that_one_offset_and_counts_as_late() {
+    let (mut inlet, mut writer) = EventInlet::new(16);
+    let mut rig = NodeRig::<f32>::prepare(&mut inlet, config(64)).unwrap();
+    writer.push(Frame::new(30), note(1)).unwrap();
+    writer.push(Frame::new(20), note(2)).unwrap();
+    assert_eq!(play(&mut rig, 0, 64), [(30, note(1)), (30, note(2))]);
+    assert_eq!(writer.losses(), Losses::late(1));
+}
+
+#[test]
+fn a_full_ring_refuses_a_push_and_returns_the_event() {
+    let (_inlet, mut writer) = EventInlet::new(2);
+    assert_eq!(writer.capacity(), 2);
+    writer.push(Frame::new(0), note(1)).unwrap();
+    writer.push(Frame::new(1), note(2)).unwrap();
+    assert_eq!(writer.free(), 0);
+    match writer.push(Frame::new(2), note(3)) {
+        Err(TrySendError::Full((frame, event))) => {
+            assert_eq!((frame, event), (Frame::new(2), note(3)));
+        }
+        other => panic!("not refused as full: {other:?}"),
+    }
+}
+
+#[test]
+fn events_the_port_rate_refuses_are_dropped_and_counted_as_refused() {
+    // A ring of one event declares a rate of two in a window of 64 frames. Three events, each
+    // due in its own block of 16 frames, fall in one window: the third is refused by the port.
+    let (mut inlet, mut writer) = EventInlet::new(1);
+    let mut rig = NodeRig::<f32>::prepare(&mut inlet, config(64)).unwrap();
+    let mut played = Vec::new();
+    for (start, n) in [(0, 1), (16, 2), (32, 3)] {
+        writer.push(Frame::new(start + 1), note(n)).unwrap();
+        played.push(play(&mut rig, start, 16));
+    }
+    assert_eq!(played, [vec![(1, note(1))], vec![(1, note(2))], vec![]]);
+    assert_eq!(writer.losses(), Losses::refused(1));
+}
+
+#[test]
+fn process_allocates_nothing_while_it_plays_events() {
+    let (mut inlet, mut writer) = EventInlet::new(32);
+    let mut rig = NodeRig::<f32>::prepare(&mut inlet, config(64)).unwrap();
+    for n in 0..20 {
+        writer.push(Frame::new(n * 10), note(n as u32)).unwrap();
+    }
+    let output = |start: u64| {
+        OutputFrame::new(
+            Frame::new(start),
+            Alignment::new(Samples::ZERO),
+            Arrival::new(Samples::ZERO),
+        )
+    };
+    for start in (0..256).step_by(64) {
+        assert_no_alloc(|| rig.run(Samples::new(64), output(start)).unwrap());
+    }
+}

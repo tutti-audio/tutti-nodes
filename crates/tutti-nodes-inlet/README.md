@@ -1,0 +1,28 @@
+# tutti-nodes-inlet
+
+Inlet nodes for the tutti graph: audio and events that a producer outside the graph writes into a ring, and an audio inlet that follows its producer's clock.
+
+`Inlet<F>` plays the frames of its ring one for one. `Inlet::new(map, capacity, rate)` returns the node and the `InletWriter` the producer holds; `push` writes whole frames or none and, when the ring is full, returns them in a `std::sync::mpsc::TrySendError` and never waits. A block that finds fewer frames in the ring than it has plays silence for the rest and counts the missing frames as losses, which the writer reads. The ring is never resampled: a graph that runs at another rate than the one the inlet was made for is refused when the node is prepared, by `InletError::RateMismatch`.
+
+```rust
+use tutti_buffers::{ChannelMap, Interleaved};
+use tutti_graph_node::{Node, RenderConfig};
+use tutti_nodes_inlet::Inlet;
+use tutti_units::{SampleRate, Samples};
+
+let (mut inlet, mut writer) =
+    Inlet::<f32>::new(ChannelMap::STEREO, Samples::new(4096), SampleRate::HZ_48000);
+writer.push(Interleaved::new(&[0.1, -0.1, 0.2, -0.2], ChannelMap::STEREO.channels()).unwrap()).unwrap();
+
+let (declaration, _processor) = inlet.prepare(&RenderConfig::default())?;
+assert_eq!(declaration.audio_outputs().len(), 1);
+# Ok::<(), tutti_graph_node::PrepareError>(())
+```
+
+`FollowingInlet<F>` is the inlet for a producer whose clock is a little fast or slow against the graph's: a PI loop on the ring's fill (`FillController`, with the bandwidth of a `LoopBandwidth`) steers a sinc resampler, so the fill stays at a target and no frame is dropped or repeated. It corrects drift only, within a `ClockRatio` of 1000 ppm either way, at the same nominal rate as the graph. `FollowingInlet::new(map, capacity, rate, target)` returns the node, the writer and the `FollowReadings`: the ratio and the fill as gauges, the losses as a counter, and the lead (the target and the resampler's delay). A ring too small to hold the target, the resampler's delay and the input of one block at the top of the band is refused when the node is prepared, with both figures.
+
+`EventInlet` plays events (`Ump`) with the frame of the graph's outputs each is due at. It does no drift correction: the producer takes the frame from the graph's clock.
+
+None of the inlets reports idle: nothing in a ring can wake a skipped inlet. A ring has one reader at a time: a node can be prepared again once its previous processor is dropped.
+
+The crate is the one that depends on `rubato`, the resampler behind `FollowingInlet`.

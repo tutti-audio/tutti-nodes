@@ -520,4 +520,83 @@ processing latency and is declared (N12).
 `bands_with_no_reduction_and_no_makeup_sum_to_an_all_pass`; `a_fixed_cutoff_has_the_gain_of_its_response_at_the_cutoff`;
 `a_full_scale_level_moves_the_cutoff_by_the_depth`.
 
+## 1.12 Inlets
+
+An *inlet* is a node with no input that plays what a producer outside the graph writes into a ring: the producer holds the
+writer, the node the reader, and neither waits for the other. A node that holds one end of a ring never reports idle (N49 of the taps family).
+
+<a id="n38"></a>**N38.** The plain inlet shall play the frames of its ring one for one and bit for bit, in the order written,
+whole frames at a time. A block that finds fewer frames in the ring than it has shall play what there is, then silence
+(`Sample::SILENCE`), and count each missing frame once, whatever the width, as `Losses::lost`, readable from the writer. The
+writer's push shall write all of its frames or none, shall never wait, and shall return the frames it refused in a
+`std::sync::mpsc::TrySendError` (`Full`, or `Disconnected` once the node is dropped).
+
+*Test* (`tutti-nodes-inlet`): `the_plain_inlet_passes_frames_bit_for_bit_in_the_order_written`;
+`planes_and_interleaved_pushes_write_the_same_frames`; `an_empty_ring_plays_silence_and_counts_every_missing_frame`;
+`a_short_ring_plays_what_it_has_then_silence_and_counts_exactly_the_rest`; `a_full_ring_refuses_a_push_whole_and_returns_the_frames`;
+`a_push_after_the_node_is_dropped_comes_back_disconnected`; `the_plain_inlet_passes_the_checks_at_f32_mono`;
+`the_plain_inlet_passes_the_checks_at_f64_stereo`; `the_plain_inlet_plays_the_same_stream_at_both_widths`; `no_inlet_reports_idle`.
+
+<a id="n39"></a>**N39.** An inlet shall be made for the nominal rate of its producer, and a graph that runs at another rate shall
+be refused by `prepare` with `InletError::RateMismatch`, which names both rates. An inlet never resamples between nominal
+rates. A ring that cannot hold what the following inlet needs (N41) shall be refused with `InletError::RingTooSmall`, which
+carries the frames needed and the frames held.
+
+*Test* (`tutti-nodes-inlet`): `a_graph_at_another_rate_is_refused_by_name_with_both_rates`;
+`a_ring_too_small_for_the_target_the_delay_and_a_block_is_refused_with_need_and_have`; `the_error_text_names_need_and_have`.
+
+<a id="n40"></a>**N40.** The following inlet shall correct clock drift only, at the graph's own nominal rate: a PI loop on the
+ring's fill (`FillController`, critically damped, natural frequency `w = 2 pi bandwidth / rate`, bandwidth 0.05 Hz by default)
+shall steer the ratio of a sinc resampler within a `ClockRatio` of 0.999 to 1.001 (1000 ppm either way). For a producer `d` fast
+the fill shall be off the target by `d t e^(-w t)` frames, with the peak `d / (e w)` at `t = 1 / w`, and within 1% of that peak
+after `8 / w`; the ratio shall approach `1 + d`, overshooting it by up to `d e^-2`, so a drift past 880 ppm leaves the model of
+the loop and one past 1000 ppm pins the ratio at the end of the band, where the ring fills or runs dry. After the loop has
+settled nothing shall be lost. The integral shall stop where the held ratio stops. The ratio is input frames per output frame; the
+resampler's own ratio is its inverse.
+
+*Test* (`tutti-nodes-inlet`): `the_fill_and_the_ratio_follow_the_critically_damped_response`;
+`the_peak_error_is_the_drift_over_e_times_the_bandwidth`; `the_ratio_is_held_to_the_band_and_does_not_wind_up`;
+`a_long_block_does_not_destabilise_the_loop`; `the_bandwidth_is_range_checked`; `the_ratio_is_range_checked_to_1000_ppm`;
+`a_producer_50_ppm_fast_is_followed_and_nothing_is_lost`; `a_producer_50_ppm_slow_is_followed_and_nothing_is_lost`;
+`a_producer_800_ppm_fast_is_followed_and_nothing_is_lost`; `a_producer_800_ppm_slow_is_followed_and_nothing_is_lost`;
+`a_producer_past_the_band_pins_the_ratio_and_fills_the_ring`; `a_producer_below_the_band_pins_the_ratio_and_runs_the_ring_dry`.
+
+<a id="n41"></a>**N41.** The following inlet shall declare as its latency the resampler's delay at the nominal rate (31 frames,
+`OUTPUT_DELAY`) and not the target fill, which is buffering the app chose; the lead, `target + OUTPUT_DELAY`, is a reading. At
+equal rates the output shall be the input delayed by `OUTPUT_DELAY` (within 5e-3 for a signal inside the sinc's passband),
+and a sine shall come out at its own frequency whichever way the producer drifts (within 5e-8 cycles per frame at 1 kHz after
+the loop settles). The ring shall hold the target, the resampler's delay and the input one block of the largest length reads at
+the top of the band, or `prepare` refuses it (N39). A block's missing input shall be fed to the resampler as silence and each
+missing frame counted, and a block shall not allocate, the resampler being built in `prepare`.
+
+*Test* (`tutti-nodes-inlet`): `the_declared_latency_is_the_output_delay_only`; `the_lead_is_the_target_and_the_resamplers_delay`;
+`equal_rates_give_the_input_delayed_by_the_output_delay`; `a_sine_passes_at_its_own_frequency_whichever_way_the_producer_drifts`;
+`an_empty_ring_counts_every_frame_the_resampler_took_as_silence`; `a_short_ring_counts_exactly_the_frames_it_lacked`;
+`the_writer_of_a_following_inlet_refuses_a_push_the_ring_cannot_hold`;
+`a_block_allocates_nothing_while_the_ratio_moves_and_the_ring_runs_dry`; `the_following_inlet_passes_the_checks_at_f32_mono`;
+`the_following_inlet_passes_the_checks_at_f64_stereo`; `the_following_inlet_plays_the_same_stream_at_both_widths`.
+The following inlet is the one node not given `output_does_not_depend_on_the_cut`: its ratio follows the fill once per block.
+
+<a id="n42"></a>**N42.** A node that holds one end of a ring shall survive the graph preparing it again (a restart with another
+configuration): `prepare` shall take the ring end and the writers of the readings back once the previous processor has been
+dropped, which gives them back on the control side, and shall refuse with `InletError::AlreadyPrepared` while a previous
+processor is alive. The following inlet shall rebuild its resampler and its loop for the new block size and refuse a nominal
+rate that no longer matches.
+
+*Test* (`tutti-nodes-inlet`): `a_node_prepares_again_once_its_processor_is_dropped_and_not_before`;
+`a_following_inlet_prepares_again_with_a_new_block_size`; `an_event_inlet_prepares_again_once_its_processor_is_dropped_and_not_before`.
+
+<a id="n43"></a>**N43.** The event inlet shall play each event of its ring at the offset of its frame (a frame of the graph's
+outputs) in the block that holds it, whatever the cut, and leave an event due after the block for a later one. An event whose
+frame is before the block, or before the offset of the event placed ahead of it, shall play at the earliest offset still open and
+count as `Losses::late`; an event the event port's rate refuses shall be dropped and count as `Losses::refused`; a push to a full
+ring shall return the event. The event inlet does no drift correction.
+
+*Test* (`tutti-nodes-inlet`): `an_event_plays_at_the_offset_of_its_frame_in_the_block_that_holds_it`;
+`a_block_played_in_pieces_gives_each_event_its_frame_whatever_the_cut`;
+`an_event_past_its_frame_plays_at_the_first_offset_and_counts_as_late`;
+`an_event_before_the_one_ahead_of_it_plays_at_that_one_offset_and_counts_as_late`;
+`a_full_ring_refuses_a_push_and_returns_the_event`; `events_the_port_rate_refuses_are_dropped_and_counted_as_refused`;
+`process_allocates_nothing_while_it_plays_events`.
+
 [R13 and R17 of the graph reference]: https://github.com/tutti-audio/tutti-graph/blob/main/docs/reference/src/requirements/nodes-wires.md

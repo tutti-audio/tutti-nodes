@@ -1,0 +1,236 @@
+//! The ring between a producer and an inlet, and the writer the producer holds.
+
+use rtrb::{Consumer, Producer, RingBuffer};
+use std::ops::{Deref, DerefMut};
+use std::sync::mpsc::TrySendError;
+use std::sync::{Arc, Mutex, PoisonError};
+use tutti_buffers::{ChannelMap, Float, Interleaved, Planes, PlanesMut};
+use tutti_rt_metrics::Counter;
+use tutti_units::{Losses, SampleRate, Samples};
+
+/// The producer's end of an audio inlet's ring.
+///
+/// It writes whole frames only: a push that does not fit is refused and its frames come back to
+/// the caller, and nothing waits. It is `Send`, so a producer thread (a device callback, a
+/// decoder) owns it; one thread writes at a time.
+#[derive(Debug)]
+pub struct InletWriter<F: Float> {
+    producer: Producer<F>,
+    map: ChannelMap,
+    rate: SampleRate,
+    capacity: Samples,
+    losses: Counter<Losses>,
+}
+
+impl<F: Float> InletWriter<F> {
+    /// The channels of a frame the writer takes: the inlet's.
+    #[must_use]
+    pub const fn map(&self) -> ChannelMap {
+        self.map
+    }
+
+    /// The nominal rate the producer writes at, which is the rate of the graph the inlet is
+    /// prepared in.
+    #[must_use]
+    pub const fn rate(&self) -> SampleRate {
+        self.rate
+    }
+
+    /// The frames the ring holds when it is full.
+    #[must_use]
+    pub const fn capacity(&self) -> Samples {
+        self.capacity
+    }
+
+    /// The frames the ring has room for now.
+    #[must_use]
+    pub fn free(&self) -> Samples {
+        Samples::new(self.producer.slots() / self.map.channels().count().max(1))
+    }
+
+    /// The frames the node played as silence because the ring had not been filled: cumulative,
+    /// never reset on read. Each missing frame counts once, whatever the width.
+    #[must_use]
+    pub fn losses(&self) -> Losses {
+        self.losses.get()
+    }
+
+    /// Writes `frames` to the ring, all of them or none.
+    ///
+    /// # Errors
+    ///
+    /// [`TrySendError::Full`] with `frames` when the ring has not room for all of them, and
+    /// [`TrySendError::Disconnected`] with `frames` when the node has been dropped. Nothing
+    /// is written then, and nothing waits.
+    ///
+    /// # Panics
+    ///
+    /// When `frames` is not as wide as [`map`](Self::map): a view of the wrong width is a bug of
+    /// the caller, which no refusal at run time can repair.
+    pub fn push<'a>(
+        &mut self,
+        frames: Interleaved<'a, F>,
+    ) -> Result<(), TrySendError<Interleaved<'a, F>>> {
+        assert_eq!(
+            frames.channels(),
+            self.map.channels(),
+            "a push is as wide as the inlet's map"
+        );
+        if self.producer.is_abandoned() {
+            return Err(TrySendError::Disconnected(frames));
+        }
+        let samples = frames.samples();
+        let Ok(mut chunk) = self.producer.write_chunk(samples.len()) else {
+            return Err(TrySendError::Full(frames));
+        };
+        let (head, tail) = chunk.as_mut_slices();
+        let (first, rest) = samples.split_at(head.len());
+        head.copy_from_slice(first);
+        tail.copy_from_slice(rest);
+        chunk.commit_all();
+        Ok(())
+    }
+
+    /// Writes `frames` to the ring, all of them or none, as [`push`](Self::push) does.
+    ///
+    /// # Errors
+    ///
+    /// As [`push`](Self::push), with `frames` back.
+    ///
+    /// # Panics
+    ///
+    /// As [`push`](Self::push).
+    pub fn push_planes<'a>(
+        &mut self,
+        frames: Planes<'a, F>,
+    ) -> Result<(), TrySendError<Planes<'a, F>>> {
+        assert_eq!(
+            frames.channels(),
+            self.map.channels(),
+            "a push is as wide as the inlet's map"
+        );
+        if self.producer.is_abandoned() {
+            return Err(TrySendError::Disconnected(frames));
+        }
+        let width = self.map.channels().count();
+        let count = frames.frames().get();
+        let Ok(mut chunk) = self.producer.write_chunk(count * width) else {
+            return Err(TrySendError::Full(frames));
+        };
+        let (head, tail) = chunk.as_mut_slices();
+        let mut slots = head.iter_mut().chain(tail.iter_mut());
+        for frame in 0..count {
+            for channel in 0..width {
+                if let Some(slot) = slots.next() {
+                    *slot = frames.plane(channel)[frame];
+                }
+            }
+        }
+        chunk.commit_all();
+        Ok(())
+    }
+}
+
+/// A ring of `capacity` frames of `map`, the producer's end wrapped as an [`InletWriter`] and the
+/// node's end as it is.
+pub(crate) fn ring<F: Float>(
+    map: ChannelMap,
+    capacity: Samples,
+    rate: SampleRate,
+    losses: Counter<Losses>,
+) -> (InletWriter<F>, Consumer<F>) {
+    let (producer, consumer) =
+        RingBuffer::new(capacity.get().saturating_mul(map.channels().count()));
+    let writer = InletWriter {
+        producer,
+        map,
+        rate,
+        capacity,
+        losses,
+    };
+    (writer, consumer)
+}
+
+/// Moves `frames` frames from the front of `consumer` to the planes of `out` from frame `at`.
+/// The ring holds whole frames, and the caller has checked that it holds `frames` of them.
+pub(crate) fn pop_into<F: Float>(
+    consumer: &mut Consumer<F>,
+    out: &mut PlanesMut<'_, F>,
+    at: usize,
+    frames: usize,
+) {
+    let width = out.channels().count();
+    let Ok(chunk) = consumer.read_chunk(frames * width) else {
+        return;
+    };
+    let (head, tail) = chunk.as_slices();
+    let mut samples = head.iter().chain(tail.iter());
+    for frame in at..at + frames {
+        for channel in 0..width {
+            if let Some(&sample) = samples.next() {
+                out.plane_mut(channel)[frame] = sample;
+            }
+        }
+    }
+    chunk.commit_all();
+}
+
+/// Where a node keeps the end of its ring while no processor reads it.
+///
+/// A processor holds the end as a [`Loan`], which gives it back when it is dropped. The
+/// processor is dropped on the control side, so the give-back takes a lock that the audio thread
+/// never does: `process` touches the loan's value only.
+#[derive(Debug)]
+pub(crate) struct Home<T>(Arc<Mutex<Option<T>>>);
+
+impl<T> Home<T> {
+    /// A home that holds `value`.
+    pub(crate) fn holding(value: T) -> Self {
+        Self(Arc::new(Mutex::new(Some(value))))
+    }
+
+    /// The value, on loan until the loan is dropped; `None` while a previous loan is alive.
+    pub(crate) fn lend(&self) -> Option<Loan<T>> {
+        let value = self
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()?;
+        Some(Loan {
+            value: Some(value),
+            home: Arc::clone(&self.0),
+        })
+    }
+}
+
+/// A value taken from a [`Home`], which it returns to when dropped.
+#[derive(Debug)]
+pub(crate) struct Loan<T> {
+    value: Option<T>,
+    home: Arc<Mutex<Option<T>>>,
+}
+
+impl<T> Deref for Loan<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        self.value
+            .as_ref()
+            .expect("a loan holds its value until it is dropped")
+    }
+}
+
+impl<T> DerefMut for Loan<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        self.value
+            .as_mut()
+            .expect("a loan holds its value until it is dropped")
+    }
+}
+
+impl<T> Drop for Loan<T> {
+    fn drop(&mut self) {
+        let value = self.value.take();
+        *self.home.lock().unwrap_or_else(PoisonError::into_inner) = value;
+    }
+}

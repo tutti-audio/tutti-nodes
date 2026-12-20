@@ -1,0 +1,83 @@
+//! What the tests of the inlets share: a rig over a prepared node and the producers it is fed by.
+
+use tutti_buffers::{ChannelMap, Float, Interleaved, MaxBlock};
+use tutti_graph_node::testing::NodeRig;
+use tutti_graph_node::{
+    Alignment, Arrival, AudioOutput, Node, OutputFrame, PrepareError, RenderConfig, RenderMode,
+};
+use tutti_nodes_inlet::InletError;
+use tutti_units::{Frame, SampleRate, Samples};
+
+pub(crate) const RATE: SampleRate = SampleRate::HZ_48000;
+
+/// A realtime render at 48 kHz with blocks of at most `block` frames.
+pub(crate) fn config(block: usize) -> RenderConfig {
+    RenderConfig::new(
+        RATE,
+        MaxBlock::new(Samples::new(block)).unwrap(),
+        RenderMode::Realtime,
+    )
+}
+
+/// A rig over a prepared node with one audio output, called block by block at frame 0, 1, ...
+pub(crate) struct Rig<F: Float> {
+    pub(crate) rig: NodeRig<F>,
+    out: AudioOutput,
+    frame: u64,
+}
+
+impl<F: Float> Rig<F> {
+    pub(crate) fn new(node: &mut impl Node<F>, block: usize) -> Self {
+        let rig = NodeRig::prepare(node, config(block)).expect("the node prepares");
+        let [out] = rig.declaration().audio_outputs().indices().unwrap();
+        Self { rig, out, frame: 0 }
+    }
+
+    /// One call of `frames` frames, inside `assert_no_alloc`, which aborts on an allocation or a
+    /// free in the call.
+    pub(crate) fn run(&mut self, frames: usize) {
+        let output = OutputFrame::new(
+            Frame::new(self.frame),
+            Alignment::new(Samples::ZERO),
+            Arrival::new(Samples::ZERO),
+        );
+        assert_no_alloc::assert_no_alloc(|| {
+            self.rig
+                .run(Samples::new(frames), output)
+                .expect("the rig runs");
+        });
+        self.frame += frames as u64;
+    }
+
+    /// One call of `frames` frames; the output of each channel.
+    pub(crate) fn block(&mut self, frames: usize) -> Vec<Vec<F>> {
+        self.run(frames);
+        self.rig
+            .audio_output(self.out)
+            .iter()
+            .map(<[F]>::to_vec)
+            .collect()
+    }
+}
+
+/// The inlet error a refused `prepare` carries.
+pub(crate) fn refusal<T>(result: Result<T, PrepareError>) -> InletError {
+    match result {
+        Err(PrepareError::Failed(cause)) => *cause
+            .downcast_ref::<InletError>()
+            .expect("the cause is an InletError"),
+        Err(other) => panic!("another refusal: {other}"),
+        Ok(_) => panic!("the node was not refused"),
+    }
+}
+
+/// `frames` mono frames of a ramp counted from `from`: frame `n` is `n` as a float.
+pub(crate) fn ramp<F: Float>(from: usize, frames: usize) -> Vec<F> {
+    (from..from + frames)
+        .map(|n| F::from_f32(n as f32))
+        .collect()
+}
+
+pub(crate) fn mono<F: Float>(samples: &[F]) -> Interleaved<'_, F> {
+    Interleaved::new(samples, ChannelMap::MONO.channels()).unwrap()
+}

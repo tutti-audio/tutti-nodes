@@ -63,3 +63,19 @@ tutti-dsp-modulator = { git = "https://github.com/tutti-audio/tutti-dsp", rev = 
 flush-denormals = { git = "https://github.com/tutti-audio/flush-denormals", rev = "b438703814f8e762ef4a953408e132473f42f267", version = "0.1.0" }
 # The allocation gate of the per-block paths: a test binary installs `AllocDisabler`.
 assert_no_alloc = { version = "1.1.2", default-features = false }
+
+# The lock-free single-producer single-consumer ring of an inlet: the producer writes it and the node reads it.
+rtrb = "0.4.1"
+# `Async::new_sinc`, the resampler of the following inlet; rubato is that crate's dependency only. The FFT resamplers and
+# the `log` feature are off: nothing logs on the audio thread.
+rubato = { version = "5.1.1", default-features = false }
+# `Gauge`, `Counter` and their writers: the readings of an inlet.
+tutti-rt-metrics = { git = "https://github.com/tutti-audio/tutti-rt", rev = "870049428acf06553fdebe460280c9522e4b7699", version = "0.1.0" }
+# `Timed`, the event a MIDI inlet places at an offset of its block.
+tutti-events = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "ecd581c2c84948449579933bd557053db5d13d6f", version = "0.1.0", default-features = false }
+# `Ump`, the event a MIDI inlet plays.
+tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "404373753210178b7a3ef3de2bb65311d95d6c51", version = "0.1.0", default-features = false }
+# The derive of `NoUninit`, the bound of a gauge's value, for the inlet's ratio.
+bytemuck = { version = "1.16", features = ["derive"] }
+# The range contract every range-checked type is tested against.
+tutti-test-support = { git = "https://github.com/tutti-audio/tutti-units", rev = "f915eb9bddb4deac51422e20021c9a5181badb6f", version = "0.0.0" }
