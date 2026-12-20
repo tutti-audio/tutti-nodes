@@ -99,8 +99,8 @@ pub struct Step {
 /// four inputs of a mix.
 pub const MAX_SIGNALS: usize = 4;
 
-/// The most control inputs a step names: the five of the compressor.
-pub const MAX_CONTROLS: usize = 5;
+/// The most control inputs a step names: the thirty-five of a six-band multiband compressor.
+pub const MAX_CONTROLS: usize = 35;
 
 impl Step {
     /// A block of `frames` frames with `signal` on every signal input and `control` on every

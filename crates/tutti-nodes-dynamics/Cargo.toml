@@ -3,7 +3,7 @@ name = "tutti-nodes-dynamics"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "A compressor node for the tutti graph: the feed-forward compressor of tutti-dsp-dynamics with a threshold, ratio, attack, release and makeup control, each a cell and a control input, and an optional side-chain key"
+description = "Dynamics nodes for the tutti graph over tutti-dsp-dynamics: a compressor, a gate, an expander, a limiter, a brickwall, a transient shaper, a leveller, a dynamic EQ, a multiband compressor and an envelope filter, each control a cell and a control input, and an optional side-chain key"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -44,6 +44,10 @@ tutti-graph-node = { workspace = true, features = ["testing"] }
 [[test]]
 name = "compressor"
 path = "tests/compressor/main.rs"
+
+[[test]]
+name = "dynamics"
+path = "tests/dynamics/main.rs"
 
 [package.metadata.docs.rs]
 all-features = true

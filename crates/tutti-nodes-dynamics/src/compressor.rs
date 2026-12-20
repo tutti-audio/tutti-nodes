@@ -1,5 +1,6 @@
 //! The compressor node.
 
+use crate::Key;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_dynamics::{
@@ -17,17 +18,6 @@ use tutti_units::{CompressionRatio, Db, Seconds, Tail};
 /// The frames between two reads of the controls: the ratio, the times and the makeup are aimed at
 /// every frame that is a multiple of it.
 const GRID: usize = 16;
-
-/// Which signal the compressor measures to decide how much gain to apply.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Key {
-    /// The signal itself.
-    Own,
-    /// A side-chain: a second audio input of the signal's map, which the node declares. The gain
-    /// it asks for is applied to the signal; a key with nothing on it is silence, which a
-    /// compressor leaves alone.
-    SideChain,
-}
 
 /// The cells an app writes to move a [`Compressor`]; clones share the cells.
 ///
