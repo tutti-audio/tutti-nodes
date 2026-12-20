@@ -4,8 +4,8 @@
 //! digital gain at the cutoff is the prototype's gain at `s = j`: a low-pass or a high-pass has gain
 //! `Q`, the constant-skirt band-pass `Q`, the band-pass 1, the notch 0 and the all-pass 1.
 
-use crate::measure::near;
 use crate::support::{gain_at, step_response};
+use tutti_nodes_contract::near;
 use tutti_nodes_filter::Response;
 
 const CUTOFF: f64 = 1_000.0;

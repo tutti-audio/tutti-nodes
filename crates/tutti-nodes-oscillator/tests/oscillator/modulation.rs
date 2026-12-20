@@ -2,14 +2,8 @@
 
 use crate::support::{RATE, oscillator, play, play_plain};
 use tutti_nodes_contract::Source;
+use tutti_nodes_contract::near;
 use tutti_nodes_oscillator::{MAX_AMPLITUDE, OscillatorWave};
-
-fn near(got: f64, want: f64, bound: f64, what: &str) {
-    assert!(
-        (got - want).abs() <= bound,
-        "{what}: got {got}, want {want} within {bound}"
-    );
-}
 
 #[test]
 fn a_frequency_input_of_plus_one_octave_doubles_the_frequency() {

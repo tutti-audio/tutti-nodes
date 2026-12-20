@@ -6,8 +6,9 @@ use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_contract::{
     Instance, Shape, Source, Step, f32_agrees_with_f64, idle_is_honest, impulse_arrives_at_latency,
     non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
-    render, render_honouring_idle, silent_control_equals_cell, writes_every_output_sample,
+    render_honouring_idle, silent_control_equals_cell, writes_every_output_sample,
 };
+pub(crate) use tutti_nodes_contract::{bits, near};
 
 /// The frames of the blocks of the idle scripts.
 pub(crate) const BLOCK: usize = 64;
@@ -58,32 +59,6 @@ pub(crate) fn blocks(blocks: usize, step: Step) -> Vec<Step> {
     vec![step; blocks]
 }
 
-/// The output of `node` over `script` as one sequence of samples, every block called.
-pub(crate) fn played<F: Float>(
-    node: impl Node<F> + 'static,
-    shape: Shape,
-    script: &[Step],
-) -> Vec<f64> {
-    render(Instance::new(node), shape, RenderConfig::default(), script)
-        .into_iter()
-        .flatten()
-        .collect()
-}
-
-/// The output of `node` over `script` as the renderer calls it: an input of exact zeros is marked
-/// silent, as an unwired control input is.
-pub(crate) fn played_unwired<F: Float>(
-    node: impl Node<F> + 'static,
-    shape: Shape,
-    script: &[Step],
-) -> Vec<f64> {
-    render_honouring_idle(Instance::new(node), shape, RenderConfig::default(), script)
-        .blocks
-        .into_iter()
-        .flatten()
-        .collect()
-}
-
 /// The skipped and the reporting calls of `node` over `script`, called as the renderer does.
 pub(crate) fn idle_of<F: Float>(
     node: impl Node<F> + 'static,
@@ -103,19 +78,6 @@ pub(crate) fn honest<F: Float>(
     idle_is_honest(make, shape, RenderConfig::default(), script).skipped
 }
 
-/// The bits of `samples`.
-pub(crate) fn bits(samples: &[f64]) -> Vec<u64> {
-    samples.iter().map(|x| x.to_bits()).collect()
-}
-
-/// `got` is within `bound` of `want`.
-pub(crate) fn near(got: f64, want: f64, bound: f64, what: &str) {
-    assert!(
-        (got - want).abs() <= bound,
-        "{what}: got {got}, want {want} within {bound}"
-    );
-}
-
 /// The level of a constant `x`, in dB.
 pub(crate) fn db(x: f64) -> f64 {
     20.0 * x.log10()
@@ -124,4 +86,23 @@ pub(crate) fn db(x: f64) -> f64 {
 /// The amplitude of `level` dB.
 pub(crate) fn amplitude(level: f64) -> f64 {
     10f64.powf(level / 20.0)
+}
+
+/// The output of `node` over `script` as one sequence of samples, every block called.
+pub(crate) fn played<F: Float>(
+    node: impl Node<F> + 'static,
+    shape: Shape,
+    script: &[Step],
+) -> Vec<f64> {
+    tutti_nodes_contract::played(Instance::new(node), shape, script)
+}
+
+/// The output of `node` over `script` as the renderer calls it: an input of exact zeros is marked
+/// silent, as an unwired control input is.
+pub(crate) fn played_unwired<F: Float>(
+    node: impl Node<F> + 'static,
+    shape: Shape,
+    script: &[Step],
+) -> Vec<f64> {
+    tutti_nodes_contract::played_unwired(Instance::new(node), shape, script)
 }

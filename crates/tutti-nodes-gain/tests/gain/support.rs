@@ -3,44 +3,18 @@
 
 use tutti_buffers::Float;
 use tutti_graph_node::RenderConfig;
+pub(crate) use tutti_nodes_contract::played as samples;
 use tutti_nodes_contract::{
     Instance, Rendered, Shape, Source, Step, impulse_arrives_at_latency,
     non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
-    render, render_honouring_idle, silent_control_equals_cell, writes_every_output_sample,
+    render_honouring_idle, silent_control_equals_cell, writes_every_output_sample,
 };
-
-/// `blocks` blocks of `block` frames of `signal` on every signal input, the control inputs reading
-/// `control`.
-pub(crate) fn script(blocks: usize, block: usize, signal: Source, control: Source) -> Vec<Step> {
-    vec![Step::new(block, signal, control); blocks]
-}
-
-/// The output of `instance` over `script` with every block called, as one sequence of samples (the
-/// planes of the outputs one after the other in each block).
-pub(crate) fn samples<F: Float>(instance: Instance<F>, shape: Shape, script: &[Step]) -> Vec<f64> {
-    render(instance, shape, RenderConfig::default(), script)
-        .into_iter()
-        .flatten()
-        .collect()
-}
+pub(crate) use tutti_nodes_contract::{bits, near, script};
 
 /// The output of `instance` over `script` as the renderer calls it: a silent input is marked, an
 /// idle node is skipped and an output it marks silent reads as zeros.
 pub(crate) fn rendered<F: Float>(instance: Instance<F>, shape: Shape, script: &[Step]) -> Rendered {
     render_honouring_idle(instance, shape, RenderConfig::default(), script)
-}
-
-/// Panics unless `got` is within `bound` of `want`.
-pub(crate) fn near(got: f64, want: f64, bound: f64, what: &str) {
-    assert!(
-        (got - want).abs() <= bound,
-        "{what}: got {got}, want {want} within {bound}"
-    );
-}
-
-/// The bits of `samples`, for an exact comparison.
-pub(crate) fn bits(samples: &[f64]) -> Vec<u64> {
-    samples.iter().map(|x| x.to_bits()).collect()
 }
 
 /// Every check of the contract that applies to a node with `shape`, at the default configuration.

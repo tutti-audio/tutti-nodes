@@ -1,9 +1,10 @@
 //! What the tests of the filter share: building the node, and measuring a gain.
 
-use crate::measure::amplitude;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_node::RenderConfig;
-use tutti_nodes_contract::{Instance, Shape, Source, Step, render, render_honouring_idle};
+use tutti_nodes_contract::amplitude;
+pub(crate) use tutti_nodes_contract::script;
+use tutti_nodes_contract::{Instance, Shape, Source, Step, played, render_honouring_idle};
 use tutti_nodes_filter::{Response, Svf, SvfControls};
 use tutti_units::{Hz, Q};
 
@@ -39,17 +40,9 @@ pub(crate) fn filter<F: Float>(
     )
 }
 
-/// A script of `blocks` blocks of `block` frames of `signal`, with `control` on both control inputs.
-pub(crate) fn script(blocks: usize, block: usize, signal: Source, control: Source) -> Vec<Step> {
-    vec![Step::new(block, signal, control); blocks]
-}
-
 /// The output of a mono filter over `script`, as one sequence of samples.
 pub(crate) fn samples<F: Float>(node: Svf<F>, script: &[Step]) -> Vec<f64> {
-    render(Instance::new(node), SHAPE, RenderConfig::default(), script)
-        .into_iter()
-        .flatten()
-        .collect()
+    played(Instance::new(node), SHAPE, script)
 }
 
 /// The output of a mono filter over `script`, called as the renderer calls a node whose control

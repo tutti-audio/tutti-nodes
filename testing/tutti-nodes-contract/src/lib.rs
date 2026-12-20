@@ -20,9 +20,13 @@
 //! | [`output_does_not_depend_on_the_cut`] | the same stream gives the same bits in blocks of any length |
 //! | [`f32_agrees_with_f64`] | the two widths play the same stream to within a stated bound |
 //! | [`process_does_not_allocate`] | `process` allocates and frees nothing |
+//!
+//! The figures the test binaries of the node crates share are here too ([`script`], [`played`], [`near`],
+//! [`amplitude`], [`tone`], [`through_runner`] and the rest of the measuring helpers).
 #![forbid(unsafe_code)]
 
 mod check;
+mod measure;
 mod script;
 
 pub use check::{
@@ -30,6 +34,10 @@ pub use check::{
     impulse_is_centred_on_latency, non_finite_input_does_not_latch,
     output_does_not_depend_on_the_cut, process_does_not_allocate, render, render_honouring_idle,
     silent_control_equals_cell, writes_every_output_sample,
+};
+pub use measure::{
+    amplitude, bits, channel, near, played, played_at, played_unwired, same_after, same_bits,
+    script, through_runner, tone,
 };
 pub use script::{
     Instance, MAX_CONTROLS, MAX_SIGNALS, Shape, Source, Step, sound_between_silences,

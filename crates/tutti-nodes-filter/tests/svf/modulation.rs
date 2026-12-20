@@ -1,12 +1,12 @@
 //! The control inputs: an offset in the control's own unit, added to the cell.
 
-use crate::measure::{amplitude, near};
 use crate::support::{RATE, SHAPE, filter, samples, script};
 use tutti_buffers::ChannelMap;
 use tutti_buffers::{Block, ChannelCount, Planes, PlanesMut};
 use tutti_dsp_section::{Filter, Svf as Design, SvfCoefficients};
 use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_contract::{Source, Step};
+use tutti_nodes_contract::{amplitude, near};
 use tutti_nodes_filter::{MIN_CUTOFF, Response, Svf};
 use tutti_units::{Hz, Q, SampleRate, Samples};
 

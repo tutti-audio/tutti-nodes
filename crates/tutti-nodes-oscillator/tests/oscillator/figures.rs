@@ -1,17 +1,11 @@
 //! The waves at figures the formulas give: a sine at 1 kHz at 48 kHz has a period of 48 frames.
 
 use crate::support::{oscillator, play_plain};
+use tutti_nodes_contract::near;
 use tutti_nodes_oscillator::OscillatorWave;
 
 /// 1 kHz at 48 kHz: 48 frames to a cycle.
 const PERIOD: usize = 48;
-
-fn near(got: f64, want: f64, bound: f64, what: &str) {
-    assert!(
-        (got - want).abs() <= bound,
-        "{what}: got {got}, want {want} within {bound}"
-    );
-}
 
 fn one_kilohertz(wave: OscillatorWave, amplitude: f64) -> Vec<f64> {
     let (node, _) = oscillator::<f64>(wave, 1_000.0, amplitude);

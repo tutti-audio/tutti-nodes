@@ -10,9 +10,7 @@ use tutti_nodes_contract::{
 
 pub(crate) const RATE: f64 = 48_000.0;
 
-#[path = "measure.rs"]
-mod measure;
-pub(crate) use measure::{amplitude, near};
+pub(crate) use tutti_nodes_contract::{amplitude, near};
 
 /// The output of `node` over `script`, the planes of its outputs one after the other in each block,
 /// the blocks end to end.

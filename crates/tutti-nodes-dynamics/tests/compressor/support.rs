@@ -2,7 +2,8 @@
 
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_node::RenderConfig;
-use tutti_nodes_contract::{Instance, Shape, Step, render, render_honouring_idle};
+pub(crate) use tutti_nodes_contract::bits;
+use tutti_nodes_contract::{Instance, Shape, Step, played, render_honouring_idle};
 use tutti_nodes_dynamics::{Compressor, CompressorControls, Key};
 use tutti_units::{CompressionRatio, Db, Seconds};
 
@@ -33,10 +34,7 @@ pub(crate) fn compressor<F: Float>(key: Key) -> (Compressor<F>, CompressorContro
 /// The output of `node` over `script` as one sequence of samples, the control inputs read as
 /// the samples they hold.
 pub(crate) fn samples<F: Float>(node: Compressor<F>, shape: Shape, script: &[Step]) -> Vec<f64> {
-    render(Instance::new(node), shape, RenderConfig::default(), script)
-        .into_iter()
-        .flatten()
-        .collect()
+    played(Instance::new(node), shape, script)
 }
 
 /// The output of `node` over `script` as the renderer calls a node whose inputs of zeros are
@@ -56,9 +54,4 @@ pub(crate) fn samples_unwired<F: Float>(
 /// `blocks` blocks of `step`.
 pub(crate) fn blocks(blocks: usize, step: Step) -> Vec<Step> {
     vec![step; blocks]
-}
-
-/// The bits of `samples`.
-pub(crate) fn bits(samples: &[f64]) -> Vec<u64> {
-    samples.iter().map(|x| x.to_bits()).collect()
 }

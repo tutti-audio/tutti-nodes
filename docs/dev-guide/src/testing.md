@@ -47,6 +47,10 @@ inside, so the write lands at that frame whatever the blocks are, and the check 
 up to `MAX_SIGNALS` signal inputs and `MAX_CONTROLS` control inputs reads, and a `Source` may differ by channel
 (`Source::Levels`, `Source::ImpulseOn`).
 
+The figures the test binaries share are in the contract crate too: `script`, `played`, `played_unwired`, `near`, `same_after`,
+`same_bits`, `bits`, `amplitude`, `tone`, `channel` and `through_runner`. A test binary's own `support` module holds what is
+about its node, and takes these from the contract.
+
 The contract crate tests itself: each check has a test that a node built to break its rule fails it (`tests/checks`), and
 the allocation check has a test that a clean node passes under the allocator (`tests/alloc`).
 
