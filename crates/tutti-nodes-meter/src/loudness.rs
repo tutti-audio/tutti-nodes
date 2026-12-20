@@ -155,7 +155,7 @@ impl<F: Float> Node<F> for LoudnessMeter<F> {
             signal,
             meter,
             reset: self.reset.clone(),
-            second: rate.get().max(1.0) as u64,
+            second: Seconds::new(1.0).to_samples(rate).get().max(1) as u64,
             refreshed: None,
             writers: self.writers.lend()?,
         };

@@ -252,3 +252,8 @@ The owner approved four changes to how nodes publish and take values. Each is re
 - **A reverb that never rings out does not count silence.** A frozen reverb has the tail `Unbounded`; the count of silent
   frames stayed running under it, so a thaw found the count over the tail it then had and reported idle over the sound the
   reverb still rang. The shared reverb processor counts a block as silent only while the tail is finite.
+- **A time becomes frames only through the units' converters (owner).** The loudness meter's frames in a second, the reverb
+  stage's pre-delay reach and the distance node's glide reach used a bare float-to-integer cast; each now reads a `Seconds` and
+  takes `to_samples` or `to_samples_ceil`. The stage keeps its reach and target in seconds, so the tail it adds is
+  `Seconds::to_samples_ceil` of the reach. The step of a `Setting` (an index into the choices) is the one other cast of a float:
+  it is a whole number below the count of steps, which `Stepped::from_step` reads exactly.

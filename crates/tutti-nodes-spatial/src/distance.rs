@@ -8,7 +8,7 @@ use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, 
 use tutti_nodes_control::{Control, Offset};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
-use tutti_units::{Metres, SampleRate, Tail};
+use tutti_units::{Metres, SampleRate, Seconds, Tail};
 
 /// The cell an app writes to move a [`Distance`]; clones share the cell.
 ///
@@ -140,10 +140,10 @@ impl<F: Float> Node<F> for Distance<F> {
 /// The most frames a distance takes to reach any aim: the longer of the design's glide and the
 /// frames the delay of the farthest distance takes at the design's slew.
 fn reach(design: &DistanceDesign, rate: SampleRate) -> usize {
-    let frames = (design.max_distance / design.speed)
+    let travel = design.max_distance / design.speed;
+    let by_slew = Seconds::new(travel.get() / design.slew)
         .to_samples_ceil(rate)
         .get();
-    let by_slew = (frames as f64 / design.slew).ceil() as usize;
     by_slew.max(design.glide.get()).max(GRID)
 }
 

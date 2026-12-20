@@ -13,7 +13,7 @@ use tutti_graph_node::{
 use tutti_nodes_control::{Aimed, Control, Grid, Offset};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
-use tutti_units::{Db, Samples, Seconds, StereoWidth, Tail};
+use tutti_units::{Db, SampleRate, Samples, Seconds, StereoWidth, Tail};
 
 /// The frames between two reads of the controls: the step of the control grid and the length of
 /// the ramps of the width and the wet level.
@@ -90,12 +90,12 @@ pub(crate) struct Stage<F: Float> {
     aimed: Aimed<3>,
     width_ramp: Ramp<f64>,
     wet_ramp: Ramp<f64>,
-    /// The most frames the pre-delay's present delay can be: the aim, or the last reach less the
-    /// slew of the frames since.
+    /// The longest the pre-delay's present delay can be, in seconds: the aim, or the last reach
+    /// less the slew of the frames since.
     reach: f64,
-    /// The pre-delay aimed at, in frames.
+    /// The pre-delay aimed at, in seconds.
     target: f64,
-    rate: f64,
+    rate: SampleRate,
     scratch: Vec<F>,
     channels: ChannelCount,
     out: AudioOutput,
@@ -143,9 +143,9 @@ impl<F: Float> Stage<F> {
             aimed: Aimed::new([time, width_now, gain]),
             width_ramp: Ramp::new(width_now),
             wet_ramp: Ramp::new(amplitude(gain)),
-            reach: time * rate.get(),
-            target: time * rate.get(),
-            rate: rate.get(),
+            reach: time,
+            target: time,
+            rate,
             scratch: vec![F::ZERO; channels.count() * GRID],
             channels,
             pre_delay,
@@ -185,7 +185,7 @@ impl<F: Float> Stage<F> {
             self.width_ramp.retarget_in(width, Samples::new(GRID));
             self.wet_ramp
                 .retarget_in(amplitude(gain), Samples::new(GRID));
-            self.target = time * self.rate;
+            self.target = time;
             self.reach = self.reach.max(self.target);
         }
         if jump {
@@ -208,7 +208,7 @@ impl<F: Float> Stage<F> {
         let frames = range.len();
         let gain = self.wet_ramp.block(Samples::new(frames));
         let width = self.width_ramp.block(Samples::new(frames));
-        self.reach = (self.reach - DELAY_SLEW * frames as f64).max(self.target);
+        self.reach = (self.reach - DELAY_SLEW * frames as f64 / self.rate.get()).max(self.target);
         let mut cell = output.slice_mut(range.clone());
         let input = input.slice(range);
         if !self.render(engine, input, &mut cell) {
@@ -268,9 +268,9 @@ impl<F: Float> Stage<F> {
     /// two frames for the read between two, added to the runner's.
     pub(crate) fn tail(&self, engine: Tail) -> Tail {
         match engine {
-            Tail::Finite(frames) => {
-                Tail::Finite(frames + Samples::new(self.reach.ceil() as usize + 2))
-            }
+            Tail::Finite(frames) => Tail::Finite(
+                frames + Seconds::new(self.reach).to_samples_ceil(self.rate) + Samples::new(2),
+            ),
             other => other,
         }
     }
