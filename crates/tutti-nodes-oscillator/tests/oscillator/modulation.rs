@@ -114,3 +114,47 @@ fn an_amplitude_past_the_largest_reads_as_the_largest_and_stays_finite_at_f32() 
     assert!(out.iter().all(|y| y.is_finite()));
     near(out[12], MAX_AMPLITUDE, 1.0, "the peak");
 }
+
+#[test]
+fn the_ports_are_the_frequency_input_then_the_amplitude_input_then_the_output() {
+    use tutti_buffers::ChannelMap;
+    use tutti_graph_node::{Node, RenderConfig};
+    let (mut node, _) = oscillator::<f32>(OscillatorWave::Sine, 440.0, 0.5);
+    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let inputs: Vec<_> = declaration
+        .audio_inputs()
+        .iter()
+        .map(|(_, map)| *map)
+        .collect();
+    assert_eq!(inputs, [ChannelMap::MONO, ChannelMap::MONO]);
+    let outputs: Vec<_> = declaration
+        .audio_outputs()
+        .iter()
+        .map(|(_, map)| *map)
+        .collect();
+    assert_eq!(outputs, [ChannelMap::MONO]);
+    assert!(declaration.audio_in_place().is_empty());
+}
+
+#[test]
+fn a_write_to_the_frequency_cell_after_prepare_moves_the_pitch_from_the_next_block() {
+    use crate::support::SHAPE;
+    use tutti_graph_node::RenderConfig;
+    use tutti_nodes_contract::{Instance, Step, render};
+    use tutti_units::Hz;
+    let (node, controls) = oscillator::<f64>(OscillatorWave::Sine, 1_000.0, 1.0);
+    let instance = Instance::new(node).with_tweak(move |block| {
+        if block == 1 {
+            controls.frequency.store(Hz::new(2_000.0));
+        }
+    });
+    let script = vec![Step::new(240, Source::Silence, Source::Silence); 2];
+    let blocks = render(instance, SHAPE, RenderConfig::default(), &script);
+    // 1 kHz repeats every 48 frames; 2 kHz every 24.
+    for n in 0..48 {
+        near(blocks[0][n + 48], blocks[0][n], 1e-9, "1 kHz");
+    }
+    for n in 0..48 {
+        near(blocks[1][n + 24], blocks[1][n], 1e-9, "2 kHz");
+    }
+}

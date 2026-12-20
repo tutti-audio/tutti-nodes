@@ -17,7 +17,7 @@ only the crates it touches, and the crates that depend on them, take a new major
 
 The release is gated by CI. `release.yml` runs when the `ci` workflow completes for a push to
 `main` with the conclusion `success`, and it checks out exactly the commit CI ran on; a red or
-cancelled run releases nothing. It can also be started by hand (`workflow_dispatch`), which does
+cancelled workflow releases nothing. It can also be started by hand (`workflow_dispatch`), which does
 not wait for CI. One job opens or updates the release PR (version bumps and changelogs of the
 crates that changed); the other publishes every crate whose version on `main` is not on crates.io
 yet, in dependency order, once that PR has merged.

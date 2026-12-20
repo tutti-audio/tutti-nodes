@@ -1,0 +1,58 @@
+# How to test
+
+A requirement of the [Reference](../../reference/src/README.md) is shown by a test, and its *Test* line names it. This
+chapter gives the rules a test follows and the commands that run each kind.
+
+## The rules
+
+- **A test pins an analytic figure, a spec value or an invariant.** The gain of a low-pass at its cutoff is `Q`, the period of
+  a 1 kHz sine at 48 kHz is 48 frames, and `10^(20/20)` is 10. A test never compares one render with another render of
+  the same code. Where two renders are compared, one side is built from a different path to the same figure (a control input
+  of +1 octave against a cell at twice the cutoff), or the oracle is the dsp crate used directly (the dsp `Filter` over the
+  same signal).
+- **A test must be able to fail, and a deliberate break proves it.** Before a test is kept, break the code it covers (flip a
+  sign, drop a clamp, change a constant) and see the test fail; restore the code. A test that cannot fail is deleted.
+- **A test of an area is one binary.** The integration tests of a crate are `tests/<area>/main.rs`, one `mod` per file.
+- **No test-only public API.** A helper for tests lives in `testing/tutti-nodes-contract` or in the test binary, built on
+  the public API.
+- **A test never asserts wall-clock time.**
+
+## The contract
+
+`tutti-nodes-contract` holds the checks that every node passes. Each takes `make`, a closure that builds a fresh
+`Instance` of the node, the `Shape` of its audio inputs (how many are signals and how many are control inputs) and a
+`RenderConfig`; it panics with a message that names the rule.
+
+| Check | Rule | Reference |
+|---|---|---|
+| `writes_every_output_sample` | The rig fills every output with NaN before a call, so a sample the node did not write is not finite. | N9 |
+| `non_finite_input_does_not_latch` | A block of NaN, of +infinity and of -infinity on the signals, then on the control inputs, is followed by finite output. | N10 |
+| `impulse_arrives_at_latency` | An impulse at frame 37 first appears at 37 plus the declared latency. The node's response to an impulse must start at once, which a node with an attack of its own does not. | N12 |
+| `idle_is_honest` | Two drivers call the node over a script: one skips a block when the node reported idle and every input is silent, the other calls every block. The outputs are the same bits. | N8 |
+| `silent_control_equals_cell` | A control input flagged silent and the same zeros not flagged give the same bits. | N3 |
+| `process_does_not_allocate` | The script runs inside `assert_no_alloc`. The test binary installs `assert_no_alloc::AllocDisabler`; with another global allocator the check passes whatever the node does. | N11 |
+
+`NodeRig` flags no input silent and honours no idle report, so `idle_is_honest` and `silent_control_equals_cell` run the node
+through a driver of the contract crate, built on `PortViews` and `Io`, which does both. The driver runs every call under
+`flush_denormals::with_no_denormals`, as the renderer does.
+
+A node's `Instance` can carry a `tweak`, called with the block's index before each block, which writes the node's cells. The
+checks then also cover a cell that moves, in blocks where the control inputs are silent and where they are not.
+
+The contract crate tests itself: each check has a test that a node built to break its rule fails it (`tests/checks`), and
+the allocation check has a test that a clean node passes under the allocator (`tests/alloc`).
+
+## Commands
+
+```bash
+cargo nextest run --workspace --all-features --locked     # nextest isolates each test
+cargo nextest run --workspace --all-features --locked --release
+cargo test --workspace --all-features --doc --locked      # nextest does not run doctests
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+bash docs/check-tests.sh                                  # every test the reference names exists
+mdbook build docs/reference && mdbook build docs/dev-guide
+cargo deny check
+```
+
+Run the release build of the tests too: the allocation gate is on in release, because the workspace takes
+`assert_no_alloc` without its `disable_release` feature.

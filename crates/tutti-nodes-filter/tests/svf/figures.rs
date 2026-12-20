@@ -19,8 +19,8 @@ fn near(got: f64, want: f64, bound: f64, what: &str) {
 
 #[test]
 fn a_low_pass_has_gain_one_at_dc_and_q_at_the_cutoff() {
-    let settled = *step_response(Response::LowPass, CUTOFF, Q).last().unwrap();
-    near(settled, 1.0, 1e-9, "DC gain");
+    let at_rest = *step_response(Response::LowPass, CUTOFF, Q).last().unwrap();
+    near(at_rest, 1.0, 1e-9, "DC gain");
     near(
         gain_at(Response::LowPass, CUTOFF, Q, 1_000.0),
         Q,
@@ -58,8 +58,8 @@ fn a_low_pass_two_octaves_above_the_cutoff_has_the_warped_prototype_gain() {
 
 #[test]
 fn a_high_pass_has_gain_zero_at_dc_and_q_at_the_cutoff() {
-    let settled = *step_response(Response::HighPass, CUTOFF, Q).last().unwrap();
-    near(settled, 0.0, 1e-9, "DC gain");
+    let at_rest = *step_response(Response::HighPass, CUTOFF, Q).last().unwrap();
+    near(at_rest, 0.0, 1e-9, "DC gain");
     near(
         gain_at(Response::HighPass, CUTOFF, Q, 1_000.0),
         Q,
@@ -70,8 +70,8 @@ fn a_high_pass_has_gain_zero_at_dc_and_q_at_the_cutoff() {
 
 #[test]
 fn a_band_pass_has_gain_one_at_its_centre_and_zero_at_dc() {
-    let settled = *step_response(Response::BandPass, CUTOFF, Q).last().unwrap();
-    near(settled, 0.0, 1e-9, "DC gain");
+    let at_rest = *step_response(Response::BandPass, CUTOFF, Q).last().unwrap();
+    near(at_rest, 0.0, 1e-9, "DC gain");
     near(
         gain_at(Response::BandPass, CUTOFF, Q, 1_000.0),
         1.0,
@@ -92,8 +92,8 @@ fn a_constant_skirt_band_pass_has_gain_q_at_its_centre() {
 
 #[test]
 fn a_notch_has_gain_one_at_dc_and_zero_at_its_centre() {
-    let settled = *step_response(Response::Notch, CUTOFF, Q).last().unwrap();
-    near(settled, 1.0, 1e-9, "DC gain");
+    let at_rest = *step_response(Response::Notch, CUTOFF, Q).last().unwrap();
+    near(at_rest, 1.0, 1e-9, "DC gain");
     near(
         gain_at(Response::Notch, CUTOFF, Q, 1_000.0),
         0.0,

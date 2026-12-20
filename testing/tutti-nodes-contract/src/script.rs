@@ -197,7 +197,7 @@ impl Wiring {
     }
 }
 
-/// Writes `frames` frames of `source` into `planes`, from the `frame0`th frame of the run.
+/// Writes `frames` frames of `source` into `planes`, from the `frame0`th frame of the script.
 pub(crate) fn fill<F: Float>(
     planes: &mut PlanesMut<'_, F>,
     source: Source,

@@ -141,7 +141,7 @@ fn a_resonance_below_the_lowest_reads_as_the_lowest() {
 
 #[test]
 fn a_resonance_above_the_highest_reads_as_the_highest() {
-    // The ring-out of a Q of 1000 takes ~20 time constants of 15 000 frames to settle.
+    // The ring-out of a Q of 1000 takes ~20 time constants of 15 000 frames to come to rest.
     let cycles = 1_000.0 / RATE;
     let blocks = 800;
     let out = modulated(
@@ -293,5 +293,34 @@ fn the_ports_are_the_signal_then_the_cutoff_input_then_the_resonance_input() {
     assert_eq!(
         SHAPE.signals + SHAPE.controls,
         declaration.audio_inputs().len()
+    );
+}
+
+#[test]
+fn a_write_to_the_cutoff_cell_after_prepare_moves_the_response_from_the_next_block() {
+    use tutti_graph_node::RenderConfig;
+    use tutti_nodes_contract::{Instance, render};
+    let cycles = 2_000.0 / RATE;
+    let (node, controls) = filter::<f64>(Response::LowPass, 1_000.0, BUTTERWORTH);
+    let instance = Instance::new(node).with_tweak(move |block| {
+        if block == 1 {
+            controls.cutoff.store(Hz::new(2_000.0));
+        }
+    });
+    let out: Vec<f64> = render(
+        instance,
+        SHAPE,
+        RenderConfig::default(),
+        &script(48, 480, Source::Sine(cycles), Source::Silence),
+    )
+    .into_iter()
+    .flatten()
+    .collect();
+    // 2 kHz is the cutoff of the filter the cell moved to, not of the one it was built as.
+    near(
+        amplitude(&out, cycles, 4_800),
+        BUTTERWORTH,
+        1e-6,
+        "gain at 2 kHz",
     );
 }

@@ -1,0 +1,54 @@
+# tutti-nodes
+
+Built-in audio nodes for the tutti graph, in small crates that each hold one family.
+
+## Scope
+
+This repository adapts the algorithms of [tutti-dsp](https://github.com/tutti-audio/tutti-dsp) to the node interface of [tutti-graph](https://github.com/tutti-audio/tutti-graph). A node here is a `Node<F>` for any graph float `F` (`f32` or `f64`): its `prepare` builds a dsp runner for a render configuration and returns the node's `Declaration` and its `Processor`. The crates also state the conventions every node follows, so that a family of nodes behaves alike: how a control reaches a node, when a node reports idle, and what a node does with a NaN.
+
+It does not hold algorithms. An algorithm that is not in tutti-dsp goes to tutti-dsp first, and a node crate only adapts it: it owns the cells of the controls, reads the ports, calls the runner and reports latency and idle. It does not hold the graph, which runs the nodes and knows nothing of what they compute, and it does not hold the session, which places nodes in a graph, names their controls and writes their cells. A node works on the graph alone.
+
+In the stack, these crates depend on tutti-graph (the node interface), tutti-dsp (the algorithms), tutti-units (`Param`, `Hz`, `Q` and the other quantities) and tutti-buffers (`ChannelMap`, `Float` and the views of a block).
+
+## Crates
+
+Levels are computed from the dependencies a crate always has (a crate is one above the highest crate of this repository it requires, and 0 if it requires none).
+
+| Level | Crate | What it is |
+|---|---|---|
+| 0 | [`tutti-nodes-control`](crates/tutti-nodes-control) | `Offset`: how a control input moves a control, in octaves, in decibels or linearly. `no_std`. |
+| 0 | [`tutti-nodes-idle`](crates/tutti-nodes-idle) | `RingOut`: counts silent input frames against a `Tail` and says when a node may report idle. `no_std`. |
+| 1 | [`tutti-nodes-filter`](crates/tutti-nodes-filter) | `Svf`, the state-variable filter of `tutti-dsp-section`: low-pass, high-pass, band-pass, notch and all-pass, with a cutoff and a resonance control. |
+| 1 | [`tutti-nodes-oscillator`](crates/tutti-nodes-oscillator) | `Oscillator`, the band-limited sine, saw, square and triangle of `tutti-dsp-oscillator`, with a frequency and an amplitude control. |
+
+`testing/tutti-nodes-contract` is not published: the checks every node passes (every output sample written, no NaN latched, latency delivered as declared, idle honest, a silent control input moves nothing, no allocation in `process`), built on the node rig of `tutti-graph-node`.
+
+## How the crates are cut
+
+tutti-nodes is a set of crates in levels. A crate depends only on crates at a lower level, never on one beside it or above it.
+
+- **A level is computed from the dependencies:** a crate with no required dependency on another crate here is level 0, and any other is one above the highest crate it requires.
+- **A level-0 crate is a concept that several families share.** `tutti-nodes-control` is the rule for a control input and `tutti-nodes-idle` the rule for an idle report; each is one concept, and neither holds a node.
+- **A family crate holds the nodes over one area of tutti-dsp**, and no family depends on another family.
+- **No crate is a bag.** There is no `core`, `common` or `util` crate, and no crate only re-exports the others.
+- **A node crate holds adapters only.** The figure a design is built from (a coefficient, a tail) is the dsp crate's; the node clamps a control to the range it can play and nothing else.
+
+## Controls
+
+A control of a node is a `tutti_param::Param<U>` cell that the node owns and an app writes, and a mono audio control input that the node always declares. The value on the input is an offset, added to the cell in the control's own unit (`tutti_nodes_control::Offset`), and an unwired input reads silence, which is the offset 0. A modulation source reaches a control by a wire to its control input. The conventions are in the [reference](docs/reference/src/conventions/node-conventions.md) and the decision behind them is in the [contributor guide](docs/dev-guide/src/decisions.md).
+
+## Dependencies
+
+Every dependency is declared once, in the root `[workspace.dependencies]`. `tutti-units`, `tutti-buffers`, `tutti-graph-node`, the `tutti-dsp` crates and `flush-denormals` are git dependencies pinned by full revision until they are on crates.io, and crates.io refuses a crate with a git dependency, so these crates are published after them (release-plz publishes in dependency order). Every repository of the build takes the same revision of each upstream, the one tutti-graph and tutti-dsp build against, or the types of the node interface do not unify.
+
+`tutti-nodes-control` and `tutti-nodes-idle` are `no_std` and build for `x86_64-unknown-none`. The node crates need `std`, because the node interface does (`PrepareError::Failed` boxes a `std::error::Error`). Every crate builds for `wasm32-unknown-unknown`. CI checks both targets.
+
+## Minimum Rust version
+
+Rust 1.100, the toolchain `rust-toolchain.toml` pins. Raising it is a minor release.
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT) at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in these crates by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

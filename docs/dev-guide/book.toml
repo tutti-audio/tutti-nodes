@@ -1,0 +1,9 @@
+[book]
+title = "The tutti-nodes Contributor Guide"
+authors = ["The tutti authors"]
+language = "en"
+src = "src"
+
+[output.html]
+git-repository-url = "https://github.com/tutti-audio/tutti-nodes"
+no-section-label = true
