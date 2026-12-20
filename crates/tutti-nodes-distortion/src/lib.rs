@@ -13,7 +13,7 @@ pub use diode_clipper::{DiodeClipper, DiodeClipperControls};
 pub use hysteresis::{Hysteresis, HysteresisControls};
 pub use tube_stage::{TubeStage, TubeStageControls};
 pub use tutti_dsp_fir::OversamplingFactor;
-pub use waveshaper::{MAX_DRIVE, Waveshaper, WaveshaperControls};
+pub use waveshaper::{Waveshaper, WaveshaperControls};
 
 /// The frames between two reads of the controls of the circuits and the crusher: each is aimed at
 /// every frame that is a multiple of it (counted from frame 0 of the graph's outputs), and the dsp

@@ -14,13 +14,10 @@ use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Db, Hz, Samples, Tail};
 
-/// The highest cutoff as a fraction of the rate the circuit runs at.
-const CUTOFF_CEILING: f64 = 0.4;
-
 /// The cells an app writes to move a [`DiodeClipper`]; clones share the cells.
 ///
-/// The cutoff is kept from the dsp's `DiodeClipperControls::MIN_CUTOFF` (20 Hz) up to 0.4 of the
-/// rate the circuit runs at, and the drive from `ClipperDrive::MIN` (-60 dB) up to
+/// The cutoff is kept from the dsp's `DiodeClipperControls::MIN_CUTOFF` (20 Hz) up to its
+/// `MAX_CUTOFF_FRACTION` of the rate the circuit runs at, and the drive from `ClipperDrive::MIN` (-60 dB) up to
 /// `ClipperDrive::MAX` (+60 dB), where the node reads them, after the control input has moved them;
 /// a cell keeps what was written.
 #[derive(Clone, Debug)]
@@ -69,10 +66,9 @@ pub struct DiodeClipperControls {
 /// # Latency, tail and idle
 ///
 /// The latency is the oversampler's round trip (none without a factor); the circuit adds none. The
-/// dsp states the ring-out to 60 dB down (`DiodeClipper::tail`, at the targets it is aimed at, in
-/// frames of the rate it runs at); the node reports idle once the signal and both control inputs
-/// have been silent for twice that (a ring is geometric, so the count to 120 dB is double the
-/// count to 60 dB) plus the oversampler's own ring, and clears the circuit and the half-bands in
+/// node reports idle once the signal and both control inputs have been silent for the dsp's
+/// ring-out to 120 dB down (`DiodeClipper::tail`, at the targets it is aimed at, in frames of the
+/// rate it runs at) plus the oversampler's own ring, and clears the circuit and the half-bands in
 /// that call. The first call after a skip takes the circuit to its aim at once.
 ///
 /// # Example
@@ -150,7 +146,7 @@ impl<F: Float> Node<F> for DiodeClipper<F> {
             &mut ports,
             self.cutoff.clone(),
             Offset::Octaves,
-            Aim::MIN_CUTOFF..=Hz::new(CUTOFF_CEILING * stage.rate().get()),
+            Aim::MIN_CUTOFF..=Hz::new(Aim::MAX_CUTOFF_FRACTION * stage.rate().get()),
         );
         let drive = Control::declare(
             &mut ports,
@@ -165,8 +161,7 @@ impl<F: Float> Node<F> for DiodeClipper<F> {
             stage.rate(),
             Samples::new(GRID * stage.times()),
         );
-        // A cutoff the control kept is finite, which is all the dsp refuses.
-        let _ = circuit.retarget(&aim(aimed));
+        circuit.retarget_clamped(&aim(aimed));
         circuit.jump_to_target();
         ports.set_latency(stage.latency_with(circuit.latency()));
         let processor = DiodeClipperProcessor {
@@ -215,8 +210,7 @@ impl<F: Float> Processor<F> for DiodeClipperProcessor<F> {
                         self.drive.at(&inputs, start),
                     ];
                     if self.aimed.moved(values) {
-                        // A cutoff the control kept is finite, which is all the dsp refuses.
-                        let _ = self.circuit.retarget(&aim(values));
+                        self.circuit.retarget_clamped(&aim(values));
                     }
                     if first_after_skip {
                         self.circuit.jump_to_target();
@@ -230,7 +224,7 @@ impl<F: Float> Processor<F> for DiodeClipperProcessor<F> {
         }
         if quiet {
             self.idle
-                .set_tail(self.stage.behind(Idle::from_60_db(self.circuit.tail())));
+                .set_tail(self.stage.behind(self.circuit.tail(Idle::FLOOR)));
         }
         if self.idle.rest(quiet, frames, || {
             self.circuit.reset();

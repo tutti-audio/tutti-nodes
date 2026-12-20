@@ -1,14 +1,14 @@
-//! Idle: a node reports it once its ring-out is over, and not before; the tube stage and the
-//! hysteresis stage never do.
+//! Idle: a node reports it once its ring-out is over, and not before; the hysteresis stage never
+//! does.
 
 use crate::support::{Kind, node};
-use tutti_buffers::ChannelMap;
+use tutti_buffers::{ChannelCount, ChannelMap};
 use tutti_dsp_fir::OversamplingFactor;
-use tutti_dsp_nonlinear::{Curve, Waveshape};
+use tutti_dsp_nonlinear::{Curve, TubeStage, Waveshape};
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::{Instance, Source, Step, idle_is_honest, render, render_honouring_idle};
 use tutti_nodes_distortion::{BitCrusher, DiodeClipper, Waveshaper};
-use tutti_units::{Db, HoldFactor, Hz};
+use tutti_units::{Db, HoldFactor, Hz, SampleRate, Samples, Tail};
 
 const BLOCK: usize = 64;
 
@@ -99,14 +99,30 @@ fn a_clipper_reports_idle_when_its_ring_is_120_db_down_and_not_before() {
 }
 
 #[test]
-fn the_tube_stage_never_reports_idle() {
+fn the_tube_stage_reports_idle_once_its_coupling_capacitor_has_rung_out() {
+    // The 10 Hz high-pass of the coupling is the only state with a ring: the dsp counts it to 120 dB
+    // down, and the silent blocks after it are skipped.
+    let tail =
+        match TubeStage::<f64>::new(ChannelCount::MONO, SampleRate::HZ_48000, Samples::new(16))
+            .tail(Db::new(-120.0))
+        {
+            Tail::Finite(frames) => frames.get(),
+            other => panic!("the tail is {other:?}"),
+        };
+    let silent = 400;
     let rendered = render_honouring_idle(
         node::<f64>(Kind::Tube, ChannelMap::MONO, None, false),
         Kind::Tube.shape(),
         RenderConfig::default(),
-        &script(2, Source::Noise(0.5), 400),
+        &script(2, Source::Noise(0.5), silent),
     );
-    assert_eq!((rendered.reported, rendered.skipped), (0, 0));
+    assert_eq!(rendered.reported, 1, "one call reports");
+    let want = silent - tail.div_ceil(BLOCK);
+    assert!(
+        (want - 1..=want + 1).contains(&rendered.skipped),
+        "{} blocks skipped, want {want}",
+        rendered.skipped
+    );
 }
 
 #[test]
@@ -137,14 +153,14 @@ fn a_crusher_reports_idle_once_its_hold_has_passed() {
 
 /// Sound, a long silence on every input (the cells move during it), sound again, a burst on the
 /// control inputs over a silent signal, silence, sound on the signal and on the control inputs.
-fn long_script() -> Vec<Step> {
+fn long_script(silent: usize) -> Vec<Step> {
     let step = |signal, control| Step::new(BLOCK, signal, control);
     let mut script = vec![step(Source::Noise(0.5), Source::Silence); 3];
-    script.extend(vec![step(Source::Silence, Source::Silence); 120]);
+    script.extend(vec![step(Source::Silence, Source::Silence); silent]);
     script.extend(vec![step(Source::Noise(0.5), Source::Silence); 3]);
-    script.extend(vec![step(Source::Silence, Source::Silence); 120]);
+    script.extend(vec![step(Source::Silence, Source::Silence); silent]);
     script.extend(vec![step(Source::Silence, Source::Noise(0.5)); 4]);
-    script.extend(vec![step(Source::Silence, Source::Silence); 120]);
+    script.extend(vec![step(Source::Silence, Source::Silence); silent]);
     script.extend(vec![step(Source::Noise(0.5), Source::Noise(0.5)); 3]);
     script
 }
@@ -160,13 +176,15 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_for_every_nod
     kinds.extend([Kind::Clipper, Kind::Tube, Kind::Hysteresis, Kind::Crusher]);
     for kind in kinds {
         for factor in [None, Some(OversamplingFactor::X4)] {
+            // The tube stage's coupling rings for 176 blocks of 64.
+            let silent = if matches!(kind, Kind::Tube) { 300 } else { 120 };
             let summary = idle_is_honest(
                 || node::<f32>(kind, ChannelMap::STEREO, factor, true),
                 kind.shape(),
                 config,
-                &long_script(),
+                &long_script(silent),
             );
-            if matches!(kind, Kind::Tube | Kind::Hysteresis) {
+            if matches!(kind, Kind::Hysteresis) {
                 assert_eq!(summary.skipped, 0, "{kind:?}");
             } else {
                 assert!(

@@ -119,13 +119,20 @@ fn a_tube_stage_gains_even_harmonics_and_the_coupling_capacitor_removes_the_offs
 }
 
 #[test]
-fn a_tube_stage_at_rest_is_within_a_picovolt_of_zero() {
-    let out = samples_unwired(
-        tube(6.0),
-        Kind::Tube,
-        &script(4, 64, Source::Silence, Source::Silence),
-    );
-    assert!(out.iter().all(|y| y.abs() < 1e-11), "{out:?}");
+fn a_tube_stage_at_rest_outputs_exactly_zero_in_both_floats() {
+    for drive in [-30.0, 6.0, 30.0] {
+        let silence = script(4, 64, Source::Silence, Source::Silence);
+        let out = samples_unwired(tube(drive), Kind::Tube, &silence);
+        assert!(out.iter().all(|&y| y.to_bits() == 0), "{drive} dB: {out:?}");
+        let (node, controls) = TubeStage::<f32>::new(ChannelMap::MONO, None);
+        controls.drive.store(Db::new(drive));
+        let out =
+            tutti_nodes_contract::played_unwired(Instance::new(node), Kind::Tube.shape(), &silence);
+        assert!(
+            out.iter().all(|&y| y.to_bits() == 0),
+            "{drive} dB, f32: {out:?}"
+        );
+    }
 }
 
 #[test]

@@ -4,7 +4,7 @@ Distortion nodes for the tutti graph.
 
 | Node | What it does | Ports, in order |
 |---|---|---|
-| `Waveshaper<F>` | A curve of `tutti-dsp-nonlinear` (`tanh`, `atan`, softsign, the hard clip, a fold, a staircase) at a drive (`Param<Drive>`, 0 to 1000), with the antialiasing order of its `Waveshape`. | signal, drive control input, output |
+| `Waveshaper<F>` | A curve of `tutti-dsp-nonlinear` (`tanh`, `atan`, softsign, the hard clip, a fold, a staircase) at a drive (`Param<Drive>`, from 0 up to the dsp's `WaveshaperControls::MAX_DRIVE`), with the antialiasing order of its `Waveshape`. | signal, drive control input, output |
 | `DiodeClipper<F>` | The resistor, capacitor and antiparallel diodes of Yeh, Abel and Smith, with a cutoff (`Param<Hz>`) and a drive (`Param<Db>`, -60 to +60 dB). | signal, cutoff control input, drive control input, output |
 | `TubeStage<F>` | A 12AX7 gain stage with its coupling capacitor, with a drive (`Param<Db>`, -60 to +30 dB). | signal, drive control input, output |
 | `Hysteresis<F>` | The Jiles-Atherton model of magnetic hysteresis of a material chosen when it is built, with a drive (`Param<Db>`, -24 to +18 dB). | signal, drive control input, output |

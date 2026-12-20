@@ -3,7 +3,7 @@
 
 use crate::support::{Kind, amplitude, samples, script};
 use tutti_buffers::ChannelMap;
-use tutti_dsp_nonlinear::{Curve, Waveshape};
+use tutti_dsp_nonlinear::{Curve, Waveshape, WaveshaperControls};
 use tutti_nodes_contract::{Instance, Source, Step};
 use tutti_nodes_distortion::Waveshaper;
 use tutti_units::Drive;
@@ -159,9 +159,20 @@ fn the_drive_is_read_at_every_frame() {
 }
 
 #[test]
-fn the_drive_is_kept_from_zero_to_a_thousand() {
-    // Past 1000 softsign(500): 500 / 501, not the 1 of a drive of 1e9; below 0 the drive is 0.
-    let y = at(Curve::Softsign, 1e9, 0.5);
-    assert!((y - 500.0 / 501.0).abs() < 1e-12, "{y}");
+fn a_drive_below_zero_reads_as_zero_and_one_past_the_dsps_largest_reads_as_the_largest() {
+    // Below 0 the drive is 0. Past a quarter of the largest f32 a drive reads as that: softsign
+    // of a drive of the largest times 0.5 is within 1e-37 of 1, where the control stopped at 1000
+    // gave 500 / 501.
     assert_eq!(at(Curve::Tanh, -3.0, 0.5), 0.0);
+    let largest = at(Curve::Softsign, WaveshaperControls::MAX_DRIVE.get(), 0.5);
+    assert!((largest - 1.0).abs() < 1e-30, "{largest}");
+    let past = at(Curve::Softsign, 1e300, 0.5);
+    assert_eq!(past, largest);
+}
+
+#[test]
+fn a_drive_of_a_thousand_is_not_the_largest() {
+    // softsign(1000 * 0.5) = 500 / 501.
+    let y = at(Curve::Softsign, 1_000.0, 0.5);
+    assert!((y - 500.0 / 501.0).abs() < 1e-12, "{y}");
 }

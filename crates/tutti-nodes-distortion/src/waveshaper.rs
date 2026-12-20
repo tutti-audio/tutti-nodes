@@ -4,7 +4,7 @@ use crate::stage::Stage;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
 use tutti_dsp_fir::OversamplingFactor;
-use tutti_dsp_nonlinear::{Waveshape, Waveshaper as Shaper};
+use tutti_dsp_nonlinear::{Waveshape, Waveshaper as Shaper, WaveshaperControls as Aim};
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
@@ -13,13 +13,11 @@ use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Drive, Samples};
 
-/// The largest drive the control reaches: 1000, which is 60 dB into the curve.
-pub const MAX_DRIVE: f64 = 1_000.0;
-
 /// The cell an app writes to move a [`Waveshaper`]; clones share it.
 ///
-/// The drive is kept from 0 up to [`MAX_DRIVE`] where the node reads it, after the control input
-/// has moved it; the cell keeps what was written.
+/// The drive is kept from the dsp's `WaveshaperControls::MIN_DRIVE` (0) up to its `MAX_DRIVE` (a
+/// quarter of the largest `f32`, where a curve's products stop being finite) where the node reads
+/// it, after the control input has moved it; the cell keeps what was written.
 #[derive(Clone, Debug)]
 pub struct WaveshaperControls {
     /// The gain into the curve, or the levels per unit of a staircase. A control input moves it
@@ -122,7 +120,7 @@ impl<F: Float> Node<F> for Waveshaper<F> {
             &mut ports,
             self.drive.clone(),
             Offset::Octaves,
-            Drive::new(0.0)..=Drive::new(MAX_DRIVE),
+            Aim::MIN_DRIVE..=Aim::MAX_DRIVE,
         );
         let out = ports.audio_output(self.map);
         let stage = Stage::new(

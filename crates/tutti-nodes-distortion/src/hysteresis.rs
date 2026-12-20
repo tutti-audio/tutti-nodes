@@ -150,7 +150,7 @@ impl<F: Float> Node<F> for Hysteresis<F> {
         circuit.retarget(&aim(aimed));
         circuit.jump_to_target();
         ports.set_latency(stage.latency_with(circuit.latency()));
-        let tail = stage.behind(circuit.tail());
+        let tail = stage.behind(circuit.tail(Idle::FLOOR));
         let processor = HysteresisProcessor {
             circuit,
             stage,

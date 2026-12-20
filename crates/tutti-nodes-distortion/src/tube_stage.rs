@@ -10,8 +10,9 @@ use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
 use tutti_nodes_control::{Aimed, Control, Grid, Offset};
+use tutti_nodes_idle::Idle;
 use tutti_param::Param;
-use tutti_units::{Db, Samples};
+use tutti_units::{Db, Samples, Tail};
 
 /// The cell an app writes to move a [`TubeStage`]; clones share it.
 ///
@@ -59,9 +60,11 @@ pub struct TubeStageControls {
 /// # Latency and idle
 ///
 /// The latency is the oversampler's round trip (none without a factor); the stage adds none. The
-/// node never reports idle: at rest the dsp stage outputs about -1.3e-12 (the residual of the
-/// solve of its bias point), which a skipped call would drop, so a skip would not give the bits of
-/// the calls it replaces.
+/// dsp stage outputs exactly 0 at rest, so the node reports idle once the signal and the drive
+/// input have been silent for the stage's tail to 120 dB down (`TubeStage::tail`: the coupling
+/// capacitor's ring-out, rounded up to the graph's rate, and the half-bands' own ring), and clears
+/// the stage and the half-bands in that call. The first call after a skip takes the drive to its
+/// aim at once.
 ///
 /// # Example
 ///
@@ -146,6 +149,7 @@ impl<F: Float> Node<F> for TubeStage<F> {
             circuit,
             stage,
             aimed: Aimed::new([aimed]),
+            idle: Idle::new(Tail::Unknown),
             signal,
             drive,
             out,
@@ -158,6 +162,7 @@ struct TubeStageProcessor<F: Float> {
     circuit: Circuit<F>,
     stage: Stage<F>,
     aimed: Aimed<1>,
+    idle: Idle,
     signal: AudioInput,
     drive: Control<Db>,
     out: AudioOutput,
@@ -165,22 +170,41 @@ struct TubeStageProcessor<F: Float> {
 
 impl<F: Float> Processor<F> for TubeStageProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
+        let resumed = self.idle.resumed();
         let (first, frames) = (io.output_frame(), io.block_frames());
-        let (inputs, mut outputs) = io.audio();
-        let input = inputs.get(self.signal);
-        let mut output = outputs.get_mut(self.out);
-        for cell in Grid::new(GRID).cells(first, frames) {
-            let start = cell.range.start;
-            if cell.on_grid {
-                let value = self.drive.at(&inputs, start);
-                if self.aimed.moved([value]) {
-                    self.circuit.retarget(&aim(value));
+        let quiet;
+        {
+            let (inputs, mut outputs) = io.audio();
+            quiet = inputs.is_silent(self.signal) && self.drive.is_silent(&inputs);
+            let input = inputs.get(self.signal);
+            let mut output = outputs.get_mut(self.out);
+            for cell in Grid::new(GRID).cells(first, frames) {
+                let start = cell.range.start;
+                let first_after_skip = resumed && start == 0;
+                if cell.on_grid || first_after_skip {
+                    let value = self.drive.at(&inputs, start);
+                    if self.aimed.moved([value]) {
+                        self.circuit.retarget(&aim(value));
+                    }
+                    if first_after_skip {
+                        self.circuit.jump_to_target();
+                    }
                 }
+                let circuit = &mut self.circuit;
+                self.stage.run(&input, &mut output, cell.range, |block| {
+                    circuit.process(block)
+                });
             }
-            let circuit = &mut self.circuit;
-            self.stage.run(&input, &mut output, cell.range, |block| {
-                circuit.process(block)
-            });
+        }
+        if quiet {
+            self.idle
+                .set_tail(self.stage.behind(self.circuit.tail(Idle::FLOOR)));
+        }
+        if self.idle.rest(quiet, frames, || {
+            self.circuit.reset();
+            self.stage.reset();
+        }) {
+            io.report_idle();
         }
     }
 }
