@@ -3,7 +3,9 @@
 
 mod analog;
 mod bell;
+mod comb;
 mod cut;
+mod dc_blocker;
 mod design;
 mod diode;
 mod eq;
@@ -17,7 +19,9 @@ mod tilt;
 
 pub use analog::AnalogControls;
 pub use bell::Bell;
+pub use comb::{Comb, CombControls, CombForm};
 pub use cut::{Cut, CutControls};
+pub use dc_blocker::{DcBlocker, DcBlockerControls};
 pub use design::{GRID, MAX_DRIVE, MIN_CUTOFF, Response};
 pub use diode::{DiodeLadder, DiodeSaturation};
 pub use eq::EqControls;

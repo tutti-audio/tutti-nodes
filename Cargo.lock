@@ -586,6 +586,7 @@ dependencies = [
  "assert_no_alloc",
  "tutti-buffers",
  "tutti-dsp-analog-filter",
+ "tutti-dsp-delay-line",
  "tutti-dsp-recursive-design",
  "tutti-dsp-section",
  "tutti-graph-node",

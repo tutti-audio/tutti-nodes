@@ -9,9 +9,11 @@ use assert_no_alloc::AllocDisabler;
 static ALLOC: AllocDisabler = AllocDisabler;
 
 mod bell;
+mod comb;
 #[path = "../common/mod.rs"]
 mod common;
 mod cut;
+mod dc_blocker;
 mod diode;
 mod eq_band;
 mod graphic;
