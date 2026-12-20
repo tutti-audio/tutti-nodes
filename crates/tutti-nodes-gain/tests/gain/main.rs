@@ -10,4 +10,5 @@ static ALLOC: AllocDisabler = AllocDisabler;
 
 mod fade;
 mod gain;
+mod mix;
 mod support;
