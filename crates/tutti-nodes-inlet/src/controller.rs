@@ -7,7 +7,9 @@ use tutti_units::{Hz, SampleRate, Samples, Unit};
 ///
 /// The range is `0.999..=1.001`, that is 1000 ppm either way: a crystal is within some tens of ppm of
 /// its nominal rate, so the band holds every real clock with room to spare, and the resampler
-/// behind it stays so close to unity that its response does not move. [`new`](Self::new) refuses
+/// behind it stays so close to unity that its response does not move. The drift the loop follows
+/// as its model says is about 880 ppm: its ratio overshoots a drift `d` by 13.5%, and a drift past
+/// the band pins the ratio at its end. [`new`](Self::new) refuses
 /// NaN and anything outside the range; [`clamped`](Self::clamped) limits a number to it.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Unit, bytemuck::NoUninit)]

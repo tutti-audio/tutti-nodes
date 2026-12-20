@@ -775,7 +775,7 @@ carries the frames needed and the frames it has.
 ring's fill (`FillController`, critically damped, natural frequency `w = 2 pi bandwidth / rate`, bandwidth 0.05 Hz by default)
 shall steer the ratio of a sinc resampler within a `ClockRatio` of 0.999 to 1.001 (1000 ppm either way). For a producer `d` fast
 the fill shall be off the target by `d t e^(-w t)` frames, with the peak `d / (e w)` at `t = 1 / w`, and within 1% of that peak
-after `8 / w`; the ratio shall approach `1 + d`, overshooting it by up to `d e^-2`, so a drift past 880 ppm leaves the model of
+after `8 / w`; the ratio shall approach `1 + d`, overshooting it by up to `d e^-2`, so the drift it follows as modelled is up to about 880 ppm and a drift past 880 ppm leaves the model of
 the loop and one past 1000 ppm pins the ratio at the end of the band, where the ring fills or runs dry. After the loop has
 converged nothing shall be lost. The integral shall stop where the clamped ratio stops. The ratio is input frames per output frame; the
 resampler's own ratio is its inverse.
@@ -787,15 +787,14 @@ resampler's own ratio is its inverse.
 `a_producer_800_ppm_fast_is_followed_and_nothing_is_lost`; `a_producer_800_ppm_slow_is_followed_and_nothing_is_lost`;
 `a_producer_past_the_band_pins_the_ratio_and_fills_the_ring`; `a_producer_below_the_band_pins_the_ratio_and_runs_the_ring_dry`.
 
-<a id="n59"></a>**N59.** The following inlet shall declare as its latency the resampler's delay at the nominal rate (31 frames,
-`OUTPUT_DELAY`) and not the target fill, which is buffering the app chose; the lead, `target + OUTPUT_DELAY`, is a reading. At
+<a id="n59"></a>**N59.** The following inlet shall declare no latency: a source has no input to align, and a declared latency would delay every parallel path of the mix for a live input. The resampler's delay at the nominal rate (31 frames, `OUTPUT_DELAY`) and the target fill make the lead, `target + OUTPUT_DELAY`, which is a reading. At
 equal rates the output shall be the input delayed by `OUTPUT_DELAY` (within 5e-3 for a signal inside the sinc's passband),
 and a sine shall come out at its own frequency whichever way the producer drifts (within 5e-8 cycles per frame at 1 kHz after
 the loop converges). The ring shall hold the target, the resampler's delay and the input one block of the largest length reads at
 the top of the band, or `prepare` refuses it (N57). A block's missing input shall be fed to the resampler as silence and each
 missing frame counted, and a block shall not allocate, the resampler being built in `prepare`.
 
-*Test* (`tutti-nodes-inlet`): `the_declared_latency_is_the_output_delay_only`; `the_lead_is_the_target_and_the_resamplers_delay`;
+*Test* (`tutti-nodes-inlet`): `the_following_inlet_declares_no_latency_and_its_lead_is_the_reading`; `the_lead_is_the_target_and_the_resamplers_delay`;
 `equal_rates_give_the_input_delayed_by_the_output_delay`; `a_sine_passes_at_its_own_frequency_whichever_way_the_producer_drifts`;
 `an_empty_ring_counts_every_frame_the_resampler_took_as_silence`; `a_short_ring_counts_exactly_the_frames_it_lacked`;
 `the_writer_of_a_following_inlet_refuses_a_push_the_ring_cannot_hold`;

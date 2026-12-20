@@ -11,7 +11,7 @@ use rubato::{
 use tutti_buffers::{ChannelMap, Float, PlanesBuf};
 use tutti_graph_node::{AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
 use tutti_rt_metrics::{Counter, CounterWriter, Gauge, GaugeWriter, counter, gauge};
-use tutti_units::{Latency, Losses, SampleRate, Samples};
+use tutti_units::{Losses, SampleRate, Samples};
 
 /// The length of the sinc the resampler interpolates with, in taps.
 const SINC_LEN: usize = 64;
@@ -68,8 +68,7 @@ impl FollowReadings {
     /// The frames between the producer's newest frame and the one at the output once the loop
     /// holds its target: the target fill and the resampler's [`OUTPUT_DELAY`].
     ///
-    /// It is a reading, not latency the graph compensates: the target is buffering the app
-    /// chose, and only the resampler's delay is stated as the node's latency.
+    /// It is a reading, not latency the graph compensates: the node declares none.
     #[must_use]
     pub const fn lead(&self) -> Samples {
         self.lead
@@ -82,7 +81,7 @@ impl FollowReadings {
 /// [`Inlet`](crate::Inlet) or runs it dry. This node reads its ring through a sinc resampler
 /// whose ratio a PI loop on the ring's fill steers every block, holding the fill at a target: the
 /// resampler absorbs the drift and no frame is dropped or repeated. It corrects drift only. The
-/// ratio stays within the [`ClockRatio`] band, 1000 ppm either way, and the producer's nominal
+/// ratio stays within the [`ClockRatio`] band, 1000 ppm either way (a drift of up to about 880 ppm is followed with the loop's model, see [`FillController`]), and the producer's nominal
 /// rate is the graph's: a graph prepared at another rate is refused, with
 /// [`InletError::RateMismatch`].
 ///
@@ -100,9 +99,11 @@ impl FollowReadings {
 ///
 /// # Latency and the lead
 ///
-/// The resampler delays its input by [`OUTPUT_DELAY`] frames, which the node declares as its latency. The
-/// target fill is not latency: it is how far ahead of the output the ring is kept so that jitter in
-/// the producer's pushes does not run it dry. The two make [`FollowReadings::lead`].
+/// The node declares no latency. The resampler delays its input by [`OUTPUT_DELAY`] frames and the
+/// ring is kept `target` frames ahead of the output so that jitter in the producer's pushes does not
+/// run it dry; the two make [`FollowReadings::lead`], a reading of how far behind its producer the
+/// output plays. A source with no input has nothing to align a latency to, and a declared one
+/// would delay every parallel path of the mix for a live input.
 ///
 /// # The ring
 ///
@@ -259,9 +260,6 @@ impl<F: Resamplable> Node<F> for FollowingInlet<F> {
         }
         let mut ports = Declaration::new();
         let out = ports.audio_output(self.map);
-        if let Some(latency) = Latency::new(OUTPUT_DELAY) {
-            ports.set_latency(latency);
-        }
         let processor = FollowProcessor {
             consumer,
             resampler,

@@ -257,17 +257,18 @@ fn the_lead_is_the_target_and_the_resamplers_delay() {
     assert_eq!(OUTPUT_DELAY, Samples::new(31));
 }
 
-/// The stated latency is the resampler's delay, and the target is not in it.
+/// The node declares no latency: the resampler's delay and the target are the lead, a reading.
 #[test]
-fn the_declared_latency_is_the_output_delay_only() {
-    let (mut node, _writer, _readings) = FollowingInlet::<f32>::new(
+fn the_following_inlet_declares_no_latency_and_its_lead_is_the_reading() {
+    let (mut node, _writer, readings) = FollowingInlet::<f32>::new(
         ChannelMap::MONO,
         Samples::new(CAPACITY),
         RATE,
         Samples::new(TARGET),
     );
     let rig = Rig::new(&mut node, BLOCK);
-    assert_eq!(rig.rig.declaration().latency().get(), OUTPUT_DELAY);
+    assert!(rig.rig.declaration().latency().is_zero());
+    assert_eq!(readings.lead(), Samples::new(TARGET) + OUTPUT_DELAY);
 }
 
 /// A 1 kHz sine of amplitude 1 in the graph's time (the producer's frame `n` is sampled at

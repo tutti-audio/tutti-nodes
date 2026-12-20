@@ -113,7 +113,7 @@ a node; each is a change to the crate named.
   inlet's cannot come back as a `TrySendError` (neither of its two cases is true), so it panics with a named message. A writer
   typed by width would make it unwritable.
 - **`rubato`'s `output_delay` is a frame over the delay it gives.** The sinc resampler reports 32 frames at ratio 1 with a
-  64-tap sinc and delays its input by 31 (the first call takes a frame more input than it gives); the inlet declares 31 and
+  64-tap sinc and delays its input by 31 (the first call takes a frame more input than it gives); the inlet states 31 as `OUTPUT_DELAY` (a reading in the lead, no declared latency) and
   counts the frame in the ring it needs. Its ratio is output over input, the inverse of the inlet's `ClockRatio`.
 - **A drift of exactly 1000 ppm cannot be corrected inside a band of 1000 ppm.** The loop's ratio overshoots `1 + d` by up
   to 13.5% of `d`, so a producer more than 880 ppm off leaves the loop's model; one past 1000 ppm pins the ratio.
