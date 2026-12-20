@@ -64,6 +64,13 @@ tutti-dsp-chaos = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "093
 tutti-dsp-synthesis = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "0937dffb211c766e3a0a6783339fccd8648a140f", version = "0.1.0" }
 # The signals and the spectrum estimate the tests of the dsp crates share; a dev-dependency only.
 tutti-dsp-fixtures = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "0937dffb211c766e3a0a6783339fccd8648a140f", version = "0.1.0" }
+tutti-dsp-analysis = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "0937dffb211c766e3a0a6783339fccd8648a140f", version = "0.1.0" }
+# The cells a reading leaves the audio thread in (`Gauge`) and the request an app raises to clear a meter. Pinned to the revision
+# `tutti-graph` takes.
+tutti-rt-metrics = { git = "https://github.com/tutti-audio/tutti-rt", rev = "870049428acf06553fdebe460280c9522e4b7699", version = "0.1.0" }
+tutti-rt-request-flags = { git = "https://github.com/tutti-audio/tutti-rt", rev = "870049428acf06553fdebe460280c9522e4b7699", version = "0.1.0" }
+# `NoUninit`, derived for the packed reading a gauge holds.
+bytemuck = { version = "1.16", features = ["derive"] }
 # The denormal flush the renderer runs every node under; the contract runs a node under it too.
 flush-denormals = { git = "https://github.com/tutti-audio/flush-denormals", rev = "b438703814f8e762ef4a953408e132473f42f267", version = "0.1.0" }
 # The allocation gate of the per-block paths: a test binary installs `AllocDisabler`.

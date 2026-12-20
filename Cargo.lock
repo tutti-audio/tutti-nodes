@@ -850,6 +850,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-nodes-meter"
+version = "0.1.0"
+dependencies = [
+ "assert_no_alloc",
+ "bytemuck",
+ "tutti-buffers",
+ "tutti-dsp-analysis",
+ "tutti-dsp-dynamics",
+ "tutti-dsp-section",
+ "tutti-graph-node",
+ "tutti-nodes-contract",
+ "tutti-nodes-control",
+ "tutti-param",
+ "tutti-rt-metrics",
+ "tutti-rt-request-flags",
+ "tutti-units",
+]
+
+[[package]]
 name = "tutti-nodes-modulator"
 version = "0.1.0"
 dependencies = [
@@ -911,6 +930,14 @@ source = "git+https://github.com/tutti-audio/tutti-rt?rev=870049428acf06553fdebe
 dependencies = [
  "tutti-rt-metrics",
  "tutti-rt-scope",
+]
+
+[[package]]
+name = "tutti-rt-request-flags"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-rt?rev=870049428acf06553fdebe460280c9522e4b7699#870049428acf06553fdebe460280c9522e4b7699"
+dependencies = [
+ "loom",
 ]
 
 [[package]]
