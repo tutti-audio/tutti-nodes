@@ -35,6 +35,8 @@ tutti-buffers.workspace = true
 tutti-dsp-dynamics.workspace = true
 # `Svf`: the ranges of the centre and the quality of a dynamic equalizer's band.
 tutti-dsp-section.workspace = true
+# `CrossoverDesign`: the splits of a multiband compressor.
+tutti-dsp-recursive-design.workspace = true
 
 [dev-dependencies]
 # The checks every node passes.

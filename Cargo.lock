@@ -575,6 +575,7 @@ dependencies = [
  "assert_no_alloc",
  "tutti-buffers",
  "tutti-dsp-dynamics",
+ "tutti-dsp-recursive-design",
  "tutti-dsp-section",
  "tutti-graph-node",
  "tutti-nodes-contract",

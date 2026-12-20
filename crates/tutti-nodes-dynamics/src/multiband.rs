@@ -1,0 +1,372 @@
+//! The multiband compressor node.
+
+use core::marker::PhantomData;
+use tutti_buffers::{ChannelMap, Float};
+use tutti_dsp_dynamics::{
+    BandControls as RunnerBand, CompressorCurve, DynamicsControls, GAIN_RAMP, MAX_MAKEUP,
+    MAX_THRESHOLD, Multiband as Runner, MultibandControls as RunnerControls, MultibandSignals,
+    clamped_ballistics,
+};
+use tutti_dsp_recursive_design::{CrossoverDesign, MAX_SPLITS};
+use tutti_graph_node::{
+    AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
+};
+use tutti_nodes_control::{Aimed, Control, Grid, Offset, run_range};
+use tutti_param::Param;
+use tutti_units::{CompressionRatio, Db, Hz, Samples, Seconds};
+
+/// The frames between two reads of the controls, and between two solutions of a moving split: the
+/// controls are aimed at every frame that is a multiple of it.
+const GRID: usize = 16;
+
+/// The values of the controls: a split for each of at most `MAX_SPLITS` splits and five for each of
+/// at most `MAX_SPLITS + 1` bands.
+const VALUES: usize = MAX_SPLITS + 5 * (MAX_SPLITS + 1);
+
+/// The controls of one band of a [`Multiband`], the cells an app writes; clones share the cells.
+///
+/// Each control is read where the node's control input has moved it, and kept inside its range:
+/// the threshold from the level of silence (`Db::FLOOR`, -144 dB) up to the dsp's
+/// `MAX_THRESHOLD`, the ratio from 1 up, the times from zero up and the makeup within the dsp's
+/// `MAX_MAKEUP` either way.
+#[derive(Clone, Debug)]
+pub struct BandControls {
+    /// The level above which the band is compressed, in dB. A control input adds dB, at every
+    /// frame.
+    pub threshold: Param<Db>,
+    /// The ratio, 1 (none) and up. A control input moves it in octaves: +1 doubles it.
+    pub ratio: Param<CompressionRatio>,
+    /// The time constant of the gain falling. A control input moves it in octaves.
+    pub attack: Param<Seconds>,
+    /// The time constant of the gain recovering. A control input moves it in octaves.
+    pub release: Param<Seconds>,
+    /// The gain added after the compression, in dB. A control input adds dB.
+    pub makeup: Param<Db>,
+}
+
+/// The cells an app writes to move a [`Multiband`]; clones share the cells.
+#[derive(Clone, Debug)]
+pub struct MultibandControls {
+    /// The frequency of each split, lowest first: one fewer than there are bands. A control input
+    /// moves it in octaves. The splits must increase from one to the next and stay under Nyquist;
+    /// splits that do not leave the crossover where it was.
+    pub splits: Vec<Param<Hz>>,
+    /// The controls of each band, lowest first.
+    pub bands: Vec<BandControls>,
+}
+
+/// A multiband compressor over tutti-dsp-dynamics, of a width and a number of bands chosen when it
+/// is built: the signal is split into two to six bands by a Linkwitz-Riley crossover of order 4,
+/// each band goes through a hard-knee compressor of its own, measuring its own band, and the bands
+/// are summed.
+///
+/// With every band at no reduction and no makeup the bands sum to an all-pass of the input: the same
+/// magnitude at every frequency with the crossover's phase.
+///
+/// # Ports
+///
+/// The declaration is, in this order:
+///
+/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
+/// 2. a control input each, mono, for the splits, lowest first, each an offset in octaves;
+/// 3. a control input each, mono, for the threshold, the ratio, the attack, the release and the
+///    makeup of band 0, then of band 1, and so on, in that order, each an offset in the unit
+///    [`BandControls`] names;
+/// 4. audio output 0: the compressed signal, of the signal's map.
+///
+/// A control input left unwired reads silence, which moves nothing. There is no side chain: each
+/// band measures itself, and there is no bypass or solo of a band (a band's ratio of 1 and makeup
+/// of 0 dB leave it alone).
+///
+/// # Controls
+///
+/// The thresholds are read at every frame (`MultibandSignals`), so a threshold control input at audio
+/// rate moves a band's threshold per frame and a write to its cell is heard from the next block's
+/// first frame. The splits, ratios, times and makeups are aimed at every frame that is a multiple
+/// of 16 counted from frame 0 of the graph's outputs, so the output does not depend on where the
+/// blocks were cut; a moving split ramps its coefficients over 16 frames and a makeup over 5 ms. The
+/// design is made again only when a value moved.
+///
+/// # Latency, tail and idle
+///
+/// There is no latency. The node never reports idle: the dsp `Multiband::tail` runs the crossover's
+/// filter over its ring-out, up to a second of work for each band, which the audio thread may not
+/// spend whenever its controls move, so no tail is read.
+///
+/// # Example
+///
+/// ```
+/// use tutti_buffers::ChannelMap;
+/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_nodes_dynamics::Multiband;
+/// use tutti_units::Hz;
+///
+/// let (mut multiband, controls) =
+///     Multiband::<f32>::new(ChannelMap::STEREO, &[Hz::new(200.0), Hz::new(2_000.0)]);
+/// assert_eq!(controls.bands.len(), 3);
+/// let (declaration, _processor) = multiband.prepare(&RenderConfig::default())?;
+/// assert_eq!(declaration.audio_inputs().len(), 1 + 2 + 3 * 5);
+/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// ```
+#[derive(Debug)]
+pub struct Multiband<F> {
+    map: ChannelMap,
+    splits: Vec<Hz>,
+    cells: MultibandControls,
+    float: PhantomData<fn() -> F>,
+}
+
+impl<F: Float> Multiband<F> {
+    /// A multiband compressor over `map` with a split at each of `splits` (a band more than there are
+    /// splits), every band at -18 dB, 4:1, 10 ms, 100 ms and no makeup, and the cells that move
+    /// them.
+    ///
+    /// [`prepare`](Node::prepare) refuses no splits, more than five, a split that is not above 0 Hz
+    /// and below Nyquist, and splits that do not increase.
+    #[must_use]
+    pub fn new(map: ChannelMap, splits: &[Hz]) -> (Self, MultibandControls) {
+        let band = || BandControls {
+            threshold: Param::new(Db::new(-18.0)),
+            ratio: Param::new(CompressionRatio::clamped(4.0)),
+            attack: Param::new(Seconds::new(0.01)),
+            release: Param::new(Seconds::new(0.1)),
+            makeup: Param::new(Db::new(0.0)),
+        };
+        let controls = MultibandControls {
+            splits: splits.iter().map(|&hz| Param::new(hz)).collect(),
+            bands: (0..=splits.len()).map(|_| band()).collect(),
+        };
+        let node = Self {
+            map,
+            splits: splits.to_vec(),
+            cells: controls.clone(),
+            float: PhantomData,
+        };
+        (node, controls)
+    }
+}
+
+/// The ports of one band.
+struct BandPorts {
+    threshold: Control<Db>,
+    ratio: Control<CompressionRatio>,
+    attack: Control<Seconds>,
+    release: Control<Seconds>,
+    makeup: Control<Db>,
+}
+
+impl BandPorts {
+    fn declare(ports: &mut Declaration, cells: &BandControls) -> Self {
+        let seconds = Seconds::ZERO..=Seconds::new(f64::MAX);
+        Self {
+            threshold: Control::declare(
+                ports,
+                cells.threshold.clone(),
+                Offset::Linear,
+                Db::FLOOR..=MAX_THRESHOLD,
+            ),
+            ratio: Control::declare(
+                ports,
+                cells.ratio.clone(),
+                Offset::Octaves,
+                CompressionRatio::MIN..=CompressionRatio::MAX,
+            ),
+            attack: Control::declare(
+                ports,
+                cells.attack.clone(),
+                Offset::Octaves,
+                seconds.clone(),
+            ),
+            release: Control::declare(ports, cells.release.clone(), Offset::Octaves, seconds),
+            makeup: Control::declare(
+                ports,
+                cells.makeup.clone(),
+                Offset::Linear,
+                -MAX_MAKEUP..=MAX_MAKEUP,
+            ),
+        }
+    }
+
+    /// The five values at the cells, with nothing on the control inputs.
+    fn values(&self) -> [f64; 5] {
+        [
+            self.threshold.value(),
+            self.ratio.value(),
+            self.attack.value(),
+            self.release.value(),
+            self.makeup.value(),
+        ]
+    }
+
+    /// The five values at `frame`.
+    fn at<F: Float>(
+        &self,
+        inputs: &tutti_graph_node::AudioInputs<'_, '_, F>,
+        frame: usize,
+    ) -> [f64; 5] {
+        [
+            self.threshold.at(inputs, frame),
+            self.ratio.at(inputs, frame),
+            self.attack.at(inputs, frame),
+            self.release.at(inputs, frame),
+            self.makeup.at(inputs, frame),
+        ]
+    }
+}
+
+/// The dsp controls of one band for its threshold, ratio, attack, release and makeup.
+fn band_of([threshold, ratio, attack, release, makeup]: [f64; 5]) -> RunnerBand {
+    let curve = CompressorCurve::clamped(
+        Db::new(threshold),
+        Some(CompressionRatio::clamped(ratio)),
+        Db::UNITY,
+    );
+    let mut compressor = DynamicsControls::new(curve);
+    compressor.times = clamped_ballistics(Seconds::new(attack), Seconds::new(release));
+    compressor.makeup = Db::new(makeup);
+    RunnerBand {
+        compressor,
+        ..RunnerBand::default()
+    }
+}
+
+impl<F: Float> Node<F> for Multiband<F> {
+    fn prepare(
+        &mut self,
+        config: &RenderConfig,
+    ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
+        let rate = config.sample_rate();
+        let design = CrossoverDesign::new(&self.splits, rate).map_err(PrepareError::failed)?;
+        let mut ports = Declaration::new();
+        let signal = ports.audio_input(self.map);
+        let splits: Vec<Control<Hz>> = self
+            .cells
+            .splits
+            .iter()
+            .map(|cell| {
+                Control::declare(
+                    &mut ports,
+                    cell.clone(),
+                    Offset::Octaves,
+                    Hz::new(1.0)..=Hz::new(rate.get() / 2.0 * 0.998),
+                )
+            })
+            .collect();
+        let bands: Vec<BandPorts> = self
+            .cells
+            .bands
+            .iter()
+            .map(|cells| BandPorts::declare(&mut ports, cells))
+            .collect();
+        let out = ports.audio_output(self.map);
+        let multiband = Runner::new(
+            self.map.channels(),
+            design,
+            GAIN_RAMP.to_samples_ceil(rate),
+            Samples::new(GRID),
+        )
+        .map_err(PrepareError::failed)?;
+        let mut aimed = [0.0; VALUES];
+        for (value, control) in aimed.iter_mut().zip(&splits) {
+            *value = control.value();
+        }
+        for (band, ports) in bands.iter().enumerate() {
+            let at = splits.len() + 5 * band;
+            aimed[at..at + 5].copy_from_slice(&ports.values());
+        }
+        let mut processor = MultibandProcessor {
+            multiband,
+            rate,
+            design,
+            thresholds: vec![vec![F::ZERO; config.max_block().get()]; bands.len()],
+            aimed: Aimed::new(aimed),
+            signal,
+            splits,
+            bands,
+            out,
+        };
+        processor.retarget(&aimed);
+        processor.multiband.jump_to_target();
+        ports.set_latency(processor.multiband.latency());
+        Ok((ports, Box::new(processor)))
+    }
+}
+
+struct MultibandProcessor<F: Float> {
+    multiband: Runner<F>,
+    rate: tutti_units::SampleRate,
+    /// The splits the crossover is aimed at.
+    design: CrossoverDesign,
+    /// The threshold of each band at each frame of the block, in dB.
+    thresholds: Vec<Vec<F>>,
+    aimed: Aimed<VALUES>,
+    signal: AudioInput,
+    splits: Vec<Control<Hz>>,
+    bands: Vec<BandPorts>,
+    out: AudioOutput,
+}
+
+impl<F: Float> MultibandProcessor<F> {
+    /// Aims the multiband at `values`: the splits then the five values of each band. Splits the
+    /// crossover refuses (not increasing) keep the design it has.
+    fn retarget(&mut self, values: &[f64; VALUES]) {
+        let mut hz = [Hz::new(1.0); MAX_SPLITS];
+        let count = self.splits.len();
+        for (split, &value) in hz.iter_mut().zip(values) {
+            *split = Hz::new(value);
+        }
+        if let Ok(design) = CrossoverDesign::new(&hz[..count], self.rate) {
+            self.design = design;
+        }
+        let mut controls = RunnerControls::new(self.design);
+        for (band, slot) in controls.bands.iter_mut().take(self.bands.len()).enumerate() {
+            let at = count + 5 * band;
+            let five: [f64; 5] = core::array::from_fn(|k| values[at + k]);
+            *slot = band_of(five);
+        }
+        // The controls are clamped and the splits are the design's, which the crossover takes.
+        let applied = self.multiband.retarget(&controls);
+        debug_assert!(applied.is_ok());
+    }
+}
+
+impl<F: Float> Processor<F> for MultibandProcessor<F> {
+    fn process(&mut self, io: &mut Io<'_, '_, F>) {
+        let (first, frames) = (io.output_frame(), io.block_frames());
+        let (inputs, mut outputs) = io.audio();
+        let signal = inputs.get(self.signal);
+        let mut output = outputs.get_mut(self.out);
+        for (thresholds, band) in self.thresholds.iter_mut().zip(&self.bands) {
+            for (frame, threshold) in thresholds[..frames.get()].iter_mut().enumerate() {
+                *threshold = F::from_design(band.threshold.at(&inputs, frame));
+            }
+        }
+        let count = self.splits.len();
+        for cell in Grid::new(GRID).cells(first, frames) {
+            let start = cell.range.start;
+            if cell.on_grid {
+                let mut values = [0.0; VALUES];
+                for (value, control) in values.iter_mut().zip(&self.splits) {
+                    *value = control.at(&inputs, start);
+                }
+                for (band, ports) in self.bands.iter().enumerate() {
+                    let at = count + 5 * band;
+                    values[at..at + 5].copy_from_slice(&ports.at(&inputs, start));
+                }
+                if self.aimed.moved(values) {
+                    self.retarget(&values);
+                }
+            }
+            let range = cell.range;
+            let thresholds = &self.thresholds;
+            let signals = MultibandSignals {
+                thresholds: core::array::from_fn(|band| {
+                    thresholds.get(band).map(|t| &t[range.clone()])
+                }),
+            };
+            run_range(&signal, &mut output, range, |block| {
+                self.multiband.process(signals, block)
+            });
+        }
+    }
+}

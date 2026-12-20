@@ -13,6 +13,7 @@ mod dynamic_eq;
 mod gate;
 mod leveller;
 mod limiter;
+mod multiband;
 mod support;
 mod transient;
 mod upward;

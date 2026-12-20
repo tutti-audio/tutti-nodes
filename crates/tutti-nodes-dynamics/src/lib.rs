@@ -8,6 +8,7 @@ mod gate;
 mod key;
 mod leveller;
 mod limiter;
+mod multiband;
 mod transient;
 mod upward;
 
@@ -18,6 +19,7 @@ pub use gate::{Expander, ExpanderControls, Gate, GateControls};
 pub use key::Key;
 pub use leveller::{Leveller, LevellerControls};
 pub use limiter::{Detection, Limiter, LimiterControls};
+pub use multiband::{BandControls, Multiband, MultibandControls};
 pub use transient::{TransientControls, TransientShaper};
 pub use tutti_dsp_dynamics::{
     DynamicMode, Lookahead, TransientTime, TransientTimes, TransientTimesError,
