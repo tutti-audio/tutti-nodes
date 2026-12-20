@@ -1,0 +1,424 @@
+//! The plate: where the response starts, how long it rings, the width and the level, the controls and
+//! their ranges, the checks every node passes and idle.
+
+use crate::support::{
+    BLOCK, RATE, channel, correlation, first_nonzero, impulse_response, near, played, schroeder_t60,
+};
+use tutti_buffers::{ChannelMap, Float, MaxBlock};
+use tutti_dsp_reverb::MaxDecay;
+use tutti_graph_node::{Node, RenderConfig, RenderMode};
+use tutti_nodes_contract::{
+    Instance, Shape, Source, Step, f32_agrees_with_f64, idle_is_honest,
+    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
+    render_honouring_idle, silent_control_equals_cell, writes_every_output_sample,
+};
+use tutti_nodes_reverb::{Plate, PlateControls};
+use tutti_units::{Db, Hz, Mix, SampleRate, Samples, Seconds, StereoWidth};
+
+/// One signal input and the decay, damping, bandwidth, diffusion, depth, rate, pre-delay, width and
+/// wet control inputs.
+const SHAPE: Shape = Shape {
+    signals: 1,
+    controls: 9,
+};
+
+/// A mono plate of up to 20 s at `decay` seconds with no damping and the widest bandwidth, and its
+/// cells.
+fn plate<F: Float>(decay: f64) -> (Plate<F>, PlateControls) {
+    let (node, controls) = Plate::new(ChannelMap::MONO, MaxDecay::new(Seconds::new(20.0)).unwrap());
+    controls.decay.store(Seconds::new(decay));
+    controls.damping.store(Mix::DRY);
+    controls.bandwidth.store(Hz::new(21_600.0));
+    (node, controls)
+}
+
+/// The two output channels of `frames` frames of the response of a mono plate.
+fn response(node: Plate<f64>, frames: usize) -> Vec<Vec<f64>> {
+    impulse_response(node, SHAPE, 2, frames)
+}
+
+/// The energy of both channels, summed frame by frame, as one response for the decay curve.
+fn both(out: &[Vec<f64>]) -> Vec<f64> {
+    out[0]
+        .iter()
+        .zip(&out[1])
+        .map(|(l, r)| (l * l + r * r).sqrt())
+        .collect()
+}
+
+#[test]
+fn the_ports_are_the_signal_then_the_nine_control_inputs_then_the_output() {
+    let (mut node, _) = Plate::<f32>::new(ChannelMap::STEREO, MaxDecay::DEFAULT);
+    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let maps: Vec<_> = declaration
+        .audio_inputs()
+        .iter()
+        .map(|(_, map)| *map)
+        .collect();
+    let mut want = vec![ChannelMap::STEREO];
+    want.extend([ChannelMap::MONO; 9]);
+    assert_eq!(maps, want);
+    let outputs: Vec<_> = declaration
+        .audio_outputs()
+        .iter()
+        .map(|(_, map)| *map)
+        .collect();
+    assert_eq!(outputs, [ChannelMap::STEREO]);
+}
+
+#[test]
+fn the_plate_is_not_latency() {
+    let (mut node, _) = plate::<f32>(2.0);
+    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    assert_eq!(declaration.latency(), tutti_units::Latency::ZERO);
+}
+
+#[test]
+fn the_first_sound_is_the_earliest_output_tap_of_each_channel_at_the_rate() {
+    // The paper's earliest taps are 266 frames (left) and 353 (right) into a delay, at 29761 Hz:
+    // 429.0 and 569.3 frames at 48 kHz, rounded.
+    let (node, _) = plate::<f64>(2.0);
+    let out = response(node, 1_000);
+    assert_eq!(first_nonzero(&out[0]), Some(429));
+    assert_eq!(first_nonzero(&out[1]), Some(569));
+}
+
+#[test]
+fn the_pre_delay_moves_the_first_sound_by_exactly_its_frames() {
+    for frames in [1.0, 100.0, 480.0, 2_400.0] {
+        let (node, controls) = plate::<f64>(2.0);
+        controls.pre_delay.store(Seconds::new(frames / RATE));
+        let out = response(node, 4_000);
+        assert_eq!(
+            first_nonzero(&out[0]),
+            Some(429 + frames as usize),
+            "{frames} frames of pre-delay"
+        );
+    }
+}
+
+#[test]
+fn the_wet_level_at_the_floor_is_silence() {
+    let (node, controls) = plate::<f64>(2.0);
+    controls.wet.store(Db::FLOOR);
+    let out = response(node, 4_000);
+    assert!(out.iter().flatten().all(|&y| y == 0.0));
+}
+
+#[test]
+fn the_energy_falls_60_db_in_no_less_than_the_decay_and_no_more_than_one_and_three_quarters_of_it()
+{
+    // The decay is the time of the loop of eight delays; the lattices lengthen each trip at some
+    // frequencies, the slowest of them by at most 1.75 at the paper's coefficients.
+    for decay in [0.5, 1.0, 1.8, 3.0] {
+        let (node, _) = plate::<f64>(decay);
+        let out = response(node, (3.0 * decay * RATE) as usize + 1);
+        let t60 = schroeder_t60(&both(&out));
+        assert!(
+            (decay..=1.75 * decay).contains(&t60),
+            "decay {decay} s: the curve falls 60 dB in {t60} s"
+        );
+    }
+}
+
+#[test]
+fn with_no_diffusion_the_tank_is_a_plain_loop_that_falls_60_db_in_the_decay() {
+    for decay in [1.0, 3.0] {
+        let (node, controls) = plate::<f64>(decay);
+        controls.diffusion.store(Mix::DRY);
+        let out = response(node, (3.0 * decay * RATE) as usize + 1);
+        near(
+            schroeder_t60(&both(&out)) / decay,
+            1.0,
+            0.05,
+            &format!("{decay} s"),
+        );
+    }
+}
+
+#[test]
+fn a_decay_input_adds_seconds_to_the_cell() {
+    // A cell of 0.5 s and 0.5 s on the decay input make 1 s, which a tank of plain delays falls in.
+    let (node, controls) = plate::<f64>(0.5);
+    controls.diffusion.store(Mix::DRY);
+    let mut script = vec![Step::new(BLOCK, Source::Impulse(0), Source::Silence)];
+    script.extend(vec![
+        Step::new(BLOCK, Source::Silence, Source::Silence);
+        3 * 48_000 / BLOCK
+    ]);
+    for step in &mut script {
+        *step = step.with_control(0, Source::Constant(0.5));
+    }
+    let out = played(Instance::new(node), SHAPE, &script);
+    let (left, right) = (channel(&out, BLOCK, 2, 0), channel(&out, BLOCK, 2, 1));
+    near(
+        schroeder_t60(&both(&[left, right])),
+        1.0,
+        0.1,
+        "t60 at 0.5 s and 0.5 s",
+    );
+}
+
+#[test]
+fn a_damped_tank_rings_shorter() {
+    let t60 = |damping: f64| {
+        let (node, controls) = plate::<f64>(3.0);
+        controls.damping.store(Mix::new(damping).unwrap());
+        schroeder_t60(&both(&response(node, 5 * 48_000)))
+    };
+    assert!(t60(0.5) < t60(0.0));
+}
+
+#[test]
+fn a_width_of_zero_makes_the_two_channels_the_same_signal() {
+    let (node, controls) = plate::<f64>(1.0);
+    controls.width.store(StereoWidth::MONO);
+    let out = response(node, 20_000);
+    assert!(out[0].iter().any(|&y| y != 0.0));
+    assert_eq!(out[0], out[1], "the channels are one signal");
+}
+
+#[test]
+fn a_width_of_one_leaves_the_channels_nearly_uncorrelated() {
+    // The two outputs read different taps of the two halves of the tank: their correlation at lag 0
+    // is under 0.05.
+    let (node, _) = plate::<f64>(1.0);
+    let out = response(node, 2 * 48_000);
+    let rho = correlation(&out[0], &out[1]);
+    assert!(rho.abs() < 0.05, "correlation {rho}");
+}
+
+/// A plate whose cells move before every block, so a check also covers cells that change, in blocks
+/// where the control inputs are silent and where they are not.
+fn moving<F: Float>(map: ChannelMap) -> Instance<F> {
+    let (node, controls) = Plate::<F>::new(map, MaxDecay::DEFAULT);
+    Instance::new(node).with_tweak(move |block| {
+        controls
+            .decay
+            .store(Seconds::new(0.4 + 0.3 * (block % 5) as f64));
+        controls
+            .damping
+            .store(Mix::new(0.2 * (block % 5) as f64).unwrap());
+        controls
+            .bandwidth
+            .store(Hz::new(500.0 + 3_000.0 * (block % 7) as f64));
+        controls
+            .diffusion
+            .store(Mix::new(0.25 * (block % 5) as f64).unwrap());
+        controls
+            .depth
+            .store(Mix::new(0.2 * (block % 6) as f64).unwrap());
+        controls.rate.store(Hz::new(0.1 + 0.4 * (block % 9) as f64));
+        controls
+            .pre_delay
+            .store(Seconds::new(0.0005 * (block % 7) as f64));
+        controls
+            .width
+            .store(StereoWidth::new(0.5 * (block % 4) as f64).unwrap());
+        controls.wet.store(Db::new(-3.0 * (block % 3) as f64));
+    })
+}
+
+fn every_check<F: Float>(map: ChannelMap) {
+    // The first response of a plate is a tap's delay after the impulse, so the latency check, which
+    // needs it at the first frame, is not one of them.
+    let config = RenderConfig::default();
+    let make = || moving::<F>(map);
+    writes_every_output_sample(make, SHAPE, config);
+    non_finite_input_does_not_latch(make, SHAPE, config);
+    silent_control_equals_cell(make, SHAPE, config);
+    output_does_not_depend_on_the_cut(make, SHAPE, config);
+    process_does_not_allocate(make, SHAPE, config);
+}
+
+#[test]
+fn the_plate_passes_the_checks_at_f32_mono() {
+    every_check::<f32>(ChannelMap::MONO);
+}
+
+#[test]
+fn the_plate_passes_the_checks_at_f64_mono() {
+    every_check::<f64>(ChannelMap::MONO);
+}
+
+#[test]
+fn the_plate_passes_the_checks_at_f32_stereo() {
+    every_check::<f32>(ChannelMap::STEREO);
+}
+
+#[test]
+fn the_plate_passes_the_checks_at_f64_stereo() {
+    every_check::<f64>(ChannelMap::STEREO);
+}
+
+#[test]
+fn the_plate_passes_the_checks_in_blocks_of_one_frame_and_at_the_largest_block() {
+    for max in [1, 16, 17, 4096] {
+        let config = RenderConfig::new(
+            SampleRate::HZ_44100,
+            MaxBlock::new(Samples::new(max)).unwrap(),
+            RenderMode::Realtime,
+        );
+        let make = || moving::<f32>(ChannelMap::MONO);
+        writes_every_output_sample(make, SHAPE, config);
+        non_finite_input_does_not_latch(make, SHAPE, config);
+        silent_control_equals_cell(make, SHAPE, config);
+        output_does_not_depend_on_the_cut(make, SHAPE, config);
+    }
+}
+
+/// The bound on the difference of the f32 and f64 output over noise of amplitude 0.5 while the cells
+/// move.
+const WIDTH_BOUND: f64 = 1e-3;
+
+#[test]
+fn the_two_widths_play_the_same_stream() {
+    f32_agrees_with_f64(
+        || moving::<f32>(ChannelMap::STEREO),
+        || moving::<f64>(ChannelMap::STEREO),
+        SHAPE,
+        RenderConfig::default(),
+        WIDTH_BOUND,
+    );
+}
+
+/// `loud` blocks of an impulse at the first frame, then `silent` blocks of silence.
+fn ring_script(loud: usize, silent: usize) -> Vec<Step> {
+    let mut script = vec![Step::new(BLOCK, Source::Impulse(0), Source::Silence); loud];
+    script.extend(vec![
+        Step::new(BLOCK, Source::Silence, Source::Silence);
+        silent
+    ]);
+    script
+}
+
+#[test]
+fn the_output_is_the_plates_until_the_ring_out_is_over_and_exact_zero_after_it() {
+    let (node, _) = plate::<f64>(0.2);
+    let silent = 5_000;
+    let rendered = render_honouring_idle(
+        Instance::new(node),
+        SHAPE,
+        RenderConfig::default(),
+        &ring_script(1, silent),
+    );
+    assert!(
+        rendered.skipped > 0 && rendered.skipped < silent,
+        "{} blocks skipped",
+        rendered.skipped
+    );
+    let heard: Vec<f64> = rendered.blocks.iter().flatten().copied().collect();
+    let first_skipped = heard.len() - rendered.skipped * BLOCK * 2;
+    assert!(heard[first_skipped..].iter().all(|y| y.to_bits() == 0));
+    assert!(heard[..first_skipped].iter().any(|&y| y != 0.0));
+}
+
+#[test]
+fn a_ring_out_longer_than_the_silence_is_never_reported_as_idle() {
+    let (node, _) = plate::<f64>(20.0);
+    let rendered = render_honouring_idle(
+        Instance::new(node),
+        SHAPE,
+        RenderConfig::default(),
+        &ring_script(1, 5_000),
+    );
+    assert_eq!((rendered.skipped, rendered.reported), (0, 0));
+}
+
+#[test]
+fn a_plate_never_reports_idle_while_a_control_input_has_sound() {
+    for input in 0..9 {
+        let (node, _) = plate::<f64>(0.2);
+        let mut steps = ring_script(1, 0);
+        steps.extend(vec![
+            Step::new(BLOCK, Source::Silence, Source::Silence)
+                .with_control(input, Source::Noise(0.0001));
+            5_000
+        ]);
+        let rendered =
+            render_honouring_idle(Instance::new(node), SHAPE, RenderConfig::default(), &steps);
+        assert_eq!(
+            (rendered.skipped, rendered.reported),
+            (0, 0),
+            "control input {input}"
+        );
+    }
+}
+
+#[test]
+fn a_plate_never_reports_idle_while_its_input_has_sound() {
+    let (node, _) = plate::<f64>(0.2);
+    let all_loud = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); 5_000];
+    let rendered = render_honouring_idle(
+        Instance::new(node),
+        SHAPE,
+        RenderConfig::default(),
+        &all_loud,
+    );
+    assert_eq!((rendered.skipped, rendered.reported), (0, 0));
+}
+
+#[test]
+fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_while_the_lattices_are_modulated()
+ {
+    // The modulation's phase restarts at 0 in every call that reports, so the call after a skip and
+    // the call after the same silence rendered start at the same phase.
+    let sound = |n| vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); n];
+    let silence = |n| vec![Step::new(BLOCK, Source::Silence, Source::Silence); n];
+    let mut steps = sound(3);
+    steps.extend(silence(5_000));
+    steps.extend(sound(3));
+    steps.extend(silence(5_000));
+    for (map, depth) in [
+        (ChannelMap::STEREO, 1.0),
+        (ChannelMap::MONO, 0.3),
+        (ChannelMap::MONO, 0.0),
+    ] {
+        let summary = idle_is_honest(
+            || {
+                let (node, controls) = Plate::<f32>::new(map, MaxDecay::DEFAULT);
+                controls.decay.store(Seconds::new(0.2));
+                controls.depth.store(Mix::new(depth).unwrap());
+                controls.rate.store(Hz::new(2.0));
+                controls.pre_delay.store(Seconds::new(0.01));
+                Instance::new(node)
+            },
+            SHAPE,
+            RenderConfig::default(),
+            &steps,
+        );
+        assert!(
+            summary.skipped > 100,
+            "depth {depth}: the plate was skipped in {} blocks",
+            summary.skipped
+        );
+    }
+}
+
+#[test]
+fn a_decay_written_while_the_plate_is_skipped_is_heard_in_full_from_the_first_call_after_it() {
+    // The decay is 0.2 s while the plate rings out and is skipped, 3 s after block 4 900, and an
+    // impulse follows: the response falls 60 dB in the decay of 3 s from its first frame.
+    let mut steps = ring_script(1, 5_000);
+    steps.push(Step::new(
+        BLOCK,
+        Source::Impulse(64 * 5_001),
+        Source::Silence,
+    ));
+    steps.extend(vec![
+        Step::new(BLOCK, Source::Silence, Source::Silence);
+        4_000
+    ]);
+    let (node, controls) = plate::<f64>(0.2);
+    let instance = Instance::new(node).with_tweak(move |block| {
+        if block == 4_900 {
+            controls.decay.store(Seconds::new(3.0));
+        }
+    });
+    let out = played(instance, SHAPE, &steps);
+    let (left, right) = (channel(&out, BLOCK, 2, 0), channel(&out, BLOCK, 2, 1));
+    let from = 64 * 5_001;
+    let second = both(&[left[from..].to_vec(), right[from..].to_vec()]);
+    let t60 = schroeder_t60(&second);
+    assert!((3.0..=1.75 * 3.0).contains(&t60), "{t60} s");
+}

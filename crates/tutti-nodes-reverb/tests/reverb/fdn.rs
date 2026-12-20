@@ -1,0 +1,477 @@
+//! The feedback delay network: where the response starts, how long it rings in each band, the size,
+//! the width and the level, the controls and their ranges, the checks every node passes and idle.
+
+use crate::support::{
+    BLOCK, RATE, channel, correlation, first_nonzero, impulse_response, near, played, schroeder_t60,
+};
+use tutti_buffers::{ChannelMap, Float, MaxBlock};
+use tutti_dsp_reverb::MaxDecay;
+use tutti_graph_node::{Node, RenderConfig, RenderMode};
+use tutti_nodes_contract::{
+    Instance, Shape, Source, Step, f32_agrees_with_f64, idle_is_honest,
+    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
+    render_honouring_idle, silent_control_equals_cell, writes_every_output_sample,
+};
+use tutti_nodes_reverb::{Fdn, FdnControls};
+use tutti_units::{Db, Hz, Mix, SampleRate, Samples, Seconds, StereoWidth};
+
+/// One signal input and the low, mid, high, size, diffusion, depth, rate, pre-delay, width and wet
+/// control inputs.
+const SHAPE: Shape = Shape {
+    signals: 1,
+    controls: 10,
+};
+
+/// A mono network of eight lines at the decays `low`, `mid` and `high` in seconds, and its cells.
+fn network<F: Float>(low: f64, mid: f64, high: f64) -> (Fdn<F>, FdnControls) {
+    let (node, controls) = Fdn::new(
+        ChannelMap::MONO,
+        8,
+        MaxDecay::new(Seconds::new(20.0)).unwrap(),
+    );
+    controls.low.store(Seconds::new(low));
+    controls.mid.store(Seconds::new(mid));
+    controls.high.store(Seconds::new(high));
+    (node, controls)
+}
+
+/// The two output channels of `frames` frames of the response of a mono network.
+fn response(node: Fdn<f64>, frames: usize) -> Vec<Vec<f64>> {
+    impulse_response(node, SHAPE, 2, frames)
+}
+
+/// The energy of both channels, summed frame by frame, as one response for the decay curve.
+fn both(out: &[Vec<f64>]) -> Vec<f64> {
+    out[0]
+        .iter()
+        .zip(&out[1])
+        .map(|(l, r)| (l * l + r * r).sqrt())
+        .collect()
+}
+
+#[test]
+fn the_ports_are_the_signal_then_the_ten_control_inputs_then_the_output() {
+    let (mut node, _) = Fdn::<f32>::new(ChannelMap::STEREO, 8, MaxDecay::DEFAULT);
+    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let maps: Vec<_> = declaration
+        .audio_inputs()
+        .iter()
+        .map(|(_, map)| *map)
+        .collect();
+    let mut want = vec![ChannelMap::STEREO];
+    want.extend([ChannelMap::MONO; 10]);
+    assert_eq!(maps, want);
+    let outputs: Vec<_> = declaration
+        .audio_outputs()
+        .iter()
+        .map(|(_, map)| *map)
+        .collect();
+    assert_eq!(outputs, [ChannelMap::STEREO]);
+}
+
+#[test]
+fn the_network_is_not_latency() {
+    let (mut node, _) = network::<f32>(2.0, 2.0, 2.0);
+    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    assert_eq!(declaration.latency(), tutti_units::Latency::ZERO);
+}
+
+#[test]
+fn the_first_sound_is_the_shortest_line_at_the_size_with_the_input_and_output_gains() {
+    // The shortest of the table is 1031 frames at 44.1 kHz, 1122 at 48 kHz at a size of one half. The
+    // impulse enters with `1 / sqrt(8)` and the two channels share the eight lines, so the line
+    // leaves the left channel scaled by `sqrt(2 / 8)`.
+    let (node, _) = network::<f64>(2.0, 2.0, 2.0);
+    let out = response(node, 2_000);
+    assert_eq!(first_nonzero(&out[0]), Some(1_122));
+    near(
+        out[0][1_122],
+        0.5 / 8f64.sqrt(),
+        1e-12,
+        "the first sound of the left channel",
+    );
+}
+
+#[test]
+fn a_size_scales_every_line_from_half_to_one_and_a_half_times() {
+    for (size, first) in [(0.0, 561), (1.0, 1_683)] {
+        let (node, controls) = network::<f64>(2.0, 2.0, 2.0);
+        controls.size.store(Mix::new(size).unwrap());
+        let out = response(node, 2_000);
+        assert_eq!(first_nonzero(&out[0]), Some(first), "size {size}");
+    }
+}
+
+#[test]
+fn the_pre_delay_moves_the_first_sound_by_exactly_its_frames() {
+    for frames in [1.0, 100.0, 480.0, 2_400.0] {
+        let (node, controls) = network::<f64>(2.0, 2.0, 2.0);
+        controls.pre_delay.store(Seconds::new(frames / RATE));
+        let out = response(node, 4_000);
+        assert_eq!(
+            first_nonzero(&out[0]),
+            Some(1_122 + frames as usize),
+            "{frames} frames of pre-delay"
+        );
+    }
+}
+
+#[test]
+fn the_wet_level_scales_the_first_sound_by_its_decibels() {
+    for db in [-20.0, -6.0, 6.0, 12.0] {
+        let (node, controls) = network::<f64>(2.0, 2.0, 2.0);
+        controls.wet.store(Db::new(db));
+        let out = response(node, 1_200);
+        near(
+            out[0][1_122],
+            0.5 / 8f64.sqrt() * 10f64.powf(db / 20.0),
+            1e-12,
+            &format!("{db} dB"),
+        );
+    }
+}
+
+#[test]
+fn the_energy_falls_60_db_in_the_decay_time() {
+    // With the three bands at one time the network falls 60 dB in that time: the curve of the
+    // response, summed over both channels, reaches -60 dB within 5 percent of it.
+    for decay in [0.5, 1.0, 2.0, 4.0] {
+        let (node, _) = network::<f64>(decay, decay, decay);
+        let out = response(node, (3.0 * decay * RATE) as usize + 1);
+        let t60 = schroeder_t60(&both(&out));
+        near(t60 / decay, 1.0, 0.05, &format!("{decay} s"));
+    }
+}
+
+#[test]
+fn a_mid_or_a_high_longer_than_the_band_before_it_is_read_as_that_band() {
+    // The bands fall in order: a mid of 8 s over a low of 1 s is read as 1 s, and a high of 4 s over
+    // a mid of 8 s then as 1 s too, so the whole network falls in 1 s.
+    let (node, _) = network::<f64>(1.0, 8.0, 4.0);
+    let out = response(node, 3 * 48_000);
+    near(schroeder_t60(&both(&out)) / 1.0, 1.0, 0.05, "t60 over 1 s");
+}
+
+#[test]
+fn a_decay_above_the_longest_reads_as_the_longest() {
+    let (node, controls) = Fdn::<f64>::new(
+        ChannelMap::MONO,
+        8,
+        MaxDecay::new(Seconds::new(1.0)).unwrap(),
+    );
+    for decay in [&controls.low, &controls.mid, &controls.high] {
+        decay.store(Seconds::new(5.0));
+    }
+    let out = response(node, 3 * 48_000);
+    near(schroeder_t60(&both(&out)), 1.0, 0.05, "t60 at the longest");
+}
+
+#[test]
+fn a_decay_input_adds_seconds_to_the_three_bands() {
+    // Cells of 0.5 s and 1.5 s on each decay input make 2 s.
+    let (node, _) = network::<f64>(0.5, 0.5, 0.5);
+    let mut script = vec![Step::new(BLOCK, Source::Impulse(0), Source::Silence)];
+    script.extend(vec![
+        Step::new(BLOCK, Source::Silence, Source::Silence);
+        3 * 48_000 / BLOCK
+    ]);
+    for step in &mut script {
+        for input in 0..3 {
+            *step = step.with_control(input, Source::Constant(1.5));
+        }
+    }
+    let out = played(Instance::new(node), SHAPE, &script);
+    let (left, right) = (channel(&out, BLOCK, 2, 0), channel(&out, BLOCK, 2, 1));
+    near(
+        schroeder_t60(&both(&[left, right])),
+        2.0,
+        0.2,
+        "t60 at 0.5 s and 1.5 s",
+    );
+}
+
+#[test]
+fn a_width_of_zero_makes_the_two_channels_the_same_signal() {
+    let (node, controls) = network::<f64>(1.0, 1.0, 1.0);
+    controls.width.store(StereoWidth::MONO);
+    let out = response(node, 20_000);
+    assert!(out[0].iter().any(|&y| y != 0.0));
+    assert_eq!(out[0], out[1], "the channels are one signal");
+}
+
+#[test]
+fn a_width_of_one_leaves_the_channels_nearly_uncorrelated() {
+    // The two channels sum different lines of the network: their correlation at lag 0 is under 0.2.
+    let (node, _) = network::<f64>(1.0, 1.0, 1.0);
+    let out = response(node, 2 * 48_000);
+    let rho = correlation(&out[0], &out[1]);
+    assert!(rho.abs() < 0.2, "correlation {rho}");
+}
+
+/// A network whose cells move before every block, so a check also covers cells that change, in blocks
+/// where the control inputs are silent and where they are not.
+fn moving<F: Float>(map: ChannelMap) -> Instance<F> {
+    let (node, controls) = Fdn::<F>::new(map, 8, MaxDecay::DEFAULT);
+    Instance::new(node).with_tweak(move |block| {
+        let seconds = |n: usize| Seconds::new(0.4 + 0.3 * (n % 5) as f64);
+        controls.low.store(seconds(block + 4));
+        controls.mid.store(seconds(block + 2));
+        controls.high.store(seconds(block));
+        controls
+            .size
+            .store(Mix::new(0.1 * (block % 11) as f64).unwrap());
+        controls
+            .diffusion
+            .store(Mix::new(0.25 * (block % 5) as f64).unwrap());
+        controls
+            .depth
+            .store(Mix::new(0.2 * (block % 6) as f64).unwrap());
+        controls.rate.store(Hz::new(0.1 + 0.4 * (block % 9) as f64));
+        controls
+            .pre_delay
+            .store(Seconds::new(0.0005 * (block % 7) as f64));
+        controls
+            .width
+            .store(StereoWidth::new(0.5 * (block % 4) as f64).unwrap());
+        controls.wet.store(Db::new(-3.0 * (block % 3) as f64));
+    })
+}
+
+fn every_check<F: Float>(map: ChannelMap) {
+    // The first response of a network is a line's trip after the impulse, so the latency check,
+    // which needs it at the first frame, is not one of them.
+    let config = RenderConfig::default();
+    let make = || moving::<F>(map);
+    writes_every_output_sample(make, SHAPE, config);
+    non_finite_input_does_not_latch(make, SHAPE, config);
+    silent_control_equals_cell(make, SHAPE, config);
+    output_does_not_depend_on_the_cut(make, SHAPE, config);
+    process_does_not_allocate(make, SHAPE, config);
+}
+
+#[test]
+fn the_network_passes_the_checks_at_f32_mono() {
+    every_check::<f32>(ChannelMap::MONO);
+}
+
+#[test]
+fn the_network_passes_the_checks_at_f64_mono() {
+    every_check::<f64>(ChannelMap::MONO);
+}
+
+#[test]
+fn the_network_passes_the_checks_at_f32_stereo() {
+    every_check::<f32>(ChannelMap::STEREO);
+}
+
+#[test]
+fn the_network_passes_the_checks_at_f64_stereo() {
+    every_check::<f64>(ChannelMap::STEREO);
+}
+
+#[test]
+fn the_network_passes_the_checks_in_blocks_of_one_frame_and_at_the_largest_block() {
+    for max in [1, 16, 17, 4096] {
+        let config = RenderConfig::new(
+            SampleRate::HZ_44100,
+            MaxBlock::new(Samples::new(max)).unwrap(),
+            RenderMode::Realtime,
+        );
+        let make = || moving::<f32>(ChannelMap::MONO);
+        writes_every_output_sample(make, SHAPE, config);
+        non_finite_input_does_not_latch(make, SHAPE, config);
+        silent_control_equals_cell(make, SHAPE, config);
+        output_does_not_depend_on_the_cut(make, SHAPE, config);
+    }
+}
+
+/// The bound on the difference of the f32 and f64 output over noise of amplitude 0.5 while the cells
+/// move: a few units in the last place of an `f32` at an output of about 1.
+const WIDTH_BOUND: f64 = 1e-3;
+
+#[test]
+fn the_two_widths_play_the_same_stream() {
+    f32_agrees_with_f64(
+        || moving::<f32>(ChannelMap::STEREO),
+        || moving::<f64>(ChannelMap::STEREO),
+        SHAPE,
+        RenderConfig::default(),
+        WIDTH_BOUND,
+    );
+}
+
+/// `loud` blocks of an impulse at the first frame, then `silent` blocks of silence.
+fn ring_script(loud: usize, silent: usize) -> Vec<Step> {
+    let mut script = vec![Step::new(BLOCK, Source::Impulse(0), Source::Silence); loud];
+    script.extend(vec![
+        Step::new(BLOCK, Source::Silence, Source::Silence);
+        silent
+    ]);
+    script
+}
+
+#[test]
+fn the_output_is_the_networks_until_the_ring_out_is_over_and_exact_zero_after_it() {
+    let (node, _) = network::<f64>(0.5, 0.5, 0.5);
+    let silent = 3_000;
+    let rendered = render_honouring_idle(
+        Instance::new(node),
+        SHAPE,
+        RenderConfig::default(),
+        &ring_script(1, silent),
+    );
+    assert!(
+        rendered.skipped > 0 && rendered.skipped < silent,
+        "{} blocks skipped",
+        rendered.skipped
+    );
+    let heard: Vec<f64> = rendered.blocks.iter().flatten().copied().collect();
+    let first_skipped = heard.len() - rendered.skipped * BLOCK * 2;
+    assert!(heard[first_skipped..].iter().all(|y| y.to_bits() == 0));
+    assert!(heard[..first_skipped].iter().any(|&y| y != 0.0));
+}
+
+#[test]
+fn a_ring_out_longer_than_the_silence_is_never_reported_as_idle() {
+    // A decay of 20 s rings for far longer than the 4 s of silence.
+    let (node, _) = network::<f64>(20.0, 20.0, 20.0);
+    let rendered = render_honouring_idle(
+        Instance::new(node),
+        SHAPE,
+        RenderConfig::default(),
+        &ring_script(1, 3_000),
+    );
+    assert_eq!((rendered.skipped, rendered.reported), (0, 0));
+}
+
+#[test]
+fn a_network_never_reports_idle_while_a_control_input_has_sound() {
+    for input in 0..10 {
+        let (node, _) = network::<f64>(0.5, 0.5, 0.5);
+        let mut steps = ring_script(1, 0);
+        steps.extend(vec![
+            Step::new(BLOCK, Source::Silence, Source::Silence)
+                .with_control(input, Source::Noise(0.0001));
+            3_000
+        ]);
+        let rendered =
+            render_honouring_idle(Instance::new(node), SHAPE, RenderConfig::default(), &steps);
+        assert_eq!(
+            (rendered.skipped, rendered.reported),
+            (0, 0),
+            "control input {input}"
+        );
+    }
+}
+
+#[test]
+fn a_network_never_reports_idle_while_its_input_has_sound() {
+    let (node, _) = network::<f64>(0.5, 0.5, 0.5);
+    let all_loud = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); 3_000];
+    let rendered = render_honouring_idle(
+        Instance::new(node),
+        SHAPE,
+        RenderConfig::default(),
+        &all_loud,
+    );
+    assert_eq!((rendered.skipped, rendered.reported), (0, 0));
+}
+
+#[test]
+fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_while_the_lines_are_modulated() {
+    // The modulation's phase restarts at 0 in every call that reports, so the call after a skip and
+    // the call after the same silence rendered start at the same phase.
+    let sound = |n| vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); n];
+    let silence = |n| vec![Step::new(BLOCK, Source::Silence, Source::Silence); n];
+    let mut steps = sound(3);
+    steps.extend(silence(3_000));
+    steps.extend(sound(3));
+    steps.extend(silence(3_000));
+    for (map, depth) in [
+        (ChannelMap::STEREO, 1.0),
+        (ChannelMap::MONO, 0.3),
+        (ChannelMap::MONO, 0.0),
+    ] {
+        let summary = idle_is_honest(
+            || {
+                let (node, controls) = Fdn::<f32>::new(map, 8, MaxDecay::DEFAULT);
+                for decay in [&controls.low, &controls.mid, &controls.high] {
+                    decay.store(Seconds::new(0.4));
+                }
+                controls.depth.store(Mix::new(depth).unwrap());
+                controls.rate.store(Hz::new(2.0));
+                controls.pre_delay.store(Seconds::new(0.01));
+                Instance::new(node)
+            },
+            SHAPE,
+            RenderConfig::default(),
+            &steps,
+        );
+        assert!(
+            summary.skipped > 100,
+            "depth {depth}: the network was skipped in {} blocks",
+            summary.skipped
+        );
+    }
+}
+
+#[test]
+fn a_size_written_while_the_network_is_skipped_is_heard_in_full_from_the_first_call_after_it() {
+    // A size moves a line half a frame in 32, so it takes seconds to land; the call after a skip takes
+    // it at once, and the first sound of an impulse is the shortest line at the new size, 1683 frames
+    // at a size of 1, and not at the 1122 of the size it was at.
+    let impulse = 64 * 3_501;
+    let mut steps = ring_script(1, 3_500);
+    steps.push(Step::new(
+        BLOCK,
+        Source::Impulse(impulse as u64),
+        Source::Silence,
+    ));
+    steps.extend(vec![
+        Step::new(BLOCK, Source::Silence, Source::Silence);
+        100
+    ]);
+    let (node, controls) = network::<f64>(0.4, 0.4, 0.4);
+    let instance = Instance::new(node).with_tweak(move |block| {
+        if block == 3_400 {
+            controls.size.store(Mix::WET);
+        }
+    });
+    let out = tutti_nodes_contract::played_unwired(instance, SHAPE, &steps);
+    let left = channel(&out, BLOCK, 2, 0);
+    assert_eq!(first_nonzero(&left[impulse..]), Some(1_683));
+}
+
+#[test]
+fn a_decay_written_while_the_network_is_skipped_is_heard_in_full_from_the_first_call_after_it() {
+    // The decay is 0.4 s while the network rings out and is skipped, 4 s after block 3 400, and an
+    // impulse follows: the response falls 60 dB in 4 s from its first frame, not in a ramp from 0.4 s.
+    let mut steps = ring_script(1, 3_500);
+    steps.push(Step::new(
+        BLOCK,
+        Source::Impulse(64 * 3_501),
+        Source::Silence,
+    ));
+    steps.extend(vec![
+        Step::new(BLOCK, Source::Silence, Source::Silence);
+        4_000
+    ]);
+    let (node, controls) = network::<f64>(0.4, 0.4, 0.4);
+    let instance = Instance::new(node).with_tweak(move |block| {
+        if block == 3_400 {
+            for decay in [&controls.low, &controls.mid, &controls.high] {
+                decay.store(Seconds::new(4.0));
+            }
+        }
+    });
+    let out = played(instance, SHAPE, &steps);
+    let (left, right) = (channel(&out, BLOCK, 2, 0), channel(&out, BLOCK, 2, 1));
+    let from = 64 * 3_501;
+    let second = both(&[left[from..].to_vec(), right[from..].to_vec()]);
+    near(
+        schroeder_t60(&second) / 4.0,
+        1.0,
+        0.05,
+        "t60 of the second impulse",
+    );
+}
