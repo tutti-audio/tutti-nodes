@@ -46,7 +46,7 @@ pub(crate) fn samples<F: Float>(
         .collect()
 }
 
-/// The gain of the mono `node` at `hz` (a multiple of 10 Hz), from a sine of amplitude 1 through 48
+/// The gain of the mono `node` at `hz` (a multiple of 10 Hz), from a sine of amplitude 1 through 200
 /// blocks of 480 frames, with each control input of `wires` (its index and what it reads) wired.
 pub(crate) fn gain_at(
     node: impl Node<f64> + 'static,
@@ -59,7 +59,7 @@ pub(crate) fn gain_at(
         Step::new(480, Source::Sine(cycles), Source::Silence),
         |step, &(index, source)| step.with_control(index, source),
     );
-    amplitude(&samples(node, shape, &vec![step; 48]), cycles, 4_800)
+    amplitude(&samples(node, shape, &vec![step; 200]), cycles, 4_800)
 }
 
 /// The last sample of the mono `node` after 48 blocks of 480 frames of a constant 1.0, the gain at

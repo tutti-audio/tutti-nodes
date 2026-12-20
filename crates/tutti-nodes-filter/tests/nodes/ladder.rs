@@ -12,7 +12,7 @@ use std::f64::consts::PI;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_contract::{Instance, Shape, Source};
-use tutti_nodes_filter::{Ladder, LadderControls, LadderSaturation, LadderType};
+use tutti_nodes_filter::{AnalogControls, Ladder, LadderSaturation, LadderType};
 use tutti_units::{Drive, Hz, Resonance};
 
 const SHAPE: Shape = Shape {
@@ -40,7 +40,7 @@ fn ladder<F: Float>(
     cutoff: f64,
     resonance: f64,
     drive: f64,
-) -> (Ladder<F>, LadderControls) {
+) -> (Ladder<F>, AnalogControls) {
     Ladder::new(
         map,
         ty,
