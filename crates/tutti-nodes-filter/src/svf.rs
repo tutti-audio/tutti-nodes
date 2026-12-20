@@ -1,30 +1,22 @@
 //! The state-variable filter node.
 
-use crate::design::{GRID, Response, clamp_cutoff, clamp_resonance, design};
+use crate::design::{GRID, Response, design};
 use core::marker::PhantomData;
-use std::ops::Range;
-use tutti_buffers::{Block, ChannelMap, Float, Planes, PlanesMut};
-use tutti_dsp_interpolation::Lerp;
-use tutti_dsp_section::{Filter, Section, SvfCoefficients};
+use tutti_buffers::{ChannelMap, Float};
+use tutti_dsp_section::{Filter, Svf as Design, SvfCoefficients};
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::Offset;
-use tutti_nodes_idle::RingOut;
+use tutti_nodes_control::{Aimed, Control, Grid, Offset, run_range};
+use tutti_nodes_idle::Idle;
 use tutti_param::Param;
-use tutti_units::{Db, Hz, Q, SampleRate, Samples, Tail};
-
-/// How far down the filter's ring-out is followed before it reports idle: below the resolution of
-/// an `f32` sample of full scale, so that the report cuts nothing a listener or a downstream node
-/// could tell from silence.
-const IDLE_FLOOR: Db = Db::new(-120.0);
+use tutti_units::{Hz, Q, SampleRate, Samples, Tail};
 
 /// The cells an app writes to move a [`Svf`]; clones share the cells.
 ///
-/// The cutoff is clamped to [`MIN_CUTOFF`](crate::MIN_CUTOFF) up to
-/// [`MAX_CUTOFF_OF_RATE`](crate::MAX_CUTOFF_OF_RATE) of the sample rate, and the resonance to
-/// [`MIN_RESONANCE`](crate::MIN_RESONANCE) up to [`MAX_RESONANCE`](crate::MAX_RESONANCE), where
-/// the filter reads them, after the control input has moved them; a cell keeps what was written.
+/// The cutoff is clamped to the dsp design's `Svf::cutoff_range` at the sample rate, and the
+/// resonance to its `Svf::MIN_Q` up to `Svf::MAX_Q`, where the filter reads them, after the
+/// control input has moved them; a cell keeps what was written.
 #[derive(Clone, Debug)]
 pub struct SvfControls {
     /// The cutoff or centre frequency. A control input moves it in octaves.
@@ -51,17 +43,21 @@ pub struct SvfControls {
 ///
 /// # Controls
 ///
-/// While both control inputs read silence the filter is retargeted once per block, to the cells'
-/// values, and the dsp `Filter` ramps to them in [`GRID`] frames. Otherwise it is retargeted every
-/// [`GRID`] frames, from the start of the block, at the value each control input has at the first
-/// frame of the stretch. A control input that is NaN or infinite at that frame moves nothing.
+/// The filter is aimed at every frame that is a multiple of [`GRID`] (counted from frame 0 of the
+/// graph's outputs, so the output does not depend on where the blocks were cut), at the value each
+/// control has at that frame, and the dsp `Filter` ramps to it in [`GRID`] frames. A block that
+/// starts between two points begins with a stretch that keeps the aim of the block before. A
+/// control input that is NaN or infinite at that frame moves nothing. The design is made again
+/// only when a value it is made from moved, so a filter whose control inputs are silent and whose
+/// cells stay put is not redesigned.
 ///
 /// # Latency, tail and idle
 ///
 /// The latency is the dsp `Filter`'s (none). With the signal and both control inputs silent for
-/// the time the filter's ring-out takes to fall 120 dB the node reports idle, and clears the filter's state in that call, so that
-/// the calls the renderer then skips and calls that would have filtered silence give the same
-/// bits.
+/// the filter's tail to 120 dB down (`Filter::tail`) the node reports idle, and clears the
+/// filter's state in that call, so that the calls the renderer then skips and calls that would
+/// have filtered silence give the same bits. The first call after a skip takes the filter to its
+/// aim at once, as the calls it missed would have let it finish.
 ///
 /// # Example
 ///
@@ -91,7 +87,7 @@ pub struct Svf<F> {
     float: PhantomData<fn() -> F>,
 }
 
-impl<F: Float + Lerp> Svf<F> {
+impl<F: Float> Svf<F> {
     /// A filter of `response` over `map`, at `cutoff` and `resonance`, and the cells that move
     /// them.
     #[must_use]
@@ -116,136 +112,99 @@ impl<F: Float + Lerp> Svf<F> {
     }
 }
 
-impl<F: Float + Lerp> Node<F> for Svf<F> {
+impl<F: Float> Node<F> for Svf<F> {
     fn prepare(
         &mut self,
         config: &RenderConfig,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let rate = config.sample_rate();
-        let initial = design::<F>(
-            self.response,
-            clamp_cutoff(self.cutoff.load().get(), rate),
-            clamp_resonance(self.resonance.load().get()),
-            rate,
-        )
-        .map_err(PrepareError::failed)?;
+        let mut ports = Declaration::new();
+        let signal = ports.audio_input(self.map);
+        let cutoff = Control::declare(
+            &mut ports,
+            self.cutoff.clone(),
+            Offset::Octaves,
+            Design::<F>::cutoff_range(rate),
+        );
+        let resonance = Control::declare(
+            &mut ports,
+            self.resonance.clone(),
+            Offset::Linear,
+            Design::<F>::MIN_Q..=Design::<F>::MAX_Q,
+        );
+        let out = ports.audio_output(self.map);
+        let aimed = [cutoff.value(), resonance.value()];
+        let initial = design::<F>(self.response, aimed[0], aimed[1], rate);
         let filter = Filter::new(self.map.channels(), initial, Samples::new(GRID));
-        let declaration = Declaration::builder()
-            .latency(filter.latency())
-            .audio_input(self.map)
-            .audio_input(ChannelMap::MONO)
-            .audio_input(ChannelMap::MONO)
-            .audio_output(self.map)
-            .build()?;
-        let [signal, cutoff_in, resonance_in] = declaration.audio_inputs().indices()?;
-        let [out] = declaration.audio_outputs().indices()?;
+        ports.set_latency(filter.latency());
         let processor = SvfProcessor {
             response: self.response,
-            cutoff: self.cutoff.clone(),
-            resonance: self.resonance.clone(),
             rate,
             filter,
-            ring: RingOut::new(Tail::Unknown),
-            resumed: false,
+            aimed: Aimed::new(aimed),
+            idle: Idle::new(Tail::Unknown),
             signal,
-            cutoff_in,
-            resonance_in,
+            cutoff,
+            resonance,
             out,
         };
-        Ok((declaration, Box::new(processor)))
+        Ok((ports, Box::new(processor)))
     }
 }
 
-struct SvfProcessor<F: Float + Lerp> {
+struct SvfProcessor<F: Float> {
     response: Response,
-    cutoff: Param<Hz>,
-    resonance: Param<Q>,
     rate: SampleRate,
     filter: Filter<SvfCoefficients<F>>,
-    ring: RingOut,
-    /// Whether the last call reported idle, so this one may be the first after a skip.
-    resumed: bool,
+    aimed: Aimed<2>,
+    idle: Idle,
     signal: AudioInput,
-    cutoff_in: AudioInput,
-    resonance_in: AudioInput,
+    cutoff: Control<Hz>,
+    resonance: Control<Q>,
     out: AudioOutput,
 }
 
-impl<F: Float + Lerp> SvfProcessor<F> {
-    /// Aims the filter at the cells moved by `cutoff_offset` octaves and `resonance_offset`.
-    fn aim(&mut self, cutoff: f64, resonance: f64, cutoff_offset: f64, resonance_offset: f64) {
-        let cutoff = Offset::Octaves.apply(cutoff, cutoff_offset);
-        let resonance = Offset::Linear.apply(resonance, resonance_offset);
-        let design = design::<F>(
-            self.response,
-            clamp_cutoff(cutoff, self.rate),
-            clamp_resonance(resonance),
-            self.rate,
-        );
-        if let Ok(design) = design {
-            self.filter.retarget(design);
-        }
-    }
-
-    /// Filters the frames `range` of `input` into `output`; silence if the filter refuses them.
-    fn filter(
-        &mut self,
-        input: &Planes<'_, F>,
-        output: &mut PlanesMut<'_, F>,
-        range: Range<usize>,
-    ) {
-        let done = match Block::new(input.slice(range.clone()), output.slice_mut(range.clone())) {
-            Ok(mut block) => self.filter.process(&mut block).is_ok(),
-            Err(_) => false,
-        };
-        if !done {
-            output.slice_mut(range).silence();
-        }
-    }
-}
-
-impl<F: Float + Lerp> Processor<F> for SvfProcessor<F> {
+impl<F: Float> Processor<F> for SvfProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
-        let frames = io.block_frames();
-        let signal_silent = io.audio_input_is_silent(self.signal);
-        let controls_silent =
-            io.audio_input_is_silent(self.cutoff_in) && io.audio_input_is_silent(self.resonance_in);
-        let (cutoff, resonance) = (self.cutoff.load().get(), self.resonance.load().get());
-        let resumed = core::mem::take(&mut self.resumed);
+        let resumed = self.idle.resumed();
+        let (first, frames) = (io.output_frame(), io.block_frames());
+        let quiet;
         {
             let (inputs, mut outputs) = io.audio();
+            quiet = inputs.is_silent(self.signal)
+                && self.cutoff.is_silent(&inputs)
+                && self.resonance.is_silent(&inputs);
             let input = inputs.get(self.signal);
             let mut output = outputs.get_mut(self.out);
-            if controls_silent {
-                self.aim(cutoff, resonance, 0.0, 0.0);
-                if resumed {
-                    self.filter.jump_to_target();
-                }
-                self.filter(&input, &mut output, 0..frames.get());
-            } else {
-                let cutoff_in = inputs.get(self.cutoff_in);
-                let resonance_in = inputs.get(self.resonance_in);
-                for start in (0..frames.get()).step_by(GRID) {
-                    self.aim(
-                        cutoff,
-                        resonance,
-                        cutoff_in.plane(0)[start].into(),
-                        resonance_in.plane(0)[start].into(),
-                    );
-                    if resumed && start == 0 {
+            for cell in Grid::new(GRID).cells(first, frames) {
+                let start = cell.range.start;
+                let first_after_skip = resumed && start == 0;
+                if cell.on_grid || first_after_skip {
+                    let values = [
+                        self.cutoff.at(&inputs, start),
+                        self.resonance.at(&inputs, start),
+                    ];
+                    if self.aimed.moved(values) {
+                        self.filter.retarget(design(
+                            self.response,
+                            values[0],
+                            values[1],
+                            self.rate,
+                        ));
+                    }
+                    if first_after_skip {
                         self.filter.jump_to_target();
                     }
-                    self.filter(&input, &mut output, start..(start + GRID).min(frames.get()));
                 }
+                run_range(&input, &mut output, cell.range, |block| {
+                    self.filter.process(block)
+                });
             }
         }
-        let quiet = signal_silent && controls_silent;
         if quiet {
-            self.ring.set_tail(self.filter.target().tail(IDLE_FLOOR));
+            self.idle.set_tail(self.filter.tail(Idle::FLOOR));
         }
-        if self.ring.after(quiet, frames) {
-            self.filter.reset();
-            self.resumed = true;
+        if self.idle.rest(quiet, frames, || self.filter.reset()) {
             io.report_idle();
         }
     }

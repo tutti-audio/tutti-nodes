@@ -19,9 +19,9 @@ std-only = true
 workspace = true
 
 [dependencies]
-# `Offset`: how a control input moves the cutoff and the resonance.
+# `Control`, `Grid`, `Aimed` and `Offset`: the two controls, where they are read and when the design is made.
 tutti-nodes-control.workspace = true
-# `RingOut`: when the filter has rung out and may report idle.
+# `Idle`: when the filter has rung out and may report idle.
 tutti-nodes-idle.workspace = true
 # `Node`, `Processor`, `Declaration` and `Io`.
 tutti-graph-node.workspace = true
@@ -33,8 +33,6 @@ tutti-param.workspace = true
 tutti-buffers.workspace = true
 # `Filter` and the state-variable design it applies.
 tutti-dsp-section.workspace = true
-# `Lerp`, which a section's sample type must implement to be ramped.
-tutti-dsp-interpolation.workspace = true
 
 [dev-dependencies]
 # The checks every node passes.

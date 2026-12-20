@@ -2,7 +2,6 @@
 
 use std::f64::consts::TAU;
 use tutti_buffers::{ChannelMap, Float};
-use tutti_dsp_interpolation::Lerp;
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::{Instance, Shape, Source, Step, render, render_honouring_idle};
 use tutti_nodes_filter::{Response, Svf, SvfControls};
@@ -27,7 +26,7 @@ pub(crate) const RESPONSES: [Response; 6] = [
 ];
 
 /// A mono filter and its cells.
-pub(crate) fn filter<F: Float + Lerp>(
+pub(crate) fn filter<F: Float>(
     response: Response,
     cutoff: f64,
     resonance: f64,
@@ -46,7 +45,7 @@ pub(crate) fn script(blocks: usize, block: usize, signal: Source, control: Sourc
 }
 
 /// The output of a mono filter over `script`, as one sequence of samples.
-pub(crate) fn samples<F: Float + Lerp>(node: Svf<F>, script: &[Step]) -> Vec<f64> {
+pub(crate) fn samples<F: Float>(node: Svf<F>, script: &[Step]) -> Vec<f64> {
     render(Instance::new(node), SHAPE, RenderConfig::default(), script)
         .into_iter()
         .flatten()
@@ -55,7 +54,7 @@ pub(crate) fn samples<F: Float + Lerp>(node: Svf<F>, script: &[Step]) -> Vec<f64
 
 /// The output of a mono filter over `script`, called as the renderer calls a node whose control
 /// inputs are unwired: they are flagged silent, so the filter retargets once per block.
-pub(crate) fn samples_unwired<F: Float + Lerp>(node: Svf<F>, script: &[Step]) -> Vec<f64> {
+pub(crate) fn samples_unwired<F: Float>(node: Svf<F>, script: &[Step]) -> Vec<f64> {
     render_honouring_idle(Instance::new(node), SHAPE, RenderConfig::default(), script)
         .blocks
         .into_iter()

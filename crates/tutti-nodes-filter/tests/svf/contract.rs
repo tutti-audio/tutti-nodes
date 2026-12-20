@@ -2,19 +2,18 @@
 
 use crate::support::{RESPONSES, SHAPE};
 use tutti_buffers::{ChannelMap, Float};
-use tutti_dsp_interpolation::Lerp;
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::{
-    Instance, Source, Step, idle_is_honest, impulse_arrives_at_latency,
-    non_finite_input_does_not_latch, process_does_not_allocate, silent_control_equals_cell,
-    writes_every_output_sample,
+    Instance, Source, Step, f32_agrees_with_f64, idle_is_honest, impulse_arrives_at_latency,
+    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
+    silent_control_equals_cell, writes_every_output_sample,
 };
 use tutti_nodes_filter::{Response, Svf};
 use tutti_units::{Hz, Q};
 
 /// A filter whose cutoff moves to a new value before every block, so a check also covers a cell
 /// that changes, in blocks where the control inputs are silent and where they are not.
-fn moving<F: Float + Lerp>(map: ChannelMap, response: Response) -> Instance<F> {
+fn moving<F: Float>(map: ChannelMap, response: Response) -> Instance<F> {
     let (node, controls) = Svf::<F>::new(map, response, Hz::new(1_000.0), Q::BUTTERWORTH);
     Instance::new(node).with_tweak(move |block| {
         controls
@@ -26,7 +25,7 @@ fn moving<F: Float + Lerp>(map: ChannelMap, response: Response) -> Instance<F> {
     })
 }
 
-fn every_check<F: Float + Lerp>(map: ChannelMap) {
+fn every_check<F: Float>(map: ChannelMap) {
     let config = RenderConfig::default();
     for response in RESPONSES {
         let make = || moving::<F>(map, response);
@@ -34,6 +33,7 @@ fn every_check<F: Float + Lerp>(map: ChannelMap) {
         non_finite_input_does_not_latch(make, SHAPE, config);
         impulse_arrives_at_latency(make, SHAPE, config);
         silent_control_equals_cell(make, SHAPE, config);
+        output_does_not_depend_on_the_cut(make, SHAPE, config);
         process_does_not_allocate(make, SHAPE, config);
     }
 }
@@ -58,6 +58,25 @@ fn every_response_passes_the_checks_at_f64_stereo() {
     every_check::<f64>(ChannelMap::STEREO);
 }
 
+/// The bound on the difference of the f32 and f64 output of a filter fed noise of amplitude 0.5
+/// while its cells move, for a Q of at most 2.5 and a cutoff of at most 3.5 kHz: a few units in
+/// the last place of an f32 at an output of a few units.
+const WIDTH_BOUND: f64 = 1e-5;
+
+#[test]
+fn the_two_widths_play_the_same_stream_for_every_response() {
+    let config = RenderConfig::default();
+    for response in RESPONSES {
+        f32_agrees_with_f64(
+            || moving::<f32>(ChannelMap::STEREO, response),
+            || moving::<f64>(ChannelMap::STEREO, response),
+            SHAPE,
+            config,
+            WIDTH_BOUND,
+        );
+    }
+}
+
 #[test]
 fn the_checks_hold_in_blocks_of_one_frame_and_at_the_largest_block() {
     use tutti_buffers::MaxBlock;
@@ -73,6 +92,7 @@ fn the_checks_hold_in_blocks_of_one_frame_and_at_the_largest_block() {
         writes_every_output_sample(make, SHAPE, config);
         non_finite_input_does_not_latch(make, SHAPE, config);
         silent_control_equals_cell(make, SHAPE, config);
+        output_does_not_depend_on_the_cut(make, SHAPE, config);
     }
 }
 

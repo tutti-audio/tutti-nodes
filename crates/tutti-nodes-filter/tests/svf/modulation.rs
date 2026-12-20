@@ -6,9 +6,7 @@ use tutti_buffers::{Block, ChannelCount, Planes, PlanesMut};
 use tutti_dsp_section::{Filter, Svf as Design, SvfCoefficients};
 use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_contract::{Source, Step};
-use tutti_nodes_filter::{
-    MAX_CUTOFF_OF_RATE, MAX_RESONANCE, MIN_CUTOFF, MIN_RESONANCE, Response, Svf,
-};
+use tutti_nodes_filter::{Response, Svf};
 use tutti_units::{Hz, Q, SampleRate, Samples};
 
 const BUTTERWORTH: f64 = std::f64::consts::FRAC_1_SQRT_2;
@@ -133,7 +131,7 @@ fn a_resonance_below_the_lowest_reads_as_the_lowest() {
     );
     near(
         amplitude(&out, cycles, 4_800),
-        MIN_RESONANCE,
+        Design::<f64>::MIN_Q.get(),
         1e-6,
         "gain at the cutoff",
     );
@@ -153,7 +151,7 @@ fn a_resonance_above_the_highest_reads_as_the_highest() {
         blocks,
     );
     near(
-        amplitude(&out, cycles, 4_800) / MAX_RESONANCE,
+        amplitude(&out, cycles, 4_800) / Design::<f64>::MAX_Q.get(),
         1.0,
         1e-3,
         "gain at the cutoff over the highest resonance",
@@ -162,20 +160,27 @@ fn a_resonance_above_the_highest_reads_as_the_highest() {
 
 #[test]
 fn a_cutoff_below_the_lowest_reads_as_the_lowest() {
-    let cycles = MIN_CUTOFF / RATE;
-    let out = modulated(
-        1_000.0,
-        BUTTERWORTH,
-        Source::Constant(-20.0),
-        Source::Silence,
-        Source::Sine(cycles),
-        48,
-    );
-    near(
-        amplitude(&out, cycles, 4_800),
-        BUTTERWORTH,
-        1e-6,
-        "gain at the lowest cutoff",
+    // The lowest cutoff is the dsp design's, 1 Hz at every rate: a period of 48 000 frames, too
+    // long to measure a gain at, so the figure is that a cell at the lowest moved 20 octaves down
+    // plays the bits of the cell alone.
+    let lowest = Design::<f64>::cutoff_range(SampleRate::HZ_48000)
+        .start()
+        .get();
+    assert_eq!(lowest, 1.0);
+    let play = |input: Source| {
+        modulated(
+            lowest,
+            BUTTERWORTH,
+            input,
+            Source::Silence,
+            Source::Noise(0.5),
+            8,
+        )
+    };
+    let (moved, alone) = (play(Source::Constant(-20.0)), play(Source::Silence));
+    assert_eq!(
+        moved.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+        alone.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
     );
 }
 
@@ -192,7 +197,7 @@ fn a_cutoff_above_the_highest_reads_as_the_highest_not_as_the_last_design_that_w
         Source::Sine(cycles),
         48,
     );
-    let top = MAX_CUTOFF_OF_RATE * RATE;
+    let top = Design::<f64>::MAX_CUTOFF_OF_RATE * RATE;
     let warp =
         (std::f64::consts::PI * 10_000.0 / RATE).tan() / (std::f64::consts::PI * top / RATE).tan();
     let want = 1.0 / ((1.0 - warp * warp).powi(2) + (warp / BUTTERWORTH).powi(2)).sqrt();
@@ -289,7 +294,7 @@ fn the_ports_are_the_signal_then_the_cutoff_input_then_the_resonance_input() {
         .map(|(_, map)| *map)
         .collect();
     assert_eq!(outputs, [ChannelMap::STEREO]);
-    assert!(declaration.audio_in_place().is_empty());
+    assert!(declaration.audio_in_places().is_empty());
     assert_eq!(
         SHAPE.signals + SHAPE.controls,
         declaration.audio_inputs().len()
@@ -323,4 +328,24 @@ fn a_write_to_the_cutoff_cell_after_prepare_moves_the_response_from_the_next_blo
         1e-6,
         "gain at 2 kHz",
     );
+}
+
+#[test]
+fn a_modulated_output_is_the_same_bits_whatever_the_blocks_are_cut_at() {
+    let play = |block: usize| {
+        let (node, _) = filter::<f64>(Response::LowPass, 1_000.0, BUTTERWORTH);
+        let step = Step::new(block, Source::Noise(0.5), Source::Noise(0.3));
+        samples(node, &vec![step; 6_400 / block])
+    };
+    let whole = play(128);
+    for block in [64, 100, 160, 320] {
+        let cut = play(block);
+        assert!(
+            whole
+                .iter()
+                .zip(&cut)
+                .all(|(a, b)| a.to_bits() == b.to_bits()),
+            "blocks of {block} frames"
+        );
+    }
 }
