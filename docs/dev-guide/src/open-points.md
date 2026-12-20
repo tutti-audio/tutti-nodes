@@ -38,10 +38,25 @@ a node; each is a change to the crate named.
   input moves at the dsp's slew and not at audio rate.
 - **`Sweep::vibrato` has no clamped form.** It refuses a swing or a rate of zero, so the vibrato's controls stop at 0.001 cents
   and 0.5 Hz instead of at zero, and the node keeps the previous sweep when the dsp refuses (which its ranges rule out).
-- **The clamped constructors are missing for the other dynamics.** `Svf`, `CompressorCurve`, `Dynamics::retarget_clamped`
-  and `clamped_ballistics` have them, so the filter and the compressor carry no error branch; `Gate`, `Leveller` and
-  `Limiter` still return a `Result` from their controls, and a node over them would carry the branch (or a refusal that
-  keeps the last design) until they have a clamped form too.
+- **`EnvelopeFilter` and `Multiband` have no clamped form.** Every other dynamics runner has `retarget_clamped` and a clamped
+  curve; `EnvelopeFilter::retarget` and `Multiband::retarget` return a `Result`, and `CrossoverDesign::new` refuses splits that do
+  not increase or reach Nyquist. The nodes keep every value in the range the dsp accepts (`Svf::cutoff_range`, `MIN_Q`,
+  `MAX_Q`, the depth's `MAX_DEPTH`, the band controls clamped by `CompressorCurve::clamped` and `clamped_ballistics`), and keep
+  the previous controls (the envelope filter) or the previous splits (the multiband) when the dsp still refuses; splits an app
+  writes out of order therefore do nothing.
+- **`Multiband::tail` is too dear for a block.** It runs the crossover's filter over the ring-out of every band (up to a second
+  a band, as `Crossover::tail` says), so the node never reports idle. A tail from the poles of the sections (a closed form of
+  their spectral radius) on `CrossoverDesign` would let it report.
+- **`Dynamics::reset` and the runners' resets clear the gain to 0 dB.** A gain that rests elsewhere while the key is silent (an
+  upward compressor or an upward band that lifts the level of silence, a leveller that cut the programme and a gate whose
+  threshold is the level of silence) cannot be cleared to its rest, so those nodes never report idle (N27). A reset to the gain a
+  silent key asks for, or a way to say it, would let them.
+- **`Limiter` has no side-chain key and `Leveller`, `TransientShaper` and `EnvelopeFilter` measure their own input.** The nodes
+  declare no key port for them because the runners take none; a key for the limiter would need `Limiter::process` to take one.
+- **The dynamics runners' key filter is left off.** `KeyFilter` is a field of `DynamicsControls`, `GateControls` and
+  the dynamic equalizer's band-pass, and the nodes leave it at `Off` (the band-pass of the dynamic equalizer is the runner's
+  own): a node control for a high-pass on the key would be a control of an enum's variant and an `Hz`, which `Control`
+  does not carry.
 - **A per-sample cutoff has no ready runner.** `SvfCoefficients::tick` with a state of the caller's own is the documented
   path, but the `Filter` owns its states privately, so a node that wants per-sample control has to give up the filter's NaN
   reset and ramp, and rewrite them.

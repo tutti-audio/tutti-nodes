@@ -1,25 +1,49 @@
 # tutti-nodes-dynamics
 
-Dynamics nodes for the tutti graph.
+Dynamics nodes for the tutti graph, each an adapter over a runner of `tutti-dsp-dynamics`.
 
-`Compressor<F>` is the feed-forward compressor of `tutti-dsp-dynamics` as a node, of a width (a `ChannelMap`) and a key chosen when it is built: the signal itself (`Key::Own`), or a side-chain (`Key::SideChain`), a second audio input of the signal's map that only a side-chain compressor declares. Its five controls are the threshold (`Param<Db>`), the ratio (`Param<CompressionRatio>`), the attack and the release (`Param<Seconds>`) and the makeup (`Param<Db>`). Each is a cell the app writes through `CompressorControls` and a mono control input that the node always declares; the value on the input is added to the cell as an offset (decibels for the threshold and the makeup, octaves for the ratio and the times, as `tutti-nodes-control` defines), and an unwired input adds nothing.
+| Node | What it is | Key |
+|---|---|---|
+| `Compressor` | The feed-forward compressor: threshold, ratio, attack, release, makeup. | own or side-chain |
+| `Gate` | A noise gate: threshold, attack, release, hold, range. | own or side-chain |
+| `Expander` | A downward expander: the gate's controls and a ratio. | own or side-chain |
+| `UpwardCompressor`, `UpwardExpander` | Lift the levels under (or over) a threshold: threshold, ratio, attack, release, makeup, range. | own or side-chain |
+| `Limiter` | A lookahead limiter, sample-peak or true-peak: threshold, ceiling, release. The lookahead is its latency. | the signal |
+| `Brickwall` | A hard clip at a ceiling. | the signal |
+| `TransientShaper` | A gain from a fast and a slow envelope: attack and sustain amounts. | the signal |
+| `Leveller` | A gain to a target short-term loudness: target, boost, cut, gate, attack, release. | the signal |
+| `DynamicEq` | A bell whose gain follows the level of its band, downward or upward: centre, quality, threshold, ratio, attack, release, range. | own or side-chain |
+| `Multiband` | A compressor for each band of a Linkwitz-Riley crossover: the splits, and for each band threshold, ratio, attack, release, makeup. | the band |
+| `EnvelopeFilter` | A low-pass, band-pass or high-pass whose cutoff follows the level: base, depth, quality, attack, release. | the signal |
 
-The ports are, in this order: the signal input, the key input (with a side-chain only), the five control inputs, and the signal output.
+Each control is a cell the app writes through the node's controls struct (`GateControls`, `LimiterControls`, and so on) and a mono
+control input that the node always declares. The value on the input is added to the cell as an offset (decibels for a threshold,
+a makeup, a range or a ceiling, octaves for a ratio, a time or a frequency, as `tutti-nodes-control` defines), and an unwired input
+adds nothing. A node whose key is `Key::SideChain` declares a second audio input of the signal's map, after the signal's, that
+only a side-chain node has; a key with nothing on it is silence.
+
+The ports of every node are, in this order: the signal input, the key input (with a side-chain only), the control inputs in the
+order the controls struct lists them, and the signal output. The documentation of each type gives them, with the units and ranges
+of the controls, the latency and when the node reports idle.
 
 ```rust
 use tutti_buffers::ChannelMap;
 use tutti_graph_node::{Node, RenderConfig};
-use tutti_nodes_dynamics::{Compressor, Key};
+use tutti_nodes_dynamics::{Gate, Key};
 use tutti_units::Db;
 
-let (mut compressor, controls) = Compressor::<f32>::new(ChannelMap::STEREO, Key::Own);
-controls.threshold.store(Db::new(-24.0));
+let (mut gate, controls) = Gate::<f32>::new(ChannelMap::STEREO, Key::SideChain);
+controls.threshold.store(Db::new(-35.0));
 
-let (declaration, _processor) = compressor.prepare(&RenderConfig::default())?;
-assert_eq!(declaration.audio_inputs().len(), 6);
+let (declaration, _processor) = gate.prepare(&RenderConfig::default())?;
+assert_eq!(declaration.audio_inputs().len(), 7);
 # Ok::<(), tutti_graph_node::PrepareError>(())
 ```
 
-The threshold is read at every frame while its control input has sound, and the other controls every 16 frames from frame 0 of the graph's outputs, so the output is the same bits whatever the renderer's block length. The node reports idle once the signal, the key and every control input have been silent for the dsp processor's tail, which the dsp type answers (`Dynamics::tail`).
+The thresholds and ceilings are read at every frame where the runner takes them per frame, and the other controls every 16
+frames from frame 0 of the graph's outputs, so the output is the same bits whatever the renderer's block length. A node reports
+idle once its inputs have been silent for the runner's tail (`tail(Idle::FLOOR)`) and clears the runner's state in that call, except
+where a gain rests away from 0 dB or the tail costs too much to ask for: the upward nodes that lift silence, a leveller whose gain is
+cut and the multiband never report.
 
-The crate adapts an algorithm to the node interface and holds no algorithm of its own.
+The crate adapts algorithms to the node interface and holds no algorithm of its own.

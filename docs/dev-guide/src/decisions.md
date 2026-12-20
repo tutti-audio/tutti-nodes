@@ -72,3 +72,28 @@ Where the owner was silent, the plainest option was taken: the control range is 
 block's first frame, as in a silent and an unmarked input alike) and its lowest value is `Db::FLOOR`, so that a silent key is
 never under the threshold and the tail stays the figure `Dynamics::tail` gives; the filter keeps separate input and output
 ports and does not move to `Filter::process_in_place`.
+
+## 2026-12-21: the dynamics family
+
+The family took the plainest option where the owner was silent.
+
+- **A gate and an expander are two types over one private core, as are the upward compressor and the upward expander's curve.**
+  The expander has the ratio control and the gate none (the dsp's `ratio: None` is the full gate), so the expander's control
+  input is declared only for the expander. The two upward nodes differ in the dsp curve and not in a control, so they share one
+  cell struct (`UpwardControls`) and one private processor over the curve.
+- **A construction-time setting is an enum or a value of the runner's own type.** The limiter takes a `Lookahead` and a
+  `Detection` (sample peak or true peak: the true-peak detector oversamples four times and may add latency, which the node
+  declares), the transient shaper a `TransientTimes`, the dynamic equalizer a `DynamicMode`, the envelope filter a
+  `FilterResponse`, the multiband the splits it starts at (which fix the number of bands). The dsp types are re-exported
+  because the public API exposes them.
+- **The knee is hard and the key is not filtered.** The compressor's choice is kept: `DynamicsControls::key_filter` stays `Off`
+  and the knee 0 dB, so each node has the controls an app moves most, and the dynamic equalizer's band-pass on its key is the
+  runner's own.
+- **The thresholds and ceilings are read at every frame and the rest on the grid.** The gate's, the upward nodes', the limiter's
+  (threshold and ceiling), the brickwall's ceiling and each multiband band's threshold take a per-frame signal of the runner;
+  everything else is aimed every 16 frames.
+- **The multiband has no bypass or solo.** A band's ratio of 1 and makeup of 0 dB leave it alone, and the bypass and the solo are
+  booleans a cell of this repository's units does not carry; the session's composition of gain nodes does the muting.
+- **The leveller reports idle only at 0 dB and the multiband never.** See N27 and N28.
+- **The contract's step names up to 35 control inputs,** the controls of a multiband compressor of six bands (five splits and
+  five controls for each band).

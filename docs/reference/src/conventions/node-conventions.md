@@ -86,7 +86,7 @@ the silent frames against a `Tail` and says when. With `Tail::None` the first si
 or `Tail::Unknown` the node never reports. The tail shall be the dsp type's own answer to the floor `Idle::FLOOR` (120 dB
 down, below what an `f32` sample resolves): `Filter::tail` for the filter and `Dynamics::tail` for the compressor, asked
 again each silent block because the tail follows the design the controls aim at. A node shall not estimate the tail from a
-time constant of its own.
+time constant of its own. The two exceptions are N27 and N28.
 
 *Test* (`tutti-nodes-idle`): `a_tail_of_100_frames_is_rung_out_on_the_second_silent_block_of_64`; `a_tail_is_rung_out_at_exactly_its_length`;
 `a_block_with_sound_starts_the_count_again`; `no_tail_is_rung_out_on_the_first_silent_block_and_not_on_a_block_with_sound`;
@@ -145,7 +145,8 @@ impulse's frame plus the latency. The filter's runner has none. A node whose eff
 is exempt from the contract's impulse check (N21).
 
 *Test* (`tutti-nodes-contract`): `impulse_arrives_at_latency`; `a_delay_that_is_not_declared_is_caught`; `a_latency_that_is_not_delivered_is_caught`;
-(`tutti-nodes-filter`): `every_response_passes_the_checks_at_f32_mono`; (`tutti-nodes-gain`): `the_fade_passes_the_checks_at_f32_mono`.
+(`tutti-nodes-filter`): `every_response_passes_the_checks_at_f32_mono`; (`tutti-nodes-gain`): `the_fade_passes_the_checks_at_f32_mono`;
+(`tutti-nodes-dynamics`): `the_declared_latency_is_the_lookahead_and_the_signal_arrives_that_late`; `a_true_peak_limiter_declares_at_least_the_lookahead`.
 
 <a id="n13"></a>**N13.** A node shall be a `Node<F>` for every graph float `F`, and its `f32` and `f64` outputs shall agree
 to a few units in the last place of an `f32`: 1e-6 for the filter and the oscillator at the amplitudes the tests use, and the
@@ -201,11 +202,12 @@ leaves a target it already has as it is; the steady path is therefore a saving a
 <a id="n17"></a>**N17.** A node whose processing reads a key signal shall choose the key's kind when it is built, as a value
 of an enum (`tutti_nodes_dynamics::Key`): `Key::Own` measures the signal and declares no second port, `Key::SideChain` declares
 a second audio input of the signal's map and measures that. A key with nothing on it is silence, which a compressor leaves
-alone; it does not fall back to the signal. The node is idle only while its key is silent too (N7).
+alone, a gate closes on and an upward compressor lifts; it does not fall back to the signal. The node is idle only while its key is silent too (N7).
 
 *Test* (`tutti-nodes-dynamics`): `an_own_key_has_no_second_port_and_a_side_chain_has_one`; `a_loud_key_cuts_a_quiet_signal_by_the_level_of_the_key`;
 `a_quiet_key_leaves_a_loud_signal_alone`; `a_silent_key_cuts_nothing_whatever_the_signal`; `a_stereo_compressor_declares_a_stereo_key_and_mono_control_inputs`;
-`a_compressor_never_reports_idle_while_its_key_has_sound`.
+`a_compressor_never_reports_idle_while_its_key_has_sound`; `a_loud_key_opens_a_quiet_signal_and_a_silent_key_closes_a_loud_one`;
+`a_silent_key_is_lifted_by_the_range_in_an_upward_compressor_and_by_nothing_in_an_expander`; `the_key_decides_the_cut_and_the_signal_is_cut`.
 
 <a id="n18"></a>**N18.** A node that calls a runner on a stretch shall leave the stretch silent if the runner or the views refuse it
 (`tutti_nodes_control::run_range`), so that a refusal never leaves an unwritten sample. The declaration rules a refusal out, so
@@ -303,5 +305,60 @@ stage shall have the impulse response of `(c + z^-1) / (1 + c (1 - f) z^-1 - f z
 `a_chain_of_two_stages_has_its_one_notch_at_the_break_frequency`;
 `the_feedback_makes_the_impulse_response_of_the_chain_over_its_loop`;
 `the_second_channel_of_a_quarter_cycle_spread_is_a_quarter_cycle_ahead`.
+
+## 1.9 Dynamics
+
+<a id="n27"></a>**N27.** A node shall report idle only where clearing its runner is what the silence would have done. The dsp
+runners clear to a gain of 0 dB, so a node whose gain rests elsewhere while its key is silent shall not report: an upward
+compressor or an upward band whose curve lifts the level of silence (a threshold over `Db::FLOOR`, a ratio over 1 and a range
+over 0 dB) rests at the lift; a gate whose threshold is at `Db::FLOOR` opens on silence; a leveller keeps the cut a programme
+asked for through the silence that follows, because silence is under every gate, and so reports only at 0 dB. A node of this
+kind reports once its curve leaves silence alone, and says in its documentation when it does not.
+
+*Test* (`tutti-nodes-dynamics`): `an_upward_compressor_that_lifts_silence_never_reports_idle`;
+`an_upward_compressor_that_leaves_silence_alone_is_skipped`; `an_upward_band_that_lifts_silence_never_reports_idle`;
+`an_upward_band_that_leaves_silence_alone_is_skipped`; `a_gate_at_the_level_of_silence_never_reports_idle`;
+`a_leveller_that_cut_the_programme_never_reports_idle`;
+`a_leveller_whose_range_is_zero_is_skipped_once_its_window_has_emptied`.
+
+<a id="n28"></a>**N28.** A node shall not ask the dsp for a tail whose cost it cannot bound by a block. The tail of a multiband
+compressor runs its crossover's filter over the ring-out of every band, up to a second of work for each, so the node never reports idle
+and says so.
+
+*Test* (`tutti-nodes-dynamics`): `the_multiband_never_reports_idle`.
+
+<a id="n29"></a>**N29.** The figures of the dynamics nodes shall be the static curves of their runners at a stated level, in the
+analytic form: the gain of a closed gate is its range; the gain of an expander `ratio - 1` dB for each dB under the threshold,
+down to the range; the lift of an upward compressor `1 - 1/ratio` dB for each dB under the threshold and that of an upward
+expander `ratio - 1` dB for each dB over it, each up to the range; a limiter's output is never over its ceiling, and a level under
+its threshold is moved by `ceiling - threshold`; a brickwall's output is the ceiling exactly where the input is over it and
+the input bit for bit where it is under; a transient shaper's gain is `attack * (1 - s / f)` dB while the fast envelope `f` is over
+the slow one `s` and `sustain * (1 - f / s)` dB while it is under; a leveller moves a sine of amplitude 1 at 1 kHz, whose
+loudness is `-3.0103` LKFS, to `10^((target + 3.0103) / 20)` within its boost and cut, and its gain follows the time of its
+attack or release from the first reading; a dynamic equalizer band cuts or lifts its centre by `1 - 1/ratio` dB for each dB of
+the band's level over or under the threshold, within the range; a multiband compressor's band is the compressor curve on the signal of
+its band alone; an envelope filter's gain at the cutoff its level sets is that of its response there. The limiter's lookahead is
+processing latency and is declared (N12).
+
+*Test* (`tutti-nodes-dynamics`): `a_key_under_the_threshold_closes_the_gate_to_its_range`;
+`a_key_over_the_threshold_opens_the_gate_to_unity`; `the_gate_stays_open_for_the_hold_after_the_key_falls`;
+`the_expander_turns_a_level_under_the_threshold_down_by_ratio_less_one_per_db`; `the_expander_stops_at_its_range`;
+`a_level_under_the_threshold_is_lifted_by_the_depth_under_it_times_one_less_the_inverse_ratio`;
+`the_upward_compressor_lifts_by_no_more_than_the_range`;
+`a_level_over_the_threshold_is_lifted_by_the_height_over_it_times_ratio_less_one`; `the_upward_expander_lifts_by_no_more_than_the_range`;
+`no_output_sample_is_over_the_ceiling_for_noise_twelve_db_over_full_scale`; `a_level_over_the_threshold_comes_out_at_the_ceiling`;
+`a_level_under_the_threshold_is_moved_by_the_drive`; `the_gain_recovers_over_the_release_time_constant_after_the_peak`;
+`a_true_peak_limiter_limits_the_reconstructed_peak_a_sample_peak_limiter_leaves_over`;
+`a_sample_over_the_ceiling_comes_out_at_it_and_one_under_it_is_untouched`;
+`the_onset_of_a_constant_is_lifted_by_the_attack_times_one_less_the_ratio_of_the_envelopes`;
+`the_decay_of_a_fall_is_moved_by_the_sustain_times_one_less_the_ratio_of_the_envelopes`;
+`a_programme_is_levelled_to_the_target_loudness`; `a_programme_under_the_target_is_boosted_to_it`; `the_cut_is_limited_to_max_cut`;
+`the_boost_is_limited_to_max_boost`; `a_programme_under_the_gate_is_not_boosted`;
+`the_gain_falls_with_the_attack_time_constant_from_the_first_reading`; `the_gain_rises_with_the_release_time_constant`;
+`a_band_level_over_the_threshold_cuts_the_centre_by_the_height_over_it_times_one_less_the_inverse_ratio`;
+`an_upward_band_under_the_threshold_is_lifted_by_the_depth_under_it_times_one_less_the_inverse_ratio`;
+`the_cut_stops_at_the_range`; `the_low_band_compresses_a_constant_by_the_static_curve`; `a_makeup_moves_only_its_own_band`;
+`bands_with_no_reduction_and_no_makeup_sum_to_an_all_pass`; `a_fixed_cutoff_has_the_gain_of_its_response_at_the_cutoff`;
+`a_full_scale_level_moves_the_cutoff_by_the_depth`.
 
 [R13 and R17 of the graph reference]: https://github.com/tutti-audio/tutti-graph/blob/main/docs/reference/src/requirements/nodes-wires.md
