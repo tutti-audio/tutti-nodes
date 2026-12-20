@@ -3,8 +3,9 @@
 use crate::probe::{Fault, SHAPE, instance};
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::{
-    Source, Step, idle_is_honest, impulse_arrives_at_latency, non_finite_input_does_not_latch,
-    silent_control_equals_cell, writes_every_output_sample,
+    Source, Step, f32_agrees_with_f64, idle_is_honest, impulse_arrives_at_latency,
+    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, silent_control_equals_cell,
+    writes_every_output_sample,
 };
 
 #[test]
@@ -91,5 +92,27 @@ fn an_infinity_is_delivered_to_the_node_as_an_infinity_at_f64() {
         || instance::<f64>(Fault::PanicsOnInfinity),
         SHAPE,
         RenderConfig::default(),
+    );
+}
+
+#[test]
+#[should_panic(expected = "cut into blocks of 1 frames")]
+fn an_output_that_depends_on_where_the_stream_is_cut_is_caught() {
+    output_does_not_depend_on_the_cut(
+        || instance::<f64>(Fault::DependsOnTheCut),
+        SHAPE,
+        RenderConfig::default(),
+    );
+}
+
+#[test]
+#[should_panic(expected = "f32 gives")]
+fn a_node_whose_f32_output_strays_from_its_f64_output_is_caught() {
+    f32_agrees_with_f64(
+        || instance::<f32>(Fault::CoarseAtF32),
+        || instance::<f64>(Fault::CoarseAtF32),
+        SHAPE,
+        RenderConfig::default(),
+        1e-6,
     );
 }

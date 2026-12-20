@@ -46,7 +46,7 @@ pub struct Shape {
 /// What an input reads over a block.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Source {
-    /// Exact zeros, flagged silent where a driver flags.
+    /// Exact zeros, marked silent on the rig where a check marks.
     Silence,
     /// Noise in `-amplitude..amplitude`, the same for the same port, channel and frame.
     Noise(f64),
@@ -87,14 +87,19 @@ impl Source {
 pub struct Step {
     /// The frames of the block.
     pub frames: usize,
-    /// What every signal input reads.
-    pub signal: Source,
-    /// What each control input reads, in the order of the ports; a node has at most four.
+    /// What each signal input reads, in the order of the ports; a node has at most
+    /// [`MAX_SIGNALS`].
+    pub signals: [Source; MAX_SIGNALS],
+    /// What each control input reads, in the order of the ports; a node has at most
+    /// [`MAX_CONTROLS`].
     pub controls: [Source; MAX_CONTROLS],
 }
 
-/// The most control inputs a step names.
-pub const MAX_CONTROLS: usize = 4;
+/// The most signal inputs a step names: the signal and the key of a side-chain compressor.
+pub const MAX_SIGNALS: usize = 2;
+
+/// The most control inputs a step names: the five of the compressor.
+pub const MAX_CONTROLS: usize = 5;
 
 impl Step {
     /// A block of `frames` frames with `signal` on every signal input and `control` on every
@@ -103,9 +108,16 @@ impl Step {
     pub const fn new(frames: usize, signal: Source, control: Source) -> Self {
         Self {
             frames,
-            signal,
+            signals: [signal; MAX_SIGNALS],
             controls: [control; MAX_CONTROLS],
         }
+    }
+
+    /// The same block with the signal input `index` (from 0) reading `source`.
+    #[must_use]
+    pub const fn with_signal(mut self, index: usize, source: Source) -> Self {
+        self.signals[index] = source;
+        self
     }
 
     /// The same block with the control input `index` (from 0) reading `source`.
@@ -150,10 +162,10 @@ impl Wiring {
     /// do not drive.
     pub(crate) fn of(declaration: &Declaration, shape: Shape) -> Self {
         assert!(
-            declaration.audio_in_place().is_empty()
+            declaration.audio_in_places().is_empty()
                 && declaration.event_inputs().is_empty()
                 && declaration.event_outputs().is_empty()
-                && declaration.event_in_place().is_empty(),
+                && declaration.event_in_places().is_empty(),
             "the contract drives audio inputs and outputs only",
         );
         let inputs: Vec<_> = declaration.audio_inputs().iter().collect();
@@ -166,6 +178,10 @@ impl Wiring {
             shape.controls,
         );
         let (signals, controls) = inputs.split_at(shape.signals);
+        assert!(
+            shape.signals <= MAX_SIGNALS,
+            "a step names at most {MAX_SIGNALS} signal inputs"
+        );
         assert!(
             shape.controls <= MAX_CONTROLS,
             "a step names at most {MAX_CONTROLS} control inputs"

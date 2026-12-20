@@ -37,6 +37,14 @@ pub(crate) enum Fault {
     /// `y = x` unless the control input is not flagged silent, then the output is `x` plus the
     /// control: an input of zeros moves nothing, so this one is honest.
     AddsTheControl,
+    /// `y = x` plus a little that grows with the frame's index in its block, so the output
+    /// depends on where the stream is cut.
+    DependsOnTheCut,
+    /// `y = x`, plus a little in `f32` only.
+    CoarseAtF32,
+    /// `y = x`, but a silent signal is answered by marking the output silent and writing nothing,
+    /// which the renderer reads as zeros.
+    MarksSilenceWithoutWriting,
 }
 
 pub(crate) struct Probe {
@@ -61,14 +69,11 @@ impl<F: Float> Node<F> for Probe {
         } else {
             Latency::ZERO
         };
-        let declaration = Declaration::builder()
-            .latency(latency)
-            .audio_input(ChannelMap::MONO)
-            .audio_input(ChannelMap::MONO)
-            .audio_output(ChannelMap::MONO)
-            .build()?;
-        let [signal, control] = declaration.audio_inputs().indices()?;
-        let [out] = declaration.audio_outputs().indices()?;
+        let mut ports = Declaration::new();
+        ports.set_latency(latency);
+        let signal = ports.audio_input(ChannelMap::MONO);
+        let control = ports.audio_input(ChannelMap::MONO);
+        let out = ports.audio_output(ChannelMap::MONO);
         let processor = ProbeProcessor {
             fault: self.fault,
             signal,
@@ -76,22 +81,24 @@ impl<F: Float> Node<F> for Probe {
             out,
             state: F::ZERO,
         };
-        Ok((declaration, Box::new(processor)))
+        Ok((ports, Box::new(processor)))
     }
 }
 
 impl<F: Float> Processor<F> for ProbeProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
-        let signal_silent = io.audio_input_is_silent(self.signal);
-        let control_silent = io.audio_input_is_silent(self.control);
+        let (signal_silent, control_silent);
         {
             let (inputs, mut outputs) = io.audio();
+            signal_silent = inputs.is_silent(self.signal);
+            control_silent = inputs.is_silent(self.control);
             let x = inputs.get(self.signal);
             let control = inputs.get(self.control);
             let mut y = outputs.get_mut(self.out);
             let frames = x.frames().get();
             let written = match self.fault {
                 Fault::LeavesTheLastFrameUnwritten => frames.saturating_sub(1),
+                Fault::MarksSilenceWithoutWriting if signal_silent => 0,
                 _ => frames,
             };
             for i in 0..written {
@@ -118,9 +125,14 @@ impl<F: Float> Processor<F> for ProbeProcessor<F> {
                     }
                     Fault::ReadsTheSilenceFlag if !control_silent => input + F::lit(1e-3),
                     Fault::AddsTheControl => input + control.plane(0)[i],
+                    Fault::DependsOnTheCut => input + F::from_design(1e-3 * i as f64),
+                    Fault::CoarseAtF32 if size_of::<F>() == 4 => input + F::lit(1e-3),
                     _ => input,
                 };
             }
+        }
+        if self.fault == Fault::MarksSilenceWithoutWriting && signal_silent {
+            io.silence_audio_output(self.out);
         }
         if matches!(self.fault, Fault::ReportsIdle | Fault::KeepsItsSumWhileIdle) && signal_silent {
             io.report_idle();

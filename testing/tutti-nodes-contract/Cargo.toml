@@ -14,7 +14,7 @@ workspace = true
 [dependencies]
 tutti-units.workspace = true
 tutti-buffers.workspace = true
-# `NodeRig`, which runs a node the way the renderer does, and the `Io` and `PortViews` it is built on.
+# `NodeRig`, which runs a node the way the renderer does.
 tutti-graph-node = { workspace = true, features = ["testing"] }
 # The renderer runs every node under it, so a check does too.
 flush-denormals.workspace = true

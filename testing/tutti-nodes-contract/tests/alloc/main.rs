@@ -29,14 +29,11 @@ impl<F: Float> Node<F> for Copy {
         &mut self,
         _config: &RenderConfig,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let declaration = Declaration::builder()
-            .audio_input(ChannelMap::MONO)
-            .audio_input(ChannelMap::MONO)
-            .audio_output(ChannelMap::MONO)
-            .build()?;
-        let [signal, _control] = declaration.audio_inputs().indices()?;
-        let [out] = declaration.audio_outputs().indices()?;
-        Ok((declaration, Box::new(CopyProcessor { signal, out })))
+        let mut ports = Declaration::new();
+        let signal = ports.audio_input(ChannelMap::MONO);
+        let _control = ports.audio_input(ChannelMap::MONO);
+        let out = ports.audio_output(ChannelMap::MONO);
+        Ok((ports, Box::new(CopyProcessor { signal, out })))
     }
 }
 
