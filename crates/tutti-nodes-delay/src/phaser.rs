@@ -40,9 +40,9 @@ pub struct PhaserControls {
 /// One all-pass has gain 1 at every frequency and a phase that falls from 0 at DC to a half turn at
 /// Nyquist (a quarter turn at its break frequency), so a chain of `N` stages falls `N` half turns,
 /// and the sum of the chain's output with the direct signal has a notch wherever that phase passes
-/// an odd multiple of a half turn: `N / 2` of them (rounded down) at `tan(pi f / fs) = g tan((2m +
-/// 1) pi / (2 N))` for `m = 0, 1, ..`, with `g = tan(pi f_break / fs)`. Two stages put the one
-/// notch at the break frequency itself. The output is the chain's, the wet signal: the sum with the
+/// an odd multiple of a half turn: `N / 2` of them (rounded down), at the frequencies `f` with
+/// `tan(pi f / fs) = g tan((2 m + 1) pi / (2 N))` for `m = 0, 1, ..` and `g = tan(pi f_break /
+/// fs)`. Two stages put the one notch at the break frequency itself. The output is the chain's, the wet signal: the sum with the
 /// direct signal is the graph's mix.
 ///
 /// The break frequency at frame `n` is `min + (max - min) * depth * (1 + sin(2 pi (rate n / fs +
