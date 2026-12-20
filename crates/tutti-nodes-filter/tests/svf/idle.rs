@@ -20,16 +20,19 @@ fn script(loud: usize, silent: usize, control: Source) -> Vec<Step> {
 #[test]
 fn the_output_is_the_dsp_filters_until_the_ring_out_is_over_and_exact_zero_after_it() {
     let butterworth = std::f64::consts::FRAC_1_SQRT_2;
-    let blocks = 60;
+    let (loud, silent) = (8, 60);
     let (node, _) = filter::<f64>(Response::LowPass, 200.0, butterworth);
-    let rendered = render_honouring_idle(
-        Instance::new(node),
-        SHAPE,
-        RenderConfig::default(),
-        &script(1, blocks, Source::Silence),
-    );
+    // A constant 1.0 for 8 blocks lets the filter come to rest near 1, so the ring-out that follows
+    // is large enough for a report that comes too soon to show.
+    let mut steps = vec![Step::new(BLOCK, Source::Constant(1.0), Source::Silence); loud];
+    steps.extend(vec![
+        Step::new(BLOCK, Source::Silence, Source::Silence);
+        silent
+    ]);
+    let rendered =
+        render_honouring_idle(Instance::new(node), SHAPE, RenderConfig::default(), &steps);
     let (heard, skipped) = (rendered.blocks, rendered.skipped);
-    assert!(skipped > 0 && skipped < blocks, "{skipped} blocks skipped");
+    assert!(skipped > 0 && skipped < silent, "{skipped} blocks skipped");
 
     // The dsp filter over the same signal is the oracle for what the node leaves out.
     let design = SvfCoefficients::from(
@@ -43,10 +46,7 @@ fn the_output_is_the_dsp_filters_until_the_ring_out_is_over_and_exact_zero_after
     let mut bare = Filter::new(ChannelCount::MONO, design, Samples::new(16));
     let mut left_out: f64 = 0.0;
     for (index, node_block) in heard.iter().enumerate() {
-        let mut input = vec![0.0; BLOCK];
-        if index == 0 {
-            input[0] = 1.0;
-        }
+        let input = vec![if index < loud { 1.0 } else { 0.0 }; BLOCK];
         let mut want = vec![0.0; BLOCK];
         let mut block = Block::new(
             Planes::new(&input, ChannelCount::MONO).unwrap(),
@@ -54,7 +54,7 @@ fn the_output_is_the_dsp_filters_until_the_ring_out_is_over_and_exact_zero_after
         )
         .unwrap();
         bare.process(&mut block).unwrap();
-        if index < blocks + 1 - skipped {
+        if index < loud + silent - skipped {
             assert_eq!(
                 node_block.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
                 want.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
@@ -68,8 +68,8 @@ fn the_output_is_the_dsp_filters_until_the_ring_out_is_over_and_exact_zero_after
             left_out = left_out.max(want.iter().fold(0.0, |peak, x| peak.max(x.abs())));
         }
     }
-    // What the node left out is below 120 dB under the impulse: the report cut no audible ring.
-    assert!(left_out < 1e-5, "the node left out a ring of {left_out}");
+    // What the node left out is below 120 dB under the filter's peak output of about 1.
+    assert!(left_out < 1e-6, "the node left out a ring of {left_out}");
 }
 
 #[test]
@@ -107,5 +107,18 @@ fn a_filter_never_reports_idle_while_its_input_has_sound() {
         RenderConfig::default(),
         &all_loud,
     );
+    assert_eq!((rendered.skipped, rendered.reported), (0, 0));
+}
+
+#[test]
+fn a_block_with_sound_in_the_middle_of_the_silence_restarts_the_count() {
+    // A cutoff of 200 Hz rings for about 1200 frames to 120 dB. Two stretches of 640 silent frames
+    // with a loud block between them add up to more than that, but neither is long enough.
+    let (node, _) = filter::<f64>(Response::LowPass, 200.0, std::f64::consts::FRAC_1_SQRT_2);
+    let mut steps = script(1, 10, Source::Silence);
+    steps.push(Step::new(BLOCK, Source::Noise(0.5), Source::Silence));
+    steps.extend(script(0, 10, Source::Silence));
+    let rendered =
+        render_honouring_idle(Instance::new(node), SHAPE, RenderConfig::default(), &steps);
     assert_eq!((rendered.skipped, rendered.reported), (0, 0));
 }

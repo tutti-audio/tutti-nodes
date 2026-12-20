@@ -108,11 +108,24 @@ fn a_nan_or_infinite_control_input_moves_nothing() {
 
 #[test]
 fn an_amplitude_past_the_largest_reads_as_the_largest_and_stays_finite_at_f32() {
-    let (node, controls) = oscillator::<f32>(OscillatorWave::Sine, 1_000.0, 1.0);
-    controls.amplitude.store(tutti_units::Amplitude::MAX);
-    let out = play_plain(node, 480);
-    assert!(out.iter().all(|y| y.is_finite()));
-    near(out[12], MAX_AMPLITUDE, 1.0, "the peak");
+    // Once with the control inputs unwired (read once per block) and once with zeros on them
+    // (read at every frame).
+    for unwired in [true, false] {
+        let (node, controls) = oscillator::<f32>(OscillatorWave::Sine, 1_000.0, 1.0);
+        controls.amplitude.store(tutti_units::Amplitude::MAX);
+        let out = if unwired {
+            play_plain(node, 256)
+        } else {
+            play(node, 1, 256, Source::Silence, Source::Silence)
+        };
+        assert!(out.iter().all(|y| y.is_finite()), "unwired {unwired}");
+        near(
+            out[12],
+            MAX_AMPLITUDE,
+            1.0,
+            &format!("the peak, unwired {unwired}"),
+        );
+    }
 }
 
 #[test]
@@ -157,4 +170,12 @@ fn a_write_to_the_frequency_cell_after_prepare_moves_the_pitch_from_the_next_blo
     for n in 0..48 {
         near(blocks[1][n + 24], blocks[1][n], 1e-9, "2 kHz");
     }
+}
+
+#[test]
+fn an_amplitude_input_cannot_take_the_gain_past_the_largest() {
+    // 1e5 at +40 dB is 1e7, past the largest amplitude of 1e6.
+    let (node, _) = oscillator::<f32>(OscillatorWave::Sine, 1_000.0, 1.0e5);
+    let out = play(node, 1, 256, Source::Silence, Source::Constant(40.0));
+    near(out[12], MAX_AMPLITUDE, 1.0, "the peak");
 }
