@@ -41,7 +41,7 @@ pub struct DistanceControls {
 /// the design the output also passes a one-pole low-pass of DC gain 1 whose cutoff is
 /// `air_cutoff * r_ref / max(r, r_ref)`, limited to the Nyquist frequency.
 ///
-/// The distance is aimed at every frame that is a multiple of [`GRID`] (counted from
+/// The distance is aimed at every frame that is a multiple of [`GRID`](crate::GRID) (counted from
 /// frame 0 of the graph's outputs, so the output does not depend on where the blocks were cut), at
 /// the value the control has at that frame. The dsp reaches it in the design's `glide` frames, or
 /// in as many as keep the delay at the design's `slew`, whichever is longer: a moving distance is
