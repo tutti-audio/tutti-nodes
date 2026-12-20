@@ -461,3 +461,35 @@ fn a_decay_written_while_the_spring_is_skipped_is_heard_in_full_from_the_first_c
     let gain = 10f64.powf(-3.0 * (LOOP + CHIRP) as f64 / (2.0 * RATE));
     near(out[at], gain, 1e-9, "the second echo of the second impulse");
 }
+
+#[test]
+fn a_skip_that_is_not_a_whole_number_of_chunks_gives_the_bits_of_the_run_of_silence() {
+    // Blocks of 17 frames put the skipped stretch off the spring's chunks of 32 frames: the chunk
+    // count moves on by the frames skipped, and the first sound after it lands where the run of
+    // silence puts it.
+    let sound = |n| vec![Step::new(17, Source::Noise(0.5), Source::Silence); n];
+    let silence = |n| vec![Step::new(17, Source::Silence, Source::Silence); n];
+    let mut steps = sound(40);
+    steps.extend(silence(12_000));
+    // The sound returns with the control inputs moving, so that the ramps of the design run.
+    steps.extend(vec![
+        Step::new(17, Source::Noise(0.5), Source::Noise(0.5));
+        200
+    ]);
+    steps.extend(silence(12_000));
+    let summary = idle_is_honest(
+        || {
+            let (node, controls) = Spring::<f64>::new(ChannelMap::STEREO, SpringLayout::DEFAULT);
+            controls.decay.store(Seconds::new(0.2));
+            Instance::new(node)
+        },
+        SHAPE,
+        RenderConfig::default(),
+        &steps,
+    );
+    assert!(
+        summary.skipped > 1_000,
+        "the spring was skipped in {} blocks",
+        summary.skipped
+    );
+}

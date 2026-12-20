@@ -77,6 +77,10 @@ pub(crate) trait Engine<F: Float>: Send {
     fn run(&mut self, block: &mut Block<'_, F>) -> Result<(), BlockMismatch>;
     /// The ring-out to `Idle::FLOOR`.
     fn tail(&self) -> Tail;
+    /// Moves the runner on by `frames` frames of silent input without running them, from the state
+    /// `reset` leaves: what a runner keeps besides its signal (the phase of its modulation, its
+    /// counts) is where those frames would leave it.
+    fn advance(&mut self, frames: Samples);
     /// Clears the state.
     fn reset(&mut self);
 }
@@ -283,8 +287,7 @@ impl<F: Float> Stage<F> {
 
 /// The processor of a reverb node: the stage around a runner, the idle rule and the grid.
 pub(crate) struct Reverb<F: Float, E: Engine<F>> {
-    engine: E,
-    stage: Stage<F>,
+    parts: (E, Stage<F>),
     idle: Idle,
     signal: AudioInput,
 }
@@ -292,8 +295,7 @@ pub(crate) struct Reverb<F: Float, E: Engine<F>> {
 impl<F: Float, E: Engine<F>> Reverb<F, E> {
     pub(crate) fn new(engine: E, stage: Stage<F>, signal: AudioInput) -> Self {
         Self {
-            engine,
-            stage,
+            parts: (engine, stage),
             idle: Idle::new(Tail::Unknown),
             signal,
         }
@@ -304,38 +306,49 @@ impl<F: Float, E: Engine<F> + 'static> Processor<F> for Reverb<F, E> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let resumed = self.idle.resumed();
         let (first, frames) = (io.output_frame(), io.block_frames());
+        let skipped = self.idle.skipped(first, frames);
+        let (engine, stage) = &mut self.parts;
+        if resumed {
+            // The runner was cleared in the call that reported and has not run since: it is where
+            // the silence that was skipped leaves it, but for the phase it kept counting.
+            engine.advance(skipped);
+        }
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
             quiet = inputs.is_silent(self.signal)
-                && self.engine.is_silent(&inputs)
-                && self.stage.is_silent(&inputs);
+                && engine.is_silent(&inputs)
+                && stage.is_silent(&inputs);
             let input = inputs.get(self.signal);
-            let mut output = outputs.get_mut(self.stage.out());
+            let mut output = outputs.get_mut(stage.out());
             for cell in Grid::new(GRID).cells(first, frames) {
                 let start = cell.range.start;
                 let first_after_skip = resumed && start == 0;
                 if cell.on_grid || first_after_skip {
-                    self.engine.aim(&inputs, start, first_after_skip);
-                    self.stage.aim(&inputs, start, first_after_skip);
+                    engine.aim(&inputs, start, first_after_skip);
+                    stage.aim(&inputs, start, first_after_skip);
                 }
-                self.stage
-                    .run(&mut self.engine, &input, &mut output, cell.range);
+                stage.run(engine, &input, &mut output, cell.range);
             }
         }
         // A reverb that never rings out (a frozen one) holds its sound: the silence it is given
         // does not count towards a tail it may have once it thaws.
         let mut rings_out = true;
         if quiet {
-            let tail = self.stage.tail(self.engine.tail());
+            let tail = stage.tail(engine.tail());
             self.idle.set_tail(tail);
             rings_out = !matches!(tail, Tail::Unbounded | Tail::Unknown);
         }
-        let (engine, stage) = (&mut self.engine, &mut self.stage);
-        if self.idle.rest(quiet && rings_out, frames, || {
-            engine.reset();
-            stage.reset();
-        }) {
+        if self.idle.rest_at(
+            quiet && rings_out,
+            frames,
+            &mut self.parts,
+            |_| false,
+            |(engine, stage)| {
+                engine.reset();
+                stage.reset();
+            },
+        ) {
             io.report_idle();
         }
     }

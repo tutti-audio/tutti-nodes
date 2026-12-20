@@ -8,7 +8,7 @@ use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, 
 use tutti_nodes_control::{Aimed, Control, Offset, Setting};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
-use tutti_units::{Db, Hz, Mix, Seconds, StereoWidth, Tail};
+use tutti_units::{Db, Hz, Mix, Samples, Seconds, StereoWidth, Tail};
 
 /// The lowest bandwidth, 10 Hz.
 const BANDWIDTH_MIN: Hz = Hz::new(10.0);
@@ -96,17 +96,14 @@ pub struct PlateControls {
 /// # Latency, tail and idle
 ///
 /// The latency is none. With the signal and every control input silent for the plate's tail the node
-/// reports idle and clears the plate and the pre-delay in that call, and in every silent call after
-/// it. The tail is the dsp's `PlateReverb::tail` to 60 dB, doubled to the idle floor of 120 dB by
-/// [`Idle::from_60_db`], and the longest the pre-delay can be at present, and follows the controls.
+/// reports idle and clears the plate and the pre-delay in that call. The tail is the dsp's
+/// `PlateReverb::tail` to the idle floor of 120 dB, and the longest the pre-delay can be at present,
+/// and follows the controls.
 ///
-/// The modulation's phase runs with the chunks of 32 frames since the plate was last cleared, and the
-/// dsp has no way to move it on by the frames a skipped call would have rendered. The node reports
-/// idle all the same, because the clear that comes with every report starts the phase again at 0:
-/// the plate that was skipped and the plate that rendered silence both start the first call after
-/// the report at phase 0 with every line empty, and give the same bits. The phase of the modulation
-/// therefore restarts after each idle report, which no listener can hear, because the plate is empty
-/// then.
+/// The modulation's phase runs with the chunks of 32 frames since the plate was last cleared. The
+/// first call after a skip moves the plate on by the frames skipped (`PlateReverb::advance`), so
+/// the plate that was skipped and the plate that rendered the silence are at the same phase, with
+/// every line empty, and give the same bits.
 ///
 /// # Example
 ///
@@ -248,8 +245,7 @@ impl<F: Float> Node<F> for Plate<F> {
             rate.value(),
             frozen.step(),
         ];
-        // The ranges keep every value finite, which the plate takes.
-        let _ = reverb.retarget(&aim(core::array::from_fn(|n| aimed[n])));
+        reverb.retarget_clamped(&aim(core::array::from_fn(|n| aimed[n])));
         reverb.set_frozen(frozen.value());
         reverb.jump_to_target();
         let engine = PlateEngine {
@@ -291,11 +287,8 @@ impl<F: Float> Engine<F> for PlateEngine<F> {
             self.frozen.step(),
         ];
         if self.aimed.moved(values) {
-            // The ranges keep every value finite, which the plate takes; a refusal leaves the plate
-            // at the target it had.
-            let _ = self
-                .reverb
-                .retarget(&aim(core::array::from_fn(|n| values[n])));
+            self.reverb
+                .retarget_clamped(&aim(core::array::from_fn(|n| values[n])));
             self.reverb.set_frozen(self.frozen.value());
         }
         if jump {
@@ -317,7 +310,11 @@ impl<F: Float> Engine<F> for PlateEngine<F> {
     }
 
     fn tail(&self) -> Tail {
-        Idle::from_60_db(self.reverb.tail())
+        self.reverb.tail(Idle::FLOOR)
+    }
+
+    fn advance(&mut self, frames: Samples) {
+        self.reverb.advance(frames);
     }
 
     fn reset(&mut self) {

@@ -6,7 +6,7 @@ use crate::support::{
     schroeder_t60,
 };
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
-use tutti_dsp_reverb::MaxDecay;
+use tutti_dsp_reverb::{MaxDecay, PlateControls as DspControls, PlateLayout, PlateReverb};
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{
     Instance, Shape, Source, Step, f32_agrees_with_f64, idle_is_honest,
@@ -14,7 +14,7 @@ use tutti_nodes_contract::{
     render_honouring_idle, silent_control_equals_cell, writes_every_output_sample,
 };
 use tutti_nodes_reverb::{Plate, PlateControls};
-use tutti_units::{Db, Hz, Mix, SampleRate, Samples, Seconds, StereoWidth};
+use tutti_units::{Db, Hz, Mix, SampleRate, Samples, Seconds, StereoWidth, Tail};
 
 /// One signal input and the decay, damping, bandwidth, diffusion, depth, rate, pre-delay, width and
 /// wet control inputs.
@@ -442,4 +442,39 @@ fn a_freeze_written_inside_a_stretch_is_taken_at_the_next_grid_point_and_holds_t
 #[test]
 fn a_freeze_written_while_the_plate_is_skipped_is_heard_from_the_first_call_after_it() {
     freeze::a_write_while_skipped_is_heard_from_the_first_call_after_it(freezing::<f32>, SHAPE, 2);
+}
+
+#[test]
+fn a_plate_reports_idle_when_the_dsps_tail_to_the_floor_has_run() {
+    // The node reports once the silence covers the dsp plate's tail to 120 dB and the two frames of
+    // the pre-delay's read: a tail counted to 60 dB and doubled would report later, a tail to a
+    // shallower floor sooner.
+    let mut dsp = PlateReverb::<f64>::new(
+        &PlateLayout::new(MaxDecay::new(Seconds::new(20.0)).unwrap()),
+        SampleRate::HZ_48000,
+    );
+    dsp.retarget_clamped(&DspControls {
+        decay: Some(Seconds::new(0.2)),
+        damping: Mix::DRY,
+        bandwidth: Hz::new(21_600.0),
+        ..DspControls::DEFAULT
+    });
+    dsp.jump_to_target();
+    let Tail::Finite(tail) = dsp.tail(Db::new(-120.0)) else {
+        panic!("the plate's tail is not finite");
+    };
+    let (node, _) = plate::<f64>(0.2);
+    let silent = 12_000;
+    let rendered = render_honouring_idle(
+        Instance::new(node),
+        SHAPE,
+        RenderConfig::default(),
+        &ring_script(1, silent),
+    );
+    let want = silent - (tail.get() + 2).div_ceil(BLOCK);
+    assert!(
+        (want - 1..=want + 1).contains(&rendered.skipped),
+        "{} blocks skipped, want {want}",
+        rendered.skipped
+    );
 }

@@ -8,7 +8,7 @@ use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, 
 use tutti_nodes_control::{Aimed, Control, Offset};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
-use tutti_units::{Db, Hz, Mix, Seconds, Tail};
+use tutti_units::{Db, Hz, Mix, Samples, Seconds, Tail};
 
 /// The lowest tone, 20 Hz.
 const TONE_MIN: Hz = Hz::new(20.0);
@@ -74,9 +74,9 @@ pub struct SpringControls {
 /// The latency is none: the echoes are the effect. With the signal and every control input silent
 /// for the spring's tail the node reports idle and clears the springs and the pre-delay in that
 /// call, so that the calls the renderer then skips and calls that would have run on silence give the
-/// same bits. The tail is the dsp's `SpringReverb::tail` to 60 dB, doubled to the idle floor of
-/// 120 dB by [`Idle::from_60_db`], and the longest the pre-delay can be at present, and follows the
-/// controls. The spring has no modulation, so its idle needs no phase to be restored.
+/// same bits. The tail is the dsp's `SpringReverb::tail` to the idle floor of 120 dB, and the longest
+/// the pre-delay can be at present, and follows the controls. The first call after a skip moves the
+/// spring on by the frames skipped (`SpringReverb::advance`): the chunk count and the ramps.
 ///
 /// # Example
 ///
@@ -169,8 +169,7 @@ impl<F: Float> Node<F> for Spring<F> {
         let mut reverb =
             Dsp::new(&self.layout, config.sample_rate()).map_err(PrepareError::failed)?;
         let aimed = [decay.value(), tone.value(), dispersion.value()];
-        // The ranges keep every value finite and the decay above zero, which the spring takes.
-        let _ = reverb.retarget(&aim(aimed));
+        reverb.retarget_clamped(&aim(aimed));
         reverb.jump_to_target();
         let engine = SpringEngine {
             reverb,
@@ -199,9 +198,7 @@ impl<F: Float> Engine<F> for SpringEngine<F> {
             self.dispersion.at(inputs, frame),
         ];
         if self.aimed.moved(values) {
-            // The ranges keep every value finite and the decay above zero, which the spring takes; a
-            // refusal leaves the spring at the target it had.
-            let _ = self.reverb.retarget(&aim(values));
+            self.reverb.retarget_clamped(&aim(values));
         }
         if jump {
             self.reverb.jump_to_target();
@@ -219,7 +216,11 @@ impl<F: Float> Engine<F> for SpringEngine<F> {
     }
 
     fn tail(&self) -> Tail {
-        Idle::from_60_db(self.reverb.tail())
+        self.reverb.tail(Idle::FLOOR)
+    }
+
+    fn advance(&mut self, frames: Samples) {
+        self.reverb.advance(frames);
     }
 
     fn reset(&mut self) {

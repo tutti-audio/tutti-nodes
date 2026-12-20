@@ -8,7 +8,7 @@ use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, 
 use tutti_nodes_control::{Aimed, Control, Offset, Setting};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
-use tutti_units::{Db, Mix, Seconds, StereoWidth, Tail};
+use tutti_units::{Db, Mix, Samples, Seconds, StereoWidth, Tail};
 
 /// The cells an app writes to move a [`Freeverb`]; clones share the cells.
 ///
@@ -75,9 +75,8 @@ pub struct FreeverbControls {
 /// The latency is none: the pre-delay and the reverb are the effect. With the signal and every
 /// control input silent for the reverb's tail the node reports idle and clears the reverb and the
 /// pre-delay in that call, so that the calls the renderer then skips and calls that would have
-/// reverberated silence give the same bits. The tail is the dsp reverb's to 60 dB (`Freeverb::tail`),
-/// doubled to the idle floor of 120 dB by [`Idle::from_60_db`], and the longest the pre-delay can be
-/// at present, and follows the controls. The first call after a skip takes every control to its aim
+/// reverberated silence give the same bits. The tail is the dsp reverb's to the idle floor of 120 dB
+/// (`Freeverb::tail`), and the longest the pre-delay can be at present, and follows the controls. The first call after a skip takes every control to its aim
 /// at once.
 ///
 /// # Example
@@ -214,8 +213,10 @@ impl<F: Float> Engine<F> for FreeverbEngine<F> {
     }
 
     fn tail(&self) -> Tail {
-        Idle::from_60_db(self.reverb.tail())
+        self.reverb.tail(Idle::FLOOR)
     }
+
+    fn advance(&mut self, _frames: Samples) {}
 
     fn reset(&mut self) {
         self.reverb.reset();

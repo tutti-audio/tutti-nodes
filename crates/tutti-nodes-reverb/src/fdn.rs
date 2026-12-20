@@ -8,7 +8,7 @@ use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, 
 use tutti_nodes_control::{Aimed, Control, Offset, Setting};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
-use tutti_units::{Db, Hz, Mix, Seconds, StereoWidth, Tail};
+use tutti_units::{Db, Hz, Mix, Samples, Seconds, StereoWidth, Tail};
 
 /// The most lines a network of the node has: the dsp's table of line lengths holds sixteen.
 pub const MAX_FDN_LINES: usize = 16;
@@ -99,18 +99,14 @@ pub struct FdnControls {
 /// # Latency, tail and idle
 ///
 /// The latency is none. With the signal and every control input silent for the network's tail the
-/// node reports idle and clears the network and the pre-delay in that call, in this call and in
-/// every silent call after it. The tail is the dsp's `FdnReverb::tail` to 60 dB, doubled to the idle
-/// floor of 120 dB by [`Idle::from_60_db`], and the longest the pre-delay can be at present, and
-/// follows the controls.
+/// node reports idle and clears the network and the pre-delay in that call. The tail is the dsp's
+/// `FdnReverb::tail` to the idle floor of 120 dB, and the longest the pre-delay can be at present,
+/// and follows the controls.
 ///
-/// The modulation's phase runs with the chunks of 32 frames since the network was last cleared, and
-/// the dsp has no way to move it on by the frames a skipped call would have rendered. The node
-/// reports idle all the same, because the clear that comes with every report starts the phase again
-/// at 0: the network that was skipped and the network that rendered silence both start the first
-/// call after the report at phase 0 with every line empty, and give the same bits. The phase of the
-/// modulation therefore restarts after each idle report, which no listener can hear, because the
-/// network is empty then.
+/// The modulation's phase runs with the chunks of 32 frames since the network was last cleared. The
+/// first call after a skip moves the network on by the frames skipped (`FdnReverb::advance`), so
+/// the network that was skipped and the network that rendered the silence are at the same phase,
+/// with every line empty, and give the same bits.
 ///
 /// # Example
 ///
@@ -185,16 +181,13 @@ impl<F: Float> Fdn<F> {
 }
 
 /// The dsp controls for the low, mid and high decay in seconds, the size, the diffusion, the depth
-/// and the rate, in that order. The bands fall in order: the mid is no longer than the low and the
-/// high no longer than the mid.
+/// and the rate, in that order. The dsp puts a band that is longer than the one below it at that
+/// band's time.
 fn aim(values: [f64; 7]) -> Aim {
-    let low = values[0];
-    let mid = values[1].min(low);
-    let high = values[2].min(mid);
     Aim {
-        low: Some(Seconds::new(low)),
-        mid: Some(Seconds::new(mid)),
-        high: Some(Seconds::new(high)),
+        low: Some(Seconds::new(values[0])),
+        mid: Some(Seconds::new(values[1])),
+        high: Some(Seconds::new(values[2])),
         size: Mix::clamped(values[3]),
         diffusion: Mix::clamped(values[4]),
         depth: Mix::clamped(values[5]),
@@ -251,8 +244,7 @@ impl<F: Float> Node<F> for Fdn<F> {
             rate.value(),
             frozen.step(),
         ];
-        // The ranges keep every value finite and in order, which the network takes.
-        let _ = reverb.retarget(&aim(core::array::from_fn(|n| aimed[n])));
+        reverb.retarget_clamped(&aim(core::array::from_fn(|n| aimed[n])));
         reverb.set_frozen(frozen.value());
         reverb.jump_to_target();
         let engine = FdnEngine {
@@ -293,11 +285,8 @@ impl<F: Float> Engine<F> for FdnEngine<F> {
             self.frozen.step(),
         ];
         if self.aimed.moved(values) {
-            // The ranges keep every value finite and in order, which the network takes; a refusal
-            // leaves the network at the target it had.
-            let _ = self
-                .reverb
-                .retarget(&aim(core::array::from_fn(|n| values[n])));
+            self.reverb
+                .retarget_clamped(&aim(core::array::from_fn(|n| values[n])));
             self.reverb.set_frozen(self.frozen.value());
         }
         if jump {
@@ -318,7 +307,11 @@ impl<F: Float> Engine<F> for FdnEngine<F> {
     }
 
     fn tail(&self) -> Tail {
-        Idle::from_60_db(self.reverb.tail())
+        self.reverb.tail(Idle::FLOOR)
+    }
+
+    fn advance(&mut self, frames: Samples) {
+        self.reverb.advance(frames);
     }
 
     fn reset(&mut self) {

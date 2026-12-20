@@ -499,3 +499,46 @@ fn a_freeze_written_inside_a_stretch_is_taken_at_the_next_grid_point_and_holds_t
 fn a_freeze_written_while_the_fdn_is_skipped_is_heard_from_the_first_call_after_it() {
     freeze::a_write_while_skipped_is_heard_from_the_first_call_after_it(freezing::<f32>, SHAPE, 2);
 }
+
+#[test]
+fn a_high_longer_than_the_mid_is_read_as_the_mid_and_the_network_still_moves() {
+    // From three bands of 1 s, the mid is written to 0.5 s and the high to 0.7 s, which is over the
+    // mid: the high reads as the mid, so the stream is that of the high written to 0.5 s. A network
+    // that refused the pair would stay at 1 s.
+    let play = |high: f64| {
+        let (node, controls) = network::<f64>(1.0, 1.0, 1.0);
+        let instance = Instance::new(node).with_tweak(move |block| {
+            if block == 4 {
+                controls.mid.store(Seconds::new(0.5));
+                controls.high.store(Seconds::new(high));
+            }
+        });
+        played(
+            instance,
+            SHAPE,
+            &vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); 64],
+        )
+    };
+    let (past, equal) = (play(0.7), play(0.5));
+    assert!(
+        past.iter()
+            .zip(&equal)
+            .all(|(a, b)| a.to_bits() == b.to_bits()),
+        "the streams differ"
+    );
+    let unmoved = {
+        let (node, _) = network::<f64>(1.0, 1.0, 1.0);
+        played(
+            Instance::new(node),
+            SHAPE,
+            &vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); 64],
+        )
+    };
+    assert!(
+        unmoved
+            .iter()
+            .zip(&equal)
+            .any(|(a, b)| a.to_bits() != b.to_bits()),
+        "the write moved nothing"
+    );
+}
