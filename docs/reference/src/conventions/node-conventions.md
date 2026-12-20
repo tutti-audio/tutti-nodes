@@ -5,16 +5,19 @@
 A *control* is a value of a node that an app moves while the node renders: a cutoff, a frequency, an amplitude. The
 graph carries no value and no ramp, so a node owns its controls ([R13 and R17 of the graph reference]). A node's
 *cell* is a `tutti_param::Param<U>`, a lock-free cell in the control's own unit that an app writes from any thread. A
-node's *control input* is a mono audio input port that the node declares for a control, and the value it carries is the
-control's *offset*.
+node's *control input* is a mono audio input port that the node adds to its declaration for a control, and the value it
+carries is the control's *offset*. A node's *grid* is the set of frames, counted from frame 0 of the graph's outputs,
+at which it reads the controls whose runner is aimed rather than driven per frame.
 
 ## 1.1 Controls
 
 <a id="n1"></a>**N1.** A control shall be a cell the node owns and the app writes, and a mono audio control input that the
-node always declares, whether or not anything is wired to it. The node shall read the cell once per block, and shall return
-the cell's handle to the app together with the node, so that a write to a clone of the handle is a write to the cell the
-node reads. A node shall declare its signal ports first, then its control inputs, in the order its documentation gives;
-a node with no signal input declares the control inputs first.
+node always adds to its declaration, whether or not anything is wired to it. A node shall add the control input with
+`tutti_nodes_control::Control::declare` on its `Declaration`, which keeps the port the declaration returns, so that the
+port is named once and the processor reads the control through the same value. The node shall return the cell's handle to the
+app together with the node, so that a write to a clone of the handle is a write to the cell the node reads. A node shall
+add its signal ports first, then its control inputs, in the order its documentation gives; a node with no signal input adds
+the control inputs first.
 
 *Test* (`tutti-nodes-filter`): `the_ports_are_the_signal_then_the_cutoff_input_then_the_resonance_input`; `a_write_to_the_cutoff_cell_after_prepare_moves_the_response_from_the_next_block`;
 (`tutti-nodes-oscillator`): `the_ports_are_the_frequency_input_then_the_amplitude_input_then_the_output`; `a_write_to_the_frequency_cell_after_prepare_moves_the_pitch_from_the_next_block`.
@@ -32,57 +35,73 @@ output 0.
 (`tutti-nodes-oscillator`): `a_frequency_input_of_plus_one_octave_doubles_the_frequency`; `an_amplitude_input_of_plus_20_db_multiplies_the_amplitude_by_ten`.
 
 <a id="n3"></a>**N3.** An unwired control input reads silence, which is the offset 0, so a node shall give the same output
-whether the input is flagged silent (`Io::audio_input_is_silent`) or reads explicit zeros. A node may skip the per-frame
-or per-stretch read while its control inputs are flagged silent.
+whether the input is flagged silent (`AudioInputs::is_silent`, read through the view `Io::audio` returns) or reads
+explicit zeros. A node may skip the per-frame read while its control inputs are flagged silent; `Control::at` does.
 
 *Test* (`tutti-nodes-contract`): `silent_control_equals_cell`; `a_node_that_reads_the_silence_flag_as_a_value_is_caught`;
-(`tutti-nodes-filter`): `every_response_passes_the_checks_at_f64_mono`; (`tutti-nodes-oscillator`): `every_wave_passes_the_checks_at_f64`.
+(`tutti-nodes-control`): `a_silent_input_reads_the_cell`; `an_input_of_zeros_flagged_silent_reads_what_the_unflagged_zeros_read_bit_for_bit`;
+(`tutti-nodes-filter`): `every_response_passes_the_checks_at_f64_mono`; (`tutti-nodes-oscillator`): `every_wave_passes_the_checks_at_f64`;
+(`tutti-nodes-dynamics`): `the_compressor_passes_the_checks_on_its_own_signal`.
 
 <a id="n4"></a>**N4.** An offset that is NaN or infinite shall move nothing, and so shall one whose result is not finite (an
 offset of 5000 octaves): the control reads as the cell. A cell is a range-checked unit, so it cannot hold a NaN.
 
 *Test* (`tutti-nodes-control`): `a_nan_or_infinite_offset_returns_the_value_unchanged`; `an_offset_whose_result_overflows_returns_the_value_unchanged`;
 `a_zero_value_stays_zero_where_the_scale_overflows`; (`tutti-nodes-filter`): `a_nan_or_infinite_control_input_moves_nothing`;
-(`tutti-nodes-oscillator`): `a_nan_or_infinite_control_input_moves_nothing`.
+(`tutti-nodes-oscillator`): `a_nan_or_infinite_control_input_moves_nothing`; (`tutti-nodes-dynamics`): `a_nan_or_infinite_control_input_moves_nothing`.
 
-<a id="n5"></a>**N5.** A node whose runner is retargeted shall read its control inputs on a grid. While every control
-input is flagged silent it retargets once per block, to the cells' values. Otherwise it retargets every `GRID` frames, from the
-first frame of the block, at the value each control input has at the first frame of the stretch, and the runner ramps between
-designs. `GRID` is 16 frames for the filter. A node whose runner takes its control per frame shall read the control input at
-every frame.
+<a id="n5"></a>**N5.** A node whose runner is aimed shall read its control inputs on a grid (N15) and aim the runner at the
+value each control has at the first frame of the stretch, and the runner ramps between designs. `GRID` is 16 frames for the
+filter and the compressor. A node whose runner takes its control per frame shall read the control input at every frame: the
+oscillator's frequency and amplitude, and the compressor's threshold (`DynamicsSignals`).
 
 *Test* (`tutti-nodes-filter`): `the_filter_is_retargeted_every_16_frames_at_the_control_value_of_the_first_frame_of_the_stretch`;
-(`tutti-nodes-oscillator`): `the_frequency_input_is_read_at_every_frame_and_the_phase_integrates_it`; `an_amplitude_input_is_read_at_every_frame`.
+(`tutti-nodes-oscillator`): `the_frequency_input_is_read_at_every_frame_and_the_phase_integrates_it`; `an_amplitude_input_is_read_at_every_frame`;
+(`tutti-nodes-dynamics`): `a_threshold_input_is_read_at_every_frame`.
 
-<a id="n6"></a>**N6.** The node, not the offset, shall clamp the value a control reads to the range the node can play: the
-filter's cutoff to 20 Hz up to 0.499 of the sample rate it is prepared for, its resonance to 0.01 up to 1000, the oscillator's
-amplitude to at most 1 000 000. The clamp is applied after the offset, and a cell keeps what was written. A value above the
-top shall play at the top, not at the last value that worked.
+<a id="n6"></a>**N6.** The node, not the offset, shall give each control the range it can play, in the control's own unit,
+as the argument of `Control::declare`, and the range shall be the dsp crate's where the dsp crate states one: the filter's
+cutoff is `Svf::cutoff_range` at the sample rate it is prepared for (1 Hz up to 0.499 of the rate) and its resonance
+`Svf::MIN_Q` up to `Svf::MAX_Q`, the compressor's makeup is `MAX_MAKEUP` either way and its threshold runs from `Db::FLOOR`
+up to `MAX_THRESHOLD`; the oscillator's amplitude is at most 1 000 000. The clamp is applied after the offset, and a cell
+keeps what was written. A value above the top shall play at the top, not at the last value that worked. A dsp design the
+node makes from values in range shall be a clamped constructor (`Svf::lowpass_clamped`, `CompressorCurve::clamped`,
+`Dynamics::retarget_clamped`), so that the node has no error branch to carry.
 
 *Test* (`tutti-nodes-filter`): `a_cutoff_below_the_lowest_reads_as_the_lowest`; `a_cutoff_above_the_highest_reads_as_the_highest_not_as_the_last_design_that_worked`;
 `a_resonance_below_the_lowest_reads_as_the_lowest`; `a_resonance_above_the_highest_reads_as_the_highest`; `a_cell_outside_the_range_is_clamped_where_the_filter_reads_it`;
-(`tutti-nodes-oscillator`): `an_amplitude_past_the_largest_reads_as_the_largest_and_stays_finite_at_f32`; `an_amplitude_input_cannot_take_the_gain_past_the_largest`.
+(`tutti-nodes-control`): `the_result_is_kept_inside_the_range`; `a_cell_outside_the_range_reads_as_the_nearest_end`;
+(`tutti-nodes-oscillator`): `an_amplitude_past_the_largest_reads_as_the_largest_and_stays_finite_at_f32`; `an_amplitude_input_cannot_take_the_gain_past_the_largest`;
+(`tutti-nodes-dynamics`): `a_makeup_past_the_largest_reads_as_the_largest`; `a_ratio_below_one_reads_as_one_and_cuts_nothing`; `a_cell_outside_the_range_is_clamped_where_the_compressor_reads_it`.
 
 ## 1.2 Idle
 
 <a id="n7"></a>**N7.** A node whose output rings after its input stops shall report idle (`Io::report_idle`) once its
-signal input and every control input have been silent for its tail: `tutti_nodes_idle::RingOut` counts the silent frames
-against a `Tail` and says when. With `Tail::None` the first silent block is enough, and with `Tail::Unbounded` or
-`Tail::Unknown` the node never reports. The tail shall be the runner's, measured to a floor low enough that the report cuts
-nothing audible (the filter's is 120 dB down).
+signal input, its key if it has one and every control input have been silent for its tail: `tutti_nodes_idle::RingOut` counts
+the silent frames against a `Tail` and says when. With `Tail::None` the first silent block is enough, and with `Tail::Unbounded`
+or `Tail::Unknown` the node never reports. The tail shall be the dsp type's own answer to the floor `Idle::FLOOR` (120 dB
+down, below what an `f32` sample resolves): `Filter::tail` for the filter and `Dynamics::tail` for the compressor, asked
+again each silent block because the tail follows the design the controls aim at. A node shall not estimate the tail from a
+time constant of its own.
 
 *Test* (`tutti-nodes-idle`): `a_tail_of_100_frames_is_rung_out_on_the_second_silent_block_of_64`; `a_tail_is_rung_out_at_exactly_its_length`;
 `a_block_with_sound_starts_the_count_again`; `no_tail_is_rung_out_on_the_first_silent_block_and_not_on_a_block_with_sound`;
 `an_unbounded_or_unknown_tail_is_never_rung_out`; (`tutti-nodes-filter`): `the_output_is_the_dsp_filters_until_the_ring_out_is_over_and_exact_zero_after_it`;
-`a_ring_out_longer_than_the_silence_is_never_reported_as_idle`; `a_block_with_sound_in_the_middle_of_the_silence_restarts_the_count`; `a_filter_never_reports_idle_while_a_control_input_has_sound`; `a_filter_never_reports_idle_while_its_input_has_sound`.
+`a_ring_out_longer_than_the_silence_is_never_reported_as_idle`; `a_block_with_sound_in_the_middle_of_the_silence_restarts_the_count`; `a_filter_never_reports_idle_while_a_control_input_has_sound`; `a_filter_never_reports_idle_while_its_input_has_sound`;
+(`tutti-nodes-dynamics`): `the_compressor_is_skipped_once_its_gain_has_eased_back`; `a_gain_that_has_not_eased_back_is_never_reported_idle`;
+`a_compressor_never_reports_idle_while_its_key_has_sound`; `a_compressor_never_reports_idle_while_a_control_input_has_sound`; `a_compressor_never_reports_idle_while_its_signal_has_sound`.
 
 <a id="n8"></a>**N8.** Honouring a node's idle reports and dropping them shall give the same bits. A node that reports idle
 shall therefore clear its recursive state in the call that reports, so that a skipped call and a call on silence both give
-exact `+0.0`, and shall take the first call after a report as a restart, jumping the runner to the cells' values. A node
-that has no input to wake it shall not report idle: a write to a cell wakes nothing, so a skipped oscillator would stay
-silent after its amplitude is raised.
+exact `+0.0`, and shall take the first call after a report as a restart, jumping the runner to the cells' values
+(`tutti_nodes_idle::Idle`: `rest` takes the clearing as an argument, so a report never leaves a state behind, and `resumed`
+is true for the call that follows a report). A node that has no input to wake it shall not report idle: a write to a cell
+wakes nothing, so a skipped oscillator would stay silent after its amplitude is raised. The contract checks the honesty
+with the rig's `honour_idle` on and off.
 
 *Test* (`tutti-nodes-contract`): `idle_is_honest`; `an_idle_report_over_a_kept_state_is_caught`;
+(`tutti-nodes-idle`): `the_state_is_cleared_in_the_call_that_reports_and_in_no_other`; `the_call_after_a_report_is_the_only_one_that_resumes`;
+`a_report_that_goes_on_resumes_after_each_call`; (`tutti-nodes-dynamics`): `honouring_the_idle_reports_gives_the_same_bits_as_dropping_them`;
 (`tutti-nodes-filter`): `honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_for_every_response`;
 (`tutti-nodes-oscillator`): `a_write_to_the_amplitude_cell_is_heard_after_the_oscillator_has_been_silent`;
 `a_source_with_no_signal_input_is_honest_about_idle_and_is_never_skipped`.
@@ -92,7 +111,7 @@ silent after its amplitude is raised.
 <a id="n9"></a>**N9.** A node shall write every sample of every audio output on every call. A node that marks an output
 silent (`Io::silence_audio_output`) shall have written `+0.0` to it.
 
-*Test* (`tutti-nodes-contract`): `writes_every_output_sample`; `an_unwritten_sample_is_caught`;
+*Test* (`tutti-nodes-contract`): `writes_every_output_sample`; `an_unwritten_sample_is_caught`; `an_output_marked_silent_and_not_written_reads_as_zeros_and_counts_as_written`;
 (`tutti-nodes-filter`): `every_response_passes_the_checks_at_f32_mono`; `every_response_passes_the_checks_at_f32_stereo`;
 `the_checks_hold_in_blocks_of_one_frame_and_at_the_largest_block`; (`tutti-nodes-oscillator`): `every_wave_passes_the_checks_at_f32`;
 `an_amplitude_of_zero_writes_positive_zero_and_marks_the_output_silent`.
@@ -118,9 +137,13 @@ impulse's frame plus the latency. The filter's runner has none.
 (`tutti-nodes-filter`): `every_response_passes_the_checks_at_f32_mono`.
 
 <a id="n13"></a>**N13.** A node shall be a `Node<F>` for every graph float `F`, and its `f32` and `f64` outputs shall agree
-to a few units in the last place of an `f32`: 1e-6 for the filter and the oscillator at the amplitudes the tests use.
+to a few units in the last place of an `f32`: 1e-6 for the filter and the oscillator at the amplitudes the tests use, and the
+bound each node states for the contract's `f32_agrees_with_f64` over a stream whose cells move.
 
-*Test* (`tutti-nodes-filter`): `f32_and_f64_agree_to_the_bound_for_every_response`; (`tutti-nodes-oscillator`): `f32_and_f64_agree_to_a_few_units_in_the_last_place`.
+*Test* (`tutti-nodes-contract`): `an_honest_pass_through_differs_across_the_widths_by_the_rounding_of_its_input`; `a_node_whose_f32_output_strays_from_its_f64_output_is_caught`;
+(`tutti-nodes-filter`): `f32_and_f64_agree_to_the_bound_for_every_response`; `the_two_widths_play_the_same_stream_for_every_response`;
+(`tutti-nodes-oscillator`): `f32_and_f64_agree_to_a_few_units_in_the_last_place`; `the_two_widths_play_the_same_sine_and_triangle`;
+(`tutti-nodes-dynamics`): `the_two_widths_play_the_same_stream`.
 
 ## 1.5 The responses
 
@@ -135,5 +158,47 @@ frames and its peak at the amplitude.
 `a_notch_has_gain_one_at_dc_and_zero_at_its_centre`; `an_all_pass_has_gain_one_everywhere`;
 (`tutti-nodes-oscillator`): `a_sine_at_1_khz_at_48_khz_repeats_every_48_frames`;
 `a_sine_has_its_zero_at_frame_0_and_its_peak_at_the_amplitude_a_quarter_period_on`; `a_sine_follows_sin_two_pi_f_n_over_the_rate_at_every_frame`.
+
+## 1.6 The grid, the steady path and the key
+
+<a id="n15"></a>**N15.** The grid of a node shall be anchored to the graph's output frame: a node reads a control input to aim
+its runner at every frame that is a multiple of the step (`Grid::new(step).cells(first, frames)`), counted from frame 0 of the
+outputs and never from the first frame of a block. A block that starts between two points begins with a partial stretch that
+reads nothing and keeps the target the previous block's last stretch aimed at, so the stretches of a stream are the same
+whatever the renderer's cut, and a node's output is the same bits at every block length. The first call after a skip
+(N8) is the one exception: it aims at its first frame. A control whose runner takes it per frame (N5) has no grid and
+is cut-independent by construction.
+
+*Test* (`tutti-nodes-control`): `the_points_are_the_multiples_of_the_step_however_the_stream_is_cut`; `the_cells_tile_the_block`;
+(`tutti-nodes-contract`): `an_output_that_depends_on_where_the_stream_is_cut_is_caught`;
+(`tutti-nodes-filter`): `a_modulated_output_is_the_same_bits_whatever_the_blocks_are_cut_at`;
+(`tutti-nodes-dynamics`): `a_modulated_compressor_is_the_same_bits_whatever_the_blocks_are_cut_at`; `the_other_controls_are_aimed_at_the_frames_that_are_multiples_of_16`;
+and the contract's `output_does_not_depend_on_the_cut` over every node: `every_response_passes_the_checks_at_f64_mono`, `every_wave_passes_the_checks_at_f64`, `the_compressor_passes_the_checks_with_a_side_chain`.
+
+<a id="n16"></a>**N16.** A node shall make its design again only when a value it is made from moved: `tutti_nodes_control::Aimed`
+holds the values the design was last made for and answers `moved` for a stretch's values, bit for bit. A control input that is
+silent in the block reads as its cell without being read (N3), so a node whose control inputs are silent and whose cells stay
+put makes no design at all on a stream. Skipping a design the runner already has changes no output bit, because the runner
+leaves a target it already has as it is; the steady path is therefore a saving and never a different output.
+
+*Test* (`tutti-nodes-control`): `the_values_a_record_was_made_with_have_not_moved`; `a_changed_value_has_moved_once_and_then_has_not`;
+`values_are_compared_bit_for_bit`; (`tutti-nodes-contract`): `silent_control_equals_cell`;
+(`tutti-nodes-filter`): `a_write_to_the_cutoff_cell_after_prepare_moves_the_response_from_the_next_block`;
+(`tutti-nodes-dynamics`): `a_write_to_the_ratio_cell_after_prepare_moves_the_cut_from_the_next_block`.
+
+<a id="n17"></a>**N17.** A node whose processing reads a key signal shall choose the key's kind when it is built, as a value
+of an enum (`tutti_nodes_dynamics::Key`): `Key::Own` measures the signal and declares no second port, `Key::SideChain` declares
+a second audio input of the signal's map and measures that. A key with nothing on it is silence, which a compressor leaves
+alone; it does not fall back to the signal. The node is idle only while its key is silent too (N7).
+
+*Test* (`tutti-nodes-dynamics`): `an_own_key_has_no_second_port_and_a_side_chain_has_one`; `a_loud_key_cuts_a_quiet_signal_by_the_level_of_the_key`;
+`a_quiet_key_leaves_a_loud_signal_alone`; `a_silent_key_cuts_nothing_whatever_the_signal`; `a_stereo_compressor_declares_a_stereo_key_and_mono_control_inputs`;
+`a_compressor_never_reports_idle_while_its_key_has_sound`.
+
+<a id="n18"></a>**N18.** A node that calls a runner on a stretch shall leave the stretch silent if the runner or the views refuse it
+(`tutti_nodes_control::run_range`), so that a refusal never leaves an unwritten sample. The declaration rules a refusal out, so
+the silence is a floor and not a path a render takes.
+
+*Test* (`tutti-nodes-control`): `a_processor_that_refuses_leaves_silence_in_the_range_and_nothing_outside_it`; `a_processor_that_accepts_writes_its_range`.
 
 [R13 and R17 of the graph reference]: https://github.com/tutti-audio/tutti-graph/blob/main/docs/reference/src/requirements/nodes-wires.md

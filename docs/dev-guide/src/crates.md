@@ -2,19 +2,24 @@
 
 | Level | Crate | Depends on (of this repository) |
 |---|---|---|
-| 0 | `tutti-nodes-control` | none |
-| 0 | `tutti-nodes-idle` | none |
+| 0 | `tutti-nodes-control` | none (std; depends on `tutti-graph-node`) |
+| 0 | `tutti-nodes-idle` | none (`no_std`) |
 | 1 | `tutti-nodes-filter` | `-control`, `-idle` |
 | 1 | `tutti-nodes-oscillator` | `-control` |
+| 1 | `tutti-nodes-dynamics` | `-control`, `-idle` |
 | | `tutti-nodes-contract` (`testing/`, never published) | none; dev-dependency of every node crate |
 
 A node crate holds adapters. It owns the cells of its controls, reads its ports through `Io`, calls a runner of tutti-dsp
 and states the runner's latency in its `Declaration`. Nothing a runner computes (a coefficient, a tail, a wave) is
 re-derived here.
 
-The level-0 crates are the two rules every node shares. `tutti-nodes-control` is `Offset`, which has no state and no port.
-`tutti-nodes-idle` is `RingOut`, which has state and no port. Neither depends on the node interface, so both are `no_std`
-and build for `x86_64-unknown-none`; a node crate decides what it does with their answers.
+The level-0 crates are the two rules every node shares. `tutti-nodes-control` is a control (`Control`: the cell, its control
+input on the node's `Declaration`, the range), how an input moves it (`Offset`), the grid it is read on (`Grid`,
+`run_range`) and the record of the values a design was made for (`Aimed`). It is std and depends on the node interface,
+because a `Control` adds a port to a `Declaration` and reads an `AudioInputs`. `tutti-nodes-idle` is `RingOut`, the count,
+and `Idle`, the rule that clears the node's state in the call that reports; it takes the block's length and whether it was
+quiet, never an `Io`, so it stays `no_std`, depends on `tutti-units` only and builds for `x86_64-unknown-none`. A node crate
+reports idle on its own `Io`.
 
 Every crate of an upstream repository takes one revision (`tutti-units` with `tutti-param`, `tutti-buffers`,
 `tutti-graph`, `tutti-dsp`, `flush-denormals`), which is the one the graph and the dsp crates build against. The `package`

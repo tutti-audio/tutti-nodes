@@ -28,16 +28,21 @@ chapter gives the rules a test follows and the commands that run each kind.
 | `writes_every_output_sample` | The rig fills every output with NaN before a call, so a sample the node did not write is not finite. | N9 |
 | `non_finite_input_does_not_latch` | A block of NaN, of +infinity and of -infinity on the signals, then on the control inputs, is followed by finite output. | N10 |
 | `impulse_arrives_at_latency` | An impulse at frame 37 first appears at 37 plus the declared latency. The node's response to an impulse must start at once, which a node with an attack of its own does not. | N12 |
-| `idle_is_honest` | Two drivers call the node over a script: one skips a block when the node reported idle and every input is silent, the other calls every block. The outputs are the same bits. | N8 |
-| `silent_control_equals_cell` | A control input flagged silent and the same zeros not flagged give the same bits. | N3 |
-| `process_does_not_allocate` | The script runs inside `assert_no_alloc`. The test binary installs `assert_no_alloc::AllocDisabler`; with another global allocator the check passes whatever the node does. | N11 |
+| `idle_is_honest` | The rig runs the script twice with an input of exact zeros marked silent (`silence_audio_input`): with `honour_idle` on it skips a block when the node reported idle and every input is silent, with it off it calls every block. The outputs are the same bits, and the summary says how many blocks were skipped, so a node that can idle asserts that some were. | N8 |
+| `silent_control_equals_cell` | A control input marked silent and the same zeros not marked give the same bits. | N3, N16 |
+| `output_does_not_depend_on_the_cut` | The same stream cut into blocks of 1, 7, 16, 17, 64 frames and the longest gives the same bits, with the control inputs silent (marked and not) and with noise on them. The cells do not move. | N15 |
+| `f32_agrees_with_f64` | The `f32` and the `f64` node play the same stream within a bound the node states. | N13 |
+| `process_does_not_allocate` | The script runs inside `assert_no_alloc`, once with the control inputs silent and once with noise on them, and then a script of sound, a long silence and sound again with the idle reports honoured. The test binary installs `assert_no_alloc::AllocDisabler`; with another global allocator the check passes whatever the node does. | N11 |
 
-`NodeRig` flags no input silent and honours no idle report, so `idle_is_honest` and `silent_control_equals_cell` run the node
-through a driver of the contract crate, built on `PortViews` and `Io`, which does both. The driver runs every call under
+Every check runs through `NodeRig` and nothing else: the contract has no driver of its own. `NodeRig` marks an input silent,
+honours an idle report, reads an output the node marked silent and did not write as zeros, and each call runs under
 `flush_denormals::with_no_denormals`, as the renderer does.
 
 A node's `Instance` can carry a `tweak`, called with the block's index before each block, which writes the node's cells. The
-checks then also cover a cell that moves, in blocks where the control inputs are silent and where they are not.
+checks then also cover a cell that moves, in blocks where the control inputs are silent and where they are not;
+`output_does_not_depend_on_the_cut` does not call it, because a cell written between blocks moves the stream at a block, and
+where the blocks end is the cut. A `Step` names what each of up to `MAX_SIGNALS` signal inputs and `MAX_CONTROLS` control
+inputs reads.
 
 The contract crate tests itself: each check has a test that a node built to break its rule fails it (`tests/checks`), and
 the allocation check has a test that a clean node passes under the allocator (`tests/alloc`).

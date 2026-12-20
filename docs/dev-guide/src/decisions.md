@@ -22,9 +22,9 @@ A rejected variant of A makes the input replace the cell when wired. A node cann
 because the graph gives no wired flag, so a value of 0 Hz would be read whenever the modulator outputs 0: the input must be an
 offset, never an absolute value.
 
-The rule for a node that retargets a runner is a grid: once per block while every control input is silent, otherwise every
-16 frames, at the input's value at the first frame of the stretch; a node whose runner takes its control per frame reads it
-at every frame.
+The rule for a node that retargets a runner is a grid: every 16 frames, at the input's value at the first frame of the
+stretch; a node whose runner takes its control per frame reads it at every frame. (The grid's anchor is changed by the
+2026-12-21 entry on the final upstream shapes.)
 
 ## 2026-12-21: the session is out of scope
 
@@ -32,3 +32,43 @@ The nodes work on the graph alone. There is no list of controls (`Controls`), no
 API in this repository: a node's constructor returns the node and a typed handle of its cells (`SvfControls`,
 `OscillatorControls`), and the session decides how to name and address them. The crates depend on the node interface and on
 the dsp crates, never on the session, so the session can be built above them later without a change here.
+
+## 2026-12-21: the node-authoring design on the final upstream shapes
+
+Three prototypes of the node-authoring helpers were reviewed (D1, D2 and D3), and the owner approved the combination below.
+Upstream, the owner had decided in tutti-graph's contributor guide that the port calls of a declaration return each index as
+the port is added (O35, 2026-12-21) and that the declaration is a plain value, `Declaration::new()` with `&mut self` port
+calls and no builder and no `build`, which the graph checks when it accepts the node (`Declaration::check`, O36,
+2026-12-21). tutti-dsp took the matching change: every `Real` is `Lerp`, a design has a clamped constructor, and `Filter` and
+`Dynamics` answer their own `tail(floor)`.
+
+- **A control declares itself.** `Control::declare(&mut ports, cell, offset, range)` adds the control input to the graph's own
+  `Declaration` and keeps the port it returns (from D2, on the plain value of O36), so a port is named once and there is no
+  second pass to bind a table of ports. The processor reads `control.at(&inputs, frame)`.
+- **The grid is anchored to the output frame (D2).** `Grid::cells(first, frames)` puts the points at the multiples of the
+  step counted from frame 0, and the partial first stretch of a block keeps the previous target. It is the only design of
+  the three whose output was proven bit-identical across block cuts, by a test that renders a modulated filter at several
+  block lengths, which is kept and extended to the compressor and to every node by the contract.
+- **Idle takes its clearing as an argument (D3).** `Idle::rest(quiet, frames, clear)` clears the node's state in the call that
+  reports, and `resumed()` says when the next call is the first after a report, so a node cannot report and keep a state.
+  The `run_range` helper of D3 stays, because `Block::new` and the runners still return a `Result`, and it gives them one
+  silent fallback. The crate holds the count and the rule only; the node reports on its `Io` itself, so `tutti-nodes-idle`
+  stays `no_std` and does not depend on the node interface.
+- **A key is a kind chosen at construction (D1 and D2).** `Key::Own` or `Key::SideChain`, with the second port declared only
+  for a side-chain. D3's fall back to self-keying on a silent key is not taken: a silent key is silence.
+- **A steady path (new).** `Aimed` records the values a design was made for, so a node whose control inputs are silent and
+  whose cells stay put makes no design at all, with no change of output.
+- **Silence is read through the view.** `AudioInputs::is_silent` on the view `Io::audio` returns removes the flag read before
+  the borrow and the second pass that tracked it.
+- **The dsp has no error branch left in a node.** The node designs with `Svf::*_clamped`, `CompressorCurve::clamped`,
+  `clamped_ballistics` and `Dynamics::retarget_clamped`, with the ranges the dsp states (`Svf::cutoff_range`, `MIN_Q`,
+  `MAX_Q`, `MAX_THRESHOLD`, `MAX_MAKEUP`), and the idle tail is the dsp type's own (`Filter::tail`, `Dynamics::tail`).
+- **The contract drives the node rig only.** The contract's own driver over `PortViews` and `Io` is deleted: the rig marks
+  an input silent (`silence_audio_input`), skips an idle node (`honour_idle`, `skipped`) and reads a marked-silent unwritten
+  output as zeros.
+
+Where the owner was silent, the plainest option was taken: the control range is typed in the control's own unit (a
+`RangeInclusive<U>`); the compressor's threshold is always per frame (a threshold written to its cell is heard from the next
+block's first frame, as in a silent and an unmarked input alike) and its lowest value is `Db::FLOOR`, so that a silent key is
+never under the threshold and the tail stays the figure `Dynamics::tail` gives; the filter keeps separate input and output
+ports and does not move to `Filter::process_in_place`.

@@ -16,32 +16,33 @@ Levels are computed from the dependencies a crate always has (a crate is one abo
 
 | Level | Crate | What it is |
 |---|---|---|
-| 0 | [`tutti-nodes-control`](crates/tutti-nodes-control) | `Offset`: how a control input moves a control, in octaves, in decibels or linearly. `no_std`. |
-| 0 | [`tutti-nodes-idle`](crates/tutti-nodes-idle) | `RingOut`: counts silent input frames against a `Tail` and says when a node may report idle. `no_std`. |
+| 0 | [`tutti-nodes-control`](crates/tutti-nodes-control) | `Control`: a cell, the control input that moves it on the node's `Declaration` and the range it stays in; `Offset`, how an input moves a control (octaves, decibels or linear); `Grid`, the frames a control is read at, anchored to the output frame; `Aimed`, the values a design was last made for. std; depends on the node interface. |
+| 0 | [`tutti-nodes-idle`](crates/tutti-nodes-idle) | `Idle` and `RingOut`: count silent input frames against a `Tail`, say when a node may report idle and clear its state in that call. `no_std`. |
 | 1 | [`tutti-nodes-filter`](crates/tutti-nodes-filter) | `Svf`, the state-variable filter of `tutti-dsp-section`: low-pass, high-pass, band-pass, notch and all-pass, with a cutoff and a resonance control. |
 | 1 | [`tutti-nodes-oscillator`](crates/tutti-nodes-oscillator) | `Oscillator`, the band-limited sine, saw, square and triangle of `tutti-dsp-oscillator`, with a frequency and an amplitude control. |
+| 1 | [`tutti-nodes-dynamics`](crates/tutti-nodes-dynamics) | `Compressor`, the feed-forward compressor of `tutti-dsp-dynamics`, with a threshold, ratio, attack, release and makeup control and a key of the signal itself or a side-chain. |
 
-`testing/tutti-nodes-contract` is not published: the checks every node passes (every output sample written, no NaN latched, latency delivered as declared, idle honest, a silent control input moves nothing, no allocation in `process`), built on the node rig of `tutti-graph-node`.
+`testing/tutti-nodes-contract` is not published: the checks every node passes (every output sample written, no NaN latched, latency delivered as declared, idle honest, a silent control input moves nothing, the same bits at every block length, `f32` and `f64` within a bound, no allocation in `process`), built on the node rig of `tutti-graph-node`.
 
 ## How the crates are cut
 
 tutti-nodes is a set of crates in levels. A crate depends only on crates at a lower level, never on one beside it or above it.
 
 - **A level is computed from the dependencies:** a crate with no required dependency on another crate here is level 0, and any other is one above the highest crate it requires.
-- **A level-0 crate is a concept that several families share.** `tutti-nodes-control` is the rule for a control input and `tutti-nodes-idle` the rule for an idle report; each is one concept, and neither holds a node.
+- **A level-0 crate is a concept that several families share.** `tutti-nodes-control` is the rule for a control and its input and `tutti-nodes-idle` the rule for an idle report; each is one concept, and neither holds a node.
 - **A family crate holds the nodes over one area of tutti-dsp**, and no family depends on another family.
 - **No crate is a bag.** There is no `core`, `common` or `util` crate, and no crate only re-exports the others.
 - **A node crate holds adapters only.** The figure a design is built from (a coefficient, a tail) is the dsp crate's; the node clamps a control to the range it can play and nothing else.
 
 ## Controls
 
-A control of a node is a `tutti_param::Param<U>` cell that the node owns and an app writes, and a mono audio control input that the node always declares. The value on the input is an offset, added to the cell in the control's own unit (`tutti_nodes_control::Offset`), and an unwired input reads silence, which is the offset 0. A modulation source reaches a control by a wire to its control input. The conventions are in the [reference](docs/reference/src/conventions/node-conventions.md) and the decision behind them is in the [contributor guide](docs/dev-guide/src/decisions.md).
+A control of a node is a `tutti_param::Param<U>` cell that the node owns and an app writes, and a mono audio control input that the node always adds to its declaration (`tutti_nodes_control::Control::declare`). The value on the input is an offset, added to the cell in the control's own unit (`tutti_nodes_control::Offset`), and an unwired input reads silence, which is the offset 0. A modulation source reaches a control by a wire to its control input. The conventions are in the [reference](docs/reference/src/conventions/node-conventions.md) and the decision behind them is in the [contributor guide](docs/dev-guide/src/decisions.md).
 
 ## Dependencies
 
 Every dependency is declared once, in the root `[workspace.dependencies]`. `tutti-units`, `tutti-buffers`, `tutti-graph-node`, the `tutti-dsp` crates and `flush-denormals` are git dependencies pinned by full revision until they are on crates.io, and crates.io refuses a crate with a git dependency, so these crates are published after them (release-plz publishes in dependency order). Every repository of the build takes the same revision of each upstream, the one tutti-graph and tutti-dsp build against, or the types of the node interface do not unify.
 
-`tutti-nodes-control` and `tutti-nodes-idle` are `no_std` and build for `x86_64-unknown-none`. The node crates need `std`, because the node interface does (`PrepareError::Failed` boxes a `std::error::Error`). Every crate builds for `wasm32-unknown-unknown`. CI checks both targets.
+`tutti-nodes-idle` is `no_std` and builds for `x86_64-unknown-none`. `tutti-nodes-control` and the node crates need `std`, because the node interface does (`PrepareError::Failed` boxes a `std::error::Error`). Every crate builds for `wasm32-unknown-unknown`. CI checks both targets.
 
 ## Minimum Rust version
 
