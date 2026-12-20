@@ -8,6 +8,7 @@ use assert_no_alloc::AllocDisabler;
 #[global_allocator]
 static ALLOC: AllocDisabler = AllocDisabler;
 
+mod brickwall;
 mod gate;
 mod limiter;
 mod support;

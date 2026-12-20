@@ -8,7 +8,7 @@ use crate::support::{
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_contract::{Instance, Shape, Source, Step};
-use tutti_nodes_dynamics::{Detection, Limiter, LimiterCells, Lookahead};
+use tutti_nodes_dynamics::{Detection, Limiter, LimiterControls, Lookahead};
 use tutti_units::{Db, Seconds};
 
 const SHAPE: Shape = Shape {
@@ -22,7 +22,7 @@ fn lookahead() -> Lookahead {
 }
 
 /// A limiter over `map` at -6 dB, a ceiling of -1 dB and a release of 5 ms.
-fn limiter<F: Float>(map: ChannelMap, detection: Detection) -> (Limiter<F>, LimiterCells) {
+fn limiter<F: Float>(map: ChannelMap, detection: Detection) -> (Limiter<F>, LimiterControls) {
     let (node, cells) = Limiter::new(map, lookahead(), detection);
     cells.threshold.store(Db::new(-6.0));
     cells.ceiling.store(Db::new(-1.0));

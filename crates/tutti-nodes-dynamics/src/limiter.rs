@@ -2,7 +2,9 @@
 
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
-use tutti_dsp_dynamics::{Limiter as Runner, LimiterControls, LimiterSignals, Lookahead};
+use tutti_dsp_dynamics::{
+    Limiter as Runner, LimiterControls as RunnerControls, LimiterSignals, Lookahead,
+};
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
@@ -34,10 +36,10 @@ pub enum Detection {
 /// The cells an app writes to move a [`Limiter`]; clones share the cells.
 ///
 /// Each control is read where the node's control input has moved it, and kept inside its range:
-/// the threshold and the ceiling within 300 dB either way, the release from the dsp's
-/// `LimiterControls::MIN_RELEASE` (1 ms) up.
+/// the threshold and the ceiling within 300 dB either way, the release from the dsp limiter's
+/// `MIN_RELEASE` (1 ms) up.
 #[derive(Clone, Debug)]
-pub struct LimiterCells {
+pub struct LimiterControls {
     /// The level above which the gain falls, in dB; a signal under it is moved by the drive,
     /// `ceiling - threshold`. A control input adds dB, at every frame.
     pub threshold: Param<Db>,
@@ -63,7 +65,7 @@ pub struct LimiterCells {
 ///
 /// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
 /// 2. a control input each, mono, for the threshold, the ceiling and the release, in that order,
-///    each an offset in the unit [`LimiterCells`] names;
+///    each an offset in the unit [`LimiterControls`] names;
 /// 3. audio output 0: the limited signal, of the signal's map.
 ///
 /// A control input left unwired reads silence, which moves nothing. There is no side chain: the
@@ -120,9 +122,9 @@ impl<F: Float> Limiter<F> {
         map: ChannelMap,
         lookahead: Lookahead,
         detection: Detection,
-    ) -> (Self, LimiterCells) {
-        let defaults = LimiterControls::DEFAULT;
-        let cells = LimiterCells {
+    ) -> (Self, LimiterControls) {
+        let defaults = RunnerControls::DEFAULT;
+        let cells = LimiterControls {
             threshold: Param::new(defaults.threshold),
             ceiling: Param::new(defaults.ceiling),
             release: Param::new(defaults.release),
@@ -141,9 +143,9 @@ impl<F: Float> Limiter<F> {
 }
 
 /// The dsp controls for the threshold, ceiling and release, in that order.
-fn aim(values: [f64; 3]) -> LimiterControls {
+fn aim(values: [f64; 3]) -> RunnerControls {
     let [threshold, ceiling, release] = values;
-    LimiterControls {
+    RunnerControls {
         threshold: Db::new(threshold),
         ceiling: Db::new(ceiling),
         release: Seconds::new(release),
@@ -174,7 +176,7 @@ impl<F: Float> Node<F> for Limiter<F> {
             &mut ports,
             self.release.clone(),
             Offset::Octaves,
-            LimiterControls::MIN_RELEASE..=Seconds::new(f64::MAX),
+            RunnerControls::MIN_RELEASE..=Seconds::new(f64::MAX),
         );
         let out = ports.audio_output(self.map);
         let aimed = [threshold.value(), ceiling.value(), release.value()];
