@@ -23,7 +23,7 @@ pub use ambisonic_decoder::{AmbisonicDecoder, Decoding};
 pub use ambisonic_encoder::{AmbisonicEncoder, AmbisonicEncoderControls};
 pub use ambisonic_rotator::{AmbisonicRotator, AmbisonicRotatorControls};
 pub use distance::{Distance, DistanceControls};
-pub use error::{DecoderError, SpeakerCount, VbapError};
+pub use error::{DecoderError, SpeakerCount};
 pub use fold::Fold;
 #[cfg(feature = "fft")]
 pub use hrtf::{Hrtf, HrtfControls};
@@ -36,7 +36,7 @@ pub use width::{Width, WidthControls};
 
 pub use tutti_dsp_spatial::{
     AmbisonicFormatError, DistanceDesign, FoldError, FoldLevels, HarmonicsError, PanLaw,
-    ReferenceDistance, SpeakerLayout, UncoveredDirection,
+    ReferenceDistance, SpeakerLayout,
 };
 #[cfg(feature = "fft")]
 pub use tutti_dsp_spatial::{HrtfError, HrtfMeasurement, HrtfSet};

@@ -2,7 +2,7 @@
 
 use core::fmt;
 use tutti_buffers::ChannelCount;
-use tutti_dsp_spatial::{AmbisonicFormatError, UncoveredDirection};
+use tutti_dsp_spatial::AmbisonicFormatError;
 
 /// A speaker map whose width is not the number of speakers of the layout it is built with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,27 +25,6 @@ impl fmt::Display for SpeakerCount {
 }
 
 impl std::error::Error for SpeakerCount {}
-
-/// Why a [`Vbap`](crate::Vbap) was not built.
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[non_exhaustive]
-pub enum VbapError {
-    /// The output map is not as wide as the layout has speakers.
-    Speakers(SpeakerCount),
-    /// No pair or triplet of the layout contains the starting direction.
-    Uncovered(UncoveredDirection),
-}
-
-impl fmt::Display for VbapError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Speakers(error) => error.fmt(f),
-            Self::Uncovered(error) => error.fmt(f),
-        }
-    }
-}
-
-impl std::error::Error for VbapError {}
 
 /// Why an [`AmbisonicDecoder`](crate::AmbisonicDecoder) was not built.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

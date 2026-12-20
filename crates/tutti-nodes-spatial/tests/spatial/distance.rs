@@ -2,8 +2,8 @@
 //! the Doppler shift, the tail and idle.
 
 use crate::support::{channel, checks_at_every_block, idle_script, near, played, rendered, script};
-use tutti_buffers::{ChannelMap, Float};
-use tutti_dsp_spatial::{DistanceDesign, ReferenceDistance};
+use tutti_buffers::{ChannelCount, ChannelMap, Float};
+use tutti_dsp_spatial::{Distance as Dsp, DistanceDesign, ReferenceDistance};
 use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_contract::{
     Instance, Shape, Source, amplitude, f32_agrees_with_f64, idle_is_honest,
@@ -11,7 +11,7 @@ use tutti_nodes_contract::{
     silent_control_equals_cell, writes_every_output_sample,
 };
 use tutti_nodes_spatial::{Distance, DistanceControls};
-use tutti_units::{Hz, Metres, Samples};
+use tutti_units::{Db, Hz, Metres, SampleRate, Samples, Tail};
 
 /// One signal input and the distance control input.
 const SHAPE: Shape = Shape {
@@ -393,18 +393,52 @@ fn a_distance_reports_idle_once_the_delay_and_the_read_have_rung_out() {
 }
 
 #[test]
-fn the_tail_with_air_is_longer_than_the_tail_without() {
+fn the_tail_with_air_is_the_dsps_tail_to_the_floor() {
+    // The delay and the read are exact frames; the air's ring-out is counted to 120 dB down and
+    // added, not the whole tail taken twice.
     let air = DistanceDesign {
         air_cutoff: Some(Hz::new(1_000.0)),
         ..design(50.0)
     };
-    let silent = |design| {
+    for design in [air, design(50.0)] {
+        let mut dsp = Dsp::<f64>::new(ChannelCount::MONO, SampleRate::HZ_48000, &design).unwrap();
+        dsp.retarget(metres(3.43));
+        dsp.jump_to_target();
+        let Tail::Finite(tail) = dsp.tail(Db::new(-120.0)) else {
+            panic!("the tail is not finite");
+        };
         let (node, _) = distance::<f64>(ChannelMap::MONO, design, 3.43);
         let mut steps = script(2, 64, Source::Noise(0.5), Source::Silence);
         steps.extend(script(60, 64, Source::Silence, Source::Silence));
-        rendered(Instance::new(node), SHAPE, &steps).skipped
+        let skipped = rendered(Instance::new(node), SHAPE, &steps).skipped;
+        let want = 60 - tail.get().div_ceil(64);
+        assert!(
+            (want - 1..=want + 1).contains(&skipped),
+            "{skipped} blocks skipped, want {want}"
+        );
+    }
+}
+
+#[test]
+fn a_distance_is_idle_as_soon_as_the_move_that_was_made_has_arrived() {
+    // The farthest distance is 3.43 m and the slew 0.5, so the longest move takes 960 frames. A move
+    // from 0 to 0.343 m, 48 frames of delay, takes 96: written before block 2 (frame 128, a grid
+    // point) it has arrived after block 3, and the tail of 50 frames is over by then, so block 3
+    // reports and blocks 4 to 31 are skipped.
+    let design = DistanceDesign {
+        slew: 0.5,
+        ..design(3.43)
     };
-    assert!(silent(air) + 10 < silent(design(50.0)));
+    let (node, controls) = distance::<f64>(ChannelMap::MONO, design, 0.0);
+    let mut steps = script(2, 64, Source::Noise(0.5), Source::Silence);
+    steps.extend(script(30, 64, Source::Silence, Source::Silence));
+    let instance = Instance::new(node).with_tweak(move |block| {
+        if block == 2 {
+            controls.distance.store(metres(0.343));
+        }
+    });
+    let seen = rendered(instance, SHAPE, &steps);
+    assert_eq!((seen.reported, seen.skipped), (1, 28));
 }
 
 #[test]

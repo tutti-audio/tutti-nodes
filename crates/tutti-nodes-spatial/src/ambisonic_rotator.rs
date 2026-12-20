@@ -155,10 +155,8 @@ impl<F: Float> Node<F> for AmbisonicRotator<F> {
         let out = ports.audio_output(map);
         let order = self.format.order();
         let steer = RotatorSteer {
-            order,
             dsp: Dsp::new(
-                rotation(order, [azimuth.value(), elevation.value(), roll.value()])
-                    .map_err(|error| PrepareError::Failed(Box::new(error)))?,
+                rotation(order, [azimuth.value(), elevation.value(), roll.value()]),
                 Samples::new(GRID),
             ),
             azimuth,
@@ -170,19 +168,16 @@ impl<F: Float> Node<F> for AmbisonicRotator<F> {
 }
 
 /// The rotation of `order` the controls' values `[bearing, height, roll]` give.
-fn rotation(
-    order: tutti_buffers::AmbisonicOrder,
-    values: [f64; 3],
-) -> Result<Rotation, tutti_dsp_spatial::NonFiniteAngle> {
-    Rotation::new(
-        order,
-        direction(values[0], values[1]),
-        ArcDegrees::new(Azimuth::new(values[2]).wrap().get()),
-    )
+fn rotation(order: tutti_buffers::AmbisonicOrder, values: [f64; 3]) -> Rotation {
+    Rotation::new(order, direction(values[0], values[1]), roll(values[2]))
+}
+
+/// The roll in degrees as the dsp's arc, wrapped.
+fn roll(degrees: f64) -> ArcDegrees {
+    ArcDegrees::new(Azimuth::new(degrees).wrap().get())
 }
 
 struct RotatorSteer {
-    order: tutti_buffers::AmbisonicOrder,
     dsp: Dsp,
     azimuth: Control<Azimuth>,
     elevation: Control<Elevation>,
@@ -213,11 +208,8 @@ impl<F: Float> Steer<F, 3> for RotatorSteer {
     }
 
     fn aim(&mut self, values: [f64; 3]) {
-        // The controls are finite and the rotation has the rotator's order, which is all the dsp
-        // asks; it keeps its target when either does not hold.
-        if let Ok(rotation) = rotation(self.order, values) {
-            self.dsp.retarget(&rotation).unwrap_or(());
-        }
+        self.dsp
+            .retarget(direction(values[0], values[1]), roll(values[2]));
     }
 
     fn jump(&mut self) {

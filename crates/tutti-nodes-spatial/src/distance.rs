@@ -1,6 +1,6 @@
 //! The distance node.
 
-use crate::steer::{GRID, Steer, Steered};
+use crate::steer::{Steer, Steered};
 use core::marker::PhantomData;
 use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_spatial::{Distance as Dsp, DistanceDesign};
@@ -8,7 +8,7 @@ use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, 
 use tutti_nodes_control::{Control, Offset};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
-use tutti_units::{Metres, SampleRate, Seconds, Tail};
+use tutti_units::{Metres, Tail};
 
 /// The cell an app writes to move a [`Distance`]; clones share the cell.
 ///
@@ -49,14 +49,13 @@ pub struct DistanceControls {
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is none: the delay is the effect. The tail is the dsp's (`Distance::tail`) for the
-/// distance it moves to or from: the delay and the frames of a read, which are exact, and with an
-/// air cutoff the air's ring-out, stated to 60 dB down and taken twice to reach 120 dB down. With
-/// the signal and the control input silent for it, and the distance arrived at its aim, the node
-/// reports idle and clears the line and the air in that call. The distance has arrived once the
-/// longest move the design allows (the farthest distance's delay at the `slew`, or the `glide`,
-/// whichever is longer) has had its frames since the last write that moved it. The first call
-/// after a skip takes the distance to its aim at once.
+/// The latency is none: the delay is the effect. The tail is the dsp's (`Distance::tail`, to 120 dB
+/// down) for the distance it moves to or from: the delay and the frames of a read, which are exact,
+/// and with an air cutoff the air's ring-out. With the signal and the control input silent for it,
+/// and the distance arrived at its aim (`Distance::is_arrived`: the glide or the move at the
+/// design's `slew` that the last write that moved it asked for has had its frames), the node
+/// reports idle and clears the line and the air in that call. The first call after a skip takes the
+/// distance to its aim at once.
 ///
 /// # Example
 ///
@@ -127,31 +126,14 @@ impl<F: Float> Node<F> for Distance<F> {
         dsp.retarget(Metres::clamped(distance.value()));
         dsp.jump_to_target();
         ports.set_latency(dsp.latency());
-        let steer = DistanceSteer {
-            reach: reach(&self.design, rate),
-            air: self.design.air_cutoff.is_some(),
-            dsp,
-            distance,
-        };
+        let steer = DistanceSteer { dsp, distance };
         Ok((ports, Box::new(Steered::new::<F>(steer, signal, out))))
     }
-}
-
-/// The most frames a distance takes to reach any aim: the longer of the design's glide and the
-/// frames the delay of the farthest distance takes at the design's slew.
-fn reach(design: &DistanceDesign, rate: SampleRate) -> usize {
-    let travel = design.max_distance / design.speed;
-    let by_slew = Seconds::new(travel.get() / design.slew)
-        .to_samples_ceil(rate)
-        .get();
-    by_slew.max(design.glide.get()).max(GRID)
 }
 
 struct DistanceSteer<F: Float> {
     dsp: Dsp<F>,
     distance: Control<Metres>,
-    reach: usize,
-    air: bool,
 }
 
 impl<F: Float> Steer<F, 1> for DistanceSteer<F> {
@@ -179,17 +161,12 @@ impl<F: Float> Steer<F, 1> for DistanceSteer<F> {
         self.dsp.process(block)
     }
 
-    fn reach(&self) -> usize {
-        self.reach
+    fn is_arrived(&self, _since: usize) -> bool {
+        self.dsp.is_arrived()
     }
 
     fn tail(&self) -> Tail {
-        // The delay and the read are exact frames; the air's ring-out is stated to 60 dB.
-        if self.air {
-            Idle::from_60_db(self.dsp.tail())
-        } else {
-            self.dsp.tail()
-        }
+        self.dsp.tail(Idle::FLOOR)
     }
 
     fn clear(&mut self) {

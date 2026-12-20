@@ -46,7 +46,7 @@ fn set<F: Float + FftFloat>() -> Arc<HrtfSet<F>> {
 }
 
 fn hrtf<F: Float + FftFloat>(azimuth: f64) -> (Hrtf<F>, HrtfControls) {
-    Hrtf::new(set::<F>(), at(azimuth)).unwrap()
+    Hrtf::new(set::<F>(), at(azimuth))
 }
 
 /// A renderer whose bearing cell moves to a new direction before every block.
@@ -164,25 +164,33 @@ fn a_control_input_adds_degrees_to_the_bearing() {
 }
 
 #[test]
-fn a_direction_no_base_contains_keeps_the_weights_of_the_one_before() {
-    // Behind the pair there is no base.
-    let (node, controls) = hrtf::<f64>(60.0);
+fn a_direction_no_base_contains_is_the_nearest_measurement() {
+    // Behind the pair there is no base: 150 degrees is 90 from the measurement at 60 and 150 from
+    // the one at -60, so the first (whose left ear is NEAR) takes it, from a source that was at -60
+    // (whose left ear is FAR).
+    let (node, controls) = hrtf::<f64>(-60.0);
     let instance = Instance::new(node).with_tweak(move |index| {
         if index == 1 {
-            controls.azimuth.store(Azimuth::new(180.0));
+            controls.azimuth.store(Azimuth::new(150.0));
         }
     });
     let out = played(
         instance,
         SHAPE,
-        &script(2, 64, Source::Impulse(70), Source::Silence),
+        &script(3, 64, Source::Impulse(134), Source::Silence),
     );
-    assert_all_near(&channel(&out, 64, 2, 0)[70..78], &NEAR, "left");
+    assert_all_near(&channel(&out, 64, 2, 0)[134..142], &NEAR, "left");
 }
 
 #[test]
-fn a_direction_no_base_contains_is_refused_where_the_node_is_built() {
-    assert!(Hrtf::<f32>::new(set::<f32>(), at(180.0)).is_err());
+fn a_starting_direction_no_base_contains_starts_on_the_nearest_measurement() {
+    let (node, _) = hrtf::<f64>(150.0);
+    let out = played(
+        Instance::new(node),
+        SHAPE,
+        &script(2, 64, Source::Impulse(70), Source::Silence),
+    );
+    assert_all_near(&channel(&out, 64, 2, 0)[70..78], &NEAR, "left");
 }
 
 #[test]

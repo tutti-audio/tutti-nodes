@@ -1,7 +1,7 @@
 //! The VBAP node.
 
 use crate::angles::{bearings, direction};
-use crate::error::{SpeakerCount, VbapError};
+use crate::error::SpeakerCount;
 use crate::fan::Fan;
 use crate::steer::{Steer, Steered};
 use core::marker::PhantomData;
@@ -54,8 +54,9 @@ pub struct VbapControls {
 /// The gains are solved at every frame that is a multiple of [`GRID`](crate::GRID) (counted from
 /// frame 0 of the graph's outputs, so the output does not depend on where the blocks were cut),
 /// when a control moved, and each gain moves in a straight line to its new value in
-/// [`GRID`](crate::GRID) frames. A direction no pair or triplet of the layout contains keeps the
-/// gains of the one before it. A control input that is NaN or infinite at that frame moves
+/// [`GRID`](crate::GRID) frames. A direction no pair or triplet of the layout contains is panned
+/// to the speaker nearest it by angle, at gain 1, and every direction has gains (a bearing that is
+/// NaN or infinite is the front). A control input that is NaN or infinite at that frame moves
 /// nothing.
 ///
 /// # Latency, tail and idle
@@ -96,20 +97,18 @@ impl<F: Float> Vbap<F> {
     ///
     /// # Errors
     ///
-    /// [`VbapError::Speakers`] when `speakers` is not as wide as the layout has speakers, and
-    /// [`VbapError::Uncovered`] when no pair or triplet of the layout contains `direction`.
+    /// [`SpeakerCount`] when `speakers` is not as wide as the layout has speakers.
     pub fn new(
         layout: SpeakerLayout,
         speakers: ChannelMap,
         direction: Direction,
-    ) -> Result<(Self, VbapControls), VbapError> {
+    ) -> Result<(Self, VbapControls), SpeakerCount> {
         if speakers.channels().count() != layout.len() {
-            return Err(VbapError::Speakers(SpeakerCount {
+            return Err(SpeakerCount {
                 speakers: layout.len(),
                 channels: speakers.channels(),
-            }));
+            });
         }
-        layout.gains(direction).map_err(VbapError::Uncovered)?;
         let controls = VbapControls {
             azimuth: Param::new(direction.azimuth),
             elevation: Param::new(direction.elevation),
@@ -141,17 +140,12 @@ impl<F: Float> Node<F> for Vbap<F> {
             Elevation::DOWN..=Elevation::UP,
         );
         let out = ports.audio_output(self.speakers);
-        // A direction no base contains leaves the speakers silent until a covered one is aimed at.
-        let mut fan = Fan::new(&vec![0.0; self.layout.len()]);
-        if let Ok(gains) = self
+        let gains = self
             .layout
-            .gains(direction(azimuth.value(), elevation.value()))
-        {
-            fan = Fan::new(gains.as_slice());
-        }
+            .gains(direction(azimuth.value(), elevation.value()));
         let steer = VbapSteer {
             layout: self.layout.clone(),
-            fan,
+            fan: Fan::new(gains.as_slice()),
             azimuth,
             elevation,
         };
@@ -183,9 +177,8 @@ impl<F: Float> Steer<F, 2> for VbapSteer {
     }
 
     fn aim(&mut self, values: [f64; 2]) {
-        if let Ok(gains) = self.layout.gains(direction(values[0], values[1])) {
-            self.fan.aim(gains.as_slice());
-        }
+        let gains = self.layout.gains(direction(values[0], values[1]));
+        self.fan.aim(gains.as_slice());
     }
 
     fn jump(&mut self) {

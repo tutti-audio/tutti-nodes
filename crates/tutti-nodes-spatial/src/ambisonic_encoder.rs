@@ -171,11 +171,7 @@ impl<F: Float> Steer<F, 2> for EncoderSteer {
     }
 
     fn aim(&mut self, values: [f64; 2]) {
-        // The controls are finite, which is all the dsp asks of a direction; it keeps its target
-        // when one is not.
-        self.dsp
-            .retarget(direction(values[0], values[1]))
-            .unwrap_or(());
+        self.dsp.retarget(direction(values[0], values[1]));
     }
 
     fn jump(&mut self) {

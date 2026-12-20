@@ -8,7 +8,7 @@ use tutti_buffers::{ChannelCount, ChannelMap, Float};
 use tutti_dsp_spatial::SpeakerLayout;
 use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_contract::{Instance, Shape, Source, f32_agrees_with_f64, idle_is_honest};
-use tutti_nodes_spatial::{Vbap, VbapControls, VbapError};
+use tutti_nodes_spatial::{Vbap, VbapControls};
 use tutti_units::{Azimuth, Direction, Elevation};
 
 /// One signal input and the bearing and height control inputs.
@@ -250,12 +250,21 @@ fn a_new_direction_is_reached_in_16_frames_in_a_straight_line_from_the_next_grid
 }
 
 #[test]
-fn a_direction_no_base_contains_keeps_the_gains_of_the_one_before() {
-    // Behind a stereo pair there is no base.
-    let (left, right) = moved_to(180.0);
-    let half = std::f64::consts::FRAC_1_SQRT_2;
-    assert!(left.iter().all(|&x| (x - half).abs() < 1e-12));
-    assert!(right.iter().all(|&x| (x - half).abs() < 1e-12));
+fn a_direction_no_base_contains_is_panned_to_the_nearest_speaker_at_full_gain() {
+    // Behind a stereo pair there is no base: 150 degrees is 120 from the speaker at 30 and 180 from
+    // the one at -30, and the gains come to the first from the front in a glide.
+    let (left, right) = moved_to(150.0);
+    assert!(left[..32].iter().all(|&x| x == left[0]));
+    assert!(left[48..].iter().all(|&x| x == 1.0), "{:?}", &left[48..]);
+    assert!(right[48..].iter().all(|&x| x == 0.0), "{:?}", &right[48..]);
+}
+
+#[test]
+fn a_direction_nearer_the_second_speaker_is_panned_to_it() {
+    // -170 degrees is 160 from the speaker at 30 (the left) and 140 from the one at -30 (the right).
+    let (left, right) = moved_to(-170.0);
+    assert!(left[48..].iter().all(|&x| x == 0.0), "{:?}", &left[48..]);
+    assert!(right[48..].iter().all(|&x| x == 1.0), "{:?}", &right[48..]);
 }
 
 #[test]
@@ -313,17 +322,20 @@ fn a_nan_or_infinite_control_input_moves_nothing() {
 
 #[test]
 fn a_map_of_another_width_than_the_layout_is_refused_where_the_node_is_built() {
-    let error = Vbap::<f32>::new(quad(), ChannelMap::STEREO, at(45.0, 0.0)).unwrap_err();
-    let VbapError::Speakers(count) = error else {
-        panic!("{error:?}");
-    };
+    let count = Vbap::<f32>::new(quad(), ChannelMap::STEREO, at(45.0, 0.0)).unwrap_err();
     assert_eq!((count.speakers, count.channels.count()), (4, 2));
 }
 
 #[test]
-fn a_starting_direction_no_base_contains_is_refused_where_the_node_is_built() {
-    let error = Vbap::<f32>::new(stereo(), ChannelMap::STEREO, at(180.0, 0.0)).unwrap_err();
-    assert!(matches!(error, VbapError::Uncovered(_)), "{error:?}");
+fn a_starting_direction_no_base_contains_starts_on_the_nearest_speaker() {
+    let (node, _, _) = panner::<f64>(stereo(), at(150.0, 0.0));
+    let out = played(
+        Instance::new(node),
+        SHAPE,
+        &script(2, 32, Source::Constant(1.0), Source::Silence),
+    );
+    assert!(channel(&out, 32, 2, 0).iter().all(|&x| x == 1.0));
+    assert!(channel(&out, 32, 2, 1).iter().all(|&x| x == 0.0));
 }
 
 #[test]

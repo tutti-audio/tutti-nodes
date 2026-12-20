@@ -32,9 +32,10 @@ pub(crate) trait Steer<F: Float, const N: usize>: Send {
     /// Runs the dsp over a block.
     fn process(&mut self, block: &mut Block<'_, F>) -> Result<(), BlockMismatch>;
 
-    /// The frames an aim takes to arrive, at most.
-    fn reach(&self) -> usize {
-        GRID
+    /// Whether the dsp has arrived at its aim, `since` frames after the last aim that moved it. A
+    /// dsp that glides in [`GRID`] frames has; one that says itself overrides this.
+    fn is_arrived(&self, since: usize) -> bool {
+        since >= GRID
     }
 
     /// How long the output rings after the input stops, to 120 dB down.
@@ -64,12 +65,11 @@ impl<S, const N: usize> Steered<S, N> {
         S: Steer<F, N>,
     {
         let aimed = Aimed::new(steer.values());
-        let since = steer.reach();
         Self {
             steer,
             aimed,
             idle: Idle::new(Tail::Unknown),
-            since,
+            since: GRID,
             signal,
             out,
         }
@@ -100,7 +100,7 @@ impl<F: Float, S: Steer<F, N>, const N: usize> Processor<F> for Steered<S, N> {
                     }
                     if first_after_skip {
                         self.steer.jump();
-                        self.since = self.steer.reach();
+                        self.since = GRID;
                     }
                 }
                 let length = cell.range.len();
@@ -118,7 +118,7 @@ impl<F: Float, S: Steer<F, N>, const N: usize> Processor<F> for Steered<S, N> {
         if quiet {
             self.idle.set_tail(self.steer.tail());
         }
-        let arrived = self.since >= self.steer.reach();
+        let arrived = self.steer.is_arrived(self.since);
         if self
             .idle
             .rest(quiet && arrived, frames, || self.steer.clear())

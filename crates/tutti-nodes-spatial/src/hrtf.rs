@@ -5,7 +5,7 @@ use crate::steer::{GRID, Steer, Steered};
 use std::sync::Arc;
 use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_fir::FftFloat;
-use tutti_dsp_spatial::{HrtfBinaural, HrtfSet, UncoveredDirection};
+use tutti_dsp_spatial::{HrtfBinaural, HrtfSet};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
 use tutti_nodes_control::{Control, Offset};
 use tutti_param::Param;
@@ -47,7 +47,8 @@ pub struct HrtfControls {
 /// measurement's pair of responses alone. The weights are aimed at every frame that is a multiple
 /// of [`GRID`] (counted from frame 0 of the graph's outputs, so the output does not
 /// depend on where the blocks were cut) and glide in [`GRID`] frames. A direction no
-/// base of the set contains keeps the weights of the one before it. A control input that is NaN or
+/// base of the set contains is the measurement nearest it by angle, and every direction has
+/// weights (a bearing that is NaN or infinite is the front). A control input that is NaN or
 /// infinite at that frame moves nothing.
 ///
 /// The set must be built (`HrtfSet::new`) for the rate the graph runs at: a set does not state its
@@ -77,7 +78,7 @@ pub struct HrtfControls {
 /// ];
 /// let rate = SampleRate::HZ_48000;
 /// let set = Arc::new(HrtfSet::<f32>::new(&measurements, rate, rate, Samples::new(8))?);
-/// let (mut hrtf, controls) = Hrtf::new(set, at(30.0))?;
+/// let (mut hrtf, controls) = Hrtf::new(set, at(30.0));
 /// controls.azimuth.store(Azimuth::new(-30.0));
 /// let (declaration, _processor) = hrtf.prepare(&RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 3);
@@ -92,16 +93,8 @@ pub struct Hrtf<F: Float + FftFloat> {
 
 impl<F: Float + FftFloat> Hrtf<F> {
     /// A renderer of `set` with the source at `direction`, and the cells that move it.
-    ///
-    /// # Errors
-    ///
-    /// [`UncoveredDirection`] when no base of the set contains `direction` or its bearing is NaN
-    /// or infinite.
-    pub fn new(
-        set: Arc<HrtfSet<F>>,
-        direction: Direction,
-    ) -> Result<(Self, HrtfControls), UncoveredDirection> {
-        HrtfBinaural::new(Arc::clone(&set), direction, Samples::new(GRID))?;
+    #[must_use]
+    pub fn new(set: Arc<HrtfSet<F>>, direction: Direction) -> (Self, HrtfControls) {
         let controls = HrtfControls {
             azimuth: Param::new(direction.azimuth),
             elevation: Param::new(direction.elevation),
@@ -111,7 +104,7 @@ impl<F: Float + FftFloat> Hrtf<F> {
             azimuth: controls.azimuth.clone(),
             elevation: controls.elevation.clone(),
         };
-        Ok((node, controls))
+        (node, controls)
     }
 }
 
@@ -135,8 +128,7 @@ impl<F: Float + FftFloat> Node<F> for Hrtf<F> {
             Arc::clone(&self.set),
             direction(azimuth.value(), elevation.value()),
             Samples::new(GRID),
-        )
-        .map_err(|error| PrepareError::Failed(Box::new(error)))?;
+        );
         let steer = HrtfSteer {
             dsp,
             azimuth,
@@ -169,10 +161,7 @@ impl<F: Float + FftFloat> Steer<F, 2> for HrtfSteer<F> {
     }
 
     fn aim(&mut self, values: [f64; 2]) {
-        // A direction no base contains leaves the weights where they are.
-        self.dsp
-            .retarget(direction(values[0], values[1]))
-            .unwrap_or(());
+        self.dsp.retarget(direction(values[0], values[1]));
     }
 
     fn jump(&mut self) {
