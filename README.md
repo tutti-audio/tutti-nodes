@@ -17,7 +17,7 @@ Levels are computed from the dependencies a crate always has (a crate is one abo
 | Level | Crate | What it is |
 |---|---|---|
 | 0 | [`tutti-nodes-control`](crates/tutti-nodes-control) | `Control`: a cell, the control input that moves it on the node's `Declaration` and the range it stays in; `Offset`, how an input moves a control (octaves, decibels or linear); `Grid`, the frames a control is read at, anchored to the output frame; `Aimed`, the values a design was last made for. std; depends on the node interface. |
-| 0 | [`tutti-nodes-idle`](crates/tutti-nodes-idle) | `Idle` and `RingOut`: count silent input frames against a `Tail`, say when a node may report idle and clear its state in that call. `no_std`. |
+| 0 | [`tutti-nodes-idle`](crates/tutti-nodes-idle) | `Idle` and `RingOut`: count silent input frames against a `Tail`, say when a node may report idle and clear its state in that call, keep the report through the calls it skips and say how many frames were skipped. `no_std`. |
 | 1 | [`tutti-nodes-filter`](crates/tutti-nodes-filter) | `Svf`, `Ladder`, `DiodeLadder` and `SallenKey` (the state-variable filter and the analog circuits, with a cutoff and a resonance), `Cut` (Butterworth, Chebyshev, elliptic and Linkwitz-Riley low-pass and high-pass of a chosen order), `Bell`, `EqBand`, `Tilt` and `GraphicEq` (the equalizers), `Crossover` (a band for each output), `DcBlocker` and `Comb`. |
 | 1 | [`tutti-nodes-oscillator`](crates/tutti-nodes-oscillator) | `Oscillator`, the band-limited sine, saw, square and triangle of `tutti-dsp-oscillator`, with a frequency and an amplitude control. |
 | 1 | [`tutti-nodes-gain`](crates/tutti-nodes-gain) | `Gain`, a gain in decibels; `Mix`, a weighted sum of inputs; `Crossfade`, a blend of two signals under a fade law; `Fade`, a level that takes a stated number of frames to move: each ramped by `tutti-dsp-interpolation`, with its levels as cells and control inputs. |
@@ -26,7 +26,7 @@ Levels are computed from the dependencies a crate always has (a crate is one abo
 | 1 | [`tutti-nodes-distortion`](crates/tutti-nodes-distortion) | `Waveshaper`, over the curves of `tutti-dsp-nonlinear`; `DiodeClipper`, `TubeStage` and `Hysteresis`, its circuits; each optionally run at 2, 4 or 8 times the rate between the half-band oversampler of `tutti-dsp-fir`; `BitCrusher`, over `tutti-dsp-quantization`. |
 | 1 | [`tutti-nodes-modulator`](crates/tutti-nodes-modulator) | `Tremolo` and `AutoPan`, a gain and a position swung by an LFO; `RingModulator`, a sine carrier times the signal; `FrequencyShifter`, every frequency moved by a shift in hertz: over `tutti-dsp-modulator`, with their rates, depths, carrier and shift as cells and control inputs. |
 
-`testing/tutti-nodes-contract` is not published: the checks every node passes (every output sample written, no NaN latched, latency delivered as declared, idle honest, a silent control input moves nothing, the same bits at every block length, `f32` and `f64` within a bound, no allocation in `process`), built on the node rig of `tutti-graph-node`.
+`testing/tutti-nodes-contract` is not published: the checks every node passes (every output sample written, no NaN latched, latency delivered as declared (or a symmetric response centred on it), idle honest and after the ring-out, a silent control input moves nothing, the same bits at every block length, `f32` and `f64` within a bound, no allocation in `process`), built on the node rig of `tutti-graph-node`.
 
 ## How the crates are cut
 

@@ -34,4 +34,6 @@ assert!(idle.rest(true, Samples::new(64), || cleared = true));
 assert!(cleared && idle.resumed());
 ```
 
+`skipped(first, frames)` is the number of frames the renderer skipped before a call (the distance from the end of the call that reported), which a node whose oscillator runs with the frames passes to the dsp's `advance`. `Idle::from_60_db` counts a tail the dsp states to 60 dB to the 120 dB of `Idle::FLOOR`.
+
 The crate is `no_std` and depends on `tutti-units` only.
