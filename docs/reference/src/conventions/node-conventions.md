@@ -21,7 +21,7 @@ the control inputs first.
 
 *Test* (`tutti-nodes-filter`): `the_ports_are_the_signal_then_the_cutoff_input_then_the_resonance_input`; `a_write_to_the_cutoff_cell_after_prepare_moves_the_response_from_the_next_block`;
 (`tutti-nodes-oscillator`): `the_ports_are_the_frequency_input_then_the_amplitude_input_then_the_output`; `a_write_to_the_frequency_cell_after_prepare_moves_the_pitch_from_the_next_block`;
-(`tutti-nodes-gain`): `the_ports_are_the_signal_then_the_gain_input_then_the_output`; `the_ports_are_the_two_signals_then_the_position_input_then_the_output`; `the_ports_are_the_signals_then_a_weight_input_for_each_then_the_output`; `the_ports_are_the_signal_then_the_level_input_then_the_output`; (`tutti-nodes-delay`): `the_ports_are_the_signal_then_the_time_input_then_the_feedback_input_then_the_output`; `a_time_written_to_the_cell_glides_at_an_eighth_of_a_frame_per_frame`; `the_ports_are_the_signal_then_the_four_control_inputs_then_the_output`; `a_centre_written_to_the_cell_moves_the_delay_from_the_next_block`; `the_ports_are_the_signal_then_the_three_control_inputs_then_the_output`; `the_ports_are_the_signal_then_the_rate_input_then_the_depth_input_then_the_feedback_input`; `a_depth_written_to_the_cell_moves_the_sweep_from_the_next_block`.
+(`tutti-nodes-gain`): `the_ports_are_the_signal_then_the_gain_input_then_the_output`; `the_ports_are_the_two_signals_then_the_position_input_then_the_output`; `the_ports_are_the_signals_then_a_weight_input_for_each_then_the_output`; `the_ports_are_the_signal_then_the_level_input_then_the_output`; (`tutti-nodes-delay`): `the_ports_are_the_signal_then_the_time_input_then_the_feedback_input_then_the_output`; `a_time_written_to_the_cell_glides_at_an_eighth_of_a_frame_per_frame`; `the_ports_are_the_signal_then_the_four_control_inputs_then_the_output`; `a_centre_written_to_the_cell_moves_the_delay_from_the_next_block`; `the_ports_are_the_signal_then_the_three_control_inputs_then_the_output`; `the_ports_are_the_signal_then_the_rate_input_then_the_depth_input_then_the_feedback_input`; `a_depth_written_to_the_cell_moves_the_sweep_from_the_next_block`; (`tutti-nodes-modulator`): `the_ports_are_the_signal_then_the_rate_input_then_the_depth_input_then_the_output`; `a_depth_written_to_the_cell_reaches_its_value_in_one_grid_step`; `the_ports_are_the_stereo_signal_then_the_rate_input_then_the_depth_input_then_the_output`; `the_ports_are_the_signal_then_the_frequency_input_then_the_output`; `a_frequency_written_to_the_cell_moves_the_carrier_from_the_next_block`; `the_ports_are_the_signal_then_the_shift_input_then_the_output`; `a_shift_written_to_the_cell_moves_the_output_from_the_next_block`.
 
 <a id="n2"></a>**N2.** The value a control input carries shall be an offset added to the cell in the control's own unit,
 by `tutti_nodes_control::Offset`, in one of three forms: `Linear` gives `value + offset` (a mix, a pan, a time, a
@@ -34,7 +34,7 @@ output 0.
 `decibels_scales_the_value_by_ten_to_the_offset_over_twenty`; `an_offset_of_zero_moves_nothing_in_any_unit`;
 (`tutti-nodes-filter`): `a_control_input_of_plus_one_octave_gives_the_response_of_the_cell_at_twice_the_cutoff`; `a_resonance_input_adds_to_the_resonance_in_q_itself`;
 (`tutti-nodes-oscillator`): `a_frequency_input_of_plus_one_octave_doubles_the_frequency`; `an_amplitude_input_of_plus_20_db_multiplies_the_amplitude_by_ten`;
-(`tutti-nodes-gain`): `a_control_input_of_plus_20_db_multiplies_the_gain_by_ten`; `a_control_input_adds_to_its_own_weight_only`; (`tutti-nodes-delay`): `a_time_input_adds_seconds_to_the_cell`; `a_feedback_input_adds_to_the_cell_and_stops_at_the_largest`; `each_control_input_gives_the_output_of_the_cell_at_the_moved_value`; `each_control_input_gives_the_output_of_the_cell_at_the_moved_value`.
+(`tutti-nodes-gain`): `a_control_input_of_plus_20_db_multiplies_the_gain_by_ten`; `a_control_input_adds_to_its_own_weight_only`; (`tutti-nodes-delay`): `a_time_input_adds_seconds_to_the_cell`; `a_feedback_input_adds_to_the_cell_and_stops_at_the_largest`; `each_control_input_gives_the_output_of_the_cell_at_the_moved_value`; `each_control_input_gives_the_output_of_the_cell_at_the_moved_value`; (`tutti-nodes-modulator`): `each_control_input_gives_the_output_of_the_cell_at_the_moved_value`; `a_frequency_input_of_plus_one_octave_gives_the_output_of_the_cell_at_twice_the_frequency`; `a_shift_input_of_plus_500_hz_adds_500_hz_to_the_cell`.
 
 <a id="n3"></a>**N3.** An unwired control input reads silence, which is the offset 0, so a node shall give the same output
 whether the input is flagged silent (`AudioInputs::is_silent`, read through the view `Io::audio` returns) or reads
@@ -43,14 +43,14 @@ explicit zeros. A node may skip the per-frame read while its control inputs are 
 *Test* (`tutti-nodes-contract`): `silent_control_equals_cell`; `a_node_that_reads_the_silence_flag_as_a_value_is_caught`;
 (`tutti-nodes-control`): `a_silent_input_reads_the_cell`; `an_input_of_zeros_flagged_silent_reads_what_the_unflagged_zeros_read_bit_for_bit`;
 (`tutti-nodes-filter`): `every_response_passes_the_checks_at_f64_mono`; (`tutti-nodes-oscillator`): `every_wave_passes_the_checks_at_f64`;
-(`tutti-nodes-dynamics`): `the_compressor_passes_the_checks_on_its_own_signal`; (`tutti-nodes-gain`): `the_gain_passes_the_checks_at_f64_mono`; `the_mix_passes_the_checks_at_f64_mono`; (`tutti-nodes-delay`): `the_delay_passes_the_checks_at_f64_mono`; `the_swept_delay_passes_the_checks_at_f64_mono`; `the_vibrato_passes_the_checks_at_f64_mono`; `the_phaser_passes_the_checks_at_f64_mono`.
+(`tutti-nodes-dynamics`): `the_compressor_passes_the_checks_on_its_own_signal`; (`tutti-nodes-gain`): `the_gain_passes_the_checks_at_f64_mono`; `the_mix_passes_the_checks_at_f64_mono`; (`tutti-nodes-delay`): `the_delay_passes_the_checks_at_f64_mono`; `the_swept_delay_passes_the_checks_at_f64_mono`; `the_vibrato_passes_the_checks_at_f64_mono`; `the_phaser_passes_the_checks_at_f64_mono`; (`tutti-nodes-modulator`): `the_tremolo_passes_the_checks_at_f64_mono`; `the_auto_pan_passes_the_checks_at_f64`; `the_ring_modulator_passes_the_checks_at_f64_mono`; `the_frequency_shifter_passes_the_checks_at_f64_mono`.
 
 <a id="n4"></a>**N4.** An offset that is NaN or infinite shall move nothing, and so shall one whose result is not finite (an
 offset of 5000 octaves): the control reads as the cell. A cell is a range-checked unit, so it cannot hold a NaN.
 
 *Test* (`tutti-nodes-control`): `a_nan_or_infinite_offset_returns_the_value_unchanged`; `an_offset_whose_result_overflows_returns_the_value_unchanged`;
 `a_zero_value_stays_zero_where_the_scale_overflows`; (`tutti-nodes-filter`): `a_nan_or_infinite_control_input_moves_nothing`;
-(`tutti-nodes-oscillator`): `a_nan_or_infinite_control_input_moves_nothing`; (`tutti-nodes-dynamics`): `a_nan_or_infinite_control_input_moves_nothing`; (`tutti-nodes-gain`): `a_nan_or_infinite_control_input_moves_nothing`; (`tutti-nodes-delay`): `a_nan_or_infinite_control_input_moves_nothing`; `a_nan_or_infinite_control_input_moves_nothing`; `a_nan_or_infinite_control_input_moves_nothing`.
+(`tutti-nodes-oscillator`): `a_nan_or_infinite_control_input_moves_nothing`; (`tutti-nodes-dynamics`): `a_nan_or_infinite_control_input_moves_nothing`; (`tutti-nodes-gain`): `a_nan_or_infinite_control_input_moves_nothing`; (`tutti-nodes-delay`): `a_nan_or_infinite_control_input_moves_nothing`; `a_nan_or_infinite_control_input_moves_nothing`; `a_nan_or_infinite_control_input_moves_nothing`; (`tutti-nodes-modulator`): `a_nan_or_infinite_control_input_moves_nothing`.
 
 <a id="n5"></a>**N5.** A node whose runner is aimed shall read its control inputs on a grid (N15) and aim the runner at the
 value each control has at the first frame of the stretch, and the runner ramps between designs. `GRID` is 16 frames for the
@@ -60,23 +60,28 @@ oscillator's frequency and amplitude, and the compressor's threshold (`DynamicsS
 *Test* (`tutti-nodes-filter`): `the_filter_is_retargeted_every_16_frames_at_the_control_value_of_the_first_frame_of_the_stretch`;
 (`tutti-nodes-oscillator`): `the_frequency_input_is_read_at_every_frame_and_the_phase_integrates_it`; `an_amplitude_input_is_read_at_every_frame`;
 (`tutti-nodes-dynamics`): `a_threshold_input_is_read_at_every_frame`;
-(`tutti-nodes-gain`): `a_control_input_is_read_at_the_frames_that_are_multiples_of_16`; (`tutti-nodes-delay`): `the_sweep_is_aimed_at_the_frames_that_are_multiples_of_16_at_the_value_of_the_first_frame`; `the_phaser_is_aimed_at_the_frames_that_are_multiples_of_16_at_the_value_of_the_first_frame`.
+(`tutti-nodes-gain`): `a_control_input_is_read_at_the_frames_that_are_multiples_of_16`; (`tutti-nodes-delay`): `the_sweep_is_aimed_at_the_frames_that_are_multiples_of_16_at_the_value_of_the_first_frame`; `the_phaser_is_aimed_at_the_frames_that_are_multiples_of_16_at_the_value_of_the_first_frame`; (`tutti-nodes-modulator`): `the_tremolo_is_aimed_at_the_frames_that_are_multiples_of_16_at_the_value_of_the_first_frame`; `the_auto_pan_is_aimed_at_the_frames_that_are_multiples_of_16_at_the_value_of_the_first_frame`; `the_carrier_is_aimed_at_the_frames_that_are_multiples_of_16_at_the_value_of_the_first_frame`.
 
 <a id="n6"></a>**N6.** The node, not the offset, shall give each control the range it can play, in the control's own unit,
 as the argument of `Control::declare`, and the range shall be the dsp crate's where the dsp crate states one: the filter's
-cutoff is `Svf::cutoff_range` at the sample rate it is prepared for (1 Hz up to 0.499 of the rate) and its resonance
+cutoff is `MIN_CUTOFF` (20 Hz, the floor of every cutoff control of the filter crate) up to the upper edge of `Svf::cutoff_range`
+at the sample rate it is prepared for (0.499 of the rate) and its resonance
 `Svf::MIN_Q` up to `Svf::MAX_Q`, the compressor's makeup is `MAX_MAKEUP` either way and its threshold runs from `Db::FLOOR`
 up to `MAX_THRESHOLD`; the oscillator's amplitude is at most 1 000 000. The clamp is applied after the offset, and a cell
 keeps what was written. A value above the top shall play at the top, not at the last value that worked. A dsp design the
 node makes from values in range shall be a clamped constructor (`Svf::lowpass_clamped`, `CompressorCurve::clamped`,
-`Dynamics::retarget_clamped`), so that the node has no error branch to carry.
+`Dynamics::retarget_clamped`), so that the node has no error branch to carry. A control whose range depends on another control
+(the crossover's splits, each above the one before it) shall be moved into its range by the node as well, so that the dsp is
+never given a value it refuses: a split at or below the one before it is read as 1 percent above it, and splits that would pass
+the top of the range are read just under it. A cutoff, centre or corner control of the filter crate shares the one floor, 20 Hz.
 
 *Test* (`tutti-nodes-filter`): `a_cutoff_below_the_lowest_reads_as_the_lowest`; `a_cutoff_above_the_highest_reads_as_the_highest_not_as_the_last_design_that_worked`;
 `a_resonance_below_the_lowest_reads_as_the_lowest`; `a_resonance_above_the_highest_reads_as_the_highest`; `a_cell_outside_the_range_is_clamped_where_the_filter_reads_it`;
+`a_split_at_or_below_the_one_before_it_reads_as_one_percent_above_it`; `splits_past_the_top_read_just_under_it`; `a_gain_above_the_highest_reads_as_the_highest`;
 (`tutti-nodes-control`): `the_result_is_kept_inside_the_range`; `a_cell_outside_the_range_reads_as_the_nearest_end`;
 (`tutti-nodes-oscillator`): `an_amplitude_past_the_largest_reads_as_the_largest_and_stays_finite_at_f32`; `an_amplitude_input_cannot_take_the_gain_past_the_largest`;
 (`tutti-nodes-dynamics`): `a_makeup_past_the_largest_reads_as_the_largest`; `a_ratio_below_one_reads_as_one_and_cuts_nothing`; `a_cell_outside_the_range_is_clamped_where_the_compressor_reads_it`;
-(`tutti-nodes-gain`): `a_cell_below_the_lowest_gain_reads_as_silence_and_one_above_the_highest_reads_as_60_db`; `a_weight_outside_the_range_reads_as_the_nearest_end`; (`tutti-nodes-delay`): `a_time_above_the_longest_reads_as_the_longest`; `a_feedback_input_adds_to_the_cell_and_stops_at_the_largest`; `the_line_is_the_longest_the_node_was_built_with`; `a_rate_above_the_highest_reads_as_the_highest`; `a_rate_outside_its_range_reads_as_the_nearest_end`; `a_swing_above_the_largest_reads_as_the_largest`; `a_swing_of_zero_reads_as_the_smallest_and_leaves_the_delay_at_the_centre`; `a_centre_above_the_largest_reads_as_30_ms`; `a_depth_and_a_feedback_past_their_largest_read_as_the_largest`; `a_range_above_the_ceiling_of_the_rate_is_kept_at_90_percent_of_nyquist`.
+(`tutti-nodes-gain`): `a_cell_below_the_lowest_gain_reads_as_silence_and_one_above_the_highest_reads_as_60_db`; `a_weight_outside_the_range_reads_as_the_nearest_end`; (`tutti-nodes-delay`): `a_time_above_the_longest_reads_as_the_longest`; `a_feedback_input_adds_to_the_cell_and_stops_at_the_largest`; `the_line_is_the_longest_the_node_was_built_with`; `a_rate_above_the_highest_reads_as_the_highest`; `a_rate_outside_its_range_reads_as_the_nearest_end`; `a_swing_above_the_largest_reads_as_the_largest`; `a_swing_of_zero_reads_as_the_smallest_and_leaves_the_delay_at_the_centre`; `a_centre_above_the_largest_reads_as_30_ms`; `a_depth_and_a_feedback_past_their_largest_read_as_the_largest`; `a_range_above_the_ceiling_of_the_rate_is_kept_at_90_percent_of_nyquist`; (`tutti-nodes-modulator`): `a_negative_rate_runs_the_wave_backwards`; `a_depth_moved_beyond_one_reads_as_one`; `a_negative_rate_sweeps_the_opposite_way`; `a_sine_shifted_down_by_1_khz_comes_out_at_exactly_2_khz`.
 
 ## 1.2 Idle
 
@@ -85,8 +90,10 @@ signal input, its key if it has one and every control input have been silent for
 the silent frames against a `Tail` and says when. With `Tail::None` the first silent block is enough, and with `Tail::Unbounded`
 or `Tail::Unknown` the node never reports. The tail shall be the dsp type's own answer to the floor `Idle::FLOOR` (120 dB
 down, below what an `f32` sample resolves): `Filter::tail` for the filter and `Dynamics::tail` for the compressor, asked
-again each silent block because the tail follows the design the controls aim at. A node shall not estimate the tail from a
-time constant of its own. The two exceptions are N27 and N28.
+again each silent block until it has reported, because the tail follows the design the controls aim at (N8 says what follows
+a report). A node shall not estimate the tail from a time constant of its own: where a dsp runner's own tail is too costly to
+ask on the audio thread (`Crossover::tail` runs the filter over the ring-out of every band), the node asks the tail of the
+sections the runner runs (`Section::tail`), once for each design. The two exceptions are N35 and N36.
 
 *Test* (`tutti-nodes-idle`): `a_tail_of_100_frames_is_rung_out_on_the_second_silent_block_of_64`; `a_tail_is_rung_out_at_exactly_its_length`;
 `a_block_with_sound_starts_the_count_again`; `no_tail_is_rung_out_on_the_first_silent_block_and_not_on_a_block_with_sound`;
@@ -105,10 +112,17 @@ is true for the call that follows a report). A node that has no input to wake it
 wakes nothing, so a skipped oscillator would stay silent after its amplitude is raised. The contract checks the honesty
 with the rig's `honour_idle` on and off.
 
+A node that has reported idle shall stay idle through the silent calls that follow, whatever its cells do meanwhile, and shall
+take the first call after the report to the design of the cells' values before it aims at what the control inputs read at
+that call's first frame. A tail asked again after a cell moved could be longer than the silence counted so far, and a node
+that then rang again in the call that is not skipped would differ from the skipped one; the calls a report skips would have
+run on silent control inputs, at the cells' values.
+
 *Test* (`tutti-nodes-contract`): `idle_is_honest`; `an_idle_report_over_a_kept_state_is_caught`;
 (`tutti-nodes-idle`): `the_state_is_cleared_in_the_call_that_reports_and_in_no_other`; `the_call_after_a_report_is_the_only_one_that_resumes`;
 `a_report_that_goes_on_resumes_after_each_call`; (`tutti-nodes-dynamics`): `honouring_the_idle_reports_gives_the_same_bits_as_dropping_them`; `a_makeup_written_while_the_compressor_is_skipped_is_heard_in_full_from_the_first_call_after_it`;
-(`tutti-nodes-filter`): `honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_for_every_response`;
+(`tutti-nodes-filter`): `honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_for_every_response`; `the_idle_reports_are_honest_for_every_family`;
+`the_idle_reports_are_honest_for_every_layout`; `the_idle_reports_are_honest_for_every_bank`; `the_idle_reports_are_honest_for_every_tap`;
 (`tutti-nodes-oscillator`): `a_write_to_the_amplitude_cell_is_heard_after_the_oscillator_has_been_silent`;
 `a_source_with_no_signal_input_is_honest_about_idle_and_is_never_skipped`;
 (`tutti-nodes-gain`): `a_gain_written_while_the_node_is_skipped_is_heard_in_full_from_the_first_call_after_it`; `a_weight_written_while_the_node_is_skipped_is_heard_in_full_from_the_first_call_after_it`;
@@ -123,7 +137,7 @@ silent (`Io::silence_audio_output`) shall have written `+0.0` to it.
 (`tutti-nodes-filter`): `every_response_passes_the_checks_at_f32_mono`; `every_response_passes_the_checks_at_f32_stereo`;
 `the_checks_hold_in_blocks_of_one_frame_and_at_the_largest_block`; (`tutti-nodes-oscillator`): `every_wave_passes_the_checks_at_f32`;
 `an_amplitude_of_zero_writes_positive_zero_and_marks_the_output_silent`;
-(`tutti-nodes-gain`): `the_gain_passes_the_checks_at_f32_mono`; `the_mix_passes_the_checks_at_f32_stereo`; `the_checks_hold_in_blocks_of_one_frame_and_at_the_largest_block`; (`tutti-nodes-delay`): `the_delay_passes_the_checks_at_f32_mono`; `the_delay_passes_the_checks_at_f32_stereo`; `the_delay_passes_the_checks_in_blocks_of_one_frame_and_at_the_largest_block`; `the_swept_delay_passes_the_checks_at_f32_mono`; `the_swept_delay_passes_the_checks_at_f32_stereo`; `the_swept_delay_passes_the_checks_in_blocks_of_one_frame_and_at_the_largest_block`; `the_vibrato_passes_the_checks_at_f32_mono`; `the_vibrato_passes_the_checks_at_f32_stereo`; `the_vibrato_passes_the_checks_in_blocks_of_one_frame_and_at_the_largest_block`; `the_phaser_passes_the_checks_at_f32_mono`; `the_phaser_passes_the_checks_at_f32_stereo`; `the_phaser_passes_the_checks_in_blocks_of_one_frame_and_at_the_largest_block`.
+(`tutti-nodes-gain`): `the_gain_passes_the_checks_at_f32_mono`; `the_mix_passes_the_checks_at_f32_stereo`; `the_checks_hold_in_blocks_of_one_frame_and_at_the_largest_block`; (`tutti-nodes-delay`): `the_delay_passes_the_checks_at_f32_mono`; `the_delay_passes_the_checks_at_f32_stereo`; `the_delay_passes_the_checks_in_blocks_of_one_frame_and_at_the_largest_block`; `the_swept_delay_passes_the_checks_at_f32_mono`; `the_swept_delay_passes_the_checks_at_f32_stereo`; `the_swept_delay_passes_the_checks_in_blocks_of_one_frame_and_at_the_largest_block`; `the_vibrato_passes_the_checks_at_f32_mono`; `the_vibrato_passes_the_checks_at_f32_stereo`; `the_vibrato_passes_the_checks_in_blocks_of_one_frame_and_at_the_largest_block`; `the_phaser_passes_the_checks_at_f32_mono`; `the_phaser_passes_the_checks_at_f32_stereo`; `the_phaser_passes_the_checks_in_blocks_of_one_frame_and_at_the_largest_block`; (`tutti-nodes-modulator`): `the_tremolo_passes_the_checks_at_f32_mono`; `the_tremolo_passes_the_checks_at_f32_stereo`; `the_tremolo_passes_the_checks_in_blocks_of_one_frame_and_at_the_largest_block`; `the_auto_pan_passes_the_checks_at_f32`; `the_auto_pan_passes_the_checks_in_blocks_of_one_frame_and_at_the_largest_block`; `the_ring_modulator_passes_the_checks_at_f32_mono`; `the_ring_modulator_passes_the_checks_at_f32_stereo`; `the_ring_modulator_passes_the_checks_in_blocks_of_one_frame_and_at_the_largest_block`; `the_frequency_shifter_passes_the_checks_at_f32_mono`; `the_frequency_shifter_passes_the_checks_at_f32_stereo`; `the_frequency_shifter_passes_the_checks_in_blocks_of_one_frame_and_at_the_largest_block`.
 
 <a id="n10"></a>**N10.** A node shall never latch a NaN or an infinity from its input: a block that wrote one is passed on and
 the node's recursive state is cleared after it, so that the block after it is finite. A NaN or infinity on a control input is
@@ -131,12 +145,12 @@ no offset (N4).
 
 *Test* (`tutti-nodes-contract`): `non_finite_input_does_not_latch`; `a_latched_nan_is_caught`; `an_infinity_is_delivered_to_the_node_as_an_infinity_at_f32`;
 `an_infinity_is_delivered_to_the_node_as_an_infinity_at_f64`; (`tutti-nodes-filter`): `every_response_passes_the_checks_at_f64_stereo`;
-(`tutti-nodes-gain`): `a_nan_in_the_signal_is_passed_on_and_not_kept`; `the_gain_passes_the_checks_at_f64_stereo`; (`tutti-nodes-delay`): `the_delay_passes_the_checks_at_f64_stereo`; `the_swept_delay_passes_the_checks_at_f64_stereo`; `the_vibrato_passes_the_checks_at_f64_stereo`; `the_phaser_passes_the_checks_at_f64_stereo`.
+(`tutti-nodes-gain`): `a_nan_in_the_signal_is_passed_on_and_not_kept`; `the_gain_passes_the_checks_at_f64_stereo`; (`tutti-nodes-delay`): `the_delay_passes_the_checks_at_f64_stereo`; `the_swept_delay_passes_the_checks_at_f64_stereo`; `the_vibrato_passes_the_checks_at_f64_stereo`; `the_phaser_passes_the_checks_at_f64_stereo`; (`tutti-nodes-modulator`): `the_tremolo_passes_the_checks_at_f64_stereo`; `the_ring_modulator_passes_the_checks_at_f64_stereo`; `the_frequency_shifter_passes_the_checks_at_f64_stereo`.
 
 <a id="n11"></a>**N11.** `process` shall not allocate or free: a node builds every buffer in `prepare`.
 
 *Test* (`tutti-nodes-contract`): `process_does_not_allocate`; `a_node_that_allocates_nothing_in_process_passes_at_f32_and_f64`;
-(`tutti-nodes-filter`): `every_response_passes_the_checks_at_f32_mono`; (`tutti-nodes-oscillator`): `every_wave_passes_the_checks_at_f64`; (`tutti-nodes-gain`): `the_crossfade_passes_the_checks_at_f32_mono`; (`tutti-nodes-delay`): `the_delay_passes_the_checks_at_f32_mono`; `the_swept_delay_passes_the_checks_at_f32_mono`; `the_vibrato_passes_the_checks_at_f32_mono`; `the_phaser_passes_the_checks_at_f32_mono`.
+(`tutti-nodes-filter`): `every_response_passes_the_checks_at_f32_mono`; (`tutti-nodes-oscillator`): `every_wave_passes_the_checks_at_f64`; (`tutti-nodes-gain`): `the_crossfade_passes_the_checks_at_f32_mono`; (`tutti-nodes-delay`): `the_delay_passes_the_checks_at_f32_mono`; `the_swept_delay_passes_the_checks_at_f32_mono`; `the_vibrato_passes_the_checks_at_f32_mono`; `the_phaser_passes_the_checks_at_f32_mono`; (`tutti-nodes-modulator`): `the_tremolo_passes_the_checks_at_f32_mono`; `the_auto_pan_passes_the_checks_at_f32`; `the_ring_modulator_passes_the_checks_at_f32_mono`; `the_frequency_shifter_passes_the_checks_at_f32_mono`.
 
 ## 1.4 Latency and width
 
@@ -156,7 +170,7 @@ bound each node states for the contract's `f32_agrees_with_f64` over a stream wh
 (`tutti-nodes-filter`): `f32_and_f64_agree_to_the_bound_for_every_response`; `the_two_widths_play_the_same_stream_for_every_response`;
 (`tutti-nodes-oscillator`): `f32_and_f64_agree_to_a_few_units_in_the_last_place`; `the_two_widths_play_the_same_sine_and_triangle`;
 (`tutti-nodes-dynamics`): `the_two_widths_play_the_same_stream`;
-(`tutti-nodes-gain`): `the_two_widths_play_the_same_mix`; `the_two_widths_play_the_same_crossfade`; `the_two_widths_play_the_same_fade`; (`tutti-nodes-delay`): `the_two_widths_play_the_same_stream`; `the_two_widths_play_the_same_swept_stream`; `the_two_widths_play_the_same_vibrato_stream`; `the_two_widths_play_the_same_phaser_stream`.
+(`tutti-nodes-gain`): `the_two_widths_play_the_same_mix`; `the_two_widths_play_the_same_crossfade`; `the_two_widths_play_the_same_fade`; (`tutti-nodes-delay`): `the_two_widths_play_the_same_stream`; `the_two_widths_play_the_same_swept_stream`; `the_two_widths_play_the_same_vibrato_stream`; `the_two_widths_play_the_same_phaser_stream`; (`tutti-nodes-modulator`): `the_two_widths_play_the_same_tremolo_stream`; `the_two_widths_play_the_same_auto_pan_stream`; `the_two_widths_play_the_same_ring_modulator_stream`; `the_two_widths_play_the_same_frequency_shifter_stream`.
 
 ## 1.5 The responses
 
@@ -165,7 +179,28 @@ design pre-warps the cutoff: a low-pass and a high-pass have gain `Q`, the band-
 notch 0 and the all-pass 1; a low-pass has gain 1 and a high-pass 0 at DC. A sine at 1 kHz at 48 kHz shall have a period of 48
 frames and its peak at the amplitude.
 
-*Test* (`tutti-nodes-filter`): `a_low_pass_has_gain_one_at_dc_and_q_at_the_cutoff`; `a_butterworth_low_pass_is_3_db_down_at_the_cutoff`;
+The other filters of the crate shall have the gain their design states at its stated point, measured against the analytic
+value: a Butterworth cut filter 3.01 dB down at the cutoff and a Linkwitz-Riley one 6.02 dB down, with a low-pass and a
+high-pass that sum to a flat magnitude; a Chebyshev I or an elliptic cut filter its ripple down at the passband edge and a
+Chebyshev II one its attenuation down at the stopband edge; the ladders and the Sallen-Key filter the gain of the analog
+circuit at DC and at the cutoff (`1 / |4 - k|`, `1 / |(k - 31) - 16 j|`, `1 / (2 - k)` at the cutoff for resonance `k`); a
+bell, a peak or a shelf its gain in decibels at its centre and at DC; a tilt 0 dB at its centre and minus half its gain at DC;
+a crossover 6.02 dB down in both bands at a split, with the bands summing to a flat magnitude; a DC blocker no gain at DC and
+a constant input decaying as the pole to the frame; a comb its delay in frames in the response of an impulse. A figure that
+cannot be measured by a sine (a gain at Nyquist) is pinned at a point the prewarped map keeps.
+
+*Test* (`tutti-nodes-filter`): `a_butterworth_filter_of_every_order_is_3_db_down_at_the_cutoff`; `a_linkwitz_riley_filter_is_6_db_down_at_the_cutoff`;
+`a_linkwitz_riley_low_pass_and_high_pass_sum_to_a_flat_magnitude`; `a_chebyshev_one_filter_is_its_ripple_down_at_the_cutoff`;
+`a_chebyshev_two_filter_is_its_attenuation_down_at_the_cutoff`; `an_elliptic_filter_is_its_ripple_down_at_the_passband_edge`;
+`a_low_pass_at_resonance_zero_has_the_gain_one_half_or_one_quarter_at_the_cutoff`; `the_resonance_moves_the_gain_at_the_cutoff_to_one_over_four_minus_k`;
+`the_gain_at_the_cutoff_is_one_over_the_modulus_of_k_minus_31_minus_16_j`; `every_mode_has_the_gain_one_over_two_minus_k_at_the_cutoff`;
+`a_peak_has_its_gain_at_the_frequency_and_gain_one_at_dc`; `a_bell_has_its_gain_at_the_centre_and_gain_one_at_dc`;
+`a_low_shelf_has_its_gain_at_dc_and_half_the_decibels_at_the_frequency`; `a_tilt_has_gain_one_at_the_centre_and_minus_half_its_decibels_at_dc`;
+`a_band_boosted_with_the_others_flat_has_its_gain_at_its_centre`; `both_bands_of_a_split_are_6_db_down_at_the_split`; `the_bands_sum_to_a_flat_magnitude`;
+`the_gain_at_dc_is_zero`; `a_constant_input_decays_as_the_pole_to_the_frame`;
+`a_feedforward_comb_answers_an_impulse_at_frame_zero_and_again_at_the_delay_with_its_gain`;
+`a_feedback_comb_answers_an_impulse_at_each_multiple_of_the_delay_with_a_power_of_its_gain`;
+`a_low_pass_has_gain_one_at_dc_and_q_at_the_cutoff`; `a_butterworth_low_pass_is_3_db_down_at_the_cutoff`;
 `a_low_pass_two_octaves_above_the_cutoff_has_the_warped_prototype_gain`; `a_high_pass_has_gain_zero_at_dc_and_q_at_the_cutoff`;
 `a_band_pass_has_gain_one_at_its_centre_and_zero_at_dc`; `a_constant_skirt_band_pass_has_gain_q_at_its_centre`;
 `a_notch_has_gain_one_at_dc_and_zero_at_its_centre`; `an_all_pass_has_gain_one_everywhere`;
@@ -179,14 +214,14 @@ its runner at every frame that is a multiple of the step (`Grid::new(step).cells
 outputs and never from the first frame of a block. A block that starts between two points begins with a partial stretch that
 reads nothing and keeps the target the previous block's last stretch aimed at, so the stretches of a stream are the same
 whatever the renderer's cut, and a node's output is the same bits at every block length. The first call after a skip
-(N8) is the one exception: it aims at its first frame. A control whose runner takes it per frame (N5) has no grid and
+(N8) is the one exception: it takes the runner to the cells' values and aims at its first frame from there. A control whose runner takes it per frame (N5) has no grid and
 is cut-independent by construction.
 
 *Test* (`tutti-nodes-control`): `the_points_are_the_multiples_of_the_step_however_the_stream_is_cut`; `the_cells_tile_the_block`;
 (`tutti-nodes-contract`): `an_output_that_depends_on_where_the_stream_is_cut_is_caught`;
 (`tutti-nodes-filter`): `a_modulated_output_is_the_same_bits_whatever_the_blocks_are_cut_at`;
 (`tutti-nodes-dynamics`): `a_modulated_compressor_is_the_same_bits_whatever_the_blocks_are_cut_at`; (`tutti-nodes-gain`): `the_crossfade_passes_the_checks_at_f64_mono`; `the_other_controls_are_aimed_at_the_frames_that_are_multiples_of_16`;
-and the contract's `output_does_not_depend_on_the_cut` over every node: `every_response_passes_the_checks_at_f64_mono`, `every_wave_passes_the_checks_at_f64`, `the_compressor_passes_the_checks_with_a_side_chain`; (`tutti-nodes-delay`): `a_modulated_output_is_the_same_bits_whatever_the_blocks_are_cut_at`; `the_swept_delay_passes_the_checks_at_f64_mono`; `the_vibrato_passes_the_checks_at_f64_mono`; `the_phaser_passes_the_checks_at_f64_mono`.
+and the contract's `output_does_not_depend_on_the_cut` over every node: `every_response_passes_the_checks_at_f64_mono`, `every_wave_passes_the_checks_at_f64`, `the_compressor_passes_the_checks_with_a_side_chain`; (`tutti-nodes-delay`): `a_modulated_output_is_the_same_bits_whatever_the_blocks_are_cut_at`; `the_swept_delay_passes_the_checks_at_f64_mono`; `the_vibrato_passes_the_checks_at_f64_mono`; `the_phaser_passes_the_checks_at_f64_mono`; (`tutti-nodes-modulator`): `the_tremolo_passes_the_checks_at_f64_mono`; `the_auto_pan_passes_the_checks_at_f64`; `the_ring_modulator_passes_the_checks_at_f64_mono`; `the_frequency_shifter_passes_the_checks_at_f64_mono`.
 
 <a id="n16"></a>**N16.** A node shall make its design again only when a value it is made from moved: `tutti_nodes_control::Aimed`
 holds the values the design was last made for and answers `moved` for a stretch's values, bit for bit. A control input that is
@@ -291,7 +326,7 @@ report idle, because a node that was skipped would be behind one that was called
 would not give the bits that dropping it does (N8). The doc of the node says so.
 
 *Test* (`tutti-nodes-delay`): `a_swept_delay_never_reports_idle_however_long_the_silence`;
-`a_vibrato_never_reports_idle_however_long_the_silence`; `a_phaser_never_reports_idle_however_long_the_silence`.
+`a_vibrato_never_reports_idle_however_long_the_silence`; `a_phaser_never_reports_idle_however_long_the_silence`; (`tutti-nodes-modulator`): `a_tremolo_never_reports_idle_however_long_the_silence`; `an_auto_pan_never_reports_idle_however_long_the_silence`; `a_ring_modulator_never_reports_idle_however_long_the_silence`; `a_frequency_shifter_never_reports_idle_however_long_the_silence`.
 
 <a id="n26"></a>**N26.** A phaser's chain of `N` all-pass sections `(c + z^-1) / (1 + c z^-1)`, `c = (g - 1) / (g + 1)` and `g = tan(pi f /
 fs)` for the break frequency `f`, shall sweep `f = min + (max - min) * depth * (1 + sin(2 pi (rate n / fs + c * spread))) / 2` and
@@ -306,9 +341,93 @@ stage shall have the impulse response of `(c + z^-1) / (1 + c (1 - f) z^-1 - f z
 `the_feedback_makes_the_impulse_response_of_the_chain_over_its_loop`;
 `the_second_channel_of_a_quarter_cycle_spread_is_a_quarter_cycle_ahead`.
 
-## 1.9 Dynamics
+## 1.9 Modulators
 
-<a id="n27"></a>**N27.** A node shall report idle only where clearing its runner is what the silence would have done. The dsp
+<a id="n27"></a>**N27.** A tremolo shall multiply every channel by one gain `g = 1 - d (1 - u) / 2` for a positive depth `d` and the wave `u`
+in `-1..=1` at that frame, and `g = 1 - |d| (1 + u) / 2` for a negative one: the gain is 1 at the crest of the wave and `1 - d` at
+its trough for a positive depth, and the other way for a negative one, and a depth of 0 passes the signal unchanged. A sine and a
+triangle start at 0, so the first frame has the gain `1 - |d| / 2`. A depth the app moves shall reach its new value in a line
+over `GRID` frames, and a negative rate shall run the wave backwards.
+
+*Test* (`tutti-nodes-modulator`): `a_tremolo_at_a_stated_depth_has_gain_one_at_the_crest_and_one_minus_the_depth_at_the_trough`;
+`a_negative_depth_swings_the_gain_the_other_way`; `a_depth_of_zero_passes_the_signal_unchanged`;
+`every_channel_has_the_same_gain`; `a_depth_written_to_the_cell_reaches_its_value_in_one_grid_step`.
+
+<a id="n28"></a>**N28.** An auto-pan shall scale the left channel by `cos(pi/4 (1 + p))` and the right by `sin(pi/4 (1 + p))` at the position
+`p = d u` for the depth `d` and the wave `u` in `-1..=1` at that frame (the MIDI Default Pan Formula). The squares of the two gains shall
+sum to 1 at every frame, so that a source in both channels keeps its power across the sweep; each side shall be `sqrt(1/2)`
+(-3 dB) at the centre, and a depth of 1 shall be hard right at the crest of the wave and hard left at its trough.
+
+*Test* (`tutti-nodes-modulator`): `a_pan_at_the_centre_scales_each_side_by_the_square_root_of_a_half`;
+`a_full_depth_pan_is_hard_right_at_the_crest_and_hard_left_at_the_trough`;
+`a_half_depth_pan_reaches_three_eighths_of_a_quarter_turn_either_side`; `a_negative_depth_sweeps_the_opposite_way`;
+`the_power_of_a_source_in_both_channels_is_one_at_every_frame`.
+
+<a id="n29"></a>**N29.** A ring modulator shall multiply every channel by one sine carrier that starts at phase 0 at frame 0 of the node. A sine of
+amplitude `a` at `f` through a carrier at `fc` shall give two sines, at `|f - fc|` and at `f + fc`, each of amplitude `a / 2`, and none at `f`
+or at `fc`. A change of the carrier's frequency shall bend the phase's slope and not jump it.
+
+*Test* (`tutti-nodes-modulator`): `two_sines_give_the_sum_and_the_difference_frequencies_at_half_the_amplitude`;
+`a_carrier_of_a_quarter_cycle_a_frame_multiplies_by_the_sine_of_a_quarter_turn_per_frame`;
+`every_channel_is_multiplied_by_the_same_carrier`.
+
+<a id="n30"></a>**N30.** A frequency shifter shall move a sine at `f` to `f + s` for the shift `s`, exactly in frequency and at the amplitude of the
+input, or to `|f + s|` when that is below zero. The frequency shall be exact to a millihertz, measured by the drift of the phase of
+the output's correlation with a sine of the wanted frequency, over two windows of a whole number of cycles that start 100 frames
+apart. Within the quadrature band of the dsp (0.002 to 0.998 of the Nyquist frequency) the sideband at `|f - s|` shall be under
+`tan(QUADRATURE_ERROR / 2)`, 0.0062, of the wanted one (-44 dB). The channels shall share one carrier.
+
+*Test* (`tutti-nodes-modulator`): `a_sine_shifted_up_by_1_khz_comes_out_at_exactly_4_khz_at_the_amplitude_of_the_input`;
+`a_sine_shifted_down_by_1_khz_comes_out_at_exactly_2_khz`; `the_image_of_a_shift_is_under_0_0062_of_the_wanted_sine`;
+`a_shift_of_zero_leaves_a_sine_at_its_frequency_and_amplitude`; `every_channel_is_shifted_by_the_same_carrier`.
+
+## 1.10 Distortion
+
+<a id="n31"></a>**N31.** A node over a nonlinear runner takes an optional oversampling factor when it is built (`None` runs at
+the graph's rate), and with one the runner shall work between the up- and down-sampling halves of the half-band oversampler
+of `tutti-dsp-fir` at the factor times the rate, in cells of the grid so that the output does not depend on the cut. The node
+shall declare the oversampler's round trip (`OversamplingPlan::latency`, a whole number of frames) plus the delay of the
+antialiasing order at that rate (`Antialiasing::latency` with the factor). The round trip is a linear-phase filter, so an
+impulse through a nearly linear curve shall be centred on the declared latency and the taps shall sum to 1; the first order of
+antialiasing is the mean of two inputs, centred half a frame late and declared as one, and the second the mean of three. The
+contract's `impulse_arrives_at_latency` needs a first response at the declared latency, which a filter that starts before its
+centre does not give, so it runs on the nodes with no oversampler and no order of antialiasing, and these figures are the
+others'.
+
+*Test* (`tutti-nodes-distortion`): `the_latency_is_the_round_trip_of_the_oversampler_in_frames`;
+`an_impulse_through_a_nearly_linear_curve_is_centred_on_the_latency_and_has_unit_dc_gain`; `the_first_order_delays_by_half_a_frame`;
+`the_second_order_is_the_mean_of_three_inputs`; `the_antialiasing_order_and_the_oversampler_add_their_latencies`;
+`an_impulse_arrives_at_the_declared_latency_of_a_node_with_no_delay_of_its_own`.
+
+<a id="n32"></a>**N32.** Oversampling shall remove the aliasing of a driven signal: a sine of 0.113 cycles a frame through `tanh`
+at drive 8 shall have no alias above 0.03 of its fundamental at twice the rate and above 1e-5 at four and eight times, where
+the same node at the graph's rate has an alias at 0.17.
+
+*Test* (`tutti-nodes-distortion`): `oversampling_keeps_the_aliasing_of_a_driven_sine_below_a_stated_level`.
+
+<a id="n33"></a>**N33.** The half-bands keep their input for as many frames as they are long, so a block that had a NaN or an
+infinity shall leave them at rest, and the next block shall start from silence: the node reads its input for the check before
+it up-samples (N10).
+
+*Test* (`tutti-nodes-distortion`): `the_checks_hold_in_blocks_of_one_frame_and_at_the_largest_block`;
+`every_node_passes_the_checks_at_f32_mono`; `every_node_passes_the_checks_at_f64_stereo`.
+
+<a id="n34"></a>**N34.** A node that reports idle with an oversampler shall add the round trip's ring-out to the runner's tail
+(rounded up to frames of the graph's rate), and a runner whose tail the dsp states to `TAIL_FLOOR` (60 dB) shall have the count
+doubled to reach `Idle::FLOOR`, which a geometric decay makes exact. A memoryless curve with no oversampler and no order of
+antialiasing has `Tail::None`. A stage whose dsp state does not rest at exactly zero (the tube stage's bias point solves to
+-1.3e-12) or never forgets (the hysteresis stage's remanence, `Tail::Unbounded`) shall never report idle, because a skipped
+call would write a zero where the call it replaces writes that rest level (N8).
+
+*Test* (`tutti-nodes-distortion`): `a_memoryless_waveshaper_reports_idle_in_the_first_silent_block`;
+`an_oversampled_waveshaper_reports_idle_after_the_ring_of_its_half_bands`;
+`a_clipper_reports_idle_when_its_ring_is_120_db_down_and_not_before`; `the_tube_stage_never_reports_idle`;
+`the_hysteresis_stage_never_reports_idle`; `a_crusher_reports_idle_once_its_hold_has_passed`;
+`honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_for_every_node`.
+
+## 1.11 Dynamics
+
+<a id="n35"></a>**N35.** A node shall report idle only where clearing its runner is what the silence would have done. The dsp
 runners clear to a gain of 0 dB, so a node whose gain rests elsewhere while its key is silent shall not report: an upward
 compressor or an upward band whose curve lifts the level of silence (a threshold over `Db::FLOOR`, a ratio over 1 and a range
 over 0 dB) rests at the lift; a gate whose threshold is at `Db::FLOOR` opens on silence; a leveller keeps the cut a programme
@@ -321,13 +440,13 @@ kind reports once its curve leaves silence alone, and says in its documentation 
 `a_leveller_that_cut_the_programme_never_reports_idle`;
 `a_leveller_whose_range_is_zero_is_skipped_once_its_window_has_emptied`.
 
-<a id="n28"></a>**N28.** A node shall not ask the dsp for a tail whose cost it cannot bound by a block. The tail of a multiband
+<a id="n36"></a>**N36.** A node shall not ask the dsp for a tail whose cost it cannot bound by a block. The tail of a multiband
 compressor runs its crossover's filter over the ring-out of every band, up to a second of work for each, so the node never reports idle
-and says so.
+and says so; the tail of the crossover's sections (`Section::tail`), asked once for each design, would let it report.
 
 *Test* (`tutti-nodes-dynamics`): `the_multiband_never_reports_idle`.
 
-<a id="n29"></a>**N29.** The figures of the dynamics nodes shall be the static curves of their runners at a stated level, in the
+<a id="n37"></a>**N37.** The figures of the dynamics nodes shall be the static curves of their runners at a stated level, in the
 analytic form: the gain of a closed gate is its range; the gain of an expander `ratio - 1` dB for each dB under the threshold,
 down to the range; the lift of an upward compressor `1 - 1/ratio` dB for each dB under the threshold and that of an upward
 expander `ratio - 1` dB for each dB over it, each up to the range; a limiter's output is never over its ceiling, and a level under

@@ -1,0 +1,180 @@
+//! Idle: a node reports it once its ring-out is over, and not before; the tube stage and the
+//! hysteresis stage never do.
+
+use crate::support::{Kind, node};
+use tutti_buffers::ChannelMap;
+use tutti_dsp_fir::OversamplingFactor;
+use tutti_dsp_nonlinear::{Curve, Waveshape};
+use tutti_graph_node::RenderConfig;
+use tutti_nodes_contract::{Instance, Source, Step, idle_is_honest, render, render_honouring_idle};
+use tutti_nodes_distortion::{BitCrusher, DiodeClipper, Waveshaper};
+use tutti_units::{Db, HoldFactor, Hz};
+
+const BLOCK: usize = 64;
+
+/// `loud` blocks of `signal`, then `silent` blocks of silence on every input.
+fn script(loud: usize, signal: Source, silent: usize) -> Vec<Step> {
+    let mut steps = vec![Step::new(BLOCK, signal, Source::Silence); loud];
+    steps.extend(vec![
+        Step::new(BLOCK, Source::Silence, Source::Silence);
+        silent
+    ]);
+    steps
+}
+
+/// The outputs of `make` over `steps` as the renderer calls it, the blocks it skipped, and the
+/// largest sample the node would have written in them had it been called.
+fn skipped_and_dropped(
+    make: impl Fn() -> Instance<f64>,
+    kind: Kind,
+    steps: &[Step],
+) -> (usize, f64) {
+    let config = RenderConfig::default();
+    let rendered = render_honouring_idle(make(), kind.shape(), config, steps);
+    let full = render(make(), kind.shape(), config, steps);
+    let left_out = full[steps.len() - rendered.skipped..]
+        .iter()
+        .flatten()
+        .fold(0.0f64, |peak, y| peak.max(y.abs()));
+    (rendered.skipped, left_out)
+}
+
+fn waveshaper(shape: Waveshape, factor: Option<OversamplingFactor>) -> impl Fn() -> Instance<f64> {
+    move || {
+        let (node, controls) = Waveshaper::<f64>::new(ChannelMap::MONO, shape, factor);
+        controls.drive.store(tutti_units::Drive::new(4.0));
+        Instance::new(node)
+    }
+}
+
+#[test]
+fn a_memoryless_waveshaper_reports_idle_in_the_first_silent_block() {
+    let kind = Kind::Shaper(Waveshape::new(Curve::Tanh));
+    let make = waveshaper(Waveshape::new(Curve::Tanh), None);
+    let rendered = render_honouring_idle(
+        make(),
+        kind.shape(),
+        RenderConfig::default(),
+        &script(2, Source::Noise(0.5), 8),
+    );
+    // The report is one call, and the seven blocks after it are skipped.
+    assert_eq!((rendered.reported, rendered.skipped), (1, 7));
+}
+
+#[test]
+fn an_oversampled_waveshaper_reports_idle_after_the_ring_of_its_half_bands() {
+    // An impulse in the first block rings for twice the 65 frames of delay of the half-band
+    // cascade; the tail is 65 frames of that ring and one of the first order of antialiasing, so
+    // two silent blocks pass before the report and the third is the first skipped.
+    let shape = Waveshape::new(Curve::Tanh).first_order();
+    let kind = Kind::Shaper(shape);
+    let (skipped, left_out) = skipped_and_dropped(
+        waveshaper(shape, Some(OversamplingFactor::X2)),
+        kind,
+        &script(1, Source::Impulse(0), 10),
+    );
+    assert_eq!(skipped, 8);
+    assert!(left_out < 1e-6, "the node left out a ring of {left_out}");
+}
+
+#[test]
+fn a_clipper_reports_idle_when_its_ring_is_120_db_down_and_not_before() {
+    // A cutoff of 100 Hz rings for a few hundred frames after a step to the knee.
+    let make = || {
+        let (node, controls) = DiodeClipper::<f64>::new(ChannelMap::MONO, None);
+        controls.cutoff.store(Hz::new(100.0));
+        controls.drive.store(Db::new(12.0));
+        Instance::new(node)
+    };
+    let steps = vec![
+        Step::new(480, Source::Constant(1.0), Source::Silence),
+        Step::new(480, Source::Constant(1.0), Source::Silence),
+    ]
+    .into_iter()
+    .chain(vec![Step::new(480, Source::Silence, Source::Silence); 40])
+    .collect::<Vec<_>>();
+    let (skipped, left_out) = skipped_and_dropped(make, Kind::Clipper, &steps);
+    assert!(skipped > 0 && skipped < 40, "{skipped} blocks skipped");
+    assert!(left_out < 1e-6, "the node left out a ring of {left_out}");
+}
+
+#[test]
+fn the_tube_stage_never_reports_idle() {
+    let rendered = render_honouring_idle(
+        node::<f64>(Kind::Tube, ChannelMap::MONO, None, false),
+        Kind::Tube.shape(),
+        RenderConfig::default(),
+        &script(2, Source::Noise(0.5), 400),
+    );
+    assert_eq!((rendered.reported, rendered.skipped), (0, 0));
+}
+
+#[test]
+fn the_hysteresis_stage_never_reports_idle() {
+    let rendered = render_honouring_idle(
+        node::<f64>(Kind::Hysteresis, ChannelMap::MONO, None, false),
+        Kind::Hysteresis.shape(),
+        RenderConfig::default(),
+        &script(2, Source::Noise(0.5), 400),
+    );
+    assert_eq!((rendered.reported, rendered.skipped), (0, 0));
+}
+
+#[test]
+fn a_crusher_reports_idle_once_its_hold_has_passed() {
+    // A hold of 1000 frames: the value captured at the last frame of sound is repeated for 1000
+    // frames, so 15 silent blocks of 64 are not enough and the 16th reports.
+    let (node, controls) = BitCrusher::<f64>::new(ChannelMap::MONO);
+    controls.hold.store(HoldFactor::new(1_000.0).unwrap());
+    let rendered = render_honouring_idle(
+        Instance::new(node),
+        Kind::Crusher.shape(),
+        RenderConfig::default(),
+        &script(2, Source::Noise(0.5), 30),
+    );
+    assert_eq!((rendered.reported, rendered.skipped), (1, 14));
+}
+
+/// Sound, a long silence on every input (the cells move during it), sound again, a burst on the
+/// control inputs over a silent signal, silence, sound on the signal and on the control inputs.
+fn long_script() -> Vec<Step> {
+    let step = |signal, control| Step::new(BLOCK, signal, control);
+    let mut script = vec![step(Source::Noise(0.5), Source::Silence); 3];
+    script.extend(vec![step(Source::Silence, Source::Silence); 120]);
+    script.extend(vec![step(Source::Noise(0.5), Source::Silence); 3]);
+    script.extend(vec![step(Source::Silence, Source::Silence); 120]);
+    script.extend(vec![step(Source::Silence, Source::Noise(0.5)); 4]);
+    script.extend(vec![step(Source::Silence, Source::Silence); 120]);
+    script.extend(vec![step(Source::Noise(0.5), Source::Noise(0.5)); 3]);
+    script
+}
+
+#[test]
+fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_for_every_node() {
+    let config = RenderConfig::default();
+    let shapes = [
+        Waveshape::new(Curve::Tanh),
+        Waveshape::new(Curve::HardClip).first_order(),
+    ];
+    let mut kinds: Vec<Kind> = shapes.into_iter().map(Kind::Shaper).collect();
+    kinds.extend([Kind::Clipper, Kind::Tube, Kind::Hysteresis, Kind::Crusher]);
+    for kind in kinds {
+        for factor in [None, Some(OversamplingFactor::X4)] {
+            let summary = idle_is_honest(
+                || node::<f32>(kind, ChannelMap::STEREO, factor, true),
+                kind.shape(),
+                config,
+                &long_script(),
+            );
+            if matches!(kind, Kind::Tube | Kind::Hysteresis) {
+                assert_eq!(summary.skipped, 0, "{kind:?}");
+            } else {
+                assert!(
+                    summary.skipped > 100,
+                    "{kind:?} at {factor:?}: {}",
+                    summary.skipped
+                );
+            }
+        }
+    }
+}
