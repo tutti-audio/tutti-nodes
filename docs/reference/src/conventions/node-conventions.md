@@ -520,9 +520,235 @@ processing latency and is declared (N12).
 `bands_with_no_reduction_and_no_makeup_sum_to_an_all_pass`; `a_fixed_cutoff_has_the_gain_of_its_response_at_the_cutoff`;
 `a_full_scale_level_moves_the_cutoff_by_the_depth`.
 
-## 1.12 Reverb
+## 1.12 Meters
 
-<a id="n38"></a>**N38.** The reverb nodes that take a signal through a dsp reverb (Freeverb, the feedback delay network, the plate and the
+<a id="n38"></a>**N38.** A meter shall be a sink: a node whose declaration has its signal input (and control inputs, by N1) and no
+audio output. The graph runs a node with no outputs on every block and reads the same source into any number of sinks, so a meter
+is wired beside the path it measures and a pass-through would only copy the signal. A meter that measures speakers shall take its
+weights from the sound system of the `ChannelMap` it is built over and refuse a map with no speakers when it is built.
+
+*Test* (`tutti-nodes-meter`): `the_level_meters_pass_the_checks`; `the_loudness_meter_passes_the_checks`; `the_true_peak_meter_passes_the_checks`;
+`the_stereo_meter_passes_the_checks`; `a_discrete_map_is_refused`; `the_channels_of_a_5_1_map_weigh_as_the_table_says`.
+
+<a id="n39"></a>**N39.** A meter's reading shall leave the audio thread in a `tutti_rt_metrics::Gauge` of a `Reading`, which holds the
+quantity and the output frame it is current at in one 8-byte word, so that a reader never sees a quantity with another reading's
+frame. The frame is `Io::output_frame()` plus the block's frames, the frame at the end of the block, less the frames of a
+partial stretch the reading has not taken in. The node writes each gauge once per block (the readings of N41 once per second of
+output frames) with no allocation, no lock and no log. The writers of the gauges are taken when the node is prepared, from the
+gauges the constructor returns, and a node whose writers are still taken by a processor refuses to prepare.
+
+*Test* (`tutti-nodes-meter`): `the_reading_is_stamped_with_the_output_frame_at_the_end_of_the_block`;
+`the_stamp_leaves_out_the_frames_of_an_incomplete_stretch`; `a_level_is_kept_to_a_hundredth_of_a_decibel`;
+`a_bipolar_value_is_kept_to_a_32000th`; `the_frame_has_48_bits`; `the_level_meters_pass_the_checks`.
+
+<a id="n40"></a>**N40.** A meter shall never report idle. Its reading is stamped with the frame of every block, and a reader
+tells a quiet signal from a stalled graph by the stamp advancing, which a skipped node would stop; the integrated loudness and
+the kept true peak are running state that a skipped silence would leave stale; and the work of a block of silence is the
+followers' one multiply a sample. The contract's idle check, which needs the report to be honest, therefore expects no block
+skipped.
+
+*Test* (`tutti-nodes-meter`): `the_level_meters_pass_the_checks`; `the_loudness_meter_passes_the_checks`;
+`the_true_peak_meter_passes_the_checks`; `the_stereo_meter_passes_the_checks`.
+
+<a id="n41"></a>**N41.** A reading that takes a pass over a store (the integrated loudness over its gating blocks, the loudness
+range over its histogram) shall be written once per second of output frames, at the first block that ends in a new second, and the
+pass shall be bounded by what the meter was built with: the integrated loudness by the `history` of the constructor, one block per
+100 ms and at most a day (0.4 ms for an hour, 9.6 ms for a day). A cheaper reading (the momentary and short-term loudness) is
+written every block.
+
+*Test* (`tutti-nodes-meter`): `the_slow_readings_are_refreshed_once_per_second`; `the_blocks_past_the_history_are_counted`.
+
+<a id="n42"></a>**N42.** A measurement that runs from the start of the signal (the true peak's hold, the integrated loudness and the
+loudness range) shall be started again by a `Reset` the app raises from any thread and the node takes once per block; the block that
+takes it measures from nothing and a reading of nothing yet is `None`.
+
+*Test* (`tutti-nodes-meter`): `a_reset_starts_the_measurement_again`; `a_reset_clears_the_hold`.
+
+<a id="n43"></a>**N43.** The figures of the meters shall be those the standards give, through the node: a full-scale sine reads 0 dBFS
+on the peak meter (a quarter-rate sine of samples 0, 1, 0, -1) and -3.01 dBFS on the RMS meter; the peak meter's default fall is 20 dB in 1.7 s
+(IEC 60268-18) and the RMS meter's default rise is 99% of the power in 300 ms (the VU meter of IEC 60268-17); a 0 dBFS 997 Hz sine
+in one channel reads -3.01 LKFS (BS.1770-5 Annex 1) and a stereo sine at -23.0 dBFS reads -23.0 LUFS momentary, short-term and
+integrated within 0.1 LU (EBU Tech 3341); a part 30 dB under the rest is under the relative gate and leaves the integrated loudness
+where it was (BS.1770-5 eq. 6); two tones 10 LU apart have a loudness range of 10 LU within 1 LU (EBU Tech 3342 V4, table 1, case 1); a full-scale tone at a quarter of the
+sample rate with its samples 45 degrees from its peaks reads 0 dB TP where the samples read -3.01 dBFS (BS.1770-5 Annex 2,
+Attachment 1); a surround channel weighs 1.41 and the LFE nothing (Table 4).
+
+*Test* (`tutti-nodes-meter`): `a_full_scale_sine_peaks_at_0_dbfs`; `a_full_scale_sine_reads_minus_3_01_dbfs_on_an_rms_meter`;
+`the_peak_falls_20_db_in_1_7_seconds`; `the_rms_reaches_99_percent_of_the_power_in_300_ms`;
+`a_full_scale_997_hz_sine_in_one_channel_reads_minus_3_01_lkfs`; `a_stereo_sine_at_minus_23_dbfs_reads_minus_23_lufs`;
+`a_part_30_db_under_the_rest_is_gated_out_of_the_integrated_loudness`; `two_tones_10_lu_apart_have_a_range_of_10_lu`;
+`a_tone_with_samples_45_degrees_from_its_peaks_reads_0_db_tp_not_minus_3`; `the_channels_of_a_5_1_map_weigh_as_the_table_says`.
+
+<a id="n44"></a>**N44.** A reading shall not depend on where the blocks were cut: an RMS level, the stereo readings and the momentary
+loudness at a frame are the same bits at every block length. A reading of two channels that the dsp takes over a stretch of frames
+shall be taken over stretches anchored to frame 0 of the graph's outputs, a stretch that a block ends inside being kept for the
+next block. A peak reading is the highest level the follower had within the block, so it is the block's.
+
+*Test* (`tutti-nodes-meter`): `the_rms_reading_is_the_same_bits_at_every_cut`; `the_stereo_readings_are_the_same_at_every_cut`;
+`the_momentary_loudness_is_the_same_at_every_cut`; `a_zero_time_follows_the_signal_at_once`.
+
+## 1.13 Sources
+
+A *source* is a node with no signal input: its output is a stream (a wave, a table, noise, an orbit) scaled by an amplitude.
+The oscillator, the minBLEP oscillator, the wavetable oscillator, the noise node and the chaos node are the sources.
+
+<a id="n45"></a>**N45.** A source shall never report idle, whatever its dsp offers. The dsp's `advance` (the oscillator's
+and the LFO's) moves a phase on by the frames that were skipped, which is what N25 uses for a node with a signal input; it does
+not give a source what it lacks, which is something to wake it. A source has nothing but control inputs and cells, a write to a
+cell wakes nothing, and a skipped source would stay silent after its amplitude is raised. With the amplitude at exactly zero
+and its control input silent a source shall write `+0.0` to the whole block, mark the output silent for the renderer, and leave
+its stream where it was (the phase, the corrections, the orbit, the generator): the first block with an amplitude is the
+stream's next block. With sound on the control input at an amplitude of zero it shall not mark the output.
+
+*Test* (`tutti-nodes-oscillator`): `a_source_with_no_signal_input_is_honest_about_idle_and_is_never_skipped`;
+`an_amplitude_of_zero_writes_positive_zero_and_marks_the_output_silent`;
+`an_amplitude_of_zero_with_sound_on_the_amplitude_input_is_not_marked_silent`;
+`a_nonzero_amplitude_does_not_mark_the_output_silent`; `a_write_to_the_amplitude_cell_is_heard_after_a_source_has_been_silent`;
+`the_orbit_stays_at_its_start_while_the_amplitude_is_zero`.
+
+<a id="n46"></a>**N46.** The band-limited sources shall play the wave of their dsp at a stated figure. A minBLEP saw or square is
+the naive wave exactly at every frame outside the table's span after a jump, and its jumps are one a cycle (a saw's rising
+zero crossings over a second count the frequency); a saw or square of 7007.8125 Hz, which has three harmonics below Nyquist
+at 48 kHz, has everything off its three lines more than 85 dB under the fundamental with a table of 16 crossings at 64 entries
+to the sample, where the naive saw has it over -40 dB. A wavetable oscillator at one table sample a frame (750 Hz at 48 kHz for
+64 samples) plays its first level, which is the waveform sample for sample, at a position of 0; a position of 1 plays the last
+waveform, one half of three the middle one, and a position between two is their linear blend; at half a sample a frame it is
+within the dsp's interpolation bound of the waveform's formula; a table of a naive saw played at that note has everything off
+its lines more than 120 dB under the fundamental. The table of either is built on the control side and given to the node in an
+`Arc`: the node builds nothing that allocates a transform.
+
+*Test* (`tutti-nodes-oscillator`): `a_saw_away_from_its_jumps_is_the_ramp_of_the_phase_at_every_frame`;
+`a_saw_wraps_once_a_cycle_so_its_rising_zero_crossings_count_the_frequency`;
+`a_square_is_plus_amplitude_for_half_a_period_then_minus_away_from_its_edges`;
+`a_saw_at_7007_8125_hz_has_its_aliases_more_than_85_db_under_its_fundamental`;
+`a_square_at_7007_8125_hz_has_its_aliases_more_than_85_db_under_its_fundamental`;
+`a_table_that_is_the_ideal_step_leaves_the_aliases_of_the_naive_saw`;
+`a_frequency_input_of_plus_one_octave_doubles_the_frequency_of_a_minblep_wave`;
+`at_one_table_sample_a_frame_the_first_waveform_is_played_sample_for_sample`;
+`a_position_of_one_plays_the_last_waveform_and_one_half_plays_the_middle_one`;
+`a_position_between_two_waveforms_is_their_linear_blend`;
+`half_the_step_reads_between_the_samples_at_the_dsps_interpolation_bound`;
+`a_frequency_input_of_plus_one_octave_doubles_the_step_to_one_sample_a_frame`;
+`a_position_input_of_one_half_plays_the_middle_waveform`; `a_position_input_past_the_last_waveform_reads_as_the_last`;
+`a_saw_table_at_7007_8125_hz_has_its_aliases_more_than_120_db_under_its_fundamental`.
+
+<a id="n47"></a>**N47.** A noise node shall be seeded when it is built, and the seed shall decide the stream: the same seed gives the
+same samples bit for bit, another seed other samples, and every prepare of the node starts the stream again at the seed. At
+amplitude `a` white noise is in `-a..a` with a variance of `a^2 / 3` and a power of that per bin at every frequency; pink
+falls 3.01 dB for each octave of frequency (the power per hertz halves) and brown 6.02 dB, each within half a decibel from one
+octave band to the next over the bands the dsp states (94 Hz to 1.5 kHz for pink, to 6 kHz for brown, at 48 kHz), by a Welch
+estimate of 2^20 frames of a fixed seed in segments of 8192; brown stays within 10.24 `a`. A control input of +20 dB multiplies the
+variance by 100.
+
+*Test* (`tutti-nodes-oscillator`): `the_same_seed_gives_the_same_stream_and_another_seed_another`;
+`white_noise_of_amplitude_a_has_a_variance_of_a_squared_over_three_and_a_flat_spectrum_at_it`;
+`pink_noise_falls_3_01_db_an_octave_within_half_a_decibel`;
+`brown_noise_falls_6_02_db_an_octave_within_half_a_decibel_above_its_corner`;
+`brown_noise_stays_within_the_leaky_integrators_bound`;
+`an_amplitude_input_of_plus_20_db_multiplies_the_variance_by_one_hundred`.
+
+<a id="n48"></a>**N48.** A chaos node shall run its system one step a sample from a start the system's bound contains, and refuse a
+start it does not at construction, never later. Its output is the dsp's, within `-1..1`, times the amplitude, and the same
+system and start give the same samples bit for bit. The figures are the closed forms of the system: the logistic map at a rate of
+2.5 converges to its fixed point `1 - 1/r`, whose output is 0.2, and its first step from 0.3 has the output `2 * 0.525 - 1`; the
+Henon map leaves the origin for (1, 0) and stays at its fixed point; the Lorenz and Rossler systems stay at their fixed points
+for two units of time, and their first step from (1, 1, 1) follows the Taylor series of `x`. A node has no frequency control, the
+system's own parameters fixing how fast it moves.
+
+*Test* (`tutti-nodes-oscillator`):
+`the_logistic_map_at_rate_two_and_a_half_converges_to_its_fixed_point_one_minus_one_over_r`;
+`the_henon_map_leaves_the_origin_for_the_point_one_zero_and_is_fixed_at_its_fixed_point`;
+`the_lorenz_system_started_on_a_fixed_point_stays_on_it_for_two_time_units`;
+`the_rossler_system_started_on_a_fixed_point_stays_on_it_for_two_time_units`;
+`the_flows_start_at_one_one_one_where_the_first_step_follows_the_taylor_series_of_x`;
+`every_classical_system_stays_within_the_amplitude_and_keeps_moving`; `the_same_system_gives_the_same_samples_bit_for_bit`;
+`a_start_outside_the_systems_bound_is_refused`; `an_amplitude_input_of_minus_20_db_divides_the_logistic_output_by_ten`.
+
+## 1.14 Taps
+
+<a id="n49"></a>**N49.** A node that is one end of a ring (a tap, and the nodes of the framework that feed or drain one) shall never report
+idle, whether the ring's other end is an app or another node (the halves of a feedback pair). A tap that was skipped leaves a
+hole in a recording that nothing in the ring marks, and nothing in a ring can wake a node the renderer skips; a node that sends
+into a ring that is read elsewhere would starve its return, and a return that is skipped lets its send write past frames nobody
+read. Its documentation says so.
+
+*Test* (`tutti-nodes-tap`): `a_tap_never_reports_idle_so_silence_is_recorded_at_its_frames`;
+`an_event_tap_is_called_every_block_even_with_no_event`; (`tutti-nodes-feedback`):
+`neither_half_reports_idle_over_a_silent_input`.
+
+<a id="n50"></a>**N50.** An audio tap shall copy every frame of every block it is called for into its ring with the output frame
+the frame comes out at (`Io::output_frame`), and a read shall give the frames back bit for bit in order, whatever the block
+lengths, with the output frame of the first frame of the span. A read never crosses a gap: where the frames written do not
+continue the frames before (a loss, or a jump of the output frame), the span ends and the next read starts the next one. A tap has
+one processor at a time: a `prepare` while the processor of an earlier one is alive is refused by name, and one after it dropped
+gives the new processor the same rings, whose first frames start a new span.
+
+*Test* (`tutti-nodes-tap`): `the_frames_read_are_the_frames_written_bit_for_bit_with_their_stamps_f32`;
+`the_frames_read_are_the_frames_written_bit_for_bit_with_their_stamps_f64`;
+`a_read_into_a_short_buffer_takes_the_span_in_pieces_without_a_gap`;
+`a_jump_of_the_output_frame_starts_a_span_and_a_jump_forward_is_a_gap`;
+`a_tap_prepared_again_while_its_processor_is_alive_is_refused_by_name`;
+`a_tap_prepared_again_after_its_processor_dropped_goes_on_with_a_new_span`.
+
+<a id="n51"></a>**N51.** A tap whose ring is full shall refuse the newest: of a block that does not fit, the frames from the first
+that does not fit to the last of the block are lost (a ring with no room loses the whole block), and of the events of a block the
+first that does not fit and every one after it. Every lost frame or event is added to `Losses::lost` of a cumulative counter
+that a read never resets, and the next span the reader gets reports the gap of exactly the frames lost. A block whose span the
+ring has no room to note is lost whole and counted the same. Nothing is allocated or waited on for any of it.
+
+*Test* (`tutti-nodes-tap`): `a_full_ring_loses_exactly_the_newest_frames_and_counts_them`;
+`a_block_into_a_full_ring_is_lost_whole_and_counted`; `a_gap_appears_exactly_where_frames_were_lost`;
+`a_span_the_mark_ring_cannot_note_is_lost_whole_and_counted`; `a_full_ring_loses_exactly_the_newest_events_and_counts_them`;
+`the_contract_finds_no_allocation_in_process_with_a_ring_that_fills`.
+
+<a id="n52"></a>**N52.** An event tap shall give each event with the output frame of its offset (the block's output frame and the
+event's offset in the block), in order. A read answers `Starved` while the ring is empty and the tap is there and `Ended` once
+the tap is gone and the ring is empty; it never waits.
+
+*Test* (`tutti-nodes-tap`): `events_come_out_with_the_output_frame_of_their_offset`;
+`a_read_answers_starved_until_the_tap_is_gone_and_ended_after`;
+`an_event_tap_prepared_again_is_refused_while_alive_and_goes_on_after_the_drop`.
+## 1.15 Feedback
+
+<a id="n53"></a>**N53.** A loop shall re-enter the graph through a pair of nodes around one ring, never a cycle: a send, which has
+an input and no output, and a return, which has an output and no input. The ring holds `D` frames at the start of every block
+with `D` no less than the graph's largest block, and starts with `D` frames of silence, so the return's output is the send's input
+delayed by exactly `D` frames, bit for bit, at every block length. `prepare` of either half shall refuse a `D` shorter than the
+largest block by name (`DelayShorterThanBlock`). Either half shall be preparable again once its previous processor is dropped and
+refuse by name (`PreviousProcessorAlive`) while it is alive; the return's `prepare` fills the ring with silence again, so after both
+are prepared again the ring holds `D` frames as at the first `prepare`; the drop is a flag store. The delay is musical: the latency is none.
+
+*Test* (`tutti-nodes-feedback`): `the_return_is_the_send_delayed_by_exactly_the_delay_at_every_block_length`;
+`a_delay_longer_than_the_largest_block_is_exact_too`; `every_channel_of_a_stereo_pair_is_delayed_alone`;
+`a_delay_shorter_than_the_largest_block_is_refused_by_name_by_each_half`; `a_delay_of_exactly_the_largest_block_is_accepted`;
+`a_delay_of_no_frames_is_refused`; `a_restart_with_a_largest_block_over_the_delay_is_refused_by_name`;
+`a_pair_prepared_again_after_both_processors_are_dropped_holds_the_delay_bit_for_bit`;
+`a_second_prepare_with_the_first_processor_alive_is_refused_by_name`; `the_send_has_one_input_and_no_output_and_the_return_one_output_and_no_input`;
+`the_delay_is_not_latency`; `a_prepare_starts_a_half_over_and_the_ring_with_it`;
+`a_loop_through_a_gain_of_a_half_echoes_the_impulse_at_each_multiple_of_the_delay`.
+
+<a id="n54"></a>**N54.** The two halves of a pair shall read and write frames no block can share, so the result does not depend on
+which half runs first or on whether they run at the same time: the send writes the `D` frames ahead of the ones the return
+reads, in samples that are atomic words. A graph with a loop shall render the same bits on one participant and on many.
+
+*Test* (`tutti-nodes-feedback`): `the_return_is_the_send_delayed_by_exactly_the_delay_at_every_block_length`;
+`the_two_halves_called_at_once_on_two_threads_play_the_same_bits`;
+`loops_render_the_same_bits_on_one_participant_and_on_many`.
+
+<a id="n55"></a>**N55.** A half that finds the other called a different number of times, or for a different block length, shall
+count the block as lost and go on without waiting: the return writes silence and the send writes nothing. A pair called in step
+loses nothing, a non-finite sample is passed on once and kept nowhere, and neither half allocates.
+
+*Test* (`tutti-nodes-feedback`): `a_pair_called_in_step_for_a_long_run_loses_nothing`;
+`a_return_called_more_often_than_its_send_plays_silence_and_counts_the_blocks`;
+`a_send_called_more_often_than_its_return_skips_the_write_and_counts_the_blocks`;
+`halves_called_for_different_block_lengths_count_the_blocks`;
+`a_return_whose_send_is_gone_plays_silence_and_counts_every_block_after_the_first`;
+`a_non_finite_sample_comes_out_once_and_latches_nothing`.
+
+## 1.16 Reverb
+
+<a id="n56"></a>**N56.** The reverb nodes that take a signal through a dsp reverb (Freeverb, the feedback delay network, the plate and the
 spring) shall compose what the dsp leaves to the caller around it: a pre-delay before it, a width behind it and a wet level behind that,
 each a control by N1, and shall output the wet signal alone, because the blend with the dry input is the graph's mix. The pre-delay is
 `tutti-dsp-delay-line`'s `Delay` with no feedback, from 0 to `MAX_PRE_DELAY` (0.5 s) in seconds: an impulse that enters at frame `n`
@@ -543,7 +769,7 @@ documentation gives, then the pre-delay, the width where there is one and the we
 `a_decay_input_adds_seconds_to_the_three_bands`; `a_decay_input_adds_seconds_to_the_cell`; `a_pre_delay_above_the_longest_reads_as_the_longest`;
 `a_wet_level_above_the_greatest_reads_as_the_greatest`.
 
-<a id="n39"></a>**N39.** A reverb node shall start its response where its runner does, and the figure of each node is stated in frames at the
+<a id="n57"></a>**N57.** A reverb node shall start its response where its runner does, and the figure of each node is stated in frames at the
 sample rate: Freeverb's first sound is its shortest comb of each channel (1116 and 1139 frames at 44.1 kHz, scaled and rounded) at the
 input gain 0.015; the network's is its shortest line at the size, the length scaled by `0.5 + size`, at `sqrt(2) / N` for `N` lines, which the input
 scales by `1 / sqrt(N)` and the channel pair by `sqrt(2 / N)`; the plate's is its earliest output tap of each channel, 266 and 353 frames at 29761 Hz, scaled and rounded; the
@@ -556,7 +782,7 @@ amplitude of the loop gain to the `k`. The reverbs have no latency (N12): the pr
 `the_first_echo_is_the_loop_and_the_stages_at_no_dispersion_and_the_loop_alone_at_full`; `echo_k_has_the_loop_gain_of_a_trip_to_the_k`;
 `the_reverb_is_not_latency`; `the_network_is_not_latency`; `the_plate_is_not_latency`; `the_spring_is_not_latency`.
 
-<a id="n40"></a>**N40.** The decay time of a reverb node shall be measured by Schroeder's backward integration of the squared impulse response,
+<a id="n58"></a>**N58.** The decay time of a reverb node shall be measured by Schroeder's backward integration of the squared impulse response,
 `edc[n] = sum over m >= n of h[m]^2`, from the first sound of the response to the first frame where the curve is 60 dB under its start, and
 shall be the dsp's own figure within the stated tolerance: the network falls 60 dB in the decay it was given within 5 percent, whatever the
 decay between 0.5 s and 4 s, and a mid or a high above the band before it is read as that band; the plate falls 60 dB in no less than the decay
@@ -573,7 +799,7 @@ falls 60 dB between the 60 dB times of its shortest and its longest comb, `L / f
 `with_dispersion_the_energy_falls_60_db_in_no_more_than_the_decay_and_a_larger_dispersion_in_less`;
 `the_energy_falls_60_db_between_the_decay_times_of_the_shortest_and_the_longest_comb`; `a_larger_room_rings_longer`.
 
-<a id="n41"></a>**N41.** A reverb node shall report idle by N7 with the dsp reverb's tail, which the dsp states to 60 dB (`TAIL_FLOOR`) and the node
+<a id="n59"></a>**N59.** A reverb node shall report idle by N7 with the dsp reverb's tail, which the dsp states to 60 dB (`TAIL_FLOOR`) and the node
 doubles to `Idle::FLOOR` by `Idle::from_60_db`, and with the longest the pre-delay can be at present added to it: the aim of the pre-delay, or
 the last longest less an eighth of a frame for each frame since (the slew), whichever is more, and two frames for the read between two. A pre-delay
 written down glides, so the impulse that entered at the longer delay is still in the line while the cell reads 0, and the tail covers it. The
@@ -605,7 +831,7 @@ idle report, which no listener can hear because the network is empty then. Freev
 `a_pre_delay_longer_than_the_springs_tail_is_not_cut_off_by_the_report`;
 `a_pre_delay_written_down_keeps_the_longer_delay_in_the_tail_while_it_glides`.
 
-<a id="n42"></a>**N42.** The early reflections node shall put each tap's signal at its frame with its gain on its channel: an impulse puts `g` at
+<a id="n60"></a>**N60.** The early reflections node shall put each tap's signal at its frame with its gain on its channel: an impulse puts `g` at
 the frame of a whole delay and `g (1 - f)` and `g f` at it and the next for a delay with the fraction `f`, and nothing anywhere else; the input is
 the mean of its channels; the output has one channel more than the highest a tap feeds. The list of taps is the node's: a tap the dsp refuses is
 refused when the node is built, and the delays are in frames, so a list is for one sample rate. The node has no control and reports idle after
@@ -617,7 +843,7 @@ the dsp's exact tail, the last tap's delay rounded up and one frame more.
 `the_reflections_report_idle_once_the_last_tap_has_passed_and_not_before`; `a_reflection_never_reports_idle_while_its_input_has_sound`;
 `the_reflections_are_not_latency`.
 
-<a id="n43"></a>**N43.** The decorrelator node shall give each channel a sparse filter of its own whose energy gain is 1, so that equal energy leaves
+<a id="n61"></a>**N61.** The decorrelator node shall give each channel a sparse filter of its own whose energy gain is 1, so that equal energy leaves
 every channel, and whose zero-lag correlation with the filter of another channel is under 0.2 for the default density (2000 a second) and length
 (50 ms) at each of the seeds 0 to 7: a filter of 100 pulses all inside its length. A density above the sample rate is refused when the node is prepared. A feedforward
 node whose line keeps its input for longer than a block (the decorrelator and the early reflections) shall clear the line after a block that had a NaN

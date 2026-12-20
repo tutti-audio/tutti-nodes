@@ -1,0 +1,64 @@
+//! What the source nodes share: the amplitude control and the pass that scales a stream by it.
+
+use tutti_buffers::Float;
+use tutti_graph_node::{AudioOutput, Declaration, Io};
+use tutti_nodes_control::{Control, Offset};
+use tutti_param::Param;
+use tutti_units::Amplitude;
+
+/// The largest amplitude the nodes play, a linear gain of one million (120 dB): a larger amplitude
+/// reads as this, so the output of an `f32` graph stays finite.
+pub const MAX_AMPLITUDE: f64 = 1.0e6;
+
+/// Adds the amplitude control input to `ports`: `cell` moved by decibels and kept at or below
+/// [`MAX_AMPLITUDE`].
+pub(crate) fn amplitude_control(
+    ports: &mut Declaration,
+    cell: Param<Amplitude>,
+) -> Control<Amplitude> {
+    Control::declare(
+        ports,
+        cell,
+        Offset::Decibels,
+        Amplitude::MIN..=Amplitude::clamped(MAX_AMPLITUDE),
+    )
+}
+
+/// Writes a stream scaled by the amplitude to the mono output `out`.
+///
+/// `fill` writes the stream's next `len` samples to the plane it is given. With the amplitude at
+/// exactly zero and its control input silent the plane is `+0.0`, the output is marked silent and
+/// `fill` is not called, so the stream stays where it was.
+pub(crate) fn scaled_by_amplitude<F: Float>(
+    io: &mut Io<'_, '_, F>,
+    amplitude: &Control<Amplitude>,
+    out: AudioOutput,
+    fill: impl FnOnce(&mut [F]),
+) {
+    let off;
+    {
+        let (inputs, mut outputs) = io.audio();
+        let steady = amplitude.is_silent(&inputs);
+        off = steady && amplitude.value() == 0.0;
+        let mut out = outputs.get_mut(out);
+        let samples = out.plane_mut(0);
+        if off {
+            samples.fill(F::ZERO);
+        } else {
+            fill(samples);
+            if steady {
+                let gain = F::from_design(amplitude.value());
+                for sample in samples {
+                    *sample *= gain;
+                }
+            } else {
+                for (frame, sample) in samples.iter_mut().enumerate() {
+                    *sample *= F::from_design(amplitude.at(&inputs, frame));
+                }
+            }
+        }
+    }
+    if off {
+        io.silence_audio_output(out);
+    }
+}

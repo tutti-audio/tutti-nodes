@@ -1,0 +1,54 @@
+[package]
+name = "tutti-nodes-meter"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Meter nodes for the tutti graph: peak, RMS, BS.1770 loudness, true-peak and stereo meters that read a signal and publish their readings as gauges stamped with the output frame"
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["audio", "dsp", "meter", "loudness", "node"]
+categories = ["multimedia::audio"]
+exclude.workspace = true
+
+[package.metadata.tutti]
+# `tutti-graph-node` needs std (`PrepareError::Failed` boxes a `std::error::Error`).
+std-only = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# `Control`, `Grid` and `Aimed`: the smoothing time of a meter and the frames it is read on.
+tutti-nodes-control.workspace = true
+# `Node`, `Processor`, `Declaration` and `Io`.
+tutti-graph-node.workspace = true
+# `Db`, `Amplitude`, `Seconds`, `Frame` and `Bipolar`: the readings and the times.
+tutti-units.workspace = true
+# `Param`, the cell of each control.
+tutti-param.workspace = true
+# `ChannelMap`, `ChannelCount` and `Float`.
+tutti-buffers.workspace = true
+# `PeakDetector`, `MeanSquareDetector`, `Follower`, `LoudnessMeter` and `TruePeakMeter`.
+tutti-dsp-dynamics.workspace = true
+# `OnePoleState`, the level a follower smooths.
+tutti-dsp-section.workspace = true
+# `stereo_reading`: the correlation, balance, mid and side of a stretch of two channels.
+tutti-dsp-analysis.workspace = true
+# `Gauge` and `GaugeWriter`: where a reading leaves the audio thread.
+tutti-rt-metrics.workspace = true
+# The request an app raises to clear a meter.
+tutti-rt-request-flags.workspace = true
+# `NoUninit` for the packed reading.
+bytemuck.workspace = true
+
+[dev-dependencies]
+# The checks every node passes.
+tutti-nodes-contract = { path = "../../testing/tutti-nodes-contract" }
+# The allocation gate: the test binary installs `AllocDisabler`.
+assert_no_alloc.workspace = true
+tutti-graph-node = { workspace = true, features = ["testing"] }
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
