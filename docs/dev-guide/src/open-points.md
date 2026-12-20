@@ -17,6 +17,17 @@ a node; each is a change to the crate named.
 - **`Source::Constant(f64::INFINITY)` through `Real::from_design` becomes `f64::MAX`**, which is documented but easy to
   miss when a test feeds a non-finite block (`Float::from_f32` keeps an infinity).
 
+## The contract
+
+- **`impulse_arrives_at_latency` cannot hold for a linear-phase delay or a half frame.** The half-band oversampler is a
+  symmetric filter whose response starts before its centre (the declared latency is the centre), and the first order of
+  antialiasing is half a frame late, declared as one. The distortion nodes run the check where it holds (no oversampler, no
+  order) and pin the others by the centre of the response of a nearly linear curve. A check that takes the centre of the
+  response, or a latency that may be a half frame, would cover them.
+- **`Control` wants `Quantity` and `Param` wants `ParamValue`.** The dsp's drive types (`ClipperDrive`, `TubeDrive`,
+  `HysteresisDrive`) are range-checked wrappers of `Db` that are neither, so the cells are `Param<Db>` with the wrappers'
+  `MIN` and `MAX` as the range, and the node builds the wrapper with `clamped` where it aims the runner.
+
 ## Transport
 
 - **A delay cannot follow a tempo.** `Delay` and its `DelaySync::Synced` take a tempo, and a node has no transport to read
@@ -54,3 +65,25 @@ a node; each is a change to the crate named.
   position `(k + 1) / (n + 1)`, so it never gives the two ends. The crossfade reads it as a fade of 1023 frames, at the
   position rounded to a multiple of 1/1024, and gives the ends itself (the first signal alone at 0, the second alone at 1).
   A `FadeLaw::gains_at(position)` over `Normalized` would drop the rounding and the two special cases.
+- **`TubeStage` does not rest at exactly 0.** The solve of the bias point leaves its output at about -1.29e-12 with a silent
+  input, so a skipped call (+0.0) differs from a call on silence and the node never reports idle. A rest output of exactly
+  zero (the residual subtracted, or the stage's rest solved to the float) would let it report once the coupling capacitor
+  has rung out.
+- **The nonlinear runners' tails are to `TAIL_FLOOR` only.** `DiodeClipper::tail`, `TubeStage::tail` and `Hysteresis::tail`
+  take no floor (60 dB down, and `Unbounded` for the hysteresis), where `Filter::tail` and `Dynamics::tail` take one. The
+  clipper and the tube node double the count to reach `Idle::FLOOR`, which is exact for the tube's single pole and errs long
+  for the clipper's stiff mode. A `tail(floor)` on each would remove the factor.
+- **`DiodeClipper::retarget` returns a `Result` for a cutoff it clamps itself.** The only refusal is a cutoff that is not
+  finite, which the node's control has already kept in range; the node leaves the previous target (the call does nothing)
+  where the dsp refuses. A clamped form (`retarget_clamped`, as `Dynamics` has) would leave no branch.
+- **A `Waveshaper` drive has no range.** `Drive` takes any finite value, so the node keeps it from 0 to 1000 (60 dB) where it
+  reads the control; the dsp's own limit, where a product past the float's range reads as its end, is not stated as a
+  constant.
+- **`Antialiasing::latency` rounds a half frame up.** The first order at the graph's rate declares 1 frame for 0.5 of a frame
+  of delay, and at twice the rate 0 frames for a quarter. The node declares what the dsp says.
+- **The second order of antialiasing loses two digits in `f32`.** It divides a difference of two values the size of the
+  input by the difference of the inputs, so the `f32` output strays from the `f64` one by up to 1e-4 (1e-5 for the other
+  shapes).
+- **The oversampler keeps a NaN for the length of its filters.** `Oversampler::upsample` has no non-finite rule, so the node
+  scans its input and resets the half-bands after a block that had one; an oversampler that reset itself would take the scan
+  away.

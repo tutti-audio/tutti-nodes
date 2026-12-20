@@ -304,4 +304,48 @@ stage shall have the impulse response of `(c + z^-1) / (1 + c (1 - f) z^-1 - f z
 `the_feedback_makes_the_impulse_response_of_the_chain_over_its_loop`;
 `the_second_channel_of_a_quarter_cycle_spread_is_a_quarter_cycle_ahead`.
 
+## 1.9 Distortion
+
+<a id="n27"></a>**N27.** A node over a nonlinear runner takes an optional oversampling factor when it is built (`None` runs at
+the graph's rate), and with one the runner shall work between the up- and down-sampling halves of the half-band oversampler
+of `tutti-dsp-fir` at the factor times the rate, in cells of the grid so that the output does not depend on the cut. The node
+shall declare the oversampler's round trip (`OversamplingPlan::latency`, a whole number of frames) plus the delay of the
+antialiasing order at that rate (`Antialiasing::latency` with the factor). The round trip is a linear-phase filter, so an
+impulse through a nearly linear curve shall be centred on the declared latency and the taps shall sum to 1; the first order of
+antialiasing is the mean of two inputs, centred half a frame late and declared as one, and the second the mean of three. The
+contract's `impulse_arrives_at_latency` needs a first response at the declared latency, which a filter that starts before its
+centre does not give, so it runs on the nodes with no oversampler and no order of antialiasing, and these figures are the
+others'.
+
+*Test* (`tutti-nodes-distortion`): `the_latency_is_the_round_trip_of_the_oversampler_in_frames`;
+`an_impulse_through_a_nearly_linear_curve_is_centred_on_the_latency_and_has_unit_dc_gain`; `the_first_order_delays_by_half_a_frame`;
+`the_second_order_is_the_mean_of_three_inputs`; `the_antialiasing_order_and_the_oversampler_add_their_latencies`;
+`an_impulse_arrives_at_the_declared_latency_of_a_node_with_no_delay_of_its_own`.
+
+<a id="n28"></a>**N28.** Oversampling shall remove the aliasing of a driven signal: a sine of 0.113 cycles a frame through `tanh`
+at drive 8 shall have no alias above 0.03 of its fundamental at twice the rate and above 1e-5 at four and eight times, where
+the same node at the graph's rate has an alias at 0.17.
+
+*Test* (`tutti-nodes-distortion`): `oversampling_keeps_the_aliasing_of_a_driven_sine_below_a_stated_level`.
+
+<a id="n29"></a>**N29.** The half-bands keep their input for as many frames as they are long, so a block that had a NaN or an
+infinity shall leave them at rest, and the next block shall start from silence: the node reads its input for the check before
+it up-samples (N10).
+
+*Test* (`tutti-nodes-distortion`): `the_checks_hold_in_blocks_of_one_frame_and_at_the_largest_block`;
+`every_node_passes_the_checks_at_f32_mono`; `every_node_passes_the_checks_at_f64_stereo`.
+
+<a id="n30"></a>**N30.** A node that reports idle with an oversampler shall add the round trip's ring-out to the runner's tail
+(rounded up to frames of the graph's rate), and a runner whose tail the dsp states to `TAIL_FLOOR` (60 dB) shall have the count
+doubled to reach `Idle::FLOOR`, which a geometric decay makes exact. A memoryless curve with no oversampler and no order of
+antialiasing has `Tail::None`. A stage whose dsp state does not rest at exactly zero (the tube stage's bias point solves to
+-1.3e-12) or never forgets (the hysteresis stage's remanence, `Tail::Unbounded`) shall never report idle, because a skipped
+call would write a zero where the call it replaces writes that rest level (N8).
+
+*Test* (`tutti-nodes-distortion`): `a_memoryless_waveshaper_reports_idle_in_the_first_silent_block`;
+`an_oversampled_waveshaper_reports_idle_after_the_ring_of_its_half_bands`;
+`a_clipper_reports_idle_when_its_ring_is_120_db_down_and_not_before`; `the_tube_stage_never_reports_idle`;
+`the_hysteresis_stage_never_reports_idle`; `a_crusher_reports_idle_once_its_hold_has_passed`;
+`honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_for_every_node`.
+
 [R13 and R17 of the graph reference]: https://github.com/tutti-audio/tutti-graph/blob/main/docs/reference/src/requirements/nodes-wires.md
