@@ -26,7 +26,7 @@ impl ClockRatio {
     }
 }
 
-/// The most a block may span of the loop's time constant: `w B` is held to at most this,
+/// The most a block may span of the loop's time constant: `w B` is kept to at most this,
 /// so the integration step stays small against the loop's own time.
 const MAX_STEP: f64 = 0.25;
 
@@ -92,7 +92,7 @@ impl Default for LoopBandwidth {
 ///
 /// # Range
 ///
-/// The ratio is held within the [`ClockRatio`] band, and the sum stops where the held ratio
+/// The ratio is kept within the [`ClockRatio`] band, and the sum stops where the clamped ratio
 /// stops so it does not wind up. A drift past the band is a fill that grows or falls without
 /// bound, which a ring shows as a push it refuses or frames it lacks.
 ///
@@ -156,7 +156,7 @@ impl FillController {
     /// The ratio to read the next block at, given the `fill` observed and the `block` of
     /// output frames the last ratio ran for. No allocation.
     ///
-    /// The bandwidth is held under a quarter of the block rate (`w B <= 1/4`) so a long
+    /// The bandwidth is kept under a quarter of the block rate (`w B <= 1/4`) so a long
     /// block does not make the loop unstable.
     #[must_use]
     pub fn observe(&mut self, fill: Samples, block: Samples) -> ClockRatio {

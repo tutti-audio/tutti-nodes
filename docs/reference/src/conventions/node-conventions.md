@@ -766,7 +766,7 @@ writer's push shall write all of its frames or none, shall never wait, and shall
 <a id="n57"></a>**N57.** An inlet shall be made for the nominal rate of its producer, and a graph that runs at another rate shall
 be refused by `prepare` with `InletError::RateMismatch`, which names both rates. An inlet never resamples between nominal
 rates. A ring that cannot hold what the following inlet needs (N59) shall be refused with `InletError::RingTooSmall`, which
-carries the frames needed and the frames held.
+carries the frames needed and the frames it has.
 
 *Test* (`tutti-nodes-inlet`): `a_graph_at_another_rate_is_refused_by_name_with_both_rates`;
 `a_ring_too_small_for_the_target_the_delay_and_a_block_is_refused_with_need_and_have`; `the_error_text_names_need_and_have`.
@@ -777,7 +777,7 @@ shall steer the ratio of a sinc resampler within a `ClockRatio` of 0.999 to 1.00
 the fill shall be off the target by `d t e^(-w t)` frames, with the peak `d / (e w)` at `t = 1 / w`, and within 1% of that peak
 after `8 / w`; the ratio shall approach `1 + d`, overshooting it by up to `d e^-2`, so a drift past 880 ppm leaves the model of
 the loop and one past 1000 ppm pins the ratio at the end of the band, where the ring fills or runs dry. After the loop has
-settled nothing shall be lost. The integral shall stop where the held ratio stops. The ratio is input frames per output frame; the
+converged nothing shall be lost. The integral shall stop where the clamped ratio stops. The ratio is input frames per output frame; the
 resampler's own ratio is its inverse.
 
 *Test* (`tutti-nodes-inlet`): `the_fill_and_the_ratio_follow_the_critically_damped_response`;
@@ -791,7 +791,7 @@ resampler's own ratio is its inverse.
 `OUTPUT_DELAY`) and not the target fill, which is buffering the app chose; the lead, `target + OUTPUT_DELAY`, is a reading. At
 equal rates the output shall be the input delayed by `OUTPUT_DELAY` (within 5e-3 for a signal inside the sinc's passband),
 and a sine shall come out at its own frequency whichever way the producer drifts (within 5e-8 cycles per frame at 1 kHz after
-the loop settles). The ring shall hold the target, the resampler's delay and the input one block of the largest length reads at
+the loop converges). The ring shall hold the target, the resampler's delay and the input one block of the largest length reads at
 the top of the band, or `prepare` refuses it (N57). A block's missing input shall be fed to the resampler as silence and each
 missing frame counted, and a block shall not allocate, the resampler being built in `prepare`.
 

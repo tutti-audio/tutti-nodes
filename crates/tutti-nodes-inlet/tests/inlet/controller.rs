@@ -55,7 +55,7 @@ fn the_fill_and_the_ratio_follow_the_critically_damped_response() {
         let mut c = FillController::new(Samples::new(TARGET), RATE);
         let trace = simulate(&mut c, drift, 8000, BLOCK);
         let peak = drift.abs() / (std::f64::consts::E * w);
-        let settled = (8.0 / w / BLOCK as f64).ceil() as usize;
+        let converged = (8.0 / w / BLOCK as f64).ceil() as usize;
         for (k, &(fill, ratio)) in trace.iter().enumerate() {
             let t = (k * BLOCK) as f64;
             let decay = (-w * t).exp();
@@ -70,7 +70,7 @@ fn the_fill_and_the_ratio_follow_the_critically_damped_response() {
                 (ratio - want).abs() <= 3.0 * w + 2.0 * w * BLOCK as f64 * drift.abs(),
                 "drift {drift}, block {k}: ratio {ratio} vs {want}"
             );
-            if k >= settled {
+            if k >= converged {
                 assert!(got.abs() < 1.0 + 1e-9, "drift {drift}, block {k}: {got}");
                 assert!(
                     (ratio - (1.0 + drift)).abs() <= 3.0 * w,
@@ -169,7 +169,7 @@ fn the_ratio_is_range_checked_to_1000_ppm() {
 }
 
 /// A block longer than a quarter of the loop's time constant would make the discrete loop
-/// ring or diverge; `w B` is held to a quarter, so a 1 Hz loop fed 1 s blocks still settles
+/// ring or diverge; `w B` is kept to a quarter, so a 1 Hz loop fed 1 s blocks still converges
 /// to within a frame of the target (200 blocks, the loop at `w = 0.25 / B`).
 #[test]
 fn a_long_block_does_not_destabilise_the_loop() {

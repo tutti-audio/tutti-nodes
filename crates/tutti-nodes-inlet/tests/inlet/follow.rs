@@ -1,4 +1,4 @@
-//! The following inlet against analytic figures: the fill the loop holds and the ratio it settles
+//! The following inlet against analytic figures: the fill the loop holds and the ratio it converges
 //! at for a drifting producer, the delay at equal rates, a sine's frequency, the losses of a dry
 //! ring and the allocation of a block.
 //!
@@ -88,7 +88,7 @@ fn silence(_: usize) -> f64 {
 
 /// The loop's response, in frames and in ratio, against the model of `FillController`: a producer
 /// `d` fast moves the fill off the target by `d t e^(-w t)` frames, peak `d / (e w)` at `t = 1 / w`,
-/// and the ratio approaches `1 + d`. At 1 Hz (`w = 2 pi / 48000`) the loop settles within `8 / w`,
+/// and the ratio approaches `1 + d`. At 1 Hz (`w = 2 pi / 48000`) the loop converges within `8 / w`,
 /// 61 000 frames, a thousand blocks of 64; the window is the thousand after 1500.
 ///
 /// The fill is read in whole frames at the start of a block, after the producer's push of up to
@@ -102,10 +102,10 @@ fn follows(drift_ppm: f64) {
     let w = TAU / RATE.get();
     let mut bench = Bench::new(drift_ppm, LoopBandwidth::MAX, &silence);
     let peak = d.abs() / (E * w);
-    let (settle, window) = (1500, 1000);
+    let (converge, window) = (1500, 1000);
     let (mut widest, mut ratio_sum, mut fill_sum) = (0.0f64, 0.0, 0.0);
-    let mut losses_after_settling = Losses::ZERO;
-    for k in 0..settle + window {
+    let mut losses_after_converging = Losses::ZERO;
+    for k in 0..converge + window {
         let (_, pushed) = bench.step(&silence);
         assert!(
             pushed,
@@ -124,10 +124,10 @@ fn follows(drift_ppm: f64) {
             "{drift_ppm} ppm, block {k}: the fill is {error} frames off the target, the model {model}"
         );
         widest = widest.max(error.abs());
-        if k == settle {
-            losses_after_settling = bench.readings.losses();
+        if k == converge {
+            losses_after_converging = bench.readings.losses();
         }
-        if k >= settle {
+        if k >= converge {
             ratio_sum += ratio;
             fill_sum += error;
         }
@@ -149,8 +149,8 @@ fn follows(drift_ppm: f64) {
     );
     assert_eq!(
         bench.readings.losses(),
-        losses_after_settling,
-        "{drift_ppm} ppm: frames were lost after settling"
+        losses_after_converging,
+        "{drift_ppm} ppm: frames were lost after converging"
     );
     assert_eq!(bench.readings.losses(), Losses::ZERO);
 }
@@ -257,7 +257,7 @@ fn the_lead_is_the_target_and_the_resamplers_delay() {
     assert_eq!(OUTPUT_DELAY, Samples::new(31));
 }
 
-/// The declared latency is the resampler's delay, and the target is not in it.
+/// The stated latency is the resampler's delay, and the target is not in it.
 #[test]
 fn the_declared_latency_is_the_output_delay_only() {
     let (mut node, _writer, _readings) = FollowingInlet::<f32>::new(
@@ -271,7 +271,7 @@ fn the_declared_latency_is_the_output_delay_only() {
 }
 
 /// A 1 kHz sine of amplitude 1 in the graph's time (the producer's frame `n` is sampled at
-/// `n / (1 + d)` graph frames), 50 ppm either way off: after the loop has settled the output is
+/// `n / (1 + d)` graph frames), 50 ppm either way off: after the loop has converged the output is
 /// that sine, 0.001 from amplitude 1 and within 5e-8 cycles per frame (2.4 mHz, 2.4 ppm) of 1 kHz, measured from
 /// the phase moved over 4800 frames between two windows of 100 cycles.
 #[test]

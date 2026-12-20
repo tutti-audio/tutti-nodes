@@ -46,13 +46,13 @@ pub struct FollowReadings {
 impl FollowReadings {
     /// The ratio the last block read the ring at: input frames per output frame.
     /// [`ClockRatio::UNITY`] until the first block. Away from unity by the producer's drift once the
-    /// loop has settled: [`ClockRatio::ppm`] reads it in parts per million.
+    /// loop has converged: [`ClockRatio::ppm`] reads it in parts per million.
     #[must_use]
     pub fn ratio(&self) -> ClockRatio {
         self.ratio.get()
     }
 
-    /// The frames the ring held when the last block began: zero until the first block.
+    /// The frames the ring had when the last block began: zero until the first block.
     #[must_use]
     pub fn fill(&self) -> Samples {
         Samples::new(usize::try_from(self.fill.get()).unwrap_or(usize::MAX))
@@ -69,7 +69,7 @@ impl FollowReadings {
     /// holds its target: the target fill and the resampler's [`OUTPUT_DELAY`].
     ///
     /// It is a reading, not latency the graph compensates: the target is buffering the app
-    /// chose, and only the resampler's delay is declared as the node's latency.
+    /// chose, and only the resampler's delay is stated as the node's latency.
     #[must_use]
     pub const fn lead(&self) -> Samples {
         self.lead
@@ -95,7 +95,7 @@ impl FollowReadings {
 /// The loop is a [`FillController`] at the graph's rate: critically damped, its natural frequency
 /// the [`bandwidth`](Self::bandwidth) (0.05 Hz by default), so a producer `d` fast moves the fill
 /// at most `d / (e w)` frames off the target and the fill is within 1% of that peak after `8 / w`,
-/// the controller's documentation has the model. The ratio the loop settles at is `1 + d`; read it
+/// the controller's documentation has the model. The ratio the loop converges at is `1 + d`; read it
 /// from [`FollowReadings::ratio`].
 ///
 /// # Latency and the lead
