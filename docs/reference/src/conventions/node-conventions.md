@@ -520,4 +520,48 @@ processing latency and is declared (N12).
 `bands_with_no_reduction_and_no_makeup_sum_to_an_all_pass`; `a_fixed_cutoff_has_the_gain_of_its_response_at_the_cutoff`;
 `a_full_scale_level_moves_the_cutoff_by_the_depth`.
 
+## 1.12 Feedback
+
+<a id="n38"></a>**N38.** A loop shall re-enter the graph through a pair of nodes around one ring, never a cycle: a send, which has
+an input and no output, and a return, which has an output and no input. The ring holds `D` frames at the start of every block
+with `D` no less than the graph's largest block, and starts with `D` frames of silence, so the return's output is the send's input
+delayed by exactly `D` frames, bit for bit, at every block length. `prepare` of either half shall refuse a `D` shorter than the
+largest block by name (`DelayShorterThanBlock`). Either half shall be preparable again once its previous processor is dropped and
+refuse by name (`PreviousProcessorAlive`) while it is alive; the return's `prepare` fills the ring with silence again, so after both
+are prepared again the ring holds `D` frames as at the first `prepare`; the drop is a flag store. The delay is musical: the latency is none.
+
+*Test* (`tutti-nodes-feedback`): `the_return_is_the_send_delayed_by_exactly_the_delay_at_every_block_length`;
+`a_delay_longer_than_the_largest_block_is_exact_too`; `every_channel_of_a_stereo_pair_is_delayed_alone`;
+`a_delay_shorter_than_the_largest_block_is_refused_by_name_by_each_half`; `a_delay_of_exactly_the_largest_block_is_accepted`;
+`a_delay_of_no_frames_is_refused`; `a_restart_with_a_largest_block_over_the_delay_is_refused_by_name`;
+`a_pair_prepared_again_after_both_processors_are_dropped_holds_the_delay_bit_for_bit`;
+`a_second_prepare_with_the_first_processor_alive_is_refused_by_name`; `the_send_has_one_input_and_no_output_and_the_return_one_output_and_no_input`;
+`the_delay_is_not_latency`; `a_prepare_starts_a_half_over_and_the_ring_with_it`;
+`a_loop_through_a_gain_of_a_half_echoes_the_impulse_at_each_multiple_of_the_delay`.
+
+<a id="n39"></a>**N39.** The two halves of a pair shall read and write frames no block can share, so the result does not depend on
+which half runs first or on whether they run at the same time: the send writes the `D` frames ahead of the ones the return
+reads, in samples that are atomic words. A graph with a loop shall render the same bits on one participant and on many.
+
+*Test* (`tutti-nodes-feedback`): `the_return_is_the_send_delayed_by_exactly_the_delay_at_every_block_length`;
+`the_two_halves_called_at_once_on_two_threads_play_the_same_bits`;
+`loops_render_the_same_bits_on_one_participant_and_on_many`.
+
+<a id="n40"></a>**N40.** A half that finds the other called a different number of times, or for a different block length, shall
+count the block as lost and go on without waiting: the return writes silence and the send writes nothing. A pair called in step
+loses nothing, a non-finite sample is passed on once and kept nowhere, and neither half allocates.
+
+*Test* (`tutti-nodes-feedback`): `a_pair_called_in_step_for_a_long_run_loses_nothing`;
+`a_return_called_more_often_than_its_send_plays_silence_and_counts_the_blocks`;
+`a_send_called_more_often_than_its_return_skips_the_write_and_counts_the_blocks`;
+`halves_called_for_different_block_lengths_count_the_blocks`;
+`a_return_whose_send_is_gone_plays_silence_and_counts_every_block_after_the_first`;
+`a_non_finite_sample_comes_out_once_and_latches_nothing`.
+
+<a id="n41"></a>**N41.** A node that is one end of a carrier outside the graph (a ring a feedback half shares, a tap, an inlet) shall
+never report idle: a skipped call leaves the other end reading frames nobody wrote or writing frames nobody read, and nothing
+in the carrier can wake it.
+
+*Test* (`tutti-nodes-feedback`): `neither_half_reports_idle_over_a_silent_input`.
+
 [R13 and R17 of the graph reference]: https://github.com/tutti-audio/tutti-graph/blob/main/docs/reference/src/requirements/nodes-wires.md

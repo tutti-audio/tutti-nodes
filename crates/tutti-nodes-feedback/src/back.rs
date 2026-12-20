@@ -1,0 +1,87 @@
+//! The return half of a pair.
+
+use crate::ring::{Half, Ring};
+use crate::send::refuse_a_short_delay;
+use std::sync::Arc;
+use tutti_buffers::{ChannelMap, Float};
+use tutti_graph_node::{AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
+use tutti_rt_metrics::SharedCounter;
+use tutti_units::Blocks;
+
+/// The return half of a feedback pair: its output is what the send was given a delay earlier, and
+/// it has no input.
+///
+/// Make the pair with [`feedback`](crate::feedback).
+///
+/// # Ports
+///
+/// The declaration is audio output 0, the delayed signal, of the [`ChannelMap`] the pair was made
+/// with. There is no input.
+///
+/// # Latency, tail and idle
+///
+/// The latency is none: the delay is musical, not processing. The node never reports idle, as a
+/// skipped return would let the send write past frames nobody read.
+#[derive(Debug)]
+pub struct FeedbackReturn<F: Float> {
+    pub(crate) ring: Arc<Ring<F>>,
+    pub(crate) map: ChannelMap,
+}
+
+impl<F: Float> FeedbackReturn<F> {
+    /// The count of blocks in which this half found the send out of step with it; the send adds
+    /// to the same count.
+    #[must_use]
+    pub fn losses(&self) -> SharedCounter<Blocks> {
+        self.ring.lost()
+    }
+}
+
+impl<F: Float> Node<F> for FeedbackReturn<F> {
+    fn prepare(
+        &mut self,
+        config: &RenderConfig,
+    ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
+        refuse_a_short_delay(&self.ring, config)?;
+        self.ring
+            .restart(Half::Return)
+            .map_err(PrepareError::failed)?;
+        let mut ports = Declaration::new();
+        let out = ports.audio_output(self.map);
+        let processor = ReturnProcessor {
+            ring: Arc::clone(&self.ring),
+            out,
+            at: 0,
+        };
+        Ok((ports, Box::new(processor)))
+    }
+}
+
+struct ReturnProcessor<F: Float> {
+    ring: Arc<Ring<F>>,
+    out: AudioOutput,
+    at: u64,
+}
+
+impl<F: Float> Processor<F> for ReturnProcessor<F> {
+    fn process(&mut self, io: &mut Io<'_, '_, F>) {
+        let frames = io.block_frames().get();
+        let (_, mut outputs) = io.audio();
+        let mut out = outputs.get_mut(self.out);
+        if self.ring.in_step(Half::Return, self.at, frames) {
+            for channel in 0..self.ring.channels() {
+                self.ring.read(channel, self.at, out.plane_mut(channel));
+            }
+        } else {
+            out.silence();
+        }
+        self.ring.finish(Half::Return, self.at, frames);
+        self.at += frames as u64;
+    }
+}
+
+impl<F: Float> Drop for ReturnProcessor<F> {
+    fn drop(&mut self) {
+        self.ring.release(Half::Return);
+    }
+}

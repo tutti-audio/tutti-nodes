@@ -25,6 +25,7 @@ Levels are computed from the dependencies a crate always has (a crate is one abo
 | 1 | [`tutti-nodes-delay`](crates/tutti-nodes-delay) | `FeedbackDelay`, the feedback delay of `tutti-dsp-delay-line`, with a time (in seconds) and a feedback control; `SweptDelay`, a chorus or a flanger, `Vibrato` and `Phaser`, over `tutti-dsp-time-varying-delay`. |
 | 1 | [`tutti-nodes-distortion`](crates/tutti-nodes-distortion) | `Waveshaper`, over the curves of `tutti-dsp-nonlinear`; `DiodeClipper`, `TubeStage` and `Hysteresis`, its circuits; each optionally run at 2, 4 or 8 times the rate between the half-band oversampler of `tutti-dsp-fir`; `BitCrusher`, over `tutti-dsp-quantization`. |
 | 1 | [`tutti-nodes-modulator`](crates/tutti-nodes-modulator) | `Tremolo` and `AutoPan`, a gain and a position swung by an LFO; `RingModulator`, a sine carrier times the signal; `FrequencyShifter`, every frequency moved by a shift in hertz: over `tutti-dsp-modulator`, with their rates, depths, carrier and shift as cells and control inputs. |
+| 1 | [`tutti-nodes-feedback`](crates/tutti-nodes-feedback) | `feedback`, which makes a `FeedbackSend` and a `FeedbackReturn`: two nodes around one ring that put a signal back into the graph a fixed number of frames later, without a cycle, the same bits whichever runs first. |
 
 `testing/tutti-nodes-contract` is not published: the checks every node passes (every output sample written, no NaN latched, latency delivered as declared (or a symmetric response centred on it), idle honest and after the ring-out, a silent control input moves nothing, the same bits at every block length, `f32` and `f64` within a bound, no allocation in `process`), built on the node rig of `tutti-graph-node`.
 
@@ -44,7 +45,7 @@ A control of a node is a `tutti_param::Param<U>` cell that the node owns and an 
 
 ## Dependencies
 
-Every dependency is declared once, in the root `[workspace.dependencies]`. `tutti-units`, `tutti-buffers`, `tutti-graph-node`, the `tutti-dsp` crates and `flush-denormals` are git dependencies pinned by full revision until they are on crates.io, and crates.io refuses a crate with a git dependency, so these crates are published after them (release-plz publishes in dependency order). Every repository of the build takes the same revision of each upstream, the one tutti-graph and tutti-dsp build against, or the types of the node interface do not unify.
+Every dependency is declared once, in the root `[workspace.dependencies]`. `tutti-units`, `tutti-buffers`, `tutti-graph-node` (and `tutti-graph`, a dev-dependency of the feedback tests), `tutti-rt-metrics`, the `tutti-dsp` crates and `flush-denormals` are git dependencies pinned by full revision until they are on crates.io, and crates.io refuses a crate with a git dependency, so these crates are published after them (release-plz publishes in dependency order). Every repository of the build takes the same revision of each upstream, the one tutti-graph and tutti-dsp build against, or the types of the node interface do not unify.
 
 `tutti-nodes-idle` is `no_std` and builds for `x86_64-unknown-none`. `tutti-nodes-control` and the node crates need `std`, because the node interface does (`PrepareError::Failed` boxes a `std::error::Error`). Every crate builds for `wasm32-unknown-unknown`. CI checks both targets.
 
