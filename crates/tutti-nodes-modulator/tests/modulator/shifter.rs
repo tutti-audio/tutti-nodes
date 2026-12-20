@@ -52,7 +52,7 @@ fn shifted(frequency: f64, shift: f64) -> Vec<f64> {
 ///
 /// A component at `guess + e` hertz advances the phase of the correlation by `2 pi e 100 / fs` more
 /// than the sine of `guess` does, and the other components of the signal, a whole number of cycles in
-/// the window, correlate to zero. The first window starts at frame 4800, after the network has settled.
+/// the window, correlate to zero. The first window starts at frame 4800, after the start-up of the network has died away.
 fn offset_from(signal: &[f64], guess: f64) -> (f64, f64) {
     let cycles = guess / RATE;
     let (amplitude, first) = tone(signal, cycles, 4_800, 4_800);
@@ -136,7 +136,7 @@ fn a_nan_or_infinite_control_input_moves_nothing() {
 #[test]
 fn a_shift_written_to_the_cell_moves_the_output_from_the_next_block() {
     // Written to 1 kHz before the block at frame 4800 (a grid point): the sine is at 3 kHz before it
-    // and, from frame 9600, past the network's settling, at 4 kHz.
+    // and, from frame 9600, past the start-up of the network, at 4 kHz.
     let (node, controls) = shifter::<f64>(0.0);
     let instance = Instance::new(node).with_tweak(move |block| {
         if block == 10 {

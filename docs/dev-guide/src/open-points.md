@@ -54,3 +54,13 @@ a node; each is a change to the crate named.
   position `(k + 1) / (n + 1)`, so it never gives the two ends. The crossfade reads it as a fade of 1023 frames, at the
   position rounded to a multiple of 1/1024, and gives the ends itself (the first signal alone at 0, the second alone at 1).
   A `FadeLaw::gains_at(position)` over `Normalized` would drop the rounding and the two special cases.
+- **A tremolo, an auto-pan, a ring modulator and a frequency shifter cannot be told where their oscillator is.** Each owns its
+  `Lfo` or carrier and exposes no `locate` or `skip(frames)`, so a node that was skipped while idle would have its phase behind
+  the frames. The four nodes therefore never report idle, though the first three have no tail and the shifter has one
+  (`FrequencyShifter::tail`); a way to move the phase to the frame the node is called at would let them report once the input
+  is silent for the tail. A dsp change that adds it is in progress separately.
+- **The modulators take their controls once per call and no signal per frame.** `RingModulator::retarget` and
+  `FrequencyShifter::retarget` take a frequency and a shift for the whole call, so a control input reaches the carrier on the
+  grid and audio-rate frequency modulation of the carrier is not played; a `RingModulator` or a `FrequencyShifter` that takes a
+  frequency or a shift per frame (as `Delay::process` does its time) would let the node read the input at every frame. The
+  tremolo's and the auto-pan's rate and depth are in the same case, which suits a rate that sweeps slowly.
