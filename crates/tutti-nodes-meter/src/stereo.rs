@@ -1,6 +1,6 @@
 //! The stereo meter: correlation, balance, mid and side.
 
-use crate::reading::{Reading, cell, writer};
+use crate::reading::{Parked, Reading, Readout, Writer, cell};
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_analysis::stereo_reading;
@@ -9,7 +9,7 @@ use tutti_dsp_section::OnePoleState;
 use tutti_graph_node::{AudioInput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
 use tutti_nodes_control::{Aimed, Control, Offset};
 use tutti_param::Param;
-use tutti_rt_metrics::{Gauge, GaugeWriter};
+use tutti_rt_slot::SlotReceiver;
 use tutti_units::{Amplitude, Bipolar, Db, Frame, SampleRate, Seconds};
 
 /// The frames a reading is taken over: a stretch of two channels is read in one pass, and the
@@ -30,19 +30,19 @@ pub struct StereoControls {
     pub time: Param<Seconds>,
 }
 
-/// The gauges a [`StereoMeter`] writes; clones read the same cells.
+/// The readings a [`StereoMeter`] writes; clones read the same cells.
 #[derive(Clone, Debug)]
 pub struct StereoReadings {
     /// The inter-channel correlation: +1 for identical channels, 0 for uncorrelated ones, -1 for
     /// inverted ones.
-    pub correlation: Gauge<Reading<Bipolar>>,
+    pub correlation: Readout<Bipolar>,
     /// Where the energy sits: -1 for a silent right channel, +1 for a silent left, 0 for equal
     /// levels.
-    pub balance: Gauge<Reading<Bipolar>>,
+    pub balance: Readout<Bipolar>,
     /// The RMS level of the mid, `(l + r) / 2`, in dB relative to full scale.
-    pub mid: Gauge<Reading<Db>>,
+    pub mid: Readout<Db>,
     /// The RMS level of the side, `(l - r) / 2`, in dB relative to full scale.
-    pub side: Gauge<Reading<Db>>,
+    pub side: Readout<Db>,
 }
 
 /// A stereo meter: the correlation, balance, mid level and side level of two channels, read over
@@ -60,7 +60,7 @@ pub struct StereoReadings {
 ///
 /// # Readings
 ///
-/// [`StereoReadings`] holds four gauges, written every block. A stretch of 16 frames is read when
+/// [`StereoReadings`] holds four [`Readout`]s, written every block. A stretch of 16 frames is read when
 /// it is complete, counted from frame 0 of the graph's outputs, so the readings do not depend on
 /// where the blocks were cut; the frames of an incomplete stretch are not in the reading, and the
 /// stamp is the output frame the reading covers, up to 15 frames before the end of the block. A
@@ -91,26 +91,35 @@ pub struct StereoReadings {
 #[derive(Debug)]
 pub struct StereoMeter<F> {
     time: Param<Seconds>,
-    gauges: StereoReadings,
+    writers: Parked<StereoWriters>,
     float: PhantomData<fn() -> F>,
 }
 
 impl<F: Float> StereoMeter<F> {
-    /// A meter with the default time constant, the cell that moves it and the gauges it writes.
+    /// A meter with the default time constant, the cell that moves it and the readings it writes.
     #[must_use]
     pub fn new() -> (Self, StereoControls, StereoReadings) {
         let controls = StereoControls {
             time: Param::new(STEREO_TIME),
         };
+        let (correlation_w, correlation) = cell();
+        let (balance_w, balance) = cell();
+        let (mid_w, mid) = cell();
+        let (side_w, side) = cell();
         let readings = StereoReadings {
-            correlation: cell(Reading::none()),
-            balance: cell(Reading::none()),
-            mid: cell(Reading::none()),
-            side: cell(Reading::none()),
+            correlation,
+            balance,
+            mid,
+            side,
         };
         let node = Self {
             time: controls.time.clone(),
-            gauges: readings.clone(),
+            writers: Parked::new(StereoWriters {
+                correlation: correlation_w,
+                balance: balance_w,
+                mid: mid_w,
+                side: side_w,
+            }),
             float: PhantomData,
         };
         (node, controls, readings)
@@ -133,7 +142,6 @@ impl<F: Float> Node<F> for StereoMeter<F> {
         let rate = config.sample_rate();
         // A stretch is one step of the follower, so its time constants count stretches.
         let step_rate = SampleRate::new(rate.get() / STRETCH as f64).unwrap_or(rate);
-        let gauges = &self.gauges;
         let processor = StereoProcessor {
             signal,
             aimed: Aimed::new([time.value()]),
@@ -144,10 +152,7 @@ impl<F: Float> Node<F> for StereoMeter<F> {
             left: [F::ZERO; STRETCH],
             right: [F::ZERO; STRETCH],
             pending: 0,
-            correlation: writer(&gauges.correlation)?,
-            balance: writer(&gauges.balance)?,
-            mid: writer(&gauges.mid)?,
-            side: writer(&gauges.side)?,
+            writers: self.writers.lend()?,
         };
         Ok((ports, Box::new(processor)))
     }
@@ -170,14 +175,23 @@ struct StereoProcessor<F: Float> {
     left: [F; STRETCH],
     right: [F; STRETCH],
     pending: usize,
-    correlation: GaugeWriter<Reading<Bipolar>>,
-    balance: GaugeWriter<Reading<Bipolar>>,
-    mid: GaugeWriter<Reading<Db>>,
-    side: GaugeWriter<Reading<Db>>,
+    writers: SlotReceiver<StereoWriters>,
+}
+
+/// The writers of the four readings.
+#[derive(Debug)]
+struct StereoWriters {
+    correlation: Writer<Bipolar>,
+    balance: Writer<Bipolar>,
+    mid: Writer<Db>,
+    side: Writer<Db>,
 }
 
 impl<F: Float> Processor<F> for StereoProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
+        let Some(writers) = self.writers.receive(|_| {}, |_, _| {}) else {
+            return;
+        };
         let frames = io.block_frames().get();
         let first = io.output_frame().get();
         let (inputs, _) = io.audio();
@@ -212,11 +226,17 @@ impl<F: Float> Processor<F> for StereoProcessor<F> {
         let level =
             |state: &OnePoleState<f64>| Some(Db::from_amplitude(Amplitude::clamped(state.get())));
         let bipolar = |state: &OnePoleState<f64>| Some(Bipolar::clamped(state.get()));
-        self.correlation
+        writers
+            .correlation
             .set(Reading::new(covered, bipolar(&self.states[0])));
-        self.balance
+        writers
+            .balance
             .set(Reading::new(covered, bipolar(&self.states[1])));
-        self.mid.set(Reading::new(covered, level(&self.states[2])));
-        self.side.set(Reading::new(covered, level(&self.states[3])));
+        writers
+            .mid
+            .set(Reading::new(covered, level(&self.states[2])));
+        writers
+            .side
+            .set(Reading::new(covered, level(&self.states[3])));
     }
 }

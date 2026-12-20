@@ -530,16 +530,19 @@ weights from the sound system of the `ChannelMap` it is built over and refuse a 
 *Test* (`tutti-nodes-meter`): `the_level_meters_pass_the_checks`; `the_loudness_meter_passes_the_checks`; `the_true_peak_meter_passes_the_checks`;
 `the_stereo_meter_passes_the_checks`; `a_discrete_map_is_refused`; `the_channels_of_a_5_1_map_weigh_as_the_table_says`.
 
-<a id="n39"></a>**N39.** A meter's reading shall leave the audio thread in a `tutti_rt_metrics::Gauge` of a `Reading`, which holds the
-quantity and the output frame it is current at in one 8-byte word, so that a reader never sees a quantity with another reading's
-frame. The frame is `Io::output_frame()` plus the block's frames, the frame at the end of the block, less the frames of a
-partial stretch the reading has not taken in. The node writes each gauge once per block (the readings of N41 once per second of
-output frames) with no allocation, no lock and no log. The writers of the gauges are taken when the node is prepared, from the
-gauges the constructor returns, and a node whose writers are still taken by a processor refuses to prepare.
+<a id="n39"></a>**N39.** A meter's reading shall leave the audio thread in a `tutti_rt_seqlock` cell that a `Readout` reads, whole: the
+exact quantity and the output frame it is current at are copied as one pair, so that a reader never sees a quantity with another
+reading's frame, and neither is rounded or cut to fit a word. The frame is `Io::output_frame()` plus the block's frames, the frame at the end of the block, less the frames of a
+partial stretch the reading has not taken in. The node writes each cell once per block (the readings of N41 once per second of
+output frames) with no allocation, no lock and no log. The writers of the cells are lent to the processor when the node is prepared, and come back when it drops; a node whose
+processor is alive refuses to prepare.
 
 *Test* (`tutti-nodes-meter`): `the_reading_is_stamped_with_the_output_frame_at_the_end_of_the_block`;
-`the_stamp_leaves_out_the_frames_of_an_incomplete_stretch`; `a_level_is_kept_to_a_hundredth_of_a_decibel`;
-`a_bipolar_value_is_kept_to_a_32000th`; `the_frame_has_48_bits`; `the_level_meters_pass_the_checks`.
+`the_stamp_leaves_out_the_frames_of_an_incomplete_stretch`;
+`a_level_is_read_to_the_last_digit_not_to_a_hundredth_of_a_decibel`; `a_balance_is_read_to_the_last_digit_not_to_a_32000th`;
+`a_frame_past_48_bits_is_stamped_whole`; `a_meter_prepared_again_writes_the_readings_it_wrote_before`;
+`a_reading_comes_out_bit_for_bit`; `nothing_measured_keeps_its_frame`; `a_reader_never_pairs_a_quantity_with_another_frame`;
+`the_level_meters_pass_the_checks`.
 
 <a id="n40"></a>**N40.** A meter shall never report idle. Its reading is stamped with the frame of every block, and a reader
 tells a quiet signal from a stalled graph by the stamp advancing, which a skipped node would stop; the integrated loudness and

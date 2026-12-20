@@ -1,6 +1,6 @@
 //! The peak and RMS level meter.
 
-use crate::reading::{Reading, cell, writer};
+use crate::reading::{Parked, Reading, Readout, Writer, cell};
 use core::marker::PhantomData;
 use core::ops::Range;
 use tutti_buffers::{ChannelMap, Float, Planes};
@@ -8,7 +8,7 @@ use tutti_dsp_dynamics::{Detector, MeanSquare, Measure, Peak, clamped_ballistics
 use tutti_graph_node::{AudioInput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
 use tutti_nodes_control::{Aimed, Control, Grid, Offset};
 use tutti_param::Param;
-use tutti_rt_metrics::{Gauge, GaugeWriter};
+use tutti_rt_slot::SlotReceiver;
 use tutti_units::{Amplitude, Ballistics, Db, Frame, SampleRate, Seconds};
 
 /// The frames a smoothing time is read on, counted from frame 0 of the graph's outputs.
@@ -50,10 +50,10 @@ pub struct LevelControls {
     pub time: Param<Seconds>,
 }
 
-/// The gauges a [`LevelMeter`] writes, one per channel; clones read the same cells.
+/// The readings a [`LevelMeter`] writes, one per channel; clones read the same cells.
 #[derive(Clone, Debug)]
 pub struct LevelReadings {
-    channels: Box<[Gauge<Reading<Db>>]>,
+    channels: Box<[Readout<Db>]>,
 }
 
 impl LevelReadings {
@@ -61,7 +61,7 @@ impl LevelReadings {
     /// last block the meter ran, stamped with that frame. `None` for a channel the meter lacks.
     #[must_use]
     pub fn channel(&self, channel: usize) -> Option<Reading<Db>> {
-        self.channels.get(channel).map(Gauge::get)
+        self.channels.get(channel).map(Readout::get)
     }
 
     /// The channels that are read.
@@ -87,7 +87,7 @@ impl LevelReadings {
 ///
 /// # Readings
 ///
-/// [`LevelReadings`] holds one gauge for each channel, written once per block with the level in
+/// [`LevelReadings`] holds one [`Readout`] for each channel, written once per block with the level in
 /// dB relative to full scale and the output frame at the end of the block. A [`Level::Peak`]
 /// reading is the highest level the follower had within the block, so a peak shorter than the
 /// block shows; a [`Level::Rms`] reading is the level at the end of it. Silence reads `-inf`.
@@ -127,13 +127,13 @@ pub struct LevelMeter<F> {
     map: ChannelMap,
     level: Level,
     time: Param<Seconds>,
-    gauges: Box<[Gauge<Reading<Db>>]>,
+    writers: Parked<Box<[Writer<Db>]>>,
     float: PhantomData<fn() -> F>,
 }
 
 impl<F: Float> LevelMeter<F> {
     /// A meter of `level` over `map`, with the default time constant of the level, and the cell
-    /// that moves it and the gauges it writes.
+    /// that moves it and the readings it writes.
     #[must_use]
     pub fn new(map: ChannelMap, level: Level) -> (Self, LevelControls, LevelReadings) {
         let controls = LevelControls {
@@ -142,17 +142,17 @@ impl<F: Float> LevelMeter<F> {
                 Level::Rms => RMS_TIME,
             }),
         };
-        let gauges: Box<[_]> = (0..map.channels().count())
-            .map(|_| cell(Reading::none()))
-            .collect();
+        let (writers, readouts): (Vec<_>, Vec<_>) =
+            (0..map.channels().count()).map(|_| cell()).unzip();
+        let readouts: Box<[_]> = readouts.into();
         let node = Self {
             map,
             level,
             time: controls.time.clone(),
-            gauges: gauges.clone(),
+            writers: Parked::new(writers.into()),
             float: PhantomData,
         };
-        let readings = LevelReadings { channels: gauges };
+        let readings = LevelReadings { channels: readouts };
         (node, controls, readings)
     }
 }
@@ -176,7 +176,7 @@ impl<F: Float> Node<F> for LevelMeter<F> {
             Level::Peak => Bank::Peak(detectors(width, times(self.level, time.value()), rate)),
             Level::Rms => Bank::Rms(detectors(width, times(self.level, time.value()), rate)),
         };
-        let writers = self.gauges.iter().map(writer).collect::<Result<_, _>>()?;
+        let writers = self.writers.lend()?;
         let processor = LevelProcessor {
             signal,
             aimed: Aimed::new([time.value()]),
@@ -274,11 +274,14 @@ struct LevelProcessor<F: Float> {
     rate: SampleRate,
     bank: Bank<F>,
     highest: Box<[F]>,
-    writers: Box<[GaugeWriter<Reading<Db>>]>,
+    writers: SlotReceiver<Box<[Writer<Db>]>>,
 }
 
 impl<F: Float> Processor<F> for LevelProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
+        let Some(writers) = self.writers.receive(|_| {}, |_, _| {}) else {
+            return;
+        };
         let frames = io.block_frames();
         let first = io.output_frame();
         let end = Frame::new(first.get().saturating_add(frames.get() as u64));
@@ -294,7 +297,7 @@ impl<F: Float> Processor<F> for LevelProcessor<F> {
             }
             self.bank.follow(&signal, cell.range, &mut self.highest);
         }
-        for (c, writer) in self.writers.iter_mut().enumerate() {
+        for (c, writer) in writers.iter_mut().enumerate() {
             let amplitude = Amplitude::clamped(self.bank.reading(c, self.highest[c]));
             writer.set(Reading::new(end, Some(Db::from_amplitude(amplitude))));
         }

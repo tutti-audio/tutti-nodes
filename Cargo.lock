@@ -1225,6 +1225,8 @@ dependencies = [
  "tutti-param",
  "tutti-rt-metrics",
  "tutti-rt-request-flags",
+ "tutti-rt-seqlock",
+ "tutti-rt-slot",
  "tutti-units",
 ]
 

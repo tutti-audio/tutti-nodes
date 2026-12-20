@@ -1,147 +1,232 @@
-//! The reading a gauge holds: a level and the output frame it covers, in one 8-byte word.
+//! The reading a meter publishes: a quantity and the output frame it covers, copied whole by a
+//! reader, and the cells that carry it.
 
-use bytemuck::NoUninit;
+use bytemuck::{Pod, Zeroable};
 use core::marker::PhantomData;
 use std::sync::Arc;
 use tutti_graph_node::PrepareError;
-use tutti_rt_metrics::{Gauge, GaugeWriter};
 use tutti_rt_request_flags::{AtomicRequestFlags, RequestFlag};
+use tutti_rt_seqlock::{Attempt, SeqLockReader, SeqLockWriter};
+use tutti_rt_slot::{Returned, SlotReceiver, SlotSender, slot};
 use tutti_units::{Bipolar, Db, Frame};
 
-/// A quantity a [`Reading`] holds in 16 bits.
-///
-/// The steps `i16::MIN` and `i16::MIN + 1` are the two readings every quantity has besides its
-/// values: "nothing measured yet" and silence.
-pub trait Quantised: Copy + 'static {
-    /// The value at `steps`, or `None` for the step that stands for no reading. A step that
-    /// stands for silence reads as the quantity's silence.
+/// A quantity a [`Reading`] holds, as the `f64` it is stored in.
+pub trait Quantity: Copy + 'static {
+    /// The `f64` the quantity is stored as.
     #[must_use]
-    fn from_steps(steps: i16) -> Option<Self>;
+    fn to_f64(self) -> f64;
 
-    /// The step nearest `self`: a value past the range saturates, and a silent or non-finite one
-    /// is the silence step.
+    /// The quantity stored as `value`, or `None` for a value the quantity refuses.
     #[must_use]
-    fn to_steps(self) -> i16;
+    fn from_f64(value: f64) -> Option<Self>;
 }
 
-/// The step of "nothing measured yet".
-const NONE: i16 = i16::MIN;
-/// The step of silence.
-const SILENCE: i16 = i16::MIN + 1;
-/// The largest magnitude of a value's step.
-const LARGEST: i16 = i16::MAX;
-
-/// A level in steps of 0.01 dB, from -327.65 dB to 327.67 dB; silence is `-inf`.
-impl Quantised for Db {
-    fn from_steps(steps: i16) -> Option<Self> {
-        match steps {
-            NONE => None,
-            SILENCE => Some(Self::new(f64::NEG_INFINITY)),
-            steps => Some(Self::new(f64::from(steps) / 100.0)),
-        }
+impl Quantity for Db {
+    fn to_f64(self) -> f64 {
+        self.get()
     }
 
-    fn to_steps(self) -> i16 {
-        let db = self.get();
-        if db.is_nan() || db <= f64::from(SILENCE) / 100.0 {
-            SILENCE
-        } else {
-            // The cast saturates; the clamp keeps a step off the two the readings own.
-            ((db * 100.0).round() as i16).clamp(SILENCE + 1, LARGEST)
-        }
+    fn from_f64(value: f64) -> Option<Self> {
+        Some(Self::new(value))
     }
 }
 
-/// A value from -1 to 1 in steps of 1/32000.
-impl Quantised for Bipolar {
-    fn from_steps(steps: i16) -> Option<Self> {
-        match steps {
-            NONE | SILENCE => None,
-            steps => Some(Self::clamped(f64::from(steps) / 32_000.0)),
-        }
+impl Quantity for Bipolar {
+    fn to_f64(self) -> f64 {
+        self.get()
     }
 
-    fn to_steps(self) -> i16 {
-        (self.get() * 32_000.0).round() as i16
+    fn from_f64(value: f64) -> Option<Self> {
+        Self::new(value)
     }
 }
 
-/// A quantity and the output frame it covers, in the one 8-byte word a
-/// [`Gauge`] holds, so a reader never sees a level with another
-/// reading's frame.
+/// A quantity and the output frame it covers, exactly as the node measured them.
 ///
 /// [`frame`](Self::frame) is the output frame the reading is current at: the measurement covers
 /// every frame before it. It is the graph's output frame of the block's end, so an app compares
-/// it with the frame the session is playing and delays what it shows by the difference. The frame
-/// has 48 bits (186 years at 48 kHz) and saturates past them. The quantity has 16 bits
-/// ([`Quantised`]): a level to 0.01 dB.
+/// it with the frame the session is playing and delays what it shows by the difference. A
+/// [`Readout`] never gives a quantity with another reading's frame.
 ///
 /// ```
 /// use tutti_nodes_meter::Reading;
 /// use tutti_units::{Db, Frame};
 ///
-/// let reading = Reading::new(Frame::new(48_000), Some(Db::new(-3.01)));
+/// let reading = Reading::new(Frame::new(48_000), Some(Db::new(-3.014)));
 /// assert_eq!(reading.frame(), Frame::new(48_000));
-/// assert_eq!(reading.value(), Some(Db::new(-3.01)));
+/// assert_eq!(reading.value(), Some(Db::new(-3.014)));
 /// assert_eq!(Reading::<Db>::none().value(), None);
 /// ```
-#[repr(transparent)]
-#[derive(Clone, Copy, Debug, NoUninit)]
-pub struct Reading<Q>
-where
-    Q: Quantised,
-{
-    word: Word,
-    quantity: PhantomData<fn() -> Q>,
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Reading<Q> {
+    frame: Frame,
+    value: Option<Q>,
 }
 
-/// The 8 bytes of a reading: the frame, low 32 bits then high 16, and the quantity's step.
-#[repr(C, align(8))]
-#[derive(Clone, Copy, Debug, PartialEq, NoUninit)]
-struct Word {
-    frame_low: u32,
-    frame_high: u16,
-    steps: i16,
-}
-
-impl<Q: Quantised> PartialEq for Reading<Q> {
-    fn eq(&self, other: &Self) -> bool {
-        self.word == other.word
-    }
-}
-
-impl<Q: Quantised> Reading<Q> {
+impl<Q: Quantity> Reading<Q> {
     /// The reading of `value` at `frame`; `None` is a reading of nothing yet, as a loudness
     /// before its window has filled.
     #[must_use]
-    pub fn new(frame: Frame, value: Option<Q>) -> Self {
-        let frame = frame.get().min((1 << 48) - 1);
-        Self {
-            word: Word {
-                frame_low: frame as u32,
-                frame_high: (frame >> 32) as u16,
-                steps: value.map_or(NONE, Q::to_steps),
-            },
-            quantity: PhantomData,
-        }
+    pub const fn new(frame: Frame, value: Option<Q>) -> Self {
+        Self { frame, value }
     }
 
-    /// Nothing measured, at frame 0: what a gauge holds until the node writes it.
+    /// Nothing measured, at frame 0: what a [`Readout`] gives until the node writes it.
     #[must_use]
-    pub fn none() -> Self {
+    pub const fn none() -> Self {
         Self::new(Frame::ZERO, None)
     }
 
     /// The output frame the reading is current at.
     #[must_use]
-    pub fn frame(self) -> Frame {
-        Frame::new(u64::from(self.word.frame_low) | u64::from(self.word.frame_high) << 32)
+    pub const fn frame(self) -> Frame {
+        self.frame
     }
 
-    /// The quantity, to the step the reading holds it in, or `None` before anything was measured.
+    /// The quantity, or `None` before anything was measured.
     #[must_use]
-    pub fn value(self) -> Option<Q> {
-        Q::from_steps(self.word.steps)
+    pub const fn value(self) -> Option<Q> {
+        self.value
+    }
+}
+
+/// The bytes a reading is copied as: the frame, the value and whether there is one.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct Raw {
+    frame: u64,
+    value: f64,
+    /// Nonzero when `value` is a measurement.
+    present: u64,
+}
+
+/// Where a reading is written: the one writer of a [`Readout`]'s cell, on the audio thread.
+#[derive(Debug)]
+pub(crate) struct Writer<Q> {
+    cell: SeqLockWriter<Raw>,
+    quantity: PhantomData<fn(Q)>,
+}
+
+impl<Q: Quantity> Writer<Q> {
+    /// Replaces the reading. Does not allocate, free, lock or wait.
+    pub(crate) fn set(&mut self, reading: Reading<Q>) {
+        self.cell.write(Raw {
+            frame: reading.frame.get(),
+            value: reading.value.map_or(0.0, Quantity::to_f64),
+            present: u64::from(reading.value.is_some()),
+        });
+    }
+}
+
+/// The reading of a meter, read from any thread. Clones read the same cell.
+///
+/// A read gives the last reading the node wrote, whole: its quantity and its frame are from one
+/// write, and both are the exact values the node measured. Before the first write it is
+/// [`Reading::none`].
+#[derive(Debug)]
+pub struct Readout<Q> {
+    cell: SeqLockReader<Raw>,
+    quantity: PhantomData<fn() -> Q>,
+}
+
+impl<Q> Clone for Readout<Q> {
+    fn clone(&self) -> Self {
+        Self {
+            cell: self.cell.clone(),
+            quantity: PhantomData,
+        }
+    }
+}
+
+impl<Q: Quantity> Readout<Q> {
+    /// The last reading the node wrote.
+    ///
+    /// Wait-free for the node. A read that overlaps a write is discarded and made again, so it
+    /// ends once the write, a few stores, has.
+    #[must_use]
+    pub fn get(&self) -> Reading<Q> {
+        loop {
+            match self.cell.read_once() {
+                Attempt::Unwritten => return Reading::none(),
+                Attempt::Stable(_, raw) => {
+                    let value = (raw.present != 0).then(|| Q::from_f64(raw.value)).flatten();
+                    return Reading::new(Frame::new(raw.frame), value);
+                }
+                Attempt::Torn => std::thread::yield_now(),
+            }
+        }
+    }
+}
+
+/// A writer and the reader of its cell. Allocates; call it on the control side.
+pub(crate) fn cell<Q: Quantity>() -> (Writer<Q>, Readout<Q>) {
+    let cell = SeqLockWriter::new();
+    let readout = Readout {
+        cell: cell.reader(),
+        quantity: PhantomData,
+    };
+    (
+        Writer {
+            cell,
+            quantity: PhantomData,
+        },
+        readout,
+    )
+}
+
+/// The writers of a node, which the node keeps while no processor has them and takes back when
+/// the processor drops, so a node prepared again writes the same cells.
+pub(crate) struct Parked<W: Send> {
+    /// The writers, while no processor has them.
+    at_rest: Option<W>,
+    /// The sender of the slot the current processor receives from.
+    lent: Option<SlotSender<W>>,
+}
+
+impl<W: Send> Parked<W> {
+    pub(crate) fn new(writers: W) -> Self {
+        Self {
+            at_rest: Some(writers),
+            lent: None,
+        }
+    }
+
+    /// The receiver the processor of this prepare reads the writers from. They return to the node
+    /// when the processor drops, on the control side.
+    ///
+    /// # Errors
+    ///
+    /// [`PrepareError`] while the processor of an earlier prepare is alive.
+    pub(crate) fn lend(&mut self) -> Result<SlotReceiver<W>, PrepareError> {
+        if self.at_rest.is_none() {
+            self.at_rest = self
+                .lent
+                .as_mut()
+                .and_then(SlotSender::take_back)
+                .map(Returned::into_inner);
+        }
+        let writers = self.at_rest.take().ok_or_else(|| {
+            PrepareError::failed(
+                "a meter has one processor at a time, and one still writes its readings",
+            )
+        })?;
+        let (mut sender, receiver) = slot();
+        if let Err(writers) = sender.send(writers) {
+            self.at_rest = Some(writers);
+            return Err(PrepareError::failed(
+                "the meter could not hand its writers on",
+            ));
+        }
+        self.lent = Some(sender);
+        Ok(receiver)
+    }
+}
+
+impl<W: Send> core::fmt::Debug for Parked<W> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Parked")
+            .field("at_rest", &self.at_rest.is_some())
+            .finish_non_exhaustive()
     }
 }
 
@@ -180,21 +265,5 @@ impl Reset {
     }
 }
 
-/// A gauge whose writer is not taken yet: a node takes the writer with [`writer`] when it is
-/// prepared. Allocates; call it on the control side.
-pub(crate) fn cell<U: NoUninit>(initial: U) -> Gauge<U> {
-    let (writer, gauge) = tutti_rt_metrics::gauge(initial);
-    drop(writer);
-    gauge
-}
-
-/// The writer of `gauge`, taken for the processor of a node being prepared.
-///
-/// # Errors
-///
-/// [`PrepareError`] when a processor already writes the gauge: a meter has one at a time.
-pub(crate) fn writer<U: NoUninit>(gauge: &Gauge<U>) -> Result<GaugeWriter<U>, PrepareError> {
-    gauge.reopen().ok_or_else(|| {
-        PrepareError::failed("a meter has one processor at a time, and one still writes its gauges")
-    })
-}
+#[cfg(test)]
+mod tests;

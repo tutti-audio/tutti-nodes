@@ -169,7 +169,7 @@ a node; each is a change to the crate named.
   second of output frames. An integrated loudness kept as the histogram the loudness range already is (a fixed number of bins,
   the two gates read off it) would cost the same on every block and drop the `history` argument and `dropped_blocks`.
 - **`TruePeakMeter` reads the largest peak of every channel together and since the reset only.** A peak for each channel, or a
-  peak of the last block alone, would need the meter to expose its per-channel history; the node has the one gauge.
+  peak of the last block alone, would need the meter to expose its per-channel history; the node has the one reading per channel.
 - **`stereo_reading` is a pure function of a stretch.** It keeps no state, so the node keeps a stretch of 16 frames of each channel
   to make the reading independent of the block, and smooths the four readings with a `Follower` over stretches. The smoothed
   correlation is the mean of the per-stretch correlations and not the correlation of the mean sums, which differ when the

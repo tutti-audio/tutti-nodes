@@ -1,67 +1,65 @@
-//! The reading a gauge holds.
+//! The readings are exact: the quantity and the frame come out as the node measured them, and a
+//! node prepared again writes the same readings.
 
-use tutti_nodes_meter::Reading;
-use tutti_units::{Bipolar, Db, Frame};
+use crate::support::{Played, frames};
+use tutti_buffers::ChannelMap;
+use tutti_graph_node::{Node, RenderConfig};
+use tutti_nodes_meter::{Level, LevelMeter, StereoMeter};
+use tutti_units::Seconds;
 
-/// A level is kept to 0.01 dB, with silence `-inf` and "nothing yet" apart from both.
+const BLOCK: usize = 480;
+
+/// A level is not rounded: a peak of 0.1234567 reads `20 log10 0.1234567` dB (-18.1688...), which
+/// is not the nearest hundredth of a decibel (-18.17).
 #[test]
-fn a_level_is_kept_to_a_hundredth_of_a_decibel() {
-    let frame = Frame::new(123_456);
-    let read = |db: f64| {
-        Reading::new(frame, Some(Db::new(db)))
-            .value()
-            .unwrap()
-            .get()
-    };
-    assert_eq!(read(-3.014), -3.01);
-    assert_eq!(read(0.0), 0.0);
-    assert_eq!(read(-120.004), -120.0);
-    assert_eq!(read(f64::NEG_INFINITY), f64::NEG_INFINITY);
-    assert_eq!(read(f64::NAN), f64::NEG_INFINITY);
-    assert_eq!(read(-400.0), f64::NEG_INFINITY);
-    assert_eq!(read(1000.0), 327.67);
-    assert_eq!(Reading::<Db>::new(frame, None).value(), None);
-    assert_eq!(Reading::<Db>::none().frame(), Frame::ZERO);
+fn a_level_is_read_to_the_last_digit_not_to_a_hundredth_of_a_decibel() {
+    let (mut node, controls, readings) = LevelMeter::<f64>::new(ChannelMap::MONO, Level::Peak);
+    controls.time.store(Seconds::ZERO);
+    let mut played = Played::new(&mut node);
+    played.play(frames(0.1), BLOCK, &|_, _| 0.1234567, &[], |_| {});
+    let got = readings.channel(0).unwrap().value().unwrap().get();
+    let want = 20.0 * 0.1234567f64.log10();
+    assert!((got - want).abs() <= 1e-12, "{got} against {want}");
+    assert!((got - (want * 100.0).round() / 100.0).abs() > 1e-4, "{got}");
 }
 
-/// A correlation or a balance is kept to 1/32000 and reaches both ends.
+/// A balance is not rounded: a left channel of 1 and a right of 0.5 balance at -1/3, which is not
+/// the nearest 32000th (-10667/32000).
 #[test]
-fn a_bipolar_value_is_kept_to_a_32000th() {
-    let frame = Frame::new(1);
-    let read = |x: f64| {
-        Reading::new(frame, Some(Bipolar::new(x).unwrap()))
-            .value()
-            .unwrap()
-            .get()
-    };
-    assert_eq!(read(1.0), 1.0);
-    assert_eq!(read(-1.0), -1.0);
-    assert_eq!(read(0.0), 0.0);
-    assert!((read(0.3333) - 0.3333).abs() <= 1.0 / 64_000.0);
+fn a_balance_is_read_to_the_last_digit_not_to_a_32000th() {
+    let (mut node, controls, readings) = StereoMeter::<f64>::new();
+    controls.time.store(Seconds::ZERO);
+    let mut played = Played::new(&mut node);
+    played.play(frames(0.1), BLOCK, &|c, _| [1.0, 0.5][c], &[], |_| {});
+    let got = readings.balance.get().value().unwrap().get();
+    assert!((got + 1.0 / 3.0).abs() <= 1e-12, "{got}");
+    assert!((got + 10_667.0 / 32_000.0).abs() > 1e-6, "{got}");
 }
 
-/// The frame has 48 bits, kept whole and saturated past them; the frame and the level do not
-/// disturb each other.
+/// The frame is not cut to 48 bits: a block that ends past 2^50 frames is stamped with all of it.
 #[test]
-fn the_frame_has_48_bits() {
-    let level = Some(Db::new(-12.34));
-    for frame in [
-        0,
-        1,
-        u64::from(u32::MAX),
-        u64::from(u32::MAX) + 1,
-        (1 << 48) - 1,
-    ] {
-        let reading = Reading::new(Frame::new(frame), level);
-        assert_eq!(reading.frame(), Frame::new(frame));
-        assert_eq!(reading.value(), level);
-    }
-    assert_eq!(
-        Reading::new(Frame::new(1 << 50), level).frame(),
-        Frame::new((1 << 48) - 1)
+fn a_frame_past_48_bits_is_stamped_whole() {
+    let (mut node, _, readings) = LevelMeter::<f64>::new(ChannelMap::MONO, Level::Peak);
+    let mut played = Played::new(&mut node).aligned(1 << 50, 0);
+    played.block(100, &|_, _| 0.5, &[]);
+    assert_eq!(readings.channel(0).unwrap().frame().get(), (1 << 50) + 100);
+    assert!(readings.channel(0).unwrap().value().is_some());
+}
+
+/// A meter has one processor at a time, refused by name while one is alive; once it drops, the
+/// node prepared again writes the readings the app already holds.
+#[test]
+fn a_meter_prepared_again_writes_the_readings_it_wrote_before() {
+    let (mut node, _, readings) = LevelMeter::<f64>::new(ChannelMap::MONO, Level::Peak);
+    let (_, first) = node.prepare(&RenderConfig::default()).unwrap();
+    let refused = node.prepare(&RenderConfig::default()).err().unwrap();
+    assert!(
+        refused.to_string().contains("one processor at a time"),
+        "{refused}"
     );
-    assert_eq!(
-        Reading::new(Frame::new(u64::MAX), level).frame(),
-        Frame::new((1 << 48) - 1)
-    );
+    drop(first);
+    let mut played = Played::new(&mut node);
+    played.block(64, &|_, _| 0.5, &[]);
+    assert_eq!(readings.channel(0).unwrap().frame().get(), 64);
+    assert!(readings.channel(0).unwrap().value().is_some());
 }

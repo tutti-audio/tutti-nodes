@@ -11,6 +11,6 @@ pub use level::{
     Level, LevelControls, LevelMeter, LevelReadings, MAX_TIME, PEAK_FALL_TIME, RMS_TIME,
 };
 pub use loudness::{LoudnessControls, LoudnessMeter, LoudnessReadings};
-pub use reading::{Quantised, Reading, Reset};
+pub use reading::{Quantity, Reading, Readout, Reset};
 pub use stereo::{STEREO_TIME, StereoControls, StereoMeter, StereoReadings};
 pub use true_peak::{TruePeakControls, TruePeakMeter, TruePeakReadings};

@@ -1,9 +1,9 @@
 # tutti-nodes-meter
 
-Meter nodes for the tutti graph: each reads a signal, has no audio output and publishes its readings as gauges an app reads from
+Meter nodes for the tutti graph: each reads a signal, has no audio output and publishes its readings as cells an app reads from
 any thread, every reading stamped with the output frame it is current at.
 
-| Node | What it reads | Ports, in order | Gauges |
+| Node | What it reads | Ports, in order | Readings |
 |---|---|---|---|
 | `LevelMeter<F>` | The peak (instant attack, 20 dB in 1.7 s fall) or the RMS (300 ms rise, as a VU meter) of every channel, in dB relative to full scale. | signal, time control input | one `Reading<Db>` for each channel |
 | `LoudnessMeter<F>` | ITU-R BS.1770-5 loudness over the speakers of a sound system: momentary, short-term, gated integrated, loudness range. | signal | `momentary`, `short_term`, `integrated`, `range` (LUFS or LU), `dropped_blocks` |
@@ -14,8 +14,9 @@ A meter has no output because the graph runs a node with no outputs every block 
 meter is wired beside the path it measures. It never reports idle: the stamp of each block is how a reader tells a quiet signal
 from a stalled graph.
 
-A `Reading<Q>` is a quantity (a level to 0.01 dB, a value from -1 to 1 to 1/32000) and the output frame at the end of the block it
-was taken in, in the one 8-byte word of a `tutti_rt_metrics::Gauge`, so a reader never sees a level with another reading's frame.
+A `Reading<Q>` is a quantity (a level, a value from -1 to 1), exactly as measured, and the output frame at the end of the block it
+was taken in. A `Readout<Q>` copies the pair whole from a `tutti_rt_seqlock` cell the node writes without waiting, so a reader never
+sees a level with another reading's frame.
 An app compares the frame with the one the session is playing and delays what it shows by the difference. Each node's `new`
 returns the node, its controls and its readings, whose clones share the cells.
 

@@ -202,11 +202,9 @@ The family took the plainest option where the owner was silent.
 - **A meter is a sink.** It declares its inputs and no output (N45). The graph runs a node with no outputs every block and
   gives one source to any number of sinks, so nothing is gained by passing the signal through, and a meter that did would pay a
   copy in every strip. The contract's checks of an output (every sample written, no latched NaN, the same bits at every cut, `f32` against `f64`, idle honesty) have nothing to compare on a sink, so the meter tests run them for the panics and the allocation they still catch, and pin the readings themselves (stamps, figures, the same bits of a reading at every cut, the two float widths) in their own tests; the contract is not changed.
-- **A reading is a `Reading<Q>` in a `Gauge`.** A gauge is one atomic word of 8 bytes at the pinned `tutti-rt-metrics`, so a level and
-  the output frame it covers cannot be two gauges (a reader could pair them wrongly) and cannot be a `f32` and a `u64`. The word
-  is a 48-bit frame (186 years at 48 kHz) and a 16-bit step (0.01 dB for a level, 1/32000 for a correlation or a balance),
-  with a step for silence (`-inf`) and one for nothing measured yet. The quantity is a type parameter so that a gauge of levels is
-  not read as one of correlations.
+- **A reading is a `Reading<Q>` in a `Readout<Q>`.** A level and the output frame it covers cannot be two gauges (a reader could
+  pair them wrongly), so they are one value in a `tutti-rt-seqlock` cell (see the decision of 2026-12-21 on controls and readings).
+  The quantity is a type parameter so that a readout of levels is not read as one of correlations.
 - **The stamp is the frame at the end of the block.** `Io::output_frame()` plus the block's frames: the reading is current at
   that frame, and the measurement covers every frame before it. The stereo meter takes its readings over stretches of 16 frames
   and stamps the frame of its last complete stretch.
@@ -232,3 +230,10 @@ The owner approved four changes to how nodes publish and take values. Each is re
   `SharedCounter<Losses>` (`tutti-rt-metrics`' many-writer counter, because both halves add). A lost unit of the pair is a
   frame: a half that finds the other out of step adds `Losses::lost` of the frames of its own block, which is exact (the return
   plays that many frames of silence, the send skips that many frames of writing), and is the unit the tap and the inlet count.
+- **A meter's reading is exact, in a seqlock cell (owner).** The meter family packed a level and its frame into one 8-byte
+  `Gauge` word, which rounded a level to 0.01 dB, a correlation or a balance to 1/32000 and the frame to 48 bits. A reading is now
+  the exact `(value, frame)` pair in a `tutti_rt_seqlock::SeqLockWriter` the audio thread writes (one writer by type, a write is a
+  few relaxed stores, never a wait) and a `Readout` copies whole (never a mix of two writes: the sequence check discards a copy
+  that a write overlapped, and the reader makes it again). `reading.rs`'s quantization is deleted with its tests. A seqlock has no
+  `reopen`, so a node keeps its writers and lends them to each processor through `tutti_rt_slot`, as the tap does, and a node
+  prepared again writes the same cells; the count of dropped blocks of the loudness meter stays a `Gauge<u32>`, a plain count.
