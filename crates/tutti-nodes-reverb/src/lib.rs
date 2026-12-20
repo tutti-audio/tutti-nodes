@@ -1,12 +1,17 @@
 #![doc = include_str!("../README.md")]
 #![forbid(unsafe_code)]
 
+mod decorrelator;
+mod early;
 mod fdn;
+mod fixed;
 mod freeverb;
 mod plate;
 mod spring;
 mod stage;
 
+pub use decorrelator::Decorrelator;
+pub use early::EarlyReflections;
 pub use fdn::{Fdn, FdnControls, MAX_FDN_LINES};
 pub use freeverb::{Freeverb, FreeverbControls};
 pub use plate::{Plate, PlateControls};
