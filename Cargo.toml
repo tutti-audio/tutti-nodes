@@ -52,6 +52,7 @@ tutti-dsp-analog-filter = { git = "https://github.com/tutti-audio/tutti-dsp", re
 tutti-dsp-recursive-design = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "0937dffb211c766e3a0a6783339fccd8648a140f", version = "0.1.0" }
 tutti-dsp-dynamics = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "0937dffb211c766e3a0a6783339fccd8648a140f", version = "0.1.0" }
 tutti-dsp-delay-line = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "0937dffb211c766e3a0a6783339fccd8648a140f", version = "0.1.0" }
+tutti-dsp-reverb = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "0937dffb211c766e3a0a6783339fccd8648a140f", version = "0.1.0" }
 tutti-dsp-time-varying-delay = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "0937dffb211c766e3a0a6783339fccd8648a140f", version = "0.1.0" }
 tutti-dsp-interpolation = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "0937dffb211c766e3a0a6783339fccd8648a140f", version = "0.1.0" }
 tutti-dsp-oscillator = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "0937dffb211c766e3a0a6783339fccd8648a140f", version = "0.1.0" }

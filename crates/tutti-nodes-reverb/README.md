@@ -1,0 +1,30 @@
+# tutti-nodes-reverb
+
+Reverb nodes for the tutti graph: Freeverb, a feedback delay network, a plate, a spring, early reflections and a decorrelator, over `tutti-dsp-reverb`.
+
+`Freeverb<F>`, `Fdn<F>`, `Plate<F>` and `Spring<F>` are the four reverbs of the dsp crate. Each takes a signal of any width (a `ChannelMap`) and adds the three things the dsp leaves to the caller: a pre-delay (`tutti-dsp-delay-line`'s `Delay`, in front of the reverb), a width (the difference of the two output channels against their sum, behind it; not on the spring, whose channels are springs of their own) and a wet level in decibels. Each control is a cell the app writes through the node's controls struct and a mono control input the node always declares; the value on the input is added to the cell (seconds for a time, linear for a mix, octaves for a frequency, decibels for the level, as `tutti-nodes-control` defines), and an unwired input adds nothing.
+
+The output of each is the wet signal alone: the blend with the dry input is the graph's mix. The ports are, in this order, the signal input, the control inputs in the order the node's documentation gives, and the output (stereo for Freeverb, the network and the plate, the signal's own map for the spring).
+
+```rust
+use tutti_buffers::ChannelMap;
+use tutti_graph_node::{Node, RenderConfig};
+use tutti_nodes_reverb::Freeverb;
+use tutti_units::{Mix, Seconds};
+
+let (mut reverb, controls) = Freeverb::<f32>::new(ChannelMap::STEREO);
+// An app moves the room and the pre-delay through the cells, from any thread.
+controls.room.store(Mix::new(0.8).unwrap());
+controls.pre_delay.store(Seconds::new(0.02));
+
+let (declaration, _processor) = reverb.prepare(&RenderConfig::default())?;
+assert_eq!(declaration.audio_inputs().len(), 6);
+assert_eq!(declaration.audio_outputs().len(), 1);
+# Ok::<(), tutti_graph_node::PrepareError>(())
+```
+
+The reverbs report idle once the signal and every control input have been silent for the dsp's tail, which the dsp states to 60 dB and the node doubles to the idle floor, plus the longest the pre-delay can be at present. The modulated feedback delay network and the plate keep the phase of their modulation in chunks of 32 frames since they were last cleared, and the dsp has no way to move it on by the frames a skipped call would have rendered; each clears itself in every call that reports, which starts the phase again at 0, so honouring a report gives the same bits as dropping it, and the phase restarts after an idle report. Shimmer is not offered: the dsp has no shimmer type, and the loop around the network's feedback that would make one is an algorithm that belongs in the dsp first.
+
+`EarlyReflections<F>` is the dsp's tapped delay line as a node: a list of `Tap`s (a delay in frames, a gain and an output channel each) fixed when it is built, and no control. `Decorrelator<F>` is the dsp's velvet-noise decorrelator: each channel of the signal through a sparse filter of its own, of a density, a length and a seed chosen when it is built, with no control. Both report idle after the exact ring-out of their longest tap, and clear their line after a block that had a NaN or an infinity.
+
+The crate adapts algorithms to the node interface and holds no algorithm of its own.
