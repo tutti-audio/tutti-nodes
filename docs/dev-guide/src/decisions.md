@@ -134,13 +134,10 @@ entry on the final upstream shapes where it changes a bullet of it.
   a frequency written to its cell while the node is skipped is taken to apply to the whole skip, because the call that resumes
   cannot know when it was written; the other cells jump to their values, as for every node. The ring modulator writes exact
   zeros for a silent signal, because its product with a negative carrier is `-0.0` and a skipped call writes `+0.0`.
-- **One count for a tail the dsp states to 60 dB.** `Idle::from_60_db` doubles a finite tail (a geometric ring falls the same
-  number of decibels in each step) and replaces the copies in the delay and distortion crates; it is for the dsp types that take
-  no floor (`ModulatedDelay::tail`, `Phaser::tail`, `FrequencyShifter::tail`).
 - **The crossfade reads the law at the position.** `FadeLaw::gains_at(position)` gives the gains with the ends exact, so the node
   has no rounding to a 1024th and no case for the two ends; a position between two 1024ths is read as it is.
-- **The feedback delay asks `Delay::tail(Idle::FLOOR)`.** The doubling of a 60 dB tail stays only for the dsp types that take no
-  floor (`Idle::from_60_db`); the feedback delay has none.
+- **The feedback delay asks `Delay::tail(Idle::FLOOR)`.** The swept delay, the vibrato, the phaser and the frequency shifter ask their
+  dsp types the same.
 - **The filter family designs with the dsp's clamped forms and keeps no earlier design.** The ladder, the diode ladder, the
   Sallen-Key filter, the cut filters, the bell, the tilt, the equalizer band, the graphic equalizer, the DC blocker and the crossover
   take `new_clamped`, `design_clamped`, `Svf::*_clamped`, `dc_blocker_clamped` and `CrossoverDesign::clamped`, so the `Aim` of the
@@ -271,11 +268,9 @@ The owner approved four changes to how nodes publish and take values. Each is re
   moves on (`advance`) are the same runner. The dynamic equalizer and the leveller move the design interval and the hop on, and the
   network, the plate and the spring move the phase of their modulation, their chunk count and their ramps on; the phase no longer
   starts again at 0 after each report.
-- **The contract's check stays exact.** A runner at rest under 1e-19 (`f32`) or 1e-150 (`f64`) differs from the run of silence by
-  output samples under that bound, and `idle_is_honest` compares to the bit, so the dynamic equalizer band that lifts silence
-  has a check of the node's own (`skipping_equals_running`, which allows exactly that bound) and the contract is as it was. The
-  nodes that rest elsewhere are also compared with a node that is never skipped, which catches a clear to the wrong gain that the
-  contract's two runs (both clear at the same call) cannot.
+- **The contract's check is exact and the node's own check is too.** The nodes that rest away from their clear are compared with a
+  node that is never skipped (`skipping_equals_running`), which catches a clear to the wrong gain that the contract's two runs (both
+  clear at the same call) cannot.
 - **The waveshaper's 1000 was a safety limit, not a product range.** The crate had invented it where the dsp stated none, so the
   control takes the dsp's `MIN_DRIVE` to `MAX_DRIVE` and the crate's own constant is gone.
 - **The vibrato's swing and rate reach 0.** A swing or a rate of zero is a plain delay at the centre (`Sweep::vibrato_clamped`). The
@@ -288,3 +283,15 @@ The owner approved four changes to how nodes publish and take values. Each is re
   nodes ask whether they have arrived and not how many frames an aim takes.
 - **The multiband reports by its tail.** Its bands rest at 0 dB for every threshold the node takes, and `Multiband::is_at_rest`
   comes after the tail.
+
+## 2026-12-21: the round that moved the dsp pin to a8ea88b
+
+- **A runner at rest is at rest exactly.** A filter section's ring ends at 0 under flush-to-zero and every dynamics `is_at_rest` is
+  exact, so the allowance of the node's own check (1e-19 in `f32`, 1e-150 in `f64`) is gone: `skipping_equals_running` compares to
+  the bit and the dynamic equalizer band that lifts silence also passes the contract's `idle_is_honest`.
+- **The cut leveller rests in `f32`.** Its skip tests run in both widths.
+- **Every dsp tail takes the floor.** The swept delay, the vibrato, the phaser and the frequency shifter ask `tail(Idle::FLOOR)`, and
+  `Idle::from_60_db`, which had no caller, is deleted.
+- **A tail is a bound for an input of one sign from the input's peak.** The delay, modulated delay, spring, Freeverb, network and shadow
+  canceller figures are longer than before, and the plate's and the shifter's are tighter; a node test that pins a figure recomputes
+  it from the dsp's stated one.

@@ -106,10 +106,9 @@ down, below what an `f32` sample resolves): `Filter::tail` for the filter and `D
 again each silent block (`Idle::set_tail` ignores it once the node has reported), because the tail follows the design the controls aim at (N8 says what follows
 a report). A node shall not estimate the tail from a time constant of its own, and shall not run a filter over a ring-out to find it on the
 audio thread: the tail it asks is the dsp type's answer at the floor `Idle::FLOOR`, which is read from the poles (the crossover design's
-`Lti::tail`, for the crossover and the multiband compressor) or is cheap by construction. A dsp type that states its tail to 60 dB only
-(`TAIL_FLOOR`: `ModulatedDelay::tail`, `Phaser::tail`, `FrequencyShifter::tail`) has the count doubled by
-`Idle::from_60_db`, which a geometric decay makes exact; a dsp type that takes the floor is asked for `Idle::FLOOR` and its count is not doubled. The
-exception is N35.
+`Lti::tail`, for the crossover and the multiband compressor) or is cheap by construction. Every dsp type that states a tail takes the floor (`Delay::tail`, `ModulatedDelay::tail`, `Phaser::tail`,
+`FrequencyShifter::tail`), and the node asks it for `Idle::FLOOR` and uses the count as it is. A dsp tail is a bound for every input from the
+input's peak, so the report never comes before the ring-out of the input that rings longest. The exception is N35.
 
 *Test* (`tutti-nodes-idle`): `a_tail_of_100_frames_is_rung_out_on_the_second_silent_block_of_64`; `a_tail_is_rung_out_at_exactly_its_length`;
 `a_block_with_sound_starts_the_count_again`; `no_tail_is_rung_out_on_the_first_silent_block_and_not_on_a_block_with_sound`;
@@ -153,7 +152,7 @@ as well, because the node clears its state in the call that reports; the floor i
 `a_node_that_reports_idle_once_its_ring_is_under_the_floor_is_honest_and_is_skipped`;
 (`tutti-nodes-idle`): `a_runner_at_rest_reports_without_clearing_and_a_runner_not_at_rest_does_not`; `a_block_with_sound_reports_nothing_even_for_a_runner_at_rest`;
 `a_report_at_rest_is_not_taken_back_by_a_runner_that_moved_after_it`; `a_ring_out_clears_the_runner_once_and_the_silent_calls_after_it_clear_nothing`;
-`the_frames_skipped_after_a_report_that_cleared_once_are_the_gap_between_calls`; `the_state_is_cleared_in_the_call_that_reports_and_in_no_other`; `the_call_after_a_report_is_the_only_one_that_resumes`; `a_tail_that_grows_after_a_report_does_not_take_it_back`; `a_block_with_sound_ends_the_latch_and_the_next_tail_applies`; `a_tail_set_before_any_report_applies_at_once`; `a_tail_to_60_db_counts_to_120_db_as_twice_and_the_others_are_kept`;
+`the_frames_skipped_after_a_report_that_cleared_once_are_the_gap_between_calls`; `the_state_is_cleared_in_the_call_that_reports_and_in_no_other`; `the_call_after_a_report_is_the_only_one_that_resumes`; `a_tail_that_grows_after_a_report_does_not_take_it_back`; `a_block_with_sound_ends_the_latch_and_the_next_tail_applies`; `a_tail_set_before_any_report_applies_at_once`;
 `a_report_that_goes_on_resumes_after_each_call`; (`tutti-nodes-dynamics`): `honouring_the_idle_reports_gives_the_same_bits_as_dropping_them`; `a_bypass_and_a_solo_written_while_the_multiband_is_skipped_are_heard_from_the_first_call_after_it`;
 (`tutti-nodes-reverb`): `a_freeze_written_while_the_freeverb_is_skipped_is_heard_from_the_first_call_after_it`; `a_freeze_written_while_the_fdn_is_skipped_is_heard_from_the_first_call_after_it`; `a_freeze_written_while_the_plate_is_skipped_is_heard_from_the_first_call_after_it`; `silence_counted_while_frozen_does_not_cut_the_ring_after_a_thaw`;
 (`tutti-nodes-filter`): `a_response_written_while_the_filter_is_skipped_is_heard_from_the_first_call_after_it`; `a_makeup_written_while_the_compressor_is_skipped_is_heard_in_full_from_the_first_call_after_it`;
@@ -494,21 +493,22 @@ leveller keeps the cut a programme asked for through the silence that follows, b
 clear is the runner's answer (`Dynamics::rest`, `Gate::rest`, `DynamicEq::rest`: 0 when it is), not a figure of the node's: a runner whose rest
 is the clear keeps its tail and is cleared when it has run, which comes before a runner that is at rest only once the flush-to-zero has taken its
 states to 0. A runner with an `advance` (`DynamicEq`, `Leveller`: the design interval, the position in the hop of 100 ms) is moved on by the
-frames skipped in the first call after the skip. A runner at rest is at rest under a bound (1e-19 in `f32`, 1e-150 in `f64`): a skipped band gives the bits
-of the run of silence but for output samples under it, which the contract's `idle_is_honest`, exact to the bit, does not tolerate, so the
-dynamic equalizer band that lifts silence is compared with the run of silence by a check of the node's own. The leveller in `f32` is not at rest
-within minutes, and one at 0 dB reports by its tail.
+frames skipped in the first call after the skip. A runner at rest is at rest exactly: the filter states of a ring end at 0 under flush-to-zero, so a skipped
+band that lifts silence gives the bits of the run of silence, which the contract's `idle_is_honest` compares to the bit, and the node's own check
+(`skipping_equals_running`) compares with a node that is never skipped to the bit as well, with no bound. The leveller that cut a programme comes to rest in `f32`
+(about 3.2 s at 48 kHz) as in `f64`.
 
 *Test* (`tutti-nodes-dynamics`): `an_upward_compressor_that_lifts_silence_is_skipped_once_its_gain_is_at_rest`;
 `an_upward_compressor_that_lifts_silence_gives_the_bits_of_one_that_runs_the_silence`;
 `an_upward_compressor_that_leaves_silence_alone_is_skipped`;
 `an_upward_band_that_lifts_silence_is_skipped_once_its_detector_has_fallen_to_rest`;
-`an_upward_band_that_lifts_silence_skips_to_the_bits_of_the_run_of_silence_but_under_the_bound`;
+`an_upward_band_that_lifts_silence_skips_to_the_bits_of_the_run_of_silence`;
+`an_upward_band_that_lifts_silence_passes_the_contracts_honest_idle_to_the_bit`;
 `an_upward_band_that_leaves_silence_alone_is_skipped`; `a_gate_at_the_level_of_silence_is_skipped_once_it_is_open`;
 `a_gate_that_rests_open_gives_the_bits_of_one_that_runs_the_silence`;
 `an_expander_that_rests_part_open_is_skipped_once_it_is_at_rest`;
 `an_expander_that_rests_part_open_gives_the_bits_of_one_that_runs_the_silence`;
-`a_leveller_that_cut_the_programme_is_skipped_once_it_is_at_rest`;
+`a_leveller_that_cut_the_programme_is_skipped_once_it_is_at_rest_in_both_widths`;
 `a_cut_that_the_silence_keeps_gives_the_same_bits_when_the_leveller_is_skipped`;
 `a_leveller_whose_range_is_zero_is_skipped_once_its_window_has_emptied`.
 

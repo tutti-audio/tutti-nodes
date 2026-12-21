@@ -34,13 +34,6 @@ a node; each is a change to the crate named.
   `HysteresisDrive`) are range-checked wrappers of `Db` that are neither, so the cells are `Param<Db>` with the wrappers'
   `MIN` and `MAX` as the range, and the node builds the wrapper with `clamped` where it aims the runner.
 
-- **`idle_is_honest` is exact to the bit and a runner at rest differs by samples under a bound.** The dsp's `is_at_rest` is true
-  under a bound (1e-19 in `f32`, 1e-150 in `f64`) on its filter states, whose ring ends in a limit cycle near the smallest float, so
-  a skipped dynamic equalizer band that lifts silence gives the bits of the run of silence but for output samples under it. The
-  check compares the two runs to the bit and fails, and the band has a check of its own that allows that bound
-  (`skipping_equals_running`). A tolerance the check took as an argument, and a bound the dsp states as a constant, would let the
-  band use the contract's.
-
 ## Transport
 
 - **A delay cannot follow a tempo.** `Delay` and its `DelaySync::Synced` take a tempo, and a node has no transport to read
@@ -102,20 +95,20 @@ a node; each is a change to the crate named.
   `fft`) fed the feedback in chunks of 32 frames, its latency counted into the loop delay. That is an algorithm (the
   chunking, the gains that keep the loop under 1 and the clearing of the shifter), and a node crate holds none, so it
   belongs in the dsp first.
-- **The plate's tail is loose for a short decay.** `PlateReverb::tail(floor)` is the least of the group-delay trips and an
-  exponential bound on the size of the impulse response, which follows the decay for a long one but not for a short one: at 48 kHz
-  to 120 dB it is 2.5 s for any decay from 50 ms to 0.2 s, against an impulse response of the plate that stays over 1e-6 for about
-  1.1 s. A plate of a short decay is reported idle about 1.4 s after it has rung out. A bound that follows the decay of the tank
-  and the lattices' own ring, and not the trips alone, would tighten it.
-- **`Leveller::is_at_rest` is not reached in `f32`, and the dynamic equalizer's takes seconds in `f64`.** The loudness window adds
-  the weighted power of the weighting's states in `f64`, so a state under the bound of `f32` still adds a power that is not 0, and
-  the window is not silent: a cut leveller in `f32` was not at rest in 200 s of silence (in `f64` it is in about 4.5 s). The
-  dynamic equalizer's detector falls to the smallest float before the band is at rest, 0.6 s in `f32` and 5.6 s in `f64`. A leveller
-  at 0 dB and a band that rests at its clear report by their tails and are not affected; the nodes that rest elsewhere report late.
-  A power under the bound counted as 0 would make the leveller reach its rest in `f32`.
-- **The delay and modulator tails are to 60 dB only.** `ModulatedDelay::tail`, `Phaser::tail` and `FrequencyShifter::tail` take no
-  floor, and the nodes double the count (`Idle::from_60_db`), which is exact for a geometric ring and errs long for the rest. A
-  `tail(floor)` on each, as `Delay::tail` has, would remove the factor.
+- **The plate's tail is loose for a short decay.** A short plate states about 1.8x its measured ring-out at -120 dB and 2.4x at -60 dB,
+  the least a bound that multiplies the factors reaches; closer needs a signed response at design time.
+- **The FDN tail through a mixing matrix is measured, not proven.** `FdnReverb::tail` is read against the measured ring-out of the
+  network and has no bound through the matrix.
+- **The spring's tail with dispersion above 0 does not bound the all-pass smear.** A sweep finds shortfalls of up to 4 percent.
+- **A moving delay with a cubic read at feedback 0.8 and above falls back to the stationary bound.** There 1.25 g is at least 1, so
+  the bound that follows the read's absolute sum does not converge.
+- **Freeverb's damping smear is assumed.** The tail takes the damping filter's spread of the echoes as a figure and does not
+  prove it.
+- **A Lagrange read off-centre can exceed unit gain.** The tails of a moving delay count it through the absolute sum of 1.25.
+- **The comb, the all-pass filter, Karplus-Strong, the waveguide and the network's all-pass stage still use `echo_train` and
+  `echo_train_to`.** Those leave out the 1/(1-g) of an input of one sign, and their cover tests read their own peak.
+- **The modulated delay's worst-input test does not catch a revert of its bound.** The sweep's mean delay sits below the reach the
+  figure assumes.
 
 ## The inlets
 
