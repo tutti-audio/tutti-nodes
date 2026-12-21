@@ -136,20 +136,14 @@ pub(crate) fn played_unwired<F: Float>(
 
 /// The blocks skipped by `make`'s node over `script` as the renderer calls it, and the output of
 /// every sample agreeing, bit for bit, with the node called through every block (with no input
-/// marked silent, so that it never reports and runs every silence), but for samples that are both
-/// under `bound`. The contract's `idle_is_honest` compares a skipped node with one that reports and
-/// is called anyway, which clears in each call; this one compares it with a node that never reports,
-/// so a clear that is not the rest of the silence is caught.
-///
-/// A dsp runner that is at rest under a bound (1e-19 in `f32`, 1e-150 in `f64`: its filter states
-/// are under it, and keep a limit cycle near the smallest float) skips to the same bits as the run
-/// of silence but for output samples under that bound, which the contract's `idle_is_honest`, exact
-/// to the bit, does not tolerate.
+/// marked silent, so that it never reports and runs every silence). The contract's `idle_is_honest`
+/// compares a skipped node with one that reports and is called anyway, which clears in each call;
+/// this one compares it with a node that never reports, so a clear that is not the rest of the
+/// silence is caught.
 pub(crate) fn skipping_equals_running<F: Float>(
     mut make: impl FnMut() -> Instance<F>,
     shape: Shape,
     script: &[Step],
-    bound: f64,
 ) -> usize {
     let skipped = render_honouring_idle(make(), shape, RenderConfig::default(), script);
     let ran = tutti_nodes_contract::played(make(), shape, script);
@@ -157,7 +151,7 @@ pub(crate) fn skipping_equals_running<F: Float>(
     assert_eq!(honoured.len(), ran.len());
     for (at, (a, b)) in honoured.iter().zip(&ran).enumerate() {
         assert!(
-            a.to_bits() == b.to_bits() || (a.abs() < bound && b.abs() < bound),
+            a.to_bits() == b.to_bits(),
             "sample {at}: skipping gives {a:e} where running gives {b:e}",
         );
     }

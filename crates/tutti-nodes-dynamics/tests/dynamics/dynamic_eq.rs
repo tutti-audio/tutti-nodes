@@ -365,19 +365,32 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
     assert!(skipped > 50, "{skipped} blocks skipped");
 }
 
+/// A stereo upward band with times of 2 ms: it lifts silence by the range, so it rests away from
+/// its clear.
+fn lifting<F: Float>() -> Instance<F> {
+    let (node, controls) = DynamicEq::<F>::new(ChannelMap::STEREO, Key::Own, DynamicMode::Upward);
+    controls.attack.store(Seconds::new(0.002));
+    controls.release.store(Seconds::new(0.002));
+    Instance::new(node)
+}
+
+/// Three bursts of noise, each followed by `silent` blocks of 64 frames of silence: the `f32`
+/// detector comes to rest in about 0.6 s and the `f64` one in about 5.6 s at 48 kHz, so 2 500 blocks
+/// (3.3 s) cover the first and 5 000 (6.7 s) the second.
+fn lifting_script(silent: usize) -> Vec<Step> {
+    sound_between_silences(64, 1, 3, silent, 0.5)
+}
+
 #[test]
-fn an_upward_band_that_lifts_silence_skips_to_the_bits_of_the_run_of_silence_but_under_the_bound() {
-    let skipped = skipping_equals_running(
-        || {
-            let (node, controls) =
-                DynamicEq::<f32>::new(ChannelMap::STEREO, Key::Own, DynamicMode::Upward);
-            controls.attack.store(Seconds::new(0.002));
-            controls.release.store(Seconds::new(0.002));
-            Instance::new(node)
-        },
-        OWN,
-        &sound_between_silences(17, 1, 3, 2_500, 0.5),
-        1e-19,
-    );
+fn an_upward_band_that_lifts_silence_skips_to_the_bits_of_the_run_of_silence() {
+    let skipped = skipping_equals_running(lifting::<f32>, OWN, &lifting_script(2_500));
     assert!(skipped > 1_000, "{skipped} blocks skipped");
+    let skipped = skipping_equals_running(lifting::<f64>, OWN, &lifting_script(5_000));
+    assert!(skipped > 500, "{skipped} blocks skipped");
+}
+
+#[test]
+fn an_upward_band_that_lifts_silence_passes_the_contracts_honest_idle_to_the_bit() {
+    assert!(honest(lifting::<f32>, OWN, &lifting_script(2_500)) > 1_000);
+    assert!(honest(lifting::<f64>, OWN, &lifting_script(5_000)) > 500);
 }

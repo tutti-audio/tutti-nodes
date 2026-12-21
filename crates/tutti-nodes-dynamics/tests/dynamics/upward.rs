@@ -342,6 +342,6 @@ fn an_upward_compressor_that_lifts_silence_gives_the_bits_of_one_that_runs_the_s
     };
     let script = sound_between_silences(BLOCK, 1, 3, 150, 0.5);
     assert!(honest(make, OWN, &script) > 100);
-    let skipped = skipping_equals_running(make, OWN, &script, 0.0);
+    let skipped = skipping_equals_running(make, OWN, &script);
     assert!(skipped > 100, "{skipped} blocks skipped");
 }

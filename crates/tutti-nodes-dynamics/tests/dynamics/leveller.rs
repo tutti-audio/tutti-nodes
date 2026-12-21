@@ -283,18 +283,26 @@ fn a_leveller_whose_range_is_zero_is_skipped_once_its_window_has_emptied() {
     );
 }
 
+/// A leveller of `F` that cut a programme of 400 blocks, then 3 600 blocks of silence: the blocks it
+/// reports before it is at rest, and the blocks skipped.
+fn cut_then_silence<F: Float>() -> (usize, usize) {
+    let (node, _) = leveller::<F>(-23.0, 12.0, 12.0, -50.0);
+    idle_of(node, SHAPE, &script(400, 3_600, Source::Silence))
+}
+
 #[test]
-fn a_leveller_that_cut_the_programme_is_skipped_once_it_is_at_rest() {
+fn a_leveller_that_cut_the_programme_is_skipped_once_it_is_at_rest_in_both_widths() {
     // The gain stays cut through the silence that follows, where a clear would put it at 0 dB: the
-    // node reports once the runner says it is at rest, and keeps the cut.
-    let (node, _) = leveller::<f64>(-23.0, 12.0, 12.0, -50.0);
-    let (skipped, reported) = idle_of(node, SHAPE, &script(400, 3_600, Source::Silence));
-    assert_eq!(reported, 1, "one call reports");
-    assert!(
-        (1..=3_600 - 2_325).contains(&skipped),
-        "{skipped} blocks skipped, want between 1 and {}",
-        3_600 - 2_325
-    );
+    // node reports once the runner says it is at rest, and keeps the cut. The `f32` runner comes
+    // to rest too, in about 3.2 s (about 2 400 blocks of 64 frames at 48 kHz).
+    for (skipped, reported) in [cut_then_silence::<f64>(), cut_then_silence::<f32>()] {
+        assert_eq!(reported, 1, "one call reports");
+        assert!(
+            (1..=3_600 - 2_325).contains(&skipped),
+            "{skipped} blocks skipped, want between 1 and {}",
+            3_600 - 2_325
+        );
+    }
 }
 
 #[test]
@@ -327,12 +335,15 @@ fn a_cut_that_the_silence_keeps_gives_the_same_bits_when_the_leveller_is_skipped
     // The programme of the script is cut by 12 dB, and the cut is still there when the sound
     // returns, in the leveller that was skipped and in the one that ran the silence; the hop of the
     // window falls where the run of silence puts it.
-    let make = || {
-        let (node, _) = leveller::<f64>(-23.0, 12.0, 12.0, -50.0);
+    fn make<F: Float>() -> Instance<F> {
+        let (node, _) = leveller::<F>(-23.0, 12.0, 12.0, -50.0);
         Instance::new(node)
-    };
+    }
     let script = sound_between_silences(BLOCK, 1, 400, 3_600, 0.5);
-    assert!(honest(make, SHAPE, &script) > 100);
-    let skipped = skipping_equals_running(make, SHAPE, &script, 0.0);
+    assert!(honest(make::<f64>, SHAPE, &script) > 100);
+    let skipped = skipping_equals_running(make::<f64>, SHAPE, &script);
+    assert!(skipped > 100, "{skipped} blocks skipped");
+    assert!(honest(make::<f32>, SHAPE, &script) > 100);
+    let skipped = skipping_equals_running(make::<f32>, SHAPE, &script);
     assert!(skipped > 100, "{skipped} blocks skipped");
 }
