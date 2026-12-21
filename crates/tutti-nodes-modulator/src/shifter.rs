@@ -54,7 +54,7 @@ pub struct FrequencyShifterControls {
 /// # Latency, tail and idle
 ///
 /// The latency is none: the network is a phase network and not a delay. The network rings for
-/// the dsp's `tail` (to 60 dB down, taken twice to reach 120 dB), and the node reports idle once
+/// the dsp's `tail` to `Idle::FLOOR` (120 dB down), and the node reports idle once
 /// the signal and the control input have been silent for it, clearing the networks in that call.
 /// The carrier's phase runs with the frames: the first call after a skip takes the shift to its
 /// cell's value and moves the carrier on by the frames skipped (`FrequencyShifter::advance`), so
@@ -179,7 +179,7 @@ impl<F: Float> Processor<F> for ShifterProcessor<F> {
             }
         }
         if quiet {
-            self.idle.set_tail(Idle::from_60_db(self.shifter.tail()));
+            self.idle.set_tail(self.shifter.tail(Idle::FLOOR));
         }
         // `advance` by no frames silences the networks and leaves the carrier where it is.
         if self

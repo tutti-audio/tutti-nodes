@@ -76,8 +76,8 @@ pub struct SweptDelayControls {
 /// # Latency, tail and idle
 ///
 /// The latency is none: the sweep is the effect and not processing delay. With the signal and all
-/// four control inputs silent for the dsp's tail (`ModulatedDelay::tail`, to 60 dB down, taken
-/// twice to reach 120 dB) the node reports idle and clears the line in that call. The oscillator
+/// four control inputs silent for the dsp's tail (`ModulatedDelay::tail` to `Idle::FLOOR`,
+/// 120 dB down) the node reports idle and clears the line in that call. The oscillator
 /// runs with the frames: the first call after a skip takes the controls to their cells' values
 /// and moves the oscillator and the ramps on by the frames skipped (`ModulatedDelay::advance`),
 /// so honouring a report and dropping it give the same bits. A rate written to the cell while the
@@ -289,7 +289,7 @@ impl<F: Float> Processor<F> for SweptDelayProcessor<F> {
             }
         }
         if quiet {
-            self.idle.set_tail(Idle::from_60_db(self.delay.tail()));
+            self.idle.set_tail(self.delay.tail(Idle::FLOOR));
         }
         if self.idle.rest(quiet, frames, || self.delay.reset()) {
             io.report_idle();

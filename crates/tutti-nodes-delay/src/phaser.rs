@@ -77,8 +77,8 @@ pub struct PhaserControls {
 /// # Latency, tail and idle
 ///
 /// The latency is none: the sweep is the effect. The node reports idle once the signal and the
-/// three control inputs have been silent for the dsp's tail (`Phaser::tail`, to 60 dB down, taken
-/// twice to reach 120 dB), clearing the chains in that call, and the first call after a skip moves
+/// three control inputs have been silent for the dsp's tail (`Phaser::tail` to `Idle::FLOOR`, 120 dB
+/// down), clearing the chains in that call, and the first call after a skip moves
 /// the oscillator on by the frames skipped (`Phaser::advance`), so honouring a report and
 /// dropping it give the same bits. A rate written to the cell while the node is skipped sweeps
 /// the whole skip at the new rate.
@@ -268,7 +268,7 @@ impl<F: Float> Processor<F> for PhaserProcessor<F> {
             }
         }
         if quiet {
-            self.idle.set_tail(Idle::from_60_db(self.phaser.tail()));
+            self.idle.set_tail(self.phaser.tail(Idle::FLOOR));
         }
         if self.idle.rest(quiet, frames, || self.phaser.reset()) {
             io.report_idle();
