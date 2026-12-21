@@ -11,10 +11,11 @@ use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{
     Instance, Shape, Source, Step, f32_agrees_with_f64, idle_is_honest,
     non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
-    silent_control_equals_cell, sound_between_silences, writes_every_output_sample,
+    render_honouring_idle, silent_control_equals_cell, sound_between_silences,
+    writes_every_output_sample,
 };
 use tutti_nodes_delay::{SweptDelay, SweptDelayControls};
-use tutti_units::{Feedback, Hz, Phase, SampleRate, Samples, Seconds};
+use tutti_units::{Db, Feedback, Hz, Phase, SampleRate, Samples, Seconds, Tail};
 
 /// One signal input and the centre, depth, rate and feedback control inputs.
 const SHAPE: Shape = Shape {
@@ -402,6 +403,39 @@ fn a_swept_delay_is_skipped_once_it_has_rung_out_and_honouring_it_gives_the_same
             summary.skipped
         );
     }
+}
+
+#[test]
+fn a_swept_delay_reports_idle_when_the_dsps_tail_to_the_floor_has_run() {
+    // The node reports once the silence covers the dsp's tail to 120 dB: a tail to a shallower
+    // floor reports sooner, and one counted to 60 dB and doubled differs from it.
+    let base = sweep(20.0, 8.0, 1.0, 0.5);
+    let layout = ModulatedDelayLayout::new(
+        ChannelCount::MONO,
+        SampleRate::HZ_48000,
+        DelayTime::new(Seconds::new(0.01)).unwrap(),
+        Samples::new(16),
+    )
+    .with_interpolation(InterpolationMode::CubicHermite);
+    let Tail::Finite(tail) = ModulatedDelay::<f64>::new(&layout, &base).tail(Db::new(-120.0))
+    else {
+        panic!("the delay's tail is not finite");
+    };
+    let (node, _) = swept::<f64>(ChannelMap::MONO, base, 0.0);
+    let silent = tail.get().div_ceil(64) + 200;
+    let mut steps = vec![Step::new(64, Source::Impulse(0), Source::Silence)];
+    steps.extend(vec![
+        Step::new(64, Source::Silence, Source::Silence);
+        silent
+    ]);
+    let rendered =
+        render_honouring_idle(Instance::new(node), SHAPE, RenderConfig::default(), &steps);
+    let want = silent - tail.get().div_ceil(64);
+    assert!(
+        (want - 1..=want + 1).contains(&rendered.skipped),
+        "{} blocks skipped, want {want}",
+        rendered.skipped
+    );
 }
 
 #[test]

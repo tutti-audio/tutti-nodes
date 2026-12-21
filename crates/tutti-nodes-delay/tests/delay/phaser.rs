@@ -14,10 +14,11 @@ use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{
     Instance, Shape, Source, Step, f32_agrees_with_f64, idle_is_honest,
     non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
-    silent_control_equals_cell, sound_between_silences, writes_every_output_sample,
+    render_honouring_idle, silent_control_equals_cell, sound_between_silences,
+    writes_every_output_sample,
 };
 use tutti_nodes_delay::{Phaser, PhaserControls};
-use tutti_units::{Feedback, Hz, Normalized, Phase, SampleRate, Samples};
+use tutti_units::{Db, Feedback, Hz, Normalized, Phase, SampleRate, Samples, Tail};
 
 /// One signal input and the rate, depth and feedback control inputs.
 const SHAPE: Shape = Shape {
@@ -467,5 +468,42 @@ fn a_phaser_is_skipped_once_its_chains_have_rung_out_and_honouring_it_gives_the_
         summary.skipped > 400,
         "skipped in {} blocks",
         summary.skipped
+    );
+}
+
+#[test]
+fn a_phaser_reports_idle_when_the_dsps_tail_to_the_floor_has_run() {
+    // The node reports once the silence covers the dsp's tail to 120 dB: a tail to a shallower
+    // floor reports sooner, and one counted to 60 dB and doubled differs from it.
+    let layout = PhaserLayout::new(
+        ChannelCount::MONO,
+        SampleRate::HZ_48000,
+        stages(4),
+        SweepRange::DEFAULT,
+        Samples::new(16),
+    )
+    .unwrap();
+    let controls = DesignControls {
+        rate: Hz::new(1.0),
+        depth: Normalized::new(0.8).unwrap(),
+        feedback: Feedback::new(0.5).unwrap(),
+    };
+    let Tail::Finite(tail) = Design::<f64>::new(&layout, &controls).tail(Db::new(-120.0)) else {
+        panic!("the phaser's tail is not finite");
+    };
+    let (node, _) = phaser::<f64>(4, SweepRange::DEFAULT, 1.0, 0.8, 0.5);
+    let silent = tail.get().div_ceil(64) + 200;
+    let mut steps = vec![Step::new(64, Source::Impulse(0), Source::Silence)];
+    steps.extend(vec![
+        Step::new(64, Source::Silence, Source::Silence);
+        silent
+    ]);
+    let rendered =
+        render_honouring_idle(Instance::new(node), SHAPE, RenderConfig::default(), &steps);
+    let want = silent - tail.get().div_ceil(64);
+    assert!(
+        (want - 1..=want + 1).contains(&rendered.skipped),
+        "{} blocks skipped, want {want}",
+        rendered.skipped
     );
 }

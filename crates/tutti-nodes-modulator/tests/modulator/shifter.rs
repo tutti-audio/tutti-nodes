@@ -12,10 +12,11 @@ use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{
     Instance, Shape, Source, Step, f32_agrees_with_f64, idle_is_honest,
     non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
-    silent_control_equals_cell, sound_between_silences, writes_every_output_sample,
+    render_honouring_idle, silent_control_equals_cell, sound_between_silences,
+    writes_every_output_sample,
 };
 use tutti_nodes_modulator::{FrequencyShifter, FrequencyShifterControls};
-use tutti_units::{Hz, SampleRate, Samples};
+use tutti_units::{Db, Hz, SampleRate, Samples, Tail};
 
 /// One signal input and the shift control input.
 const SHAPE: Shape = Shape {
@@ -224,7 +225,7 @@ fn the_ports_are_the_signal_then_the_shift_input_then_the_output() {
 #[test]
 fn a_frequency_shifter_is_skipped_once_its_networks_have_rung_out_and_honouring_it_gives_the_same_bits()
  {
-    // The networks ring for 15392 frames to 60 dB down, so 30784 to 120 dB: 481 blocks of 64.
+    // The networks ring for 13460 frames to 120 dB down: 211 blocks of 64.
     let summary = idle_is_honest(
         || {
             let (node, _) = shifter::<f32>(100.0);
@@ -238,6 +239,37 @@ fn a_frequency_shifter_is_skipped_once_its_networks_have_rung_out_and_honouring_
         summary.skipped > 500,
         "skipped in {} blocks",
         summary.skipped
+    );
+}
+
+#[test]
+fn a_frequency_shifter_reports_idle_when_the_dsps_tail_to_the_floor_has_run() {
+    // The node reports once the silence covers the dsp's tail to 120 dB: a tail to a shallower
+    // floor reports sooner, and one counted to 60 dB and doubled differs from it.
+    let dsp_shifter = dsp::FrequencyShifter::<f64>::new(
+        ChannelCount::MONO,
+        SampleRate::HZ_48000,
+        &dsp::FrequencyShifterControls {
+            shift: Hz::new(100.0),
+        },
+    );
+    let Tail::Finite(tail) = dsp_shifter.tail(Db::new(-120.0)) else {
+        panic!("the shifter's tail is not finite");
+    };
+    let (node, _) = shifter::<f64>(100.0);
+    let silent = tail.get().div_ceil(64) + 200;
+    let mut steps = vec![Step::new(64, Source::Impulse(0), Source::Silence)];
+    steps.extend(vec![
+        Step::new(64, Source::Silence, Source::Silence);
+        silent
+    ]);
+    let rendered =
+        render_honouring_idle(Instance::new(node), SHAPE, RenderConfig::default(), &steps);
+    let want = silent - tail.get().div_ceil(64);
+    assert!(
+        (want - 1..=want + 1).contains(&rendered.skipped),
+        "{} blocks skipped, want {want}",
+        rendered.skipped
     );
 }
 
