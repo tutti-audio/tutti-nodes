@@ -36,6 +36,6 @@ assert!(cleared && idle.resumed());
 
 `rest_at(quiet, frames, &mut runner, Runner::is_at_rest, Runner::reset)` is the rule for a runner that is cleared once and moved on by the frames skipped, or that says itself when one more frame of silence would change no state. A quiet call reports when the tail has run, after clearing the runner, or, if it has not, when the runner is at rest, without clearing it, because the runner rests where the silence leaves it. A node whose rest is not where its clear puts it sets `Tail::Unknown`, so that only the runner reports; one that rests at the clear sets its tail, which reports before a runner that reaches its rest only at the smallest floats. The runner is cleared once, in the call that first reports, and the silent calls after it report again and clear nothing, so a node called through the silence and a skipped one that was moved on by `skipped` (the runner's `advance`) are the same runner. A call with sound ends the report.
 
-`skipped(first, frames)` is the number of frames the renderer skipped before a call (the distance from the end of the call that reported), which a node whose oscillator runs with the frames passes to the dsp's `advance`. `Idle::from_60_db` counts a tail the dsp states to 60 dB to the 120 dB of `Idle::FLOOR`.
+`skipped(first, frames)` is the number of frames the renderer skipped before a call (the distance from the end of the call that reported), which a node whose oscillator runs with the frames passes to the dsp's `advance`.
 
 The crate is `no_std` and depends on `tutti-units` only.

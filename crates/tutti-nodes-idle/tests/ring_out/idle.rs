@@ -115,22 +115,6 @@ fn a_report_that_goes_on_skips_nothing_between_calls_that_follow_each_other() {
     assert_eq!(idle.skipped(Frame::new(128), BLOCK), Samples::ZERO);
 }
 
-#[test]
-fn a_tail_to_60_db_counts_to_120_db_as_twice_and_the_others_are_kept() {
-    assert_eq!(
-        Idle::from_60_db(Tail::Finite(Samples::new(300))),
-        Tail::Finite(Samples::new(600)),
-    );
-    for tail in [Tail::None, Tail::Unbounded, Tail::Unknown] {
-        assert_eq!(Idle::from_60_db(tail), tail);
-    }
-    assert_eq!(
-        Idle::from_60_db(Tail::Finite(Samples::new(usize::MAX))),
-        Tail::Finite(Samples::new(usize::MAX)),
-        "a count that does not double saturates",
-    );
-}
-
 /// A runner that says whether it is at rest, counting what it is asked and how often it is cleared.
 struct Runner {
     rests: bool,

@@ -101,18 +101,6 @@ impl Idle {
     /// a downstream node could tell from silence. A node asks its dsp type for the tail to it.
     pub const FLOOR: Db = Db::new(-120.0);
 
-    /// A ring-out the dsp states to 60 dB down (`TAIL_FLOOR`), counted to [`FLOOR`](Self::FLOOR),
-    /// 120 dB down: a geometric decay falls by the same number of decibels in each step, so it takes
-    /// twice the steps to fall twice as far. A tail that is not a finite count is returned as it is.
-    /// A dsp type that takes the floor is asked for [`FLOOR`](Self::FLOOR) and does not need this.
-    #[must_use]
-    pub const fn from_60_db(tail: Tail) -> Tail {
-        match tail {
-            Tail::Finite(frames) => Tail::Finite(Samples::new(frames.get().saturating_mul(2))),
-            other => other,
-        }
-    }
-
     /// A rule that has not reported, against `tail`.
     #[must_use]
     pub const fn new(tail: Tail) -> Self {
