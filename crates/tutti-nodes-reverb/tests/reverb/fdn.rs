@@ -380,8 +380,8 @@ fn a_network_never_reports_idle_while_its_input_has_sound() {
 
 #[test]
 fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_while_the_lines_are_modulated() {
-    // The modulation's phase restarts at 0 in every call that reports, so the call after a skip and
-    // the call after the same silence rendered start at the same phase.
+    // A skipped call moves the modulation's phase on by the frames it skipped, so the call after a
+    // skip and the call after the same silence rendered start at the same phase.
     let sound = |n| vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); n];
     let silence = |n| vec![Step::new(BLOCK, Source::Silence, Source::Silence); n];
     let mut steps = sound(3);
