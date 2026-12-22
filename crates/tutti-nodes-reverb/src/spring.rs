@@ -204,7 +204,7 @@ impl<F: Float> Engine<F> for SpringEngine<F> {
             read(&self.tone, reading),
             read(&self.dispersion, reading),
         ];
-        if self.aimed.moved(values) {
+        if self.aimed.update(values) {
             self.reverb.retarget_clamped(&aim(values));
         }
     }

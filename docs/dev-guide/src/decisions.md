@@ -50,7 +50,7 @@ calls and no builder and no `build`, which the graph checks when it accepts the 
   the three whose output was proven bit-identical across block cuts, by a test that renders a modulated filter at several
   block lengths, which is kept and extended to the compressor and to every node by the contract.
 - **Idle takes its clearing as an argument (D3).** `Idle::rest(quiet, frames, clear)` clears the node's state in the call that
-  reports, and `resumed()` says when the next call is the first after a report, so a node cannot report and keep a state.
+  reports, and `take_resumed()` says when the next call is the first after a report, so a node cannot report and keep a state.
   The `run_range` helper of D3 stays, because `Block::new` and the runners still return a `Result`, and it gives them one
   silent fallback. The crate holds the count and the rule only; the node reports on its `Io` itself, so `tutti-nodes-idle`
   stays `no_std` and does not depend on the node interface.
@@ -126,7 +126,7 @@ entry on the final upstream shapes where it changes a bullet of it.
 - **The idle latch is `Idle`'s.** `set_tail` does nothing while the last call reported, so every node stays idle through the
   silent calls after a report whatever its cells do, and no node carries the rule (it replaces the filter runner's "set the tail
   only in the calls that do not follow a report" bullet of that entry).
-- **The nodes with an oscillator report idle and move it on by the frames skipped.** `Idle::skipped(first, frames)` is the
+- **The nodes with an oscillator report idle and move it on by the frames skipped.** `Idle::start_block(first, frames)` is the
   distance from the end of the call that reported to the first frame of the call (0 for a call that follows one that did not
   report), and the node passes it to the dsp's `advance` after it has taken the runner to its cells' values (the chorus, the
   flanger, the vibrato, the phaser, the tremolo, the auto-pan, the ring modulator and the frequency shifter; the first
@@ -257,14 +257,14 @@ The owner approved four changes to how nodes publish and take values. Each is re
 
 ## 2026-12-21: the round that moved the dsp pin to 85437c5
 
-- **A runner that rests away from its clear reports by its own word.** `Idle::rest_at` reports when the tail has run (clearing the
+- **A runner that rests away from its clear reports by its own word.** `Idle::rest_runner` reports when the tail has run (clearing the
   runner) or, before that, when the runner says it is at rest (`is_at_rest`), without clearing it: the upward compressor and
   expander, the gate that opens on silence or rests part open, the upward dynamic equalizer band and the leveller that cut a
   programme. Whether a runner rests at its clear is its own answer (`Dynamics::rest`, `Gate::rest`, `DynamicEq::rest`), which
   replaces the figure each node computed from its controls. A runner whose rest is the clear keeps the tail, because it comes before
   the flush-to-zero has taken a state that falls to 0 to the smallest floats.
-- **A report clears once and the runner is moved on by the frames skipped.** `rest_at` clears in the call that first reports and the
-  silent calls after it report again and clear nothing, so a node called through the silence and a skipped one that `Idle::skipped`
+- **A report clears once and the runner is moved on by the frames skipped.** `rest_runner` clears in the call that first reports and the
+  silent calls after it report again and clear nothing, so a node called through the silence and a skipped one that `Idle::start_block`
   moves on (`advance`) are the same runner. The dynamic equalizer and the leveller move the design interval and the hop on, and the
   network, the plate and the spring move the phase of their modulation, their chunk count and their ramps on; the phase no longer
   starts again at 0 after each report.
@@ -299,8 +299,8 @@ The owner approved four changes to how nodes publish and take values. Each is re
 ## 2026-12-22: the round that moved the dsp pin to ab6028b
 
 - **A node over a feedback runner goes idle by the runner's exact rest as well as its tail.** The delay, the swept delay, the vibrato,
-  the phaser, the comb and the four reverbs ask `Idle::rest_at` with the runner's `is_at_rest`: a quiet call reports when the tail has
-  run, clearing the runner, or when the runner is at rest, clearing nothing, whichever comes first. `Idle` is not extended: `rest_at`
+  the phaser, the comb and the four reverbs ask `Idle::rest_runner` with the runner's `is_at_rest`: a quiet call reports when the tail has
+  run, clearing the runner, or when the runner is at rest, clearing nothing, whichever comes first. `Idle` is not extended: `rest_runner`
   already lets a `Tail::Unknown` report by the runner alone, which is the one shape for the phaser, a flanger at a feedback of 0.95, a
   network whose modulation outruns its decay and a damped comb at a damping of 1.
 - **The reverb processor is gated on `Tail::Unbounded` only.** A frozen reverb neither counts the silence it is given towards a tail it
@@ -358,7 +358,7 @@ The owner approved four changes to how nodes publish and take values. Each is re
   per-frame rate keeps the stated swing, which a `ModulatedDelay` given a depth in seconds could not.
 - **The state-variable filter node runs the dsp's `ModulatedSvf`.** The grid aims its cells and response, and its cutoff and
   resonance inputs are read every 8 frames. A node counts from frame 0 of the graph's outputs, so the filter runner `advance`s
-  its engine over every frame it was not called for, which `Idle::skipped` answers.
+  its engine over every frame it was not called for, which `Idle::start_block` answers.
 - **The filter runner's engine takes the block's inputs.** `Engine::process` is given the call's audio inputs and the frames of
   the stretch, and the state-variable engine reads its two control inputs from them; a `Filter` and the comb ignore them. It is
   still the one method that filters. A signals type on the trait with a method of every `Aim` that answers nothing was rejected
@@ -368,12 +368,12 @@ The owner approved four changes to how nodes publish and take values. Each is re
 
 ## 2026-12-22: a node's first call is a skip from frame 0
 
-- **`Idle::skipped` counts the frames before the first call.** It answered 0 there, so a node added mid-stream started its
+- **`Idle::start_block` counts the frames before the first call.** It answered 0 there, so a node added mid-stream started its
   oscillator at phase 0 on that frame, against the anchor on graph frame 0 its docs state. A second reading for the first-call gap
-  was rejected: every node that moves state by `skipped` wants both, and the state-variable filter's runner had already grown a
-  count of its own for it, which is gone. A first call past frame 0 is also answered `true` by `resumed`, so it takes the cells at
-  once as a call after a report does; a node that counts frames calls `skipped` before `resumed`. Nodes that count none never
-  call `skipped` and are unchanged.
+  was rejected: every node that moves state by `start_block` wants both, and the state-variable filter's runner had already grown a
+  count of its own for it, which is gone. A first call past frame 0 is also answered `true` by `take_resumed`, so it takes the cells at
+  once as a call after a report does; a node that counts frames calls `start_block` before `take_resumed`. Nodes that count none never
+  call `start_block` and are unchanged.
 - **The generators are not anchored.** An oscillator's phase counts the frames it has sounded and a noise or chaos stream starts
   at prepare. They never report idle and use no `Idle`, so they are exempt from the contract's `first_call_equals_silence_before`,
   and their tests pin that they fail it.
@@ -400,7 +400,7 @@ The owner approved four changes to how nodes publish and take values. Each is re
   the equalizer at every frame. The equalizer's ratio stays on the grid. The cells are aimed on the grid as before, and each
   runner is moved on by `advance` over every frame it was not called for, those before the first call among them.
 - **The envelope filter is cleared once when it reports.** Its `advance` is for a filter reset and not retargeted since, so
-  the node takes `Idle::rest_at`, which clears in the call that first reports and leaves the silent calls after it to run on,
+  the node takes `Idle::rest_runner`, which clears in the call that first reports and leaves the silent calls after it to run on,
   where clearing each of them left a called filter and a skipped one at different places in the design interval.
 - **A write made during a skip is checked on every node with cells.** The contract renders a node until it reports idle,
   writes a cell while its calls are skipped and compares what follows with the same node called through the silence, or with a
@@ -414,7 +414,7 @@ The owner approved four changes to how nodes publish and take values. Each is re
   `GrainScheduler`). A node's idle clear is therefore `reset`, the frequency shifter's included, and no node calls `restart`:
   the oscillators and generators never report idle, and the modulators move their phase on by `advance`.
 - **The circuits and the crusher count the frames they are not called for.** The diode clipper, the hysteresis stage and the
-  tube stage call `advance` with the frames of `Idle::skipped` times the oversampling factor, which is exactly the number of
+  tube stage call `advance` with the frames of `Idle::start_block` times the oversampling factor, which is exactly the number of
   frames the oversampler would have handed them, and the bit crusher calls it with the frames as they are. Each does it after
   a late first call too.
 - **A circuit or a crusher first called past frame 0 aims at the cells.** A control input is read from the next multiple of
@@ -425,9 +425,9 @@ The owner approved four changes to how nodes publish and take values. Each is re
 
 - **The HRTF renderer is moved on by the frames it is not called for.** `HrtfBinaural::advance` is exact from any state and
   its cost does not grow with the frames, so `Steer` has an `advance` that only the HRTF renderer overrides, and `Steered` passes
-  it `Idle::skipped` before it first aims. A skipped renderer of a response longer than the set's partition then sounds the bits
+  it `Idle::start_block` before it first aims. A skipped renderer of a response longer than the set's partition then sounds the bits
   of one that ran the silence.
-- **A spatial node's first call past frame 0 is a skip.** `Steered` calls `Idle::skipped`, so a late first call takes the cells'
+- **A spatial node's first call past frame 0 is a skip.** `Steered` calls `Idle::start_block`, so a late first call takes the cells'
   values at once, as a call after a report does.
 - **The first call after a skip reads no control input off the grid.** The spatial nodes take the cells' values there and read
   their inputs from the next multiple of 16, as the distortion circuits do. Reading the input at the call's first frame aimed a
@@ -444,7 +444,7 @@ The owner approved four changes to how nodes publish and take values. Each is re
 - **Old values first, then the cells.** A woken call moves the state on by the skipped frames on the values the node had, and
   only then reads, which is what a node called all along did. The jump to the cells' values is kept for a first call past
   frame 0 alone.
-- **A report stands through a woken call unless the node says `moved`.** Most values are covered by the dsp's `advance`; a
+- **A report stands through a woken call unless the node says `end_report`.** Most values are covered by the dsp's `advance`; a
   runner that must come to rest again, or whose ramp has no closed form, is asked again. A clear waits for a ramp it would cut
   short (`await_ramp`).
 - **A late node's oscillator runs the frames before it on the cells it takes.** A node first called past frame 0 aims at its
@@ -457,7 +457,7 @@ The owner approved four changes to how nodes publish and take values. Each is re
 
 - **The stage and the runner move on together, before a cell is read.** `Engine::advance` and the stage's own `advance` (the
   pre-delay's `Delay::advance`, the width and wet `Ramp`s, the pre-delay's reach) take the skipped frames, so no ramp is left
-  for the reverb to stay awake for: neither `Idle::await_ramp` nor `Idle::moved` is said.
+  for the reverb to stay awake for: neither `Idle::await_ramp` nor `Idle::end_report` is said.
 - **A first call past frame 0 aims from the cells alone, then advances.** The runner and the stage take the cells' values at the
   top of the call and move on over the frames before it on them, so the phase of a modulation is that of a reverb there from
   frame 0. It reads its control inputs from the next point of the grid on, as a reverb called from frame 0 through silence does.

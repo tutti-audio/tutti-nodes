@@ -146,7 +146,10 @@ impl<F: Float> Aim<F, 2> for TiltAim {
     }
 
     fn at(&self, inputs: &AudioInputs<'_, '_, F>, frame: usize) -> [f64; 2] {
-        [self.centre.at(inputs, frame), self.gain.at(inputs, frame)]
+        [
+            self.centre.value_at(inputs, frame),
+            self.gain.value_at(inputs, frame),
+        ]
     }
 
     fn values(&self) -> [f64; 2] {

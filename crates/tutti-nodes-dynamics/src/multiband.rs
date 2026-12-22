@@ -280,7 +280,7 @@ impl BandPorts {
     ) -> [f64; BAND] {
         [
             self.threshold.value(),
-            self.ratio.at(inputs, frame),
+            self.ratio.value_at(inputs, frame),
             self.attack.value(),
             self.release.value(),
             self.makeup.value(),
@@ -425,7 +425,7 @@ impl<F: Float> Processor<F> for MultibandProcessor<F> {
         let (first, frames) = (io.output_frame(), io.block_frames());
         // A node first called past frame 0 takes its cells at once.
         let adding = self.idle.is_first() && first.get() > 0;
-        self.multiband.advance(self.idle.skipped(first, frames));
+        self.multiband.advance(self.idle.start_block(first, frames));
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -453,7 +453,7 @@ impl<F: Float> Processor<F> for MultibandProcessor<F> {
                         let at = count + BAND * band;
                         values[at..at + BAND].copy_from_slice(&ports.at(&inputs, start));
                     }
-                    if self.aimed.moved(values) {
+                    if self.aimed.update(values) {
                         self.retarget(&values);
                     }
                 }
@@ -486,7 +486,7 @@ impl<F: Float> Processor<F> for MultibandProcessor<F> {
         }
         // The clear takes a makeup, bypass or solo ramp to its aim at once: it waits for the ramps.
         self.idle.await_ramp(self.multiband.is_ramping());
-        if self.idle.rest_at(
+        if self.idle.rest_runner(
             quiet,
             frames,
             &mut self.multiband,

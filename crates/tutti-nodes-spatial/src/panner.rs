@@ -143,7 +143,7 @@ impl<F: Float> Steer<F, 1> for PanSteer {
     }
 
     fn at(&self, inputs: &AudioInputs<'_, '_, F>, frame: usize) -> [f64; 1] {
-        [self.pan.at(inputs, frame)]
+        [self.pan.value_at(inputs, frame)]
     }
 
     fn values(&self) -> [f64; 1] {

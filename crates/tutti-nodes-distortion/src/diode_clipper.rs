@@ -202,10 +202,12 @@ impl<F: Float> Processor<F> for DiodeClipperProcessor<F> {
         let (first, frames) = (io.output_frame(), io.block_frames());
         // A node first called past frame 0 takes its cells at once.
         let adding = self.idle.is_first() && first.get() > 0;
-        let skipped = self.stage.runner_frames(self.idle.skipped(first, frames));
+        let skipped = self
+            .stage
+            .runner_frames(self.idle.start_block(first, frames));
         if adding {
             let values = [self.cutoff.value(), self.drive.value()];
-            if self.aimed.moved(values) {
+            if self.aimed.update(values) {
                 self.circuit.retarget_clamped(&aim(values));
             }
             self.circuit.jump_to_target();
@@ -224,10 +226,10 @@ impl<F: Float> Processor<F> for DiodeClipperProcessor<F> {
                 let start = cell.range.start;
                 if cell.on_grid {
                     let values = [
-                        self.cutoff.at(&inputs, start),
-                        self.drive.at(&inputs, start),
+                        self.cutoff.value_at(&inputs, start),
+                        self.drive.value_at(&inputs, start),
                     ];
-                    if self.aimed.moved(values) {
+                    if self.aimed.update(values) {
                         self.circuit.retarget_clamped(&aim(values));
                     }
                 }

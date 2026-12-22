@@ -196,10 +196,10 @@ impl<F: Float> Processor<F> for WavetableProcessor<F> {
             } else {
                 for (frame, sample) in samples.iter_mut().enumerate() {
                     let step = step(
-                        self.frequency.at(&inputs, frame),
-                        self.position.at(&inputs, frame),
+                        self.frequency.value_at(&inputs, frame),
+                        self.position.value_at(&inputs, frame),
                     );
-                    let gain = self.amplitude.at(&inputs, frame);
+                    let gain = self.amplitude.value_at(&inputs, frame);
                     *sample = self.oscillator.tick(step) * F::from_design(gain);
                 }
             }

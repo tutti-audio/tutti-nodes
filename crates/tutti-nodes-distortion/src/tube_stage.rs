@@ -180,10 +180,12 @@ impl<F: Float> Processor<F> for TubeStageProcessor<F> {
         let (first, frames) = (io.output_frame(), io.block_frames());
         // A node first called past frame 0 takes its cells at once.
         let adding = self.idle.is_first() && first.get() > 0;
-        let skipped = self.stage.runner_frames(self.idle.skipped(first, frames));
+        let skipped = self
+            .stage
+            .runner_frames(self.idle.start_block(first, frames));
         if adding {
             let value = self.drive.value();
-            if self.aimed.moved([value]) {
+            if self.aimed.update([value]) {
                 self.circuit.retarget(&aim(value));
             }
             self.circuit.jump_to_target();
@@ -199,8 +201,8 @@ impl<F: Float> Processor<F> for TubeStageProcessor<F> {
             for cell in Grid::new(GRID).cells(first, frames) {
                 let start = cell.range.start;
                 if cell.on_grid {
-                    let value = self.drive.at(&inputs, start);
-                    if self.aimed.moved([value]) {
+                    let value = self.drive.value_at(&inputs, start);
+                    if self.aimed.update([value]) {
                         self.circuit.retarget(&aim(value));
                     }
                 }

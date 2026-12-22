@@ -171,8 +171,8 @@ impl<F: Float> Steer<F, 2> for VbapSteer {
 
     fn at(&self, inputs: &AudioInputs<'_, '_, F>, frame: usize) -> [f64; 2] {
         [
-            self.azimuth.at(inputs, frame),
-            self.elevation.at(inputs, frame),
+            self.azimuth.value_at(inputs, frame),
+            self.elevation.value_at(inputs, frame),
         ]
     }
 

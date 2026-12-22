@@ -292,7 +292,7 @@ impl<F: Float> Engine<F> for FdnEngine<F> {
             read(&self.rate, reading),
             self.frozen.step(),
         ];
-        if self.aimed.moved(values) {
+        if self.aimed.update(values) {
             self.reverb
                 .retarget_clamped(&aim(core::array::from_fn(|n| values[n])));
             self.reverb.set_frozen(self.frozen.value());

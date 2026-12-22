@@ -147,7 +147,7 @@ struct CrossfadeProcessor {
 impl CrossfadeProcessor {
     /// Moves the gains to those of `position` in [`GRID`] frames, unless they are aimed there.
     fn aim(&mut self, position: f64) {
-        if self.aimed.moved([position]) {
+        if self.aimed.update([position]) {
             let (out, incoming) = self.law.gains_at::<f64>(position);
             let steps = Samples::new(GRID);
             self.first_gain.retarget_in(out, steps);
@@ -162,7 +162,7 @@ impl<F: Float> Processor<F> for CrossfadeProcessor {
         // A node first called past frame 0 takes its cells at once.
         let adding = self.idle.is_first() && first.get() > 0;
         // A node reports only once its ramps have arrived, so the frames skipped move nothing.
-        self.idle.skipped(first, frames);
+        self.idle.start_block(first, frames);
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -182,7 +182,7 @@ impl<F: Float> Processor<F> for CrossfadeProcessor {
                     self.second_gain.jump_to_target();
                 }
                 if cell.on_grid {
-                    self.aim(self.position.at(&inputs, start));
+                    self.aim(self.position.value_at(&inputs, start));
                 }
                 let length = Samples::new(cell.range.len());
                 let (first_block, second_block) = (

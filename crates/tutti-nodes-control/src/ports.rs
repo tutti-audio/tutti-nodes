@@ -39,7 +39,7 @@ use crate::Setting;
 #[derive(Debug, Default)]
 pub struct Ports {
     declaration: Declaration,
-    cells: Vec<Arc<dyn Watched>>,
+    cells: Vec<Arc<dyn LastRead>>,
 }
 
 impl Ports {
@@ -62,7 +62,7 @@ impl Ports {
     ) -> Arc<Read<V>> {
         let last = AtomicU64::new(bits(cell.load()));
         let read = Arc::new(Read { cell, bits, last });
-        self.cells.push(Arc::clone(&read) as Arc<dyn Watched>);
+        self.cells.push(Arc::clone(&read) as Arc<dyn LastRead>);
         read
     }
 
@@ -126,12 +126,12 @@ impl<V: ParamValue> fmt::Debug for Read<V> {
 }
 
 /// A cell whose value may differ from the one last read.
-trait Watched: fmt::Debug + Send + Sync {
-    fn changed(&self) -> bool;
+trait LastRead: fmt::Debug + Send + Sync {
+    fn has_changed(&self) -> bool;
 }
 
-impl<V: ParamValue + Send + Sync> Watched for Read<V> {
-    fn changed(&self) -> bool {
+impl<V: ParamValue + Send + Sync> LastRead for Read<V> {
+    fn has_changed(&self) -> bool {
         (self.bits)(self.cell.load()) != self.last.load(Ordering::Relaxed)
     }
 }
@@ -139,7 +139,7 @@ impl<V: ParamValue + Send + Sync> Watched for Read<V> {
 /// A processor that wakes for a write to a cell of its ports.
 struct Woken<P> {
     processor: P,
-    cells: Box<[Arc<dyn Watched>]>,
+    cells: Box<[Arc<dyn LastRead>]>,
 }
 
 impl<F: Float, P: Processor<F>> Processor<F> for Woken<P> {
@@ -148,6 +148,6 @@ impl<F: Float, P: Processor<F>> Processor<F> for Woken<P> {
     }
 
     fn wakes(&mut self) -> bool {
-        self.cells.iter().any(|cell| cell.changed()) || self.processor.wakes()
+        self.cells.iter().any(|cell| cell.has_changed()) || self.processor.wakes()
     }
 }

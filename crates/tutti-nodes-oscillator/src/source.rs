@@ -52,7 +52,7 @@ pub(crate) fn scaled_by_amplitude<F: Float>(
                 }
             } else {
                 for (frame, sample) in samples.iter_mut().enumerate() {
-                    *sample *= F::from_design(amplitude.at(&inputs, frame));
+                    *sample *= F::from_design(amplitude.value_at(&inputs, frame));
                 }
             }
         }

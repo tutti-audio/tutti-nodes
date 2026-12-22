@@ -291,8 +291,8 @@ impl<F: Float> Processor<F> for LevelProcessor<F> {
         self.bank.start_block(&mut self.highest);
         for cell in Grid::new(GRID).cells(first, frames) {
             if cell.on_grid {
-                let time = self.time.at(&inputs, cell.range.start);
-                if self.aimed.moved([time]) {
+                let time = self.time.value_at(&inputs, cell.range.start);
+                if self.aimed.update([time]) {
                     self.bank.retarget(times(self.level, time), self.rate);
                 }
             }

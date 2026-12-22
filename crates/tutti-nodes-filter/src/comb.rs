@@ -205,10 +205,10 @@ impl<F: Float> Aim<F, 2> for CombAim {
 
     fn at(&self, inputs: &AudioInputs<'_, '_, F>, frame: usize) -> [f64; 2] {
         [
-            self.gain.at(inputs, frame),
+            self.gain.value_at(inputs, frame),
             self.damping
                 .as_ref()
-                .map_or(0.0, |damping| damping.at(inputs, frame)),
+                .map_or(0.0, |damping| damping.value_at(inputs, frame)),
         ]
     }
 

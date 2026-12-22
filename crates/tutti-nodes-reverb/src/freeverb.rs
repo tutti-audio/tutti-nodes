@@ -203,7 +203,7 @@ impl<F: Float> Engine<F> for FreeverbEngine<F> {
             read(&self.damp, reading),
             self.frozen.step(),
         ];
-        if self.aimed.moved(values) {
+        if self.aimed.update(values) {
             self.reverb.retarget(&aim([values[0], values[1]]));
             self.reverb.set_frozen(self.frozen.value());
         }

@@ -121,7 +121,7 @@ impl<F: Float> Steer<F, 1> for WidthSteer<F> {
     }
 
     fn at(&self, inputs: &AudioInputs<'_, '_, F>, frame: usize) -> [f64; 1] {
-        [self.width.at(inputs, frame)]
+        [self.width.value_at(inputs, frame)]
     }
 
     fn values(&self) -> [f64; 1] {

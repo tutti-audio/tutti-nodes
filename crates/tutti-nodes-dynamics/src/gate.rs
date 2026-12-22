@@ -358,7 +358,7 @@ impl<F: Float> Processor<F> for GateProcessor<F> {
         // A node first called past frame 0 takes its cells at once.
         let adding = self.idle.is_first() && first.get() > 0;
         // A gate has nothing to move over skipped frames: it does not report with a ramp going.
-        let _ = self.idle.skipped(first, frames);
+        let _ = self.idle.start_block(first, frames);
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -378,17 +378,19 @@ impl<F: Float> Processor<F> for GateProcessor<F> {
                 if cell.on_grid || at_once {
                     let values = [
                         self.threshold.value(),
-                        self.ratio.as_ref().map_or(0.0, |c| c.at(&inputs, start)),
+                        self.ratio
+                            .as_ref()
+                            .map_or(0.0, |c| c.value_at(&inputs, start)),
                         self.attack.value(),
                         self.release.value(),
                         self.hold.value(),
                         self.range.value(),
                     ];
-                    if self.aimed.moved(values) {
+                    if self.aimed.update(values) {
                         self.gate
                             .retarget_clamped(&aim(values, self.ratio.is_some()));
                         // A gate can rest elsewhere for the new values, over a ramp.
-                        self.idle.moved();
+                        self.idle.end_report();
                     }
                     if at_once {
                         self.gate.jump_to_target();
@@ -423,7 +425,7 @@ impl<F: Float> Processor<F> for GateProcessor<F> {
             self.idle.set_tail(tail);
         }
         self.idle.await_ramp(self.gate.is_range_ramping());
-        if self.idle.rest_at(
+        if self.idle.rest_runner(
             quiet,
             frames,
             &mut self.gate,

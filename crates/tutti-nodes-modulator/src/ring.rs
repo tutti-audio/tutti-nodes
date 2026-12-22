@@ -151,13 +151,13 @@ impl<F: Float> Processor<F> for RingProcessor {
         let adding = self.idle.is_first() && first.get() > 0;
         if adding {
             let value = self.frequency.value();
-            if self.aimed.moved([value]) {
+            if self.aimed.update([value]) {
                 self.ring.retarget(&aim(value));
             }
         }
         // The carrier runs through the skipped frames before the cell is read, so a woken node runs
         // them at the frequency it had.
-        self.ring.advance(self.idle.skipped(first, frames));
+        self.ring.advance(self.idle.start_block(first, frames));
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -168,7 +168,7 @@ impl<F: Float> Processor<F> for RingProcessor {
             for cell in Grid::new(GRID).cells(first, frames) {
                 if cell.on_grid {
                     let value = self.frequency.value();
-                    if self.aimed.moved([value]) {
+                    if self.aimed.update([value]) {
                         self.ring.retarget(&aim(value));
                     }
                 }

@@ -14,7 +14,7 @@ use tutti_units::{Db, Frame, Samples, Tail};
 /// end of and whose state may have moved until then. A figure that grows keeps the count, which is
 /// then measured against the longer figure.
 ///
-/// A node calls [`after`](Self::after) once per block with whether its input was silent in it, and
+/// A node calls [`count_block`](Self::count_block) once per block with whether its input was silent in it, and
 /// reports idle (`Io::report_idle`) when it returns `true`.
 ///
 /// ```
@@ -22,9 +22,9 @@ use tutti_units::{Db, Frame, Samples, Tail};
 /// use tutti_units::{Samples, Tail};
 ///
 /// let mut ring = RingOut::new(Tail::Finite(Samples::new(100)));
-/// assert!(!ring.after(true, Samples::new(64)));
-/// assert!(ring.after(true, Samples::new(64)));
-/// assert!(!ring.after(false, Samples::new(64)));
+/// assert!(!ring.count_block(true, Samples::new(64)));
+/// assert!(ring.count_block(true, Samples::new(64)));
+/// assert!(!ring.count_block(false, Samples::new(64)));
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RingOut {
@@ -49,7 +49,7 @@ impl RingOut {
     }
 
     /// Measures the count against `tail` from now on, for a node whose tail follows its controls.
-    /// Call it before [`after`](Self::after) for the block at whose end `tail` was asked.
+    /// Call it before [`count_block`](Self::count_block) for the block at whose end `tail` was asked.
     ///
     /// The count is kept when `tail` covers it: the same figure, a longer one, or
     /// [`Tail::Unbounded`] or [`Tail::Unknown`], which report nothing. A finite figure after one of
@@ -76,7 +76,7 @@ impl RingOut {
     /// A block with sound (`input_silent` false) starts the count again and returns `false`. With
     /// [`Tail::None`] the first silent block returns `true`. With [`Tail::Unbounded`] and
     /// [`Tail::Unknown`] it never does, because an unknown tail is no evidence of a short one.
-    pub const fn after(&mut self, input_silent: bool, frames: Samples) -> bool {
+    pub const fn count_block(&mut self, input_silent: bool, frames: Samples) -> bool {
         if !input_silent {
             self.silent = 0;
             self.skip_next = false;
@@ -99,19 +99,19 @@ impl RingOut {
 /// when to report idle, clears the node's state in that call, and says when the next call is the
 /// first after a report.
 ///
-/// A node calls [`skipped`](Self::skipped) once at the start of a block and [`rest`](Self::rest)
+/// A node calls [`start_block`](Self::start_block) once at the start of a block and [`rest`](Self::rest)
 /// once at its end. Honouring a report and dropping it then give the same bits: `rest` takes the
 /// clearing of the state as an argument, so a report never leaves a state behind, and what silence
 /// does move is moved on by the skipped frames. A node that must know its state is clear asks
-/// [`resumed`](Self::resumed), which is `true` for the call that follows a report.
+/// [`take_resumed`](Self::take_resumed), which is `true` for the call that follows a report.
 ///
 /// Before its first call a node was skipped from graph output frame 0: a node whose state counts
-/// frames asks [`skipped`](Self::skipped) for them.
+/// frames asks [`start_block`](Self::start_block) for them.
 ///
 /// A node is also called after a report when a cell it reads was written (`Processor::wakes`). It
 /// moves its state on by the frames skipped, on the values it had, and only then reads its cells,
 /// so it does what a node called all along does. A report stands through such a call, the next
-/// frames skipped being those after it, unless the node says [`moved`](Self::moved): a value it
+/// frames skipped being those after it, unless the node says [`end_report`](Self::end_report): a value it
 /// applied leaves something for silence to do. And a node whose clear would cut a ramp short says
 /// [`await_ramp`](Self::await_ramp).
 ///
@@ -127,11 +127,11 @@ impl RingOut {
 ///
 /// let mut idle = Idle::new(Tail::None);
 /// let mut cleared = false;
-/// assert!(!idle.resumed());
+/// assert!(!idle.take_resumed());
 /// assert!(idle.rest(true, Samples::new(64), || cleared = true));
 /// assert!(cleared);
-/// assert!(idle.resumed());
-/// assert!(!idle.resumed());
+/// assert!(idle.take_resumed());
+/// assert!(!idle.take_resumed());
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Idle {
@@ -180,14 +180,14 @@ impl Idle {
     }
 
     /// Whether the last call reported idle, so this one is the first after a skip; it answers
-    /// `true` once per report. A node that calls [`skipped`](Self::skipped) first is answered `true`
+    /// `true` once per report. A node that calls [`start_block`](Self::start_block) first is answered `true`
     /// for a first call past frame 0 as well.
-    pub const fn resumed(&mut self) -> bool {
+    pub const fn take_resumed(&mut self) -> bool {
         core::mem::replace(&mut self.reported, false)
     }
 
     /// Whether no call has been made yet, so this is the node's first. Ask it before
-    /// [`skipped`](Self::skipped), which counts the call.
+    /// [`start_block`](Self::start_block), which counts the call.
     ///
     /// A node first called past graph frame 0 takes its cells at once: the values it was prepared
     /// with are from before the frames it was not there for.
@@ -198,18 +198,18 @@ impl Idle {
 
     /// Ends the report the last call left, after a call the renderer woke the node in read a value
     /// that the silence may now act on (a gain that rests elsewhere, a ramp with no closed form):
-    /// [`rest_at`](Self::rest_at) asks its `at_rest` again, and reports once it says so, with no
+    /// [`rest_runner`](Self::rest_runner) asks its `at_rest` again, and reports once it says so, with no
     /// clear. It does nothing where no report stands.
     ///
     /// A node does not say it for a value its `advance` covers, and stays reported.
-    pub const fn moved(&mut self) {
+    pub const fn end_report(&mut self) {
         if self.latched {
             self.latched = false;
             self.rechecking = true;
         }
     }
 
-    /// While `ramping`, the next [`rest`](Self::rest) or [`rest_at`](Self::rest_at) neither clears
+    /// While `ramping`, the next [`rest`](Self::rest) or [`rest_runner`](Self::rest_runner) neither clears
     /// nor reports: a ramp is still going that the clear would take to its aim at once, or that
     /// nothing moves on over skipped frames. The silent frames still count, so the report follows
     /// the ramp's end and no tail later. A report that already stands is not asked about: its
@@ -225,10 +225,10 @@ impl Idle {
     ///
     /// A node whose state counts frames (the phase of an oscillator, a position on a grid of its
     /// own) moves it on by this many, so the count is that of the graph wherever the node was first
-    /// called. Call it once per block, before [`resumed`](Self::resumed) and [`rest`](Self::rest):
+    /// called. Call it once per block, before [`take_resumed`](Self::take_resumed) and [`rest`](Self::rest):
     /// a first call past frame 0 follows frames the node was not called for, as the call after a
-    /// report does, so `resumed` answers `true` for it too.
-    pub fn skipped(&mut self, first: Frame, frames: Samples) -> Samples {
+    /// report does, so `take_resumed` answers `true` for it too.
+    pub fn start_block(&mut self, first: Frame, frames: Samples) -> Samples {
         let first = first.get();
         let gap = match self.next {
             None => {
@@ -246,7 +246,7 @@ impl Idle {
     /// silent) and returns whether the node reports idle. When it does it has called `clear`
     /// first, and the node reports on its `Io`.
     pub fn rest(&mut self, quiet: bool, frames: Samples, clear: impl FnOnce()) -> bool {
-        let rung_out = self.ring.after(quiet, frames) && !self.ramping;
+        let rung_out = self.ring.count_block(quiet, frames) && !self.ramping;
         self.ramping = false;
         self.latched = rung_out;
         if rung_out {
@@ -269,12 +269,12 @@ impl Idle {
     /// The state is cleared once, in the call that first reports. The calls that follow while the
     /// input stays silent report again and clear nothing, and `at_rest` is not asked again, so the
     /// runner a node that is called through the silence runs on is the runner a skipped one is,
-    /// the frames [`skipped`](Self::skipped) moved on by its `advance`: a report is never taken
+    /// the frames [`start_block`](Self::start_block) moved on by its `advance`: a report is never taken
     /// back. A call with sound ends it.
     ///
     /// `runner` is the node's dsp runner: `at_rest` reads it and `clear` clears it, which two
     /// closures over the one runner could not do together.
-    pub fn rest_at<R>(
+    pub fn rest_runner<R>(
         &mut self,
         quiet: bool,
         frames: Samples,
@@ -292,7 +292,7 @@ impl Idle {
             // The count has already run and a clear has already been made, or was never needed.
             self.latched = !ramping && at_rest(runner);
         } else {
-            let rung_out = self.ring.after(quiet, frames) && !ramping;
+            let rung_out = self.ring.count_block(quiet, frames) && !ramping;
             if rung_out {
                 clear(runner);
             }

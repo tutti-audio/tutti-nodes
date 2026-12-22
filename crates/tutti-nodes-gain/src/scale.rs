@@ -52,7 +52,7 @@ impl<F: Float, U: ParamValue + Quantity> Processor<F> for Scale<U> {
         // A node first called past frame 0 takes its cells at once.
         let adding = self.idle.is_first() && first.get() > 0;
         // A node reports only once its ramps have arrived, so the frames skipped move nothing.
-        self.idle.skipped(first, frames);
+        self.idle.start_block(first, frames);
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -67,14 +67,14 @@ impl<F: Float, U: ParamValue + Quantity> Processor<F> for Scale<U> {
                     // The cell alone: a control input is read from the next point of the grid on,
                     // as a node called from frame 0 reads it.
                     let value = self.control.value();
-                    if self.aimed.moved([value]) {
+                    if self.aimed.update([value]) {
                         self.ramp.retarget_in((self.amplitude)(value), self.steps);
                     }
                     self.ramp.jump_to_target();
                 }
                 if cell.on_grid {
-                    let value = self.control.at(&inputs, start);
-                    if self.aimed.moved([value]) {
+                    let value = self.control.value_at(&inputs, start);
+                    if self.aimed.update([value]) {
                         self.ramp.retarget_in((self.amplitude)(value), self.steps);
                     }
                 }

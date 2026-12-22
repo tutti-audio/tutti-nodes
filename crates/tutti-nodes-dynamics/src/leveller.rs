@@ -278,7 +278,7 @@ impl<F: Float> Processor<F> for LevellerProcessor<F> {
         let (first, frames) = (io.output_frame(), io.block_frames());
         // A node first called past frame 0 takes its cells at once.
         let adding = self.idle.is_first() && first.get() > 0;
-        self.leveller.advance(self.idle.skipped(first, frames));
+        self.leveller.advance(self.idle.start_block(first, frames));
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -302,10 +302,10 @@ impl<F: Float> Processor<F> for LevellerProcessor<F> {
                         self.attack.value(),
                         self.release.value(),
                     ];
-                    if self.aimed.moved(values) {
+                    if self.aimed.update(values) {
                         self.leveller.retarget_clamped(&aim(values));
                         // The gain can aim elsewhere for the new values.
-                        self.idle.moved();
+                        self.idle.end_report();
                     }
                 }
                 let range = cell.range;
@@ -333,7 +333,7 @@ impl<F: Float> Processor<F> for LevellerProcessor<F> {
             };
             self.idle.set_tail(tail);
         }
-        if self.idle.rest_at(
+        if self.idle.rest_runner(
             quiet,
             frames,
             &mut self.leveller,

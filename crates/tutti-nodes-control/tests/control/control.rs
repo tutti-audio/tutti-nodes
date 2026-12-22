@@ -24,7 +24,7 @@ impl<F: Float> Processor<F> for Reader {
         let (inputs, mut outputs) = io.audio();
         let mut out = outputs.get_mut(self.out);
         for (frame, sample) in out.plane_mut(0).iter_mut().enumerate() {
-            *sample = F::from_design(self.control.at(&inputs, frame));
+            *sample = F::from_design(self.control.value_at(&inputs, frame));
         }
     }
 }

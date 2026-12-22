@@ -60,7 +60,7 @@ has one, and never ramps it.
 
 <a id="n3"></a>**N3.** An unwired control input reads silence, which is the offset 0, so a node shall give the same output
 whether the input is flagged silent (`AudioInputs::is_silent`, read through the view `Io::audio` returns) or reads
-explicit zeros. A node may skip the per-frame read while its control inputs are flagged silent; `Control::at` does.
+explicit zeros. A node may skip the per-frame read while its control inputs are flagged silent; `Control::value_at` does.
 
 *Test* (`tutti-nodes-contract`): `silent_control_equals_cell`; `a_node_that_reads_the_silence_flag_as_a_value_is_caught`;
 (`tutti-nodes-control`): `a_silent_input_reads_the_cell`; `an_input_of_zeros_flagged_silent_reads_what_the_unflagged_zeros_read_bit_for_bit`;
@@ -217,10 +217,10 @@ compares each of those cells with the value the processor last read of it. A nod
 can report idle in, or a write to the cell it does not read wakes it for ever.
 
 A woken node shall give, from the write's block on, the bits of a node called all along. So in each call it shall, in this
-order: move its state on by the frames it was not called for, on the values it had (`Idle::skipped`, the dsp's `advance`);
+order: move its state on by the frames it was not called for, on the values it had (`Idle::start_block`, the dsp's `advance`);
 then read its cells, at the points of its grid. It takes the cells' values at once only in a first call past frame 0
 (`Idle::is_first`), and there before the move, so an oscillator runs the frames before the node was added on them. Where the new values leave something for silence to do that `advance` does not cover (a gain that now rests
-elsewhere, a ramp with no closed form), it shall say `Idle::moved`, and `rest_at` asks the runner again whether it is at rest,
+elsewhere, a ramp with no closed form), it shall say `Idle::end_report`, and `rest_runner` asks the runner again whether it is at rest,
 with no clear. While a ramp is going that a clear would take to its aim at once, or that nothing moves over skipped frames, it
 shall neither clear nor report (`Idle::await_ramp`). A node that aims its runner with what a control input adds on the grid (the
 phaser) shall not report either while that aim is not the cells': skipped frames would run at it.
@@ -280,9 +280,9 @@ of a ring, N49) is never skipped.
 `a_phaser_whose_rate_input_falls_silent_between_grid_points_is_skipped_at_the_cells_rate`.
 
 A runner that is cleared once and moved on by the frames skipped (`advance`), or that says itself when one more frame of silence changes no
-state (`is_at_rest`), takes `Idle::rest_at`: the call that first reports clears the runner when the tail has run, or leaves it when the runner is at rest,
+state (`is_at_rest`), takes `Idle::rest_runner`: the call that first reports clears the runner when the tail has run, or leaves it when the runner is at rest,
 and the silent calls after it report again and clear nothing, so a node called through the silence and a skipped one that the first call after the skip
-moved on by `Idle::skipped` are the same runner, bit for bit. The runner is not asked again while the report stands.
+moved on by `Idle::start_block` are the same runner, bit for bit. The runner is not asked again while the report stands.
 
 A node whose tail is not finite (a frozen reverb holds its sound for ever) shall not count the silence it is given towards
 a tail it may have later, so that a thaw is not reported idle at once over the sound it holds.
@@ -419,7 +419,7 @@ block length, and the output is still the same bits.
 and the contract's `output_does_not_depend_on_the_cut` over every node: `every_response_passes_the_checks_at_f64_mono`, `every_wave_passes_the_checks_at_f64`, `the_compressor_passes_the_checks_with_a_side_chain`; (`tutti-nodes-delay`): `a_modulated_output_is_the_same_bits_whatever_the_blocks_are_cut_at`; `the_swept_delay_passes_the_checks_at_f64_mono`; `the_vibrato_passes_the_checks_at_f64_mono`; `the_phaser_passes_the_checks_at_f64_mono`; (`tutti-nodes-modulator`): `a_modulated_output_is_the_same_bits_whatever_the_blocks_are_cut_at`; `the_tremolo_passes_the_checks_at_f64_mono`; `the_auto_pan_passes_the_checks_at_f64`; `the_ring_modulator_passes_the_checks_at_f64_mono`; `the_frequency_shifter_passes_the_checks_at_f64_mono`.
 
 <a id="n16"></a>**N16.** A node shall make its design again only when a value it is made from moved: `tutti_nodes_control::Aimed`
-holds the values the design was last made for and answers `moved` for a stretch's values, bit for bit. A control input that is
+holds the values the design was last made for and answers `update` for a stretch's values, bit for bit. A control input that is
 silent in the block reads as its cell without being read (N3), so a node whose control inputs are silent and whose cells stay
 put makes no design at all on a stream. Skipping a design the runner already has changes no output bit, because the runner
 leaves a target it already has as it is; the steady path is therefore a saving and never a different output.
@@ -534,7 +534,7 @@ frame is the one its swing and rate of that frame give.
 
 <a id="n25"></a>**N25.** A node whose dsp runner has an oscillator that runs with the frames shall report idle by the same rule as any
 other node (N7) and shall move the oscillator on, in the first call after a skip, by the frames that were skipped: the distance
-from the end of the call that reported to the `output_frame` of the call (`Idle::skipped`), through the dsp's `advance`. A node a
+from the end of the call that reported to the `output_frame` of the call (`Idle::start_block`), through the dsp's `advance`. A node a
 write wakes (N8), as every such node is, does so before it reads its cells, so a rate (or a shift, or a frequency) written while
 it was skipped applies from the write's block, on the phase the old value left. A node whose product with
 silence is a negative zero (the ring modulator's carrier is negative half the time) writes exact zeros for a silent signal, because
@@ -659,7 +659,7 @@ a zero where the call it replaces writes that rest level (N8).
 <a id="n35"></a>**N35.** A node shall report idle only where the state it leaves is the state the silence would have left. The dsp runners clear to a
 gain of 0 dB (`Dynamics::reset`), so a node whose gain rests elsewhere while its key is silent reports when the runner says it is at rest
 (`is_at_rest` of `Dynamics`, `Gate`, `DynamicEq` and `Leveller`: one more frame of silence changes no state) and does not clear it, by
-`Idle::rest_at`: an upward compressor or an upward band whose curve lifts the level of silence (a threshold over `Db::FLOOR`, a ratio over 1
+`Idle::rest_runner`: an upward compressor or an upward band whose curve lifts the level of silence (a threshold over `Db::FLOOR`, a ratio over 1
 and a range over 0 dB) rests at the lift; a gate whose threshold is at `Db::FLOOR` opens on silence, and an expander rests part open; a
 leveller keeps the cut a programme asked for through the silence that follows, because silence is under every gate. Whether the rest is the
 clear is the runner's answer (`Dynamics::rest`, `Gate::rest`, `DynamicEq::rest`: 0 when it is), not a figure of the node's: a runner whose rest
@@ -674,7 +674,7 @@ an oversampler counts exactly the factor for each frame of the graph's). A dsp `
 stream and is not an idle clear.
 
 A node that counts frames (an oscillator's phase, a design interval, a hop, a chunk, a position in a hold, a stride of 8 frames, a partition of a convolver) shall count those of the
-graph's outputs, wherever it was first called: the frames before its first call are frames it was skipped for (`Idle::skipped`), and
+graph's outputs, wherever it was first called: the frames before its first call are frames it was skipped for (`Idle::start_block`), and
 a first call past frame 0 is taken as the call after a report is, so it plays the bits of the same node called from frame 0 through
 silence. A generator, which never reports idle, does not: an oscillator's phase starts at its first call and a noise or chaos
 stream when it is prepared.
@@ -736,7 +736,7 @@ nodes state it in a call with sound as well, so that the silence is counted from
 The state-variable filter's `ModulatedSvf` answers it too (every state exactly 0), and states no tail while it ramps or after a
 call with an offset on an input. A runner of a feedback line answers the same question for the delay family and the reverb family: `Delay`, `ModulatedDelay`, `Phaser`, `Comb`,
 `FdnReverb`, `PlateReverb`, `SpringReverb` and `Freeverb` (and the strings) are at rest when every state the next frame reads is exactly 0, so silent
-input gives exactly 0 out for ever, and a node over one asks `Idle::rest_at` with it. A quiet call reports when the tail has run, clearing the runner,
+input gives exactly 0 out for ever, and a node over one asks `Idle::rest_runner` with it. A quiet call reports when the tail has run, clearing the runner,
 or when the runner is at rest, clearing nothing, whichever comes first: a tail that is `Tail::Unknown` (a phaser, a flanger at a feedback of 0.95, a
 network whose modulation outruns its decay, a damped comb at a damping of 1) reports by the exact rest alone, and an `f32` runner that reaches exact 0
 before its proven tail reports sooner. A feedback that a control input drove counts in the swept delay's tail until its line is

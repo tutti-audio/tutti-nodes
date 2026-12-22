@@ -167,14 +167,14 @@ impl<F: Float> Processor<F> for AutoPanProcessor {
         let adding = self.idle.is_first() && first.get() > 0;
         if adding {
             let values = [self.rate.value(), self.depth.value()];
-            if self.aimed.moved(values) {
+            if self.aimed.update(values) {
                 self.pan.retarget(&aim(values));
             }
             self.pan.jump_to_target();
         }
         // The wave and the depth ramp run through the skipped frames before any cell is read, so a
         // woken node runs them on the values it had.
-        self.pan.advance(self.idle.skipped(first, frames));
+        self.pan.advance(self.idle.start_block(first, frames));
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -186,7 +186,7 @@ impl<F: Float> Processor<F> for AutoPanProcessor {
             for cell in Grid::new(GRID).cells(first, frames) {
                 if cell.on_grid {
                     let values = [self.rate.value(), self.depth.value()];
-                    if self.aimed.moved(values) {
+                    if self.aimed.update(values) {
                         self.pan.retarget(&aim(values));
                     }
                 }

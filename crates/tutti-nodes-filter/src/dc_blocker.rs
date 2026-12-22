@@ -138,7 +138,7 @@ impl<F: Float> Aim<F, 1> for BlockerAim {
     }
 
     fn at(&self, inputs: &AudioInputs<'_, '_, F>, frame: usize) -> [f64; 1] {
-        [self.corner.at(inputs, frame)]
+        [self.corner.value_at(inputs, frame)]
     }
 
     fn values(&self) -> [f64; 1] {

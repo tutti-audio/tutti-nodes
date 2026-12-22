@@ -253,7 +253,7 @@ impl<F: Float> Processor<F> for CrossoverProcessor<F> {
         let (first, frames) = (io.output_frame(), io.block_frames());
         // A node first called past frame 0 takes its cells at once.
         let adding = self.idle.is_first() && first.get() > 0;
-        let skipped = self.idle.skipped(first, frames);
+        let skipped = self.idle.start_block(first, frames);
         if adding {
             let cells = self.aim.values();
             self.retarget(self.aim.design(cells));
@@ -271,7 +271,7 @@ impl<F: Float> Processor<F> for CrossoverProcessor<F> {
             for cell in Grid::new(GRID).cells(first, frames) {
                 if cell.on_grid {
                     let values = self.aim.values();
-                    if self.aimed.moved(values) {
+                    if self.aimed.update(values) {
                         self.retarget(self.aim.design(values));
                     }
                 }

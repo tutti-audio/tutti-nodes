@@ -211,14 +211,14 @@ impl<F: Float> Processor<F> for FeedbackDelayProcessor<F> {
         let adding = self.idle.is_first() && first.get() > 0;
         if adding {
             let values = cells(&self.time, &self.feedback);
-            if self.aimed.moved(values) {
+            if self.aimed.update(values) {
                 self.delay.retarget(&aim(values), None);
             }
             self.delay.jump_to_target();
         }
         // The ramps run through the skipped frames before any cell is read, so a woken node runs
         // them to the values it had.
-        self.delay.advance(self.idle.skipped(first, frames));
+        self.delay.advance(self.idle.start_block(first, frames));
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -230,7 +230,7 @@ impl<F: Float> Processor<F> for FeedbackDelayProcessor<F> {
             for cell in Grid::new(GRID).cells(first, frames) {
                 if cell.on_grid {
                     let values = cells(&self.time, &self.feedback);
-                    if self.aimed.moved(values) {
+                    if self.aimed.update(values) {
                         self.delay.retarget(&aim(values), None);
                     }
                 }
@@ -246,7 +246,7 @@ impl<F: Float> Processor<F> for FeedbackDelayProcessor<F> {
         if quiet {
             self.idle.set_tail(self.delay.tail(Idle::FLOOR));
         }
-        if self.idle.rest_at(
+        if self.idle.rest_runner(
             quiet,
             frames,
             &mut self.delay,

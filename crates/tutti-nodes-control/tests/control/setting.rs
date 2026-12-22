@@ -32,10 +32,10 @@ fn a_write_to_a_setting_moves_an_aimed_once() {
     let cell = Param::new(Mode::Low);
     let setting = Ports::new().setting(cell.clone());
     let mut aimed = Aimed::new([1_000.0, setting.step()]);
-    assert!(!aimed.moved([1_000.0, setting.step()]));
+    assert!(!aimed.update([1_000.0, setting.step()]));
     cell.store(Mode::High);
-    assert!(aimed.moved([1_000.0, setting.step()]));
-    assert!(!aimed.moved([1_000.0, setting.step()]));
+    assert!(aimed.update([1_000.0, setting.step()]));
+    assert!(!aimed.update([1_000.0, setting.step()]));
     cell.store(Mode::High);
-    assert!(!aimed.moved([1_000.0, setting.step()]));
+    assert!(!aimed.update([1_000.0, setting.step()]));
 }

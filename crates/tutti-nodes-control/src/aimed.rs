@@ -11,9 +11,9 @@
 /// use tutti_nodes_control::Aimed;
 ///
 /// let mut aimed = Aimed::new([1_000.0, 0.7]);
-/// assert!(!aimed.moved([1_000.0, 0.7]));
-/// assert!(aimed.moved([2_000.0, 0.7]));
-/// assert!(!aimed.moved([2_000.0, 0.7]));
+/// assert!(!aimed.update([1_000.0, 0.7]));
+/// assert!(aimed.update([2_000.0, 0.7]));
+/// assert!(!aimed.update([2_000.0, 0.7]));
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Aimed<const N: usize> {
@@ -30,7 +30,7 @@ impl<const N: usize> Aimed<N> {
     }
 
     /// Whether `values` differ from those last given (bit for bit), and records them.
-    pub fn moved(&mut self, values: [f64; N]) -> bool {
+    pub fn update(&mut self, values: [f64; N]) -> bool {
         let bits = values.map(f64::to_bits);
         let moved = bits != self.bits;
         self.bits = bits;

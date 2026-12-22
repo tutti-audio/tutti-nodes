@@ -221,7 +221,7 @@ impl<F: Float> Processor<F> for LimiterProcessor<F> {
         let (first, frames) = (io.output_frame(), io.block_frames());
         // A node first called past frame 0 takes its cells at once.
         let adding = self.idle.is_first() && first.get() > 0;
-        let _ = self.idle.skipped(first, frames);
+        let _ = self.idle.start_block(first, frames);
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -239,7 +239,7 @@ impl<F: Float> Processor<F> for LimiterProcessor<F> {
                         self.ceiling.value(),
                         self.release.value(),
                     ];
-                    if self.aimed.moved(values) {
+                    if self.aimed.update(values) {
                         self.limiter.retarget_clamped(&aim(values));
                     }
                 }

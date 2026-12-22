@@ -17,7 +17,7 @@ use crate::ports::Read;
 /// A node adds the control input to its [`Ports`] with [`declare`](Self::declare), which keeps
 /// the port the declaration returns, so the node names the port nowhere else, and adds the cell to
 /// the cells whose writes wake the node ([`Ports::finish`]). Every read of the cell is recorded. A processor
-/// reads the control at a frame with [`at`](Self::at), and asks [`is_silent`](Self::is_silent)
+/// reads the control at a frame with [`value_at`](Self::value_at), and asks [`is_silent`](Self::is_silent)
 /// whether its input is silent in the block. A runner that takes a per-frame signal is given the
 /// input itself with [`modulation`](Self::modulation) and the control's [`value`](Self::value) as
 /// its base.
@@ -74,7 +74,7 @@ impl<U: ParamValue + Quantity + Send + Sync + 'static> Control<U> {
     /// The cell's value, kept inside the range: the control with nothing on its input.
     #[must_use]
     pub fn value(&self) -> f64 {
-        self.keep(self.cell.load().get())
+        self.clamped(self.cell.load().get())
     }
 
     /// Whether the control input is silent in this block, so the control is
@@ -91,12 +91,12 @@ impl<U: ParamValue + Quantity + Send + Sync + 'static> Control<U> {
     ///
     /// If `frame` is not a frame of the block, or the control was declared on another node.
     #[must_use]
-    pub fn at<F: Float>(&self, inputs: &AudioInputs<'_, '_, F>, frame: usize) -> f64 {
+    pub fn value_at<F: Float>(&self, inputs: &AudioInputs<'_, '_, F>, frame: usize) -> f64 {
         if inputs.is_silent(self.port) {
             return self.value();
         }
         let offset = inputs.get(self.port).plane(0)[frame].into();
-        self.keep(self.offset.apply(self.cell.load().get(), offset))
+        self.clamped(self.offset.apply(self.cell.load().get(), offset))
     }
 
     /// The control input over the frames `frames` of the block as a signal a runner adds to the
@@ -124,7 +124,7 @@ impl<U: ParamValue + Quantity + Send + Sync + 'static> Control<U> {
     }
 
     /// `value` inside the range; NaN reads as the low end.
-    fn keep(&self, value: f64) -> f64 {
+    fn clamped(&self, value: f64) -> f64 {
         value.max(self.low).min(self.high)
     }
 }

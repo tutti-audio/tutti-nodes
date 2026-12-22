@@ -70,9 +70,9 @@ impl<F: Float, B: Band<F>> Aim<F, 3> for Voiced<B> {
 
     fn at(&self, inputs: &AudioInputs<'_, '_, F>, frame: usize) -> [f64; 3] {
         [
-            self.frequency.at(inputs, frame),
-            self.q.at(inputs, frame),
-            self.gain.at(inputs, frame),
+            self.frequency.value_at(inputs, frame),
+            self.q.value_at(inputs, frame),
+            self.gain.value_at(inputs, frame),
         ]
     }
 

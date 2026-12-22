@@ -196,9 +196,9 @@ impl<F: Float> Steer<F, 3> for RotatorSteer {
 
     fn at(&self, inputs: &AudioInputs<'_, '_, F>, frame: usize) -> [f64; 3] {
         [
-            self.azimuth.at(inputs, frame),
-            self.elevation.at(inputs, frame),
-            self.roll.at(inputs, frame),
+            self.azimuth.value_at(inputs, frame),
+            self.elevation.value_at(inputs, frame),
+            self.roll.value_at(inputs, frame),
         ]
     }
 

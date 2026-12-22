@@ -204,8 +204,8 @@ impl<F: Float> Processor<F> for StereoProcessor<F> {
             self.pending += 1;
             if self.pending == STRETCH {
                 self.pending = 0;
-                let time = self.time.at(&inputs, frame);
-                if self.aimed.moved([time]) {
+                let time = self.time.value_at(&inputs, frame);
+                if self.aimed.update([time]) {
                     self.follower = follower(time, self.step_rate);
                 }
                 // Both stretches are `STRETCH` long, so the read never refuses; it reads as neutral

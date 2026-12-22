@@ -272,14 +272,14 @@ impl<F: Float> Processor<F> for SweptDelayProcessor<F> {
                 self.rate.value(),
                 self.feedback.value(),
             ];
-            if self.aimed.moved(values) {
+            if self.aimed.update(values) {
                 self.delay.retarget(&aim(values));
             }
             self.delay.jump_to_target();
         }
         // The oscillator and the ramps run through the skipped frames before any cell is read, so a
         // woken node runs them on the values it had.
-        self.delay.advance(self.idle.skipped(first, frames));
+        self.delay.advance(self.idle.start_block(first, frames));
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -298,7 +298,7 @@ impl<F: Float> Processor<F> for SweptDelayProcessor<F> {
                         self.rate.value(),
                         self.feedback.value(),
                     ];
-                    if self.aimed.moved(values) {
+                    if self.aimed.update(values) {
                         self.delay.retarget(&aim(values));
                     }
                 }
@@ -316,7 +316,7 @@ impl<F: Float> Processor<F> for SweptDelayProcessor<F> {
         if quiet {
             self.idle.set_tail(self.delay.tail(Idle::FLOOR));
         }
-        if self.idle.rest_at(
+        if self.idle.rest_runner(
             quiet,
             frames,
             &mut self.delay,

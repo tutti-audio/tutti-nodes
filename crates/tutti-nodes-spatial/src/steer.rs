@@ -62,7 +62,7 @@ impl<S, const N: usize> Steered<S, N> {
         S: Steer<F, N>,
     {
         let values = self.steer.values();
-        if self.aimed.moved(values) {
+        if self.aimed.update(values) {
             self.steer.aim(values);
         }
         self.steer.jump();
@@ -87,7 +87,7 @@ impl<S, const N: usize> Steered<S, N> {
 impl<F: Float, S: Steer<F, N>, const N: usize> Processor<F> for Steered<S, N> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
-        // A node first called past graph frame 0. Asked before `skipped`, which counts the call.
+        // A node first called past graph frame 0. Asked before `start_block`, which counts the call.
         let adding = self.idle.is_first() && first.get() > 0;
         if adding {
             // The frames before the node was there ran on silent control inputs, at the cells'
@@ -97,7 +97,7 @@ impl<F: Float, S: Steer<F, N>, const N: usize> Processor<F> for Steered<S, N> {
         }
         // Before a cell is read: the dsp moves on by the frames skipped on the values it had, so a
         // write that woke the node starts its glide where a node called all along starts it.
-        self.steer.advance(self.idle.skipped(first, frames));
+        self.steer.advance(self.idle.start_block(first, frames));
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -111,7 +111,7 @@ impl<F: Float, S: Steer<F, N>, const N: usize> Processor<F> for Steered<S, N> {
                 let start = cell.range.start;
                 if cell.on_grid {
                     let values = self.steer.at(&inputs, start);
-                    if self.aimed.moved(values) {
+                    if self.aimed.update(values) {
                         self.steer.aim(values);
                     }
                 }

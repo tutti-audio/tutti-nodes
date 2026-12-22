@@ -150,16 +150,16 @@ impl<F: Float> Processor<F> for ShifterProcessor<F> {
         let adding = self.idle.is_first() && first.get() > 0;
         if adding {
             let value = self.shift.value();
-            if self.aimed.moved([value]) {
+            if self.aimed.update([value]) {
                 self.shifter.retarget(&aim(value));
             }
         }
         // The carrier runs through the skipped frames before the cell is read, so a woken node runs
         // them at the shift it had.
-        self.shifter.advance(self.idle.skipped(first, frames));
+        self.shifter.advance(self.idle.start_block(first, frames));
         // The last call reported, or this one is the first of a node added past frame 0: the
         // networks are clear.
-        let clear = self.idle.resumed();
+        let clear = self.idle.take_resumed();
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -170,7 +170,7 @@ impl<F: Float> Processor<F> for ShifterProcessor<F> {
             for cell in Grid::new(GRID).cells(first, frames) {
                 if cell.on_grid {
                     let value = self.shift.value();
-                    if self.aimed.moved([value]) {
+                    if self.aimed.update([value]) {
                         self.shifter.retarget(&aim(value));
                     }
                 }

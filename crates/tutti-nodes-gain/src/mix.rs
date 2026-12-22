@@ -159,7 +159,7 @@ impl<F: Float> Processor<F> for MixProcessor {
         // A node first called past frame 0 takes its cells at once.
         let adding = self.idle.is_first() && first.get() > 0;
         // A node reports only once its ramps have arrived, so the frames skipped move nothing.
-        self.idle.skipped(first, frames);
+        self.idle.start_block(first, frames);
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -181,14 +181,14 @@ impl<F: Float> Processor<F> for MixProcessor {
                         // The cell alone: a control input is read from the next point of the grid
                         // on, as a node called from frame 0 reads it.
                         let value = weight.value();
-                        if aimed.moved([value]) {
+                        if aimed.update([value]) {
                             ramp.retarget_in(value, Samples::new(GRID));
                         }
                         ramp.jump_to_target();
                     }
                     if cell.on_grid {
-                        let value = weight.at(&inputs, start);
-                        if aimed.moved([value]) {
+                        let value = weight.value_at(&inputs, start);
+                        if aimed.update([value]) {
                             ramp.retarget_in(value, Samples::new(GRID));
                         }
                     }

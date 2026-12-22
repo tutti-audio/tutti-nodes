@@ -148,7 +148,7 @@ impl<F: Float> Processor<F> for BrickwallProcessor<F> {
         let (first, frames) = (io.output_frame(), io.block_frames());
         // A node first called past frame 0 takes its cells at once.
         let adding = self.idle.is_first() && first.get() > 0;
-        let _ = self.idle.skipped(first, frames);
+        let _ = self.idle.start_block(first, frames);
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -158,7 +158,7 @@ impl<F: Float> Processor<F> for BrickwallProcessor<F> {
             for cell in Grid::new(GRID).cells(first, frames) {
                 if cell.on_grid || (adding && cell.range.start == 0) {
                     let values = [self.ceiling.value()];
-                    if self.aimed.moved(values) {
+                    if self.aimed.update(values) {
                         self.wall.retarget_clamped(&aim(values));
                     }
                 }

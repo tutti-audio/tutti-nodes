@@ -168,8 +168,8 @@ impl<F: Float, W: Tone> Processor<F> for PitchedProcessor<W> {
                 }
             } else {
                 for (frame, sample) in samples.iter_mut().enumerate() {
-                    let hz = self.frequency.at(&inputs, frame);
-                    let gain = self.amplitude.at(&inputs, frame);
+                    let hz = self.frequency.value_at(&inputs, frame);
+                    let gain = self.amplitude.value_at(&inputs, frame);
                     let step = dsp::OscillatorStep::<F>::new(Hz::new(hz), self.rate);
                     *sample = self.wave.tick(step) * F::from_design(gain);
                 }

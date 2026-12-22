@@ -179,7 +179,7 @@ impl<F: Float> Processor<F> for WaveshaperProcessor<F> {
             let times = self.stage.times();
             let high = frames.get() * times;
             for (frame, slot) in self.drives[..high].chunks_exact_mut(times).enumerate() {
-                slot.fill(F::from_design(self.drive.at(&inputs, frame)));
+                slot.fill(F::from_design(self.drive.value_at(&inputs, frame)));
             }
             let (shaper, drives) = (&mut self.shaper, &self.drives[..high]);
             self.stage

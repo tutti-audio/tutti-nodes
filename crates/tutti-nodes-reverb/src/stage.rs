@@ -74,7 +74,7 @@ pub(crate) fn read<F: Float, U: ParamValue + Quantity + Send + Sync + 'static>(
 ) -> f64 {
     reading.map_or_else(
         || control.value(),
-        |(inputs, frame)| control.at(inputs, frame),
+        |(inputs, frame)| control.value_at(inputs, frame),
     )
 }
 
@@ -216,7 +216,7 @@ impl<F: Float> Stage<F> {
         let time = read(&self.pre_delay, reading);
         let width = self.width.as_ref().map_or(1.0, |w| read(w, reading));
         let gain = read(&self.wet, reading);
-        if self.aimed.moved([time, width, gain]) {
+        if self.aimed.update([time, width, gain]) {
             self.pre.retarget(&Self::pre_controls(time), None);
             self.width_ramp.retarget_in(width, Samples::new(GRID));
             self.wet_ramp
@@ -351,9 +351,9 @@ impl<F: Float, E: Engine<F>> Reverb<F, E> {
 impl<F: Float, E: Engine<F> + 'static> Processor<F> for Reverb<F, E> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
-        // A node first called past graph frame 0. Asked before `skipped`, which counts the call.
+        // A node first called past graph frame 0. Asked before `start_block`, which counts the call.
         let adding = self.idle.is_first() && first.get() > 0;
-        let skipped = self.idle.skipped(first, frames);
+        let skipped = self.idle.start_block(first, frames);
         let (engine, stage) = &mut self.parts;
         if adding {
             // The frames before the node was there ran on silent control inputs, at the cells'
@@ -396,7 +396,7 @@ impl<F: Float, E: Engine<F> + 'static> Processor<F> for Reverb<F, E> {
             self.idle.set_tail(tail);
             fades = tail != Tail::Unbounded;
         }
-        if self.idle.rest_at(
+        if self.idle.rest_runner(
             quiet && fades,
             frames,
             &mut self.parts,

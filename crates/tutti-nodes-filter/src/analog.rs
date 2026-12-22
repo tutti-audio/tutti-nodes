@@ -77,9 +77,9 @@ impl<F: Float, C: Circuit<F>> Aim<F, 3> for Voiced<C> {
 
     fn at(&self, inputs: &AudioInputs<'_, '_, F>, frame: usize) -> [f64; 3] {
         [
-            self.cutoff.at(inputs, frame),
-            self.resonance.at(inputs, frame),
-            self.drive.at(inputs, frame),
+            self.cutoff.value_at(inputs, frame),
+            self.resonance.value_at(inputs, frame),
+            self.drive.value_at(inputs, frame),
         ]
     }
 

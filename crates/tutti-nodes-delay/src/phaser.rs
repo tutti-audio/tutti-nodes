@@ -239,14 +239,14 @@ impl<F: Float> Processor<F> for PhaserProcessor<F> {
         let adding = self.idle.is_first() && first.get() > 0;
         if adding {
             let values = [self.rate.value(), self.depth.value(), self.feedback.value()];
-            if self.aimed.moved(values) {
+            if self.aimed.update(values) {
                 self.phaser.retarget(&aim(values));
             }
             self.phaser.jump_to_target();
         }
         // The oscillator and the ramps run through the skipped frames before any cell is read, so a
         // woken node runs them on the values it had.
-        self.phaser.advance(self.idle.skipped(first, frames));
+        self.phaser.advance(self.idle.start_block(first, frames));
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -260,11 +260,11 @@ impl<F: Float> Processor<F> for PhaserProcessor<F> {
                 let start = cell.range.start;
                 if cell.on_grid {
                     let values = [
-                        self.rate.at(&inputs, start),
-                        self.depth.at(&inputs, start),
-                        self.feedback.at(&inputs, start),
+                        self.rate.value_at(&inputs, start),
+                        self.depth.value_at(&inputs, start),
+                        self.feedback.value_at(&inputs, start),
                     ];
-                    if self.aimed.moved(values) {
+                    if self.aimed.update(values) {
                         self.phaser.retarget(&aim(values));
                     }
                 }
@@ -280,7 +280,7 @@ impl<F: Float> Processor<F> for PhaserProcessor<F> {
             let cells = [self.rate.value(), self.depth.value(), self.feedback.value()];
             self.idle.await_ramp(self.aimed != Aimed::new(cells));
         }
-        if self.idle.rest_at(
+        if self.idle.rest_runner(
             quiet,
             frames,
             &mut self.phaser,

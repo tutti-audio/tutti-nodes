@@ -233,7 +233,7 @@ impl<F: Float> Processor<F> for VibratoProcessor<F> {
         let adding = self.idle.is_first() && first.get() > 0;
         if adding {
             let values = [self.centre.value(), self.swing.value(), self.rate.value()];
-            if self.aimed.moved(values) {
+            if self.aimed.update(values) {
                 let (at, swung, speed) = controls(values);
                 self.delay.retarget(at, swung, speed);
             }
@@ -241,7 +241,7 @@ impl<F: Float> Processor<F> for VibratoProcessor<F> {
         }
         // The oscillator and the ramps run through the skipped frames before any cell is read, so a
         // woken node runs them on the values it had.
-        self.delay.advance(self.idle.skipped(first, frames));
+        self.delay.advance(self.idle.start_block(first, frames));
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -254,7 +254,7 @@ impl<F: Float> Processor<F> for VibratoProcessor<F> {
             for cell in Grid::new(GRID).cells(first, frames) {
                 if cell.on_grid {
                     let values = [self.centre.value(), self.swing.value(), self.rate.value()];
-                    if self.aimed.moved(values) {
+                    if self.aimed.update(values) {
                         let (at, swung, speed) = controls(values);
                         self.delay.retarget(at, swung, speed);
                     }
@@ -272,7 +272,7 @@ impl<F: Float> Processor<F> for VibratoProcessor<F> {
         if quiet {
             self.idle.set_tail(self.delay.tail(Idle::FLOOR));
         }
-        if self.idle.rest_at(
+        if self.idle.rest_runner(
             quiet,
             frames,
             &mut self.delay,

@@ -170,11 +170,11 @@ impl<F: Float> Processor<F> for BitCrusherProcessor<F> {
         let (first, frames) = (io.output_frame(), io.block_frames());
         // A node first called past frame 0 takes its cells at once.
         let adding = self.idle.is_first() && first.get() > 0;
-        let skipped = self.idle.skipped(first, frames);
+        let skipped = self.idle.start_block(first, frames);
         if adding {
             // The frames before a first call count at the hold the node takes there.
             let values = [self.bits.value(), self.hold.value()];
-            if self.aimed.moved(values) {
+            if self.aimed.update(values) {
                 self.crusher.retarget(&aim(values));
             }
         }
@@ -191,8 +191,11 @@ impl<F: Float> Processor<F> for BitCrusherProcessor<F> {
             for cell in Grid::new(GRID).cells(first, frames) {
                 let start = cell.range.start;
                 if cell.on_grid {
-                    let values = [self.bits.at(&inputs, start), self.hold.at(&inputs, start)];
-                    if self.aimed.moved(values) {
+                    let values = [
+                        self.bits.value_at(&inputs, start),
+                        self.hold.value_at(&inputs, start),
+                    ];
+                    if self.aimed.update(values) {
                         self.crusher.retarget(&aim(values));
                     }
                 }

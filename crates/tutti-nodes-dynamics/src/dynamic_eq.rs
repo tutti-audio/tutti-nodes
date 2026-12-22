@@ -273,7 +273,7 @@ impl<F: Float> Processor<F> for DynamicEqProcessor<F> {
         let (first, frames) = (io.output_frame(), io.block_frames());
         // A node first called past frame 0 takes its cells at once.
         let adding = self.idle.is_first() && first.get() > 0;
-        self.eq.advance(self.idle.skipped(first, frames));
+        self.eq.advance(self.idle.start_block(first, frames));
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -296,15 +296,15 @@ impl<F: Float> Processor<F> for DynamicEqProcessor<F> {
                         self.centre.value(),
                         self.quality.value(),
                         self.threshold.value(),
-                        self.ratio.at(&inputs, start),
+                        self.ratio.value_at(&inputs, start),
                         self.attack.value(),
                         self.release.value(),
                         self.range.value(),
                     ];
-                    if self.aimed.moved(values) {
+                    if self.aimed.update(values) {
                         self.eq.retarget_clamped(&aim(values, self.mode));
                         // The band ramps to the new values, and can rest elsewhere.
-                        self.idle.moved();
+                        self.idle.end_report();
                     }
                     if at_once {
                         self.eq.jump_to_target();
@@ -338,7 +338,7 @@ impl<F: Float> Processor<F> for DynamicEqProcessor<F> {
             };
             self.idle.set_tail(tail);
         }
-        if self.idle.rest_at(
+        if self.idle.rest_runner(
             quiet,
             frames,
             &mut self.eq,

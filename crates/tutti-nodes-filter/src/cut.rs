@@ -153,7 +153,7 @@ impl<F: Float> Aim<F, 1> for CutAim {
     }
 
     fn at(&self, inputs: &AudioInputs<'_, '_, F>, frame: usize) -> [f64; 1] {
-        [self.cutoff.at(inputs, frame)]
+        [self.cutoff.value_at(inputs, frame)]
     }
 
     fn values(&self) -> [f64; 1] {

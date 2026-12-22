@@ -167,7 +167,7 @@ impl<F: Float, A: Aim<F, N>, const N: usize> Processor<F> for Runner<F, A, N> {
         let (first, frames) = (io.output_frame(), io.block_frames());
         // A node first called past frame 0 takes its cells at once.
         let adding = self.idle.is_first() && first.get() > 0;
-        let skipped = self.idle.skipped(first, frames);
+        let skipped = self.idle.start_block(first, frames);
         if adding {
             // The cells alone: a control input is read from the next point of the grid on.
             let cells = self.aim.values();
@@ -187,7 +187,7 @@ impl<F: Float, A: Aim<F, N>, const N: usize> Processor<F> for Runner<F, A, N> {
                 let start = cell.range.start;
                 if cell.on_grid {
                     let values = self.aim.at(&inputs, start);
-                    if self.aimed.moved(values) {
+                    if self.aimed.update(values) {
                         self.engine.retarget(self.aim.design(values, self.rate));
                     }
                 }
@@ -200,7 +200,7 @@ impl<F: Float, A: Aim<F, N>, const N: usize> Processor<F> for Runner<F, A, N> {
         if quiet {
             self.idle.set_tail(self.engine.tail());
         }
-        if self.idle.rest_at(
+        if self.idle.rest_runner(
             quiet,
             frames,
             &mut self.engine,

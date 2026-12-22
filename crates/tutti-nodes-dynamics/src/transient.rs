@@ -181,7 +181,7 @@ impl<F: Float> Processor<F> for TransientProcessor<F> {
         let (first, frames) = (io.output_frame(), io.block_frames());
         // A node first called past frame 0 takes its cells at once.
         let adding = self.idle.is_first() && first.get() > 0;
-        self.shaper.advance(self.idle.skipped(first, frames));
+        self.shaper.advance(self.idle.start_block(first, frames));
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -195,7 +195,7 @@ impl<F: Float> Processor<F> for TransientProcessor<F> {
                 let at_once = adding && start == 0;
                 if cell.on_grid || at_once {
                     let values = [self.attack.value(), self.sustain.value()];
-                    if self.aimed.moved(values) {
+                    if self.aimed.update(values) {
                         self.shaper.retarget_clamped(&aim(values));
                     }
                     if at_once {
@@ -220,7 +220,7 @@ impl<F: Float> Processor<F> for TransientProcessor<F> {
         // Cleared once: `advance` moves the amounts of a cleared shaper on.
         if self
             .idle
-            .rest_at(quiet, frames, &mut self.shaper, |_| false, Runner::reset)
+            .rest_runner(quiet, frames, &mut self.shaper, |_| false, Runner::reset)
         {
             io.report_idle();
         }

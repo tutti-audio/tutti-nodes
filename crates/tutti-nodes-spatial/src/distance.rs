@@ -145,7 +145,7 @@ impl<F: Float> Steer<F, 1> for DistanceSteer<F> {
     }
 
     fn at(&self, inputs: &AudioInputs<'_, '_, F>, frame: usize) -> [f64; 1] {
-        [self.distance.at(inputs, frame)]
+        [self.distance.value_at(inputs, frame)]
     }
 
     fn values(&self) -> [f64; 1] {
