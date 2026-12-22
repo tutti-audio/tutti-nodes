@@ -2,7 +2,7 @@
 
 use crate::{GRID, nyquist};
 use tutti_buffers::{ChannelMap, Float};
-use tutti_dsp_interpolation::{Modulation, Offset};
+use tutti_dsp_interpolation::Offset;
 use tutti_dsp_modulator as dsp;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
@@ -46,11 +46,12 @@ pub struct FrequencyShifterControls {
 ///
 /// # Controls
 ///
-/// The carrier is aimed at every frame that is a multiple of [`GRID`], counted from frame 0 of the
-/// graph's outputs, at the value the shift has at that frame, so the output is the same bits
-/// whatever the renderer's block length. A change of shift, through zero too, bends the carrier's
-/// phase slope and never jumps it. The dsp takes the shift once per call and no signal per frame, so
-/// a shift control input is read at the grid and not at every frame.
+/// The carrier is aimed at the shift cell at every frame that is a multiple of [`GRID`], counted
+/// from frame 0 of the graph's outputs, and the control input moves it at every frame: each frame of
+/// the input is added to the cell's value, and the sum clamped, for that frame's step of the carrier
+/// (`FrequencyShifterSignals`), so a source at audio rate modulates the shift. A frame that is not
+/// finite moves nothing. A change of shift, through zero too, bends the carrier's phase slope and
+/// never jumps it. The output is the same bits whatever the renderer's block length.
 ///
 /// # Latency, tail and idle
 ///
@@ -164,18 +165,14 @@ impl<F: Float> Processor<F> for ShifterProcessor<F> {
                     self.aimed = Aimed::new([rest]);
                 }
                 if cell.on_grid {
-                    let value = self.shift.at(&inputs, start);
+                    let value = self.shift.value();
                     if self.aimed.moved([value]) {
                         self.shifter.retarget(&aim(value));
                     }
                 }
                 let range = cell.range;
+                let shift = self.shift.modulation(&inputs, range.clone());
                 run_range(&input, &mut output, range.clone(), |block| {
-                    let zeros = [F::ZERO; GRID];
-                    let shift = Modulation {
-                        law: Offset::Linear,
-                        frames: &zeros,
-                    };
                     self.shifter
                         .process(dsp::FrequencyShifterSignals { shift }, block)
                 });

@@ -1,13 +1,9 @@
 //! The auto-pan: the equal-power gains at stated positions, the controls and their ranges, and the
 //! checks every node passes.
 
-use crate::support::{
-    channel, near, played, played_unwired, same_after, same_bits, script, through_runner,
-};
-use std::f64::consts::FRAC_1_SQRT_2;
-use tutti_buffers::{ChannelCount, ChannelMap, Float, MaxBlock};
-use tutti_dsp_interpolation::{Modulation, Offset};
-use tutti_dsp_modulator as dsp;
+use crate::support::{channel, near, played, played_unwired, same_after, same_bits, script};
+use std::f64::consts::{FRAC_1_SQRT_2, TAU};
+use tutti_buffers::{ChannelMap, Float, MaxBlock};
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{
     Instance, Shape, Source, Step, f32_agrees_with_f64, idle_is_honest,
@@ -138,10 +134,8 @@ fn modulated(rate: f64, depth_value: f64, controls: &[(usize, Source)]) -> Vec<f
 
 #[test]
 fn each_control_input_gives_the_output_of_the_cell_at_the_moved_value() {
-    // The depth ramps for a grid step from the cell's value to the moved one; after it the stream
-    // is that of the cell at the moved value. Each block lists two planes, so the first 16 frames
-    // of each block's left plane are the ones to skip: compare channel 0 from frame 16 and channel 1
-    // likewise.
+    // The rate adds octaves and the depth adds to the depth, from the first frame: an input is not
+    // ramped.
     let cases: [(&str, usize, Source, [f64; 2]); 2] = [
         ("rate", 0, Source::Constant(1.0), [10.0, 0.5]),
         ("depth", 1, Source::Constant(0.25), [5.0, 0.75]),
@@ -153,7 +147,7 @@ fn each_control_input_gives_the_output_of_the_cell_at_the_moved_value() {
             same_after(
                 &channel(&by_input, 480, 2, c),
                 &channel(&by_cell, 480, 2, c),
-                16,
+                0,
                 1e-9,
                 name,
             );
@@ -162,16 +156,15 @@ fn each_control_input_gives_the_output_of_the_cell_at_the_moved_value() {
 }
 
 #[test]
-fn a_nan_or_infinite_control_input_moves_nothing() {
+fn zero_and_non_finite_control_inputs_give_the_bits_of_the_cell_alone() {
     let plain = modulated(5.0, 0.5, &[]);
-    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+    for value in [0.0, -0.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         for input in 0..2 {
-            let bent = modulated(5.0, 0.5, &[(input, Source::Constant(bad))]);
-            same_bits(&plain, &bent, &format!("{bad} on input {input}"));
+            let wired = modulated(5.0, 0.5, &[(input, Source::Constant(value))]);
+            same_bits(&plain, &wired, &format!("{value} on input {input}"));
         }
     }
 }
-
 #[test]
 fn a_depth_written_to_the_cell_reaches_its_value_in_one_grid_step() {
     // A rate of 0 parks the wave at its zero, the centre. Before frame 64 (a grid point) the cells
@@ -204,55 +197,75 @@ fn a_depth_written_to_the_cell_reaches_its_value_in_one_grid_step() {
 }
 
 #[test]
-fn the_auto_pan_is_aimed_at_the_frames_that_are_multiples_of_16_at_the_value_of_the_first_frame() {
-    // The rate input steps from 0 to +1 octave at frame 40, inside the stretch 32..48 whose first
-    // frame still reads 0: the rate doubles at frame 48.
-    let signal = Source::Noise(0.5);
-    let step = Step::new(128, signal, Source::Silence).with_control(0, Source::Step(40));
-    let (node, _) = pan::<f64>(RATE_HZ, 0.5);
-    let got = played_unwired(node, SHAPE, &[step]);
+fn the_auto_pan_takes_a_cell_written_between_grid_points_at_the_next_one() {
+    // A rate of 0 parks the wave at its zero, where the position is the centre for any depth, so the
+    // rate is written: from 0 to 3 kHz (16 frames a cycle) at frame 40, inside the stretch 32..48.
+    // The wave starts at frame 48 and is at its crest 4 frames on.
+    let (node, controls) = pan::<f64>(0.0, 1.0);
+    let instance = Instance::new(node).with_tweak_at(40, move || {
+        controls.rate.store(Hz::new(3_000.0));
+    });
+    let out = played(
+        instance,
+        SHAPE,
+        &script(1, 128, Source::Constant(1.0), Source::Silence),
+    );
+    let right = channel(&out, 128, 2, 1);
+    near(right[48], FRAC_1_SQRT_2, 1e-9, "the start of the wave");
+    near(right[52], 1.0, 1e-9, "the crest");
+}
 
-    let aim = |rate| dsp::AutoPanControls {
-        rate: Hz::new(rate),
-        depth: depth(0.5),
-    };
-    let mut bare = dsp::AutoPan::new(
-        SampleRate::HZ_48000,
-        LfoWave::Sine,
-        &aim(RATE_HZ),
-        Samples::new(16),
-    );
-    let want = through_runner(
-        ChannelCount::STEREO,
-        signal,
-        128,
-        &[0..48, 48..128],
-        |i, block| {
-            if i == 1 {
-                bare.retarget(&aim(2.0 * RATE_HZ));
-            }
-            let zeros = [0.0; 128];
-            let rate = Modulation {
-                law: Offset::Octaves,
-                frames: &zeros,
-            };
-            let depth = Modulation {
-                law: Offset::Linear,
-                frames: &zeros,
-            };
-            bare.process(dsp::AutoPanSignals { rate, depth }, block)
-                .unwrap();
-        },
-    );
-    for (c, stream) in want.iter().enumerate() {
-        same_bits(
-            &channel(&got, 128, 2, c),
-            stream,
-            "the auto-pan against the dsp aimed at 48",
-        );
+/// The left and right gains of a position `p` under the equal-power law.
+fn law(p: f64) -> [f64; 2] {
+    let theta = std::f64::consts::FRAC_PI_4 * (1.0 + p);
+    [theta.cos(), theta.sin()]
+}
+
+#[test]
+fn a_sine_on_the_rate_input_and_on_the_depth_input_moves_the_position_frame_by_frame() {
+    // A cell of 100 Hz and a depth of 0.5. The step of frame k is 100 * 2^sin(2 pi k / 100) Hz, and
+    // the depth of frame n is `0.5 + sin(2 pi n / 20)` clamped into -1..=1.
+    let (node, _) = pan::<f64>(RATE_HZ, 0.5);
+    let step = Step::new(512, Source::Constant(1.0), Source::Silence)
+        .with_control(0, Source::Sine(0.01))
+        .with_control(1, Source::Sine(0.05));
+    let out = played_unwired(node, SHAPE, &[step]);
+    let sides = [channel(&out, 512, 2, 0), channel(&out, 512, 2, 1)];
+    let mut cycles = 0.0;
+    for n in 0..512 {
+        let d = (0.5 + (TAU * 0.05 * n as f64).sin()).clamp(-1.0, 1.0);
+        let want = law(d * (TAU * cycles).sin());
+        for (side, want) in sides.iter().zip(want) {
+            near(side[n], want, 1e-6, &format!("frame {n}"));
+        }
+        cycles += RATE_HZ * (TAU * 0.01 * n as f64).sin().exp2() / 48_000.0;
     }
 }
 
+#[test]
+fn a_depth_written_under_a_wired_depth_input_still_ramps() {
+    // The wave at its crest has the position equal to the depth. A rate of 0 parks it at its zero,
+    // so the wave is run to its crest first: at 3 kHz, frame 68 is a crest. The cell goes from 0 to
+    // 0.5 before frame 64, in a line over 16 frames, under +0.5 on the input.
+    let (node, controls) = pan::<f64>(3_000.0, 0.0);
+    let instance = Instance::new(node).with_tweak_at(64, move || {
+        controls.depth.store(depth(0.5));
+    });
+    let step = Step::new(16, Source::Constant(1.0), Source::Silence)
+        .with_control(1, Source::Constant(0.5));
+    let out = played(instance, SHAPE, &vec![step; 8]);
+    let right: Vec<f64> = out
+        .chunks(32)
+        .flat_map(|block| block[16..].to_vec())
+        .collect();
+    near(right[52], law(0.5)[1], 1e-9, "a crest before the write");
+    assert!(
+        right[68] > law(0.5)[1] && right[68] < 1.0,
+        "a crest inside the ramp {}",
+        right[68]
+    );
+    near(right[84], 1.0, 1e-9, "a crest after the ramp");
+}
 #[test]
 fn the_ports_are_the_stereo_signal_then_the_rate_input_then_the_depth_input_then_the_output() {
     let (mut node, _) = AutoPan::<f32>::new(LfoWave::Sine, Hz::new(1.0), depth(1.0));
@@ -352,5 +365,79 @@ fn the_two_widths_play_the_same_auto_pan_stream() {
         SHAPE,
         RenderConfig::default(),
         WIDTH_BOUND,
+    );
+}
+
+#[test]
+fn a_modulated_output_is_the_same_bits_whatever_the_blocks_are_cut_at() {
+    // Noise on the signal and the control inputs, a new value every frame, and a write of a cell
+    // between two points of the grid. 8704 frames are a whole number of blocks of 1, 17, 64 and
+    // 512.
+    const FRAMES: usize = 8_704;
+    let play = |block: usize| {
+        let (node, controls) = pan::<f64>(RATE_HZ, 0.5);
+        let instance = Instance::new(node).with_tweak_at(3_001, move || {
+            controls.depth.store(depth(-0.75));
+        });
+        let step = Step::new(block, Source::Noise(0.5), Source::Silence)
+            .with_control(0, Source::Noise(1.0))
+            .with_control(1, Source::Noise(0.5));
+        played(instance, SHAPE, &vec![step; FRAMES / block])
+    };
+    // The output lists the two planes of each call, and the write splits the block it falls in
+    // into two calls.
+    let planes = |out: Vec<f64>, block: usize| -> [Vec<f64>; 2] {
+        let mut planes = [Vec::new(), Vec::new()];
+        let mut at = 0;
+        for start in (0..FRAMES).step_by(block) {
+            let end = start + block;
+            let split = if (start + 1..end).contains(&3_001) {
+                3_001
+            } else {
+                end
+            };
+            for length in [split - start, end - split] {
+                for plane in &mut planes {
+                    plane.extend_from_slice(&out[at..at + length]);
+                    at += length;
+                }
+            }
+        }
+        planes
+    };
+    let whole = planes(play(64), 64);
+    for block in [1, 17, 512] {
+        for (plane, (a, b)) in whole.iter().zip(planes(play(block), block)).enumerate() {
+            same_bits(a, &b, &format!("block {block}, plane {plane}"));
+        }
+    }
+}
+
+#[test]
+fn honouring_the_idle_reports_gives_the_same_bits_with_audio_rate_control_inputs() {
+    let step = |signal, control: Source| {
+        Step::new(64, signal, Source::Silence)
+            .with_control(0, control)
+            .with_control(1, control)
+    };
+    let mut script = Vec::new();
+    for control in [Source::Noise(0.5), Source::Sine(0.01), Source::Silence] {
+        script.extend(vec![step(Source::Noise(0.5), control); 3]);
+        script.extend(vec![step(Source::Silence, control); 2]);
+        script.extend(vec![step(Source::Silence, Source::Silence); 400]);
+    }
+    let summary = idle_is_honest(
+        || {
+            let (node, _) = pan::<f32>(RATE_HZ, 0.5);
+            Instance::new(node)
+        },
+        SHAPE,
+        RenderConfig::default(),
+        &script,
+    );
+    assert!(
+        summary.skipped > 600,
+        "skipped in {} blocks",
+        summary.skipped
     );
 }

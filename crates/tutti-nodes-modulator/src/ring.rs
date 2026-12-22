@@ -3,7 +3,7 @@
 use crate::{GRID, nyquist};
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
-use tutti_dsp_interpolation::{Modulation, Offset};
+use tutti_dsp_interpolation::Offset;
 use tutti_dsp_modulator as dsp;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
@@ -44,12 +44,13 @@ pub struct RingModulatorControls {
 ///
 /// # Controls
 ///
-/// The carrier is aimed at every frame that is a multiple of [`GRID`], counted from frame 0 of the
-/// graph's outputs, at the value the frequency has at that frame, so the output is the same bits
-/// whatever the renderer's block length. A change of frequency bends the carrier's phase slope and
-/// never jumps it. The dsp takes the frequency once per call and no signal per frame, so a
-/// frequency control input is read at the grid and not at every frame: audio-rate frequency
-/// modulation of the carrier is not played.
+/// The carrier is aimed at the frequency cell at every frame that is a multiple of [`GRID`],
+/// counted from frame 0 of the graph's outputs, and the control input moves it at every frame: each
+/// frame of the input is added to the cell's value by its law, and the sum clamped, for that frame's
+/// step of the carrier (`RingModulatorSignals`), so a source at audio rate modulates the carrier's
+/// frequency. A frame that is not finite moves nothing. A change of frequency, from the cell or
+/// the input, bends the carrier's phase slope and never jumps it. The output is the same bits
+/// whatever the renderer's block length.
 ///
 /// # Latency, tail and idle
 ///
@@ -166,18 +167,14 @@ impl<F: Float> Processor<F> for RingProcessor {
                     self.aimed = Aimed::new([rest]);
                 }
                 if cell.on_grid {
-                    let value = self.frequency.at(&inputs, start);
+                    let value = self.frequency.value();
                     if self.aimed.moved([value]) {
                         self.ring.retarget(&aim(value));
                     }
                 }
                 let range = cell.range;
+                let frequency = self.frequency.modulation(&inputs, range.clone());
                 run_range(&input, &mut output, range.clone(), |block| {
-                    let zeros = [F::ZERO; GRID];
-                    let frequency = Modulation {
-                        law: Offset::Octaves,
-                        frames: &zeros,
-                    };
                     self.ring
                         .process(dsp::RingModulatorSignals { frequency }, block)
                 });

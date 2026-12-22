@@ -12,8 +12,9 @@ pub use shifter::{FrequencyShifter, FrequencyShifterControls};
 pub use tremolo::{Tremolo, TremoloControls};
 pub use tutti_dsp_oscillator::LfoWave;
 
-/// The step of the control grid of every modulator, in frames: a node reads its controls at every
-/// frame that is a multiple of it, counted from frame 0 of the graph's outputs.
+/// The step of the control grid of every modulator, in frames: a node aims its effect at its cells
+/// at every frame that is a multiple of it, counted from frame 0 of the graph's outputs. A control
+/// input is added at every frame.
 pub const GRID: usize = 16;
 
 use tutti_units::{Hz, SampleRate};

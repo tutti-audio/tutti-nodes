@@ -1,12 +1,9 @@
 //! The ring modulator: the sum and difference frequencies of two sines at stated amplitudes, the
 //! carrier of a stated frequency, the controls and their ranges, and the checks every node passes.
 
-use crate::support::{
-    channel, near, played, played_unwired, same_after, same_bits, script, through_runner, tone,
-};
-use tutti_buffers::{ChannelCount, ChannelMap, Float, MaxBlock};
-use tutti_dsp_interpolation::{Modulation, Offset};
-use tutti_dsp_modulator as dsp;
+use crate::support::{channel, near, played, played_unwired, same_after, same_bits, script, tone};
+use std::f64::consts::TAU;
+use tutti_buffers::{ChannelMap, Float, MaxBlock};
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{
     Instance, Shape, Source, Step, f32_agrees_with_f64, idle_is_honest,
@@ -103,14 +100,13 @@ fn a_frequency_input_of_plus_one_octave_gives_the_output_of_the_cell_at_twice_th
 }
 
 #[test]
-fn a_nan_or_infinite_control_input_moves_nothing() {
+fn zero_and_non_finite_control_inputs_give_the_bits_of_the_cell_alone() {
     let plain = modulated(1_000.0, &[]);
-    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-        let bent = modulated(1_000.0, &[(0, Source::Constant(bad))]);
-        same_bits(&plain, &bent, &format!("{bad}"));
+    for value in [0.0, -0.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let wired = modulated(1_000.0, &[(0, Source::Constant(value))]);
+        same_bits(&plain, &wired, &format!("{value}"));
     }
 }
-
 #[test]
 fn a_frequency_written_to_the_cell_moves_the_carrier_from_the_next_block() {
     // A carrier at 0 Hz holds its phase at 0 and the output is 0. Written to 12 kHz before the block
@@ -134,43 +130,40 @@ fn a_frequency_written_to_the_cell_moves_the_carrier_from_the_next_block() {
 }
 
 #[test]
-fn the_carrier_is_aimed_at_the_frames_that_are_multiples_of_16_at_the_value_of_the_first_frame() {
-    // The frequency input steps from 0 to +1 octave at frame 40, inside the stretch 32..48 whose
-    // first frame still reads 0: the carrier doubles at frame 48.
-    let signal = Source::Noise(0.5);
-    let step = Step::new(128, signal, Source::Silence).with_control(0, Source::Step(40));
-    let (node, _) = ring::<f64>(1_000.0);
-    let got = played_unwired(node, SHAPE, &[step]);
-
-    let aim = |frequency| dsp::RingModulatorControls {
-        frequency: Hz::new(frequency),
-    };
-    let mut bare = dsp::RingModulator::new(ChannelCount::MONO, SampleRate::HZ_48000, &aim(1_000.0));
-    let want = through_runner(
-        ChannelCount::MONO,
-        signal,
-        128,
-        &[0..48, 48..128],
-        |i, block| {
-            if i == 1 {
-                bare.retarget(&aim(2_000.0));
-            }
-            let zeros = [0.0; 128];
-            let frequency = Modulation {
-                law: Offset::Octaves,
-                frames: &zeros,
-            };
-            bare.process(dsp::RingModulatorSignals { frequency }, block)
-                .unwrap();
-        },
+fn the_carrier_takes_a_cell_written_between_grid_points_at_the_next_one() {
+    // A carrier at 0 Hz holds its phase at 0. Written to 12 kHz at frame 40, inside the stretch
+    // 32..48, it runs from phase 0 at frame 48: 0, 1, 0, -1.
+    let (node, controls) = ring::<f64>(0.0);
+    let instance = Instance::new(node).with_tweak_at(40, move || {
+        controls.frequency.store(Hz::new(12_000.0));
+    });
+    let out = played(
+        instance,
+        SHAPE,
+        &script(1, 128, Source::Constant(1.0), Source::Silence),
     );
-    same_bits(
-        &got,
-        &want[0],
-        "the ring modulator against the dsp aimed at 48",
-    );
+    for gain in &out[..=48] {
+        near(*gain, 0.0, 1e-12, "before the grid point");
+    }
+    near(out[49], 1.0, 1e-9, "a quarter turn on");
+    near(out[51], -1.0, 1e-9, "three quarters on");
 }
 
+#[test]
+fn a_sine_on_the_frequency_input_moves_the_carrier_frame_by_frame() {
+    // A carrier at 1 kHz and a sine of +-1 octave at 100 frames a cycle: the step of frame k is
+    // 1000 * 2^sin(2 pi k / 100) Hz, and the carrier at frame n is the sine of the sum of the steps
+    // of the frames before it.
+    let (node, _) = ring::<f64>(1_000.0);
+    let step =
+        Step::new(64, Source::Constant(1.0), Source::Silence).with_control(0, Source::Sine(0.01));
+    let out = played_unwired(node, SHAPE, &vec![step; 32]);
+    let mut cycles = 0.0;
+    for (n, y) in out.iter().enumerate() {
+        near(*y, (TAU * cycles).sin(), 1e-6, &format!("frame {n}"));
+        cycles += 1_000.0 * (TAU * 0.01 * n as f64).sin().exp2() / 48_000.0;
+    }
+}
 #[test]
 fn the_ports_are_the_signal_then_the_frequency_input_then_the_output() {
     let (mut node, _) = RingModulator::<f32>::new(ChannelMap::STEREO, Hz::new(440.0));
@@ -277,5 +270,52 @@ fn the_two_widths_play_the_same_ring_modulator_stream() {
         SHAPE,
         RenderConfig::default(),
         WIDTH_BOUND,
+    );
+}
+
+#[test]
+fn a_modulated_output_is_the_same_bits_whatever_the_blocks_are_cut_at() {
+    // Noise on the signal and the control inputs, a new value every frame, and a write of a cell
+    // between two points of the grid. 8704 frames are a whole number of blocks of 1, 17, 64 and
+    // 512.
+    const FRAMES: usize = 8_704;
+    let play = |block: usize| {
+        let (node, controls) = ring::<f64>(1_000.0);
+        let instance = Instance::new(node).with_tweak_at(3_001, move || {
+            controls.frequency.store(Hz::new(1_500.0));
+        });
+        let step = Step::new(block, Source::Noise(0.5), Source::Silence)
+            .with_control(0, Source::Noise(0.5));
+        played(instance, SHAPE, &vec![step; FRAMES / block])
+    };
+    let whole = play(64);
+    for block in [1, 17, 512] {
+        same_bits(&whole, &play(block), &format!("block {block}"));
+    }
+}
+
+#[test]
+fn honouring_the_idle_reports_gives_the_same_bits_with_audio_rate_control_inputs() {
+    let step =
+        |signal, control: Source| Step::new(64, signal, Source::Silence).with_control(0, control);
+    let mut script = Vec::new();
+    for control in [Source::Noise(0.5), Source::Sine(0.01), Source::Silence] {
+        script.extend(vec![step(Source::Noise(0.5), control); 3]);
+        script.extend(vec![step(Source::Silence, control); 2]);
+        script.extend(vec![step(Source::Silence, Source::Silence); 400]);
+    }
+    let summary = idle_is_honest(
+        || {
+            let (node, _) = ring::<f32>(440.0);
+            Instance::new(node)
+        },
+        SHAPE,
+        RenderConfig::default(),
+        &script,
+    );
+    assert!(
+        summary.skipped > 600,
+        "skipped in {} blocks",
+        summary.skipped
     );
 }

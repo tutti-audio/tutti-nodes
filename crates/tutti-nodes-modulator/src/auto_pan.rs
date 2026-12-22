@@ -3,7 +3,7 @@
 use crate::{GRID, nyquist};
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
-use tutti_dsp_interpolation::{Modulation, Offset};
+use tutti_dsp_interpolation::Offset;
 use tutti_dsp_modulator as dsp;
 use tutti_dsp_oscillator::LfoWave;
 use tutti_graph_node::{
@@ -52,9 +52,10 @@ pub struct AutoPanControls {
 ///
 /// # Controls
 ///
-/// Read as the controls of [`Tremolo`](crate::Tremolo) are: aimed at every frame that is a
-/// multiple of [`GRID`], at the value each control has at that frame, with the depth reaching a new
-/// value in a line over [`GRID`] frames and the wave keeping its phase when the rate moves.
+/// Read as the controls of [`Tremolo`](crate::Tremolo) are: the cells aimed at every frame that is
+/// a multiple of [`GRID`], with the depth reaching a new value in a line over [`GRID`] frames and
+/// the wave keeping its phase when the rate moves, and each control input added at every frame
+/// (`AutoPanSignals`).
 ///
 /// # Latency, tail and idle
 ///
@@ -182,22 +183,17 @@ impl<F: Float> Processor<F> for AutoPanProcessor {
                     self.aimed = Aimed::new(rest);
                 }
                 if cell.on_grid {
-                    let values = [self.rate.at(&inputs, start), self.depth.at(&inputs, start)];
+                    let values = [self.rate.value(), self.depth.value()];
                     if self.aimed.moved(values) {
                         self.pan.retarget(&aim(values));
                     }
                 }
+                let signals = dsp::AutoPanSignals {
+                    rate: self.rate.modulation(&inputs, cell.range.clone()),
+                    depth: self.depth.modulation(&inputs, cell.range.clone()),
+                };
                 run_range(&input, &mut output, cell.range, |block| {
-                    let zeros = [F::ZERO; GRID];
-                    let rate = Modulation {
-                        law: Offset::Octaves,
-                        frames: &zeros,
-                    };
-                    let depth = Modulation {
-                        law: Offset::Linear,
-                        frames: &zeros,
-                    };
-                    self.pan.process(dsp::AutoPanSignals { rate, depth }, block)
+                    self.pan.process(signals, block)
                 });
             }
         }

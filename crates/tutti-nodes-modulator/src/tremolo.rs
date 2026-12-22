@@ -3,7 +3,7 @@
 use crate::{GRID, nyquist};
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
-use tutti_dsp_interpolation::{Modulation, Offset};
+use tutti_dsp_interpolation::Offset;
 use tutti_dsp_modulator as dsp;
 use tutti_dsp_oscillator::LfoWave;
 use tutti_graph_node::{
@@ -201,23 +201,17 @@ impl<F: Float> Processor<F> for TremoloProcessor {
                     self.aimed = Aimed::new(rest);
                 }
                 if cell.on_grid {
-                    let values = [self.rate.at(&inputs, start), self.depth.at(&inputs, start)];
+                    let values = [self.rate.value(), self.depth.value()];
                     if self.aimed.moved(values) {
                         self.tremolo.retarget(&aim(values));
                     }
                 }
+                let signals = dsp::TremoloSignals {
+                    rate: self.rate.modulation(&inputs, cell.range.clone()),
+                    depth: self.depth.modulation(&inputs, cell.range.clone()),
+                };
                 run_range(&input, &mut output, cell.range, |block| {
-                    let zeros = [F::ZERO; GRID];
-                    let rate = Modulation {
-                        law: Offset::Octaves,
-                        frames: &zeros,
-                    };
-                    let depth = Modulation {
-                        law: Offset::Linear,
-                        frames: &zeros,
-                    };
-                    self.tremolo
-                        .process(dsp::TremoloSignals { rate, depth }, block)
+                    self.tremolo.process(signals, block)
                 });
             }
         }

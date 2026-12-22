@@ -2,12 +2,9 @@
 //! with a sine of the wanted frequency, the image it leaves, the controls, and the checks every
 //! node passes.
 
-use crate::support::{
-    channel, near, played, played_unwired, same_after, same_bits, script, through_runner, tone,
-};
+use crate::support::{channel, near, played, played_unwired, same_after, same_bits, script, tone};
 use std::f64::consts::TAU;
 use tutti_buffers::{ChannelCount, ChannelMap, Float, MaxBlock};
-use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_dsp_modulator as dsp;
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{
@@ -127,14 +124,13 @@ fn a_shift_input_of_plus_500_hz_adds_500_hz_to_the_cell() {
 }
 
 #[test]
-fn a_nan_or_infinite_control_input_moves_nothing() {
+fn zero_and_non_finite_control_inputs_give_the_bits_of_the_cell_alone() {
     let plain = modulated(1_000.0, &[]);
-    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-        let bent = modulated(1_000.0, &[(0, Source::Constant(bad))]);
-        same_bits(&plain, &bent, &format!("{bad}"));
+    for value in [0.0, -0.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let wired = modulated(1_000.0, &[(0, Source::Constant(value))]);
+        same_bits(&plain, &wired, &format!("{value}"));
     }
 }
-
 #[test]
 fn a_shift_written_to_the_cell_moves_the_output_from_the_next_block() {
     // Written to 1 kHz before the block at frame 4800 (a grid point): the sine is at 3 kHz before it
@@ -172,44 +168,57 @@ fn every_channel_is_shifted_by_the_same_carrier() {
 }
 
 #[test]
-fn the_carrier_is_aimed_at_the_frames_that_are_multiples_of_16_at_the_value_of_the_first_frame() {
-    // The shift input steps from 0 to +1 Hz at frame 40, inside the stretch 32..48 whose first frame
-    // still reads 0: the shift is 1001 Hz from frame 48.
-    let signal = Source::Noise(0.5);
-    let step = Step::new(128, signal, Source::Silence).with_control(0, Source::Step(40));
-    let (node, _) = shifter::<f64>(1_000.0);
-    let got = played_unwired(node, SHAPE, &[step]);
-
-    let aim = |shift| dsp::FrequencyShifterControls {
-        shift: Hz::new(shift),
-    };
-    let mut bare =
-        dsp::FrequencyShifter::<f64>::new(ChannelCount::MONO, SampleRate::HZ_48000, &aim(1_000.0));
-    let want = through_runner(
-        ChannelCount::MONO,
-        signal,
-        128,
-        &[0..48, 48..128],
-        |i, block| {
-            if i == 1 {
-                bare.retarget(&aim(1_001.0));
+fn the_carrier_takes_a_cell_written_between_grid_points_at_the_next_one() {
+    // The shift is written from 0 to 1 kHz at frame 40, inside the stretch 32..48: the output is
+    // that of the shifter left alone up to frame 48 and differs from the frames after it.
+    let play = |write: bool| {
+        let (node, controls) = shifter::<f64>(0.0);
+        let instance = Instance::new(node).with_tweak_at(40, move || {
+            if write {
+                controls.shift.store(Hz::new(1_000.0));
             }
-            let zeros = [0.0; 128];
-            let shift = Modulation {
-                law: Offset::Linear,
-                frames: &zeros,
-            };
-            bare.process(dsp::FrequencyShifterSignals { shift }, block)
-                .unwrap();
-        },
-    );
-    same_bits(
-        &got,
-        &want[0],
-        "the frequency shifter against the dsp aimed at 48",
-    );
+        });
+        played(
+            instance,
+            SHAPE,
+            &script(1, 128, Source::Constant(1.0), Source::Silence),
+        )
+    };
+    let (moved, still) = (play(true), play(false));
+    // The carrier is at phase 0 at frame 48, where both read it.
+    same_bits(&moved[..=48], &still[..=48], "up to the grid point");
+    assert_ne!(moved[49].to_bits(), still[49].to_bits(), "after it");
 }
 
+#[test]
+fn noise_on_the_shift_input_moves_the_shift_frame_by_frame() {
+    // A sine at 3 kHz shifted by 1 kHz plus noise of 2 kHz of a new value every frame: the output
+    // is the sine at the network's phase plus the carrier's, which is the sum of the shifts of the
+    // frames before. The one unknown is the network's phase at 3 kHz, taken from the whole output.
+    let (node, _) = shifter::<f64>(1_000.0);
+    let noise = Source::Noise(2_000.0);
+    let step = Step::new(64, Source::Sine(3_000.0 / RATE), Source::Silence).with_control(0, noise);
+    let out = played_unwired(node, SHAPE, &vec![step; 100]);
+    let mut carrier = 0.0;
+    let phases: Vec<f64> = (0..out.len())
+        .map(|n| {
+            let phase = TAU * (3_000.0 * n as f64 / RATE + carrier);
+            // The control input is the port after the signal.
+            carrier += (1_000.0 + noise.at(1, 0, n as u64)) / RATE;
+            phase
+        })
+        .collect();
+    // The network has settled after 2000 frames.
+    let (mut sin, mut cos) = (0.0, 0.0);
+    for (y, phase) in out.iter().zip(&phases).skip(2_000) {
+        sin += y * phase.sin();
+        cos += y * phase.cos();
+    }
+    let network = cos.atan2(sin);
+    for (n, (y, phase)) in out.iter().zip(&phases).enumerate().skip(2_000) {
+        near(*y, (phase + network).sin(), 0.02, &format!("frame {n}"));
+    }
+}
 #[test]
 fn the_ports_are_the_signal_then_the_shift_input_then_the_output() {
     let (mut node, _) = FrequencyShifter::<f32>::new(ChannelMap::STEREO, Hz::new(100.0));
@@ -348,5 +357,52 @@ fn the_two_widths_play_the_same_frequency_shifter_stream() {
         SHAPE,
         RenderConfig::default(),
         WIDTH_BOUND,
+    );
+}
+
+#[test]
+fn a_modulated_output_is_the_same_bits_whatever_the_blocks_are_cut_at() {
+    // Noise on the signal and the control inputs, a new value every frame, and a write of a cell
+    // between two points of the grid. 8704 frames are a whole number of blocks of 1, 17, 64 and
+    // 512.
+    const FRAMES: usize = 8_704;
+    let play = |block: usize| {
+        let (node, controls) = shifter::<f64>(100.0);
+        let instance = Instance::new(node).with_tweak_at(3_001, move || {
+            controls.shift.store(Hz::new(-300.0));
+        });
+        let step = Step::new(block, Source::Noise(0.5), Source::Silence)
+            .with_control(0, Source::Noise(500.0));
+        played(instance, SHAPE, &vec![step; FRAMES / block])
+    };
+    let whole = play(64);
+    for block in [1, 17, 512] {
+        same_bits(&whole, &play(block), &format!("block {block}"));
+    }
+}
+
+#[test]
+fn honouring_the_idle_reports_gives_the_same_bits_with_audio_rate_control_inputs() {
+    let step =
+        |signal, control: Source| Step::new(64, signal, Source::Silence).with_control(0, control);
+    let mut script = Vec::new();
+    for control in [Source::Noise(0.5), Source::Sine(0.01), Source::Silence] {
+        script.extend(vec![step(Source::Noise(0.5), control); 3]);
+        script.extend(vec![step(Source::Silence, control); 2]);
+        script.extend(vec![step(Source::Silence, Source::Silence); 800]);
+    }
+    let summary = idle_is_honest(
+        || {
+            let (node, _) = shifter::<f32>(100.0);
+            Instance::new(node)
+        },
+        SHAPE,
+        RenderConfig::default(),
+        &script,
+    );
+    assert!(
+        summary.skipped > 500,
+        "skipped in {} blocks",
+        summary.skipped
     );
 }
