@@ -33,9 +33,9 @@ tutti-param.workspace = true
 tutti-buffers.workspace = true
 # `Delay`, its layout and its controls: the feedback delay.
 tutti-dsp-delay-line.workspace = true
-# `Modulation` and `Offset`: the per-frame offsets the feedback delay takes.
+# `Modulation` and `Offset`: the per-frame offsets the delays take.
 tutti-dsp-interpolation.workspace = true
-# `ModulatedDelay` and `Sweep`: the swept delay; `Phaser` and its layout: the chain of swept all-passes.
+# `ModulatedDelay` and `Sweep`: the swept delay; `Vibrato`: the vibrato; `Phaser` and its layout: the chain of swept all-passes.
 tutti-dsp-time-varying-delay.workspace = true
 
 [dev-dependencies]

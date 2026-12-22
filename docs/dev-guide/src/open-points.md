@@ -42,10 +42,6 @@ a node; each is a change to the crate named.
 
 ## tutti-dsp
 
-- **`ModulatedDelay` takes no per-frame signal.** The chorus, the flanger and the vibrato aim their controls on the grid and
-  the dsp's ramps carry them, so a flanger swept by a control input moves at the dsp's slew and not at audio rate. A
-  signal per frame, as `Delay::process` takes (`DelaySignals`), would let the nodes hand it their control inputs through
-  `Control::modulation`.
 - **`Multiband::retarget`, `Crossover::retarget` and `Sos::svf` return a `Result` for what the node fixes.** The first two
   refuse a design of another band count than the one they were built with, and the nodes make every design from the splits they
   were built with, so it never happens; `Sos::svf::<F, N>` refuses a cascade of more than `N` sections, and each node picks `N`

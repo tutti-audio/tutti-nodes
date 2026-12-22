@@ -5,7 +5,7 @@ use tutti_buffers::Float;
 use tutti_graph_node::Node;
 use tutti_nodes_contract::{Instance, Shape, Step};
 pub(crate) use tutti_nodes_contract::{
-    amplitude, channel, near, played, played_at, same_after, script,
+    amplitude, channel, near, played, played_at, same_after, same_bits, script,
 };
 
 /// The sample rate of `RenderConfig::default()`.

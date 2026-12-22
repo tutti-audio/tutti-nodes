@@ -1,8 +1,9 @@
 //! The chorus and the flanger: where a swept delay reads, the controls and their ranges, the
-//! checks every node passes and the dsp swept delay as the oracle of the grid.
+//! control inputs frame by frame, idle, the checks every node passes and the dsp swept delay as the
+//! oracle of the grid and of the exact rest.
 
 use crate::support::{
-    RATE, channel, loudest, near, played, played_unwired, same_after, script, seconds,
+    RATE, channel, loudest, near, played, played_unwired, same_after, same_bits, script, seconds,
 };
 use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, MaxBlock, Planes, PlanesMut};
 use tutti_dsp_delay_line::{DelayTime, InterpolationMode};
@@ -166,10 +167,15 @@ fn the_chorus_and_the_flanger_start_at_the_dsp_presets() {
     }
 }
 
-/// The output of a mono swept delay at `base` over noise with `step` of its control inputs.
+/// The output of a mono swept delay at `base` over noise with `controls` on its control inputs.
 fn modulated(base: Sweep, controls: &[(usize, Source)]) -> Vec<f64> {
+    modulated_over(base, Source::Noise(0.5), controls)
+}
+
+/// As [`modulated`], over `signal`.
+fn modulated_over(base: Sweep, signal: Source, controls: &[(usize, Source)]) -> Vec<f64> {
     let (node, _) = swept::<f64>(ChannelMap::MONO, base, 0.0);
-    let mut step = Step::new(480, Source::Noise(0.5), Source::Silence);
+    let mut step = Step::new(480, signal, Source::Silence);
     for &(input, source) in controls {
         step = step.with_control(input, source);
     }
@@ -218,7 +224,7 @@ fn each_control_input_gives_the_output_of_the_cell_at_the_moved_value() {
 fn a_nan_or_infinite_control_input_moves_nothing() {
     let base = sweep(20.0, 8.0, 20.0, 0.4);
     let plain = modulated(base, &[]);
-    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+    for bad in [0.0, -0.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         let bent: Vec<_> = (0..4)
             .map(|input| modulated(base, &[(input, Source::Constant(bad))]))
             .collect();
@@ -251,24 +257,18 @@ fn a_centre_written_to_the_cell_moves_the_delay_from_the_next_block() {
 }
 
 #[test]
-fn the_sweep_is_aimed_at_the_frames_that_are_multiples_of_16_at_the_value_of_the_first_frame() {
-    // The depth input steps from 0 to 1 s at frame 40, which the depth control keeps at the line (480
-    // frames), inside the stretch 32..48 whose first frame still reads 0: the swept delay moves to
-    // its depth at frame 48.
+fn a_cell_written_inside_a_stretch_is_aimed_at_the_next_grid_point() {
+    // The depth cell is written at frame 40, inside the stretch 32..48: the swept delay moves to it
+    // at frame 48.
     let signal = Source::Noise(0.5);
     let base = sweep(10.0, 0.0, 20.0, 0.3);
-    let step = Step::new(128, signal, Source::Silence).with_control(1, Source::Step(40));
-    let (node, _) = swept::<f64>(ChannelMap::MONO, base, 0.0);
-    let got = played_unwired(node, SHAPE, &[step]);
+    let (node, controls) = swept::<f64>(ChannelMap::MONO, base, 0.0);
+    let instance = Instance::new(node).with_tweak_at(40, move || {
+        controls.depth.store(Seconds::new(0.01));
+    });
+    let got = played(instance, SHAPE, &[Step::new(128, signal, Source::Silence)]);
 
-    let layout = ModulatedDelayLayout::new(
-        ChannelCount::MONO,
-        SampleRate::HZ_48000,
-        DelayTime::new(Seconds::new(0.01)).unwrap(),
-        Samples::new(16),
-    )
-    .with_interpolation(InterpolationMode::CubicHermite);
-    let mut bare = ModulatedDelay::<f64>::new(&layout, &base);
+    let mut bare = bare_swept(&base);
     let input: Vec<f64> = (0..128).map(|n| signal.at(0, 0, n)).collect();
     let mut want = vec![0.0; 128];
     for (range, depth) in [(0..48, 0.0), (48..128, 0.01)] {
@@ -286,6 +286,209 @@ fn the_sweep_is_aimed_at_the_frames_that_are_multiples_of_16_at_the_value_of_the
     assert_eq!(
         got.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
         want.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+    );
+}
+
+/// The sine of [`SLOW`] cycles a frame read `delay` frames before frame `n`.
+fn delayed_sine(n: usize, delay: f64) -> f64 {
+    (std::f64::consts::TAU * SLOW * (n as f64 - delay)).sin()
+}
+
+/// A sine slow enough that the cubic read between two frames is within 1e-7 of it.
+const SLOW: f64 = 0.001;
+
+/// The frames from `from` of `out` are [`SLOW`] read at `delay(n)` frames before frame `n`.
+fn reads_at(out: &[f64], from: usize, delay: impl Fn(usize) -> f64) {
+    for (n, &y) in out.iter().enumerate().skip(from) {
+        near(y, delayed_sine(n, delay(n)), 1e-6, &format!("frame {n}"));
+    }
+}
+
+/// What the control input `input` reads at frame `n` of a script.
+fn wire(source: Source, input: usize, n: usize) -> f64 {
+    source.at(SHAPE.signals + input, 0, n as u64)
+}
+
+#[test]
+fn a_centre_input_moves_the_read_frame_by_frame() {
+    // Noise of up to 30 frames on the centre, around a centre of 100 frames with no depth.
+    let noise = Source::Noise(30.0 / RATE);
+    let out = modulated_over(
+        sweep(100.0, 0.0, 20.0, 0.0),
+        Source::Sine(SLOW),
+        &[(0, noise)],
+    );
+    reads_at(&out, 200, |n| 100.0 + wire(noise, 0, n) * RATE);
+}
+
+#[test]
+fn a_depth_input_moves_the_read_frame_by_frame() {
+    // The depth cell is 0, so the depth of a frame is the input where it is above 0 and nothing
+    // where it is below, around 100 frames at 20 Hz.
+    let noise = Source::Noise(30.0 / RATE);
+    let out = modulated_over(
+        sweep(100.0, 0.0, 20.0, 0.0),
+        Source::Sine(SLOW),
+        &[(1, noise)],
+    );
+    reads_at(&out, 200, |n| {
+        let depth = (wire(noise, 1, n) * RATE).max(0.0);
+        100.0 + depth * (std::f64::consts::TAU * 20.0 * n as f64 / RATE).sin()
+    });
+}
+
+#[test]
+fn a_rate_input_moves_the_phase_frame_by_frame() {
+    // Noise of an octave either way on the rate: the phase at a frame is the sum of the steps of
+    // the frames before it.
+    let noise = Source::Noise(1.0);
+    let out = modulated_over(
+        sweep(100.0, 30.0, 20.0, 0.0),
+        Source::Sine(SLOW),
+        &[(2, noise)],
+    );
+    let mut phases = vec![0.0; out.len()];
+    for n in 1..out.len() {
+        phases[n] = phases[n - 1] + 20.0 * wire(noise, 2, n - 1).exp2() / RATE;
+    }
+    reads_at(&out, 200, |n| {
+        100.0 + 30.0 * (std::f64::consts::TAU * phases[n]).sin()
+    });
+}
+
+#[test]
+fn a_feedback_input_is_taken_at_the_frame_it_moves() {
+    // An impulse at frame 0 and a delay of 100 frames: its first echo leaves at frame 100 and is
+    // pushed back at the feedback of that frame, so an input that steps at frame 100 gives an echo
+    // at frame 200 and one that steps at frame 101 gives none.
+    let echo = |from: u64| {
+        let (node, _) = swept::<f64>(ChannelMap::MONO, sweep(100.0, 0.0, 1.0, 0.0), 0.0);
+        let step =
+            Step::new(256, Source::Impulse(0), Source::Silence).with_control(3, Source::Step(from));
+        played_unwired(node, SHAPE, &[step])
+    };
+    // A step is 1, which the feedback takes as its greatest, 0.99.
+    near(
+        echo(100)[200],
+        0.99,
+        1e-9,
+        "a step at the frame of the push",
+    );
+    near(echo(101)[200], 0.0, 1e-12, "a step a frame after it");
+    near(echo(101)[100], 1.0, 1e-9, "the first echo");
+}
+
+#[test]
+fn a_cell_written_under_a_wired_input_still_glides() {
+    // A centre input of 20 frames stays on while the centre cell is written from 100 to 200 frames
+    // at frame 640: the read moves at an eighth of a frame per frame, from 120 frames to 220.
+    let (node, controls) = swept::<f64>(ChannelMap::MONO, sweep(100.0, 0.0, 1.0, 0.0), 0.0);
+    let instance = Instance::new(node).with_tweak_at(640, move || {
+        controls.centre.store(seconds(200.0));
+    });
+    let step = Step::new(64, Source::Sine(SLOW), Source::Silence)
+        .with_control(0, Source::Constant(20.0 / RATE));
+    let out = played(instance, SHAPE, &vec![step; 32]);
+    reads_at(&out, 200, |n| {
+        120.0 + ((n as f64 - 639.0) / 8.0).clamp(0.0, 100.0)
+    });
+}
+
+#[test]
+fn audio_rate_inputs_give_the_same_bits_in_blocks_of_1_17_64_and_512_frames() {
+    let play = |block: usize| {
+        let (node, _) = swept::<f64>(ChannelMap::MONO, sweep(100.0, 30.0, 5.0, 0.4), 0.0);
+        let step = Step::new(block, Source::Noise(0.5), Source::Silence)
+            .with_control(0, Source::Noise(20.0 / RATE))
+            .with_control(1, Source::Noise(20.0 / RATE))
+            .with_control(2, Source::Noise(1.0))
+            .with_control(3, Source::Noise(0.3));
+        played_unwired(node, SHAPE, &vec![step; 8_704 / block])
+    };
+    let whole = play(512);
+    for block in [1, 17, 64] {
+        same_bits(&play(block), &whole, &format!("blocks of {block} frames"));
+    }
+}
+
+#[test]
+fn a_swept_delay_skipped_between_audio_rate_inputs_gives_the_bits_of_one_that_runs_the_silence() {
+    let wired = |signal| {
+        Step::new(64, signal, Source::Silence)
+            .with_control(0, Source::Noise(20.0 / RATE))
+            .with_control(2, Source::Noise(1.0))
+    };
+    let mut script = vec![wired(Source::Noise(0.5)); 5];
+    script.extend(vec![Step::new(64, Source::Silence, Source::Silence); 401]);
+    script.extend(vec![wired(Source::Noise(0.5)); 5]);
+    let summary = idle_is_honest(
+        || Instance::new(swept::<f32>(ChannelMap::STEREO, sweep(20.0, 8.0, 1.0, 0.5), 0.25).0),
+        SHAPE,
+        RenderConfig::default(),
+        &script,
+    );
+    assert!(summary.skipped > 300, "{} blocks skipped", summary.skipped);
+}
+
+#[test]
+fn a_feedback_that_an_input_drove_past_0_8_reports_idle_only_once_the_line_is_at_rest() {
+    // The cell is at 0.2, whose tail is short. The input adds 0.7 over the first block, so the line
+    // carries what was fed round at 0.9, for which the cubic read proves no tail: the node reports
+    // when the line says it is at rest, as the dsp's own runner given the same offsets does.
+    let base = sweep(20.0, 8.0, 1.0, 0.2);
+    let Tail::Finite(cells) = bare_swept(&base).tail(Db::new(-120.0)) else {
+        panic!("the tail of the cells is not finite");
+    };
+    let mut bare = bare_swept(&base);
+    let mut frames = 0;
+    let rest = frames_to_rest(
+        &mut bare,
+        ChannelCount::MONO,
+        ChannelCount::MONO,
+        |runner, block| {
+            let n = block.frames().get();
+            let zeros = vec![0.0; n];
+            let drive = vec![if frames < 64 { 0.7 } else { 0.0 }; n];
+            let still = Modulation {
+                law: Offset::Linear,
+                frames: &zeros,
+            };
+            let signals = ModulatedDelaySignals {
+                centre: still,
+                depth: still,
+                rate: still,
+                feedback: Modulation {
+                    law: Offset::Linear,
+                    frames: &drive,
+                },
+            };
+            runner.process(signals, block).unwrap();
+            frames += n;
+            if frames > 64 {
+                assert_eq!(runner.tail(Db::new(-120.0)), Tail::Unknown);
+            }
+        },
+        ModulatedDelay::is_at_rest,
+        200_000,
+    );
+    assert!(rest > 2 * cells.get(), "at rest after {rest} frames");
+
+    let (node, _) = swept::<f64>(ChannelMap::MONO, base, 0.0);
+    let silent = rest.div_ceil(64) + 100;
+    let mut steps = vec![
+        Step::new(64, Source::Impulse(0), Source::Silence).with_control(3, Source::Constant(0.7)),
+    ];
+    steps.extend(vec![
+        Step::new(64, Source::Silence, Source::Silence);
+        silent
+    ]);
+    let rendered =
+        render_honouring_idle(Instance::new(node), SHAPE, RenderConfig::default(), &steps);
+    let want = silent - rest.div_ceil(64) + 1;
+    assert!(
+        (want - 1..=want + 1).contains(&rendered.skipped),
+        "{} blocks skipped, want {want} (at rest after {rest} frames)",
+        rendered.skipped
     );
 }
 

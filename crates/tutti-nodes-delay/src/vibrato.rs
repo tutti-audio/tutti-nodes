@@ -4,10 +4,8 @@ use crate::GRID;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_delay_line::{DelayTime, InterpolationMode};
-use tutti_dsp_interpolation::{Modulation, Offset};
-use tutti_dsp_time_varying_delay::{
-    ModulatedDelay, ModulatedDelayLayout, ModulatedDelaySignals, Sweep,
-};
+use tutti_dsp_interpolation::Offset;
+use tutti_dsp_time_varying_delay::{ModulatedDelayLayout, Vibrato as Engine, VibratoSignals};
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
@@ -31,17 +29,19 @@ const MAX_RATE: Hz = Hz::new(20.0);
 
 /// The cells an app writes to move a [`Vibrato`]; clones share the cells.
 ///
-/// The centre is clamped to `0..=30` ms, the swing to `0..=100` cents and the rate to `0..=20` Hz,
-/// where the delay reads them, after the control input has moved them; a cell keeps what was
-/// written.
+/// The centre is clamped to `0..=30` ms, the swing to `0..=100` cents and the rate to `0..=20` Hz
+/// where the delay reads them; a cell keeps what was written. What a control input adds is bounded
+/// by the delay alone: the centre and the depth stay inside the 50 ms line, a swing or a rate under
+/// zero is zero, and the rate stays under half a cycle a frame.
 #[derive(Clone, Debug)]
 pub struct VibratoControls {
-    /// The delay the sweep is centred on. A control input adds seconds.
+    /// The delay the sweep is centred on. A control input adds seconds, frame by frame.
     pub centre: Param<Seconds>,
     /// The peak rise of the pitch, which sets how far the delay moves either side of the centre.
-    /// A control input adds cents.
+    /// A control input adds cents, frame by frame.
     pub swing: Param<Cents>,
-    /// How fast the pitch swings. A control input moves it in octaves: +1 doubles it.
+    /// How fast the pitch swings. A control input moves it in octaves, frame by frame: +1 doubles
+    /// it.
     pub rate: Param<Hz>,
 }
 
@@ -78,19 +78,26 @@ pub struct VibratoControls {
 /// the dsp keeps the sweep inside the line, so under about 0.5 Hz a swing of 100 cents is less
 /// than it says.
 ///
-/// The delay is aimed at every frame that is a multiple of [`GRID`], counted from frame 0 of the
-/// graph's outputs, at the value each control has at that frame. The centre and the depth move
-/// at no more than the dsp's `DELAY_SLEW`, an eighth of a frame of delay per frame; the
-/// oscillator itself is the effect and is not limited. The design is made again only when a value
-/// it is made from moved.
+/// The delay is aimed at the three cells at every frame that is a multiple of [`GRID`], counted
+/// from frame 0 of the graph's outputs, and the design is made again only when a cell moved. A
+/// centre, or the depth of a swing and a rate, written to a cell moves at no more than the dsp's
+/// `DELAY_SLEW`, an eighth of a frame of delay per frame; the oscillator itself is the effect and is
+/// not limited.
+///
+/// A control input is read at every frame and added to its cell's value
+/// ([`Control::modulation`](tutti_nodes_control::Control::modulation), the dsp's `VibratoSignals`):
+/// it is never ramped. The depth of a frame is the one that the swing and the rate of that frame
+/// give, so the pitch keeps the swing it is told while the rate moves, and the oscillator's phase at
+/// a frame is the sum of the steps of the frames before it. A frame that is not finite moves
+/// nothing.
 ///
 /// # Latency, tail and idle
 ///
 /// The latency is none: the sweep is the effect and not processing delay. The node reports idle
 /// and moves its oscillator on by the frames it was skipped, as [`SweptDelay`](crate::SweptDelay)
 /// does: the three control inputs and the signal must be silent, and the node reports when the
-/// dsp's tail (`ModulatedDelay::tail` to `Idle::FLOOR`, 120 dB down) has run or the line is exactly
-/// at rest (`ModulatedDelay::is_at_rest`), whichever comes first.
+/// dsp's tail (`Vibrato::tail` to `Idle::FLOOR`, 120 dB down) has run or the line is exactly at
+/// rest (`Vibrato::is_at_rest`), whichever comes first.
 ///
 /// # Example
 ///
@@ -146,9 +153,9 @@ impl<F: Float> Vibrato<F> {
     }
 }
 
-/// The dsp sweep for the centre, the swing and the rate, in that order.
-fn aim(values: [f64; 3]) -> Sweep {
-    Sweep::vibrato_clamped(
+/// The centre, the swing and the rate, in that order, as the dsp takes them.
+fn controls(values: [f64; 3]) -> (Seconds, Cents, Hz) {
+    (
         Seconds::new(values[0]),
         Cents::new(values[1]),
         Hz::new(values[2]),
@@ -189,7 +196,8 @@ impl<F: Float> Node<F> for Vibrato<F> {
             Samples::new(GRID),
         )
         .with_interpolation(InterpolationMode::CubicHermite);
-        let delay = ModulatedDelay::new(&layout, &aim(aimed));
+        let (at, swung, speed) = controls(aimed);
+        let delay = Engine::new(&layout, at, swung, speed);
         ports.set_latency(delay.latency());
         let processor = VibratoProcessor {
             delay,
@@ -206,7 +214,7 @@ impl<F: Float> Node<F> for Vibrato<F> {
 }
 
 struct VibratoProcessor<F: Float> {
-    delay: ModulatedDelay<F>,
+    delay: Engine<F>,
     aimed: Aimed<3>,
     idle: Idle,
     signal: AudioInput,
@@ -232,37 +240,24 @@ impl<F: Float> Processor<F> for VibratoProcessor<F> {
             let mut output = outputs.get_mut(self.out);
             for cell in Grid::new(GRID).cells(first, frames) {
                 let start = cell.range.start;
-                if resumed && start == 0 {
-                    // The calls that were skipped ran on silent control inputs: the sweep is at the
-                    // cells' values, and its oscillator is the skipped frames on.
-                    let rest = [self.centre.value(), self.swing.value(), self.rate.value()];
-                    self.delay.retarget(&aim(rest));
-                    self.delay.jump_to_target();
-                    self.delay.advance(skipped);
-                    self.aimed = Aimed::new(rest);
-                }
-                if cell.on_grid {
-                    let values = [
-                        self.centre.at(&inputs, start),
-                        self.swing.at(&inputs, start),
-                        self.rate.at(&inputs, start),
-                    ];
+                let first_after_skip = resumed && start == 0;
+                if cell.on_grid || first_after_skip {
+                    let values = [self.centre.value(), self.swing.value(), self.rate.value()];
                     if self.aimed.moved(values) {
-                        self.delay.retarget(&aim(values));
+                        let (at, swung, speed) = controls(values);
+                        self.delay.retarget(at, swung, speed);
+                    }
+                    if first_after_skip {
+                        // The calls that were skipped ran on silent control inputs: the sweep is at
+                        // the cells' values, and its oscillator is the skipped frames on.
+                        self.delay.jump_to_target();
+                        self.delay.advance(skipped);
                     }
                 }
-                // Signals of zeros: the control inputs reach the delay through its targets. A cell
-                // of the grid is at most `GRID` frames.
-                let zeros = [F::ZERO; GRID];
-                let still = Modulation {
-                    law: Offset::Linear,
-                    frames: &zeros,
-                };
-                let signals = ModulatedDelaySignals {
-                    centre: still,
-                    depth: still,
-                    rate: still,
-                    feedback: still,
+                let signals = VibratoSignals {
+                    centre: self.centre.modulation(&inputs, cell.range.clone()),
+                    swing: self.swing.modulation(&inputs, cell.range.clone()),
+                    rate: self.rate.modulation(&inputs, cell.range.clone()),
                 };
                 run_range(&input, &mut output, cell.range, |block| {
                     self.delay.process(signals, block)
@@ -276,8 +271,8 @@ impl<F: Float> Processor<F> for VibratoProcessor<F> {
             quiet,
             frames,
             &mut self.delay,
-            ModulatedDelay::is_at_rest,
-            ModulatedDelay::reset,
+            Engine::is_at_rest,
+            Engine::reset,
         ) {
             io.report_idle();
         }

@@ -1,7 +1,7 @@
-//! The vibrato: where the delay reads for a stated swing, the controls and their ranges, and the
-//! checks every node passes.
+//! The vibrato: where the delay reads for a stated swing, the controls and their ranges, the control
+//! inputs frame by frame, idle and the checks every node passes.
 
-use crate::support::{RATE, near, played, played_unwired, same_after, script, seconds};
+use crate::support::{RATE, near, played, played_unwired, same_after, same_bits, script, seconds};
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{
@@ -72,8 +72,14 @@ fn a_swing_of_zero_or_a_rate_of_zero_is_a_plain_delay_at_the_centre() {
 
 /// The output of a mono vibrato over noise with `controls` on its control inputs.
 fn modulated(centre: f64, swing: f64, rate: f64, controls: &[(usize, Source)]) -> Vec<f64> {
+    modulated_over(Source::Noise(0.5), [centre, swing, rate], controls)
+}
+
+/// As [`modulated`], over `signal`, at the centre, swing and rate `cells`.
+fn modulated_over(signal: Source, cells: [f64; 3], controls: &[(usize, Source)]) -> Vec<f64> {
+    let [centre, swing, rate] = cells;
     let (node, _) = vibrato::<f64>(centre, Cents::new(swing), rate);
-    let mut step = Step::new(480, Source::Noise(0.5), Source::Silence);
+    let mut step = Step::new(480, signal, Source::Silence);
     for &(input, source) in controls {
         step = step.with_control(input, source);
     }
@@ -104,7 +110,7 @@ fn each_control_input_gives_the_output_of_the_cell_at_the_moved_value() {
 #[test]
 fn a_nan_or_infinite_control_input_moves_nothing() {
     let plain = modulated(20.0, 50.0, 5.0, &[]);
-    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+    for bad in [0.0, -0.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         for input in 0..3 {
             let bent = modulated(20.0, 50.0, 5.0, &[(input, Source::Constant(bad))]);
             let at = plain
@@ -114,6 +120,112 @@ fn a_nan_or_infinite_control_input_moves_nothing() {
             assert_eq!(at, None, "{bad} on input {input}");
         }
     }
+}
+
+/// A sine slow enough that the cubic read between two frames is within 1e-7 of it.
+const SLOW: f64 = 0.001;
+
+/// The frames from 600 of `out` are [`SLOW`] read at `delay(n)` frames before frame `n`.
+fn reads_at(out: &[f64], delay: impl Fn(usize) -> f64) {
+    for (n, &y) in out.iter().enumerate().skip(600) {
+        let want = (std::f64::consts::TAU * SLOW * (n as f64 - delay(n))).sin();
+        near(y, want, 1e-6, &format!("frame {n}"));
+    }
+}
+
+/// What the control input `input` reads at frame `n` of a script.
+fn wire(source: Source, input: usize, n: usize) -> f64 {
+    source.at(SHAPE.signals + input, 0, n as u64)
+}
+
+/// The frames the delay moves either side of its centre at `swing` cents and `rate` Hz.
+fn depth_of(swing: f64, rate: f64) -> f64 {
+    ((swing / 1_200.0).exp2() - 1.0) / (std::f64::consts::TAU * rate) * RATE
+}
+
+#[test]
+fn a_swing_input_moves_the_depth_frame_by_frame() {
+    // Noise of up to 40 cents either way on a swing of 50 cents at 20 Hz around 300 frames.
+    let noise = Source::Noise(40.0);
+    let out = modulated_over(Source::Sine(SLOW), [300.0, 50.0, 20.0], &[(1, noise)]);
+    reads_at(&out, |n| {
+        let phase = std::f64::consts::TAU * 20.0 * n as f64 / RATE;
+        300.0 + depth_of(50.0 + wire(noise, 1, n), 20.0) * phase.sin()
+    });
+}
+
+#[test]
+fn a_centre_input_moves_the_read_of_a_vibrato_frame_by_frame() {
+    let noise = Source::Noise(30.0 / RATE);
+    let out = modulated_over(Source::Sine(SLOW), [100.0, 0.0, 5.0], &[(0, noise)]);
+    reads_at(&out, |n| 100.0 + wire(noise, 0, n) * RATE);
+}
+
+#[test]
+fn a_rate_input_keeps_the_swing_and_moves_the_phase_frame_by_frame() {
+    // Noise of an octave either way on a rate of 20 Hz: the depth of a frame is the one the swing
+    // has at the rate of that frame, and the phase is the sum of the steps before it.
+    let noise = Source::Noise(1.0);
+    let out = modulated_over(Source::Sine(SLOW), [300.0, 50.0, 20.0], &[(2, noise)]);
+    let rate = |n: usize| 20.0 * wire(noise, 2, n).exp2();
+    let mut phases = vec![0.0; out.len()];
+    for n in 1..out.len() {
+        phases[n] = phases[n - 1] + rate(n - 1) / RATE;
+    }
+    reads_at(&out, |n| {
+        300.0 + depth_of(50.0, rate(n)) * (std::f64::consts::TAU * phases[n]).sin()
+    });
+}
+
+#[test]
+fn a_swing_written_under_a_wired_input_still_glides() {
+    // A centre input of 20 frames stays on while the centre cell is written from 100 to 200 frames
+    // at frame 640: the read moves at an eighth of a frame per frame, from 120 frames to 220.
+    let (node, controls) = vibrato::<f64>(100.0, Cents::new(0.0), 5.0);
+    let instance = Instance::new(node).with_tweak_at(640, move || {
+        controls.centre.store(seconds(200.0));
+    });
+    let step = Step::new(64, Source::Sine(SLOW), Source::Silence)
+        .with_control(0, Source::Constant(20.0 / RATE));
+    let out = played(instance, SHAPE, &vec![step; 32]);
+    reads_at(&out, |n| {
+        120.0 + ((n as f64 - 639.0) / 8.0).clamp(0.0, 100.0)
+    });
+}
+
+#[test]
+fn audio_rate_vibrato_inputs_give_the_same_bits_in_blocks_of_1_17_64_and_512_frames() {
+    let play = |block: usize| {
+        let (node, _) = vibrato::<f64>(300.0, Cents::new(50.0), 5.0);
+        let step = Step::new(block, Source::Noise(0.5), Source::Silence)
+            .with_control(0, Source::Noise(20.0 / RATE))
+            .with_control(1, Source::Noise(40.0))
+            .with_control(2, Source::Noise(1.0));
+        played_unwired(node, SHAPE, &vec![step; 8_704 / block])
+    };
+    let whole = play(512);
+    for block in [1, 17, 64] {
+        same_bits(&play(block), &whole, &format!("blocks of {block} frames"));
+    }
+}
+
+#[test]
+fn a_vibrato_skipped_between_audio_rate_inputs_gives_the_bits_of_one_that_runs_the_silence() {
+    let wired = |signal| {
+        Step::new(64, signal, Source::Silence)
+            .with_control(1, Source::Noise(40.0))
+            .with_control(2, Source::Noise(1.0))
+    };
+    let mut script = vec![wired(Source::Noise(0.5)); 5];
+    script.extend(vec![Step::new(64, Source::Silence, Source::Silence); 401]);
+    script.extend(vec![wired(Source::Noise(0.5)); 5]);
+    let summary = idle_is_honest(
+        || Instance::new(vibrato::<f32>(300.0, Cents::new(50.0), 5.0).0),
+        SHAPE,
+        RenderConfig::default(),
+        &script,
+    );
+    assert!(summary.skipped > 300, "{} blocks skipped", summary.skipped);
 }
 
 #[test]

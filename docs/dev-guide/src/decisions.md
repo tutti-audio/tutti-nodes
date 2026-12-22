@@ -332,7 +332,7 @@ The owner approved four changes to how nodes publish and take values. Each is re
   over a stretch with the control's law, so no node copies an input or applies an offset for a runner that does both.
 - **The feedback delay's inputs are per frame.** The runner is aimed at the cells alone, on the grid, and takes the inputs as
   `DelaySignals`; the aim of both on the grid, which moved an input at the dsp's slew, is gone. The pre-delay of the reverbs takes
-  signals of zeros. The swept delays stay on the grid until their runner takes a signal.
+  signals of zeros.
 
 ## 2026-12-22: the round that moved the dsp pin to c1e36af
 
@@ -348,3 +348,11 @@ The owner approved four changes to how nodes publish and take values. Each is re
   the dsp's `Modulation` signals carry the inputs.
 - **The crossover node asks the dsp crossover for its tail.** The dsp keeps the figure of its target and states none while a
   split moves, so the node's own copy went, and with it its dependency on `tutti-dsp-lti`.
+
+## 2026-12-22: the round that moved the dsp pin to f757417
+
+- **The swept delay's and the vibrato's inputs are per frame.** The grid aims the cells alone, and the runners take the inputs as
+  `ModulatedDelaySignals` and `VibratoSignals`. A node's range bounds its cells; what an input adds is bounded by the dsp's domain
+  (the line, the stable feedback, under half a cycle a frame), as for the feedback delay.
+- **The vibrato node owns the dsp's `Vibrato`.** Its own sweep of a swing and a rate went: the runner takes a swing in cents, so a
+  per-frame rate keeps the stated swing, which a `ModulatedDelay` given a depth in seconds could not.

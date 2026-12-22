@@ -4,7 +4,7 @@ use crate::GRID;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_delay_line::{DelayTime, InterpolationMode};
-use tutti_dsp_interpolation::{Modulation, Offset};
+use tutti_dsp_interpolation::Offset;
 use tutti_dsp_time_varying_delay::{
     ModulatedDelay, ModulatedDelayLayout, ModulatedDelaySignals, Sweep,
 };
@@ -23,18 +23,21 @@ pub(crate) const MAX_RATE: Hz = Hz::new(20.0);
 /// The cells an app writes to move a [`SweptDelay`]; clones share the cells.
 ///
 /// The centre and the depth are clamped to `0..=longest` (the longest delay the node was built
-/// with), the rate to `0..=20` Hz and the feedback to `0..=0.99`, where the delay reads them, after
-/// the control input has moved them; a cell keeps what was written.
+/// with), the rate to `0..=20` Hz and the feedback to `0..=0.99` where the delay reads them; a cell
+/// keeps what was written. What a control input adds is clamped by the delay: the centre and the
+/// depth into the line, the feedback into `0..=0.99`, and the rate under half a cycle a frame.
 #[derive(Clone, Debug)]
 pub struct SweptDelayControls {
-    /// The delay the sweep is centred on. A control input adds seconds.
+    /// The delay the sweep is centred on. A control input adds seconds, frame by frame.
     pub centre: Param<Seconds>,
     /// How far the delay moves either side of the centre, a time and not a fraction of it. A
-    /// control input adds seconds.
+    /// control input adds seconds, frame by frame.
     pub depth: Param<Seconds>,
-    /// How fast the delay sweeps. A control input moves it in octaves: +1 doubles it.
+    /// How fast the delay sweeps. A control input moves it in octaves, frame by frame: +1 doubles
+    /// it.
     pub rate: Param<Hz>,
-    /// How much of the delayed signal recirculates into the line. A control input adds to it.
+    /// How much of the delayed signal recirculates into the line. A control input adds to it, frame
+    /// by frame.
     pub feedback: Param<Feedback>,
 }
 
@@ -68,13 +71,19 @@ pub struct SweptDelayControls {
 /// the depth each range over `0..=longest`, and a read past the line reads its end. The chorus
 /// ([`chorus`](Self::chorus)) holds 50 ms and the flanger ([`flanger`](Self::flanger)) 10 ms.
 ///
-/// The delay is aimed at every frame that is a multiple of [`GRID`] (counted from frame 0 of the
-/// graph's outputs, so the output does not depend on where the blocks were cut), at the value each
-/// control has at that frame. The centre and the depth move at no more than the dsp's
-/// `DELAY_SLEW`, an eighth of a frame of delay per frame, because a delay that moves bends the
-/// pitch it reads; the oscillator itself is the effect and is not limited. The rate keeps the
-/// oscillator's phase, and the feedback reaches its value in [`GRID`] frames. The design is made
-/// again only when a value it is made from moved.
+/// The delay is aimed at the four cells at every frame that is a multiple of [`GRID`] (counted from
+/// frame 0 of the graph's outputs, so the output does not depend on where the blocks were cut), and
+/// the design is made again only when a cell moved. A centre or a depth written to a cell moves at
+/// no more than the dsp's `DELAY_SLEW`, an eighth of a frame of delay per frame, because a delay
+/// that moves bends the pitch it reads; the oscillator itself is the effect and is not limited. A
+/// rate written to the cell keeps the oscillator's phase, and a feedback reaches its value in
+/// [`GRID`] frames.
+///
+/// A control input is read at every frame and added to the value its cell has ramped to at that
+/// frame ([`Control::modulation`](tutti_nodes_control::Control::modulation), the dsp's
+/// `ModulatedDelaySignals`): it is never ramped, so a source at audio rate moves the read at audio
+/// rate and a jump in the input is a jump of the delay. The oscillator's phase at a frame is the sum
+/// of the steps of the frames before it. A frame that is not finite moves nothing.
 ///
 /// # Latency, tail and idle
 ///
@@ -83,7 +92,10 @@ pub struct SweptDelayControls {
 /// to `Idle::FLOOR`, 120 dB down) has run, clearing the line in that call, or when the line is
 /// exactly at rest (`ModulatedDelay::is_at_rest`), clearing nothing, whichever comes first. A
 /// cubic read at a feedback of 0.8 or more keeps more of the peak than the feedback in a pass that
-/// moves, so its tail is `Tail::Unknown` and only the exact check reports. The oscillator
+/// moves, so its tail is `Tail::Unknown` and only the exact check reports. A feedback that a control
+/// input drove counts as the feedback of the line until the line is silent: after an input took it
+/// to 0.8 or more the tail stays unknown until the line is at rest, whatever the cell says. The
+/// oscillator
 /// runs with the frames: the first call after a skip takes the controls to their cells' values
 /// and moves the oscillator and the ramps on by the frames skipped (`ModulatedDelay::advance`),
 /// so honouring a report and dropping it give the same bits. A rate written to the cell while the
@@ -264,43 +276,29 @@ impl<F: Float> Processor<F> for SweptDelayProcessor<F> {
             let mut output = outputs.get_mut(self.out);
             for cell in Grid::new(GRID).cells(first, frames) {
                 let start = cell.range.start;
-                if resumed && start == 0 {
-                    // The calls that were skipped ran on silent control inputs: the sweep is at the
-                    // cells' values, and its oscillator is the skipped frames on.
-                    let rest = [
+                let first_after_skip = resumed && start == 0;
+                if cell.on_grid || first_after_skip {
+                    let values = [
                         self.centre.value(),
                         self.depth.value(),
                         self.rate.value(),
                         self.feedback.value(),
                     ];
-                    self.delay.retarget(&aim(rest));
-                    self.delay.jump_to_target();
-                    self.delay.advance(skipped);
-                    self.aimed = Aimed::new(rest);
-                }
-                if cell.on_grid {
-                    let values = [
-                        self.centre.at(&inputs, start),
-                        self.depth.at(&inputs, start),
-                        self.rate.at(&inputs, start),
-                        self.feedback.at(&inputs, start),
-                    ];
                     if self.aimed.moved(values) {
                         self.delay.retarget(&aim(values));
                     }
+                    if first_after_skip {
+                        // The calls that were skipped ran on silent control inputs: the sweep is at
+                        // the cells' values, and its oscillator is the skipped frames on.
+                        self.delay.jump_to_target();
+                        self.delay.advance(skipped);
+                    }
                 }
-                // Signals of zeros: the control inputs reach the delay through its targets. A cell
-                // of the grid is at most `GRID` frames.
-                let zeros = [F::ZERO; GRID];
-                let still = Modulation {
-                    law: Offset::Linear,
-                    frames: &zeros,
-                };
                 let signals = ModulatedDelaySignals {
-                    centre: still,
-                    depth: still,
-                    rate: still,
-                    feedback: still,
+                    centre: self.centre.modulation(&inputs, cell.range.clone()),
+                    depth: self.depth.modulation(&inputs, cell.range.clone()),
+                    rate: self.rate.modulation(&inputs, cell.range.clone()),
+                    feedback: self.feedback.modulation(&inputs, cell.range.clone()),
                 };
                 run_range(&input, &mut output, cell.range, |block| {
                     self.delay.process(signals, block)

@@ -72,14 +72,15 @@ value each control has at the first frame of the stretch, and the runner ramps b
 filter, the compressor and the gain nodes. A node whose runner takes its control per frame shall read the control input at every frame: the
 oscillator's frequency and amplitude, the compressor's threshold (`DynamicsSignals`), the feedback delay's time and
 feedback (`DelaySignals`), the ring modulator's frequency, the frequency shifter's shift and the tremolo's and auto-pan's rate and
-depth (`RingModulatorSignals`, `FrequencyShifterSignals`, `TremoloSignals`, `AutoPanSignals`), these through
+depth (`RingModulatorSignals`, `FrequencyShifterSignals`, `TremoloSignals`, `AutoPanSignals`), the swept delay's centre, depth, rate
+and feedback (`ModulatedDelaySignals`) and the vibrato's centre, swing and rate (`VibratoSignals`), these through
 `Control::modulation` (N2). The cells of such a runner are still aimed on the grid.
 
 *Test* (`tutti-nodes-filter`): `the_filter_is_retargeted_every_16_frames_at_the_control_value_of_the_first_frame_of_the_stretch`;
 (`tutti-nodes-oscillator`): `the_frequency_input_is_read_at_every_frame_and_the_phase_integrates_it`; `an_amplitude_input_is_read_at_every_frame`;
 (`tutti-nodes-delay`): `a_time_input_moves_the_read_at_the_frame_it_moves`; `a_sine_on_the_time_input_moves_the_read_frame_by_frame`;
 (`tutti-nodes-dynamics`): `a_threshold_input_is_read_at_every_frame`;
-(`tutti-nodes-gain`): `a_control_input_is_read_at_the_frames_that_are_multiples_of_16`; (`tutti-nodes-delay`): `the_sweep_is_aimed_at_the_frames_that_are_multiples_of_16_at_the_value_of_the_first_frame`; `the_phaser_is_aimed_at_the_frames_that_are_multiples_of_16_at_the_value_of_the_first_frame`; (`tutti-nodes-modulator`): `the_carrier_takes_a_cell_written_between_grid_points_at_the_next_one`; `the_tremolo_takes_a_cell_written_between_grid_points_at_the_next_one`; `the_auto_pan_takes_a_cell_written_between_grid_points_at_the_next_one`; `a_sine_on_the_frequency_input_moves_the_carrier_frame_by_frame`; `noise_on_the_shift_input_moves_the_shift_frame_by_frame`; `a_sine_on_the_depth_input_moves_the_gain_frame_by_frame`; `a_sine_on_the_rate_input_moves_the_wave_frame_by_frame`; `a_sine_on_the_rate_input_and_on_the_depth_input_moves_the_position_frame_by_frame`.
+(`tutti-nodes-gain`): `a_control_input_is_read_at_the_frames_that_are_multiples_of_16`; (`tutti-nodes-delay`): `a_cell_written_inside_a_stretch_is_aimed_at_the_next_grid_point`; `a_centre_input_moves_the_read_frame_by_frame`; `a_depth_input_moves_the_read_frame_by_frame`; `a_rate_input_moves_the_phase_frame_by_frame`; `a_feedback_input_is_taken_at_the_frame_it_moves`; `a_swing_input_moves_the_depth_frame_by_frame`; `a_centre_input_moves_the_read_of_a_vibrato_frame_by_frame`; `a_rate_input_keeps_the_swing_and_moves_the_phase_frame_by_frame`; `the_phaser_is_aimed_at_the_frames_that_are_multiples_of_16_at_the_value_of_the_first_frame`; (`tutti-nodes-modulator`): `the_carrier_takes_a_cell_written_between_grid_points_at_the_next_one`; `the_tremolo_takes_a_cell_written_between_grid_points_at_the_next_one`; `the_auto_pan_takes_a_cell_written_between_grid_points_at_the_next_one`; `a_sine_on_the_frequency_input_moves_the_carrier_frame_by_frame`; `noise_on_the_shift_input_moves_the_shift_frame_by_frame`; `a_sine_on_the_depth_input_moves_the_gain_frame_by_frame`; `a_sine_on_the_rate_input_moves_the_wave_frame_by_frame`; `a_sine_on_the_rate_input_and_on_the_depth_input_moves_the_position_frame_by_frame`.
 
 <a id="n6"></a>**N6.** The node, not the offset, shall give each control the range it can play, in the control's own unit,
 as the argument of `Control::declare`, and the range shall be the dsp crate's where the dsp crate states one: the filter's
@@ -397,12 +398,20 @@ The figure is that of the cells: what a control input added while the signal sou
 <a id="n24"></a>**N24.** A swept delay shall read at the delay `centre + depth * sin(2 pi (rate n / fs + c * spread))` frames on
 channel `c` at frame `n` of the graph's outputs, with the oscillator at phase 0 at frame 0, so that an impulse that enters at
 `m - d(m)` leaves at frame `m`. The vibrato's depth shall be the one that gives its swing, `(2^(swing / 1200) - 1) / (2 pi rate)`
-seconds. A swept delay reads between frames with a cubic Hermite spline.
+seconds. A swept delay reads between frames with a cubic Hermite spline. A control input of a swept delay or a vibrato is added to
+its control's ramped value at every frame and is never ramped itself, so a written cell still moves at the dsp's `DELAY_SLEW`
+under a wired input; the oscillator's phase at a frame is the sum of the steps of the frames before it, and a vibrato's depth at a
+frame is the one its swing and rate of that frame give.
 
 *Test* (`tutti-nodes-delay`): `a_swept_delay_reads_at_the_centre_plus_the_depth_times_the_sine_of_the_frame`;
 `the_second_channel_of_a_quarter_cycle_spread_is_a_quarter_cycle_ahead`; `echo_k_of_a_swept_delay_has_amplitude_feedback_to_the_k`;
 `a_delay_between_two_frames_is_read_with_a_cubic_hermite_spline`;
-`a_vibrato_reads_at_the_centre_plus_the_depth_of_its_swing_times_the_sine_of_the_frame`.
+`a_vibrato_reads_at_the_centre_plus_the_depth_of_its_swing_times_the_sine_of_the_frame`;
+`a_cell_written_under_a_wired_input_still_glides`; `a_swing_written_under_a_wired_input_still_glides`;
+`audio_rate_inputs_give_the_same_bits_in_blocks_of_1_17_64_and_512_frames`;
+`audio_rate_vibrato_inputs_give_the_same_bits_in_blocks_of_1_17_64_and_512_frames`;
+`a_swept_delay_skipped_between_audio_rate_inputs_gives_the_bits_of_one_that_runs_the_silence`;
+`a_vibrato_skipped_between_audio_rate_inputs_gives_the_bits_of_one_that_runs_the_silence`.
 
 <a id="n25"></a>**N25.** A node whose dsp runner has an oscillator that runs with the frames shall report idle by the same rule as any
 other node (N7) and shall move the oscillator on, in the first call after a skip, by the frames that were skipped: the distance
@@ -553,7 +562,8 @@ A runner of a feedback line answers the same question for the delay family and t
 input gives exactly 0 out for ever, and a node over one asks `Idle::rest_at` with it. A quiet call reports when the tail has run, clearing the runner,
 or when the runner is at rest, clearing nothing, whichever comes first: a tail that is `Tail::Unknown` (a phaser, a flanger at a feedback of 0.95, a
 network whose modulation outruns its decay, a damped comb at a damping of 1) reports by the exact rest alone, and an `f32` runner that reaches exact 0
-before its proven tail reports sooner. While a node is skipped its sweep, its chunk count and its ramps move by `advance(skipped)`, and the runner is not
+before its proven tail reports sooner. A feedback that a control input drove counts in the swept delay's tail until its line is
+silent, so after an input took it to 0.8 or more the cubic read proves no tail and only the exact rest reports. While a node is skipped its sweep, its chunk count and its ramps move by `advance(skipped)`, and the runner is not
 cleared. A reverb that never fades (frozen, `Tail::Unbounded`) does not count the silence it is given and is never at rest while it keeps sound.
 
 *Test* (`tutti-nodes-dynamics`): `an_upward_compressor_that_lifts_silence_is_skipped_once_its_gain_is_at_rest`;
@@ -570,6 +580,7 @@ cleared. A reverb that never fades (frozen, `Tail::Unbounded`) does not count th
 `a_cut_that_the_silence_keeps_gives_the_same_bits_when_the_leveller_is_skipped`;
 `a_leveller_whose_range_is_zero_is_skipped_once_its_window_has_emptied`; (`tutti-nodes-delay`):
 `a_flanger_at_a_feedback_of_0_95_is_skipped_through_its_silence_and_honouring_it_gives_the_same_bits`;
+`a_feedback_that_an_input_drove_past_0_8_reports_idle_only_once_the_line_is_at_rest`;
 (`tutti-nodes-filter`): `the_idle_reports_of_a_feedback_comb_with_no_proven_tail_are_honest`; `a_feedforward_comb_reports_idle_once_the_delay_has_passed_after_the_sound`;
 (`tutti-nodes-reverb`): `a_spring_reports_idle_when_its_runner_is_at_rest_before_the_tail_has_run`;
 `a_plate_reports_idle_when_its_modulated_runner_is_at_rest_before_the_tail_has_run`;
