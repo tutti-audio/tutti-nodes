@@ -1,14 +1,15 @@
 //! The feedback delay: where the impulse and each echo appear and how loud they are, the controls
 //! and their ranges, the checks every node passes and idle.
 
-use crate::support::{RATE, channel, near, played, played_unwired, script};
+use crate::support::{RATE, channel, loudest, near, played, played_unwired, script};
+use std::f64::consts::TAU;
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
 use tutti_dsp_delay_line::DelayTime;
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{
     Instance, Shape, Source, Step, f32_agrees_with_f64, idle_is_honest,
     non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
-    render_honouring_idle, silent_control_equals_cell, writes_every_output_sample,
+    render_honouring_idle, same_bits, silent_control_equals_cell, writes_every_output_sample,
 };
 use tutti_nodes_delay::{FeedbackDelay, FeedbackDelayControls};
 use tutti_units::{Feedback, SampleRate, Samples, Seconds};
@@ -122,17 +123,112 @@ fn a_time_above_the_longest_reads_as_the_longest() {
 
 #[test]
 fn a_time_input_adds_seconds_to_the_cell() {
-    // 480 frames in the cell and +0.01 s (480 frames) on the input: 960 frames once the delay has
-    // glided there, which takes 3840 frames at an eighth of a frame per frame.
+    // 480 frames in the cell and +0.01 s (480 frames) on the input: 960 frames from the first
+    // frame, since the input is added as it is and not ramped.
     let (node, _) = delay::<f64>(2.0, 480.0, 0.0);
-    let steps =
-        |signal| Step::new(64, signal, Source::Silence).with_control(0, Source::Constant(0.01));
-    let mut script = vec![steps(Source::Silence); 200];
-    script.push(steps(Source::Impulse(12_800)));
-    script.extend(vec![steps(Source::Silence); 50]);
-    let out = played_unwired(node, SHAPE, &script);
-    let at = 12_800 + 960;
-    near(out[at], 1.0, 1e-9, "the impulse at the summed delay");
+    let step =
+        Step::new(64, Source::Impulse(0), Source::Silence).with_control(0, Source::Constant(0.01));
+    let out = played_unwired(node, SHAPE, &vec![step; 20]);
+    near(out[960], 1.0, 1e-9, "the impulse at the summed delay");
+    near(out[480], 0.0, 1e-9, "nothing at the cell's delay");
+}
+
+#[test]
+fn a_time_input_moves_the_read_at_the_frame_it_moves() {
+    // 100 frames in the cell; the input is 0 and from frame `at` on 1 s, 48000 frames. The impulse
+    // of frame 1000 is read 100 frames later only while the input is still 0 there, and again
+    // 48100 frames after it, when the line has it at the longer delay. Frame 1100 is inside a
+    // stretch of the grid (1088 to 1104).
+    for (at, heard_short) in [(1_101, true), (1_100, false)] {
+        let (node, _) = delay::<f64>(2.0, 100.0, 0.0);
+        let step = Step::new(64, Source::Impulse(1_000), Source::Silence)
+            .with_control(0, Source::Step(at));
+        let out = played_unwired(node, SHAPE, &vec![step; 800]);
+        let short = if heard_short { 1.0 } else { 0.0 };
+        near(
+            out[1_100],
+            short,
+            1e-9,
+            &format!("step at {at}: frame 1100"),
+        );
+        near(
+            out[49_100],
+            1.0,
+            1e-9,
+            &format!("step at {at}: frame 49100"),
+        );
+    }
+}
+
+#[test]
+fn a_sine_on_the_time_input_moves_the_read_frame_by_frame() {
+    // The cell is 1.5 s, 72000 frames, and the input a sine of 1 s at 100 frames a cycle, so the
+    // delay of frame n is d(n) = 72000 + 48000 sin(2 pi n / 100). The signal is a sine of 1000
+    // frames a cycle and the line reads between two frames linearly, which is within
+    // (2 pi / 1000)^2 / 8 = 4.9e-6 of the sine at n - d(n).
+    let (node, _) = delay::<f64>(3.0, 72_000.0, 0.0);
+    let step =
+        Step::new(64, Source::Sine(0.001), Source::Silence).with_control(0, Source::Sine(0.01));
+    let out = played_unwired(node, SHAPE, &vec![step; 2_100]);
+    for (n, &y) in out.iter().enumerate().skip(130_000) {
+        let delayed = n as f64 - (72_000.0 + 48_000.0 * (TAU * 0.01 * n as f64).sin());
+        near(
+            y,
+            (TAU * 0.001 * delayed).sin(),
+            1e-5,
+            &format!("frame {n}"),
+        );
+    }
+}
+
+#[test]
+fn a_cell_written_under_a_wired_time_input_still_glides() {
+    // 100 frames in the cell and +100 on the input. The cell moves to 200 at frame 2048, so the
+    // delay is 200 + (n - 2048) / 8 from there, and the impulse of frame 2048 leaves at the frame
+    // m where m - delay(m) = 2048: m = (2048 + 200 - 2048 / 8) / (7 / 8) = 2276.6. A jump of the
+    // cell would give 2348.
+    let (node, controls) = delay::<f64>(2.0, 100.0, 0.0);
+    let instance = Instance::new(node).with_tweak_at(2_048, move || {
+        controls.time.store(Seconds::new(200.0 / RATE))
+    });
+    let step = Step::new(64, Source::Impulse(2_048), Source::Silence)
+        .with_control(0, Source::Constant(100.0 / RATE));
+    let out = played(instance, SHAPE, &vec![step; 64]);
+    let at = loudest(&out);
+    assert!(
+        (2_276..=2_277).contains(&at),
+        "the impulse left at frame {at}, not at 2276 or 2277"
+    );
+}
+
+#[test]
+fn control_inputs_of_zeros_and_of_nan_leave_the_echo_train_of_the_cells_to_the_bit() {
+    // 100 frames and a feedback of 0.5: echo k is exactly 0.5^k at frame 100 (k + 1) and every
+    // other frame is exactly 0, unwired, wired to zeros, and wired to NaN frames.
+    let (frames, feedback) = (100usize, 0.5f64);
+    let want: Vec<f64> = (0..1_024)
+        .map(|n| {
+            if n > 0 && n % frames == 0 {
+                feedback.powi((n / frames - 1) as i32)
+            } else {
+                0.0
+            }
+        })
+        .collect();
+    for control in [
+        Source::Silence,
+        Source::Constant(0.0),
+        Source::Constant(-0.0),
+        Source::Constant(f64::NAN),
+    ] {
+        let (node, _) = delay::<f64>(2.0, frames as f64, feedback);
+        let out = played(
+            Instance::new(node),
+            SHAPE,
+            &script(16, 64, Source::Impulse(0), control),
+        );
+        same_bits(&out, &want, &format!("{control:?}"));
+    }
 }
 
 #[test]
@@ -185,15 +281,10 @@ fn a_time_written_to_the_cell_glides_at_an_eighth_of_a_frame_per_frame() {
         SHAPE,
         &script(64, 64, Source::Impulse(2_048), Source::Silence),
     );
-    let loudest = out
-        .iter()
-        .enumerate()
-        .max_by(|a, b| a.1.abs().total_cmp(&b.1.abs()))
-        .map(|(n, _)| n)
-        .unwrap();
+    let at = loudest(&out);
     assert!(
-        (2_162..=2_163).contains(&loudest),
-        "the impulse left at frame {loudest}, not at 2162 or 2163"
+        (2_162..=2_163).contains(&at),
+        "the impulse left at frame {at}, not at 2162 or 2163"
     );
 }
 
@@ -233,24 +324,22 @@ fn the_delay_is_not_latency() {
 
 #[test]
 fn a_modulated_output_is_the_same_bits_whatever_the_blocks_are_cut_at() {
+    // Noise on both control inputs, a different value every frame, and a write of both cells
+    // between two points of the grid. 8704 frames are a whole number of blocks of 1, 17 and 512.
+    const FRAMES: usize = 8_704;
     let play = |block: usize| {
-        let (node, _) = delay::<f64>(2.0, 1_000.0, 0.6);
-        played_unwired(
-            node,
-            SHAPE,
-            &vec![Step::new(block, Source::Noise(0.5), Source::Noise(0.003)); 6_400 / block],
-        )
+        let (node, controls) = delay::<f64>(2.0, 1_000.0, 0.6);
+        let instance = Instance::new(node).with_tweak_at(3_001, move || {
+            controls.time.store(Seconds::new(1_200.0 / RATE));
+            controls.feedback.store(Feedback::new(0.3).unwrap());
+        });
+        let step = Step::new(block, Source::Noise(0.5), Source::Noise(0.003))
+            .with_control(1, Source::Noise(0.2));
+        played(instance, SHAPE, &vec![step; FRAMES / block])
     };
-    let whole = play(128);
-    for block in [64, 100, 160, 320] {
-        let cut = play(block);
-        assert!(
-            whole
-                .iter()
-                .zip(&cut)
-                .all(|(a, b)| a.to_bits() == b.to_bits()),
-            "block {block}: the bits differ"
-        );
+    let whole = play(64);
+    for block in [1, 17, 512] {
+        same_bits(&whole, &play(block), &format!("block {block}"));
     }
 }
 
@@ -478,6 +567,32 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
             summary.skipped
         );
     }
+}
+
+#[test]
+fn honouring_the_idle_reports_gives_the_same_bits_with_audio_rate_control_inputs() {
+    // Skipped stretches between sound on the signal and on both control inputs.
+    let loud = Step::new(BLOCK, Source::Noise(0.5), Source::Noise(0.003))
+        .with_control(1, Source::Noise(0.2));
+    let silent = Step::new(BLOCK, Source::Silence, Source::Silence);
+    let mut steps = vec![loud; 3];
+    steps.extend(vec![silent; 400]);
+    steps.extend(vec![loud; 3]);
+    steps.extend(vec![silent; 400]);
+    let summary = idle_is_honest(
+        || {
+            let (node, _) = delay::<f32>(1.0, 480.0, 0.4);
+            Instance::new(node)
+        },
+        SHAPE,
+        RenderConfig::default(),
+        &steps,
+    );
+    assert!(
+        summary.skipped > 100,
+        "the delay was skipped in {} blocks",
+        summary.skipped
+    );
 }
 
 #[test]

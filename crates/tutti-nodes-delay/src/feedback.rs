@@ -3,7 +3,7 @@
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_delay_line::{Delay, DelayControls, DelayLayout, DelaySignals, DelaySync, DelayTime};
-use tutti_dsp_interpolation::{Modulation, Offset};
+use tutti_dsp_interpolation::Offset;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
@@ -19,13 +19,14 @@ pub const GRID: usize = 16;
 /// The cells an app writes to move a [`FeedbackDelay`]; clones share the cells.
 ///
 /// The time is clamped to `0..=max_delay` (the longest delay the node was built with) and the
-/// feedback to `0..=0.99`, where the delay reads them, after the control input has moved them; a
-/// cell keeps what was written.
+/// feedback to `0..=0.99` where the delay reads them; a cell keeps what was written. What a control
+/// input adds is clamped by the delay: the time into the line and the feedback into `0..=0.99`.
 #[derive(Clone, Debug)]
 pub struct FeedbackDelayControls {
-    /// The delay in seconds. A control input adds seconds.
+    /// The delay in seconds. A control input adds seconds, frame by frame.
     pub time: Param<Seconds>,
-    /// How much of the delayed signal recirculates into the line. A control input adds to it.
+    /// How much of the delayed signal recirculates into the line. A control input adds to it, frame
+    /// by frame.
     pub feedback: Param<Feedback>,
 }
 
@@ -58,13 +59,17 @@ pub struct FeedbackDelayControls {
 /// most 10 s, [`DelayTime`]), and a line of that many frames per channel is allocated at the sample
 /// rate prepared for. The feedback ranges over `0..=0.99`.
 ///
-/// The delay is aimed at every frame that is a multiple of [`GRID`] (counted from frame 0 of the
-/// graph's outputs, so the output does not depend on where the blocks were cut), at the value each
-/// control has at that frame. The feedback reaches it in [`GRID`] frames. The time moves at no more
-/// than the dsp's `DELAY_SLEW` (an eighth of a frame of delay per frame), because a delay that
-/// moves bends the pitch of what it reads: a time written to a cell glides to its value and
-/// does not jump, and a control input moves the time at that pace. The design is made again only
-/// when a value it is made from moved.
+/// The delay is aimed at the two cells at every frame that is a multiple of [`GRID`] (counted from
+/// frame 0 of the graph's outputs, so the output does not depend on where the blocks were cut),
+/// and the design is made again only when a cell moved. The feedback reaches the cell's value in
+/// [`GRID`] frames. The time moves there at no more than the dsp's `DELAY_SLEW` (an eighth of a
+/// frame of delay per frame), because a delay that moves bends the pitch of what it reads: a time
+/// written to a cell glides to its value and does not jump.
+///
+/// A control input is read at every frame and added to the value the cell has ramped to at that
+/// frame ([`Control::modulation`](tutti_nodes_control::Control::modulation), the dsp's
+/// `DelaySignals`): it is never ramped, so a source at audio rate moves the read at audio rate and
+/// a jump in the input is a jump of the delay. A frame that is not finite moves nothing.
 ///
 /// # Latency, tail and idle
 ///
@@ -73,9 +78,10 @@ pub struct FeedbackDelayControls {
 /// (`Delay::tail` at `Idle::FLOOR`, which follows the controls), clearing the lines in that call,
 /// or when the dsp's exact check says every line is at rest (`Delay::is_at_rest`), clearing
 /// nothing, whichever comes first. A tail the dsp cannot prove is `Tail::Unknown` and only the
-/// exact check reports. The calls the renderer then skips and calls that would have delayed
+/// exact check reports. The tail is that of the cells: what a control input added while the signal
+/// sounded is not part of it. The calls the renderer then skips and calls that would have delayed
 /// silence give the same bits. The first call after a skip takes the time and the feedback to
-/// their aims at once.
+/// the cells' values at once.
 ///
 /// # Example
 ///
@@ -131,6 +137,11 @@ impl<F: Float> FeedbackDelay<F> {
     }
 }
 
+/// The two cells inside their ranges: what the delay's ramps go to, without the control inputs.
+fn cells(time: &Control<Seconds>, feedback: &Control<Feedback>) -> [f64; 2] {
+    [time.value(), feedback.value()]
+}
+
 /// The dsp controls for the time in seconds and the feedback, in that order. The dsp delay clamps
 /// the time into its line.
 fn aim(values: [f64; 2]) -> DelayControls {
@@ -162,7 +173,7 @@ impl<F: Float> Node<F> for FeedbackDelay<F> {
             Feedback::NEUTRAL..=Feedback::MAX_STABLE,
         );
         let out = ports.audio_output(self.map);
-        let aimed = [time.value(), feedback.value()];
+        let aimed = cells(&time, &feedback);
         let layout = DelayLayout::new(self.map.channels(), self.max_delay);
         let mut delay = Delay::new(&layout, config.sample_rate(), Samples::new(GRID));
         delay.retarget(&aim(aimed), None);
@@ -207,10 +218,7 @@ impl<F: Float> Processor<F> for FeedbackDelayProcessor<F> {
                 let start = cell.range.start;
                 let first_after_skip = resumed && start == 0;
                 if cell.on_grid || first_after_skip {
-                    let values = [
-                        self.time.at(&inputs, start),
-                        self.feedback.at(&inputs, start),
-                    ];
+                    let values = cells(&self.time, &self.feedback);
                     if self.aimed.moved(values) {
                         self.delay.retarget(&aim(values), None);
                     }
@@ -218,16 +226,11 @@ impl<F: Float> Processor<F> for FeedbackDelayProcessor<F> {
                         self.delay.jump_to_target();
                     }
                 }
+                let signals = DelaySignals {
+                    time: self.time.modulation(&inputs, cell.range.clone()),
+                    feedback: self.feedback.modulation(&inputs, cell.range.clone()),
+                };
                 run_range(&input, &mut output, cell.range, |block| {
-                    let zeros = [F::ZERO; GRID];
-                    let still = Modulation {
-                        law: Offset::Linear,
-                        frames: &zeros,
-                    };
-                    let signals = DelaySignals {
-                        time: still,
-                        feedback: still,
-                    };
                     self.delay.process(signals, block)
                 });
             }
