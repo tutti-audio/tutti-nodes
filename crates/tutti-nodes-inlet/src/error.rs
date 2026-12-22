@@ -1,6 +1,7 @@
 //! Why an inlet is refused when the graph prepares it.
 
 use core::fmt;
+use tutti_buffers::ChannelCount;
 use tutti_units::{SampleRate, Samples};
 
 /// Why an inlet node could not be prepared; it is the cause of the `PrepareError::Failed` the
@@ -51,3 +52,63 @@ impl fmt::Display for InletError {
 }
 
 impl std::error::Error for InletError {}
+
+/// A view of another width than the inlet's: what a push refuses with [`PushError::Width`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WidthMismatch {
+    /// The channels of a frame the inlet takes.
+    pub inlet: ChannelCount,
+    /// The channels of a frame the view has.
+    pub view: ChannelCount,
+}
+
+impl fmt::Display for WidthMismatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "the inlet takes frames of {} channels and the view has frames of {}",
+            self.inlet.count(),
+            self.view.count()
+        )
+    }
+}
+
+impl std::error::Error for WidthMismatch {}
+
+/// Why a push to an [`InletWriter`](crate::InletWriter) wrote nothing.
+///
+/// `Full` and `Disconnected` carry the refused frames back, as
+/// [`std::sync::mpsc::TrySendError`] does; `Width` carries both widths, since no frames of that
+/// width can be written to this inlet.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PushError<T> {
+    /// The ring has not room for all of the frames.
+    Full(T),
+    /// The node has been dropped.
+    Disconnected(T),
+    /// The view is not as wide as the inlet's map.
+    Width(WidthMismatch),
+}
+
+impl<T> fmt::Debug for PushError<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Full(_) => f.write_str("Full(..)"),
+            Self::Disconnected(_) => f.write_str("Disconnected(..)"),
+            Self::Width(width) => f.debug_tuple("Width").field(width).finish(),
+        }
+    }
+}
+
+impl<T> fmt::Display for PushError<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Full(_) => f.write_str("the ring has not room for the frames"),
+            Self::Disconnected(_) => f.write_str("the inlet node was dropped"),
+            Self::Width(width) => width.fmt(f),
+        }
+    }
+}
+
+impl<T> std::error::Error for PushError<T> {}

@@ -2,7 +2,7 @@
 
 Inlet nodes for the tutti graph: audio and events that a producer outside the graph writes into a ring, and an audio inlet that follows its producer's clock.
 
-`Inlet<F>` plays the frames of its ring one for one. `Inlet::new(map, capacity, rate)` returns the node and the `InletWriter` the producer holds; `push` writes whole frames or none and, when the ring is full, returns them in a `std::sync::mpsc::TrySendError` and never waits. A block that finds fewer frames in the ring than it has plays silence for the rest and counts the missing frames as losses, which the writer reads. The ring is never resampled: a graph that runs at another rate than the one the inlet was made for is refused when the node is prepared, by `InletError::RateMismatch`.
+`Inlet<F>` plays the frames of its ring one for one. `Inlet::new(map, capacity, rate)` returns the node and the `InletWriter` the producer holds; `push` writes whole frames or none and, when the ring is full, returns them in a `PushError::Full`, refuses a view of another width than the inlet's with `PushError::Width` (both widths named, nothing written) and never waits. A block that finds fewer frames in the ring than it has plays silence for the rest and counts the missing frames as losses, which the writer reads. The ring is never resampled: a graph that runs at another rate than the one the inlet was made for is refused when the node is prepared, by `InletError::RateMismatch`.
 
 ```rust
 use tutti_buffers::{ChannelMap, Interleaved};

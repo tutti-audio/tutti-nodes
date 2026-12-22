@@ -132,9 +132,6 @@ a node; each is a change to the crate named.
 
 ## The inlets
 
-- **A push of the wrong width panics.** `InletWriter::push` takes a view of runtime width, and a view of another width than the
-  inlet's cannot come back as a `TrySendError` (neither of its two cases is true), so it panics with a named message. A writer
-  typed by width would make it unwritable.
 - **`rubato`'s `output_delay` is a frame over the delay it gives.** The sinc resampler reports 32 frames at ratio 1 with a
   64-tap sinc and delays its input by 31 (the first call takes a frame more input than it gives); the inlet states 31 as `OUTPUT_DELAY` (a reading in the lead, no declared latency) and
   counts the frame in the ring it needs. Its ratio is output over input, the inverse of the inlet's `ClockRatio`.

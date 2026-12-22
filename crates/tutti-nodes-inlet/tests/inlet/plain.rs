@@ -2,9 +2,8 @@
 //! is short.
 
 use crate::support::{RATE, Rig, mono, ramp};
-use std::sync::mpsc::TrySendError;
-use tutti_buffers::{ChannelMap, Interleaved, Planes};
-use tutti_nodes_inlet::Inlet;
+use tutti_buffers::{ChannelCount, ChannelMap, Interleaved, Planes};
+use tutti_nodes_inlet::{Inlet, PushError, WidthMismatch};
 use tutti_units::{Losses, Samples};
 
 #[test]
@@ -76,7 +75,7 @@ fn a_full_ring_refuses_a_push_whole_and_returns_the_frames() {
     assert_eq!(writer.free(), Samples::new(2));
     let second = ramp::<f32>(6, 3);
     match writer.push(mono(&second)) {
-        Err(TrySendError::Full(back)) => assert_eq!(back.samples(), &second[..]),
+        Err(PushError::Full(back)) => assert_eq!(back.samples(), &second[..]),
         other => panic!("not refused as full: {other:?}"),
     }
     // Nothing of the refused push was written.
@@ -92,6 +91,38 @@ fn a_push_after_the_node_is_dropped_comes_back_disconnected() {
     let frames = ramp::<f32>(0, 2);
     assert!(matches!(
         writer.push(mono(&frames)),
-        Err(TrySendError::Disconnected(_))
+        Err(PushError::Disconnected(_))
     ));
+}
+
+/// A view of another width is refused by name with both widths; nothing is written or counted,
+/// and the next push of the right width plays as if the bad one never happened.
+#[test]
+fn a_push_of_the_wrong_width_is_refused_by_name_and_changes_nothing() {
+    let (mut inlet, mut writer) = Inlet::<f32>::new(ChannelMap::STEREO, Samples::new(16), RATE);
+    let mut rig = Rig::new(&mut inlet, 8);
+    let wrong = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+    let expected = WidthMismatch {
+        inlet: ChannelCount::STEREO,
+        view: ChannelCount::from(3),
+    };
+    let three = Interleaved::new(&wrong, ChannelCount::from(3)).unwrap();
+    assert_eq!(writer.push(three).unwrap_err(), PushError::Width(expected));
+    let planes = Planes::new(&wrong, ChannelCount::from(3)).unwrap();
+    assert_eq!(
+        writer.push_planes(planes).unwrap_err(),
+        PushError::Width(expected)
+    );
+    let message = writer.push(mono(&wrong)).unwrap_err().to_string();
+    assert!(message.contains('2') && message.contains('1'), "{message}");
+    assert_eq!(writer.free(), Samples::new(16));
+    assert_eq!(writer.losses(), Losses::ZERO);
+
+    writer
+        .push(Interleaved::new(&[1.0, -1.0, 2.0, -2.0], ChannelCount::STEREO).unwrap())
+        .unwrap();
+    let out = rig.block(2);
+    assert_eq!(out[0], [1.0, 2.0]);
+    assert_eq!(out[1], [-1.0, -2.0]);
+    assert_eq!(writer.losses(), Losses::ZERO);
 }

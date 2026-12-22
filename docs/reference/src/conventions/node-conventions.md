@@ -1071,12 +1071,14 @@ writer, the node the reader, and neither waits for the other. A node that holds 
 whole frames at a time. A block that finds fewer frames in the ring than it has shall play what there is, then silence
 (`Sample::SILENCE`), and count each missing frame once, whatever the width, as `Losses::lost`, readable from the writer. The
 writer's push shall write all of its frames or none, shall never wait, and shall return the frames it refused in a
-`std::sync::mpsc::TrySendError` (`Full`, or `Disconnected` once the node is dropped).
+`PushError` (`Full`, or `Disconnected` once the node is dropped). A view of another width than the inlet's shall be refused
+with `PushError::Width`, which names both widths, and shall write nothing and count nothing as lost; a push never panics.
 
 *Test* (`tutti-nodes-inlet`): `the_plain_inlet_passes_frames_bit_for_bit_in_the_order_written`;
 `planes_and_interleaved_pushes_write_the_same_frames`; `an_empty_ring_plays_silence_and_counts_every_missing_frame`;
 `a_short_ring_plays_what_it_has_then_silence_and_counts_exactly_the_rest`; `a_full_ring_refuses_a_push_whole_and_returns_the_frames`;
-`a_push_after_the_node_is_dropped_comes_back_disconnected`; `the_plain_inlet_passes_the_checks_at_f32_mono`;
+`a_push_after_the_node_is_dropped_comes_back_disconnected`; `a_push_of_the_wrong_width_is_refused_by_name_and_changes_nothing`;
+`the_writer_of_a_following_inlet_refuses_a_push_of_the_wrong_width`; `the_plain_inlet_passes_the_checks_at_f32_mono`;
 `the_plain_inlet_passes_the_checks_at_f64_stereo`; `the_plain_inlet_plays_the_same_stream_at_both_widths`; `no_inlet_reports_idle`.
 
 <a id="n71"></a>**N71.** An inlet shall be made for the nominal rate of its producer, and a graph that runs at another rate shall

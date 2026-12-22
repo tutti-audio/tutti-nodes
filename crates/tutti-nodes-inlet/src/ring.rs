@@ -1,18 +1,19 @@
 //! The ring between a producer and an inlet, and the writer the producer holds.
 
+use crate::{PushError, WidthMismatch};
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::ops::{Deref, DerefMut};
-use std::sync::mpsc::TrySendError;
 use std::sync::{Arc, Mutex, PoisonError};
-use tutti_buffers::{ChannelMap, Float, Interleaved, Planes, PlanesMut};
+use tutti_buffers::{ChannelCount, ChannelMap, Float, Interleaved, Planes, PlanesMut};
 use tutti_rt_metrics::Counter;
 use tutti_units::{Losses, SampleRate, Samples};
 
 /// The producer's end of an audio inlet's ring.
 ///
-/// It writes whole frames only: a push that does not fit is refused and its frames come back to
-/// the caller, and nothing waits. It is `Send`, so a producer thread (a device callback, a
-/// decoder) owns it; one thread writes at a time.
+/// It writes whole frames only: a push that does not fit is refused and its frames come back to the
+/// caller, a push of another width than the inlet's is refused by name, and nothing waits. It is
+/// `Send`, so a producer thread (a device callback, a decoder) owns it; one thread writes at a
+/// time.
 #[derive(Debug)]
 pub struct InletWriter<F: Float> {
     producer: Producer<F>,
@@ -42,6 +43,16 @@ impl<F: Float> InletWriter<F> {
         self.capacity
     }
 
+    /// `Err` when a view of `view` channels is not as wide as the inlet's map.
+    fn check_width<T>(&self, view: ChannelCount) -> Result<(), PushError<T>> {
+        let inlet = self.map.channels();
+        if view == inlet {
+            Ok(())
+        } else {
+            Err(PushError::Width(WidthMismatch { inlet, view }))
+        }
+    }
+
     /// The frames the ring has room for now.
     #[must_use]
     pub fn free(&self) -> Samples {
@@ -59,29 +70,21 @@ impl<F: Float> InletWriter<F> {
     ///
     /// # Errors
     ///
-    /// [`TrySendError::Full`] with `frames` when the ring has not room for all of them, and
-    /// [`TrySendError::Disconnected`] with `frames` when the node has been dropped. Nothing
-    /// is written then, and nothing waits.
-    ///
-    /// # Panics
-    ///
-    /// When `frames` is not as wide as [`map`](Self::map): a view of the wrong width is a bug of
-    /// the caller, which no refusal at run time can repair.
+    /// [`PushError::Full`] with `frames` when the ring has not room for all of them,
+    /// [`PushError::Disconnected`] with `frames` when the node has been dropped, and
+    /// [`PushError::Width`] when `frames` is not as wide as [`map`](Self::map). Nothing is
+    /// written then, nothing is counted as lost, and nothing waits.
     pub fn push<'a>(
         &mut self,
         frames: Interleaved<'a, F>,
-    ) -> Result<(), TrySendError<Interleaved<'a, F>>> {
-        assert_eq!(
-            frames.channels(),
-            self.map.channels(),
-            "a push is as wide as the inlet's map"
-        );
+    ) -> Result<(), PushError<Interleaved<'a, F>>> {
+        self.check_width(frames.channels())?;
         if self.producer.is_abandoned() {
-            return Err(TrySendError::Disconnected(frames));
+            return Err(PushError::Disconnected(frames));
         }
         let samples = frames.samples();
         let Ok(mut chunk) = self.producer.write_chunk(samples.len()) else {
-            return Err(TrySendError::Full(frames));
+            return Err(PushError::Full(frames));
         };
         let (head, tail) = chunk.as_mut_slices();
         let (first, rest) = samples.split_at(head.len());
@@ -96,26 +99,18 @@ impl<F: Float> InletWriter<F> {
     /// # Errors
     ///
     /// As [`push`](Self::push), with `frames` back.
-    ///
-    /// # Panics
-    ///
-    /// As [`push`](Self::push).
     pub fn push_planes<'a>(
         &mut self,
         frames: Planes<'a, F>,
-    ) -> Result<(), TrySendError<Planes<'a, F>>> {
-        assert_eq!(
-            frames.channels(),
-            self.map.channels(),
-            "a push is as wide as the inlet's map"
-        );
+    ) -> Result<(), PushError<Planes<'a, F>>> {
+        self.check_width(frames.channels())?;
         if self.producer.is_abandoned() {
-            return Err(TrySendError::Disconnected(frames));
+            return Err(PushError::Disconnected(frames));
         }
         let width = self.map.channels().count();
         let count = frames.frames().get();
         let Ok(mut chunk) = self.producer.write_chunk(count * width) else {
-            return Err(TrySendError::Full(frames));
+            return Err(PushError::Full(frames));
         };
         let (head, tail) = chunk.as_mut_slices();
         let mut slots = head.iter_mut().chain(tail.iter_mut());

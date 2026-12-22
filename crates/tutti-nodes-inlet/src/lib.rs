@@ -9,7 +9,7 @@ mod inlet;
 mod ring;
 
 pub use controller::{ClockRatio, FillController, LoopBandwidth};
-pub use error::InletError;
+pub use error::{InletError, PushError, WidthMismatch};
 pub use events::{EventInlet, EventInletWriter};
 pub use follow::{FollowReadings, FollowingInlet, OUTPUT_DELAY, Resamplable};
 pub use inlet::Inlet;

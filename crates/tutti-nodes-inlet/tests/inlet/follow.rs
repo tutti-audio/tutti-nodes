@@ -6,11 +6,11 @@
 
 use crate::support::{RATE, Rig, mono, ramp};
 use std::f64::consts::{E, TAU};
-use std::sync::mpsc::TrySendError;
-use tutti_buffers::ChannelMap;
+use tutti_buffers::{ChannelCount, ChannelMap, Interleaved};
 use tutti_nodes_contract::tone;
 use tutti_nodes_inlet::{
     ClockRatio, FollowReadings, FollowingInlet, InletWriter, LoopBandwidth, OUTPUT_DELAY,
+    PushError, WidthMismatch,
 };
 use tutti_units::{Losses, Samples};
 
@@ -360,8 +360,27 @@ fn the_writer_of_a_following_inlet_refuses_a_push_the_ring_cannot_hold() {
     let frames = ramp::<f32>(0, 101);
     assert!(matches!(
         writer.push(mono(&frames)),
-        Err(TrySendError::Full(_))
+        Err(PushError::Full(_))
     ));
+}
+
+/// A view of another width than the following inlet's is refused by name, writes nothing and
+/// leaves the ring as free as it was.
+#[test]
+fn the_writer_of_a_following_inlet_refuses_a_push_of_the_wrong_width() {
+    let (_node, mut writer, _readings) =
+        FollowingInlet::<f32>::new(ChannelMap::MONO, Samples::new(100), RATE, Samples::ZERO);
+    let frames = [0.0f32; 8];
+    let stereo = Interleaved::new(&frames, ChannelCount::STEREO).unwrap();
+    assert_eq!(
+        writer.push(stereo).unwrap_err(),
+        PushError::Width(WidthMismatch {
+            inlet: ChannelCount::MONO,
+            view: ChannelCount::STEREO,
+        })
+    );
+    assert_eq!(writer.free(), Samples::new(100));
+    assert_eq!(writer.losses(), Losses::ZERO);
 }
 
 /// `process` allocates and frees nothing through a drifting producer, blocks of every length, the
