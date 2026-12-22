@@ -50,7 +50,7 @@ fn simulate(
 /// `kp + w` of `1 + d`. The drifts are inside the band even at the ratio's overshoot (880 ppm).
 #[test]
 fn the_fill_and_the_ratio_follow_the_critically_damped_response() {
-    let w = natural(LoopBandwidth::DEFAULT.hz());
+    let w = natural(LoopBandwidth::DEFAULT.to_hz());
     for drift in [50e-6, -50e-6, 800e-6, -800e-6] {
         let mut c = FillController::new(Samples::new(TARGET), RATE);
         let trace = simulate(&mut c, drift, 8000, BLOCK);
@@ -89,8 +89,8 @@ fn the_peak_error_is_the_drift_over_e_times_the_bandwidth() {
     let drift = 50e-6;
     for bandwidth in [0.005, 0.05, 0.5] {
         let bandwidth = LoopBandwidth::new(Hz::new(bandwidth)).unwrap();
-        let mut c = FillController::new(Samples::new(TARGET), RATE).bandwidth(bandwidth);
-        let w = natural(bandwidth.hz());
+        let mut c = FillController::new(Samples::new(TARGET), RATE).with_bandwidth(bandwidth);
+        let w = natural(bandwidth.to_hz());
         let trace = simulate(&mut c, drift, (6.0 / w / BLOCK as f64) as usize, BLOCK);
         let (at, top) = trace
             .iter()
@@ -118,7 +118,7 @@ fn the_peak_error_is_the_drift_over_e_times_the_bandwidth() {
 #[test]
 fn the_ratio_is_held_to_the_band_and_does_not_wind_up() {
     let block = Samples::new(BLOCK);
-    let w = natural(LoopBandwidth::DEFAULT.hz());
+    let w = natural(LoopBandwidth::DEFAULT.to_hz());
     let mut c = FillController::new(Samples::new(TARGET), RATE);
     assert_eq!(c.observe(Samples::new(TARGET), block), ClockRatio::UNITY);
     for _ in 0..2000 {
@@ -165,7 +165,7 @@ fn the_ratio_is_range_checked_to_1000_ppm() {
         valid: &[0.999, 1.0, 1.0005, 1.001],
         invalid: &[0.998_999, 1.001_001, 0.0, -1.0, f64::NAN, f64::INFINITY],
     });
-    assert!((ClockRatio::new(1.00005).unwrap().ppm() - 50.0).abs() < 1e-6);
+    assert!((ClockRatio::new(1.00005).unwrap().to_ppm() - 50.0).abs() < 1e-6);
 }
 
 /// A block longer than a quarter of the loop's time constant would make the discrete loop
@@ -173,7 +173,7 @@ fn the_ratio_is_range_checked_to_1000_ppm() {
 /// to within a frame of the target (200 blocks, the loop at `w = 0.25 / B`).
 #[test]
 fn a_long_block_does_not_destabilise_the_loop() {
-    let mut c = FillController::new(Samples::new(TARGET), RATE).bandwidth(LoopBandwidth::MAX);
+    let mut c = FillController::new(Samples::new(TARGET), RATE).with_bandwidth(LoopBandwidth::MAX);
     let trace = simulate(&mut c, 50e-6, 400, 48_000);
     for &(fill, ratio) in &trace[300..] {
         assert!((fill as f64 - TARGET as f64).abs() <= 1.0, "{fill}");

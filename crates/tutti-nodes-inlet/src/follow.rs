@@ -46,7 +46,7 @@ pub struct FollowReadings {
 impl FollowReadings {
     /// The ratio the last block read the ring at: input frames per output frame.
     /// [`ClockRatio::UNITY`] until the first block. Away from unity by the producer's drift once the
-    /// loop has converged: [`ClockRatio::ppm`] reads it in parts per million.
+    /// loop has converged: [`ClockRatio::to_ppm`] reads it in parts per million.
     #[must_use]
     pub fn ratio(&self) -> ClockRatio {
         self.ratio.get()
@@ -92,7 +92,7 @@ impl FollowReadings {
 /// # The loop
 ///
 /// The loop is a [`FillController`] at the graph's rate: critically damped, its natural frequency
-/// the [`bandwidth`](Self::bandwidth) (0.05 Hz by default), so a producer `d` fast moves the fill
+/// the [`with_bandwidth`](Self::with_bandwidth) (0.05 Hz by default), so a producer `d` fast moves the fill
 /// at most `d / (e w)` frames off the target and the fill is within 1% of that peak after `8 / w`,
 /// the controller's documentation has the model. The ratio the loop converges at is `1 + d`; read it
 /// from [`FollowReadings::ratio`].
@@ -200,7 +200,7 @@ impl<F: Resamplable> FollowingInlet<F> {
     /// The loop bandwidth: how fast the ratio follows the fill. The default is
     /// [`LoopBandwidth::DEFAULT`].
     #[must_use]
-    pub fn bandwidth(self, bandwidth: LoopBandwidth) -> Self {
+    pub fn with_bandwidth(self, bandwidth: LoopBandwidth) -> Self {
         Self { bandwidth, ..self }
     }
 }
@@ -263,7 +263,7 @@ impl<F: Resamplable> Node<F> for FollowingInlet<F> {
         let processor = FollowProcessor {
             consumer,
             resampler,
-            controller: FillController::new(self.target, self.rate).bandwidth(self.bandwidth),
+            controller: FillController::new(self.target, self.rate).with_bandwidth(self.bandwidth),
             scratch: PlanesBuf::zero(self.map.channels(), Samples::new(input_max)),
             width,
             losses,

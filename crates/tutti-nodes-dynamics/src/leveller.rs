@@ -139,7 +139,7 @@ impl<F: Float> Leveller<F> {
     /// and a release of 2 s, and the cells that move them.
     ///
     /// A map that is not a sound system's speakers (a discrete or an ambisonic map) has no weights;
-    /// [`prepare`](Node::prepare) refuses it, and [`weighted`](Self::weighted) takes the weights
+    /// [`prepare`](Node::prepare) refuses it, and [`with_weights`](Self::with_weights) takes the weights
     /// of such a map.
     #[must_use]
     pub fn new(map: ChannelMap) -> (Self, LevellerControls) {
@@ -150,7 +150,7 @@ impl<F: Float> Leveller<F> {
     /// controls of [`new`](Self::new). [`prepare`](Node::prepare) refuses weights of another count
     /// than the map's channels.
     #[must_use]
-    pub fn weighted(map: ChannelMap, weights: ChannelWeights) -> (Self, LevellerControls) {
+    pub fn with_weights(map: ChannelMap, weights: ChannelWeights) -> (Self, LevellerControls) {
         Self::build(map, Some(weights))
     }
 

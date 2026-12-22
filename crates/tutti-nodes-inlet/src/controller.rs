@@ -23,7 +23,7 @@ impl ClockRatio {
     /// The ratio as parts per million away from [`UNITY`](Self::UNITY): positive when the inlet
     /// reads faster than the nominal rate, which is when its producer's clock runs fast.
     #[must_use]
-    pub fn ppm(self) -> f64 {
+    pub fn to_ppm(self) -> f64 {
         (self.0 - 1.0) * 1e6
     }
 }
@@ -52,7 +52,7 @@ impl LoopBandwidth {
 
     /// The bandwidth in hertz.
     #[must_use]
-    pub const fn hz(self) -> Hz {
+    pub const fn to_hz(self) -> Hz {
         self.0
     }
 }
@@ -138,7 +138,7 @@ impl FillController {
 
     /// The loop bandwidth, its natural frequency.
     #[must_use]
-    pub const fn bandwidth(mut self, bandwidth: LoopBandwidth) -> Self {
+    pub const fn with_bandwidth(mut self, bandwidth: LoopBandwidth) -> Self {
         self.bandwidth = bandwidth;
         self
     }
@@ -166,7 +166,7 @@ impl FillController {
         let span = block.get() as f64;
         let omega = self
             .bandwidth
-            .hz()
+            .to_hz()
             .to_radians_per_frame(self.rate)
             .get()
             .min(MAX_STEP / span.max(1.0));

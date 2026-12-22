@@ -43,7 +43,7 @@ impl Bench {
             RATE,
             Samples::new(TARGET),
         );
-        let rig = Rig::new(&mut node.bandwidth(bandwidth), BLOCK);
+        let rig = Rig::new(&mut node.with_bandwidth(bandwidth), BLOCK);
         let mut bench = Self {
             rig,
             writer,
@@ -234,7 +234,7 @@ fn equal_rates_give_the_input_delayed_by_the_output_delay() {
         out.extend(bench.step(&signal).0);
         // The resampler holds one frame the ring does not, so the loop sees an error of a frame
         // at most and the ratio stays within 20 ppm of unity (the first block reads a frame over target: 2 w).
-        assert!(bench.readings.ratio().ppm().abs() < 20.0);
+        assert!(bench.readings.ratio().to_ppm().abs() < 20.0);
     }
     let delay = OUTPUT_DELAY.get();
     let worst = (2 * BLOCK..out.len())
@@ -394,7 +394,7 @@ fn a_block_allocates_nothing_while_the_ratio_moves_and_the_ring_runs_dry() {
         RATE,
         Samples::new(TARGET),
     );
-    let mut rig = Rig::new(&mut node.bandwidth(LoopBandwidth::MAX), 512);
+    let mut rig = Rig::new(&mut node.with_bandwidth(LoopBandwidth::MAX), 512);
     let frames = vec![0.25_f32; 2 * 1000];
     writer
         .push(tutti_buffers::Interleaved::new(&frames, ChannelMap::STEREO.channels()).unwrap())

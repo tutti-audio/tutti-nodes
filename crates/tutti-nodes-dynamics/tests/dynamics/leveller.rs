@@ -241,14 +241,14 @@ fn a_discrete_map_has_no_weights_unless_they_are_given() {
     let (mut node, _) = Leveller::<f32>::new(map);
     assert!(node.prepare(&RenderConfig::default()).is_err());
     let weights = ChannelWeights::new([ChannelWeight::Unity, ChannelWeight::Unity]).unwrap();
-    let (mut node, _) = Leveller::<f32>::weighted(map, weights);
+    let (mut node, _) = Leveller::<f32>::with_weights(map, weights);
     assert!(node.prepare(&RenderConfig::default()).is_ok());
 }
 
 #[test]
 fn weights_of_another_count_than_the_channels_are_refused() {
     let weights = ChannelWeights::new([ChannelWeight::Unity]).unwrap();
-    let (mut node, _) = Leveller::<f32>::weighted(ChannelMap::STEREO, weights);
+    let (mut node, _) = Leveller::<f32>::with_weights(ChannelMap::STEREO, weights);
     assert!(node.prepare(&RenderConfig::default()).is_err());
 }
 
