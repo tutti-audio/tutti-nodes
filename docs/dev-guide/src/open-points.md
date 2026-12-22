@@ -8,16 +8,6 @@ a node; each is a change to the crate named.
 - **`Source::Constant(f64::INFINITY)` through `Real::from_design` becomes `f64::MAX`**, which is documented but easy to
   miss when a test feeds a non-finite block (`Float::from_f32` keeps an infinity).
 
-## The node crates
-
-- **The ambisonic encoder and rotator processors are not woken** (their glide, under tutti-dsp below). They are
-  finished with `Ports::finish_unwoken` (the contract lists the crates). Until each moves on by the frames skipped before it
-  reads its cells (N8):
-  - a cell written while one is skipped takes effect without its ramp, because the first call after a skip jumps the runner to
-    the cells' values (`Idle::resumed`), and a ramp longer than the silence before the sound has not finished in a node that was
-    called through it.
-  Woken, a write is applied in the block it lands before, after the skip has been counted on the old values.
-
 ## The contract
 
 - **The checks are about an output.** A sink has none, so `writes_every_output_sample`, `non_finite_input_does_not_latch`,
@@ -38,12 +28,6 @@ a node; each is a change to the crate named.
 
 ## tutti-dsp
 
-- **The ambisonic glide does not land on its aim.** The glide of `AmbisonicEncoder` and `AmbisonicRotator` (and the other
-  users of the same `Glide`) gives `from + (to - from) * 1` once it has arrived, run through or `advance`d, a rounding away
-  from `to`, where `jump_to_target` gives `to` itself. A node first called mid-stream jumps to a cell written before that
-  call, and one called from frame 0 has glided there, so the two differ
-  (`a_rotator_first_called_late_plays_as_one_called_from_the_start`). Until an arrived glide is `to` exactly, their nodes are
-  not woken.
 - **`Multiband::retarget`, `Crossover::retarget` and `Sos::svf` return a `Result` for what the node fixes.** The first two
   refuse a design of another band count than the one they were built with, and the nodes make every design from the splits they
   were built with, so it never happens; `Sos::svf::<F, N>` refuses a cascade of more than `N` sections, and each node picks `N`

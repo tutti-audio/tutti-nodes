@@ -14,6 +14,6 @@ A runner that takes a signal per frame is given the input itself: `control.modul
 
 A node whose runner is aimed at a design reads its controls on a `Grid`: the points are the multiples of a step counted from frame 0 of the graph's outputs, so the output does not depend on where the renderer cut the stream, and a block that starts between two points begins with a partial stretch that keeps the previous target. `Aimed` records the values a design was last made for, so the design is made again only when one moved. `run_range` runs a processor over one stretch and leaves silence in it if the processor refuses.
 
-`ports.finish(processor)` gives the processor a `Processor::wakes` that compares every cell made on the ports with the value last read of it, so a write wakes a node that reported idle and no node lists its cells. `ports.finish_unwoken(processor)` leaves the processor unwoken, for a node that takes a write on its first call after a skip.
+`ports.finish(processor)` gives the processor a `Processor::wakes` that compares every cell made on the ports with the value last read of it, so a write wakes a node that reported idle and no node lists its cells.
 
 The crate is std and depends on the node interface (`tutti-graph-node`), `tutti-param`, `tutti-buffers`, `tutti-units` and `tutti-dsp-interpolation`.

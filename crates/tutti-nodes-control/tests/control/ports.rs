@@ -69,13 +69,3 @@ fn a_processor_that_wakes_of_its_own_still_does_on_ports_with_no_write() {
     let (_, mut processor) = ports.finish::<f64>(Restless);
     assert!(processor.wakes());
 }
-
-#[test]
-fn a_processor_finished_unwoken_does_not_wake_for_a_write() {
-    let frequency = Param::new(Hz::new(1_000.0));
-    let mut ports = Ports::new();
-    let _control = cutoff(&mut ports, &frequency);
-    let (_, mut processor) = ports.finish_unwoken::<f64>(Idle);
-    frequency.store(Hz::new(2_000.0));
-    assert!(!processor.wakes());
-}

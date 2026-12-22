@@ -338,10 +338,22 @@ fn a_nan_or_infinite_control_input_moves_nothing() {
     }
 }
 
+/// [`moving`] with a write in every 16th block only: a write wakes the node in its block, so most
+/// of each silence is skipped, with writes landing in the skips.
+fn moving_sparsely<F: Float>() -> Instance<F> {
+    let (node, controls) = encoder::<F>(AmbisonicFormat::ambix(order(2)), at(0.0, 0.0));
+    Instance::new(node).with_tweak(move |block| {
+        if block % 16 == 0 {
+            let value = [0.0, 90.0, -45.0, 170.0, 30.0][block / 16 % 5];
+            controls.azimuth.store(Azimuth::new(value));
+        }
+    })
+}
+
 #[test]
 fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
     let summary = idle_is_honest(
-        moving::<f32>,
+        moving_sparsely::<f32>,
         SHAPE,
         RenderConfig::default(),
         &idle_script(64),
@@ -367,9 +379,10 @@ fn an_encoder_reports_idle_after_the_first_silent_block_and_not_while_it_sounds(
 }
 
 #[test]
-fn an_encoder_does_not_report_idle_before_its_coefficients_have_arrived() {
-    // Blocks of 8 frames, the cell written before block 2 (frame 16, a grid point): the glide covers
-    // blocks 2 and 3 over silence, the report comes after block 3 and blocks 4 to 9 are skipped.
+fn a_woken_encoder_reports_idle_before_its_coefficients_have_arrived() {
+    // Blocks of 8 frames, the cell written before block 2 (frame 16, a grid point): the glide of
+    // 16 frames has 8 left when block 2 reports over a silent signal, and blocks 3 to 9 are
+    // skipped, the glide moved on over them when the node is next called.
     let (node, controls) = encoder::<f64>(AmbisonicFormat::ambix(order(1)), at(0.0, 0.0));
     let mut steps = script(2, 8, Source::Noise(0.5), Source::Silence);
     steps.extend(script(8, 8, Source::Silence, Source::Silence));
@@ -379,5 +392,5 @@ fn an_encoder_does_not_report_idle_before_its_coefficients_have_arrived() {
         }
     });
     let seen = rendered(instance, SHAPE, &steps);
-    assert_eq!((seen.reported, seen.skipped), (1, 6));
+    assert_eq!((seen.reported, seen.skipped), (1, 7));
 }

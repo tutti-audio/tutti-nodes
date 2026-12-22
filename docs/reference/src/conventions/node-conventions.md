@@ -214,9 +214,7 @@ node: `set_tail` does nothing while the last call reported, and a call with soun
 does. A node shall be woken by a write to any of its cells, and shall not list them: it builds its declaration on
 `tutti_nodes_control::Ports`, which every `Control` and `Setting` is made on, and finishes it with `Ports::finish`, which
 compares each of those cells with the value the processor last read of it. A node shall read every cell, in every state it
-can report idle in, or a write to the cell it does not read wakes it for ever. A processor finished with
-`Ports::finish_unwoken` is not woken; the crates that still have one are listed by the contract's
-`the_crates_that_finish_a_processor_unwoken_are_the_listed_ones`, and the list only shrinks.
+can report idle in, or a write to the cell it does not read wakes it for ever.
 
 A woken node shall give, from the write's block on, the bits of a node called all along. So in each call it shall, in this
 order: move its state on by the frames it was not called for, on the values it had (`Idle::skipped`, the dsp's `advance`);
@@ -227,11 +225,8 @@ with no clear. While a ramp is going that a clear would take to its aim at once,
 shall neither clear nor report (`Idle::await_ramp`). A node that aims its runner with what a control input adds on the grid (the
 phaser) shall not report either while that aim is not the cells': skipped frames would run at it.
 
-A cell written while a node that is not woken is skipped shall be heard from the first call after it. The output from the write
-on shall be that of the same node called through the silence with the same write, where clearing makes the two equal, and
-otherwise the node's own stated figure: a glide is at the cell at once. Every node with cells and an idle path is checked in the `skip_write` module of its test
-binary. A node with no cells (the decorrelator, the early reflections, the decoder, the fold, the mid/side matrix, the polarity
-node) has nothing to write, and a node that never reports idle (the hysteresis stage, the meters, the taps and the other ends
+Every node with cells and an idle path is checked in the `skip_write` module of its test binary. A node with no cells (the
+decorrelator, the early reflections, the decoder, the fold, the mid/side matrix, the polarity node) has nothing to write, and a node that never reports idle (the hysteresis stage, the meters, the taps and the other ends
 of a ring, N49) is never skipped.
 
 *Test* (`tutti-nodes-contract`): `write_while_skipped_is_heard`; `write_while_skipped_gives`;
@@ -241,9 +236,9 @@ of a ring, N49) is never skipped.
 `a_node_that_wakes_for_its_cell_passes_the_waking_checks`; `a_node_that_does_not_wake_for_a_write_is_caught`;
 `a_node_that_takes_the_write_it_woke_for_a_call_late_is_caught`; `a_write_to_a_node_that_was_not_asleep_is_refused`;
 `a_cell_that_does_not_wake_is_caught_by_name`; `a_node_that_keeps_waking_for_a_value_it_read_is_caught`;
-`a_cell_with_no_write_is_refused`; `the_crates_that_finish_a_processor_unwoken_are_the_listed_ones`;
+`a_cell_with_no_write_is_refused`;
 (`tutti-nodes-control`): `a_write_to_a_control_or_a_setting_wakes_until_the_cell_is_read`;
-`a_processor_that_wakes_of_its_own_still_does_on_ports_with_no_write`; `a_processor_finished_unwoken_does_not_wake_for_a_write`;
+`a_processor_that_wakes_of_its_own_still_does_on_ports_with_no_write`;
 (`tutti-nodes-idle`): `a_call_is_the_first_until_skipped_has_counted_it`;
 `a_report_that_a_value_moved_ends_is_made_again_by_the_runners_word_and_never_clears`;
 `a_call_with_sound_after_a_value_moved_counts_the_tail_again`; `moved_says_nothing_where_no_report_stands`;
@@ -403,9 +398,8 @@ its runner at every frame that is a multiple of the step (`Grid::new(step).cells
 outputs and never from the first frame of a block. A block that starts between two points begins with a partial stretch that
 reads nothing and keeps the target the previous block's last stretch aimed at, so the stretches of a stream are the same
 whatever the renderer's cut, and a node's output is the same bits at every block length. A node first called past frame 0 is
-the one exception: it takes the cells' values at once in that call. A node a write wakes (N8) reads at the points of its grid
-and nowhere else, as one called all along does. The first call after a skip of a node a write does not wake takes the runner to
-the cells' values: the ambisonic encoder and rotator take them in that call and read a control input from the next point of the grid on. A control input whose runner takes it per frame (N5) has no
+the one exception: it takes the cells' values at once in that call. A node woken from a skip (N8) reads at the points of its grid
+and nowhere else, as one called all along does. A control input whose runner takes it per frame (N5) has no
 grid and is cut-independent by construction. A cell written at a stated frame (`Instance::with_tweak_at`) lands at that frame at every
 block length, and the output is still the same bits.
 
@@ -1105,9 +1099,8 @@ bit for bit. A node whose output for a silent input is not the zero of its sign 
 inside the reference is not louder than at it. With an air cutoff the output shall pass the one-pole low-pass of DC gain 1 whose
 cutoff is `fc_ref r_ref / max(r, r_ref)`, limited to Nyquist, and a moving distance shall bend the pitch by `1 - u / c` for a path
 that grows at `u`. The node declares no latency (the delay is the effect, exempt from N12), reports the dsp's tail to `Idle::FLOOR`
-(`Distance::tail`: exact without air, the air's ring-out added with it) and reports idle only after the distance has arrived
-(`Distance::is_arrived`: the glide or the move at the slew that the last write that moved it asked for has had its frames), and the
-silence has lasted the tail.
+(`Distance::tail`: exact without air, the air's ring-out added with it) and reports idle once the silence has lasted the tail,
+whether or not the distance has arrived: a glide or a move at the slew goes on over the skipped frames (N8).
 
 *Test* (`tutti-nodes-spatial`): `an_impulse_at_3_43_m_arrives_480_frames_later_at_one_over_3_43`;
 `the_level_is_the_reference_over_the_distance_and_never_more_than_one`;
@@ -1178,9 +1171,8 @@ by the scale of each degree.
 
 <a id="n63"></a>**N63.** A spatial node that glides its coefficients (the panner, the width, the distance, VBAP, the ambisonic encoder
 and rotator, the HRTF renderer) shall aim them on the grid (N15), reach the aim in 16 frames in a straight line unless the dsp says
-otherwise. A node a write wakes (N8) may report idle during a glide, since it moves the glide on over the skipped frames; the
-ambisonic encoder and rotator, which are not woken, shall report idle only once it has arrived. A node whose gain for a silent input could be a negative zero shall
-write +0.0, and a node that clears a convolver or a delay line after a block that wrote a NaN or an infinity shall pass the
+otherwise. It may report idle during a glide, since it moves the glide on over the skipped frames (N8). A node whose gain for a
+silent input could be a negative zero shall write +0.0, and a node that clears a convolver or a delay line after a block that wrote a NaN or an infinity shall pass the
 non-finite block on and clear it (N10). The responses of the HRTF renderer shall be those of the set it is given: a source on a
 measured direction is that measurement's pair of responses, and one between two is their blend by the tangent law.
 
@@ -1188,7 +1180,7 @@ measured direction is that measurement's pair of responses, and one between two 
 `a_new_width_is_reached_in_16_frames_in_a_straight_line_from_the_next_grid_point`;
 `a_new_direction_is_reached_in_16_frames_in_a_straight_line_from_the_next_grid_point`;
 `a_woken_panner_reports_idle_before_its_gains_have_arrived`; `a_woken_width_reports_idle_before_it_has_arrived`;
-`an_encoder_does_not_report_idle_before_its_coefficients_have_arrived`; `a_rotator_does_not_report_idle_before_it_has_arrived`;
+`a_woken_encoder_reports_idle_before_its_coefficients_have_arrived`; `a_woken_rotator_reports_idle_before_it_has_arrived`;
 `a_nan_in_the_signal_is_passed_on_and_the_convolvers_are_cleared_after_it`;
 `an_encoder_first_called_late_plays_as_one_called_from_the_start`;
 `a_rotator_first_called_late_plays_as_one_called_from_the_start`;

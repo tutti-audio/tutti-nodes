@@ -84,16 +84,6 @@ impl Ports {
         };
         (self.declaration, Box::new(woken))
     }
-
-    /// The declaration and `processor`, boxed, which a write to a cell does not wake: for a node
-    /// whose processor does not yet move on by the frames skipped before it reads its cells, and
-    /// so takes a write on its first call after a skip.
-    pub fn finish_unwoken<F: Float>(
-        self,
-        processor: impl Processor<F> + 'static,
-    ) -> (Declaration, Box<dyn Processor<F>>) {
-        (self.declaration, Box::new(processor))
-    }
 }
 
 impl Deref for Ports {

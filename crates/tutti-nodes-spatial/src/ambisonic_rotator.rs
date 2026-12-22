@@ -164,7 +164,7 @@ impl<F: Float> Node<F> for AmbisonicRotator<F> {
             elevation,
             roll,
         };
-        Ok(ports.finish_unwoken(Steered::new::<F>(steer, signal, out)))
+        Ok(ports.finish(Steered::new::<F>(steer, signal, out)))
     }
 }
 
@@ -186,9 +186,6 @@ struct RotatorSteer {
 }
 
 impl<F: Float> Steer<F, 3> for RotatorSteer {
-    // The dsp's glide does not land on its aim ([`Steer::WAKES`]).
-    const WAKES: bool = false;
-
     fn is_silent(&self, inputs: &AudioInputs<'_, '_, F>) -> bool {
         self.azimuth.is_silent(inputs)
             && self.elevation.is_silent(inputs)
@@ -222,5 +219,9 @@ impl<F: Float> Steer<F, 3> for RotatorSteer {
 
     fn process(&mut self, block: &mut Block<'_, F>) -> Result<(), BlockMismatch> {
         self.dsp.process(block)
+    }
+
+    fn advance(&mut self, frames: Samples) {
+        self.dsp.advance(frames);
     }
 }

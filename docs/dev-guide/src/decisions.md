@@ -442,8 +442,8 @@ The owner approved four changes to how nodes publish and take values. Each is re
   processor reads, and both take a `Ports`, so `Ports::finish` covers every cell without a node listing them.
   `Setting::new` is gone.
 - **Old values first, then the cells.** A woken call moves the state on by the skipped frames on the values the node had, and
-  only then reads, which is what a node called all along did. The jump to the cells' values on resume is kept for a first call
-  past frame 0 alone, and, until they are moved over, for the processors finished unwoken.
+  only then reads, which is what a node called all along did. The jump to the cells' values is kept for a first call past
+  frame 0 alone.
 - **A report stands through a woken call unless the node says `moved`.** Most values are covered by the dsp's `advance`; a
   runner that must come to rest again, or whose ramp has no closed form, is asked again. A clear waits for a ramp it would cut
   short (`await_ramp`).
@@ -451,8 +451,7 @@ The owner approved four changes to how nodes publish and take values. Each is re
   cells and then moves on over those frames: the values it was prepared with are not of them, and it plays as a node there from
   frame 0 with the same cells.
 - **The sources report idle at an amplitude of 0.** This replaces the rule that a source never does.
-- **The families are moved over one at a time.** The waking checks are asked for per script (`SkipWrite::waking`), and the
-  crates with an unwoken processor are a list that only shrinks.
+- **Every processor is woken.** `Ports::finish` is the only way from a `Ports` to a processor.
 
 ## 2026-12-23: the reverbs are woken
 
@@ -465,9 +464,7 @@ The owner approved four changes to how nodes publish and take values. Each is re
 - **A reverb frozen while empty is not skipped again.** A frozen reverb never reports idle, so its waking check does not ask
   it to be.
 
-## 2026-12-23: the spatial nodes are woken, but the ambisonic encoder and rotator
+## 2026-12-23: the spatial nodes are woken
 
 - **A woken spatial node does not wait for its glide.** Every one of their dsps has an exact `advance`, so it reports once
   silent (the distance and the HRTF renderer once their tail has run) and the glide moves on over the skipped frames.
-- **The encoder and rotator stay unwoken (`Steer::WAKES`).** Their dsp's glide does not land exactly on its aim (open
-  points). Snapping it from the node was rejected as a workaround for the dsp.

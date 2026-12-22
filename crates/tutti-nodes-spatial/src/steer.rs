@@ -14,14 +14,6 @@ pub const GRID: usize = 16;
 
 /// A dsp aimed at `N` control values.
 pub(crate) trait Steer<F: Float, const N: usize>: Send {
-    /// Whether a write to a cell wakes the node ([`Ports::finish`](tutti_nodes_control::Ports)).
-    /// Its dsp then has an [`advance`](Self::advance), which lands its glide exactly on the aim.
-    /// The ambisonic dsps' glide does not: arrived by being run through or advanced over, it gives
-    /// `from + (to - from)`, a rounding away from `to`, where a jump gives `to`, so a node first
-    /// called mid-stream would differ from one called from frame 0. Their nodes are not woken: they
-    /// jump to the cells' values in the first call after a skip, and report only once arrived.
-    const WAKES: bool = true;
-
     /// Whether every control input is silent in this block.
     fn is_silent(&self, inputs: &AudioInputs<'_, '_, F>) -> bool;
 
@@ -51,7 +43,7 @@ pub(crate) trait Steer<F: Float, const N: usize>: Send {
     /// Moves the dsp on by `frames` frames of silence it was not called for, from a state that is
     /// cleared or keeps nothing of its input: its glide, and any count of frames, are where those
     /// frames would leave them.
-    fn advance(&mut self, _frames: Samples) {}
+    fn advance(&mut self, frames: Samples);
 }
 
 /// The processor of one signal input, the controls of `S` and one output.
@@ -59,8 +51,6 @@ pub(crate) struct Steered<S, const N: usize> {
     steer: S,
     aimed: Aimed<N>,
     idle: Idle,
-    /// The frames since the dsp was last aimed at a value that moved.
-    since: usize,
     signal: AudioInput,
     out: AudioOutput,
 }
@@ -76,7 +66,6 @@ impl<S, const N: usize> Steered<S, N> {
             self.steer.aim(values);
         }
         self.steer.jump();
-        self.since = GRID;
     }
 
     /// The processor of `signal` into `out`, at rest on the controls' values.
@@ -89,7 +78,6 @@ impl<S, const N: usize> Steered<S, N> {
             steer,
             aimed,
             idle: Idle::new(Tail::Unknown),
-            since: GRID,
             signal,
             out,
         }
@@ -109,13 +97,7 @@ impl<F: Float, S: Steer<F, N>, const N: usize> Processor<F> for Steered<S, N> {
         }
         // Before a cell is read: the dsp moves on by the frames skipped on the values it had, so a
         // write that woke the node starts its glide where a node called all along starts it.
-        let skipped = self.idle.skipped(first, frames);
-        let resumed = !S::WAKES && self.idle.resumed();
-        self.steer.advance(skipped);
-        if resumed {
-            // The dsp of a node a write does not wake is taken to its cells after a skip.
-            self.take_cells();
-        }
+        self.steer.advance(self.idle.skipped(first, frames));
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -131,10 +113,8 @@ impl<F: Float, S: Steer<F, N>, const N: usize> Processor<F> for Steered<S, N> {
                     let values = self.steer.at(&inputs, start);
                     if self.aimed.moved(values) {
                         self.steer.aim(values);
-                        self.since = 0;
                     }
                 }
-                let length = cell.range.len();
                 run_range(&input, &mut output, cell.range.clone(), |block| {
                     self.steer.process(block)
                 });
@@ -143,19 +123,14 @@ impl<F: Float, S: Steer<F, N>, const N: usize> Processor<F> for Steered<S, N> {
                     // written -0.0 where the output of a silent input is +0.0.
                     output.slice_mut(cell.range).silence();
                 }
-                self.since = self.since.saturating_add(length);
             }
         }
         if quiet {
             self.idle.set_tail(self.steer.tail());
         }
-        // A glide in flight does not keep a woken node awake: `advance` moves it on over the
-        // frames skipped.
-        let arrived = S::WAKES || self.since >= GRID;
-        if self
-            .idle
-            .rest(quiet && arrived, frames, || self.steer.clear())
-        {
+        // A glide in flight does not keep the node awake: `advance` moves it on over the frames
+        // skipped.
+        if self.idle.rest(quiet, frames, || self.steer.clear()) {
             io.report_idle();
         }
     }

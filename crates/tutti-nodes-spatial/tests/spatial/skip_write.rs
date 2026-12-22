@@ -1,10 +1,9 @@
 //! A cell written while a spatial node is skipped wakes it, and the node plays as the same node
 //! called through the silence does. The decoder, the fold, the mid/side matrix and the polarity
-//! node have no case: they have no cells. The ambisonic encoder and rotator are not woken yet: a
-//! write to one is heard from the first call after the skip.
+//! node have no case: they have no cells.
 //!
-//! The blocks of the woken nodes are 8 frames, half the grid: a glide of 16 frames is unfinished
-//! when the woken node is skipped again, and it has to move it on over the skipped frames.
+//! The blocks are 8 frames, half the grid: a glide of 16 frames is unfinished when the woken node
+//! is skipped again, and it has to move it on over the skipped frames.
 
 #[cfg(feature = "fft")]
 use crate::hrtf::{long_set, set};
@@ -15,8 +14,9 @@ use tutti_nodes_contract::{
     CellWrite, Instance, Shape, SkipWrite, every_cell_wakes, write_while_skipped_is_heard,
 };
 use tutti_nodes_spatial::{
-    AmbisonicEncoder, AmbisonicRotator, Distance, DistanceControls, PanLaw, Panner, PannerControls,
-    SpeakerLayout, Vbap, VbapControls, Width, WidthControls,
+    AmbisonicEncoder, AmbisonicEncoderControls, AmbisonicRotator, AmbisonicRotatorControls,
+    Distance, DistanceControls, PanLaw, Panner, PannerControls, SpeakerLayout, Vbap, VbapControls,
+    Width, WidthControls,
 };
 use tutti_param::{Param, ParamValue};
 use tutti_units::{Azimuth, Direction, Elevation, Metres, Pan, StereoWidth};
@@ -52,26 +52,6 @@ fn heard<N: Node<f64> + 'static, W: FnOnce() + 'static>(
         RenderConfig::default(),
         script(),
         bound,
-    );
-}
-
-/// The check for a node a write does not wake: heard from the first call after the skip.
-fn heard_after_the_skip<N: Node<f64> + 'static, W: FnOnce() + 'static>(
-    controls: usize,
-    mut make: impl FnMut() -> (N, W),
-) {
-    write_while_skipped_is_heard(
-        || {
-            let (node, write) = make();
-            (Instance::new(node), write)
-        },
-        Shape {
-            signals: 1,
-            controls,
-        },
-        RenderConfig::default(),
-        SkipWrite::new(SILENT),
-        1e-5,
     );
 }
 
@@ -111,17 +91,11 @@ fn first_order() -> AmbisonicFormat {
     AmbisonicFormat::ambix(AmbisonicOrder::new(1).unwrap())
 }
 
-fn encoder() -> (
-    AmbisonicEncoder<f64>,
-    tutti_nodes_spatial::AmbisonicEncoderControls,
-) {
+fn encoder() -> (AmbisonicEncoder<f64>, AmbisonicEncoderControls) {
     AmbisonicEncoder::new(first_order(), at(0.0)).unwrap()
 }
 
-fn rotator() -> (
-    AmbisonicRotator<f64>,
-    tutti_nodes_spatial::AmbisonicRotatorControls,
-) {
+fn rotator() -> (AmbisonicRotator<f64>, AmbisonicRotatorControls) {
     AmbisonicRotator::new(first_order(), at(0.0), Azimuth::new(0.0)).unwrap()
 }
 
@@ -150,7 +124,7 @@ fn width() -> (Width<f64>, WidthControls) {
 
 #[test]
 fn an_encoder_bearing_written_while_skipped_is_heard_from_the_first_call_after_it() {
-    heard_after_the_skip(2, || {
+    heard(2, 0.0, || {
         let (node, controls) = encoder();
         (node, move || controls.azimuth.store(Azimuth::new(90.0)))
     });
@@ -158,7 +132,7 @@ fn an_encoder_bearing_written_while_skipped_is_heard_from_the_first_call_after_i
 
 #[test]
 fn a_rotator_bearing_written_while_skipped_is_heard_from_the_first_call_after_it() {
-    heard_after_the_skip(3, || {
+    heard(3, 0.0, || {
         let (node, controls) = rotator();
         (node, move || controls.azimuth.store(Azimuth::new(90.0)))
     });
@@ -197,6 +171,37 @@ fn a_width_written_while_skipped_is_heard_from_the_first_call_after_it() {
         (node, move || {
             controls.width.store(StereoWidth::new(0.0).unwrap())
         })
+    });
+}
+
+#[test]
+fn every_cell_of_the_encoder_wakes_it() {
+    cells(2, 0.0, || {
+        let (node, controls) = encoder();
+        let AmbisonicEncoderControls { azimuth, elevation } = controls;
+        let writes = vec![
+            put("azimuth", azimuth, Azimuth::new(90.0)),
+            put("elevation", elevation, Elevation::UP),
+        ];
+        (node, writes)
+    });
+}
+
+#[test]
+fn every_cell_of_the_rotator_wakes_it() {
+    cells(3, 0.0, || {
+        let (node, controls) = rotator();
+        let AmbisonicRotatorControls {
+            azimuth,
+            elevation,
+            roll,
+        } = controls;
+        let writes = vec![
+            put("azimuth", azimuth, Azimuth::new(90.0)),
+            put("elevation", elevation, Elevation::UP),
+            put("roll", roll, Azimuth::new(90.0)),
+        ];
+        (node, writes)
     });
 }
 
