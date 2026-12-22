@@ -245,12 +245,8 @@ impl<F: Float> Processor<F> for PhaserProcessor<F> {
             self.phaser.jump_to_target();
         }
         // The oscillator and the ramps run through the skipped frames before any cell is read, so a
-        // woken node runs them on the values it had. The dsp's `advance` clears the chains, so it is
-        // asked only for frames that were skipped.
-        let skipped = self.idle.skipped(first, frames);
-        if skipped.get() > 0 {
-            self.phaser.advance(skipped);
-        }
+        // woken node runs them on the values it had.
+        self.phaser.advance(self.idle.skipped(first, frames));
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();

@@ -155,12 +155,8 @@ impl<F: Float> Processor<F> for ShifterProcessor<F> {
             }
         }
         // The carrier runs through the skipped frames before the cell is read, so a woken node runs
-        // them at the shift it had. The dsp's `advance` clears the networks, so it is asked only for
-        // frames that were skipped.
-        let skipped = self.idle.skipped(first, frames);
-        if skipped.get() > 0 {
-            self.shifter.advance(skipped);
-        }
+        // them at the shift it had.
+        self.shifter.advance(self.idle.skipped(first, frames));
         // The last call reported, or this one is the first of a node added past frame 0: the
         // networks are clear.
         let clear = self.idle.resumed();
