@@ -10,11 +10,12 @@ use crate::common::{
     widths_agree,
 };
 use std::f64::consts::PI;
-use tutti_buffers::{ChannelMap, Float};
+use tutti_buffers::{ChannelCount, ChannelMap, Float};
+use tutti_dsp_recursive_design::{Crossover as Dsp, CrossoverDesign};
 use tutti_graph_node::{Node, RenderConfig};
-use tutti_nodes_contract::{Instance, Shape, Source, Step};
+use tutti_nodes_contract::{Instance, Shape, Source, Step, render_honouring_idle};
 use tutti_nodes_filter::{Crossover, CrossoverControls};
-use tutti_units::Hz;
+use tutti_units::{Db, Hz, SampleRate, Samples, Tail};
 
 const BLOCK: usize = 480;
 
@@ -346,4 +347,35 @@ fn the_output_is_the_dsp_crossovers_until_the_ring_out_is_over_and_exact_zero_af
     }
     // What the node left out is below 120 dB under the crossover's peak output of about 1.
     assert!(left_out < 1e-6, "the node left out a ring of {left_out}");
+}
+
+#[test]
+fn a_split_written_in_the_silence_reports_no_idle_while_the_splits_move() {
+    // A split at 20 Hz rings for longer than the 2000 silent frames here. It is written to 5 kHz at
+    // frame 1000, taken at the grid point 1008 and reached 16 frames later, at 1024: until then the
+    // dsp states no tail, and the block of frames 1020 to 1024, the 256th of the 501, is the first
+    // that states the 5 kHz design's. That figure is shorter, so its count starts at the block
+    // after it.
+    let (node, controls) = crossover::<f64>(ChannelMap::MONO, &[20.0]);
+    let instance = Instance::new(node).with_tweak_at(1_000, move || {
+        controls.splits[0].store(Hz::new(5_000.0));
+    });
+    let mut script = vec![Step::new(4, Source::Noise(0.5), Source::Silence)];
+    script.extend(vec![Step::new(4, Source::Silence, Source::Silence); 500]);
+    let rendered = render_honouring_idle(instance, shape(1), RenderConfig::default(), &script);
+    let design = CrossoverDesign::clamped(Hz::new(5_000.0), &[], SampleRate::HZ_48000);
+    let dsp = Dsp::<f64>::new(
+        ChannelCount::MONO,
+        design,
+        Samples::new(16),
+        Samples::new(16),
+    )
+    .unwrap();
+    let Tail::Finite(tail) = dsp.tail(Db::new(-120.0)) else {
+        panic!("the 5 kHz design's tail is not finite");
+    };
+    assert_eq!(
+        script.len() - rendered.skipped,
+        256 + tail.get().div_ceil(4)
+    );
 }

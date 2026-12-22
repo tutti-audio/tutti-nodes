@@ -1154,7 +1154,6 @@ dependencies = [
  "tutti-dsp-analog-filter",
  "tutti-dsp-delay-line",
  "tutti-dsp-interpolation",
- "tutti-dsp-lti",
  "tutti-dsp-recursive-design",
  "tutti-dsp-section",
  "tutti-graph-node",

@@ -5,7 +5,6 @@ use core::fmt;
 use core::marker::PhantomData;
 use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, PlanesBuf};
 use tutti_dsp_interpolation::Offset;
-use tutti_dsp_lti::Lti;
 use tutti_dsp_recursive_design::{Crossover as Dsp, CrossoverDesign, MAX_SPLITS};
 use tutti_graph_node::{AudioInput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
 use tutti_nodes_control::{Aimed, Control, Grid};
@@ -88,8 +87,8 @@ impl core::error::Error for SplitCountError {}
 /// # Latency, tail and idle
 ///
 /// The latency is none. With the signal and every control input silent for the longest tail of the
-/// bands, to 120 dB down (`CrossoverDesign`'s tail, read from the poles of each band's sections), the node reports idle and clears the
-/// states in that call. The bands are written through a scratch buffer of the largest block that
+/// bands, to 120 dB down (`Crossover::tail`, read from the poles of each band's sections, and no
+/// figure while a split moves), the node reports idle and clears the states in that call. The bands are written through a scratch buffer of the largest block that
 /// the node allocates when it is prepared.
 ///
 /// # Example
@@ -178,8 +177,6 @@ impl<F: Float> Node<F> for Crossover<F> {
             .map_err(|error| PrepareError::Failed(Box::new(error)))?;
         let processor = CrossoverProcessor {
             aimed: Aimed::new(values),
-            target: initial,
-            tail: None,
             scratch: PlanesBuf::zero(channels, Samples::new(config.max_block().get())),
             crossover,
             aim,
@@ -243,11 +240,6 @@ struct CrossoverProcessor<F: Float> {
     crossover: Dsp<F>,
     aim: CrossoverAim,
     aimed: Aimed<MAX_SPLITS>,
-    /// The design the crossover is moving to.
-    target: CrossoverDesign,
-    /// The tail of `target` to `Idle::FLOOR`, once a quiet block has asked for it: the dsp bounds
-    /// it section by section on every ask.
-    tail: Option<Tail>,
     scratch: PlanesBuf<F>,
     idle: Idle,
     signal: AudioInput,
@@ -257,10 +249,7 @@ struct CrossoverProcessor<F: Float> {
 impl<F: Float> CrossoverProcessor<F> {
     fn retarget(&mut self, design: CrossoverDesign) {
         // The band count of every design is the one the crossover was built with.
-        if self.crossover.retarget(design).is_ok() {
-            self.target = design;
-            self.tail = None;
-        }
+        let _ = self.crossover.retarget(design);
     }
 }
 
@@ -314,9 +303,7 @@ impl<F: Float> Processor<F> for CrossoverProcessor<F> {
             }
         }
         if quiet {
-            let target = &self.target;
-            let tail = *self.tail.get_or_insert_with(|| target.tail(Idle::FLOOR));
-            self.idle.set_tail(tail);
+            self.idle.set_tail(self.crossover.tail(Idle::FLOOR));
         }
         if self.idle.rest(quiet, frames, || self.crossover.reset()) {
             io.report_idle();
