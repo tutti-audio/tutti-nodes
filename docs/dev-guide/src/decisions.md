@@ -482,3 +482,5 @@ The owner approved four changes to how nodes publish and take values. Each is re
   response in force has had no sound for its tail gives both the same bits.
 - **A channel of `Convolver` is a mono convolver.** The dsp's `Convolver` shares one response among its channels, and a response
   of a path for each channel is one convolver for each.
+- **The convolution reverb has a dry level.** The other reverbs output the wet signal alone (N64); this one can blend the dry
+  signal in itself, starting silent. Its dry signal is not delayed, so it takes no response with a latency.

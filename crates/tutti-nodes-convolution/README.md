@@ -11,7 +11,8 @@ A response is built on the control side from the taps (`tutti_buffers::Planes`),
 they were made at and a `Partitioning` (512 frames with a direct head, so no latency, by default).
 The graph must run at that rate: nothing is resampled. A node takes new responses while it
 renders, through its `ResponseHandle`, with a linear crossfade; the audio thread neither allocates
-nor frees.
+nor frees. A reverb with a pre-delay, a width and wet and dry levels is
+`tutti_nodes_reverb::ConvolutionReverb`.
 
 ```rust
 use tutti_buffers::{ChannelMap, Planes};

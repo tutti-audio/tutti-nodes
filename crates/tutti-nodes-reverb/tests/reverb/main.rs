@@ -10,6 +10,8 @@ use assert_no_alloc::AllocDisabler;
 #[global_allocator]
 static ALLOC: AllocDisabler = AllocDisabler;
 
+#[cfg(feature = "fft")]
+mod convolution;
 mod decorrelator;
 mod early;
 mod fdn;

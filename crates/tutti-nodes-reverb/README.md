@@ -27,4 +27,6 @@ The reverbs report idle once the signal and every control input have been silent
 
 `EarlyReflections<F>` is the dsp's tapped delay line as a node: a list of `Tap`s (a delay in frames, a gain and an output channel each) fixed when it is built, and no control. `Decorrelator<F>` is the dsp's velvet-noise decorrelator: each channel of the signal through a sparse filter of its own, of a density, a length and a seed chosen when it is built, with no control. Both report idle after the exact ring-out of their longest tap, and clear their line after a block that had a NaN or an infinity.
 
+With the `fft` feature, `ConvolutionReverb<F>` is a room's impulse response as a node: the same pre-delay, width and wet level around `tutti-nodes-convolution`, with a dry level (silent by default), over a response for each channel or a matrix (true stereo, or mono into a stereo room). It takes a new response while it renders, through the `ResponseHandle` it is made with.
+
 The crate adapts algorithms to the node interface and holds no algorithm of its own.

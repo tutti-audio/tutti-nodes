@@ -1199,7 +1199,7 @@ measured direction is that measurement's pair of responses, and one between two 
 
 <a id="n64"></a>**N64.** The reverb nodes that take a signal through a dsp reverb (Freeverb, the feedback delay network, the plate and the
 spring) shall compose what the dsp leaves to the caller around it: a pre-delay before it, a width behind it and a wet level behind that,
-each a control by N1, and shall output the wet signal alone, because the blend with the dry input is the graph's mix. The pre-delay is
+each a control by N1, and shall output the wet signal alone, because the blend with the dry input is the graph's mix (the convolution reverb, N80, has a dry level beside it, off by default). The pre-delay is
 `tutti-dsp-delay-line`'s `Delay` with no feedback, from 0 to `MAX_PRE_DELAY` (0.5 s) in seconds: an impulse that enters at frame `n`
 leaves it at `n + d` for a delay of `d` frames, and a delay that moves does so at no more than `DELAY_SLEW`. The width scales the
 difference of the two output channels against their sum, `l' = m + w s` and `r' = m - w s` for `m = (l + r) / 2` and `s = (l - r) / 2`:
@@ -1444,5 +1444,18 @@ before. The audio thread shall neither allocate nor free.
 `a_fade_does_not_depend_on_the_cut_and_honouring_the_reports_across_one_changes_no_bit`;
 `the_output_does_not_depend_on_the_cut_or_on_when_the_node_is_added`; `the_two_widths_play_the_same`;
 `a_response_published_while_skipped_is_heard_from_the_first_call_after_it`; `every_write_to_a_convolver_wakes_it`.
+
+<a id="n80"></a>**N80.** The convolution reverb shall be a pre-delay, a convolution (N76, N79) and a width as N64 gives them, with a wet level and a dry
+level in decibels beside each other. The dry level starts at silence, so the default is the wet signal alone, and the dry
+signal is not pre-delayed; output channel `c` takes input channel `c` modulo the input's width. It has no latency: a response
+with one is refused. It reports idle by N67, with the response's tail; a response of one tap has none, and the pre-delay's line
+is counted all the same.
+
+*Test* (`tutti-nodes-reverb`): `the_output_is_the_wet_convolution_and_the_dry_signal_at_their_levels`;
+`the_pre_delay_moves_the_wet_signal_by_exactly_its_frames_and_not_the_dry`;
+`a_width_of_zero_gives_two_channels_alike_and_one_leaves_the_response`; `a_mono_signal_reaches_both_ears_of_a_stereo_room`;
+`a_new_response_is_faded_to_under_the_reverb`; `a_response_with_a_latency_is_refused`;
+`a_reverb_is_not_idle_while_its_pre_delay_holds_sound`; `the_convolution_reverb_passes_the_checks`;
+`every_write_to_the_convolution_reverb_wakes_it`.
 
 [R13 and R17 of the graph reference]: https://github.com/tutti-audio/tutti-graph/blob/main/docs/reference/src/requirements/nodes-wires.md

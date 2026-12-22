@@ -55,7 +55,7 @@ impl Cells {
 }
 
 /// The amplitude of a wet level in decibels; the floor is silence.
-fn amplitude(db: f64) -> f64 {
+pub(crate) fn amplitude(db: f64) -> f64 {
     if db <= Db::FLOOR.get() {
         0.0
     } else {
@@ -234,11 +234,11 @@ impl<F: Float> Stage<F> {
         self.reach = self.target;
     }
 
-    /// Runs the frames `range` of `input` through the pre-delay, `engine` and the width and level
-    /// into `output`; a range a runner refuses is written as silence.
-    pub(crate) fn run<E: Engine<F>>(
+    /// Runs the frames `range` of `input` through the pre-delay, `runner` and the width and level
+    /// into `output`; a range the runner refuses (it returns `false`) is written as silence.
+    pub(crate) fn run(
         &mut self,
-        engine: &mut E,
+        runner: impl FnOnce(&mut Block<'_, F>) -> bool,
         input: &Planes<'_, F>,
         output: &mut PlanesMut<'_, F>,
         range: Range<usize>,
@@ -249,7 +249,7 @@ impl<F: Float> Stage<F> {
         self.reach_after(frames);
         let mut cell = output.slice_mut(range.clone());
         let input = input.slice(range);
-        if !self.render(engine, input, &mut cell) {
+        if !self.render(runner, input, &mut cell) {
             cell.silence();
             return;
         }
@@ -273,9 +273,9 @@ impl<F: Float> Stage<F> {
     }
 
     /// The pre-delay and the runner over one cell; whether both took it.
-    fn render<E: Engine<F>>(
+    fn render(
         &mut self,
-        engine: &mut E,
+        runner: impl FnOnce(&mut Block<'_, F>) -> bool,
         input: Planes<'_, F>,
         cell: &mut PlanesMut<'_, F>,
     ) -> bool {
@@ -306,7 +306,7 @@ impl<F: Float> Stage<F> {
         let Ok(mut block) = Block::new(delayed, cell.reborrow()) else {
             return false;
         };
-        engine.run(&mut block).is_ok()
+        runner(&mut block)
     }
 
     /// The ring-out of the pre-delay and `engine`: the longest the pre-delay can be at present, and
@@ -384,7 +384,12 @@ impl<F: Float, E: Engine<F> + 'static> Processor<F> for Reverb<F, E> {
                     engine.aim(Some((&inputs, start)));
                     stage.aim(Some((&inputs, start)));
                 }
-                stage.run(engine, &input, &mut output, cell.range);
+                stage.run(
+                    |block| engine.run(block).is_ok(),
+                    &input,
+                    &mut output,
+                    cell.range,
+                );
             }
         }
         // A reverb that never fades (a frozen one) keeps its sound: the silence it is given does not

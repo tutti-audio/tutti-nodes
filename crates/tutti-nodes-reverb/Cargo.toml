@@ -18,7 +18,13 @@ std-only = true
 [lints]
 workspace = true
 
+[features]
+# `ConvolutionReverb`, over the convolver of `tutti-nodes-convolution` and its FFT.
+fft = ["dep:tutti-nodes-convolution"]
+
 [dependencies]
+# `ResponseSlot` and its runner: the convolver of the convolution reverb and the swap of its response.
+tutti-nodes-convolution = { workspace = true, optional = true }
 # `Control`, `Grid` and `Aimed`: the controls, where they are read and when the design is made.
 tutti-nodes-control.workspace = true
 # `Idle`: when a reverb has rung out and may report idle.
