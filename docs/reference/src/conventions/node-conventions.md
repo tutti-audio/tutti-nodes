@@ -70,10 +70,12 @@ offset of 5000 octaves): the control reads as the cell. A cell is a range-checke
 <a id="n5"></a>**N5.** A node whose runner is aimed shall read its control inputs on a grid (N15) and aim the runner at the
 value each control has at the first frame of the stretch, and the runner ramps between designs. `GRID` is 16 frames for the
 filter, the compressor and the gain nodes. A node whose runner takes its control per frame shall read the control input at every frame: the
-oscillator's frequency and amplitude, and the compressor's threshold (`DynamicsSignals`).
+oscillator's frequency and amplitude, the compressor's threshold (`DynamicsSignals`) and the feedback delay's time and
+feedback (`DelaySignals`, through `Control::modulation`, N2).
 
 *Test* (`tutti-nodes-filter`): `the_filter_is_retargeted_every_16_frames_at_the_control_value_of_the_first_frame_of_the_stretch`;
 (`tutti-nodes-oscillator`): `the_frequency_input_is_read_at_every_frame_and_the_phase_integrates_it`; `an_amplitude_input_is_read_at_every_frame`;
+(`tutti-nodes-delay`): `a_time_input_moves_the_read_at_the_frame_it_moves`; `a_sine_on_the_time_input_moves_the_read_frame_by_frame`;
 (`tutti-nodes-dynamics`): `a_threshold_input_is_read_at_every_frame`;
 (`tutti-nodes-gain`): `a_control_input_is_read_at_the_frames_that_are_multiples_of_16`; (`tutti-nodes-delay`): `the_sweep_is_aimed_at_the_frames_that_are_multiples_of_16_at_the_value_of_the_first_frame`; `the_phaser_is_aimed_at_the_frames_that_are_multiples_of_16_at_the_value_of_the_first_frame`; (`tutti-nodes-modulator`): `the_tremolo_is_aimed_at_the_frames_that_are_multiples_of_16_at_the_value_of_the_first_frame`; `the_auto_pan_is_aimed_at_the_frames_that_are_multiples_of_16_at_the_value_of_the_first_frame`; `the_carrier_is_aimed_at_the_frames_that_are_multiples_of_16_at_the_value_of_the_first_frame`.
 
@@ -109,17 +111,22 @@ node over a runner that answers `is_at_rest` (N35) reports at its exact rest whe
 down, below what an `f32` sample resolves): `Filter::tail` for the filter and `Dynamics::tail` for the compressor, asked
 again each silent block (`Idle::set_tail` ignores it once the node has reported), because the tail follows the design the controls aim at (N8 says what follows
 a report). A node shall not estimate the tail from a time constant of its own, and shall not run a filter over a ring-out to find it on the
-audio thread: the tail it asks is the dsp type's answer at the floor `Idle::FLOOR`, which is read from the poles (the crossover design's
-`Lti::tail`, for the crossover and the multiband compressor) or is cheap by construction. Every dsp type that states a tail takes the floor (`Delay::tail`, `ModulatedDelay::tail`, `Phaser::tail`,
-`FrequencyShifter::tail`), and the node asks it for `Idle::FLOOR` and uses the count as it is. A dsp tail is a bound for every input from the
-input's peak (an input of one sign included), so the report never comes before the ring-out of the input that rings longest, or else
-`Tail::Unknown` where no bound is proven (the phaser always; a moving cubic read at a feedback of 0.8 and over; a string on a glide;
-a reverb whose modulation costs more per trip than the decay takes away); `Tail::Unbounded` is a ring that never fades. The exception
-is N35.
+audio thread: the tail it asks is the dsp type's answer at the floor `Idle::FLOOR`, which is read from the poles and residues
+(the filter sections; the crossover design's `Lti::tail`, for the crossover and the multiband compressor) or is cheap by
+construction. A node asks a design's own tail, which is not kept between asks, once a design (the crossover). Every dsp type
+that states a tail takes the floor (`Delay::tail`, `ModulatedDelay::tail`, `Phaser::tail`, `FrequencyShifter::tail`), and the
+node asks it for `Idle::FLOOR` and uses the count as it is. A dsp tail is a bound for every input from the input's peak (an
+input of one sign included): the frame past which the response sums to under the floor, so the report never comes before the
+ring-out of the input that rings longest. It is `Tail::Unknown` where no bound is proven (the phaser always; a moving cubic
+read at a feedback of 0.8 and over; a string on a glide; a reverb whose modulation costs more per trip than the decay takes
+away); `Tail::Unbounded` is a ring that never fades. A `Filter` whose coefficients are moving to a new design states
+`Tail::Unknown` until the ramp has arrived, so a node over one does not report during a ramp: a cell written in the silence is
+reached first, and then the silence counted is read against the new design's figure. The exception is N35.
 
 *Test* (`tutti-nodes-idle`): `a_tail_of_100_frames_is_rung_out_on_the_second_silent_block_of_64`; `a_tail_is_rung_out_at_exactly_its_length`;
 `a_block_with_sound_starts_the_count_again`; `no_tail_is_rung_out_on_the_first_silent_block_and_not_on_a_block_with_sound`;
 `an_unbounded_or_unknown_tail_is_never_rung_out`; (`tutti-nodes-filter`): `a_feedback_comb_with_no_proven_tail_reports_idle_once_its_line_is_at_rest`; (`tutti-nodes-filter`): `the_output_is_the_dsp_filters_until_the_ring_out_is_over_and_exact_zero_after_it`;
+`a_cutoff_written_in_the_silence_reports_no_idle_while_the_filter_ramps`;
 `a_ring_out_longer_than_the_silence_is_never_reported_as_idle`; `a_block_with_sound_in_the_middle_of_the_silence_restarts_the_count`; `a_filter_never_reports_idle_while_a_control_input_has_sound`; `a_filter_never_reports_idle_while_its_input_has_sound`;
 (`tutti-nodes-dynamics`): `the_compressor_is_skipped_once_its_gain_has_eased_back`; `a_gain_that_has_not_eased_back_is_never_reported_idle`;
 `a_compressor_never_reports_idle_while_its_key_has_sound`; `a_compressor_never_reports_idle_while_a_control_input_has_sound`; `a_compressor_never_reports_idle_while_its_signal_has_sound`;
@@ -350,14 +357,23 @@ on a delay node; the node's own figure (N22) is.
 
 <a id="n22"></a>**N22.** The feedback delay shall return an impulse at exactly the delay in frames, and the echo `k` (counting the
 first as 0) at `k + 1` delays with the amplitude `feedback^k`. A time written to the cell shall move the delay at no more than the
-dsp's `DELAY_SLEW`, an eighth of a frame of delay per frame, because a delay that moves bends the pitch it reads.
+dsp's `DELAY_SLEW`, an eighth of a frame of delay per frame, because a delay that moves bends the pitch it reads. The node
+shall aim the delay at its two cells on the grid and give it the two control inputs as `DelaySignals` (`Control::modulation`):
+each frame of an input is added to the ramped value of that frame and is never ramped itself, so a time input at audio rate
+moves the read at audio rate and a jump in it is a jump of the delay, while a jump of the cell under it still ramps. The dsp
+clamps the sum into the line and into the stable range of the feedback, a frame that is not finite adds nothing, and an input of
+zeros is the cells alone, bit for bit.
 
 *Test* (`tutti-nodes-delay`): `an_impulse_appears_at_exactly_the_delay_in_frames`; `echo_k_has_amplitude_feedback_to_the_k`; `each_channel_is_its_own_line`;
-`a_time_written_to_the_cell_glides_at_an_eighth_of_a_frame_per_frame`.
+`a_time_written_to_the_cell_glides_at_an_eighth_of_a_frame_per_frame`; `a_cell_written_under_a_wired_time_input_still_glides`;
+`a_time_input_moves_the_read_at_the_frame_it_moves`; `a_sine_on_the_time_input_moves_the_read_frame_by_frame`;
+`a_time_input_adds_seconds_to_the_cell`; `control_inputs_of_zeros_and_of_nan_leave_the_echo_train_of_the_cells_to_the_bit`;
+`a_modulated_output_is_the_same_bits_whatever_the_blocks_are_cut_at`; `honouring_the_idle_reports_gives_the_same_bits_with_audio_rate_control_inputs`.
 
 <a id="n23"></a>**N23.** The feedback delay's tail shall be the dsp delay's to `Idle::FLOOR` (`Delay::tail`), which follows the time and the
 feedback the delay is aimed at and is never shorter than the ring-out to that floor, so the node reports idle only once the echoes
 are 120 dB down (or the lines are exactly at rest, `Delay::is_at_rest`, whichever comes first, N35) and a ring-out longer than the silence counted so far is never reported as idle.
+The figure is that of the cells: what a control input added while the signal sounded is not part of it.
 
 *Test* (`tutti-nodes-delay`): `the_output_is_the_echo_train_until_the_ring_out_is_over_and_exact_zero_after_it`;
 `a_ring_out_longer_than_the_silence_is_never_reported_as_idle`.
@@ -538,7 +554,8 @@ cleared. A reverb that never fades (frozen, `Tail::Unbounded`) does not count th
 `silence_counted_while_frozen_does_not_cut_the_ring_after_a_thaw`.
 
 <a id="n36"></a>**N36.** The crossover and the multiband compressor shall report idle by N7 with the tail of their crossover design to
-`Idle::FLOOR` (`CrossoverDesign`'s `Lti::tail`, read from the poles of each band's sections and never short), which the
+`Idle::FLOOR` (`CrossoverDesign`'s `Lti::tail`, the longest of its bands, bounded in closed form from the poles and residues of
+each band's sections and never short), which the
 multiband takes together with its compressors' gains coming to rest (`Multiband::tail`). Both clear their states in the call that
 reports, and the first call after a skip takes every control to its cell's value at once. A split the cells hold out of order or
 out of range is moved into the crossover's range by the dsp's clamped design (`CrossoverDesign::clamped`, each split at least

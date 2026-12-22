@@ -317,3 +317,19 @@ The owner approved four changes to how nodes publish and take values. Each is re
 - **The filter runner's engine has an `is_at_rest`, `false` for a section.** Only the comb answers it; a filter section reports by its tail.
 - **Freeverb advances.** The engine passes `advance(frames)` to the dsp, which moves the chunk count and the ramps.
 
+
+## 2026-12-22: the round that moved the dsp pin to fc52a86
+
+- **A section's tail bounds the sum of its response.** It is closed form, from the poles and residues, so a filter's figure is longer
+  than before for a cascade (a third-octave bank at 12 dB rings for hundreds of thousands of frames at 48 kHz) and covers an input of one
+  sign. No node computes a tail of its own. The graphic bank's honest-idle test renders at 8 kHz to stay short.
+- **A filter states no tail while it ramps.** A node over a `Filter` does not report during a ramp, by `Tail::Unknown` and the rule
+  `Idle` already has; `Idle` is not changed.
+- **The crossover node asks its design's tail once a design.** `CrossoverDesign::tail` is not kept by the design and costs about a
+  microsecond a section.
+- **`Offset` and `Modulation` are the dsp's.** `tutti_nodes_control::Offset` is deleted, with its formula and guard tests, which
+  `tutti-dsp-interpolation` has; `Control::declare` takes the dsp's type. `Control::modulation` borrows the control input's plane
+  over a stretch with the control's law, so no node copies an input or applies an offset for a runner that does both.
+- **The feedback delay's inputs are per frame.** The runner is aimed at the cells alone, on the grid, and takes the inputs as
+  `DelaySignals`; the aim of both on the grid, which moved an input at the dsp's slew, is gone. The pre-delay of the reverbs takes
+  signals of zeros. The swept delays stay on the grid until their runner takes a signal.

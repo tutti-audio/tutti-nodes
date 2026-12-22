@@ -112,17 +112,26 @@ a node; each is a change to the crate named.
 - **The FDN has no tail during a line-length move.** A line whose length moves is a time-varying loop, outside the lemma.
 - **`Delay` with a signal-driven time or feedback is covered in length and not in level.** The tail bounds the frames the echoes
   reach, and the level of an echo under a signal-driven gain is not proven.
+- **A saturating analog filter's tail is proven for its linear regime.** The ladder, the diode ladder, the Sallen-Key filter and the
+  saturated state-variable filter bound the linearised response, at a small amplitude; a loud signal through a saturating model is
+  not covered, and a node over one reports by that figure.
+- **A cascade's tail is loose.** The bound of a `Series` is a product of its sections' weights: 1.7 to 3.1 times the measured
+  ring-out for a Butterworth cascade and 3.5 to 9 times for a 31-band graphic equalizer, so a node over one is called for longer than
+  it needs.
+- **`Svf` and `Filter` with moving coefficients have no proven tail.** They answer `Tail::Unknown` while a ramp is in flight, and at
+  arrival the proven figure of the new design, which does not cover what the old design left in the state. The node's count of
+  silence does not start again when a design moves (`Idle` has no way to be told), so a shorter design written in the silence
+  during a long ring-out can report before that state has fallen to the floor.
+- **`Crossover::tail` and `Multiband::tail` answer during a ramp.** They give the figure of the design the splits are moving to, where a
+  `Filter` says `Tail::Unknown`.
+- **`Multiband::tail` computes the crossover design's tail on every ask.** `CrossoverDesign::tail` is not kept, so the multiband node
+  pays about a microsecond a section of each band in each quiet block until it reports.
 - **The dynamics runners have no tail for a signal-driven threshold.** A threshold that follows a signal moves the knee in time, and
   the tail reads the design at the aim.
 - **`DiodeClipper`'s stiff-mode term is measured.** The tail of the clipper's stiff mode is read against a measured ring-out and
   has no bound.
 - **`NestedAllPass::tail` is rendered and measured.** The figure is read off a render of the structure and a measured bound, not
   proven.
-- **`Svf` and `Filter` with moving coefficients have no proven tail.** The tail is the design at the aim; a coefficient that moves
-  during the ring-out is outside it.
-- **`Section::tail` through `ring_out` has no sum-of-|h| lemma for any filter section.** Its figure is checked against 164 designs
-  and is not proven for every one.
-- **`ModalBank::tail` is not proven.** It is read from the modes' decays and has no bound on the sum of the modes' responses.
 - **The dynamics runners' follower-pole counts are not audited against an output peak.** The tail counts the poles of the followers
   and no test reads it against the peak of an output.
 - **`CombFilter`, `Comb` and `AllPassFilter::tail` take no floor.** They state the tail to the dsp's own floor, so a node asks for
