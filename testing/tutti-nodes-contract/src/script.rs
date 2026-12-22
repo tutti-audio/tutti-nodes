@@ -15,6 +15,8 @@ pub struct Instance<F: Float> {
     /// The events of each event input, by the position of the port, each list sorted by the frame
     /// of the script its offset counts.
     pub(crate) events: Vec<Vec<Timed<Ump>>>,
+    /// What each signal input reads, by the position of the port, wherever a script gives it noise.
+    pub(crate) sounds: Vec<Option<Source>>,
 }
 
 impl<F: Float> fmt::Debug for Instance<F> {
@@ -31,6 +33,29 @@ impl<F: Float> Instance<F> {
             tweak: Box::new(|_| {}),
             tweaks_at: Vec::new(),
             events: Vec::new(),
+            sounds: Vec::new(),
+        }
+    }
+
+    /// Gives the signal input at `port` (the position among the signal inputs, from 0) `source`
+    /// wherever a script gives it noise; silence and every other source stay as the script says.
+    ///
+    /// The checks that write their own scripts play noise, which some inputs cannot read as sound:
+    /// noise of amplitude 0.5 never opens a gate that opens at 0.5.
+    #[must_use]
+    pub fn with_sound(mut self, port: usize, source: Source) -> Self {
+        if self.sounds.len() <= port {
+            self.sounds.resize(port + 1, None);
+        }
+        self.sounds[port] = Some(source);
+        self
+    }
+
+    /// What the signal input at `port` reads where a script gives it `source`.
+    pub(crate) fn sound_of(&self, port: usize, source: Source) -> Source {
+        match (source, self.sounds.get(port)) {
+            (Source::Noise(_), Some(&Some(sound))) => sound,
+            _ => source,
         }
     }
 

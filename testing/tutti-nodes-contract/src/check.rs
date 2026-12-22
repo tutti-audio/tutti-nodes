@@ -81,7 +81,7 @@ fn through_rig<F: Float>(
                 let source = if is_control {
                     step.controls[position - shape.signals]
                 } else {
-                    step.signals[position]
+                    instance.sound_of(position, step.signals[position])
                 };
                 let mut planes = rig.audio_input_mut(port);
                 fill(&mut planes, source, position, start, frames);
