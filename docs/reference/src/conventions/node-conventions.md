@@ -88,14 +88,17 @@ multiband's splits). The state-variable filter's cutoff and
 resonance inputs go to the dsp's `ModulatedSvf` through `Control::modulation` too, which reads them every 8 frames
 (`ModulatedSvf::STRIDE`), at the frames of the graph's outputs that are a multiple of 8: a node over it shall move its count on,
 by `advance`, over every frame it was not called for, those before its first call among them. The envelope filter's base,
-depth and quality and the dynamic equalizer's centre and quality are read by their dsp runners at every 8th frame the same
-way, and each runner is moved on by `advance` over every frame it was not called for.
+depth and quality, the dynamic equalizer's centre and quality and the crossover's splits are read by their dsp runners at
+every 8th frame the same way, and each runner is moved on by `advance` over every frame it was not called for.
 
 *Test* (`tutti-nodes-filter`): `a_cell_written_inside_a_stretch_is_ramped_to_from_the_next_grid_point`;
 `audio_rate_inputs_are_read_at_every_eighth_frame_and_apply_up_to_the_next`; `a_step_on_an_input_acts_at_the_next_multiple_of_8`;
 `a_cell_written_under_a_wired_input_still_ramps`; `audio_rate_inputs_give_the_same_bits_in_blocks_of_1_17_64_and_512_frames`;
 `a_filter_skipped_between_audio_rate_inputs_gives_the_bits_of_one_that_runs_the_silence`;
 `a_filter_first_called_inside_the_graphs_stream_reads_its_inputs_at_the_graphs_multiples_of_8`;
+`a_split_input_acts_from_the_next_8th_frame`; `a_split_cell_written_on_the_grid_ramps_as_the_dsp_crossover_retargeted_there_does`;
+`driven_splits_give_the_same_bits_at_every_cut`; `a_driven_crossover_skipped_over_the_silences_is_honest_in_blocks_of_17_frames`;
+`a_crossover_first_called_late_plays_as_one_called_from_the_start`;
 (`tutti-nodes-oscillator`): `the_frequency_input_is_read_at_every_frame_and_the_phase_integrates_it`; `an_amplitude_input_is_read_at_every_frame`;
 (`tutti-nodes-delay`): `a_time_input_moves_the_read_at_the_frame_it_moves`; `a_sine_on_the_time_input_moves_the_read_frame_by_frame`;
 (`tutti-nodes-dynamics`): `a_threshold_input_is_read_at_every_frame`; `a_makeup_input_acts_at_the_frame_it_moves`;
@@ -695,7 +698,8 @@ coming to rest). Both runners state `Tail::Unknown` while a split moves, so a sp
 then the silence is counted against the figure of the new design. Both clear their states in the call that
 reports, and the first call after a skip takes every control to its cell's value at once. A split the cells hold out of order or
 out of range is moved into the crossover's range by the dsp's clamped design (`CrossoverDesign::clamped`, each split at least
-0.1 percent above the one before it and under 0.499 of the rate); the crossover node keeps its own spacing of 1 percent first. The multiband's bands rest at 0 dB for every threshold the node takes (the
+0.1 percent above the one before it and under 0.499 of the rate); the crossover node keeps its own spacing of 1 percent on its
+cells first, and what its control inputs add is kept by the runner's clamp alone. The multiband's bands rest at 0 dB for every threshold the node takes (the
 lowest is `Db::FLOOR`), which the clear reaches, and `Multiband::is_at_rest` comes later than the tail (the flush-to-zero must take the bands'
 states to 0), so the node reports by the tail.
 

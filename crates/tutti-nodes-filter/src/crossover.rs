@@ -18,9 +18,10 @@ const SPACING: f64 = 1.01;
 /// The cells an app writes to move a [`Crossover`]; clones share the cells.
 ///
 /// Each split is clamped to [`MIN_CUTOFF`](crate::MIN_CUTOFF) up to 0.499 of the sample rate where
-/// the crossover reads it, after the control input has moved it, and then to at least 1 percent
-/// above the split before it (a split that would be lower or the same is read just above it, and
-/// splits that would pass the top are read just below it); a cell keeps what was written.
+/// the crossover reads its cell, and then to at least 1 percent above the split before it (a split
+/// that would be lower or the same is read just above it, and splits that would pass the top are read
+/// just below it); a cell keeps what was written. What a control input adds is kept by the dsp runner
+/// in its own domain (`CrossoverDesign::clamped`, which keeps the splits at least 0.1 percent apart).
 #[derive(Clone, Debug)]
 pub struct CrossoverControls {
     /// The frequency of each split, lowest band's edge first. A control input moves it in octaves.
@@ -78,17 +79,21 @@ impl core::error::Error for SplitCountError {}
 ///
 /// # Controls
 ///
-/// The crossover is aimed at every frame that is a multiple of [`GRID`] (counted from frame 0 of
-/// the graph's outputs, so the output does not depend on where the blocks were cut), at the value
-/// each split has at that frame, and the dsp moves its splits to them in [`GRID`] frames. A
-/// control input that is NaN or infinite at that frame moves nothing. The design is made again
-/// only when a value moved.
+/// The cells are read at every frame that is a multiple of [`GRID`] (counted from frame 0 of the
+/// graph's outputs) and on the first frame after a skip, and the dsp moves its splits to a new design
+/// in [`GRID`] frames; the design is made again only when a cell moved. The control inputs go to the
+/// dsp runner (`CrossoverSignals`) and are never ramped: they are read at every 8th frame counted from
+/// the frame the node was built at (frame 0 of the graph's outputs, for a node that was skipped or
+/// added late), so an input acts from the next of those. A frame that is not finite moves nothing, and
+/// the output does not depend on where the blocks were cut.
 ///
 /// # Latency, tail and idle
 ///
 /// The latency is none. With the signal and every control input silent for the longest tail of the
 /// bands, to 120 dB down (`Crossover::tail`, read from the poles of each band's sections, and no
-/// figure while a split moves), the node reports idle and clears the states in that call. The bands are written through a scratch buffer of the largest block that
+/// figure while a split moves or a control input moved one in the last call), the node reports idle
+/// and clears the states in that call, and a skipped crossover is moved on by the frames skipped
+/// (`Crossover::advance`). The bands are written through a scratch buffer of the largest block that
 /// the node allocates when it is prepared.
 ///
 /// # Example
@@ -202,18 +207,6 @@ impl CrossoverAim {
         values
     }
 
-    fn at<F: Float>(
-        &self,
-        inputs: &tutti_graph_node::AudioInputs<'_, '_, F>,
-        frame: usize,
-    ) -> [f64; MAX_SPLITS] {
-        let mut values = [0.0; MAX_SPLITS];
-        for (value, split) in values.iter_mut().zip(&self.splits) {
-            *value = split.at(inputs, frame);
-        }
-        values
-    }
-
     /// The design of the splits `values`, each at least [`SPACING`] above the one before it and
     /// all below the top of the range, through the dsp's clamped design.
     fn design(&self, values: [f64; MAX_SPLITS]) -> CrossoverDesign {
@@ -255,8 +248,9 @@ impl<F: Float> CrossoverProcessor<F> {
 
 impl<F: Float> Processor<F> for CrossoverProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
-        let resumed = self.idle.resumed();
         let (first, frames) = (io.output_frame(), io.block_frames());
+        self.crossover.advance(self.idle.skipped(first, frames));
+        let resumed = self.idle.resumed();
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -275,21 +269,23 @@ impl<F: Float> Processor<F> for CrossoverProcessor<F> {
                     self.aimed = Aimed::new(rest);
                 }
                 if cell.on_grid {
-                    let values = self.aim.at(&inputs, start);
+                    let values = self.aim.values();
                     if self.aimed.moved(values) {
                         self.retarget(self.aim.design(values));
                     }
                 }
                 let range = cell.range;
-                // A grid cell is at most `GRID` frames long.
+                // A grid cell is at most `GRID` frames long. A split the crossover has not takes a
+                // signal of zeros, which it does not read.
                 let zeros = [F::ZERO; GRID];
-                let still = Modulation {
+                let mut splits = [Modulation {
                     law: Offset::Linear,
                     frames: &zeros[..],
-                };
-                let signals = CrossoverSignals {
-                    splits: [still; MAX_SPLITS],
-                };
+                }; MAX_SPLITS];
+                for (signal, split) in splits.iter_mut().zip(&self.aim.splits) {
+                    *signal = split.modulation(&inputs, range.clone());
+                }
+                let signals = CrossoverSignals { splits };
                 let mut scratch = self.scratch.as_planes_mut();
                 let done = match Block::new(
                     input.slice(range.clone()),

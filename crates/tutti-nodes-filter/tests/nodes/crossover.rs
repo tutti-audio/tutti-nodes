@@ -14,7 +14,10 @@ use tutti_buffers::{ChannelCount, ChannelMap, Float};
 use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_dsp_recursive_design::{Crossover as Dsp, CrossoverDesign, CrossoverSignals};
 use tutti_graph_node::{Node, RenderConfig};
-use tutti_nodes_contract::{Instance, Shape, Source, Step, render_honouring_idle};
+use tutti_nodes_contract::{
+    Instance, Shape, Source, Step, first_call_equals_silence_before, idle_is_honest, played,
+    render_honouring_idle,
+};
 use tutti_nodes_filter::{Crossover, CrossoverControls};
 use tutti_units::{Db, Hz, SampleRate, Samples, Tail};
 
@@ -385,4 +388,148 @@ fn a_split_written_in_the_silence_reports_no_idle_while_the_splits_move() {
         script.len() - rendered.skipped,
         256 + tail.get().div_ceil(4)
     );
+}
+
+/// A mono crossover with one split at 1 kHz.
+fn single<F: Float>() -> Instance<F> {
+    Instance::new(crossover::<F>(ChannelMap::MONO, &[1_000.0]).0)
+}
+
+/// The first sample of the low band of [`single`] that `control` on the split's input changes.
+fn changes_from(control: Source) -> Option<usize> {
+    let low = |control| {
+        let out = bands(
+            crossover::<f64>(ChannelMap::MONO, &[1_000.0]).0,
+            1,
+            &[(0, control)],
+            Source::Noise(0.5),
+            4,
+        );
+        out[0].iter().map(|y| y.to_bits()).collect::<Vec<_>>()
+    };
+    low(Source::Silence)
+        .iter()
+        .zip(&low(control))
+        .position(|(a, b)| a != b)
+}
+
+#[test]
+fn a_split_input_acts_from_the_next_8th_frame() {
+    // A step at frame 1009 is read first at frame 1016, the next multiple of the dsp's stride of 8
+    // frames and no multiple of the grid's 16, and a pulse of one frame between two strides is never
+    // read.
+    let at = changes_from(Source::Step(1_009)).expect("the step is heard");
+    assert!((1_016..1_024).contains(&at), "the input acts from {at}");
+    assert_eq!(changes_from(Source::Impulse(1_009)), None);
+}
+
+#[test]
+fn a_split_cell_written_on_the_grid_ramps_as_the_dsp_crossover_retargeted_there_does() {
+    let (node, controls) = crossover::<f64>(ChannelMap::MONO, &[1_000.0]);
+    let node = Instance::new(node).with_tweak_at(1_024, move || {
+        controls.splits[0].store(Hz::new(4_000.0));
+    });
+    let script = [Step::new(512, Source::Noise(0.5), Source::Silence); 4];
+    let written = played(node, shape(1), &script);
+    let rate = SampleRate::HZ_48000;
+    let design = |split| CrossoverDesign::clamped(Hz::new(split), &[], rate);
+    let mut dsp = Dsp::<f64>::new(
+        ChannelCount::MONO,
+        design(1_000.0),
+        Samples::new(16),
+        Samples::new(16),
+    )
+    .unwrap();
+    let input: Vec<f64> = (0..2_048).map(|n| Source::Noise(0.5).at(0, 0, n)).collect();
+    let mut output = vec![0.0; 2 * 2_048];
+    let zeros = vec![0.0; 2_048];
+    for (range, split) in [(0..1_024, 1_000.0), (1_024..2_048, 4_000.0)] {
+        dsp.retarget(design(split)).unwrap();
+        let still = Modulation {
+            law: Offset::Linear,
+            frames: &zeros[range.clone()],
+        };
+        let mut planes = vec![0.0; 2 * range.len()];
+        let mut block = tutti_buffers::Block::new(
+            tutti_buffers::Planes::new(&input[range.clone()], ChannelCount::MONO).unwrap(),
+            tutti_buffers::PlanesMut::new(&mut planes, ChannelCount::STEREO).unwrap(),
+        )
+        .unwrap();
+        dsp.process(CrossoverSignals { splits: [still; 5] }, &mut block)
+            .unwrap();
+        for band in 0..2 {
+            output[band * 2_048..][range.clone()]
+                .copy_from_slice(&planes[band * range.len()..][..range.len()]);
+        }
+    }
+    // The node's output is each call's bands in turn.
+    let written: Vec<f64> = (0..2)
+        .flat_map(|band| {
+            (0..4).flat_map(move |call| (call * 2 + band) * 512..(call * 2 + band + 1) * 512)
+        })
+        .map(|at| written[at])
+        .collect();
+    assert_eq!(written, output);
+}
+
+#[test]
+fn zeros_and_non_finite_values_on_the_split_inputs_give_the_bits_of_the_cells() {
+    let play = |control| {
+        let steps = [Step::new(512, Source::Noise(0.5), control); 8];
+        played(
+            moving::<f32>(ChannelMap::MONO, LAYOUTS[1]),
+            shape(2),
+            &steps,
+        )
+        .iter()
+        .map(|y| y.to_bits())
+        .collect::<Vec<_>>()
+    };
+    let want = play(Source::Silence);
+    for control in [
+        Source::Constant(0.0),
+        Source::Constant(f64::NAN),
+        Source::Constant(f64::INFINITY),
+        Source::Constant(f64::NEG_INFINITY),
+    ] {
+        assert_eq!(play(control), want, "{control:?}");
+    }
+}
+
+#[test]
+fn driven_splits_give_the_same_bits_at_every_cut() {
+    // 17 times 512 frames: each band of each cut, in the order of the frames.
+    let play = |block: usize| {
+        let steps = vec![Step::new(block, Source::Noise(0.5), Source::Noise(0.3)); 8_704 / block];
+        let out = played(single::<f32>(), shape(1), &steps);
+        (0..2)
+            .flat_map(|band| {
+                out.chunks(2 * block)
+                    .flat_map(move |call| call[band * block..][..block].iter().map(|y| y.to_bits()))
+            })
+            .collect::<Vec<_>>()
+    };
+    let whole = play(512);
+    for block in [1, 17, 64] {
+        assert_eq!(play(block), whole, "blocks of {block} frames");
+    }
+}
+
+#[test]
+fn a_driven_crossover_skipped_over_the_silences_is_honest_in_blocks_of_17_frames() {
+    let mut script = vec![Step::new(17, Source::Noise(0.5), Source::Noise(0.3)); 40];
+    script.extend(vec![Step::new(17, Source::Silence, Source::Silence); 1_200]);
+    script.extend(vec![
+        Step::new(17, Source::Noise(0.5), Source::Noise(0.3));
+        40
+    ]);
+    let summary = idle_is_honest(single::<f32>, shape(1), RenderConfig::default(), &script);
+    assert!(summary.skipped > 100, "{} blocks skipped", summary.skipped);
+}
+
+#[test]
+fn a_crossover_first_called_late_plays_as_one_called_from_the_start() {
+    for first in [3, 1_003] {
+        first_call_equals_silence_before(single::<f32>, shape(1), RenderConfig::default(), first);
+    }
 }
