@@ -3,6 +3,7 @@
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_delay_line::{Delay, DelayControls, DelayLayout, DelaySignals, DelaySync, DelayTime};
+use tutti_dsp_interpolation::{Modulation, Offset as DspOffset};
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
@@ -218,9 +219,14 @@ impl<F: Float> Processor<F> for FeedbackDelayProcessor<F> {
                     }
                 }
                 run_range(&input, &mut output, cell.range, |block| {
+                    let zeros = [F::ZERO; GRID];
+                    let still = Modulation {
+                        law: DspOffset::Linear,
+                        frames: &zeros,
+                    };
                     let signals = DelaySignals {
-                        time: None,
-                        feedback: None,
+                        time: still,
+                        feedback: still,
                     };
                     self.delay.process(signals, block)
                 });

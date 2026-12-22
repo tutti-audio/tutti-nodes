@@ -6,7 +6,7 @@ use tutti_buffers::{Block, BlockMismatch, ChannelCount, ChannelMap, Float, Plane
 use tutti_dsp_delay_line::{
     DELAY_SLEW, Delay, DelayControls, DelayLayout, DelaySignals, DelayTime,
 };
-use tutti_dsp_interpolation::Ramp;
+use tutti_dsp_interpolation::{Modulation, Offset as DspOffset, Ramp};
 use tutti_graph_node::{
     AudioInput, AudioInputs, AudioOutput, Declaration, Io, Processor, RenderConfig,
 };
@@ -255,9 +255,16 @@ impl<F: Float> Stage<F> {
         let Ok(mut block) = Block::new(input, scratch) else {
             return false;
         };
+        // The pre-delay is driven by its cell and ramps alone: a signal of zeros moves nothing.
+        // A range is a grid cell, so it is never longer than the signal.
+        let zeros = [F::ZERO; GRID];
+        let still = Modulation {
+            law: DspOffset::Linear,
+            frames: &zeros,
+        };
         let signals = DelaySignals {
-            time: None,
-            feedback: None,
+            time: still,
+            feedback: still,
         };
         if self.pre.process(signals, &mut block).is_err() {
             return false;
