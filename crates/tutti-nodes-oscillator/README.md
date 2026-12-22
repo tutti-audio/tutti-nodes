@@ -39,7 +39,7 @@ assert_eq!(declaration.audio_outputs().len(), 1);
 The control inputs are read at every frame, so a modulator wired to a frequency input at audio rate is frequency modulation, and a
 +1 on it plays an octave above the cell. A minBLEP table (`MinBlepTable::design`) and a wavetable (`Wavetable::new`) allocate and
 transform, so the app builds them on its own thread and gives the node an `Arc`. At an amplitude of exactly zero, with nothing on
-the amplitude input, a source writes silence, marks its output silent and leaves its stream where it was. No source reports idle,
-because the renderer would skip an idle node until an input has sound, and a write to an amplitude cell is not an input.
+the amplitude input, a source writes silence, marks its output silent and leaves its stream where it was. It then reports idle,
+and the renderer skips it until a control input has sound or one of its cells is written. At any other amplitude a source never reports.
 
 The crate adapts an algorithm to the node interface and holds no algorithm of its own.

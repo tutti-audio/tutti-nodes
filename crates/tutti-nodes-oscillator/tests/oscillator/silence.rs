@@ -1,4 +1,5 @@
-//! Silence: an amplitude of zero writes `+0.0`, marks the output and never reports idle.
+//! Silence: an amplitude of zero writes `+0.0`, marks the output and reports idle, so that the node is
+//! skipped until something wakes it.
 
 use crate::support::{SHAPE, oscillator};
 use tutti_graph_node::RenderConfig;
@@ -12,10 +13,8 @@ fn an_amplitude_of_zero_writes_positive_zero_and_marks_the_output_silent() {
     let script = vec![Step::new(100, Source::Silence, Source::Silence); 3];
     let rendered =
         render_honouring_idle(Instance::new(node), SHAPE, RenderConfig::default(), &script);
-    assert_eq!(
-        rendered.silenced, 3,
-        "one output in each of the three calls"
-    );
+    // The first call marks its output and reports; the other two blocks are skipped.
+    assert_eq!((rendered.silenced, rendered.skipped), (1, 2));
     assert!(rendered.blocks.iter().flatten().all(|x| x.to_bits() == 0));
 }
 
@@ -53,7 +52,8 @@ fn a_write_to_the_amplitude_cell_is_heard_after_the_oscillator_has_been_silent()
     let script = vec![Step::new(64, Source::Silence, Source::Silence); 10];
     let rendered = render_honouring_idle(instance, SHAPE, RenderConfig::default(), &script);
     let blocks = rendered.blocks;
-    assert_eq!(rendered.skipped, 0, "an oscillator is never skipped");
+    // Block 0 reports, and the write before block 5 wakes the node.
+    assert_eq!(rendered.skipped, 4);
     assert!(blocks[..5].iter().flatten().all(|x| x.to_bits() == 0));
     assert!(blocks[5..].iter().flatten().any(|x| x.abs() > 0.5));
 }

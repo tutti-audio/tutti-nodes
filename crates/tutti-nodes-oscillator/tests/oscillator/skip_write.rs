@@ -1,0 +1,184 @@
+//! A source at an amplitude of zero is skipped, a write to any of its cells wakes it, and it plays
+//! as the same source called all along does, bit for bit.
+
+use crate::support::table;
+use tutti_graph_node::{Node, RenderConfig};
+use tutti_nodes_contract::{
+    CellWrite, Instance, Shape, SkipWrite, every_cell_wakes, write_while_skipped_is_heard,
+};
+use tutti_nodes_oscillator::{
+    Chaos, ChaosControls, ChaosSystem, MinBlepOscillator, MinBlepWave, Noise, NoiseColour,
+    NoiseControls, Oscillator, OscillatorControls, OscillatorWave, Wavetable, WavetableControls,
+    WavetableOscillator,
+};
+use tutti_param::{Param, ParamValue};
+use tutti_units::{Amplitude, Hz, Normalized};
+
+/// The blocks of silence, more than the longest lead of a write.
+const SILENT: usize = 300;
+
+/// The script: a source's phase or stream stands while its amplitude input is marked silent, so the
+/// node compared with has it marked too.
+const fn script() -> SkipWrite {
+    SkipWrite::new(SILENT).waking().with_marked_reference()
+}
+
+fn put<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) -> CellWrite {
+    CellWrite::new(name, move || cell.store(value))
+}
+
+fn full() -> Amplitude {
+    Amplitude::new(1.0).unwrap()
+}
+
+/// The source `make` gives, at an amplitude of zero, hears `write` made while it is skipped, and
+/// each of the writes of its cells wakes it.
+fn wakes<N: Node<f64> + 'static, C>(
+    controls: usize,
+    mut make: impl FnMut() -> (N, C),
+    write: fn(C),
+    writes: fn(C) -> Vec<CellWrite>,
+) where
+    C: 'static,
+{
+    let shape = Shape {
+        signals: 0,
+        controls,
+    };
+    let config = RenderConfig::default();
+    write_while_skipped_is_heard(
+        || {
+            let (node, cells) = make();
+            (Instance::new(node), move || write(cells))
+        },
+        shape,
+        config,
+        script(),
+        0.0,
+    );
+    every_cell_wakes(
+        || {
+            let (node, cells) = make();
+            (Instance::new(node), writes(cells))
+        },
+        shape,
+        0,
+        config,
+        script(),
+        0.0,
+    );
+}
+
+fn oscillator_writes(controls: OscillatorControls) -> Vec<CellWrite> {
+    let OscillatorControls {
+        frequency,
+        amplitude,
+    } = controls;
+    vec![
+        put("frequency", frequency, Hz::new(1_500.0)),
+        put("amplitude", amplitude, full()).that_sounds(),
+    ]
+}
+
+fn start_oscillator(controls: OscillatorControls) {
+    controls.frequency.store(Hz::new(1_500.0));
+    controls.amplitude.store(full());
+}
+
+#[test]
+fn an_oscillator_wakes_for_each_of_its_cells() {
+    wakes(
+        2,
+        || {
+            Oscillator::<f64>::new(
+                OscillatorWave::Saw,
+                Hz::new(1_000.0),
+                Amplitude::new(0.0).unwrap(),
+            )
+        },
+        start_oscillator,
+        oscillator_writes,
+    );
+}
+
+#[test]
+fn a_minblep_oscillator_wakes_for_each_of_its_cells() {
+    wakes(
+        2,
+        || {
+            MinBlepOscillator::<f64>::new(
+                MinBlepWave::Saw,
+                table(),
+                Hz::new(1_000.0),
+                Amplitude::new(0.0).unwrap(),
+            )
+        },
+        start_oscillator,
+        oscillator_writes,
+    );
+}
+
+#[test]
+fn a_wavetable_oscillator_wakes_for_each_of_its_cells() {
+    fn start(controls: WavetableControls) {
+        controls.frequency.store(Hz::new(1_500.0));
+        controls.position.store(Normalized::clamped(1.0));
+        controls.amplitude.store(full());
+    }
+    fn writes(controls: WavetableControls) -> Vec<CellWrite> {
+        let WavetableControls {
+            frequency,
+            amplitude,
+            position,
+        } = controls;
+        vec![
+            put("frequency", frequency, Hz::new(1_500.0)),
+            put("amplitude", amplitude, full()).that_sounds(),
+            put("position", position, Normalized::clamped(1.0)),
+        ]
+    }
+    let wave = |harmonic: f64| {
+        (0..256_u16)
+            .map(|n| (std::f64::consts::TAU * harmonic * f64::from(n) / 256.0).sin())
+            .collect::<Vec<f64>>()
+    };
+    wakes(
+        3,
+        move || {
+            WavetableOscillator::<f64>::new(
+                std::sync::Arc::new(Wavetable::new(&[&wave(1.0), &wave(2.0)]).unwrap()),
+                Hz::new(1_000.0),
+                Amplitude::new(0.0).unwrap(),
+                Normalized::clamped(0.0),
+            )
+        },
+        start,
+        writes,
+    );
+}
+
+#[test]
+fn a_noise_wakes_for_its_cell() {
+    wakes(
+        1,
+        || Noise::<f64>::new(NoiseColour::Pink, 7, Amplitude::new(0.0).unwrap()),
+        |controls| controls.amplitude.store(full()),
+        |NoiseControls { amplitude }| vec![put("amplitude", amplitude, full()).that_sounds()],
+    );
+}
+
+#[test]
+fn a_chaos_wakes_for_its_cell() {
+    wakes(
+        1,
+        || {
+            Chaos::<f64>::new(
+                ChaosSystem::logistic(tutti_nodes_oscillator::LogisticRate::new(3.9).unwrap()),
+                Amplitude::new(0.0).unwrap(),
+            )
+            .unwrap()
+        },
+        |controls: ChaosControls| controls.amplitude.store(full()),
+        |ChaosControls { amplitude }| vec![put("amplitude", amplitude, full()).that_sounds()],
+    );
+}

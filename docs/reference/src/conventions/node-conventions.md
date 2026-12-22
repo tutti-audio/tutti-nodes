@@ -203,8 +203,7 @@ node from reporting; a runner at exact rest (N35) still reports.
 shall therefore clear its recursive state in the call that reports, so that a skipped call and a call on silence both give
 exact `+0.0`, and shall jump the runner to the cells' values in the first call after a report
 (`tutti_nodes_idle::Idle`: `rest` takes the clearing as an argument, so a report never leaves a state behind, and `resumed`
-is true for the call that follows a report). A node that has no input to wake it shall not report idle: a write to a cell
-wakes nothing, so a skipped oscillator would stay silent after its amplitude is raised. The contract checks the honesty
+is true for the call that follows a report). A source reports idle only where N45 says. The contract checks the honesty
 with the rig's `honour_idle` on and off.
 
 A node that has reported idle shall stay idle through the silent calls that follow, whatever its cells do meanwhile, and shall
@@ -220,7 +219,7 @@ own stated figure: a carrier's frequency and a frequency shifter's shift move th
 the cell the first call after the skip reads (the modulators' rule), and a glide (a delay time, a pre-delay) is at the cell at
 once. Every node with cells and an idle path is checked for it in the `skip_write` module of its test binary. A node with no
 cells (the decorrelator, the early reflections, the decoder, the fold, the mid/side matrix, the polarity node) has nothing to
-write, and a node that never reports idle (the hysteresis stage, the oscillators and noise, the meters, the taps and the
+write, and a node that never reports idle (the hysteresis stage, the meters, the taps and the
 other ends of a ring, N49) is never skipped.
 
 *Test* (`tutti-nodes-contract`): `write_while_skipped_is_heard`; `write_while_skipped_gives`;
@@ -255,7 +254,7 @@ as well, because the node clears its state in the call that reports; the floor i
 (`tutti-nodes-filter`): `honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_for_every_response`; `the_idle_reports_are_honest_for_every_family`;
 `the_idle_reports_are_honest_for_every_layout`; `the_idle_reports_are_honest_for_every_bank`; `the_idle_reports_are_honest_for_every_tap`;
 (`tutti-nodes-oscillator`): `a_write_to_the_amplitude_cell_is_heard_after_the_oscillator_has_been_silent`;
-`a_source_with_no_signal_input_is_honest_about_idle_and_is_never_skipped`;
+`a_sounding_oscillator_is_never_skipped_whatever_its_control_inputs_do`;
 (`tutti-nodes-gain`): `a_gain_written_while_the_node_is_skipped_is_heard_in_full_from_the_first_call_after_it`; `a_weight_written_while_the_node_is_skipped_is_heard_in_full_from_the_first_call_after_it`;
 `a_position_written_while_the_node_is_skipped_is_heard_in_full_from_the_first_call_after_it`; `a_level_written_while_the_node_is_skipped_is_reached_at_once_by_the_first_call_after_it`; (`tutti-nodes-delay`): `honouring_the_idle_reports_gives_the_same_bits_as_dropping_them`; `a_time_written_while_the_delay_is_skipped_is_heard_in_full_from_the_first_call_after_it`.
 
@@ -843,18 +842,21 @@ next block. A peak reading is the highest level the follower had within the bloc
 A *source* is a node with no signal input: its output is a stream (a wave, a table, noise, an orbit) scaled by an amplitude.
 The oscillator, the minBLEP oscillator, the wavetable oscillator, the noise node and the chaos node are the sources.
 
-<a id="n45"></a>**N45.** A source shall never report idle, whatever its dsp offers. The dsp's `advance` (the oscillator's
-and the LFO's) moves a phase on by the frames that were skipped, which is what N25 uses for a node with a signal input; it does
-not give a source what it lacks, which is something to wake it. A source has nothing but control inputs and cells, a write to a
-cell wakes nothing, and a skipped source would stay silent after its amplitude is raised. With the amplitude at exactly zero
-and its control input silent a source shall write `+0.0` to the whole block, mark the output silent for the renderer, and leave
-its stream where it was (the phase, the corrections, the orbit, the generator): the first block with an amplitude is the
-stream's next block. With sound on the control input at an amplitude of zero it shall not mark the output.
+<a id="n45"></a>**N45.** A source shall report idle only while its amplitude is exactly zero and its amplitude control input is
+silent. In that state it shall write `+0.0` to the whole block, mark the output silent for the renderer, and leave its stream
+where it was (the phase, the corrections, the orbit, the generator): the first block with an amplitude is the stream's next
+block. A skipped call does the same, so the stream of a skipped source is where that of one called all along is, with no
+`advance`. It shall read every one of its cells in that state too, though it applies none, so that a write wakes it once
+(`Processor::wakes`) and it is skipped again. A write to the amplitude cell wakes it, and is heard from the block it lands
+before. With sound on the control input at an amplitude of zero it shall not mark the output, nor report. At any other
+amplitude it shall never report, whatever its dsp offers.
 
-*Test* (`tutti-nodes-oscillator`): `a_source_with_no_signal_input_is_honest_about_idle_and_is_never_skipped`;
+*Test* (`tutti-nodes-oscillator`): `a_sounding_source_is_never_skipped_whatever_its_control_inputs_do`;
 `an_amplitude_of_zero_writes_positive_zero_and_marks_the_output_silent`;
 `an_amplitude_of_zero_with_sound_on_the_amplitude_input_is_not_marked_silent`;
 `a_nonzero_amplitude_does_not_mark_the_output_silent`; `a_write_to_the_amplitude_cell_is_heard_after_a_source_has_been_silent`;
+`an_oscillator_wakes_for_each_of_its_cells`; `a_minblep_oscillator_wakes_for_each_of_its_cells`;
+`a_wavetable_oscillator_wakes_for_each_of_its_cells`; `a_noise_wakes_for_its_cell`; `a_chaos_wakes_for_its_cell`;
 `the_orbit_stays_at_its_start_while_the_amplitude_is_zero`.
 
 <a id="n46"></a>**N46.** The band-limited sources shall play the wave of their dsp at a stated figure. A minBLEP saw or square is

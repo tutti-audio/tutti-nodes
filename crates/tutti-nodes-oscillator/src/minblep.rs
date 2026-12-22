@@ -50,10 +50,11 @@ impl Tone for dsp::MinBlepOscillator {
 ///
 /// # Silence
 ///
-/// An amplitude of exactly zero with a silent amplitude control input writes `+0.0` to the whole
-/// block, marks the output silent for the renderer and leaves the phase and the pending
-/// corrections where they were. The node never reports idle, because it has no input a write to
-/// a cell could be taken for: the renderer would skip it and never see the amplitude raised.
+/// An amplitude of exactly zero with a silent amplitude control input writes `+0.0` to the whole block, marks
+/// the output silent for the renderer and leaves the phase and the pending
+/// corrections where they were. The node then reports idle,
+/// and the renderer skips it until a control input has sound or one of its cells is written. At any
+/// other amplitude it never reports.
 ///
 /// # Example
 ///
@@ -131,6 +132,6 @@ impl<F: Float> Node<F> for MinBlepOscillator<F> {
             amplitude,
             out,
         };
-        Ok(ports.finish_unwoken(processor))
+        Ok(ports.finish(processor))
     }
 }

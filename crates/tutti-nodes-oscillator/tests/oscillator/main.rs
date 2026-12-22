@@ -15,6 +15,7 @@ mod minblep;
 mod modulation;
 mod noise;
 mod silence;
+mod skip_write;
 mod sources;
 mod support;
 mod wavetable;

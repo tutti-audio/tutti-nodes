@@ -50,10 +50,10 @@ pub struct OscillatorControls {
 ///
 /// # Silence
 ///
-/// An amplitude of exactly zero with a silent amplitude control input writes `+0.0` to the whole
-/// block, marks the output silent for the renderer and leaves the phase where it was. The node
-/// never reports idle: the renderer would skip it and then never see a later write to the
-/// amplitude cell, because a cell wakes nothing.
+/// An amplitude of exactly zero with a silent amplitude control input writes `+0.0` to the whole block, marks
+/// the output silent for the renderer and leaves the phase where it was. The node then reports idle,
+/// and the renderer skips it until a control input has sound or one of its cells is written. At any
+/// other amplitude it never reports.
 ///
 /// # Example
 ///
@@ -121,7 +121,7 @@ impl<F: Float> Node<F> for Oscillator<F> {
             amplitude,
             out,
         };
-        Ok(ports.finish_unwoken(processor))
+        Ok(ports.finish(processor))
     }
 }
 
@@ -157,6 +157,8 @@ impl<F: Float, W: Tone> Processor<F> for PitchedProcessor<W> {
             let samples = out.plane_mut(0);
             if off {
                 samples.fill(F::ZERO);
+                // Read so that a write wakes the node once, though nothing here uses it.
+                let _ = self.frequency.value();
             } else if steady {
                 let step =
                     dsp::OscillatorStep::<F>::new(Hz::new(self.frequency.value()), self.rate);
@@ -175,6 +177,7 @@ impl<F: Float, W: Tone> Processor<F> for PitchedProcessor<W> {
         }
         if off {
             io.silence_audio_output(self.out);
+            io.report_idle();
         }
     }
 }

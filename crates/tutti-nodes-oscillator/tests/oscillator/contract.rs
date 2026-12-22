@@ -70,7 +70,7 @@ fn the_two_widths_play_the_same_sine_and_triangle() {
 }
 
 #[test]
-fn a_source_with_no_signal_input_is_honest_about_idle_and_is_never_skipped() {
+fn a_sounding_oscillator_is_never_skipped_whatever_its_control_inputs_do() {
     let step = |control| Step::new(64, Source::Silence, control);
     let mut script = vec![step(Source::Silence); 30];
     script.extend(vec![step(Source::Noise(0.2)); 10]);

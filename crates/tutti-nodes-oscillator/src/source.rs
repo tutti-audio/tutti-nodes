@@ -25,8 +25,9 @@ pub(crate) fn amplitude_control(ports: &mut Ports, cell: Param<Amplitude>) -> Co
 /// Writes a stream scaled by the amplitude to the mono output `out`.
 ///
 /// `fill` writes the stream's next `len` samples to the plane it is given. With the amplitude at
-/// exactly zero and its control input silent the plane is `+0.0`, the output is marked silent and
-/// `fill` is not called, so the stream stays where it was.
+/// exactly zero and its control input silent the plane is `+0.0`, the output is marked silent,
+/// `fill` is not called, so the stream stays where it was, and the node reports idle: a skipped
+/// call would do the same.
 pub(crate) fn scaled_by_amplitude<F: Float>(
     io: &mut Io<'_, '_, F>,
     amplitude: &Control<Amplitude>,
@@ -58,5 +59,6 @@ pub(crate) fn scaled_by_amplitude<F: Float>(
     }
     if off {
         io.silence_audio_output(out);
+        io.report_idle();
     }
 }

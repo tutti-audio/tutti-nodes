@@ -42,9 +42,9 @@ pub struct NoiseControls {
 /// # Silence
 ///
 /// An amplitude of exactly zero with a silent control input writes `+0.0` to the whole block, marks
-/// the output silent for the renderer and leaves the stream where it was. The node never reports
-/// idle: it is a generator, a write to its amplitude cell wakes nothing, and a skipped node would
-/// stay silent after the amplitude is raised.
+/// the output silent for the renderer and leaves the stream where it was. The node then reports idle,
+/// and the renderer skips it until a control input has sound or one of its cells is written. At any
+/// other amplitude it never reports.
 ///
 /// # Example
 ///
@@ -100,7 +100,7 @@ impl<F: Float> Node<F> for Noise<F> {
             amplitude,
             out,
         };
-        Ok(ports.finish_unwoken(processor))
+        Ok(ports.finish(processor))
     }
 }
 

@@ -62,7 +62,7 @@ fn the_two_widths_play_the_same_wavetable() {
 }
 
 #[test]
-fn a_source_with_no_signal_input_is_honest_about_idle_and_is_never_skipped() {
+fn a_sounding_source_is_never_skipped_whatever_its_control_inputs_do() {
     for (which, name) in SOURCES.into_iter().enumerate() {
         let shape = moving::<f32>(which).1;
         let step = |control| Step::new(64, Source::Silence, control);
@@ -85,7 +85,8 @@ fn an_amplitude_of_zero_writes_positive_zero_and_marks_the_output_silent() {
         let (instance, shape, _) = source::<f32>(which, 0.0, |_, _| {});
         let script = vec![Step::new(100, Source::Silence, Source::Silence); 3];
         let rendered = render_honouring_idle(instance, shape, RenderConfig::default(), &script);
-        assert_eq!(rendered.silenced, 3, "{name}: one output in each call");
+        // The first call marks its output and reports; the other two blocks are skipped.
+        assert_eq!((rendered.silenced, rendered.skipped), (1, 2), "{name}");
         assert!(
             rendered.blocks.iter().flatten().all(|x| x.to_bits() == 0),
             "{name}"
@@ -127,7 +128,8 @@ fn a_write_to_the_amplitude_cell_is_heard_after_a_source_has_been_silent() {
         });
         let script = vec![Step::new(64, Source::Silence, Source::Silence); 10];
         let rendered = render_honouring_idle(instance, shape, RenderConfig::default(), &script);
-        assert_eq!(rendered.skipped, 0, "{name}: a source is never skipped");
+        // Block 0 reports, and the write before block 5 wakes the node.
+        assert_eq!(rendered.skipped, 4, "{name}");
         assert!(
             rendered.blocks[..5]
                 .iter()

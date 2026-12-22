@@ -14,7 +14,6 @@ const TODO: &[&str] = &[
     "tutti-nodes-filter",
     "tutti-nodes-gain",
     "tutti-nodes-modulator",
-    "tutti-nodes-oscillator",
     "tutti-nodes-reverb",
     "tutti-nodes-spatial",
 ];
