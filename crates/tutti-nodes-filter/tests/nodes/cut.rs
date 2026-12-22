@@ -5,18 +5,19 @@
 //! filter its attenuation down (the stopband edge).
 
 use crate::common::{
-    Checks, RATE, amplitude, at_rest, every_check_at_both_widths, gain_at, idle_reports_are_honest,
-    near, samples, widths_agree,
+    Checks, RATE, amplitude, at_rest, every_check_at_both_widths, gain_at,
+    idle_reports_are_honest_after, near, samples, widths_agree,
 };
 use std::f64::consts::{FRAC_1_SQRT_2, PI};
-use tutti_buffers::{ChannelMap, Float};
+use tutti_buffers::{ChannelCount, ChannelMap, Float};
+use tutti_dsp_section::{Filter, Series, SvfCoefficients};
 use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_contract::{Instance, Shape, Source, Step, render_honouring_idle};
 use tutti_nodes_filter::{
     Cut, CutAlignment, CutControls, CutDesign, EllipticTolerances, FilterType, LinkwitzRileyOrder,
     Order, PassbandRipple, StopbandAttenuation,
 };
-use tutti_units::{Db, Hz};
+use tutti_units::{Db, Hz, SampleRate, Samples, Tail};
 
 const SHAPE: Shape = Shape {
     signals: 1,
@@ -74,8 +75,19 @@ fn mono(ty: FilterType, alignment: CutAlignment) -> Cut<f64> {
 }
 
 fn moving<F: Float>(map: ChannelMap, ty: FilterType, alignment: CutAlignment) -> Instance<F> {
+    moving_every(map, ty, alignment, 1)
+}
+
+/// [`moving`] with the cells moved once every `blocks` blocks.
+fn moving_every<F: Float>(
+    map: ChannelMap,
+    ty: FilterType,
+    alignment: CutAlignment,
+    blocks: usize,
+) -> Instance<F> {
     let (node, controls) = cut::<F>(map, ty, alignment, 1_000.0);
     Instance::new(node).with_tweak(move |block| {
+        let block = block / blocks;
         controls
             .cutoff
             .store(Hz::new(500.0 + 250.0 * (block % 7) as f64));
@@ -131,10 +143,13 @@ fn every_family_passes_the_checks_at_both_widths_mono_and_stereo() {
 #[test]
 fn the_idle_reports_are_honest_for_every_family() {
     for alignment in alignments() {
-        idle_reports_are_honest(
-            || moving::<f32>(ChannelMap::STEREO, FilterType::LowPass, alignment),
+        // A move that shortens the tail starts the count again, so the cells move 100 blocks apart,
+        // longer than the ring-out.
+        idle_reports_are_honest_after(
+            || moving_every::<f32>(ChannelMap::STEREO, FilterType::LowPass, alignment, 100),
             SHAPE,
             64,
+            200,
         );
     }
 }
@@ -338,7 +353,17 @@ fn a_cutoff_written_in_the_silence_reports_no_idle_while_the_filter_ramps() {
     // A low-pass at 20 Hz rings for longer than the 2000 silent frames here, and one at 5 kHz for
     // fewer than the 996 silent frames before the write. The cutoff is written at frame 1000, taken
     // at the grid point 1008 and reached 16 frames later, at 1024: until then the dsp states no
-    // tail, so the block of frames 1020 to 1024 is the first that may report, the 256th of the 501.
+    // tail, and the block of frames 1020 to 1024, the 256th of the 501, is the first that states
+    // the 5 kHz filter's. That figure is shorter than the 20 Hz one, so its count starts at the
+    // block after it.
+    let design = CutDesign::new(FilterType::LowPass, lr(2))
+        .unwrap()
+        .design_clamped(Hz::new(5_000.0), SampleRate::HZ_48000);
+    let series: Series<SvfCoefficients<f64>, 16> = design.svf().unwrap();
+    let filter = Filter::new(ChannelCount::MONO, series, Samples::new(16));
+    let Tail::Finite(tail) = filter.tail(Db::new(-120.0)) else {
+        panic!("the 5 kHz filter's tail is not finite");
+    };
     let called = |write: bool| {
         let (node, controls) = cut::<f64>(ChannelMap::MONO, FilterType::LowPass, lr(2), 20.0);
         let instance = Instance::new(node).with_tweak_at(1_000, move || {
@@ -352,5 +377,5 @@ fn a_cutoff_written_in_the_silence_reports_no_idle_while_the_filter_ramps() {
         script.len() - rendered.skipped
     };
     assert_eq!(called(false), 501, "the 20 Hz filter is still ringing");
-    assert_eq!(called(true), 256);
+    assert_eq!(called(true), 256 + tail.get().div_ceil(4));
 }

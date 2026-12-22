@@ -14,8 +14,14 @@ use tutti_units::{Hz, Q};
 /// A filter whose cutoff moves to a new value before every block, so a check also covers a cell
 /// that changes, in blocks where the control inputs are silent and where they are not.
 fn moving<F: Float>(map: ChannelMap, response: Response) -> Instance<F> {
+    moving_every(map, response, 1)
+}
+
+/// [`moving`] with the cells moved once every `blocks` blocks.
+fn moving_every<F: Float>(map: ChannelMap, response: Response, blocks: usize) -> Instance<F> {
     let (node, controls) = Svf::<F>::new(map, response, Hz::new(1_000.0), Q::BUTTERWORTH);
     Instance::new(node).with_tweak(move |block| {
+        let block = block / blocks;
         controls
             .cutoff
             .store(Hz::new(500.0 * (1 + block % 7) as f64));
@@ -101,11 +107,11 @@ fn the_checks_hold_in_blocks_of_one_frame_and_at_the_largest_block() {
 fn idle_script(block: usize) -> Vec<Step> {
     let step = |signal, control| Step::new(block, signal, control);
     let mut script = vec![step(Source::Noise(0.5), Source::Silence); 3];
-    script.extend(vec![step(Source::Silence, Source::Silence); 60]);
+    script.extend(vec![step(Source::Silence, Source::Silence); 200]);
     script.extend(vec![step(Source::Noise(0.5), Source::Silence); 3]);
-    script.extend(vec![step(Source::Silence, Source::Silence); 60]);
+    script.extend(vec![step(Source::Silence, Source::Silence); 200]);
     script.extend(vec![step(Source::Silence, Source::Noise(0.5)); 4]);
-    script.extend(vec![step(Source::Silence, Source::Silence); 60]);
+    script.extend(vec![step(Source::Silence, Source::Silence); 200]);
     script.extend(vec![step(Source::Noise(0.5), Source::Noise(0.5)); 3]);
     script
 }
@@ -115,7 +121,9 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_for_every_res
     let config = RenderConfig::default();
     for response in RESPONSES {
         let summary = idle_is_honest(
-            || moving::<f32>(ChannelMap::STEREO, response),
+            // A move that shortens the tail starts the count again, so the cells move 100 blocks
+            // apart, longer than the ring-out.
+            || moving_every::<f32>(ChannelMap::STEREO, response, 100),
             SHAPE,
             config,
             &idle_script(64),
@@ -126,7 +134,7 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_for_every_res
             summary.skipped
         );
         let summary = idle_is_honest(
-            || moving::<f64>(ChannelMap::MONO, response),
+            || moving_every::<f64>(ChannelMap::MONO, response, 100),
             SHAPE,
             config,
             &idle_script(100),

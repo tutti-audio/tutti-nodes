@@ -61,17 +61,22 @@ fn an_unbounded_or_unknown_tail_is_never_rung_out() {
 }
 
 #[test]
-fn a_new_tail_measures_the_count_so_far() {
+fn a_shorter_tail_and_a_tail_after_an_unbounded_one_count_again() {
     let mut ring = finite(1_000);
     assert!(!ring.after(true, BLOCK));
     assert!(!ring.after(true, BLOCK));
     ring.set_tail(Tail::Finite(Samples::new(100)));
     assert!(
-        ring.after(true, BLOCK),
-        "128 + 64 frames of silence cover the shorter tail"
+        !ring.after(true, BLOCK),
+        "the block at whose end it was asked"
     );
+    assert!(!ring.after(true, BLOCK), "64 frames of 100");
+    assert!(ring.after(true, BLOCK));
     ring.set_tail(Tail::Unbounded);
     assert!(!ring.after(true, BLOCK));
+    ring.set_tail(Tail::Finite(Samples::new(10)));
+    assert!(!ring.after(true, BLOCK), "thawed");
+    assert!(ring.after(true, BLOCK));
 }
 
 #[test]

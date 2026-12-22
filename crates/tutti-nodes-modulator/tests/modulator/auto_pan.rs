@@ -6,6 +6,7 @@ use crate::support::{
 };
 use std::f64::consts::FRAC_1_SQRT_2;
 use tutti_buffers::{ChannelCount, ChannelMap, Float, MaxBlock};
+use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_dsp_modulator as dsp;
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{
@@ -230,7 +231,17 @@ fn the_auto_pan_is_aimed_at_the_frames_that_are_multiples_of_16_at_the_value_of_
             if i == 1 {
                 bare.retarget(&aim(2.0 * RATE_HZ));
             }
-            bare.process(block).unwrap();
+            let zeros = [0.0; 128];
+            let rate = Modulation {
+                law: Offset::Octaves,
+                frames: &zeros,
+            };
+            let depth = Modulation {
+                law: Offset::Linear,
+                frames: &zeros,
+            };
+            bare.process(dsp::AutoPanSignals { rate, depth }, block)
+                .unwrap();
         },
     );
     for (c, stream) in want.iter().enumerate() {

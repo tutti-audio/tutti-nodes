@@ -5,10 +5,10 @@ use crate::support::{
     BLOCK, amplitude, blocks, every_check, honest, idle_of, idle_script, near, played_unwired,
     skipping_equals_running, sound_between_silences, widths_agree,
 };
-use tutti_buffers::{ChannelCount, ChannelMap, Float};
+use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, MaxBlock, Planes, PlanesMut};
 use tutti_dsp_dynamics::{DynamicEq as Dsp, DynamicEqControls as DspControls};
-use tutti_graph_node::{Node, RenderConfig};
-use tutti_nodes_contract::{Instance, Shape, Source, Step};
+use tutti_graph_node::{Node, RenderConfig, RenderMode};
+use tutti_nodes_contract::{Instance, Shape, Source, Step, render_honouring_idle};
 use tutti_nodes_dynamics::{DynamicEq, DynamicEqControls, DynamicMode, Key};
 use tutti_units::{CompressionRatio, Db, Hz, Q, Samples, Seconds};
 
@@ -261,8 +261,8 @@ fn script(loud: usize, silent: usize, key: Source, control: Source) -> Vec<Step>
     script
 }
 
-/// The blocks of 64 frames the dsp equalizer's tail to 120 dB takes with the controls of `band`.
-fn tail_blocks(mode: DynamicMode) -> usize {
+/// The dsp equalizer with the controls of [`band`] in `mode`, at its aim.
+fn dsp_band(mode: DynamicMode) -> Dsp<f64> {
     let mut eq = Dsp::<f64>::new(
         ChannelCount::MONO,
         tutti_units::SampleRate::HZ_48000,
@@ -278,29 +278,95 @@ fn tail_blocks(mode: DynamicMode) -> usize {
         ..DspControls::default()
     })
     .unwrap();
+    eq.jump_to_target();
+    eq
+}
+
+/// The blocks of 64 frames the dsp equalizer's tail to 120 dB takes with the controls of `band`.
+fn tail_blocks(mode: DynamicMode) -> usize {
+    let eq = dsp_band(mode);
     match eq.tail(Db::new(-120.0)) {
         tutti_units::Tail::Finite(frames) => frames.get().div_ceil(BLOCK),
         other => panic!("the tail is {other:?}"),
     }
 }
 
+/// The silent blocks of 64 frames after `loud` blocks of the centre's sine until the dsp band of
+/// `mode` states a tail.
+fn arrival_blocks(mode: DynamicMode, loud: usize) -> usize {
+    let mut eq = dsp_band(mode);
+    let mut output = [0.0; BLOCK];
+    for block in 0..loud + 2_000 {
+        let input: [f64; BLOCK] = core::array::from_fn(|n| {
+            let frame = (block * BLOCK + n) as f64;
+            if block < loud {
+                (std::f64::consts::TAU * (1_000.0 / 48_000.0) * frame).sin()
+            } else {
+                0.0
+            }
+        });
+        let key = Planes::new(&input, ChannelCount::MONO).unwrap();
+        eq.process(
+            key,
+            &mut Block::new(
+                key,
+                PlanesMut::new(&mut output, ChannelCount::MONO).unwrap(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        if block >= loud && eq.tail(Db::new(-120.0)) != tutti_units::Tail::Unknown {
+            return block - loud + 1;
+        }
+    }
+    panic!("the band states no tail");
+}
+
 #[test]
 fn the_band_is_skipped_once_the_dsp_tail_has_run_out() {
-    let silent = 200;
+    let silent = 600;
     let (node, _) = band::<f64>(Key::Own, DynamicMode::Downward);
     let (skipped, reported) = idle_of(
         node,
         OWN,
         &script(8, silent, Source::Silence, Source::Silence),
     );
+    let arrived = arrival_blocks(DynamicMode::Downward, 8);
     let tail = tail_blocks(DynamicMode::Downward);
-    assert!(tail < silent, "the tail is {tail} blocks");
-    assert_eq!(reported, 1, "one call reports");
     assert!(
-        (silent - tail - 1..=silent - tail + 1).contains(&skipped),
-        "{skipped} blocks skipped, want {}",
-        silent - tail
+        arrived + tail < silent,
+        "the band arrives after {arrived} blocks, the tail is {tail}"
     );
+    assert_eq!(reported, 1, "one call reports");
+    assert_eq!(skipped, silent - arrived - tail);
+}
+
+#[test]
+fn a_band_that_comes_to_rest_inside_the_first_silent_block_counts_from_the_block_after_it() {
+    // In blocks of 8192 frames the dsp band comes to rest and states its figure inside the first
+    // silent block, which is longer than the figure. The bell still moved in that block, so it is
+    // not counted: the second silent block reports.
+    let (silent, block) = (20, 8_192);
+    let arrived = arrival_blocks(DynamicMode::Downward, block / BLOCK) * BLOCK;
+    let tail = tail_blocks(DynamicMode::Downward) * BLOCK;
+    assert!(
+        arrived < block && tail < block,
+        "the band arrives after {arrived} frames, the tail is {tail}"
+    );
+    let mut script = vec![Step::new(block, CENTRE, Source::Silence); 1];
+    script.extend(vec![
+        Step::new(block, Source::Silence, Source::Silence);
+        silent
+    ]);
+    let (node, _) = band::<f64>(Key::Own, DynamicMode::Downward);
+    let config = RenderConfig::new(
+        tutti_units::SampleRate::HZ_48000,
+        MaxBlock::new(Samples::new(block)).unwrap(),
+        RenderMode::Realtime,
+    );
+    let seen = render_honouring_idle(Instance::new(node), OWN, config, &script);
+    assert_eq!(seen.reported, 1, "one call reports");
+    assert_eq!(seen.skipped, silent - 2);
 }
 
 #[test]

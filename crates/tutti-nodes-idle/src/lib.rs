@@ -7,6 +7,13 @@ use tutti_units::{Db, Frame, Samples, Tail};
 /// Counts the frames an input has been silent against a node's tail, and says when the node has
 /// rung out.
 ///
+/// Only frames counted under a figure that covers them count. A figure that
+/// [`set_tail`](Self::set_tail) states after [`Tail::Unknown`] or [`Tail::Unbounded`], or that is
+/// shorter than the one before, says nothing about the frames already counted: the count starts
+/// again after the block that follows the statement, which is the block the figure was asked at the
+/// end of and whose state may have moved until then. A figure that grows keeps the count, which is
+/// then measured against the longer figure.
+///
 /// A node calls [`after`](Self::after) once per block with whether its input was silent in it, and
 /// reports idle (`Io::report_idle`) when it returns `true`.
 ///
@@ -23,19 +30,44 @@ use tutti_units::{Db, Frame, Samples, Tail};
 pub struct RingOut {
     tail: Tail,
     silent: usize,
+    /// Whether [`set_tail`](Self::set_tail) has stated a figure.
+    stated: bool,
+    /// Whether the next silent block is not counted.
+    skip_next: bool,
 }
 
 impl RingOut {
     /// A count that starts at no silent frames, against `tail`.
     #[must_use]
     pub const fn new(tail: Tail) -> Self {
-        Self { tail, silent: 0 }
+        Self {
+            tail,
+            silent: 0,
+            stated: false,
+            skip_next: false,
+        }
     }
 
     /// Measures the count against `tail` from now on, for a node whose tail follows its controls.
-    /// The count is kept.
+    /// Call it before [`after`](Self::after) for the block at whose end `tail` was asked.
+    ///
+    /// The count is kept when `tail` covers it: the same figure, a longer one, or
+    /// [`Tail::Unbounded`] or [`Tail::Unknown`], which report nothing. A finite figure after one of
+    /// those two, or a shorter figure, starts the count at 0, and if any silence was counted or any
+    /// figure stated before, the next silent block is not counted.
     pub const fn set_tail(&mut self, tail: Tail) {
+        let covered = match (self.tail, tail) {
+            (Tail::Finite(old), Tail::Finite(new)) => new.get() >= old.get(),
+            (Tail::Unbounded | Tail::Unknown, Tail::Finite(_) | Tail::None) => false,
+            (Tail::Finite(old), Tail::None) => old.get() == 0,
+            _ => true,
+        };
+        if !covered && (self.stated || self.silent > 0) {
+            self.silent = 0;
+            self.skip_next = true;
+        }
         self.tail = tail;
+        self.stated = true;
     }
 
     /// Counts a block of `frames` frames and returns whether the node has rung out: its input has
@@ -47,9 +79,14 @@ impl RingOut {
     pub const fn after(&mut self, input_silent: bool, frames: Samples) -> bool {
         if !input_silent {
             self.silent = 0;
+            self.skip_next = false;
             return false;
         }
-        self.silent = self.silent.saturating_add(frames.get());
+        if self.skip_next {
+            self.skip_next = false;
+        } else {
+            self.silent = self.silent.saturating_add(frames.get());
+        }
         match self.tail {
             Tail::None => true,
             Tail::Finite(tail) => self.silent >= tail.get(),
@@ -112,9 +149,14 @@ impl Idle {
         }
     }
 
-    /// Measures the count against `tail` from now on, for a node whose tail follows its controls.
-    /// The count is kept. It does nothing while the last call reported idle, so a report is never
-    /// taken back by a tail that grew after it.
+    /// Measures the count against `tail` from now on, for a node whose tail follows its controls,
+    /// as [`RingOut::set_tail`] does: the count is kept by a figure that covers it and starts again
+    /// otherwise. It does nothing while the last call reported idle, so a report is never taken back
+    /// by a tail that grew after it.
+    ///
+    /// A node whose state moves with its signal, and whose dsp answers [`Tail::Unknown`] while it
+    /// does, states [`Tail::Unknown`] after [`rest`](Self::rest) in a call with sound, so that the
+    /// first silent call's figure counts from its end.
     pub const fn set_tail(&mut self, tail: Tail) {
         if !self.latched {
             self.ring.set_tail(tail);

@@ -5,11 +5,16 @@ use crate::support::{
     BLOCK, amplitude, blocks, db, every_check, honest, idle_of, idle_script, near, played_unwired,
     widths_agree,
 };
-use tutti_buffers::{ChannelMap, Float};
+use tutti_buffers::{ChannelCount, ChannelMap, Float};
+use tutti_dsp_dynamics::{
+    CompressorCurve, DynamicsControls, GAIN_RAMP, Multiband as Dsp,
+    MultibandControls as DspControls,
+};
+use tutti_dsp_recursive_design::CrossoverDesign;
 use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_contract::{Instance, Shape, Source, Step};
 use tutti_nodes_dynamics::{Multiband, MultibandControls};
-use tutti_units::{CompressionRatio, Db, Hz, Seconds};
+use tutti_units::{Ballistics, CompressionRatio, Db, Hz, SampleRate, Samples, Seconds, Tail};
 
 /// Three bands: two splits and fifteen band controls.
 const THREE: Shape = Shape {
@@ -283,6 +288,47 @@ fn the_multiband_is_skipped_once_its_crossover_and_gains_have_rung_out() {
         &idle_script(1, 2_500, 0.5),
     );
     assert!(skipped > 500, "{skipped} blocks skipped");
+}
+
+#[test]
+fn a_multiband_with_makeup_reports_idle_when_the_dsps_tail_has_run() {
+    // The dsp follows each band past the floor by the count of bands and the most makeup, so the
+    // figure with 24 dB of makeup is longer than the crossover's to the floor alone.
+    let silent = 2_000;
+    let (node, controls) = three::<f64>();
+    controls.bands[1].makeup.store(Db::new(24.0));
+    let (skipped, reported) = idle_of(
+        node,
+        THREE,
+        &blocks(silent, Step::new(BLOCK, Source::Silence, Source::Silence)),
+    );
+
+    let design =
+        CrossoverDesign::clamped(Hz::new(100.0), &[Hz::new(10_000.0)], SampleRate::HZ_48000);
+    let mut settings = DspControls::new(design);
+    for (band, cells) in settings.bands.iter_mut().zip(&controls.bands) {
+        let curve =
+            CompressorCurve::clamped(cells.threshold.load(), Some(cells.ratio.load()), Db::UNITY);
+        band.compressor = DynamicsControls::new(curve);
+        band.compressor.times = Ballistics::new(cells.attack.load(), cells.release.load()).unwrap();
+        band.compressor.makeup = cells.makeup.load();
+    }
+    let mut dsp = Dsp::<f64>::new(
+        ChannelCount::MONO,
+        design,
+        GAIN_RAMP.to_samples_ceil(SampleRate::HZ_48000),
+        Samples::new(16),
+    )
+    .unwrap();
+    dsp.retarget(&settings).unwrap();
+    dsp.jump_to_target();
+    let Tail::Finite(tail) = dsp.tail(Db::new(-120.0)) else {
+        panic!("the multiband's tail is not finite");
+    };
+    let tail = tail.get().div_ceil(BLOCK);
+    assert!(tail < silent, "the tail is {tail} blocks");
+    assert_eq!(reported, 1, "one call reports");
+    assert_eq!(skipped, silent - tail);
 }
 
 #[test]

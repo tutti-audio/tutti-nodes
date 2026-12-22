@@ -73,8 +73,11 @@ pub struct EnvelopeFilterControls {
 /// There is no latency. With the signal and every control input silent for the dsp filter's tail to
 /// 120 dB down (`EnvelopeFilter::tail`: the longest ring-out of the filter over the cutoffs the
 /// controls reach, or the level falling to rest) the node reports idle and clears the filter's state
-/// in that call, which puts the cutoff at the base. The first call after a skip takes the filter to
-/// its aim at once.
+/// in that call, which puts the cutoff at the base. The dsp filter states no tail while the cutoff
+/// can still move on silence (while the level falls toward the one that designs the cutoff of
+/// silence, and while the coefficients ramp), and the silence is counted from the end of the first
+/// call after a sound, or after a stretch with no figure, that states one, up to about 40 release
+/// time constants after the sound. The first call after a skip takes the filter to its aim at once.
 ///
 /// # Example
 ///
@@ -252,6 +255,11 @@ impl<F: Float> Processor<F> for EnvelopeFilterProcessor<F> {
         }
         if self.idle.rest(quiet, frames, || self.filter.reset()) {
             io.report_idle();
+        }
+        if !quiet {
+            // The level follows the signal and the cutoff follows the level: the first figure of
+            // the next silence counts from the end of the call that states it.
+            self.idle.set_tail(Tail::Unknown);
         }
     }
 }

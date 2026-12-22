@@ -7,6 +7,7 @@ use crate::support::{
 };
 use std::f64::consts::TAU;
 use tutti_buffers::{ChannelCount, ChannelMap, Float, MaxBlock};
+use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_dsp_modulator as dsp;
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{
@@ -193,7 +194,13 @@ fn the_carrier_is_aimed_at_the_frames_that_are_multiples_of_16_at_the_value_of_t
             if i == 1 {
                 bare.retarget(&aim(1_001.0));
             }
-            bare.process(block).unwrap();
+            let zeros = [0.0; 128];
+            let shift = Modulation {
+                law: Offset::Linear,
+                frames: &zeros,
+            };
+            bare.process(dsp::FrequencyShifterSignals { shift }, block)
+                .unwrap();
         },
     );
     same_bits(

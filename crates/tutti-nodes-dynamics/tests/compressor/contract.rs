@@ -16,8 +16,14 @@ use crate::support::{OWN, SIDE_CHAIN};
 /// A compressor whose cells move to new values before every block, so a check also covers a
 /// cell that changes. The makeup moves only when `makeup` says so.
 pub(crate) fn moving<F: Float>(map: ChannelMap, key: Key, makeup: bool) -> Instance<F> {
+    moving_every(map, key, makeup, 1)
+}
+
+/// [`moving`] with the cells moved once every `blocks` blocks.
+fn moving_every<F: Float>(map: ChannelMap, key: Key, makeup: bool, blocks: usize) -> Instance<F> {
     let (node, controls) = Compressor::<F>::new(map, key);
     Instance::new(node).with_tweak(move |block| {
+        let block = block / blocks;
         controls
             .threshold
             .store(Db::new(-6.0 * (1 + block % 5) as f64));
@@ -83,7 +89,9 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
     let config = RenderConfig::default();
     for (key, shape) in [(Key::Own, OWN), (Key::SideChain, SIDE_CHAIN)] {
         let summary = idle_is_honest(
-            || moving::<f32>(ChannelMap::STEREO, key, false),
+            // A move that shortens the tail starts the count again, so the cells move 100 blocks
+            // apart, longer than the ring-out.
+            || moving_every::<f32>(ChannelMap::STEREO, key, false, 100),
             shape,
             config,
             &idle_script(64, key),

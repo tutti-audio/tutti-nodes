@@ -56,27 +56,27 @@ tutti-graph-node = { git = "https://github.com/tutti-audio/tutti-graph", rev = "
 # The graph the tests of a node that needs one build and render (a dev-dependency).
 tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "d335d9637ba3c44f5a9faf128efdf59ea1f15124", version = "0.1.0" }
 # The algorithms the nodes adapt.
-tutti-dsp-lti = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "fc52a86f4ff8e81c81dfa5ad2d12ad62429789a4", version = "0.1.0" }
-tutti-dsp-section = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "fc52a86f4ff8e81c81dfa5ad2d12ad62429789a4", version = "0.1.0" }
-tutti-dsp-analog-filter = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "fc52a86f4ff8e81c81dfa5ad2d12ad62429789a4", version = "0.1.0" }
-tutti-dsp-recursive-design = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "fc52a86f4ff8e81c81dfa5ad2d12ad62429789a4", version = "0.1.0" }
-tutti-dsp-dynamics = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "fc52a86f4ff8e81c81dfa5ad2d12ad62429789a4", version = "0.1.0" }
-tutti-dsp-delay-line = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "fc52a86f4ff8e81c81dfa5ad2d12ad62429789a4", version = "0.1.0" }
-tutti-dsp-reverb = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "fc52a86f4ff8e81c81dfa5ad2d12ad62429789a4", version = "0.1.0" }
-tutti-dsp-time-varying-delay = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "fc52a86f4ff8e81c81dfa5ad2d12ad62429789a4", version = "0.1.0" }
-tutti-dsp-interpolation = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "fc52a86f4ff8e81c81dfa5ad2d12ad62429789a4", version = "0.1.0" }
-tutti-dsp-oscillator = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "fc52a86f4ff8e81c81dfa5ad2d12ad62429789a4", version = "0.1.0" }
-tutti-dsp-nonlinear = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "fc52a86f4ff8e81c81dfa5ad2d12ad62429789a4", version = "0.1.0" }
-tutti-dsp-quantization = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "fc52a86f4ff8e81c81dfa5ad2d12ad62429789a4", version = "0.1.0" }
-tutti-dsp-fir = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "fc52a86f4ff8e81c81dfa5ad2d12ad62429789a4", version = "0.1.0" }
-tutti-dsp-spatial = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "fc52a86f4ff8e81c81dfa5ad2d12ad62429789a4", version = "0.1.0" }
-tutti-dsp-modulator = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "fc52a86f4ff8e81c81dfa5ad2d12ad62429789a4", version = "0.1.0" }
-tutti-dsp-noise = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "fc52a86f4ff8e81c81dfa5ad2d12ad62429789a4", version = "0.1.0" }
-tutti-dsp-chaos = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "fc52a86f4ff8e81c81dfa5ad2d12ad62429789a4", version = "0.1.0" }
-tutti-dsp-synthesis = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "fc52a86f4ff8e81c81dfa5ad2d12ad62429789a4", version = "0.1.0" }
+tutti-dsp-lti = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "c1e36afd1a9259c361eb6415dac114af1e5bb87f", version = "0.1.0" }
+tutti-dsp-section = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "c1e36afd1a9259c361eb6415dac114af1e5bb87f", version = "0.1.0" }
+tutti-dsp-analog-filter = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "c1e36afd1a9259c361eb6415dac114af1e5bb87f", version = "0.1.0" }
+tutti-dsp-recursive-design = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "c1e36afd1a9259c361eb6415dac114af1e5bb87f", version = "0.1.0" }
+tutti-dsp-dynamics = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "c1e36afd1a9259c361eb6415dac114af1e5bb87f", version = "0.1.0" }
+tutti-dsp-delay-line = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "c1e36afd1a9259c361eb6415dac114af1e5bb87f", version = "0.1.0" }
+tutti-dsp-reverb = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "c1e36afd1a9259c361eb6415dac114af1e5bb87f", version = "0.1.0" }
+tutti-dsp-time-varying-delay = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "c1e36afd1a9259c361eb6415dac114af1e5bb87f", version = "0.1.0" }
+tutti-dsp-interpolation = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "c1e36afd1a9259c361eb6415dac114af1e5bb87f", version = "0.1.0" }
+tutti-dsp-oscillator = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "c1e36afd1a9259c361eb6415dac114af1e5bb87f", version = "0.1.0" }
+tutti-dsp-nonlinear = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "c1e36afd1a9259c361eb6415dac114af1e5bb87f", version = "0.1.0" }
+tutti-dsp-quantization = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "c1e36afd1a9259c361eb6415dac114af1e5bb87f", version = "0.1.0" }
+tutti-dsp-fir = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "c1e36afd1a9259c361eb6415dac114af1e5bb87f", version = "0.1.0" }
+tutti-dsp-spatial = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "c1e36afd1a9259c361eb6415dac114af1e5bb87f", version = "0.1.0" }
+tutti-dsp-modulator = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "c1e36afd1a9259c361eb6415dac114af1e5bb87f", version = "0.1.0" }
+tutti-dsp-noise = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "c1e36afd1a9259c361eb6415dac114af1e5bb87f", version = "0.1.0" }
+tutti-dsp-chaos = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "c1e36afd1a9259c361eb6415dac114af1e5bb87f", version = "0.1.0" }
+tutti-dsp-synthesis = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "c1e36afd1a9259c361eb6415dac114af1e5bb87f", version = "0.1.0" }
 # The signals and the spectrum estimate the tests of the dsp crates share; a dev-dependency only.
-tutti-dsp-fixtures = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "fc52a86f4ff8e81c81dfa5ad2d12ad62429789a4", version = "0.1.0" }
-tutti-dsp-analysis = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "fc52a86f4ff8e81c81dfa5ad2d12ad62429789a4", version = "0.1.0" }
+tutti-dsp-fixtures = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "c1e36afd1a9259c361eb6415dac114af1e5bb87f", version = "0.1.0" }
+tutti-dsp-analysis = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "c1e36afd1a9259c361eb6415dac114af1e5bb87f", version = "0.1.0" }
 # The cells a count leaves the audio thread in (`Gauge`) and the request an app raises to clear a meter. Pinned to the revision
 # `tutti-graph` takes.
 tutti-rt-metrics = { git = "https://github.com/tutti-audio/tutti-rt", rev = "870049428acf06553fdebe460280c9522e4b7699", version = "0.1.0" }

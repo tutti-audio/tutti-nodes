@@ -41,10 +41,20 @@ pub(crate) fn node<F: Float>(
     oversampling: Option<OversamplingFactor>,
     moving: bool,
 ) -> Instance<F> {
+    node_moved_every(kind, map, oversampling, moving.then_some(1))
+}
+
+/// [`node`] with its cells moved once every `every` blocks, or not at all.
+pub(crate) fn node_moved_every<F: Float>(
+    kind: Kind,
+    map: ChannelMap,
+    oversampling: Option<OversamplingFactor>,
+    every: Option<usize>,
+) -> Instance<F> {
     match kind {
         Kind::Shaper(shape) => {
             let (node, controls) = Waveshaper::<F>::new(map, shape, oversampling);
-            tweaked(node, moving, move |block| {
+            tweaked(node, every, move |block| {
                 controls
                     .drive
                     .store(tutti_units::Drive::new(0.5 * (1 + block % 5) as f64));
@@ -52,7 +62,7 @@ pub(crate) fn node<F: Float>(
         }
         Kind::Clipper => {
             let (node, controls) = DiodeClipper::<F>::new(map, oversampling);
-            tweaked(node, moving, move |block| {
+            tweaked(node, every, move |block| {
                 controls
                     .cutoff
                     .store(Hz::new(1_000.0 * (1 + block % 7) as f64));
@@ -63,7 +73,7 @@ pub(crate) fn node<F: Float>(
         }
         Kind::Tube => {
             let (node, controls) = TubeStage::<F>::new(map, oversampling);
-            tweaked(node, moving, move |block| {
+            tweaked(node, every, move |block| {
                 controls
                     .drive
                     .store(Db::new(-12.0 + 6.0 * (block % 5) as f64));
@@ -72,7 +82,7 @@ pub(crate) fn node<F: Float>(
         Kind::Hysteresis => {
             let (node, controls) =
                 Hysteresis::<F>::new(map, HysteresisMaterial::default(), oversampling);
-            tweaked(node, moving, move |block| {
+            tweaked(node, every, move |block| {
                 controls
                     .drive
                     .store(Db::new(-12.0 + 6.0 * (block % 5) as f64));
@@ -80,7 +90,7 @@ pub(crate) fn node<F: Float>(
         }
         Kind::Crusher => {
             let (node, controls) = BitCrusher::<F>::new(map);
-            tweaked(node, moving, move |block| {
+            tweaked(node, every, move |block| {
                 controls
                     .bits
                     .store(BitDepth::new(2.0 + (block % 6) as f64).unwrap());
@@ -94,14 +104,13 @@ pub(crate) fn node<F: Float>(
 
 fn tweaked<F: Float>(
     node: impl tutti_graph_node::Node<F> + 'static,
-    moving: bool,
-    tweak: impl FnMut(usize) + 'static,
+    every: Option<usize>,
+    mut tweak: impl FnMut(usize) + 'static,
 ) -> Instance<F> {
     let instance = Instance::new(node);
-    if moving {
-        instance.with_tweak(tweak)
-    } else {
-        instance
+    match every {
+        Some(every) => instance.with_tweak(move |block| tweak(block / every)),
+        None => instance,
     }
 }
 

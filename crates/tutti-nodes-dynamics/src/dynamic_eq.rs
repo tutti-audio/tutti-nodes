@@ -85,7 +85,10 @@ pub struct DynamicEqControls {
 /// There is no latency. A band that rests at 0 dB on silence reports idle once the signal, the key
 /// and every control input have been silent for the dsp equalizer's tail to 120 dB down
 /// (`DynamicEq::tail`: the bell's ring-out and the band's movement coming to rest), and clears the
-/// equalizer's state in that call, which puts the bell at 0 dB. An upward band whose curve lifts
+/// equalizer's state in that call, which puts the bell at 0 dB. The dsp equalizer states no tail
+/// while the bell can still move on silence (while the detector and the movement fall, and while
+/// the coefficients ramp), and the silence is counted from the end of the first call after a sound,
+/// or after a stretch with no figure, that states one. An upward band whose curve lifts
 /// silence (a threshold over -144 dB, a ratio over 1 and a range over 0 dB) rests away from 0 dB,
 /// and reports idle once the dsp equalizer says it is at rest (`DynamicEq::is_at_rest`), keeping
 /// its state. The first call after a skip moves the equalizer's design interval on by the frames
@@ -323,6 +326,11 @@ impl<F: Float> Processor<F> for DynamicEqProcessor<F> {
             Runner::reset,
         ) {
             io.report_idle();
+        }
+        if !quiet {
+            // The band follows the key: the first figure of the next silence counts from the end of
+            // the call that states it.
+            self.idle.set_tail(Tail::Unknown);
         }
     }
 }

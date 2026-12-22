@@ -34,8 +34,14 @@ fn crossover<F: Float>(map: ChannelMap, splits: &[f64]) -> (Crossover<F>, Crosso
 }
 
 fn moving<F: Float>(map: ChannelMap, splits: &[f64]) -> Instance<F> {
+    moving_every(map, splits, 1)
+}
+
+/// [`moving`] with the cells moved once every `blocks` blocks.
+fn moving_every<F: Float>(map: ChannelMap, splits: &[f64], blocks: usize) -> Instance<F> {
     let (node, controls) = crossover::<F>(map, splits);
     Instance::new(node).with_tweak(move |block| {
+        let block = block / blocks;
         for (index, split) in controls.splits.iter().enumerate() {
             let base = 200.0 * 4.0_f64.powi(index as i32);
             split.store(Hz::new(base * (1.0 + 0.2 * (block % 5) as f64)));
@@ -135,10 +141,12 @@ fn every_layout_passes_the_checks_at_both_widths_mono_and_stereo() {
 fn the_idle_reports_are_honest_for_every_layout() {
     for splits in LAYOUTS {
         idle_reports_are_honest_after(
-            || moving::<f32>(ChannelMap::STEREO, splits),
+            // A move that shortens the tail starts the count again, so the cells move 100 blocks apart,
+            // longer than the ring-out.
+            || moving_every::<f32>(ChannelMap::STEREO, splits, 100),
             shape(splits.len()),
             512,
-            120,
+            200,
         );
     }
 }

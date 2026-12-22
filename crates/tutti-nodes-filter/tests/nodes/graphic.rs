@@ -28,8 +28,14 @@ fn eq<F: Float>(map: ChannelMap, bands: GraphicBands) -> (GraphicEq<F>, GraphicC
 }
 
 fn moving<F: Float>(map: ChannelMap, bands: GraphicBands) -> Instance<F> {
+    moving_every(map, bands, 1)
+}
+
+/// [`moving`] with the cells moved once every `blocks` blocks.
+fn moving_every<F: Float>(map: ChannelMap, bands: GraphicBands, blocks: usize) -> Instance<F> {
     let (node, controls) = eq::<F>(map, bands);
     Instance::new(node).with_tweak(move |block| {
+        let block = block / blocks;
         for (band, gain) in controls.gains.iter().enumerate() {
             gain.store(Db::new(6.0 * ((block + band) % 5) as f64 - 12.0));
         }
@@ -79,11 +85,13 @@ fn the_idle_reports_are_honest_for_every_bank() {
         RenderMode::Realtime,
     );
     for (bands, silent) in [
-        (GraphicBands::Octave, 150),
-        (GraphicBands::ThirdOctave, 250),
+        (GraphicBands::Octave, 300),
+        (GraphicBands::ThirdOctave, 400),
     ] {
         idle_reports_are_honest_at(
-            || moving::<f32>(ChannelMap::MONO, bands),
+            // A move that shortens the tail starts the count again, so the cells move 100 blocks apart,
+            // longer than the ring-out.
+            || moving_every::<f32>(ChannelMap::MONO, bands, 100),
             shape(bands),
             config,
             512,

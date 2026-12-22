@@ -103,10 +103,11 @@ pub struct MultibandControls {
 /// # Latency, tail and idle
 ///
 /// There is no latency. With the signal and every control input silent for the dsp's
-/// `Multiband::tail` to 120 dB down (the crossover's ring-out, read from the poles of its sections,
-/// then the bands' gains coming to rest) the node reports idle and clears the crossover and the
-/// compressors in that call. The first call after a skip takes every control and setting to its
-/// cell's value at once.
+/// `Multiband::tail` to 120 dB down (the crossover's ring-out, read from the poles of its sections
+/// and followed far enough that the sum of the bands with their makeup is under that floor, then the
+/// bands' gains coming to rest; no figure while a split moves) the node reports idle and clears the
+/// crossover and the compressors in that call. The first call after a skip takes every control and
+/// setting to its cell's value at once.
 ///
 /// # Example
 ///

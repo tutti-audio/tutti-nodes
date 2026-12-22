@@ -3,7 +3,7 @@
 use crate::{GRID, nyquist};
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
-use tutti_dsp_interpolation::Offset;
+use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_dsp_modulator as dsp;
 use tutti_dsp_oscillator::LfoWave;
 use tutti_graph_node::{
@@ -188,7 +188,16 @@ impl<F: Float> Processor<F> for AutoPanProcessor {
                     }
                 }
                 run_range(&input, &mut output, cell.range, |block| {
-                    self.pan.process(block)
+                    let zeros = [F::ZERO; GRID];
+                    let rate = Modulation {
+                        law: Offset::Octaves,
+                        frames: &zeros,
+                    };
+                    let depth = Modulation {
+                        law: Offset::Linear,
+                        frames: &zeros,
+                    };
+                    self.pan.process(dsp::AutoPanSignals { rate, depth }, block)
                 });
             }
         }

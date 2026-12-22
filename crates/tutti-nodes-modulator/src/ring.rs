@@ -3,7 +3,7 @@
 use crate::{GRID, nyquist};
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
-use tutti_dsp_interpolation::Offset;
+use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_dsp_modulator as dsp;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
@@ -173,7 +173,13 @@ impl<F: Float> Processor<F> for RingProcessor {
                 }
                 let range = cell.range;
                 run_range(&input, &mut output, range.clone(), |block| {
-                    self.ring.process(block)
+                    let zeros = [F::ZERO; GRID];
+                    let frequency = Modulation {
+                        law: Offset::Octaves,
+                        frames: &zeros,
+                    };
+                    self.ring
+                        .process(dsp::RingModulatorSignals { frequency }, block)
                 });
                 if signal_silent {
                     // The product of silence and the carrier is exact zeros, whatever its sign.

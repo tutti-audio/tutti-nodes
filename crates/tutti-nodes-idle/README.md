@@ -10,7 +10,7 @@ A node reports idle (`Io::report_idle`) once its input has been silent for longe
 | `Tail::Finite(n)` | once `n` frames of silence have been counted |
 | `Tail::Unbounded`, `Tail::Unknown` | never |
 
-A block with sound starts the count again. Reporting idle also means the outputs stay exactly `+0.0` and the node's state stays where it is, so a node that rings out in a recursive state clears that state when it reports idle, which makes a skipped call and a call on silence give the same bits.
+A block with sound starts the count again, and so does a figure that does not cover the silence counted: a finite figure that `set_tail` states after `Tail::Unknown` or `Tail::Unbounded`, or one shorter than the figure before, counts from the block after the one at whose end it was stated (a longer one keeps the count). A node whose state moves with its signal states `Tail::Unknown` after `rest` in a call with sound. Reporting idle also means the outputs stay exactly `+0.0` and the node's state stays where it is, so a node that rings out in a recursive state clears that state when it reports idle, which makes a skipped call and a call on silence give the same bits.
 
 ```rust
 use tutti_nodes_idle::RingOut;

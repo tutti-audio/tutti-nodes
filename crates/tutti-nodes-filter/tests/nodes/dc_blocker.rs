@@ -3,8 +3,8 @@
 //! radians a frame.
 
 use crate::common::{
-    Checks, RATE, at_rest, every_check_at_both_widths, gain_at, idle_reports_are_honest, near,
-    samples, widths_agree,
+    Checks, RATE, at_rest, every_check_at_both_widths, gain_at, idle_reports_are_honest_after,
+    near, samples, widths_agree,
 };
 use std::f64::consts::TAU;
 use tutti_buffers::{ChannelMap, Float};
@@ -33,8 +33,14 @@ fn analytic(corner: f64, hz: f64) -> f64 {
 }
 
 fn moving<F: Float>(map: ChannelMap) -> Instance<F> {
+    moving_every(map, 1)
+}
+
+/// [`moving`] with the cells moved once every `blocks` blocks.
+fn moving_every<F: Float>(map: ChannelMap, blocks: usize) -> Instance<F> {
     let (node, controls) = blocker::<F>(map, 100.0);
     Instance::new(node).with_tweak(move |block| {
+        let block = block / blocks;
         controls
             .corner
             .store(Hz::new(50.0 + 25.0 * (block % 7) as f64));
@@ -63,7 +69,14 @@ fn the_blocker_passes_the_checks_at_both_widths_mono_and_stereo() {
 
 #[test]
 fn the_idle_reports_are_honest() {
-    idle_reports_are_honest(|| moving::<f32>(ChannelMap::STEREO), SHAPE, 64);
+    // A move that shortens the tail starts the count again, so the cells move 100 blocks apart,
+    // longer than the ring-out.
+    idle_reports_are_honest_after(
+        || moving_every::<f32>(ChannelMap::STEREO, 100),
+        SHAPE,
+        64,
+        200,
+    );
 }
 
 #[test]

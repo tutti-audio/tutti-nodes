@@ -2,7 +2,7 @@
 
 use crate::{GRID, nyquist};
 use tutti_buffers::{ChannelMap, Float};
-use tutti_dsp_interpolation::Offset;
+use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_dsp_modulator as dsp;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
@@ -171,7 +171,13 @@ impl<F: Float> Processor<F> for ShifterProcessor<F> {
                 }
                 let range = cell.range;
                 run_range(&input, &mut output, range.clone(), |block| {
-                    self.shifter.process(block)
+                    let zeros = [F::ZERO; GRID];
+                    let shift = Modulation {
+                        law: Offset::Linear,
+                        frames: &zeros,
+                    };
+                    self.shifter
+                        .process(dsp::FrequencyShifterSignals { shift }, block)
                 });
                 if resumed && signal_silent {
                     // The networks are clear: the output is exact zeros, whatever sign they give.

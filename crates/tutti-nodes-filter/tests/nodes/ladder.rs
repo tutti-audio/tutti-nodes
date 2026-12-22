@@ -5,8 +5,8 @@
 //! have the same gains at the cutoff and none at DC. `k = 4 resonance`.
 
 use crate::common::{
-    Checks, RATE, at_rest, every_check_at_both_widths, gain_at, idle_reports_are_honest, near,
-    widths_agree,
+    Checks, RATE, at_rest, every_check_at_both_widths, gain_at, idle_reports_are_honest_after,
+    near, widths_agree,
 };
 use std::f64::consts::PI;
 use tutti_buffers::{ChannelMap, Float};
@@ -66,8 +66,19 @@ fn linear(ty: LadderType, resonance: f64) -> Ladder<f64> {
 
 /// A ladder whose cutoff and resonance cells move before every block.
 fn moving<F: Float>(map: ChannelMap, ty: LadderType, saturation: LadderSaturation) -> Instance<F> {
+    moving_every(map, ty, saturation, 1)
+}
+
+/// [`moving`] with the cells moved once every `blocks` blocks.
+fn moving_every<F: Float>(
+    map: ChannelMap,
+    ty: LadderType,
+    saturation: LadderSaturation,
+    blocks: usize,
+) -> Instance<F> {
     let (node, controls) = ladder::<F>(map, ty, saturation, 1_000.0, 0.5, 1.0);
     Instance::new(node).with_tweak(move |block| {
+        let block = block / blocks;
         controls
             .cutoff
             .store(Hz::new(500.0 + 250.0 * (block % 7) as f64));
@@ -136,13 +147,15 @@ fn the_idle_reports_are_honest_for_every_tap() {
                 0.5,
                 1.0,
             );
+            // A move that shortens the tail starts the count again, so the cells move 100 blocks apart,
+            // longer than the ring-out.
             Instance::new(node).with_tweak(move |block| {
                 controls
                     .cutoff
-                    .store(Hz::new(500.0 + 250.0 * (block % 7) as f64));
+                    .store(Hz::new(500.0 + 250.0 * (block / 100 % 7) as f64));
             })
         };
-        idle_reports_are_honest(make, SHAPE, 64);
+        idle_reports_are_honest_after(make, SHAPE, 64, 200);
     }
 }
 

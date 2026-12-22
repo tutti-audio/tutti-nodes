@@ -1,7 +1,7 @@
 //! Idle: a node reports it once its ring-out is over, and not before; the hysteresis stage never
 //! does.
 
-use crate::support::{Kind, node};
+use crate::support::{Kind, node, node_moved_every};
 use tutti_buffers::{ChannelCount, ChannelMap};
 use tutti_dsp_fir::OversamplingFactor;
 use tutti_dsp_nonlinear::{Curve, TubeStage, Waveshape};
@@ -176,10 +176,15 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_for_every_nod
     kinds.extend([Kind::Clipper, Kind::Tube, Kind::Hysteresis, Kind::Crusher]);
     for kind in kinds {
         for factor in [None, Some(OversamplingFactor::X4)] {
-            // The tube stage's coupling rings for 176 blocks of 64.
-            let silent = if matches!(kind, Kind::Tube) { 300 } else { 120 };
+            // The tube stage's coupling rings for 176 blocks of 64. A move that shortens a tail
+            // starts the count again, so the cells move further apart than the longest ring-out.
+            let (silent, every) = if matches!(kind, Kind::Tube) {
+                (400, 200)
+            } else {
+                (200, 100)
+            };
             let summary = idle_is_honest(
-                || node::<f32>(kind, ChannelMap::STEREO, factor, true),
+                || node_moved_every::<f32>(kind, ChannelMap::STEREO, factor, Some(every)),
                 kind.shape(),
                 config,
                 &long_script(silent),

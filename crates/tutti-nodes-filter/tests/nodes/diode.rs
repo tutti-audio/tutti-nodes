@@ -6,7 +6,7 @@
 //! resonance`.
 
 use crate::common::{
-    Checks, at_rest, every_check_at_both_widths, gain_at, idle_reports_are_honest, near,
+    Checks, at_rest, every_check_at_both_widths, gain_at, idle_reports_are_honest_after, near,
     widths_agree,
 };
 use tutti_buffers::{ChannelMap, Float};
@@ -48,8 +48,18 @@ fn linear(resonance: f64) -> DiodeLadder<f64> {
 }
 
 fn moving<F: Float>(map: ChannelMap, saturation: DiodeSaturation) -> Instance<F> {
+    moving_every(map, saturation, 1)
+}
+
+/// [`moving`] with the cells moved once every `blocks` blocks.
+fn moving_every<F: Float>(
+    map: ChannelMap,
+    saturation: DiodeSaturation,
+    blocks: usize,
+) -> Instance<F> {
     let (node, controls) = diode::<F>(map, saturation, 1_000.0, 0.3);
     Instance::new(node).with_tweak(move |block| {
+        let block = block / blocks;
         controls
             .cutoff
             .store(Hz::new(500.0 + 250.0 * (block % 7) as f64));
@@ -97,7 +107,14 @@ fn every_saturation_passes_the_checks_at_both_widths_mono_and_stereo() {
 #[test]
 fn the_idle_reports_are_honest_for_every_saturation() {
     for saturation in SATURATIONS {
-        idle_reports_are_honest(|| moving::<f32>(ChannelMap::STEREO, saturation), SHAPE, 64);
+        // A move that shortens the tail starts the count again, so the cells move 100 blocks apart,
+        // longer than the ring-out.
+        idle_reports_are_honest_after(
+            || moving_every::<f32>(ChannelMap::STEREO, saturation, 100),
+            SHAPE,
+            64,
+            200,
+        );
     }
 }
 

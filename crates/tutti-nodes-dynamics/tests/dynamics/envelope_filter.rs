@@ -3,12 +3,12 @@
 use crate::support::{
     BLOCK, blocks, every_check, honest, idle_of, idle_script, near, played_unwired, widths_agree,
 };
-use tutti_buffers::{ChannelCount, ChannelMap, Float};
+use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, Planes, PlanesMut};
 use tutti_dsp_dynamics::{EnvelopeFilter as Dsp, EnvelopeFilterControls as DspControls};
 use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_contract::{Instance, Shape, Source, Step};
 use tutti_nodes_dynamics::{EnvelopeFilter, EnvelopeFilterControls, FilterResponse};
-use tutti_units::{Hz, Q, Samples, Seconds, Semitones};
+use tutti_units::{Ballistics, Db, Hz, Q, SampleRate, Samples, Seconds, Semitones, Tail};
 
 const SHAPE: Shape = Shape {
     signals: 1,
@@ -221,65 +221,103 @@ fn script(loud: usize, silent: usize, control: Source) -> Vec<Step> {
     script
 }
 
-#[test]
-fn the_filter_is_skipped_once_the_dsp_tail_has_run_out() {
-    let silent = 400;
-    let (node, _) = filter::<f64>(FilterResponse::LowPass);
-    let (skipped, reported) = idle_of(node, SHAPE, &script(8, silent, Source::Silence));
+/// The dsp filter at a base of 1 kHz, a quality of 2, an attack of 0 and `depth` and `release`, at
+/// its aim.
+fn dsp_filter(depth: f64, release: f64) -> Dsp<f64> {
     let mut dsp = Dsp::<f64>::new(
         ChannelCount::MONO,
-        tutti_units::SampleRate::HZ_48000,
+        SampleRate::HZ_48000,
         FilterResponse::LowPass,
         Samples::new(16),
     )
     .unwrap();
     dsp.retarget(&DspControls {
         base: Hz::new(1_000.0),
-        depth: Semitones::new(0.0),
+        depth: Semitones::new(depth),
         q: Q::new(2.0).unwrap(),
-        times: tutti_units::Ballistics::new(Seconds::new(0.0), Seconds::new(1.0)).unwrap(),
+        times: Ballistics::new(Seconds::new(0.0), Seconds::new(release)).unwrap(),
     })
     .unwrap();
-    let tail = match dsp.tail(tutti_units::Db::new(-120.0)) {
-        tutti_units::Tail::Finite(frames) => frames.get().div_ceil(BLOCK),
+    dsp.jump_to_target();
+    dsp
+}
+
+/// The blocks a tail of the dsp filter takes.
+fn tail_blocks(tail: Tail) -> usize {
+    match tail {
+        Tail::Finite(frames) => frames.get().div_ceil(BLOCK),
         other => panic!("the tail is {other:?}"),
-    };
+    }
+}
+
+#[test]
+fn the_filter_is_skipped_once_the_dsp_tail_has_run_out() {
+    let silent = 400;
+    let (node, _) = filter::<f64>(FilterResponse::LowPass);
+    let (skipped, reported) = idle_of(node, SHAPE, &script(8, silent, Source::Silence));
     // A release of 1 s takes 663 000 frames: the filter is not skipped in the silence of the script.
+    let tail = tail_blocks(dsp_filter(0.0, 1.0).tail(Db::new(-120.0)));
     assert!(tail > silent, "the tail is {tail} blocks");
     assert_eq!((skipped, reported), (0, 0));
 }
 
 #[test]
 fn a_short_release_has_a_short_tail_and_the_filter_is_skipped_after_it() {
+    // At a depth of 0 the level moves no coefficient, so the dsp states its figure in the first
+    // silent block; the count starts at the block after it.
     let silent = 400;
     let (node, controls) = filter::<f64>(FilterResponse::LowPass);
     controls.release.store(Seconds::new(0.002));
     let (skipped, reported) = idle_of(node, SHAPE, &script(8, silent, Source::Silence));
-    let mut dsp = Dsp::<f64>::new(
-        ChannelCount::MONO,
-        tutti_units::SampleRate::HZ_48000,
-        FilterResponse::LowPass,
-        Samples::new(16),
-    )
-    .unwrap();
-    dsp.retarget(&DspControls {
-        base: Hz::new(1_000.0),
-        depth: Semitones::new(0.0),
-        q: Q::new(2.0).unwrap(),
-        times: tutti_units::Ballistics::new(Seconds::new(0.0), Seconds::new(0.002)).unwrap(),
-    })
-    .unwrap();
-    let tail = match dsp.tail(tutti_units::Db::new(-120.0)) {
-        tutti_units::Tail::Finite(frames) => frames.get().div_ceil(BLOCK),
-        other => panic!("the tail is {other:?}"),
-    };
+    let tail = tail_blocks(dsp_filter(0.0, 0.002).tail(Db::new(-120.0)));
     assert!(tail < silent, "the tail is {tail} blocks");
     assert_eq!(reported, 1, "one call reports");
+    assert_eq!(skipped, silent - 1 - tail);
+}
+
+#[test]
+fn the_silence_is_counted_from_the_first_block_that_states_a_tail() {
+    // At a depth of two octaves the cutoff falls with the level after the sound, and the dsp states
+    // no tail until the level designs the base, bit for bit. The node counts its tail from the end
+    // of that block and not from the start of the silence.
+    let (silent, loud) = (600, 8);
+    let (node, controls) = filter::<f64>(FilterResponse::LowPass);
+    controls.depth.store(Semitones::new(24.0));
+    controls.release.store(Seconds::new(0.002));
+    let (skipped, reported) = idle_of(node, SHAPE, &script(loud, silent, Source::Silence));
+
+    let mut dsp = dsp_filter(24.0, 0.002);
+    let mut arrived = 0;
+    let mut output = [0.0; BLOCK];
+    for block in 0..loud + silent {
+        let input: [f64; BLOCK] = core::array::from_fn(|n| {
+            let frame = (block * BLOCK + n) as f64;
+            if block < loud {
+                (std::f64::consts::TAU * (1_000.0 / 48_000.0) * frame).sin()
+            } else {
+                0.0
+            }
+        });
+        dsp.process(
+            &mut Block::new(
+                Planes::new(&input, ChannelCount::MONO).unwrap(),
+                PlanesMut::new(&mut output, ChannelCount::MONO).unwrap(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        if block >= loud && dsp.tail(Db::new(-120.0)) != Tail::Unknown {
+            arrived = block - loud + 1;
+            break;
+        }
+    }
+    let tail = tail_blocks(dsp.tail(Db::new(-120.0)));
     assert!(
-        (silent - tail - 1..=silent - tail + 1).contains(&skipped),
-        "{skipped} blocks skipped, want {}",
-        silent - tail
+        arrived > tail,
+        "the cutoff arrives after {arrived} blocks, the tail is {tail}"
     );
+    assert_eq!(reported, 1, "one call reports");
+    assert_eq!(skipped, silent - arrived - tail);
 }
 
 #[test]
@@ -316,4 +354,28 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
         &idle_script(1, 150, 0.5),
     );
     assert!(skipped > 50, "{skipped} blocks skipped");
+}
+
+#[test]
+fn a_shorter_design_written_in_a_silence_is_counted_from_the_write() {
+    // At a depth of 0 the filter is a low-pass at its base. At 40 Hz and a quality of 20 it rings
+    // for over 100 000 frames. After 20 000 frames of silence the base is written to 500 Hz and the
+    // quality to 10, which ring for a few thousand: the frames counted before the write were
+    // counted under the 40 Hz design and the filter still holds what it left, so the count starts
+    // again, and no report comes with the output above the floor.
+    let skipped = honest(
+        || {
+            let (node, controls) = filter::<f32>(FilterResponse::LowPass);
+            controls.base.store(Hz::new(40.0));
+            controls.quality.store(Q::new(20.0).unwrap());
+            controls.release.store(Seconds::new(0.002));
+            Instance::new(node).with_tweak_at(20_000, move || {
+                controls.base.store(Hz::new(500.0));
+                controls.quality.store(Q::new(10.0).unwrap());
+            })
+        },
+        SHAPE,
+        &script(8, 600, Source::Silence),
+    );
+    assert!(skipped > 100, "{skipped} blocks skipped");
 }
