@@ -2,10 +2,11 @@
 //! response of a node and the figures read off it.
 
 use tutti_buffers::{Float, MaxBlock};
-use tutti_graph_node::{Node, RenderConfig, RenderMode};
+use tutti_graph_node::testing::NodeRig;
+use tutti_graph_node::{Alignment, Arrival, Node, OutputFrame, RenderConfig, RenderMode};
 use tutti_nodes_contract::{Instance, Shape, Source, Step};
 pub(crate) use tutti_nodes_contract::{channel, near, played};
-use tutti_units::SampleRate;
+use tutti_units::{Frame, SampleRate, Samples};
 
 /// The sample rate of `RenderConfig::default()`.
 pub(crate) const RATE: f64 = 48_000.0;
@@ -28,6 +29,46 @@ pub(crate) fn config_at(rate: SampleRate) -> RenderConfig {
 /// `rest` frames after the impulse skips the calls after that one.
 pub(crate) fn blocks_after_rest(rest: usize, silent: usize) -> usize {
     silent + 1 - rest.div_ceil(BLOCK)
+}
+
+/// A graph frame far into a stream: 16 times 2^20 frames and 5, which no chunk of the dsp starts on.
+pub(crate) const FAR: u64 = 16 * (1 << 20) + 5;
+
+/// The signal of a call that starts at graph frame `start`, `frames` long.
+pub(crate) fn noise_at(start: u64, frames: usize) -> Vec<f32> {
+    (start..start + frames as u64)
+        .map(|frame| Source::Noise(0.5).at(0, 0, frame) as f32)
+        .collect()
+}
+
+/// One call of the node of `rig` at graph frame `start` with `signal` on its signal input and
+/// silence on its control inputs, an input of zeros marked silent. The two planes of its output.
+pub(crate) fn call(rig: &mut NodeRig<f32>, start: u64, signal: &[f32]) -> [Vec<f32>; 2] {
+    let ports: Vec<_> = rig
+        .declaration()
+        .audio_inputs()
+        .iter()
+        .map(|(port, _)| port)
+        .collect();
+    for (index, port) in ports.into_iter().enumerate() {
+        let mut planes = rig.audio_input_mut(port);
+        planes.plane_mut(0)[..signal.len()].fill(0.0);
+        if index == 0 {
+            planes.plane_mut(0)[..signal.len()].copy_from_slice(signal);
+        }
+        if index > 0 || signal.iter().all(|&x| x == 0.0) {
+            rig.silence_audio_input(port);
+        }
+    }
+    let output = OutputFrame::new(
+        Frame::new(start),
+        Alignment::new(Samples::ZERO),
+        Arrival::new(Samples::ZERO),
+    );
+    rig.run(Samples::new(signal.len()), output).unwrap();
+    let port = rig.declaration().audio_outputs().iter().next().unwrap().0;
+    let planes = rig.audio_output(port);
+    [0, 1].map(|c| planes.plane(c)[..signal.len()].to_vec())
 }
 
 /// The output channels of `node` over `frames` frames after an impulse at frame 0 on every channel

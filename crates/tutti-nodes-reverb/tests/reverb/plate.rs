@@ -2,11 +2,12 @@
 //! their ranges, the checks every node passes and idle.
 
 use crate::support::{
-    BLOCK, RATE, blocks_after_rest, channel, config_at, correlation, first_nonzero, freeze,
-    impulse_response, near, played, schroeder_t60,
+    BLOCK, FAR, RATE, blocks_after_rest, call, channel, config_at, correlation, first_nonzero,
+    freeze, impulse_response, near, noise_at, played, schroeder_t60,
 };
-use tutti_buffers::{ChannelCount, ChannelMap, Float, MaxBlock};
+use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, MaxBlock, Planes, PlanesMut};
 use tutti_dsp_reverb::{MaxDecay, PlateControls as DspControls, PlateLayout, PlateReverb};
+use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{
     Instance, Shape, Source, Step, f32_agrees_with_f64, first_call_equals_silence_before,
@@ -620,4 +621,57 @@ fn a_plate_first_called_mid_stream_modulates_at_the_graphs_phase() {
             first,
         );
     }
+}
+
+/// The frames read after a call far into the stream: many round trips of the plate's lines.
+const FAR_BLOCKS: u64 = 256;
+
+/// The bits the node plays from graph frame `start`, against those of the dsp's runner `bare`.
+fn assert_plays_as(rig: &mut NodeRig<f32>, start: u64, bare: &mut PlateReverb<f32>) {
+    let mut sound = false;
+    for block in 0..FAR_BLOCKS {
+        let at = start + block * BLOCK as u64;
+        let signal = noise_at(at, BLOCK);
+        let got = call(rig, at, &signal);
+        let mut want = vec![0.0f32; 2 * BLOCK];
+        let mut io = Block::new(
+            Planes::mono(&signal),
+            PlanesMut::new(&mut want, ChannelCount::STEREO).unwrap(),
+        )
+        .unwrap();
+        bare.process(&mut io).unwrap();
+        for (c, (got, want)) in got.iter().zip(want.chunks(BLOCK)).enumerate() {
+            for (i, (a, b)) in got.iter().zip(want).enumerate() {
+                assert_eq!(
+                    a.to_bits(),
+                    b.to_bits(),
+                    "channel {c}, frame {}",
+                    at + i as u64
+                );
+                sound |= *b != 0.0;
+            }
+        }
+    }
+    assert!(sound, "the plate played nothing");
+}
+
+#[test]
+fn a_plate_first_called_far_into_the_stream_is_moved_on_by_every_frame_before_it() {
+    let (mut node, _, mut bare) = modulated_plate(5.0);
+    let mut rig = NodeRig::prepare(&mut node, config_at(SampleRate::HZ_8000)).unwrap();
+    bare.advance(Samples::new(FAR as usize));
+    assert_plays_as(&mut rig, FAR, &mut bare);
+}
+
+#[test]
+fn a_plate_resumed_after_a_long_skip_is_moved_on_by_every_frame_skipped() {
+    // The first call is silent, so the plate is at rest and reports idle in it; the next call is
+    // far later, as after that many skipped frames.
+    let (mut node, _, mut bare) = modulated_plate(5.0);
+    let mut rig = NodeRig::prepare(&mut node, config_at(SampleRate::HZ_8000)).unwrap();
+    let silence = [0.0f32; BLOCK];
+    call(&mut rig, 0, &silence);
+    assert!(rig.idle_reported());
+    bare.advance(Samples::new(BLOCK + FAR as usize));
+    assert_plays_as(&mut rig, BLOCK as u64 + FAR, &mut bare);
 }
