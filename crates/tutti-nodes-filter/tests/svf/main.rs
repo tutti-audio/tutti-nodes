@@ -14,4 +14,5 @@ mod idle;
 mod modulation;
 mod precision;
 mod response;
+mod skip_write;
 mod support;

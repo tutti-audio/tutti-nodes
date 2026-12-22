@@ -1,12 +1,13 @@
 //! A node that breaks no rule passes every check, at both widths.
 
-use crate::probe::{Fault, SHAPE, instance, instance_with_cell};
+use crate::probe::{Fault, SHAPE, instance, instance_with_cell, scaled};
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, f32_agrees_with_f64, first_call_equals_silence_before,
-    idle_is_honest, impulse_arrives_at_latency, impulse_is_centred_on_latency,
-    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, render,
-    render_honouring_idle, silent_control_equals_cell, writes_every_output_sample,
+    Instance, Shape, SkipWrite, Source, Step, f32_agrees_with_f64,
+    first_call_equals_silence_before, idle_is_honest, impulse_arrives_at_latency,
+    impulse_is_centred_on_latency, non_finite_input_does_not_latch,
+    output_does_not_depend_on_the_cut, render, render_honouring_idle, silent_control_equals_cell,
+    write_while_skipped_gives, write_while_skipped_is_heard, writes_every_output_sample,
 };
 
 fn loud_silent_loud(block: usize) -> Vec<Step> {
@@ -237,4 +238,19 @@ fn a_stereo_pass_through_returns_each_channel_its_own_level() {
         &script,
     );
     assert_eq!(heard[0], [0.25, 0.25, 0.25, 0.25, -0.5, -0.5, -0.5, -0.5]);
+}
+
+#[test]
+fn a_write_heard_on_resume_passes_against_the_run_and_against_its_figure() {
+    let script = SkipWrite::new(200);
+    let make = || scaled(Fault::ScalesByACellAndSkips);
+    write_while_skipped_is_heard(make, SHAPE, RenderConfig::default(), script, 0.0);
+    write_while_skipped_gives(
+        make,
+        SHAPE,
+        RenderConfig::default(),
+        script,
+        |_, frame| 0.5 * script.signal.at(0, 0, frame),
+        0.0,
+    );
 }

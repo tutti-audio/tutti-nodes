@@ -1,11 +1,12 @@
 //! Each check fails on the node that breaks the rule it checks.
 
-use crate::probe::{Fault, SHAPE, instance};
+use crate::probe::{Fault, SHAPE, instance, scaled};
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::{
-    Source, Step, f32_agrees_with_f64, first_call_equals_silence_before, idle_is_honest,
+    SkipWrite, Source, Step, f32_agrees_with_f64, first_call_equals_silence_before, idle_is_honest,
     impulse_arrives_at_latency, impulse_is_centred_on_latency, non_finite_input_does_not_latch,
-    output_does_not_depend_on_the_cut, silent_control_equals_cell, writes_every_output_sample,
+    output_does_not_depend_on_the_cut, silent_control_equals_cell, write_while_skipped_gives,
+    write_while_skipped_is_heard, writes_every_output_sample,
 };
 
 #[test]
@@ -162,5 +163,55 @@ fn a_node_that_counts_the_frames_it_was_called_for_is_caught() {
         SHAPE,
         RenderConfig::default(),
         3,
+    );
+}
+
+#[test]
+#[should_panic(expected = "skipped through the write the node gives")]
+fn a_write_dropped_on_resume_is_caught() {
+    write_while_skipped_is_heard(
+        || scaled(Fault::DropsAWriteMadeWhileSkipped),
+        SHAPE,
+        RenderConfig::default(),
+        SkipWrite::new(200),
+        0.0,
+    );
+}
+
+#[test]
+#[should_panic(expected = "is to land while it is skipped")]
+fn a_write_to_a_node_that_is_never_skipped_is_refused() {
+    write_while_skipped_is_heard(
+        || scaled(Fault::AddsACell),
+        SHAPE,
+        RenderConfig::default(),
+        SkipWrite::new(200),
+        0.0,
+    );
+}
+
+#[test]
+#[should_panic(expected = "the check would compare nothing")]
+fn a_write_that_is_not_heard_is_refused() {
+    write_while_skipped_is_heard(
+        || (scaled(Fault::ScalesByACellAndSkips).0, || {}),
+        SHAPE,
+        RenderConfig::default(),
+        SkipWrite::new(200),
+        0.0,
+    );
+}
+
+#[test]
+#[should_panic(expected = "the figure is")]
+fn a_write_that_does_not_give_the_stated_figure_is_caught() {
+    let script = SkipWrite::new(200);
+    write_while_skipped_gives(
+        || scaled(Fault::ScalesByACellAndSkips),
+        SHAPE,
+        RenderConfig::default(),
+        script,
+        |_, frame| 0.25 * script.signal.at(0, 0, frame),
+        0.0,
     );
 }

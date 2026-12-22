@@ -14,5 +14,6 @@ mod contract;
 mod crusher;
 mod idle;
 mod oversampling;
+mod skip_write;
 mod support;
 mod waveshaper;

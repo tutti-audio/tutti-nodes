@@ -28,7 +28,7 @@ fn at(azimuth: f64) -> Direction {
 }
 
 /// A set of two measurements, at 60 and -60 degrees, for the rate of the tests.
-fn set<F: Float + FftFloat>() -> Arc<HrtfSet<F>> {
+pub(crate) fn set<F: Float + FftFloat>() -> Arc<HrtfSet<F>> {
     let rate = SampleRate::HZ_48000;
     let measurements = [
         HrtfMeasurement {

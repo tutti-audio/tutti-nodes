@@ -12,4 +12,5 @@ mod crossfade;
 mod fade;
 mod gain;
 mod mix;
+mod skip_write;
 mod support;

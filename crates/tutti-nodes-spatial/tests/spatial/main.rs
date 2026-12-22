@@ -19,6 +19,7 @@ mod hrtf;
 mod mid_side;
 mod panner;
 mod polarity;
+mod skip_write;
 mod support;
 mod vbap;
 mod width;

@@ -13,5 +13,6 @@ static ALLOC: AllocDisabler = AllocDisabler;
 mod auto_pan;
 mod ring;
 mod shifter;
+mod skip_write;
 mod support;
 mod tremolo;

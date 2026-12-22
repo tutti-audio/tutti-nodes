@@ -66,6 +66,10 @@ pub(crate) enum Fault {
     /// `y = x` plus a little that grows with the frames the node has been called for, so the
     /// output depends on when the node was added.
     CountsItsOwnFrames,
+    /// `y = g x` with `g` the cell the test writes, and it reports idle while its input is silent.
+    ScalesByACellAndSkips,
+    /// The same, but the first call after a report keeps the `g` of the call that reported.
+    DropsAWriteMadeWhileSkipped,
 }
 
 pub(crate) struct Probe {
@@ -83,6 +87,9 @@ struct ProbeProcessor<F> {
     state: F,
     previous: F,
     older: F,
+    /// The gain of the last call, and whether that call reported idle.
+    gain: F,
+    reported: bool,
 }
 
 impl<F: Float> Node<F> for Probe {
@@ -111,6 +118,8 @@ impl<F: Float> Node<F> for Probe {
             state: F::ZERO,
             previous: F::ZERO,
             older: F::ZERO,
+            gain: F::ZERO,
+            reported: false,
         };
         Ok((ports, Box::new(processor)))
     }
@@ -118,6 +127,11 @@ impl<F: Float> Node<F> for Probe {
 
 impl<F: Float> Processor<F> for ProbeProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
+        let written = F::from_design(f64::from_bits(self.cell.load(Ordering::Relaxed)));
+        let resumed = std::mem::take(&mut self.reported);
+        if !(resumed && self.fault == Fault::DropsAWriteMadeWhileSkipped) {
+            self.gain = written;
+        }
         let (signal_silent, control_silent);
         {
             let (inputs, mut outputs) = io.audio();
@@ -168,6 +182,9 @@ impl<F: Float> Processor<F> for ProbeProcessor<F> {
                     Fault::AddsACell => {
                         input + F::from_design(f64::from_bits(self.cell.load(Ordering::Relaxed)))
                     }
+                    Fault::ScalesByACellAndSkips | Fault::DropsAWriteMadeWhileSkipped => {
+                        self.gain * input
+                    }
                     Fault::KeepsItsSumWhileIdle => {
                         self.state += input;
                         self.state
@@ -190,6 +207,14 @@ impl<F: Float> Processor<F> for ProbeProcessor<F> {
         if matches!(self.fault, Fault::ReportsIdle | Fault::KeepsItsSumWhileIdle) && signal_silent {
             io.report_idle();
         }
+        if matches!(
+            self.fault,
+            Fault::ScalesByACellAndSkips | Fault::DropsAWriteMadeWhileSkipped
+        ) && signal_silent
+        {
+            self.reported = true;
+            io.report_idle();
+        }
         let rung_out = Into::<f64>::into(self.state).abs() < 1e-9;
         let reports = match self.fault {
             Fault::ReportsBeforeTheRingOut => true,
@@ -209,6 +234,14 @@ pub(crate) fn instance<F: Float>(fault: Fault) -> Instance<F> {
         fault,
         cell: Arc::default(),
     })
+}
+
+/// A probe of `fault` whose cell starts at 1, and the write of 0.5 to it.
+pub(crate) fn scaled(fault: Fault) -> (Instance<f64>, impl FnOnce() + 'static) {
+    let (instance, cell) = instance_with_cell(fault);
+    cell.store(1.0f64.to_bits(), Ordering::Relaxed);
+    let write = move || cell.store(0.5f64.to_bits(), Ordering::Relaxed);
+    (instance, write)
 }
 
 /// A fresh instance of a probe with `fault` and the cell it reads.

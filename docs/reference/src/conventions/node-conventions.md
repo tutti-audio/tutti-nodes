@@ -202,6 +202,22 @@ that then rang again in the call that is not skipped would differ from the skipp
 run on silent control inputs, at the cells' values. `Idle` holds the rule for every node: `set_tail` does nothing while the
 last call reported, and a call with sound ends that.
 
+A cell written while a node is skipped shall be heard from the first call after it. The output from the write on shall be that
+of the same node called through the silence with the same write, where clearing makes the two equal, and otherwise the node's
+own stated figure: a carrier's frequency and a frequency shifter's shift move the carrier's phase over every skipped frame at
+the cell the first call after the skip reads (the modulators' rule), and a glide (a delay time, a pre-delay) is at the cell at
+once. Every node with cells and an idle path is checked for it in the `skip_write` module of its test binary. A node with no
+cells (the decorrelator, the early reflections, the decoder, the fold, the mid/side matrix, the polarity node) has nothing to
+write, and a node that never reports idle (the hysteresis stage, the oscillators and noise, the meters, the taps and the
+other ends of a ring, N49) is never skipped.
+
+*Test* (`tutti-nodes-contract`): `write_while_skipped_is_heard`; `write_while_skipped_gives`;
+`a_write_heard_on_resume_passes_against_the_run_and_against_its_figure`; `a_write_dropped_on_resume_is_caught`;
+`a_write_to_a_node_that_is_never_skipped_is_refused`; `a_write_that_is_not_heard_is_refused`;
+`a_write_that_does_not_give_the_stated_figure_is_caught`;
+(`tutti-nodes-modulator`): `a_carrier_frequency_written_while_skipped_runs_the_whole_skip_at_the_new_frequency`;
+`a_shift_written_while_skipped_runs_the_whole_skip_at_the_new_shift`.
+
 A runner that is cleared once and moved on by the frames skipped (`advance`), or that says itself when one more frame of silence changes no
 state (`is_at_rest`), takes `Idle::rest_at`: the call that first reports clears the runner when the tail has run, or leaves it when the runner is at rest,
 and the silent calls after it report again and clear nothing, so a node called through the silence and a skipped one that the first call after the skip

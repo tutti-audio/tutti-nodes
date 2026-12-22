@@ -433,6 +433,223 @@ pub fn impulse_is_centred_on_latency<F: Float>(
     }
 }
 
+/// The blocks between the write of [`write_while_skipped_is_heard`] and the sound that follows it.
+const BLOCKS_FROM_WRITE_TO_SOUND: usize = 100;
+
+/// The blocks of sound before the silence of a [`SkipWrite`].
+const BLOCKS_BEFORE_THE_SILENCE: usize = 4;
+
+/// The script of a cell written while a node is skipped: four blocks of `signal`, `silent` blocks of
+/// silence on every input and `after` blocks of `signal`, the control inputs silent throughout. The
+/// write lands at the start of the block that is 100 blocks before the sound comes back.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SkipWrite {
+    /// What every signal input reads while there is sound.
+    pub signal: Source,
+    /// The frames of each block.
+    pub block: usize,
+    /// The blocks of silence: more than 100 and the node's tail.
+    pub silent: usize,
+    /// The blocks of sound after the silence.
+    pub after: usize,
+}
+
+impl SkipWrite {
+    /// Noise of amplitude 0.5 in blocks of 64 frames, `silent` blocks of silence and 4 blocks of sound
+    /// after it.
+    #[must_use]
+    pub const fn new(silent: usize) -> Self {
+        Self {
+            signal: Source::Noise(0.5),
+            block: 64,
+            silent,
+            after: 4,
+        }
+    }
+
+    /// The frame the write lands at.
+    ///
+    /// # Panics
+    ///
+    /// When the silence is 100 blocks or fewer.
+    #[must_use]
+    pub fn write_frame(self) -> u64 {
+        (self.write_block() * self.block) as u64
+    }
+
+    fn write_block(self) -> usize {
+        assert!(
+            self.silent > BLOCKS_FROM_WRITE_TO_SOUND,
+            "the silence is {} blocks, the write is {BLOCKS_FROM_WRITE_TO_SOUND} before its end",
+            self.silent
+        );
+        BLOCKS_BEFORE_THE_SILENCE + self.silent - BLOCKS_FROM_WRITE_TO_SOUND
+    }
+
+    /// The first block of the sound that follows the silence.
+    fn resume_block(self) -> usize {
+        BLOCKS_BEFORE_THE_SILENCE + self.silent
+    }
+
+    fn steps(self) -> Vec<Step> {
+        let step = |signal| Step::new(self.block, signal, Source::Silence);
+        let mut steps = vec![step(self.signal); BLOCKS_BEFORE_THE_SILENCE];
+        steps.extend(vec![step(Source::Silence); self.silent]);
+        steps.extend(vec![step(self.signal); self.after]);
+        steps
+    }
+}
+
+/// The node of `make` with its write done at the write frame of `script`.
+fn written<F: Float, W: FnOnce() + 'static>(
+    make: &mut impl FnMut() -> (Instance<F>, W),
+    script: SkipWrite,
+) -> Instance<F> {
+    let (instance, write) = make();
+    instance.with_tweak_at(script.write_frame(), write)
+}
+
+/// The output of the sound that follows the silence of `script`, block by block, called as the
+/// renderer calls it. Panics unless the node is skipped in every block from the one the write lands
+/// in up to the sound, and called for the sound.
+fn resumed_after_skip<F: Float>(
+    instance: Instance<F>,
+    config: RenderConfig,
+    shape: Shape,
+    script: SkipWrite,
+) -> Vec<Vec<u64>> {
+    let (write, resume) = (script.write_block(), script.resume_block());
+    let mut heard = Vec::new();
+    through_rig(
+        instance,
+        config,
+        shape,
+        &script.steps(),
+        Pass::HONOURING,
+        0,
+        |block, _, rig, wiring| {
+            if (write..resume).contains(&block) {
+                assert!(
+                    rig.skipped(),
+                    "block {block}: the node is called, and the write at block {write} is to land while it is skipped"
+                );
+            }
+            if block >= resume {
+                assert!(
+                    !rig.skipped(),
+                    "block {block}: the node is skipped over sound"
+                );
+                heard.push(output_bits(rig, wiring));
+            }
+        },
+    );
+    heard
+}
+
+/// The largest difference of two streams of blocks, with the block and the sample it is at.
+fn furthest(a: &[Vec<u64>], b: &[Vec<u64>]) -> (f64, usize, usize) {
+    let mut worst = (0.0, 0, 0);
+    for (block, (a, b)) in a.iter().zip(b).enumerate() {
+        for (at, (&a, &b)) in a.iter().zip(b).enumerate() {
+            let apart = (f64::from_bits(a) - f64::from_bits(b)).abs();
+            // A NaN is as far apart as can be.
+            let apart = if apart.is_nan() { f64::INFINITY } else { apart };
+            if apart > worst.0 {
+                worst = (apart, block, at);
+            }
+        }
+    }
+    worst
+}
+
+/// Panics unless what was written changes the sound by more than ten times `bound` (and a
+/// millionth): a write that is not heard at all cannot be seen to be dropped.
+fn assert_heard(written: &[Vec<u64>], unwritten: &[Vec<u64>], bound: f64) {
+    let (apart, ..) = furthest(written, unwritten);
+    assert!(
+        apart > (10.0 * bound).max(1e-6),
+        "the write changes the sound that follows it by {apart:e} at most: the check would compare nothing"
+    );
+}
+
+/// A cell written while the node is skipped is heard from the first call after it: the output from
+/// that call on is within `bound` of the output of a node that was never skipped and had the same
+/// write at the same graph frame.
+///
+/// `make` gives a fresh node and the write of its cell, which the check does at
+/// [`SkipWrite::write_frame`] or not at all. The node is rendered through `script` ([`SkipWrite`]) as
+/// the renderer calls it, until it reports idle and is skipped, the cell is written and sound comes
+/// back. The reference is the same node called for every block with no
+/// input marked silent, so it never reports and runs the whole silence, and it has a hundred blocks
+/// after the write to finish its ramps. A node whose clearing differs from running the silence gives
+/// a `bound` that covers what is left of its ring, and 0 otherwise.
+///
+/// # Panics
+///
+/// When the node is not skipped from the block of the write to the sound, when the write changes
+/// nothing a listener could hear, or when a sample after the silence is further than `bound` from the
+/// reference.
+pub fn write_while_skipped_is_heard<F: Float, W: FnOnce() + 'static>(
+    mut make: impl FnMut() -> (Instance<F>, W),
+    shape: Shape,
+    config: RenderConfig,
+    script: SkipWrite,
+    bound: f64,
+) {
+    let heard = resumed_after_skip(written(&mut make, script), config, shape, script);
+    let run = |instance| {
+        let mut blocks = bits_of(instance, config, shape, &script.steps(), Pass::UNFLAGGED).0;
+        blocks.split_off(script.resume_block())
+    };
+    let called = run(written(&mut make, script));
+    assert_heard(&called, &run(make().0), bound);
+    let (apart, block, sample) = furthest(&heard, &called);
+    assert!(
+        apart <= bound,
+        "block {block} after the silence, output sample {sample}: skipped through the write the node gives {:e}, called through it {:e}",
+        f64::from_bits(heard[block][sample]),
+        f64::from_bits(called[block][sample]),
+    );
+}
+
+/// As [`write_while_skipped_is_heard`], against a stated figure, for a write that a node called
+/// through the silence would take differently (a rate, which moves a phase for as long as it is in
+/// force): `figure(plane, frame)` is what the output plane `plane` (the planes of the outputs counted
+/// one after the other) holds at graph frame `frame` after the silence.
+///
+/// # Panics
+///
+/// As [`write_while_skipped_is_heard`], with the figure as the reference.
+pub fn write_while_skipped_gives<F: Float, W: FnOnce() + 'static>(
+    mut make: impl FnMut() -> (Instance<F>, W),
+    shape: Shape,
+    config: RenderConfig,
+    script: SkipWrite,
+    mut figure: impl FnMut(usize, u64) -> f64,
+    bound: f64,
+) {
+    let heard = resumed_after_skip(written(&mut make, script), config, shape, script);
+    let unwritten = resumed_after_skip(make().0, config, shape, script);
+    let want: Vec<Vec<u64>> = heard
+        .iter()
+        .enumerate()
+        .map(|(block, samples)| {
+            let first = ((script.resume_block() + block) * script.block) as u64;
+            (0..samples.len())
+                .map(|i| figure(i / script.block, first + (i % script.block) as u64).to_bits())
+                .collect()
+        })
+        .collect();
+    assert_heard(&want, &unwritten, bound);
+    let (apart, block, sample) = furthest(&heard, &want);
+    assert!(
+        apart <= bound,
+        "block {block} after the silence, output sample {sample}: the node gives {:e}, the figure is {:e}",
+        f64::from_bits(heard[block][sample]),
+        f64::from_bits(want[block][sample]),
+    );
+}
+
 /// What [`idle_is_honest`] saw.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct IdleSummary {
