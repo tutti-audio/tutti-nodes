@@ -74,19 +74,19 @@ pub use tutti_dsp_analog_filter::{LadderSaturation, LadderType};
 #[derive(Debug)]
 pub struct Ladder<F> {
     map: ChannelMap,
-    ty: LadderType,
+    ladder_type: LadderType,
     saturation: LadderSaturation,
     cells: AnalogControls,
     float: PhantomData<fn() -> F>,
 }
 
 impl<F: Float> Ladder<F> {
-    /// A ladder of `ty` and `saturation` over `map`, at `cutoff`, `resonance` and `drive`, and the
+    /// A ladder of `ladder_type` and `saturation` over `map`, at `cutoff`, `resonance` and `drive`, and the
     /// cells that move them.
     #[must_use]
     pub fn new(
         map: ChannelMap,
-        ty: LadderType,
+        ladder_type: LadderType,
         saturation: LadderSaturation,
         cutoff: Hz,
         resonance: Resonance,
@@ -95,7 +95,7 @@ impl<F: Float> Ladder<F> {
         let controls = AnalogControls::new(cutoff, resonance, drive);
         let node = Self {
             map,
-            ty,
+            ladder_type,
             saturation,
             cells: controls.clone(),
             float: PhantomData,
@@ -110,7 +110,7 @@ impl<F: Float> Node<F> for Ladder<F> {
         config: &RenderConfig,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let circuit = LadderCircuit {
-            ty: self.ty,
+            ladder_type: self.ladder_type,
             saturation: self.saturation,
         };
         Ok(declare(
@@ -123,7 +123,7 @@ impl<F: Float> Node<F> for Ladder<F> {
 }
 
 struct LadderCircuit {
-    ty: LadderType,
+    ladder_type: LadderType,
     saturation: LadderSaturation,
 }
 
@@ -138,7 +138,7 @@ impl<F: Float> Circuit<F> for LadderCircuit {
         rate: SampleRate,
     ) -> LadderCoefficients<F> {
         let controls = LadderControls {
-            ladder_type: self.ty,
+            ladder_type: self.ladder_type,
             cutoff,
             resonance,
             drive,

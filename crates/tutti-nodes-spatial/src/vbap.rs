@@ -169,7 +169,7 @@ impl<F: Float> Steer<F, 2> for VbapSteer {
         self.azimuth.is_silent(inputs) && self.elevation.is_silent(inputs)
     }
 
-    fn at(&self, inputs: &AudioInputs<'_, '_, F>, frame: usize) -> [f64; 2] {
+    fn values_at(&self, inputs: &AudioInputs<'_, '_, F>, frame: usize) -> [f64; 2] {
         [
             self.azimuth.value_at(inputs, frame),
             self.elevation.value_at(inputs, frame),

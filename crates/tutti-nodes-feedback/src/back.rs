@@ -51,7 +51,7 @@ impl<F: Float> Node<F> for FeedbackReturn<F> {
         let processor = ReturnProcessor {
             ring: Arc::clone(&self.ring),
             out,
-            at: 0,
+            position: 0,
         };
         Ok((ports, Box::new(processor)))
     }
@@ -60,7 +60,7 @@ impl<F: Float> Node<F> for FeedbackReturn<F> {
 struct ReturnProcessor<F: Float> {
     ring: Arc<Ring<F>>,
     out: AudioOutput,
-    at: u64,
+    position: u64,
 }
 
 impl<F: Float> Processor<F> for ReturnProcessor<F> {
@@ -68,15 +68,16 @@ impl<F: Float> Processor<F> for ReturnProcessor<F> {
         let frames = io.block_frames().get();
         let (_, mut outputs) = io.audio();
         let mut out = outputs.get_mut(self.out);
-        if self.ring.in_step(Half::Return, self.at, frames) {
+        if self.ring.is_in_step(Half::Return, self.position, frames) {
             for channel in 0..self.ring.channels() {
-                self.ring.read(channel, self.at, out.plane_mut(channel));
+                self.ring
+                    .read(channel, self.position, out.plane_mut(channel));
             }
         } else {
             out.silence();
         }
-        self.ring.finish(Half::Return, self.at, frames);
-        self.at += frames as u64;
+        self.ring.finish(Half::Return, self.position, frames);
+        self.position += frames as u64;
     }
 }
 

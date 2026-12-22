@@ -18,7 +18,7 @@ pub(crate) trait Steer<F: Float, const N: usize>: Send {
     fn is_silent(&self, inputs: &AudioInputs<'_, '_, F>) -> bool;
 
     /// The controls at `frame` of the block, each moved by its control input and kept in its range.
-    fn at(&self, inputs: &AudioInputs<'_, '_, F>, frame: usize) -> [f64; N];
+    fn values_at(&self, inputs: &AudioInputs<'_, '_, F>, frame: usize) -> [f64; N];
 
     /// The cells' values, kept in their ranges: the controls with nothing on their inputs.
     fn values(&self) -> [f64; N];
@@ -110,7 +110,7 @@ impl<F: Float, S: Steer<F, N>, const N: usize> Processor<F> for Steered<S, N> {
             for cell in Grid::new(GRID).cells(first, frames) {
                 let start = cell.range.start;
                 if cell.on_grid {
-                    let values = self.steer.at(&inputs, start);
+                    let values = self.steer.values_at(&inputs, start);
                     if self.aimed.update(values) {
                         self.steer.aim(values);
                     }

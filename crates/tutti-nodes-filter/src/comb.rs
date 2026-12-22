@@ -203,7 +203,7 @@ impl<F: Float> Aim<F, 2> for CombAim {
                 .is_none_or(|damping| damping.is_silent(inputs))
     }
 
-    fn at(&self, inputs: &AudioInputs<'_, '_, F>, frame: usize) -> [f64; 2] {
+    fn values_at(&self, inputs: &AudioInputs<'_, '_, F>, frame: usize) -> [f64; 2] {
         [
             self.gain.value_at(inputs, frame),
             self.damping

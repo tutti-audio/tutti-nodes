@@ -123,7 +123,7 @@ impl EventInlet {
         let (_, reading) = counter::<Losses>();
         let node = Self {
             capacity,
-            consumer: Home::holding(consumer),
+            consumer: Home::with_value(consumer),
             losses: reading.clone(),
         };
         let writer = EventInletWriter {

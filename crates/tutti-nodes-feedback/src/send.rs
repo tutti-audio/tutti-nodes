@@ -49,7 +49,7 @@ impl<F: Float> Node<F> for FeedbackSend<F> {
         let processor = SendProcessor {
             ring: Arc::clone(&self.ring),
             signal,
-            at: 0,
+            position: 0,
         };
         Ok((ports, Box::new(processor)))
     }
@@ -73,7 +73,7 @@ pub(crate) fn refuse_a_short_delay<F: Float>(
 struct SendProcessor<F: Float> {
     ring: Arc<Ring<F>>,
     signal: AudioInput,
-    at: u64,
+    position: u64,
 }
 
 impl<F: Float> Processor<F> for SendProcessor<F> {
@@ -81,13 +81,14 @@ impl<F: Float> Processor<F> for SendProcessor<F> {
         let frames = io.block_frames().get();
         let (inputs, _) = io.audio();
         let signal = inputs.get(self.signal);
-        if self.ring.in_step(Half::Send, self.at, frames) {
+        if self.ring.is_in_step(Half::Send, self.position, frames) {
             for channel in 0..self.ring.channels() {
-                self.ring.write(channel, self.at, signal.plane(channel));
+                self.ring
+                    .write(channel, self.position, signal.plane(channel));
             }
         }
-        self.ring.finish(Half::Send, self.at, frames);
-        self.at += frames as u64;
+        self.ring.finish(Half::Send, self.position, frames);
+        self.position += frames as u64;
     }
 }
 

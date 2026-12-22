@@ -183,7 +183,7 @@ impl<F: Resamplable> FollowingInlet<F> {
             rate,
             target,
             bandwidth: LoopBandwidth::DEFAULT,
-            consumer: Home::holding(consumer),
+            consumer: Home::with_value(consumer),
             losses: losses_reading.clone(),
             ratio: ratio_reading.clone(),
             fill: fill_reading.clone(),

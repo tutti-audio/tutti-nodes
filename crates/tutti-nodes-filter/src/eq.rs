@@ -68,7 +68,7 @@ impl<F: Float, B: Band<F>> Aim<F, 3> for Voiced<B> {
         self.frequency.is_silent(inputs) && self.q.is_silent(inputs) && self.gain.is_silent(inputs)
     }
 
-    fn at(&self, inputs: &AudioInputs<'_, '_, F>, frame: usize) -> [f64; 3] {
+    fn values_at(&self, inputs: &AudioInputs<'_, '_, F>, frame: usize) -> [f64; 3] {
         [
             self.frequency.value_at(inputs, frame),
             self.q.value_at(inputs, frame),

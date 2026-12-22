@@ -112,11 +112,11 @@ impl<F: Float> LoudnessMeter<F> {
         let controls = LoudnessControls {
             reset: Reset::new(),
         };
-        let (momentary_w, momentary) = cell();
-        let (short_term_w, short_term) = cell();
-        let (integrated_w, integrated) = cell();
-        let (range_w, range) = cell();
-        let (dropped_blocks_w, dropped_blocks) = gauge(0);
+        let (momentary_writer, momentary) = cell();
+        let (short_term_writer, short_term) = cell();
+        let (integrated_writer, integrated) = cell();
+        let (range_writer, range) = cell();
+        let (dropped_blocks_writer, dropped_blocks) = gauge(0);
         let readings = LoudnessReadings {
             momentary,
             short_term,
@@ -130,11 +130,11 @@ impl<F: Float> LoudnessMeter<F> {
             history,
             reset: controls.reset.clone(),
             writers: Parked::new(LoudnessWriters {
-                momentary: momentary_w,
-                short_term: short_term_w,
-                integrated: integrated_w,
-                range: range_w,
-                dropped_blocks: dropped_blocks_w,
+                momentary: momentary_writer,
+                short_term: short_term_writer,
+                integrated: integrated_writer,
+                range: range_writer,
+                dropped_blocks: dropped_blocks_writer,
             }),
             float: PhantomData,
         };

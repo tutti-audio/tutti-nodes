@@ -57,35 +57,35 @@ impl<F: Float> Apply<F> for Dsp<F> {
 /// ```
 #[derive(Debug)]
 pub struct Fold<F: Float> {
-    from: ChannelMap,
-    to: ChannelMap,
+    inputs: ChannelMap,
+    outputs: ChannelMap,
     fold: Dsp<F>,
 }
 
 impl<F: Float> Fold<F> {
-    /// A fold from `from` into `to` at the levels of ITU-R BS.775.
+    /// A fold from `inputs` into `outputs` at the levels of ITU-R BS.775.
     ///
     /// # Errors
     ///
     /// [`FoldError`] when a channel cannot be placed, never a silent drop.
-    pub fn new(from: &ChannelMap, to: &ChannelMap) -> Result<Self, FoldError> {
-        Self::with_levels(from, to, FoldLevels::default())
+    pub fn new(inputs: &ChannelMap, outputs: &ChannelMap) -> Result<Self, FoldError> {
+        Self::with_levels(inputs, outputs, FoldLevels::default())
     }
 
-    /// A fold from `from` into `to` at the downmix levels `levels`.
+    /// A fold from `inputs` into `outputs` at the downmix levels `levels`.
     ///
     /// # Errors
     ///
     /// As [`new`](Self::new).
     pub fn with_levels(
-        from: &ChannelMap,
-        to: &ChannelMap,
+        inputs: &ChannelMap,
+        outputs: &ChannelMap,
         levels: FoldLevels,
     ) -> Result<Self, FoldError> {
         Ok(Self {
-            from: *from,
-            to: *to,
-            fold: Dsp::with_levels(from, to, levels)?,
+            inputs: *inputs,
+            outputs: *outputs,
+            fold: Dsp::with_levels(inputs, outputs, levels)?,
         })
     }
 }
@@ -96,8 +96,8 @@ impl<F: Float> Node<F> for Fold<F> {
         _config: &RenderConfig,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Declaration::new();
-        let signal = ports.audio_input(self.from);
-        let out = ports.audio_output(self.to);
+        let signal = ports.audio_input(self.inputs);
+        let out = ports.audio_output(self.outputs);
         Ok((
             ports,
             Box::new(Through::new(self.fold.clone(), signal, out)),

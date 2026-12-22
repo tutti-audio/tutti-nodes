@@ -103,10 +103,10 @@ impl<F: Float> StereoMeter<F> {
         let controls = StereoControls {
             time: Param::new(STEREO_TIME),
         };
-        let (correlation_w, correlation) = cell();
-        let (balance_w, balance) = cell();
-        let (mid_w, mid) = cell();
-        let (side_w, side) = cell();
+        let (correlation_writer, correlation) = cell();
+        let (balance_writer, balance) = cell();
+        let (mid_writer, mid) = cell();
+        let (side_writer, side) = cell();
         let readings = StereoReadings {
             correlation,
             balance,
@@ -116,10 +116,10 @@ impl<F: Float> StereoMeter<F> {
         let node = Self {
             time: controls.time.clone(),
             writers: Parked::new(StereoWriters {
-                correlation: correlation_w,
-                balance: balance_w,
-                mid: mid_w,
-                side: side_w,
+                correlation: correlation_writer,
+                balance: balance_writer,
+                mid: mid_writer,
+                side: side_writer,
             }),
             float: PhantomData,
         };

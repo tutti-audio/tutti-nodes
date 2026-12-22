@@ -114,7 +114,7 @@ pub(crate) trait Aim<F: Float, const N: usize>: Send + 'static {
     /// The value of each control that the design is aimed at from `frame` of the block, clamped
     /// to the control's range. An aim whose engine takes its control inputs frame by frame answers
     /// the cells alone.
-    fn at(&self, inputs: &AudioInputs<'_, '_, F>, frame: usize) -> [f64; N];
+    fn values_at(&self, inputs: &AudioInputs<'_, '_, F>, frame: usize) -> [f64; N];
 
     /// The value of each control with its inputs silent.
     fn values(&self) -> [f64; N];
@@ -186,7 +186,7 @@ impl<F: Float, A: Aim<F, N>, const N: usize> Processor<F> for Runner<F, A, N> {
             for cell in Grid::new(GRID).cells(first, frames) {
                 let start = cell.range.start;
                 if cell.on_grid {
-                    let values = self.aim.at(&inputs, start);
+                    let values = self.aim.values_at(&inputs, start);
                     if self.aimed.update(values) {
                         self.engine.retarget(self.aim.design(values, self.rate));
                     }

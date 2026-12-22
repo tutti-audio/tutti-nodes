@@ -44,7 +44,7 @@ impl core::error::Error for PreviousProcessorAlive {}
 /// The state the two halves of a pair share.
 ///
 /// Stream position `q` of a channel is the sample at index `q % capacity` of its ring. The send
-/// writes stream positions `delay + at ..` and the return reads `at ..`, where `at` is the number
+/// writes stream positions `delay + position ..` and the return reads `position ..`, where `position` is the number
 /// of frames each half has been called for. The ring holds `2 * delay` frames, so for a block of
 /// `n <= delay` frames the two ranges are `delay` apart and never share an index: either half may
 /// run first, or both at once. The stream positions under `delay` are the silence the ring starts
@@ -144,28 +144,28 @@ impl<F: Float> Ring<F> {
     /// Whether the half that is not `half` has been called for as many frames as `half`, or for
     /// the block `half` is about to run as well. Anything else means the two have been called a
     /// different number of times or for different lengths, and the frames of the block are counted as lost.
-    pub(crate) fn in_step(&self, half: Half, at: u64, frames: usize) -> bool {
+    pub(crate) fn is_in_step(&self, half: Half, position: u64, frames: usize) -> bool {
         let other = match half {
             Half::Send => &self.returned,
             Half::Return => &self.sent,
         }
         .load(Ordering::Acquire);
-        let in_step = other == at || other == at + frames as u64;
+        let in_step = other == position || other == position + frames as u64;
         if !in_step {
             self.lost.add(Losses::lost(frames as u64));
         }
         in_step
     }
 
-    /// Records that `half` has run the block of `frames` frames that starts at `at`.
-    pub(crate) fn finish(&self, half: Half, at: u64, frames: usize) {
+    /// Records that `half` has run the block of `frames` frames that starts at `position`.
+    pub(crate) fn finish(&self, half: Half, position: u64, frames: usize) {
         self.position(half)
-            .store(at + frames as u64, Ordering::Release);
+            .store(position + frames as u64, Ordering::Release);
     }
 
-    /// The words of `channel` from stream position `from`, as the run up to the end of the ring
-    /// and the run from its start that `frames` frames take.
-    fn runs(
+    /// The words of `channel` from stream position `from`, as the span up to the end of the ring
+    /// and the span from its start that `frames` frames take.
+    fn spans(
         &self,
         channel: usize,
         from: u64,
@@ -180,20 +180,20 @@ impl<F: Float> Ring<F> {
         )
     }
 
-    /// Writes `src` into `channel` at stream position `delay + at`.
-    pub(crate) fn write(&self, channel: usize, at: u64, src: &[F]) {
-        let (head, tail) = self.runs(channel, self.delay as u64 + at, src.len());
+    /// Writes `source` into `channel` at stream position `delay + position`.
+    pub(crate) fn write(&self, channel: usize, position: u64, source: &[F]) {
+        let (head, tail) = self.spans(channel, self.delay as u64 + position, source.len());
         let split = head.len().get();
-        head.store_from(&src[..split]);
-        tail.store_from(&src[split..]);
+        head.store_from(&source[..split]);
+        tail.store_from(&source[split..]);
     }
 
-    /// Reads `dst.len()` frames of `channel` from stream position `at`.
-    pub(crate) fn read(&self, channel: usize, at: u64, dst: &mut [F]) {
-        let (head, tail) = self.runs(channel, at, dst.len());
+    /// Reads `destination.len()` frames of `channel` from stream position `position`.
+    pub(crate) fn read(&self, channel: usize, position: u64, destination: &mut [F]) {
+        let (head, tail) = self.spans(channel, position, destination.len());
         let split = head.len().get();
-        head.load_into(&mut dst[..split]);
-        tail.load_into(&mut dst[split..]);
+        head.load_into(&mut destination[..split]);
+        tail.load_into(&mut destination[split..]);
     }
 
     pub(crate) const fn channels(&self) -> usize {

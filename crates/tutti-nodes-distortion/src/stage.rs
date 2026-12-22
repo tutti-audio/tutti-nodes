@@ -75,7 +75,7 @@ impl<F: Float> Stage<F> {
 
     /// The frames of the graph's rate that a ring-out of `tail` frames of the runner's rate lasts
     /// behind this stage: the runner's tail, rounded up, and the round trip's own ring.
-    pub(crate) fn behind(&self, tail: Tail) -> Tail {
+    pub(crate) fn graph_rate_tail(&self, tail: Tail) -> Tail {
         let ring = self
             .oversampler
             .as_ref()

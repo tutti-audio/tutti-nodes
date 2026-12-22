@@ -273,7 +273,7 @@ impl BandPorts {
 
     /// The values the runner is aimed at: the cells', and the ratio where its control input has
     /// moved it at `frame`.
-    fn at<F: Float>(
+    fn values_at<F: Float>(
         &self,
         inputs: &tutti_graph_node::AudioInputs<'_, '_, F>,
         frame: usize,
@@ -451,7 +451,7 @@ impl<F: Float> Processor<F> for MultibandProcessor<F> {
                     }
                     for (band, ports) in self.bands.iter().enumerate() {
                         let at = count + BAND * band;
-                        values[at..at + BAND].copy_from_slice(&ports.at(&inputs, start));
+                        values[at..at + BAND].copy_from_slice(&ports.values_at(&inputs, start));
                     }
                     if self.aimed.update(values) {
                         self.retarget(&values);

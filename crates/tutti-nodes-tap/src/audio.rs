@@ -16,11 +16,11 @@ use tutti_units::{Frame, Losses, Samples};
 /// A block that would start a span the ring has no room to note is lost whole and counted.
 pub const MARKS: usize = 64;
 
-/// Where a span starts: its first frame is the `at`th frame the tap accepted, and comes out at
+/// Where a span starts: its first frame is the `first_accepted`th frame the tap accepted, and comes out at
 /// output frame `frame`.
 #[derive(Clone, Copy, Debug)]
 struct Mark {
-    at: u64,
+    first_accepted: u64,
     frame: Frame,
 }
 
@@ -161,7 +161,7 @@ impl<F: Float> Processor<F> for Tap<F> {
         let mut take = frames.min(w.samples.slots() / channels);
         if take > 0 && w.next != Some(start) {
             let mark = Mark {
-                at: w.written,
+                first_accepted: w.written,
                 frame: start,
             };
             if w.marks.push(mark).is_err() {
@@ -278,7 +278,7 @@ impl<F: Float> AudioTapReader<F> {
             };
         }
         while let Some(mark) = self.pending
-            && mark.at == self.read
+            && mark.first_accepted == self.read
         {
             self.stamp = Some(mark.frame);
             self.pending = self.marks.pop().ok();
@@ -286,9 +286,9 @@ impl<F: Float> AudioTapReader<F> {
         let Some(start) = self.stamp else {
             return Pull::Starved;
         };
-        let to_mark = self
-            .pending
-            .map_or(u64::MAX, |mark| mark.at.saturating_sub(self.read));
+        let to_mark = self.pending.map_or(u64::MAX, |mark| {
+            mark.first_accepted.saturating_sub(self.read)
+        });
         let take = available
             .min(into.frames().get())
             .min(usize::try_from(to_mark).unwrap_or(usize::MAX));

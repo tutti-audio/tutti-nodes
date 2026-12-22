@@ -153,7 +153,7 @@ impl<F: Float> Aim<F, MAX_BANDS> for GraphicAim {
         self.gains.iter().all(|gain| gain.is_silent(inputs))
     }
 
-    fn at(&self, inputs: &AudioInputs<'_, '_, F>, frame: usize) -> [f64; MAX_BANDS] {
+    fn values_at(&self, inputs: &AudioInputs<'_, '_, F>, frame: usize) -> [f64; MAX_BANDS] {
         let mut values = [0.0; MAX_BANDS];
         for (value, gain) in values.iter_mut().zip(&self.gains) {
             *value = gain.value_at(inputs, frame);

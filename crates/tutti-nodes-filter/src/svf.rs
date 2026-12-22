@@ -243,7 +243,7 @@ impl<F: Float> Aim<F, 3> for SvfAim {
         self.cutoff.is_silent(inputs) && self.resonance.is_silent(inputs)
     }
 
-    fn at(&self, _inputs: &AudioInputs<'_, '_, F>, _frame: usize) -> [f64; 3] {
+    fn values_at(&self, _inputs: &AudioInputs<'_, '_, F>, _frame: usize) -> [f64; 3] {
         // The engine adds the control inputs itself, frame by frame.
         <Self as Aim<F, 3>>::values(self)
     }

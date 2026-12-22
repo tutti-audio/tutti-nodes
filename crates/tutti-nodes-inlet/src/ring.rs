@@ -146,12 +146,12 @@ pub(crate) fn ring<F: Float>(
     (writer, consumer)
 }
 
-/// Moves `frames` frames from the front of `consumer` to the planes of `out` from frame `at`.
+/// Moves `frames` frames from the front of `consumer` to the planes of `out` from frame `start`.
 /// The ring holds whole frames, and the caller has checked that it holds `frames` of them.
 pub(crate) fn pop_into<F: Float>(
     consumer: &mut Consumer<F>,
     out: &mut PlanesMut<'_, F>,
-    at: usize,
+    start: usize,
     frames: usize,
 ) {
     let width = out.channels().count();
@@ -160,7 +160,7 @@ pub(crate) fn pop_into<F: Float>(
     };
     let (head, tail) = chunk.as_slices();
     let mut samples = head.iter().chain(tail.iter());
-    for frame in at..at + frames {
+    for frame in start..start + frames {
         for channel in 0..width {
             if let Some(&sample) = samples.next() {
                 out.plane_mut(channel)[frame] = sample;
@@ -180,7 +180,7 @@ pub(crate) struct Home<T>(Arc<Mutex<Option<T>>>);
 
 impl<T> Home<T> {
     /// A home that holds `value`.
-    pub(crate) fn holding(value: T) -> Self {
+    pub(crate) fn with_value(value: T) -> Self {
         Self(Arc::new(Mutex::new(Some(value))))
     }
 

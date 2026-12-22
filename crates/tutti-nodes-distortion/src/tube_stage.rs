@@ -214,7 +214,7 @@ impl<F: Float> Processor<F> for TubeStageProcessor<F> {
         }
         if quiet {
             self.idle
-                .set_tail(self.stage.behind(self.circuit.tail(Idle::FLOOR)));
+                .set_tail(self.stage.graph_rate_tail(self.circuit.tail(Idle::FLOOR)));
         }
         if self.idle.rest(quiet, frames, || {
             self.circuit.reset();

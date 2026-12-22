@@ -80,7 +80,7 @@ impl<F: Float> Inlet<F> {
         let node = Self {
             map,
             rate,
-            consumer: Home::holding(consumer),
+            consumer: Home::with_value(consumer),
             losses: reading,
             float: PhantomData,
         };
