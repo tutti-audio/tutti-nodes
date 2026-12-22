@@ -1476,4 +1476,30 @@ is counted all the same.
 `a_reverb_is_not_idle_while_its_pre_delay_holds_sound`; `the_convolution_reverb_passes_the_checks`;
 `every_write_to_the_convolution_reverb_wakes_it`.
 
+## 1.20 Synthesis
+
+<a id="n81"></a>**N81.** A gate, a trigger, an excitation, a bow's velocity, a mouth pressure and the gain of a `Vca` are signals that
+drive a node, not values an app sets: each shall be an audio input with no cell, the exception to N1. A node that had a cell for one
+could not tell a wire that reads 0 from no wire, and a write to a gate's cell would wake nothing. An unwired one reads silence.
+A gate or a trigger is high at 0.5 and above and low below it, a NaN keeps the state of the frame before, and both are read at every
+frame. No synthesis node takes events: a node that reads notes is a node of its own, in the crate that reads MIDI.
+
+*Test* (`tutti-nodes-envelope`): `a_rising_gate_starts_the_attack_on_its_own_frame`;
+`a_gate_that_is_not_a_number_keeps_the_state_of_the_frame_before`; `a_rising_trigger_under_a_high_gate_attacks_from_the_level`;
+(`tutti-nodes-gain`): `a_vca_is_the_product_of_the_signal_and_the_gain_on_every_channel`.
+
+<a id="n82"></a>**N82.** A `Vca` shall report idle in any block in which one of its inputs is silent, writing `+0.0` marked silent. The
+envelope shall report idle once its release has ended, the block is all zeros and its inputs are silent, and shall clear nothing:
+an idle envelope is where a new one is but for its design. Its attack, decay, sustain and release inputs are read at every frame (N5);
+its cells, and its delay and hold inputs, on the grid.
+
+*Test* (`tutti-nodes-gain`): `a_vca_with_either_input_silent_is_silent_and_skipped_once_both_are`; `the_vca_passes_the_checks`;
+(`tutti-nodes-envelope`): `delay_hold_decay_sustain_and_release_take_their_frames`;
+`a_decibel_release_falls_its_depth_over_its_time`; `each_stage_input_adds_to_its_cell`;
+`a_sustain_written_between_grid_points_glides_from_the_next_one`; `a_stage_time_past_the_longest_reads_as_the_longest`;
+`the_envelope_passes_the_checks`; `a_released_envelope_is_skipped_and_the_next_gate_starts_it_as_a_called_one`;
+`a_release_written_while_skipped_is_heard_from_the_first_call_after_it`; `every_cell_of_the_envelope_wakes_it`;
+`an_envelope_first_called_late_takes_its_cells_at_once`;
+`a_block_is_marked_silent_when_its_level_is_all_zeros_and_not_before`.
+
 [R13 and R17 of the graph reference]: https://github.com/tutti-audio/tutti-graph/blob/main/docs/reference/src/requirements/nodes-wires.md
