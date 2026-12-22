@@ -179,6 +179,7 @@ impl<F: Float> Node<F> for Crossover<F> {
         let processor = CrossoverProcessor {
             aimed: Aimed::new(values),
             target: initial,
+            tail: None,
             scratch: PlanesBuf::zero(channels, Samples::new(config.max_block().get())),
             crossover,
             aim,
@@ -244,6 +245,9 @@ struct CrossoverProcessor<F: Float> {
     aimed: Aimed<MAX_SPLITS>,
     /// The design the crossover is moving to.
     target: CrossoverDesign,
+    /// The tail of `target` to `Idle::FLOOR`, once a quiet block has asked for it: the dsp bounds
+    /// it section by section on every ask.
+    tail: Option<Tail>,
     scratch: PlanesBuf<F>,
     idle: Idle,
     signal: AudioInput,
@@ -255,6 +259,7 @@ impl<F: Float> CrossoverProcessor<F> {
         // The band count of every design is the one the crossover was built with.
         if self.crossover.retarget(design).is_ok() {
             self.target = design;
+            self.tail = None;
         }
     }
 }
@@ -309,7 +314,9 @@ impl<F: Float> Processor<F> for CrossoverProcessor<F> {
             }
         }
         if quiet {
-            self.idle.set_tail(self.target.tail(Idle::FLOOR));
+            let target = &self.target;
+            let tail = *self.tail.get_or_insert_with(|| target.tail(Idle::FLOOR));
+            self.idle.set_tail(tail);
         }
         if self.idle.rest(quiet, frames, || self.crossover.reset()) {
             io.report_idle();

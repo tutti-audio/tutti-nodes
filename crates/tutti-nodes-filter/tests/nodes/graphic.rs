@@ -1,14 +1,14 @@
 //! The graphic equalizer: a bank of cookbook bells at the ISO 266 centres, one gain each.
 
 use crate::common::{
-    Checks, at_rest, every_check_at_both_widths, gain_at, idle_reports_are_honest_after, near,
+    Checks, at_rest, every_check_at_both_widths, gain_at, idle_reports_are_honest_at, near,
     widths_agree,
 };
-use tutti_buffers::{ChannelMap, Float};
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_buffers::{ChannelMap, Float, MaxBlock};
+use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{Instance, Shape, Source};
 use tutti_nodes_filter::{GraphicBands, GraphicControls, GraphicEq};
-use tutti_units::Db;
+use tutti_units::{Db, SampleRate, Samples};
 
 const BANKS: [GraphicBands; 2] = [GraphicBands::Octave, GraphicBands::ThirdOctave];
 
@@ -69,13 +69,23 @@ fn every_bank_passes_the_checks_at_both_widths_mono_and_stereo() {
 
 #[test]
 fn the_idle_reports_are_honest_for_every_bank() {
+    // The tail of a bank is a count of frames that grows with the rate, and the third-octave bank's
+    // is the longest (hundreds of thousands of frames at 48 kHz at +12 dB), so the banks render at
+    // 8 kHz, where the lowest bands ring for a sixth as many frames and the bands above Nyquist are
+    // designed just under it.
+    let config = RenderConfig::new(
+        SampleRate::new(8_000.0).unwrap(),
+        MaxBlock::new(Samples::new(512)).unwrap(),
+        RenderMode::Realtime,
+    );
     for (bands, silent) in [
-        (GraphicBands::Octave, 1_000),
-        (GraphicBands::ThirdOctave, 4_000),
+        (GraphicBands::Octave, 150),
+        (GraphicBands::ThirdOctave, 250),
     ] {
-        idle_reports_are_honest_after(
+        idle_reports_are_honest_at(
             || moving::<f32>(ChannelMap::MONO, bands),
             shape(bands),
+            config,
             512,
             silent,
         );

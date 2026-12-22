@@ -11,7 +11,7 @@ use crate::common::{
 use std::f64::consts::{FRAC_1_SQRT_2, PI};
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_node::{Node, RenderConfig};
-use tutti_nodes_contract::{Instance, Shape, Source, Step};
+use tutti_nodes_contract::{Instance, Shape, Source, Step, render_honouring_idle};
 use tutti_nodes_filter::{
     Cut, CutAlignment, CutControls, CutDesign, EllipticTolerances, FilterType, LinkwitzRileyOrder,
     Order, PassbandRipple, StopbandAttenuation,
@@ -331,4 +331,26 @@ fn a_cutoff_above_the_highest_reads_as_the_highest_not_as_the_last_design_that_w
         1e-6,
         "gain at 10 kHz",
     );
+}
+
+#[test]
+fn a_cutoff_written_in_the_silence_reports_no_idle_while_the_filter_ramps() {
+    // A low-pass at 20 Hz rings for longer than the 2000 silent frames here, and one at 5 kHz for
+    // fewer than the 996 silent frames before the write. The cutoff is written at frame 1000, taken
+    // at the grid point 1008 and reached 16 frames later, at 1024: until then the dsp states no
+    // tail, so the block of frames 1020 to 1024 is the first that may report, the 256th of the 501.
+    let called = |write: bool| {
+        let (node, controls) = cut::<f64>(ChannelMap::MONO, FilterType::LowPass, lr(2), 20.0);
+        let instance = Instance::new(node).with_tweak_at(1_000, move || {
+            if write {
+                controls.cutoff.store(Hz::new(5_000.0));
+            }
+        });
+        let mut script = vec![Step::new(4, Source::Noise(0.5), Source::Silence)];
+        script.extend(vec![Step::new(4, Source::Silence, Source::Silence); 500]);
+        let rendered = render_honouring_idle(instance, SHAPE, RenderConfig::default(), &script);
+        script.len() - rendered.skipped
+    };
+    assert_eq!(called(false), 501, "the 20 Hz filter is still ringing");
+    assert_eq!(called(true), 256);
 }

@@ -117,17 +117,23 @@ pub(crate) fn idle_reports_are_honest<F: Float>(
 /// The idle reports of the node `make` builds are honest, and it is skipped in more than 100
 /// blocks of `idle_script` of blocks of `block` frames and `silent` silent blocks.
 pub(crate) fn idle_reports_are_honest_after<F: Float>(
-    mut make: impl FnMut() -> Instance<F>,
+    make: impl FnMut() -> Instance<F>,
     shape: Shape,
     block: usize,
     silent: usize,
 ) {
-    let summary = idle_is_honest(
-        &mut make,
-        shape,
-        RenderConfig::default(),
-        &idle_script(block, silent),
-    );
+    idle_reports_are_honest_at(make, shape, RenderConfig::default(), block, silent);
+}
+
+/// [`idle_reports_are_honest_after`] at `config`, whose largest block is at least `block`.
+pub(crate) fn idle_reports_are_honest_at<F: Float>(
+    mut make: impl FnMut() -> Instance<F>,
+    shape: Shape,
+    config: RenderConfig,
+    block: usize,
+    silent: usize,
+) {
+    let summary = idle_is_honest(&mut make, shape, config, &idle_script(block, silent));
     assert!(
         summary.skipped > 100,
         "skipped in {} blocks",
