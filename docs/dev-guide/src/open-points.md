@@ -55,11 +55,10 @@ a node; each is a change to the crate named.
   the dynamic equalizer's band-pass, and the nodes leave it at `Off` (the band-pass of the dynamic equalizer is the runner's
   own): a node control for a high-pass on the key would be a control of an enum's variant and an `Hz`, which `Control`
   does not carry.
-- **`Dynamics::process` takes its threshold as a slice per frame and nothing else per frame.** A node whose ratio or times
-  are driven at audio rate has no signal for them, so it reads them on a grid. A `DynamicsSignals` field for each, with the
-  same rule for a frame that is not finite, would let the compressor read them per frame too.
-- **The makeup ramp has one length.** `Dynamics` ramps the makeup over the `steps` it was built with, so a node cannot
-  change the ramp with the block or the control rate.
+- **The envelope filter and the dynamic equalizer take no per-frame signal.** Their runners have none, so their nodes read
+  their control inputs on the 16-frame grid where the other dynamics nodes add them at every frame.
+- **The multiband's splits have no signal.** `MultibandSignals` moves the bands' compressors alone, so a split's control input
+  is read on the grid and ramps as a written cell does.
 - **`Sos::svf` and `Series` take their section count as a const.** A cut filter of a chosen family and order, whose order is a
   value of the app, runs as `Series<_, 16>` (the sections of a Linkwitz-Riley filter of order 32), and the graphic equalizer
   as `Series<_, 31>`; a smaller design pads the series with the identity, which costs nothing past the sections it has.
@@ -119,8 +118,9 @@ a node; each is a change to the crate named.
   `EnvelopeFilter` answer `Tail::Unknown` while their coefficients move, and at arrival the figure of the new design, proven for
   that design's own response to its input. `Idle` starts its count again for a shorter figure, so the silence is counted against
   the new design, and keeps it for a longer one; neither is a bound on what the old design left in the state.
-- **The dynamics runners have no tail for a signal-driven threshold.** A threshold that follows a signal moves the knee in time, and
-  the tail reads the design at the aim.
+- **The dynamics runners have no tail under offsets.** After a call in which an offset moved a control they state
+  `Tail::Unknown`, because the offsets set the knee and the times frame by frame and no figure of the controls bounds them.
+  A node asks the tail after a call of offsets of zero, and then reads the controls' figure.
 - **`DiodeClipper`'s stiff-mode term is measured.** The tail of the clipper's stiff mode is read against a measured ring-out and
   has no bound.
 - **`NestedAllPass::tail` is rendered and measured.** The figure is read off a render of the structure and a measured bound, not

@@ -2,8 +2,10 @@
 //! and idle.
 
 use crate::support::{
-    BLOCK, amplitude, blocks, every_check, honest, idle_of, idle_script, near, played_unwired,
+    BLOCK, acts_from, amplitude, blocks, driven_between_silences, driven_is_the_same_at_every_cut,
+    every_check, honest, idle_of, idle_script, input_is_the_moved_cell, near, played_unwired,
     skipping_equals_running, sound_between_silences, widths_agree,
+    zero_and_nan_inputs_move_nothing,
 };
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_node::{Node, RenderConfig};
@@ -344,4 +346,92 @@ fn an_upward_compressor_that_lifts_silence_gives_the_bits_of_one_that_runs_the_s
     assert!(honest(make, OWN, &script) > 100);
     let skipped = skipping_equals_running(make, OWN, &script);
     assert!(skipped > 100, "{skipped} blocks skipped");
+}
+
+/// The level of a constant -50 dB, then of one of -30 dB, in blocks of `first` and `second`
+/// frames: the lift of the compressor over -40 dB comes in, then goes.
+fn lift_then_loud(first: usize, second: usize) -> Vec<Step> {
+    let step =
+        |frames, level| Step::new(frames, Source::Constant(amplitude(level)), Source::Silence);
+    vec![step(first, -50.0), step(second, -30.0)]
+}
+
+fn own<F: Float>() -> Instance<F> {
+    Instance::new(compressor::<F>(Key::Own).0)
+}
+
+#[test]
+fn an_upward_control_input_is_added_to_its_cell_once() {
+    let moved = |set: &dyn Fn(&UpwardControls)| {
+        let (node, controls) = compressor::<f64>(Key::Own);
+        set(&controls);
+        Instance::new(node)
+    };
+    // The lift comes in over the first block; it is still on its way at its end.
+    let rising = lift_then_loud(96, 0);
+    let falling = lift_then_loud(9_600, 96);
+    input_is_the_moved_cell(
+        own,
+        moved(&|c| c.threshold.store(Db::new(-38.0))),
+        OWN,
+        &rising[..1],
+        (0, 2.0),
+    );
+    input_is_the_moved_cell(
+        own,
+        moved(&|c| c.attack.store(Seconds::new(0.002))),
+        OWN,
+        &rising[..1],
+        (2, 1.0),
+    );
+    input_is_the_moved_cell(
+        own,
+        moved(&|c| c.release.store(Seconds::new(0.01))),
+        OWN,
+        &falling,
+        (3, 1.0),
+    );
+    input_is_the_moved_cell(
+        own,
+        moved(&|c| c.makeup.store(Db::new(6.0))),
+        OWN,
+        &rising[..1],
+        (4, 6.0),
+    );
+}
+
+#[test]
+fn an_upward_control_input_acts_at_the_frame_it_moves() {
+    // Each input steps by 1 at a frame inside a stretch of the grid, while what it moves is under
+    // way: the lift coming in until frame 9600, and going from there.
+    let script = lift_then_loud(9_600, 960);
+    for (control, at) in [(0, 101), (2, 101), (3, 9_621), (4, 101)] {
+        assert_eq!(
+            acts_from(own::<f64>, OWN, &script, control, Source::Step(at as u64)),
+            Some(at),
+            "input {control}"
+        );
+    }
+}
+
+#[test]
+fn zero_and_non_finite_upward_inputs_move_nothing() {
+    zero_and_nan_inputs_move_nothing(own::<f32>, OWN, Source::Noise(0.5));
+}
+
+#[test]
+fn a_driven_upward_node_is_the_same_bits_whatever_the_blocks_are_cut_at() {
+    driven_is_the_same_at_every_cut(own::<f64>, OWN);
+    driven_is_the_same_at_every_cut(
+        || Instance::new(expander::<f32>(Key::SideChain).0),
+        SIDE_CHAIN,
+    );
+}
+
+#[test]
+fn a_driven_upward_compressor_is_skipped_once_it_is_at_rest_again() {
+    // The curve lifts silence, so the node reports by the runner's exact rest, after calls whose
+    // offsets moved its controls.
+    let script = driven_between_silences(OWN, 150);
+    assert!(skipping_equals_running(own::<f64>, OWN, &script) > 0);
 }

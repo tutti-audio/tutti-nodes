@@ -7,7 +7,7 @@ use tutti_dsp_dynamics::{
     ChannelWeights, Leveller as Runner, LevellerControls as RunnerControls, LevellerSignals,
     MAX_THRESHOLD, channel_weights, clamped_ballistics,
 };
-use tutti_dsp_interpolation::{Modulation, Offset};
+use tutti_dsp_interpolation::Offset;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
@@ -16,15 +16,15 @@ use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Db, Seconds, Tail};
 
-/// The frames between two reads of the controls: they are aimed at every frame that is a multiple
-/// of it.
+/// The frames between two reads of the cells, at every frame that is a multiple of it.
 const GRID: usize = 16;
 
 /// The cells an app writes to move a [`Leveller`]; clones share the cells.
 ///
-/// Each control is read where the node's control input has moved it, and kept inside its range:
-/// the target and the gate from `-MAX_THRESHOLD` to `MAX_THRESHOLD` of the dsp (400 dB), the boost
-/// and the cut from 0 to the dsp's `LevellerControls::MAX_RANGE` (60 dB) and the times from zero up.
+/// Each cell is kept inside its range: the target and the gate from `-MAX_THRESHOLD` to
+/// `MAX_THRESHOLD` of the dsp (400 dB), the boost and the cut from 0 to the dsp's
+/// `LevellerControls::MAX_RANGE` (60 dB) and the times from zero up.
+/// What a control input adds at a frame is bounded by the dsp's domain and not by the cell's range.
 #[derive(Clone, Debug)]
 pub struct LevellerControls {
     /// The short-term loudness, in LKFS, the output is moved to. A control input adds dB.
@@ -87,9 +87,13 @@ impl core::error::Error for WeightCount {}
 ///
 /// # Controls
 ///
-/// Every control is aimed at every frame that is a multiple of 16 counted from frame 0 of the
-/// graph's outputs, so the output does not depend on where the blocks were cut. The design is made
-/// again only when a value moved.
+/// The six controls take their control inputs at every frame (`LevellerSignals`), so an input at
+/// audio rate acts per frame. The cells are read at every frame that is a multiple of 16 counted from
+/// frame 0 of the graph's outputs, and on the first frame after a skip, so the output does not depend
+/// on where the blocks were cut. The design is made again only when a value moved.
+/// A control input is never ramped: it is added to the control at every frame by the dsp runner,
+/// which keeps the sum in its own domain, not in the range of the cell. A frame that is not finite
+/// moves nothing.
 ///
 /// # Latency, tail and idle
 ///
@@ -240,7 +244,6 @@ impl<F: Float> Node<F> for Leveller<F> {
         let processor = LevellerProcessor {
             leveller,
             aimed: Aimed::new(aimed),
-            zeros: vec![F::ZERO; config.max_block().get()],
             idle: Idle::new(Tail::Unknown),
             signal,
             target,
@@ -258,8 +261,6 @@ impl<F: Float> Node<F> for Leveller<F> {
 struct LevellerProcessor<F: Float> {
     leveller: Runner<F>,
     aimed: Aimed<6>,
-    /// The offsets of the controls no input moves: zeros, a block long.
-    zeros: Vec<F>,
     idle: Idle,
     signal: AudioInput,
     target: Control<Db>,
@@ -275,6 +276,7 @@ impl<F: Float> Processor<F> for LevellerProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
         self.leveller.advance(self.idle.skipped(first, frames));
+        let resumed = self.idle.resumed();
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -289,32 +291,29 @@ impl<F: Float> Processor<F> for LevellerProcessor<F> {
             let mut output = outputs.get_mut(self.out);
             for cell in Grid::new(GRID).cells(first, frames) {
                 let start = cell.range.start;
-                if cell.on_grid {
+                if cell.on_grid || (resumed && start == 0) {
                     let values = [
-                        self.target.at(&inputs, start),
-                        self.max_boost.at(&inputs, start),
-                        self.max_cut.at(&inputs, start),
-                        self.gate.at(&inputs, start),
-                        self.attack.at(&inputs, start),
-                        self.release.at(&inputs, start),
+                        self.target.value(),
+                        self.max_boost.value(),
+                        self.max_cut.value(),
+                        self.gate.value(),
+                        self.attack.value(),
+                        self.release.value(),
                     ];
                     if self.aimed.moved(values) {
                         self.leveller.retarget_clamped(&aim(values));
                     }
                 }
-                let still = Modulation {
-                    law: Offset::Linear,
-                    frames: &self.zeros[cell.range.clone()],
-                };
+                let range = cell.range;
                 let signals = LevellerSignals {
-                    target: still,
-                    max_boost: still,
-                    max_cut: still,
-                    gate: still,
-                    attack: still,
-                    release: still,
+                    target: self.target.modulation(&inputs, range.clone()),
+                    max_boost: self.max_boost.modulation(&inputs, range.clone()),
+                    max_cut: self.max_cut.modulation(&inputs, range.clone()),
+                    gate: self.gate.modulation(&inputs, range.clone()),
+                    attack: self.attack.modulation(&inputs, range.clone()),
+                    release: self.release.modulation(&inputs, range.clone()),
                 };
-                run_range(&signal, &mut output, cell.range, |block| {
+                run_range(&signal, &mut output, range, |block| {
                     self.leveller.process(signals, block)
                 });
             }

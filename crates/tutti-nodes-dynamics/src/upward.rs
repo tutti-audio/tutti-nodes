@@ -7,7 +7,7 @@ use tutti_dsp_dynamics::{
     Dynamics, DynamicsControls, DynamicsSignals, GAIN_RAMP, GainCurve, MAX_MAKEUP, MAX_RANGE,
     MAX_THRESHOLD, UpwardCompressorCurve, UpwardExpanderCurve, clamped_ballistics,
 };
-use tutti_dsp_interpolation::{Modulation, Offset};
+use tutti_dsp_interpolation::Offset;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
@@ -16,21 +16,22 @@ use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{CompressionRatio, Db, Seconds, Tail};
 
-/// The frames between two reads of the controls other than the threshold: they are aimed at every
-/// frame that is a multiple of it.
+/// The frames between two reads of the cells and the control inputs of the ratio and the range, at
+/// every frame that is a multiple of it.
 const GRID: usize = 16;
 
 /// The cells an app writes to move an [`UpwardCompressor`] or an [`UpwardExpander`]; clones share
 /// the cells.
 ///
-/// Each control is read where the node's control input has moved it, and kept inside its range:
-/// the threshold from the level of silence (`Db::FLOOR`, -144 dB) up to the dsp's
-/// `MAX_THRESHOLD`, the ratio from 1 up, the times from zero up, the makeup within the dsp's
-/// `MAX_MAKEUP` either way and the range from 0 up to the dsp's `MAX_RANGE`.
+/// Each cell is kept inside its range: the threshold from the level of silence (`Db::FLOOR`,
+/// -144 dB) up to the dsp's `MAX_THRESHOLD`, the ratio from 1 up, the times from zero up, the makeup
+/// within the dsp's `MAX_MAKEUP` either way and the range from 0 up to the dsp's `MAX_RANGE`, these
+/// last two with their control inputs where they are read on the grid (the ratio and the range). What
+/// the other control inputs add is bounded by the dsp's domain and not by these ranges.
 #[derive(Clone, Debug)]
 pub struct UpwardControls {
     /// The level the curve acts from, in dB: an upward compressor lifts the levels under it, an
-    /// upward expander the levels over it. A control input adds dB, at every frame.
+    /// upward expander the levels over it. A control input adds dB.
     pub threshold: Param<Db>,
     /// The ratio, 1 (none) and up. A control input moves it in octaves: +1 doubles it.
     pub ratio: Param<CompressionRatio>,
@@ -149,7 +150,6 @@ impl Cells {
         ports.set_latency(dynamics.latency());
         let processor = UpwardProcessor {
             dynamics,
-            zeros: vec![F::ZERO; config.max_block().get()],
             aimed: Aimed::new(aimed),
             idle: Idle::new(Tail::Unknown),
             signal,
@@ -198,12 +198,15 @@ fn aim<C: Lift>(values: [f64; 6]) -> DynamicsControls<C> {
 ///
 /// # Controls
 ///
-/// A threshold control input is added to the threshold at every frame (`DynamicsSignals`), so it
-/// moves it per frame at audio rate. The cells, and the other control inputs, are read at every
-/// frame that is a multiple of 16 counted from frame 0 of the graph's outputs, and on the first
-/// frame after a skip, so the output does not depend on where the blocks were cut; the makeup ramps
-/// to a new value over 5 ms. The design is made again only when a value it is made from moved. The
-/// key is not filtered.
+/// The threshold, the makeup and the times take their control inputs at every frame
+/// (`DynamicsSignals`), so an input at audio rate acts per frame. The cells, and the control inputs of
+/// the ratio and the range, are read at every frame that is a multiple of 16 counted from frame 0 of
+/// the graph's outputs, and on the first frame after a skip, so the output does not depend on where
+/// the blocks were cut; the makeup cell ramps to a new value over 5 ms. The design is made again only
+/// when a value it is made from moved. The key is not filtered.
+/// A control input is never ramped: it is added to the control at every frame by the dsp runner,
+/// which keeps the sum in its own domain, not in the range of the cell. A frame that is not finite
+/// moves nothing.
 ///
 /// # Latency, tail and idle
 ///
@@ -319,8 +322,6 @@ impl<F: Float> Node<F> for UpwardExpander<F> {
 struct UpwardProcessor<F: Float, C: Lift> {
     dynamics: Dynamics<F, C>,
     aimed: Aimed<6>,
-    /// The offsets of the controls no input moves: zeros, a block long.
-    zeros: Vec<F>,
     idle: Idle,
     signal: AudioInput,
     key: Option<AudioInput>,
@@ -357,9 +358,9 @@ impl<F: Float, C: Lift> Processor<F> for UpwardProcessor<F, C> {
                     let values = [
                         self.threshold.value(),
                         self.ratio.at(&inputs, start),
-                        self.attack.at(&inputs, start),
-                        self.release.at(&inputs, start),
-                        self.makeup.at(&inputs, start),
+                        self.attack.value(),
+                        self.release.value(),
+                        self.makeup.value(),
                         self.range.at(&inputs, start),
                     ];
                     if self.aimed.moved(values) {
@@ -371,15 +372,11 @@ impl<F: Float, C: Lift> Processor<F> for UpwardProcessor<F, C> {
                     }
                 }
                 let range = cell.range;
-                let still = Modulation {
-                    law: Offset::Linear,
-                    frames: &self.zeros[range.clone()],
-                };
                 let signals = DynamicsSignals {
                     threshold: self.threshold.modulation(&inputs, range.clone()),
-                    makeup: still,
-                    attack: still,
-                    release: still,
+                    makeup: self.makeup.modulation(&inputs, range.clone()),
+                    attack: self.attack.modulation(&inputs, range.clone()),
+                    release: self.release.modulation(&inputs, range.clone()),
                 };
                 run_range(&signal, &mut output, range.clone(), |block| {
                     let key = match self.key {

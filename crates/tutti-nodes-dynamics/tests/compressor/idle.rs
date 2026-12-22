@@ -131,3 +131,20 @@ fn a_makeup_written_while_the_compressor_is_skipped_is_heard_in_full_from_the_fi
     let summary = idle_is_honest(make, OWN, RenderConfig::default(), &script);
     assert!(summary.skipped > 20, "{} blocks skipped", summary.skipped);
 }
+
+#[test]
+fn a_driven_compressor_is_skipped_once_its_gain_has_eased_back_and_its_reports_are_honest() {
+    // The control inputs are driven in the loud blocks alone. The silences outlast the release of
+    // 100 ms, so the node is skipped in them.
+    let step = |signal, control| Step::new(BLOCK, signal, control);
+    let loud = vec![step(Source::Noise(0.5), Source::Noise(0.3)); 8];
+    let quiet = vec![step(Source::Silence, Source::Silence); 1_200];
+    let script = [&loud[..], &quiet, &loud, &quiet, &loud].concat();
+    let summary = idle_is_honest(
+        || Instance::new(compressor::<f64>(Key::Own).0),
+        OWN,
+        RenderConfig::default(),
+        &script,
+    );
+    assert!(summary.skipped > 200, "{} blocks skipped", summary.skipped);
+}

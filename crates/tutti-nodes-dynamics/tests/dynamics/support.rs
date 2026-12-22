@@ -157,3 +157,140 @@ pub(crate) fn skipping_equals_running<F: Float>(
     }
     skipped.skipped
 }
+
+/// `script` with `source` on control input `control` in every block.
+pub(crate) fn with_input(script: &[Step], control: usize, source: Source) -> Vec<Step> {
+    script
+        .iter()
+        .map(|step| step.with_control(control, source))
+        .collect()
+}
+
+/// The first frame of `make`'s node whose bits differ between `script` with control input
+/// `control` silent and with `source` on it. Mono nodes only: a sample is a frame.
+pub(crate) fn acts_from<F: Float>(
+    mut make: impl FnMut() -> Instance<F>,
+    shape: Shape,
+    script: &[Step],
+    control: usize,
+    source: Source,
+) -> Option<usize> {
+    let script = in_blocks(script);
+    let plain = bits(&tutti_nodes_contract::played(make(), shape, &script));
+    let driven = with_input(&script, control, source);
+    let driven = bits(&tutti_nodes_contract::played(make(), shape, &driven));
+    plain.iter().zip(&driven).position(|(a, b)| a != b)
+}
+
+/// A constant `offset` on control input `control` of `plain`'s node gives the last sample of
+/// `moved`'s, the same node with that control's cell at the moved value, so the offset is added
+/// once; and it is not the last sample of `plain`'s node with nothing on the input.
+pub(crate) fn input_is_the_moved_cell(
+    mut plain: impl FnMut() -> Instance<f64>,
+    moved: Instance<f64>,
+    shape: Shape,
+    script: &[Step],
+    (control, offset): (usize, f64),
+) {
+    let script = &in_blocks(script)[..];
+    let last = |instance, script: &[Step]| {
+        *tutti_nodes_contract::played(instance, shape, script)
+            .last()
+            .unwrap()
+    };
+    let driven = last(
+        plain(),
+        &with_input(script, control, Source::Constant(offset)),
+    );
+    let moved = last(moved, script);
+    near(
+        driven,
+        moved,
+        1e-9 * moved.abs(),
+        &format!("input {control}"),
+    );
+    let undriven = last(plain(), script);
+    assert!(
+        (driven - undriven).abs() > 1e-6 * undriven.abs(),
+        "input {control} moves nothing: {driven} and {undriven}"
+    );
+}
+
+/// Zeros, NaN and the infinities on every control input give the bits of the cells alone.
+pub(crate) fn zero_and_nan_inputs_move_nothing<F: Float>(
+    mut make: impl FnMut() -> Instance<F>,
+    shape: Shape,
+    signal: Source,
+) {
+    let mut play = |source| {
+        let step = Step::new(512, signal, source);
+        bits(&tutti_nodes_contract::played(
+            make(),
+            shape,
+            &blocks(16, step),
+        ))
+    };
+    let want = play(Source::Silence);
+    for source in [
+        Source::Constant(0.0),
+        Source::Constant(f64::NAN),
+        Source::Constant(f64::INFINITY),
+        Source::Constant(f64::NEG_INFINITY),
+    ] {
+        assert_eq!(play(source), want, "{source:?}");
+    }
+}
+
+/// Noise on the signals and on every control input gives the same bits in blocks of 1, 17, 64 and
+/// 512 frames.
+pub(crate) fn driven_is_the_same_at_every_cut<F: Float>(
+    mut make: impl FnMut() -> Instance<F>,
+    shape: Shape,
+) {
+    // 17 times 512 frames.
+    const FRAMES: usize = 8_704;
+    let mut play = |block| {
+        let mut step = Step::new(block, Source::Noise(0.5), Source::Noise(0.3));
+        for index in 0..shape.signals {
+            step = step.with_signal(index, Source::Noise(0.5));
+        }
+        bits(&tutti_nodes_contract::played(
+            make(),
+            shape,
+            &blocks(FRAMES / block, step),
+        ))
+    };
+    let whole = play(512);
+    for block in [1, 17, 64] {
+        assert_eq!(play(block), whole, "blocks of {block} frames");
+    }
+}
+
+/// `script` with no block longer than 512 frames, the longest the default configuration takes.
+pub(crate) fn in_blocks(script: &[Step]) -> Vec<Step> {
+    let mut cut = Vec::new();
+    for &step in script {
+        let mut left = step.frames;
+        while left > 0 {
+            let frames = left.min(512);
+            cut.push(Step { frames, ..step });
+            left -= frames;
+        }
+    }
+    cut
+}
+
+/// Calls with noise on every control input, then `silent` blocks of silence on every input, twice,
+/// then driven sound again.
+pub(crate) fn driven_between_silences(shape: Shape, silent: usize) -> Vec<Step> {
+    let step = |signal, control| {
+        let mut step = Step::new(BLOCK, signal, control);
+        for index in 0..shape.signals {
+            step = step.with_signal(index, signal);
+        }
+        step
+    };
+    let loud = blocks(8, step(Source::Noise(0.5), Source::Noise(0.3)));
+    let quiet = blocks(silent, step(Source::Silence, Source::Silence));
+    [&loud[..], &quiet, &loud, &quiet, &loud].concat()
+}

@@ -40,8 +40,8 @@ assert_eq!(declaration.audio_inputs().len(), 7);
 # Ok::<(), tutti_graph_node::PrepareError>(())
 ```
 
-A threshold or ceiling control input is added to its control at every frame, and the cells and the other controls are read every 16
-frames from frame 0 of the graph's outputs, so the output is the same bits whatever the renderer's block length. A node reports
+The control inputs of the levels, times, ranges and amounts are added to their controls at every frame (the dynamic equalizer's and
+the envelope filter's are not), and the cells, ratios and splits are read every 16 frames from frame 0 of the graph's outputs, so the output is the same bits whatever the renderer's block length. A node reports
 idle once its inputs have been silent for the runner's tail (`tail(Idle::FLOOR)`) and clears the runner's state in that call, except
 where a gain rests away from 0 dB (the upward nodes that lift silence, a gate that opens on silence or rests part open, an upward
 band that lifts it and a leveller whose gain is cut): those report once the runner says it is at rest (`is_at_rest`) and keep their

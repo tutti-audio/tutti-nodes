@@ -377,3 +377,17 @@ The owner approved four changes to how nodes publish and take values. Each is re
 - **The generators are not anchored.** An oscillator's phase counts the frames it has sounded and a noise or chaos stream starts
   at prepare. They never report idle and use no `Idle`, so they are exempt from the contract's `first_call_equals_silence_before`,
   and their tests pin that they fail it.
+
+## 2026-12-22: the round that moved the dsp pin to 23fb9b7
+
+- **The network and the plate are moved on by every frame they were skipped for.** `FdnReverb::advance` and
+  `PlateReverb::advance` are constant time and give the bits of running the silence at any count, so the nodes pass the count
+  as it is. A bound in the node was rejected: it worked around a loop in the dsp, and past it the phase of the modulation was
+  not the graph's.
+- **The dynamics control inputs are per frame.** The threshold, makeup and times of the compressor, the upward nodes and each
+  multiband band, the gate's and the expander's but the ratio, the limiter's, the brickwall's, the leveller's and the transient
+  shaper's are the runners' offsets. The grid aims the cells alone, so a written cell is heard from the next multiple of 16
+  and an input is added once. What an input adds is bounded by the dsp's domain and not by the cell's range.
+- **The ratios, the upward range and the splits stay on the grid.** Their runners take no signal for them.
+- **The makeup cell ramps over the one length the runner is built with.** No node needs another, so none calls
+  `retarget_clamped_in`.

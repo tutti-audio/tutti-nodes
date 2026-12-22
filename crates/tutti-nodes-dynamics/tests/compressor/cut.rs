@@ -1,27 +1,27 @@
-//! The same stream gives the same bits however the blocks are cut: the controls are aimed at
-//! frames of the stream and the threshold is read at every frame.
+//! The same stream gives the same bits however the blocks are cut: the cells are read at frames of
+//! the stream and the control inputs at every frame.
 
 use crate::support::{OWN, SIDE_CHAIN, bits, compressor, samples};
 use tutti_nodes_contract::{Source, Step};
 use tutti_nodes_dynamics::Key;
 
-/// 6400 frames of noise on the signal (and on the key) and on every control input, in blocks of
-/// `block` frames, which divides 6400.
+/// 8704 frames of noise on the signal (and on the key) and on every control input, in blocks of
+/// `block` frames, which divides 8704.
 fn play(key: Key, block: usize) -> Vec<u64> {
     let shape = if key == Key::Own { OWN } else { SIDE_CHAIN };
     let step = Step::new(block, Source::Noise(0.5), Source::Noise(0.3));
     bits(&samples(
         compressor::<f64>(key).0,
         shape,
-        &vec![step; 6_400 / block],
+        &vec![step; 8_704 / block],
     ))
 }
 
 #[test]
 fn a_modulated_compressor_is_the_same_bits_whatever_the_blocks_are_cut_at() {
     for key in [Key::Own, Key::SideChain] {
-        let whole = play(key, 128);
-        for block in [64, 100, 160, 320] {
+        let whole = play(key, 512);
+        for block in [1, 17, 64] {
             assert_eq!(whole, play(key, block), "{key:?}, blocks of {block} frames");
         }
     }

@@ -5,7 +5,7 @@ use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_dynamics::{
     Limiter as Runner, LimiterControls as RunnerControls, LimiterSignals, Lookahead,
 };
-use tutti_dsp_interpolation::{Modulation, Offset};
+use tutti_dsp_interpolation::Offset;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
@@ -14,8 +14,7 @@ use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Db, Seconds, Tail};
 
-/// The frames between two reads of the release: it is aimed at every frame that is a multiple of
-/// it.
+/// The frames between two reads of the cells, at every frame that is a multiple of it.
 const GRID: usize = 16;
 
 /// The widest level, in dB either way, the dsp limiter takes a driven threshold or ceiling to.
@@ -36,16 +35,16 @@ pub enum Detection {
 
 /// The cells an app writes to move a [`Limiter`]; clones share the cells.
 ///
-/// Each control is read where the node's control input has moved it, and kept inside its range:
-/// the threshold and the ceiling within 300 dB either way, the release from the dsp limiter's
-/// `MIN_RELEASE` (1 ms) up.
+/// Each cell is kept inside its range: the threshold and the ceiling within 300 dB either way, the
+/// release from the dsp limiter's `MIN_RELEASE` (1 ms) up.
+/// What a control input adds at a frame is bounded by the dsp's domain and not by the cell's range.
 #[derive(Clone, Debug)]
 pub struct LimiterControls {
     /// The level above which the gain falls, in dB; a signal under it is moved by the drive,
-    /// `ceiling - threshold`. A control input adds dB, at every frame.
+    /// `ceiling - threshold`. A control input adds dB.
     pub threshold: Param<Db>,
     /// The level a peak is limited to, in dB: the output never exceeds it. A control input adds
-    /// dB, at every frame.
+    /// dB.
     pub ceiling: Param<Db>,
     /// The time constant of the gain recovering after a peak. A control input moves it in octaves.
     pub release: Param<Seconds>,
@@ -74,10 +73,13 @@ pub struct LimiterControls {
 ///
 /// # Controls
 ///
-/// A threshold or ceiling control input is added to the level at every frame (`LimiterSignals`), so
-/// it moves it per frame at audio rate. The cells, and the release's control input, are read at
-/// every frame that is a multiple of 16 counted from frame 0 of the graph's outputs, and on the
-/// first frame after a skip, so the output does not depend on where the blocks were cut.
+/// The three controls take their control inputs at every frame (`LimiterSignals`), so an input at
+/// audio rate acts per frame, on the frame that enters the detector, the latency before it plays. The
+/// cells are read at every frame that is a multiple of 16 counted from frame 0 of the graph's outputs,
+/// and on the first frame after a skip, so the output does not depend on where the blocks were cut.
+/// A control input is never ramped: it is added to the control at every frame by the dsp runner,
+/// which keeps the sum in its own domain, not in the range of the cell. A frame that is not finite
+/// moves nothing.
 ///
 /// # Latency, tail and idle
 ///
@@ -190,7 +192,6 @@ impl<F: Float> Node<F> for Limiter<F> {
         ports.set_latency(limiter.latency());
         let processor = LimiterProcessor {
             limiter,
-            zeros: vec![F::ZERO; config.max_block().get()],
             aimed: Aimed::new(aimed),
             idle: Idle::new(Tail::Unknown),
             signal,
@@ -206,8 +207,6 @@ impl<F: Float> Node<F> for Limiter<F> {
 struct LimiterProcessor<F: Float> {
     limiter: Runner<F>,
     aimed: Aimed<3>,
-    /// The offsets of the controls no input moves: zeros, a block long.
-    zeros: Vec<F>,
     idle: Idle,
     signal: AudioInput,
     threshold: Control<Db>,
@@ -235,7 +234,7 @@ impl<F: Float> Processor<F> for LimiterProcessor<F> {
                     let values = [
                         self.threshold.value(),
                         self.ceiling.value(),
-                        self.release.at(&inputs, start),
+                        self.release.value(),
                     ];
                     if self.aimed.moved(values) {
                         self.limiter.retarget_clamped(&aim(values));
@@ -245,10 +244,7 @@ impl<F: Float> Processor<F> for LimiterProcessor<F> {
                 let signals = LimiterSignals {
                     threshold: self.threshold.modulation(&inputs, range.clone()),
                     ceiling: self.ceiling.modulation(&inputs, range.clone()),
-                    release: Modulation {
-                        law: Offset::Linear,
-                        frames: &self.zeros[range.clone()],
-                    },
+                    release: self.release.modulation(&inputs, range.clone()),
                 };
                 run_range(&signal, &mut output, range, |block| {
                     self.limiter.process(signals, block)

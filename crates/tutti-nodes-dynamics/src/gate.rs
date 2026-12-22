@@ -7,7 +7,7 @@ use tutti_dsp_dynamics::{
     GAIN_RAMP, Gate as Runner, GateControls as RunnerControls, GateSignals, MAX_RANGE,
     MAX_THRESHOLD, clamped_ballistics,
 };
-use tutti_dsp_interpolation::{Modulation, Offset};
+use tutti_dsp_interpolation::Offset;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
@@ -16,20 +16,19 @@ use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{CompressionRatio, Db, Seconds, Tail};
 
-/// The frames between two reads of the controls other than the threshold: they are aimed at every
-/// frame that is a multiple of it.
+/// The frames between two reads of the cells and the ratio's control input, at every frame that is a
+/// multiple of it.
 const GRID: usize = 16;
 
 /// The cells an app writes to move a [`Gate`]; clones share the cells.
 ///
-/// Each control is read where the node's control input has moved it, and kept inside its range:
-/// the threshold from the level of silence (`Db::FLOOR`, -144 dB) up to the dsp's
-/// `MAX_THRESHOLD`, the times and the hold from zero up, the range from the dsp's `MAX_RANGE`
-/// below zero up to 0 dB.
+/// Each cell is kept inside its range: the threshold from the level of silence (`Db::FLOOR`,
+/// -144 dB) up to the dsp's `MAX_THRESHOLD`, the times and the hold from zero up, the range from the
+/// dsp's `MAX_RANGE` below zero up to 0 dB.
+/// What a control input adds at a frame is bounded by the dsp's domain and not by the cell's range.
 #[derive(Clone, Debug)]
 pub struct GateControls {
-    /// The key level at or above which the gate opens, in dB. A control input adds dB, at every
-    /// frame.
+    /// The key level at or above which the gate opens, in dB. A control input adds dB.
     pub threshold: Param<Db>,
     /// The time constant of the gate opening. A control input moves it in octaves.
     pub attack: Param<Seconds>,
@@ -48,7 +47,7 @@ pub struct GateControls {
 #[derive(Clone, Debug)]
 pub struct ExpanderControls {
     /// The key level under which the expander turns the signal down, in dB. A control input adds
-    /// dB, at every frame.
+    /// dB.
     pub threshold: Param<Db>,
     /// The ratio, 1 (none) and up: the gain falls `ratio - 1` dB for each dB the key is under the
     /// threshold, down to the range. A control input moves it in octaves.
@@ -135,7 +134,6 @@ impl Cells {
         ports.set_latency(gate.latency());
         let processor = GateProcessor {
             gate,
-            zeros: vec![F::ZERO; config.max_block().get()],
             aimed: Aimed::new(aimed),
             idle: Idle::new(Tail::Unknown),
             signal,
@@ -187,12 +185,15 @@ fn aim(values: [f64; 6], expands: bool) -> RunnerControls {
 ///
 /// # Controls
 ///
-/// A threshold control input is added to the threshold at every frame (`GateSignals`), so it moves
-/// it per frame at audio rate. The cells, and the other control inputs, are read at every frame
-/// that is a multiple of 16 counted from frame 0 of the graph's outputs, and on the first frame
-/// after a skip, so the output does not depend on where the blocks were cut; the range ramps to a
-/// new value over 5 ms. The design is made again only when a value it is made from moved. The key
-/// is not filtered.
+/// The threshold, the times, the hold and the range take their control inputs at every frame
+/// (`GateSignals`), so an input at audio rate acts per frame; the hold of a frame is the one an open
+/// frame starts. The cells, and the expander's ratio control input, are read at every frame that is a
+/// multiple of 16 counted from frame 0 of the graph's outputs, and on the first frame after a skip, so
+/// the output does not depend on where the blocks were cut; the range cell ramps to a new value over
+/// 5 ms. The design is made again only when a value it is made from moved. The key is not filtered.
+/// A control input is never ramped: it is added to the control at every frame by the dsp runner,
+/// which keeps the sum in its own domain, not in the range of the cell. A frame that is not finite
+/// moves nothing.
 ///
 /// # Latency, tail and idle
 ///
@@ -337,8 +338,6 @@ impl<F: Float> Node<F> for Expander<F> {
 struct GateProcessor<F: Float> {
     gate: Runner<F>,
     aimed: Aimed<6>,
-    /// The offsets of the controls no input moves: zeros, a block long.
-    zeros: Vec<F>,
     idle: Idle,
     signal: AudioInput,
     key: Option<AudioInput>,
@@ -375,10 +374,10 @@ impl<F: Float> Processor<F> for GateProcessor<F> {
                     let values = [
                         self.threshold.value(),
                         self.ratio.as_ref().map_or(0.0, |c| c.at(&inputs, start)),
-                        self.attack.at(&inputs, start),
-                        self.release.at(&inputs, start),
-                        self.hold.at(&inputs, start),
-                        self.range.at(&inputs, start),
+                        self.attack.value(),
+                        self.release.value(),
+                        self.hold.value(),
+                        self.range.value(),
                     ];
                     if self.aimed.moved(values) {
                         self.gate
@@ -389,16 +388,12 @@ impl<F: Float> Processor<F> for GateProcessor<F> {
                     }
                 }
                 let range = cell.range;
-                let still = Modulation {
-                    law: Offset::Linear,
-                    frames: &self.zeros[range.clone()],
-                };
                 let signals = GateSignals {
                     threshold: self.threshold.modulation(&inputs, range.clone()),
-                    attack: still,
-                    release: still,
-                    hold: still,
-                    range: still,
+                    attack: self.attack.modulation(&inputs, range.clone()),
+                    release: self.release.modulation(&inputs, range.clone()),
+                    hold: self.hold.modulation(&inputs, range.clone()),
+                    range: self.range.modulation(&inputs, range.clone()),
                 };
                 run_range(&signal, &mut output, range.clone(), |block| {
                     let key = match self.key {

@@ -2,8 +2,10 @@
 //! inputs and idle.
 
 use crate::support::{
-    BLOCK, amplitude, blocks, db, every_check, honest, idle_of, idle_script, near, played,
-    widths_agree,
+    BLOCK, acts_from, amplitude, blocks, db, driven_between_silences,
+    driven_is_the_same_at_every_cut, every_check, honest, idle_of, idle_script,
+    input_is_the_moved_cell, near, played, widths_agree, with_input,
+    zero_and_nan_inputs_move_nothing,
 };
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_node::{Node, RenderConfig};
@@ -272,4 +274,73 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
         &idle_script(1, 100, 0.5),
     );
     assert!(skipped > 80, "{skipped} blocks skipped");
+}
+
+fn lifting<F: Float>() -> Instance<F> {
+    Instance::new(shaper::<F>(6.0, 6.0).0)
+}
+
+/// A constant 1 for 480 frames, then 0.1: an onset, then a decay.
+fn onset_then_decay() -> Vec<Step> {
+    vec![
+        Step::new(480, Source::Constant(1.0), Source::Silence),
+        Step::new(480, Source::Constant(0.1), Source::Silence),
+    ]
+}
+
+#[test]
+fn an_amount_input_scales_the_gain_from_the_frame_it_moves() {
+    // The gain in dB is the amount times a figure of the envelopes alone, so an input of 1 dB on an
+    // amount of 6 dB takes the gain to 7/6 of itself in dB, from the frame it steps at: the attack
+    // on the onset and the sustain on the decay.
+    let script = onset_then_decay();
+    let plain = tutti_nodes_contract::played(lifting::<f64>(), SHAPE, &script);
+    for (control, at, level) in [(0, 101, 1.0), (1, 701, 0.1)] {
+        let driven = with_input(&script, control, Source::Step(at as u64));
+        let driven = tutti_nodes_contract::played(lifting::<f64>(), SHAPE, &driven);
+        near(driven[at - 1], plain[at - 1], 0.0, "the frame before");
+        for n in [at, at + 100] {
+            let want = db(plain[n] / level) * 7.0 / 6.0;
+            near(db(driven[n] / level), want, 1e-9, &format!("frame {n}"));
+        }
+    }
+}
+
+#[test]
+fn an_amount_input_is_added_to_its_cell_once() {
+    let script = onset_then_decay();
+    input_is_the_moved_cell(
+        lifting,
+        Instance::new(shaper::<f64>(8.0, 6.0).0),
+        SHAPE,
+        &script[..1],
+        (0, 2.0),
+    );
+    input_is_the_moved_cell(
+        lifting,
+        Instance::new(shaper::<f64>(6.0, 3.0).0),
+        SHAPE,
+        &script,
+        (1, -3.0),
+    );
+    assert_eq!(
+        acts_from(lifting::<f64>, SHAPE, &script, 0, Source::Step(101)),
+        Some(101),
+    );
+}
+
+#[test]
+fn zero_and_non_finite_amount_inputs_move_nothing() {
+    zero_and_nan_inputs_move_nothing(lifting::<f32>, SHAPE, Source::Noise(0.5));
+}
+
+#[test]
+fn a_driven_shaper_is_the_same_bits_whatever_the_blocks_are_cut_at() {
+    driven_is_the_same_at_every_cut(lifting::<f64>, SHAPE);
+}
+
+#[test]
+fn a_driven_shaper_is_skipped_once_its_envelopes_have_fallen_and_its_reports_are_honest() {
+    let script = driven_between_silences(SHAPE, 500);
+    assert!(honest(lifting::<f64>, SHAPE, &script) > 0);
 }

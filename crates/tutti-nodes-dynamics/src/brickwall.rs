@@ -14,17 +14,17 @@ use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::Db;
 
-/// The frames between two reads of the cell: it is aimed at every frame that is a multiple of it.
+/// The frames between two reads of the cell, at every frame that is a multiple of it.
 const GRID: usize = 16;
 
 /// The cell an app writes to move a [`Brickwall`]; clones share the cell.
 ///
-/// The ceiling is read where the node's control input has moved it, and kept from the level of
-/// silence (`Db::FLOOR`, -144 dB) up to the dsp's `MAX_THRESHOLD`.
+/// The cell is kept from the level of silence (`Db::FLOOR`, -144 dB) up to the dsp's
+/// `MAX_THRESHOLD`.
+/// What a control input adds at a frame is bounded by the dsp's domain and not by the cell's range.
 #[derive(Clone, Debug)]
 pub struct BrickwallControls {
-    /// The level no sample passes, in dB: 0 dB is full scale. A control input adds dB, at every
-    /// frame.
+    /// The level no sample passes, in dB: 0 dB is full scale. A control input adds dB.
     pub ceiling: Param<Db>,
 }
 
@@ -47,9 +47,12 @@ pub struct BrickwallControls {
 ///
 /// # Controls
 ///
-/// A control input is added to the ceiling at every frame (`BrickwallSignals`), so it moves it per
-/// frame at audio rate. The cell is aimed at every frame that is a multiple of 16 counted from
-/// frame 0 of the graph's outputs, and on the first frame after a skip.
+/// A control input is added to the ceiling at every frame (`BrickwallSignals`), so it acts per frame
+/// at audio rate. The cell is read at every frame that is a multiple of 16 counted from frame 0 of the
+/// graph's outputs, and on the first frame after a skip.
+/// A control input is never ramped: it is added to the control at every frame by the dsp runner,
+/// which keeps the sum in its own domain, not in the range of the cell. A frame that is not finite
+/// moves nothing.
 ///
 /// # Latency, tail and idle
 ///

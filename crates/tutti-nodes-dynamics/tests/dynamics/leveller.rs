@@ -2,8 +2,10 @@
 //! and idle.
 
 use crate::support::{
-    BLOCK, amplitude, blocks, every_check, honest, idle_of, idle_script, near, played,
+    BLOCK, acts_from, amplitude, blocks, driven_between_silences, driven_is_the_same_at_every_cut,
+    every_check, honest, idle_of, idle_script, input_is_the_moved_cell, near, played,
     skipping_equals_running, sound_between_silences, widths_agree,
+    zero_and_nan_inputs_move_nothing,
 };
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
 use tutti_dsp_dynamics::{ChannelWeight, ChannelWeights};
@@ -358,4 +360,98 @@ fn a_leveller_first_called_mid_stream_completes_its_hops_on_the_graphs_grid() {
             first,
         );
     }
+}
+
+/// A leveller at -6 LKFS, up to 12 dB either way, a gate at -50 LKFS and times of 50 ms.
+fn level_to_minus_6<F: Float>() -> Instance<F> {
+    Instance::new(leveller::<F>(-6.0, 12.0, 12.0, -50.0).0)
+}
+
+/// `frames` frames of the sine at `amplitude`.
+fn sine(frames: usize, amplitude: f64) -> Vec<Step> {
+    let cycles = 1_000.0 / 48_000.0;
+    let signal = if amplitude == 1.0 {
+        Source::Sine(cycles)
+    } else {
+        Source::Noise(amplitude)
+    };
+    vec![Step::new(frames, signal, Source::Silence)]
+}
+
+#[test]
+fn a_leveller_control_input_is_added_to_its_cell_once() {
+    // The last sample is taken while the gain is on its way, a time constant or two after the
+    // first hop.
+    let moved = |target: f64, boost: f64, cut: f64, gate: f64, attack: f64, release: f64| {
+        let (node, controls) = leveller::<f64>(target, boost, cut, gate);
+        controls.attack.store(Seconds::new(attack));
+        controls.release.store(Seconds::new(release));
+        Instance::new(node)
+    };
+    // The loud sine is cut to -6 LKFS, about -3 dB; the quiet noise is boosted to the 12 dB of
+    // its range.
+    let cut = sine(9_600, 1.0);
+    let boost = sine(9_600, 0.01);
+    let cases = [
+        (moved(-8.0, 12.0, 12.0, -50.0, 0.05, 0.05), &cut, (0, -2.0)),
+        (moved(-6.0, 9.0, 12.0, -50.0, 0.05, 0.05), &boost, (1, -3.0)),
+        (moved(-6.0, 12.0, 2.0, -50.0, 0.05, 0.05), &cut, (2, -10.0)),
+        (moved(-6.0, 12.0, 12.0, 0.0, 0.05, 0.05), &boost, (3, 50.0)),
+        (moved(-6.0, 12.0, 12.0, -50.0, 0.1, 0.05), &cut, (4, 1.0)),
+        (moved(-6.0, 12.0, 12.0, -50.0, 0.05, 0.1), &boost, (5, 1.0)),
+    ];
+    for (moved, script, input) in cases {
+        input_is_the_moved_cell(level_to_minus_6, moved, SHAPE, script, input);
+    }
+}
+
+#[test]
+fn a_leveller_control_input_acts_at_the_frame_it_moves() {
+    // Frame 5001 is inside a stretch of the grid, just after the first hop of 4800 frames, so the
+    // gain is on its way: down for the loud sine and up for the quiet noise.
+    let cases = [(sine(9_600, 1.0), [0, 4]), (sine(9_600, 0.01), [1, 5])];
+    for (script, controls) in cases {
+        for control in controls {
+            assert_eq!(
+                acts_from(
+                    level_to_minus_6::<f64>,
+                    SHAPE,
+                    &script,
+                    control,
+                    Source::Step(5_001)
+                ),
+                Some(5_001),
+                "input {control}"
+            );
+        }
+    }
+    // A cut of 2 dB, short of the sine's, moves with its input. So does a gate raised from just
+    // under the programme to over it, which stops the gain rising to a target over the sine's
+    // loudness.
+    let short = || Instance::new(leveller::<f64>(-6.0, 12.0, 2.0, -50.0).0);
+    assert_eq!(
+        acts_from(short, SHAPE, &sine(9_600, 1.0), 2, Source::Step(5_001)),
+        Some(5_001),
+    );
+    let gated = || Instance::new(leveller::<f64>(0.0, 12.0, 12.0, -3.5).0);
+    assert_eq!(
+        acts_from(gated, SHAPE, &sine(9_600, 1.0), 3, Source::Step(5_001)),
+        Some(5_001),
+    );
+}
+
+#[test]
+fn zero_and_non_finite_leveller_inputs_move_nothing() {
+    zero_and_nan_inputs_move_nothing(level_to_minus_6::<f32>, SHAPE, Source::Noise(0.5));
+}
+
+#[test]
+fn a_driven_leveller_is_the_same_bits_whatever_the_blocks_are_cut_at() {
+    driven_is_the_same_at_every_cut(level_to_minus_6::<f64>, SHAPE);
+}
+
+#[test]
+fn a_driven_leveller_is_skipped_once_its_window_has_emptied_and_its_reports_are_honest() {
+    let script = driven_between_silences(SHAPE, 3_600);
+    assert!(honest(level_to_minus_6::<f64>, SHAPE, &script) > 0);
 }

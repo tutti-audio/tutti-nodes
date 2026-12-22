@@ -2,8 +2,10 @@
 //! inputs and idle.
 
 use crate::support::{
-    BLOCK, amplitude, bits, blocks, db, every_check, honest, idle_of, idle_script, near, played,
-    played_unwired, skipping_equals_running, sound_between_silences, widths_agree,
+    BLOCK, acts_from, amplitude, bits, blocks, db, driven_between_silences,
+    driven_is_the_same_at_every_cut, every_check, honest, idle_of, idle_script,
+    input_is_the_moved_cell, near, played, played_unwired, skipping_equals_running,
+    sound_between_silences, widths_agree, zero_and_nan_inputs_move_nothing,
 };
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_node::{Node, RenderConfig};
@@ -318,15 +320,14 @@ fn a_non_finite_control_input_moves_nothing() {
 }
 
 #[test]
-fn the_other_controls_are_aimed_at_the_frames_that_are_multiples_of_16() {
-    // A range input that steps at 33, 40 or 47 is first read at frame 48; one that steps at 49 at 64.
+fn a_ratio_input_is_read_at_the_frames_that_are_multiples_of_16() {
+    // A ratio input that steps at 33, 40 or 47 is first read at frame 48; one that steps at 49 at 64.
     let play = |at: u64| {
-        let step = Step::new(128, Source::Noise(0.5), Source::Silence)
-            .with_control(4, Source::Step(at))
-            .with_control(0, Source::Silence);
-        let (node, controls) = gate::<f64>(Key::Own);
+        let step =
+            Step::new(128, Source::Noise(0.5), Source::Silence).with_control(1, Source::Step(at));
+        let (node, controls) = Expander::<f64>::new(ChannelMap::MONO, Key::Own);
         controls.threshold.store(Db::new(-3.0));
-        bits(&played(node, OWN, &[step]))
+        bits(&played(node, EXPANDER, &[step]))
     };
     assert_eq!(play(33), play(40));
     assert_eq!(play(40), play(47));
@@ -477,4 +478,140 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
         &idle_script(1, 100, 0.5),
     );
     assert!(skipped > 100, "{skipped} blocks skipped");
+}
+
+fn own<F: Float>() -> Instance<F> {
+    Instance::new(gate::<F>(Key::Own).0)
+}
+
+fn side<F: Float>() -> Instance<F> {
+    Instance::new(gate::<F>(Key::SideChain).0)
+}
+
+/// A constant 0.001 on the signal with a key of `first` for `frames` frames, then of `second`
+/// for `more`.
+fn keyed(first: f64, frames: usize, second: f64, more: usize) -> Vec<Step> {
+    let step = |frames, key| {
+        Step::new(frames, Source::Constant(0.001), Source::Silence)
+            .with_signal(1, Source::Constant(key))
+    };
+    vec![step(frames, first), step(more, second)]
+}
+
+#[test]
+fn a_gate_control_input_is_added_to_its_cell_once() {
+    let moved = |set: &dyn Fn(&GateControls)| {
+        let (node, controls) = gate::<f64>(Key::SideChain);
+        set(&controls);
+        Instance::new(node)
+    };
+    let closed = keyed(0.0, 9_600, 0.0, 0);
+    let opening = keyed(0.1, 48, 0.0, 0);
+    // The hold of 10 ms is over 480 frames after the key falls, and the release under way.
+    let closing = keyed(0.1, 9_600, 0.0, 600);
+    let cases = [
+        (
+            moved(&|c| c.threshold.store(Db::new(-19.0))),
+            &opening[..1],
+            (0, 21.0),
+        ),
+        (
+            moved(&|c| c.attack.store(Seconds::new(0.002))),
+            &opening[..1],
+            (1, 1.0),
+        ),
+        (
+            moved(&|c| c.release.store(Seconds::new(0.01))),
+            &closing[..],
+            (2, 1.0),
+        ),
+        (
+            moved(&|c| c.hold.store(Seconds::new(0.012))),
+            &closing[..],
+            (3, 0.002),
+        ),
+        (
+            moved(&|c| c.range.store(Db::new(-24.0))),
+            &closed[..1],
+            (4, 6.0),
+        ),
+    ];
+    for (moved, script, input) in cases {
+        input_is_the_moved_cell(side, moved, SIDE_CHAIN, script, input);
+    }
+}
+
+#[test]
+fn a_gate_control_input_acts_at_the_frame_it_moves() {
+    // The gate opens from frame 0 for 9600 frames, holds for 480 and closes. Each input steps by 1
+    // at a frame inside a stretch of the grid while what it moves is under way; the threshold's
+    // step is timed by `a_threshold_input_is_read_at_every_frame`.
+    let script = keyed(0.1, 9_600, 0.0, 960);
+    for (control, at) in [(1, 21), (2, 10_101), (4, 10_101)] {
+        assert_eq!(
+            acts_from(
+                side::<f64>,
+                SIDE_CHAIN,
+                &script,
+                control,
+                Source::Step(at as u64)
+            ),
+            Some(at),
+            "input {control}"
+        );
+    }
+}
+
+#[test]
+fn a_hold_input_is_the_hold_of_the_last_open_frame() {
+    // The key falls at frame 960 and the cell holds for 480 frames. An input of 1 s more from the
+    // last open frame, 959, keeps the gate open past them; the same from frame 960 on holds nothing
+    // longer.
+    let script = keyed(0.1, 960, 0.0, 960);
+    assert_eq!(
+        acts_from(side::<f64>, SIDE_CHAIN, &script, 3, Source::Step(959)),
+        Some(960 + 480),
+    );
+    assert_eq!(
+        acts_from(side::<f64>, SIDE_CHAIN, &script, 3, Source::Step(960)),
+        None,
+    );
+}
+
+#[test]
+fn an_expander_threshold_input_acts_at_the_frame_it_moves() {
+    let script = blocks(8, Step::new(480, Source::Constant(0.001), Source::Silence));
+    let make = || Instance::new(expander::<f64>(Key::Own));
+    assert_eq!(
+        acts_from(make, EXPANDER, &script, 0, Source::Step(2_001)),
+        Some(2_001),
+    );
+}
+
+#[test]
+fn zero_and_non_finite_gate_inputs_move_nothing() {
+    zero_and_nan_inputs_move_nothing(own::<f32>, OWN, Source::Noise(0.02));
+    zero_and_nan_inputs_move_nothing(
+        || Instance::new(expander::<f64>(Key::Own)),
+        EXPANDER,
+        Source::Noise(0.02),
+    );
+}
+
+#[test]
+fn a_driven_gate_is_the_same_bits_whatever_the_blocks_are_cut_at() {
+    driven_is_the_same_at_every_cut(own::<f64>, OWN);
+    driven_is_the_same_at_every_cut(
+        || Instance::new(expander::<f32>(Key::SideChain)),
+        EXPANDER_SIDE_CHAIN,
+    );
+}
+
+#[test]
+fn a_driven_gate_is_skipped_and_gives_the_bits_of_one_that_runs_the_silence() {
+    let script = driven_between_silences(OWN, 400);
+    assert!(skipping_equals_running(own::<f64>, OWN, &script) > 0);
+    let script = driven_between_silences(EXPANDER, 400);
+    let make = || Instance::new(expander::<f64>(Key::Own));
+    assert!(skipping_equals_running(make, EXPANDER, &script) > 0);
 }

@@ -2,8 +2,10 @@
 //! inputs and idle.
 
 use crate::support::{
-    BLOCK, amplitude, blocks, db, every_check, honest, idle_of, idle_script, near, played,
-    played_unwired, widths_agree,
+    BLOCK, acts_from, amplitude, blocks, db, driven_between_silences,
+    driven_is_the_same_at_every_cut, every_check, honest, idle_of, idle_script,
+    input_is_the_moved_cell, near, played, played_unwired, skipping_equals_running, widths_agree,
+    zero_and_nan_inputs_move_nothing,
 };
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_node::{Node, RenderConfig};
@@ -372,4 +374,101 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
         );
         assert!(skipped > 70, "{detection:?}: {skipped} blocks skipped");
     }
+}
+
+fn sample_peak<F: Float>() -> Instance<F> {
+    Instance::new(limiter::<F>(ChannelMap::MONO, Detection::SamplePeak).0)
+}
+
+/// A constant 4 for 4800 frames, far over the threshold, then 0.1, under it: the gain recovers.
+fn over_then_under() -> Vec<Step> {
+    vec![
+        Step::new(4_800, Source::Constant(4.0), Source::Silence),
+        Step::new(960, Source::Constant(0.1), Source::Silence),
+    ]
+}
+
+#[test]
+fn a_limiter_control_input_is_added_to_its_cell_once() {
+    let moved = |set: &dyn Fn(&LimiterControls)| {
+        let (node, cells) = limiter::<f64>(ChannelMap::MONO, Detection::SamplePeak);
+        set(&cells);
+        Instance::new(node)
+    };
+    let under = [Step::new(4_800, Source::Constant(0.1), Source::Silence)];
+    let over = [Step::new(4_800, Source::Constant(4.0), Source::Silence)];
+    let recovering = over_then_under();
+    let cases = [
+        (
+            moved(&|c| c.threshold.store(Db::new(-4.0))),
+            &under[..],
+            (0, 2.0),
+        ),
+        (
+            moved(&|c| c.ceiling.store(Db::new(-3.0))),
+            &over[..],
+            (1, -2.0),
+        ),
+        (
+            moved(&|c| c.release.store(Seconds::new(0.01))),
+            &recovering[..],
+            (2, 1.0),
+        ),
+    ];
+    for (moved, script, input) in cases {
+        input_is_the_moved_cell(sample_peak, moved, SHAPE, script, input);
+    }
+}
+
+#[test]
+fn a_limiter_control_input_acts_on_the_frame_that_enters_the_detector() {
+    // The offsets are of the frame that enters the detector, 48 frames before it plays. A step of
+    // 1 at frame 6001 that turns the gain down is heard at once, as the lookahead turns down
+    // ahead of a peak (the threshold, under it: less drive). One that turns the gain up is heard
+    // when that frame plays (the ceiling), and so is a step of the release during a recovery.
+    let under = blocks(20, Step::new(480, Source::Constant(0.1), Source::Silence));
+    for (control, heard) in [(0, 6_001), (1, 6_001 + 48)] {
+        assert_eq!(
+            acts_from(
+                sample_peak::<f64>,
+                SHAPE,
+                &under,
+                control,
+                Source::Step(6_001)
+            ),
+            Some(heard),
+            "input {control}"
+        );
+    }
+    assert_eq!(
+        acts_from(
+            sample_peak::<f64>,
+            SHAPE,
+            &over_then_under(),
+            2,
+            Source::Step(5_001)
+        ),
+        Some(5_001 + 48),
+    );
+}
+
+#[test]
+fn zero_and_non_finite_limiter_inputs_move_nothing() {
+    zero_and_nan_inputs_move_nothing(sample_peak::<f32>, SHAPE, Source::Noise(2.0));
+}
+
+#[test]
+fn a_driven_limiter_is_the_same_bits_whatever_the_blocks_are_cut_at() {
+    for detection in [Detection::SamplePeak, Detection::TruePeak] {
+        driven_is_the_same_at_every_cut(
+            || Instance::new(limiter::<f64>(ChannelMap::MONO, detection).0),
+            SHAPE,
+        );
+    }
+}
+
+#[test]
+fn a_driven_limiter_is_skipped_and_gives_the_bits_of_one_that_runs_the_silence() {
+    let script = driven_between_silences(SHAPE, 100);
+    assert!(skipping_equals_running(sample_peak::<f64>, SHAPE, &script) > 0);
 }

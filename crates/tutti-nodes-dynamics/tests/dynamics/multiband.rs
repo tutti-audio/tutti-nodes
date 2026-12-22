@@ -2,8 +2,9 @@
 //! inputs and the idle rule.
 
 use crate::support::{
-    BLOCK, amplitude, blocks, db, every_check, honest, idle_of, idle_script, near, played_unwired,
-    widths_agree,
+    BLOCK, acts_from, amplitude, blocks, db, driven_is_the_same_at_every_cut, every_check, honest,
+    idle_of, idle_script, input_is_the_moved_cell, near, played_unwired, widths_agree,
+    zero_and_nan_inputs_move_nothing,
 };
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
 use tutti_dsp_dynamics::{
@@ -13,7 +14,7 @@ use tutti_dsp_dynamics::{
 use tutti_dsp_recursive_design::CrossoverDesign;
 use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_contract::{Instance, Shape, Source, Step};
-use tutti_nodes_dynamics::{Multiband, MultibandControls};
+use tutti_nodes_dynamics::{BandControls, Multiband, MultibandControls};
 use tutti_units::{Ballistics, CompressionRatio, Db, Hz, SampleRate, Samples, Seconds, Tail};
 
 /// Three bands: two splits and fifteen band controls.
@@ -441,4 +442,112 @@ fn a_bypass_and_a_solo_written_while_the_multiband_is_skipped_are_heard_from_the
     };
     assert!(first_block(false) > 0.1, "{}", first_block(false));
     assert!(first_block(true) < 1e-3, "{}", first_block(true));
+}
+
+/// The multiband of [`three`] whose low band compresses at 4:1 over -18 dB with an attack of
+/// `attack` seconds, and its cells.
+fn low_band<F: Float>(attack: f64) -> (Multiband<F>, MultibandControls) {
+    let (node, controls) = three::<F>();
+    controls.bands[0]
+        .ratio
+        .store(CompressionRatio::new(4.0).unwrap());
+    controls.bands[0].attack.store(Seconds::new(attack));
+    (node, controls)
+}
+
+fn slow<F: Float>() -> Instance<F> {
+    Instance::new(low_band::<F>(0.1).0)
+}
+
+/// A constant 0.5 for `first` frames, then silence for `second`: the low band is cut, then its
+/// gain eases back while the crossover rings.
+fn low_then_silence(first: usize, second: usize) -> Vec<Step> {
+    vec![
+        Step::new(first, Source::Constant(0.5), Source::Silence),
+        Step::new(second, Source::Constant(0.0), Source::Silence),
+    ]
+}
+
+#[test]
+fn a_band_control_input_is_added_to_its_cell_once() {
+    let moved = |set: &dyn Fn(&BandControls)| {
+        let (node, controls) = low_band::<f64>(0.1);
+        set(&controls.bands[0]);
+        Instance::new(node)
+    };
+    let attacking = [Step::new(4_800, Source::Constant(0.5), Source::Silence)];
+    let easing = low_then_silence(4_800, 480);
+    // The control inputs of the low band follow the two of the splits.
+    let cases = [
+        (
+            moved(&|b| b.threshold.store(Db::new(-16.0))),
+            &attacking[..],
+            (2, 2.0),
+        ),
+        (
+            moved(&|b| b.attack.store(Seconds::new(0.2))),
+            &attacking[..],
+            (4, 1.0),
+        ),
+        (
+            moved(&|b| b.release.store(Seconds::new(0.02))),
+            &easing[..],
+            (5, 1.0),
+        ),
+        (
+            moved(&|b| b.makeup.store(Db::new(6.0))),
+            &attacking[..],
+            (6, 6.0),
+        ),
+    ];
+    for (moved, script, input) in cases {
+        input_is_the_moved_cell(slow, moved, THREE, script, input);
+    }
+}
+
+#[test]
+fn a_band_control_input_acts_at_the_frame_it_moves() {
+    // Each input of the low band steps by 1 at a frame inside a stretch of the grid: the band
+    // attacks over the constant and eases back after it.
+    let script = low_then_silence(4_800, 480);
+    for (control, at) in [(2, 1_001), (4, 1_001), (5, 5_101), (6, 1_001)] {
+        assert_eq!(
+            acts_from(
+                slow::<f64>,
+                THREE,
+                &script,
+                control,
+                Source::Step(at as u64)
+            ),
+            Some(at),
+            "input {control}"
+        );
+    }
+}
+
+#[test]
+fn zero_and_non_finite_band_inputs_move_nothing() {
+    zero_and_nan_inputs_move_nothing(slow::<f32>, THREE, Source::Noise(0.5));
+}
+
+#[test]
+fn a_driven_multiband_is_the_same_bits_whatever_the_blocks_are_cut_at() {
+    driven_is_the_same_at_every_cut(slow::<f64>, THREE);
+}
+
+#[test]
+fn a_driven_multiband_is_skipped_once_it_has_rung_out_and_its_reports_are_honest() {
+    // The splits have no signal and ramp after a move, so their inputs stay silent here.
+    fn bands_driven() -> Instance<f64> {
+        Instance::new(low_band::<f64>(0.001).0)
+    }
+    let step = |signal| Step::new(BLOCK, signal, Source::Silence);
+    let mut driven = step(Source::Noise(0.5));
+    for control in 2..17 {
+        driven = driven.with_control(control, Source::Noise(0.3));
+    }
+    let quiet = blocks(2_500, step(Source::Silence));
+    let loud = blocks(8, driven);
+    let script = [&loud[..], &quiet, &loud, &quiet, &loud].concat();
+    assert!(honest(bands_driven, THREE, &script) > 500);
 }

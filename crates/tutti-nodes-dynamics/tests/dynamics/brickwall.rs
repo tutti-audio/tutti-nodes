@@ -1,8 +1,9 @@
 //! The brickwall: the exact clip, the control input at every frame and idle.
 
 use crate::support::{
-    BLOCK, amplitude, bits, blocks, every_check, honest, idle_of, idle_script, near, played,
-    widths_agree,
+    BLOCK, amplitude, bits, blocks, driven_between_silences, driven_is_the_same_at_every_cut,
+    every_check, honest, idle_of, idle_script, input_is_the_moved_cell, near, played,
+    skipping_equals_running, widths_agree,
 };
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_node::{Node, RenderConfig};
@@ -116,7 +117,7 @@ fn a_ceiling_over_the_level_of_the_float_passes_everything() {
 fn a_non_finite_control_input_moves_nothing() {
     let step = |control| Step::new(64, Source::Constant(0.9), control);
     let want = played(brickwall::<f64>(-6.0), SHAPE, &[step(Source::Silence)]);
-    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+    for bad in [0.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         let got = played(
             brickwall::<f64>(-6.0),
             SHAPE,
@@ -164,4 +165,28 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
         &idle_script(1, 20, 0.5),
     );
     assert!(skipped > 40, "{skipped} blocks skipped");
+}
+
+#[test]
+fn a_ceiling_input_is_added_to_the_cell_once() {
+    let script = [Step::new(64, Source::Constant(0.9), Source::Silence)];
+    input_is_the_moved_cell(
+        || Instance::new(brickwall::<f64>(-6.0)),
+        Instance::new(brickwall::<f64>(-9.0)),
+        SHAPE,
+        &script,
+        (0, -3.0),
+    );
+}
+
+#[test]
+fn a_driven_brickwall_is_the_same_bits_whatever_the_blocks_are_cut_at() {
+    driven_is_the_same_at_every_cut(|| Instance::new(brickwall::<f64>(-12.0)), SHAPE);
+}
+
+#[test]
+fn a_driven_brickwall_is_skipped_and_gives_the_bits_of_one_that_runs_the_silence() {
+    let script = driven_between_silences(SHAPE, 4);
+    let make = || Instance::new(brickwall::<f64>(-12.0));
+    assert!(skipping_equals_running(make, SHAPE, &script) > 0);
 }

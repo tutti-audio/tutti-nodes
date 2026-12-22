@@ -6,7 +6,7 @@ use tutti_dsp_dynamics::{
     GAIN_RAMP, TransientControls as RunnerControls, TransientShaper as Runner, TransientSignals,
     TransientTimes,
 };
-use tutti_dsp_interpolation::{Modulation, Offset};
+use tutti_dsp_interpolation::Offset;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
@@ -15,14 +15,13 @@ use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Db, Tail};
 
-/// The frames between two reads of the controls: the amounts are aimed at every frame that is a
-/// multiple of it.
+/// The frames between two reads of the cells, at every frame that is a multiple of it.
 const GRID: usize = 16;
 
 /// The cells an app writes to move a [`TransientShaper`]; clones share the cells.
 ///
-/// Each amount is read where the node's control input has moved it, and kept within the dsp's
-/// `TransientControls::MAX_AMOUNT`, 24 dB, either way.
+/// Each cell is kept within the dsp's `TransientControls::MAX_AMOUNT`, 24 dB, either way.
+/// What a control input adds at a frame is bounded by the dsp's domain and not by the cell's range.
 #[derive(Clone, Debug)]
 pub struct TransientControls {
     /// The most the gain adds while the fast envelope is above the slow one, the onset of a note,
@@ -57,9 +56,14 @@ pub struct TransientControls {
 ///
 /// # Controls
 ///
-/// The two amounts are aimed at every frame that is a multiple of 16 counted from frame 0 of the
-/// graph's outputs, so the output does not depend on where the blocks were cut; each ramps to a new
-/// value over 5 ms. The design is made again only when a value moved.
+/// The two amounts take their control inputs at every frame (`TransientSignals`), so an input at
+/// audio rate acts per frame. The cells are read at every frame that is a multiple of 16 counted from
+/// frame 0 of the graph's outputs, and on the first frame after a skip, so the output does not depend
+/// on where the blocks were cut; each cell ramps to a new value over 5 ms. The design is made again
+/// only when a value moved.
+/// A control input is never ramped: it is added to the control at every frame by the dsp runner,
+/// which keeps the sum in its own domain, not in the range of the cell. A frame that is not finite
+/// moves nothing.
 ///
 /// # Latency, tail and idle
 ///
@@ -150,7 +154,6 @@ impl<F: Float> Node<F> for TransientShaper<F> {
         let processor = TransientProcessor {
             shaper,
             aimed: Aimed::new(aimed),
-            zeros: vec![F::ZERO; config.max_block().get()],
             idle: Idle::new(Tail::Unknown),
             signal,
             attack,
@@ -164,8 +167,6 @@ impl<F: Float> Node<F> for TransientShaper<F> {
 struct TransientProcessor<F: Float> {
     shaper: Runner<F>,
     aimed: Aimed<2>,
-    /// The offsets of the controls no input moves: zeros, a block long.
-    zeros: Vec<F>,
     idle: Idle,
     signal: AudioInput,
     attack: Control<Db>,
@@ -189,10 +190,7 @@ impl<F: Float> Processor<F> for TransientProcessor<F> {
                 let start = cell.range.start;
                 let first_after_skip = resumed && start == 0;
                 if cell.on_grid || first_after_skip {
-                    let values = [
-                        self.attack.at(&inputs, start),
-                        self.sustain.at(&inputs, start),
-                    ];
+                    let values = [self.attack.value(), self.sustain.value()];
                     if self.aimed.moved(values) {
                         self.shaper.retarget_clamped(&aim(values));
                     }
@@ -200,15 +198,12 @@ impl<F: Float> Processor<F> for TransientProcessor<F> {
                         self.shaper.jump_to_target();
                     }
                 }
-                let still = Modulation {
-                    law: Offset::Linear,
-                    frames: &self.zeros[cell.range.clone()],
-                };
+                let range = cell.range;
                 let signals = TransientSignals {
-                    attack: still,
-                    sustain: still,
+                    attack: self.attack.modulation(&inputs, range.clone()),
+                    sustain: self.sustain.modulation(&inputs, range.clone()),
                 };
-                run_range(&signal, &mut output, cell.range, |block| {
+                run_range(&signal, &mut output, range, |block| {
                     self.shaper.process(signals, block)
                 });
             }
