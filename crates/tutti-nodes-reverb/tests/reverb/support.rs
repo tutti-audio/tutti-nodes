@@ -221,8 +221,10 @@ pub(crate) mod freeze {
     }
 
     /// A write while the node is skipped is heard from the first call after it, and honouring the
-    /// reports gives the bits of dropping them: the sound that follows the write is muted to under
-    /// -160 dB of what the unwritten reverb plays, as the frozen reverb mutes its input.
+    /// reports gives the bits of dropping them: a reverb that has rung out holds nothing and a
+    /// frozen one mutes its input, so the sound that follows the write gives exactly 0. The figure
+    /// is read off a render that skips the node as the renderer does, so the write lands while the
+    /// node is skipped.
     pub(crate) fn a_write_while_skipped_is_heard_from_the_first_call_after_it(
         make: impl Fn(Option<u64>) -> Instance<f32>,
         shape: Shape,
@@ -242,19 +244,24 @@ pub(crate) mod freeze {
             "skipped in {} blocks",
             summary.skipped
         );
+        // The peak of the left channel from the second stretch of sound on.
         let peak = |at| {
-            let out = played(make(at), shape, &script);
+            let rendered = render_honouring_idle(make(at), shape, RenderConfig::default(), &script);
+            assert!(
+                rendered.skipped > 500,
+                "skipped in {} blocks",
+                rendered.skipped
+            );
+            let out: Vec<f64> = rendered.blocks.into_iter().flatten().collect();
             let heard = planes(&out, script.len(), at, channels);
-            heard[0][heard[0].len() - 60 * BLOCK..]
+            heard[0][heard[0].len() - 63 * BLOCK..]
                 .iter()
                 .fold(0.0, |peak: f64, y| peak.max(y.abs()))
         };
-        let (thawed, frozen) = (peak(None), peak(Some(at)));
+        let thawed = peak(None);
         assert!(thawed > 1e-4, "the thawed reverb is heard: {thawed:e}");
-        assert!(
-            frozen < 1e-8 * thawed,
-            "the frozen reverb mutes its input: {frozen:e}"
-        );
+        let frozen = peak(Some(at));
+        assert_eq!(frozen, 0.0, "the frozen reverb mutes its input");
     }
 
     /// A frozen reverb with sound in it is never skipped or reported idle, and honouring its
