@@ -81,13 +81,15 @@ the three controls of the limiter (`LimiterSignals`), the brickwall's ceiling (`
 (`LevellerSignals`) and the transient shaper's two amounts (`TransientSignals`), the feedback delay's time and
 feedback (`DelaySignals`), the ring modulator's frequency, the frequency shifter's shift and the tremolo's and auto-pan's rate and
 depth (`RingModulatorSignals`, `FrequencyShifterSignals`, `TremoloSignals`, `AutoPanSignals`), the swept delay's centre, depth, rate
-and feedback (`ModulatedDelaySignals`) and the vibrato's centre, swing and rate (`VibratoSignals`), these through
-`Control::modulation` (N2). The cells of such a runner are still aimed on the grid, and so are the control inputs it takes no
+and feedback (`ModulatedDelaySignals`), the vibrato's centre, swing and rate (`VibratoSignals`) and the envelope filter's attack
+and release (`EnvelopeFilterSignals`), these through `Control::modulation` (N2). The cells of such a runner are still aimed on the grid, and so are the control inputs it takes no
 signal for (the compressor's, the upward nodes', the expander's and the multiband's ratios, the upward nodes' range and the
 multiband's splits). The state-variable filter's cutoff and
 resonance inputs go to the dsp's `ModulatedSvf` through `Control::modulation` too, which reads them every 8 frames
 (`ModulatedSvf::STRIDE`), at the frames of the graph's outputs that are a multiple of 8: a node over it shall move its count on,
-by `advance`, over every frame it was not called for, those before its first call among them.
+by `advance`, over every frame it was not called for, those before its first call among them. The envelope filter's base,
+depth and quality are read by `EnvelopeFilter` at every 8th frame the same way, and the filter is moved on by `advance` over
+every frame it was not called for.
 
 *Test* (`tutti-nodes-filter`): `a_cell_written_inside_a_stretch_is_ramped_to_from_the_next_grid_point`;
 `audio_rate_inputs_are_read_at_every_eighth_frame_and_apply_up_to_the_next`; `a_step_on_an_input_acts_at_the_next_multiple_of_8`;
@@ -104,6 +106,9 @@ by `advance`, over every frame it was not called for, those before its first cal
 `a_limiter_control_input_acts_on_the_frame_that_enters_the_detector`; `a_ceiling_input_moves_the_ceiling_in_db_at_every_frame`;
 `a_leveller_control_input_acts_at_the_frame_it_moves`; `an_amount_input_scales_the_gain_from_the_frame_it_moves`;
 `a_ratio_input_is_read_at_the_frames_that_are_multiples_of_16`;
+`the_base_depth_and_quality_inputs_act_from_the_next_8th_frame`; `the_attack_and_release_inputs_are_read_at_every_frame`;
+`a_cell_written_on_the_grid_ramps_as_the_dsp_filter_retargeted_there_does`; `a_filter_first_called_late_plays_as_one_called_from_the_start`;
+`honouring_the_reports_of_blocks_of_17_frames_gives_the_bits_of_dropping_them`;
 (`tutti-nodes-gain`): `a_control_input_is_read_at_the_frames_that_are_multiples_of_16`; (`tutti-nodes-delay`): `a_cell_written_inside_a_stretch_is_aimed_at_the_next_grid_point`; `a_centre_input_moves_the_read_frame_by_frame`; `a_depth_input_moves_the_read_frame_by_frame`; `a_rate_input_moves_the_phase_frame_by_frame`; `a_feedback_input_is_taken_at_the_frame_it_moves`; `a_swing_input_moves_the_depth_frame_by_frame`; `a_centre_input_moves_the_read_of_a_vibrato_frame_by_frame`; `a_rate_input_keeps_the_swing_and_moves_the_phase_frame_by_frame`; `the_phaser_is_aimed_at_the_frames_that_are_multiples_of_16_at_the_value_of_the_first_frame`; (`tutti-nodes-modulator`): `the_carrier_takes_a_cell_written_between_grid_points_at_the_next_one`; `the_tremolo_takes_a_cell_written_between_grid_points_at_the_next_one`; `the_auto_pan_takes_a_cell_written_between_grid_points_at_the_next_one`; `a_sine_on_the_frequency_input_moves_the_carrier_frame_by_frame`; `noise_on_the_shift_input_moves_the_shift_frame_by_frame`; `a_sine_on_the_depth_input_moves_the_gain_frame_by_frame`; `a_sine_on_the_rate_input_moves_the_wave_frame_by_frame`; `a_sine_on_the_rate_input_and_on_the_depth_input_moves_the_position_frame_by_frame`.
 
 <a id="n6"></a>**N6.** The node, not the offset, shall give each control the range it can play, in the control's own unit,

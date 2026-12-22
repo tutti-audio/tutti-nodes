@@ -1,7 +1,9 @@
 //! The envelope filter: the response at the cutoff the level sets, the control inputs and idle.
 
 use crate::support::{
-    BLOCK, blocks, every_check, honest, idle_of, idle_script, near, played_unwired, widths_agree,
+    BLOCK, acts_from, blocks, driven_between_silences, driven_is_the_same_at_every_cut,
+    every_check, honest, idle_of, idle_script, near, played_unwired, skipping_equals_running,
+    widths_agree, zero_and_nan_inputs_move_nothing,
 };
 use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, Planes, PlanesMut};
 use tutti_dsp_dynamics::{
@@ -9,7 +11,7 @@ use tutti_dsp_dynamics::{
 };
 use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_graph_node::{Node, RenderConfig};
-use tutti_nodes_contract::{Instance, Shape, Source, Step};
+use tutti_nodes_contract::{Instance, Shape, Source, Step, first_call_equals_silence_before};
 use tutti_nodes_dynamics::{EnvelopeFilter, EnvelopeFilterControls, FilterResponse};
 use tutti_units::{Ballistics, Db, Hz, Q, SampleRate, Samples, Seconds, Semitones, Tail};
 
@@ -394,4 +396,167 @@ fn a_shorter_design_written_in_a_silence_is_counted_from_the_write() {
         &script(8, 600, Source::Silence),
     );
     assert!(skipped > 100, "{skipped} blocks skipped");
+}
+
+/// A filter whose level follows the input: a depth of two octaves, an attack of 10 ms and a release
+/// of 10 ms.
+fn following<F: Float>() -> Instance<F> {
+    let (node, controls) = filter::<F>(FilterResponse::LowPass);
+    controls.depth.store(Semitones::new(24.0));
+    controls.attack.store(Seconds::new(0.01));
+    controls.release.store(Seconds::new(0.01));
+    Instance::new(node)
+}
+
+#[test]
+fn the_base_depth_and_quality_inputs_act_from_the_next_8th_frame() {
+    // A step at frame 1001 is read first at frame 1008, the next multiple of the dsp's stride of 8
+    // frames, and nothing before it moves; a pulse of one frame at 1001, between two strides, is
+    // never read.
+    let script = [Step::new(2_048, KILOHERTZ, Source::Silence)];
+    for control in 0..3 {
+        let step = acts_from(
+            following::<f64>,
+            SHAPE,
+            &script,
+            control,
+            Source::Step(1_001),
+        );
+        let at = step.expect("the step is heard");
+        assert!(
+            (1_008..1_016).contains(&at),
+            "input {control} acts from {at}"
+        );
+        let pulse = acts_from(
+            following::<f64>,
+            SHAPE,
+            &script,
+            control,
+            Source::Impulse(1_001),
+        );
+        assert_eq!(pulse, None, "input {control} reads a pulse between strides");
+    }
+}
+
+#[test]
+fn the_attack_and_release_inputs_are_read_at_every_frame() {
+    // A pulse of one frame at 1001, between two strides of 8 frames, moves the level of that frame,
+    // and the designs after it see it: the attack of a level that rises from silence at 996, the
+    // release of a level that falls after an impulse at 996.
+    for (control, signal) in [(3, Source::Step(996)), (4, Source::Impulse(996))] {
+        let script = [Step::new(2_048, signal, Source::Silence)];
+        let at = acts_from(
+            following::<f64>,
+            SHAPE,
+            &script,
+            control,
+            Source::Impulse(1_001),
+        );
+        let at = at.unwrap_or_else(|| panic!("input {control} reads no pulse"));
+        assert!(at > 1_001, "input {control} acts from {at}");
+    }
+}
+
+#[test]
+fn a_cell_written_on_the_grid_ramps_as_the_dsp_filter_retargeted_there_does() {
+    // The base is written to 4 kHz at frame 1024. The dsp filter, retargeted at 1024 and run on,
+    // ramps to it over its 16-frame design interval.
+    let script = [Step::new(512, KILOHERTZ, Source::Silence); 4];
+    let (node, controls) = filter::<f64>(FilterResponse::LowPass);
+    let node = Instance::new(node).with_tweak_at(1_024, move || {
+        controls.base.store(Hz::new(4_000.0));
+    });
+    let written = tutti_nodes_contract::played(node, SHAPE, &script);
+    let mut dsp = dsp_filter(0.0, 1.0);
+    let input: Vec<f64> = (0..2_048).map(|n| KILOHERTZ.at(0, 0, n)).collect();
+    let mut output = vec![0.0; 2_048];
+    let zeros = vec![0.0; 2_048];
+    for (range, base) in [(0..1_024, 1_000.0), (1_024..2_048, 4_000.0)] {
+        dsp.retarget(&DspControls {
+            base: Hz::new(base),
+            depth: Semitones::new(0.0),
+            q: Q::new(2.0).unwrap(),
+            times: Ballistics::new(Seconds::new(0.0), Seconds::new(1.0)).unwrap(),
+        })
+        .unwrap();
+        let still = Modulation {
+            law: Offset::Linear,
+            frames: &zeros[range.clone()],
+        };
+        let mut block = Block::new(
+            Planes::new(&input[range.clone()], ChannelCount::MONO).unwrap(),
+            PlanesMut::new(&mut output[range], ChannelCount::MONO).unwrap(),
+        )
+        .unwrap();
+        dsp.process(
+            EnvelopeFilterSignals {
+                base: still,
+                depth: still,
+                q: still,
+                attack: still,
+                release: still,
+            },
+            &mut block,
+        )
+        .unwrap();
+    }
+    assert_eq!(written, output);
+}
+
+#[test]
+fn zeros_and_non_finite_values_on_the_control_inputs_give_the_bits_of_the_cells() {
+    zero_and_nan_inputs_move_nothing(following::<f32>, SHAPE, Source::Noise(0.5));
+}
+
+#[test]
+fn driven_inputs_give_the_same_bits_at_every_cut() {
+    driven_is_the_same_at_every_cut(following::<f32>, SHAPE);
+}
+
+#[test]
+fn a_driven_filter_skipped_over_the_silences_gives_the_bits_of_the_filter_run_through_them() {
+    // The blocks are 64 frames, a multiple of the 16 of the design interval, so the clear of the
+    // report starts the interval on the graph's grid.
+    let script = driven_between_silences(SHAPE, 700);
+    let skipped = skipping_equals_running(
+        || {
+            let (node, controls) =
+                EnvelopeFilter::<f64>::new(ChannelMap::MONO, FilterResponse::LowPass);
+            controls.attack.store(Seconds::new(0.002));
+            controls.release.store(Seconds::new(0.002));
+            Instance::new(node)
+        },
+        SHAPE,
+        &script,
+    );
+    assert!(skipped > 100, "{skipped} blocks skipped");
+}
+
+#[test]
+fn honouring_the_reports_of_blocks_of_17_frames_gives_the_bits_of_dropping_them() {
+    // 17 is no multiple of the design interval or of the offsets' stride: the filter skipped is
+    // moved on by the frames skipped, and the one called through the silence is cleared once, so
+    // both design on the same frames.
+    let mut script = vec![Step::new(17, KILOHERTZ, Source::Noise(0.3)); 40];
+    script.extend(vec![Step::new(17, Source::Silence, Source::Silence); 800]);
+    script.extend(vec![Step::new(17, KILOHERTZ, Source::Noise(0.3)); 40]);
+    let skipped = honest(
+        || {
+            let (node, controls) =
+                EnvelopeFilter::<f32>::new(ChannelMap::MONO, FilterResponse::LowPass);
+            controls.attack.store(Seconds::new(0.002));
+            controls.release.store(Seconds::new(0.002));
+            Instance::new(node)
+        },
+        SHAPE,
+        &script,
+    );
+    assert!(skipped > 100, "{skipped} blocks skipped");
+}
+
+#[test]
+fn a_filter_first_called_late_plays_as_one_called_from_the_start() {
+    for first in [3, 1_003] {
+        first_call_equals_silence_before(following::<f32>, SHAPE, RenderConfig::default(), first);
+    }
 }

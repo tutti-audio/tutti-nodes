@@ -6,7 +6,7 @@ use tutti_dsp_dynamics::{
     EnvelopeFilter as Runner, EnvelopeFilterControls as RunnerControls, EnvelopeFilterSignals,
     FilterResponse, clamped_ballistics,
 };
-use tutti_dsp_interpolation::{Modulation, Offset};
+use tutti_dsp_interpolation::Offset;
 use tutti_dsp_section::Svf;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
@@ -16,17 +16,17 @@ use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Hz, Q, Samples, Seconds, Semitones, Tail};
 
-/// The frames between two reads of the controls, and between two designs of the filter: the
-/// controls are aimed at every frame that is a multiple of it, and the dsp filter designs its cutoff
-/// at the same interval.
+/// The frames between two reads of the cells, and between two designs of the filter: the cells are
+/// aimed at every frame that is a multiple of it, and the dsp filter designs its cutoff at the same
+/// interval.
 const GRID: usize = 16;
 
 /// The cells an app writes to move an [`EnvelopeFilter`]; clones share the cells.
 ///
-/// Each control is read where the node's control input has moved it, and kept inside its range:
-/// the base in the dsp design's `Svf::cutoff_range` at the sample rate, the depth within the dsp's
-/// `EnvelopeFilterControls::MAX_DEPTH` (120 semitones) either way, the quality from its `Svf::MIN_Q`
-/// up to `Svf::MAX_Q` and the times from zero up.
+/// Each cell is kept inside its range: the base in the dsp design's `Svf::cutoff_range` at the sample
+/// rate, the depth within the dsp's `EnvelopeFilterControls::MAX_DEPTH` (120 semitones) either way,
+/// the quality from its `Svf::MIN_Q` up to `Svf::MAX_Q` and the times from zero up. What a control
+/// input adds is kept by the dsp runner in the same ranges (the times at zero or more).
 #[derive(Clone, Debug)]
 pub struct EnvelopeFilterControls {
     /// The cutoff for a silent input. A control input moves it in octaves.
@@ -64,16 +64,25 @@ pub struct EnvelopeFilterControls {
 ///
 /// # Controls
 ///
-/// Every control is aimed at every frame that is a multiple of 16 counted from frame 0 of the
-/// graph's outputs, so the output does not depend on where the blocks were cut. The design is made
-/// again only when a value moved, through the dsp's `retarget_clamped`.
+/// The cells are read at every frame that is a multiple of 16 counted from frame 0 of the graph's
+/// outputs, and on the first frame after a skip; a cell that moved aims the filter through the dsp's
+/// `retarget_clamped`, and the cutoff ramps to it. The control inputs go to the dsp runner frame by
+/// frame (`EnvelopeFilterSignals`) and are never ramped: the base, the depth and the quality are read
+/// at every 8th frame counted from the frame the node was built at (frame 0 of the graph's outputs,
+/// for a node that was skipped or added late), so an input acts from the next of those, and the
+/// attack and release are read at every frame. A frame that is not finite moves nothing, and the
+/// output does not depend on where the blocks were cut.
 ///
 /// # Latency, tail and idle
 ///
 /// There is no latency. With the signal and every control input silent for the dsp filter's tail to
 /// 120 dB down (`EnvelopeFilter::tail`: the longest ring-out of the filter over the cutoffs the
 /// controls reach, or the level falling to rest) the node reports idle and clears the filter's state
-/// in that call, which puts the cutoff at the base. The dsp filter states no tail while the cutoff
+/// in that call, which puts the cutoff at the base. The silent calls after it report again and clear
+/// nothing, and a skipped filter is moved on by the frames skipped (`EnvelopeFilter::advance`), so it
+/// is where the filter called through the silence is. The clear starts the filter's 16-frame design
+/// interval at the end of the call that reports, so the designs of the sound that comes back fall on
+/// the graph's multiples of 16 only when that call ends on one. The dsp filter states no tail while the cutoff
 /// can still move on silence (while the level falls toward the one that designs the cutoff of
 /// silence, and while the coefficients ramp), and the silence is counted from the end of the first
 /// call after a sound, or after a stretch with no figure, that states one, up to about 40 release
@@ -214,8 +223,9 @@ struct EnvelopeFilterProcessor<F: Float> {
 
 impl<F: Float> Processor<F> for EnvelopeFilterProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
-        let resumed = self.idle.resumed();
         let (first, frames) = (io.output_frame(), io.block_frames());
+        self.filter.advance(self.idle.skipped(first, frames));
+        let resumed = self.idle.resumed();
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -232,11 +242,11 @@ impl<F: Float> Processor<F> for EnvelopeFilterProcessor<F> {
                 let first_after_skip = resumed && start == 0;
                 if cell.on_grid || first_after_skip {
                     let values = [
-                        self.base.at(&inputs, start),
-                        self.depth.at(&inputs, start),
-                        self.quality.at(&inputs, start),
-                        self.attack.at(&inputs, start),
-                        self.release.at(&inputs, start),
+                        self.base.value(),
+                        self.depth.value(),
+                        self.quality.value(),
+                        self.attack.value(),
+                        self.release.value(),
                     ];
                     if self.aimed.moved(values) {
                         self.filter.retarget_clamped(&aim(values));
@@ -245,20 +255,15 @@ impl<F: Float> Processor<F> for EnvelopeFilterProcessor<F> {
                         self.filter.jump_to_target();
                     }
                 }
-                // A grid cell is at most `GRID` frames long.
-                let zeros = [F::ZERO; GRID];
-                let still = Modulation {
-                    law: Offset::Linear,
-                    frames: &zeros[..],
-                };
+                let range = cell.range;
                 let signals = EnvelopeFilterSignals {
-                    base: still,
-                    depth: still,
-                    q: still,
-                    attack: still,
-                    release: still,
+                    base: self.base.modulation(&inputs, range.clone()),
+                    depth: self.depth.modulation(&inputs, range.clone()),
+                    q: self.quality.modulation(&inputs, range.clone()),
+                    attack: self.attack.modulation(&inputs, range.clone()),
+                    release: self.release.modulation(&inputs, range.clone()),
                 };
-                run_range(&signal, &mut output, cell.range, |block| {
+                run_range(&signal, &mut output, range, |block| {
                     self.filter.process(signals, block)
                 });
             }
@@ -266,7 +271,11 @@ impl<F: Float> Processor<F> for EnvelopeFilterProcessor<F> {
         if quiet {
             self.idle.set_tail(self.filter.tail(Idle::FLOOR));
         }
-        if self.idle.rest(quiet, frames, || self.filter.reset()) {
+        // Cleared once: `advance` moves a filter on that has not run since it was cleared.
+        if self
+            .idle
+            .rest_at(quiet, frames, &mut self.filter, |_| false, Runner::reset)
+        {
             io.report_idle();
         }
         if !quiet {
