@@ -13,6 +13,11 @@ repository = "https://github.com/tutti-audio/tutti-nodes"
 # Tests, benches and their helpers stay out of a published package.
 exclude = ["tests/", "benches/", "**/tests.rs", "**/tests/"]
 
+# The tests filter and reverberate seconds of audio, which unoptimized code takes too long over.
+# Debug assertions and overflow checks stay on, and `cargo build` keeps the unoptimized dev profile.
+[profile.test]
+opt-level = 1
+
 [workspace.lints.rustdoc]
 broken_intra_doc_links = "deny"
 private_intra_doc_links = "deny"

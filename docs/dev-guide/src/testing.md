@@ -68,5 +68,9 @@ mdbook build docs/reference && mdbook build docs/dev-guide
 cargo deny check
 ```
 
+The test profile builds at `opt-level = 1` (`[profile.test]` in the workspace `Cargo.toml`): the tests that run a
+reverb or an oversampler over seconds of audio take several times longer unoptimized. Debug assertions and overflow
+checks stay on. Each test finishes within 5 s when it runs alone (`cargo nextest run -j 1` prints the time of each).
+
 Run the release build of the tests too: the allocation gate is on in release, because the workspace takes
 `assert_no_alloc` without its `disable_release` feature.
