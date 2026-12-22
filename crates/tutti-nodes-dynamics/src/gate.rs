@@ -146,7 +146,7 @@ impl Cells {
             range,
             out,
         };
-        Ok(ports.finish_unwoken(processor))
+        Ok(ports.finish(processor))
     }
 }
 
@@ -186,14 +186,14 @@ fn aim(values: [f64; 6], expands: bool) -> RunnerControls {
 /// # Controls
 ///
 /// The threshold, the times, the hold and the range take their control inputs at every frame
-/// (`GateSignals`), so an input at audio rate acts per frame; the hold of a frame is the one an open
-/// frame starts. The cells, and the expander's ratio control input, are read at every frame that is a
-/// multiple of 16 counted from frame 0 of the graph's outputs, and on the first frame after a skip, so
-/// the output does not depend on where the blocks were cut; the range cell ramps to a new value over
-/// 5 ms. The design is made again only when a value it is made from moved. The key is not filtered.
-/// A control input is never ramped: it is added to the control at every frame by the dsp runner,
-/// which keeps the sum in its own domain, not in the range of the cell. A frame that is not finite
-/// moves nothing.
+/// (`GateSignals`), so an input at audio rate acts per frame; the hold of a frame is the one an
+/// open frame starts. The cells, and the expander's ratio control input, are read at every frame
+/// that is a multiple of 16 counted from frame 0 of the graph's outputs, and on the first frame of
+/// a node added past frame 0, so the output does not depend on where the blocks were cut; the range
+/// cell ramps to a new value over 5 ms. The design is made again only when a value it is made from
+/// moved. The key is not filtered. A control input is never ramped: it is added to the control at
+/// every frame by the dsp runner, which keeps the sum in its own domain, not in the range of the
+/// cell. A frame that is not finite moves nothing.
 ///
 /// # Latency, tail and idle
 ///
@@ -202,8 +202,10 @@ fn aim(values: [f64; 6], expands: bool) -> RunnerControls {
 /// hold, then the release), and clears the gate's state in that call. A gate that rests open (a
 /// threshold at the level of silence or under it opens the gate on silence) or part open (an
 /// expander) reports idle once the dsp gate says it is at rest (`Gate::is_at_rest`), and keeps its
-/// state, which is where the silence leaves it. The first call after a skip takes the range to its
-/// aim at once.
+/// state, which is where the silence leaves it. While the range is still ramping the node does not
+/// report: the dsp gate has nothing that moves a ramp over skipped frames. A write to a cell wakes
+/// a skipped node (`Processor::wakes`), which asks the gate again whether it is at rest, so from
+/// that call on it plays as a node called all along does.
 ///
 /// # Example
 ///
@@ -352,8 +354,11 @@ struct GateProcessor<F: Float> {
 
 impl<F: Float> Processor<F> for GateProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
-        let resumed = self.idle.resumed();
         let (first, frames) = (io.output_frame(), io.block_frames());
+        // A node first called past frame 0 takes its cells at once.
+        let adding = self.idle.is_first() && first.get() > 0;
+        // A gate has nothing to move over skipped frames: it does not report with a ramp going.
+        let _ = self.idle.skipped(first, frames);
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -369,8 +374,8 @@ impl<F: Float> Processor<F> for GateProcessor<F> {
             let mut output = outputs.get_mut(self.out);
             for cell in Grid::new(GRID).cells(first, frames) {
                 let start = cell.range.start;
-                let first_after_skip = resumed && start == 0;
-                if cell.on_grid || first_after_skip {
+                let at_once = adding && start == 0;
+                if cell.on_grid || at_once {
                     let values = [
                         self.threshold.value(),
                         self.ratio.as_ref().map_or(0.0, |c| c.at(&inputs, start)),
@@ -382,8 +387,10 @@ impl<F: Float> Processor<F> for GateProcessor<F> {
                     if self.aimed.moved(values) {
                         self.gate
                             .retarget_clamped(&aim(values, self.ratio.is_some()));
+                        // A gate can rest elsewhere for the new values, over a ramp.
+                        self.idle.moved();
                     }
-                    if first_after_skip {
+                    if at_once {
                         self.gate.jump_to_target();
                     }
                 }
@@ -415,6 +422,7 @@ impl<F: Float> Processor<F> for GateProcessor<F> {
             };
             self.idle.set_tail(tail);
         }
+        self.idle.await_ramp(self.gate.is_range_ramping());
         if self.idle.rest_at(
             quiet,
             frames,

@@ -74,12 +74,12 @@ pub struct LimiterControls {
 /// # Controls
 ///
 /// The three controls take their control inputs at every frame (`LimiterSignals`), so an input at
-/// audio rate acts per frame, on the frame that enters the detector, the latency before it plays. The
-/// cells are read at every frame that is a multiple of 16 counted from frame 0 of the graph's outputs,
-/// and on the first frame after a skip, so the output does not depend on where the blocks were cut.
-/// A control input is never ramped: it is added to the control at every frame by the dsp runner,
-/// which keeps the sum in its own domain, not in the range of the cell. A frame that is not finite
-/// moves nothing.
+/// audio rate acts per frame, on the frame that enters the detector, the latency before it plays.
+/// The cells are read at every frame that is a multiple of 16 counted from frame 0 of the graph's
+/// outputs, and on the first frame of a node added past frame 0, so the output does not depend on
+/// where the blocks were cut. A control input is never ramped: it is added to the control at every
+/// frame by the dsp runner, which keeps the sum in its own domain, not in the range of the cell. A
+/// frame that is not finite moves nothing.
 ///
 /// # Latency, tail and idle
 ///
@@ -88,7 +88,8 @@ pub struct LimiterControls {
 /// node declares it. With the signal and every control input silent for the dsp limiter's tail to
 /// 120 dB down (`Limiter::tail`: the lookahead and one frame, then the release) the node reports
 /// idle and clears the limiter's state in that call. A silent signal rests the gain at the drive,
-/// which the cleared limiter takes at its first peak.
+/// which the cleared limiter takes at its first peak. A write to a cell wakes a skipped node
+/// (`Processor::wakes`), so from that call on it plays as a node called all along does.
 ///
 /// # Example
 ///
@@ -200,7 +201,7 @@ impl<F: Float> Node<F> for Limiter<F> {
             release,
             out,
         };
-        Ok(ports.finish_unwoken(processor))
+        Ok(ports.finish(processor))
     }
 }
 
@@ -217,8 +218,10 @@ struct LimiterProcessor<F: Float> {
 
 impl<F: Float> Processor<F> for LimiterProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
-        let resumed = self.idle.resumed();
         let (first, frames) = (io.output_frame(), io.block_frames());
+        // A node first called past frame 0 takes its cells at once.
+        let adding = self.idle.is_first() && first.get() > 0;
+        let _ = self.idle.skipped(first, frames);
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -230,7 +233,7 @@ impl<F: Float> Processor<F> for LimiterProcessor<F> {
             let mut output = outputs.get_mut(self.out);
             for cell in Grid::new(GRID).cells(first, frames) {
                 let start = cell.range.start;
-                if cell.on_grid || (resumed && start == 0) {
+                if cell.on_grid || (adding && start == 0) {
                     let values = [
                         self.threshold.value(),
                         self.ceiling.value(),

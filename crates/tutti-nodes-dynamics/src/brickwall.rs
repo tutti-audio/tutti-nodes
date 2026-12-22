@@ -47,18 +47,18 @@ pub struct BrickwallControls {
 ///
 /// # Controls
 ///
-/// A control input is added to the ceiling at every frame (`BrickwallSignals`), so it acts per frame
-/// at audio rate. The cell is read at every frame that is a multiple of 16 counted from frame 0 of the
-/// graph's outputs, and on the first frame after a skip.
-/// A control input is never ramped: it is added to the control at every frame by the dsp runner,
-/// which keeps the sum in its own domain, not in the range of the cell. A frame that is not finite
-/// moves nothing.
+/// A control input is added to the ceiling at every frame (`BrickwallSignals`), so it acts per
+/// frame at audio rate. The cell is read at every frame that is a multiple of 16 counted from frame
+/// 0 of the graph's outputs, and on the first frame of a node added past frame 0. A control input
+/// is never ramped: it is added to the control at every frame by the dsp runner, which keeps the
+/// sum in its own domain, not in the range of the cell. A frame that is not finite moves nothing.
 ///
 /// # Latency, tail and idle
 ///
 /// There is no latency and no tail: a clip has no memory. The node reports idle at the first block
 /// in which the signal and the control input are silent, which the dsp states as the tail
-/// (`Brickwall::tail` is `Tail::None`).
+/// (`Brickwall::tail` is `Tail::None`). A write to the ceiling wakes a skipped node
+/// (`Processor::wakes`), so from that call on it plays as a node called all along does.
 ///
 /// # Example
 ///
@@ -130,7 +130,7 @@ impl<F: Float> Node<F> for Brickwall<F> {
             ceiling,
             out,
         };
-        Ok(ports.finish_unwoken(processor))
+        Ok(ports.finish(processor))
     }
 }
 
@@ -145,8 +145,10 @@ struct BrickwallProcessor<F: Float> {
 
 impl<F: Float> Processor<F> for BrickwallProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
-        let resumed = self.idle.resumed();
         let (first, frames) = (io.output_frame(), io.block_frames());
+        // A node first called past frame 0 takes its cells at once.
+        let adding = self.idle.is_first() && first.get() > 0;
+        let _ = self.idle.skipped(first, frames);
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -154,7 +156,7 @@ impl<F: Float> Processor<F> for BrickwallProcessor<F> {
             let signal = inputs.get(self.signal);
             let mut output = outputs.get_mut(self.out);
             for cell in Grid::new(GRID).cells(first, frames) {
-                if cell.on_grid || (resumed && cell.range.start == 0) {
+                if cell.on_grid || (adding && cell.range.start == 0) {
                     let values = [self.ceiling.value()];
                     if self.aimed.moved(values) {
                         self.wall.retarget_clamped(&aim(values));

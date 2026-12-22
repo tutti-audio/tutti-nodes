@@ -299,13 +299,16 @@ fn a_multiband_with_makeup_reports_idle_when_the_dsps_tail_has_run() {
     // The dsp follows each band past the floor by the count of bands and the most makeup, so the
     // figure with 24 dB of makeup is longer than the crossover's to the floor alone.
     let silent = 2_000;
+    let quiet = blocks(silent, Step::new(BLOCK, Source::Silence, Source::Silence));
     let (node, controls) = three::<f64>();
     controls.bands[1].makeup.store(Db::new(24.0));
-    let (skipped, reported) = idle_of(
-        node,
-        THREE,
-        &blocks(silent, Step::new(BLOCK, Source::Silence, Source::Silence)),
-    );
+    // One that has heard nothing is at rest, and reports in its first block.
+    let (never, makeup) = three::<f64>();
+    makeup.bands[1].makeup.store(Db::new(24.0));
+    assert_eq!(idle_of(never, THREE, &quiet), (silent - 1, 1));
+    let mut script = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence)];
+    script.extend(quiet);
+    let (skipped, reported) = idle_of(node, THREE, &script);
 
     let design =
         CrossoverDesign::clamped(Hz::new(100.0), &[Hz::new(10_000.0)], SampleRate::HZ_48000);

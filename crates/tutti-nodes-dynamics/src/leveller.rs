@@ -88,12 +88,12 @@ impl core::error::Error for WeightCount {}
 /// # Controls
 ///
 /// The six controls take their control inputs at every frame (`LevellerSignals`), so an input at
-/// audio rate acts per frame. The cells are read at every frame that is a multiple of 16 counted from
-/// frame 0 of the graph's outputs, and on the first frame after a skip, so the output does not depend
-/// on where the blocks were cut. The design is made again only when a value moved.
-/// A control input is never ramped: it is added to the control at every frame by the dsp runner,
-/// which keeps the sum in its own domain, not in the range of the cell. A frame that is not finite
-/// moves nothing.
+/// audio rate acts per frame. The cells are read at every frame that is a multiple of 16 counted
+/// from frame 0 of the graph's outputs, and on the first frame of a node added past frame 0, so the
+/// output does not depend on where the blocks were cut. The design is made again only when a value
+/// moved. A control input is never ramped: it is added to the control at every frame by the dsp
+/// runner, which keeps the sum in its own domain, not in the range of the cell. A frame that is not
+/// finite moves nothing.
 ///
 /// # Latency, tail and idle
 ///
@@ -103,11 +103,12 @@ impl core::error::Error for WeightCount {}
 /// (`Leveller::tail`: the 3 s window emptying, or the release of a gain over its aim), and clears
 /// the leveller in that call. One whose gain is elsewhere keeps it, and reports idle once the dsp
 /// leveller says it is at rest (`Leveller::is_at_rest`: its window of 3 s holds only silence, the
-/// weighting has rung out and the gain has come to its aim); the first call after that skip moves
-/// the leveller's hop on by the frames skipped (`Leveller::advance`). In `f32` the weighting's
-/// ring is not counted out for minutes, so a cut leveller in `f32` does not report in practice. The
-/// first call of all moves the hop on by the frames of the graph's outputs before it, so the hops
-/// fall on the same frames wherever the node was added.
+/// weighting has rung out and the gain has come to its aim); a write to a cell wakes it
+/// (`Processor::wakes`), and it moves its hop on by the frames skipped (`Leveller::advance`) before
+/// it reads the cell, so from that call on it plays as a node called all along does. In `f32` the
+/// weighting's ring is not counted out for minutes, so a cut leveller in `f32` does not report in
+/// practice. The first call of all moves the hop on by the frames of the graph's outputs before it,
+/// so the hops fall on the same frames wherever the node was added.
 ///
 /// # Example
 ///
@@ -254,7 +255,7 @@ impl<F: Float> Node<F> for Leveller<F> {
             release,
             out,
         };
-        Ok(ports.finish_unwoken(processor))
+        Ok(ports.finish(processor))
     }
 }
 
@@ -275,8 +276,9 @@ struct LevellerProcessor<F: Float> {
 impl<F: Float> Processor<F> for LevellerProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
+        // A node first called past frame 0 takes its cells at once.
+        let adding = self.idle.is_first() && first.get() > 0;
         self.leveller.advance(self.idle.skipped(first, frames));
-        let resumed = self.idle.resumed();
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -291,7 +293,7 @@ impl<F: Float> Processor<F> for LevellerProcessor<F> {
             let mut output = outputs.get_mut(self.out);
             for cell in Grid::new(GRID).cells(first, frames) {
                 let start = cell.range.start;
-                if cell.on_grid || (resumed && start == 0) {
+                if cell.on_grid || (adding && start == 0) {
                     let values = [
                         self.target.value(),
                         self.max_boost.value(),
@@ -302,6 +304,8 @@ impl<F: Float> Processor<F> for LevellerProcessor<F> {
                     ];
                     if self.aimed.moved(values) {
                         self.leveller.retarget_clamped(&aim(values));
+                        // The gain can aim elsewhere for the new values.
+                        self.idle.moved();
                     }
                 }
                 let range = cell.range;

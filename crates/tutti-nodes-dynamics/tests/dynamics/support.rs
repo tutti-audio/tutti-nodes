@@ -6,7 +6,7 @@ use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_contract::{
     Instance, Shape, Source, Step, f32_agrees_with_f64, idle_is_honest, impulse_arrives_at_latency,
     non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
-    render_honouring_idle, silent_control_equals_cell, writes_every_output_sample,
+    render, render_honouring_idle, silent_control_equals_cell, writes_every_output_sample,
 };
 pub(crate) use tutti_nodes_contract::{bits, near};
 
@@ -305,4 +305,39 @@ pub(crate) fn driven_between_silences_in(block: usize, shape: Shape, silent: usi
         step(Source::Silence, Source::Silence),
     );
     [&loud[..], &quiet, &loud, &quiet, &loud].concat()
+}
+
+/// The node `make` gives, with its write made in the block whose call first reports with nothing
+/// written, and sound back three blocks later, inside the ramp the write starts: skipped as the
+/// renderer skips it, it gives the bits of the same node with no input marked silent, which never
+/// reports. A clear that took the ramp to its aim at once is heard against it.
+pub(crate) fn a_write_as_the_tail_runs_out_is_ramped<W: FnOnce() + 'static>(
+    mut make: impl FnMut() -> (Instance<f64>, W),
+    shape: Shape,
+) {
+    let config = RenderConfig::default();
+    let sound = Step::new(BLOCK, Source::Noise(0.5), Source::Silence);
+    let quiet = Step::new(BLOCK, Source::Silence, Source::Silence);
+    let (loud, silent) = (8, 2_000);
+    let mut script = vec![sound; loud];
+    script.extend(blocks(silent, quiet));
+    let rendered = render_honouring_idle(make().0, shape, config, &script);
+    let reports = loud + silent - rendered.skipped - 1;
+
+    let mut script = vec![sound; loud];
+    script.extend(blocks(reports - loud + 3, quiet));
+    script.extend(vec![sound; 8]);
+    // Silence enough for the node to report after all of it.
+    script.extend(blocks(silent, quiet));
+    let mut written = || {
+        let (node, write) = make();
+        node.with_tweak_at((reports * BLOCK) as u64, write)
+    };
+    let called = render(written(), shape, config, &script);
+    let skipped = render_honouring_idle(written(), shape, config, &script);
+    assert!(skipped.reported > 0, "the node never reports");
+    let bits = |blocks: &[Vec<f64>]| -> Vec<u64> {
+        blocks.iter().flatten().map(|x| x.to_bits()).collect()
+    };
+    assert_eq!(bits(&skipped.blocks), bits(&called));
 }

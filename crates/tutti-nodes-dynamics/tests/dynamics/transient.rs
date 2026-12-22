@@ -2,9 +2,9 @@
 //! inputs and idle.
 
 use crate::support::{
-    BLOCK, acts_from, amplitude, blocks, db, driven_between_silences,
-    driven_is_the_same_at_every_cut, every_check, honest, idle_of, idle_script,
-    input_is_the_moved_cell, near, played, widths_agree, with_input,
+    BLOCK, a_write_as_the_tail_runs_out_is_ramped, acts_from, amplitude, blocks, db,
+    driven_between_silences, driven_is_the_same_at_every_cut, every_check, honest, idle_of,
+    idle_script, input_is_the_moved_cell, near, played, widths_agree, with_input,
     zero_and_nan_inputs_move_nothing,
 };
 use tutti_buffers::{ChannelMap, Float};
@@ -343,4 +343,17 @@ fn a_driven_shaper_is_the_same_bits_whatever_the_blocks_are_cut_at() {
 fn a_driven_shaper_is_skipped_once_its_envelopes_have_fallen_and_its_reports_are_honest() {
     let script = driven_between_silences(SHAPE, 500);
     assert!(honest(lifting::<f64>, SHAPE, &script) > 0);
+}
+
+#[test]
+fn an_attack_written_as_the_tail_runs_out_is_ramped_before_the_shaper_is_skipped() {
+    a_write_as_the_tail_runs_out_is_ramped(
+        || {
+            let (node, controls) = shaper::<f64>(0.0, 0.0);
+            (Instance::new(node), move || {
+                controls.attack.store(Db::new(12.0));
+            })
+        },
+        SHAPE,
+    );
 }

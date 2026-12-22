@@ -47,6 +47,6 @@ length. A node reports
 idle once its inputs have been silent for the runner's tail (`tail(Idle::FLOOR)`) and clears the runner's state in that call, except
 where a gain rests away from 0 dB (the upward nodes that lift silence, a gate that opens on silence or rests part open, an upward
 band that lifts it and a leveller whose gain is cut): those report once the runner says it is at rest (`is_at_rest`) and keep their
-state, which is where the silence leaves it. The multiband reports once its crossover (whose tail the dsp reads from the poles of its sections) and its band gains have rung out.
+state, which is where the silence leaves it. The multiband reports once its crossover (whose tail the dsp reads from the poles of its sections) and its band gains have rung out. A write to any cell wakes a skipped node (`Processor::wakes`): it moves on by the frames skipped, then reads the cell, and plays as a node called all along does. A node does not clear, or report, while a ramp it could not move over skipped frames is going.
 
 The crate adapts algorithms to the node interface and holds no algorithm of its own.

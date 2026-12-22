@@ -65,28 +65,30 @@ pub struct EnvelopeFilterControls {
 /// # Controls
 ///
 /// The cells are read at every frame that is a multiple of 16 counted from frame 0 of the graph's
-/// outputs, and on the first frame after a skip; a cell that moved aims the filter through the dsp's
-/// `retarget_clamped`, and the cutoff ramps to it. The control inputs go to the dsp runner frame by
-/// frame (`EnvelopeFilterSignals`) and are never ramped: the base, the depth and the quality are read
-/// at every 8th frame counted from the frame the node was built at (frame 0 of the graph's outputs,
-/// for a node that was skipped or added late), so an input acts from the next of those, and the
-/// attack and release are read at every frame. A frame that is not finite moves nothing, and the
-/// output does not depend on where the blocks were cut.
+/// outputs, and on the first frame of a node added past frame 0; a cell that moved aims the filter
+/// through the dsp's `retarget_clamped`, and the cutoff ramps to it. The control inputs go to the
+/// dsp runner frame by frame (`EnvelopeFilterSignals`) and are never ramped: the base, the depth
+/// and the quality are read at every 8th frame counted from the frame the node was built at (frame
+/// 0 of the graph's outputs, for a node that was skipped or added late), so an input acts from the
+/// next of those, and the attack and release are read at every frame. A frame that is not finite
+/// moves nothing, and the output does not depend on where the blocks were cut.
 ///
 /// # Latency, tail and idle
 ///
 /// There is no latency. With the signal and every control input silent for the dsp filter's tail to
 /// 120 dB down (`EnvelopeFilter::tail`: the longest ring-out of the filter over the cutoffs the
-/// controls reach, or the level falling to rest) the node reports idle and clears the filter's state
-/// in that call, which puts the cutoff at the base. The silent calls after it report again and clear
-/// nothing, and a skipped filter is moved on by the frames skipped (`EnvelopeFilter::advance`), so it
-/// is where the filter called through the silence is. The clear starts the filter's 16-frame design
-/// interval at the end of the call that reports, so the designs of the sound that comes back fall on
-/// the graph's multiples of 16 only when that call ends on one. The dsp filter states no tail while the cutoff
-/// can still move on silence (while the level falls toward the one that designs the cutoff of
-/// silence, and while the coefficients ramp), and the silence is counted from the end of the first
-/// call after a sound, or after a stretch with no figure, that states one, up to about 40 release
-/// time constants after the sound. The first call after a skip takes the filter to its aim at once.
+/// controls reach, or the level falling to rest) the node reports idle and clears the filter's
+/// state in that call, which puts the cutoff at the base. The silent calls after it report again
+/// and clear nothing, and a skipped filter is moved on by the frames skipped
+/// (`EnvelopeFilter::advance`), so it is where the filter called through the silence is. The clear
+/// starts the filter's 16-frame design interval at the end of the call that reports, so the designs
+/// of the sound that comes back fall on the graph's multiples of 16 only when that call ends on
+/// one. The dsp filter states no tail while the cutoff can still move on silence (while the level
+/// falls toward the one that designs the cutoff of silence, and while the coefficients ramp), and
+/// the silence is counted from the end of the first call after a sound, or after a stretch with no
+/// figure, that states one, up to about 40 release time constants after the sound. A write to a
+/// cell wakes a skipped node (`Processor::wakes`), which moves the filter on by the frames skipped
+/// before it reads the cell, so from that call on it plays as a node called all along does.
 ///
 /// # Example
 ///
@@ -204,7 +206,7 @@ impl<F: Float> Node<F> for EnvelopeFilter<F> {
             release,
             out,
         };
-        Ok(ports.finish_unwoken(processor))
+        Ok(ports.finish(processor))
     }
 }
 
@@ -224,8 +226,9 @@ struct EnvelopeFilterProcessor<F: Float> {
 impl<F: Float> Processor<F> for EnvelopeFilterProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
+        // A node first called past frame 0 takes its cells at once.
+        let adding = self.idle.is_first() && first.get() > 0;
         self.filter.advance(self.idle.skipped(first, frames));
-        let resumed = self.idle.resumed();
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -239,8 +242,8 @@ impl<F: Float> Processor<F> for EnvelopeFilterProcessor<F> {
             let mut output = outputs.get_mut(self.out);
             for cell in Grid::new(GRID).cells(first, frames) {
                 let start = cell.range.start;
-                let first_after_skip = resumed && start == 0;
-                if cell.on_grid || first_after_skip {
+                let at_once = adding && start == 0;
+                if cell.on_grid || at_once {
                     let values = [
                         self.base.value(),
                         self.depth.value(),
@@ -251,7 +254,7 @@ impl<F: Float> Processor<F> for EnvelopeFilterProcessor<F> {
                     if self.aimed.moved(values) {
                         self.filter.retarget_clamped(&aim(values));
                     }
-                    if first_after_skip {
+                    if at_once {
                         self.filter.jump_to_target();
                     }
                 }

@@ -10,7 +10,6 @@ use std::path::Path;
 const TODO: &[&str] = &[
     "tutti-nodes-delay",
     "tutti-nodes-distortion",
-    "tutti-nodes-dynamics",
     "tutti-nodes-filter",
     "tutti-nodes-gain",
     "tutti-nodes-modulator",

@@ -2,9 +2,9 @@
 //! inputs and idle.
 
 use crate::support::{
-    BLOCK, acts_from, amplitude, bits, blocks, db, driven_between_silences,
-    driven_is_the_same_at_every_cut, every_check, honest, idle_of, idle_script,
-    input_is_the_moved_cell, near, played, played_unwired, skipping_equals_running,
+    BLOCK, a_write_as_the_tail_runs_out_is_ramped, acts_from, amplitude, bits, blocks, db,
+    driven_between_silences, driven_is_the_same_at_every_cut, every_check, honest, idle_of,
+    idle_script, input_is_the_moved_cell, near, played, played_unwired, skipping_equals_running,
     sound_between_silences, widths_agree, zero_and_nan_inputs_move_nothing,
 };
 use tutti_buffers::{ChannelMap, Float};
@@ -614,4 +614,17 @@ fn a_driven_gate_is_skipped_and_gives_the_bits_of_one_that_runs_the_silence() {
     let script = driven_between_silences(EXPANDER, 400);
     let make = || Instance::new(expander::<f64>(Key::Own));
     assert!(skipping_equals_running(make, EXPANDER, &script) > 0);
+}
+
+#[test]
+fn a_range_written_as_the_tail_runs_out_is_ramped_before_the_gate_is_skipped() {
+    a_write_as_the_tail_runs_out_is_ramped(
+        || {
+            let (node, controls) = gate::<f64>(Key::Own);
+            (Instance::new(node), move || {
+                controls.range.store(Db::new(-6.0));
+            })
+        },
+        OWN,
+    );
 }

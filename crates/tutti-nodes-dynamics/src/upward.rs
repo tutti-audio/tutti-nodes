@@ -162,7 +162,7 @@ impl Cells {
             range,
             out,
         };
-        Ok(ports.finish_unwoken(processor))
+        Ok(ports.finish(processor))
     }
 }
 
@@ -199,12 +199,12 @@ fn aim<C: Lift>(values: [f64; 6]) -> DynamicsControls<C> {
 /// # Controls
 ///
 /// The threshold, the makeup and the times take their control inputs at every frame
-/// (`DynamicsSignals`), so an input at audio rate acts per frame. The cells, and the control inputs of
-/// the ratio and the range, are read at every frame that is a multiple of 16 counted from frame 0 of
-/// the graph's outputs, and on the first frame after a skip, so the output does not depend on where
-/// the blocks were cut; the makeup cell ramps to a new value over 5 ms. The design is made again only
-/// when a value it is made from moved. The key is not filtered.
-/// A control input is never ramped: it is added to the control at every frame by the dsp runner,
+/// (`DynamicsSignals`), so an input at audio rate acts per frame. The cells, and the control inputs
+/// of the ratio and the range, are read at every frame that is a multiple of 16 counted from frame
+/// 0 of the graph's outputs, and on the first frame of a node added past frame 0, so the output
+/// does not depend on where the blocks were cut; the makeup cell ramps to a new value over 5 ms.
+/// The design is made again only when a value it is made from moved. The key is not filtered. A
+/// control input is never ramped: it is added to the control at every frame by the dsp runner,
 /// which keeps the sum in its own domain, not in the range of the cell. A frame that is not finite
 /// moves nothing.
 ///
@@ -212,13 +212,16 @@ fn aim<C: Lift>(values: [f64; 6]) -> DynamicsControls<C> {
 ///
 /// There is no latency. A key with nothing on it is at the level of silence, which the curve lifts
 /// when its threshold is over -144 dB, its ratio over 1 and its range over 0 dB: the gain then
-/// rests away from 0 dB, and the node reports idle once the signal, the key and every control
-/// input are silent and the dsp processor says it is at rest (`Dynamics::is_at_rest`), keeping its
-/// state, which is where the silence leaves it. For a curve that leaves silence alone the gain rests
-/// at 0 dB and the node reports idle once the signal, the key and every control input have been
-/// silent for the dsp processor's tail to 120 dB down (`Dynamics::tail`: the slower of the attack
-/// and the release), and clears the processor's state in that call. The first call after a skip
-/// takes the makeup to its aim at once.
+/// rests away from 0 dB, and the node reports idle once the signal, the key and every control input
+/// are silent and the dsp processor says it is at rest (`Dynamics::is_at_rest`), keeping its state,
+/// which is where the silence leaves it. For a curve that leaves silence alone the gain rests at 0
+/// dB and the node reports idle once the signal, the key and every control input have been silent
+/// for the dsp processor's tail to 120 dB down (`Dynamics::tail`: the slower of the attack and the
+/// release), and clears the processor's state in that call. While the makeup is still ramping the
+/// node does not report. A write to a cell wakes a skipped node (`Processor::wakes`), which moves
+/// on by the frames skipped (`Dynamics::advance`) before it reads the cell, so from that call on it
+/// plays as a node called all along does. It then asks again whether it is at rest, if a value it
+/// applied moved.
 ///
 /// # Example
 ///
@@ -336,8 +339,10 @@ struct UpwardProcessor<F: Float, C: Lift> {
 
 impl<F: Float, C: Lift> Processor<F> for UpwardProcessor<F, C> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
-        let resumed = self.idle.resumed();
         let (first, frames) = (io.output_frame(), io.block_frames());
+        // A node first called past frame 0 takes its cells at once.
+        let adding = self.idle.is_first() && first.get() > 0;
+        self.dynamics.advance(self.idle.skipped(first, frames));
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -353,8 +358,8 @@ impl<F: Float, C: Lift> Processor<F> for UpwardProcessor<F, C> {
             let mut output = outputs.get_mut(self.out);
             for cell in Grid::new(GRID).cells(first, frames) {
                 let start = cell.range.start;
-                let first_after_skip = resumed && start == 0;
-                if cell.on_grid || first_after_skip {
+                let at_once = adding && start == 0;
+                if cell.on_grid || at_once {
                     let values = [
                         self.threshold.value(),
                         self.ratio.at(&inputs, start),
@@ -366,8 +371,10 @@ impl<F: Float, C: Lift> Processor<F> for UpwardProcessor<F, C> {
                     if self.aimed.moved(values) {
                         let controls = aim::<C>(values);
                         self.dynamics.retarget_clamped(&controls);
+                        // A gain can rest elsewhere for the new values.
+                        self.idle.moved();
                     }
-                    if first_after_skip {
+                    if at_once {
                         self.dynamics.jump_to_target();
                     }
                 }
@@ -397,6 +404,8 @@ impl<F: Float, C: Lift> Processor<F> for UpwardProcessor<F, C> {
             };
             self.idle.set_tail(tail);
         }
+        // The clear takes a makeup ramp to its aim at once: it waits for the ramp.
+        self.idle.await_ramp(self.dynamics.is_makeup_ramping());
         if self.idle.rest_at(
             quiet,
             frames,

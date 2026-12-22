@@ -75,15 +75,15 @@ pub struct DynamicEqControls {
 ///
 /// # Controls
 ///
-/// The cells, and the ratio's control input, are read at every frame that is a multiple of 16 counted
-/// from frame 0 of the graph's outputs, and on the first frame after a skip; a value that moved aims
-/// the equalizer, whose bell ramps to the new design. The other control inputs go to the dsp runner
-/// frame by frame (`DynamicEqSignals`) and are never ramped: the centre and the quality are read at
-/// every 8th frame counted from the frame the node was built at (frame 0 of the graph's outputs, for a
-/// node that was skipped or added late), so an input acts from the next of those, and the threshold,
-/// the attack, the release and the range are read at every frame. The bell is still designed every 16
-/// frames. A frame that is not finite moves nothing, and the output does not depend on where the
-/// blocks were cut. The knee is hard.
+/// The cells, and the ratio's control input, are read at every frame that is a multiple of 16
+/// counted from frame 0 of the graph's outputs, and on the first frame of a node added past frame
+/// 0; a value that moved aims the equalizer, whose bell ramps to the new design. The other control
+/// inputs go to the dsp runner frame by frame (`DynamicEqSignals`) and are never ramped: the centre
+/// and the quality are read at every 8th frame counted from the frame the node was built at (frame
+/// 0 of the graph's outputs, for a node that was skipped or added late), so an input acts from the
+/// next of those, and the threshold, the attack, the release and the range are read at every frame.
+/// The bell is still designed every 16 frames. A frame that is not finite moves nothing, and the
+/// output does not depend on where the blocks were cut. The knee is hard.
 ///
 /// # Latency, tail and idle
 ///
@@ -93,13 +93,15 @@ pub struct DynamicEqControls {
 /// equalizer's state in that call, which puts the bell at 0 dB. The dsp equalizer states no tail
 /// while the bell can still move on silence (while the detector and the movement fall, and while
 /// the coefficients ramp), and the silence is counted from the end of the first call after a sound,
-/// or after a stretch with no figure, that states one. An upward band whose curve lifts
-/// silence (a threshold over -144 dB, a ratio over 1 and a range over 0 dB) rests away from 0 dB,
-/// and reports idle once the dsp equalizer says it is at rest (`DynamicEq::is_at_rest`), keeping
-/// its state. A control input that moves a control leaves the dsp equalizer with no tail until a call
-/// whose inputs are all silent. The first call after a skip moves the equalizer's design interval on by the frames
-/// skipped, and the first call of all by the frames of the graph's outputs before it, so the designs
-/// fall on the same frames wherever the node was added.
+/// or after a stretch with no figure, that states one. An upward band whose curve lifts silence (a
+/// threshold over -144 dB, a ratio over 1 and a range over 0 dB) rests away from 0 dB, and reports
+/// idle once the dsp equalizer says it is at rest (`DynamicEq::is_at_rest`), keeping its state. A
+/// control input that moves a control leaves the dsp equalizer with no tail until a call whose
+/// inputs are all silent. A write to a cell wakes a skipped node (`Processor::wakes`), which moves
+/// the equalizer's design interval on by the frames skipped before it reads the cell, so from that
+/// call on it plays as a node called all along does. The first call of all moves the interval on by
+/// the frames of the graph's outputs before it, so the designs fall on the same frames wherever the
+/// node was added.
 ///
 /// # Example
 ///
@@ -245,7 +247,7 @@ impl<F: Float> Node<F> for DynamicEq<F> {
             range,
             out,
         };
-        Ok(ports.finish_unwoken(processor))
+        Ok(ports.finish(processor))
     }
 }
 
@@ -269,8 +271,9 @@ struct DynamicEqProcessor<F: Float> {
 impl<F: Float> Processor<F> for DynamicEqProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
+        // A node first called past frame 0 takes its cells at once.
+        let adding = self.idle.is_first() && first.get() > 0;
         self.eq.advance(self.idle.skipped(first, frames));
-        let resumed = self.idle.resumed();
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -287,8 +290,8 @@ impl<F: Float> Processor<F> for DynamicEqProcessor<F> {
             let mut output = outputs.get_mut(self.out);
             for cell in Grid::new(GRID).cells(first, frames) {
                 let start = cell.range.start;
-                let first_after_skip = resumed && start == 0;
-                if cell.on_grid || first_after_skip {
+                let at_once = adding && start == 0;
+                if cell.on_grid || at_once {
                     let values = [
                         self.centre.value(),
                         self.quality.value(),
@@ -300,8 +303,10 @@ impl<F: Float> Processor<F> for DynamicEqProcessor<F> {
                     ];
                     if self.aimed.moved(values) {
                         self.eq.retarget_clamped(&aim(values, self.mode));
+                        // The band ramps to the new values, and can rest elsewhere.
+                        self.idle.moved();
                     }
-                    if first_after_skip {
+                    if at_once {
                         self.eq.jump_to_target();
                     }
                 }

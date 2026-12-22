@@ -57,19 +57,21 @@ pub struct TransientControls {
 /// # Controls
 ///
 /// The two amounts take their control inputs at every frame (`TransientSignals`), so an input at
-/// audio rate acts per frame. The cells are read at every frame that is a multiple of 16 counted from
-/// frame 0 of the graph's outputs, and on the first frame after a skip, so the output does not depend
-/// on where the blocks were cut; each cell ramps to a new value over 5 ms. The design is made again
-/// only when a value moved.
-/// A control input is never ramped: it is added to the control at every frame by the dsp runner,
-/// which keeps the sum in its own domain, not in the range of the cell. A frame that is not finite
-/// moves nothing.
+/// audio rate acts per frame. The cells are read at every frame that is a multiple of 16 counted
+/// from frame 0 of the graph's outputs, and on the first frame of a node added past frame 0, so the
+/// output does not depend on where the blocks were cut; each cell ramps to a new value over 5 ms.
+/// The design is made again only when a value moved. A control input is never ramped: it is added
+/// to the control at every frame by the dsp runner, which keeps the sum in its own domain, not in
+/// the range of the cell. A frame that is not finite moves nothing.
 ///
 /// # Latency, tail and idle
 ///
 /// There is no latency. With the signal and both control inputs silent for the dsp shaper's tail to
 /// 120 dB down (`TransientShaper::tail`: the slower envelope) the node reports idle and clears the
-/// shaper's state in that call. The first call after a skip takes the amounts to their aims at once.
+/// shaper's state in that call. While an amount is still ramping the node waits for the ramp, which
+/// the clear would cut short. A write to a cell wakes a skipped node (`Processor::wakes`), which
+/// moves the amounts on by the frames skipped (`TransientShaper::advance`) before it reads the
+/// cell, so from that call on it plays as a node called all along does.
 ///
 /// # Example
 ///
@@ -160,7 +162,7 @@ impl<F: Float> Node<F> for TransientShaper<F> {
             sustain,
             out,
         };
-        Ok(ports.finish_unwoken(processor))
+        Ok(ports.finish(processor))
     }
 }
 
@@ -176,8 +178,10 @@ struct TransientProcessor<F: Float> {
 
 impl<F: Float> Processor<F> for TransientProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
-        let resumed = self.idle.resumed();
         let (first, frames) = (io.output_frame(), io.block_frames());
+        // A node first called past frame 0 takes its cells at once.
+        let adding = self.idle.is_first() && first.get() > 0;
+        self.shaper.advance(self.idle.skipped(first, frames));
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -188,13 +192,13 @@ impl<F: Float> Processor<F> for TransientProcessor<F> {
             let mut output = outputs.get_mut(self.out);
             for cell in Grid::new(GRID).cells(first, frames) {
                 let start = cell.range.start;
-                let first_after_skip = resumed && start == 0;
-                if cell.on_grid || first_after_skip {
+                let at_once = adding && start == 0;
+                if cell.on_grid || at_once {
                     let values = [self.attack.value(), self.sustain.value()];
                     if self.aimed.moved(values) {
                         self.shaper.retarget_clamped(&aim(values));
                     }
-                    if first_after_skip {
+                    if at_once {
                         self.shaper.jump_to_target();
                     }
                 }
@@ -211,7 +215,13 @@ impl<F: Float> Processor<F> for TransientProcessor<F> {
         if quiet {
             self.idle.set_tail(self.shaper.tail(Idle::FLOOR));
         }
-        if self.idle.rest(quiet, frames, || self.shaper.reset()) {
+        // The clear takes a ramp to its aim at once: it waits for the ramp.
+        self.idle.await_ramp(self.shaper.is_ramping());
+        // Cleared once: `advance` moves the amounts of a cleared shaper on.
+        if self
+            .idle
+            .rest_at(quiet, frames, &mut self.shaper, |_| false, Runner::reset)
+        {
             io.report_idle();
         }
     }

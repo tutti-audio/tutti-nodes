@@ -2,10 +2,10 @@
 //! and idle.
 
 use crate::support::{
-    BLOCK, acts_from, amplitude, blocks, driven_between_silences, driven_is_the_same_at_every_cut,
-    every_check, honest, idle_of, idle_script, input_is_the_moved_cell, near, played_unwired,
-    skipping_equals_running, sound_between_silences, widths_agree,
-    zero_and_nan_inputs_move_nothing,
+    BLOCK, a_write_as_the_tail_runs_out_is_ramped, acts_from, amplitude, blocks,
+    driven_between_silences, driven_is_the_same_at_every_cut, every_check, honest, idle_of,
+    idle_script, input_is_the_moved_cell, near, played_unwired, skipping_equals_running,
+    sound_between_silences, widths_agree, zero_and_nan_inputs_move_nothing,
 };
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_node::{Node, RenderConfig};
@@ -434,4 +434,17 @@ fn a_driven_upward_compressor_is_skipped_once_it_is_at_rest_again() {
     // offsets moved its controls.
     let script = driven_between_silences(OWN, 150);
     assert!(skipping_equals_running(own::<f64>, OWN, &script) > 0);
+}
+
+#[test]
+fn an_expander_makeup_written_as_the_tail_runs_out_is_ramped_before_it_is_skipped() {
+    a_write_as_the_tail_runs_out_is_ramped(
+        || {
+            let (node, controls) = expander::<f64>(Key::Own);
+            (Instance::new(node), move || {
+                controls.makeup.store(Db::new(12.0));
+            })
+        },
+        OWN,
+    );
 }

@@ -58,22 +58,23 @@ pub struct CompressorControls {
 /// # Controls
 ///
 /// The threshold, the makeup and the times take their control inputs at every frame
-/// (`DynamicsSignals`), so an input at audio rate acts per frame. The cells, and the ratio's control
-/// input, are read at every frame that is a multiple of 16 counted from frame 0 of the graph's
-/// outputs, and on the first frame after a skip, so the output does not depend on where the blocks
-/// were cut; the makeup cell ramps to a new value as the dsp processor does. The design is made again
-/// only when a value it is made from moved.
-/// A control input is never ramped: it is added to the control at every frame by the dsp runner,
-/// which keeps the sum in its own domain, not in the range of the cell. A frame that is not finite
-/// moves nothing.
+/// (`DynamicsSignals`), so an input at audio rate acts per frame. The cells, and the ratio's
+/// control input, are read at every frame that is a multiple of 16 counted from frame 0 of the
+/// graph's outputs, and on the first frame of a node added past frame 0, so the output does not
+/// depend on where the blocks were cut; the makeup cell ramps to a new value as the dsp processor
+/// does. The design is made again only when a value it is made from moved. A control input is never
+/// ramped: it is added to the control at every frame by the dsp runner, which keeps the sum in its
+/// own domain, not in the range of the cell. A frame that is not finite moves nothing.
 ///
 /// # Latency, tail and idle
 ///
 /// The latency is the dsp processor's (none). With the signal, the key and every control input
 /// silent for the dsp processor's tail to 120 dB down (`Dynamics::tail`) the node reports idle and
 /// clears the processor's state in that call, so that the calls the renderer then skips and calls
-/// that would have compressed silence give the same bits. The first call after a skip takes the
-/// makeup to its aim at once.
+/// that would have compressed silence give the same bits. While the makeup is still ramping the
+/// node waits for the ramp, which the clear would cut short. A write to a cell wakes a skipped node
+/// (`Processor::wakes`), which moves the makeup on by the frames skipped (`Dynamics::advance`)
+/// before it reads the cell, so from that call on it plays as a node called all along does.
 ///
 /// # Example
 ///
@@ -210,7 +211,7 @@ impl<F: Float> Node<F> for Compressor<F> {
             makeup,
             out,
         };
-        Ok(ports.finish_unwoken(processor))
+        Ok(ports.finish(processor))
     }
 }
 
@@ -230,8 +231,10 @@ struct CompressorProcessor<F: Float> {
 
 impl<F: Float> Processor<F> for CompressorProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
-        let resumed = self.idle.resumed();
         let (first, frames) = (io.output_frame(), io.block_frames());
+        // A node first called past frame 0 takes its cells at once.
+        let adding = self.idle.is_first() && first.get() > 0;
+        self.dynamics.advance(self.idle.skipped(first, frames));
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -246,8 +249,8 @@ impl<F: Float> Processor<F> for CompressorProcessor<F> {
             let mut output = outputs.get_mut(self.out);
             for cell in Grid::new(GRID).cells(first, frames) {
                 let start = cell.range.start;
-                let first_after_skip = resumed && start == 0;
-                if cell.on_grid || first_after_skip {
+                let at_once = adding && start == 0;
+                if cell.on_grid || at_once {
                     let values = [
                         self.threshold.value(),
                         self.ratio.at(&inputs, start),
@@ -258,7 +261,7 @@ impl<F: Float> Processor<F> for CompressorProcessor<F> {
                     if self.aimed.moved(values) {
                         self.dynamics.retarget_clamped(&aim(values));
                     }
-                    if first_after_skip {
+                    if at_once {
                         self.dynamics.jump_to_target();
                     }
                 }
@@ -281,7 +284,16 @@ impl<F: Float> Processor<F> for CompressorProcessor<F> {
         if quiet {
             self.idle.set_tail(self.dynamics.tail(Idle::FLOOR));
         }
-        if self.idle.rest(quiet, frames, || self.dynamics.reset()) {
+        // The clear takes a makeup ramp to its aim at once: it waits for the ramp.
+        self.idle.await_ramp(self.dynamics.is_makeup_ramping());
+        // Cleared once: `advance` moves the makeup of a cleared compressor on.
+        if self.idle.rest_at(
+            quiet,
+            frames,
+            &mut self.dynamics,
+            |_| false,
+            Dynamics::reset,
+        ) {
             io.report_idle();
         }
     }

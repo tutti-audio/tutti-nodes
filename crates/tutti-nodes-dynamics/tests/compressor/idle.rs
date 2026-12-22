@@ -2,7 +2,7 @@
 
 use crate::support::{OWN, SIDE_CHAIN, compressor};
 use tutti_graph_node::RenderConfig;
-use tutti_nodes_contract::{Instance, Source, Step, idle_is_honest, render_honouring_idle};
+use tutti_nodes_contract::{Instance, Source, Step, idle_is_honest, render, render_honouring_idle};
 use tutti_nodes_dynamics::Key;
 use tutti_units::{Db, Seconds};
 
@@ -147,4 +147,42 @@ fn a_driven_compressor_is_skipped_once_its_gain_has_eased_back_and_its_reports_a
         &script,
     );
     assert!(summary.skipped > 200, "{} blocks skipped", summary.skipped);
+}
+
+#[test]
+fn a_makeup_written_as_the_tail_runs_out_ramps_to_its_aim_before_the_compressor_is_skipped() {
+    let quick = || {
+        let (node, controls) = compressor::<f64>(Key::Own);
+        controls.attack.store(Seconds::new(0.002));
+        controls.release.store(Seconds::new(0.002));
+        (node, controls)
+    };
+    // The block whose call first reports, with nothing written.
+    let (loud, silent) = (8, 200);
+    let rendered = render_honouring_idle(
+        Instance::new(quick().0),
+        OWN,
+        RenderConfig::default(),
+        &script(loud, silent, Source::Silence, Source::Silence),
+    );
+    let reports = loud + silent - rendered.skipped - 1;
+    // The write lands in that block, and sound comes back three blocks later, inside the ramp of
+    // the makeup: a clear that jumped the makeup to its aim is heard against the ramp.
+    let mut heard = script(loud, reports - loud + 3, Source::Silence, Source::Silence);
+    heard.extend(script(8, silent, Source::Silence, Source::Silence));
+    let written = || {
+        let (node, controls) = quick();
+        Instance::new(node).with_tweak_at((reports * BLOCK) as u64, move || {
+            controls.makeup.store(Db::new(12.0));
+        })
+    };
+    // Against a compressor with no input marked silent, which never reports.
+    let config = RenderConfig::default();
+    let called = render(written(), OWN, config, &heard);
+    let skipped = render_honouring_idle(written(), OWN, config, &heard);
+    assert!(skipped.reported > 0, "the compressor never reports");
+    let bits = |blocks: &[Vec<f64>]| -> Vec<u64> {
+        blocks.iter().flatten().map(|x| x.to_bits()).collect()
+    };
+    assert_eq!(bits(&skipped.blocks), bits(&called));
 }

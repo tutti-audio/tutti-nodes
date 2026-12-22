@@ -107,11 +107,13 @@ pub struct MultibandControls {
 ///
 /// There is no latency. With the signal and every control input silent for the dsp's
 /// `Multiband::tail` to 120 dB down (the crossover's ring-out, read from the poles of its sections
-/// and followed far enough that the sum of the bands with their makeup is under that floor, then the
-/// bands' gains coming to rest; no figure while a split moves) the node reports idle and clears the
-/// crossover and the compressors in that call. The first call after a skip moves the crossover on by
-/// the frames skipped (`Multiband::advance`) and takes every control and setting to its cell's value
-/// at once.
+/// and followed far enough that the sum of the bands with their makeup is under that floor, then
+/// the bands' gains coming to rest; no figure while a split moves) the node reports idle and clears
+/// the crossover and the compressors in that call. One that is at rest before then
+/// (`Multiband::is_at_rest`), as one that has heard nothing is, reports at once. A write to a cell
+/// wakes a skipped node (`Processor::wakes`), which moves the crossover on by the frames skipped
+/// (`Multiband::advance`) before it reads the cell, and stays awake until the multiband is at rest
+/// at the new values, so from that call on it plays as a node called all along does.
 ///
 /// # Example
 ///
@@ -367,7 +369,7 @@ impl<F: Float> Node<F> for Multiband<F> {
         processor.retarget(&aimed);
         processor.multiband.jump_to_target();
         ports.set_latency(processor.multiband.latency());
-        Ok(ports.finish_unwoken(processor))
+        Ok(ports.finish(processor))
     }
 }
 
@@ -420,8 +422,9 @@ impl<F: Float> MultibandProcessor<F> {
 impl<F: Float> Processor<F> for MultibandProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
+        // A node first called past frame 0 takes its cells at once.
+        let adding = self.idle.is_first() && first.get() > 0;
         self.multiband.advance(self.idle.skipped(first, frames));
-        let resumed = self.idle.resumed();
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -433,9 +436,8 @@ impl<F: Float> Processor<F> for MultibandProcessor<F> {
             let count = self.splits.len();
             for cell in Grid::new(GRID).cells(first, frames) {
                 let start = cell.range.start;
-                if resumed && start == 0 {
-                    // The calls that were skipped ran on silent control inputs: the multiband is at
-                    // the cells' values, and what the inputs read at this frame moves it from there.
+                if adding && start == 0 {
+                    // The control inputs may move it from there: the cells first, and at once.
                     let rest = self.rest();
                     self.retarget(&rest);
                     self.multiband.jump_to_target();
@@ -452,6 +454,9 @@ impl<F: Float> Processor<F> for MultibandProcessor<F> {
                     }
                     if self.aimed.moved(values) {
                         self.retarget(&values);
+                        // A band ramps to the new values, which nothing moves over skipped
+                        // frames but the crossover's.
+                        self.idle.moved();
                     }
                 }
                 let range = cell.range;
@@ -481,7 +486,13 @@ impl<F: Float> Processor<F> for MultibandProcessor<F> {
         if quiet {
             self.idle.set_tail(self.multiband.tail(Idle::FLOOR));
         }
-        if self.idle.rest(quiet, frames, || self.multiband.reset()) {
+        if self.idle.rest_at(
+            quiet,
+            frames,
+            &mut self.multiband,
+            Runner::is_at_rest,
+            Runner::reset,
+        ) {
             io.report_idle();
         }
     }

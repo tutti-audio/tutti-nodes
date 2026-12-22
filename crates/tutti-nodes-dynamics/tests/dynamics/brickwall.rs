@@ -160,11 +160,18 @@ fn the_brickwall_reports_idle_at_the_first_silent_block_and_not_while_an_input_h
 #[test]
 fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
     let skipped = honest(
-        || moving::<f32>(ChannelMap::STEREO),
+        || Instance::new(brickwall::<f32>(-6.0)),
         SHAPE,
         &idle_script(1, 20, 0.5),
     );
     assert!(skipped > 40, "{skipped} blocks skipped");
+    // A ceiling written before every block wakes the brickwall in every block.
+    let skipped = honest(
+        || moving::<f32>(ChannelMap::STEREO),
+        SHAPE,
+        &idle_script(1, 20, 0.5),
+    );
+    assert_eq!(skipped, 0, "written every block");
 }
 
 #[test]

@@ -61,6 +61,8 @@ pub struct WaveshaperControls {
 /// rate, and the oversampler's `tail`): a curve with no order and no factor has `Tail::None` and the
 /// node reports idle in the first block whose inputs are all silent, and clears the state of the
 /// half-bands and of the antialiasing in that call.
+/// A write to the drive wakes a skipped node (`Processor::wakes`), so from that call on it plays as
+/// a node called all along does.
 ///
 /// # Example
 ///
@@ -145,7 +147,7 @@ impl<F: Float> Node<F> for Waveshaper<F> {
             drive,
             out,
         };
-        Ok(ports.finish_unwoken(processor))
+        Ok(ports.finish(processor))
     }
 }
 
