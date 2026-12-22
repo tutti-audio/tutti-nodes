@@ -66,6 +66,10 @@ pub struct HysteresisControls {
 /// The dsp's tail is `Tail::Unbounded` (`Hysteresis::tail`: the remanence it was left at holds for
 /// ever), so the node never reports idle.
 ///
+/// The dsp designs the drive in chunks counted from frame 0 of the graph's outputs: a first call
+/// that comes after frame 0 moves the material, at rest, on by the frames before it
+/// (`Hysteresis::advance`, in frames of the rate it runs at).
+///
 /// # Example
 ///
 /// ```
@@ -177,8 +181,9 @@ struct HysteresisProcessor<F: Float> {
 
 impl<F: Float> Processor<F> for HysteresisProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
-        let resumed = self.idle.resumed();
         let (first, frames) = (io.output_frame(), io.block_frames());
+        let skipped = self.stage.runner_frames(self.idle.skipped(first, frames));
+        let resumed = self.idle.resumed();
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -187,14 +192,20 @@ impl<F: Float> Processor<F> for HysteresisProcessor<F> {
             let mut output = outputs.get_mut(self.out);
             for cell in Grid::new(GRID).cells(first, frames) {
                 let start = cell.range.start;
-                let first_after_skip = resumed && start == 0;
-                if cell.on_grid || first_after_skip {
-                    let value = self.drive.at(&inputs, start);
+                if resumed && start == 0 {
+                    // The frames not called for ran on silent control inputs: the circuit is at
+                    // the cells, and its chunks count the frames.
+                    let value = self.drive.value();
                     if self.aimed.moved([value]) {
                         self.circuit.retarget(&aim(value));
                     }
-                    if first_after_skip {
-                        self.circuit.jump_to_target();
+                    self.circuit.jump_to_target();
+                    self.circuit.advance(skipped);
+                }
+                if cell.on_grid {
+                    let value = self.drive.at(&inputs, start);
+                    if self.aimed.moved([value]) {
+                        self.circuit.retarget(&aim(value));
                     }
                 }
                 let circuit = &mut self.circuit;

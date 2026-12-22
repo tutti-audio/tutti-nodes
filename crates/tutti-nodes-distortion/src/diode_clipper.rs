@@ -70,7 +70,12 @@ pub struct DiodeClipperControls {
 /// node reports idle once the signal and both control inputs have been silent for the dsp's
 /// ring-out to 120 dB down (`DiodeClipper::tail`, at the targets it is aimed at, in frames of the
 /// rate it runs at) plus the oversampler's own ring, and clears the circuit and the half-bands in
-/// that call. The first call after a skip takes the circuit to its aim at once.
+/// that call. The first call after a skip takes the circuit to the cells at once; a control input
+/// is read from the next multiple of [`GRID`].
+///
+/// The dsp designs its coefficients in chunks counted from frame 0 of the graph's outputs: the
+/// first call, when it comes after frame 0, and the first call after a skip move the circuit on by
+/// the frames not called for (`DiodeClipper::advance`, in frames of the rate it runs at).
 ///
 /// # Example
 ///
@@ -192,8 +197,9 @@ struct DiodeClipperProcessor<F: Float> {
 
 impl<F: Float> Processor<F> for DiodeClipperProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
-        let resumed = self.idle.resumed();
         let (first, frames) = (io.output_frame(), io.block_frames());
+        let skipped = self.stage.runner_frames(self.idle.skipped(first, frames));
+        let resumed = self.idle.resumed();
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -204,17 +210,23 @@ impl<F: Float> Processor<F> for DiodeClipperProcessor<F> {
             let mut output = outputs.get_mut(self.out);
             for cell in Grid::new(GRID).cells(first, frames) {
                 let start = cell.range.start;
-                let first_after_skip = resumed && start == 0;
-                if cell.on_grid || first_after_skip {
+                if resumed && start == 0 {
+                    // The frames not called for ran on silent control inputs: the circuit is at
+                    // the cells, and its chunks count the frames.
+                    let values = [self.cutoff.value(), self.drive.value()];
+                    if self.aimed.moved(values) {
+                        self.circuit.retarget_clamped(&aim(values));
+                    }
+                    self.circuit.jump_to_target();
+                    self.circuit.advance(skipped);
+                }
+                if cell.on_grid {
                     let values = [
                         self.cutoff.at(&inputs, start),
                         self.drive.at(&inputs, start),
                     ];
                     if self.aimed.moved(values) {
                         self.circuit.retarget_clamped(&aim(values));
-                    }
-                    if first_after_skip {
-                        self.circuit.jump_to_target();
                     }
                 }
                 let circuit = &mut self.circuit;

@@ -1,14 +1,20 @@
-//! The counts a skip must not lose: the position of the bit crusher in its hold is counted from
-//! frame 0 of the graph's outputs, over the frames the node is not called for.
+//! The counts a skip must not lose: the position of the bit crusher in its hold and the chunks of
+//! 16 frames the circuits are designed in are counted from frame 0 of the graph's outputs, over the
+//! frames a node is not called for.
+//!
+//! A circuit's chunks show only while a cell ramps, so its cases write a cell after the frames that
+//! were not called for.
 
 use crate::support::Kind;
 use tutti_buffers::{ChannelMap, MaxBlock};
+use tutti_dsp_fir::OversamplingFactor;
+use tutti_dsp_nonlinear::HysteresisMaterial;
 use tutti_graph_node::{RenderConfig, RenderMode};
 use tutti_nodes_contract::{
     Instance, Source, Step, first_call_equals_silence_before, idle_is_honest, render_honouring_idle,
 };
-use tutti_nodes_distortion::BitCrusher;
-use tutti_units::{BitDepth, HoldFactor, SampleRate, Samples};
+use tutti_nodes_distortion::{BitCrusher, DiodeClipper, Hysteresis, TubeStage};
+use tutti_units::{BitDepth, Db, HoldFactor, Hz, SampleRate, Samples};
 
 fn blocks_of(frames: usize) -> RenderConfig {
     RenderConfig::new(
@@ -31,6 +37,74 @@ fn crusher_of_hold(hold: f64) -> Instance<f64> {
     let (node, controls) = BitCrusher::<f64>::new(ChannelMap::MONO);
     controls.hold.store(HoldFactor::new(hold).unwrap());
     Instance::new(node)
+}
+
+/// No oversampling, and a factor at which the runner counts two frames for each of the graph's.
+const FACTORS: [Option<OversamplingFactor>; 2] = [None, Some(OversamplingFactor::X2)];
+
+/// A mono f64 circuit of `kind` whose cells move at graph frame `write`.
+fn circuit_written_at(kind: Kind, factor: Option<OversamplingFactor>, write: u64) -> Instance<f64> {
+    match kind {
+        Kind::Clipper => {
+            let (node, controls) = DiodeClipper::<f64>::new(ChannelMap::MONO, factor);
+            Instance::new(node).with_tweak_at(write, move || {
+                controls.cutoff.store(Hz::new(500.0));
+                controls.drive.store(Db::new(30.0));
+            })
+        }
+        Kind::Tube => {
+            let (node, controls) = TubeStage::<f64>::new(ChannelMap::MONO, factor);
+            Instance::new(node).with_tweak_at(write, move || controls.drive.store(Db::new(24.0)))
+        }
+        Kind::Hysteresis => {
+            let (node, controls) =
+                Hysteresis::<f64>::new(ChannelMap::MONO, HysteresisMaterial::default(), factor);
+            Instance::new(node).with_tweak_at(write, move || controls.drive.store(Db::new(0.0)))
+        }
+        Kind::Shaper(_) | Kind::Crusher => unreachable!("{kind:?} is not a circuit"),
+    }
+}
+
+/// The hysteresis stage has no case: it never reports idle, so it is never skipped.
+#[test]
+fn a_skipped_circuit_ramps_on_the_chunks_of_one_called_through_the_silence() {
+    // Longer than the ring-out of the tube stage's coupling capacitor.
+    const SILENT: usize = 15_000;
+    for block in [17, 61] {
+        let resumed = (12 + SILENT.div_ceil(block)) * block;
+        for kind in [Kind::Clipper, Kind::Tube] {
+            for factor in FACTORS {
+                let summary = idle_is_honest(
+                    || circuit_written_at(kind, factor, resumed as u64 + 100),
+                    kind.shape(),
+                    blocks_of(block),
+                    &sound_silence_sound(block, SILENT),
+                );
+                assert!(
+                    summary.skipped > 0,
+                    "{kind:?} at {factor:?}, blocks of {block}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_circuit_first_called_late_plays_as_one_called_from_the_start() {
+    for block in [17, 61] {
+        for first in [3, 1_003] {
+            for kind in [Kind::Clipper, Kind::Tube, Kind::Hysteresis] {
+                for factor in FACTORS {
+                    first_call_equals_silence_before(
+                        || circuit_written_at(kind, factor, first + 100),
+                        kind.shape(),
+                        blocks_of(block),
+                        first,
+                    );
+                }
+            }
+        }
+    }
 }
 
 #[test]

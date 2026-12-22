@@ -55,6 +55,12 @@ impl<F: Float> Stage<F> {
         self.factor.map_or(1, OversamplingFactor::get)
     }
 
+    /// The frames of the runner's rate in `frames` frames of the graph's: exactly
+    /// [`times`](Self::times) for each, as [`run`](Self::run) feeds the runner.
+    pub(crate) fn runner_frames(&self, frames: Samples) -> Samples {
+        Samples::new(frames.get().saturating_mul(self.times()))
+    }
+
     /// The factor, for the figures the dsp states per factor.
     pub(crate) fn factor(&self) -> Option<OversamplingFactor> {
         self.factor
