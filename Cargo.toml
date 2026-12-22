@@ -78,6 +78,7 @@ tutti-dsp-spatial = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "5
 tutti-dsp-modulator = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "530673d7d6b6b5ef8483a5686b41458cd461b852", version = "0.1.0" }
 tutti-dsp-noise = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "530673d7d6b6b5ef8483a5686b41458cd461b852", version = "0.1.0" }
 tutti-dsp-chaos = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "530673d7d6b6b5ef8483a5686b41458cd461b852", version = "0.1.0" }
+tutti-dsp-waveguide = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "530673d7d6b6b5ef8483a5686b41458cd461b852", version = "0.1.0" }
 tutti-dsp-synthesis = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "530673d7d6b6b5ef8483a5686b41458cd461b852", version = "0.1.0" }
 # The signals and the spectrum estimate the tests of the dsp crates share; a dev-dependency only.
 tutti-dsp-fixtures = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "530673d7d6b6b5ef8483a5686b41458cd461b852", version = "0.1.0" }

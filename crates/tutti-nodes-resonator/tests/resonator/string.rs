@@ -1,0 +1,317 @@
+//! The pick comb, the strings and the clarinet: the frame a pulse comes back at, the level it has
+//! then and the pitch each sounds.
+
+use crate::support::{RATE, assert_frames, assert_pitch, blocks, driven, impulse, ring};
+use tutti_dsp_waveguide as dsp;
+use tutti_graph_node::RenderConfig;
+use tutti_nodes_contract::{
+    Instance, Shape, Source, Step, assert_same_bits, render_honouring_idle,
+};
+use tutti_nodes_resonator::{
+    BowedString, Clarinet, LowestPitch, PickComb, PluckedString, WaveguideString,
+};
+use tutti_param::Param;
+use tutti_units::{Amplitude, Bipolar, Hz, Normalized, SampleRate, Samples, Seconds};
+
+fn unit(x: f64) -> Normalized {
+    Normalized::new(x).unwrap()
+}
+
+#[test]
+fn a_pick_comb_takes_away_the_pulse_a_positions_share_of_the_period_later() {
+    // A period of 100 frames at 480 Hz; a fifth of it is 20.
+    let pick = |position, hz| PickComb::<f64>::new(unit(position), Hz::new(hz)).0;
+    let comb = |m: usize| move |n: usize| f64::from(n == 10) - f64::from(n == 10 + m);
+    let out = ring(Instance::new(pick(0.2, 480.0)), 2, &impulse(256, 10));
+    assert_frames(&out, 0.0, "a fifth", comb(20));
+    // An octave up on the input halves the period.
+    let script = driven(impulse(256, 10), 0, Source::Constant(1.0));
+    let out = ring(Instance::new(pick(0.2, 480.0)), 2, &script);
+    assert_frames(&out, 0.0, "an octave up", comb(10));
+    let script = driven(impulse(256, 10), 1, Source::Constant(0.3));
+    let out = ring(Instance::new(pick(0.2, 480.0)), 2, &script);
+    assert_frames(&out, 0.0, "the position input", comb(50));
+}
+
+#[test]
+fn a_string_with_no_loss_filter_returns_the_pulse_each_period_at_its_decay_gain() {
+    // A period of exactly 100 frames; 60 dB in 0.25 s is 0.5 dB a period.
+    let (node, controls) = PluckedString::<f64>::new(Hz::new(480.0), Seconds::new(0.25));
+    controls.stretch.store(unit(0.0));
+    let out = ring(Instance::new(node), 3, &impulse(1_024, 100));
+    let gain = 10f64.powf(-3.0 * 100.0 / (0.25 * RATE));
+    assert_frames(&out, 1e-12, "the echoes", |n| match n.checked_sub(100) {
+        Some(k) if k % 100 == 0 => gain.powi((k / 100) as i32),
+        _ => 0.0,
+    });
+}
+
+/// A burst of noise of 200 frames, then silence.
+fn burst(frames: usize) -> Vec<Step> {
+    let mut script = blocks(192, Source::Noise(0.5));
+    script.extend(blocks(frames, Source::Silence));
+    script
+}
+
+#[test]
+fn a_plucked_string_sounds_the_pitch_of_its_loop() {
+    for hz in [110.0, 440.0, 1_000.0] {
+        let (node, _) = PluckedString::<f64>::new(Hz::new(hz), Seconds::new(2.0));
+        let out = ring(Instance::new(node), 3, &burst(24_000));
+        assert_pitch(&out[4_800..], hz, 0.002, "the cell");
+    }
+    let (node, controls) = PluckedString::<f64>::new(Hz::new(440.0), Seconds::new(2.0));
+    controls.frequency.store(Hz::new(330.0));
+    // Half an octave up is no harmonic of the pitch below it.
+    let script = driven(burst(24_000), 0, Source::Constant(0.5));
+    let out = ring(Instance::new(node), 3, &script);
+    let half = 330.0 * std::f64::consts::SQRT_2;
+    assert_pitch(
+        &out[4_800..],
+        half,
+        0.002,
+        "written and driven half an octave up",
+    );
+}
+
+#[test]
+fn a_string_of_no_decay_time_passes_the_pulse_and_does_not_ring() {
+    let (node, controls) = PluckedString::<f64>::new(Hz::new(480.0), Seconds::new(1.0));
+    controls.decay.store(Seconds::ZERO);
+    let out = ring(Instance::new(node), 3, &impulse(1_024, 100));
+    assert_frames(&out, 0.0, "the pulse alone", |n| f64::from(n == 100));
+}
+
+/// Every control input of a node adds to its cell: the cell at `base + offset` and the input at
+/// `offset` over the cell at `base` give the same bits, struck after the pitch has arrived.
+fn assert_input_adds(
+    controls: usize,
+    index: usize,
+    offset: f64,
+    written: impl FnOnce() -> Instance<f64>,
+    driven_from: impl Fn() -> Instance<f64>,
+) {
+    let script = impulse(2_048, 512);
+    assert_adds(script, controls, index, offset, written, driven_from);
+}
+
+/// [`assert_input_adds`] over a script of the signal.
+fn assert_adds(
+    script: Vec<Step>,
+    controls: usize,
+    index: usize,
+    offset: f64,
+    written: impl FnOnce() -> Instance<f64>,
+    driven_from: impl Fn() -> Instance<f64>,
+) {
+    let plain = ring(driven_from(), controls, &script);
+    let cell = ring(written(), controls, &script);
+    let input = ring(
+        driven_from(),
+        controls,
+        &driven(script, index, Source::Constant(offset)),
+    );
+    assert!(cell != plain, "control {index}: the write is not heard");
+    assert_same_bits(&input, &cell, &format!("control input {index}"));
+}
+
+#[test]
+fn each_control_input_of_a_waveguide_string_adds_to_its_cell() {
+    let make = |decay: f64, excitation: f64, pickup: f64| {
+        let (node, controls) = WaveguideString::<f64>::new(Hz::new(240.0), Seconds::new(decay));
+        controls.excitation.store(unit(excitation));
+        controls.pickup.store(unit(pickup));
+        Instance::new(node)
+    };
+    let base = || make(0.5, 0.25, 0.5);
+    assert_input_adds(4, 1, 0.5, || make(1.0, 0.25, 0.5), base);
+    assert_input_adds(4, 2, 0.125, || make(0.5, 0.375, 0.5), base);
+    assert_input_adds(4, 3, 0.25, || make(0.5, 0.25, 0.75), base);
+}
+
+#[test]
+fn a_waveguide_pulse_reaches_the_pickup_after_the_length_between_them() {
+    // A round trip of 200 frames, so the string is 100 long: from a quarter to three quarters of
+    // it is 50.
+    let (node, controls) = WaveguideString::<f64>::new(Hz::new(240.0), Seconds::new(1.0));
+    controls.excitation.store(unit(0.25));
+    controls.pickup.store(unit(0.75));
+    let out = ring(Instance::new(node), 4, &impulse(1_024, 512));
+    let arrival = out.iter().position(|y| y.abs() > 0.1).expect("no arrival");
+    assert!(
+        (560..=564).contains(&arrival),
+        "arrived at frame {arrival}, not 50 after 512"
+    );
+}
+
+#[test]
+fn a_waveguide_string_sounds_the_pitch_of_its_length() {
+    for hz in [98.0, 440.0] {
+        let (node, _) = WaveguideString::<f64>::new(Hz::new(hz), Seconds::new(2.0));
+        let out = ring(Instance::new(node), 4, &burst(24_000));
+        assert_pitch(&out[4_800..], hz, 0.002, "the cell");
+    }
+    let (node, _) = WaveguideString::<f64>::new(Hz::new(220.0), Seconds::new(2.0));
+    let script = driven(burst(24_000), 0, Source::Constant(0.5));
+    let out = ring(Instance::new(node), 4, &script);
+    let half = 220.0 * std::f64::consts::SQRT_2;
+    assert_pitch(&out[4_800..], half, 0.002, "driven half an octave up");
+}
+
+fn bow(script: Vec<Step>, force: f64) -> Vec<f64> {
+    let (node, controls) = BowedString::<f64>::new(Hz::new(220.0));
+    controls.force.store(unit(force));
+    ring(Instance::new(node), 6, &script)
+}
+
+#[test]
+fn a_bowed_string_sounds_its_pitch_for_as_long_as_it_is_bowed() {
+    let out = bow(blocks(48_000, Source::Constant(0.2)), 0.5);
+    let late = &out[36_000..];
+    assert_pitch(late, 220.0, 0.01, "bowed");
+    assert!(
+        late.iter().any(|y| y.abs() > 0.05),
+        "the bow does not sustain the string"
+    );
+    let off = bow(blocks(4_800, Source::Constant(0.2)), 0.0);
+    assert_frames(&off, 0.0, "the bow off the string", |_| 0.0);
+}
+
+#[test]
+fn a_bows_force_input_adds_to_its_cell_at_every_frame() {
+    let script = || blocks(4_800, Source::Constant(0.2));
+    let driven = bow(driven(script(), 4, Source::Constant(0.5)), 0.0);
+    assert_same_bits(&driven, &bow(script(), 0.5), "force 0 and 0.5 on the input");
+    // The input alone moves at the frame it moves, not at the grid's next point.
+    let step = bow(
+        crate::support::driven(script(), 4, Source::Step(1_000)),
+        0.0,
+    );
+    let first = step.iter().position(|&y| y != 0.0).expect("no sound");
+    assert!(
+        (1_000..1_200).contains(&first),
+        "first sound at frame {first}"
+    );
+    assert!(step[..1_000].iter().all(|&y| y == 0.0));
+}
+
+#[test]
+fn a_clarinet_sounds_its_pitch_under_a_steady_breath_and_is_never_skipped() {
+    let (node, controls) = Clarinet::<f64>::new(Hz::new(147.0));
+    controls.frequency.store(Hz::new(220.0));
+    let out = ring(
+        Instance::new(node),
+        3,
+        &blocks(48_000, Source::Constant(0.7)),
+    );
+    assert_pitch(&out[24_000..], 220.0, 0.01, "blown");
+    assert!(out[24_000..].iter().any(|y| y.abs() > 0.05), "no tone");
+    let report = render_honouring_idle(
+        Instance::new(Clarinet::<f64>::new(Hz::new(147.0)).0),
+        Shape {
+            signals: 1,
+            controls: 3,
+        },
+        RenderConfig::default(),
+        &blocks(4_800, Source::Silence),
+    );
+    assert_eq!((report.reported, report.skipped), (0, 0));
+}
+
+#[test]
+fn each_control_input_of_a_plucked_and_a_bowed_string_adds_to_its_cell() {
+    let pluck = |decay: f64, stretch: f64| {
+        let (node, controls) = PluckedString::<f64>::new(Hz::new(480.0), Seconds::new(decay));
+        controls.stretch.store(unit(stretch));
+        Instance::new(node)
+    };
+    assert_input_adds(3, 1, 0.5, || pluck(1.0, 0.5), || pluck(0.5, 0.5));
+    assert_input_adds(3, 2, 0.25, || pluck(0.5, 0.75), || pluck(0.5, 0.5));
+
+    // Decay, bow, pickup, force and capture, the control inputs 1 to 5.
+    let bowed = |values: [f64; 5]| {
+        let (node, controls) = BowedString::<f64>::new(Hz::new(480.0));
+        let [decay, bow, pickup, force, capture] = values;
+        controls.decay.store(Seconds::new(decay));
+        controls.bow.store(unit(bow));
+        controls.pickup.store(unit(pickup));
+        controls.force.store(unit(force));
+        controls.capture.store(Amplitude::clamped(capture));
+        Instance::new(node)
+    };
+    let base = [0.5, 0.75, 0.5, 0.5, 0.25];
+    for (index, offset) in [(1, 0.5), (2, 0.125), (3, 0.25), (4, 0.25), (5, 0.25)] {
+        let mut moved = base;
+        moved[index - 1] += offset;
+        assert_input_adds(6, index, offset, || bowed(moved), || bowed(base));
+    }
+}
+
+#[test]
+fn each_control_input_of_a_clarinet_adds_to_its_cell() {
+    let clarinet = |closure: f64, reflection: f64| {
+        let (node, controls) = Clarinet::<f64>::new(Hz::new(480.0));
+        controls.closure.store(Bipolar::clamped(closure));
+        controls.reflection.store(Bipolar::clamped(reflection));
+        Instance::new(node)
+    };
+    let base = || clarinet(0.5, -0.75);
+    let breath = || blocks(2_048, Source::Constant(0.7));
+    assert_adds(breath(), 3, 1, 0.25, || clarinet(0.75, -0.75), base);
+    assert_adds(breath(), 3, 2, 0.25, || clarinet(0.5, -0.5), base);
+}
+
+#[test]
+fn a_pitch_written_to_a_ringing_string_glides_to_it_over_the_grid() {
+    let mut script = burst(960);
+    script.truncate(12);
+    let written = |instance: Instance<f64>, cell: Param<Hz>| {
+        instance.with_tweak_at(512, move || cell.store(Hz::new(300.0)))
+    };
+    let input: Vec<f64> = (0..768)
+        .map(|n| Source::Noise(0.5).sample_at(0, 0, n))
+        .collect();
+    let input: Vec<f64> = (0..768)
+        .map(|n| if n < 192 { input[n] } else { 0.0 })
+        .collect();
+    // The dsp string, gliding over 16 frames from the write on.
+    let glided = |mut tick: Box<dyn FnMut(usize, f64) -> f64>| -> Vec<f64> {
+        input.iter().enumerate().map(|(n, &x)| tick(n, x)).collect()
+    };
+    let rate = SampleRate::new(RATE).unwrap();
+    let mut string = dsp::KarplusStrong::<f64>::new(LowestPitch::DEFAULT, rate);
+    let mut controls = dsp::KarplusStrongControls {
+        frequency: Hz::new(220.0),
+        decay: Some(Seconds::new(1.0)),
+        ..dsp::KarplusStrongControls::DEFAULT
+    };
+    string.retarget(&controls);
+    let want = glided(Box::new(move |n, x| {
+        if n == 512 {
+            controls.frequency = Hz::new(300.0);
+            string.retarget_in(&controls, Samples::new(16));
+        }
+        string.tick(x)
+    }));
+    let (node, cells) = PluckedString::<f64>::new(Hz::new(220.0), Seconds::new(1.0));
+    let out = ring(written(Instance::new(node), cells.frequency), 3, &script);
+    assert_same_bits(&out, &want, "the plucked string");
+
+    let mut string = dsp::WaveguideString::<f64>::new(LowestPitch::DEFAULT, rate);
+    let mut controls = dsp::WaveguideControls {
+        frequency: Hz::new(220.0),
+        decay: Some(Seconds::new(1.0)),
+        ..dsp::WaveguideControls::DEFAULT
+    };
+    string.retarget(&controls);
+    let want = glided(Box::new(move |n, x| {
+        if n == 512 {
+            controls.frequency = Hz::new(300.0);
+            string.retarget_in(&controls, Samples::new(16));
+        }
+        string.tick(x)
+    }));
+    let (node, cells) = WaveguideString::<f64>::new(Hz::new(220.0), Seconds::new(1.0));
+    let out = ring(written(Instance::new(node), cells.frequency), 4, &script);
+    assert_same_bits(&out, &want, "the waveguide string");
+}

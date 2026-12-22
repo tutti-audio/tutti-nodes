@@ -1,0 +1,402 @@
+//! The checks every node passes, the idle report and the writes that wake a skipped node.
+
+use crate::modal::modes;
+use tutti_buffers::{ChannelMap, Float};
+use tutti_graph_node::RenderConfig;
+use tutti_nodes_contract::{
+    CellWrite, Instance, Shape, SkipWrite, Source, Step, every_cell_wakes, f32_agrees_with_f64,
+    first_call_equals_silence_before, idle_is_honest, non_finite_input_does_not_latch,
+    output_does_not_depend_on_the_cut, process_does_not_allocate, render_honouring_idle,
+    sound_between_silences, write_while_skipped_is_heard, writes_every_output_sample,
+};
+use tutti_nodes_resonator::{
+    BowedString, BowedStringControls, Clarinet, FormantFilter, FormantFilterControls,
+    ModalResonator, ModalResonatorControls, PickComb, PickCombControls, PluckedString,
+    PluckedStringControls, Voice, Vowel, WaveguideString, WaveguideStringControls,
+};
+use tutti_units::{Amplitude, Hz, Mix, Normalized, Seconds};
+
+const fn shape(controls: usize) -> Shape {
+    Shape {
+        signals: 1,
+        controls,
+    }
+}
+
+fn unit(x: f64) -> Normalized {
+    Normalized::new(x).unwrap()
+}
+
+/// The checks that any node passes, whatever it rings like.
+fn passes(shape: Shape, make32: impl Fn() -> Instance<f32>, make64: impl Fn() -> Instance<f64>) {
+    let config = RenderConfig::default();
+    writes_every_output_sample(&make32, shape, config);
+    non_finite_input_does_not_latch(&make32, shape, config);
+    output_does_not_depend_on_the_cut(&make32, shape, config);
+    output_does_not_depend_on_the_cut(&make64, shape, config);
+    process_does_not_allocate(&make32, shape, config);
+    first_call_equals_silence_before(&make64, shape, config, 1_003);
+}
+
+/// Sound between two silences long enough for a short ring, honouring the reports and dropping
+/// them, with the blocks skipped.
+fn rests(shape: Shape, make: impl Fn() -> Instance<f64>) {
+    let summary = idle_is_honest(
+        make,
+        shape,
+        RenderConfig::default(),
+        &sound_between_silences(64, 200),
+    );
+    assert!(summary.skipped > 100, "skipped {} blocks", summary.skipped);
+}
+
+fn modal<F: Float>() -> (ModalResonator<F>, ModalResonatorControls) {
+    let (node, controls) = ModalResonator::new(ChannelMap::MONO, modes());
+    controls.decay.store(Seconds::new(0.02));
+    (node, controls)
+}
+
+fn formant<F: Float>() -> (FormantFilter<F>, FormantFilterControls) {
+    FormantFilter::new(ChannelMap::STEREO, Voice::Tenor, Vowel::E)
+}
+
+fn pick<F: Float>() -> (PickComb<F>, PickCombControls) {
+    PickComb::new(unit(0.2), Hz::new(220.0))
+}
+
+fn pluck<F: Float>() -> (PluckedString<F>, PluckedStringControls) {
+    PluckedString::new(Hz::new(220.0), Seconds::new(0.02))
+}
+
+fn waveguide<F: Float>() -> (WaveguideString<F>, WaveguideStringControls) {
+    WaveguideString::new(Hz::new(220.0), Seconds::new(0.02))
+}
+
+fn bowed<F: Float>() -> (BowedString<F>, BowedStringControls) {
+    BowedString::new(Hz::new(220.0))
+}
+
+#[test]
+fn the_modal_resonator_passes_the_checks() {
+    passes(
+        shape(2),
+        || Instance::new(modal::<f32>().0),
+        || Instance::new(modal::<f64>().0),
+    );
+    rests(shape(2), || Instance::new(modal::<f64>().0));
+    f32_agrees_with_f64(
+        || Instance::new(modal::<f32>().0),
+        || Instance::new(modal::<f64>().0),
+        shape(2),
+        RenderConfig::default(),
+        1e-4,
+    );
+}
+
+#[test]
+fn the_formant_filter_passes_the_checks() {
+    passes(
+        shape(1),
+        || Instance::new(formant::<f32>().0),
+        || Instance::new(formant::<f64>().0),
+    );
+    rests(shape(1), || Instance::new(formant::<f64>().0));
+}
+
+#[test]
+fn the_pick_comb_passes_the_checks() {
+    passes(
+        shape(2),
+        || Instance::new(pick::<f32>().0),
+        || Instance::new(pick::<f64>().0),
+    );
+    rests(shape(2), || Instance::new(pick::<f64>().0));
+}
+
+#[test]
+fn the_plucked_string_passes_the_checks() {
+    passes(
+        shape(3),
+        || Instance::new(pluck::<f32>().0),
+        || Instance::new(pluck::<f64>().0),
+    );
+    rests(shape(3), || Instance::new(pluck::<f64>().0));
+}
+
+#[test]
+fn the_waveguide_string_passes_the_checks() {
+    passes(
+        shape(4),
+        || Instance::new(waveguide::<f32>().0),
+        || Instance::new(waveguide::<f64>().0),
+    );
+    rests(shape(4), || Instance::new(waveguide::<f64>().0));
+}
+
+#[test]
+fn the_bowed_string_passes_the_checks() {
+    passes(
+        shape(6),
+        || Instance::new(bowed::<f32>().0),
+        || Instance::new(bowed::<f64>().0),
+    );
+}
+
+#[test]
+fn the_clarinet_passes_the_checks() {
+    passes(
+        shape(3),
+        || Instance::new(Clarinet::<f32>::new(Hz::new(220.0)).0),
+        || Instance::new(Clarinet::<f64>::new(Hz::new(220.0)).0),
+    );
+}
+
+/// The silent blocks of the skip-write scripts, far past every ring here.
+const SILENT: usize = 320;
+
+fn wakes(shape: Shape, settings: usize, make: impl FnMut() -> (Instance<f64>, Vec<CellWrite>)) {
+    wakes_on(SkipWrite::new(SILENT), shape, settings, make);
+}
+
+fn wakes_on(
+    script: SkipWrite,
+    shape: Shape,
+    settings: usize,
+    make: impl FnMut() -> (Instance<f64>, Vec<CellWrite>),
+) {
+    every_cell_wakes(
+        make,
+        shape,
+        settings,
+        RenderConfig::default(),
+        script,
+        // The idle floor, -120 dB: the reference reads every input and never rests, so it keeps a
+        // residue where the node skipped has cleared its state.
+        1e-6,
+    );
+}
+
+fn hz(name: &'static str, cell: tutti_param::Param<Hz>, to: f64) -> CellWrite {
+    CellWrite::new(name, move || cell.store(Hz::new(to)))
+}
+
+fn seconds(name: &'static str, cell: tutti_param::Param<Seconds>, to: f64) -> CellWrite {
+    CellWrite::new(name, move || cell.store(Seconds::new(to)))
+}
+
+fn level(name: &'static str, cell: tutti_param::Param<Normalized>, to: f64) -> CellWrite {
+    CellWrite::new(name, move || cell.store(unit(to)))
+}
+
+#[test]
+fn every_cell_of_the_modal_and_formant_resonators_wakes_them() {
+    wakes(shape(2), 0, || {
+        let (node, controls) = modal::<f64>();
+        let ModalResonatorControls { frequency, decay } = controls;
+        let writes = vec![
+            hz("frequency", frequency, 600.0),
+            seconds("decay", decay, 0.01),
+        ];
+        (Instance::new(node), writes)
+    });
+    wakes(shape(1), 3, || {
+        let (node, controls) = formant::<f64>();
+        let FormantFilterControls {
+            voice,
+            vowel,
+            toward,
+            mix,
+        } = controls;
+        let writes = vec![
+            CellWrite::new("mix", move || mix.store(Mix::new(0.5).unwrap())),
+            CellWrite::new("voice", move || voice.store(Voice::Soprano)),
+            CellWrite::new("vowel", move || vowel.store(Vowel::U)),
+            CellWrite::new("toward", move || toward.store(Vowel::I)),
+        ];
+        (Instance::new(node), writes)
+    });
+}
+
+#[test]
+fn every_cell_of_the_pick_comb_and_the_strings_wakes_them() {
+    wakes(shape(2), 0, || {
+        let (node, controls) = pick::<f64>();
+        let PickCombControls {
+            frequency,
+            position,
+        } = controls;
+        let writes = vec![
+            hz("frequency", frequency, 300.0),
+            level("position", position, 0.4),
+        ];
+        (Instance::new(node), writes)
+    });
+    wakes(shape(3), 0, || {
+        let (node, controls) = pluck::<f64>();
+        let PluckedStringControls {
+            frequency,
+            decay,
+            stretch,
+        } = controls;
+        let writes = vec![
+            hz("frequency", frequency, 300.0),
+            seconds("decay", decay, 0.01),
+            level("stretch", stretch, 0.2),
+        ];
+        (Instance::new(node), writes)
+    });
+    wakes(shape(4), 0, || {
+        let (node, controls) = waveguide::<f64>();
+        let WaveguideStringControls {
+            frequency,
+            decay,
+            excitation,
+            pickup,
+        } = controls;
+        let writes = vec![
+            hz("frequency", frequency, 300.0),
+            seconds("decay", decay, 0.01),
+            level("excitation", excitation, 0.4),
+            level("pickup", pickup, 0.3),
+        ];
+        (Instance::new(node), writes)
+    });
+    // Under the bow a string that has sounded states no tail, so this one is first bowed after the
+    // silence: a velocity of 0 before it and of 1 from its first frame.
+    let script = SkipWrite {
+        signal: Source::Step(SkipWrite::new(SILENT).resume_frame()),
+        ..SkipWrite::new(SILENT)
+    };
+    wakes_on(script, shape(6), 0, || {
+        let (node, controls) = bowed::<f64>();
+        let BowedStringControls {
+            frequency,
+            decay,
+            bow,
+            pickup,
+            force,
+            capture,
+        } = controls;
+        let writes = vec![
+            hz("frequency", frequency, 300.0),
+            seconds("decay", decay, 0.01),
+            level("bow", bow, 0.6),
+            level("pickup", pickup, 0.3),
+            level("force", force, 0.9),
+            CellWrite::new("capture", move || capture.store(Amplitude::clamped(0.2))),
+        ];
+        (Instance::new(node), writes)
+    });
+}
+
+/// A write at frame 0, before a node first called past it, is taken at once: nothing ramps or
+/// glides from what the node was prepared with.
+fn takes_at_once<W: FnOnce() + 'static>(
+    shape: Shape,
+    mut make: impl FnMut() -> (Instance<f64>, W),
+) {
+    first_call_equals_silence_before(
+        || {
+            let (instance, write) = make();
+            instance.with_tweak_at(0, write)
+        },
+        shape,
+        RenderConfig::default(),
+        1_003,
+    );
+}
+
+#[test]
+fn a_node_of_this_crate_first_called_late_takes_its_cells_at_once() {
+    takes_at_once(shape(2), || {
+        let (node, controls) = modal::<f64>();
+        (Instance::new(node), move || {
+            controls.frequency.store(Hz::new(900.0));
+        })
+    });
+    takes_at_once(shape(1), || {
+        let (node, controls) = formant::<f64>();
+        (Instance::new(node), move || controls.vowel.store(Vowel::U))
+    });
+    takes_at_once(shape(3), || {
+        let (node, controls) = pluck::<f64>();
+        (Instance::new(node), move || {
+            controls.frequency.store(Hz::new(523.0));
+        })
+    });
+    takes_at_once(shape(4), || {
+        let (node, controls) = waveguide::<f64>();
+        (Instance::new(node), move || {
+            controls.frequency.store(Hz::new(523.0));
+        })
+    });
+}
+
+#[test]
+fn a_driven_control_input_keeps_a_silent_resonator_awake() {
+    let shape = shape(3);
+    let script = vec![Step::new(64, Source::Silence, Source::Constant(0.1)); 8];
+    let report = render_honouring_idle(
+        Instance::new(pluck::<f64>().0),
+        shape,
+        RenderConfig::default(),
+        &script,
+    );
+    assert_eq!((report.reported, report.skipped), (0, 0));
+}
+
+#[test]
+fn a_pick_combs_delayed_pulse_is_heard_before_it_reports_idle() {
+    // A period of 218 frames, all of it: the pulse at frame 60 comes back inverted at 278, after
+    // three silent blocks.
+    let mut script = vec![Step::new(64, Source::Impulse(60), Source::Silence)];
+    script.extend(vec![Step::new(64, Source::Silence, Source::Silence); 8]);
+    let out = render_honouring_idle(
+        Instance::new(PickComb::<f64>::new(unit(1.0), Hz::new(220.0)).0),
+        shape(2),
+        RenderConfig::default(),
+        &script,
+    );
+    assert_eq!(out.blocks[4][22], -1.0);
+    assert!(out.skipped > 0, "never skipped");
+}
+
+#[test]
+fn a_pitch_written_to_a_resting_string_has_arrived_when_it_is_next_struck() {
+    // Blocks of 4 frames, so a string is skipped again with its glide of 16 frames unfinished, and
+    // 200 blocks of sound, so the pitch it then has comes round its loop.
+    let script = SkipWrite {
+        block: 4,
+        after: 200,
+        ..SkipWrite::new(900)
+    };
+    let write = |cell: tutti_param::Param<Hz>| move || cell.store(Hz::new(300.0));
+    let heard = |script, controls, make: &dyn Fn() -> (Instance<f64>, tutti_param::Param<Hz>)| {
+        write_while_skipped_is_heard(
+            || {
+                let (instance, cell) = make();
+                (instance, write(cell))
+            },
+            shape(controls),
+            RenderConfig::default(),
+            script,
+            1e-6,
+        );
+    };
+    heard(script, 3, &|| {
+        let (node, controls) = pluck::<f64>();
+        (Instance::new(node), controls.frequency)
+    });
+    heard(script, 4, &|| {
+        let (node, controls) = waveguide::<f64>();
+        (Instance::new(node), controls.frequency)
+    });
+    let bow = SkipWrite {
+        signal: Source::Step(script.resume_frame()),
+        ..script
+    };
+    heard(bow, 6, &|| {
+        let (node, controls) = bowed::<f64>();
+        (Instance::new(node), controls.frequency)
+    });
+}

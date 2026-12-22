@@ -1502,4 +1502,34 @@ its cells, and its delay and hold inputs, on the grid.
 `an_envelope_first_called_late_takes_its_cells_at_once`;
 `a_block_is_marked_silent_when_its_level_is_all_zeros_and_not_before`.
 
+<a id="n83"></a>**N83.** A resonator or a string shall take what drives it as its first audio input and each control as a cell with a control input
+(N1): frequencies in octaves, the rest added as they are (N2). `ModalBank` and `FormantFilter` shall be given their control inputs to
+read at their own stride, over their ramps; a string shall read its controls on the grid and glide its pitch to a new one over the
+grid's frames; the bow's force, which the dsp takes per frame, at every frame. Each shall be at what it was moved to when a write is
+heard after a skip, and a node first called past frame 0 shall have its cells.
+
+*Test* (`tutti-nodes-resonator`): `each_mode_rings_at_its_frequency_and_falls_60_db_in_its_decay`;
+`the_frequency_and_decay_cells_move_every_mode_by_the_first_ones_ratio`; `the_frequency_input_adds_octaves_and_the_decay_input_seconds`;
+`a_stereo_bank_strikes_each_channel_alone`; `a_sine_comes_out_at_the_vowels_response`;
+`the_mix_cell_and_input_move_every_formant_toward_the_other_vowel`; `the_voice_and_vowel_cells_choose_the_table`;
+`a_pick_comb_takes_away_the_pulse_a_positions_share_of_the_period_later`;
+`a_string_with_no_loss_filter_returns_the_pulse_each_period_at_its_decay_gain`; `a_plucked_string_sounds_the_pitch_of_its_loop`;
+`a_string_of_no_decay_time_passes_the_pulse_and_does_not_ring`; `each_control_input_of_a_waveguide_string_adds_to_its_cell`;
+`a_waveguide_pulse_reaches_the_pickup_after_the_length_between_them`; `a_waveguide_string_sounds_the_pitch_of_its_length`;
+`a_bowed_string_sounds_its_pitch_for_as_long_as_it_is_bowed`; `a_bows_force_input_adds_to_its_cell_at_every_frame`;
+`each_control_input_of_a_plucked_and_a_bowed_string_adds_to_its_cell`; `each_control_input_of_a_clarinet_adds_to_its_cell`;
+`a_pitch_written_to_a_ringing_string_glides_to_it_over_the_grid`; `a_node_of_this_crate_first_called_late_takes_its_cells_at_once`;
+`a_pitch_written_to_a_resting_string_has_arrived_when_it_is_next_struck`.
+
+<a id="n84"></a>**N84.** A resonator or a string shall report idle once its signal and control inputs are silent and either its state is exactly at
+rest or its dsp's tail at the idle floor has passed, which it shall clear after. A pick comb's tail is its delay, which is the comb and
+not a latency. A bowed string with the bow on states no tail and reports by its rest alone. A clarinet states neither and shall never
+report idle.
+
+*Test* (`tutti-nodes-resonator`): `the_modal_resonator_passes_the_checks`; `the_formant_filter_passes_the_checks`;
+`the_pick_comb_passes_the_checks`; `the_plucked_string_passes_the_checks`; `the_waveguide_string_passes_the_checks`;
+`the_bowed_string_passes_the_checks`; `the_clarinet_passes_the_checks`; `a_driven_control_input_keeps_a_silent_resonator_awake`;
+`a_pick_combs_delayed_pulse_is_heard_before_it_reports_idle`; `a_clarinet_sounds_its_pitch_under_a_steady_breath_and_is_never_skipped`;
+`every_cell_of_the_modal_and_formant_resonators_wakes_them`; `every_cell_of_the_pick_comb_and_the_strings_wakes_them`.
+
 [R13 and R17 of the graph reference]: https://github.com/tutti-audio/tutti-graph/blob/main/docs/reference/src/requirements/nodes-wires.md

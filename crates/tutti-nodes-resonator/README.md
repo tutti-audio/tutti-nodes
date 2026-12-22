@@ -1,0 +1,30 @@
+# tutti-nodes-resonator
+
+Resonator and string nodes for the tutti graph: a signal drives each, and it rings.
+
+| Node | What it does | Ports, in order |
+|---|---|---|
+| `ModalResonator<F>` | A bank of damped modes the input strikes: bars, plates, drums. | excitation, frequency and decay control inputs, output |
+| `FormantFilter<F>` | Five parallel band-passes at a voice's vowel formants, morphing between two vowels. | source, mix control input, output |
+| `PickComb<F>` | The comb of a pluck's position, in front of a string. | excitation, frequency and position control inputs, output |
+| `PluckedString<F>` | A Karplus-Strong string. | excitation, frequency, decay and stretch control inputs, output |
+| `WaveguideString<F>` | Two travelling waves between nut and bridge, excited and read at chosen positions. | excitation, frequency, decay, excitation and pickup position control inputs, output |
+| `BowedString<F>` | A waveguide string under a bow. | bow velocity, frequency, decay, bow position, pickup, force and capture control inputs, output |
+| `Clarinet<F>` | A reed and a cylindrical bore. | mouth pressure, frequency, closure and reflection control inputs, output |
+
+The signal input is mono, but for `ModalResonator` and `FormantFilter`, which run every channel of their map.
+
+```rust
+use tutti_graph_node::{Node, RenderConfig};
+use tutti_nodes_resonator::PluckedString;
+use tutti_units::{Hz, Seconds};
+
+let (mut string, controls) = PluckedString::<f32>::new(Hz::new(220.0), Seconds::new(2.0));
+controls.frequency.store(Hz::new(330.0));
+
+let (declaration, _processor) = string.prepare(&RenderConfig::default())?;
+assert_eq!(declaration.audio_inputs().len(), 4);
+# Ok::<(), tutti_graph_node::PrepareError>(())
+```
+
+The crate adapts algorithms of `tutti-dsp-synthesis` and `tutti-dsp-waveguide` to the node interface and holds none of its own.

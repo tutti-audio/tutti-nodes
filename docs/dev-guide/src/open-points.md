@@ -28,6 +28,10 @@ a node; each is a change to the crate named.
 
 ## tutti-dsp
 
+- **`Clarinet` states no `tail`, `is_at_rest` or `advance`.** Its node never reports idle, and it is called through every silence.
+- **`BowedString::tail` is `Unknown` while the bow's force is above 0, at any velocity.** A bowed string that has sounded reports
+  idle only if its state reaches exactly 0, which a decaying loop does not do soon, so it is skipped only before its first sound
+  or once the force is 0.
 - **`Multiband::retarget`, `Crossover::retarget` and `Sos::svf` return a `Result` for what the node fixes.** The first two
   refuse a design of another band count than the one they were built with, and the nodes make every design from the splits they
   were built with, so it never happens; `Sos::svf::<F, N>` refuses a cascade of more than `N` sections, and each node picks `N`
