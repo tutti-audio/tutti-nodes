@@ -14,3 +14,4 @@ mod gain;
 mod mix;
 mod skip_write;
 mod support;
+mod vca;
