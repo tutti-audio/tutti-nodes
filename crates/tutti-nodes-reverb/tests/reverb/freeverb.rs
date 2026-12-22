@@ -2,10 +2,11 @@
 //! and their ranges, the checks every node passes and idle.
 
 use crate::support::{
-    BLOCK, RATE, channel, config_at, correlation, first_nonzero, freeze, impulse_response, near,
-    played, schroeder_t60,
+    BLOCK, RATE, assert_reports_at_the_tail, channel, config_at, correlation, first_nonzero,
+    freeze, impulse_response, near, played, schroeder_t60,
 };
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
+use tutti_dsp_reverb::{Freeverb as DspFreeverb, FreeverbControls as DspControls};
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{
     Instance, Shape, Source, Step, f32_agrees_with_f64, first_call_equals_silence_before,
@@ -399,6 +400,19 @@ fn the_output_is_the_reverbs_until_the_ring_out_is_over_and_exact_zero_after_it(
     assert!(heard[first_skipped..].iter().all(|y| y.to_bits() == 0));
     let before = &heard[..first_skipped];
     assert!(before.iter().any(|&y| y != 0.0));
+}
+
+#[test]
+fn a_freeverb_reports_idle_when_the_dsps_tail_to_the_floor_has_run() {
+    let mut dsp = DspFreeverb::<f64>::new(SampleRate::HZ_48000);
+    let aim = DspControls {
+        room: Mix::new(0.2).unwrap(),
+        damp: Mix::new(0.5).unwrap(),
+    };
+    dsp.retarget(&aim);
+    dsp.jump_to_target();
+    let (node, _) = reverb::<f64>(0.2, 0.5);
+    assert_reports_at_the_tail(Instance::new(node), SHAPE, dsp.tail(Db::new(-120.0)));
 }
 
 #[test]

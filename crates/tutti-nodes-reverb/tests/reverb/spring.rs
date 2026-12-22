@@ -2,8 +2,8 @@
 //! the controls and their ranges, the checks every node passes and idle.
 
 use crate::support::{
-    BLOCK, RATE, blocks_after_rest, channel, config_at, first_nonzero, impulse_response, near,
-    played, schroeder_t60,
+    BLOCK, RATE, assert_reports_at_the_tail, blocks_after_rest, channel, config_at, first_nonzero,
+    impulse_response, near, played, played_with_a_write_in_a_skip, schroeder_t60,
 };
 use tutti_buffers::ChannelCount;
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
@@ -157,7 +157,7 @@ fn with_dispersion_the_energy_falls_60_db_in_no_more_than_the_decay_and_a_larger
             ))
         };
         let (half, full) = (t60(0.5), t60(1.0));
-        assert!(full <= half && half <= decay, "{full} <= {half} <= {decay}");
+        assert!(full < half && half <= decay, "{full} < {half} <= {decay}");
     }
 }
 
@@ -362,6 +362,19 @@ fn the_output_is_the_springs_until_the_ring_out_is_over_and_exact_zero_after_it(
 }
 
 #[test]
+fn a_spring_reports_idle_when_the_dsps_tail_to_the_floor_has_run() {
+    let mut dsp = SpringReverb::<f64>::new(&SpringLayout::DEFAULT, SampleRate::HZ_48000).unwrap();
+    dsp.retarget_clamped(&DspControls {
+        decay: Some(Seconds::new(0.2)),
+        tone: Hz::new(24_000.0),
+        dispersion: Mix::DRY,
+    });
+    dsp.jump_to_target();
+    let (node, _) = spring::<f64>(0.2, 0.0);
+    assert_reports_at_the_tail(Instance::new(node), SHAPE, dsp.tail(Db::new(-120.0)));
+}
+
+#[test]
 fn a_ring_out_longer_than_the_silence_is_never_reported_as_idle() {
     let (node, controls) = Spring::<f64>::new(
         ChannelMap::MONO,
@@ -453,13 +466,15 @@ fn a_decay_written_while_the_spring_is_skipped_is_heard_in_full_from_the_first_c
         Step::new(BLOCK, Source::Silence, Source::Silence);
         200
     ]);
-    let (node, controls) = spring::<f64>(0.2, 0.0);
-    let instance = Instance::new(node).with_tweak(move |block| {
-        if block == 3_400 {
-            controls.decay.store(Seconds::new(2.0));
-        }
-    });
-    let out = played(instance, SHAPE, &steps);
+    let make = || {
+        let (node, controls) = spring::<f64>(0.2, 0.0);
+        Instance::new(node).with_tweak(move |block| {
+            if block == 3_400 {
+                controls.decay.store(Seconds::new(2.0));
+            }
+        })
+    };
+    let out = played_with_a_write_in_a_skip(make, SHAPE, &steps, 3_400);
     let at = 64 * 3_501 + 2 * (LOOP + CHIRP);
     let gain = 10f64.powf(-3.0 * (LOOP + CHIRP) as f64 / (2.0 * RATE));
     near(out[at], gain, 1e-9, "the second echo of the second impulse");
@@ -568,17 +583,16 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_when_the_runn
     steps.extend(silence(1_600));
     steps.extend(sound(3));
     steps.extend(silence(1_600));
-    let summary = idle_is_honest(
-        || {
-            let (node, controls, _) = quick_spring();
-            Instance::new(node).with_tweak_at(64 * 1_000, move || {
-                controls.pre_delay.store(Seconds::new(0.02));
-            })
-        },
-        SHAPE,
-        config_at(SampleRate::HZ_8000),
-        &steps,
-    );
+    let make = || {
+        let (node, controls, _) = quick_spring();
+        Instance::new(node).with_tweak_at(64 * 1_400, move || {
+            controls.pre_delay.store(Seconds::new(0.02));
+        })
+    };
+    let config = config_at(SampleRate::HZ_8000);
+    let before = render_honouring_idle(make(), SHAPE, config, &steps[..1_400]);
+    assert!(before.skipped > 0, "not skipped before the write");
+    let summary = idle_is_honest(make, SHAPE, config, &steps);
     assert!(
         summary.skipped > 700,
         "the spring was skipped in {} blocks",

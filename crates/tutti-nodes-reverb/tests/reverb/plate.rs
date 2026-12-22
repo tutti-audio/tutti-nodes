@@ -2,8 +2,9 @@
 //! their ranges, the checks every node passes and idle.
 
 use crate::support::{
-    BLOCK, FAR, RATE, blocks_after_rest, call, channel, config_at, correlation, first_nonzero,
-    freeze, impulse_response, near, noise_at, played, schroeder_t60,
+    BLOCK, FAR, RATE, assert_reports_at_the_tail, blocks_after_rest, call, channel, config_at,
+    correlation, first_nonzero, freeze, impulse_response, near, noise_at, played,
+    played_with_a_write_in_a_skip, schroeder_t60,
 };
 use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, MaxBlock, Planes, PlanesMut};
 use tutti_dsp_reverb::{MaxDecay, PlateControls as DspControls, PlateLayout, PlateReverb};
@@ -412,13 +413,15 @@ fn a_decay_written_while_the_plate_is_skipped_is_heard_in_full_from_the_first_ca
         Step::new(BLOCK, Source::Silence, Source::Silence);
         4_000
     ]);
-    let (node, controls) = plate::<f64>(0.2);
-    let instance = Instance::new(node).with_tweak(move |block| {
-        if block == 4_900 {
-            controls.decay.store(Seconds::new(3.0));
-        }
-    });
-    let out = played(instance, SHAPE, &steps);
+    let make = || {
+        let (node, controls) = plate::<f64>(0.2);
+        Instance::new(node).with_tweak(move |block| {
+            if block == 4_900 {
+                controls.decay.store(Seconds::new(3.0));
+            }
+        })
+    };
+    let out = played_with_a_write_in_a_skip(make, SHAPE, &steps, 4_900);
     let (left, right) = (channel(&out, BLOCK, 2, 0), channel(&out, BLOCK, 2, 1));
     let from = 64 * 5_001;
     let second = both(&[left[from..].to_vec(), right[from..].to_vec()]);
@@ -448,9 +451,8 @@ fn a_freeze_written_while_the_plate_is_skipped_is_heard_from_the_first_call_afte
 
 #[test]
 fn a_plate_reports_idle_when_the_dsps_tail_to_the_floor_has_run() {
-    // The node reports once the silence covers the dsp plate's tail to 120 dB and the two frames of
-    // the pre-delay's read: a tail counted to 60 dB and doubled would report later, a tail to a
-    // shallower floor sooner.
+    // The dsp plate's tail to 120 dB: a tail counted to 60 dB and doubled would report later, a tail
+    // to a shallower floor sooner.
     let mut dsp = PlateReverb::<f64>::new(
         &PlateLayout::new(MaxDecay::new(Seconds::new(20.0)).unwrap()),
         SampleRate::HZ_48000,
@@ -462,23 +464,8 @@ fn a_plate_reports_idle_when_the_dsps_tail_to_the_floor_has_run() {
         ..DspControls::DEFAULT
     });
     dsp.jump_to_target();
-    let Tail::Finite(tail) = dsp.tail(Db::new(-120.0)) else {
-        panic!("the plate's tail is not finite");
-    };
     let (node, _) = plate::<f64>(0.2);
-    let silent = 12_000;
-    let rendered = render_honouring_idle(
-        Instance::new(node),
-        SHAPE,
-        RenderConfig::default(),
-        &ring_script(1, silent),
-    );
-    let want = silent - (tail.get() + 2).div_ceil(BLOCK);
-    assert!(
-        (want - 1..=want + 1).contains(&rendered.skipped),
-        "{} blocks skipped, want {want}",
-        rendered.skipped
-    );
+    assert_reports_at_the_tail(Instance::new(node), SHAPE, dsp.tail(Db::new(-120.0)));
 }
 
 /// A mono plate at 8 kHz with the lattices modulated at the largest depth and rate, of `decay`

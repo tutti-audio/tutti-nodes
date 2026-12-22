@@ -2,8 +2,9 @@
 //! the width and the level, the controls and their ranges, the checks every node passes and idle.
 
 use crate::support::{
-    BLOCK, FAR, RATE, blocks_after_rest, call, channel, config_at, correlation, first_nonzero,
-    freeze, impulse_response, near, noise_at, played, schroeder_t60,
+    BLOCK, FAR, RATE, assert_reports_at_the_tail, blocks_after_rest, call, channel, config_at,
+    correlation, first_nonzero, freeze, impulse_response, near, noise_at, played,
+    played_with_a_write_in_a_skip, schroeder_t60,
 };
 use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, MaxBlock, Planes, PlanesMut};
 use tutti_dsp_reverb::{FdnControls as DspControls, FdnLayout, FdnReverb, MaxDecay};
@@ -335,6 +336,28 @@ fn the_output_is_the_networks_until_the_ring_out_is_over_and_exact_zero_after_it
 }
 
 #[test]
+fn a_network_reports_idle_when_the_dsps_tail_to_the_floor_has_run() {
+    let longest = MaxDecay::new(Seconds::new(20.0)).unwrap();
+    let layout = FdnLayout::tuned(SampleRate::HZ_48000, 8)
+        .with_width(ChannelCount::STEREO)
+        .with_max_decay(longest);
+    let mut dsp = FdnReverb::<f64>::new(&layout, SampleRate::HZ_48000).unwrap();
+    let mut aim = DspControls::DEFAULT;
+    aim.low = Some(Seconds::new(0.5));
+    aim.mid = aim.low;
+    aim.high = aim.low;
+    aim.depth = Mix::DRY;
+    dsp.retarget_clamped(&aim);
+    dsp.jump_to_target();
+    let (node, controls) = network::<f64>(0.5, 0.5, 0.5);
+    controls.size.store(aim.size);
+    controls.diffusion.store(aim.diffusion);
+    controls.depth.store(aim.depth);
+    controls.rate.store(aim.rate);
+    assert_reports_at_the_tail(Instance::new(node), SHAPE, dsp.tail(Db::new(-120.0)));
+}
+
+#[test]
 fn a_ring_out_longer_than_the_silence_is_never_reported_as_idle() {
     // A decay of 20 s rings for far longer than the 4 s of silence.
     let (node, _) = network::<f64>(20.0, 20.0, 20.0);
@@ -459,15 +482,17 @@ fn a_decay_written_while_the_network_is_skipped_is_heard_in_full_from_the_first_
         Step::new(BLOCK, Source::Silence, Source::Silence);
         4_000
     ]);
-    let (node, controls) = network::<f64>(0.4, 0.4, 0.4);
-    let instance = Instance::new(node).with_tweak(move |block| {
-        if block == 3_400 {
-            for decay in [&controls.low, &controls.mid, &controls.high] {
-                decay.store(Seconds::new(4.0));
+    let make = || {
+        let (node, controls) = network::<f64>(0.4, 0.4, 0.4);
+        Instance::new(node).with_tweak(move |block| {
+            if block == 3_400 {
+                for decay in [&controls.low, &controls.mid, &controls.high] {
+                    decay.store(Seconds::new(4.0));
+                }
             }
-        }
-    });
-    let out = played(instance, SHAPE, &steps);
+        })
+    };
+    let out = played_with_a_write_in_a_skip(make, SHAPE, &steps, 3_400);
     let (left, right) = (channel(&out, BLOCK, 2, 0), channel(&out, BLOCK, 2, 1));
     let from = 64 * 3_501;
     let second = both(&[left[from..].to_vec(), right[from..].to_vec()]);

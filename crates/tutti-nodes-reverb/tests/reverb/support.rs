@@ -4,9 +4,9 @@
 use tutti_buffers::{Float, MaxBlock};
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Alignment, Arrival, Node, OutputFrame, RenderConfig, RenderMode};
-use tutti_nodes_contract::{Instance, Shape, Source, Step};
+use tutti_nodes_contract::{Instance, Shape, Source, Step, render_honouring_idle};
 pub(crate) use tutti_nodes_contract::{channel, near, played};
-use tutti_units::{Frame, SampleRate, Samples};
+use tutti_units::{Frame, SampleRate, Samples, Tail};
 
 /// The sample rate of `RenderConfig::default()`.
 pub(crate) const RATE: f64 = 48_000.0;
@@ -69,6 +69,44 @@ pub(crate) fn call(rig: &mut NodeRig<f32>, start: u64, signal: &[f32]) -> [Vec<f
     let port = rig.declaration().audio_outputs().iter().next().unwrap().0;
     let planes = rig.audio_output(port);
     [0, 1].map(|c| planes.plane(c)[..signal.len()].to_vec())
+}
+
+/// The output of `make()` over `script`, its blocks end to end, called as the renderer calls it: the
+/// node is skipped while it is idle. Panics unless the node is already skipped at block `write`, so
+/// that what is written there lands in a skip.
+pub(crate) fn played_with_a_write_in_a_skip<F: Float>(
+    make: impl Fn() -> Instance<F>,
+    shape: Shape,
+    script: &[Step],
+    write: usize,
+) -> Vec<f64> {
+    let before = render_honouring_idle(make(), shape, RenderConfig::default(), &script[..write]);
+    assert!(before.skipped > 0, "not skipped before block {write}");
+    render_honouring_idle(make(), shape, RenderConfig::default(), script)
+        .blocks
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+/// The node of `instance`, at no pre-delay, rung out from an impulse in blocks of one frame, reports
+/// idle in the call that brings the silent frames to `tail`, the dsp's own figure for its reverb, and
+/// the two frames of the pre-delay's read: it is called for that many frames after the impulse and
+/// skipped from the next.
+pub(crate) fn assert_reports_at_the_tail(instance: Instance<f64>, shape: Shape, tail: Tail) {
+    let Tail::Finite(tail) = tail else {
+        panic!("the dsp's tail is not finite: {tail:?}");
+    };
+    let want = tail.get() + 2;
+    let silent = want + 100;
+    let mut script = vec![Step::new(1, Source::Impulse(0), Source::Silence)];
+    script.extend(vec![Step::new(1, Source::Silence, Source::Silence); silent]);
+    let rendered = render_honouring_idle(instance, shape, RenderConfig::default(), &script);
+    assert_eq!(
+        silent - rendered.skipped,
+        want,
+        "frames called after the impulse"
+    );
 }
 
 /// The output channels of `node` over `frames` frames after an impulse at frame 0 on every channel
