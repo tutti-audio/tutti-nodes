@@ -177,3 +177,46 @@ pub fn through_runner(
     }
     out
 }
+
+/// The frames a runner takes to reach rest after an impulse at the first frame of every channel of
+/// `channels`: `process` runs it over chunks of 16 frames under flush-to-zero (as a renderer runs a
+/// node), the first with the impulse and the rest silent, until `at_rest` says it is, and the count
+/// is the frames run. It is the dsp's own figure for a node whose tail is `Tail::Unknown`.
+///
+/// # Panics
+///
+/// When `limit` frames are not enough.
+pub fn frames_to_rest<R>(
+    runner: &mut R,
+    channels: ChannelCount,
+    mut process: impl FnMut(&mut R, &mut Block<'_, f64>),
+    at_rest: impl Fn(&R) -> bool,
+    limit: usize,
+) -> usize {
+    const CHUNK: usize = 16;
+    let width = channels.count();
+    let mut input = vec![0.0; width * CHUNK];
+    for plane in input.chunks_mut(CHUNK) {
+        plane[0] = 1.0;
+    }
+    let mut out = vec![0.0; width * CHUNK];
+    flush_denormals::with_no_denormals(|| {
+        let mut frames = 0;
+        while frames < limit {
+            {
+                let mut block = Block::new(
+                    Planes::new(&input, channels).unwrap(),
+                    PlanesMut::new(&mut out, channels).unwrap(),
+                )
+                .unwrap();
+                process(runner, &mut block);
+            }
+            input.fill(0.0);
+            frames += CHUNK;
+            if at_rest(runner) {
+                return frames;
+            }
+        }
+        panic!("the runner is not at rest after {limit} frames");
+    })
+}

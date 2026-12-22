@@ -68,11 +68,13 @@ pub struct FeedbackDelayControls {
 /// # Latency, tail and idle
 ///
 /// The latency is none: the echo is the effect and not processing delay. With the signal and both
-/// control inputs silent for the delay's tail to 120 dB down the node reports idle and clears the
-/// lines in that call, so that the calls the renderer then skips and calls that would have
-/// delayed silence give the same bits. The tail is the dsp delay's to 120 dB down (`Delay::tail` at
-/// `Idle::FLOOR`) and follows the controls. The first call after a skip takes the time and the
-/// feedback to their aims at once.
+/// control inputs silent the node reports idle when the delay's tail to 120 dB down has run
+/// (`Delay::tail` at `Idle::FLOOR`, which follows the controls), clearing the lines in that call,
+/// or when the dsp's exact check says every line is at rest (`Delay::is_at_rest`), clearing
+/// nothing, whichever comes first. A tail the dsp cannot prove is `Tail::Unknown` and only the
+/// exact check reports. The calls the renderer then skips and calls that would have delayed
+/// silence give the same bits. The first call after a skip takes the time and the feedback to
+/// their aims at once.
 ///
 /// # Example
 ///
@@ -227,7 +229,13 @@ impl<F: Float> Processor<F> for FeedbackDelayProcessor<F> {
         if quiet {
             self.idle.set_tail(self.delay.tail(Idle::FLOOR));
         }
-        if self.idle.rest(quiet, frames, || self.delay.reset()) {
+        if self.idle.rest_at(
+            quiet,
+            frames,
+            &mut self.delay,
+            Delay::is_at_rest,
+            Delay::reset,
+        ) {
             io.report_idle();
         }
     }

@@ -36,8 +36,8 @@ pub use check::{
     silent_control_equals_cell, writes_every_output_sample,
 };
 pub use measure::{
-    amplitude, bits, channel, near, played, played_at, played_unwired, same_after, same_bits,
-    script, through_runner, tone,
+    amplitude, bits, channel, frames_to_rest, near, played, played_at, played_unwired, same_after,
+    same_bits, script, through_runner, tone,
 };
 pub use script::{
     Instance, MAX_CONTROLS, MAX_SIGNALS, Shape, Source, Step, sound_between_silences,

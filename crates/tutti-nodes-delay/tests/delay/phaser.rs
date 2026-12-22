@@ -12,7 +12,7 @@ use tutti_dsp_time_varying_delay::{
 };
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, f32_agrees_with_f64, idle_is_honest,
+    Instance, Shape, Source, Step, f32_agrees_with_f64, frames_to_rest, idle_is_honest,
     non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
     render_honouring_idle, silent_control_equals_cell, sound_between_silences,
     writes_every_output_sample,
@@ -472,9 +472,10 @@ fn a_phaser_is_skipped_once_its_chains_have_rung_out_and_honouring_it_gives_the_
 }
 
 #[test]
-fn a_phaser_reports_idle_when_the_dsps_tail_to_the_floor_has_run() {
-    // The node reports once the silence covers the dsp's tail to 120 dB: a tail to a shallower
-    // floor reports sooner, and one counted to 60 dB and doubled differs from it.
+fn a_phaser_has_no_proven_tail_and_reports_idle_once_every_chain_is_at_rest() {
+    // The dsp states no tail for the phaser (`Unknown`), so the node reports when the chains say
+    // they are at rest, which the dsp's own runner reaches `rest` frames after the impulse. The
+    // report comes in the first block that ends at or after it, and the blocks after it are skipped.
     let layout = PhaserLayout::new(
         ChannelCount::MONO,
         SampleRate::HZ_48000,
@@ -488,11 +489,17 @@ fn a_phaser_reports_idle_when_the_dsps_tail_to_the_floor_has_run() {
         depth: Normalized::new(0.8).unwrap(),
         feedback: Feedback::new(0.5).unwrap(),
     };
-    let Tail::Finite(tail) = Design::<f64>::new(&layout, &controls).tail(Db::new(-120.0)) else {
-        panic!("the phaser's tail is not finite");
-    };
+    let mut bare = Design::<f64>::new(&layout, &controls);
+    assert_eq!(bare.tail(Db::new(-120.0)), Tail::Unknown);
+    let rest = frames_to_rest(
+        &mut bare,
+        ChannelCount::MONO,
+        |runner, block| runner.process(block).unwrap(),
+        Design::is_at_rest,
+        500_000,
+    );
     let (node, _) = phaser::<f64>(4, SweepRange::DEFAULT, 1.0, 0.8, 0.5);
-    let silent = tail.get().div_ceil(64) + 200;
+    let silent = rest.div_ceil(64) + 200;
     let mut steps = vec![Step::new(64, Source::Impulse(0), Source::Silence)];
     steps.extend(vec![
         Step::new(64, Source::Silence, Source::Silence);
@@ -500,10 +507,10 @@ fn a_phaser_reports_idle_when_the_dsps_tail_to_the_floor_has_run() {
     ]);
     let rendered =
         render_honouring_idle(Instance::new(node), SHAPE, RenderConfig::default(), &steps);
-    let want = silent - tail.get().div_ceil(64);
+    let want = silent - rest.div_ceil(64) + 1;
     assert!(
         (want - 1..=want + 1).contains(&rendered.skipped),
-        "{} blocks skipped, want {want}",
+        "{} blocks skipped, want {want} (at rest after {rest} frames)",
         rendered.skipped
     );
 }

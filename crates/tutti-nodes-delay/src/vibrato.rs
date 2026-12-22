@@ -85,8 +85,9 @@ pub struct VibratoControls {
 ///
 /// The latency is none: the sweep is the effect and not processing delay. The node reports idle
 /// and moves its oscillator on by the frames it was skipped, as [`SweptDelay`](crate::SweptDelay)
-/// does: the tail is the dsp's (`ModulatedDelay::tail` to `Idle::FLOOR`, 120 dB down) and the
-/// three control inputs and the signal must be silent for it.
+/// does: the three control inputs and the signal must be silent, and the node reports when the
+/// dsp's tail (`ModulatedDelay::tail` to `Idle::FLOOR`, 120 dB down) has run or the line is exactly
+/// at rest (`ModulatedDelay::is_at_rest`), whichever comes first.
 ///
 /// # Example
 ///
@@ -255,7 +256,13 @@ impl<F: Float> Processor<F> for VibratoProcessor<F> {
         if quiet {
             self.idle.set_tail(self.delay.tail(Idle::FLOOR));
         }
-        if self.idle.rest(quiet, frames, || self.delay.reset()) {
+        if self.idle.rest_at(
+            quiet,
+            frames,
+            &mut self.delay,
+            ModulatedDelay::is_at_rest,
+            ModulatedDelay::reset,
+        ) {
             io.report_idle();
         }
     }

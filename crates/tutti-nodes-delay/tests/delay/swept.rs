@@ -9,7 +9,7 @@ use tutti_dsp_delay_line::{DelayTime, InterpolationMode};
 use tutti_dsp_time_varying_delay::{ModulatedDelay, ModulatedDelayLayout, Sweep};
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, f32_agrees_with_f64, idle_is_honest,
+    Instance, Shape, Source, Step, f32_agrees_with_f64, frames_to_rest, idle_is_honest,
     non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
     render_honouring_idle, silent_control_equals_cell, sound_between_silences,
     writes_every_output_sample,
@@ -464,4 +464,74 @@ fn a_delay_between_two_frames_is_read_with_a_cubic_hermite_spline() {
     ] {
         near(out[n], want, 1e-9, &format!("frame {n}"));
     }
+}
+
+/// A mono swept delay with the line of 10 ms the node's tests use, and the dsp's own, aimed at `base`.
+fn bare_swept(base: &Sweep) -> ModulatedDelay<f64> {
+    let layout = ModulatedDelayLayout::new(
+        ChannelCount::MONO,
+        SampleRate::HZ_48000,
+        DelayTime::new(Seconds::new(0.01)).unwrap(),
+        Samples::new(16),
+    )
+    .with_interpolation(InterpolationMode::CubicHermite);
+    ModulatedDelay::new(&layout, base)
+}
+
+#[test]
+fn a_flanger_at_a_feedback_of_0_95_has_no_proven_tail_and_reports_idle_once_its_line_is_at_rest() {
+    // The cubic read keeps up to 5/4 of the peak in a pass that moves, so at 0.95 no tail is
+    // proven: the dsp says `Unknown`, and the node reports when the line says it is at rest, which
+    // the dsp's own runner reaches `rest` frames after the impulse. The report comes in the first
+    // block that ends at or after it, and the blocks after it are skipped.
+    let base = sweep(20.0, 8.0, 1.0, 0.95);
+    assert_eq!(bare_swept(&base).tail(Db::new(-120.0)), Tail::Unknown);
+    let mut bare = bare_swept(&base);
+    let rest = frames_to_rest(
+        &mut bare,
+        ChannelCount::MONO,
+        |runner, block| runner.process(block).unwrap(),
+        ModulatedDelay::is_at_rest,
+        200_000,
+    );
+    let (node, _) = swept::<f64>(ChannelMap::MONO, base, 0.0);
+    let silent = rest.div_ceil(64) + 100;
+    let mut steps = vec![Step::new(64, Source::Impulse(0), Source::Silence)];
+    steps.extend(vec![
+        Step::new(64, Source::Silence, Source::Silence);
+        silent
+    ]);
+    let rendered =
+        render_honouring_idle(Instance::new(node), SHAPE, RenderConfig::default(), &steps);
+    let want = silent - rest.div_ceil(64) + 1;
+    assert!(
+        (want - 1..=want + 1).contains(&rendered.skipped),
+        "{} blocks skipped, want {want} (at rest after {rest} frames)",
+        rendered.skipped
+    );
+}
+
+#[test]
+fn a_flanger_at_a_feedback_of_0_95_is_skipped_through_its_silence_and_honouring_it_gives_the_same_bits()
+ {
+    // The sweep at 1 Hz with a quarter cycle between the channels and the cells moving in the
+    // middle of a silence: the report is the line's own and the oscillator is moved on by `advance`.
+    let summary = idle_is_honest(
+        || {
+            let (node, controls) =
+                swept::<f32>(ChannelMap::STEREO, sweep(20.0, 8.0, 1.0, 0.95), 0.25);
+            Instance::new(node).with_tweak_at(30_000, move || {
+                controls.centre.store(seconds(30.0));
+                controls.depth.store(seconds(3.0));
+            })
+        },
+        SHAPE,
+        RenderConfig::default(),
+        &sound_between_silences(64, 1200),
+    );
+    assert!(
+        summary.skipped > 1000,
+        "skipped in {} blocks",
+        summary.skipped
+    );
 }
