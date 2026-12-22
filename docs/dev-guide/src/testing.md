@@ -48,7 +48,8 @@ up to `MAX_SIGNALS` signal inputs and `MAX_CONTROLS` control inputs reads, and a
 (`Source::Levels`, `Source::ImpulseOn`).
 
 The figures the test binaries share are in the contract crate too: `script`, `played`, `played_unwired`, `near`, `same_after`,
-`same_bits`, `bits`, `amplitude`, `tone`, `channel` and `through_runner`. A test binary's own `support` module holds what is
+`same_bits`, `bits`, `amplitude`, `tone`, `channel`, `through_runner` and `frames_to_rest` (the frames a dsp runner takes to reach its
+exact rest after an impulse under flush-to-zero, the figure a test of a node whose tail is `Tail::Unknown` reports against). A test binary's own `support` module holds what is
 about its node, and takes these from the contract.
 
 The contract crate tests itself: each check has a test that a node built to break its rule fails it (`tests/checks`), and

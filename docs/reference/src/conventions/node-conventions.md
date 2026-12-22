@@ -101,23 +101,27 @@ floor, 20 Hz, which narrows the dsp's 1 Hz on purpose; its drive controls take t
 <a id="n7"></a>**N7.** A node whose output rings after its input stops shall report idle (`Io::report_idle`) once its
 signal input, its key if it has one and every control input have been silent for its tail: `tutti_nodes_idle::RingOut` counts
 the silent frames against a `Tail` and says when. With `Tail::None` the first silent block is enough, and with `Tail::Unbounded`
-or `Tail::Unknown` the node never reports. The tail shall be the dsp type's own answer to the floor `Idle::FLOOR` (120 dB
+or `Tail::Unknown` the tail never reports: an unknown tail is no evidence of a short one, and a ring that never fades has none. A
+node over a runner that answers `is_at_rest` (N35) reports at its exact rest where the tail does not. The tail shall be the dsp type's own answer to the floor `Idle::FLOOR` (120 dB
 down, below what an `f32` sample resolves): `Filter::tail` for the filter and `Dynamics::tail` for the compressor, asked
 again each silent block (`Idle::set_tail` ignores it once the node has reported), because the tail follows the design the controls aim at (N8 says what follows
 a report). A node shall not estimate the tail from a time constant of its own, and shall not run a filter over a ring-out to find it on the
 audio thread: the tail it asks is the dsp type's answer at the floor `Idle::FLOOR`, which is read from the poles (the crossover design's
 `Lti::tail`, for the crossover and the multiband compressor) or is cheap by construction. Every dsp type that states a tail takes the floor (`Delay::tail`, `ModulatedDelay::tail`, `Phaser::tail`,
 `FrequencyShifter::tail`), and the node asks it for `Idle::FLOOR` and uses the count as it is. A dsp tail is a bound for every input from the
-input's peak, so the report never comes before the ring-out of the input that rings longest. The exception is N35.
+input's peak (an input of one sign included), so the report never comes before the ring-out of the input that rings longest, or else
+`Tail::Unknown` where no bound is proven (the phaser always; a moving cubic read at a feedback of 0.8 and over; a string on a glide;
+a reverb whose modulation costs more per trip than the decay takes away); `Tail::Unbounded` is a ring that never fades. The exception
+is N35.
 
 *Test* (`tutti-nodes-idle`): `a_tail_of_100_frames_is_rung_out_on_the_second_silent_block_of_64`; `a_tail_is_rung_out_at_exactly_its_length`;
 `a_block_with_sound_starts_the_count_again`; `no_tail_is_rung_out_on_the_first_silent_block_and_not_on_a_block_with_sound`;
-`an_unbounded_or_unknown_tail_is_never_rung_out`; (`tutti-nodes-filter`): `the_output_is_the_dsp_filters_until_the_ring_out_is_over_and_exact_zero_after_it`;
+`an_unbounded_or_unknown_tail_is_never_rung_out`; (`tutti-nodes-filter`): `a_feedback_comb_with_no_proven_tail_reports_idle_once_its_line_is_at_rest`; (`tutti-nodes-filter`): `the_output_is_the_dsp_filters_until_the_ring_out_is_over_and_exact_zero_after_it`;
 `a_ring_out_longer_than_the_silence_is_never_reported_as_idle`; `a_block_with_sound_in_the_middle_of_the_silence_restarts_the_count`; `a_filter_never_reports_idle_while_a_control_input_has_sound`; `a_filter_never_reports_idle_while_its_input_has_sound`;
 (`tutti-nodes-dynamics`): `the_compressor_is_skipped_once_its_gain_has_eased_back`; `a_gain_that_has_not_eased_back_is_never_reported_idle`;
 `a_compressor_never_reports_idle_while_its_key_has_sound`; `a_compressor_never_reports_idle_while_a_control_input_has_sound`; `a_compressor_never_reports_idle_while_its_signal_has_sound`;
 (`tutti-nodes-gain`): `a_gain_reports_idle_after_the_first_silent_block_and_is_skipped_from_the_next`; `a_gain_never_reports_idle_while_its_input_has_sound`; `a_gain_never_reports_idle_while_its_control_input_has_sound`;
-`a_mix_reports_idle_once_every_input_is_silent_and_never_while_one_has_sound`; `a_crossfade_reports_idle_once_both_signals_are_silent_and_never_while_either_has_sound`; (`tutti-nodes-delay`): `the_output_is_the_echo_train_until_the_ring_out_is_over_and_exact_zero_after_it`; `a_ring_out_longer_than_the_silence_is_never_reported_as_idle`; `a_block_with_sound_in_the_middle_of_the_silence_restarts_the_count`; `a_delay_never_reports_idle_while_a_control_input_has_sound`; `a_delay_never_reports_idle_while_its_input_has_sound`; `a_swept_delay_reports_idle_when_the_dsps_tail_to_the_floor_has_run`; `a_phaser_reports_idle_when_the_dsps_tail_to_the_floor_has_run`; (`tutti-nodes-modulator`): `a_frequency_shifter_reports_idle_when_the_dsps_tail_to_the_floor_has_run`.
+`a_mix_reports_idle_once_every_input_is_silent_and_never_while_one_has_sound`; `a_crossfade_reports_idle_once_both_signals_are_silent_and_never_while_either_has_sound`; (`tutti-nodes-delay`): `the_output_is_the_echo_train_until_the_ring_out_is_over_and_exact_zero_after_it`; `a_ring_out_longer_than_the_silence_is_never_reported_as_idle`; `a_block_with_sound_in_the_middle_of_the_silence_restarts_the_count`; `a_delay_never_reports_idle_while_a_control_input_has_sound`; `a_delay_never_reports_idle_while_its_input_has_sound`; `a_swept_delay_reports_idle_when_the_dsps_tail_to_the_floor_has_run`; `a_phaser_has_no_proven_tail_and_reports_idle_once_every_chain_is_at_rest`; `a_flanger_at_a_feedback_of_0_95_has_no_proven_tail_and_reports_idle_once_its_line_is_at_rest`; (`tutti-nodes-modulator`): `a_frequency_shifter_reports_idle_when_the_dsps_tail_to_the_floor_has_run`.
 
 <a id="n8"></a>**N8.** Honouring a node's idle reports and dropping them shall give the same bits. A node that reports idle
 shall therefore clear its recursive state in the call that reports, so that a skipped call and a call on silence both give
@@ -350,7 +354,7 @@ dsp's `DELAY_SLEW`, an eighth of a frame of delay per frame, because a delay tha
 
 <a id="n23"></a>**N23.** The feedback delay's tail shall be the dsp delay's to `Idle::FLOOR` (`Delay::tail`), which follows the time and the
 feedback the delay is aimed at and is never shorter than the ring-out to that floor, so the node reports idle only once the echoes
-are 120 dB down and a ring-out longer than the silence counted so far is never reported as idle.
+are 120 dB down (or the lines are exactly at rest, `Delay::is_at_rest`, whichever comes first, N35) and a ring-out longer than the silence counted so far is never reported as idle.
 
 *Test* (`tutti-nodes-delay`): `the_output_is_the_echo_train_until_the_ring_out_is_over_and_exact_zero_after_it`;
 `a_ring_out_longer_than_the_silence_is_never_reported_as_idle`.
@@ -372,7 +376,8 @@ call has taken the runner to its cells' values and before it plays. The first ca
 the renderer skipped (N8). A rate (or a shift, or a frequency) written to a cell while the node is skipped runs the whole skip, so
 the skipped calls and the resumed one agree only for a rate that is not written during the skip. A node whose product with
 silence is a negative zero (the ring modulator's carrier is negative half the time) writes exact zeros for a silent signal, because
-a skipped call writes `+0.0`.
+a skipped call writes `+0.0`. A swept delay, a vibrato and a phaser move the oscillator on by `advance(skipped)` whether the report came from the tail (the line
+cleared) or from the exact rest (nothing cleared).
 
 *Test* (`tutti-nodes-idle`): `the_frames_skipped_are_the_distance_from_the_end_of_the_call_that_reported`;
 `a_call_that_follows_a_call_that_did_not_report_skipped_nothing`; `a_report_that_goes_on_skips_nothing_between_calls_that_follow_each_other`;
@@ -498,6 +503,14 @@ band that lifts silence gives the bits of the run of silence, which the contract
 (`skipping_equals_running`) compares with a node that is never skipped to the bit as well, with no bound. The leveller that cut a programme comes to rest in `f32`
 (about 3.2 s at 48 kHz) as in `f64`.
 
+A runner of a feedback line answers the same question for the delay family and the reverb family: `Delay`, `ModulatedDelay`, `Phaser`, `Comb`,
+`FdnReverb`, `PlateReverb`, `SpringReverb` and `Freeverb` (and the strings) are at rest when every state the next frame reads is exactly 0, so silent
+input gives exactly 0 out for ever, and a node over one asks `Idle::rest_at` with it. A quiet call reports when the tail has run, clearing the runner,
+or when the runner is at rest, clearing nothing, whichever comes first: a tail that is `Tail::Unknown` (a phaser, a flanger at a feedback of 0.95, a
+network whose modulation outruns its decay, a damped comb at a damping of 1) reports by the exact rest alone, and an `f32` runner that reaches exact 0
+before its proven tail reports sooner. While a node is skipped its sweep, its chunk count and its ramps move by `advance(skipped)`, and the runner is not
+cleared. A reverb that never fades (frozen, `Tail::Unbounded`) does not count the silence it is given and is never at rest while it keeps sound.
+
 *Test* (`tutti-nodes-dynamics`): `an_upward_compressor_that_lifts_silence_is_skipped_once_its_gain_is_at_rest`;
 `an_upward_compressor_that_lifts_silence_gives_the_bits_of_one_that_runs_the_silence`;
 `an_upward_compressor_that_leaves_silence_alone_is_skipped`;
@@ -510,7 +523,16 @@ band that lifts silence gives the bits of the run of silence, which the contract
 `an_expander_that_rests_part_open_gives_the_bits_of_one_that_runs_the_silence`;
 `a_leveller_that_cut_the_programme_is_skipped_once_it_is_at_rest_in_both_widths`;
 `a_cut_that_the_silence_keeps_gives_the_same_bits_when_the_leveller_is_skipped`;
-`a_leveller_whose_range_is_zero_is_skipped_once_its_window_has_emptied`.
+`a_leveller_whose_range_is_zero_is_skipped_once_its_window_has_emptied`; (`tutti-nodes-delay`):
+`a_flanger_at_a_feedback_of_0_95_is_skipped_through_its_silence_and_honouring_it_gives_the_same_bits`;
+(`tutti-nodes-filter`): `the_idle_reports_of_a_feedback_comb_with_no_proven_tail_are_honest`; `a_feedforward_comb_reports_idle_once_the_delay_has_passed_after_the_sound`;
+(`tutti-nodes-reverb`): `a_spring_reports_idle_when_its_runner_is_at_rest_before_the_tail_has_run`;
+`a_plate_reports_idle_when_its_modulated_runner_is_at_rest_before_the_tail_has_run`;
+`a_plate_whose_modulation_outruns_its_decay_has_no_proven_tail_and_reports_idle_at_rest`;
+`a_network_reports_idle_when_its_modulated_lines_are_at_rest_before_the_tail_has_run`;
+`a_network_whose_modulation_outruns_its_decay_has_no_proven_tail_and_reports_idle_at_rest`;
+`a_frozen_plate_with_sound_in_it_is_never_idle`; `a_frozen_network_with_sound_in_it_is_never_idle`; `a_frozen_freeverb_with_sound_in_it_is_never_idle`;
+`silence_counted_while_frozen_does_not_cut_the_ring_after_a_thaw`.
 
 <a id="n36"></a>**N36.** The crossover and the multiband compressor shall report idle by N7 with the tail of their crossover design to
 `Idle::FLOOR` (`CrossoverDesign`'s `Lti::tail`, read from the poles of each band's sections and never short), which the
@@ -981,15 +1003,16 @@ falls 60 dB between the 60 dB times of its shortest and its longest comb, `L / f
 `the_energy_falls_60_db_between_the_decay_times_of_the_shortest_and_the_longest_comb`; `a_larger_room_rings_longer`.
 
 <a id="n67"></a>**N67.** A reverb node shall report idle by N7 with the dsp reverb's tail to `Idle::FLOOR` (`tail(floor)` of `Freeverb`, `FdnReverb`,
-`PlateReverb` and `SpringReverb`, with no doubling), and with the longest the pre-delay can be at present added to it: the aim of the pre-delay, or
+`PlateReverb` and `SpringReverb`, with no doubling), or by N35 when the reverb and the pre-delay are exactly at rest (`is_at_rest`), and with the longest the pre-delay can be at present added to it: the aim of the pre-delay, or
 the last longest less an eighth of a frame for each frame since (the slew), whichever is more, and two frames for the read between two. A pre-delay
 written down glides, so the impulse that entered at the longer delay is still in the line while the cell reads 0, and the tail covers it. The
-node clears the reverb and the pre-delay in the call that first reports, and takes the first call after a report as a restart by N8.
+node clears the reverb and the pre-delay in the call that a tail first reports, clears nothing in one that the exact rest reports, and takes the first call after a report as a
+restart by N8. A reverb whose tail is `Tail::Unbounded` (frozen) neither counts the silence nor reports while it keeps sound.
 
-The feedback delay network, the plate and the spring keep the phase of their modulation, the count of their chunks of 32 frames and their ramps since
+The feedback delay network, the plate, the spring and Freeverb keep the phase of their modulation, the count of their chunks of 32 frames and their ramps since
 they were last cleared. The first call after a skip moves the reverb on by the frames skipped (the dsp's `advance`, bit for bit as running the
 silence would leave them, with the lines empty), so the phase continues through a skip and honouring a report gives the same bits as dropping it
-for any depth of modulation and any length of skip. Freeverb has no phase to move.
+for any depth of modulation and any length of skip. Freeverb moves its chunk count and its ramps on, which the test of the skip that is not a whole number of chunks pins.
 
 *Test* (`tutti-nodes-reverb`): `the_output_is_the_reverbs_until_the_ring_out_is_over_and_exact_zero_after_it`;
 `the_output_is_the_networks_until_the_ring_out_is_over_and_exact_zero_after_it`;

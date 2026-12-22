@@ -295,3 +295,25 @@ The owner approved four changes to how nodes publish and take values. Each is re
 - **A tail is a bound for an input of one sign from the input's peak.** The delay, modulated delay, spring, Freeverb, network and shadow
   canceller figures are longer than before, and the plate's and the shifter's are tighter; a node test that pins a figure recomputes
   it from the dsp's stated one.
+
+## 2026-12-22: the round that moved the dsp pin to ab6028b
+
+- **A node over a feedback runner goes idle by the runner's exact rest as well as its tail.** The delay, the swept delay, the vibrato,
+  the phaser, the comb and the four reverbs ask `Idle::rest_at` with the runner's `is_at_rest`: a quiet call reports when the tail has
+  run, clearing the runner, or when the runner is at rest, clearing nothing, whichever comes first. `Idle` is not extended: `rest_at`
+  already lets a `Tail::Unknown` report by the runner alone, which is the one shape for the phaser, a flanger at a feedback of 0.95, a
+  network whose modulation outruns its decay and a damped comb at a damping of 1.
+- **The reverb processor is gated on `Tail::Unbounded` only.** A frozen reverb neither counts the silence it is given towards a tail it
+  may have once it thaws, nor is at rest while it keeps sound; a reverb whose tail is `Unknown` counts and reports by its rest.
+- **The stage's pre-delay is part of the rest.** The reverb is at rest when the runner and the pre-delay's line both are.
+- **A rest can come before the tail in `f32`.** A runner reaches exact 0 at 1e-19 in `f32`, so the spring, the plate and the network at a
+  short decay report at their rest before the proven tail to 120 dB; the tests assert that order from the dsp's own figures.
+- **The tails got longer, so the silences of the tests that ran to them did too.** The Freeverb honest-idle test and the frozen-then-thawed
+  test run at 8 kHz with silences recomputed from the dsp's tail (the thawed Freeverb's tail at 48 kHz is 341581 frames, over the silence
+  the old test gave it, which left it unable to fail).
+- **The contract has `frames_to_rest`.** A node test of a tail that is `Unknown` takes the frames to rest from the dsp's runner, run over an
+  impulse and silence under flush-to-zero, and expects the node to skip the calls after it. Tests that run the silence to a rest that takes
+  tens of seconds of audio run at 8 to 8.5 kHz, with one line in the network.
+- **The filter runner's engine has an `is_at_rest`, `false` for a section.** Only the comb answers it; a filter section reports by its tail.
+- **Freeverb advances.** The engine passes `advance(frames)` to the dsp, which moves the chunk count and the ramps.
+

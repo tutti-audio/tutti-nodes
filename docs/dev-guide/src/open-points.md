@@ -97,18 +97,38 @@ a node; each is a change to the crate named.
   belongs in the dsp first.
 - **The plate's tail is loose for a short decay.** A short plate states about 1.8x its measured ring-out at -120 dB and 2.4x at -60 dB,
   the least a bound that multiplies the factors reaches; closer needs a signed response at design time.
-- **The FDN tail through a mixing matrix is measured, not proven.** `FdnReverb::tail` is read against the measured ring-out of the
-  network and has no bound through the matrix.
-- **The spring's tail with dispersion above 0 does not bound the all-pass smear.** A sweep finds shortfalls of up to 4 percent.
-- **A moving delay with a cubic read at feedback 0.8 and above falls back to the stationary bound.** There 1.25 g is at least 1, so
-  the bound that follows the read's absolute sum does not converge.
-- **Freeverb's damping smear is assumed.** The tail takes the damping filter's spread of the echoes as a figure and does not
-  prove it.
-- **A Lagrange read off-centre can exceed unit gain.** The tails of a moving delay count it through the absolute sum of 1.25.
-- **The comb, the all-pass filter, Karplus-Strong, the waveguide and the network's all-pass stage still use `echo_train` and
-  `echo_train_to`.** Those leave out the 1/(1-g) of an input of one sign, and their cover tests read their own peak.
-- **The modulated delay's worst-input test does not catch a revert of its bound.** The sweep's mean delay sits below the reach the
-  figure assumes.
+- **A string on a glide has no proven tail.** `KarplusStrong`, `WaveguideString` and `BowedString` answer `Tail::Unknown` until the
+  glide has reached its target, because the loop changes in time and the lemma for a fixed loop does not cover it.
+- **The bowed string has no proven tail until the bow lifts.** `BowedString::tail` is `Tail::Unknown` while the bow drives the
+  string and states a figure only after it.
+- **The damped comb has no tail where its Chernoff ladder fails.** `Comb::tail` and `CombFilter::tail_at_gain` answer
+  `Tail::Unknown` there (a damping of 1, or a loop that fades too slowly for the bound), and the node reports only by the exact rest.
+- **A moving read has no tail where the weight sum times the gain is 1 or more.** A modulated delay with a cubic read from a
+  feedback of 0.8, and the higher Lagrange orders at their gains, answer `Tail::Unknown`.
+- **The phaser has no tail.** The all-pass chain keeps its energy but a stage's absolute sum is up to `1 + 2 |c|`, so `Phaser::tail`
+  is always `Tail::Unknown` and the node reports by `Phaser::is_at_rest` alone.
+- **The reverbs have no tail where the lemma has no figure.** `FdnReverb`, `PlateReverb`, `SpringReverb` and `Freeverb` answer
+  `Tail::Unknown` where the weighted-norm lemma gives no bound (a modulation that costs more per trip than the decay takes away).
+- **The FDN has no tail during a line-length move.** A line whose length moves is a time-varying loop, outside the lemma.
+- **`Delay` with a signal-driven time or feedback is covered in length and not in level.** The tail bounds the frames the echoes
+  reach, and the level of an echo under a signal-driven gain is not proven.
+- **The dynamics runners have no tail for a signal-driven threshold.** A threshold that follows a signal moves the knee in time, and
+  the tail reads the design at the aim.
+- **`DiodeClipper`'s stiff-mode term is measured.** The tail of the clipper's stiff mode is read against a measured ring-out and
+  has no bound.
+- **`NestedAllPass::tail` is rendered and measured.** The figure is read off a render of the structure and a measured bound, not
+  proven.
+- **`Svf` and `Filter` with moving coefficients have no proven tail.** The tail is the design at the aim; a coefficient that moves
+  during the ring-out is outside it.
+- **`Section::tail` through `ring_out` has no sum-of-|h| lemma for any filter section.** Its figure is checked against 164 designs
+  and is not proven for every one.
+- **`ModalBank::tail` is not proven.** It is read from the modes' decays and has no bound on the sum of the modes' responses.
+- **The dynamics runners' follower-pole counts are not audited against an output peak.** The tail counts the poles of the followers
+  and no test reads it against the peak of an output.
+- **`CombFilter`, `Comb` and `AllPassFilter::tail` take no floor.** They state the tail to the dsp's own floor, so a node asks for
+  the figure it has and cannot ask for another depth.
+- **A Thiran all-pass of order 16 never reaches exact rest.** It can sustain rounding noise near 1e-17, so
+  `ThiranAllPass::is_at_rest` can stay `false` for ever and a node over it reports by its tail alone.
 
 ## The inlets
 
