@@ -6,7 +6,10 @@ use crate::support::{
 };
 use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, MaxBlock, Planes, PlanesMut};
 use tutti_dsp_delay_line::{DelayTime, InterpolationMode};
-use tutti_dsp_time_varying_delay::{ModulatedDelay, ModulatedDelayLayout, Sweep};
+use tutti_dsp_interpolation::{Modulation, Offset};
+use tutti_dsp_time_varying_delay::{
+    ModulatedDelay, ModulatedDelayLayout, ModulatedDelaySignals, Sweep,
+};
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{
     Instance, Shape, Source, Step, f32_agrees_with_f64, frames_to_rest, idle_is_honest,
@@ -22,6 +25,22 @@ const SHAPE: Shape = Shape {
     signals: 1,
     controls: 4,
 };
+
+/// The dsp delay over one block with no control input moving it.
+fn process_still(delay: &mut ModulatedDelay<f64>, block: &mut Block<'_, f64>) {
+    let zeros = vec![0.0; block.frames().get()];
+    let still = Modulation {
+        law: Offset::Linear,
+        frames: &zeros,
+    };
+    let signals = ModulatedDelaySignals {
+        centre: still,
+        depth: still,
+        rate: still,
+        feedback: still,
+    };
+    delay.process(signals, block).unwrap();
+}
 
 /// The sweep of `centre` and `depth` frames at `rate` Hz and `feedback`.
 fn sweep(centre: f64, depth: f64, rate: f64, feedback: f64) -> Sweep {
@@ -262,7 +281,7 @@ fn the_sweep_is_aimed_at_the_frames_that_are_multiples_of_16_at_the_value_of_the
             PlanesMut::new(&mut want[range], ChannelCount::MONO).unwrap(),
         )
         .unwrap();
-        bare.process(&mut block).unwrap();
+        process_still(&mut bare, &mut block);
     }
     assert_eq!(
         got.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
@@ -491,7 +510,7 @@ fn a_flanger_at_a_feedback_of_0_95_has_no_proven_tail_and_reports_idle_once_its_
         &mut bare,
         ChannelCount::MONO,
         ChannelCount::MONO,
-        |runner, block| runner.process(block).unwrap(),
+        process_still,
         ModulatedDelay::is_at_rest,
         200_000,
     );

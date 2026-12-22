@@ -4,8 +4,10 @@ use crate::GRID;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_delay_line::{DelayTime, InterpolationMode};
-use tutti_dsp_interpolation::Offset;
-use tutti_dsp_time_varying_delay::{ModulatedDelay, ModulatedDelayLayout, Sweep};
+use tutti_dsp_interpolation::{Modulation, Offset};
+use tutti_dsp_time_varying_delay::{
+    ModulatedDelay, ModulatedDelayLayout, ModulatedDelaySignals, Sweep,
+};
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
@@ -287,8 +289,21 @@ impl<F: Float> Processor<F> for SweptDelayProcessor<F> {
                         self.delay.retarget(&aim(values));
                     }
                 }
+                // Signals of zeros: the control inputs reach the delay through its targets. A cell
+                // of the grid is at most `GRID` frames.
+                let zeros = [F::ZERO; GRID];
+                let still = Modulation {
+                    law: Offset::Linear,
+                    frames: &zeros,
+                };
+                let signals = ModulatedDelaySignals {
+                    centre: still,
+                    depth: still,
+                    rate: still,
+                    feedback: still,
+                };
                 run_range(&input, &mut output, cell.range, |block| {
-                    self.delay.process(block)
+                    self.delay.process(signals, block)
                 });
             }
         }
