@@ -2,15 +2,20 @@
 
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
-use tutti_dsp_dynamics::{Brickwall as Runner, BrickwallSignals, MAX_THRESHOLD};
+use tutti_dsp_dynamics::{
+    Brickwall as Runner, BrickwallControls as RunnerControls, BrickwallSignals, MAX_THRESHOLD,
+};
 use tutti_dsp_interpolation::Offset;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Control, run_range};
+use tutti_nodes_control::{Aimed, Control, Grid, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::Db;
+
+/// The frames between two reads of the cell: it is aimed at every frame that is a multiple of it.
+const GRID: usize = 16;
 
 /// The cell an app writes to move a [`Brickwall`]; clones share the cell.
 ///
@@ -42,8 +47,9 @@ pub struct BrickwallControls {
 ///
 /// # Controls
 ///
-/// The ceiling is read at every frame (`BrickwallSignals`), so a control input at audio rate moves
-/// it per frame and a write to the cell is heard from the next block's first frame.
+/// A control input is added to the ceiling at every frame (`BrickwallSignals`), so it moves it per
+/// frame at audio rate. The cell is aimed at every frame that is a multiple of 16 counted from
+/// frame 0 of the graph's outputs, and on the first frame after a skip.
 ///
 /// # Latency, tail and idle
 ///
@@ -88,10 +94,17 @@ impl<F: Float> Brickwall<F> {
     }
 }
 
+/// The dsp controls for the ceiling.
+fn aim([ceiling]: [f64; 1]) -> RunnerControls {
+    RunnerControls {
+        ceiling: Db::new(ceiling),
+    }
+}
+
 impl<F: Float> Node<F> for Brickwall<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        _: &RenderConfig,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Declaration::new();
         let signal = ports.audio_input(self.map);
@@ -102,11 +115,13 @@ impl<F: Float> Node<F> for Brickwall<F> {
             Db::FLOOR..=MAX_THRESHOLD,
         );
         let out = ports.audio_output(self.map);
-        let wall = Runner::new(self.map.channels());
+        let aimed = [ceiling.value()];
+        let mut wall = Runner::new(self.map.channels());
+        wall.retarget_clamped(&aim(aimed));
         ports.set_latency(wall.latency());
         let processor = BrickwallProcessor {
             wall,
-            ceilings: vec![F::ZERO; config.max_block().get()],
+            aimed: Aimed::new(aimed),
             idle: Idle::new(wall.tail(Idle::FLOOR)),
             signal,
             ceiling,
@@ -118,8 +133,7 @@ impl<F: Float> Node<F> for Brickwall<F> {
 
 struct BrickwallProcessor<F: Float> {
     wall: Runner<F>,
-    /// The ceiling at each frame of the block, in dB.
-    ceilings: Vec<F>,
+    aimed: Aimed<1>,
     idle: Idle,
     signal: AudioInput,
     ceiling: Control<Db>,
@@ -128,22 +142,28 @@ struct BrickwallProcessor<F: Float> {
 
 impl<F: Float> Processor<F> for BrickwallProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
-        let frames = io.block_frames();
+        let resumed = self.idle.resumed();
+        let (first, frames) = (io.output_frame(), io.block_frames());
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
             quiet = inputs.is_silent(self.signal) && self.ceiling.is_silent(&inputs);
             let signal = inputs.get(self.signal);
             let mut output = outputs.get_mut(self.out);
-            for (frame, ceiling) in self.ceilings[..frames.get()].iter_mut().enumerate() {
-                *ceiling = F::from_design(self.ceiling.at(&inputs, frame));
+            for cell in Grid::new(GRID).cells(first, frames) {
+                if cell.on_grid || (resumed && cell.range.start == 0) {
+                    let values = [self.ceiling.value()];
+                    if self.aimed.moved(values) {
+                        self.wall.retarget_clamped(&aim(values));
+                    }
+                }
+                let signals = BrickwallSignals {
+                    ceiling: self.ceiling.modulation(&inputs, cell.range.clone()),
+                };
+                run_range(&signal, &mut output, cell.range, |block| {
+                    self.wall.process(signals, block)
+                });
             }
-            let signals = BrickwallSignals {
-                ceiling: Some(&self.ceilings[..frames.get()]),
-            };
-            run_range(&signal, &mut output, 0..frames.get(), |block| {
-                self.wall.process(signals, block)
-            });
         }
         if self.idle.rest(quiet, frames, || ()) {
             io.report_idle();

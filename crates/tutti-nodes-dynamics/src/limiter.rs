@@ -5,7 +5,7 @@ use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_dynamics::{
     Limiter as Runner, LimiterControls as RunnerControls, LimiterSignals, Lookahead,
 };
-use tutti_dsp_interpolation::Offset;
+use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
@@ -74,10 +74,10 @@ pub struct LimiterControls {
 ///
 /// # Controls
 ///
-/// The threshold and the ceiling are read at every frame (`LimiterSignals`), so a control input at
-/// audio rate moves them per frame and a write to a cell is heard from the next block's first
-/// frame. The release is aimed at every frame that is a multiple of 16 counted from frame 0 of the
-/// graph's outputs, so the output does not depend on where the blocks were cut.
+/// A threshold or ceiling control input is added to the level at every frame (`LimiterSignals`), so
+/// it moves it per frame at audio rate. The cells, and the release's control input, are read at
+/// every frame that is a multiple of 16 counted from frame 0 of the graph's outputs, and on the
+/// first frame after a skip, so the output does not depend on where the blocks were cut.
 ///
 /// # Latency, tail and idle
 ///
@@ -188,11 +188,9 @@ impl<F: Float> Node<F> for Limiter<F> {
         };
         limiter.retarget_clamped(&aim(aimed));
         ports.set_latency(limiter.latency());
-        let frames = config.max_block().get();
         let processor = LimiterProcessor {
             limiter,
-            thresholds: vec![F::ZERO; frames],
-            ceilings: vec![F::ZERO; frames],
+            zeros: vec![F::ZERO; config.max_block().get()],
             aimed: Aimed::new(aimed),
             idle: Idle::new(Tail::Unknown),
             signal,
@@ -207,11 +205,9 @@ impl<F: Float> Node<F> for Limiter<F> {
 
 struct LimiterProcessor<F: Float> {
     limiter: Runner<F>,
-    /// The threshold at each frame of the block, in dB.
-    thresholds: Vec<F>,
-    /// The ceiling at each frame of the block, in dB.
-    ceilings: Vec<F>,
     aimed: Aimed<3>,
+    /// The offsets of the controls no input moves: zeros, a block long.
+    zeros: Vec<F>,
     idle: Idle,
     signal: AudioInput,
     threshold: Control<Db>,
@@ -222,6 +218,7 @@ struct LimiterProcessor<F: Float> {
 
 impl<F: Float> Processor<F> for LimiterProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
+        let resumed = self.idle.resumed();
         let (first, frames) = (io.output_frame(), io.block_frames());
         let quiet;
         {
@@ -232,19 +229,12 @@ impl<F: Float> Processor<F> for LimiterProcessor<F> {
                 && self.release.is_silent(&inputs);
             let signal = inputs.get(self.signal);
             let mut output = outputs.get_mut(self.out);
-            let driven = self.thresholds[..frames.get()]
-                .iter_mut()
-                .zip(&mut self.ceilings[..frames.get()]);
-            for (frame, (threshold, ceiling)) in driven.enumerate() {
-                *threshold = F::from_design(self.threshold.at(&inputs, frame));
-                *ceiling = F::from_design(self.ceiling.at(&inputs, frame));
-            }
             for cell in Grid::new(GRID).cells(first, frames) {
                 let start = cell.range.start;
-                if cell.on_grid {
+                if cell.on_grid || (resumed && start == 0) {
                     let values = [
-                        self.threshold.at(&inputs, start),
-                        self.ceiling.at(&inputs, start),
+                        self.threshold.value(),
+                        self.ceiling.value(),
                         self.release.at(&inputs, start),
                     ];
                     if self.aimed.moved(values) {
@@ -253,8 +243,12 @@ impl<F: Float> Processor<F> for LimiterProcessor<F> {
                 }
                 let range = cell.range;
                 let signals = LimiterSignals {
-                    threshold: Some(&self.thresholds[range.clone()]),
-                    ceiling: Some(&self.ceilings[range.clone()]),
+                    threshold: self.threshold.modulation(&inputs, range.clone()),
+                    ceiling: self.ceiling.modulation(&inputs, range.clone()),
+                    release: Modulation {
+                        law: Offset::Linear,
+                        frames: &self.zeros[range.clone()],
+                    },
                 };
                 run_range(&signal, &mut output, range, |block| {
                     self.limiter.process(signals, block)

@@ -7,7 +7,7 @@ use tutti_dsp_dynamics::{
     CompressorCurve, Dynamics, DynamicsControls, DynamicsSignals, GAIN_RAMP, MAX_MAKEUP,
     MAX_THRESHOLD, clamped_ballistics,
 };
-use tutti_dsp_interpolation::Offset;
+use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
@@ -58,12 +58,12 @@ pub struct CompressorControls {
 ///
 /// # Controls
 ///
-/// The threshold is read at every frame (`DynamicsSignals`), so a threshold control input at audio
-/// rate moves it per frame and a write to its cell is heard from the next block's first frame. The
-/// ratio, the times and the makeup are aimed at every frame that is a multiple of 16 counted from
-/// frame 0 of the graph's outputs, so the output does not depend on where the blocks were cut; the
-/// makeup ramps to a new value as the dsp processor does. The design is made again only when a
-/// value it is made from moved.
+/// A threshold control input is added to the threshold at every frame (`DynamicsSignals`), so it
+/// moves it per frame at audio rate. The cells, and the other control inputs, are read at every
+/// frame that is a multiple of 16 counted from frame 0 of the graph's outputs, and on the first
+/// frame after a skip, so the output does not depend on where the blocks were cut; the makeup ramps
+/// to a new value as the dsp processor does. The design is made again only when a value it is made
+/// from moved.
 ///
 /// # Latency, tail and idle
 ///
@@ -197,7 +197,7 @@ impl<F: Float> Node<F> for Compressor<F> {
         ports.set_latency(dynamics.latency());
         let processor = CompressorProcessor {
             dynamics,
-            thresholds: vec![F::ZERO; config.max_block().get()],
+            zeros: vec![F::ZERO; config.max_block().get()],
             aimed: Aimed::new(aimed),
             idle: Idle::new(Tail::Unknown),
             signal,
@@ -215,9 +215,9 @@ impl<F: Float> Node<F> for Compressor<F> {
 
 struct CompressorProcessor<F: Float> {
     dynamics: Dynamics<F, CompressorCurve>,
-    /// The threshold at each frame of the block, in dB.
-    thresholds: Vec<F>,
     aimed: Aimed<5>,
+    /// The offsets of the controls no input moves: zeros, a block long.
+    zeros: Vec<F>,
     idle: Idle,
     signal: AudioInput,
     key: Option<AudioInput>,
@@ -245,15 +245,12 @@ impl<F: Float> Processor<F> for CompressorProcessor<F> {
                 && self.makeup.is_silent(&inputs);
             let signal = inputs.get(self.signal);
             let mut output = outputs.get_mut(self.out);
-            for (frame, threshold) in self.thresholds[..frames.get()].iter_mut().enumerate() {
-                *threshold = F::from_design(self.threshold.at(&inputs, frame));
-            }
             for cell in Grid::new(GRID).cells(first, frames) {
                 let start = cell.range.start;
                 let first_after_skip = resumed && start == 0;
                 if cell.on_grid || first_after_skip {
                     let values = [
-                        self.threshold.at(&inputs, start),
+                        self.threshold.value(),
                         self.ratio.at(&inputs, start),
                         self.attack.at(&inputs, start),
                         self.release.at(&inputs, start),
@@ -267,8 +264,15 @@ impl<F: Float> Processor<F> for CompressorProcessor<F> {
                     }
                 }
                 let range = cell.range;
+                let still = Modulation {
+                    law: Offset::Linear,
+                    frames: &self.zeros[range.clone()],
+                };
                 let signals = DynamicsSignals {
-                    threshold: Some(&self.thresholds[range.clone()]),
+                    threshold: self.threshold.modulation(&inputs, range.clone()),
+                    makeup: still,
+                    attack: still,
+                    release: still,
                 };
                 run_range(&signal, &mut output, range.clone(), |block| {
                     let key = match self.key {

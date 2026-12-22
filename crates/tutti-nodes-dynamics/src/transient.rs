@@ -3,9 +3,10 @@
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_dynamics::{
-    GAIN_RAMP, TransientControls as RunnerControls, TransientShaper as Runner, TransientTimes,
+    GAIN_RAMP, TransientControls as RunnerControls, TransientShaper as Runner, TransientSignals,
+    TransientTimes,
 };
-use tutti_dsp_interpolation::Offset;
+use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
@@ -149,6 +150,7 @@ impl<F: Float> Node<F> for TransientShaper<F> {
         let processor = TransientProcessor {
             shaper,
             aimed: Aimed::new(aimed),
+            zeros: vec![F::ZERO; config.max_block().get()],
             idle: Idle::new(Tail::Unknown),
             signal,
             attack,
@@ -162,6 +164,8 @@ impl<F: Float> Node<F> for TransientShaper<F> {
 struct TransientProcessor<F: Float> {
     shaper: Runner<F>,
     aimed: Aimed<2>,
+    /// The offsets of the controls no input moves: zeros, a block long.
+    zeros: Vec<F>,
     idle: Idle,
     signal: AudioInput,
     attack: Control<Db>,
@@ -196,8 +200,16 @@ impl<F: Float> Processor<F> for TransientProcessor<F> {
                         self.shaper.jump_to_target();
                     }
                 }
+                let still = Modulation {
+                    law: Offset::Linear,
+                    frames: &self.zeros[cell.range.clone()],
+                };
+                let signals = TransientSignals {
+                    attack: still,
+                    sustain: still,
+                };
                 run_range(&signal, &mut output, cell.range, |block| {
-                    self.shaper.process(block)
+                    self.shaper.process(signals, block)
                 });
             }
         }

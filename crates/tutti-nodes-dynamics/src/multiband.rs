@@ -4,11 +4,11 @@ use core::fmt;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_dynamics::{
-    BandControls as RunnerBand, CompressorCurve, DynamicsControls, GAIN_RAMP, MAX_MAKEUP,
-    MAX_THRESHOLD, Multiband as Runner, MultibandControls as RunnerControls, MultibandSignals,
-    clamped_ballistics,
+    BandControls as RunnerBand, CompressorCurve, DynamicsControls, DynamicsSignals, GAIN_RAMP,
+    MAX_MAKEUP, MAX_THRESHOLD, Multiband as Runner, MultibandControls as RunnerControls,
+    MultibandSignals, clamped_ballistics,
 };
-use tutti_dsp_interpolation::Offset;
+use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_dsp_recursive_design::{CrossoverDesign, MAX_SPLITS};
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
@@ -92,13 +92,12 @@ pub struct MultibandControls {
 ///
 /// # Controls
 ///
-/// The thresholds are read at every frame (`MultibandSignals`), so a threshold control input at audio
-/// rate moves a band's threshold per frame and a write to its cell is heard from the next block's
-/// first frame. The splits, ratios, times, makeups, bypasses and solos are aimed at every frame
-/// that is a multiple of 16 counted from frame 0 of the graph's outputs, so the output does not
-/// depend on where the blocks were cut; a moving split ramps its coefficients over 16 frames, a
-/// makeup over 5 ms, and a bypass or a solo over the dsp's gain ramp. The design is made again
-/// only when a value moved.
+/// A threshold control input is added to the band's threshold at every frame (`MultibandSignals`),
+/// so it moves it per frame at audio rate. The cells, bypasses and solos, and the other control
+/// inputs, are read at every frame that is a multiple of 16 counted from frame 0 of the graph's
+/// outputs, so the output does not depend on where the blocks were cut; a moving split ramps its
+/// coefficients over 16 frames, a makeup over 5 ms, and a bypass or a solo over the dsp's gain
+/// ramp. The design is made again only when a value moved.
 ///
 /// # Latency, tail and idle
 ///
@@ -257,7 +256,7 @@ impl BandPorts {
         frame: usize,
     ) -> [f64; BAND] {
         [
-            self.threshold.at(inputs, frame),
+            self.threshold.value(),
             self.ratio.at(inputs, frame),
             self.attack.at(inputs, frame),
             self.release.at(inputs, frame),
@@ -338,7 +337,7 @@ impl<F: Float> Node<F> for Multiband<F> {
             multiband,
             rate,
             design,
-            thresholds: vec![vec![F::ZERO; config.max_block().get()]; bands.len()],
+            zeros: vec![F::ZERO; config.max_block().get()],
             aimed: Aimed::new(aimed),
             idle: Idle::new(Tail::Unknown),
             signal,
@@ -358,9 +357,9 @@ struct MultibandProcessor<F: Float> {
     rate: tutti_units::SampleRate,
     /// The splits the crossover is aimed at.
     design: CrossoverDesign,
-    /// The threshold of each band at each frame of the block, in dB.
-    thresholds: Vec<Vec<F>>,
     aimed: Aimed<VALUES>,
+    /// The offsets of the controls no input moves: zeros, a block long.
+    zeros: Vec<F>,
     idle: Idle,
     signal: AudioInput,
     splits: Vec<Control<Hz>>,
@@ -413,11 +412,6 @@ impl<F: Float> Processor<F> for MultibandProcessor<F> {
                 && self.bands.iter().all(|band| band.is_silent(&inputs));
             let signal = inputs.get(self.signal);
             let mut output = outputs.get_mut(self.out);
-            for (thresholds, band) in self.thresholds.iter_mut().zip(&self.bands) {
-                for (frame, threshold) in thresholds[..frames.get()].iter_mut().enumerate() {
-                    *threshold = F::from_design(band.threshold.at(&inputs, frame));
-                }
-            }
             let count = self.splits.len();
             for cell in Grid::new(GRID).cells(first, frames) {
                 let start = cell.range.start;
@@ -443,10 +437,19 @@ impl<F: Float> Processor<F> for MultibandProcessor<F> {
                     }
                 }
                 let range = cell.range;
-                let thresholds = &self.thresholds;
+                let still = Modulation {
+                    law: Offset::Linear,
+                    frames: &self.zeros[range.clone()],
+                };
+                // A band the multiband was not built with is not read.
                 let signals = MultibandSignals {
-                    thresholds: core::array::from_fn(|band| {
-                        thresholds.get(band).map(|t| &t[range.clone()])
+                    bands: core::array::from_fn(|band| DynamicsSignals {
+                        threshold: self.bands.get(band).map_or(still, |ports| {
+                            ports.threshold.modulation(&inputs, range.clone())
+                        }),
+                        makeup: still,
+                        attack: still,
+                        release: still,
                     }),
                 };
                 run_range(&signal, &mut output, range, |block| {

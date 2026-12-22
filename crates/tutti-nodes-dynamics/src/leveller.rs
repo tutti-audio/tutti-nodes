@@ -4,10 +4,10 @@ use core::fmt;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_dynamics::{
-    ChannelWeights, Leveller as Runner, LevellerControls as RunnerControls, MAX_THRESHOLD,
-    channel_weights, clamped_ballistics,
+    ChannelWeights, Leveller as Runner, LevellerControls as RunnerControls, LevellerSignals,
+    MAX_THRESHOLD, channel_weights, clamped_ballistics,
 };
-use tutti_dsp_interpolation::Offset;
+use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
@@ -240,6 +240,7 @@ impl<F: Float> Node<F> for Leveller<F> {
         let processor = LevellerProcessor {
             leveller,
             aimed: Aimed::new(aimed),
+            zeros: vec![F::ZERO; config.max_block().get()],
             idle: Idle::new(Tail::Unknown),
             signal,
             target,
@@ -257,6 +258,8 @@ impl<F: Float> Node<F> for Leveller<F> {
 struct LevellerProcessor<F: Float> {
     leveller: Runner<F>,
     aimed: Aimed<6>,
+    /// The offsets of the controls no input moves: zeros, a block long.
+    zeros: Vec<F>,
     idle: Idle,
     signal: AudioInput,
     target: Control<Db>,
@@ -299,8 +302,20 @@ impl<F: Float> Processor<F> for LevellerProcessor<F> {
                         self.leveller.retarget_clamped(&aim(values));
                     }
                 }
+                let still = Modulation {
+                    law: Offset::Linear,
+                    frames: &self.zeros[cell.range.clone()],
+                };
+                let signals = LevellerSignals {
+                    target: still,
+                    max_boost: still,
+                    max_cut: still,
+                    gate: still,
+                    attack: still,
+                    release: still,
+                };
                 run_range(&signal, &mut output, cell.range, |block| {
-                    self.leveller.process(block)
+                    self.leveller.process(signals, block)
                 });
             }
         }
