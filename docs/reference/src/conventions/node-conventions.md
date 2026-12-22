@@ -230,8 +230,7 @@ decorrelator, the early reflections, the decoder, the fold, the mid/side matrix,
 of a ring, N49) is never skipped.
 
 *Test* (`tutti-nodes-contract`): `write_while_skipped_is_heard`; `write_while_skipped_gives`;
-`a_write_heard_on_resume_passes_against_the_run_and_against_its_figure`; `a_write_dropped_on_resume_is_caught`;
-`a_write_to_a_node_that_is_never_skipped_is_refused`; `a_write_that_is_not_heard_is_refused`;
+`a_write_that_is_not_heard_is_refused`;
 `a_write_that_does_not_give_the_stated_figure_is_caught`; `every_cell_wakes`;
 `a_node_that_wakes_for_its_cell_passes_the_waking_checks`; `a_node_that_does_not_wake_for_a_write_is_caught`;
 `a_node_that_takes_the_write_it_woke_for_a_call_late_is_caught`; `a_write_to_a_node_that_was_not_asleep_is_refused`;

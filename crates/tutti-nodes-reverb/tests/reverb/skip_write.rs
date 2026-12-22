@@ -33,7 +33,6 @@ fn script() -> SkipWrite {
         after: 200,
         ..SkipWrite::new(SILENT)
     }
-    .waking()
 }
 
 fn heard<N: Node<f32> + 'static, W: FnOnce() + 'static>(

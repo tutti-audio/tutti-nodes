@@ -22,7 +22,7 @@ const LEFT: f64 = 1e-24;
 /// Blocks of 4 frames, shorter than the dsp ramp of 16, and a silence of 16 008 frames that ends 8
 /// frames past a point of the grid.
 fn script() -> SkipWrite {
-    let mut script = SkipWrite::new(4_002).waking();
+    let mut script = SkipWrite::new(4_002);
     script.block = 4;
     script
 }

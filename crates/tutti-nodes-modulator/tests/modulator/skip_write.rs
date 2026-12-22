@@ -43,7 +43,7 @@ fn heard<N: Node<f64> + 'static, W: FnOnce() + 'static>(
         },
         shape,
         RenderConfig::default(),
-        SkipWrite::new(SILENT).waking(),
+        SkipWrite::new(SILENT),
         0.0,
     );
 }
@@ -77,7 +77,7 @@ fn an_auto_pan_depth_written_while_skipped_is_heard_from_the_first_call_after_it
 
 #[test]
 fn a_carrier_frequency_written_while_skipped_applies_from_the_writes_block() {
-    let script = SkipWrite::new(SILENT).waking();
+    let script = SkipWrite::new(SILENT);
     write_while_skipped_gives(
         || {
             let (node, controls) = RingModulator::<f64>::new(ChannelMap::MONO, Hz::new(1_000.0));
@@ -130,7 +130,7 @@ fn shifted_after(script: SkipWrite, write: usize) -> Vec<f64> {
 
 #[test]
 fn a_shift_written_while_skipped_applies_from_the_writes_block() {
-    let script = SkipWrite::new(SILENT).waking();
+    let script = SkipWrite::new(SILENT);
     let resumed = (4 + SILENT) * script.block;
     let mut wanted: Option<(u64, Vec<f64>)> = None;
     write_while_skipped_gives(
@@ -174,7 +174,7 @@ fn cells<N: Node<f64> + 'static>(
         shape,
         0,
         RenderConfig::default(),
-        script.waking(),
+        script,
         0.0,
     );
 }

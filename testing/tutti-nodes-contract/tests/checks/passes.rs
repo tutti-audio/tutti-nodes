@@ -241,24 +241,9 @@ fn a_stereo_pass_through_returns_each_channel_its_own_level() {
 }
 
 #[test]
-fn a_write_heard_on_resume_passes_against_the_run_and_against_its_figure() {
-    let script = SkipWrite::new(200);
-    let make = || scaled(Fault::ScalesByACellAndSkips);
-    write_while_skipped_is_heard(make, SHAPE, RenderConfig::default(), script, 0.0);
-    write_while_skipped_gives(
-        make,
-        SHAPE,
-        RenderConfig::default(),
-        script,
-        |_, _, frame| 0.5 * script.signal.at(0, 0, frame),
-        0.0,
-    );
-}
-
-#[test]
 fn a_node_that_wakes_for_its_cell_passes_the_waking_checks() {
     let config = RenderConfig::default();
-    let script = SkipWrite::new(300).waking();
+    let script = SkipWrite::new(300);
     write_while_skipped_is_heard(
         || scaled(Fault::ScalesByACellAndWakes),
         SHAPE,

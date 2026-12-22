@@ -35,7 +35,7 @@ fn heard_over<N: Node<f64> + 'static, W: FnOnce() + 'static>(
             controls,
         },
         RenderConfig::default(),
-        script.waking(),
+        script,
         0.0,
     );
 }
@@ -59,7 +59,7 @@ fn cells<N: Node<f64> + 'static>(
         },
         settings,
         RenderConfig::default(),
-        script.waking(),
+        script,
         0.0,
     );
 }

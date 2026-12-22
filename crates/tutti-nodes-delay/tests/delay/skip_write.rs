@@ -40,7 +40,7 @@ fn heard<N: Node<f64> + 'static, W: FnOnce() + 'static>(
             controls,
         },
         RenderConfig::default(),
-        SkipWrite::new(silent).waking(),
+        SkipWrite::new(silent),
         0.0,
     );
 }
@@ -67,7 +67,7 @@ fn cells<N: Node<f64> + 'static>(
         },
         0,
         RenderConfig::default(),
-        SkipWrite::new(silent).waking(),
+        SkipWrite::new(silent),
         0.0,
     );
 }

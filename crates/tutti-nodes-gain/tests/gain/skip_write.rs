@@ -20,7 +20,7 @@ const SILENT: usize = 202;
 /// still going when the sound comes. The silence ends 8 frames past a point of the grid, so a write
 /// 2 blocks before the sound lands on a point.
 fn script() -> SkipWrite {
-    let mut script = SkipWrite::new(SILENT).waking();
+    let mut script = SkipWrite::new(SILENT);
     script.block = 4;
     script
 }

@@ -68,8 +68,6 @@ pub(crate) enum Fault {
     CountsItsOwnFrames,
     /// `y = g x` with `g` the cell the test writes, and it reports idle while its input is silent.
     ScalesByACellAndSkips,
-    /// The same, but the first call after a report keeps the `g` of the call that reported.
-    DropsAWriteMadeWhileSkipped,
     /// `y = g x` as `ScalesByACellAndSkips`, and it wakes for a `g` it has not read.
     ScalesByACellAndWakes,
     /// The same, but the call it wakes for keeps the `g` it had.
@@ -141,7 +139,7 @@ impl<F: Float> Processor<F> for ProbeProcessor<F> {
         let written = F::from_design(f64::from_bits(self.cell.load(Ordering::Relaxed)));
         let resumed = std::mem::take(&mut self.reported);
         let late = resumed && self.fault == Fault::WakesAndTakesTheWriteLate;
-        if !(resumed && self.fault == Fault::DropsAWriteMadeWhileSkipped) && !late {
+        if !late {
             self.gain = written;
         }
         self.read = self.cell.load(Ordering::Relaxed);
@@ -196,7 +194,6 @@ impl<F: Float> Processor<F> for ProbeProcessor<F> {
                         input + F::from_design(f64::from_bits(self.cell.load(Ordering::Relaxed)))
                     }
                     Fault::ScalesByACellAndSkips
-                    | Fault::DropsAWriteMadeWhileSkipped
                     | Fault::ScalesByACellAndWakes
                     | Fault::WakesAndTakesTheWriteLate
                     | Fault::KeepsWaking => self.gain * input,
@@ -225,7 +222,6 @@ impl<F: Float> Processor<F> for ProbeProcessor<F> {
         if matches!(
             self.fault,
             Fault::ScalesByACellAndSkips
-                | Fault::DropsAWriteMadeWhileSkipped
                 | Fault::ScalesByACellAndWakes
                 | Fault::WakesAndTakesTheWriteLate
                 | Fault::KeepsWaking

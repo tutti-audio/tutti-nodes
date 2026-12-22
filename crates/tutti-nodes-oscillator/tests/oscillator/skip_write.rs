@@ -20,7 +20,7 @@ const SILENT: usize = 300;
 /// The script: a source's phase or stream stands while its amplitude input is marked silent, so the
 /// node compared with has it marked too.
 const fn script() -> SkipWrite {
-    SkipWrite::new(SILENT).waking().with_marked_reference()
+    SkipWrite::new(SILENT).with_marked_reference()
 }
 
 fn put<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) -> CellWrite {

@@ -1,6 +1,7 @@
 //! Each check fails on the node that breaks the rule it checks.
 
-use crate::probe::{Fault, SHAPE, instance, scaled};
+use crate::probe::{Fault, SHAPE, instance, instance_with_cell, scaled};
+use std::sync::atomic::Ordering;
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::{
     CellWrite, SkipWrite, Source, Step, every_cell_wakes, f32_agrees_with_f64,
@@ -168,34 +169,16 @@ fn a_node_that_counts_the_frames_it_was_called_for_is_caught() {
 }
 
 #[test]
-#[should_panic(expected = "skipped through the write the node gives")]
-fn a_write_dropped_on_resume_is_caught() {
-    write_while_skipped_is_heard(
-        || scaled(Fault::DropsAWriteMadeWhileSkipped),
-        SHAPE,
-        RenderConfig::default(),
-        SkipWrite::new(200),
-        0.0,
-    );
-}
-
-#[test]
-#[should_panic(expected = "is to land while it is skipped")]
-fn a_write_to_a_node_that_is_never_skipped_is_refused() {
-    write_while_skipped_is_heard(
-        || scaled(Fault::AddsACell),
-        SHAPE,
-        RenderConfig::default(),
-        SkipWrite::new(200),
-        0.0,
-    );
-}
-
-#[test]
-#[should_panic(expected = "the check would compare nothing")]
+#[should_panic(expected = "the write changes the sound that follows it by")]
 fn a_write_that_is_not_heard_is_refused() {
     write_while_skipped_is_heard(
-        || (scaled(Fault::ScalesByACellAndSkips).0, || {}),
+        || {
+            let (instance, cell) = instance_with_cell::<f64>(Fault::ScalesByACellAndWakes);
+            cell.store(1.0f64.to_bits(), Ordering::Relaxed);
+            // A change the node wakes for and a listener cannot hear.
+            let write = move || cell.store((1.0 + 1e-12f64).to_bits(), Ordering::Relaxed);
+            (instance, write)
+        },
         SHAPE,
         RenderConfig::default(),
         SkipWrite::new(200),
@@ -208,7 +191,7 @@ fn a_write_that_is_not_heard_is_refused() {
 fn a_write_that_does_not_give_the_stated_figure_is_caught() {
     let script = SkipWrite::new(200);
     write_while_skipped_gives(
-        || scaled(Fault::ScalesByACellAndSkips),
+        || scaled(Fault::ScalesByACellAndWakes),
         SHAPE,
         RenderConfig::default(),
         script,
@@ -228,7 +211,7 @@ fn woken(fault: Fault) {
         || scaled(fault),
         SHAPE,
         RenderConfig::default(),
-        SkipWrite::new(200).waking(),
+        SkipWrite::new(200),
         0.0,
     );
 }
@@ -261,7 +244,7 @@ fn a_cell_that_does_not_wake_is_caught_by_name() {
         SHAPE,
         0,
         RenderConfig::default(),
-        SkipWrite::new(1_020).waking(),
+        SkipWrite::new(1_020),
         0.0,
     );
 }
@@ -274,7 +257,7 @@ fn a_node_that_keeps_waking_for_a_value_it_read_is_caught() {
         SHAPE,
         0,
         RenderConfig::default(),
-        SkipWrite::new(300).waking(),
+        SkipWrite::new(300),
         0.0,
     );
 }
@@ -287,7 +270,7 @@ fn a_cell_with_no_write_is_refused() {
         SHAPE,
         0,
         RenderConfig::default(),
-        SkipWrite::new(300).waking(),
+        SkipWrite::new(300),
         0.0,
     );
 }
