@@ -9,8 +9,9 @@ use tutti_dsp_waveguide as dsp;
 use tutti_dsp_waveguide::{LowestPitch, ReedClosure, ReedTable, ReflectionPole};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
 use tutti_nodes_control::{Aimed, Control, Ports};
+use tutti_nodes_idle::Idle;
 use tutti_param::Param;
-use tutti_units::{Bipolar, Hz, Tail};
+use tutti_units::{Bipolar, Hz, Samples, Tail};
 
 /// The cells an app writes to move a [`Clarinet`]; clones share the cells.
 #[derive(Clone, Debug)]
@@ -39,8 +40,11 @@ pub struct ClarinetControls {
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is none. The dsp states no tail and no rest, so the node never reports idle. A NaN
-/// or an infinity in the pressure is passed on and the bore is cleared after it.
+/// The latency is none. The node reports idle once its inputs are silent and either the bore is
+/// exactly at rest or its ring-out to [`Idle::FLOOR`](tutti_nodes_idle::Idle::FLOOR) has passed,
+/// which it clears the bore after. The dsp's figure holds against any reed, so it is far longer than
+/// the ring-out of most: the node usually reports by the bore's rest. A NaN or an infinity in the
+/// pressure is passed on and the bore is cleared after it.
 ///
 /// # Example
 ///
@@ -172,6 +176,10 @@ impl<F: Float> Resonator<F> for Bore<F> {
         }
     }
 
+    fn advance(&mut self, frames: Samples) {
+        self.clarinet.advance(frames);
+    }
+
     fn process(
         &mut self,
         _inputs: &AudioInputs<'_, '_, F>,
@@ -182,7 +190,11 @@ impl<F: Float> Resonator<F> for Bore<F> {
     }
 
     fn tail(&self) -> Tail {
-        Tail::Unknown
+        self.clarinet.tail(Idle::FLOOR)
+    }
+
+    fn is_at_rest(&self) -> bool {
+        self.clarinet.is_at_rest()
     }
 
     fn reset(&mut self) {

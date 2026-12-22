@@ -10,11 +10,11 @@ use tutti_nodes_contract::{
     sound_between_silences, write_while_skipped_is_heard, writes_every_output_sample,
 };
 use tutti_nodes_resonator::{
-    BowedString, BowedStringControls, Clarinet, FormantFilter, FormantFilterControls,
-    ModalResonator, ModalResonatorControls, PickComb, PickCombControls, PluckedString,
-    PluckedStringControls, Voice, Vowel, WaveguideString, WaveguideStringControls,
+    BowedString, BowedStringControls, Clarinet, ClarinetControls, FormantFilter,
+    FormantFilterControls, ModalResonator, ModalResonatorControls, PickComb, PickCombControls,
+    PluckedString, PluckedStringControls, Voice, Vowel, WaveguideString, WaveguideStringControls,
 };
-use tutti_units::{Amplitude, Hz, Mix, Normalized, Seconds};
+use tutti_units::{Amplitude, Bipolar, Hz, Mix, Normalized, Seconds};
 
 const fn shape(controls: usize) -> Shape {
     Shape {
@@ -41,11 +41,16 @@ fn passes(shape: Shape, make32: impl Fn() -> Instance<f32>, make64: impl Fn() ->
 /// Sound between two silences long enough for a short ring, honouring the reports and dropping
 /// them, with the blocks skipped.
 fn rests(shape: Shape, make: impl Fn() -> Instance<f64>) {
+    rests_within(200, shape, make);
+}
+
+/// [`rests`] with `silent` blocks of silence around the sound.
+fn rests_within(silent: usize, shape: Shape, make: impl Fn() -> Instance<f64>) {
     let summary = idle_is_honest(
         make,
         shape,
         RenderConfig::default(),
-        &sound_between_silences(64, 200),
+        &sound_between_silences(64, silent),
     );
     assert!(summary.skipped > 100, "skipped {} blocks", summary.skipped);
 }
@@ -73,7 +78,13 @@ fn waveguide<F: Float>() -> (WaveguideString<F>, WaveguideStringControls) {
 }
 
 fn bowed<F: Float>() -> (BowedString<F>, BowedStringControls) {
-    BowedString::new(Hz::new(220.0))
+    let (node, controls) = BowedString::new(Hz::new(220.0));
+    controls.decay.store(Seconds::new(0.02));
+    (node, controls)
+}
+
+fn clarinet<F: Float>() -> (Clarinet<F>, ClarinetControls) {
+    Clarinet::new(Hz::new(220.0))
 }
 
 #[test]
@@ -140,26 +151,33 @@ fn the_bowed_string_passes_the_checks() {
         || Instance::new(bowed::<f32>().0),
         || Instance::new(bowed::<f64>().0),
     );
+    rests(shape(6), || Instance::new(bowed::<f64>().0));
 }
 
 #[test]
 fn the_clarinet_passes_the_checks() {
     passes(
         shape(3),
-        || Instance::new(Clarinet::<f32>::new(Hz::new(220.0)).0),
-        || Instance::new(Clarinet::<f64>::new(Hz::new(220.0)).0),
+        || Instance::new(clarinet::<f32>().0),
+        || Instance::new(clarinet::<f64>().0),
     );
+    rests_within(BORE_SILENT, shape(3), || Instance::new(clarinet::<f64>().0));
 }
 
 /// The silent blocks of the skip-write scripts, far past every ring here.
 const SILENT: usize = 320;
 
+/// The silent blocks after which an `f64` clarinet's bore is exactly at rest: it takes some 1500,
+/// and its tail is far longer.
+const BORE_SILENT: usize = 2_000;
+
 fn wakes(shape: Shape, settings: usize, make: impl FnMut() -> (Instance<f64>, Vec<CellWrite>)) {
-    wakes_on(SkipWrite::new(SILENT), shape, settings, make);
+    wakes_after(SILENT, shape, settings, make);
 }
 
-fn wakes_on(
-    script: SkipWrite,
+/// [`wakes`] with `silent` blocks of silence before the sound.
+fn wakes_after(
+    silent: usize,
     shape: Shape,
     settings: usize,
     make: impl FnMut() -> (Instance<f64>, Vec<CellWrite>),
@@ -169,7 +187,7 @@ fn wakes_on(
         shape,
         settings,
         RenderConfig::default(),
-        script,
+        SkipWrite::new(silent),
         // The idle floor, -120 dB: the reference reads every input and never rests, so it keeps a
         // residue where the node skipped has cleared its state.
         1e-6,
@@ -212,6 +230,27 @@ fn every_cell_of_the_modal_and_formant_resonators_wakes_them() {
             CellWrite::new("voice", move || voice.store(Voice::Soprano)),
             CellWrite::new("vowel", move || vowel.store(Vowel::U)),
             CellWrite::new("toward", move || toward.store(Vowel::I)),
+        ];
+        (Instance::new(node), writes)
+    });
+}
+
+#[test]
+fn every_cell_of_the_clarinet_wakes_it() {
+    wakes_after(BORE_SILENT, shape(3), 0, || {
+        let (node, controls) = clarinet::<f64>();
+        let ClarinetControls {
+            frequency,
+            closure,
+            reflection,
+        } = controls;
+        let pole = |name, cell: tutti_param::Param<Bipolar>, to| {
+            CellWrite::new(name, move || cell.store(Bipolar::clamped(to)))
+        };
+        let writes = vec![
+            hz("frequency", frequency, 300.0),
+            pole("closure", closure, 0.2),
+            pole("reflection", reflection, -0.3),
         ];
         (Instance::new(node), writes)
     });
@@ -261,13 +300,7 @@ fn every_cell_of_the_pick_comb_and_the_strings_wakes_them() {
         ];
         (Instance::new(node), writes)
     });
-    // Under the bow a string that has sounded states no tail, so this one is first bowed after the
-    // silence: a velocity of 0 before it and of 1 from its first frame.
-    let script = SkipWrite {
-        signal: Source::Step(SkipWrite::new(SILENT).resume_frame()),
-        ..SkipWrite::new(SILENT)
-    };
-    wakes_on(script, shape(6), 0, || {
+    wakes(shape(6), 0, || {
         let (node, controls) = bowed::<f64>();
         let BowedStringControls {
             frequency,
@@ -391,6 +424,8 @@ fn a_pitch_written_to_a_resting_string_has_arrived_when_it_is_next_struck() {
         let (node, controls) = waveguide::<f64>();
         (Instance::new(node), controls.frequency)
     });
+    // 900 blocks of 4 frames are short of a bowed string's tail, so this one is first bowed after
+    // the silence: a velocity of 0 before it and of 1 from its first frame.
     let bow = SkipWrite {
         signal: Source::Step(script.resume_frame()),
         ..script

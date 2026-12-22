@@ -1523,14 +1523,17 @@ heard after a skip, and a node first called past frame 0 shall have its cells.
 
 <a id="n84"></a>**N84.** A resonator or a string shall report idle once its signal and control inputs are silent and either its state is exactly at
 rest or its dsp's tail at the idle floor has passed, which it shall clear after. A pick comb's tail is its delay, which is the comb and
-not a latency. A bowed string with the bow on states no tail and reports by its rest alone. A clarinet states neither and shall never
-report idle.
+not a latency. A bowed string whose velocity is silent under a force above 0 shall take the dsp's tail of a still bow. A clarinet
+whose mouth pressure is silent shall take the dsp's tail, which holds against any reed, and shall report idle as soon as its bore is
+exactly at rest.
 
 *Test* (`tutti-nodes-resonator`): `the_modal_resonator_passes_the_checks`; `the_formant_filter_passes_the_checks`;
 `the_pick_comb_passes_the_checks`; `the_plucked_string_passes_the_checks`; `the_waveguide_string_passes_the_checks`;
 `the_bowed_string_passes_the_checks`; `the_clarinet_passes_the_checks`; `a_driven_control_input_keeps_a_silent_resonator_awake`;
-`a_pick_combs_delayed_pulse_is_heard_before_it_reports_idle`; `a_clarinet_sounds_its_pitch_under_a_steady_breath_and_is_never_skipped`;
-`every_cell_of_the_modal_and_formant_resonators_wakes_them`; `every_cell_of_the_pick_comb_and_the_strings_wakes_them`.
+`a_pick_combs_delayed_pulse_is_heard_before_it_reports_idle`; `a_clarinet_sounds_its_pitch_under_a_steady_breath`;
+`a_clarinet_is_skipped_once_the_breath_stops_and_its_bore_is_at_rest`; `a_string_under_a_still_bow_is_skipped_by_its_tail`;
+`every_cell_of_the_modal_and_formant_resonators_wakes_them`; `every_cell_of_the_clarinet_wakes_it`;
+`every_cell_of_the_pick_comb_and_the_strings_wakes_them`.
 
 <a id="n85"></a>**N85.** A synthesis node (`Fm`, `Additive`, `Vosim`, `Fof`, `Grains`) has controls and no signal input, and shall never report
 idle: it has no amplitude that rests it in every case, and a voice is shaped by an envelope through a `Vca`. It shall take its cells

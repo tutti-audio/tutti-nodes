@@ -28,10 +28,6 @@ a node; each is a change to the crate named.
 
 ## tutti-dsp
 
-- **`Clarinet` states no `tail`, `is_at_rest` or `advance`.** Its node never reports idle, and it is called through every silence.
-- **`BowedString::tail` is `Unknown` while the bow's force is above 0, at any velocity.** A bowed string that has sounded reports
-  idle only if its state reaches exactly 0, which a decaying loop does not do soon, so it is skipped only before its first sound
-  or once the force is 0.
 - **`Multiband::retarget`, `Crossover::retarget` and `Sos::svf` return a `Result` for what the node fixes.** The first two
   refuse a design of another band count than the one they were built with, and the nodes make every design from the splits they
   were built with, so it never happens; `Sos::svf::<F, N>` refuses a cascade of more than `N` sections, and each node picks `N`
@@ -81,8 +77,6 @@ a node; each is a change to the crate named.
   state left by the design before would let the count be kept.
 - **A string on a glide has no proven tail.** `KarplusStrong`, `WaveguideString` and `BowedString` answer `Tail::Unknown` until the
   glide has reached its target, because the loop changes in time and the lemma for a fixed loop does not cover it.
-- **The bowed string has no proven tail until the bow lifts.** `BowedString::tail` is `Tail::Unknown` while the bow drives the
-  string and states a figure only after it.
 - **The damped comb has no tail where its Chernoff ladder fails.** `Comb::tail` and `CombFilter::tail_at_gain` answer
   `Tail::Unknown` there (a damping of 1, or a loop that fades too slowly for the bound), and the node reports only by the exact rest.
 - **A moving read has no tail where the weight sum times the gain is 1 or more.** A modulated delay with a cubic read from a

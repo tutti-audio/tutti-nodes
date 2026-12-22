@@ -50,10 +50,11 @@ pub struct BowedStringControls {
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is none. While the force is above 0 the dsp states no tail, so a bowed string
-/// reports idle only once it is exactly at rest; with the bow off, also once its ring-out to
-/// [`Idle::FLOOR`](tutti_nodes_idle::Idle::FLOOR) has passed, which it clears the string after. A
-/// NaN or an infinity in the velocity is passed on and the string is cleared after it.
+/// The latency is none. The node reports idle once its inputs are silent and either the string is
+/// exactly at rest or its ring-out to [`Idle::FLOOR`](tutti_nodes_idle::Idle::FLOOR) has passed,
+/// which it clears the string after. A silent velocity under a force above 0 is a still bow: it
+/// cuts the string in two, and the dsp states a figure of its own for that ring-out. A NaN or an
+/// infinity in the velocity is passed on and the string is cleared after it.
 ///
 /// # Example
 ///

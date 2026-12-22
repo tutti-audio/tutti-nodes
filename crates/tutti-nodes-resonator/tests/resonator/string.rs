@@ -196,7 +196,7 @@ fn a_bows_force_input_adds_to_its_cell_at_every_frame() {
 }
 
 #[test]
-fn a_clarinet_sounds_its_pitch_under_a_steady_breath_and_is_never_skipped() {
+fn a_clarinet_sounds_its_pitch_under_a_steady_breath() {
     let (node, controls) = Clarinet::<f64>::new(Hz::new(147.0));
     controls.frequency.store(Hz::new(220.0));
     let out = ring(
@@ -206,16 +206,36 @@ fn a_clarinet_sounds_its_pitch_under_a_steady_breath_and_is_never_skipped() {
     );
     assert_pitch(&out[24_000..], 220.0, 0.01, "blown");
     assert!(out[24_000..].iter().any(|y| y.abs() > 0.05), "no tone");
-    let report = render_honouring_idle(
-        Instance::new(Clarinet::<f64>::new(Hz::new(147.0)).0),
-        Shape {
-            signals: 1,
-            controls: 3,
-        },
-        RenderConfig::default(),
-        &blocks(4_800, Source::Silence),
-    );
-    assert_eq!((report.reported, report.skipped), (0, 0));
+}
+
+/// The blocks the renderer skips of 4800 frames of `signal` and then `silent` blocks of silence.
+fn skipped_after(instance: Instance<f64>, controls: usize, signal: Source, silent: usize) -> usize {
+    let mut script = blocks(4_800, signal);
+    script.extend(blocks(silent * 64, Source::Silence));
+    let shape = Shape {
+        signals: 1,
+        controls,
+    };
+    render_honouring_idle(instance, shape, RenderConfig::default(), &script).skipped
+}
+
+#[test]
+fn a_clarinet_is_skipped_once_the_breath_stops_and_its_bore_is_at_rest() {
+    // The dsp's tail here is over three minutes, and the bore is exactly 0 after some 2200 blocks:
+    // the 3000 are skipped only by the bore's rest.
+    let (node, _) = Clarinet::<f64>::new(Hz::new(147.0));
+    let skipped = skipped_after(Instance::new(node), 3, Source::Constant(0.7), 3_000);
+    assert!(skipped > 0, "never skipped");
+}
+
+#[test]
+fn a_string_under_a_still_bow_is_skipped_by_its_tail() {
+    // A velocity of 0 under a force of 0.5. The ring is exactly 0 only after some 900 blocks, so
+    // the 200 are skipped by the tail of a still bow.
+    let (node, controls) = BowedString::<f64>::new(Hz::new(220.0));
+    controls.decay.store(Seconds::new(0.02));
+    let skipped = skipped_after(Instance::new(node), 6, Source::Constant(0.2), 200);
+    assert!(skipped > 0, "never skipped");
 }
 
 #[test]
