@@ -97,7 +97,8 @@ pub struct VibratoControls {
 /// and moves its oscillator on by the frames it was skipped, as [`SweptDelay`](crate::SweptDelay)
 /// does: the three control inputs and the signal must be silent, and the node reports when the
 /// dsp's tail (`Vibrato::tail` to `Idle::FLOOR`, 120 dB down) has run or the line is exactly at
-/// rest (`Vibrato::is_at_rest`), whichever comes first.
+/// rest (`Vibrato::is_at_rest`), whichever comes first. The oscillator is at phase 0 at frame 0 of
+/// the graph's outputs: a node first called past it takes the frames before as skipped.
 ///
 /// # Example
 ///

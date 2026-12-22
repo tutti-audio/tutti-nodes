@@ -82,7 +82,8 @@ pub struct PhaserControls {
 /// control inputs are silent and every chain is exactly at rest (`Phaser::is_at_rest`), clearing
 /// nothing, and the first call after a skip moves the oscillator on by the frames skipped
 /// (`Phaser::advance`), so honouring a report and dropping it give the same bits. A rate written to the cell while the node is skipped sweeps
-/// the whole skip at the new rate.
+/// the whole skip at the new rate. A node first called past frame 0 of the graph's outputs takes
+/// the frames before it as skipped.
 ///
 /// # Example
 ///

@@ -99,7 +99,9 @@ pub struct SweptDelayControls {
 /// runs with the frames: the first call after a skip takes the controls to their cells' values
 /// and moves the oscillator and the ramps on by the frames skipped (`ModulatedDelay::advance`),
 /// so honouring a report and dropping it give the same bits. A rate written to the cell while the
-/// node is skipped sweeps the whole skip at the new rate.
+/// node is skipped sweeps the whole skip at the new rate. A node first called past frame 0 of the
+/// graph's outputs takes the frames before it as skipped, so its oscillator is where it would be had
+/// the node been there from frame 0.
 ///
 /// # Example
 ///

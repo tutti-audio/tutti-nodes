@@ -101,7 +101,9 @@ impl core::error::Error for WeightCount {}
 /// leveller says it is at rest (`Leveller::is_at_rest`: its window of 3 s holds only silence, the
 /// weighting has rung out and the gain has come to its aim); the first call after that skip moves
 /// the leveller's hop on by the frames skipped (`Leveller::advance`). In `f32` the weighting's
-/// ring is not counted out for minutes, so a cut leveller in `f32` does not report in practice.
+/// ring is not counted out for minutes, so a cut leveller in `f32` does not report in practice. The
+/// first call of all moves the hop on by the frames of the graph's outputs before it, so the hops
+/// fall on the same frames wherever the node was added.
 ///
 /// # Example
 ///

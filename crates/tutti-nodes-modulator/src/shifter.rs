@@ -32,7 +32,8 @@ pub struct FrequencyShifterControls {
 /// difference as a ring modulator makes. The pair is in quadrature to within the dsp's
 /// `QUADRATURE_ERROR` over the dsp's `quadrature_band`, where the sideband it should not make is at
 /// most -44 dB of the wanted one; outside the band a sine comes out as both sidebands. The channels
-/// share one carrier, which starts at phase 0. The output is the shifted signal alone.
+/// share one carrier, which is at phase 0 at frame 0 of the graph's outputs wherever the node was
+/// added. The output is the shifted signal alone.
 ///
 /// # Ports
 ///

@@ -29,7 +29,8 @@ pub struct RingModulatorControls {
 /// For a sine in at `f` the output is `sin(2 pi f n / fs) sin(2 pi fc n / fs)`, which is
 /// `1/2 cos(2 pi (f - fc) n / fs) - 1/2 cos(2 pi (f + fc) n / fs)`: the sum and the difference
 /// frequencies, each at half the input's amplitude, with neither the carrier nor the input in the
-/// output. The channels share one carrier, which starts at phase 0. The output is the modulated
+/// output. The channels share one carrier, which is at phase 0 at frame 0 of the graph's outputs
+/// wherever the node was added. The output is the modulated
 /// signal alone; the blend with the dry input is the graph's mix.
 ///
 /// # Ports

@@ -78,7 +78,8 @@ pub struct SvfControls {
 /// calls that follow whatever the cells do meanwhile. The first call after a skip takes the filter
 /// to the design of the cells' values at once, as the calls it missed would have let it finish, and
 /// moves its count of frames on by the frames skipped (`ModulatedSvf::advance`), so the frames the
-/// inputs are read at stay those of the graph.
+/// inputs are read at stay those of the graph. A node first called past frame 0 of the graph's
+/// outputs takes the frames before it the same way.
 ///
 /// # Example
 ///

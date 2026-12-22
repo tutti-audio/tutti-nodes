@@ -78,7 +78,9 @@ pub struct SpringControls {
 /// whichever comes first, so that the calls the renderer then skips and calls that would have run on
 /// silence give the same bits. The tail is the dsp's `SpringReverb::tail` to the idle floor of
 /// 120 dB, and the longest the pre-delay can be at present, and follows the controls. The first call after a skip moves the
-/// spring on by the frames skipped (`SpringReverb::advance`): the chunk count and the ramps.
+/// spring on by the frames skipped (`SpringReverb::advance`): the chunk count and the ramps. A node
+/// first called past frame 0 of the graph's outputs takes the frames before it as skipped, so its
+/// chunks fall on the graph's multiples of 32.
 ///
 /// # Example
 ///

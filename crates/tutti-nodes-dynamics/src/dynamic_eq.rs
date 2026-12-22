@@ -92,7 +92,8 @@ pub struct DynamicEqControls {
 /// silence (a threshold over -144 dB, a ratio over 1 and a range over 0 dB) rests away from 0 dB,
 /// and reports idle once the dsp equalizer says it is at rest (`DynamicEq::is_at_rest`), keeping
 /// its state. The first call after a skip moves the equalizer's design interval on by the frames
-/// skipped.
+/// skipped, and the first call of all by the frames of the graph's outputs before it, so the designs
+/// fall on the same frames wherever the node was added.
 ///
 /// # Example
 ///

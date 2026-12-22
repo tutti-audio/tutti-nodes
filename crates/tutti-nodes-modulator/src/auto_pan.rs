@@ -37,7 +37,8 @@ pub struct AutoPanControls {
 /// MIDI Default Pan Formula (RP-036). The squares of the two gains sum to 1 at every position, so
 /// a source in both channels keeps its power across the sweep, and each side is `sqrt(1/2)`, -3 dB,
 /// at the centre. Position -1 is hard left and 1 is hard right. The sine and the triangle are at
-/// the centre at the start. The output is the panned signal alone.
+/// the centre at frame 0 of the graph's outputs, where the wave starts wherever the node was added.
+/// The output is the panned signal alone.
 ///
 /// # Ports
 ///

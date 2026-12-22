@@ -111,7 +111,8 @@ pub struct FdnControls {
 /// The modulation's phase runs with the chunks of 32 frames since the network was last cleared. The
 /// first call after a skip moves the network on by the frames skipped (`FdnReverb::advance`), so
 /// the network that was skipped and the network that rendered the silence are at the same phase,
-/// with every line empty, and give the same bits.
+/// with every line empty, and give the same bits. A node first called past frame 0 of the graph's
+/// outputs takes the frames before it as skipped.
 ///
 /// # Example
 ///

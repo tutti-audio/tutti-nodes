@@ -81,7 +81,8 @@ pub struct FreeverbControls {
 /// is the dsp reverb's to the idle floor of 120 dB (`Freeverb::tail`), and the longest the
 /// pre-delay can be at present, and follows the controls. The first call after a skip takes every
 /// control to its aim at once and moves the chunk count and the ramps on by the frames skipped
-/// (`Freeverb::advance`).
+/// (`Freeverb::advance`). A node first called past frame 0 of the graph's outputs takes the frames
+/// before it as skipped, so its chunks fall on the graph's multiples of 32.
 ///
 /// # Example
 ///

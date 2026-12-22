@@ -358,7 +358,7 @@ The owner approved four changes to how nodes publish and take values. Each is re
   per-frame rate keeps the stated swing, which a `ModulatedDelay` given a depth in seconds could not.
 - **The state-variable filter node runs the dsp's `ModulatedSvf`.** The grid aims its cells and response, and its cutoff and
   resonance inputs are read every 8 frames. A node counts from frame 0 of the graph's outputs, so the filter runner `advance`s
-  its engine over every frame it was not called for, from the frame after its last call (frame 0 before the first).
+  its engine over every frame it was not called for, which `Idle::skipped` answers.
 - **The filter runner's engine takes the block's inputs.** `Engine::process` is given the call's audio inputs and the frames of
   the stretch, and the state-variable engine reads its two control inputs from them; a `Filter` and the comb ignore them. It is
   still the one method that filters. A signals type on the trait with a method of every `Aim` that answers nothing was rejected
@@ -366,3 +366,14 @@ The owner approved four changes to how nodes publish and take values. Each is re
 - **An input of the filter is bounded by the dsp's domain.** The cell of the cutoff keeps the crate's floor of 20 Hz and the sum
   with an input may reach the dsp's 1 Hz, as every node whose runner takes the input does.
 
+## 2026-12-22: a node's first call is a skip from frame 0
+
+- **`Idle::skipped` counts the frames before the first call.** It answered 0 there, so a node added mid-stream started its
+  oscillator at phase 0 on that frame, against the anchor on graph frame 0 its docs state. A second reading for the first-call gap
+  was rejected: every node that moves state by `skipped` wants both, and the state-variable filter's runner had already grown a
+  count of its own for it, which is gone. A first call past frame 0 is also answered `true` by `resumed`, so it takes the cells at
+  once as a call after a report does; a node that counts frames calls `skipped` before `resumed`. Nodes that count none never
+  call `skipped` and are unchanged.
+- **The generators are not anchored.** An oscillator's phase counts the frames it has sounded and a noise or chaos stream starts
+  at prepare. They never report idle and use no `Idle`, so they are exempt from the contract's `first_call_equals_silence_before`,
+  and their tests pin that they fail it.

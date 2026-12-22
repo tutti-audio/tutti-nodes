@@ -35,8 +35,9 @@ pub struct TremoloControls {
 /// With the depth `d` and the wave `u` in `-1..=1` at a frame the gain is `1 - d (1 - u) / 2` for a
 /// positive depth, so it swings between 1 at the crest of the wave and `1 - d` at its trough, and
 /// `1 - |d| (1 + u) / 2` for a negative one, which swings the other way. A depth of 0 passes the
-/// signal unchanged. The sine and the triangle start at 0, so the first frame has the gain
-/// `1 - |d| / 2`. The output is the modulated signal alone.
+/// signal unchanged. The sine and the triangle start at 0, so frame 0 of the graph's outputs has the
+/// gain `1 - |d| / 2`, and the wave counts the graph's frames wherever the node was added. The output
+/// is the modulated signal alone.
 ///
 /// # Ports
 ///

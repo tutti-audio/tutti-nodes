@@ -107,7 +107,8 @@ pub struct PlateControls {
 /// The modulation's phase runs with the chunks of 32 frames since the plate was last cleared. The
 /// first call after a skip moves the plate on by the frames skipped (`PlateReverb::advance`), so
 /// the plate that was skipped and the plate that rendered the silence are at the same phase, with
-/// every line empty, and give the same bits.
+/// every line empty, and give the same bits. A node first called past frame 0 of the graph's
+/// outputs takes the frames before it as skipped.
 ///
 /// # Example
 ///

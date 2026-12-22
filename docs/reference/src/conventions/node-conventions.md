@@ -406,7 +406,7 @@ The figure is that of the cells: what a control input added while the signal sou
 `a_ring_out_longer_than_the_silence_is_never_reported_as_idle`.
 
 <a id="n24"></a>**N24.** A swept delay shall read at the delay `centre + depth * sin(2 pi (rate n / fs + c * spread))` frames on
-channel `c` at frame `n` of the graph's outputs, with the oscillator at phase 0 at frame 0, so that an impulse that enters at
+channel `c` at frame `n` of the graph's outputs, with the oscillator at phase 0 at frame 0 (wherever the node was added, N35), so that an impulse that enters at
 `m - d(m)` leaves at frame `m`. The vibrato's depth shall be the one that gives its swing, `(2^(swing / 1200) - 1) / (2 pi rate)`
 seconds. A swept delay reads between frames with a cubic Hermite spline. A control input of a swept delay or a vibrato is added to
 its control's ramped value at every frame and is never ramped itself, so a written cell still moves at the dsp's `DELAY_SLEW`
@@ -481,7 +481,7 @@ sum to 1 at every frame, so that a source in both channels keeps its power acros
 `the_power_of_a_source_in_both_channels_is_one_at_every_frame`;
 `a_sine_on_the_rate_input_and_on_the_depth_input_moves_the_position_frame_by_frame`.
 
-<a id="n29"></a>**N29.** A ring modulator shall multiply every channel by one sine carrier that starts at phase 0 at frame 0 of the node. A sine of
+<a id="n29"></a>**N29.** A ring modulator shall multiply every channel by one sine carrier that is at phase 0 at frame 0 of the graph's outputs, wherever the node was added (N35). A sine of
 amplitude `a` at `f` through a carrier at `fc` shall give two sines, at `|f - fc|` and at `f + fc`, each of amplitude `a / 2`, and none at `f`
 or at `fc`. A change of the carrier's frequency shall bend the phase's slope and not jump it.
 
@@ -557,7 +557,34 @@ leveller keeps the cut a programme asked for through the silence that follows, b
 clear is the runner's answer (`Dynamics::rest`, `Gate::rest`, `DynamicEq::rest`: 0 when it is), not a figure of the node's: a runner whose rest
 is the clear keeps its tail and is cleared when it has run, which comes before a runner that is at rest only once the flush-to-zero has taken its
 states to 0. A runner with an `advance` (`DynamicEq`, `Leveller`: the design interval, the position in the hop of 100 ms) is moved on by the
-frames skipped in the first call after the skip. A runner at rest is at rest exactly: the filter states of a ring end at 0 under flush-to-zero, so a skipped
+frames skipped in the first call after the skip.
+
+A node that counts frames (an oscillator's phase, a design interval, a hop, a chunk, a stride of 8 frames) shall count those of the
+graph's outputs, wherever it was first called: the frames before its first call are frames it was skipped for (`Idle::skipped`), and
+a first call past frame 0 is taken as the call after a report is, so it plays the bits of the same node called from frame 0 through
+silence. A generator, which never reports idle, does not: an oscillator's phase starts at its first call and a noise or chaos
+stream when it is prepared.
+
+*Test* (`tutti-nodes-idle`): `the_frames_before_a_first_call_are_skipped_from_frame_0_and_the_call_is_resumed`;
+`a_first_call_at_frame_0_skipped_nothing_and_is_not_resumed`; (`tutti-nodes-delay`):
+`a_chorus_and_a_flanger_first_called_mid_stream_sweep_at_the_graphs_phase`;
+`a_vibrato_first_called_mid_stream_sweeps_at_the_graphs_phase`; `a_phaser_first_called_mid_stream_sweeps_at_the_graphs_phase`;
+(`tutti-nodes-modulator`): `a_tremolo_first_called_mid_stream_plays_its_wave_at_the_graphs_phase`;
+`an_auto_pan_first_called_mid_stream_plays_its_wave_at_the_graphs_phase`;
+`a_ring_modulator_first_called_mid_stream_plays_its_carrier_at_the_graphs_phase`;
+`a_shifter_first_called_mid_stream_plays_its_carrier_at_the_graphs_phase`; (`tutti-nodes-filter`):
+`a_filter_first_called_mid_stream_counts_its_frames_from_the_graphs_frame_0`;
+`a_filter_first_called_inside_the_graphs_stream_reads_its_inputs_at_the_graphs_multiples_of_8`; (`tutti-nodes-dynamics`):
+`a_dynamic_eq_first_called_mid_stream_designs_on_the_graphs_interval`;
+`a_leveller_first_called_mid_stream_completes_its_hops_on_the_graphs_grid`; (`tutti-nodes-reverb`):
+`a_network_first_called_mid_stream_modulates_at_the_graphs_phase`; `a_plate_first_called_mid_stream_modulates_at_the_graphs_phase`;
+`a_freeverb_first_called_mid_stream_counts_its_chunks_from_frame_0`; `a_spring_first_called_mid_stream_counts_its_chunks_from_frame_0`;
+(`tutti-nodes-oscillator`):
+`an_oscillator_starts_its_phase_at_its_first_call`; `a_minblep_oscillator_starts_its_phase_at_its_first_call`;
+`a_wavetable_oscillator_starts_its_phase_at_its_first_call`; `a_noise_starts_its_stream_when_it_is_added`;
+`a_chaos_starts_its_orbit_when_it_is_added`; (`tutti-nodes-contract`): `a_node_that_counts_the_frames_it_was_called_for_is_caught`.
+
+A runner at rest is at rest exactly: the filter states of a ring end at 0 under flush-to-zero, so a skipped
 band that lifts silence gives the bits of the run of silence, which the contract's `idle_is_honest` compares to the bit, and the node's own check
 (`skipping_equals_running`) compares with a node that is never skipped to the bit as well, with no bound. The leveller that cut a programme comes to rest in `f32`
 (about 3.2 s at 48 kHz) as in `f64`.
@@ -1080,7 +1107,7 @@ node clears the reverb and the pre-delay in the call that a tail first reports, 
 restart by N8. A reverb whose tail is `Tail::Unbounded` (frozen) neither counts the silence nor reports while it keeps sound.
 
 The feedback delay network, the plate, the spring and Freeverb keep the phase of their modulation, the count of their chunks of 32 frames and their ramps since
-they were last cleared. The first call after a skip moves the reverb on by the frames skipped (the dsp's `advance`, bit for bit as running the
+they were last cleared (from frame 0 if never). The first call after a skip moves the reverb on by the frames skipped (the dsp's `advance`, bit for bit as running the
 silence would leave them, with the lines empty), so the phase continues through a skip and honouring a report gives the same bits as dropping it
 for any depth of modulation and any length of skip. Freeverb moves its chunk count and its ramps on, which the test of the skip that is not a whole number of chunks pins.
 
