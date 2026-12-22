@@ -99,12 +99,11 @@ impl RingOut {
 /// when to report idle, clears the node's state in that call, and says when the next call is the
 /// first after a report.
 ///
-/// A node whose output rings after its input stops calls [`resumed`](Self::resumed) once at the
-/// start of a block, and [`rest`](Self::rest) once at its end. Honouring a report and dropping it
-/// then give the same bits: `rest` takes the clearing of the state as an argument, so a report
-/// never leaves a state behind, and `resumed` is `true` for the call that follows a report, which
-/// jumps the node's smoothing to its controls' values, as the calls the renderer skipped would
-/// have let it finish.
+/// A node calls [`skipped`](Self::skipped) once at the start of a block and [`rest`](Self::rest)
+/// once at its end. Honouring a report and dropping it then give the same bits: `rest` takes the
+/// clearing of the state as an argument, so a report never leaves a state behind, and what silence
+/// does move is moved on by the skipped frames. A node that must know its state is clear asks
+/// [`resumed`](Self::resumed), which is `true` for the call that follows a report.
 ///
 /// Before its first call a node was skipped from graph output frame 0: a node whose state counts
 /// frames asks [`skipped`](Self::skipped) for them.

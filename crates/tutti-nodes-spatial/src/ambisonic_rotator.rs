@@ -67,9 +67,11 @@ pub struct AmbisonicRotatorControls {
 ///
 /// # Latency, tail and idle
 ///
-/// The latency and the tail are none. With the field and all three control inputs silent and the
-/// rotation arrived at its aim the node reports idle. The first call after a skip takes the
-/// rotation to its aim at once.
+/// The latency and the tail are none. With the field and all three control inputs silent the node
+/// reports idle, whether or not a glide has arrived. A write to a cell wakes a skipped node. The
+/// first call after a skip moves the rotation on by the frames skipped (`AmbisonicRotator::advance`
+/// of the dsp) before it reads a cell, so from that call on the node plays as one called all along
+/// does.
 ///
 /// # Example
 ///
