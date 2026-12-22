@@ -1,7 +1,7 @@
 //! The envelope filter: the response at the cutoff the level sets, the control inputs and idle.
 
 use crate::support::{
-    BLOCK, acts_from, blocks, driven_between_silences, driven_is_the_same_at_every_cut,
+    BLOCK, acts_from, blocks, driven_between_silences_in, driven_is_the_same_at_every_cut,
     every_check, honest, idle_of, idle_script, near, played_unwired, skipping_equals_running,
     widths_agree, zero_and_nan_inputs_move_nothing,
 };
@@ -515,21 +515,20 @@ fn driven_inputs_give_the_same_bits_at_every_cut() {
 
 #[test]
 fn a_driven_filter_skipped_over_the_silences_gives_the_bits_of_the_filter_run_through_them() {
-    // The blocks are 64 frames, a multiple of the 16 of the design interval, so the clear of the
-    // report starts the interval on the graph's grid.
-    let script = driven_between_silences(SHAPE, 700);
-    let skipped = skipping_equals_running(
-        || {
-            let (node, controls) =
-                EnvelopeFilter::<f64>::new(ChannelMap::MONO, FilterResponse::LowPass);
-            controls.attack.store(Seconds::new(0.002));
-            controls.release.store(Seconds::new(0.002));
-            Instance::new(node)
-        },
-        SHAPE,
-        &script,
-    );
-    assert!(skipped > 100, "{skipped} blocks skipped");
+    for block in [17, 61, BLOCK] {
+        let skipped = skipping_equals_running(
+            || {
+                let (node, controls) =
+                    EnvelopeFilter::<f64>::new(ChannelMap::MONO, FilterResponse::LowPass);
+                controls.attack.store(Seconds::new(0.002));
+                controls.release.store(Seconds::new(0.002));
+                Instance::new(node)
+            },
+            SHAPE,
+            &driven_between_silences_in(block, SHAPE, 700),
+        );
+        assert!(skipped > 100, "blocks of {block}: {skipped} blocks skipped");
+    }
 }
 
 #[test]

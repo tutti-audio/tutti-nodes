@@ -464,23 +464,39 @@ fn lifting<F: Float>() -> Instance<F> {
 
 /// Three bursts of noise, each followed by `silent` blocks of 64 frames of silence: the `f32`
 /// detector comes to rest in about 0.6 s and the `f64` one in about 5.6 s at 48 kHz, so 2 500 blocks
-/// (3.3 s) cover the first and 5 000 (6.7 s) the second.
-fn lifting_script(silent: usize) -> Vec<Step> {
-    sound_between_silences(64, 1, 3, silent, 0.5)
+/// (3.3 s) cover the first and 5 000 (6.7 s) the second. In blocks of `block` frames the frames of
+/// noise and of silence are the same, each rounded up to whole blocks.
+fn lifting_script(block: usize, silent: usize) -> Vec<Step> {
+    sound_between_silences(
+        block,
+        1,
+        (3 * BLOCK).div_ceil(block),
+        (silent * BLOCK).div_ceil(block),
+        0.5,
+    )
 }
 
 #[test]
 fn an_upward_band_that_lifts_silence_skips_to_the_bits_of_the_run_of_silence() {
-    let skipped = skipping_equals_running(lifting::<f32>, OWN, &lifting_script(2_500));
-    assert!(skipped > 1_000, "{skipped} blocks skipped");
-    let skipped = skipping_equals_running(lifting::<f64>, OWN, &lifting_script(5_000));
-    assert!(skipped > 500, "{skipped} blocks skipped");
+    for block in [17, 61, BLOCK] {
+        let script = lifting_script(block, 2_500);
+        let skipped = skipping_equals_running(lifting::<f32>, OWN, &script);
+        assert!(
+            skipped > 1_000,
+            "blocks of {block}: {skipped} blocks skipped"
+        );
+        let script = lifting_script(block, 5_000);
+        let skipped = skipping_equals_running(lifting::<f64>, OWN, &script);
+        assert!(skipped > 500, "blocks of {block}: {skipped} blocks skipped");
+    }
 }
 
 #[test]
 fn an_upward_band_that_lifts_silence_passes_the_contracts_honest_idle_to_the_bit() {
-    assert!(honest(lifting::<f32>, OWN, &lifting_script(2_500)) > 1_000);
-    assert!(honest(lifting::<f64>, OWN, &lifting_script(5_000)) > 500);
+    for block in [17, 61, BLOCK] {
+        assert!(honest(lifting::<f32>, OWN, &lifting_script(block, 2_500)) > 1_000);
+        assert!(honest(lifting::<f64>, OWN, &lifting_script(block, 5_000)) > 500);
+    }
 }
 
 #[test]

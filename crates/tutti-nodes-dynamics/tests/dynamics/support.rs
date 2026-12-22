@@ -283,14 +283,26 @@ pub(crate) fn in_blocks(script: &[Step]) -> Vec<Step> {
 /// Calls with noise on every control input, then `silent` blocks of silence on every input, twice,
 /// then driven sound again.
 pub(crate) fn driven_between_silences(shape: Shape, silent: usize) -> Vec<Step> {
+    driven_between_silences_in(BLOCK, shape, silent)
+}
+
+/// [`driven_between_silences`] in blocks of `block` frames, with the same frames of sound and of
+/// silence, each rounded up to whole blocks.
+pub(crate) fn driven_between_silences_in(block: usize, shape: Shape, silent: usize) -> Vec<Step> {
     let step = |signal, control| {
-        let mut step = Step::new(BLOCK, signal, control);
+        let mut step = Step::new(block, signal, control);
         for index in 0..shape.signals {
             step = step.with_signal(index, signal);
         }
         step
     };
-    let loud = blocks(8, step(Source::Noise(0.5), Source::Noise(0.3)));
-    let quiet = blocks(silent, step(Source::Silence, Source::Silence));
+    let loud = blocks(
+        (8 * BLOCK).div_ceil(block),
+        step(Source::Noise(0.5), Source::Noise(0.3)),
+    );
+    let quiet = blocks(
+        (silent * BLOCK).div_ceil(block),
+        step(Source::Silence, Source::Silence),
+    );
     [&loud[..], &quiet, &loud, &quiet, &loud].concat()
 }
