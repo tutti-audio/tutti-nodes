@@ -6,8 +6,8 @@
 //! answers at `D`, `2 D`, `3 D` with `1`, `g`, `g^2`, and has the gain `1 / (1 - g)` at `rate / D`.
 
 use crate::common::{
-    Checks, assert_near, at_rest, every_check_at_both_widths, gain_at, idle_reports_are_honest,
-    samples, widths_agree,
+    Checks, assert_near, assert_widths_agree, at_rest, every_check_at_both_widths, gain_at,
+    idle_reports_are_honest, samples,
 };
 use core::num::NonZeroUsize;
 use tutti_buffers::{ChannelMap, Float};
@@ -44,7 +44,7 @@ fn comb<F: Float>(
     )
 }
 
-fn mono(form: CombForm, gain: f64) -> Comb<f64> {
+fn mono_comb(form: CombForm, gain: f64) -> Comb<f64> {
     comb(ChannelMap::MONO, form, DELAY, gain).0
 }
 
@@ -126,7 +126,7 @@ fn the_idle_reports_are_honest_for_every_form() {
 #[test]
 fn f32_and_f64_agree_for_every_form() {
     for form in FORMS {
-        widths_agree(
+        assert_widths_agree(
             || moving::<f32>(ChannelMap::STEREO, form),
             || moving::<f64>(ChannelMap::STEREO, form),
             shape(form),
@@ -138,7 +138,7 @@ fn f32_and_f64_agree_for_every_form() {
 #[test]
 fn a_feedforward_comb_answers_an_impulse_at_frame_zero_and_again_at_the_delay_with_its_gain() {
     let out = impulse_response(
-        mono(CombForm::Feedforward, 0.5),
+        mono_comb(CombForm::Feedforward, 0.5),
         CombForm::Feedforward,
         3 * DELAY,
     );
@@ -154,7 +154,11 @@ fn a_feedforward_comb_answers_an_impulse_at_frame_zero_and_again_at_the_delay_wi
 
 #[test]
 fn a_feedback_comb_answers_an_impulse_at_each_multiple_of_the_delay_with_a_power_of_its_gain() {
-    let out = impulse_response(mono(CombForm::Feedback, 0.5), CombForm::Feedback, 4 * DELAY);
+    let out = impulse_response(
+        mono_comb(CombForm::Feedback, 0.5),
+        CombForm::Feedback,
+        4 * DELAY,
+    );
     for (n, &y) in out.iter().enumerate() {
         let want = match n {
             DELAY => 1.0,
@@ -169,37 +173,37 @@ fn a_feedback_comb_answers_an_impulse_at_each_multiple_of_the_delay_with_a_power
 #[test]
 fn a_feedforward_comb_has_the_gain_one_minus_g_at_half_the_peak_frequency_and_one_plus_g_at_it() {
     // rate / D = 1 kHz at a delay of 48 frames.
-    let at = |hz| {
+    let gain_for = |hz| {
         gain_at(
-            mono(CombForm::Feedforward, 0.5),
+            mono_comb(CombForm::Feedforward, 0.5),
             shape(CombForm::Feedforward),
             hz,
             &[],
         )
     };
-    assert_near(at(1_000.0), 1.5, 1e-6, "peak");
-    assert_near(at(500.0), 0.5, 1e-6, "notch");
+    assert_near(gain_for(1_000.0), 1.5, 1e-6, "peak");
+    assert_near(gain_for(500.0), 0.5, 1e-6, "notch");
 }
 
 #[test]
 fn a_negative_feedforward_gain_swaps_the_peaks_and_the_notches() {
-    let at = |hz| {
+    let gain_for = |hz| {
         gain_at(
-            mono(CombForm::Feedforward, -0.5),
+            mono_comb(CombForm::Feedforward, -0.5),
             shape(CombForm::Feedforward),
             hz,
             &[],
         )
     };
-    assert_near(at(1_000.0), 0.5, 1e-6, "notch");
-    assert_near(at(500.0), 1.5, 1e-6, "peak");
+    assert_near(gain_for(1_000.0), 0.5, 1e-6, "notch");
+    assert_near(gain_for(500.0), 1.5, 1e-6, "peak");
 }
 
 #[test]
 fn a_feedback_comb_has_the_gain_one_over_one_minus_g_at_the_peak_frequency() {
     assert_near(
         gain_at(
-            mono(CombForm::Feedback, 0.5),
+            mono_comb(CombForm::Feedback, 0.5),
             shape(CombForm::Feedback),
             1_000.0,
             &[],
@@ -210,7 +214,7 @@ fn a_feedback_comb_has_the_gain_one_over_one_minus_g_at_the_peak_frequency() {
     );
     assert_near(
         gain_at(
-            mono(CombForm::Feedback, 0.5),
+            mono_comb(CombForm::Feedback, 0.5),
             shape(CombForm::Feedback),
             500.0,
             &[],
@@ -237,7 +241,7 @@ fn a_gain_beyond_the_range_of_the_form_reads_as_the_edge_of_it() {
 fn a_gain_control_input_adds_to_the_gain() {
     assert_near(
         gain_at(
-            mono(CombForm::Feedforward, 0.25),
+            mono_comb(CombForm::Feedforward, 0.25),
             shape(CombForm::Feedforward),
             1_000.0,
             &[(0, Source::Constant(0.25))],
@@ -283,7 +287,7 @@ fn damping_d_gives_the_first_echo_g_times_one_minus_d_and_the_next_frame_g_d_tim
 #[test]
 fn a_damping_control_input_adds_to_the_damping() {
     let (g, d) = (0.5, 0.5);
-    let node = mono(CombForm::Feedback, g);
+    let node = mono_comb(CombForm::Feedback, g);
     let script = vec![
         Step::new(3 * DELAY, Source::Impulse(0), Source::Silence)
             .with_control(1, Source::Constant(d)),

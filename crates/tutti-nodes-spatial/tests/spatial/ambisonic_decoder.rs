@@ -24,7 +24,7 @@ fn order(order: u8) -> AmbisonicOrder {
     AmbisonicOrder::new(order).unwrap()
 }
 
-fn at(azimuth: f64, elevation: f64) -> Direction {
+fn direction(azimuth: f64, elevation: f64) -> Direction {
     Direction::new(Azimuth::new(azimuth), Elevation::new(elevation).unwrap())
 }
 
@@ -34,7 +34,7 @@ fn cube() -> SpeakerLayout {
     let ring = [45.0, 135.0, -135.0, -45.0];
     let directions: Vec<Direction> = [up, -up]
         .into_iter()
-        .flat_map(|el| ring.map(|az| at(az, el)))
+        .flat_map(|elevation| ring.map(|azimuth| direction(azimuth, elevation)))
         .collect();
     SpeakerLayout::new(&directions).unwrap()
 }
@@ -42,10 +42,10 @@ fn cube() -> SpeakerLayout {
 /// Speakers at 45, 135, -135 and -45 degrees.
 fn quad() -> SpeakerLayout {
     SpeakerLayout::new(&[
-        at(45.0, 0.0),
-        at(135.0, 0.0),
-        at(-135.0, 0.0),
-        at(-45.0, 0.0),
+        direction(45.0, 0.0),
+        direction(135.0, 0.0),
+        direction(-135.0, 0.0),
+        direction(-45.0, 0.0),
     ])
     .unwrap()
 }
@@ -138,11 +138,15 @@ fn feeds(
 
 /// The unit vector of a direction.
 fn vector(direction: Direction) -> [f64; 3] {
-    let (az, el) = (
+    let (azimuth, elevation) = (
         direction.azimuth.get().to_radians(),
         direction.elevation.get().to_radians(),
     );
-    [el.cos() * az.cos(), el.cos() * az.sin(), el.sin()]
+    [
+        elevation.cos() * azimuth.cos(),
+        elevation.cos() * azimuth.sin(),
+        elevation.sin(),
+    ]
 }
 
 #[test]

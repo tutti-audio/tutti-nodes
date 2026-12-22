@@ -76,9 +76,9 @@ fn the_ports_are_the_pair_then_the_width_input_then_the_pair() {
     assert_eq!(outputs, [ChannelMap::STEREO]);
 }
 
-/// The two channels of a width at `at` for a pair of constants `left` and `right`, once it has arrived.
-fn pair(at: f64, left: f64, right: f64) -> (f64, f64) {
-    let (node, _) = width::<f64>(at);
+/// The two channels of a width at `width_value` for a pair of constants `left` and `right`, once it has arrived.
+fn output_pair(width_value: f64, left: f64, right: f64) -> (f64, f64) {
+    let (node, _) = width::<f64>(width_value);
     let out = played(
         Instance::new(node),
         SHAPE,
@@ -95,19 +95,19 @@ fn pair(at: f64, left: f64, right: f64) -> (f64, f64) {
 
 #[test]
 fn a_width_of_zero_gives_two_identical_channels_the_mid() {
-    let (left, right) = pair(0.0, 0.75, 0.25);
+    let (left, right) = output_pair(0.0, 0.75, 0.25);
     assert_eq!(left.to_bits(), right.to_bits());
     assert_eq!(left, 0.5);
-    let (left, right) = pair(0.0, 0.3, -0.7);
+    let (left, right) = output_pair(0.0, 0.3, -0.7);
     assert_eq!(left.to_bits(), right.to_bits());
     assert_near(left, -0.2, 1e-15, "the mid");
 }
 
 #[test]
 fn a_width_of_one_leaves_the_pair_as_it_is() {
-    let (left, right) = pair(1.0, 0.75, 0.25);
+    let (left, right) = output_pair(1.0, 0.75, 0.25);
     assert_eq!((left, right), (0.75, 0.25));
-    let (left, right) = pair(1.0, 0.3, -0.7);
+    let (left, right) = output_pair(1.0, 0.3, -0.7);
     assert_near(left, 0.3, 1e-15, "left");
     assert_near(right, -0.7, 1e-15, "right");
 }
@@ -115,8 +115,8 @@ fn a_width_of_one_leaves_the_pair_as_it_is() {
 #[test]
 fn a_larger_width_scales_the_side_and_keeps_the_mid() {
     // The mid 0.5 and the side 0.25 at width 2 are L' = 0.5 + 0.5 and R' = 0.5 - 0.5.
-    assert_eq!(pair(2.0, 0.75, 0.25), (1.0, 0.0));
-    let (left, right) = pair(12.0, 0.75, 0.25);
+    assert_eq!(output_pair(2.0, 0.75, 0.25), (1.0, 0.0));
+    let (left, right) = output_pair(12.0, 0.75, 0.25);
     assert_near((left + right) / 2.0, 0.5, 1e-15, "the mid");
     assert_near((left - right) / 2.0, 3.0, 1e-15, "the side");
 }
@@ -144,12 +144,12 @@ fn a_cell_past_the_ends_reads_as_the_nearer_end() {
     );
 }
 
-/// A width of 1 whose cell moves to `at` before block 1 of constant pairs in blocks of `block`.
-fn moved_at_block(block: usize, at: f64) -> (Vec<f64>, Vec<f64>) {
+/// A width of 1 whose cell moves to `width_after` before block 1 of constant pairs in blocks of `block`.
+fn moved_at_block(block: usize, width_after: f64) -> (Vec<f64>, Vec<f64>) {
     let (node, controls) = width::<f64>(1.0);
     let instance = Instance::new(node).with_tweak(move |index| {
         if index == 1 {
-            controls.width.store(StereoWidth::new(at).unwrap());
+            controls.width.store(StereoWidth::new(width_after).unwrap());
         }
     });
     let out = played(

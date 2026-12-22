@@ -78,13 +78,13 @@ pub struct WavetableControls {
 ///     .map(|i| (core::f32::consts::TAU * i as f32 / 64.0).sin())
 ///     .collect();
 /// let table = Arc::new(Wavetable::new(&[&cycle]).unwrap());
-/// let (mut osc, _controls) = WavetableOscillator::new(
+/// let (mut oscillator, _controls) = WavetableOscillator::new(
 ///     table,
 ///     Hz::new(440.0),
 ///     Amplitude::new(0.5).unwrap(),
 ///     Normalized::MIN,
 /// );
-/// let (declaration, _processor) = osc.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = oscillator.prepare(&RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 3);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```

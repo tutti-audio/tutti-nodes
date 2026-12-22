@@ -69,7 +69,7 @@ fn swept<F: Float>(
 }
 
 /// The output of a mono swept delay of `sweep` over `blocks` blocks of `block` frames of `signal`.
-fn mono(sweep: Sweep, signal: Source, block: usize, blocks: usize) -> Vec<f64> {
+fn mono_output(sweep: Sweep, signal: Source, block: usize, blocks: usize) -> Vec<f64> {
     let (node, _) = swept::<f64>(ChannelMap::MONO, sweep, 0.0);
     played_unwired(node, SHAPE, &script(blocks, block, signal, Source::Silence))
 }
@@ -79,8 +79,8 @@ fn a_swept_delay_reads_at_the_centre_plus_the_depth_times_the_sine_of_the_frame(
     // A line of 20 frames swept by 8 frames at 20 Hz, a period of 2400 frames: the sine is +1 at
     // frame 600 and -1 at frame 1800, so the delay is 28 and 12 frames there. An impulse that
     // enters at 600 - 28 leaves at frame 600, and one that enters at 1800 - 12 leaves at frame 1800.
-    let at = |enters: u64| {
-        mono(
+    let output_for = |enters: u64| {
+        mono_output(
             sweep(20.0, 8.0, 20.0, 0.0),
             Source::Impulse(enters),
             400,
@@ -88,13 +88,13 @@ fn a_swept_delay_reads_at_the_centre_plus_the_depth_times_the_sine_of_the_frame(
         )
     };
     assert_near(
-        at(600 - 28)[600],
+        output_for(600 - 28)[600],
         1.0,
         1e-9,
         "the impulse at the crest of the sweep",
     );
     assert_near(
-        at(1_800 - 12)[1_800],
+        output_for(1_800 - 12)[1_800],
         1.0,
         1e-9,
         "the impulse at the trough of the sweep",
@@ -122,7 +122,7 @@ fn the_second_channel_of_a_quarter_cycle_spread_is_a_quarter_cycle_ahead() {
 
 #[test]
 fn echo_k_of_a_swept_delay_has_amplitude_feedback_to_the_k() {
-    let out = mono(sweep(100.0, 0.0, 1.0, 0.5), Source::Impulse(0), 64, 16);
+    let out = mono_output(sweep(100.0, 0.0, 1.0, 0.5), Source::Impulse(0), 64, 16);
     for k in 0..8 {
         assert_near(
             out[(k + 1) * 100],
@@ -299,14 +299,14 @@ fn delayed_sine(n: usize, delay: f64) -> f64 {
 const SLOW: f64 = 0.001;
 
 /// The frames from `from` of `out` are [`SLOW`] read at `delay(n)` frames before frame `n`.
-fn reads_at(out: &[f64], from: usize, delay: impl Fn(usize) -> f64) {
+fn assert_reads_delayed(out: &[f64], from: usize, delay: impl Fn(usize) -> f64) {
     for (n, &y) in out.iter().enumerate().skip(from) {
         assert_near(y, delayed_sine(n, delay(n)), 1e-6, &format!("frame {n}"));
     }
 }
 
 /// What the control input `input` reads at frame `n` of a script.
-fn wire(source: Source, input: usize, n: usize) -> f64 {
+fn control_sample(source: Source, input: usize, n: usize) -> f64 {
     source.sample_at(SHAPE.signals + input, 0, n as u64)
 }
 
@@ -319,7 +319,7 @@ fn a_centre_input_moves_the_read_frame_by_frame() {
         Source::Sine(SLOW),
         &[(0, noise)],
     );
-    reads_at(&out, 200, |n| 100.0 + wire(noise, 0, n) * RATE);
+    assert_reads_delayed(&out, 200, |n| 100.0 + control_sample(noise, 0, n) * RATE);
 }
 
 #[test]
@@ -332,8 +332,8 @@ fn a_depth_input_moves_the_read_frame_by_frame() {
         Source::Sine(SLOW),
         &[(1, noise)],
     );
-    reads_at(&out, 200, |n| {
-        let depth = (wire(noise, 1, n) * RATE).max(0.0);
+    assert_reads_delayed(&out, 200, |n| {
+        let depth = (control_sample(noise, 1, n) * RATE).max(0.0);
         100.0 + depth * (std::f64::consts::TAU * 20.0 * n as f64 / RATE).sin()
     });
 }
@@ -350,9 +350,9 @@ fn a_rate_input_moves_the_phase_frame_by_frame() {
     );
     let mut phases = vec![0.0; out.len()];
     for n in 1..out.len() {
-        phases[n] = phases[n - 1] + 20.0 * wire(noise, 2, n - 1).exp2() / RATE;
+        phases[n] = phases[n - 1] + 20.0 * control_sample(noise, 2, n - 1).exp2() / RATE;
     }
-    reads_at(&out, 200, |n| {
+    assert_reads_delayed(&out, 200, |n| {
         100.0 + 30.0 * (std::f64::consts::TAU * phases[n]).sin()
     });
 }
@@ -390,7 +390,7 @@ fn a_cell_written_under_a_wired_input_still_glides() {
     let step = Step::new(64, Source::Sine(SLOW), Source::Silence)
         .with_control(0, Source::Constant(20.0 / RATE));
     let out = played(instance, SHAPE, &vec![step; 32]);
-    reads_at(&out, 200, |n| {
+    assert_reads_delayed(&out, 200, |n| {
         120.0 + ((n as f64 - 639.0) / 8.0).clamp(0.0, 100.0)
     });
 }
@@ -678,7 +678,7 @@ fn a_rate_above_the_highest_reads_as_the_highest() {
 fn a_delay_between_two_frames_is_read_with_a_cubic_hermite_spline() {
     // A delay of 20.5 frames with no sweep reads at the middle of a cell, where the Catmull-Rom
     // weights of the four frames around it are -1/16, 9/16, 9/16 and -1/16.
-    let out = mono(sweep(20.5, 0.0, 1.0, 0.0), Source::Impulse(0), 64, 2);
+    let out = mono_output(sweep(20.5, 0.0, 1.0, 0.0), Source::Impulse(0), 64, 2);
     for (n, want) in [
         (19, -1.0 / 16.0),
         (20, 9.0 / 16.0),

@@ -111,13 +111,13 @@ fn a_table_that_is_the_ideal_step_leaves_the_aliases_of_the_naive_saw() {
     // The table [0, 1] is the jump itself, so the wave is the naive saw, whose aliases the figures
     // above are measured against.
     let ideal = Arc::new(MinBlepTable::new(&[0.0, 1.0], 1.try_into().unwrap()).unwrap());
-    let (osc, _) = MinBlepOscillator::<f64>::new(
+    let (oscillator_node, _) = MinBlepOscillator::<f64>::new(
         MinBlepWave::Saw,
         ideal,
         Hz::new(HIGH_NOTE),
         Amplitude::new(1.0).unwrap(),
     );
-    let out = play_plain(osc, 8 * WINDOW);
+    let out = play_plain(oscillator_node, 8 * WINDOW);
     let db = off_the_lines_db(&out, CYCLES, WINDOW, 3);
     assert!(db > -40.0, "the naive saw's aliases are at {db} dB");
 }
@@ -156,8 +156,9 @@ fn an_amplitude_input_of_minus_20_db_divides_a_minblep_square_by_ten() {
 #[test]
 fn the_ports_of_a_minblep_oscillator_are_the_frequency_input_then_the_amplitude_input_then_the_output()
  {
-    let mut osc = node(MinBlepWave::Saw, 440.0, 0.5);
-    let (declaration, _) = Node::<f64>::prepare(&mut osc, &RenderConfig::default()).unwrap();
+    let mut oscillator_node = node(MinBlepWave::Saw, 440.0, 0.5);
+    let (declaration, _) =
+        Node::<f64>::prepare(&mut oscillator_node, &RenderConfig::default()).unwrap();
     let inputs: Vec<_> = declaration
         .audio_inputs()
         .iter()

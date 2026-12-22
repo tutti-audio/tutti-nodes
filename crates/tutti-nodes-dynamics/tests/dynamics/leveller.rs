@@ -2,9 +2,9 @@
 //! and idle.
 
 use crate::support::{
-    BLOCK, acts_from, amplitude, assert_near, blocks, driven_between_silences,
-    driven_is_the_same_at_every_cut, every_check, honest, idle_of, idle_script,
-    input_is_the_moved_cell, played, skipping_equals_running, sound_between_silences, widths_agree,
+    BLOCK, amplitude, assert_near, assert_widths_agree, blocks, driven_between_silences,
+    driven_is_the_same_at_every_cut, every_check, first_frame_acted_on, honest_idle_skips, idle_of,
+    idle_script, input_is_the_moved_cell, played, skipping_equals_running, sound_between_silences,
     zero_and_nan_inputs_move_nothing,
 };
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
@@ -69,7 +69,7 @@ fn the_leveller_passes_the_checks() {
 
 #[test]
 fn the_two_widths_play_the_same_stream() {
-    widths_agree(
+    assert_widths_agree(
         || moving::<f32>(ChannelMap::STEREO),
         || moving::<f64>(ChannelMap::STEREO),
         SHAPE,
@@ -321,7 +321,7 @@ fn a_leveller_never_reports_idle_while_an_input_has_sound() {
 
 #[test]
 fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
-    let skipped = honest(
+    let skipped = honest_idle_skips(
         || {
             let (node, _) = leveller::<f32>(-23.0, 0.0, 0.0, -50.0);
             Instance::new(node)
@@ -337,16 +337,16 @@ fn a_cut_that_the_silence_keeps_gives_the_same_bits_when_the_leveller_is_skipped
     // The programme of the script is cut by 12 dB, and the cut is still there when the sound
     // returns, in the leveller that was skipped and in the one that ran the silence; the hop of the
     // window falls where the run of silence puts it.
-    fn make<F: Float>() -> Instance<F> {
+    fn leveller_instance<F: Float>() -> Instance<F> {
         let (node, _) = leveller::<F>(-23.0, 12.0, 12.0, -50.0);
         Instance::new(node)
     }
     let script = sound_between_silences(BLOCK, 1, 400, 3_600, 0.5);
-    assert!(honest(make::<f64>, SHAPE, &script) > 100);
-    let skipped = skipping_equals_running(make::<f64>, SHAPE, &script);
+    assert!(honest_idle_skips(leveller_instance::<f64>, SHAPE, &script) > 100);
+    let skipped = skipping_equals_running(leveller_instance::<f64>, SHAPE, &script);
     assert!(skipped > 100, "{skipped} blocks skipped");
-    assert!(honest(make::<f32>, SHAPE, &script) > 100);
-    let skipped = skipping_equals_running(make::<f32>, SHAPE, &script);
+    assert!(honest_idle_skips(leveller_instance::<f32>, SHAPE, &script) > 100);
+    let skipped = skipping_equals_running(leveller_instance::<f32>, SHAPE, &script);
     assert!(skipped > 100, "{skipped} blocks skipped");
 }
 
@@ -413,7 +413,7 @@ fn a_leveller_control_input_acts_at_the_frame_it_moves() {
     for (script, controls) in cases {
         for control in controls {
             assert_eq!(
-                acts_from(
+                first_frame_acted_on(
                     level_to_minus_6::<f64>,
                     SHAPE,
                     &script,
@@ -430,12 +430,12 @@ fn a_leveller_control_input_acts_at_the_frame_it_moves() {
     // loudness.
     let short = || Instance::new(leveller::<f64>(-6.0, 12.0, 2.0, -50.0).0);
     assert_eq!(
-        acts_from(short, SHAPE, &sine(9_600, 1.0), 2, Source::Step(5_001)),
+        first_frame_acted_on(short, SHAPE, &sine(9_600, 1.0), 2, Source::Step(5_001)),
         Some(5_001),
     );
     let gated = || Instance::new(leveller::<f64>(0.0, 12.0, 12.0, -3.5).0);
     assert_eq!(
-        acts_from(gated, SHAPE, &sine(9_600, 1.0), 3, Source::Step(5_001)),
+        first_frame_acted_on(gated, SHAPE, &sine(9_600, 1.0), 3, Source::Step(5_001)),
         Some(5_001),
     );
 }
@@ -453,5 +453,5 @@ fn a_driven_leveller_is_the_same_bits_whatever_the_blocks_are_cut_at() {
 #[test]
 fn a_driven_leveller_is_skipped_once_its_window_has_emptied_and_its_reports_are_honest() {
     let script = driven_between_silences(SHAPE, 3_600);
-    assert!(honest(level_to_minus_6::<f64>, SHAPE, &script) > 0);
+    assert!(honest_idle_skips(level_to_minus_6::<f64>, SHAPE, &script) > 0);
 }

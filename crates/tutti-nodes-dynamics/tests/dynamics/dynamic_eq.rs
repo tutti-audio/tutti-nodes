@@ -2,9 +2,9 @@
 //! inputs and idle.
 
 use crate::support::{
-    BLOCK, acts_from, amplitude, assert_near, blocks, driven_between_silences,
-    driven_is_the_same_at_every_cut, every_check, honest, idle_of, idle_script, played_unwired,
-    skipping_equals_running, sound_between_silences, widths_agree,
+    BLOCK, amplitude, assert_near, assert_widths_agree, blocks, driven_between_silences,
+    driven_is_the_same_at_every_cut, every_check, first_frame_acted_on, honest_idle_skips, idle_of,
+    idle_script, played_unwired, skipping_equals_running, sound_between_silences,
     zero_and_nan_inputs_move_nothing,
 };
 use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, MaxBlock, Planes, PlanesMut};
@@ -84,7 +84,7 @@ fn the_dynamic_eq_passes_the_checks() {
 
 #[test]
 fn the_two_widths_play_the_same_stream() {
-    widths_agree(
+    assert_widths_agree(
         || moving::<f32>(ChannelMap::STEREO, Key::Own, DynamicMode::Downward),
         || moving::<f64>(ChannelMap::STEREO, Key::Own, DynamicMode::Downward),
         OWN,
@@ -440,7 +440,7 @@ fn the_band_never_reports_idle_while_an_input_has_sound() {
 
 #[test]
 fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
-    let skipped = honest(
+    let skipped = honest_idle_skips(
         || {
             let (node, controls) =
                 DynamicEq::<f32>::new(ChannelMap::STEREO, Key::Own, DynamicMode::Downward);
@@ -495,8 +495,8 @@ fn an_upward_band_that_lifts_silence_skips_to_the_bits_of_the_run_of_silence() {
 #[test]
 fn an_upward_band_that_lifts_silence_passes_the_contracts_honest_idle_to_the_bit() {
     for block in [17, 61, BLOCK] {
-        assert!(honest(lifting::<f32>, OWN, &lifting_script(block, 2_500)) > 1_000);
-        assert!(honest(lifting::<f64>, OWN, &lifting_script(block, 5_000)) > 500);
+        assert!(honest_idle_skips(lifting::<f32>, OWN, &lifting_script(block, 2_500)) > 1_000);
+        assert!(honest_idle_skips(lifting::<f64>, OWN, &lifting_script(block, 5_000)) > 500);
     }
 }
 
@@ -527,7 +527,7 @@ fn the_centre_and_quality_inputs_act_from_the_next_8th_frame() {
     // read.
     let script = [Step::new(2_048, CENTRE, Source::Silence)];
     for control in 0..2 {
-        let step = acts_from(
+        let step = first_frame_acted_on(
             || working::<f64>(24.0),
             OWN,
             &script,
@@ -539,7 +539,7 @@ fn the_centre_and_quality_inputs_act_from_the_next_8th_frame() {
             (1_016..1_024).contains(&at),
             "input {control} acts from {at}"
         );
-        let pulse = acts_from(
+        let pulse = first_frame_acted_on(
             || working::<f64>(24.0),
             OWN,
             &script,
@@ -568,7 +568,7 @@ fn the_threshold_attack_release_and_range_inputs_are_read_at_every_frame() {
         (6, &tone(CENTRE), 6.0),
     ];
     for (control, script, range) in cases {
-        let at = acts_from(
+        let at = first_frame_acted_on(
             || working::<f64>(range),
             OWN,
             script,

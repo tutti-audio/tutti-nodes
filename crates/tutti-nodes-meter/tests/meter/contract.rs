@@ -41,9 +41,9 @@ fn level<F: Float>(map: ChannelMap, level: Level) -> Instance<F> {
 
 #[test]
 fn the_level_meters_pass_the_checks() {
-    for lv in [Level::Peak, Level::Rms] {
-        every_check::<f32>(|| level(ChannelMap::MONO, lv), SIGNAL_AND_TIME);
-        every_check::<f64>(|| level(ChannelMap::STEREO, lv), SIGNAL_AND_TIME);
+    for level_kind in [Level::Peak, Level::Rms] {
+        every_check::<f32>(|| level(ChannelMap::MONO, level_kind), SIGNAL_AND_TIME);
+        every_check::<f64>(|| level(ChannelMap::STEREO, level_kind), SIGNAL_AND_TIME);
     }
 }
 

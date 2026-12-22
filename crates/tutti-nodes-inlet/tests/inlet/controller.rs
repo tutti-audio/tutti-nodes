@@ -11,7 +11,7 @@ const BLOCK: usize = 512;
 const TARGET: usize = 512;
 
 /// `w` for a bandwidth at 48 kHz, radians per frame.
-fn natural(bandwidth: Hz) -> f64 {
+fn natural_frequency(bandwidth: Hz) -> f64 {
     std::f64::consts::TAU * bandwidth.get() / RATE.get()
 }
 
@@ -50,7 +50,7 @@ fn simulate(
 /// `kp + w` of `1 + d`. The drifts are inside the band even at the ratio's overshoot (880 ppm).
 #[test]
 fn the_fill_and_the_ratio_follow_the_critically_damped_response() {
-    let w = natural(LoopBandwidth::DEFAULT.to_hz());
+    let w = natural_frequency(LoopBandwidth::DEFAULT.to_hz());
     for drift in [50e-6, -50e-6, 800e-6, -800e-6] {
         let mut c = FillController::new(Samples::new(TARGET), RATE);
         let trace = simulate(&mut c, drift, 8000, BLOCK);
@@ -90,7 +90,7 @@ fn the_peak_error_is_the_drift_over_e_times_the_bandwidth() {
     for bandwidth in [0.005, 0.05, 0.5] {
         let bandwidth = LoopBandwidth::new(Hz::new(bandwidth)).unwrap();
         let mut c = FillController::new(Samples::new(TARGET), RATE).with_bandwidth(bandwidth);
-        let w = natural(bandwidth.to_hz());
+        let w = natural_frequency(bandwidth.to_hz());
         let trace = simulate(&mut c, drift, (6.0 / w / BLOCK as f64) as usize, BLOCK);
         let (at, top) = trace
             .iter()
@@ -118,7 +118,7 @@ fn the_peak_error_is_the_drift_over_e_times_the_bandwidth() {
 #[test]
 fn the_ratio_is_held_to_the_band_and_does_not_wind_up() {
     let block = Samples::new(BLOCK);
-    let w = natural(LoopBandwidth::DEFAULT.to_hz());
+    let w = natural_frequency(LoopBandwidth::DEFAULT.to_hz());
     let mut c = FillController::new(Samples::new(TARGET), RATE);
     assert_eq!(c.observe(Samples::new(TARGET), block), ClockRatio::UNITY);
     for _ in 0..2000 {

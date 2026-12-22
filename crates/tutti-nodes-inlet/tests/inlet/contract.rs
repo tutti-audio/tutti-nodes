@@ -35,7 +35,7 @@ fn stream<F: Float>(map: ChannelMap) -> Vec<F> {
         .collect()
 }
 
-fn plain<F: Float>(map: ChannelMap) -> Instance<F> {
+fn filled_inlet<F: Float>(map: ChannelMap) -> Instance<F> {
     let (node, mut writer) = Inlet::<F>::new(map, Samples::new(CAPACITY), RATE);
     writer
         .push(Interleaved::new(&stream::<F>(map), map.channels()).unwrap())
@@ -54,10 +54,10 @@ fn following<F: Resamplable>(map: ChannelMap) -> Instance<F> {
 
 fn every_plain_check<F: Float>(map: ChannelMap) {
     let config: RenderConfig = config(512);
-    writes_every_output_sample(|| plain::<F>(map), SHAPE, config);
-    non_finite_input_does_not_latch(|| plain::<F>(map), SHAPE, config);
-    output_does_not_depend_on_the_cut(|| plain::<F>(map), SHAPE, config);
-    process_does_not_allocate(|| plain::<F>(map), SHAPE, config);
+    writes_every_output_sample(|| filled_inlet::<F>(map), SHAPE, config);
+    non_finite_input_does_not_latch(|| filled_inlet::<F>(map), SHAPE, config);
+    output_does_not_depend_on_the_cut(|| filled_inlet::<F>(map), SHAPE, config);
+    process_does_not_allocate(|| filled_inlet::<F>(map), SHAPE, config);
 }
 
 fn every_following_check<F: Resamplable>(map: ChannelMap) {
@@ -90,8 +90,8 @@ fn the_following_inlet_passes_the_checks_at_f64_stereo() {
 #[test]
 fn the_plain_inlet_plays_the_same_stream_at_both_widths() {
     f32_agrees_with_f64(
-        || plain::<f32>(ChannelMap::STEREO),
-        || plain::<f64>(ChannelMap::STEREO),
+        || filled_inlet::<f32>(ChannelMap::STEREO),
+        || filled_inlet::<f64>(ChannelMap::STEREO),
         SHAPE,
         config(512),
         0.0,
@@ -116,8 +116,12 @@ fn the_following_inlet_plays_the_same_stream_at_both_widths() {
 #[test]
 fn no_inlet_reports_idle() {
     let script = vec![Step::new(64, Source::Silence, Source::Silence); 200];
-    let rendered =
-        render_honouring_idle(plain::<f32>(ChannelMap::MONO), SHAPE, config(64), &script);
+    let rendered = render_honouring_idle(
+        filled_inlet::<f32>(ChannelMap::MONO),
+        SHAPE,
+        config(64),
+        &script,
+    );
     assert_eq!((rendered.skipped, rendered.reported), (0, 0));
     let rendered = render_honouring_idle(
         following::<f32>(ChannelMap::MONO),

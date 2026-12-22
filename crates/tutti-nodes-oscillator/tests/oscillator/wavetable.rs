@@ -28,9 +28,14 @@ fn node(frequency: f64, amplitude: f64, position: f64) -> WavetableOscillator<f6
     .0
 }
 
-fn assert_reads(out: &[f64], amplitude: f64, at: impl Fn(usize) -> f64, what: &str) {
+fn assert_reads(out: &[f64], amplitude: f64, position_of: impl Fn(usize) -> f64, what: &str) {
     for (n, y) in out.iter().enumerate() {
-        assert_near(*y, amplitude * at(n), 1e-9, &format!("{what}, frame {n}"));
+        assert_near(
+            *y,
+            amplitude * position_of(n),
+            1e-9,
+            &format!("{what}, frame {n}"),
+        );
     }
 }
 
@@ -78,13 +83,13 @@ fn half_the_step_reads_between_the_samples_at_the_dsps_interpolation_bound() {
         let bound = table.interpolation_error(1) + 0.5 * table.interpolation_error(3);
         (table, bound)
     };
-    let (osc, _) = WavetableOscillator::new(
+    let (oscillator_node, _) = WavetableOscillator::new(
         table,
         Hz::new(ONE_SAMPLE_A_FRAME / 2.0),
         Amplitude::new(1.0).unwrap(),
         Normalized::MIN,
     );
-    let out = play_unwired(osc, SHAPE, 2 * CYCLE);
+    let out = play_unwired(oscillator_node, SHAPE, 2 * CYCLE);
     for (n, y) in out.iter().enumerate() {
         let theta = n as f64 / 2.0;
         // The waveform at the fraction of a sample, from its formula.
@@ -159,21 +164,22 @@ fn a_saw_table_at_7007_8125_hz_has_its_aliases_more_than_120_db_under_its_fundam
     // partial of the saw folds back, and what is left off the lines is the arithmetic's.
     let table = saw_table();
     let hz = 48_000.0 * 299.0 / 2_048.0;
-    let (osc, _) = WavetableOscillator::new(
+    let (oscillator_node, _) = WavetableOscillator::new(
         table,
         Hz::new(hz),
         Amplitude::new(1.0).unwrap(),
         Normalized::MIN,
     );
-    let out = play_unwired(osc, SHAPE, 8 * 2_048);
+    let out = play_unwired(oscillator_node, SHAPE, 8 * 2_048);
     let db = off_the_lines_db(&out, 299, 2_048, 3);
     assert!(db < -120.0, "the aliases are at {db} dB");
 }
 
 #[test]
 fn the_ports_of_a_wavetable_oscillator_are_three_control_inputs_then_the_output() {
-    let mut osc = node(440.0, 0.5, 0.0);
-    let (declaration, _) = Node::<f64>::prepare(&mut osc, &RenderConfig::default()).unwrap();
+    let mut oscillator_node = node(440.0, 0.5, 0.0);
+    let (declaration, _) =
+        Node::<f64>::prepare(&mut oscillator_node, &RenderConfig::default()).unwrap();
     let inputs: Vec<_> = declaration
         .audio_inputs()
         .iter()

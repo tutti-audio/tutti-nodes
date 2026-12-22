@@ -2,10 +2,10 @@
 //! inputs and idle.
 
 use crate::support::{
-    BLOCK, a_write_as_the_tail_runs_out_is_ramped, acts_from, amplitude, assert_near, blocks, db,
-    driven_between_silences, driven_is_the_same_at_every_cut, every_check, honest, idle_of,
-    idle_script, input_is_the_moved_cell, played, widths_agree, with_input,
-    zero_and_nan_inputs_move_nothing,
+    BLOCK, a_write_as_the_tail_runs_out_is_ramped, amplitude, assert_near, assert_widths_agree,
+    blocks, driven_between_silences, driven_is_the_same_at_every_cut, every_check,
+    first_frame_acted_on, honest_idle_skips, idle_of, idle_script, input_is_the_moved_cell, played,
+    to_decibels, with_input, zero_and_nan_inputs_move_nothing,
 };
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_node::{Node, RenderConfig};
@@ -50,7 +50,7 @@ fn the_transient_shaper_passes_the_checks() {
 
 #[test]
 fn the_two_widths_play_the_same_stream() {
-    widths_agree(
+    assert_widths_agree(
         || moving::<f32>(ChannelMap::STEREO),
         || moving::<f64>(ChannelMap::STEREO),
         SHAPE,
@@ -59,7 +59,7 @@ fn the_two_widths_play_the_same_stream() {
 }
 
 /// The fast and the slow envelope of a constant 1 after `n` frames of it, from rest.
-fn rising(n: usize) -> (f64, f64) {
+fn envelopes_after(n: usize) -> (f64, f64) {
     (
         1.0 - (-(n as f64) / 48.0).exp(),
         1.0 - (-(n as f64) / 1440.0).exp(),
@@ -74,7 +74,7 @@ fn the_onset_of_a_constant_is_lifted_by_the_attack_times_one_less_the_ratio_of_t
     let script = blocks(1, Step::new(480, Source::Constant(1.0), Source::Silence));
     let out = played(shaper::<f64>(12.0, 6.0).0, SHAPE, &script);
     for n in [1, 10, 48, 200] {
-        let (fast, slow) = rising(n);
+        let (fast, slow) = envelopes_after(n);
         let want = amplitude(12.0 * (1.0 - slow / fast));
         assert_near(
             out[n - 1],
@@ -89,7 +89,7 @@ fn the_onset_of_a_constant_is_lifted_by_the_attack_times_one_less_the_ratio_of_t
 fn a_negative_attack_cuts_the_onset() {
     let script = blocks(1, Step::new(480, Source::Constant(1.0), Source::Silence));
     let out = played(shaper::<f64>(-12.0, 0.0).0, SHAPE, &script);
-    let (fast, slow) = rising(48);
+    let (fast, slow) = envelopes_after(48);
     assert_near(
         out[47],
         amplitude(-12.0 * (1.0 - slow / fast)),
@@ -134,7 +134,7 @@ fn the_amount_is_the_most_the_gain_adds() {
     // The gain at any frame of a rising constant is under the attack: the output is under 1 plus it.
     let script = blocks(1, Step::new(480, Source::Constant(1.0), Source::Silence));
     let out = played(shaper::<f64>(12.0, 0.0).0, SHAPE, &script);
-    assert!(out.iter().all(|&x| db(x) <= 12.0 + 1e-9));
+    assert!(out.iter().all(|&x| to_decibels(x) <= 12.0 + 1e-9));
 }
 
 #[test]
@@ -151,7 +151,7 @@ fn an_attack_input_of_plus_six_db_adds_six_db_to_the_amount() {
     let step =
         Step::new(480, Source::Step(480), Source::Silence).with_control(0, Source::Constant(6.0));
     let out = played(shaper::<f64>(6.0, 0.0).0, SHAPE, &[step; 2]);
-    let (fast, slow) = rising(48);
+    let (fast, slow) = envelopes_after(48);
     assert_near(
         out[480 + 47],
         amplitude(12.0 * (1.0 - slow / fast)),
@@ -250,7 +250,7 @@ fn the_shaper_never_reports_idle_while_an_input_has_sound() {
 
 #[test]
 fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
-    let skipped = honest(
+    let skipped = honest_idle_skips(
         || {
             let (node, controls) = TransientShaper::<f32>::new(
                 ChannelMap::STEREO,
@@ -300,8 +300,13 @@ fn an_amount_input_scales_the_gain_from_the_frame_it_moves() {
         let driven = tutti_nodes_contract::played(lifting::<f64>(), SHAPE, &driven);
         assert_near(driven[at - 1], plain[at - 1], 0.0, "the frame before");
         for n in [at, at + 100] {
-            let want = db(plain[n] / level) * 7.0 / 6.0;
-            assert_near(db(driven[n] / level), want, 1e-9, &format!("frame {n}"));
+            let want = to_decibels(plain[n] / level) * 7.0 / 6.0;
+            assert_near(
+                to_decibels(driven[n] / level),
+                want,
+                1e-9,
+                &format!("frame {n}"),
+            );
         }
     }
 }
@@ -324,7 +329,7 @@ fn an_amount_input_is_added_to_its_cell_once() {
         (1, -3.0),
     );
     assert_eq!(
-        acts_from(lifting::<f64>, SHAPE, &script, 0, Source::Step(101)),
+        first_frame_acted_on(lifting::<f64>, SHAPE, &script, 0, Source::Step(101)),
         Some(101),
     );
 }
@@ -342,7 +347,7 @@ fn a_driven_shaper_is_the_same_bits_whatever_the_blocks_are_cut_at() {
 #[test]
 fn a_driven_shaper_is_skipped_once_its_envelopes_have_fallen_and_its_reports_are_honest() {
     let script = driven_between_silences(SHAPE, 500);
-    assert!(honest(lifting::<f64>, SHAPE, &script) > 0);
+    assert!(honest_idle_skips(lifting::<f64>, SHAPE, &script) > 0);
 }
 
 #[test]

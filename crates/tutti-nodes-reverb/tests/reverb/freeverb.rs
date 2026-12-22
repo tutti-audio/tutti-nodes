@@ -575,11 +575,11 @@ fn a_room_written_while_the_reverb_is_skipped_is_heard_from_the_first_call_after
     );
 }
 
-/// A mono Freeverb at its defaults whose `frozen` setting is written at output frame `at`.
-fn freezing<F: Float>(at: Option<u64>) -> Instance<F> {
+/// A mono Freeverb at its defaults whose `frozen` setting is written at output frame `freeze_at`.
+fn freezing<F: Float>(freeze_at: Option<u64>) -> Instance<F> {
     let (node, controls) = Freeverb::<F>::new(ChannelMap::MONO);
     let instance = Instance::new(node);
-    match at {
+    match freeze_at {
         Some(frame) => instance.with_tweak_at(frame, move || controls.frozen.store(true)),
         None => instance,
     }

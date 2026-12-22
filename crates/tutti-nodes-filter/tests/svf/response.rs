@@ -22,10 +22,10 @@ fn gain_at_cutoff(response: Response) -> f64 {
     }
 }
 
-/// A low-pass of 1 kHz and a Q of 2 whose response is written at output frame `at`.
-fn written(to: Response, at: u64) -> Instance<f64> {
+/// A low-pass of 1 kHz and a Q of 2 whose response is written at output frame `frame`.
+fn written(response: Response, frame: u64) -> Instance<f64> {
     let (node, controls) = filter::<f64>(Response::LowPass, CUTOFF, Q);
-    Instance::new(node).with_tweak_at(at, move || controls.response.store(to))
+    Instance::new(node).with_tweak_at(frame, move || controls.response.store(response))
 }
 
 #[test]

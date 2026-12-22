@@ -213,7 +213,7 @@ fn noise(seed: u64, frame: u64) -> f64 {
 
 /// Four loops of different delays and gains, each fed its own noise, summed into one output and
 /// each also heard alone.
-fn loops(graph: &mut Graph<f64>) {
+fn add_loops(graph: &mut Graph<f64>) {
     let shapes: [(usize, f64, fn(u64) -> f64); 4] = [
         (64, 0.7, |t| noise(1, t)),
         (100, -0.45, |t| noise(2, t)),
@@ -240,7 +240,7 @@ fn loops_render_the_same_bits_on_one_participant_and_on_many() {
     let mut renders = Vec::new();
     for workers in [0, 1, 3, 7] {
         let (mut graph, mut renderer) = build(workers);
-        loops(&mut graph);
+        add_loops(&mut graph);
         graph.commit().unwrap();
         renders.push((workers, render(&mut renderer, &cuts, TOTAL)));
     }

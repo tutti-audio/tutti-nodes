@@ -61,7 +61,7 @@ fn cells<N: Node<f64> + 'static>(
     );
 }
 
-fn put<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) -> CellWrite {
+fn cell_write<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) -> CellWrite {
     CellWrite::new(name, move || cell.store(value))
 }
 
@@ -118,7 +118,7 @@ fn every_cell_of_the_gain_wakes_it() {
     cells(1, 1, || {
         let (node, controls) = Gain::new(ChannelMap::MONO, Db::new(0.0));
         let GainControls { gain } = controls;
-        (node, vec![put("gain", gain, Db::new(-12.0))])
+        (node, vec![cell_write("gain", gain, Db::new(-12.0))])
     });
 }
 
@@ -127,7 +127,7 @@ fn every_cell_of_the_fade_wakes_it() {
     cells(1, 1, || {
         let (node, controls) = Fade::new(ChannelMap::MONO, Samples::new(64), level(1.0));
         let FadeControls { level: cell } = controls;
-        (node, vec![put("level", cell, level(0.25))])
+        (node, vec![cell_write("level", cell, level(0.25))])
     });
 }
 
@@ -136,7 +136,7 @@ fn every_cell_of_the_crossfade_wakes_it() {
     cells(2, 1, || {
         let (node, controls) = Crossfade::new(ChannelMap::MONO, FadeLaw::default(), level(0.0));
         let CrossfadeControls { position } = controls;
-        (node, vec![put("position", position, level(0.5))])
+        (node, vec![cell_write("position", position, level(0.5))])
     });
 }
 
@@ -147,7 +147,7 @@ fn every_cell_of_the_mix_wakes_it() {
         let MixControls { weights } = controls;
         let writes = weights
             .into_iter()
-            .map(|weight| put("weight", weight, Weight::new(0.5)))
+            .map(|weight| cell_write("weight", weight, Weight::new(0.5)))
             .collect();
         (node, writes)
     });

@@ -80,7 +80,7 @@ fn cells<N: Node<f64> + 'static>(
     );
 }
 
-fn put<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) -> CellWrite {
+fn cell_write<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) -> CellWrite {
     CellWrite::new(name, move || cell.store(value))
 }
 
@@ -92,9 +92,9 @@ fn analog_writes(controls: AnalogControls) -> Vec<CellWrite> {
         drive,
     } = controls;
     vec![
-        put("cutoff", cutoff, Hz::new(6_000.0)),
-        put("resonance", resonance, Resonance::new(0.8).unwrap()),
-        put("drive", drive, Drive::new(4.0)),
+        cell_write("cutoff", cutoff, Hz::new(6_000.0)),
+        cell_write("resonance", resonance, Resonance::new(0.8).unwrap()),
+        cell_write("drive", drive, Drive::new(4.0)),
     ]
 }
 
@@ -102,9 +102,9 @@ fn analog_writes(controls: AnalogControls) -> Vec<CellWrite> {
 fn eq_writes(controls: EqControls) -> Vec<CellWrite> {
     let EqControls { frequency, q, gain } = controls;
     vec![
-        put("frequency", frequency, Hz::new(4_000.0)),
-        put("q", q, Q::new(2.0).unwrap()),
-        put("gain", gain, Db::new(12.0)),
+        cell_write("frequency", frequency, Hz::new(4_000.0)),
+        cell_write("q", q, Q::new(2.0).unwrap()),
+        cell_write("gain", gain, Db::new(12.0)),
     ]
 }
 
@@ -249,8 +249,9 @@ fn every_cell_of_the_feedforward_comb_wakes_it() {
             Bipolar::new(0.5).unwrap(),
         );
         let CombControls { gain, damping } = controls;
-        let mut writes = vec![put("gain", gain, Bipolar::new(-0.5).unwrap())];
-        writes.extend(damping.map(|cell| put("damping", cell, Normalized::new(0.5).unwrap())));
+        let mut writes = vec![cell_write("gain", gain, Bipolar::new(-0.5).unwrap())];
+        writes
+            .extend(damping.map(|cell| cell_write("damping", cell, Normalized::new(0.5).unwrap())));
         (node, writes)
     });
 }
@@ -265,8 +266,9 @@ fn every_cell_of_the_feedback_comb_wakes_it() {
             Bipolar::new(0.5).unwrap(),
         );
         let CombControls { gain, damping } = controls;
-        let mut writes = vec![put("gain", gain, Bipolar::new(-0.5).unwrap())];
-        writes.extend(damping.map(|cell| put("damping", cell, Normalized::new(0.5).unwrap())));
+        let mut writes = vec![cell_write("gain", gain, Bipolar::new(-0.5).unwrap())];
+        writes
+            .extend(damping.map(|cell| cell_write("damping", cell, Normalized::new(0.5).unwrap())));
         (node, writes)
     });
 }
@@ -281,7 +283,7 @@ fn every_cell_of_the_cut_filter_wakes_it() {
         .unwrap();
         let (node, controls) = Cut::new(ChannelMap::MONO, design, Hz::new(1_000.0));
         let CutControls { cutoff } = controls;
-        (node, vec![put("cutoff", cutoff, Hz::new(6_000.0))])
+        (node, vec![cell_write("cutoff", cutoff, Hz::new(6_000.0))])
     });
 }
 
@@ -290,7 +292,7 @@ fn every_cell_of_the_dc_blocker_wakes_it() {
     cells(LOW_SILENT, 1, || {
         let (node, controls) = DcBlocker::new(ChannelMap::MONO, Hz::new(100.0));
         let DcBlockerControls { corner } = controls;
-        (node, vec![put("corner", corner, Hz::new(4_000.0))])
+        (node, vec![cell_write("corner", corner, Hz::new(4_000.0))])
     });
 }
 
@@ -371,8 +373,8 @@ fn every_cell_of_the_tilt_wakes_it() {
         let (node, controls) = Tilt::new(ChannelMap::MONO, Hz::new(2_000.0), Db::new(0.0));
         let TiltControls { centre, gain } = controls;
         let writes = vec![
-            put("centre", centre, Hz::new(4_000.0)),
-            put("gain", gain, Db::new(12.0)),
+            cell_write("centre", centre, Hz::new(4_000.0)),
+            cell_write("gain", gain, Db::new(12.0)),
         ];
         (node, writes)
     });
@@ -385,7 +387,7 @@ fn every_cell_of_the_graphic_bank_wakes_it() {
         let GraphicControls { gains } = controls;
         let writes = gains
             .into_iter()
-            .map(|gain| put("gain", gain, Db::new(12.0)))
+            .map(|gain| cell_write("gain", gain, Db::new(12.0)))
             .collect();
         (node, writes)
     });
@@ -400,7 +402,7 @@ fn every_cell_of_the_crossover_wakes_it() {
         let writes = splits
             .into_iter()
             .zip([1_000.0, 8_000.0])
-            .map(|(split, to)| put("split", split, Hz::new(to)))
+            .map(|(split, to)| cell_write("split", split, Hz::new(to)))
             .collect();
         (node, writes)
     });

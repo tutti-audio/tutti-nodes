@@ -77,7 +77,7 @@ fn cells<N: Node<f32> + 'static>(
     );
 }
 
-fn short() -> Seconds {
+fn short_time() -> Seconds {
     Seconds::new(0.25)
 }
 
@@ -86,14 +86,14 @@ fn mix(value: f64) -> Mix {
 }
 
 /// The write of `value` to `cell`, as the cell `name`.
-fn put<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) -> CellWrite {
+fn cell_write<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) -> CellWrite {
     CellWrite::new(name, move || cell.store(value))
 }
 
 /// The write that freezes a reverb. A reverb frozen while empty keeps being called: a frozen
 /// reverb never reports idle, so it is not asked to be skipped again.
-fn freeze(cell: Param<bool>) -> CellWrite {
-    put("frozen", cell, true).with_sound()
+fn freeze_write(cell: Param<bool>) -> CellWrite {
+    cell_write("frozen", cell, true).with_sound()
 }
 
 fn plate() -> (Plate<f32>, PlateControls) {
@@ -105,9 +105,9 @@ fn plate() -> (Plate<f32>, PlateControls) {
 
 fn fdn() -> (Fdn<f32>, FdnControls) {
     let (node, controls) = Fdn::new(ChannelMap::MONO, 8, MaxDecay::DEFAULT);
-    controls.low.store(short());
-    controls.mid.store(short());
-    controls.high.store(short());
+    controls.low.store(short_time());
+    controls.mid.store(short_time());
+    controls.high.store(short_time());
     (node, controls)
 }
 
@@ -119,7 +119,7 @@ fn freeverb() -> (Freeverb<f32>, FreeverbControls) {
 
 fn spring() -> (Spring<f32>, SpringControls) {
     let (node, controls) = Spring::new(ChannelMap::MONO, SpringLayout::DEFAULT);
-    controls.decay.store(short());
+    controls.decay.store(short_time());
     (node, controls)
 }
 
@@ -172,16 +172,16 @@ fn every_cell_of_the_plate_wakes_it() {
             wet,
         } = controls;
         let writes = vec![
-            put("decay", decay, Seconds::new(0.08)),
-            put("damping", damping, mix(0.5)),
-            put("bandwidth", bandwidth, Hz::new(500.0)),
-            put("diffusion", diffusion, mix(0.3)),
-            put("depth", depth, mix(0.5)),
-            put("rate", rate, Hz::new(3.0)),
-            freeze(frozen),
-            put("pre_delay", pre_delay, Seconds::new(0.005)),
-            put("width", width, StereoWidth::MONO),
-            put("wet", wet, Db::new(-12.0)),
+            cell_write("decay", decay, Seconds::new(0.08)),
+            cell_write("damping", damping, mix(0.5)),
+            cell_write("bandwidth", bandwidth, Hz::new(500.0)),
+            cell_write("diffusion", diffusion, mix(0.3)),
+            cell_write("depth", depth, mix(0.5)),
+            cell_write("rate", rate, Hz::new(3.0)),
+            freeze_write(frozen),
+            cell_write("pre_delay", pre_delay, Seconds::new(0.005)),
+            cell_write("width", width, StereoWidth::MONO),
+            cell_write("wet", wet, Db::new(-12.0)),
         ];
         (node, writes)
     });
@@ -205,17 +205,17 @@ fn every_cell_of_the_fdn_wakes_it() {
             wet,
         } = controls;
         let writes = vec![
-            put("low", low, Seconds::new(0.2)),
-            put("mid", mid, Seconds::new(0.15)),
-            put("high", high, Seconds::new(0.1)),
-            put("size", size, mix(0.3)),
-            put("diffusion", diffusion, mix(0.3)),
-            put("depth", depth, mix(0.5)),
-            put("rate", rate, Hz::new(3.0)),
-            freeze(frozen),
-            put("pre_delay", pre_delay, Seconds::new(0.005)),
-            put("width", width, StereoWidth::MONO),
-            put("wet", wet, Db::new(-12.0)),
+            cell_write("low", low, Seconds::new(0.2)),
+            cell_write("mid", mid, Seconds::new(0.15)),
+            cell_write("high", high, Seconds::new(0.1)),
+            cell_write("size", size, mix(0.3)),
+            cell_write("diffusion", diffusion, mix(0.3)),
+            cell_write("depth", depth, mix(0.5)),
+            cell_write("rate", rate, Hz::new(3.0)),
+            freeze_write(frozen),
+            cell_write("pre_delay", pre_delay, Seconds::new(0.005)),
+            cell_write("width", width, StereoWidth::MONO),
+            cell_write("wet", wet, Db::new(-12.0)),
         ];
         (node, writes)
     });
@@ -234,12 +234,12 @@ fn every_cell_of_freeverb_wakes_it() {
             wet,
         } = controls;
         let writes = vec![
-            put("room", room, mix(0.3)),
-            put("damp", damp, mix(0.9)),
-            freeze(frozen),
-            put("pre_delay", pre_delay, Seconds::new(0.005)),
-            put("width", width, StereoWidth::MONO),
-            put("wet", wet, Db::new(-12.0)),
+            cell_write("room", room, mix(0.3)),
+            cell_write("damp", damp, mix(0.9)),
+            freeze_write(frozen),
+            cell_write("pre_delay", pre_delay, Seconds::new(0.005)),
+            cell_write("width", width, StereoWidth::MONO),
+            cell_write("wet", wet, Db::new(-12.0)),
         ];
         (node, writes)
     });
@@ -257,11 +257,11 @@ fn every_cell_of_the_spring_wakes_it() {
             wet,
         } = controls;
         let writes = vec![
-            put("decay", decay, Seconds::new(0.2)),
-            put("tone", tone, Hz::new(500.0)),
-            put("dispersion", dispersion, mix(0.3)),
-            put("pre_delay", pre_delay, Seconds::new(0.005)),
-            put("wet", wet, Db::new(-12.0)),
+            cell_write("decay", decay, Seconds::new(0.2)),
+            cell_write("tone", tone, Hz::new(500.0)),
+            cell_write("dispersion", dispersion, mix(0.3)),
+            cell_write("pre_delay", pre_delay, Seconds::new(0.005)),
+            cell_write("wet", wet, Db::new(-12.0)),
         ];
         (node, writes)
     });

@@ -25,7 +25,7 @@ pub(crate) fn every_check<F: Float>(mut make: impl FnMut() -> Instance<F>, shape
 }
 
 /// The f32 and the f64 node play the same stream within `bound`.
-pub(crate) fn widths_agree(
+pub(crate) fn assert_widths_agree(
     make32: impl FnMut() -> Instance<f32>,
     make64: impl FnMut() -> Instance<f64>,
     shape: Shape,
@@ -97,7 +97,7 @@ pub(crate) fn idle_of<F: Float>(
 }
 
 /// The blocks the honest-idle check skipped on `make` over `script`.
-pub(crate) fn honest<F: Float>(
+pub(crate) fn honest_idle_skips<F: Float>(
     make: impl FnMut() -> Instance<F>,
     shape: Shape,
     script: &[Step],
@@ -106,7 +106,7 @@ pub(crate) fn honest<F: Float>(
 }
 
 /// The level of a constant `x`, in dB.
-pub(crate) fn db(x: f64) -> f64 {
+pub(crate) fn to_decibels(x: f64) -> f64 {
     20.0 * x.log10()
 }
 
@@ -168,7 +168,7 @@ pub(crate) fn with_input(script: &[Step], control: usize, source: Source) -> Vec
 
 /// The first frame of `make`'s node whose bits differ between `script` with control input
 /// `control` silent and with `source` on it. Mono nodes only: a sample is a frame.
-pub(crate) fn acts_from<F: Float>(
+pub(crate) fn first_frame_acted_on<F: Float>(
     mut make: impl FnMut() -> Instance<F>,
     shape: Shape,
     script: &[Step],

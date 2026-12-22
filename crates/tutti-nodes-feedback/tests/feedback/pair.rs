@@ -1,7 +1,7 @@
 //! The pair: the delay figure, either order, two threads, the losses, the short delay, idle and
 //! the allocation gate.
 
-use crate::support::{Order, Rigs, Wide, at, bits, config, level};
+use crate::support::{Order, Rigs, Wide, bits, config, input_sample, output_frame};
 use std::sync::Barrier;
 use tutti_buffers::ChannelMap;
 use tutti_graph_node::testing::NodeRig;
@@ -12,13 +12,13 @@ use tutti_units::{Losses, Samples};
 /// Frames the figures play.
 const TOTAL: usize = 400;
 
-/// The return plays `level` of `delay` frames before, and silence for the first `delay` frames.
+/// The return plays `input_sample` of `delay` frames before, and silence for the first `delay` frames.
 fn assert_delayed<F: Wide>(heard: &[Vec<F>], delay: usize, what: &str) {
     for (channel, plane) in heard.iter().enumerate() {
         assert_eq!(plane.len(), TOTAL);
         for (t, &x) in plane.iter().enumerate() {
             let want = match t.checked_sub(delay) {
-                Some(then) => level::<F>(channel, then as u64),
+                Some(then) => input_sample::<F>(channel, then as u64),
                 None => F::SILENCE,
             };
             assert_eq!(bits(x), bits(want), "{what}: channel {channel}, frame {t}");
@@ -27,7 +27,7 @@ fn assert_delayed<F: Wide>(heard: &[Vec<F>], delay: usize, what: &str) {
 }
 
 /// A pair of `delay` frames played in blocks of `block`, both orders.
-fn figure<F: Wide>(map: ChannelMap, delay: usize, max_block: usize, block: usize) {
+fn assert_exact_delay<F: Wide>(map: ChannelMap, delay: usize, max_block: usize, block: usize) {
     for order in [Order::SendFirst, Order::ReturnFirst] {
         let mut rigs = Rigs::<F>::new(map, delay, max_block);
         let heard = rigs.play(order, block, TOTAL);
@@ -43,23 +43,23 @@ fn figure<F: Wide>(map: ChannelMap, delay: usize, max_block: usize, block: usize
 #[test]
 fn the_return_is_the_send_delayed_by_exactly_the_delay_at_every_block_length() {
     for block in [1, 16, 17, 64] {
-        figure::<f32>(ChannelMap::MONO, 64, 64, block);
-        figure::<f64>(ChannelMap::MONO, 64, 64, block);
+        assert_exact_delay::<f32>(ChannelMap::MONO, 64, 64, block);
+        assert_exact_delay::<f64>(ChannelMap::MONO, 64, 64, block);
     }
 }
 
 #[test]
 fn a_delay_longer_than_the_largest_block_is_exact_too() {
     for (delay, block) in [(100, 17), (100, 64), (129, 64), (65, 1)] {
-        figure::<f64>(ChannelMap::MONO, delay, 64, block);
+        assert_exact_delay::<f64>(ChannelMap::MONO, delay, 64, block);
     }
 }
 
 #[test]
 fn every_channel_of_a_stereo_pair_is_delayed_alone() {
     for block in [1, 16, 17, 64] {
-        figure::<f32>(ChannelMap::STEREO, 70, 64, block);
-        figure::<f64>(ChannelMap::STEREO, 70, 64, block);
+        assert_exact_delay::<f32>(ChannelMap::STEREO, 70, 64, block);
+        assert_exact_delay::<f64>(ChannelMap::STEREO, 70, 64, block);
     }
 }
 
@@ -82,10 +82,11 @@ fn the_two_halves_called_at_once_on_two_threads_play_the_same_bits() {
                 let frames = block.min(TOTAL - start);
                 let mut planes = send.audio_input_mut(input);
                 for (n, x) in planes.plane_mut(0)[..frames].iter_mut().enumerate() {
-                    *x = level(0, (start + n) as u64);
+                    *x = input_sample(0, (start + n) as u64);
                 }
                 barrier.wait();
-                send.run(Samples::new(frames), at(start as u64)).unwrap();
+                send.run(Samples::new(frames), output_frame(start as u64))
+                    .unwrap();
                 start += frames;
             }
         });
@@ -95,7 +96,8 @@ fn the_two_halves_called_at_once_on_two_threads_play_the_same_bits() {
             while start < TOTAL {
                 let frames = block.min(TOTAL - start);
                 barrier.wait();
-                back.run(Samples::new(frames), at(start as u64)).unwrap();
+                back.run(Samples::new(frames), output_frame(start as u64))
+                    .unwrap();
                 heard.extend_from_slice(&back.audio_output(output).plane(0)[..frames]);
                 start += frames;
             }
@@ -232,7 +234,7 @@ fn a_return_whose_send_is_gone_plays_silence_and_counts_every_frame_after_the_fi
     let mut rig = NodeRig::prepare(&mut back, config(64)).unwrap();
     let [output] = rig.declaration().audio_outputs().indices().unwrap();
     for n in 0..4u64 {
-        rig.run(Samples::new(16), at(n * 16)).unwrap();
+        rig.run(Samples::new(16), output_frame(n * 16)).unwrap();
         assert!(
             rig.audio_output(output).plane(0)[..16]
                 .iter()
@@ -245,9 +247,9 @@ fn a_return_whose_send_is_gone_plays_silence_and_counts_every_frame_after_the_fi
 #[test]
 fn a_prepare_starts_a_half_over_and_the_ring_with_it() {
     let (mut send, mut back) = feedback::<f64>(ChannelMap::MONO, Samples::new(64));
-    Rigs::of(&mut send, &mut back, 64).play(Order::SendFirst, 16, 200);
+    Rigs::from_halves(&mut send, &mut back, 64).play(Order::SendFirst, 16, 200);
     // Both halves are prepared again: the return plays the delay's silence from its first frame.
-    let mut rigs = Rigs::of(&mut send, &mut back, 64);
+    let mut rigs = Rigs::from_halves(&mut send, &mut back, 64);
     let heard = rigs.play(Order::SendFirst, 16, TOTAL);
     assert_delayed(&heard, 64, "after a second prepare");
     assert_eq!(rigs.losses.get(), Losses::ZERO);
@@ -266,11 +268,13 @@ fn a_non_finite_sample_comes_out_once_and_latches_nothing() {
                 *x = if n == 7 && block < 2 {
                     bad
                 } else {
-                    level(0, start + n as u64)
+                    input_sample(0, start + n as u64)
                 };
             }
         }
-        rigs.send.run(Samples::new(64), at(start)).unwrap();
+        rigs.send
+            .run(Samples::new(64), output_frame(start))
+            .unwrap();
         let heard = rigs.run_back(start, 64);
         if block == 0 {
             continue;
@@ -282,7 +286,7 @@ fn a_non_finite_sample_comes_out_once_and_latches_nothing() {
             } else {
                 assert_eq!(
                     bits(x),
-                    bits(level::<f32>(0, then + n as u64)),
+                    bits(input_sample::<f32>(0, then + n as u64)),
                     "block {block}, frame {n}"
                 );
             }
@@ -298,8 +302,12 @@ fn neither_half_reports_idle_over_a_silent_input() {
     for n in 0..20u64 {
         let input = rigs.input;
         rigs.send.silence_audio_input(input);
-        rigs.send.run(Samples::new(16), at(n * 16)).unwrap();
-        rigs.back.run(Samples::new(16), at(n * 16)).unwrap();
+        rigs.send
+            .run(Samples::new(16), output_frame(n * 16))
+            .unwrap();
+        rigs.back
+            .run(Samples::new(16), output_frame(n * 16))
+            .unwrap();
         assert!(
             !rigs.send.has_reported_idle() && !rigs.send.is_skipped(),
             "send, block {n}"
@@ -316,7 +324,7 @@ fn a_pair_prepared_again_after_both_processors_are_dropped_holds_the_delay_bit_f
     let (mut send, mut back) = feedback::<f64>(ChannelMap::MONO, Samples::new(128));
     for max_block in [16, 64, 128] {
         // Each pass is a restart with a larger largest block; the ring is the one of the first.
-        let mut rigs = Rigs::of(&mut send, &mut back, max_block);
+        let mut rigs = Rigs::from_halves(&mut send, &mut back, max_block);
         let heard = rigs.play(Order::ReturnFirst, max_block.min(17), TOTAL);
         assert_delayed(&heard, 128, &format!("restart with blocks of {max_block}"));
         assert_eq!(rigs.losses.get(), Losses::ZERO);

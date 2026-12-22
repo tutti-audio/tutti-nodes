@@ -23,11 +23,11 @@ const fn script() -> SkipWrite {
     SkipWrite::new(SILENT).with_marked_reference()
 }
 
-fn put<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) -> CellWrite {
+fn cell_write<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) -> CellWrite {
     CellWrite::new(name, move || cell.store(value))
 }
 
-fn full() -> Amplitude {
+fn full_amplitude() -> Amplitude {
     Amplitude::new(1.0).unwrap()
 }
 
@@ -75,14 +75,14 @@ fn oscillator_writes(controls: OscillatorControls) -> Vec<CellWrite> {
         amplitude,
     } = controls;
     vec![
-        put("frequency", frequency, Hz::new(1_500.0)),
-        put("amplitude", amplitude, full()).with_sound(),
+        cell_write("frequency", frequency, Hz::new(1_500.0)),
+        cell_write("amplitude", amplitude, full_amplitude()).with_sound(),
     ]
 }
 
 fn start_oscillator(controls: OscillatorControls) {
     controls.frequency.store(Hz::new(1_500.0));
-    controls.amplitude.store(full());
+    controls.amplitude.store(full_amplitude());
 }
 
 #[test]
@@ -123,7 +123,7 @@ fn a_wavetable_oscillator_wakes_for_each_of_its_cells() {
     fn start(controls: WavetableControls) {
         controls.frequency.store(Hz::new(1_500.0));
         controls.position.store(Normalized::clamped(1.0));
-        controls.amplitude.store(full());
+        controls.amplitude.store(full_amplitude());
     }
     fn writes(controls: WavetableControls) -> Vec<CellWrite> {
         let WavetableControls {
@@ -132,9 +132,9 @@ fn a_wavetable_oscillator_wakes_for_each_of_its_cells() {
             position,
         } = controls;
         vec![
-            put("frequency", frequency, Hz::new(1_500.0)),
-            put("amplitude", amplitude, full()).with_sound(),
-            put("position", position, Normalized::clamped(1.0)),
+            cell_write("frequency", frequency, Hz::new(1_500.0)),
+            cell_write("amplitude", amplitude, full_amplitude()).with_sound(),
+            cell_write("position", position, Normalized::clamped(1.0)),
         ]
     }
     let wave = |harmonic: f64| {
@@ -162,8 +162,10 @@ fn a_noise_wakes_for_its_cell() {
     wakes(
         1,
         || Noise::<f64>::new(NoiseColour::Pink, 7, Amplitude::new(0.0).unwrap()),
-        |controls| controls.amplitude.store(full()),
-        |NoiseControls { amplitude }| vec![put("amplitude", amplitude, full()).with_sound()],
+        |controls| controls.amplitude.store(full_amplitude()),
+        |NoiseControls { amplitude }| {
+            vec![cell_write("amplitude", amplitude, full_amplitude()).with_sound()]
+        },
     );
 }
 
@@ -178,7 +180,9 @@ fn a_chaos_wakes_for_its_cell() {
             )
             .unwrap()
         },
-        |controls: ChaosControls| controls.amplitude.store(full()),
-        |ChaosControls { amplitude }| vec![put("amplitude", amplitude, full()).with_sound()],
+        |controls: ChaosControls| controls.amplitude.store(full_amplitude()),
+        |ChaosControls { amplitude }| {
+            vec![cell_write("amplitude", amplitude, full_amplitude()).with_sound()]
+        },
     );
 }

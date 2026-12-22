@@ -20,7 +20,7 @@ pub(crate) fn config(max_block: usize) -> RenderConfig {
 }
 
 /// The frame a block starts at, as the rig is told.
-pub(crate) fn at(frame: u64) -> OutputFrame {
+pub(crate) fn output_frame(frame: u64) -> OutputFrame {
     OutputFrame::new(
         Frame::new(frame),
         Alignment::new(Samples::ZERO),
@@ -30,7 +30,7 @@ pub(crate) fn at(frame: u64) -> OutputFrame {
 
 /// The input of channel `channel` at frame `frame`: distinct for every channel and frame, and
 /// never zero.
-pub(crate) fn level<F: Float>(channel: usize, frame: u64) -> F {
+pub(crate) fn input_sample<F: Float>(channel: usize, frame: u64) -> F {
     F::from_design((channel + 1) as f64 * 0.001 * (frame + 1) as f64)
 }
 
@@ -55,10 +55,10 @@ impl<F: Wide> Rigs<F> {
     /// A pair over `map` of `delay` frames, both halves prepared for blocks of `max_block`.
     pub(crate) fn new(map: ChannelMap, delay: usize, max_block: usize) -> Self {
         let (mut send, mut back) = feedback::<F>(map, Samples::new(delay));
-        Self::of(&mut send, &mut back, max_block)
+        Self::from_halves(&mut send, &mut back, max_block)
     }
 
-    pub(crate) fn of(
+    pub(crate) fn from_halves(
         send: &mut FeedbackSend<F>,
         back: &mut FeedbackReturn<F>,
         max_block: usize,
@@ -85,21 +85,21 @@ impl<F: Wide> Rigs<F> {
         }
     }
 
-    /// Runs the send for the block of `frames` frames at `start`, fed `level`, with no allocation.
+    /// Runs the send for the block of `frames` frames at `start`, fed `input_sample`, with no allocation.
     pub(crate) fn run_send(&mut self, start: u64, frames: usize) {
         for channel in 0..self.channels {
             let mut planes = self.send.audio_input_mut(self.input);
             for (n, x) in planes.plane_mut(channel)[..frames].iter_mut().enumerate() {
-                *x = level(channel, start + n as u64);
+                *x = input_sample(channel, start + n as u64);
             }
         }
-        assert_no_alloc(|| self.send.run(Samples::new(frames), at(start))).unwrap();
+        assert_no_alloc(|| self.send.run(Samples::new(frames), output_frame(start))).unwrap();
     }
 
     /// Runs the return for the block of `frames` frames at `start`, with no allocation, and
     /// returns the planes it wrote.
     pub(crate) fn run_back(&mut self, start: u64, frames: usize) -> Vec<Vec<F>> {
-        assert_no_alloc(|| self.back.run(Samples::new(frames), at(start))).unwrap();
+        assert_no_alloc(|| self.back.run(Samples::new(frames), output_frame(start))).unwrap();
         let planes = self.back.audio_output(self.output);
         (0..self.channels)
             .map(|channel| planes.plane(channel)[..frames].to_vec())
@@ -142,22 +142,22 @@ impl<F: Wide> Rigs<F> {
 
 /// A float read as an `f64`, exactly.
 pub(crate) trait Wide: Float {
-    fn wide(self) -> f64;
+    fn to_exact_f64(self) -> f64;
 }
 
 impl Wide for f32 {
-    fn wide(self) -> f64 {
+    fn to_exact_f64(self) -> f64 {
         f64::from(self)
     }
 }
 
 impl Wide for f64 {
-    fn wide(self) -> f64 {
+    fn to_exact_f64(self) -> f64 {
         self
     }
 }
 
 /// The bits of a sample, as an `f64`'s.
 pub(crate) fn bits<F: Wide>(x: F) -> u64 {
-    x.wide().to_bits()
+    x.to_exact_f64().to_bits()
 }

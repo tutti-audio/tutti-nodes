@@ -90,7 +90,7 @@ fn input(c: usize, frame: usize) -> f64 {
 }
 
 /// Panics unless `stream` is `want(frame)` within `bound` at every frame.
-fn is(stream: &[f64], want: impl Fn(usize) -> f64, bound: f64, what: &str) {
+fn assert_stream(stream: &[f64], want: impl Fn(usize) -> f64, bound: f64, what: &str) {
     for (frame, &got) in stream.iter().enumerate() {
         assert_near(got, want(frame), bound, &format!("{what}, frame {frame}"));
     }
@@ -101,13 +101,13 @@ fn a_5_1_signal_folds_to_stereo_by_bs_775_at_minus_3_db_and_the_lfe_is_dropped()
     // Channels of 5.1: L, R, C, LFE, LS, RS. BS.775-2 Annex 4: L' = L + 0.7071 C + 0.7071 LS and
     // R' = R + 0.7071 C + 0.7071 RS.
     let out = over_noise(Fold::new(&surround(), &ChannelMap::STEREO).unwrap(), 2);
-    is(
+    assert_stream(
         &out[0],
         |f| input(0, f) + MINUS_3_DB * input(2, f) + MINUS_3_DB * input(4, f),
         1e-12,
         "left",
     );
-    is(
+    assert_stream(
         &out[1],
         |f| input(1, f) + MINUS_3_DB * input(2, f) + MINUS_3_DB * input(5, f),
         1e-12,
@@ -141,13 +141,13 @@ fn a_level_the_caller_states_replaces_the_standard_and_the_lfe_can_be_sent_to_th
     };
     let fold = Fold::<f64>::with_levels(&surround(), &ChannelMap::STEREO, levels).unwrap();
     let out = over_noise(fold, 2);
-    is(
+    assert_stream(
         &out[0],
         |f| input(0, f) + 0.5 * input(2, f) + 0.125 * input(3, f) + 0.25 * input(4, f),
         1e-12,
         "left",
     );
-    is(
+    assert_stream(
         &out[1],
         |f| input(1, f) + 0.5 * input(2, f) + 0.125 * input(3, f) + 0.25 * input(5, f),
         1e-12,
@@ -159,21 +159,21 @@ fn a_level_the_caller_states_replaces_the_standard_and_the_lfe_can_be_sent_to_th
 fn a_lone_centre_feeds_the_front_pair_at_gain_one_and_a_5_1_destination_leaves_the_rest_silent() {
     let fold = Fold::<f64>::new(&ChannelMap::MONO, &surround()).unwrap();
     let out = over_noise(fold, 6);
-    is(&out[2], |f| input(0, f), 0.0, "the centre");
+    assert_stream(&out[2], |f| input(0, f), 0.0, "the centre");
     for c in [0, 1, 3, 4, 5] {
-        is(&out[c], |_| 0.0, 0.0, &format!("channel {c}"));
+        assert_stream(&out[c], |_| 0.0, 0.0, &format!("channel {c}"));
     }
     let fold = Fold::<f64>::new(&ChannelMap::MONO, &ChannelMap::STEREO).unwrap();
     let out = over_noise(fold, 2);
-    is(&out[0], |f| input(0, f), 0.0, "left");
-    is(&out[1], |f| input(0, f), 0.0, "right");
+    assert_stream(&out[0], |f| input(0, f), 0.0, "left");
+    assert_stream(&out[1], |f| input(0, f), 0.0, "right");
 }
 
 #[test]
 fn a_stereo_pair_folds_to_mono_as_its_average() {
     let fold = Fold::<f64>::new(&ChannelMap::STEREO, &ChannelMap::MONO).unwrap();
     let out = over_noise(fold, 1);
-    is(
+    assert_stream(
         &out[0],
         |f| (input(0, f) + input(1, f)) / 2.0,
         1e-15,
@@ -186,19 +186,19 @@ fn the_same_map_is_copied_bit_for_bit_and_a_speaker_in_both_maps_goes_across_at_
     let fold = Fold::<f64>::new(&surround(), &surround()).unwrap();
     let out = over_noise(fold, 6);
     for (c, stream) in out.iter().enumerate() {
-        is(stream, |f| input(c, f), 0.0, &format!("channel {c}"));
+        assert_stream(stream, |f| input(c, f), 0.0, &format!("channel {c}"));
     }
     // 5.1 to quad keeps the surrounds as they are and folds the centre into the front pair.
     let quad = ChannelMap::from(SoundSystem::Quad);
     let fold = Fold::<f64>::new(&surround(), &quad).unwrap();
     let out = over_noise(fold, 4);
-    is(
+    assert_stream(
         &out[0],
         |f| input(0, f) + MINUS_3_DB * input(2, f),
         1e-12,
         "front left",
     );
-    is(&out[2], |f| input(4, f), 0.0, "rear left");
+    assert_stream(&out[2], |f| input(4, f), 0.0, "rear left");
 }
 
 #[test]
@@ -220,7 +220,7 @@ fn an_ambisonic_format_is_converted_to_another_by_the_scale_of_each_degree() {
             2
         };
         let scale = f64::from(2 * degree + 1).sqrt();
-        is(
+        assert_stream(
             stream,
             |f| input(c, f) * scale,
             1e-12,

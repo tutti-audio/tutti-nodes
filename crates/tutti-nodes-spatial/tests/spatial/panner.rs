@@ -179,11 +179,11 @@ fn the_hard_ends_are_one_and_exact_zero_under_every_law() {
 }
 
 /// A mono f64 panner at the centre under the linear law whose cell moves to `position` before block
-/// `at` of a script of constant 1 in blocks of `block` frames, heard as the left and right streams.
-fn moved_at_block(at: usize, block: usize, position: f64) -> (Vec<f64>, Vec<f64>) {
+/// `block_index` of a script of constant 1 in blocks of `block` frames, heard as the left and right streams.
+fn moved_at_block(block_index: usize, block: usize, position: f64) -> (Vec<f64>, Vec<f64>) {
     let (node, controls) = panner::<f64>(PanLaw::Linear, 0.0);
     let instance = Instance::new(node).with_tweak(move |index| {
-        if index == at {
+        if index == block_index {
             controls.pan.store(Pan::new(position).unwrap());
         }
     });

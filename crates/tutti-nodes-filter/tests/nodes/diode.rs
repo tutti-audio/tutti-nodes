@@ -6,8 +6,8 @@
 //! resonance`.
 
 use crate::common::{
-    Checks, assert_near, at_rest, every_check_at_both_widths, gain_at,
-    idle_reports_are_honest_after, widths_agree,
+    Checks, assert_near, assert_widths_agree, at_rest, every_check_at_both_widths, gain_at,
+    idle_reports_are_honest_after,
 };
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_node::{Node, RenderConfig};
@@ -37,7 +37,7 @@ fn diode<F: Float>(
     )
 }
 
-fn linear(resonance: f64) -> DiodeLadder<f64> {
+fn linear_diode_ladder(resonance: f64) -> DiodeLadder<f64> {
     diode(
         ChannelMap::MONO,
         DiodeSaturation::Linear,
@@ -121,7 +121,7 @@ fn the_idle_reports_are_honest_for_every_saturation() {
 #[test]
 fn f32_and_f64_agree_to_a_few_units_in_the_last_place_for_every_saturation() {
     for saturation in SATURATIONS {
-        widths_agree(
+        assert_widths_agree(
             || moving::<f32>(ChannelMap::STEREO, saturation),
             || moving::<f64>(ChannelMap::STEREO, saturation),
             SHAPE,
@@ -134,7 +134,7 @@ fn f32_and_f64_agree_to_a_few_units_in_the_last_place_for_every_saturation() {
 fn the_gain_at_dc_is_one_over_one_plus_k() {
     for resonance in [0.0, 0.05, 0.2] {
         assert_near(
-            at_rest(linear(resonance), SHAPE),
+            at_rest(linear_diode_ladder(resonance), SHAPE),
             1.0 / (1.0 + 17.0 * resonance),
             1e-9,
             &format!("DC gain at resonance {resonance}"),
@@ -147,7 +147,7 @@ fn the_gain_at_the_cutoff_is_one_over_the_modulus_of_k_minus_31_minus_16_j() {
     for resonance in [0.0, 0.5] {
         let k = 17.0 * resonance;
         assert_near(
-            gain_at(linear(resonance), SHAPE, 1_000.0, &[]),
+            gain_at(linear_diode_ladder(resonance), SHAPE, 1_000.0, &[]),
             1.0 / (k - 31.0).hypot(16.0),
             1e-7,
             &format!("gain at the cutoff at resonance {resonance}"),
@@ -158,7 +158,12 @@ fn the_gain_at_the_cutoff_is_one_over_the_modulus_of_k_minus_31_minus_16_j() {
 #[test]
 fn a_cutoff_control_input_of_one_octave_puts_the_gain_at_twice_the_cutoff() {
     assert_near(
-        gain_at(linear(0.0), SHAPE, 2_000.0, &[(0, Source::Constant(1.0))]),
+        gain_at(
+            linear_diode_ladder(0.0),
+            SHAPE,
+            2_000.0,
+            &[(0, Source::Constant(1.0))],
+        ),
         1.0 / 1217.0_f64.sqrt(),
         1e-7,
         "gain at 2 kHz",
@@ -169,7 +174,12 @@ fn a_cutoff_control_input_of_one_octave_puts_the_gain_at_twice_the_cutoff() {
 fn a_resonance_control_input_adds_to_the_resonance() {
     let k: f64 = 17.0 * 0.5;
     assert_near(
-        gain_at(linear(0.0), SHAPE, 1_000.0, &[(1, Source::Constant(0.5))]),
+        gain_at(
+            linear_diode_ladder(0.0),
+            SHAPE,
+            1_000.0,
+            &[(1, Source::Constant(0.5))],
+        ),
         1.0 / (k - 31.0).hypot(16.0),
         1e-7,
         "gain at the cutoff",

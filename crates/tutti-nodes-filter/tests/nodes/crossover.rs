@@ -6,8 +6,8 @@
 //! `1 / (1 + w^4)`.
 
 use crate::common::{
-    Checks, RATE, amplitude, assert_near, every_check_at_both_widths,
-    idle_reports_are_honest_after, widths_agree,
+    Checks, RATE, amplitude, assert_near, assert_widths_agree, every_check_at_both_widths,
+    idle_reports_are_honest_after,
 };
 use std::f64::consts::PI;
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
@@ -30,12 +30,12 @@ fn shape(splits: usize) -> Shape {
     }
 }
 
-fn hz(frequencies: &[f64]) -> Vec<Hz> {
+fn hertz(frequencies: &[f64]) -> Vec<Hz> {
     frequencies.iter().map(|&f| Hz::new(f)).collect()
 }
 
 fn crossover<F: Float>(map: ChannelMap, splits: &[f64]) -> (Crossover<F>, CrossoverControls) {
-    Crossover::new(map, &hz(splits)).unwrap()
+    Crossover::new(map, &hertz(splits)).unwrap()
 }
 
 fn moving<F: Float>(map: ChannelMap, splits: &[f64]) -> Instance<F> {
@@ -85,7 +85,7 @@ fn gain(node: impl Node<f64> + 'static, splits: usize, band: usize, frequency: f
     amplitude(&out[band], cycles, 4_800)
 }
 
-fn mono(splits: &[f64]) -> Crossover<f64> {
+fn mono_crossover(splits: &[f64]) -> Crossover<f64> {
     crossover(ChannelMap::MONO, splits).0
 }
 
@@ -120,7 +120,7 @@ fn the_ports_are_the_signal_then_a_control_input_for_each_split_and_an_output_fo
 #[test]
 fn no_split_and_more_than_five_are_refused() {
     for count in [0, 6] {
-        let frequencies = hz(&vec![1_000.0; count]);
+        let frequencies = hertz(&vec![1_000.0; count]);
         assert_eq!(
             Crossover::<f32>::new(ChannelMap::MONO, &frequencies)
                 .unwrap_err()
@@ -159,7 +159,7 @@ fn the_idle_reports_are_honest_for_every_layout() {
 #[test]
 fn f32_and_f64_agree_for_every_layout() {
     for splits in LAYOUTS {
-        widths_agree(
+        assert_widths_agree(
             || moving::<f32>(ChannelMap::STEREO, splits),
             || moving::<f64>(ChannelMap::STEREO, splits),
             shape(splits.len()),
@@ -172,7 +172,7 @@ fn f32_and_f64_agree_for_every_layout() {
 fn both_bands_of_a_split_are_6_db_down_at_the_split() {
     for band in [0, 1] {
         assert_near(
-            gain(mono(&[1_000.0]), 1, band, 1_000.0),
+            gain(mono_crossover(&[1_000.0]), 1, band, 1_000.0),
             0.5,
             1e-6,
             &format!("band {band}"),
@@ -184,13 +184,13 @@ fn both_bands_of_a_split_are_6_db_down_at_the_split() {
 fn a_band_has_the_warped_prototype_gain_away_from_the_split() {
     let w = warp(4_000.0, 1_000.0);
     assert_near(
-        gain(mono(&[1_000.0]), 1, 0, 4_000.0),
+        gain(mono_crossover(&[1_000.0]), 1, 0, 4_000.0),
         1.0 / (1.0 + w.powi(4)),
         1e-6,
         "low band at 4 kHz",
     );
     assert_near(
-        gain(mono(&[1_000.0]), 1, 1, 4_000.0),
+        gain(mono_crossover(&[1_000.0]), 1, 1, 4_000.0),
         w.powi(4) / (1.0 + w.powi(4)),
         1e-6,
         "high band at 4 kHz",
@@ -202,7 +202,13 @@ fn the_bands_sum_to_a_flat_magnitude() {
     for splits in LAYOUTS {
         for frequency in [50.0, 300.0, 1_000.0, 4_000.0, 10_000.0] {
             let cycles = frequency / RATE;
-            let out = bands(mono(splits), splits.len(), &[], Source::Sine(cycles), 200);
+            let out = bands(
+                mono_crossover(splits),
+                splits.len(),
+                &[],
+                Source::Sine(cycles),
+                200,
+            );
             let sum: Vec<f64> = (0..out[0].len())
                 .map(|n| out.iter().map(|band| band[n]).sum())
                 .collect();
@@ -218,7 +224,13 @@ fn the_bands_sum_to_a_flat_magnitude() {
 
 #[test]
 fn the_lowest_band_has_gain_one_at_dc_and_the_others_none() {
-    let out = bands(mono(&[300.0, 3_000.0]), 2, &[], Source::Constant(1.0), 200);
+    let out = bands(
+        mono_crossover(&[300.0, 3_000.0]),
+        2,
+        &[],
+        Source::Constant(1.0),
+        200,
+    );
     let last: Vec<f64> = out.iter().map(|band| *band.last().unwrap()).collect();
     assert_near(last[0], 1.0, 1e-9, "band 0 at DC");
     assert_near(last[1], 0.0, 1e-9, "band 1 at DC");
@@ -231,14 +243,14 @@ fn the_middle_band_has_the_prototype_gain_of_both_of_its_splits_at_each_of_them(
     // `1 / (1 + w^4)`; at the upper split it is the low-pass, 0.5, times the high-pass of the lower.
     let low = warp(300.0, 3_000.0).powi(4);
     assert_near(
-        gain(mono(&[300.0, 3_000.0]), 2, 1, 300.0),
+        gain(mono_crossover(&[300.0, 3_000.0]), 2, 1, 300.0),
         0.5 / (1.0 + low),
         1e-6,
         "at the lower split",
     );
     let high = warp(3_000.0, 300.0).powi(4);
     assert_near(
-        gain(mono(&[300.0, 3_000.0]), 2, 1, 3_000.0),
+        gain(mono_crossover(&[300.0, 3_000.0]), 2, 1, 3_000.0),
         0.5 * high / (1.0 + high),
         1e-6,
         "at the upper split",
@@ -249,7 +261,7 @@ fn the_middle_band_has_the_prototype_gain_of_both_of_its_splits_at_each_of_them(
 fn a_split_control_input_of_one_octave_puts_the_split_at_twice_the_frequency() {
     let cycles = 2_000.0 / RATE;
     let out = bands(
-        mono(&[1_000.0]),
+        mono_crossover(&[1_000.0]),
         1,
         &[(0, Source::Constant(1.0))],
         Source::Sine(cycles),
@@ -271,7 +283,7 @@ fn a_split_at_or_below_the_one_before_it_reads_as_one_percent_above_it() {
     // high-pass of both splits, is 6 dB down from the second and `w^4 / (1 + w^4)` of the first.
     let w = warp(1_010.0, 1_000.0);
     assert_near(
-        gain(mono(&[1_000.0, 500.0]), 2, 2, 1_010.0),
+        gain(mono_crossover(&[1_000.0, 500.0]), 2, 2, 1_010.0),
         0.5 * w.powi(4) / (1.0 + w.powi(4)),
         1e-6,
         "top band at 1010 Hz",
@@ -285,7 +297,7 @@ fn splits_past_the_top_read_just_under_it() {
     let top = 0.499 * RATE;
     let high = |w: f64| w.powi(4) / (1.0 + w.powi(4));
     assert_near(
-        gain(mono(&[1.0e9, 1.0e9]), 2, 2, 23_900.0),
+        gain(mono_crossover(&[1.0e9, 1.0e9]), 2, 2, 23_900.0),
         high(warp(23_900.0, top / 1.01)) * high(warp(23_900.0, top)),
         1e-6,
         "top band at 23.9 kHz",
@@ -391,11 +403,11 @@ fn a_split_written_in_the_silence_reports_no_idle_while_the_splits_move() {
 }
 
 /// A mono crossover with one split at 1 kHz.
-fn single<F: Float>() -> Instance<F> {
+fn one_split_crossover<F: Float>() -> Instance<F> {
     Instance::new(crossover::<F>(ChannelMap::MONO, &[1_000.0]).0)
 }
 
-/// The first sample of the low band of [`single`] that `control` on the split's input changes.
+/// The first sample of the low band of [`one_split_crossover`] that `control` on the split's input changes.
 fn changes_from(control: Source) -> Option<usize> {
     let low = |control| {
         let out = bands(
@@ -503,7 +515,7 @@ fn driven_splits_give_the_same_bits_at_every_cut() {
     // 17 times 512 frames: each band of each cut, in the order of the frames.
     let play = |block: usize| {
         let steps = vec![Step::new(block, Source::Noise(0.5), Source::Noise(0.3)); 8_704 / block];
-        let out = played(single::<f32>(), shape(1), &steps);
+        let out = played(one_split_crossover::<f32>(), shape(1), &steps);
         (0..2)
             .flat_map(|band| {
                 out.chunks(2 * block)
@@ -525,13 +537,23 @@ fn a_driven_crossover_skipped_over_the_silences_is_honest_in_blocks_of_17_frames
         Step::new(17, Source::Noise(0.5), Source::Noise(0.3));
         40
     ]);
-    let summary = idle_is_honest(single::<f32>, shape(1), RenderConfig::default(), &script);
+    let summary = idle_is_honest(
+        one_split_crossover::<f32>,
+        shape(1),
+        RenderConfig::default(),
+        &script,
+    );
     assert!(summary.skipped > 100, "{} blocks skipped", summary.skipped);
 }
 
 #[test]
 fn a_crossover_first_called_late_plays_as_one_called_from_the_start() {
     for first in [3, 1_003] {
-        first_call_equals_silence_before(single::<f32>, shape(1), RenderConfig::default(), first);
+        first_call_equals_silence_before(
+            one_split_crossover::<f32>,
+            shape(1),
+            RenderConfig::default(),
+            first,
+        );
     }
 }

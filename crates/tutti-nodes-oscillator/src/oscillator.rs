@@ -63,10 +63,10 @@ pub struct OscillatorControls {
 /// use tutti_nodes_oscillator::Oscillator;
 /// use tutti_units::{Amplitude, Hz};
 ///
-/// let (mut osc, controls) =
+/// let (mut oscillator, controls) =
 ///     Oscillator::<f32>::new(OscillatorWave::Sine, Hz::new(440.0), Amplitude::new(0.5).unwrap());
 /// controls.frequency.store(Hz::new(880.0));
-/// let (declaration, _processor) = osc.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = oscillator.prepare(&RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 2);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```

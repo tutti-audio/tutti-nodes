@@ -2,10 +2,11 @@
 //! and idle.
 
 use crate::support::{
-    BLOCK, a_write_as_the_tail_runs_out_is_ramped, acts_from, amplitude, assert_near, blocks,
-    driven_between_silences, driven_is_the_same_at_every_cut, every_check, honest, idle_of,
-    idle_script, input_is_the_moved_cell, played_unwired, skipping_equals_running,
-    sound_between_silences, widths_agree, zero_and_nan_inputs_move_nothing,
+    BLOCK, a_write_as_the_tail_runs_out_is_ramped, amplitude, assert_near, assert_widths_agree,
+    blocks, driven_between_silences, driven_is_the_same_at_every_cut, every_check,
+    first_frame_acted_on, honest_idle_skips, idle_of, idle_script, input_is_the_moved_cell,
+    played_unwired, skipping_equals_running, sound_between_silences,
+    zero_and_nan_inputs_move_nothing,
 };
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_node::{Node, RenderConfig};
@@ -23,7 +24,7 @@ const SIDE_CHAIN: Shape = Shape {
 };
 
 /// The cells at 2:1, an attack of 1 ms, a release of 5 ms, no makeup and a range of 12 dB.
-fn set(controls: &UpwardControls, threshold: f64) {
+fn set_controls(controls: &UpwardControls, threshold: f64) {
     controls.threshold.store(Db::new(threshold));
     controls.ratio.store(CompressionRatio::new(2.0).unwrap());
     controls.attack.store(Seconds::new(0.001));
@@ -35,14 +36,14 @@ fn set(controls: &UpwardControls, threshold: f64) {
 /// A mono upward compressor over -40 dB.
 fn compressor<F: Float>(key: Key) -> (UpwardCompressor<F>, UpwardControls) {
     let (node, controls) = UpwardCompressor::new(ChannelMap::MONO, key);
-    set(&controls, -40.0);
+    set_controls(&controls, -40.0);
     (node, controls)
 }
 
 /// A mono upward expander over -30 dB.
 fn expander<F: Float>(key: Key) -> (UpwardExpander<F>, UpwardControls) {
     let (node, controls) = UpwardExpander::new(ChannelMap::MONO, key);
-    set(&controls, -30.0);
+    set_controls(&controls, -30.0);
     (node, controls)
 }
 
@@ -93,13 +94,13 @@ fn the_upward_expander_passes_the_checks() {
 
 #[test]
 fn the_two_widths_play_the_same_stream() {
-    widths_agree(
+    assert_widths_agree(
         || moving_compressor::<f32>(ChannelMap::STEREO, Key::Own),
         || moving_compressor::<f64>(ChannelMap::STEREO, Key::Own),
         OWN,
         1e-4,
     );
-    widths_agree(
+    assert_widths_agree(
         || moving_expander::<f32>(ChannelMap::STEREO, Key::Own),
         || moving_expander::<f64>(ChannelMap::STEREO, Key::Own),
         OWN,
@@ -316,10 +317,10 @@ fn an_upward_expander_never_reports_idle_while_an_input_has_sound() {
 
 #[test]
 fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
-    let skipped = honest(
+    let skipped = honest_idle_skips(
         || {
             let (node, controls) = UpwardExpander::<f32>::new(ChannelMap::STEREO, Key::Own);
-            set(&controls, -30.0);
+            set_controls(&controls, -30.0);
             // The makeup is written while the node is skipped, and ramps over 5 ms in one that is
             // called through the silence.
             Instance::new(node).with_tweak(move |block| {
@@ -343,7 +344,7 @@ fn an_upward_compressor_that_lifts_silence_gives_the_bits_of_one_that_runs_the_s
         Instance::new(node)
     };
     let script = sound_between_silences(BLOCK, 1, 3, 150, 0.5);
-    assert!(honest(make, OWN, &script) > 100);
+    assert!(honest_idle_skips(make, OWN, &script) > 100);
     let skipped = skipping_equals_running(make, OWN, &script);
     assert!(skipped > 100, "{skipped} blocks skipped");
 }
@@ -356,7 +357,7 @@ fn lift_then_loud(first: usize, second: usize) -> Vec<Step> {
     vec![step(first, -50.0), step(second, -30.0)]
 }
 
-fn own<F: Float>() -> Instance<F> {
+fn own_keyed_compressor<F: Float>() -> Instance<F> {
     Instance::new(compressor::<F>(Key::Own).0)
 }
 
@@ -371,28 +372,28 @@ fn an_upward_control_input_is_added_to_its_cell_once() {
     let rising = lift_then_loud(96, 0);
     let falling = lift_then_loud(9_600, 96);
     input_is_the_moved_cell(
-        own,
+        own_keyed_compressor,
         moved(&|c| c.threshold.store(Db::new(-38.0))),
         OWN,
         &rising[..1],
         (0, 2.0),
     );
     input_is_the_moved_cell(
-        own,
+        own_keyed_compressor,
         moved(&|c| c.attack.store(Seconds::new(0.002))),
         OWN,
         &rising[..1],
         (2, 1.0),
     );
     input_is_the_moved_cell(
-        own,
+        own_keyed_compressor,
         moved(&|c| c.release.store(Seconds::new(0.01))),
         OWN,
         &falling,
         (3, 1.0),
     );
     input_is_the_moved_cell(
-        own,
+        own_keyed_compressor,
         moved(&|c| c.makeup.store(Db::new(6.0))),
         OWN,
         &rising[..1],
@@ -407,7 +408,13 @@ fn an_upward_control_input_acts_at_the_frame_it_moves() {
     let script = lift_then_loud(9_600, 960);
     for (control, at) in [(0, 101), (2, 101), (3, 9_621), (4, 101)] {
         assert_eq!(
-            acts_from(own::<f64>, OWN, &script, control, Source::Step(at as u64)),
+            first_frame_acted_on(
+                own_keyed_compressor::<f64>,
+                OWN,
+                &script,
+                control,
+                Source::Step(at as u64)
+            ),
             Some(at),
             "input {control}"
         );
@@ -416,12 +423,12 @@ fn an_upward_control_input_acts_at_the_frame_it_moves() {
 
 #[test]
 fn zero_and_non_finite_upward_inputs_move_nothing() {
-    zero_and_nan_inputs_move_nothing(own::<f32>, OWN, Source::Noise(0.5));
+    zero_and_nan_inputs_move_nothing(own_keyed_compressor::<f32>, OWN, Source::Noise(0.5));
 }
 
 #[test]
 fn a_driven_upward_node_is_the_same_bits_whatever_the_blocks_are_cut_at() {
-    driven_is_the_same_at_every_cut(own::<f64>, OWN);
+    driven_is_the_same_at_every_cut(own_keyed_compressor::<f64>, OWN);
     driven_is_the_same_at_every_cut(
         || Instance::new(expander::<f32>(Key::SideChain).0),
         SIDE_CHAIN,
@@ -433,7 +440,7 @@ fn a_driven_upward_compressor_is_skipped_once_it_is_at_rest_again() {
     // The curve lifts silence, so the node reports by the runner's exact rest, after calls whose
     // offsets moved its controls.
     let script = driven_between_silences(OWN, 150);
-    assert!(skipping_equals_running(own::<f64>, OWN, &script) > 0);
+    assert!(skipping_equals_running(own_keyed_compressor::<f64>, OWN, &script) > 0);
 }
 
 #[test]

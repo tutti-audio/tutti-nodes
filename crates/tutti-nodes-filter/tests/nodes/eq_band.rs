@@ -4,8 +4,8 @@
 //! its decibels at the frequency; a high shelf has 1 at DC and half the decibels at the frequency.
 
 use crate::common::{
-    Checks, RATE, assert_near, at_rest, every_check_at_both_widths, gain_at,
-    idle_reports_are_honest, widths_agree,
+    Checks, RATE, assert_near, assert_widths_agree, at_rest, every_check_at_both_widths, gain_at,
+    idle_reports_are_honest,
 };
 use std::f64::consts::PI;
 use tutti_buffers::{ChannelMap, Float};
@@ -35,7 +35,7 @@ fn band<F: Float>(map: ChannelMap, shape: BandShape, q: f64, gain: f64) -> (EqBa
     )
 }
 
-fn mono(shape: BandShape, gain: f64) -> EqBand<f64> {
+fn mono_eq_band(shape: BandShape, gain: f64) -> EqBand<f64> {
     band(
         ChannelMap::MONO,
         shape,
@@ -116,7 +116,7 @@ fn the_idle_reports_are_honest_for_every_shape() {
 #[test]
 fn f32_and_f64_agree_to_a_few_units_in_the_last_place_for_every_shape() {
     for shape in SHAPES {
-        widths_agree(
+        assert_widths_agree(
             || moving::<f32>(ChannelMap::STEREO, shape),
             || moving::<f64>(ChannelMap::STEREO, shape),
             SHAPE,
@@ -129,13 +129,13 @@ fn f32_and_f64_agree_to_a_few_units_in_the_last_place_for_every_shape() {
 fn a_peak_has_its_gain_at_the_frequency_and_gain_one_at_dc() {
     for gain in [-12.0, 6.0, 12.0] {
         assert_near(
-            gain_at(mono(BandShape::Peak, gain), SHAPE, 1_000.0, &[]),
+            gain_at(mono_eq_band(BandShape::Peak, gain), SHAPE, 1_000.0, &[]),
             amplitude_of(gain),
             1e-6,
             &format!("gain at the frequency at {gain} dB"),
         );
         assert_near(
-            at_rest(mono(BandShape::Peak, gain), SHAPE),
+            at_rest(mono_eq_band(BandShape::Peak, gain), SHAPE),
             1.0,
             1e-9,
             "gain at DC",
@@ -147,7 +147,7 @@ fn a_peak_has_its_gain_at_the_frequency_and_gain_one_at_dc() {
 fn a_gain_of_zero_decibels_is_the_identity_for_every_shape() {
     for shape in SHAPES {
         assert_near(
-            gain_at(mono(shape, 0.0), SHAPE, 1_000.0, &[]),
+            gain_at(mono_eq_band(shape, 0.0), SHAPE, 1_000.0, &[]),
             1.0,
             1e-9,
             &format!("{shape:?}"),
@@ -158,13 +158,13 @@ fn a_gain_of_zero_decibels_is_the_identity_for_every_shape() {
 #[test]
 fn a_low_shelf_has_its_gain_at_dc_and_half_the_decibels_at_the_frequency() {
     assert_near(
-        at_rest(mono(BandShape::LowShelf, 12.0), SHAPE),
+        at_rest(mono_eq_band(BandShape::LowShelf, 12.0), SHAPE),
         amplitude_of(12.0),
         1e-9,
         "gain at DC",
     );
     assert_near(
-        gain_at(mono(BandShape::LowShelf, 12.0), SHAPE, 1_000.0, &[]),
+        gain_at(mono_eq_band(BandShape::LowShelf, 12.0), SHAPE, 1_000.0, &[]),
         amplitude_of(6.0),
         1e-6,
         "gain at the frequency",
@@ -174,13 +174,18 @@ fn a_low_shelf_has_its_gain_at_dc_and_half_the_decibels_at_the_frequency() {
 #[test]
 fn a_high_shelf_has_gain_one_at_dc_and_half_the_decibels_at_the_frequency() {
     assert_near(
-        at_rest(mono(BandShape::HighShelf, 12.0), SHAPE),
+        at_rest(mono_eq_band(BandShape::HighShelf, 12.0), SHAPE),
         1.0,
         1e-9,
         "gain at DC",
     );
     assert_near(
-        gain_at(mono(BandShape::HighShelf, 12.0), SHAPE, 1_000.0, &[]),
+        gain_at(
+            mono_eq_band(BandShape::HighShelf, 12.0),
+            SHAPE,
+            1_000.0,
+            &[],
+        ),
         amplitude_of(6.0),
         1e-6,
         "gain at the frequency",
@@ -191,7 +196,7 @@ fn a_high_shelf_has_gain_one_at_dc_and_half_the_decibels_at_the_frequency() {
 fn a_gain_control_input_adds_its_decibels_to_the_cell() {
     assert_near(
         gain_at(
-            mono(BandShape::Peak, 6.0),
+            mono_eq_band(BandShape::Peak, 6.0),
             SHAPE,
             1_000.0,
             &[(2, Source::Constant(6.0))],
@@ -206,7 +211,7 @@ fn a_gain_control_input_adds_its_decibels_to_the_cell() {
 fn a_frequency_control_input_of_one_octave_puts_the_peak_at_twice_the_frequency() {
     assert_near(
         gain_at(
-            mono(BandShape::Peak, 12.0),
+            mono_eq_band(BandShape::Peak, 12.0),
             SHAPE,
             2_000.0,
             &[(0, Source::Constant(1.0))],

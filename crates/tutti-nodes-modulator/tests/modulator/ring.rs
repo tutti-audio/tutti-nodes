@@ -38,11 +38,11 @@ fn two_sines_give_the_sum_and_the_difference_frequencies_at_half_the_amplitude()
         SHAPE,
         &script(20, 480, Source::Sine(1_000.0 / 48_000.0), Source::Silence),
     );
-    let at = |hz: f64| tone(&out, hz / 48_000.0, 4_800, 4_800).0;
-    assert_near(at(2_000.0), 0.5, 1e-9, "the difference frequency");
-    assert_near(at(4_000.0), 0.5, 1e-9, "the sum frequency");
-    assert_near(at(1_000.0), 0.0, 1e-9, "the input");
-    assert_near(at(3_000.0), 0.0, 1e-9, "the carrier");
+    let amplitude_of = |hz: f64| tone(&out, hz / 48_000.0, 4_800, 4_800).0;
+    assert_near(amplitude_of(2_000.0), 0.5, 1e-9, "the difference frequency");
+    assert_near(amplitude_of(4_000.0), 0.5, 1e-9, "the sum frequency");
+    assert_near(amplitude_of(1_000.0), 0.0, 1e-9, "the input");
+    assert_near(amplitude_of(3_000.0), 0.0, 1e-9, "the carrier");
 }
 
 #[test]

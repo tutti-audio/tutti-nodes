@@ -15,7 +15,7 @@ fn crusher(bits: f64, hold: f64) -> Instance<f64> {
 }
 
 /// `x` through a quantizer of `q` levels a unit, ties to even, kept in -1..=1.
-fn level(x: f64, q: f64) -> f64 {
+fn quantized(x: f64, q: f64) -> f64 {
     ((x * q).round_ties_even() / q).clamp(-1.0, 1.0)
 }
 
@@ -78,7 +78,7 @@ fn each_captured_value_is_held_for_the_hold_rounded_to_a_whole_number_of_frames(
         );
         for (n, &y) in out.iter().enumerate() {
             let captured = (n / frames * frames) as f64;
-            let want = level((std::f64::consts::TAU * captured / 23.0).sin(), 128.0);
+            let want = quantized((std::f64::consts::TAU * captured / 23.0).sin(), 128.0);
             assert_eq!(y, want, "hold {hold}, frame {n}");
         }
     }
@@ -93,7 +93,7 @@ fn the_control_inputs_add_bits_and_double_the_hold_by_octaves() {
     let out = samples(crusher(3.0, 1.0), Kind::Crusher, &[step; 4]);
     for (n, &y) in out.iter().enumerate() {
         let captured = (n / 4 * 4) as f64;
-        let want = level((std::f64::consts::TAU * captured / 23.0).sin(), 8.0);
+        let want = quantized((std::f64::consts::TAU * captured / 23.0).sin(), 8.0);
         assert_eq!(y, want, "frame {n}");
     }
 }

@@ -37,7 +37,7 @@ fn filter() -> (Instance<f64>, SvfControls) {
     (Instance::new(node), controls)
 }
 
-fn put<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) -> CellWrite {
+fn cell_write<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) -> CellWrite {
     CellWrite::new(name, move || cell.store(value))
 }
 
@@ -66,9 +66,9 @@ fn every_cell_of_the_svf_wakes_it() {
                 response,
             } = controls;
             let writes = vec![
-                put("cutoff", cutoff, Hz::new(6_000.0)),
-                put("resonance", resonance, Q::new(4.0).unwrap()),
-                put("response", response, Response::HighPass),
+                cell_write("cutoff", cutoff, Hz::new(6_000.0)),
+                cell_write("resonance", resonance, Q::new(4.0).unwrap()),
+                cell_write("response", response, Response::HighPass),
             ];
             (node, writes)
         },

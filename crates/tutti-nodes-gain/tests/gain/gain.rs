@@ -198,12 +198,12 @@ fn a_cell_below_the_lowest_gain_reads_as_silence_and_one_above_the_highest_reads
     assert_near(high[150], 1_000.0, 1e-9, "+60 dB");
 }
 
-/// A mono f64 gain whose cell moves to `db` before block `at` of a script of constant 1.0 in blocks
+/// A mono f64 gain whose cell moves to `db` before block `block_index` of a script of constant 1.0 in blocks
 /// of `block` frames, heard as one sequence.
-fn moved_at_block(at: usize, block: usize, db: f64, blocks: usize) -> Vec<f64> {
+fn moved_at_block(block_index: usize, block: usize, db: f64, blocks: usize) -> Vec<f64> {
     let (node, controls) = gain::<f64>(0.0);
     let instance = Instance::new(node).with_tweak(move |index| {
-        if index == at {
+        if index == block_index {
             controls.gain.store(Db::new(db));
         }
     });

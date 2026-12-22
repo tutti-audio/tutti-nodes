@@ -37,13 +37,13 @@ fn design(max: f64) -> DistanceDesign {
     }
 }
 
-/// A distance of `design` over `map` at `at` metres and its cell.
+/// A distance of `design` over `map` at `metres_away` metres and its cell.
 fn distance<F: Float>(
     map: ChannelMap,
     design: DistanceDesign,
-    at: f64,
+    metres_away: f64,
 ) -> (Distance<F>, DistanceControls) {
-    Distance::new(map, design, metres(at))
+    Distance::new(map, design, metres(metres_away))
 }
 
 /// A distance with air whose cell moves to a new distance before every block.
@@ -125,9 +125,9 @@ fn the_ports_are_the_signal_then_the_distance_input_then_the_output() {
     assert_eq!(declaration.latency().get().get(), 0);
 }
 
-/// An f64 mono distance with `design` at `at` metres over `blocks` blocks of 256 frames of `signal`.
-fn mono(design: DistanceDesign, at: f64, signal: Source, blocks: usize) -> Vec<f64> {
-    let (node, _) = distance::<f64>(ChannelMap::MONO, design, at);
+/// An f64 mono distance with `design` at `metres_away` metres over `blocks` blocks of 256 frames of `signal`.
+fn mono(design: DistanceDesign, metres_away: f64, signal: Source, blocks: usize) -> Vec<f64> {
+    let (node, _) = distance::<f64>(ChannelMap::MONO, design, metres_away);
     played(
         Instance::new(node),
         SHAPE,
@@ -190,11 +190,11 @@ fn one_pole_gain(fc: f64, f: f64) -> f64 {
     (1.0 - a) / (1.0 - 2.0 * a * w.cos() + a * a).sqrt()
 }
 
-/// The amplitude of a sine of 3 kHz (1/16 cycle per frame) after a distance of `at` metres under
+/// The amplitude of a sine of 3 kHz (1/16 cycle per frame) after a distance of `metres_away` metres under
 /// `design`, measured over the last 1,600 frames of 40 blocks.
-fn sine_at(design: DistanceDesign, at: f64) -> f64 {
+fn sine_at(design: DistanceDesign, metres_away: f64) -> f64 {
     amplitude(
-        &mono(design, at, Source::Sine(1.0 / 16.0), 40),
+        &mono(design, metres_away, Source::Sine(1.0 / 16.0), 40),
         1.0 / 16.0,
         1_600,
     )
@@ -277,12 +277,16 @@ fn a_receding_source_plays_flat_by_the_speed_over_the_speed_of_sound() {
     // Frames 6,000 to 18,000 are in the middle of the move; 12,000 frames of 1 kHz are 250 cycles.
     let heard = 1_000.0 * (1.0 - 20.0 / 343.0);
     let window = &out[6_000..18_000];
-    let at = |f: f64| amplitude(window, f / RATE, 12_000);
-    assert!(at(heard) > 0.95, "no tone at {heard} Hz: {}", at(heard));
+    let amplitude_of = |f: f64| amplitude(window, f / RATE, 12_000);
     assert!(
-        at(1_000.0) < 0.5,
+        amplitude_of(heard) > 0.95,
+        "no tone at {heard} Hz: {}",
+        amplitude_of(heard)
+    );
+    assert!(
+        amplitude_of(1_000.0) < 0.5,
         "the tone stayed at 1 kHz: {}",
-        at(1_000.0)
+        amplitude_of(1_000.0)
     );
 }
 

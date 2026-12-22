@@ -26,21 +26,21 @@ const NEAR: [f64; 8] = [1.0, 0.5, -0.25, 0.0, 0.125, 0.0, 0.0, -0.0625];
 /// The response of the other ears.
 const FAR: [f64; 8] = [0.5, 0.0, 0.25, 0.125, 0.0, 0.0, 0.0625, 0.0];
 
-fn at(azimuth: f64) -> Direction {
+fn direction(azimuth: f64) -> Direction {
     Direction::new(Azimuth::new(azimuth), Elevation::default())
 }
 
 /// A set of two measurements, at 60 and -60 degrees, for the rate of the tests.
-pub(crate) fn set<F: Float + FftFloat>() -> Arc<HrtfSet<F>> {
+pub(crate) fn measurement_set<F: Float + FftFloat>() -> Arc<HrtfSet<F>> {
     let rate = SampleRate::HZ_48000;
     let measurements = [
         HrtfMeasurement {
-            direction: at(60.0),
+            direction: direction(60.0),
             left: &NEAR,
             right: &FAR,
         },
         HrtfMeasurement {
-            direction: at(-60.0),
+            direction: direction(-60.0),
             left: &FAR,
             right: &NEAR,
         },
@@ -48,9 +48,9 @@ pub(crate) fn set<F: Float + FftFloat>() -> Arc<HrtfSet<F>> {
     Arc::new(HrtfSet::new(&measurements, rate, rate, Samples::new(8)).unwrap())
 }
 
-/// The set of [`set`] with responses of `taps` taps in partitions of 64 frames: each a decaying
+/// The set of [`measurement_set`] with responses of `taps` taps in partitions of 64 frames: each a decaying
 /// pseudo-random sequence from a fixed seed.
-pub(crate) fn long_set<F: Float + FftFloat>(taps: usize) -> Arc<HrtfSet<F>> {
+pub(crate) fn long_measurement_set<F: Float + FftFloat>(taps: usize) -> Arc<HrtfSet<F>> {
     let mut state = 0x2545_f491_4f6c_dd1d_u64;
     let mut response = || -> Vec<f64> {
         (0..taps)
@@ -67,12 +67,12 @@ pub(crate) fn long_set<F: Float + FftFloat>(taps: usize) -> Arc<HrtfSet<F>> {
     let rate = SampleRate::HZ_48000;
     let measurements = [
         HrtfMeasurement {
-            direction: at(60.0),
+            direction: direction(60.0),
             left: &near,
             right: &far,
         },
         HrtfMeasurement {
-            direction: at(-60.0),
+            direction: direction(-60.0),
             left: &far,
             right: &near,
         },
@@ -81,11 +81,11 @@ pub(crate) fn long_set<F: Float + FftFloat>(taps: usize) -> Arc<HrtfSet<F>> {
 }
 
 fn hrtf<F: Float + FftFloat>(azimuth: f64) -> (Hrtf<F>, HrtfControls) {
-    Hrtf::new(set::<F>(), at(azimuth))
+    Hrtf::new(measurement_set::<F>(), direction(azimuth))
 }
 
 fn node_of(taps: usize) -> Hrtf<f64> {
-    Hrtf::new(long_set::<f64>(taps), at(30.0)).0
+    Hrtf::new(long_measurement_set::<f64>(taps), direction(30.0)).0
 }
 
 /// A renderer whose bearing cell moves to a new direction before every block.
@@ -181,10 +181,13 @@ fn a_source_between_two_measurements_is_the_blend_of_their_responses_by_the_tang
     // With `t = tan(bearing) / tan(60 degrees)` the weights are `(1 + t) / 2` and `(1 - t) / 2`.
     for bearing in [0.0f64, 10.0, -20.0, 45.0] {
         let t = bearing.to_radians().tan() / 60.0f64.to_radians().tan();
-        let (w30, w_30) = ((1.0 + t) / 2.0, (1.0 - t) / 2.0);
+        let (weight_plus_30, weight_minus_30) = ((1.0 + t) / 2.0, (1.0 - t) / 2.0);
         let (left, right) = ears(bearing);
         let blend = |a: &[f64; 8], b: &[f64; 8]| -> Vec<f64> {
-            a.iter().zip(b).map(|(a, b)| w30 * a + w_30 * b).collect()
+            a.iter()
+                .zip(b)
+                .map(|(a, b)| weight_plus_30 * a + weight_minus_30 * b)
+                .collect()
         };
         assert_all_near(&left, &blend(&NEAR, &FAR), &format!("left at {bearing}"));
         assert_all_near(&right, &blend(&FAR, &NEAR), &format!("right at {bearing}"));
@@ -274,7 +277,7 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
 /// A renderer of responses of `taps` taps whose bearing cell moves every 89th block. The writes are
 /// counted in blocks, so they land on the same frames whether the node is called or skipped.
 fn moving_long(taps: usize) -> Instance<f64> {
-    let (node, controls) = Hrtf::new(long_set::<f64>(taps), at(30.0));
+    let (node, controls) = Hrtf::new(long_measurement_set::<f64>(taps), direction(30.0));
     Instance::new(node).with_tweak(move |block| {
         controls.azimuth.store(Azimuth::new(
             [30.0, -30.0, 0.0, 12.0, -20.0][block / 89 % 5],
@@ -306,7 +309,7 @@ fn a_response_longer_than_the_partition_sounds_the_same_bits_after_a_skip_as_aft
             let skipping = rendered(Instance::new(node_of(taps)), SHAPE, &steps);
             assert!(skipping.skipped > 0, "{taps} taps, blocks of {block}");
             let called = played(Instance::new(node_of(taps)), SHAPE, &steps);
-            let at = |index: usize| format!("{taps} taps, blocks of {block}, block {index}");
+            let direction = |index: usize| format!("{taps} taps, blocks of {block}, block {index}");
             for (index, (step, (got, want))) in steps
                 .iter()
                 .zip(skipping.blocks.iter().zip(called.chunks(2 * block)))
@@ -316,10 +319,10 @@ fn a_response_longer_than_the_partition_sounds_the_same_bits_after_a_skip_as_aft
                     // Past the tail a convolver that runs the silence writes the rounding of its
                     // transforms where a cleared one writes zero.
                     for (&got, &want) in got.iter().zip(want) {
-                        assert_near(got, want, 1e-15, &at(index));
+                        assert_near(got, want, 1e-15, &direction(index));
                     }
                 } else {
-                    assert_same_bits(got, want, &at(index));
+                    assert_same_bits(got, want, &direction(index));
                 }
             }
         }

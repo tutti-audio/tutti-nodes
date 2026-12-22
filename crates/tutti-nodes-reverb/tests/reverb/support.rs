@@ -155,8 +155,9 @@ pub(crate) fn schroeder_t60(response: &[f64]) -> f64 {
 /// The normalised correlation of two streams at lag 0.
 pub(crate) fn correlation(a: &[f64], b: &[f64]) -> f64 {
     let dot: f64 = a.iter().zip(b).map(|(x, y)| x * y).sum();
-    let (ea, eb): (f64, f64) = (a.iter().map(|x| x * x).sum(), b.iter().map(|y| y * y).sum());
-    dot / (ea * eb).sqrt()
+    let (energy_a, energy_b): (f64, f64) =
+        (a.iter().map(|x| x * x).sum(), b.iter().map(|y| y * y).sum());
+    dot / (energy_a * energy_b).sqrt()
 }
 
 /// What every reverb with a `frozen` setting does with it. `make(at)` builds the node at its
@@ -178,7 +179,7 @@ pub(crate) mod freeze {
     fn rendered(
         make: &impl Fn(Option<u64>) -> Instance<f64>,
         shape: Shape,
-        at: Option<u64>,
+        written_at: Option<u64>,
         channels: usize,
     ) -> Vec<Vec<f64>> {
         let mut script = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); 50];
@@ -186,25 +187,25 @@ pub(crate) mod freeze {
             Step::new(BLOCK, Source::Silence, Source::Silence);
             3_000
         ]);
-        let out = played(make(at), shape, &script);
-        planes(&out, script.len(), at, channels)
+        let out = played(make(written_at), shape, &script);
+        planes(&out, script.len(), written_at, channels)
     }
 
     /// The channels of `out`, which holds `blocks` blocks of `BLOCK` frames of `channels` planes
-    /// each, the block that `cut` falls inside played as two runs.
+    /// each, the block that `cut` falls inside played as two pieces.
     fn planes(out: &[f64], blocks: usize, cut: Option<u64>, channels: usize) -> Vec<Vec<f64>> {
         let mut planes = vec![Vec::new(); channels];
         let mut at = 0;
         for block in 0..blocks {
             let start = (block * BLOCK) as u64;
-            let runs = match cut {
+            let pieces = match cut {
                 Some(frame) if frame > start && frame < start + BLOCK as u64 => {
                     let head = (frame - start) as usize;
                     vec![head, BLOCK - head]
                 }
                 _ => vec![BLOCK],
             };
-            for frames in runs {
+            for frames in pieces {
                 for plane in &mut planes {
                     plane.extend_from_slice(&out[at..at + frames]);
                     at += frames;

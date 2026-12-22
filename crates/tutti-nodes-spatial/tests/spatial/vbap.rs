@@ -18,22 +18,22 @@ const SHAPE: Shape = Shape {
     controls: 2,
 };
 
-fn at(azimuth: f64, elevation: f64) -> Direction {
+fn direction(azimuth: f64, elevation: f64) -> Direction {
     Direction::new(Azimuth::new(azimuth), Elevation::new(elevation).unwrap())
 }
 
 /// Speakers at plus and minus 30 degrees.
 fn stereo() -> SpeakerLayout {
-    SpeakerLayout::new(&[at(30.0, 0.0), at(-30.0, 0.0)]).unwrap()
+    SpeakerLayout::new(&[direction(30.0, 0.0), direction(-30.0, 0.0)]).unwrap()
 }
 
 /// Speakers at 45, 135, -135 and -45 degrees.
 fn quad() -> SpeakerLayout {
     SpeakerLayout::new(&[
-        at(45.0, 0.0),
-        at(135.0, 0.0),
-        at(-135.0, 0.0),
-        at(-45.0, 0.0),
+        direction(45.0, 0.0),
+        direction(135.0, 0.0),
+        direction(-135.0, 0.0),
+        direction(-45.0, 0.0),
     ])
     .unwrap()
 }
@@ -41,12 +41,12 @@ fn quad() -> SpeakerLayout {
 /// Speakers on the six half axes: front, left, back, right, up, down.
 fn octahedron() -> SpeakerLayout {
     SpeakerLayout::new(&[
-        at(0.0, 0.0),
-        at(90.0, 0.0),
-        at(180.0, 0.0),
-        at(-90.0, 0.0),
-        at(0.0, 90.0),
-        at(0.0, -90.0),
+        direction(0.0, 0.0),
+        direction(90.0, 0.0),
+        direction(180.0, 0.0),
+        direction(-90.0, 0.0),
+        direction(0.0, 90.0),
+        direction(0.0, -90.0),
     ])
     .unwrap()
 }
@@ -60,7 +60,7 @@ fn panner<F: Float>(layout: SpeakerLayout, direction: Direction) -> (Vbap<F>, Vb
 
 /// A quad panner whose cells move to a new direction before every block.
 fn moving<F: Float>() -> Instance<F> {
-    let (node, controls, _) = panner::<F>(quad(), at(45.0, 0.0));
+    let (node, controls, _) = panner::<F>(quad(), direction(45.0, 0.0));
     Instance::new(node).with_tweak(move |block| {
         controls
             .azimuth
@@ -96,7 +96,7 @@ fn the_two_widths_play_the_same_stream() {
 
 #[test]
 fn the_ports_are_the_source_then_the_two_inputs_then_one_output_of_the_speaker_map() {
-    let (mut node, _, _) = panner::<f32>(quad(), at(45.0, 0.0));
+    let (mut node, _, _) = panner::<f32>(quad(), direction(45.0, 0.0));
     let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
     let inputs: Vec<_> = declaration
         .audio_inputs()
@@ -130,10 +130,10 @@ fn gains(layout: SpeakerLayout, direction: Direction) -> Vec<f64> {
 
 #[test]
 fn a_source_on_a_speaker_is_that_speaker_alone() {
-    assert_eq!(gains(stereo(), at(30.0, 0.0)), [1.0, 0.0]);
-    assert_eq!(gains(stereo(), at(-30.0, 0.0)), [0.0, 1.0]);
+    assert_eq!(gains(stereo(), direction(30.0, 0.0)), [1.0, 0.0]);
+    assert_eq!(gains(stereo(), direction(-30.0, 0.0)), [0.0, 1.0]);
     let want = [0.0, 1.0, 0.0, 0.0];
-    for (got, want) in gains(quad(), at(135.0, 0.0)).iter().zip(want) {
+    for (got, want) in gains(quad(), direction(135.0, 0.0)).iter().zip(want) {
         assert_near(*got, want, 1e-12, "quad speaker 1");
     }
 }
@@ -141,10 +141,10 @@ fn a_source_on_a_speaker_is_that_speaker_alone() {
 #[test]
 fn a_source_half_way_between_two_speakers_is_one_over_root_two_on_each() {
     let half = std::f64::consts::FRAC_1_SQRT_2;
-    let got = gains(stereo(), at(0.0, 0.0));
+    let got = gains(stereo(), direction(0.0, 0.0));
     assert_near(got[0], half, 1e-12, "front left");
     assert_near(got[1], half, 1e-12, "front right");
-    let got = gains(quad(), at(90.0, 0.0));
+    let got = gains(quad(), direction(90.0, 0.0));
     assert_near(got[0], half, 1e-12, "quad speaker 0");
     assert_near(got[1], half, 1e-12, "quad speaker 1");
     assert_eq!((got[2], got[3]), (0.0, 0.0));
@@ -157,7 +157,7 @@ fn a_source_between_a_stereo_pair_follows_the_tangent_law_at_unit_power() {
     for bearing in [-25.0f64, -10.0, 5.0, 10.0, 20.0] {
         let t = bearing.to_radians().tan() / 30.0f64.to_radians().tan();
         let norm = (2.0 * (1.0 + t * t)).sqrt();
-        let got = gains(stereo(), at(bearing, 0.0));
+        let got = gains(stereo(), direction(bearing, 0.0));
         assert_near(got[0], (1.0 + t) / norm, 1e-12, &format!("{bearing} left"));
         assert_near(got[1], (1.0 - t) / norm, 1e-12, &format!("{bearing} right"));
         assert_near(got[0] * got[0] + got[1] * got[1], 1.0, 1e-12, "power");
@@ -173,7 +173,7 @@ fn the_squares_of_the_gains_sum_to_one_wherever_the_source_sits_in_a_base() {
         (170.0, -30.0),
         (33.0, 80.0),
     ] {
-        let got = gains(octahedron(), at(azimuth, elevation));
+        let got = gains(octahedron(), direction(azimuth, elevation));
         assert_near(
             got.iter().map(|g| g * g).sum(),
             1.0,
@@ -188,7 +188,7 @@ fn the_squares_of_the_gains_sum_to_one_wherever_the_source_sits_in_a_base() {
 fn a_source_at_the_middle_of_an_octant_is_one_over_root_three_on_its_three_speakers() {
     // The direction (1, 1, 1) / sqrt(3) lies between front, left and up.
     let elevation = (1.0f64 / 2.0f64.sqrt()).atan().to_degrees();
-    let got = gains(octahedron(), at(45.0, elevation));
+    let got = gains(octahedron(), direction(45.0, elevation));
     let third = 1.0 / 3.0f64.sqrt();
     for c in [0, 1, 4] {
         assert_near(got[c], third, 1e-12, &format!("speaker {c}"));
@@ -200,8 +200,8 @@ fn a_source_at_the_middle_of_an_octant_is_one_over_root_three_on_its_three_speak
 
 #[test]
 fn a_bearing_a_turn_away_is_the_same_direction_wrapped() {
-    let wrapped = gains(quad(), at(90.0 - 360.0, 0.0));
-    let plain = gains(quad(), at(90.0, 0.0));
+    let wrapped = gains(quad(), direction(90.0 - 360.0, 0.0));
+    let plain = gains(quad(), direction(90.0, 0.0));
     for (a, b) in wrapped.iter().zip(&plain) {
         assert_near(*a, *b, 1e-12, "wrapped");
     }
@@ -210,7 +210,7 @@ fn a_bearing_a_turn_away_is_the_same_direction_wrapped() {
 /// A stereo panner at the front whose bearing cell moves to `azimuth` before block 1 of constant 1
 /// in blocks of 32 frames, heard as the left and right streams.
 fn moved_to(azimuth: f64) -> (Vec<f64>, Vec<f64>) {
-    let (node, controls, _) = panner::<f64>(stereo(), at(0.0, 0.0));
+    let (node, controls, _) = panner::<f64>(stereo(), direction(0.0, 0.0));
     let instance = Instance::new(node).with_tweak(move |index| {
         if index == 1 {
             controls.azimuth.store(Azimuth::new(azimuth));
@@ -271,7 +271,7 @@ fn a_direction_nearer_the_second_speaker_is_panned_to_it() {
 #[test]
 fn a_control_input_adds_degrees_to_the_bearing() {
     // The cell at 0 and the bearing input at +30: the source is on the left speaker.
-    let (node, _, _) = panner::<f64>(stereo(), at(0.0, 0.0));
+    let (node, _, _) = panner::<f64>(stereo(), direction(0.0, 0.0));
     let steps = script(4, 64, Source::Constant(1.0), Source::Silence);
     let steps: Vec<_> = steps
         .into_iter()
@@ -287,7 +287,7 @@ fn a_control_input_adds_degrees_to_the_bearing() {
 #[test]
 fn a_control_input_adds_degrees_to_the_height() {
     // Up 90 degrees from the front of an octahedron is the top speaker alone.
-    let (node, _, _) = panner::<f64>(octahedron(), at(0.0, 0.0));
+    let (node, _, _) = panner::<f64>(octahedron(), direction(0.0, 0.0));
     let steps = script(4, 64, Source::Constant(1.0), Source::Silence);
     let steps: Vec<_> = steps
         .into_iter()
@@ -308,7 +308,7 @@ fn a_control_input_adds_degrees_to_the_height() {
 #[test]
 fn a_nan_or_infinite_control_input_moves_nothing() {
     let cell = |control| {
-        let (node, _, _) = panner::<f64>(quad(), at(100.0, 10.0));
+        let (node, _, _) = panner::<f64>(quad(), direction(100.0, 10.0));
         played(
             Instance::new(node),
             SHAPE,
@@ -323,13 +323,13 @@ fn a_nan_or_infinite_control_input_moves_nothing() {
 
 #[test]
 fn a_map_of_another_width_than_the_layout_is_refused_where_the_node_is_built() {
-    let count = Vbap::<f32>::new(quad(), ChannelMap::STEREO, at(45.0, 0.0)).unwrap_err();
+    let count = Vbap::<f32>::new(quad(), ChannelMap::STEREO, direction(45.0, 0.0)).unwrap_err();
     assert_eq!((count.speakers, count.channels.count()), (4, 2));
 }
 
 #[test]
 fn a_starting_direction_no_base_contains_starts_on_the_nearest_speaker() {
-    let (node, _, _) = panner::<f64>(stereo(), at(150.0, 0.0));
+    let (node, _, _) = panner::<f64>(stereo(), direction(150.0, 0.0));
     let out = played(
         Instance::new(node),
         SHAPE,
@@ -342,7 +342,7 @@ fn a_starting_direction_no_base_contains_starts_on_the_nearest_speaker() {
 /// [`moving`] with a write in every 16th block only: a write wakes the node in its block, so most
 /// of each silence is skipped, with writes landing in the skips.
 fn moving_sparsely<F: Float>() -> Instance<F> {
-    let (node, controls, _) = panner::<F>(quad(), at(45.0, 0.0));
+    let (node, controls, _) = panner::<F>(quad(), direction(45.0, 0.0));
     Instance::new(node).with_tweak(move |block| {
         if block % 16 == 0 {
             let value = [45.0, 135.0, 90.0, -170.0, 0.0][block / 16 % 5];
@@ -364,12 +364,12 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
 
 #[test]
 fn a_panner_reports_idle_after_the_first_silent_block_and_not_while_it_sounds() {
-    let (node, _, _) = panner::<f64>(quad(), at(45.0, 0.0));
+    let (node, _, _) = panner::<f64>(quad(), direction(45.0, 0.0));
     let mut steps = script(2, 64, Source::Noise(0.5), Source::Silence);
     steps.extend(script(10, 64, Source::Silence, Source::Silence));
     let seen = rendered(Instance::new(node), SHAPE, &steps);
     assert_eq!((seen.reported, seen.skipped), (1, 9));
-    let (node, _, _) = panner::<f64>(quad(), at(45.0, 0.0));
+    let (node, _, _) = panner::<f64>(quad(), direction(45.0, 0.0));
     let seen = rendered(
         Instance::new(node),
         SHAPE,
@@ -383,7 +383,7 @@ fn a_woken_panner_reports_idle_before_its_gains_have_arrived() {
     // Blocks of 8 frames. The cell is written before block 2 (frame 16, a grid point), so the ramp
     // of 16 frames has 8 left when block 2 reports over a silent signal, and blocks 3 to 9 are
     // skipped, the ramp moved on over them when the node is next called.
-    let (node, controls, _) = panner::<f64>(quad(), at(45.0, 0.0));
+    let (node, controls, _) = panner::<f64>(quad(), direction(45.0, 0.0));
     let mut steps = script(2, 8, Source::Noise(0.5), Source::Silence);
     steps.extend(script(8, 8, Source::Silence, Source::Silence));
     let instance = Instance::new(node).with_tweak(move |block| {

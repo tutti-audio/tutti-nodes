@@ -24,9 +24,9 @@ fn position(x: f64) -> Normalized {
     Normalized::new(x).unwrap()
 }
 
-/// A mono crossfade under `law` at `at` and its cell.
-fn crossfade<F: Float>(law: FadeLaw, at: f64) -> (Crossfade<F>, CrossfadeControls) {
-    Crossfade::new(ChannelMap::MONO, law, position(at))
+/// A mono crossfade under `law` at `fade_position` and its cell.
+fn crossfade<F: Float>(law: FadeLaw, fade_position: f64) -> (Crossfade<F>, CrossfadeControls) {
+    Crossfade::new(ChannelMap::MONO, law, position(fade_position))
 }
 
 /// A crossfade whose position moves before every block over the whole of 0 to 1, so a check also
@@ -116,9 +116,9 @@ fn the_ports_are_the_two_signals_then_the_position_input_then_the_output() {
     assert_eq!(outputs, [ChannelMap::STEREO]);
 }
 
-/// The steady output of a mono f64 crossfade at `at` over constants `first` and `second`.
-fn blend(law: FadeLaw, at: f64, first: f64, second: f64) -> f64 {
-    let (node, _) = crossfade::<f64>(law, at);
+/// The steady output of a mono f64 crossfade at `fade_position` over constants `first` and `second`.
+fn steady_blend(law: FadeLaw, fade_position: f64, first: f64, second: f64) -> f64 {
+    let (node, _) = crossfade::<f64>(law, fade_position);
     let step = Step::new(64, Source::Constant(first), Source::Silence)
         .with_signal(1, Source::Constant(second));
     let heard = samples(Instance::new(node), SHAPE, &vec![step; 3]);
@@ -132,15 +132,15 @@ fn blend(law: FadeLaw, at: f64, first: f64, second: f64) -> f64 {
 #[test]
 fn position_0_is_the_first_signal_and_position_1_the_second_for_each_law() {
     for law in LAWS {
-        assert_eq!(blend(law, 0.0, 0.3, 0.7), 0.3, "{law:?}");
-        assert_eq!(blend(law, 1.0, 0.3, 0.7), 0.7, "{law:?}");
+        assert_eq!(steady_blend(law, 0.0, 0.3, 0.7), 0.3, "{law:?}");
+        assert_eq!(steady_blend(law, 1.0, 0.3, 0.7), 0.7, "{law:?}");
     }
 }
 
 #[test]
 fn the_equal_power_law_is_3_db_down_on_each_signal_at_the_middle() {
     for (first, second) in [(1.0, 0.0), (0.0, 1.0)] {
-        let gain = blend(FadeLaw::EqualPower, 0.5, first, second);
+        let gain = steady_blend(FadeLaw::EqualPower, 0.5, first, second);
         assert_near(
             gain,
             std::f64::consts::FRAC_1_SQRT_2,
@@ -160,7 +160,7 @@ fn the_equal_power_law_is_3_db_down_on_each_signal_at_the_middle() {
 fn the_equal_amplitude_law_is_half_of_each_signal_at_the_middle() {
     for (first, second) in [(1.0, 0.0), (0.0, 1.0)] {
         assert_near(
-            blend(FadeLaw::EqualAmplitude, 0.5, first, second),
+            steady_blend(FadeLaw::EqualAmplitude, 0.5, first, second),
             0.5,
             1e-15,
             "the gain at the middle",
@@ -171,7 +171,12 @@ fn the_equal_amplitude_law_is_half_of_each_signal_at_the_middle() {
 #[test]
 fn the_gains_sum_to_one_under_equal_amplitude_and_their_squares_under_equal_power() {
     for at in [0.0, 0.125, 0.3, 0.5, 0.75, 0.9, 1.0] {
-        let sum = |law| (blend(law, at, 1.0, 0.0), blend(law, at, 0.0, 1.0));
+        let sum = |law| {
+            (
+                steady_blend(law, at, 1.0, 0.0),
+                steady_blend(law, at, 0.0, 1.0),
+            )
+        };
         let (out, incoming) = sum(FadeLaw::EqualAmplitude);
         assert_near(out + incoming, 1.0, 1e-12, &format!("the sum at {at}"));
         let (out, incoming) = sum(FadeLaw::EqualPower);
@@ -190,13 +195,13 @@ fn the_equal_amplitude_gains_follow_the_smootherstep_of_the_position() {
     let s = smootherstep(0.25);
     assert_near(s, 0.103_515_625, 1e-15, "the oracle");
     assert_near(
-        blend(FadeLaw::EqualAmplitude, 0.25, 1.0, 0.0),
+        steady_blend(FadeLaw::EqualAmplitude, 0.25, 1.0, 0.0),
         1.0 - s,
         1e-12,
         "first signal",
     );
     assert_near(
-        blend(FadeLaw::EqualAmplitude, 0.25, 0.0, 1.0),
+        steady_blend(FadeLaw::EqualAmplitude, 0.25, 0.0, 1.0),
         s,
         1e-12,
         "second signal",
@@ -213,7 +218,7 @@ fn a_position_between_two_1024ths_is_read_as_it_is() {
     // The smootherstep at 257.3 / 1024 and at 257 / 1024 differ by about 3e-4, far more than the
     // bound, so a position rounded to a multiple of 1/1024 would fail.
     let at = 257.3 / 1024.0;
-    let gain = blend(FadeLaw::EqualAmplitude, at, 0.0, 1.0);
+    let gain = steady_blend(FadeLaw::EqualAmplitude, at, 0.0, 1.0);
     assert_near(gain, smootherstep(at), 1e-12, "the gain");
     assert!(
         (smootherstep(at) - smootherstep(257.0 / 1024.0)).abs() > 1e-5,
@@ -226,15 +231,18 @@ fn the_ends_and_the_middle_of_each_law_are_exact() {
     // Position 0 is (1, 0) and 1 is (0, 1) with no residue of a cosine; the middle of the equal
     // amplitude law is exactly one half of each, and of the equal power law the square root of a half to the last digit.
     for law in LAWS {
-        assert_eq!(blend(law, 0.0, 1.0, 0.0), 1.0, "{law:?} first at 0");
-        assert_eq!(blend(law, 0.0, 0.0, 1.0), 0.0, "{law:?} second at 0");
-        assert_eq!(blend(law, 1.0, 1.0, 0.0), 0.0, "{law:?} first at 1");
-        assert_eq!(blend(law, 1.0, 0.0, 1.0), 1.0, "{law:?} second at 1");
+        assert_eq!(steady_blend(law, 0.0, 1.0, 0.0), 1.0, "{law:?} first at 0");
+        assert_eq!(steady_blend(law, 0.0, 0.0, 1.0), 0.0, "{law:?} second at 0");
+        assert_eq!(steady_blend(law, 1.0, 1.0, 0.0), 0.0, "{law:?} first at 1");
+        assert_eq!(steady_blend(law, 1.0, 0.0, 1.0), 1.0, "{law:?} second at 1");
     }
     for (first, second) in [(1.0, 0.0), (0.0, 1.0)] {
-        assert_eq!(blend(FadeLaw::EqualAmplitude, 0.5, first, second), 0.5);
+        assert_eq!(
+            steady_blend(FadeLaw::EqualAmplitude, 0.5, first, second),
+            0.5
+        );
         assert_near(
-            blend(FadeLaw::EqualPower, 0.5, first, second),
+            steady_blend(FadeLaw::EqualPower, 0.5, first, second),
             std::f64::consts::FRAC_1_SQRT_2,
             2e-16,
             "the equal power middle",
@@ -242,13 +250,13 @@ fn the_ends_and_the_middle_of_each_law_are_exact() {
     }
 }
 
-/// A mono f64 crossfade at 0 under `law` whose cell moves to `to` before block 1 of blocks of
+/// A mono f64 crossfade at 0 under `law` whose cell moves to `fade_position` before block 1 of blocks of
 /// `block` frames over a constant 1.0 on the first input, heard as one sequence.
-fn written_before_block_1(law: FadeLaw, to: f64, block: usize) -> Vec<f64> {
+fn written_before_block_1(law: FadeLaw, fade_position: f64, block: usize) -> Vec<f64> {
     let (node, controls) = crossfade::<f64>(law, 0.0);
     let instance = Instance::new(node).with_tweak(move |index| {
         if index == 1 {
-            controls.position.store(position(to));
+            controls.position.store(position(fade_position));
         }
     });
     let step =

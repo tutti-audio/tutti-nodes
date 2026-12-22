@@ -2,9 +2,10 @@
 //! inputs and the idle rule.
 
 use crate::support::{
-    BLOCK, acts_from, amplitude, assert_near, blocks, db, driven_is_the_same_at_every_cut,
-    every_check, honest, idle_of, idle_script, input_is_the_moved_cell, played_unwired,
-    widths_agree, written_as_the_tail_runs_out, zero_and_nan_inputs_move_nothing,
+    BLOCK, amplitude, assert_near, assert_widths_agree, blocks, driven_is_the_same_at_every_cut,
+    every_check, first_frame_acted_on, honest_idle_skips, idle_of, idle_script,
+    input_is_the_moved_cell, played_unwired, to_decibels, written_as_the_tail_runs_out,
+    zero_and_nan_inputs_move_nothing,
 };
 use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, Planes, PlanesMut};
 use tutti_dsp_dynamics::{
@@ -37,7 +38,7 @@ const KILOHERTZ: Source = Source::Sine(1_000.0 / 48_000.0);
 
 /// A mono multiband compressor of three bands split at 100 Hz and 10 kHz, every band at a ratio of
 /// 1 (no reduction), no makeup, an attack of 1 ms and a release of 10 ms, and its cells.
-fn three<F: Float>() -> (Multiband<F>, MultibandControls) {
+fn three_band<F: Float>() -> (Multiband<F>, MultibandControls) {
     let (node, controls) = Multiband::new(ChannelMap::MONO, &[Hz::new(100.0), Hz::new(10_000.0)]);
     for band in &controls.bands {
         band.ratio.store(CompressionRatio::new(1.0).unwrap());
@@ -77,7 +78,7 @@ fn the_multiband_passes_the_checks() {
 
 #[test]
 fn the_two_widths_play_the_same_stream() {
-    widths_agree(
+    assert_widths_agree(
         || moving::<f32>(ChannelMap::STEREO, &[Hz::new(200.0), Hz::new(3_000.0)]),
         || moving::<f64>(ChannelMap::STEREO, &[Hz::new(200.0), Hz::new(3_000.0)]),
         THREE,
@@ -103,7 +104,7 @@ fn bands_with_no_reduction_and_no_makeup_sum_to_an_all_pass() {
         Source::Sine(100.0 / 48_000.0),
     ] {
         let peak = steady_peak(
-            three::<f64>().0,
+            three_band::<f64>().0,
             THREE,
             Step::new(480, source, Source::Silence),
         );
@@ -115,13 +116,13 @@ fn bands_with_no_reduction_and_no_makeup_sum_to_an_all_pass() {
 fn the_low_band_compresses_a_constant_by_the_static_curve() {
     // A constant 0.5 is -6.02 dB, in the low band alone: 11.98 dB over the threshold of -18 dB, cut by
     // 8.98 dB at 4:1.
-    let (node, controls) = three::<f64>();
+    let (node, controls) = three_band::<f64>();
     controls.bands[0]
         .ratio
         .store(CompressionRatio::new(4.0).unwrap());
     let step = Step::new(480, Source::Constant(0.5), Source::Silence);
     let out = played_unwired(node, THREE, &blocks(100, step));
-    let want = 0.5 * amplitude(-(db(0.5) + 18.0) * 0.75);
+    let want = 0.5 * amplitude(-(to_decibels(0.5) + 18.0) * 0.75);
     assert_near(*out.last().unwrap(), want, 1e-9, "the low band's curve");
 }
 
@@ -136,13 +137,13 @@ fn a_makeup_moves_only_its_own_band() {
         (2, Source::Sine(0.45), gain, 0.005 * gain),
     ];
     for (band, source, want, bound) in cases {
-        let (node, controls) = three::<f64>();
+        let (node, controls) = three_band::<f64>();
         controls.bands[band].makeup.store(Db::new(6.0));
         let step = Step::new(480, source, Source::Silence);
         let peak = steady_peak(node, THREE, step);
         assert_near(peak, want, bound, &format!("the makeup of band {band}"));
         for other in (0..3).filter(|&other| other != band) {
-            let (node, controls) = three::<f64>();
+            let (node, controls) = three_band::<f64>();
             controls.bands[other].makeup.store(Db::new(6.0));
             let peak = steady_peak(node, THREE, step);
             assert_near(
@@ -159,7 +160,7 @@ fn a_makeup_moves_only_its_own_band() {
 fn a_split_input_of_plus_four_octaves_moves_the_first_split_from_100_hz_to_1600_hz() {
     // The 1 kHz sine, 0.625 of the way to 1.6 kHz, has the low band at 1 / (1 + 0.625^4) = 0.8676 and the
     // middle band at 0.1324 of it, in phase; the middle band has 6 dB of makeup.
-    let (node, controls) = three::<f64>();
+    let (node, controls) = three_band::<f64>();
     controls.bands[1].makeup.store(Db::new(6.0));
     let step = Step::new(480, KILOHERTZ, Source::Silence).with_control(0, Source::Constant(4.0));
     let peak = steady_peak(node, THREE, step);
@@ -172,14 +173,14 @@ fn a_split_input_of_plus_four_octaves_moves_the_first_split_from_100_hz_to_1600_
 fn a_threshold_input_moves_the_threshold_of_its_band_in_db() {
     // The low band's threshold of -18 dB with an input of +6 dB is -12 dB: 5.98 dB over it, cut by
     // 4.48 dB at 4:1. The input is on band 0's threshold, after the two splits.
-    let (node, controls) = three::<f64>();
+    let (node, controls) = three_band::<f64>();
     controls.bands[0]
         .ratio
         .store(CompressionRatio::new(4.0).unwrap());
     let step = Step::new(480, Source::Constant(0.5), Source::Silence)
         .with_control(2, Source::Constant(6.0));
     let out = played_unwired(node, THREE, &blocks(100, step));
-    let want = 0.5 * amplitude(-(db(0.5) + 12.0) * 0.75);
+    let want = 0.5 * amplitude(-(to_decibels(0.5) + 12.0) * 0.75);
     assert_near(*out.last().unwrap(), want, 1e-9, "a threshold of -12 dB");
 }
 
@@ -189,7 +190,7 @@ fn a_threshold_input_of_a_later_band_moves_that_band_and_no_other() {
     // peak. An input of +30 dB on that band's threshold (the eighth control) lifts the threshold over
     // the sine: the bands sum to an all-pass again.
     let compressed = |input: f64| {
-        let (node, controls) = three::<f64>();
+        let (node, controls) = three_band::<f64>();
         controls.bands[1]
             .ratio
             .store(CompressionRatio::new(8.0).unwrap());
@@ -212,8 +213,8 @@ fn a_ratio_input_of_plus_two_octaves_makes_four_to_one_of_one_to_one_on_its_band
     // 4:1.
     let step = Step::new(480, Source::Constant(0.5), Source::Silence)
         .with_control(3, Source::Constant(2.0));
-    let out = played_unwired(three::<f64>().0, THREE, &blocks(100, step));
-    let want = 0.5 * amplitude(-(db(0.5) + 18.0) * 0.75);
+    let out = played_unwired(three_band::<f64>().0, THREE, &blocks(100, step));
+    let want = 0.5 * amplitude(-(to_decibels(0.5) + 18.0) * 0.75);
     assert_near(*out.last().unwrap(), want, 1e-9, "4:1 on the low band");
 }
 
@@ -223,7 +224,7 @@ fn a_split_below_the_one_before_it_is_read_just_above_it() {
     // empty and a sine of 1 kHz is in the top band alone. With the middle band 20 dB down it
     // passes at amplitude 1; with the second split kept at 10 kHz it would be in the middle band
     // and come out at a tenth.
-    let (node, controls) = three::<f64>();
+    let (node, controls) = three_band::<f64>();
     controls.splits[1].store(Hz::new(50.0));
     controls.bands[1].makeup.store(Db::new(-20.0));
     let peak = steady_peak(node, THREE, Step::new(480, KILOHERTZ, Source::Silence));
@@ -279,7 +280,7 @@ fn the_multiband_is_skipped_once_its_crossover_and_gains_have_rung_out() {
     // The default bands compress at 4:1 with a release of 100 ms, so the gains rest after the
     // release's tail, and the crossover rings out before that. Honouring the reports gives the
     // bits of dropping them, with the splits and the ratios moved in the middle of a silence.
-    let skipped = honest(
+    let skipped = honest_idle_skips(
         || {
             let (node, controls) =
                 Multiband::<f32>::new(ChannelMap::MONO, &[Hz::new(100.0), Hz::new(10_000.0)]);
@@ -301,10 +302,10 @@ fn a_multiband_with_makeup_reports_idle_when_the_dsps_tail_has_run() {
     // figure with 24 dB of makeup is longer than the crossover's to the floor alone.
     let silent = 2_000;
     let quiet = blocks(silent, Step::new(BLOCK, Source::Silence, Source::Silence));
-    let (node, controls) = three::<f64>();
+    let (node, controls) = three_band::<f64>();
     controls.bands[1].makeup.store(Db::new(24.0));
     // One that has heard nothing is at rest, and reports in its first block.
-    let (never, makeup) = three::<f64>();
+    let (never, makeup) = three_band::<f64>();
     makeup.bands[1].makeup.store(Db::new(24.0));
     assert_eq!(idle_of(never, THREE, &quiet), (silent - 1, 1));
     let mut script = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence)];
@@ -341,25 +342,25 @@ fn a_multiband_with_makeup_reports_idle_when_the_dsps_tail_has_run() {
 
 #[test]
 fn a_multiband_never_reports_idle_while_a_signal_or_control_input_has_sound() {
-    let (node, _) = three::<f64>();
+    let (node, _) = three_band::<f64>();
     let loud = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); 2_600];
     assert_eq!(idle_of(node, THREE, &loud), (0, 0));
-    let (node, _) = three::<f64>();
+    let (node, _) = three_band::<f64>();
     let controls = vec![Step::new(BLOCK, Source::Silence, Source::Noise(0.5)); 2_600];
     assert_eq!(idle_of(node, THREE, &controls), (0, 0));
 }
 
 /// A multiband of three bands whose middle band compresses a 1 kHz sine of amplitude 1 at 8:1, and
-/// whose cells `tweak` writes at frame `at`.
+/// whose cells `tweak` writes at frame `written_at`.
 fn compressed_middle(
-    at: Option<u64>,
+    written_at: Option<u64>,
     tweak: impl Fn(&MultibandControls) + Send + 'static,
 ) -> Vec<f64> {
-    let (node, controls) = three::<f64>();
+    let (node, controls) = three_band::<f64>();
     controls.bands[1]
         .ratio
         .store(CompressionRatio::new(8.0).unwrap());
-    let instance = match at {
+    let instance = match written_at {
         Some(frame) => Instance::new(node).with_tweak_at(frame, move || tweak(&controls)),
         None => Instance::new(node),
     };
@@ -439,7 +440,7 @@ fn a_bypass_and_a_solo_written_while_the_multiband_is_skipped_are_heard_from_the
             }
         }
     };
-    let skipped = honest(make(true), THREE, &script);
+    let skipped = honest_idle_skips(make(true), THREE, &script);
     assert!(skipped > 500, "{skipped} blocks skipped");
     // Read off renders that skip the node, which it is before the writes at block 1500.
     let before = render_honouring_idle(
@@ -461,10 +462,10 @@ fn a_bypass_and_a_solo_written_while_the_multiband_is_skipped_are_heard_from_the
     assert!(first_block(true) < 1e-3, "{}", first_block(true));
 }
 
-/// The multiband of [`three`] whose low band compresses at 4:1 over -18 dB with an attack of
+/// The multiband of [`three_band`] whose low band compresses at 4:1 over -18 dB with an attack of
 /// `attack` seconds, and its cells.
 fn low_band<F: Float>(attack: f64) -> (Multiband<F>, MultibandControls) {
-    let (node, controls) = three::<F>();
+    let (node, controls) = three_band::<F>();
     controls.bands[0]
         .ratio
         .store(CompressionRatio::new(4.0).unwrap());
@@ -472,7 +473,7 @@ fn low_band<F: Float>(attack: f64) -> (Multiband<F>, MultibandControls) {
     (node, controls)
 }
 
-fn slow<F: Float>() -> Instance<F> {
+fn slow_low_band<F: Float>() -> Instance<F> {
     Instance::new(low_band::<F>(0.1).0)
 }
 
@@ -518,7 +519,7 @@ fn a_band_control_input_is_added_to_its_cell_once() {
         ),
     ];
     for (moved, script, input) in cases {
-        input_is_the_moved_cell(slow, moved, THREE, script, input);
+        input_is_the_moved_cell(slow_low_band, moved, THREE, script, input);
     }
 }
 
@@ -529,8 +530,8 @@ fn a_band_control_input_acts_at_the_frame_it_moves() {
     let script = low_then_silence(4_800, 480);
     for (control, at) in [(2, 1_001), (4, 1_001), (5, 5_101), (6, 1_001)] {
         assert_eq!(
-            acts_from(
-                slow::<f64>,
+            first_frame_acted_on(
+                slow_low_band::<f64>,
                 THREE,
                 &script,
                 control,
@@ -544,12 +545,12 @@ fn a_band_control_input_acts_at_the_frame_it_moves() {
 
 #[test]
 fn zero_and_non_finite_band_inputs_move_nothing() {
-    zero_and_nan_inputs_move_nothing(slow::<f32>, THREE, Source::Noise(0.5));
+    zero_and_nan_inputs_move_nothing(slow_low_band::<f32>, THREE, Source::Noise(0.5));
 }
 
 #[test]
 fn a_driven_multiband_is_the_same_bits_whatever_the_blocks_are_cut_at() {
-    driven_is_the_same_at_every_cut(slow::<f64>, THREE);
+    driven_is_the_same_at_every_cut(slow_low_band::<f64>, THREE);
 }
 
 #[test]
@@ -565,7 +566,7 @@ fn a_driven_multiband_is_skipped_once_it_has_rung_out_and_its_reports_are_honest
     let quiet = blocks(2_500, step(Source::Silence));
     let loud = blocks(8, driven);
     let script = [&loud[..], &quiet, &loud, &quiet, &loud].concat();
-    assert!(honest(bands_driven, THREE, &script) > 500);
+    assert!(honest_idle_skips(bands_driven, THREE, &script) > 500);
 }
 
 #[test]
@@ -575,8 +576,8 @@ fn a_split_input_acts_from_the_next_8th_frame() {
     // read.
     let script = [Step::new(2_048, Source::Noise(0.5), Source::Silence)];
     let from = |source| {
-        acts_from(
-            || Instance::new(three::<f64>().0),
+        first_frame_acted_on(
+            || Instance::new(three_band::<f64>().0),
             THREE,
             &script,
             0,
@@ -591,7 +592,7 @@ fn a_split_input_acts_from_the_next_8th_frame() {
 #[test]
 fn a_split_cell_written_on_the_grid_ramps_as_the_dsp_multiband_retargeted_there_does() {
     let script = [Step::new(512, KILOHERTZ, Source::Silence); 4];
-    let (node, controls) = three::<f64>();
+    let (node, controls) = three_band::<f64>();
     let cells = controls.clone();
     let node = Instance::new(node).with_tweak_at(1_024, move || {
         cells.splits[0].store(Hz::new(2_000.0));
@@ -663,7 +664,7 @@ fn honouring_the_reports_of_a_driven_multiband_in_blocks_of_17_frames_gives_the_
         Step::new(17, Source::Noise(0.5), Source::Noise(0.3));
         40
     ]);
-    let skipped = honest(|| Instance::new(low_band::<f32>(0.001).0), THREE, &script);
+    let skipped = honest_idle_skips(|| Instance::new(low_band::<f32>(0.001).0), THREE, &script);
     assert!(skipped > 100, "{skipped} blocks skipped");
 }
 
@@ -671,7 +672,7 @@ fn honouring_the_reports_of_a_driven_multiband_in_blocks_of_17_frames_gives_the_
 fn a_multiband_first_called_late_plays_as_one_called_from_the_start() {
     for first in [3, 1_003] {
         first_call_equals_silence_before(
-            || Instance::new(three::<f32>().0),
+            || Instance::new(three_band::<f32>().0),
             THREE,
             RenderConfig::default(),
             first,

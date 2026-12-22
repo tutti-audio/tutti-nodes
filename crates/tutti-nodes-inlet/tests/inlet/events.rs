@@ -11,7 +11,7 @@ use tutti_ump::Ump;
 use tutti_units::{Frame, Losses, Samples};
 
 /// A note-on of `note`, a message each test tells apart by its note.
-fn note(note: u32) -> Ump {
+fn note_on(note: u32) -> Ump {
     Ump::from_words(&[0x2090_0040 | (note << 8)]).unwrap()
 }
 
@@ -38,14 +38,14 @@ fn an_event_plays_at_the_offset_of_its_frame_in_the_block_that_holds_it() {
     let (mut inlet, mut writer) = EventInlet::new(16);
     let mut rig = NodeRig::<f32>::prepare(&mut inlet, config(64)).unwrap();
     for (frame, n) in [(3, 1), (3, 2), (40, 3), (64, 4), (130, 5)] {
-        writer.push(Frame::new(frame), note(n)).unwrap();
+        writer.push(Frame::new(frame), note_on(n)).unwrap();
     }
     assert_eq!(
         play(&mut rig, 0, 64),
-        [(3, note(1)), (3, note(2)), (40, note(3))]
+        [(3, note_on(1)), (3, note_on(2)), (40, note_on(3))]
     );
-    assert_eq!(play(&mut rig, 64, 64), [(0, note(4))]);
-    assert_eq!(play(&mut rig, 128, 64), [(2, note(5))]);
+    assert_eq!(play(&mut rig, 64, 64), [(0, note_on(4))]);
+    assert_eq!(play(&mut rig, 128, 64), [(2, note_on(5))]);
     assert_eq!(play(&mut rig, 192, 64), []);
     assert_eq!(writer.losses(), Losses::ZERO);
 }
@@ -56,7 +56,7 @@ fn a_block_played_in_pieces_gives_each_event_its_frame_whatever_the_cut() {
         let (mut inlet, mut writer) = EventInlet::new(16);
         let mut rig = NodeRig::<f32>::prepare(&mut inlet, config(64)).unwrap();
         for (frame, n) in [(5, 1), (20, 2), (63, 3)] {
-            writer.push(Frame::new(frame), note(n)).unwrap();
+            writer.push(Frame::new(frame), note_on(n)).unwrap();
         }
         let mut frames = Vec::new();
         for start in (0..64).step_by(cut) {
@@ -66,7 +66,7 @@ fn a_block_played_in_pieces_gives_each_event_its_frame_whatever_the_cut() {
         }
         assert_eq!(
             frames,
-            [(5, note(1)), (20, note(2)), (63, note(3))],
+            [(5, note_on(1)), (20, note_on(2)), (63, note_on(3))],
             "cut {cut}"
         );
     }
@@ -76,11 +76,11 @@ fn a_block_played_in_pieces_gives_each_event_its_frame_whatever_the_cut() {
 fn an_event_past_its_frame_plays_at_the_first_offset_and_counts_as_late() {
     let (mut inlet, mut writer) = EventInlet::new(16);
     let mut rig = NodeRig::<f32>::prepare(&mut inlet, config(64)).unwrap();
-    writer.push(Frame::new(10), note(1)).unwrap();
-    writer.push(Frame::new(70), note(2)).unwrap();
+    writer.push(Frame::new(10), note_on(1)).unwrap();
+    writer.push(Frame::new(70), note_on(2)).unwrap();
     // The block starts at 100: the first two events are 90 and 30 frames late.
     let played = play(&mut rig, 100, 64);
-    assert_eq!(played, [(0, note(1)), (0, note(2))]);
+    assert_eq!(played, [(0, note_on(1)), (0, note_on(2))]);
     assert_eq!(writer.losses(), Losses::late(2));
 }
 
@@ -88,9 +88,9 @@ fn an_event_past_its_frame_plays_at_the_first_offset_and_counts_as_late() {
 fn an_event_before_the_one_ahead_of_it_plays_at_that_one_offset_and_counts_as_late() {
     let (mut inlet, mut writer) = EventInlet::new(16);
     let mut rig = NodeRig::<f32>::prepare(&mut inlet, config(64)).unwrap();
-    writer.push(Frame::new(30), note(1)).unwrap();
-    writer.push(Frame::new(20), note(2)).unwrap();
-    assert_eq!(play(&mut rig, 0, 64), [(30, note(1)), (30, note(2))]);
+    writer.push(Frame::new(30), note_on(1)).unwrap();
+    writer.push(Frame::new(20), note_on(2)).unwrap();
+    assert_eq!(play(&mut rig, 0, 64), [(30, note_on(1)), (30, note_on(2))]);
     assert_eq!(writer.losses(), Losses::late(1));
 }
 
@@ -98,12 +98,12 @@ fn an_event_before_the_one_ahead_of_it_plays_at_that_one_offset_and_counts_as_la
 fn a_full_ring_refuses_a_push_and_returns_the_event() {
     let (_inlet, mut writer) = EventInlet::new(2);
     assert_eq!(writer.capacity(), 2);
-    writer.push(Frame::new(0), note(1)).unwrap();
-    writer.push(Frame::new(1), note(2)).unwrap();
+    writer.push(Frame::new(0), note_on(1)).unwrap();
+    writer.push(Frame::new(1), note_on(2)).unwrap();
     assert_eq!(writer.free(), 0);
-    match writer.push(Frame::new(2), note(3)) {
+    match writer.push(Frame::new(2), note_on(3)) {
         Err(TrySendError::Full((frame, event))) => {
-            assert_eq!((frame, event), (Frame::new(2), note(3)));
+            assert_eq!((frame, event), (Frame::new(2), note_on(3)));
         }
         other => panic!("not refused as full: {other:?}"),
     }
@@ -117,10 +117,13 @@ fn events_the_port_rate_refuses_are_dropped_and_counted_as_refused() {
     let mut rig = NodeRig::<f32>::prepare(&mut inlet, config(64)).unwrap();
     let mut played = Vec::new();
     for (start, n) in [(0, 1), (16, 2), (32, 3)] {
-        writer.push(Frame::new(start + 1), note(n)).unwrap();
+        writer.push(Frame::new(start + 1), note_on(n)).unwrap();
         played.push(play(&mut rig, start, 16));
     }
-    assert_eq!(played, [vec![(1, note(1))], vec![(1, note(2))], vec![]]);
+    assert_eq!(
+        played,
+        [vec![(1, note_on(1))], vec![(1, note_on(2))], vec![]]
+    );
     assert_eq!(writer.losses(), Losses::refused(1));
 }
 
@@ -129,7 +132,7 @@ fn process_allocates_nothing_while_it_plays_events() {
     let (mut inlet, mut writer) = EventInlet::new(32);
     let mut rig = NodeRig::<f32>::prepare(&mut inlet, config(64)).unwrap();
     for n in 0..20 {
-        writer.push(Frame::new(n * 10), note(n as u32)).unwrap();
+        writer.push(Frame::new(n * 10), note_on(n as u32)).unwrap();
     }
     let output = |start: u64| {
         OutputFrame::new(

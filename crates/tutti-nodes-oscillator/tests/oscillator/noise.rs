@@ -29,7 +29,7 @@ fn band(psd: &[f64], low: f64, high: f64) -> f64 {
     bins.iter().sum::<f64>() / bins.len() as f64
 }
 
-fn db(ratio: f64) -> f64 {
+fn to_decibels(ratio: f64) -> f64 {
     10.0 * ratio.log10()
 }
 
@@ -39,7 +39,7 @@ fn octave_steps(colour: NoiseColour, edges: &[f64]) -> Vec<f64> {
     let out = play_unwired(noise(colour, 1, 1.0), SHAPE, FRAMES);
     let psd = welch(&out, SEGMENT, SEGMENT / 2);
     let bands: Vec<f64> = edges.windows(2).map(|e| band(&psd, e[0], e[1])).collect();
-    bands.windows(2).map(|b| db(b[1] / b[0])).collect()
+    bands.windows(2).map(|b| to_decibels(b[1] / b[0])).collect()
 }
 
 /// The 3.01 dB of a halving of the power.
@@ -64,7 +64,7 @@ fn white_noise_of_amplitude_a_has_a_variance_of_a_squared_over_three_and_a_flat_
     let want = amplitude * amplitude / 3.0;
     assert!(mean.abs() < 2e-3, "the mean is {mean}");
     assert!(
-        (db(variance / want)).abs() < 0.05,
+        (to_decibels(variance / want)).abs() < 0.05,
         "the variance is {variance}, want {want}"
     );
     assert!(out.iter().all(|y| y.abs() < amplitude));
@@ -76,7 +76,7 @@ fn white_noise_of_amplitude_a_has_a_variance_of_a_squared_over_three_and_a_flat_
         (1_600.0, 3_200.0),
         (6_400.0, 12_800.0),
     ] {
-        let level = db(band(&psd, low, high) / want);
+        let level = to_decibels(band(&psd, low, high) / want);
         assert!(
             level.abs() < 0.15,
             "{low} to {high} Hz: {level} dB off the variance"
@@ -130,7 +130,7 @@ fn an_amplitude_input_of_plus_20_db_multiplies_the_variance_by_one_hundred() {
     let (_, variance) = moments(&out);
     let want = 1.0 / 3.0;
     assert!(
-        db(variance / want).abs() < 0.1,
+        to_decibels(variance / want).abs() < 0.1,
         "the variance is {variance}, want {want}"
     );
 }

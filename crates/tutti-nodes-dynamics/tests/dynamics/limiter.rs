@@ -2,10 +2,10 @@
 //! inputs and idle.
 
 use crate::support::{
-    BLOCK, acts_from, amplitude, assert_near, blocks, db, driven_between_silences,
-    driven_is_the_same_at_every_cut, every_check, honest, idle_of, idle_script,
-    input_is_the_moved_cell, played, played_unwired, skipping_equals_running, widths_agree,
-    zero_and_nan_inputs_move_nothing,
+    BLOCK, amplitude, assert_near, assert_widths_agree, blocks, driven_between_silences,
+    driven_is_the_same_at_every_cut, every_check, first_frame_acted_on, honest_idle_skips, idle_of,
+    idle_script, input_is_the_moved_cell, played, played_unwired, skipping_equals_running,
+    to_decibels, zero_and_nan_inputs_move_nothing,
 };
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_node::{Node, RenderConfig};
@@ -57,7 +57,7 @@ fn the_limiter_passes_the_checks_with_either_detection() {
 #[test]
 fn the_two_widths_play_the_same_stream() {
     for detection in [Detection::SamplePeak, Detection::TruePeak] {
-        widths_agree(
+        assert_widths_agree(
             || moving::<f32>(ChannelMap::STEREO, detection),
             || moving::<f64>(ChannelMap::STEREO, detection),
             SHAPE,
@@ -221,8 +221,8 @@ fn a_true_peak_limiter_limits_the_reconstructed_peak_a_sample_peak_limiter_leave
         1e-9,
         "the sample-peak limiter at the ceiling",
     );
-    let difference = db(tail(&true_peak) / tail(&sample));
-    let want = db((72.0f64.to_radians()).sin());
+    let difference = to_decibels(tail(&true_peak) / tail(&sample));
+    let want = to_decibels((72.0f64.to_radians()).sin());
     assert_near(
         difference,
         want,
@@ -362,7 +362,7 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
     // The lookahead of 5 ms is 240 frames, longer than a block: the delayed sound is still to come
     // out of the first silent blocks.
     for detection in [Detection::SamplePeak, Detection::TruePeak] {
-        let skipped = honest(
+        let skipped = honest_idle_skips(
             || {
                 let (node, cells) =
                     Limiter::<f64>::new(ChannelMap::STEREO, Lookahead::DEFAULT, detection);
@@ -429,7 +429,7 @@ fn a_limiter_control_input_acts_on_the_frame_that_enters_the_detector() {
     let under = blocks(20, Step::new(480, Source::Constant(0.1), Source::Silence));
     for (control, heard) in [(0, 6_001), (1, 6_001 + 48)] {
         assert_eq!(
-            acts_from(
+            first_frame_acted_on(
                 sample_peak::<f64>,
                 SHAPE,
                 &under,
@@ -441,7 +441,7 @@ fn a_limiter_control_input_acts_on_the_frame_that_enters_the_detector() {
         );
     }
     assert_eq!(
-        acts_from(
+        first_frame_acted_on(
             sample_peak::<f64>,
             SHAPE,
             &over_then_under(),

@@ -35,7 +35,7 @@ fn delay<F: Float>(
 }
 
 /// The output of a mono delay over `blocks` blocks of 64 frames of `signal`.
-fn mono(frames: f64, feedback: f64, signal: Source, blocks: usize) -> Vec<f64> {
+fn mono_output(frames: f64, feedback: f64, signal: Source, blocks: usize) -> Vec<f64> {
     let (node, _) = delay::<f64>(2.0, frames, feedback);
     played_unwired(node, SHAPE, &script(blocks, 64, signal, Source::Silence))
 }
@@ -43,7 +43,7 @@ fn mono(frames: f64, feedback: f64, signal: Source, blocks: usize) -> Vec<f64> {
 #[test]
 fn an_impulse_appears_at_exactly_the_delay_in_frames() {
     for frames in [1.0, 17.0, 480.0, 4_801.0] {
-        let out = mono(frames, 0.0, Source::Impulse(37), 160);
+        let out = mono_output(frames, 0.0, Source::Impulse(37), 160);
         let at = 37 + frames as usize;
         assert_near(out[at], 1.0, 1e-12, &format!("the impulse at {at}"));
         for (n, y) in out.iter().enumerate() {
@@ -87,7 +87,7 @@ fn each_channel_is_its_own_line() {
 #[test]
 fn echo_k_has_amplitude_feedback_to_the_k() {
     let (frames, feedback) = (100.0, 0.5);
-    let out = mono(frames, feedback, Source::Impulse(0), 32);
+    let out = mono_output(frames, feedback, Source::Impulse(0), 32);
     for k in 0..12 {
         let at = (k + 1) * frames as usize;
         assert_near(

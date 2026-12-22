@@ -156,7 +156,7 @@ fn a_shift_written_while_skipped_applies_from_the_writes_block() {
 }
 
 /// The write of `value` to `cell`, as the cell `name`.
-fn put<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) -> CellWrite {
+fn cell_write<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) -> CellWrite {
     CellWrite::new(name, move || cell.store(value))
 }
 
@@ -190,8 +190,8 @@ fn every_cell_of_the_tremolo_wakes_it() {
         );
         let TremoloControls { rate, depth } = controls;
         let writes = vec![
-            put("rate", rate, Hz::new(7.0)),
-            put("depth", depth, Bipolar::new(1.0).unwrap()),
+            cell_write("rate", rate, Hz::new(7.0)),
+            cell_write("depth", depth, Bipolar::new(1.0).unwrap()),
         ];
         (node, writes)
     });
@@ -204,8 +204,8 @@ fn every_cell_of_the_auto_pan_wakes_it() {
             AutoPan::new(LfoWave::Sine, Hz::new(5.0), Bipolar::new(0.2).unwrap());
         let AutoPanControls { rate, depth } = controls;
         let writes = vec![
-            put("rate", rate, Hz::new(7.0)),
-            put("depth", depth, Bipolar::new(1.0).unwrap()),
+            cell_write("rate", rate, Hz::new(7.0)),
+            cell_write("depth", depth, Bipolar::new(1.0).unwrap()),
         ];
         (node, writes)
     });
@@ -216,7 +216,10 @@ fn every_cell_of_the_ring_modulator_wakes_it() {
     cells(ONE, SkipWrite::new(SILENT), || {
         let (node, controls) = RingModulator::new(ChannelMap::MONO, Hz::new(1_000.0));
         let RingModulatorControls { frequency } = controls;
-        (node, vec![put("frequency", frequency, Hz::new(1_500.0))])
+        (
+            node,
+            vec![cell_write("frequency", frequency, Hz::new(1_500.0))],
+        )
     });
 }
 
@@ -227,7 +230,7 @@ fn every_cell_of_the_frequency_shifter_wakes_it() {
     cells(ONE, SkipWrite::new(SILENT).with_marked_reference(), || {
         let (node, controls) = FrequencyShifter::new(ChannelMap::MONO, Hz::new(1_000.0));
         let FrequencyShifterControls { shift } = controls;
-        (node, vec![put("shift", shift, Hz::new(1_500.0))])
+        (node, vec![cell_write("shift", shift, Hz::new(1_500.0))])
     });
 }
 

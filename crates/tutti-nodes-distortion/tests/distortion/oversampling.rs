@@ -11,7 +11,7 @@ use tutti_nodes_distortion::Waveshaper;
 use tutti_units::Drive;
 
 /// A mono f64 waveshaper of `shape` at `drive` and `factor`, and its kind.
-fn build(
+fn waveshaper_with_kind(
     shape: Waveshape,
     drive: f64,
     factor: Option<OversamplingFactor>,
@@ -52,7 +52,7 @@ fn an_impulse_through_a_nearly_linear_curve_is_centred_on_the_latency_and_has_un
     ] {
         let tanh = Waveshape::new(Curve::Tanh);
         let latency = latency(tanh, Some(factor));
-        let (instance, kind) = build(tanh, 0.001, Some(factor));
+        let (instance, kind) = waveshaper_with_kind(tanh, 0.001, Some(factor));
         let out = samples(
             instance,
             kind,
@@ -85,7 +85,7 @@ fn the_first_order_delays_by_half_a_frame() {
     // of 1 gives d / 2 twice, a centre of 37.5 frames, which the node declares as 1 frame.
     let shape = Waveshape::new(Curve::Tanh).first_order();
     assert_eq!(latency(shape, None), 1);
-    let (instance, kind) = build(shape, 0.001, None);
+    let (instance, kind) = waveshaper_with_kind(shape, 0.001, None);
     let out = samples(
         instance,
         kind,
@@ -101,7 +101,7 @@ fn the_second_order_is_the_mean_of_three_inputs() {
     // times, centred on 1 frame after it.
     let shape = Waveshape::second_order(SecondOrderCurve::Softsign);
     assert_eq!(latency(shape, None), 1);
-    let (instance, kind) = build(shape, 1e-5, None);
+    let (instance, kind) = waveshaper_with_kind(shape, 1e-5, None);
     let out = samples(
         instance,
         kind,
@@ -131,7 +131,7 @@ fn the_antialiasing_order_and_the_oversampler_add_their_latencies() {
 /// through tanh at `drive` has at the frequencies its harmonics fold back to (below the Nyquist
 /// frequency, away from the harmonics that stay), in the last 2000 of 20 blocks of 480 frames.
 fn aliases(f0: f64, drive: f64, factor: Option<OversamplingFactor>) -> Vec<f64> {
-    let (instance, kind) = build(Waveshape::new(Curve::Tanh), drive, factor);
+    let (instance, kind) = waveshaper_with_kind(Waveshape::new(Curve::Tanh), drive, factor);
     let out = samples(
         instance,
         kind,

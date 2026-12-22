@@ -8,7 +8,7 @@ use tutti_ump::Ump;
 use tutti_units::{Frame, Losses, Samples};
 
 /// A MIDI 1.0 note on of `note`, distinct for each note.
-fn note(note: u32) -> Ump {
+fn note_on(note: u32) -> Ump {
     Ump::masked([0x2090_0040 | (note << 8), 0, 0, 0])
 }
 
@@ -27,7 +27,7 @@ fn send(rig: &mut tutti_graph_node::testing::NodeRig<f32>, events: &[(usize, u32
     let mut writer = slots.events_mut(Samples::new(frames));
     for &(offset, n) in events {
         writer
-            .push(Timed::new(Samples::new(offset), note(n)))
+            .push(Timed::new(Samples::new(offset), note_on(n)))
             .expect("the event fits");
     }
 }
@@ -47,19 +47,19 @@ fn events_come_out_with_the_output_frame_of_their_offset() {
         run(&mut rig, 16, start);
         seen.extend(drain(&mut reader));
     }
-    let at = |frame, n| TapEvent {
+    let event_at = |frame, n| TapEvent {
         frame: Frame::new(frame),
-        event: note(n),
+        event: note_on(n),
     };
     assert_eq!(
         seen,
         [
-            at(0, 1),
-            at(5, 2),
-            at(5, 3),
-            at(47, 4),
-            at(1000, 5),
-            at(1007, 6)
+            event_at(0, 1),
+            event_at(5, 2),
+            event_at(5, 3),
+            event_at(47, 4),
+            event_at(1000, 5),
+            event_at(1007, 6)
         ]
     );
     assert_eq!(reader.losses(), Losses::ZERO);
@@ -74,7 +74,7 @@ fn a_full_ring_loses_exactly_the_newest_events_and_counts_them() {
     run(&mut rig, 16, 100);
     assert_eq!(reader.losses(), Losses::lost(2));
     let notes: Vec<Ump> = drain(&mut reader).into_iter().map(|e| e.event).collect();
-    assert_eq!(notes, [note(1), note(2), note(3)]);
+    assert_eq!(notes, [note_on(1), note_on(2), note_on(3)]);
     // The ring has room again for the next block.
     send(&mut rig, &[(1, 6)], 16);
     run(&mut rig, 16, 116);
@@ -82,7 +82,7 @@ fn a_full_ring_loses_exactly_the_newest_events_and_counts_them() {
         drain(&mut reader),
         [TapEvent {
             frame: Frame::new(117),
-            event: note(6)
+            event: note_on(6)
         }]
     );
     assert_eq!(reader.losses(), Losses::lost(2));
@@ -101,7 +101,7 @@ fn a_read_answers_starved_until_the_tap_is_gone_and_ended_after() {
         reader.pull(),
         Pull::Ready(TapEvent {
             frame: Frame::new(3),
-            event: note(9)
+            event: note_on(9)
         })
     );
     assert_eq!(reader.pull(), Pull::Ended);
@@ -140,7 +140,7 @@ fn an_event_tap_prepared_again_is_refused_while_alive_and_goes_on_after_the_drop
         drain(&mut reader),
         [TapEvent {
             frame: Frame::new(52),
-            event: note(7)
+            event: note_on(7)
         }]
     );
 }

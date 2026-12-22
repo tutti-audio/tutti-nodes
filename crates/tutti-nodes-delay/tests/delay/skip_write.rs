@@ -46,7 +46,7 @@ fn heard<N: Node<f64> + 'static, W: FnOnce() + 'static>(
 }
 
 /// The write of `value` to `cell`, as the cell `name`.
-fn put<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) -> CellWrite {
+fn cell_write<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) -> CellWrite {
     CellWrite::new(name, move || cell.store(value))
 }
 
@@ -169,8 +169,8 @@ fn every_cell_of_the_feedback_delay_wakes_it() {
         let (node, controls) = delay();
         let FeedbackDelayControls { time, feedback } = controls;
         let writes = vec![
-            put("time", time, Seconds::new(0.001)),
-            put("feedback", feedback, Feedback::new(0.5).unwrap()),
+            cell_write("time", time, Seconds::new(0.001)),
+            cell_write("feedback", feedback, Feedback::new(0.5).unwrap()),
         ];
         (node, writes)
     });
@@ -187,10 +187,10 @@ fn every_cell_of_the_swept_delay_wakes_it() {
             feedback,
         } = controls;
         let writes = vec![
-            put("centre", centre, Seconds::new(0.001)),
-            put("depth", depth, Seconds::new(0.000_2)),
-            put("rate", rate, Hz::new(3.0)),
-            put("feedback", feedback, Feedback::new(0.5).unwrap()),
+            cell_write("centre", centre, Seconds::new(0.001)),
+            cell_write("depth", depth, Seconds::new(0.000_2)),
+            cell_write("rate", rate, Hz::new(3.0)),
+            cell_write("feedback", feedback, Feedback::new(0.5).unwrap()),
         ];
         (node, writes)
     });
@@ -206,9 +206,9 @@ fn every_cell_of_the_vibrato_wakes_it() {
             rate,
         } = controls;
         let writes = vec![
-            put("centre", centre, Seconds::new(0.001)),
-            put("swing", swing, Cents::new(30.0)),
-            put("rate", rate, Hz::new(7.0)),
+            cell_write("centre", centre, Seconds::new(0.001)),
+            cell_write("swing", swing, Cents::new(30.0)),
+            cell_write("rate", rate, Hz::new(7.0)),
         ];
         (node, writes)
     });
@@ -224,9 +224,9 @@ fn every_cell_of_the_phaser_wakes_it() {
             feedback,
         } = controls;
         let writes = vec![
-            put("rate", rate, Hz::new(3.0)),
-            put("depth", depth, Normalized::new(1.0).unwrap()),
-            put("feedback", feedback, Feedback::new(0.7).unwrap()),
+            cell_write("rate", rate, Hz::new(3.0)),
+            cell_write("depth", depth, Normalized::new(1.0).unwrap()),
+            cell_write("feedback", feedback, Feedback::new(0.7).unwrap()),
         ];
         (node, writes)
     });

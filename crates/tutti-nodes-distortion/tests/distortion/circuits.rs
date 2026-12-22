@@ -15,13 +15,13 @@ fn clipper(cutoff: f64, drive: f64) -> Instance<f64> {
     Instance::new(node)
 }
 
-fn tube(drive: f64) -> Instance<f64> {
+fn tube_stage(drive: f64) -> Instance<f64> {
     let (node, controls) = TubeStage::<f64>::new(ChannelMap::MONO, None);
     controls.drive.store(Db::new(drive));
     Instance::new(node)
 }
 
-fn magnet(saturation: f64, drive: f64) -> Instance<f64> {
+fn hysteresis(saturation: f64, drive: f64) -> Instance<f64> {
     let material = HysteresisMaterial {
         saturation: Normalized::new(saturation).unwrap(),
         ..HysteresisMaterial::default()
@@ -96,7 +96,7 @@ fn a_tube_stage_has_gain_one_for_a_small_signal_at_0_db() {
     // At -60 dB a unit of signal is 1 mV on the grid, a small signal: the output is the input times
     // the drive, which is 1e-3 of a unit.
     let out = samples_unwired(
-        tube(-60.0),
+        tube_stage(-60.0),
         Kind::Tube,
         &script(48, 480, Source::Sine(1.0 / 48.0), Source::Silence),
     );
@@ -107,7 +107,7 @@ fn a_tube_stage_has_gain_one_for_a_small_signal_at_0_db() {
 #[test]
 fn a_tube_stage_gains_even_harmonics_and_the_coupling_capacitor_removes_the_offset() {
     let out = samples_unwired(
-        tube(6.0),
+        tube_stage(6.0),
         Kind::Tube,
         &script(100, 480, Source::Sine(1.0 / 48.0), Source::Silence),
     );
@@ -122,7 +122,7 @@ fn a_tube_stage_gains_even_harmonics_and_the_coupling_capacitor_removes_the_offs
 fn a_tube_stage_at_rest_outputs_exactly_zero_in_both_floats() {
     for drive in [-30.0, 6.0, 30.0] {
         let silence = script(4, 64, Source::Silence, Source::Silence);
-        let out = samples_unwired(tube(drive), Kind::Tube, &silence);
+        let out = samples_unwired(tube_stage(drive), Kind::Tube, &silence);
         assert!(out.iter().all(|&y| y.to_bits() == 0), "{drive} dB: {out:?}");
         let (node, controls) = TubeStage::<f32>::new(ChannelMap::MONO, None);
         controls.drive.store(Db::new(drive));
@@ -150,14 +150,14 @@ fn a_loop_of_hysteresis_leaves_the_magnetization_at_zero_field_on_either_side() 
     // A sine of 32 frames a cycle: at the zero crossings the field is 0 and the magnetization is
     // the remanence of the loop, of the sign of the way the field came from.
     let out = samples_unwired(
-        magnet(0.2, 12.0),
+        hysteresis(0.2, 12.0),
         Kind::Hysteresis,
         &script(16, 64, Source::Sine(1.0 / 32.0), Source::Silence),
     );
-    let at = |n: usize| out[n];
+    let sample = |n: usize| out[n];
     for cycle in 8..12 {
-        let falling = at(32 * cycle + 16);
-        let rising = at(32 * cycle + 32);
+        let falling = sample(32 * cycle + 16);
+        let rising = sample(32 * cycle + 32);
         assert!(falling > 0.01 && rising < -0.01, "{falling} {rising}");
     }
 }
@@ -167,7 +167,7 @@ fn a_material_that_is_all_reversible_has_no_loop() {
     // A saturation of 1 is a memoryless saturating curve: the field is 0 twice a cycle and so is
     // the magnetization.
     let out = samples_unwired(
-        magnet(1.0, 12.0),
+        hysteresis(1.0, 12.0),
         Kind::Hysteresis,
         &script(16, 64, Source::Sine(1.0 / 32.0), Source::Silence),
     );
@@ -180,7 +180,7 @@ fn a_material_that_is_all_reversible_has_no_loop() {
 fn a_hysteresis_stage_is_odd_in_its_steady_state() {
     // Half a cycle later the field is the negative, and so is the magnetization.
     let out = samples_unwired(
-        magnet(0.2, 12.0),
+        hysteresis(0.2, 12.0),
         Kind::Hysteresis,
         &script(16, 64, Source::Sine(1.0 / 32.0), Source::Silence),
     );
@@ -209,7 +209,7 @@ fn a_control_input_adds_decibels_to_the_clippers_drive() {
 fn a_control_input_adds_decibels_to_the_tube_stages_drive() {
     // A cell at 0 dB with -60 dB on the input is the small-signal stage of -60 dB.
     let step = Step::new(480, Source::Sine(1.0 / 48.0), Source::Constant(-60.0));
-    let out = samples(tube(0.0), Kind::Tube, &[step; 48]);
+    let out = samples(tube_stage(0.0), Kind::Tube, &[step; 48]);
     let gain = amplitude(&out, 1.0 / 48.0, 4_800) / 1e-3;
     assert!((gain - 1.0).abs() < 5e-3, "{gain}");
 }
@@ -221,12 +221,12 @@ fn a_control_input_adds_decibels_to_the_hysteresis_drive() {
     // step on, when the drive has arrived.
     let steps = |control| [Step::new(480, Source::Sine(1.0 / 32.0), control); 4];
     let moved = samples(
-        magnet(1.0, -24.0),
+        hysteresis(1.0, -24.0),
         Kind::Hysteresis,
         &steps(Source::Constant(12.0)),
     );
     let set = samples(
-        magnet(1.0, -12.0),
+        hysteresis(1.0, -12.0),
         Kind::Hysteresis,
         &steps(Source::Silence),
     );

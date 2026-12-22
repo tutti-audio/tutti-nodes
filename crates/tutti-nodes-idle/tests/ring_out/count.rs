@@ -3,13 +3,13 @@ use tutti_units::{Samples, Tail};
 
 const BLOCK: Samples = Samples::new(64);
 
-fn finite(frames: usize) -> RingOut {
+fn finite_ring_out(frames: usize) -> RingOut {
     RingOut::new(Tail::Finite(Samples::new(frames)))
 }
 
 #[test]
 fn a_tail_of_100_frames_is_rung_out_on_the_second_silent_block_of_64() {
-    let mut ring = finite(100);
+    let mut ring = finite_ring_out(100);
     assert!(
         !ring.count_block(true, BLOCK),
         "64 frames of silence are short of 100"
@@ -26,14 +26,14 @@ fn a_tail_of_100_frames_is_rung_out_on_the_second_silent_block_of_64() {
 
 #[test]
 fn a_tail_is_rung_out_at_exactly_its_length() {
-    let mut ring = finite(128);
+    let mut ring = finite_ring_out(128);
     assert!(!ring.count_block(true, BLOCK));
     assert!(ring.count_block(true, BLOCK));
 }
 
 #[test]
 fn a_block_with_sound_starts_the_count_again() {
-    let mut ring = finite(100);
+    let mut ring = finite_ring_out(100);
     assert!(!ring.count_block(true, BLOCK));
     assert!(
         !ring.count_block(false, BLOCK),
@@ -65,7 +65,7 @@ fn an_unbounded_or_unknown_tail_is_never_rung_out() {
 
 #[test]
 fn a_shorter_tail_and_a_tail_after_an_unbounded_one_count_again() {
-    let mut ring = finite(1_000);
+    let mut ring = finite_ring_out(1_000);
     assert!(!ring.count_block(true, BLOCK));
     assert!(!ring.count_block(true, BLOCK));
     ring.set_tail(Tail::Finite(Samples::new(100)));
@@ -84,7 +84,7 @@ fn a_shorter_tail_and_a_tail_after_an_unbounded_one_count_again() {
 
 #[test]
 fn a_count_that_would_overflow_saturates() {
-    let mut ring = finite(usize::MAX);
+    let mut ring = finite_ring_out(usize::MAX);
     assert!(!ring.count_block(true, Samples::new(usize::MAX - 1)));
     assert!(ring.count_block(true, Samples::new(usize::MAX - 1)));
 }

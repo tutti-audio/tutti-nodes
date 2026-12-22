@@ -37,7 +37,7 @@ fn vibrato<F: Float>(centre: f64, swing: Cents, rate: f64) -> (Vibrato<F>, Vibra
 fn a_vibrato_reads_at_the_centre_plus_the_depth_of_its_swing_times_the_sine_of_the_frame() {
     // A swing that moves the delay 8 frames either side of 20 at 20 Hz, a period of 2400 frames:
     // the delay is 28 frames at frame 600 and 12 at frame 1800.
-    let at = |enters: u64| {
+    let output_for = |enters: u64| {
         let (node, _) = vibrato::<f64>(20.0, swing_for(8.0, 20.0), 20.0);
         played_unwired(
             node,
@@ -45,9 +45,14 @@ fn a_vibrato_reads_at_the_centre_plus_the_depth_of_its_swing_times_the_sine_of_t
             &script(12, 400, Source::Impulse(enters), Source::Silence),
         )
     };
-    assert_near(at(600 - 28)[600], 1.0, 1e-9, "the impulse at the crest");
     assert_near(
-        at(1_800 - 12)[1_800],
+        output_for(600 - 28)[600],
+        1.0,
+        1e-9,
+        "the impulse at the crest",
+    );
+    assert_near(
+        output_for(1_800 - 12)[1_800],
         1.0,
         1e-9,
         "the impulse at the trough",
@@ -129,7 +134,7 @@ fn a_nan_or_infinite_control_input_moves_nothing() {
 const SLOW: f64 = 0.001;
 
 /// The frames from 600 of `out` are [`SLOW`] read at `delay(n)` frames before frame `n`.
-fn reads_at(out: &[f64], delay: impl Fn(usize) -> f64) {
+fn assert_reads_delayed(out: &[f64], delay: impl Fn(usize) -> f64) {
     for (n, &y) in out.iter().enumerate().skip(600) {
         let want = (std::f64::consts::TAU * SLOW * (n as f64 - delay(n))).sin();
         assert_near(y, want, 1e-6, &format!("frame {n}"));
@@ -137,7 +142,7 @@ fn reads_at(out: &[f64], delay: impl Fn(usize) -> f64) {
 }
 
 /// What the control input `input` reads at frame `n` of a script.
-fn wire(source: Source, input: usize, n: usize) -> f64 {
+fn control_sample(source: Source, input: usize, n: usize) -> f64 {
     source.sample_at(SHAPE.signals + input, 0, n as u64)
 }
 
@@ -151,9 +156,9 @@ fn a_swing_input_moves_the_depth_frame_by_frame() {
     // Noise of up to 40 cents either way on a swing of 50 cents at 20 Hz around 300 frames.
     let noise = Source::Noise(40.0);
     let out = modulated_over(Source::Sine(SLOW), [300.0, 50.0, 20.0], &[(1, noise)]);
-    reads_at(&out, |n| {
+    assert_reads_delayed(&out, |n| {
         let phase = std::f64::consts::TAU * 20.0 * n as f64 / RATE;
-        300.0 + depth_of(50.0 + wire(noise, 1, n), 20.0) * phase.sin()
+        300.0 + depth_of(50.0 + control_sample(noise, 1, n), 20.0) * phase.sin()
     });
 }
 
@@ -161,7 +166,7 @@ fn a_swing_input_moves_the_depth_frame_by_frame() {
 fn a_centre_input_moves_the_read_of_a_vibrato_frame_by_frame() {
     let noise = Source::Noise(30.0 / RATE);
     let out = modulated_over(Source::Sine(SLOW), [100.0, 0.0, 5.0], &[(0, noise)]);
-    reads_at(&out, |n| 100.0 + wire(noise, 0, n) * RATE);
+    assert_reads_delayed(&out, |n| 100.0 + control_sample(noise, 0, n) * RATE);
 }
 
 #[test]
@@ -170,12 +175,12 @@ fn a_rate_input_keeps_the_swing_and_moves_the_phase_frame_by_frame() {
     // has at the rate of that frame, and the phase is the sum of the steps before it.
     let noise = Source::Noise(1.0);
     let out = modulated_over(Source::Sine(SLOW), [300.0, 50.0, 20.0], &[(2, noise)]);
-    let rate = |n: usize| 20.0 * wire(noise, 2, n).exp2();
+    let rate = |n: usize| 20.0 * control_sample(noise, 2, n).exp2();
     let mut phases = vec![0.0; out.len()];
     for n in 1..out.len() {
         phases[n] = phases[n - 1] + rate(n - 1) / RATE;
     }
-    reads_at(&out, |n| {
+    assert_reads_delayed(&out, |n| {
         300.0 + depth_of(50.0, rate(n)) * (std::f64::consts::TAU * phases[n]).sin()
     });
 }
@@ -191,7 +196,7 @@ fn a_swing_written_under_a_wired_input_still_glides() {
     let step = Step::new(64, Source::Sine(SLOW), Source::Silence)
         .with_control(0, Source::Constant(20.0 / RATE));
     let out = played(instance, SHAPE, &vec![step; 32]);
-    reads_at(&out, |n| {
+    assert_reads_delayed(&out, |n| {
         120.0 + ((n as f64 - 639.0) / 8.0).clamp(0.0, 100.0)
     });
 }

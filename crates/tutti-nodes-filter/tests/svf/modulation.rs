@@ -261,15 +261,15 @@ fn low_pass(cutoff: f64, q: f64) -> SvfCoefficients<f64> {
     )
 }
 
-/// `signal` through the state-variable recursion, at the coefficients `at` gives each frame.
+/// `signal` through the state-variable recursion, at the coefficients `coefficients_for` gives each frame.
 fn recursion(
     signal: Source,
     frames: usize,
-    at: impl Fn(usize) -> SvfCoefficients<f64>,
+    coefficients_for: impl Fn(usize) -> SvfCoefficients<f64>,
 ) -> Vec<f64> {
     let mut state = SvfState::default();
     (0..frames)
-        .map(|n| at(n).tick(&mut state, signal.sample_at(0, 0, n as u64)))
+        .map(|n| coefficients_for(n).tick(&mut state, signal.sample_at(0, 0, n as u64)))
         .collect()
 }
 

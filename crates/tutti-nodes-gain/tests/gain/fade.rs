@@ -98,19 +98,19 @@ fn the_ports_are_the_signal_then_the_level_input_then_the_output() {
     assert_eq!(outputs, [ChannelMap::STEREO]);
 }
 
-/// A mono f64 fade of `length` frames from `from` whose cell moves to `to` before block 1 of
+/// A mono f64 fade of `length` frames from `start_level` whose cell moves to `end_level` before block 1 of
 /// blocks of `block` frames of a constant 1.0, heard as one sequence of `blocks` blocks.
 fn written_before_block_1(
     length: usize,
-    from: f64,
-    to: f64,
+    start_level: f64,
+    end_level: f64,
     block: usize,
     blocks: usize,
 ) -> Vec<f64> {
-    let (node, controls) = fade::<f64>(length, from);
+    let (node, controls) = fade::<f64>(length, start_level);
     let instance = Instance::new(node).with_tweak(move |index| {
         if index == 1 {
-            controls.level.store(level(to));
+            controls.level.store(level(end_level));
         }
     });
     samples(

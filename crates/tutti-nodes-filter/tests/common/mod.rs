@@ -142,7 +142,7 @@ pub(crate) fn idle_reports_are_honest_at<F: Float>(
 }
 
 /// The f32 and the f64 node play the same stream to within `bound`.
-pub(crate) fn widths_agree(
+pub(crate) fn assert_widths_agree(
     make32: impl FnMut() -> Instance<f32>,
     make64: impl FnMut() -> Instance<f64>,
     shape: Shape,

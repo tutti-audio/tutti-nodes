@@ -2,8 +2,8 @@
 //! whose gain is `-gain / 2` dB at DC, 0 dB at the centre and `+gain / 2` dB at Nyquist.
 
 use crate::common::{
-    Checks, RATE, assert_near, at_rest, every_check_at_both_widths, gain_at,
-    idle_reports_are_honest, widths_agree,
+    Checks, RATE, assert_near, assert_widths_agree, at_rest, every_check_at_both_widths, gain_at,
+    idle_reports_are_honest,
 };
 use std::f64::consts::PI;
 use tutti_buffers::{ChannelMap, Float};
@@ -74,7 +74,7 @@ fn the_idle_reports_are_honest() {
 
 #[test]
 fn f32_and_f64_agree_to_a_few_units_in_the_last_place() {
-    widths_agree(
+    assert_widths_agree(
         || moving::<f32>(ChannelMap::STEREO),
         || moving::<f64>(ChannelMap::STEREO),
         SHAPE,

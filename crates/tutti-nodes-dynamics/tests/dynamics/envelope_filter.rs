@@ -1,9 +1,9 @@
 //! The envelope filter: the response at the cutoff the level sets, the control inputs and idle.
 
 use crate::support::{
-    BLOCK, acts_from, assert_near, blocks, driven_between_silences_in,
-    driven_is_the_same_at_every_cut, every_check, honest, idle_of, idle_script, played_unwired,
-    skipping_equals_running, widths_agree, zero_and_nan_inputs_move_nothing,
+    BLOCK, assert_near, assert_widths_agree, blocks, driven_between_silences_in,
+    driven_is_the_same_at_every_cut, every_check, first_frame_acted_on, honest_idle_skips, idle_of,
+    idle_script, played_unwired, skipping_equals_running, zero_and_nan_inputs_move_nothing,
 };
 use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, Planes, PlanesMut};
 use tutti_dsp_dynamics::{
@@ -71,7 +71,7 @@ fn the_envelope_filter_passes_the_checks_with_every_response() {
 
 #[test]
 fn the_two_widths_play_the_same_stream() {
-    widths_agree(
+    assert_widths_agree(
         || moving::<f32>(ChannelMap::STEREO, FilterResponse::LowPass),
         || moving::<f64>(ChannelMap::STEREO, FilterResponse::LowPass),
         SHAPE,
@@ -354,7 +354,7 @@ fn the_filter_never_reports_idle_while_an_input_has_sound() {
 
 #[test]
 fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
-    let skipped = honest(
+    let skipped = honest_idle_skips(
         || {
             let (node, controls) =
                 EnvelopeFilter::<f32>::new(ChannelMap::STEREO, FilterResponse::BandPass);
@@ -381,7 +381,7 @@ fn a_shorter_design_written_in_a_silence_is_counted_from_the_write() {
     // quality to 10, which ring for a few thousand: the frames counted before the write were
     // counted under the 40 Hz design and the filter still holds what it left, so the count starts
     // again, and no report comes with the output above the floor.
-    let skipped = honest(
+    let skipped = honest_idle_skips(
         || {
             let (node, controls) = filter::<f32>(FilterResponse::LowPass);
             controls.base.store(Hz::new(40.0));
@@ -415,7 +415,7 @@ fn the_base_depth_and_quality_inputs_act_from_the_next_8th_frame() {
     // is never read.
     let script = [Step::new(2_048, KILOHERTZ, Source::Silence)];
     for control in 0..3 {
-        let step = acts_from(
+        let step = first_frame_acted_on(
             following::<f64>,
             SHAPE,
             &script,
@@ -427,7 +427,7 @@ fn the_base_depth_and_quality_inputs_act_from_the_next_8th_frame() {
             (1_016..1_024).contains(&at),
             "input {control} acts from {at}"
         );
-        let pulse = acts_from(
+        let pulse = first_frame_acted_on(
             following::<f64>,
             SHAPE,
             &script,
@@ -445,7 +445,7 @@ fn the_attack_and_release_inputs_are_read_at_every_frame() {
     // release of a level that falls after an impulse at 996.
     for (control, signal) in [(3, Source::Step(996)), (4, Source::Impulse(996))] {
         let script = [Step::new(2_048, signal, Source::Silence)];
-        let at = acts_from(
+        let at = first_frame_acted_on(
             following::<f64>,
             SHAPE,
             &script,
@@ -539,7 +539,7 @@ fn honouring_the_reports_of_blocks_of_17_frames_gives_the_bits_of_dropping_them(
     let mut script = vec![Step::new(17, KILOHERTZ, Source::Noise(0.3)); 40];
     script.extend(vec![Step::new(17, Source::Silence, Source::Silence); 800]);
     script.extend(vec![Step::new(17, KILOHERTZ, Source::Noise(0.3)); 40]);
-    let skipped = honest(
+    let skipped = honest_idle_skips(
         || {
             let (node, controls) =
                 EnvelopeFilter::<f32>::new(ChannelMap::MONO, FilterResponse::LowPass);

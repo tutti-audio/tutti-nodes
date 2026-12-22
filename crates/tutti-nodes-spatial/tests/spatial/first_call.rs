@@ -2,7 +2,7 @@
 //! its cells as they were built and with a cell written before its first call.
 
 #[cfg(feature = "fft")]
-use crate::hrtf::long_set;
+use crate::hrtf::long_measurement_set;
 use tutti_buffers::{AmbisonicFormat, AmbisonicOrder, ChannelMap};
 use tutti_dsp_spatial::DistanceDesign;
 use tutti_graph_node::{Declaration, Node, PrepareError, Processor, RenderConfig};
@@ -57,7 +57,7 @@ fn first_call<N: Node<f64> + 'static, W: FnOnce() + Send + 'static>(
     first_call_equals_silence_before(written, shape, config, 1003);
 }
 
-fn at(azimuth: f64) -> Direction {
+fn direction(azimuth: f64) -> Direction {
     Direction::new(Azimuth::new(azimuth), Elevation::default())
 }
 
@@ -68,7 +68,7 @@ fn first_order() -> AmbisonicFormat {
 #[test]
 fn an_encoder_first_called_late_plays_as_one_called_from_the_start() {
     first_call(2, || {
-        let (node, controls) = AmbisonicEncoder::new(first_order(), at(30.0)).unwrap();
+        let (node, controls) = AmbisonicEncoder::new(first_order(), direction(30.0)).unwrap();
         (node, move || controls.azimuth.store(Azimuth::new(-90.0)))
     });
 }
@@ -77,7 +77,7 @@ fn an_encoder_first_called_late_plays_as_one_called_from_the_start() {
 fn a_rotator_first_called_late_plays_as_one_called_from_the_start() {
     first_call(3, || {
         let (node, controls) =
-            AmbisonicRotator::new(first_order(), at(30.0), Azimuth::new(10.0)).unwrap();
+            AmbisonicRotator::new(first_order(), direction(30.0), Azimuth::new(10.0)).unwrap();
         (node, move || controls.azimuth.store(Azimuth::new(-90.0)))
     });
 }
@@ -102,7 +102,8 @@ fn a_distance_first_called_late_plays_as_one_called_from_the_start() {
 fn a_renderer_first_called_late_plays_as_one_called_from_the_start() {
     for taps in [100, 1000] {
         first_call(2, || {
-            let (node, controls) = tutti_nodes_spatial::Hrtf::new(long_set::<f64>(taps), at(30.0));
+            let (node, controls) =
+                tutti_nodes_spatial::Hrtf::new(long_measurement_set::<f64>(taps), direction(30.0));
             (node, move || controls.azimuth.store(Azimuth::new(-30.0)))
         });
     }
@@ -119,8 +120,8 @@ fn a_panner_first_called_late_plays_as_one_called_from_the_start() {
 #[test]
 fn a_vbap_panner_first_called_late_plays_as_one_called_from_the_start() {
     first_call(2, || {
-        let layout = SpeakerLayout::new(&[at(30.0), at(-30.0)]).unwrap();
-        let (node, controls) = Vbap::new(layout, ChannelMap::STEREO, at(10.0)).unwrap();
+        let layout = SpeakerLayout::new(&[direction(30.0), direction(-30.0)]).unwrap();
+        let (node, controls) = Vbap::new(layout, ChannelMap::STEREO, direction(10.0)).unwrap();
         (node, move || controls.azimuth.store(Azimuth::new(-20.0)))
     });
 }

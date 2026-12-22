@@ -72,7 +72,7 @@ fn heard<N: Node<f64> + 'static, W: FnOnce() + 'static>(
 }
 
 /// Times of 2 ms, so that a node rings out in the silence.
-fn quick() -> Seconds {
+fn quick_time() -> Seconds {
     Seconds::new(0.002)
 }
 
@@ -80,8 +80,8 @@ fn quick() -> Seconds {
 fn a_compressor_makeup_written_while_skipped_is_heard_from_the_first_call_after_it() {
     heard(5, || {
         let (node, controls) = Compressor::new(ChannelMap::MONO, Key::Own);
-        controls.attack.store(quick());
-        controls.release.store(quick());
+        controls.attack.store(quick_time());
+        controls.release.store(quick_time());
         (node, move || controls.makeup.store(Db::new(6.0)))
     });
 }
@@ -90,8 +90,8 @@ fn a_compressor_makeup_written_while_skipped_is_heard_from_the_first_call_after_
 fn an_upward_compressor_makeup_written_while_skipped_is_heard_from_the_first_call_after_it() {
     heard(6, || {
         let (node, controls) = UpwardCompressor::new(ChannelMap::MONO, Key::Own);
-        controls.attack.store(quick());
-        controls.release.store(quick());
+        controls.attack.store(quick_time());
+        controls.release.store(quick_time());
         // No range: the silence is left alone, and the node is skipped once its tail has run.
         controls.range.store(Db::new(0.0));
         (node, move || controls.makeup.store(Db::new(6.0)))
@@ -102,8 +102,8 @@ fn an_upward_compressor_makeup_written_while_skipped_is_heard_from_the_first_cal
 fn an_upward_expander_makeup_written_while_skipped_is_heard_from_the_first_call_after_it() {
     heard(6, || {
         let (node, controls) = UpwardExpander::new(ChannelMap::MONO, Key::Own);
-        controls.attack.store(quick());
-        controls.release.store(quick());
+        controls.attack.store(quick_time());
+        controls.release.store(quick_time());
         (node, move || controls.makeup.store(Db::new(6.0)))
     });
 }
@@ -112,7 +112,7 @@ fn an_upward_expander_makeup_written_while_skipped_is_heard_from_the_first_call_
 fn a_gate_threshold_written_while_skipped_is_heard_from_the_first_call_after_it() {
     heard(5, || {
         let (node, controls) = Gate::new(ChannelMap::MONO, Key::Own);
-        controls.release.store(quick());
+        controls.release.store(quick_time());
         (node, move || controls.threshold.store(Db::new(12.0)))
     });
 }
@@ -121,7 +121,7 @@ fn a_gate_threshold_written_while_skipped_is_heard_from_the_first_call_after_it(
 fn an_expander_threshold_written_while_skipped_is_heard_from_the_first_call_after_it() {
     heard(6, || {
         let (node, controls) = Expander::new(ChannelMap::MONO, Key::Own);
-        controls.release.store(quick());
+        controls.release.store(quick_time());
         (node, move || controls.threshold.store(Db::new(12.0)))
     });
 }
@@ -131,7 +131,7 @@ fn a_limiter_ceiling_written_while_skipped_is_heard_from_the_first_call_after_it
     heard(3, || {
         let (node, controls) =
             Limiter::new(ChannelMap::MONO, Lookahead::DEFAULT, Detection::default());
-        controls.release.store(quick());
+        controls.release.store(quick_time());
         (node, move || controls.ceiling.store(Db::new(-18.0)))
     });
 }
@@ -153,8 +153,8 @@ fn a_leveller_target_written_while_skipped_is_heard_from_the_first_call_after_it
     };
     heard_over(6, script, || {
         let (node, controls) = Leveller::new(ChannelMap::MONO);
-        controls.attack.store(quick());
-        controls.release.store(quick());
+        controls.attack.store(quick_time());
+        controls.release.store(quick_time());
         (node, move || controls.target.store(Db::new(-40.0)))
     });
 }
@@ -171,8 +171,8 @@ fn a_transient_amount_written_while_skipped_is_heard_from_the_first_call_after_i
 fn a_dynamic_eq_threshold_written_while_skipped_is_heard_from_the_first_call_after_it() {
     heard(7, || {
         let (node, controls) = DynamicEq::new(ChannelMap::MONO, Key::Own, DynamicMode::Downward);
-        controls.attack.store(quick());
-        controls.release.store(quick());
+        controls.attack.store(quick_time());
+        controls.release.store(quick_time());
         (node, move || controls.threshold.store(Db::new(-60.0)))
     });
 }
@@ -181,8 +181,8 @@ fn a_dynamic_eq_threshold_written_while_skipped_is_heard_from_the_first_call_aft
 fn an_envelope_filter_base_written_while_skipped_is_heard_from_the_first_call_after_it() {
     heard(5, || {
         let (node, controls) = EnvelopeFilter::new(ChannelMap::MONO, FilterResponse::LowPass);
-        controls.attack.store(quick());
-        controls.release.store(quick());
+        controls.attack.store(quick_time());
+        controls.release.store(quick_time());
         (node, move || controls.base.store(Hz::new(6_000.0)))
     });
 }
@@ -192,8 +192,8 @@ fn a_multiband_makeup_written_while_skipped_is_heard_from_the_first_call_after_i
     heard(1 + 2 * 5, || {
         let (node, controls) = Multiband::new(ChannelMap::MONO, &[Hz::new(1_000.0)]);
         for band in &controls.bands {
-            band.attack.store(quick());
-            band.release.store(quick());
+            band.attack.store(quick_time());
+            band.release.store(quick_time());
         }
         (node, move || controls.bands[0].makeup.store(Db::new(12.0)))
     });
@@ -204,15 +204,15 @@ fn a_multiband_split_written_while_skipped_is_heard_from_the_first_call_after_it
     heard(1 + 2 * 5, || {
         let (node, controls) = Multiband::new(ChannelMap::MONO, &[Hz::new(500.0)]);
         for band in &controls.bands {
-            band.attack.store(quick());
-            band.release.store(quick());
+            band.attack.store(quick_time());
+            band.release.store(quick_time());
         }
         (node, move || controls.splits[0].store(Hz::new(5_000.0)))
     });
 }
 
 /// The write of `value` to `cell`, as the cell `name`.
-fn put<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) -> CellWrite {
+fn cell_write<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) -> CellWrite {
     CellWrite::new(name, move || cell.store(value))
 }
 
@@ -224,8 +224,8 @@ fn ratio(value: f64) -> CompressionRatio {
 fn every_cell_of_the_compressor_wakes_it() {
     cells(5, 0, SkipWrite::new(SILENT), || {
         let (node, controls) = Compressor::new(ChannelMap::MONO, Key::Own);
-        controls.attack.store(quick());
-        controls.release.store(quick());
+        controls.attack.store(quick_time());
+        controls.release.store(quick_time());
         let CompressorControls {
             threshold,
             ratio: slope,
@@ -234,11 +234,11 @@ fn every_cell_of_the_compressor_wakes_it() {
             makeup,
         } = controls;
         let writes = vec![
-            put("threshold", threshold, Db::new(-30.0)),
-            put("ratio", slope, ratio(8.0)),
-            put("attack", attack, Seconds::new(0.004)),
-            put("release", release, Seconds::new(0.004)),
-            put("makeup", makeup, Db::new(6.0)),
+            cell_write("threshold", threshold, Db::new(-30.0)),
+            cell_write("ratio", slope, ratio(8.0)),
+            cell_write("attack", attack, Seconds::new(0.004)),
+            cell_write("release", release, Seconds::new(0.004)),
+            cell_write("makeup", makeup, Db::new(6.0)),
         ];
         (node, writes)
     });
@@ -246,8 +246,8 @@ fn every_cell_of_the_compressor_wakes_it() {
 
 /// The writes of every cell of an upward node whose times are quick.
 fn upward_writes(controls: UpwardControls) -> Vec<CellWrite> {
-    controls.attack.store(quick());
-    controls.release.store(quick());
+    controls.attack.store(quick_time());
+    controls.release.store(quick_time());
     let UpwardControls {
         threshold,
         ratio: slope,
@@ -257,12 +257,12 @@ fn upward_writes(controls: UpwardControls) -> Vec<CellWrite> {
         range,
     } = controls;
     vec![
-        put("threshold", threshold, Db::new(-30.0)),
-        put("ratio", slope, ratio(8.0)),
-        put("attack", attack, Seconds::new(0.004)),
-        put("release", release, Seconds::new(0.004)),
-        put("makeup", makeup, Db::new(6.0)),
-        put("range", range, Db::new(3.0)),
+        cell_write("threshold", threshold, Db::new(-30.0)),
+        cell_write("ratio", slope, ratio(8.0)),
+        cell_write("attack", attack, Seconds::new(0.004)),
+        cell_write("release", release, Seconds::new(0.004)),
+        cell_write("makeup", makeup, Db::new(6.0)),
+        cell_write("range", range, Db::new(3.0)),
     ]
 }
 
@@ -288,7 +288,7 @@ fn every_cell_of_the_upward_expander_wakes_it() {
 fn every_cell_of_the_gate_wakes_it() {
     cells(5, 0, SkipWrite::new(SILENT), || {
         let (node, controls) = Gate::new(ChannelMap::MONO, Key::Own);
-        controls.release.store(quick());
+        controls.release.store(quick_time());
         let GateControls {
             threshold,
             attack,
@@ -297,11 +297,11 @@ fn every_cell_of_the_gate_wakes_it() {
             range,
         } = controls;
         let writes = vec![
-            put("threshold", threshold, Db::new(12.0)),
-            put("attack", attack, Seconds::new(0.004)),
-            put("release", release, Seconds::new(0.004)),
-            put("hold", hold, Seconds::new(0.004)),
-            put("range", range, Db::new(-20.0)),
+            cell_write("threshold", threshold, Db::new(12.0)),
+            cell_write("attack", attack, Seconds::new(0.004)),
+            cell_write("release", release, Seconds::new(0.004)),
+            cell_write("hold", hold, Seconds::new(0.004)),
+            cell_write("range", range, Db::new(-20.0)),
         ];
         (node, writes)
     });
@@ -311,7 +311,7 @@ fn every_cell_of_the_gate_wakes_it() {
 fn every_cell_of_the_expander_wakes_it() {
     cells(6, 0, SkipWrite::new(SILENT), || {
         let (node, controls) = Expander::new(ChannelMap::MONO, Key::Own);
-        controls.release.store(quick());
+        controls.release.store(quick_time());
         let ExpanderControls {
             threshold,
             ratio: slope,
@@ -321,12 +321,12 @@ fn every_cell_of_the_expander_wakes_it() {
             range,
         } = controls;
         let writes = vec![
-            put("threshold", threshold, Db::new(12.0)),
-            put("ratio", slope, ratio(8.0)),
-            put("attack", attack, Seconds::new(0.004)),
-            put("release", release, Seconds::new(0.004)),
-            put("hold", hold, Seconds::new(0.004)),
-            put("range", range, Db::new(-20.0)),
+            cell_write("threshold", threshold, Db::new(12.0)),
+            cell_write("ratio", slope, ratio(8.0)),
+            cell_write("attack", attack, Seconds::new(0.004)),
+            cell_write("release", release, Seconds::new(0.004)),
+            cell_write("hold", hold, Seconds::new(0.004)),
+            cell_write("range", range, Db::new(-20.0)),
         ];
         (node, writes)
     });
@@ -337,16 +337,16 @@ fn every_cell_of_the_limiter_wakes_it() {
     cells(3, 0, SkipWrite::new(SILENT), || {
         let (node, controls) =
             Limiter::new(ChannelMap::MONO, Lookahead::DEFAULT, Detection::default());
-        controls.release.store(quick());
+        controls.release.store(quick_time());
         let LimiterControls {
             threshold,
             ceiling,
             release,
         } = controls;
         let writes = vec![
-            put("threshold", threshold, Db::new(-20.0)),
-            put("ceiling", ceiling, Db::new(-18.0)),
-            put("release", release, Seconds::new(0.004)),
+            cell_write("threshold", threshold, Db::new(-20.0)),
+            cell_write("ceiling", ceiling, Db::new(-18.0)),
+            cell_write("release", release, Seconds::new(0.004)),
         ];
         (node, writes)
     });
@@ -357,7 +357,7 @@ fn every_cell_of_the_brickwall_wakes_it() {
     cells(1, 0, SkipWrite::new(SILENT), || {
         let (node, controls) = Brickwall::new(ChannelMap::MONO);
         let BrickwallControls { ceiling } = controls;
-        (node, vec![put("ceiling", ceiling, Db::new(-18.0))])
+        (node, vec![cell_write("ceiling", ceiling, Db::new(-18.0))])
     });
 }
 
@@ -369,8 +369,8 @@ fn every_cell_of_the_leveller_wakes_it() {
     };
     cells(6, 0, script, || {
         let (node, controls) = Leveller::new(ChannelMap::MONO);
-        controls.attack.store(quick());
-        controls.release.store(quick());
+        controls.attack.store(quick_time());
+        controls.release.store(quick_time());
         let LevellerControls {
             target,
             max_boost,
@@ -380,12 +380,12 @@ fn every_cell_of_the_leveller_wakes_it() {
             release,
         } = controls;
         let writes = vec![
-            put("target", target, Db::new(-40.0)),
-            put("max_boost", max_boost, Db::new(3.0)),
-            put("max_cut", max_cut, Db::new(3.0)),
-            put("gate", gate, Db::new(-30.0)),
-            put("attack", attack, Seconds::new(0.004)),
-            put("release", release, Seconds::new(0.004)),
+            cell_write("target", target, Db::new(-40.0)),
+            cell_write("max_boost", max_boost, Db::new(3.0)),
+            cell_write("max_cut", max_cut, Db::new(3.0)),
+            cell_write("gate", gate, Db::new(-30.0)),
+            cell_write("attack", attack, Seconds::new(0.004)),
+            cell_write("release", release, Seconds::new(0.004)),
         ];
         (node, writes)
     });
@@ -397,8 +397,8 @@ fn every_cell_of_the_transient_shaper_wakes_it() {
         let (node, controls) = TransientShaper::new(ChannelMap::MONO, TransientTimes::default());
         let TransientControls { attack, sustain } = controls;
         let writes = vec![
-            put("attack", attack, Db::new(12.0)),
-            put("sustain", sustain, Db::new(-12.0)),
+            cell_write("attack", attack, Db::new(12.0)),
+            cell_write("sustain", sustain, Db::new(-12.0)),
         ];
         (node, writes)
     });
@@ -407,8 +407,8 @@ fn every_cell_of_the_transient_shaper_wakes_it() {
 fn every_cell_of_a_dynamic_eq_wakes(mode: DynamicMode, silent: usize) {
     cells(7, 0, SkipWrite::new(silent), || {
         let (node, controls) = DynamicEq::new(ChannelMap::MONO, Key::Own, mode);
-        controls.attack.store(quick());
-        controls.release.store(quick());
+        controls.attack.store(quick_time());
+        controls.release.store(quick_time());
         let DynamicEqControls {
             centre,
             quality,
@@ -419,13 +419,13 @@ fn every_cell_of_a_dynamic_eq_wakes(mode: DynamicMode, silent: usize) {
             range,
         } = controls;
         let writes = vec![
-            put("centre", centre, Hz::new(3_000.0)),
-            put("quality", quality, Q::new(2.0).unwrap()),
-            put("threshold", threshold, Db::new(-60.0)),
-            put("ratio", slope, ratio(8.0)),
-            put("attack", attack, Seconds::new(0.004)),
-            put("release", release, Seconds::new(0.004)),
-            put("range", range, Db::new(3.0)),
+            cell_write("centre", centre, Hz::new(3_000.0)),
+            cell_write("quality", quality, Q::new(2.0).unwrap()),
+            cell_write("threshold", threshold, Db::new(-60.0)),
+            cell_write("ratio", slope, ratio(8.0)),
+            cell_write("attack", attack, Seconds::new(0.004)),
+            cell_write("release", release, Seconds::new(0.004)),
+            cell_write("range", range, Db::new(3.0)),
         ];
         (node, writes)
     });
@@ -447,8 +447,8 @@ fn every_cell_of_an_upward_dynamic_eq_wakes_it() {
 fn every_cell_of_the_envelope_filter_wakes_it() {
     cells(5, 0, SkipWrite::new(SILENT), || {
         let (node, controls) = EnvelopeFilter::new(ChannelMap::MONO, FilterResponse::LowPass);
-        controls.attack.store(quick());
-        controls.release.store(quick());
+        controls.attack.store(quick_time());
+        controls.release.store(quick_time());
         let EnvelopeFilterControls {
             base,
             depth,
@@ -457,11 +457,11 @@ fn every_cell_of_the_envelope_filter_wakes_it() {
             release,
         } = controls;
         let writes = vec![
-            put("base", base, Hz::new(6_000.0)),
-            put("depth", depth, Semitones::new(12.0 + 12.0)),
-            put("quality", quality, Q::new(2.0).unwrap()),
-            put("attack", attack, Seconds::new(0.004)),
-            put("release", release, Seconds::new(0.004)),
+            cell_write("base", base, Hz::new(6_000.0)),
+            cell_write("depth", depth, Semitones::new(12.0 + 12.0)),
+            cell_write("quality", quality, Q::new(2.0).unwrap()),
+            cell_write("attack", attack, Seconds::new(0.004)),
+            cell_write("release", release, Seconds::new(0.004)),
         ];
         (node, writes)
     });
@@ -474,11 +474,11 @@ fn every_cell_of_the_multiband_wakes_it() {
         let MultibandControls { splits, bands } = controls;
         let mut writes: Vec<CellWrite> = splits
             .into_iter()
-            .map(|split| put("split", split, Hz::new(5_000.0)))
+            .map(|split| cell_write("split", split, Hz::new(5_000.0)))
             .collect();
         for band in bands {
-            band.attack.store(quick());
-            band.release.store(quick());
+            band.attack.store(quick_time());
+            band.release.store(quick_time());
             let BandControls {
                 threshold,
                 ratio: slope,
@@ -489,13 +489,13 @@ fn every_cell_of_the_multiband_wakes_it() {
                 solo,
             } = band;
             writes.extend([
-                put("threshold", threshold, Db::new(-30.0)),
-                put("ratio", slope, ratio(8.0)),
-                put("attack", attack, Seconds::new(0.004)),
-                put("release", release, Seconds::new(0.004)),
-                put("makeup", makeup, Db::new(12.0)),
-                put("bypass", bypass, true),
-                put("solo", solo, true),
+                cell_write("threshold", threshold, Db::new(-30.0)),
+                cell_write("ratio", slope, ratio(8.0)),
+                cell_write("attack", attack, Seconds::new(0.004)),
+                cell_write("release", release, Seconds::new(0.004)),
+                cell_write("makeup", makeup, Db::new(12.0)),
+                cell_write("bypass", bypass, true),
+                cell_write("solo", solo, true),
             ]);
         }
         (node, writes)

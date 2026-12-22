@@ -67,13 +67,13 @@ impl Tone for dsp::MinBlepOscillator {
 /// use tutti_units::{Amplitude, Hz};
 ///
 /// let table = Arc::new(MinBlepTable::new(&[0.0, 0.5, 1.0], NonZeroUsize::MIN).unwrap());
-/// let (mut osc, _controls) = MinBlepOscillator::<f32>::new(
+/// let (mut oscillator, _controls) = MinBlepOscillator::<f32>::new(
 ///     MinBlepWave::Saw,
 ///     table,
 ///     Hz::new(440.0),
 ///     Amplitude::new(0.5).unwrap(),
 /// );
-/// let (declaration, _processor) = osc.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = oscillator.prepare(&RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 2);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```

@@ -70,7 +70,7 @@ fn the_ports_are_the_stereo_pair_then_the_stereo_pair() {
 }
 
 /// The two output channels of `conversion` for a pair of constants `first` and `second`.
-fn pair(conversion: Conversion, first: f64, second: f64) -> (f64, f64) {
+fn output_pair(conversion: Conversion, first: f64, second: f64) -> (f64, f64) {
     let out = played(
         node::<f64>(conversion),
         SHAPE,
@@ -88,31 +88,31 @@ fn pair(conversion: Conversion, first: f64, second: f64) -> (f64, f64) {
 
 #[test]
 fn the_mid_is_the_half_sum_and_the_side_the_half_difference() {
-    assert_eq!(pair(Conversion::Encode, 0.75, 0.25), (0.5, 0.25));
-    assert_eq!(pair(Conversion::Encode, 1.0, 1.0), (1.0, 0.0));
-    assert_eq!(pair(Conversion::Encode, 1.0, -1.0), (0.0, 1.0));
-    assert_eq!(pair(Conversion::Encode, 0.0, 0.5), (0.25, -0.25));
+    assert_eq!(output_pair(Conversion::Encode, 0.75, 0.25), (0.5, 0.25));
+    assert_eq!(output_pair(Conversion::Encode, 1.0, 1.0), (1.0, 0.0));
+    assert_eq!(output_pair(Conversion::Encode, 1.0, -1.0), (0.0, 1.0));
+    assert_eq!(output_pair(Conversion::Encode, 0.0, 0.5), (0.25, -0.25));
 }
 
 #[test]
 fn decoding_adds_and_subtracts_the_side() {
-    assert_eq!(pair(Conversion::Decode, 0.5, 0.25), (0.75, 0.25));
-    assert_eq!(pair(Conversion::Decode, 1.0, 0.0), (1.0, 1.0));
-    assert_eq!(pair(Conversion::Decode, 0.0, 1.0), (1.0, -1.0));
+    assert_eq!(output_pair(Conversion::Decode, 0.5, 0.25), (0.75, 0.25));
+    assert_eq!(output_pair(Conversion::Decode, 1.0, 0.0), (1.0, 1.0));
+    assert_eq!(output_pair(Conversion::Decode, 0.0, 1.0), (1.0, -1.0));
 }
 
 #[test]
 fn decoding_what_encoding_wrote_gives_the_pair_back_to_the_rounding() {
     for (left, right) in [(0.75, 0.25), (0.3, -0.7), (0.1, 0.2), (-0.9, 0.35)] {
-        let (mid, side) = pair(Conversion::Encode, left, right);
-        let (l, r) = pair(Conversion::Decode, mid, side);
+        let (mid, side) = output_pair(Conversion::Encode, left, right);
+        let (l, r) = output_pair(Conversion::Decode, mid, side);
         let bound = f64::EPSILON * left.abs().max(right.abs());
         assert_near(l, left, bound, "left");
         assert_near(r, right, bound, "right");
     }
     // A pair whose sum and difference are exact comes back bit for bit.
-    let (mid, side) = pair(Conversion::Encode, 0.75, 0.25);
-    assert_eq!(pair(Conversion::Decode, mid, side), (0.75, 0.25));
+    let (mid, side) = output_pair(Conversion::Encode, 0.75, 0.25);
+    assert_eq!(output_pair(Conversion::Decode, mid, side), (0.75, 0.25));
 }
 
 #[test]

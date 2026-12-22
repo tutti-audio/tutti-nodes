@@ -5,8 +5,8 @@
 //! have the same gains at the cutoff and none at DC. `k = 4 resonance`.
 
 use crate::common::{
-    Checks, RATE, assert_near, at_rest, every_check_at_both_widths, gain_at,
-    idle_reports_are_honest_after, widths_agree,
+    Checks, RATE, assert_near, assert_widths_agree, at_rest, every_check_at_both_widths, gain_at,
+    idle_reports_are_honest_after,
 };
 use std::f64::consts::PI;
 use tutti_buffers::{ChannelMap, Float};
@@ -35,7 +35,7 @@ const SATURATIONS: [LadderSaturation; 3] = [
 
 fn ladder<F: Float>(
     map: ChannelMap,
-    ty: LadderType,
+    ladder_type: LadderType,
     saturation: LadderSaturation,
     cutoff: f64,
     resonance: f64,
@@ -43,7 +43,7 @@ fn ladder<F: Float>(
 ) -> (Ladder<F>, AnalogControls) {
     Ladder::new(
         map,
-        ty,
+        ladder_type,
         saturation,
         Hz::new(cutoff),
         Resonance::new(resonance).unwrap(),
@@ -51,11 +51,11 @@ fn ladder<F: Float>(
     )
 }
 
-/// A linear mono ladder of `ty` at 1 kHz, resonance `resonance`, drive 1.
-fn linear(ty: LadderType, resonance: f64) -> Ladder<f64> {
+/// A linear mono ladder of `ladder_type` at 1 kHz, resonance `resonance`, drive 1.
+fn linear_ladder(ladder_type: LadderType, resonance: f64) -> Ladder<f64> {
     ladder(
         ChannelMap::MONO,
-        ty,
+        ladder_type,
         LadderSaturation::Linear,
         1_000.0,
         resonance,
@@ -65,18 +65,22 @@ fn linear(ty: LadderType, resonance: f64) -> Ladder<f64> {
 }
 
 /// A ladder whose cutoff and resonance cells move before every block.
-fn moving<F: Float>(map: ChannelMap, ty: LadderType, saturation: LadderSaturation) -> Instance<F> {
-    moving_every(map, ty, saturation, 1)
+fn moving<F: Float>(
+    map: ChannelMap,
+    ladder_type: LadderType,
+    saturation: LadderSaturation,
+) -> Instance<F> {
+    moving_every(map, ladder_type, saturation, 1)
 }
 
 /// [`moving`] with the cells moved once every `blocks` blocks.
 fn moving_every<F: Float>(
     map: ChannelMap,
-    ty: LadderType,
+    ladder_type: LadderType,
     saturation: LadderSaturation,
     blocks: usize,
 ) -> Instance<F> {
-    let (node, controls) = ladder::<F>(map, ty, saturation, 1_000.0, 0.5, 1.0);
+    let (node, controls) = ladder::<F>(map, ladder_type, saturation, 1_000.0, 0.5, 1.0);
     Instance::new(node).with_tweak(move |block| {
         let block = block / blocks;
         controls
@@ -162,7 +166,7 @@ fn the_idle_reports_are_honest_for_every_tap() {
 #[test]
 fn f32_and_f64_agree_to_a_few_units_in_the_last_place_for_every_tap() {
     for ty in TYPES {
-        widths_agree(
+        assert_widths_agree(
             || moving::<f32>(ChannelMap::STEREO, ty, LadderSaturation::Linear),
             || moving::<f64>(ChannelMap::STEREO, ty, LadderSaturation::Linear),
             SHAPE,
@@ -173,24 +177,24 @@ fn f32_and_f64_agree_to_a_few_units_in_the_last_place_for_every_tap() {
 
 #[test]
 fn a_low_pass_at_resonance_zero_has_the_gain_one_half_or_one_quarter_at_the_cutoff() {
-    let at = |ty| gain_at(linear(ty, 0.0), SHAPE, 1_000.0, &[]);
-    assert_near(at(LadderType::LP12), 0.5, 1e-6, "LP12 at the cutoff");
-    assert_near(at(LadderType::LP24), 0.25, 1e-6, "LP24 at the cutoff");
+    let gain_for = |ladder_type| gain_at(linear_ladder(ladder_type, 0.0), SHAPE, 1_000.0, &[]);
+    assert_near(gain_for(LadderType::LP12), 0.5, 1e-6, "LP12 at the cutoff");
+    assert_near(gain_for(LadderType::LP24), 0.25, 1e-6, "LP24 at the cutoff");
 }
 
 #[test]
 fn a_high_pass_at_resonance_zero_has_the_gain_of_its_low_pass_at_the_cutoff_and_none_at_dc() {
-    let at = |ty| gain_at(linear(ty, 0.0), SHAPE, 1_000.0, &[]);
-    assert_near(at(LadderType::HP12), 0.5, 1e-6, "HP12 at the cutoff");
-    assert_near(at(LadderType::HP24), 0.25, 1e-6, "HP24 at the cutoff");
+    let gain_for = |ladder_type| gain_at(linear_ladder(ladder_type, 0.0), SHAPE, 1_000.0, &[]);
+    assert_near(gain_for(LadderType::HP12), 0.5, 1e-6, "HP12 at the cutoff");
+    assert_near(gain_for(LadderType::HP24), 0.25, 1e-6, "HP24 at the cutoff");
     assert_near(
-        at_rest(linear(LadderType::HP12, 0.0), SHAPE),
+        at_rest(linear_ladder(LadderType::HP12, 0.0), SHAPE),
         0.0,
         1e-9,
         "HP12 at DC",
     );
     assert_near(
-        at_rest(linear(LadderType::HP24, 0.0), SHAPE),
+        at_rest(linear_ladder(LadderType::HP24, 0.0), SHAPE),
         0.0,
         1e-9,
         "HP24 at DC",
@@ -202,7 +206,7 @@ fn a_low_pass_has_the_gain_one_over_one_plus_k_at_dc() {
     for resonance in [0.0, 0.25, 0.5] {
         for ty in [LadderType::LP12, LadderType::LP24] {
             assert_near(
-                at_rest(linear(ty, resonance), SHAPE),
+                at_rest(linear_ladder(ty, resonance), SHAPE),
                 1.0 / (1.0 + 4.0 * resonance),
                 1e-9,
                 &format!("{ty:?} at resonance {resonance}"),
@@ -215,13 +219,13 @@ fn a_low_pass_has_the_gain_one_over_one_plus_k_at_dc() {
 fn the_resonance_moves_the_gain_at_the_cutoff_to_one_over_four_minus_k() {
     // k = 2 at a resonance of 0.5: a 24 dB low-pass has 1 / (4 - 2), a 12 dB one 0.5 / (1 - 0.5).
     assert_near(
-        gain_at(linear(LadderType::LP24, 0.5), SHAPE, 1_000.0, &[]),
+        gain_at(linear_ladder(LadderType::LP24, 0.5), SHAPE, 1_000.0, &[]),
         0.5,
         1e-6,
         "LP24 at resonance 0.5",
     );
     assert_near(
-        gain_at(linear(LadderType::LP12, 0.5), SHAPE, 1_000.0, &[]),
+        gain_at(linear_ladder(LadderType::LP12, 0.5), SHAPE, 1_000.0, &[]),
         1.0,
         1e-6,
         "LP12 at resonance 0.5",
@@ -274,7 +278,7 @@ fn a_drive_control_input_adds_to_the_drive() {
     // A cell of 1 and an input of +1 is a drive of 2: a gain of 0.5 at the cutoff.
     assert_near(
         gain_at(
-            linear(LadderType::LP24, 0.0),
+            linear_ladder(LadderType::LP24, 0.0),
             SHAPE,
             1_000.0,
             &[(2, Source::Constant(1.0))],
@@ -289,7 +293,7 @@ fn a_drive_control_input_adds_to_the_drive() {
 fn a_cutoff_control_input_of_one_octave_puts_the_low_pass_gain_at_twice_the_cutoff() {
     assert_near(
         gain_at(
-            linear(LadderType::LP24, 0.0),
+            linear_ladder(LadderType::LP24, 0.0),
             SHAPE,
             2_000.0,
             &[(0, Source::Constant(1.0))],
@@ -305,7 +309,7 @@ fn a_resonance_control_input_adds_to_the_resonance() {
     // A cell of 0 and an input of +0.5 is a resonance of 0.5: a gain of 0.5 at the cutoff.
     assert_near(
         gain_at(
-            linear(LadderType::LP24, 0.0),
+            linear_ladder(LadderType::LP24, 0.0),
             SHAPE,
             1_000.0,
             &[(1, Source::Constant(0.5))],

@@ -20,13 +20,13 @@ const fn shape(n: usize) -> Shape {
     }
 }
 
-fn weights(of: &[f64]) -> Vec<Gain> {
-    of.iter().map(|&w| Gain::new(w)).collect()
+fn weights(values: &[f64]) -> Vec<Gain> {
+    values.iter().map(|&w| Gain::new(w)).collect()
 }
 
-/// A mono mix of the weights `of` and its cells.
-fn mix<F: Float>(of: &[f64]) -> (Mix<F>, MixControls) {
-    Mix::new(ChannelMap::MONO, &weights(of))
+/// A mono mix of the weights `values` and its cells.
+fn mix<F: Float>(values: &[f64]) -> (Mix<F>, MixControls) {
+    Mix::new(ChannelMap::MONO, &weights(values))
 }
 
 /// A mix of `n` inputs whose weights move to new values before every block, one of them to a
@@ -129,10 +129,14 @@ fn decades() -> Step {
         .with_signal(2, Source::Constant(100.0))
 }
 
-/// The steady output of a mono mix of weights `of` over the decades.
-fn steady(of: &[f64]) -> f64 {
-    let (node, _) = mix::<f64>(of);
-    let heard = samples(Instance::new(node), shape(of.len()), &vec![decades(); 3]);
+/// The steady output of a mono mix of weights `weights` over the decades.
+fn steady_output(weights: &[f64]) -> f64 {
+    let (node, _) = mix::<f64>(weights);
+    let heard = samples(
+        Instance::new(node),
+        shape(weights.len()),
+        &vec![decades(); 3],
+    );
     assert!(
         heard.iter().all(|&x| x == heard[0]),
         "the mix is not steady"
@@ -142,12 +146,12 @@ fn steady(of: &[f64]) -> f64 {
 
 #[test]
 fn each_input_adds_itself_times_its_weight() {
-    assert_eq!(steady(&[0.5, -2.0, 0.25]), 0.5 - 20.0 + 25.0);
-    assert_eq!(steady(&[1.0, 0.0, 0.0]), 1.0);
-    assert_eq!(steady(&[0.0, 1.0, 0.0]), 10.0);
-    assert_eq!(steady(&[0.0, 0.0, 1.0]), 100.0);
-    assert_eq!(steady(&[1.0, 1.0, 1.0]), 111.0);
-    assert_eq!(steady(&[-1.0, 0.0, 0.0]), -1.0);
+    assert_eq!(steady_output(&[0.5, -2.0, 0.25]), 0.5 - 20.0 + 25.0);
+    assert_eq!(steady_output(&[1.0, 0.0, 0.0]), 1.0);
+    assert_eq!(steady_output(&[0.0, 1.0, 0.0]), 10.0);
+    assert_eq!(steady_output(&[0.0, 0.0, 1.0]), 100.0);
+    assert_eq!(steady_output(&[1.0, 1.0, 1.0]), 111.0);
+    assert_eq!(steady_output(&[-1.0, 0.0, 0.0]), -1.0);
 }
 
 #[test]

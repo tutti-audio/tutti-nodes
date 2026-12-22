@@ -219,7 +219,7 @@ fn the_auto_pan_takes_a_cell_written_between_grid_points_at_the_next_one() {
 }
 
 /// The left and right gains of a position `p` under the equal-power law.
-fn law(p: f64) -> [f64; 2] {
+fn equal_power_gains(p: f64) -> [f64; 2] {
     let theta = std::f64::consts::FRAC_PI_4 * (1.0 + p);
     [theta.cos(), theta.sin()]
 }
@@ -237,7 +237,7 @@ fn a_sine_on_the_rate_input_and_on_the_depth_input_moves_the_position_frame_by_f
     let mut cycles = 0.0;
     for n in 0..512 {
         let d = (0.5 + (TAU * 0.05 * n as f64).sin()).clamp(-1.0, 1.0);
-        let want = law(d * (TAU * cycles).sin());
+        let want = equal_power_gains(d * (TAU * cycles).sin());
         for (side, want) in sides.iter().zip(want) {
             assert_near(side[n], want, 1e-6, &format!("frame {n}"));
         }
@@ -261,9 +261,14 @@ fn a_depth_written_under_a_wired_depth_input_still_ramps() {
         .chunks(32)
         .flat_map(|block| block[16..].to_vec())
         .collect();
-    assert_near(right[52], law(0.5)[1], 1e-9, "a crest before the write");
+    assert_near(
+        right[52],
+        equal_power_gains(0.5)[1],
+        1e-9,
+        "a crest before the write",
+    );
     assert!(
-        right[68] > law(0.5)[1] && right[68] < 1.0,
+        right[68] > equal_power_gains(0.5)[1] && right[68] < 1.0,
         "a crest inside the ramp {}",
         right[68]
     );

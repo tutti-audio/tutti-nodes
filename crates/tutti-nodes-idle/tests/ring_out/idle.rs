@@ -37,12 +37,12 @@ fn a_report_that_goes_on_resumes_after_each_call() {
 }
 
 /// States `tail` and counts a silent block of 64, as a node does in a quiet call.
-fn quiet(idle: &mut Idle, tail: Tail) -> bool {
+fn rest_quietly(idle: &mut Idle, tail: Tail) -> bool {
     idle.set_tail(tail);
     idle.rest(true, BLOCK, || {})
 }
 
-const fn frames(frames: usize) -> Tail {
+const fn finite_tail(frames: usize) -> Tail {
     Tail::Finite(Samples::new(frames))
 }
 
@@ -51,12 +51,21 @@ fn a_tail_that_was_unknown_counts_from_the_end_of_the_first_call_that_states_it(
     for unproven in [Tail::Unknown, Tail::Unbounded] {
         let mut idle = Idle::new(Tail::Unknown);
         for _ in 0..10 {
-            assert!(!quiet(&mut idle, unproven));
+            assert!(!rest_quietly(&mut idle, unproven));
         }
         // 640 silent frames have passed, far past 100, and none of them counts.
-        assert!(!quiet(&mut idle, frames(100)), "the first finite call");
-        assert!(!quiet(&mut idle, frames(100)), "64 frames of 100");
-        assert!(quiet(&mut idle, frames(100)), "128 frames cover 100");
+        assert!(
+            !rest_quietly(&mut idle, finite_tail(100)),
+            "the first finite call"
+        );
+        assert!(
+            !rest_quietly(&mut idle, finite_tail(100)),
+            "64 frames of 100"
+        );
+        assert!(
+            rest_quietly(&mut idle, finite_tail(100)),
+            "128 frames cover 100"
+        );
     }
 }
 
@@ -64,32 +73,38 @@ fn a_tail_that_was_unknown_counts_from_the_end_of_the_first_call_that_states_it(
 fn a_tail_that_shortens_counts_again_and_one_that_grows_keeps_the_count() {
     let mut idle = Idle::new(Tail::Unknown);
     for _ in 0..4 {
-        assert!(!quiet(&mut idle, frames(1_000)));
+        assert!(!rest_quietly(&mut idle, finite_tail(1_000)));
     }
     assert!(
-        !quiet(&mut idle, frames(100)),
+        !rest_quietly(&mut idle, finite_tail(100)),
         "the first call of the shorter"
     );
-    assert!(!quiet(&mut idle, frames(100)), "64 frames of 100");
-    assert!(quiet(&mut idle, frames(100)), "128 frames cover 100");
+    assert!(
+        !rest_quietly(&mut idle, finite_tail(100)),
+        "64 frames of 100"
+    );
+    assert!(
+        rest_quietly(&mut idle, finite_tail(100)),
+        "128 frames cover 100"
+    );
 
     let mut idle = Idle::new(Tail::Unknown);
     for _ in 0..4 {
-        assert!(!quiet(&mut idle, frames(1_000)));
+        assert!(!rest_quietly(&mut idle, finite_tail(1_000)));
     }
     assert!(
-        !quiet(&mut idle, frames(380)),
+        !rest_quietly(&mut idle, finite_tail(380)),
         "a shorter figure counts again"
     );
     for _ in 0..3 {
-        assert!(!quiet(&mut idle, frames(380)));
+        assert!(!rest_quietly(&mut idle, finite_tail(380)));
     }
     let mut idle = Idle::new(Tail::Unknown);
     for _ in 0..4 {
-        assert!(!quiet(&mut idle, frames(300)));
+        assert!(!rest_quietly(&mut idle, finite_tail(300)));
     }
     assert!(
-        quiet(&mut idle, frames(320)),
+        rest_quietly(&mut idle, finite_tail(320)),
         "256 counted frames and 64 cover 320"
     );
 }
@@ -99,8 +114,11 @@ fn a_tail_stated_as_unknown_in_a_call_with_sound_counts_from_the_second_silent_c
     let mut idle = Idle::new(Tail::Unknown);
     assert!(!idle.rest(false, BLOCK, || {}));
     idle.set_tail(Tail::Unknown);
-    assert!(!quiet(&mut idle, frames(10)), "the first silent call");
-    assert!(quiet(&mut idle, frames(10)));
+    assert!(
+        !rest_quietly(&mut idle, finite_tail(10)),
+        "the first silent call"
+    );
+    assert!(rest_quietly(&mut idle, finite_tail(10)));
 }
 
 #[test]
@@ -110,7 +128,7 @@ fn a_runner_at_rest_reports_in_the_first_call_of_a_tail_that_was_unknown() {
     for _ in 0..4 {
         assert!(!call(&mut idle, true, &mut runner));
     }
-    idle.set_tail(frames(100));
+    idle.set_tail(finite_tail(100));
     assert!(
         !call(&mut idle, true, &mut runner),
         "the tail counts from here"

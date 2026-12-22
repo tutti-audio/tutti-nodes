@@ -46,7 +46,7 @@ fn phaser<F: Float>(
     (node, controls)
 }
 
-fn range(min: f64, max: f64) -> SweepRange {
+fn sweep_range(min: f64, max: f64) -> SweepRange {
     SweepRange::new(Hz::new(min), Hz::new(max)).unwrap()
 }
 
@@ -92,9 +92,9 @@ fn a_depth_of_zero_parks_the_break_frequency_at_the_bottom_of_the_range() {
 
 /// The amplitude of the sum of a sine of `hz` and the output of a phaser of `count` stages parked
 /// at `break_hz`, in the last 9600 frames of 48000.
-fn sum_at(count: usize, break_hz: f64, hz: f64) -> f64 {
+fn summed_amplitude(count: usize, break_hz: f64, hz: f64) -> f64 {
     let cycles = hz / RATE;
-    let (node, _) = phaser::<f64>(count, range(break_hz, break_hz * 2.0), 0.0, 0.0, 0.0);
+    let (node, _) = phaser::<f64>(count, sweep_range(break_hz, break_hz * 2.0), 0.0, 0.0, 0.0);
     let steps = script(100, 480, Source::Sine(cycles), Source::Silence);
     let wet = played_unwired(node, SHAPE, &steps);
     let sum: Vec<f64> = wet
@@ -120,14 +120,14 @@ fn a_chain_of_four_stages_parked_at_1_khz_has_notches_at_the_frequencies_of_its_
     for m in 0..2 {
         let f = notch(4, 1_000.0, m);
         assert!(
-            sum_at(4, 1_000.0, f) < 1e-3,
+            summed_amplitude(4, 1_000.0, f) < 1e-3,
             "the sum at the notch {m}, {f} Hz, is {}",
-            sum_at(4, 1_000.0, f)
+            summed_amplitude(4, 1_000.0, f)
         );
     }
     // At the break frequency the four quarter turns are one whole turn, and the sum is 1 + 1.
     assert_near(
-        sum_at(4, 1_000.0, 1_000.0),
+        summed_amplitude(4, 1_000.0, 1_000.0),
         2.0,
         1e-3,
         "the sum at the break",
@@ -136,8 +136,13 @@ fn a_chain_of_four_stages_parked_at_1_khz_has_notches_at_the_frequencies_of_its_
 
 #[test]
 fn a_chain_of_two_stages_has_its_one_notch_at_the_break_frequency() {
-    assert!(sum_at(2, 1_500.0, 1_500.0) < 1e-3);
-    assert_near(sum_at(2, 1_500.0, 100.0), 2.0, 5e-2, "the sum near DC");
+    assert!(summed_amplitude(2, 1_500.0, 1_500.0) < 1e-3);
+    assert_near(
+        summed_amplitude(2, 1_500.0, 100.0),
+        2.0,
+        5e-2,
+        "the sum near DC",
+    );
 }
 
 #[test]
@@ -146,7 +151,7 @@ fn the_feedback_makes_the_impulse_response_of_the_chain_over_its_loop() {
     // = (c + z^-1) / (1 + c (1 - f) z^-1 - f z^-2)`, the recurrence
     // `y[n] = b[n] - c (1 - f) y[n-1] + f y[n-2]` with `b = [c, 1]`.
     let (c, f) = (coefficient(1_000.0, RATE), 0.6);
-    let (node, _) = phaser::<f64>(1, range(1_000.0, 2_000.0), 0.0, 0.0, f);
+    let (node, _) = phaser::<f64>(1, sweep_range(1_000.0, 2_000.0), 0.0, 0.0, f);
     let out = played_unwired(
         node,
         SHAPE,

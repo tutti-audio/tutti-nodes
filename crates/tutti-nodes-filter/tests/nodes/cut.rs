@@ -5,8 +5,8 @@
 //! filter its attenuation down (the stopband edge).
 
 use crate::common::{
-    Checks, RATE, amplitude, assert_near, at_rest, every_check_at_both_widths, gain_at,
-    idle_reports_are_honest_after, samples, widths_agree,
+    Checks, RATE, amplitude, assert_near, assert_widths_agree, at_rest, every_check_at_both_widths,
+    gain_at, idle_reports_are_honest_after, samples,
 };
 use std::f64::consts::{FRAC_1_SQRT_2, PI};
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
@@ -28,7 +28,7 @@ fn order(n: u8) -> Order {
     Order::new(n).unwrap()
 }
 
-fn lr(n: u8) -> CutAlignment {
+fn linkwitz_riley(n: u8) -> CutAlignment {
     CutAlignment::LinkwitzRiley(LinkwitzRileyOrder::new(n).unwrap())
 }
 
@@ -63,29 +63,37 @@ fn elliptic(ripple: f64, attenuation: f64) -> CutAlignment {
 
 fn cut<F: Float>(
     map: ChannelMap,
-    ty: FilterType,
+    filter_type: FilterType,
     alignment: CutAlignment,
     cutoff: f64,
 ) -> (Cut<F>, CutControls) {
-    Cut::new(map, CutDesign::new(ty, alignment).unwrap(), Hz::new(cutoff))
+    Cut::new(
+        map,
+        CutDesign::new(filter_type, alignment).unwrap(),
+        Hz::new(cutoff),
+    )
 }
 
-fn mono(ty: FilterType, alignment: CutAlignment) -> Cut<f64> {
-    cut(ChannelMap::MONO, ty, alignment, 1_000.0).0
+fn mono_cut(filter_type: FilterType, alignment: CutAlignment) -> Cut<f64> {
+    cut(ChannelMap::MONO, filter_type, alignment, 1_000.0).0
 }
 
-fn moving<F: Float>(map: ChannelMap, ty: FilterType, alignment: CutAlignment) -> Instance<F> {
-    moving_every(map, ty, alignment, 1)
+fn moving<F: Float>(
+    map: ChannelMap,
+    filter_type: FilterType,
+    alignment: CutAlignment,
+) -> Instance<F> {
+    moving_every(map, filter_type, alignment, 1)
 }
 
 /// [`moving`] with the cells moved once every `blocks` blocks.
 fn moving_every<F: Float>(
     map: ChannelMap,
-    ty: FilterType,
+    filter_type: FilterType,
     alignment: CutAlignment,
     blocks: usize,
 ) -> Instance<F> {
-    let (node, controls) = cut::<F>(map, ty, alignment, 1_000.0);
+    let (node, controls) = cut::<F>(map, filter_type, alignment, 1_000.0);
     Instance::new(node).with_tweak(move |block| {
         let block = block / blocks;
         controls
@@ -97,7 +105,7 @@ fn moving_every<F: Float>(
 fn alignments() -> [CutAlignment; 5] {
     [
         CutAlignment::Butterworth(order(5)),
-        lr(4),
+        linkwitz_riley(4),
         chebyshev_one(1.0),
         chebyshev_two(40.0),
         elliptic(0.5, 60.0),
@@ -157,7 +165,7 @@ fn the_idle_reports_are_honest_for_every_family() {
 #[test]
 fn f32_and_f64_agree_to_the_bound_for_every_family() {
     for alignment in alignments() {
-        widths_agree(
+        assert_widths_agree(
             || moving::<f32>(ChannelMap::STEREO, FilterType::LowPass, alignment),
             || moving::<f64>(ChannelMap::STEREO, FilterType::LowPass, alignment),
             SHAPE,
@@ -172,7 +180,7 @@ fn a_butterworth_filter_of_every_order_is_3_db_down_at_the_cutoff() {
         for ty in TYPES {
             assert_near(
                 gain_at(
-                    mono(ty, CutAlignment::Butterworth(order(n))),
+                    mono_cut(ty, CutAlignment::Butterworth(order(n))),
                     SHAPE,
                     1_000.0,
                     &[],
@@ -191,7 +199,7 @@ fn a_butterworth_low_pass_has_the_warped_prototype_gain_two_octaves_above_the_cu
     let warp = (PI * 4_000.0 / RATE).tan() / (PI * 1_000.0 / RATE).tan();
     assert_near(
         gain_at(
-            mono(FilterType::LowPass, CutAlignment::Butterworth(order(4))),
+            mono_cut(FilterType::LowPass, CutAlignment::Butterworth(order(4))),
             SHAPE,
             4_000.0,
             &[],
@@ -206,7 +214,7 @@ fn a_butterworth_low_pass_has_the_warped_prototype_gain_two_octaves_above_the_cu
 fn a_low_pass_has_gain_one_at_dc_and_a_high_pass_none() {
     assert_near(
         at_rest(
-            mono(FilterType::LowPass, CutAlignment::Butterworth(order(4))),
+            mono_cut(FilterType::LowPass, CutAlignment::Butterworth(order(4))),
             SHAPE,
         ),
         1.0,
@@ -215,7 +223,7 @@ fn a_low_pass_has_gain_one_at_dc_and_a_high_pass_none() {
     );
     assert_near(
         at_rest(
-            mono(FilterType::HighPass, CutAlignment::Butterworth(order(4))),
+            mono_cut(FilterType::HighPass, CutAlignment::Butterworth(order(4))),
             SHAPE,
         ),
         0.0,
@@ -229,7 +237,7 @@ fn a_linkwitz_riley_filter_is_6_db_down_at_the_cutoff() {
     for n in [2, 4, 8] {
         for ty in TYPES {
             assert_near(
-                gain_at(mono(ty, lr(n)), SHAPE, 1_000.0, &[]),
+                gain_at(mono_cut(ty, linkwitz_riley(n)), SHAPE, 1_000.0, &[]),
                 0.5,
                 1e-6,
                 &format!("{ty:?} of order {n}"),
@@ -245,8 +253,16 @@ fn a_linkwitz_riley_low_pass_and_high_pass_sum_to_a_flat_magnitude() {
         for hz in [100.0, 1_000.0, 5_000.0] {
             let cycles = hz / RATE;
             let script = vec![Step::new(480, Source::Sine(cycles), Source::Silence); 48];
-            let low = samples(mono(FilterType::LowPass, lr(n)), SHAPE, &script);
-            let high = samples(mono(FilterType::HighPass, lr(n)), SHAPE, &script);
+            let low = samples(
+                mono_cut(FilterType::LowPass, linkwitz_riley(n)),
+                SHAPE,
+                &script,
+            );
+            let high = samples(
+                mono_cut(FilterType::HighPass, linkwitz_riley(n)),
+                SHAPE,
+                &script,
+            );
             let sum: Vec<f64> = low.iter().zip(&high).map(|(a, b)| a + b).collect();
             assert_near(
                 amplitude(&sum, cycles, 4_800),
@@ -263,7 +279,7 @@ fn a_chebyshev_one_filter_is_its_ripple_down_at_the_cutoff() {
     for db in [0.5, 1.0, 3.0] {
         for ty in TYPES {
             assert_near(
-                gain_at(mono(ty, chebyshev_one(db)), SHAPE, 1_000.0, &[]),
+                gain_at(mono_cut(ty, chebyshev_one(db)), SHAPE, 1_000.0, &[]),
                 Db::new(-db).to_amplitude().get(),
                 1e-6,
                 &format!("{ty:?} with {db} dB of ripple"),
@@ -277,7 +293,7 @@ fn a_chebyshev_two_filter_is_its_attenuation_down_at_the_cutoff() {
     for db in [30.0, 40.0] {
         for ty in TYPES {
             assert_near(
-                gain_at(mono(ty, chebyshev_two(db)), SHAPE, 1_000.0, &[]),
+                gain_at(mono_cut(ty, chebyshev_two(db)), SHAPE, 1_000.0, &[]),
                 Db::new(-db).to_amplitude().get(),
                 1e-6,
                 &format!("{ty:?} with {db} dB of attenuation"),
@@ -290,7 +306,7 @@ fn a_chebyshev_two_filter_is_its_attenuation_down_at_the_cutoff() {
 fn an_elliptic_filter_is_its_ripple_down_at_the_passband_edge() {
     for ty in TYPES {
         assert_near(
-            gain_at(mono(ty, elliptic(0.5, 60.0)), SHAPE, 1_000.0, &[]),
+            gain_at(mono_cut(ty, elliptic(0.5, 60.0)), SHAPE, 1_000.0, &[]),
             Db::new(-0.5).to_amplitude().get(),
             1e-6,
             &format!("{ty:?}"),
@@ -302,7 +318,7 @@ fn an_elliptic_filter_is_its_ripple_down_at_the_passband_edge() {
 fn a_cutoff_control_input_of_one_octave_puts_the_gain_at_twice_the_cutoff() {
     assert_near(
         gain_at(
-            mono(FilterType::LowPass, CutAlignment::Butterworth(order(4))),
+            mono_cut(FilterType::LowPass, CutAlignment::Butterworth(order(4))),
             SHAPE,
             2_000.0,
             &[(0, Source::Constant(1.0))],
@@ -356,7 +372,7 @@ fn a_cutoff_written_in_the_silence_reports_no_idle_while_the_filter_ramps() {
     // tail, and the block of frames 1020 to 1024, the 256th of the 501, is the first that states
     // the 5 kHz filter's. That figure is shorter than the 20 Hz one, so its count starts at the
     // block after it.
-    let design = CutDesign::new(FilterType::LowPass, lr(2))
+    let design = CutDesign::new(FilterType::LowPass, linkwitz_riley(2))
         .unwrap()
         .design_clamped(Hz::new(5_000.0), SampleRate::HZ_48000);
     let series: Series<SvfCoefficients<f64>, 16> = design.svf().unwrap();
@@ -365,7 +381,12 @@ fn a_cutoff_written_in_the_silence_reports_no_idle_while_the_filter_ramps() {
         panic!("the 5 kHz filter's tail is not finite");
     };
     let called = |write: bool| {
-        let (node, controls) = cut::<f64>(ChannelMap::MONO, FilterType::LowPass, lr(2), 20.0);
+        let (node, controls) = cut::<f64>(
+            ChannelMap::MONO,
+            FilterType::LowPass,
+            linkwitz_riley(2),
+            20.0,
+        );
         let instance = Instance::new(node).with_tweak_at(1_000, move || {
             if write {
                 controls.cutoff.store(Hz::new(5_000.0));

@@ -6,7 +6,7 @@
 //! is skipped again, and it has to move it on over the skipped frames.
 
 #[cfg(feature = "fft")]
-use crate::hrtf::{long_set, set};
+use crate::hrtf::{long_measurement_set, measurement_set};
 use tutti_buffers::{AmbisonicFormat, AmbisonicOrder, ChannelMap};
 use tutti_dsp_spatial::DistanceDesign;
 use tutti_graph_node::{Node, RenderConfig};
@@ -78,11 +78,11 @@ fn cells<N: Node<f64> + 'static>(
 }
 
 /// The write of `value` to `cell`, as the cell `name`.
-fn put<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) -> CellWrite {
+fn cell_write<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) -> CellWrite {
     CellWrite::new(name, move || cell.store(value))
 }
 
-fn at(azimuth: f64) -> Direction {
+fn direction(azimuth: f64) -> Direction {
     Direction::new(Azimuth::new(azimuth), Elevation::default())
 }
 
@@ -91,11 +91,11 @@ fn first_order() -> AmbisonicFormat {
 }
 
 fn encoder() -> (AmbisonicEncoder<f64>, AmbisonicEncoderControls) {
-    AmbisonicEncoder::new(first_order(), at(0.0)).unwrap()
+    AmbisonicEncoder::new(first_order(), direction(0.0)).unwrap()
 }
 
 fn rotator() -> (AmbisonicRotator<f64>, AmbisonicRotatorControls) {
-    AmbisonicRotator::new(first_order(), at(0.0), Azimuth::new(0.0)).unwrap()
+    AmbisonicRotator::new(first_order(), direction(0.0), Azimuth::new(0.0)).unwrap()
 }
 
 fn distance() -> (Distance<f64>, DistanceControls) {
@@ -111,8 +111,8 @@ fn panner() -> (Panner<f64>, PannerControls) {
 }
 
 fn vbap() -> (Vbap<f64>, VbapControls) {
-    let layout = SpeakerLayout::new(&[at(30.0), at(-30.0)]).unwrap();
-    Vbap::new(layout, ChannelMap::STEREO, at(30.0)).unwrap()
+    let layout = SpeakerLayout::new(&[direction(30.0), direction(-30.0)]).unwrap();
+    Vbap::new(layout, ChannelMap::STEREO, direction(30.0)).unwrap()
 }
 
 /// The width has a stereo signal input. Two channels of the same noise have no side signal, so the
@@ -179,8 +179,8 @@ fn every_cell_of_the_encoder_wakes_it() {
         let (node, controls) = encoder();
         let AmbisonicEncoderControls { azimuth, elevation } = controls;
         let writes = vec![
-            put("azimuth", azimuth, Azimuth::new(90.0)),
-            put("elevation", elevation, Elevation::UP),
+            cell_write("azimuth", azimuth, Azimuth::new(90.0)),
+            cell_write("elevation", elevation, Elevation::UP),
         ];
         (node, writes)
     });
@@ -196,9 +196,9 @@ fn every_cell_of_the_rotator_wakes_it() {
             roll,
         } = controls;
         let writes = vec![
-            put("azimuth", azimuth, Azimuth::new(90.0)),
-            put("elevation", elevation, Elevation::UP),
-            put("roll", roll, Azimuth::new(90.0)),
+            cell_write("azimuth", azimuth, Azimuth::new(90.0)),
+            cell_write("elevation", elevation, Elevation::UP),
+            cell_write("roll", roll, Azimuth::new(90.0)),
         ];
         (node, writes)
     });
@@ -209,7 +209,7 @@ fn every_cell_of_the_distance_wakes_it() {
     cells(1, 0.0, || {
         let (node, controls) = distance();
         let DistanceControls { distance } = controls;
-        let writes = vec![put("distance", distance, Metres::new(10.0).unwrap())];
+        let writes = vec![cell_write("distance", distance, Metres::new(10.0).unwrap())];
         (node, writes)
     });
 }
@@ -219,7 +219,7 @@ fn every_cell_of_the_panner_wakes_it() {
     cells(1, 0.0, || {
         let (node, controls) = panner();
         let PannerControls { pan } = controls;
-        (node, vec![put("pan", pan, Pan::new(0.75).unwrap())])
+        (node, vec![cell_write("pan", pan, Pan::new(0.75).unwrap())])
     });
 }
 
@@ -229,8 +229,8 @@ fn every_cell_of_vbap_wakes_it() {
         let (node, controls) = vbap();
         let VbapControls { azimuth, elevation } = controls;
         let writes = vec![
-            put("azimuth", azimuth, Azimuth::new(-30.0)),
-            put("elevation", elevation, Elevation::UP),
+            cell_write("azimuth", azimuth, Azimuth::new(-30.0)),
+            cell_write("elevation", elevation, Elevation::UP),
         ];
         (node, writes)
     });
@@ -241,7 +241,7 @@ fn every_cell_of_the_width_wakes_it() {
     cells(1, 0.0, || {
         let (node, controls) = width();
         let WidthControls { width } = controls;
-        let writes = vec![put("width", width, StereoWidth::new(0.0).unwrap())];
+        let writes = vec![cell_write("width", width, StereoWidth::new(0.0).unwrap())];
         (node, writes)
     });
 }
@@ -257,7 +257,8 @@ const PARTITIONED_BOUND: f64 = 1e-15;
 #[test]
 fn an_hrtf_bearing_written_while_skipped_is_heard_from_the_first_call_after_it() {
     heard(2, 0.0, || {
-        let (node, controls) = tutti_nodes_spatial::Hrtf::new(set::<f64>(), at(60.0));
+        let (node, controls) =
+            tutti_nodes_spatial::Hrtf::new(measurement_set::<f64>(), direction(60.0));
         (node, move || controls.azimuth.store(Azimuth::new(-60.0)))
     });
 }
@@ -266,7 +267,8 @@ fn an_hrtf_bearing_written_while_skipped_is_heard_from_the_first_call_after_it()
 #[test]
 fn a_long_response_bearing_written_while_skipped_is_heard_from_the_first_call_after_it() {
     heard(2, PARTITIONED_BOUND, || {
-        let (node, controls) = tutti_nodes_spatial::Hrtf::new(long_set::<f64>(1_000), at(60.0));
+        let (node, controls) =
+            tutti_nodes_spatial::Hrtf::new(long_measurement_set::<f64>(1_000), direction(60.0));
         (node, move || controls.azimuth.store(Azimuth::new(-60.0)))
     });
 }
@@ -275,11 +277,12 @@ fn a_long_response_bearing_written_while_skipped_is_heard_from_the_first_call_af
 #[test]
 fn every_cell_of_the_hrtf_wakes_it() {
     cells(2, 0.0, || {
-        let (node, controls) = tutti_nodes_spatial::Hrtf::new(set::<f64>(), at(60.0));
+        let (node, controls) =
+            tutti_nodes_spatial::Hrtf::new(measurement_set::<f64>(), direction(60.0));
         let tutti_nodes_spatial::HrtfControls { azimuth, elevation } = controls;
         let writes = vec![
-            put("azimuth", azimuth, Azimuth::new(-60.0)),
-            put("elevation", elevation, Elevation::UP),
+            cell_write("azimuth", azimuth, Azimuth::new(-60.0)),
+            cell_write("elevation", elevation, Elevation::UP),
         ];
         (node, writes)
     });

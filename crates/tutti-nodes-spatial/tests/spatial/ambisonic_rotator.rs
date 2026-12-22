@@ -23,7 +23,7 @@ fn order(order: u8) -> AmbisonicOrder {
     AmbisonicOrder::new(order).unwrap()
 }
 
-fn at(azimuth: f64, elevation: f64) -> Direction {
+fn direction(azimuth: f64, elevation: f64) -> Direction {
     Direction::new(Azimuth::new(azimuth), Elevation::new(elevation).unwrap())
 }
 
@@ -38,7 +38,7 @@ fn rotator<F: Float>(
 
 /// A first-order rotator whose cells move to a new rotation before every block.
 fn moving<F: Float>() -> Instance<F> {
-    let (node, controls) = rotator::<F>(AmbisonicFormat::ambix(order(1)), at(0.0, 0.0), 0.0);
+    let (node, controls) = rotator::<F>(AmbisonicFormat::ambix(order(1)), direction(0.0, 0.0), 0.0);
     Instance::new(node).with_tweak(move |block| {
         controls
             .azimuth
@@ -81,7 +81,7 @@ fn the_two_widths_play_the_same_stream() {
 #[test]
 fn the_ports_are_the_field_then_the_three_inputs_then_the_field() {
     let format = AmbisonicFormat::ambix(order(2));
-    let (mut node, _) = rotator::<f32>(format, at(0.0, 0.0), 0.0);
+    let (mut node, _) = rotator::<f32>(format, direction(0.0, 0.0), 0.0);
     let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
     let inputs: Vec<_> = declaration
         .audio_inputs()
@@ -122,7 +122,7 @@ fn assert_all_near(got: &[f64], want: &[f64], what: &str) {
 #[test]
 fn a_quarter_turn_of_the_front_carries_a_source_ahead_to_the_left() {
     // `w y z x`: a source ahead is `[1, 0, 0, 1]`, one on the left `[1, 1, 0, 0]`.
-    let got = turned(at(90.0, 0.0), 0.0, [1.0, 0.0, 0.0, 1.0]);
+    let got = turned(direction(90.0, 0.0), 0.0, [1.0, 0.0, 0.0, 1.0]);
     assert_all_near(&got, &[1.0, 1.0, 0.0, 0.0], "ahead to the left");
 }
 
@@ -131,28 +131,31 @@ fn a_turn_of_the_front_along_the_horizon_by_t_carries_a_source_at_a_bearing_to_t
 {
     // A source at 30 degrees, turned by 60: `[1, sin 30, 0, cos 30]` to `[1, sin 90, 0, cos 90]`.
     let (s, c) = (30.0f64.to_radians().sin(), 30.0f64.to_radians().cos());
-    let got = turned(at(60.0, 0.0), 0.0, [1.0, s, 0.0, c]);
+    let got = turned(direction(60.0, 0.0), 0.0, [1.0, s, 0.0, c]);
     assert_all_near(&got, &[1.0, 1.0, 0.0, 0.0], "30 plus 60");
 }
 
 #[test]
 fn raising_the_front_to_the_top_carries_a_source_ahead_up() {
-    let got = turned(at(0.0, 90.0), 0.0, [1.0, 0.0, 0.0, 1.0]);
+    let got = turned(direction(0.0, 90.0), 0.0, [1.0, 0.0, 0.0, 1.0]);
     assert_all_near(&got, &[1.0, 0.0, 1.0, 0.0], "ahead to the top");
 }
 
 #[test]
 fn a_roll_of_90_degrees_about_the_front_carries_a_source_on_the_left_up() {
     // The roll is positive from the left toward the top, and the front stays where it is.
-    let got = turned(at(0.0, 0.0), 90.0, [1.0, 1.0, 0.0, 0.0]);
+    let got = turned(direction(0.0, 0.0), 90.0, [1.0, 1.0, 0.0, 0.0]);
     assert_all_near(&got, &[1.0, 0.0, 1.0, 0.0], "left to up");
-    let got = turned(at(0.0, 0.0), 90.0, [1.0, 0.0, 0.0, 1.0]);
+    let got = turned(direction(0.0, 0.0), 90.0, [1.0, 0.0, 0.0, 1.0]);
     assert_all_near(&got, &[1.0, 0.0, 0.0, 1.0], "ahead stays");
 }
 
 #[test]
 fn the_omnidirectional_channel_is_never_changed() {
-    for (front, roll) in [(at(40.0, 25.0), 70.0), (at(-100.0, -60.0), -20.0)] {
+    for (front, roll) in [
+        (direction(40.0, 25.0), 70.0),
+        (direction(-100.0, -60.0), -20.0),
+    ] {
         let got = turned(front, roll, [0.7, 0.0, 0.0, 0.0]);
         assert_all_near(&got, &[0.7, 0.0, 0.0, 0.0], "w");
     }
@@ -166,7 +169,7 @@ fn second_order_follows_the_turn_of_the_front_along_the_horizon() {
     // 3: cos t a3 - sin t a1; 4: sin 2t a8 + cos 2t a4; 8: cos 2t a8 - sin 2t a4;
     // 5: cos t a5 + sin t a7; 7: cos t a7 - sin t a5; the others stay.
     let t = 40.0f64.to_radians();
-    let (node, _) = rotator::<f64>(AmbisonicFormat::ambix(order(2)), at(40.0, 0.0), 0.0);
+    let (node, _) = rotator::<f64>(AmbisonicFormat::ambix(order(2)), direction(40.0, 0.0), 0.0);
     let out = played(
         Instance::new(node),
         SHAPE,
@@ -196,7 +199,7 @@ fn second_order_follows_the_turn_of_the_front_along_the_horizon() {
 #[test]
 fn a_rotation_keeps_the_energy_of_every_degree_in_every_frame() {
     let format = AmbisonicFormat::ambix(order(3));
-    let (node, _) = rotator::<f64>(format, at(40.0, 25.0), 70.0);
+    let (node, _) = rotator::<f64>(format, direction(40.0, 25.0), 70.0);
     let out = played(
         Instance::new(node),
         SHAPE,
@@ -227,7 +230,8 @@ fn a_rotation_keeps_the_energy_of_every_degree_in_every_frame() {
 fn a_glide_blends_the_two_matrices_so_the_energy_dips_between_and_returns_after() {
     // An order-1 field ahead, the front written to the left at frame 32: the field is
     // `(1 - k) [1, 0, 0, 1] + k [1, 1, 0, 0]` at step `k / 16`, of energy `1 + (1 - k)^2 + k^2`.
-    let (node, controls) = rotator::<f64>(AmbisonicFormat::ambix(order(1)), at(0.0, 0.0), 0.0);
+    let (node, controls) =
+        rotator::<f64>(AmbisonicFormat::ambix(order(1)), direction(0.0, 0.0), 0.0);
     let instance = Instance::new(node).with_tweak(move |index| {
         if index == 1 {
             controls.azimuth.store(Azimuth::new(90.0));
@@ -264,7 +268,7 @@ fn a_control_input_adds_degrees_to_the_bearing_the_height_and_the_roll() {
         (1, [1.0, 0.0, 0.0, 1.0], [1.0, 0.0, 1.0, 0.0]),
         (2, [1.0, 1.0, 0.0, 0.0], [1.0, 0.0, 1.0, 0.0]),
     ] {
-        let (node, _) = rotator::<f64>(format, at(0.0, 0.0), 0.0);
+        let (node, _) = rotator::<f64>(format, direction(0.0, 0.0), 0.0);
         let steps: Vec<_> = script(4, 64, Source::Levels(input), Source::Silence)
             .into_iter()
             .map(|s| s.with_control(port, Source::Constant(90.0)))
@@ -278,7 +282,8 @@ fn a_control_input_adds_degrees_to_the_bearing_the_height_and_the_roll() {
 #[test]
 fn a_nan_or_infinite_control_input_moves_nothing() {
     let cell = |control| {
-        let (node, _) = rotator::<f64>(AmbisonicFormat::ambix(order(1)), at(20.0, 10.0), 5.0);
+        let (node, _) =
+            rotator::<f64>(AmbisonicFormat::ambix(order(1)), direction(20.0, 10.0), 5.0);
         played(
             Instance::new(node),
             SHAPE,
@@ -293,7 +298,7 @@ fn a_nan_or_infinite_control_input_moves_nothing() {
 
 #[test]
 fn a_format_that_is_not_acn_with_sn3d_or_n3d_is_refused_where_the_node_is_built() {
-    let front = at(0.0, 0.0);
+    let front = direction(0.0, 0.0);
     let fuma = AmbisonicFormat::fuma(order(1)).unwrap();
     assert!(AmbisonicRotator::<f32>::new(fuma, front, Azimuth::new(0.0)).is_err());
     let max_n = AmbisonicFormat::new(
@@ -320,7 +325,7 @@ fn the_same_rotation_turns_an_n3d_field_as_it_turns_an_sn3d_one() {
         AmbisonicNormalization::N3d,
     )
     .unwrap();
-    let (node, _) = rotator::<f64>(n3d, at(90.0, 0.0), 0.0);
+    let (node, _) = rotator::<f64>(n3d, direction(90.0, 0.0), 0.0);
     // Ahead in N3D is `[1, 0, 0, sqrt 3]`; on the left `[1, sqrt 3, 0, 0]`.
     let root = 3.0f64.sqrt();
     let out = played(
@@ -340,7 +345,7 @@ fn the_same_rotation_turns_an_n3d_field_as_it_turns_an_sn3d_one() {
 /// [`moving`] with a write in every 16th block only: a write wakes the node in its block, so most
 /// of each silence is skipped, with writes landing in the skips.
 fn moving_sparsely<F: Float>() -> Instance<F> {
-    let (node, controls) = rotator::<F>(AmbisonicFormat::ambix(order(1)), at(0.0, 0.0), 0.0);
+    let (node, controls) = rotator::<F>(AmbisonicFormat::ambix(order(1)), direction(0.0, 0.0), 0.0);
     Instance::new(node).with_tweak(move |block| {
         if block % 16 == 0 {
             let value = [0.0, 90.0, -45.0, 170.0, 30.0][block / 16 % 5];
@@ -363,12 +368,12 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
 #[test]
 fn a_rotator_reports_idle_after_the_first_silent_block_and_not_while_it_sounds() {
     let format = AmbisonicFormat::ambix(order(1));
-    let (node, _) = rotator::<f64>(format, at(10.0, 0.0), 0.0);
+    let (node, _) = rotator::<f64>(format, direction(10.0, 0.0), 0.0);
     let mut steps = script(2, 64, Source::Noise(0.5), Source::Silence);
     steps.extend(script(10, 64, Source::Silence, Source::Silence));
     let seen = rendered(Instance::new(node), SHAPE, &steps);
     assert_eq!((seen.reported, seen.skipped), (1, 9));
-    let (node, _) = rotator::<f64>(format, at(10.0, 0.0), 0.0);
+    let (node, _) = rotator::<f64>(format, direction(10.0, 0.0), 0.0);
     let seen = rendered(
         Instance::new(node),
         SHAPE,
@@ -382,7 +387,8 @@ fn a_woken_rotator_reports_idle_before_it_has_arrived() {
     // Blocks of 8 frames, the cell written before block 2 (frame 16, a grid point): the glide of
     // 16 frames has 8 left when block 2 reports over a silent signal, and blocks 3 to 9 are
     // skipped, the glide moved on over them when the node is next called.
-    let (node, controls) = rotator::<f64>(AmbisonicFormat::ambix(order(1)), at(0.0, 0.0), 0.0);
+    let (node, controls) =
+        rotator::<f64>(AmbisonicFormat::ambix(order(1)), direction(0.0, 0.0), 0.0);
     let mut steps = script(2, 8, Source::Noise(0.5), Source::Silence);
     steps.extend(script(8, 8, Source::Silence, Source::Silence));
     let instance = Instance::new(node).with_tweak(move |block| {

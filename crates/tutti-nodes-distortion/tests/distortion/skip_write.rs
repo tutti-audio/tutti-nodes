@@ -80,7 +80,7 @@ fn cells<N: Node<f64> + 'static>(
     );
 }
 
-fn put<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) -> CellWrite {
+fn cell_write<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) -> CellWrite {
     CellWrite::new(name, move || cell.store(value))
 }
 
@@ -137,8 +137,8 @@ fn every_cell_of_the_crusher_wakes_it() {
         let (node, controls) = BitCrusher::new(ChannelMap::MONO);
         let BitCrusherControls { bits, hold: count } = controls;
         let writes = vec![
-            put("bits", bits, BitDepth::new(3.0).unwrap()),
-            put("hold", count, hold(5.0)),
+            cell_write("bits", bits, BitDepth::new(3.0).unwrap()),
+            cell_write("hold", count, hold(5.0)),
         ];
         (node, writes)
     });
@@ -150,8 +150,8 @@ fn every_cell_of_the_diode_clipper_wakes_it() {
         let (node, controls) = DiodeClipper::new(ChannelMap::MONO, None);
         let DiodeClipperControls { cutoff, drive } = controls;
         let writes = vec![
-            put("cutoff", cutoff, Hz::new(500.0)),
-            put("drive", drive, Db::new(-12.0)),
+            cell_write("cutoff", cutoff, Hz::new(500.0)),
+            cell_write("drive", drive, Db::new(-12.0)),
         ];
         (node, writes)
     });
@@ -162,7 +162,7 @@ fn every_cell_of_the_tube_stage_wakes_it() {
     cells(TUBE_SILENT, TUBE_LEFT, 1, || {
         let (node, controls) = TubeStage::new(ChannelMap::MONO, None);
         let TubeStageControls { drive } = controls;
-        (node, vec![put("drive", drive, Db::new(12.0))])
+        (node, vec![cell_write("drive", drive, Db::new(12.0))])
     });
 }
 
@@ -171,7 +171,7 @@ fn every_cell_of_the_waveshaper_wakes_it() {
     cells(SILENT, 0.0, 1, || {
         let (node, controls) = Waveshaper::new(ChannelMap::MONO, Waveshape::new(Curve::Tanh), None);
         let WaveshaperControls { drive } = controls;
-        (node, vec![put("drive", drive, Drive::new(4.0))])
+        (node, vec![cell_write("drive", drive, Drive::new(4.0))])
     });
 }
 

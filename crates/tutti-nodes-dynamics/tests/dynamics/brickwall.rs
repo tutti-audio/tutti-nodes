@@ -1,9 +1,9 @@
 //! The brickwall: the exact clip, the control input at every frame and idle.
 
 use crate::support::{
-    BLOCK, amplitude, assert_near, bits, blocks, driven_between_silences,
-    driven_is_the_same_at_every_cut, every_check, honest, idle_of, idle_script,
-    input_is_the_moved_cell, played, skipping_equals_running, widths_agree,
+    BLOCK, amplitude, assert_near, assert_widths_agree, bits, blocks, driven_between_silences,
+    driven_is_the_same_at_every_cut, every_check, honest_idle_skips, idle_of, idle_script,
+    input_is_the_moved_cell, played, skipping_equals_running,
 };
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_node::{Node, RenderConfig};
@@ -33,7 +33,7 @@ fn the_brickwall_passes_the_checks() {
 
 #[test]
 fn the_two_widths_play_the_same_stream() {
-    widths_agree(
+    assert_widths_agree(
         || moving::<f32>(ChannelMap::STEREO),
         || moving::<f64>(ChannelMap::STEREO),
         SHAPE,
@@ -159,14 +159,14 @@ fn the_brickwall_reports_idle_at_the_first_silent_block_and_not_while_an_input_h
 
 #[test]
 fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
-    let skipped = honest(
+    let skipped = honest_idle_skips(
         || Instance::new(brickwall::<f32>(-6.0)),
         SHAPE,
         &idle_script(1, 20, 0.5),
     );
     assert!(skipped > 40, "{skipped} blocks skipped");
     // A ceiling written before every block wakes the brickwall in every block.
-    let skipped = honest(
+    let skipped = honest_idle_skips(
         || moving::<f32>(ChannelMap::STEREO),
         SHAPE,
         &idle_script(1, 20, 0.5),

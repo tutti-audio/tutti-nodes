@@ -505,14 +505,14 @@ fn a_decay_written_while_the_network_is_skipped_is_heard_in_full_from_the_first_
     );
 }
 
-/// A mono Fdn at decays of 0.2 s whose `frozen` setting is written at output frame `at`.
-fn freezing<F: Float>(at: Option<u64>) -> Instance<F> {
+/// A mono Fdn at decays of 0.2 s whose `frozen` setting is written at output frame `freeze_at`.
+fn freezing<F: Float>(freeze_at: Option<u64>) -> Instance<F> {
     let (node, controls) = Fdn::<F>::new(ChannelMap::MONO, 8, MaxDecay::DEFAULT);
     for decay in [&controls.low, &controls.mid, &controls.high] {
         decay.store(Seconds::new(0.2));
     }
     let instance = Instance::new(node);
-    match at {
+    match freeze_at {
         Some(frame) => instance.with_tweak_at(frame, move || controls.frozen.store(true)),
         None => instance,
     }

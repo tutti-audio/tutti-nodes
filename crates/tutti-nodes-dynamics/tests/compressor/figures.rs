@@ -53,8 +53,8 @@ fn the_gain_reduction_arrives_over_the_attack_time_constant() {
     let script = blocks(1, Step::new(480, Source::Constant(0.5), Source::Silence));
     let out = samples_unwired(compressor::<f64>(Key::Own).0, OWN, &script);
     let full = reduction_db(level_db(0.5), -18.0, 4.0);
-    let at = |n: usize| -20.0 * (out[n] / 0.5).log10();
-    let covered = at(47) / full;
+    let cut_at = |n: usize| -20.0 * (out[n] / 0.5).log10();
+    let covered = cut_at(47) / full;
     let want = 1.0 - (-1.0f64).exp();
     assert!(
         (covered - want).abs() < 0.02,

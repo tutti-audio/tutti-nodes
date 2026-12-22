@@ -23,7 +23,7 @@ fn order(order: u8) -> AmbisonicOrder {
     AmbisonicOrder::new(order).unwrap()
 }
 
-fn at(azimuth: f64, elevation: f64) -> Direction {
+fn direction(azimuth: f64, elevation: f64) -> Direction {
     Direction::new(Azimuth::new(azimuth), Elevation::new(elevation).unwrap())
 }
 
@@ -37,7 +37,7 @@ fn encoder<F: Float>(
 
 /// A second-order encoder whose cells move to a new direction before every block.
 fn moving<F: Float>() -> Instance<F> {
-    let (node, controls) = encoder::<F>(AmbisonicFormat::ambix(order(2)), at(0.0, 0.0));
+    let (node, controls) = encoder::<F>(AmbisonicFormat::ambix(order(2)), direction(0.0, 0.0));
     Instance::new(node).with_tweak(move |block| {
         controls
             .azimuth
@@ -77,7 +77,7 @@ fn the_two_widths_play_the_same_stream() {
 #[test]
 fn the_ports_are_the_source_then_the_two_inputs_then_the_field() {
     let format = AmbisonicFormat::ambix(order(3));
-    let (mut node, _) = encoder::<f32>(format, at(0.0, 0.0));
+    let (mut node, _) = encoder::<f32>(format, direction(0.0, 0.0));
     let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
     let inputs: Vec<_> = declaration
         .audio_inputs()
@@ -128,32 +128,32 @@ fn first_order_is_one_y_z_x_for_a_source_at_the_front_left_up_and_back() {
     // X = cos(az) cos(el).
     let format = AmbisonicFormat::ambix(order(1));
     assert_all_near(
-        &coefficients(format, at(0.0, 0.0)),
+        &coefficients(format, direction(0.0, 0.0)),
         &[1.0, 0.0, 0.0, 1.0],
         "front",
     );
     assert_all_near(
-        &coefficients(format, at(90.0, 0.0)),
+        &coefficients(format, direction(90.0, 0.0)),
         &[1.0, 1.0, 0.0, 0.0],
         "left",
     );
     assert_all_near(
-        &coefficients(format, at(0.0, 90.0)),
+        &coefficients(format, direction(0.0, 90.0)),
         &[1.0, 0.0, 1.0, 0.0],
         "up",
     );
     assert_all_near(
-        &coefficients(format, at(180.0, 0.0)),
+        &coefficients(format, direction(180.0, 0.0)),
         &[1.0, 0.0, 0.0, -1.0],
         "back",
     );
     assert_all_near(
-        &coefficients(format, at(-90.0, 0.0)),
+        &coefficients(format, direction(-90.0, 0.0)),
         &[1.0, -1.0, 0.0, 0.0],
         "right",
     );
     assert_all_near(
-        &coefficients(format, at(0.0, -90.0)),
+        &coefficients(format, direction(0.0, -90.0)),
         &[1.0, 0.0, -1.0, 0.0],
         "down",
     );
@@ -165,7 +165,7 @@ fn first_order_at_45_degrees_is_the_sine_and_cosine_of_the_bearing_times_the_cos
     let format = AmbisonicFormat::ambix(order(1));
     let half = std::f64::consts::FRAC_1_SQRT_2;
     assert_all_near(
-        &coefficients(format, at(45.0, 0.0)),
+        &coefficients(format, direction(45.0, 0.0)),
         &[1.0, half, 0.0, half],
         "45, 0",
     );
@@ -173,7 +173,7 @@ fn first_order_at_45_degrees_is_the_sine_and_cosine_of_the_bearing_times_the_cos
     let elevation = (1.0f64 / 2.0f64.sqrt()).atan().to_degrees();
     let third = 1.0 / 3.0f64.sqrt();
     assert_all_near(
-        &coefficients(format, at(45.0, elevation)),
+        &coefficients(format, direction(45.0, elevation)),
         &[1.0, third, third, third],
         "octant",
     );
@@ -187,23 +187,23 @@ fn second_order_is_the_ambix_table_at_the_front_left_and_up() {
     let format = AmbisonicFormat::ambix(order(2));
     let r = 3.0f64.sqrt() / 2.0;
     assert_all_near(
-        &coefficients(format, at(0.0, 0.0)),
+        &coefficients(format, direction(0.0, 0.0)),
         &[1.0, 0.0, 0.0, 1.0, 0.0, 0.0, -0.5, 0.0, r],
         "front",
     );
     assert_all_near(
-        &coefficients(format, at(90.0, 0.0)),
+        &coefficients(format, direction(90.0, 0.0)),
         &[1.0, 1.0, 0.0, 0.0, 0.0, 0.0, -0.5, 0.0, -r],
         "left",
     );
     assert_all_near(
-        &coefficients(format, at(0.0, 90.0)),
+        &coefficients(format, direction(0.0, 90.0)),
         &[1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0],
         "up",
     );
     // 45 degrees of bearing: sin(2 az) is 1 and cos(2 az) is 0.
     assert_all_near(
-        &coefficients(format, at(45.0, 0.0))[4..],
+        &coefficients(format, direction(45.0, 0.0))[4..],
         &[r, 0.0, -0.5, 0.0, 0.0],
         "45",
     );
@@ -218,7 +218,7 @@ fn n3d_is_sn3d_times_the_root_of_two_n_plus_one_in_degree_n() {
     )
     .unwrap();
     let sn3d = AmbisonicFormat::ambix(order(2));
-    let direction = at(33.0, 21.0);
+    let direction = direction(33.0, 21.0);
     let (n, s) = (coefficients(n3d, direction), coefficients(sn3d, direction));
     let degree = |c: usize| {
         if c == 0 {
@@ -244,26 +244,26 @@ fn n3d_is_sn3d_times_the_root_of_two_n_plus_one_in_degree_n() {
 #[test]
 fn a_format_that_is_not_acn_with_sn3d_or_n3d_is_refused_where_the_node_is_built() {
     let fuma = AmbisonicFormat::fuma(order(1)).unwrap();
-    assert!(AmbisonicEncoder::<f32>::new(fuma, at(0.0, 0.0)).is_err());
+    assert!(AmbisonicEncoder::<f32>::new(fuma, direction(0.0, 0.0)).is_err());
     let max_n = AmbisonicFormat::new(
         order(1),
         AmbisonicOrdering::Acn,
         AmbisonicNormalization::MaxN,
     )
     .unwrap();
-    assert!(AmbisonicEncoder::<f32>::new(max_n, at(0.0, 0.0)).is_err());
+    assert!(AmbisonicEncoder::<f32>::new(max_n, direction(0.0, 0.0)).is_err());
 }
 
 #[test]
 fn a_direction_with_a_nan_bearing_is_refused_where_the_node_is_built() {
     let format = AmbisonicFormat::ambix(order(1));
-    assert!(AmbisonicEncoder::<f32>::new(format, at(f64::NAN, 0.0)).is_err());
+    assert!(AmbisonicEncoder::<f32>::new(format, direction(f64::NAN, 0.0)).is_err());
 }
 
 /// An order-1 encoder at the front whose bearing cell moves to `azimuth` before block 1 of constant
 /// 1 in blocks of 32 frames, heard as the four channels.
 fn moved_to(azimuth: f64) -> Vec<Vec<f64>> {
-    let (node, controls) = encoder::<f64>(AmbisonicFormat::ambix(order(1)), at(0.0, 0.0));
+    let (node, controls) = encoder::<f64>(AmbisonicFormat::ambix(order(1)), direction(0.0, 0.0));
     let instance = Instance::new(node).with_tweak(move |index| {
         if index == 1 {
             controls.azimuth.store(Azimuth::new(azimuth));
@@ -295,7 +295,7 @@ fn a_new_direction_is_reached_in_16_frames_in_a_straight_line_from_the_next_grid
 #[test]
 fn a_control_input_adds_degrees_to_the_bearing_and_to_the_height() {
     let format = AmbisonicFormat::ambix(order(1));
-    let (node, _) = encoder::<f64>(format, at(0.0, 0.0));
+    let (node, _) = encoder::<f64>(format, direction(0.0, 0.0));
     let steps: Vec<_> = script(4, 64, Source::Constant(1.0), Source::Silence)
         .into_iter()
         .map(|s| s.with_control(0, Source::Constant(90.0)))
@@ -303,7 +303,7 @@ fn a_control_input_adds_degrees_to_the_bearing_and_to_the_height() {
     let out = played(Instance::new(node), SHAPE, &steps);
     let got: Vec<f64> = (0..4).map(|c| channel(&out, 64, 4, c)[200]).collect();
     assert_all_near(&got, &[1.0, 1.0, 0.0, 0.0], "bearing +90");
-    let (node, _) = encoder::<f64>(format, at(0.0, 0.0));
+    let (node, _) = encoder::<f64>(format, direction(0.0, 0.0));
     let steps: Vec<_> = script(4, 64, Source::Constant(1.0), Source::Silence)
         .into_iter()
         .map(|s| s.with_control(1, Source::Constant(90.0)))
@@ -317,8 +317,8 @@ fn a_control_input_adds_degrees_to_the_bearing_and_to_the_height() {
 fn a_bearing_a_turn_away_is_the_same_direction() {
     let format = AmbisonicFormat::ambix(order(2));
     assert_all_near(
-        &coefficients(format, at(-270.0, 0.0)),
-        &coefficients(format, at(90.0, 0.0)),
+        &coefficients(format, direction(-270.0, 0.0)),
+        &coefficients(format, direction(90.0, 0.0)),
         "wrapped",
     );
 }
@@ -326,7 +326,7 @@ fn a_bearing_a_turn_away_is_the_same_direction() {
 #[test]
 fn a_nan_or_infinite_control_input_moves_nothing() {
     let cell = |control| {
-        let (node, _) = encoder::<f64>(AmbisonicFormat::ambix(order(1)), at(20.0, 10.0));
+        let (node, _) = encoder::<f64>(AmbisonicFormat::ambix(order(1)), direction(20.0, 10.0));
         played(
             Instance::new(node),
             SHAPE,
@@ -342,7 +342,7 @@ fn a_nan_or_infinite_control_input_moves_nothing() {
 /// [`moving`] with a write in every 16th block only: a write wakes the node in its block, so most
 /// of each silence is skipped, with writes landing in the skips.
 fn moving_sparsely<F: Float>() -> Instance<F> {
-    let (node, controls) = encoder::<F>(AmbisonicFormat::ambix(order(2)), at(0.0, 0.0));
+    let (node, controls) = encoder::<F>(AmbisonicFormat::ambix(order(2)), direction(0.0, 0.0));
     Instance::new(node).with_tweak(move |block| {
         if block % 16 == 0 {
             let value = [0.0, 90.0, -45.0, 170.0, 30.0][block / 16 % 5];
@@ -365,12 +365,12 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
 #[test]
 fn an_encoder_reports_idle_after_the_first_silent_block_and_not_while_it_sounds() {
     let format = AmbisonicFormat::ambix(order(1));
-    let (node, _) = encoder::<f64>(format, at(10.0, 0.0));
+    let (node, _) = encoder::<f64>(format, direction(10.0, 0.0));
     let mut steps = script(2, 64, Source::Noise(0.5), Source::Silence);
     steps.extend(script(10, 64, Source::Silence, Source::Silence));
     let seen = rendered(Instance::new(node), SHAPE, &steps);
     assert_eq!((seen.reported, seen.skipped), (1, 9));
-    let (node, _) = encoder::<f64>(format, at(10.0, 0.0));
+    let (node, _) = encoder::<f64>(format, direction(10.0, 0.0));
     let seen = rendered(
         Instance::new(node),
         SHAPE,
@@ -384,7 +384,7 @@ fn a_woken_encoder_reports_idle_before_its_coefficients_have_arrived() {
     // Blocks of 8 frames, the cell written before block 2 (frame 16, a grid point): the glide of
     // 16 frames has 8 left when block 2 reports over a silent signal, and blocks 3 to 9 are
     // skipped, the glide moved on over them when the node is next called.
-    let (node, controls) = encoder::<f64>(AmbisonicFormat::ambix(order(1)), at(0.0, 0.0));
+    let (node, controls) = encoder::<f64>(AmbisonicFormat::ambix(order(1)), direction(0.0, 0.0));
     let mut steps = script(2, 8, Source::Noise(0.5), Source::Silence);
     steps.extend(script(8, 8, Source::Silence, Source::Silence));
     let instance = Instance::new(node).with_tweak(move |block| {

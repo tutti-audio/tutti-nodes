@@ -5,8 +5,8 @@
 //! and each numerator has modulus 1, so every response has the gain `1 / (2 - k)` there.
 
 use crate::common::{
-    Checks, assert_near, at_rest, every_check_at_both_widths, gain_at, idle_reports_are_honest,
-    widths_agree,
+    Checks, assert_near, assert_widths_agree, at_rest, every_check_at_both_widths, gain_at,
+    idle_reports_are_honest,
 };
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_node::{Node, RenderConfig};
@@ -34,7 +34,7 @@ fn saturations() -> [SallenKeySaturation; 2] {
     ]
 }
 
-fn key<F: Float>(
+fn sallen_key<F: Float>(
     map: ChannelMap,
     mode: SallenKeyMode,
     saturation: SallenKeySaturation,
@@ -51,8 +51,8 @@ fn key<F: Float>(
     )
 }
 
-fn linear(mode: SallenKeyMode, resonance: f64) -> SallenKey<f64> {
-    key(
+fn linear_sallen_key(mode: SallenKeyMode, resonance: f64) -> SallenKey<f64> {
+    sallen_key(
         ChannelMap::MONO,
         mode,
         SallenKeySaturation::Linear,
@@ -78,7 +78,7 @@ fn moved_every<F: Float>(
     saturation: SallenKeySaturation,
     every: usize,
 ) -> Instance<F> {
-    let (node, controls) = key::<F>(map, mode, saturation, 1_000.0, 0.4);
+    let (node, controls) = sallen_key::<F>(map, mode, saturation, 1_000.0, 0.4);
     Instance::new(node).with_tweak(move |block| {
         let block = block / every;
         controls
@@ -92,7 +92,7 @@ fn moved_every<F: Float>(
 
 #[test]
 fn the_ports_are_the_signal_then_the_cutoff_resonance_and_drive_inputs() {
-    let (mut node, _) = key::<f32>(
+    let (mut node, _) = sallen_key::<f32>(
         ChannelMap::STEREO,
         SallenKeyMode::LowPass,
         SallenKeySaturation::Linear,
@@ -149,7 +149,7 @@ fn the_idle_reports_are_honest_for_every_mode() {
 #[test]
 fn f32_and_f64_agree_to_a_few_units_in_the_last_place_for_every_mode() {
     for mode in MODES {
-        widths_agree(
+        assert_widths_agree(
             || moving::<f32>(ChannelMap::STEREO, mode, SallenKeySaturation::Linear),
             || moving::<f64>(ChannelMap::STEREO, mode, SallenKeySaturation::Linear),
             SHAPE,
@@ -163,7 +163,7 @@ fn every_mode_has_the_gain_one_over_two_minus_k_at_the_cutoff() {
     for mode in MODES {
         for (resonance, want) in [(0.0, 0.5), (0.5, 1.0), (0.75, 2.0)] {
             assert_near(
-                gain_at(linear(mode, resonance), SHAPE, 1_000.0, &[]),
+                gain_at(linear_sallen_key(mode, resonance), SHAPE, 1_000.0, &[]),
                 want,
                 1e-6,
                 &format!("{mode:?} at resonance {resonance}"),
@@ -175,14 +175,14 @@ fn every_mode_has_the_gain_one_over_two_minus_k_at_the_cutoff() {
 #[test]
 fn the_low_pass_has_gain_one_at_dc_and_the_others_none() {
     assert_near(
-        at_rest(linear(SallenKeyMode::LowPass, 0.5), SHAPE),
+        at_rest(linear_sallen_key(SallenKeyMode::LowPass, 0.5), SHAPE),
         1.0,
         1e-9,
         "low-pass at DC",
     );
     for mode in [SallenKeyMode::BandPass, SallenKeyMode::HighPass] {
         assert_near(
-            at_rest(linear(mode, 0.5), SHAPE),
+            at_rest(linear_sallen_key(mode, 0.5), SHAPE),
             0.0,
             1e-9,
             &format!("{mode:?} at DC"),
@@ -194,7 +194,7 @@ fn the_low_pass_has_gain_one_at_dc_and_the_others_none() {
 fn a_cutoff_control_input_of_one_octave_puts_the_gain_at_twice_the_cutoff() {
     assert_near(
         gain_at(
-            linear(SallenKeyMode::LowPass, 0.0),
+            linear_sallen_key(SallenKeyMode::LowPass, 0.0),
             SHAPE,
             2_000.0,
             &[(0, Source::Constant(1.0))],
@@ -209,7 +209,7 @@ fn a_cutoff_control_input_of_one_octave_puts_the_gain_at_twice_the_cutoff() {
 fn a_resonance_control_input_adds_to_the_resonance() {
     assert_near(
         gain_at(
-            linear(SallenKeyMode::LowPass, 0.0),
+            linear_sallen_key(SallenKeyMode::LowPass, 0.0),
             SHAPE,
             1_000.0,
             &[(1, Source::Constant(0.5))],
@@ -222,7 +222,7 @@ fn a_resonance_control_input_adds_to_the_resonance() {
 
 #[test]
 fn a_cutoff_below_the_lowest_reads_as_the_lowest() {
-    let (node, _) = key::<f64>(
+    let (node, _) = sallen_key::<f64>(
         ChannelMap::MONO,
         SallenKeyMode::LowPass,
         SallenKeySaturation::Linear,
