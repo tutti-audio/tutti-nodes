@@ -124,6 +124,18 @@ jobs:
       - run: cargo package --workspace --locked
         continue-on-error: true
 
+  # The loom models of the lock-free handshakes, over the shipped code.
+  loom:
+    runs-on: ubuntu-latest
+    env:
+      LOOM_MAX_PREEMPTIONS: 3
+      CARGO_BUILD_RUSTFLAGS: -D warnings --cfg=loom
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show
+      - run: cargo clippy -p tutti-nodes-convolution --all-targets --locked
+      - run: cargo test -p tutti-nodes-convolution --release --locked --test swap_loom
+
   # Licences, advisories, bans and sources of the dependency tree, from deny.toml.
   deny:
     runs-on: ubuntu-latest
@@ -153,11 +165,11 @@ jobs:
   result:
     name: CI result
     if: always()
-    needs: [check, targets, min-versions, msrv, package, deny, docs]
+    needs: [check, targets, min-versions, msrv, loom, package, deny, docs]
     runs-on: ubuntu-latest
     steps:
       # A failed or cancelled job does not count as passed.
       - run: |
-          for result in "${{ needs.check.result }}" "${{ needs.targets.result }}" "${{ needs.min-versions.result }}" "${{ needs.msrv.result }}" "${{ needs.package.result }}" "${{ needs.deny.result }}" "${{ needs.docs.result }}"; do
+          for result in "${{ needs.check.result }}" "${{ needs.targets.result }}" "${{ needs.min-versions.result }}" "${{ needs.msrv.result }}" "${{ needs.loom.result }}" "${{ needs.package.result }}" "${{ needs.deny.result }}" "${{ needs.docs.result }}"; do
             case "$result" in success) ;; *) echo "a job ended $result"; exit 1;; esac
           done

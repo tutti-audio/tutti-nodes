@@ -23,8 +23,8 @@ broken_intra_doc_links = "deny"
 private_intra_doc_links = "deny"
 
 [workspace.lints.rust]
-# `cfg(docsrs)` (docs.rs) is set from outside the build.
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(docsrs)'] }
+# `cfg(docsrs)` (docs.rs) and `cfg(loom)` (the loom models) are set from outside the build.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(docsrs)', 'cfg(loom)'] }
 missing_docs = "warn"
 missing_debug_implementations = "deny"
 unreachable_pub = "deny"
@@ -40,6 +40,7 @@ debug_assert_with_mut_call = "warn"
 # The crates of this repository that another crate depends on, by the level they sit at (see the README).
 tutti-nodes-control = { path = "crates/tutti-nodes-control", version = "0.1.0" }
 tutti-nodes-idle = { path = "crates/tutti-nodes-idle", version = "0.1.0" }
+tutti-nodes-convolution = { path = "crates/tutti-nodes-convolution", version = "0.1.0" }
 #
 # Pinned by full revision of their repositories until they are on crates.io. Every repository of
 # the build takes the same revision of each upstream, or its types do not unify: the revisions of
@@ -93,6 +94,11 @@ bytemuck = { version = "1.16", features = ["derive"] }
 flush-denormals = { git = "https://github.com/tutti-audio/flush-denormals", rev = "b438703814f8e762ef4a953408e132473f42f267", version = "0.1.0" }
 # The allocation gate of the per-block paths: a test binary installs `AllocDisabler`.
 assert_no_alloc = { version = "1.1.2", default-features = false }
+
+# The cell a new impulse response reaches the audio thread through.
+arc-lend = "0.2.4"
+# The `Error` derive of the error types.
+thiserror = "2"
 
 # `Async::new_sinc`, the resampler of the following inlet; rubato is that crate's dependency only. The FFT resamplers and
 # the `log` feature are off: nothing logs on the audio thread.

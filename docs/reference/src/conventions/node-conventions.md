@@ -1391,4 +1391,58 @@ ring shall return the event. The event inlet does no drift correction.
 `a_full_ring_refuses_a_push_and_returns_the_event`; `events_the_port_rate_refuses_are_dropped_and_counted_as_refused`;
 `process_allocates_nothing_while_it_plays_events`.
 
+## 1.19 Convolution
+
+<a id="n76"></a>**N76.** A convolution node shall take its impulse response as taps and the sample rate they were made at, and
+transform it on the control side. It shall not resample: a graph at another rate is refused by name at `prepare`, and a
+response the node cannot take (another rate, width, partition or latency, a longer one than its capacity) is refused at the
+publish and given back. A response of one path serves every channel alone; otherwise each channel has its own, and a matrix
+response sums into each output the paths from every input. Taps that are not finite are refused.
+
+*Test* (`tutti-nodes-convolution`): `a_graph_at_another_rate_is_refused_by_name`;
+`a_publish_the_node_cannot_take_is_refused_and_given_back`; `a_response_that_is_not_of_the_nodes_widths_is_refused`;
+`taps_that_cannot_be_transformed_are_refused`; `each_channel_is_convolved_with_its_own_path_or_with_the_one_shared`;
+`a_matrix_sums_into_each_output_the_paths_from_every_input`; `a_delta_gives_the_input_delayed_by_the_latency`;
+`two_taps_about_a_partition_boundary_are_the_direct_convolution`.
+
+<a id="n77"></a>**N77.** The declared latency (N12) shall be the convolver's, none for a direct head (the default, with a partition of 512
+frames) and a partition for a latent one, plus the delay the caller states the taps to have (the centre of a linear-phase
+filter). It shall not change with a new response. A cabinet, an equalizer of linear or minimum phase and a crosstalk
+canceller are responses of these two nodes, not nodes of their own.
+
+*Test* (`tutti-nodes-convolution`): `the_latency_declared_is_the_partition_or_none_and_the_delay_of_the_taps`;
+`the_default_partitioning_is_512_frames_with_no_latency`; `an_impulse_arrives_at_the_latency`;
+`a_delayed_delta_puts_the_sound_at_the_latency_and_the_delay`; `a_linear_phase_equalizer_declares_its_centre_and_gains_as_its_taps_do`;
+`a_crosstalk_cancellers_taps_are_the_paths_of_a_matrix`.
+
+<a id="n78"></a>**N78.** A convolution node shall report idle by N7 with the response's tail to `Idle::FLOOR`, the longest of its paths, and during a
+fade the longer of the two responses'. It shall not report during a fade. A block with a NaN or an infinity in its input
+clears the convolver after it.
+
+*Test* (`tutti-nodes-convolution`): `a_node_is_called_for_the_tail_of_its_response_to_the_floor`; `taps_under_the_floor_add_no_tail`;
+`a_tail_is_the_longest_of_the_paths`; `the_tail_of_a_fade_is_the_longer_of_the_two_responses`;
+`a_shorter_fade_still_counts_the_longer_tail`; `a_longer_response_taken_before_the_node_has_rested_rings_out_to_its_own_tail`;
+`a_node_stays_awake_through_a_fade_and_applies_it`; `a_nan_in_a_fade_clears_the_node_and_leaves_the_new_response`;
+`the_convolver_writes_every_sample_allocates_nothing_and_clears_a_nan`;
+`the_matrix_convolver_writes_every_sample_allocates_nothing_and_clears_a_nan`;
+`honouring_the_idle_reports_gives_the_bits_of_dropping_them`.
+
+<a id="n79"></a>**N79.** A convolution node shall take a new response while it renders, through its handle, and fade to it linearly over
+the fade length: the output in the fade is the two responses' outputs mixed, and after it the new one's alone. One publish may
+be in flight: a second one, before the first is applied, is refused and given back. A publish is applied, a
+`Generation` the handle's `applied` has reached, once its fade has ended. Where the response in force has rung out (the node
+has had no sound for its tail to `Idle::FLOOR`), the new one is taken at once, from a cleared state, with no sound from
+before. The audio thread shall neither allocate nor free.
+
+*Test* (`tutti-nodes-convolution`): `a_fade_is_the_linear_mix_of_the_two_responses_and_ends_on_the_new_one`;
+`a_matrix_fades_to_its_new_response_alike`; `a_second_publish_before_the_first_is_applied_is_refused_and_given_back`;
+`a_publish_is_applied_when_the_fade_has_ended`; `a_publish_is_faded_to_whole_and_the_next_waits_for_it`;
+`a_node_that_has_rung_out_takes_the_new_response_at_once`; `a_node_that_has_had_no_sound_takes_the_new_response_at_once`;
+`a_response_taken_after_the_old_one_has_rung_out_hears_nothing_from_before`;
+`a_node_has_one_processor_at_a_time_and_a_new_one_takes_the_last_response`;
+`a_node_taking_new_responses_allocates_and_frees_nothing`;
+`a_fade_does_not_depend_on_the_cut_and_honouring_the_reports_across_one_changes_no_bit`;
+`the_output_does_not_depend_on_the_cut_or_on_when_the_node_is_added`; `the_two_widths_play_the_same`;
+`a_response_published_while_skipped_is_heard_from_the_first_call_after_it`; `every_write_to_a_convolver_wakes_it`.
+
 [R13 and R17 of the graph reference]: https://github.com/tutti-audio/tutti-graph/blob/main/docs/reference/src/requirements/nodes-wires.md

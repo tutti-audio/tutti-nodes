@@ -1,0 +1,303 @@
+//! A response published while the node renders: the linear mix of the fade, the new response alone
+//! after it, one publish in flight, when it is applied, and the tail and idle across it.
+
+use crate::support::{Rig, cut, direct, matrix, mono, noise, response, swap, taps};
+use tutti_buffers::{Block, ChannelCount, ChannelMap, Planes, PlanesMut};
+use tutti_graph_node::{Node, PrepareError, RenderConfig};
+use tutti_nodes_contract::assert_near;
+use tutti_nodes_convolution::{Head, MatrixConvolver, PublishError, ResponseSlot};
+use tutti_nodes_idle::Idle;
+use tutti_units::{Samples, Tail};
+
+const P: usize = 16;
+
+/// What frame `n` of a fade of `fade` frames from `old` to `new`, started at frame `start`, holds.
+fn mix(old: f64, new: f64, start: usize, fade: usize, n: usize) -> f64 {
+    if n < start {
+        return old;
+    }
+    let gain = ((n - start + 1) as f64 / (fade + 1) as f64).min(1.0);
+    old + gain * (new - old)
+}
+
+#[test]
+fn a_fade_is_the_linear_mix_of_the_two_responses_and_ends_on_the_new_one() {
+    const FADE: usize = 100;
+    const AT: usize = 128;
+    for head in [Head::Direct, Head::Latent] {
+        let latency = if head == Head::Latent { P } else { 0 };
+        let old = taps(70, &[(0, 1.0), (40, -0.5), (69, 0.25)]);
+        let new = taps(90, &[(5, 0.5), (55, 0.5), (89, -0.25)]);
+        let (mut node, mut handle) = mono(&old, cut(P, head), 90, FADE);
+        let mut rig = Rig::new(&mut node);
+        let mut out = rig.stream(AT / 64, 64, |_, n| noise(0, n));
+        handle.publish(response(&[&new], cut(P, head))).unwrap();
+        out.extend(rig.stream(6, 64, |_, n| noise(0, n)));
+        for (n, &y) in out.iter().enumerate() {
+            let x = |k| noise(0, k);
+            let want = mix(
+                direct(x, &old, latency, n),
+                direct(x, &new, latency, n),
+                AT,
+                FADE,
+                n,
+            );
+            assert_near(y, want, 1e-12, &format!("frame {n} of {head:?}"));
+        }
+    }
+}
+
+#[test]
+fn a_matrix_fades_to_its_new_response_alike() {
+    const FADE: usize = 40;
+    let path = |gain| matrix(1, 2, &[&[gain], &[2.0 * gain]], cut(P, Head::Direct));
+    let (mut node, mut handle) = MatrixConvolver::new(
+        ChannelMap::MONO,
+        ChannelMap::STEREO,
+        path(0.5),
+        swap(0, FADE),
+    )
+    .unwrap();
+    let mut rig = Rig::new(&mut node);
+    rig.run(64, |_, _| 1.0);
+    handle.publish(path(0.25)).unwrap();
+    let out = rig.run(64, |_, _| 1.0);
+    for (c, scale) in [1.0, 2.0].into_iter().enumerate() {
+        for (n, &y) in out[c].iter().enumerate() {
+            let want = mix(0.5 * scale, 0.25 * scale, 0, FADE, n);
+            assert_near(y, want, 1e-12, "the matrix");
+        }
+    }
+}
+
+#[test]
+fn a_second_publish_before_the_first_is_applied_is_refused_and_given_back() {
+    let (mut node, mut handle) = mono(&[1.0], cut(P, Head::Direct), 16, 100);
+    let mut rig = Rig::new(&mut node);
+    rig.run(64, |_, _| 1.0);
+    let delta = |gain: f64| response(&[&[gain]], cut(P, Head::Direct));
+    handle.publish(delta(0.5)).unwrap();
+    // Before any block has lent it, and then in the fade, frames 64 to 163.
+    for _ in 0..2 {
+        let third = response(&[&[0.25, 0.0, 0.0]], cut(P, Head::Direct));
+        match handle.publish(third) {
+            Err(PublishError::Pending(back)) => assert_eq!(back.len().get(), 3),
+            other => panic!("not refused: {other:?}"),
+        }
+        assert_eq!(
+            handle.current().len().get(),
+            1,
+            "the refused one is not set"
+        );
+        let out = rig.run(64, |_, _| 1.0).swap_remove(0);
+        // The refused response did not reach the convolver.
+        assert_near(
+            out[0],
+            mix(1.0, 0.5, 64, 100, rig.frame - 64),
+            1e-12,
+            "the fade",
+        );
+    }
+    rig.run(64, |_, _| 1.0);
+    handle.publish(delta(0.25)).unwrap();
+    let out = rig.stream(2, 64, |_, _| 1.0);
+    assert_near(out[127], 0.25, 0.0, "the third response");
+}
+
+#[test]
+fn a_publish_is_applied_when_the_fade_has_ended() {
+    let (mut node, mut handle) = mono(&[1.0], cut(P, Head::Direct), 0, 100);
+    let start = handle.applied();
+    let mut rig = Rig::new(&mut node);
+    rig.run(64, |_, _| 1.0);
+    let published = handle
+        .publish(response(&[&[0.5]], cut(P, Head::Direct)))
+        .unwrap();
+    assert!(
+        !start.has_reached(published),
+        "a publish is a later generation"
+    );
+    assert!(
+        !handle.applied().has_reached(published),
+        "no block has lent it"
+    );
+    rig.run(64, |_, _| 1.0);
+    assert!(
+        !handle.applied().has_reached(published),
+        "36 frames of fade are left"
+    );
+    rig.run(64, |_, _| 1.0);
+    assert!(handle.applied().has_reached(published));
+}
+
+#[test]
+fn a_node_that_has_rung_out_takes_the_new_response_at_once() {
+    let (mut node, mut handle) = mono(&[1.0], cut(P, Head::Direct), 0, 1_000);
+    let mut rig = Rig::new(&mut node);
+    rig.run(64, |_, _| 1.0);
+    rig.run(64, |_, _| 0.0);
+    rig.run(64, |_, _| 0.0);
+    assert!(rig.is_skipped());
+    let published = handle
+        .publish(response(&[&[0.5]], cut(P, Head::Direct)))
+        .unwrap();
+    // The publish wakes it, over silence.
+    rig.run(64, |_, _| 0.0);
+    assert!(!rig.is_skipped());
+    assert!(
+        handle.applied().has_reached(published),
+        "no fade over silence"
+    );
+    let out = rig.run(64, |_, _| 1.0).swap_remove(0);
+    assert!(out.iter().all(|&y| y == 0.5), "{out:?}");
+}
+
+#[test]
+fn a_node_that_has_had_no_sound_takes_the_new_response_at_once() {
+    let (mut node, mut handle) = mono(&[1.0], cut(P, Head::Direct), 0, 1_000);
+    let mut rig = Rig::new(&mut node);
+    handle
+        .publish(response(&[&[0.5]], cut(P, Head::Direct)))
+        .unwrap();
+    let out = rig.run(64, |_, _| 1.0).swap_remove(0);
+    assert!(out.iter().all(|&y| y == 0.5), "{out:?}");
+}
+
+#[test]
+fn a_node_stays_awake_through_a_fade_and_applies_it() {
+    // The delta has no tail at all, so only the fade keeps the node called over the silence.
+    let (mut node, mut handle) = mono(&[1.0], cut(P, Head::Direct), 0, 500);
+    let mut rig = Rig::new(&mut node);
+    rig.run(64, |_, _| 1.0);
+    let published = handle
+        .publish(response(&[&[0.5]], cut(P, Head::Direct)))
+        .unwrap();
+    rig.run(64, |_, _| 1.0);
+    // The fade is 500 frames from frame 64: it ends in the seventh silent block.
+    for block in 0..7 {
+        rig.run(64, |_, _| 0.0);
+        assert!(!rig.is_skipped(), "block {block}: skipped in the fade");
+    }
+    assert!(handle.applied().has_reached(published));
+    rig.run(64, |_, _| 0.0);
+    assert!(rig.is_skipped());
+}
+
+#[test]
+fn a_longer_response_taken_before_the_node_has_rested_rings_out_to_its_own_tail() {
+    let short = taps(31, &[(30, 0.5)]);
+    let long = taps(301, &[(300, 0.5)]);
+    let (mut node, mut handle) = mono(&short, cut(P, Head::Direct), 301, 8);
+    let mut rig = Rig::new(&mut node);
+    let impulse = |_, n: usize| f64::from(n == 0);
+    let mut out = rig.stream(1, 16, impulse);
+    handle
+        .publish(response(&[&long], cut(P, Head::Direct)))
+        .unwrap();
+    out.extend(rig.stream(25, 16, impulse));
+    assert_near(
+        out[300],
+        0.5,
+        1e-12,
+        "the echo of the impulse through the longer response",
+    );
+    assert_near(
+        out[30],
+        0.5 * mix(1.0, 0.0, 16, 8, 30),
+        1e-12,
+        "the fade is over by the echo",
+    );
+}
+
+#[test]
+fn a_shorter_fade_still_counts_the_longer_tail() {
+    // The fade goes to a response with no tail: the node is called to the end of the old echo,
+    // which sounds in the fade.
+    let echo = taps(201, &[(200, 0.5)]);
+    let (mut node, mut handle) = mono(&echo, cut(P, Head::Direct), 0, 400);
+    let mut rig = Rig::new(&mut node);
+    let impulse = |_, n: usize| f64::from(n == 0);
+    let mut out = rig.stream(1, 16, impulse);
+    handle
+        .publish(response(&[&[0.0]], cut(P, Head::Direct)))
+        .unwrap();
+    out.extend(rig.stream(30, 16, impulse));
+    assert_near(
+        out[200],
+        0.5 * mix(1.0, 0.0, 16, 400, 200),
+        1e-12,
+        "the old echo in the fade",
+    );
+}
+
+#[test]
+fn a_nan_in_a_fade_clears_the_node_and_leaves_the_new_response() {
+    let (mut node, mut handle) = mono(&[1.0], cut(P, Head::Direct), 0, 1_000);
+    let mut rig = Rig::new(&mut node);
+    rig.run(64, |_, _| 1.0);
+    let published = handle
+        .publish(response(&[&[0.5]], cut(P, Head::Direct)))
+        .unwrap();
+    rig.run(64, |_, n| if n == 70 { f64::NAN } else { 1.0 });
+    assert!(handle.applied().has_reached(published));
+    let out = rig.run(64, |_, _| 1.0).swap_remove(0);
+    assert!(out.iter().all(|&y| y == 0.5), "{out:?}");
+}
+
+#[test]
+fn a_node_has_one_processor_at_a_time_and_a_new_one_takes_the_last_response() {
+    let (mut node, mut handle) = mono(&[1.0], cut(P, Head::Direct), 0, 0);
+    let first = node.prepare(&RenderConfig::default()).unwrap();
+    assert!(matches!(
+        node.prepare(&RenderConfig::default()).map(|_| ()),
+        Err(PrepareError::Failed(_))
+    ));
+    drop(first);
+    let published = handle
+        .publish(response(&[&[0.5]], cut(P, Head::Direct)))
+        .unwrap();
+    let mut rig = Rig::new(&mut node);
+    assert!(
+        handle.applied().has_reached(published),
+        "the new processor is made on it"
+    );
+    let out = rig.run(64, |_, _| 1.0).swap_remove(0);
+    assert!(out.iter().all(|&y| y == 0.5), "{out:?}");
+}
+
+#[test]
+fn a_response_taken_after_the_old_one_has_rung_out_hears_nothing_from_before() {
+    // The delta has rung out within the block of the impulse, and no block has been silent yet, so
+    // the node has not reported: the new response starts from silence all the same.
+    let (mut node, mut handle) = mono(&[1.0], cut(P, Head::Direct), 101, 8);
+    let mut rig = Rig::new(&mut node);
+    let impulse = |_, n: usize| f64::from(n == 0);
+    rig.run(64, impulse);
+    let echo = taps(101, &[(100, 0.5)]);
+    handle
+        .publish(response(&[&echo], cut(P, Head::Direct)))
+        .unwrap();
+    let out = rig.stream(2, 64, impulse);
+    assert!(out.iter().all(|&y| y == 0.0), "{out:?}");
+}
+
+#[test]
+fn the_tail_of_a_fade_is_the_longer_of_the_two_responses() {
+    let delta_at = |at: usize| response(&[&taps(at + 1, &[(at, 1.0)])], cut(P, Head::Direct));
+    let (mut slot, mut handle) =
+        ResponseSlot::new(ChannelCount::MONO, delta_at(90), swap(91, 100)).unwrap();
+    let mut runner = slot.prepare(&RenderConfig::default()).unwrap();
+    let mut tail_after = |handle_frames: usize| {
+        runner.block(Samples::ZERO, |lent| {
+            let input = vec![1.0; handle_frames];
+            let mut output = vec![0.0; handle_frames];
+            let mut block = Block::new(Planes::mono(&input), PlanesMut::mono(&mut output)).unwrap();
+            lent.process(&mut block).unwrap();
+            lent.tail(Idle::FLOOR)
+        })
+    };
+    assert_eq!(tail_after(64), Tail::Finite(Samples::new(90)));
+    handle.publish(delta_at(30)).unwrap();
+    assert_eq!(tail_after(64), Tail::Finite(Samples::new(90)), "fading");
+    assert_eq!(tail_after(64), Tail::Finite(Samples::new(30)), "faded");
+}

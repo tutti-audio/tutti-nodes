@@ -12,6 +12,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "arc-lend"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "29b424be1c3dd45ff9de9d7597f564c4342dd6f2dfb01bdc7c78805b61632e26"
+dependencies = [
+ "loom",
+]
+
+[[package]]
 name = "arrayvec"
 version = "0.7.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1072,6 +1081,26 @@ dependencies = [
  "tutti-dsp-interpolation",
  "tutti-graph-node",
  "tutti-param",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-nodes-convolution"
+version = "0.1.0"
+dependencies = [
+ "arc-lend",
+ "assert_no_alloc",
+ "loom",
+ "thiserror",
+ "tutti-buffers",
+ "tutti-dsp-fir",
+ "tutti-dsp-spatial",
+ "tutti-graph-node",
+ "tutti-nodes-contract",
+ "tutti-nodes-control",
+ "tutti-nodes-idle",
+ "tutti-rt-metrics",
+ "tutti-rt-seqlock",
  "tutti-units",
 ]
 

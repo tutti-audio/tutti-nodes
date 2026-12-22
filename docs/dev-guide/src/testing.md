@@ -69,6 +69,8 @@ cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 bash docs/check-tests.sh                                  # every test the reference names exists
 mdbook build docs/reference && mdbook build docs/dev-guide
 cargo deny check
+# The loom models, over the shipped code:
+LOOM_MAX_PREEMPTIONS=3 cargo --config 'build.rustflags=["--cfg=loom","-Dwarnings"]' test -p tutti-nodes-convolution --release --test swap_loom
 ```
 
 The test profile builds at `opt-level = 1` (`[profile.test]` in the workspace `Cargo.toml`): the tests that run a

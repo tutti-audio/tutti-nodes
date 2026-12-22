@@ -468,3 +468,17 @@ The owner approved four changes to how nodes publish and take values. Each is re
 
 - **A woken spatial node does not wait for its glide.** Every one of their dsps has an exact `advance`, so it reports once
   silent (the distance and the HRTF renderer once their tail has run) and the glide moves on over the skipped frames.
+
+## 2026-12-23: the convolution nodes
+
+- **A response is taps and a rate, and the node is made with one.** The capacity of the convolver (`Swap::longest`, or the
+  first response's length) and the latency the graph is told are fixed by it, so a later one must fit.
+- **The handshake is `arc_lend` and a `Gauge<Generation>`.** The handle publishes the previous and the current response as one
+  value, so a block that lends it has both sides of a fade. The next publish is refused until the gauge has reached the last
+  generation, which the node sets once the fade has ended; the handshake adds no ordering of its own. A queue of responses
+  was rejected: the convolver fades between two, and an app can publish the latest again once the first is applied.
+- **A response that has rung out is replaced at once, with the state cleared.** A skipped node has cleared its convolver and
+  a node called through the silence has not, and a fade run by one and not the other would tell them apart. Jumping once the
+  response in force has had no sound for its tail gives both the same bits.
+- **A channel of `Convolver` is a mono convolver.** The dsp's `Convolver` shares one response among its channels, and a response
+  of a path for each channel is one convolver for each.
