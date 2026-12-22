@@ -319,9 +319,9 @@ impl<F: Float, E: Engine<F>> Reverb<F, E> {
 
 impl<F: Float, E: Engine<F> + 'static> Processor<F> for Reverb<F, E> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
-        let resumed = self.idle.resumed();
         let (first, frames) = (io.output_frame(), io.block_frames());
         let skipped = self.idle.skipped(first, frames);
+        let resumed = self.idle.resumed();
         let (engine, stage) = &mut self.parts;
         if resumed {
             // The runner was cleared in the call that reported, or was at rest, and has not run

@@ -160,6 +160,23 @@ fn a_tail_set_before_any_report_applies_at_once() {
 }
 
 #[test]
+fn the_frames_before_a_first_call_are_skipped_from_frame_0_and_the_call_is_resumed() {
+    let mut idle = Idle::new(Tail::Unbounded);
+    assert_eq!(idle.skipped(Frame::new(1_003), BLOCK), Samples::new(1_003));
+    assert!(idle.resumed());
+    assert!(!idle.rest(false, BLOCK, || {}));
+    assert_eq!(idle.skipped(Frame::new(1_067), BLOCK), Samples::ZERO);
+    assert!(!idle.resumed());
+}
+
+#[test]
+fn a_first_call_at_frame_0_skipped_nothing_and_is_not_resumed() {
+    let mut idle = Idle::new(Tail::None);
+    assert_eq!(idle.skipped(Frame::new(0), BLOCK), Samples::ZERO);
+    assert!(!idle.resumed());
+}
+
+#[test]
 fn the_frames_skipped_are_the_distance_from_the_end_of_the_call_that_reported() {
     let mut idle = Idle::new(Tail::None);
     assert_eq!(idle.skipped(Frame::new(0), BLOCK), Samples::ZERO);

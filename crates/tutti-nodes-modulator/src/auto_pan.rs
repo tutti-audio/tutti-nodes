@@ -160,9 +160,9 @@ struct AutoPanProcessor {
 
 impl<F: Float> Processor<F> for AutoPanProcessor {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
-        let resumed = self.idle.resumed();
         let (first, frames) = (io.output_frame(), io.block_frames());
         let skipped = self.idle.skipped(first, frames);
+        let resumed = self.idle.resumed();
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();

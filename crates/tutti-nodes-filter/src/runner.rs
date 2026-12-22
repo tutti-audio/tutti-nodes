@@ -126,8 +126,6 @@ pub(crate) struct Runner<F: Float, A: Aim<F, N>, const N: usize> {
     engine: A::Engine,
     aimed: Aimed<N>,
     idle: Idle,
-    /// The graph output frame the last call ended at.
-    next: u64,
     signal: AudioInput,
     out: AudioOutput,
 }
@@ -146,7 +144,6 @@ impl<F: Float, A: Aim<F, N>, const N: usize> Runner<F, A, N> {
             engine: aim.engine(aim.design(values, rate), width),
             aimed: Aimed::new(values),
             idle: Idle::new(Tail::Unknown),
-            next: 0,
             aim,
             rate,
             signal,
@@ -162,16 +159,9 @@ impl<F: Float, A: Aim<F, N>, const N: usize> Runner<F, A, N> {
 
 impl<F: Float, A: Aim<F, N>, const N: usize> Processor<F> for Runner<F, A, N> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
-        let resumed = self.idle.resumed();
         let (first, frames) = (io.output_frame(), io.block_frames());
-        // The frames since the last call ended: the calls the renderer skipped, and before the
-        // first call every frame of the graph's outputs, so an engine's count is the graph's.
-        let gap = first.get().saturating_sub(self.next);
-        self.next = first.get().saturating_add(frames.get() as u64);
-        if gap > 0 {
-            self.engine
-                .advance(Samples::new(usize::try_from(gap).unwrap_or(usize::MAX)));
-        }
+        self.engine.advance(self.idle.skipped(first, frames));
+        let resumed = self.idle.resumed();
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();

@@ -106,6 +106,9 @@ impl RingOut {
 /// jumps the node's smoothing to its controls' values, as the calls the renderer skipped would
 /// have let it finish.
 ///
+/// Before its first call a node was skipped from graph output frame 0: a node whose state counts
+/// frames asks [`skipped`](Self::skipped) for them.
+///
 /// A node that has reported idle stays idle through the silent calls that follow: while the last
 /// call reported, [`set_tail`](Self::set_tail) does nothing. A tail asked again after a cell moved
 /// could be longer than the silence counted so far, and a node that rang again in a call the
@@ -129,7 +132,8 @@ pub struct Idle {
     ring: RingOut,
     reported: bool,
     latched: bool,
-    next: u64,
+    /// The graph output frame the last call ended at; `None` before the first.
+    next: Option<u64>,
 }
 
 impl Idle {
@@ -145,7 +149,7 @@ impl Idle {
             ring: RingOut::new(tail),
             reported: false,
             latched: false,
-            next: 0,
+            next: None,
         }
     }
 
@@ -164,24 +168,33 @@ impl Idle {
     }
 
     /// Whether the last call reported idle, so this one is the first after a skip; it answers
-    /// `true` once per report.
+    /// `true` once per report. A node that calls [`skipped`](Self::skipped) first is answered `true`
+    /// for a first call past frame 0 as well.
     pub const fn resumed(&mut self) -> bool {
         core::mem::replace(&mut self.reported, false)
     }
 
-    /// The frames the renderer skipped before this call: the call starts at graph output frame
-    /// `first` and is `frames` long. It is the distance from the end of the last call when
-    /// that call reported idle, and 0 otherwise (a node that was called on every block was skipped
-    /// for none). A node whose oscillator runs with the frames moves it on by this many when it
-    /// resumes. Call it once per block, before [`rest`](Self::rest).
+    /// The frames of the graph's outputs the node was not called for before this call, which starts
+    /// at graph output frame `first` and is `frames` long: before the first call every frame from
+    /// frame 0, and after a call that reported idle the frames from the end of that call. It is 0
+    /// otherwise (a node that was called on every block was skipped for none).
+    ///
+    /// A node whose state counts frames (the phase of an oscillator, a position on a grid of its
+    /// own) moves it on by this many, so the count is that of the graph wherever the node was first
+    /// called. Call it once per block, before [`resumed`](Self::resumed) and [`rest`](Self::rest):
+    /// a first call past frame 0 follows frames the node was not called for, as the call after a
+    /// report does, so `resumed` answers `true` for it too.
     pub fn skipped(&mut self, first: Frame, frames: Samples) -> Samples {
         let first = first.get();
-        let gap = if self.latched {
-            first.saturating_sub(self.next)
-        } else {
-            0
+        let gap = match self.next {
+            None => {
+                self.reported = first > 0;
+                first
+            }
+            Some(next) if self.latched => first.saturating_sub(next),
+            Some(_) => 0,
         };
-        self.next = first.saturating_add(frames.get() as u64);
+        self.next = Some(first.saturating_add(frames.get() as u64));
         Samples::new(usize::try_from(gap).unwrap_or(usize::MAX))
     }
 
