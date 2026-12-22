@@ -53,7 +53,7 @@ tutti-dsp-fir = { workspace = true, features = ["fft"] }
 
 # The model of the swap of a response, under `--cfg loom`.
 [target.'cfg(loom)'.dev-dependencies]
-loom = "0.7"
+loom = "0.7.3"
 
 [[test]]
 name = "convolution"
