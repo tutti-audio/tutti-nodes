@@ -96,13 +96,13 @@ fn add(graph: &mut Graph<f64>, key: u64, node: impl Node<f64> + 'static) -> Decl
 }
 
 /// The one audio output of node `key`, as a wire source.
-fn out_of(key: u64, declaration: &Declaration) -> Port<AudioOutput> {
+fn output_port(key: u64, declaration: &Declaration) -> Port<AudioOutput> {
     let [out] = declaration.audio_outputs().indices().unwrap();
     Port::new(NodeKey::new(key), out)
 }
 
 /// The one audio input of node `key`, as a wire sink.
-fn in_of(key: u64, declaration: &Declaration) -> Port<AudioInput> {
+fn input_port(key: u64, declaration: &Declaration) -> Port<AudioInput> {
     let [input] = declaration.audio_inputs().indices().unwrap();
     Port::new(NodeKey::new(key), input)
 }
@@ -127,23 +127,26 @@ fn add_loop(
     let send = add(graph, base + 1, send);
     let back = add(graph, base + 2, back);
     let gain = add(graph, base + 3, Gain(gain));
-    let sink = in_of(base + 1, &send);
+    let sink = input_port(base + 1, &send);
     graph
-        .connect(Wire::audio(out_of(base, &source), sink))
+        .connect(Wire::audio(output_port(base, &source), sink))
         .unwrap();
     graph
-        .connect(Wire::audio(out_of(base + 3, &gain), sink))
+        .connect(Wire::audio(output_port(base + 3, &gain), sink))
         .unwrap();
     graph
-        .connect(Wire::audio(out_of(base + 2, &back), in_of(base + 3, &gain)))
+        .connect(Wire::audio(
+            output_port(base + 2, &back),
+            input_port(base + 3, &gain),
+        ))
         .unwrap();
     Loop {
-        returned: out_of(base + 2, &back),
+        returned: output_port(base + 2, &back),
     }
 }
 
 /// A graph for blocks of at most `BLOCK` frames over `workers` workers, and its renderer.
-fn build(workers: usize) -> (Graph<f64>, Renderer<f64>) {
+fn graph_and_renderer(workers: usize) -> (Graph<f64>, Renderer<f64>) {
     let parts = Graph::<f64>::builder()
         .max_block(MaxBlock::new(Samples::new(BLOCK)).unwrap())
         .workers(workers)
@@ -183,7 +186,7 @@ fn a_loop_through_a_gain_of_a_half_echoes_the_impulse_at_each_multiple_of_the_de
     const DELAY: usize = 100;
     const TOTAL: usize = 1_000;
     for cuts in [&[BLOCK][..], &[1], &[17], &[64, 3, 17]] {
-        let (mut graph, mut renderer) = build(0);
+        let (mut graph, mut renderer) = graph_and_renderer(0);
         let looped = add_loop(&mut graph, 10, DELAY, 0.5, impulse);
         let output = graph
             .add_output(NodeKey::new(99), ChannelMap::MONO)
@@ -239,7 +242,7 @@ fn loops_render_the_same_bits_on_one_participant_and_on_many() {
     let cuts = [64, 1, 17, 64, 33, 5];
     let mut renders = Vec::new();
     for workers in [0, 1, 3, 7] {
-        let (mut graph, mut renderer) = build(workers);
+        let (mut graph, mut renderer) = graph_and_renderer(workers);
         add_loops(&mut graph);
         graph.commit().unwrap();
         renders.push((workers, render(&mut renderer, &cuts, TOTAL)));

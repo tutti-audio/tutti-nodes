@@ -143,7 +143,7 @@ impl<F: Float> Leveller<F> {
     /// of such a map.
     #[must_use]
     pub fn new(map: ChannelMap) -> (Self, LevellerControls) {
-        Self::build(map, None)
+        Self::with_optional_weights(map, None)
     }
 
     /// A leveller over `map` whose channels weigh as `weights` say, in channel order, with the
@@ -151,10 +151,13 @@ impl<F: Float> Leveller<F> {
     /// than the map's channels.
     #[must_use]
     pub fn with_weights(map: ChannelMap, weights: ChannelWeights) -> (Self, LevellerControls) {
-        Self::build(map, Some(weights))
+        Self::with_optional_weights(map, Some(weights))
     }
 
-    fn build(map: ChannelMap, weights: Option<ChannelWeights>) -> (Self, LevellerControls) {
+    fn with_optional_weights(
+        map: ChannelMap,
+        weights: Option<ChannelWeights>,
+    ) -> (Self, LevellerControls) {
         let defaults = RunnerControls::default();
         let controls = LevellerControls {
             target: Param::new(defaults.target),

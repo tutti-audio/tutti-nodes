@@ -291,7 +291,9 @@ impl BandPorts {
 }
 
 /// The dsp controls of one band for its threshold, ratio, attack, release, makeup, bypass and solo.
-fn band_of([threshold, ratio, attack, release, makeup, bypass, solo]: [f64; BAND]) -> RunnerBand {
+fn runner_band(
+    [threshold, ratio, attack, release, makeup, bypass, solo]: [f64; BAND],
+) -> RunnerBand {
     let curve = CompressorCurve::clamped(
         Db::new(threshold),
         Some(CompressionRatio::clamped(ratio)),
@@ -399,7 +401,7 @@ impl<F: Float> MultibandProcessor<F> {
         let mut controls = RunnerControls::new(self.design);
         for (band, slot) in controls.bands.iter_mut().take(self.bands.len()).enumerate() {
             let at = count + BAND * band;
-            *slot = band_of(core::array::from_fn(|k| values[at + k]));
+            *slot = runner_band(core::array::from_fn(|k| values[at + k]));
         }
         // The design has the band count the multiband was built with, the one thing it refuses.
         let _ = self.multiband.retarget(&controls);

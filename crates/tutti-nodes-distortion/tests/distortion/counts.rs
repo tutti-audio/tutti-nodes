@@ -16,7 +16,7 @@ use tutti_nodes_contract::{
 use tutti_nodes_distortion::{BitCrusher, DiodeClipper, Hysteresis, TubeStage};
 use tutti_units::{BitDepth, Db, HoldFactor, Hz, SampleRate, Samples};
 
-fn blocks_of(frames: usize) -> RenderConfig {
+fn block_config(frames: usize) -> RenderConfig {
     RenderConfig::new(
         SampleRate::HZ_48000,
         MaxBlock::new(Samples::new(frames)).unwrap(),
@@ -77,7 +77,7 @@ fn a_skipped_circuit_ramps_on_the_chunks_of_one_called_through_the_silence() {
                 let summary = idle_is_honest(
                     || circuit_written_at(kind, factor, resumed as u64 + 100),
                     kind.shape(),
-                    blocks_of(block),
+                    block_config(block),
                     &sound_silence_sound(block, SILENT),
                 );
                 assert!(
@@ -98,7 +98,7 @@ fn a_circuit_first_called_late_plays_as_one_called_from_the_start() {
                     first_call_equals_silence_before(
                         || circuit_written_at(kind, factor, first + 100),
                         kind.shape(),
-                        blocks_of(block),
+                        block_config(block),
                         first,
                     );
                 }
@@ -114,7 +114,7 @@ fn a_skipped_crusher_captures_on_the_frames_of_one_called_through_the_silence() 
             let summary = idle_is_honest(
                 || crusher_of_hold(hold),
                 Kind::Crusher.shape(),
-                blocks_of(block),
+                block_config(block),
                 &sound_silence_sound(block, 500),
             );
             assert!(summary.skipped > 0, "blocks of {block}, hold {hold}");
@@ -129,7 +129,7 @@ fn a_crusher_first_called_late_plays_as_one_called_from_the_start() {
             first_call_equals_silence_before(
                 || crusher_of_hold(7.0),
                 Kind::Crusher.shape(),
-                blocks_of(block),
+                block_config(block),
                 first,
             );
         }

@@ -84,7 +84,7 @@ fn hrtf<F: Float + FftFloat>(azimuth: f64) -> (Hrtf<F>, HrtfControls) {
     Hrtf::new(measurement_set::<F>(), direction(azimuth))
 }
 
-fn node_of(taps: usize) -> Hrtf<f64> {
+fn long_set_node(taps: usize) -> Hrtf<f64> {
     Hrtf::new(long_measurement_set::<f64>(taps), direction(30.0)).0
 }
 
@@ -306,9 +306,9 @@ fn a_response_longer_than_the_partition_sounds_the_same_bits_after_a_skip_as_aft
             // The reference is called for every block with no input marked silent, so it never
             // reports and never clears: it runs the silence.
             let steps = gaps(taps, block);
-            let skipping = rendered(Instance::new(node_of(taps)), SHAPE, &steps);
+            let skipping = rendered(Instance::new(long_set_node(taps)), SHAPE, &steps);
             assert!(skipping.skipped > 0, "{taps} taps, blocks of {block}");
-            let called = played(Instance::new(node_of(taps)), SHAPE, &steps);
+            let called = played(Instance::new(long_set_node(taps)), SHAPE, &steps);
             let direction = |index: usize| format!("{taps} taps, blocks of {block}, block {index}");
             for (index, (step, (got, want))) in steps
                 .iter()
