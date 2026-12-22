@@ -5,6 +5,7 @@ use crate::support::{RATE, RESPONSES, SHAPE, filter, script};
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::{
     Instance, Source, Step, amplitude, idle_is_honest, near, played, played_unwired,
+    render_honouring_idle,
 };
 use tutti_nodes_filter::Response;
 
@@ -87,8 +88,12 @@ fn a_response_written_while_the_filter_is_skipped_is_heard_from_the_first_call_a
     };
     let summary = idle_is_honest(make(true), SHAPE, RenderConfig::default(), &steps);
     assert!(summary.skipped > 20, "{} blocks skipped", summary.skipped);
+    // Read off renders that skip the node, which it is before the write in block 43.
+    let before = render_honouring_idle(make(true)(), SHAPE, RenderConfig::default(), &steps[..43]);
+    assert!(before.skipped > 0, "not skipped before the write");
     let peak = |write| {
-        let out = played(make(write)(), SHAPE, &steps);
+        let rendered = render_honouring_idle(make(write)(), SHAPE, RenderConfig::default(), &steps);
+        let out: Vec<f64> = rendered.blocks.into_iter().flatten().collect();
         out[out.len() - 64..]
             .iter()
             .fold(0.0, |peak: f64, y| peak.max(y.abs()))

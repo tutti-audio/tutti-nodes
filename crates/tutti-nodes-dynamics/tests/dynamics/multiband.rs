@@ -13,7 +13,7 @@ use tutti_dsp_dynamics::{
 };
 use tutti_dsp_recursive_design::CrossoverDesign;
 use tutti_graph_node::{Node, RenderConfig};
-use tutti_nodes_contract::{Instance, Shape, Source, Step};
+use tutti_nodes_contract::{Instance, Shape, Source, Step, render_honouring_idle};
 use tutti_nodes_dynamics::{BandControls, Multiband, MultibandControls};
 use tutti_units::{Ballistics, CompressionRatio, Db, Hz, SampleRate, Samples, Seconds, Tail};
 
@@ -434,8 +434,18 @@ fn a_bypass_and_a_solo_written_while_the_multiband_is_skipped_are_heard_from_the
     };
     let skipped = honest(make(true), THREE, &script);
     assert!(skipped > 500, "{skipped} blocks skipped");
+    // Read off renders that skip the node, which it is before the writes at block 1500.
+    let before = render_honouring_idle(
+        make(true)(),
+        THREE,
+        RenderConfig::default(),
+        &script[..1_500],
+    );
+    assert!(before.skipped > 0, "not skipped before the writes");
     let first_block = |write| {
-        let out = tutti_nodes_contract::played(make(write)(), THREE, &script);
+        let rendered =
+            render_honouring_idle(make(write)(), THREE, RenderConfig::default(), &script);
+        let out: Vec<f64> = rendered.blocks.into_iter().flatten().collect();
         out[out.len() - 3 * BLOCK..out.len() - 2 * BLOCK]
             .iter()
             .fold(0.0, |peak: f64, y| peak.max(y.abs()))
