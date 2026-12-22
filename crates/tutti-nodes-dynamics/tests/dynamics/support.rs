@@ -312,9 +312,20 @@ pub(crate) fn driven_between_silences_in(block: usize, shape: Shape, silent: usi
 /// renderer skips it, it gives the bits of the same node with no input marked silent, which never
 /// reports. A clear that took the ramp to its aim at once is heard against it.
 pub(crate) fn a_write_as_the_tail_runs_out_is_ramped<W: FnOnce() + 'static>(
-    mut make: impl FnMut() -> (Instance<f64>, W),
+    make: impl FnMut() -> (Instance<f64>, W),
     shape: Shape,
 ) {
+    let (skipped, called) = written_as_the_tail_runs_out(make, shape);
+    assert_eq!(bits(&skipped), bits(&called));
+}
+
+/// The output of the node skipped, and of the node never skipped, over the script of
+/// [`a_write_as_the_tail_runs_out_is_ramped`], whose assertion a node with a state that is not
+/// exactly at rest when it is cleared makes within a bound.
+pub(crate) fn written_as_the_tail_runs_out<W: FnOnce() + 'static>(
+    mut make: impl FnMut() -> (Instance<f64>, W),
+    shape: Shape,
+) -> (Vec<f64>, Vec<f64>) {
     let config = RenderConfig::default();
     let sound = Step::new(BLOCK, Source::Noise(0.5), Source::Silence);
     let quiet = Step::new(BLOCK, Source::Silence, Source::Silence);
@@ -336,8 +347,5 @@ pub(crate) fn a_write_as_the_tail_runs_out_is_ramped<W: FnOnce() + 'static>(
     let called = render(written(), shape, config, &script);
     let skipped = render_honouring_idle(written(), shape, config, &script);
     assert!(skipped.reported > 0, "the node never reports");
-    let bits = |blocks: &[Vec<f64>]| -> Vec<u64> {
-        blocks.iter().flatten().map(|x| x.to_bits()).collect()
-    };
-    assert_eq!(bits(&skipped.blocks), bits(&called));
+    (skipped.blocks.concat(), called.concat())
 }

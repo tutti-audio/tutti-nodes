@@ -4,7 +4,7 @@
 use crate::support::{
     BLOCK, acts_from, amplitude, blocks, db, driven_is_the_same_at_every_cut, every_check, honest,
     idle_of, idle_script, input_is_the_moved_cell, near, played_unwired, widths_agree,
-    zero_and_nan_inputs_move_nothing,
+    written_as_the_tail_runs_out, zero_and_nan_inputs_move_nothing,
 };
 use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, Planes, PlanesMut};
 use tutti_dsp_dynamics::{
@@ -16,6 +16,7 @@ use tutti_dsp_recursive_design::CrossoverDesign;
 use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_contract::{
     Instance, Shape, Source, Step, first_call_equals_silence_before, render_honouring_idle,
+    same_after,
 };
 use tutti_nodes_dynamics::{BandControls, Multiband, MultibandControls};
 use tutti_units::{Ballistics, CompressionRatio, Db, Hz, SampleRate, Samples, Seconds, Tail};
@@ -676,4 +677,54 @@ fn a_multiband_first_called_late_plays_as_one_called_from_the_start() {
             first,
         );
     }
+}
+
+/// Two bands split at 1 kHz with no reduction, times of 2 ms and `makeup` on the low band: `write`,
+/// made in the block whose call first reports, is heard from a node skipped there as from one never
+/// skipped. The clear leaves the skipped node the crossover's state at zero, where the other still
+/// has what is left of its ring, under the floor the tail is measured to.
+fn a_write_as_the_multiband_tail_runs_out_is_heard(makeup: Db, write: fn(&MultibandControls)) {
+    let (skipped, called) = written_as_the_tail_runs_out(
+        || {
+            let (node, controls) = Multiband::<f64>::new(ChannelMap::MONO, &[Hz::new(1_000.0)]);
+            for band in &controls.bands {
+                band.ratio.store(CompressionRatio::new(1.0).unwrap());
+                band.attack.store(Seconds::new(0.002));
+                band.release.store(Seconds::new(0.002));
+            }
+            controls.bands[0].makeup.store(makeup);
+            (Instance::new(node), move || write(&controls))
+        },
+        TWO,
+    );
+    same_after(&skipped, &called, 0, 1e-5, "skipped against never skipped");
+}
+
+#[test]
+fn a_band_makeup_written_as_the_tail_runs_out_is_ramped_before_the_multiband_is_skipped() {
+    a_write_as_the_multiband_tail_runs_out_is_heard(Db::UNITY, |controls| {
+        controls.bands[0].makeup.store(Db::new(12.0));
+    });
+}
+
+#[test]
+fn a_bypass_written_as_the_tail_runs_out_is_ramped_before_the_multiband_is_skipped() {
+    // The band has a makeup, which the bypass takes out.
+    a_write_as_the_multiband_tail_runs_out_is_heard(Db::new(12.0), |controls| {
+        controls.bands[0].bypass.store(true);
+    });
+}
+
+#[test]
+fn a_solo_written_as_the_tail_runs_out_is_ramped_before_the_multiband_is_skipped() {
+    a_write_as_the_multiband_tail_runs_out_is_heard(Db::UNITY, |controls| {
+        controls.bands[0].solo.store(true);
+    });
+}
+
+#[test]
+fn a_split_written_as_the_tail_runs_out_is_ramped_before_the_multiband_is_skipped() {
+    a_write_as_the_multiband_tail_runs_out_is_heard(Db::UNITY, |controls| {
+        controls.splits[0].store(Hz::new(5_000.0));
+    });
 }

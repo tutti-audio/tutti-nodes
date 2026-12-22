@@ -109,11 +109,12 @@ pub struct MultibandControls {
 /// `Multiband::tail` to 120 dB down (the crossover's ring-out, read from the poles of its sections
 /// and followed far enough that the sum of the bands with their makeup is under that floor, then
 /// the bands' gains coming to rest; no figure while a split moves) the node reports idle and clears
-/// the crossover and the compressors in that call. One that is at rest before then
-/// (`Multiband::is_at_rest`), as one that has heard nothing is, reports at once. A write to a cell
-/// wakes a skipped node (`Processor::wakes`), which moves the crossover on by the frames skipped
-/// (`Multiband::advance`) before it reads the cell, and stays awake until the multiband is at rest
-/// at the new values, so from that call on it plays as a node called all along does.
+/// the crossover and the compressors in that call; while a makeup, a bypass or a solo ramps
+/// (`Multiband::is_ramping`) it neither clears nor reports, since the clear would end the ramp. One
+/// that is at rest before then (`Multiband::is_at_rest`), as one that has heard nothing is, reports
+/// at once. A write to a cell wakes a skipped node (`Processor::wakes`), which moves the splits and
+/// the bands' ramps on by the frames skipped (`Multiband::advance`) before it reads the cell, so
+/// from that call on it plays as a node called all along does.
 ///
 /// # Example
 ///
@@ -454,9 +455,6 @@ impl<F: Float> Processor<F> for MultibandProcessor<F> {
                     }
                     if self.aimed.moved(values) {
                         self.retarget(&values);
-                        // A band ramps to the new values, which nothing moves over skipped
-                        // frames but the crossover's.
-                        self.idle.moved();
                     }
                 }
                 let range = cell.range;
@@ -486,6 +484,8 @@ impl<F: Float> Processor<F> for MultibandProcessor<F> {
         if quiet {
             self.idle.set_tail(self.multiband.tail(Idle::FLOOR));
         }
+        // The clear takes a makeup, bypass or solo ramp to its aim at once: it waits for the ramps.
+        self.idle.await_ramp(self.multiband.is_ramping());
         if self.idle.rest_at(
             quiet,
             frames,

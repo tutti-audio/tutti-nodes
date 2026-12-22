@@ -35,10 +35,6 @@ a node; each is a change to the crate named.
   node drops the first result and the filter crate reads the second as the empty series when it is refused (`design::series`).
   Moving the band count into the type was judged worse than the `Result`, and `Sos::svf` waits on a series whose capacity is a
   value (the item on `Series` below).
-- **`Multiband` does not say that a makeup is ramping.** `Multiband::reset` takes a band's makeup to its aim at once, and there
-  is no `is_makeup_ramping` as `Dynamics` has, so the node cannot wait for the ramp (`Idle::await_ramp`): a makeup written in
-  the last few milliseconds before the tail runs out jumps in the clear, and sound that comes back within 5 ms of the write
-  differs from a node that was never skipped.
 - **`Limiter` has no side-chain key and `Leveller`, `TransientShaper` and `EnvelopeFilter` measure their own input.** The nodes
   declare no key port for them because the runners take none; a key for the limiter would need `Limiter::process` to take one.
 - **The dynamics runners' key filter is left off.** `KeyFilter` is a field of `DynamicsControls`, `GateControls` and

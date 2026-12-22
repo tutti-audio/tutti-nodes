@@ -247,7 +247,11 @@ of a ring, N49) is never skipped.
 `every_cell_of_the_limiter_wakes_it`; `every_cell_of_the_brickwall_wakes_it`; `every_cell_of_the_leveller_wakes_it`;
 `every_cell_of_the_transient_shaper_wakes_it`; `every_cell_of_the_dynamic_eq_wakes_it`;
 `every_cell_of_an_upward_dynamic_eq_wakes_it`; `every_cell_of_the_envelope_filter_wakes_it`;
-`every_cell_of_the_multiband_wakes_it`; `a_makeup_written_as_the_tail_runs_out_ramps_to_its_aim_before_the_compressor_is_skipped`;
+`every_cell_of_the_multiband_wakes_it`;
+`a_band_makeup_written_as_the_tail_runs_out_is_ramped_before_the_multiband_is_skipped`;
+`a_bypass_written_as_the_tail_runs_out_is_ramped_before_the_multiband_is_skipped`;
+`a_solo_written_as_the_tail_runs_out_is_ramped_before_the_multiband_is_skipped`;
+`a_split_written_as_the_tail_runs_out_is_ramped_before_the_multiband_is_skipped`; `a_makeup_written_as_the_tail_runs_out_ramps_to_its_aim_before_the_compressor_is_skipped`;
 `a_range_written_as_the_tail_runs_out_is_ramped_before_the_gate_is_skipped`;
 `an_attack_written_as_the_tail_runs_out_is_ramped_before_the_shaper_is_skipped`;
 `an_expander_makeup_written_as_the_tail_runs_out_is_ramped_before_it_is_skipped`;
@@ -769,7 +773,7 @@ cleared. A reverb that never fades (frozen, `Tail::Unbounded`) does not count th
 sections and never short; `Multiband::tail`, which bounds the sum of the bands with the most makeup and takes the compressors' gains
 coming to rest). Both runners state `Tail::Unknown` while a split moves, so a split written in the silence is reached first, and
 then the silence is counted against the figure of the new design. Both clear their states in the call that
-reports, and a write to any of its cells wakes it (N8). A split the cells hold out of order or
+reports, the multiband not while a makeup, a bypass or a solo ramps (`Multiband::is_ramping`), and a write to any of its cells wakes it (N8). A split the cells hold out of order or
 out of range is moved into the crossover's range by the dsp's clamped design (`CrossoverDesign::clamped`, each split at least
 0.1 percent above the one before it and under 0.499 of the rate); the crossover node keeps its own spacing of 1 percent on its
 cells first, and what its control inputs add is kept by the runner's clamp alone. The multiband's bands rest at 0 dB for every threshold the node takes (the
