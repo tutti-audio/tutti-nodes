@@ -138,7 +138,7 @@ impl<F: Float> Circuit<F> for LadderCircuit {
         rate: SampleRate,
     ) -> LadderCoefficients<F> {
         let controls = LadderControls {
-            ty: self.ty,
+            ladder_type: self.ty,
             cutoff,
             resonance,
             drive,

@@ -318,7 +318,7 @@ fn a_tap_never_reports_idle_so_silence_is_recorded_at_its_frames() {
         rig.audio_input_mut(port).silence();
         rig.silence_audio_input(port);
         run(&mut rig, 8, block * 8);
-        assert!(!rig.skipped(), "block {block} is called");
+        assert!(!rig.is_skipped(), "block {block} is called");
     }
     let spans = drain(&mut reader, 64);
     assert_eq!(frames_of(&spans).len(), 40);

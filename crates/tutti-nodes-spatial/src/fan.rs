@@ -55,7 +55,7 @@ impl Fan {
             let steady = F::from_design(gain.target());
             for (frame, (y, &x)) in output.plane_mut(c).iter_mut().zip(x).enumerate() {
                 let gain = if frame < moving {
-                    F::from_design(gain.at(frame))
+                    F::from_design(gain.value_at(frame))
                 } else {
                     steady
                 };

@@ -301,11 +301,11 @@ fn neither_half_reports_idle_over_a_silent_input() {
         rigs.send.run(Samples::new(16), at(n * 16)).unwrap();
         rigs.back.run(Samples::new(16), at(n * 16)).unwrap();
         assert!(
-            !rigs.send.idle_reported() && !rigs.send.skipped(),
+            !rigs.send.has_reported_idle() && !rigs.send.is_skipped(),
             "send, block {n}"
         );
         assert!(
-            !rigs.back.idle_reported() && !rigs.back.skipped(),
+            !rigs.back.has_reported_idle() && !rigs.back.is_skipped(),
             "return, block {n}"
         );
     }

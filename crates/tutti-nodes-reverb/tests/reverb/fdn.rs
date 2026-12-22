@@ -798,7 +798,7 @@ fn a_network_resumed_after_a_long_skip_is_moved_on_by_every_frame_skipped() {
     let mut rig = NodeRig::prepare(&mut node, config_at(low_rate())).unwrap();
     let silence = [0.0f32; BLOCK];
     call(&mut rig, 0, &silence);
-    assert!(rig.idle_reported());
+    assert!(rig.has_reported_idle());
     bare.advance(Samples::new(BLOCK + FAR as usize));
     assert_plays_as(&mut rig, BLOCK as u64 + FAR, &mut bare);
 }

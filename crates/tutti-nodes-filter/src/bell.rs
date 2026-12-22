@@ -86,7 +86,7 @@ impl<F: Float> Node<F> for Bell<F> {
         &mut self,
         config: &RenderConfig,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let gain = BellGain::MIN.db()..=BellGain::MAX.db();
+        let gain = BellGain::MIN.to_db()..=BellGain::MAX.to_db();
         Ok(declare(
             self.map,
             &self.cells,

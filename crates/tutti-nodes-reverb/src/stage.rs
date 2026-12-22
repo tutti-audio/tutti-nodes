@@ -258,15 +258,15 @@ impl<F: Float> Stage<F> {
             let (l, r) = (left.plane_mut(0), right.plane_mut(0));
             for (n, (l, r)) in l.iter_mut().zip(r.iter_mut()).enumerate() {
                 let (a, b): (f64, f64) = ((*l).into(), (*r).into());
-                let (mid, side) = (0.5 * (a + b), 0.5 * (a - b) * width.at(n));
-                let g = gain.at(n);
+                let (mid, side) = (0.5 * (a + b), 0.5 * (a - b) * width.value_at(n));
+                let g = gain.value_at(n);
                 *l = F::from_design(g * (mid + side));
                 *r = F::from_design(g * (mid - side));
             }
         } else {
             for c in 0..cell.channels().count() {
                 for (n, y) in cell.plane_mut(c).iter_mut().enumerate() {
-                    *y = F::from_design(gain.at(n) * Into::<f64>::into(*y));
+                    *y = F::from_design(gain.value_at(n) * Into::<f64>::into(*y));
                 }
             }
         }

@@ -115,7 +115,7 @@ fn an_event_tap_is_called_every_block_even_with_no_event() {
     for block in 0..5u64 {
         send(&mut rig, &[], 8);
         run(&mut rig, 8, block * 8);
-        assert!(!rig.skipped(), "block {block} is called");
+        assert!(!rig.is_skipped(), "block {block} is called");
     }
 }
 

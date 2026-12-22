@@ -151,7 +151,7 @@ fn bits_of<F: Float>(
         pass,
         0,
         |_, _, rig, wiring| {
-            skipped += usize::from(rig.skipped());
+            skipped += usize::from(rig.is_skipped());
             blocks.push(output_bits(rig, wiring));
         },
     );
@@ -201,7 +201,7 @@ pub fn writes_every_output_sample<F: Float>(
                 0,
                 |block, _, rig, _| {
                     assert!(
-                        rig.outputs_finite(),
+                        rig.has_finite_outputs(),
                         "block {block} ({} frames, control {control:?}, marked {}): an output sample was left unwritten or is not finite",
                         script[block].frames,
                         pass.flag_silent,
@@ -262,7 +262,7 @@ pub fn non_finite_input_does_not_latch<F: Float>(
                             (clear_from * block) as u64 + latency as u64 + block as u64;
                         if frame0 >= first_clear {
                             assert!(
-                                rig.outputs_finite(),
+                                rig.has_finite_outputs(),
                                 "block {index}: a {bad} on the {} inputs is still in the output, {} frames after it",
                                 if on_controls { "control" } else { "signal" },
                                 frame0 - (clear_from * block) as u64,
@@ -565,19 +565,19 @@ fn woken_from<F: Float>(
         |block, _, rig, wiring| {
             if block + 1 == write {
                 assert!(
-                    rig.skipped(),
+                    rig.is_skipped(),
                     "{what}: block {block}: the node is not skipped in the block before the write, so the check would compare nothing"
                 );
             }
             if block == write {
                 assert!(
-                    !rig.skipped(),
+                    !rig.is_skipped(),
                     "{what}: block {block}: the write does not wake the node"
                 );
             }
             if block >= write {
                 heard.push(output_bits(rig, wiring));
-                skipped.push(rig.skipped());
+                skipped.push(rig.is_skipped());
             }
         },
     );
@@ -945,7 +945,7 @@ fn assert_reports_follow_the_ring_out<F: Float>(
                     }
                 }
             }
-            if rig.idle_reported() {
+            if rig.has_reported_idle() {
                 for (at, plane) in planes.iter().enumerate() {
                     if let Some(&y) = plane.last().filter(|y| y.abs() > bound) {
                         panic!(
@@ -958,7 +958,7 @@ fn assert_reports_follow_the_ring_out<F: Float>(
             for plane in &planes {
                 loudest = plane.iter().fold(loudest, |peak, y| peak.max(y.abs()));
             }
-            reported = rig.idle_reported();
+            reported = rig.has_reported_idle();
         },
     );
 }
@@ -1292,10 +1292,10 @@ pub fn render_honouring_idle<F: Float>(
                     .map(f64::from_bits)
                     .collect(),
             );
-            if rig.skipped() {
+            if rig.is_skipped() {
                 seen.skipped += 1;
             } else {
-                seen.reported += usize::from(rig.idle_reported());
+                seen.reported += usize::from(rig.has_reported_idle());
                 seen.silenced += wiring
                     .outputs
                     .iter()

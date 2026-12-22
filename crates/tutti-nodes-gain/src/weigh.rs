@@ -37,7 +37,7 @@ pub(crate) fn accumulate<F: Float>(
         );
         for (frame, (sink, &sample)) in sink.iter_mut().zip(source).enumerate() {
             let gain = if frame < moving {
-                F::from_design(gain.at(frame))
+                F::from_design(gain.value_at(frame))
             } else {
                 steady
             };
