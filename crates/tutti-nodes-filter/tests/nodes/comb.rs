@@ -285,9 +285,10 @@ fn a_damping_control_input_adds_to_the_damping() {
 #[test]
 fn a_feedforward_comb_reports_idle_once_the_delay_has_passed_after_the_sound() {
     use tutti_nodes_contract::render_honouring_idle;
-    // A delay of 480 frames in blocks of 64: the call that ends 512 frames after the loud block's
-    // end is the first to have had 480 silent frames, so the nine calls through it are made and
-    // the rest of the 30 are skipped.
+    // A delay of 480 frames in blocks of 64, the impulse at the first frame: the line holds the
+    // impulse until frame 480 has been read, so the runner is at rest in the first call that ends at
+    // or after frame 481, the eighth (ending at 512), and the rest of the 30 calls are skipped. The
+    // tail counts the 480 frames from the end of the loud block and would report one call later.
     let (node, _) = comb::<f64>(ChannelMap::MONO, CombForm::Feedforward, 480, 0.5);
     let mut steps = vec![Step::new(64, Source::Impulse(0), Source::Silence)];
     steps.extend(vec![Step::new(64, Source::Silence, Source::Silence); 29]);
@@ -297,7 +298,7 @@ fn a_feedforward_comb_reports_idle_once_the_delay_has_passed_after_the_sound() {
         RenderConfig::default(),
         &steps,
     );
-    assert_eq!(rendered.skipped, 30 - 9);
+    assert_eq!(rendered.skipped, 30 - 8);
     // The echo at frame 480 is heard.
     assert_eq!(rendered.blocks[7][480 - 7 * 64], 0.5);
 }
@@ -315,4 +316,77 @@ fn a_feedback_comb_whose_loop_outlasts_the_silence_is_never_reported_as_idle() {
         &steps,
     );
     assert_eq!((rendered.skipped, rendered.reported), (0, 0));
+}
+
+/// A feedback comb of 48 frames at the gain 0.9 whose damping is 1: the loop's low-pass takes
+/// nothing of the echo, so the dsp proves no length for the ring-out (`Tail::Unknown`).
+fn cut_loop(form_gain: f64) -> (Comb<f64>, CombControls) {
+    let (node, controls) = comb::<f64>(ChannelMap::MONO, CombForm::Feedback, DELAY, form_gain);
+    if let Some(damping) = &controls.damping {
+        damping.store(Normalized::MAX);
+    }
+    (node, controls)
+}
+
+#[test]
+fn a_feedback_comb_with_no_proven_tail_reports_idle_once_its_line_is_at_rest() {
+    use tutti_buffers::ChannelCount;
+    use tutti_dsp_delay_line::Comb as Dsp;
+    use tutti_dsp_section::OnePole;
+    use tutti_nodes_contract::{frames_to_rest, render_honouring_idle};
+    use tutti_units::{Samples, Tail};
+    let mut bare = Dsp::<f64>::new(
+        ChannelCount::MONO,
+        CombForm::Feedback,
+        NonZeroUsize::new(DELAY).unwrap(),
+        Bipolar::new(0.9).unwrap(),
+        Samples::new(16),
+    );
+    bare.retarget_damping(OnePole::from_coefficient(0.0));
+    bare.jump_to_target();
+    assert_eq!(bare.tail(), Tail::Unknown);
+    let rest = frames_to_rest(
+        &mut bare,
+        ChannelCount::MONO,
+        ChannelCount::MONO,
+        |runner, block| runner.process(block).unwrap(),
+        Dsp::is_at_rest,
+        100_000,
+    );
+    let (node, _) = cut_loop(0.9);
+    let silent = rest.div_ceil(64) + 50;
+    let mut steps = vec![Step::new(64, Source::Impulse(0), Source::Silence)];
+    steps.extend(vec![
+        Step::new(64, Source::Silence, Source::Silence);
+        silent
+    ]);
+    let rendered = render_honouring_idle(
+        Instance::new(node),
+        shape(CombForm::Feedback),
+        RenderConfig::default(),
+        &steps,
+    );
+    let want = silent + 1 - rest.div_ceil(64);
+    assert!(
+        (want - 1..=want + 1).contains(&rendered.skipped),
+        "{} calls skipped, want {want} (at rest after {rest} frames)",
+        rendered.skipped
+    );
+}
+
+#[test]
+fn the_idle_reports_of_a_feedback_comb_with_no_proven_tail_are_honest() {
+    // The gain is written in the middle of a silence, after the node has reported.
+    idle_reports_are_honest(
+        || {
+            let (node, controls) = cut_loop(0.9);
+            Instance::new(node).with_tweak(move |block| {
+                if block == 80 {
+                    controls.gain.store(Bipolar::new(0.5).unwrap());
+                }
+            })
+        },
+        shape(CombForm::Feedback),
+        64,
+    );
 }

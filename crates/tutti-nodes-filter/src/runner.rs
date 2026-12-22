@@ -27,6 +27,13 @@ pub(crate) trait Engine<F: Float>: Send {
     /// How long the engine rings after its input stops, to [`Idle::FLOOR`].
     fn tail(&self) -> Tail;
 
+    /// Whether every state the next frame reads is exactly 0, so silent input gives exactly 0 out
+    /// for ever. An engine with no such check (a filter section) is never at rest and reports by
+    /// its tail alone.
+    fn is_at_rest(&self) -> bool {
+        false
+    }
+
     /// The latency.
     fn latency(&self) -> Latency;
 
@@ -166,7 +173,13 @@ impl<F: Float, A: Aim<F, N>, const N: usize> Processor<F> for Runner<F, A, N> {
         if quiet {
             self.idle.set_tail(self.engine.tail());
         }
-        if self.idle.rest(quiet, frames, || self.engine.reset()) {
+        if self.idle.rest_at(
+            quiet,
+            frames,
+            &mut self.engine,
+            A::Engine::is_at_rest,
+            A::Engine::reset,
+        ) {
             io.report_idle();
         }
     }

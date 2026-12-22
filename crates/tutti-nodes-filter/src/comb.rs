@@ -64,9 +64,11 @@ pub struct CombControls {
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is none. With the signal and the control inputs silent for the comb's tail (`Comb::tail`:
-/// `D` frames for a feedforward comb, the echo train of the gain for a feedback comb) the node
-/// reports idle and clears the delay line in that call.
+/// The latency is none. With the signal and the control inputs silent the node reports idle when the
+/// comb's tail (`Comb::tail`: `D` frames for a feedforward comb, the trips of the gain to the floor
+/// for a feedback comb) has run, clearing the delay line in that call, or when the line is exactly at
+/// rest (`Comb::is_at_rest`), clearing nothing, whichever comes first. A damped feedback comb whose
+/// tail the dsp cannot prove (`Tail::Unknown`, as at a damping of 1) reports by the exact rest alone.
 ///
 /// # Example
 ///
@@ -244,6 +246,10 @@ impl<F: Float> Engine<F> for CombEngine<F> {
 
     fn tail(&self) -> Tail {
         self.comb.tail()
+    }
+
+    fn is_at_rest(&self) -> bool {
+        self.comb.is_at_rest()
     }
 
     fn latency(&self) -> Latency {
