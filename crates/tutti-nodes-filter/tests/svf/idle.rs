@@ -73,6 +73,20 @@ fn the_output_is_the_dsp_filters_until_the_ring_out_is_over_and_exact_zero_after
 }
 
 #[test]
+fn a_filter_whose_states_are_zero_reports_idle_without_waiting_for_its_tail() {
+    // A cutoff of 20 Hz at a Q of 1000 has a tail of tens of seconds, and a filter that has heard
+    // nothing is at rest: the first silent call reports, and every one after it is skipped.
+    let (node, _) = filter::<f64>(Response::LowPass, 20.0, 1_000.0);
+    let rendered = render_honouring_idle(
+        Instance::new(node),
+        SHAPE,
+        RenderConfig::default(),
+        &script(0, 100, Source::Silence),
+    );
+    assert_eq!(rendered.skipped, 99);
+}
+
+#[test]
 fn a_ring_out_longer_than_the_silence_is_never_reported_as_idle() {
     // A cutoff of 20 Hz at a Q of 1000 rings for tens of seconds.
     let (node, _) = filter::<f64>(Response::LowPass, 20.0, 1_000.0);

@@ -356,3 +356,13 @@ The owner approved four changes to how nodes publish and take values. Each is re
   (the line, the stable feedback, under half a cycle a frame), as for the feedback delay.
 - **The vibrato node owns the dsp's `Vibrato`.** Its own sweep of a swing and a rate went: the runner takes a swing in cents, so a
   per-frame rate keeps the stated swing, which a `ModulatedDelay` given a depth in seconds could not.
+- **The state-variable filter node runs the dsp's `ModulatedSvf`.** The grid aims its cells and response, and its cutoff and
+  resonance inputs are read every 8 frames. A node counts from frame 0 of the graph's outputs, so the filter runner `advance`s
+  its engine over every frame it was not called for, from the frame after its last call (frame 0 before the first).
+- **The filter runner's engine takes the block's inputs.** `Engine::process` is given the call's audio inputs and the frames of
+  the stretch, and the state-variable engine reads its two control inputs from them; a `Filter` and the comb ignore them. It is
+  still the one method that filters. A signals type on the trait with a method of every `Aim` that answers nothing was rejected
+  (nine aims would have answered it), and so was a second processor beside the shared runner.
+- **An input of the filter is bounded by the dsp's domain.** The cell of the cutoff keeps the crate's floor of 20 Hz and the sum
+  with an input may reach the dsp's 1 Hz, as every node whose runner takes the input does.
+

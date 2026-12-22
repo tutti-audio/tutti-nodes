@@ -4,9 +4,9 @@ use core::ops::RangeInclusive;
 use tutti_buffers::Float;
 use tutti_dsp_analog_filter::{MAX_DRIVE, MIN_DRIVE};
 use tutti_dsp_recursive_design::Sos;
-use tutti_dsp_section::{Series, Svf, SvfCoefficients};
+use tutti_dsp_section::{Series, Svf, SvfCoefficients, SvfShape};
 use tutti_param::Stepped;
-use tutti_units::{Drive, Hz, Q, SampleRate};
+use tutti_units::{Drive, Hz, SampleRate};
 
 /// The frames between two retargets of the filter: the length of the dsp `Filter`'s ramp and the
 /// step of the control grid.
@@ -48,25 +48,16 @@ pub enum Response {
     AllPass,
 }
 
-/// The coefficients of `response` at `cutoff` and `resonance`, moved into the dsp design's ranges.
-pub(crate) fn design<F: Float>(
-    response: Response,
-    cutoff: f64,
-    resonance: f64,
-    rate: SampleRate,
-) -> SvfCoefficients<F> {
-    let (cutoff, q) = (Hz::new(cutoff), Q::clamped(resonance));
-    let svf = match response {
-        Response::LowPass => Svf::<F>::lowpass_clamped(cutoff, q, rate),
-        Response::HighPass => Svf::<F>::highpass_clamped(cutoff, q, rate),
-        Response::BandPass => Svf::<F>::bandpass_clamped(cutoff, q, rate),
-        Response::ConstantSkirtBandPass => {
-            Svf::<F>::bandpass_constant_skirt_gain_clamped(cutoff, q, rate)
-        }
-        Response::Notch => Svf::<F>::notch_clamped(cutoff, q, rate),
-        Response::AllPass => Svf::<F>::allpass_clamped(cutoff, q, rate),
-    };
-    SvfCoefficients::from(svf)
+/// The dsp's shape of `response`.
+pub(crate) const fn shape(response: Response) -> SvfShape {
+    match response {
+        Response::LowPass => SvfShape::LowPass,
+        Response::HighPass => SvfShape::HighPass,
+        Response::BandPass => SvfShape::BandPass,
+        Response::ConstantSkirtBandPass => SvfShape::BandPassConstantSkirtGain,
+        Response::Notch => SvfShape::Notch,
+        Response::AllPass => SvfShape::AllPass,
+    }
 }
 
 /// The state-variable sections of `sos` as a series of room for `N`. Every design of this crate

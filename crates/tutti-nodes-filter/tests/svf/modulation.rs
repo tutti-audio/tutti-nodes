@@ -1,14 +1,16 @@
-//! The control inputs: an offset in the control's own unit, added to the cell.
+//! The control inputs: an offset in the control's own unit, added to the cell every 8 frames. The
+//! dsp's state-variable recursion over its own designs is the oracle of where an input acts.
 
 use crate::support::{RATE, SHAPE, filter, samples, script};
 use tutti_buffers::ChannelMap;
 use tutti_buffers::{Block, ChannelCount, Planes, PlanesMut};
-use tutti_dsp_section::{Filter, Svf as Design, SvfCoefficients};
-use tutti_graph_node::{Node, RenderConfig};
-use tutti_nodes_contract::{Source, Step};
-use tutti_nodes_contract::{amplitude, near};
+use tutti_dsp_section::{Filter, Svf as Design, SvfCoefficients, SvfState};
+use tutti_graph_node::testing::NodeRig;
+use tutti_graph_node::{Alignment, Arrival, Node, OutputFrame, RenderConfig};
+use tutti_nodes_contract::{Instance, Source, Step, idle_is_honest, played};
+use tutti_nodes_contract::{amplitude, near, same_bits};
 use tutti_nodes_filter::{MIN_CUTOFF, Response, Svf};
-use tutti_units::{Hz, Q, SampleRate, Samples};
+use tutti_units::{Frame, Hz, Q, SampleRate, Samples};
 
 const BUTTERWORTH: f64 = std::f64::consts::FRAC_1_SQRT_2;
 
@@ -152,13 +154,21 @@ fn a_resonance_above_the_highest_reads_as_the_highest() {
     );
 }
 
+/// The gain at `hz` of a Butterworth low-pass of cutoff `cutoff`: the analog prototype at the
+/// bilinear transform's warped frequency.
+fn butterworth_low_pass(cutoff: f64, hz: f64) -> f64 {
+    let warp = |f: f64| (std::f64::consts::PI * f / RATE).tan();
+    let w = warp(hz) / warp(cutoff);
+    1.0 / ((1.0 - w * w).powi(2) + (w / BUTTERWORTH).powi(2)).sqrt()
+}
+
 #[test]
-fn a_cutoff_below_the_lowest_reads_as_the_lowest() {
+fn a_cutoff_cell_below_the_lowest_reads_as_20_hz() {
     let cycles = MIN_CUTOFF.get() / RATE;
     let out = modulated(
-        1_000.0,
+        1.0,
         BUTTERWORTH,
-        Source::Constant(-20.0),
+        Source::Silence,
         Source::Silence,
         Source::Sine(cycles),
         48,
@@ -168,6 +178,27 @@ fn a_cutoff_below_the_lowest_reads_as_the_lowest() {
         BUTTERWORTH,
         1e-6,
         "gain at the lowest cutoff",
+    );
+}
+
+#[test]
+fn a_cutoff_input_reaches_below_the_cells_floor_down_to_the_dsps_1_hz() {
+    // Twenty octaves under 1 kHz is under the dsp's lowest cutoff, 1 Hz, whose low-pass has
+    // about 1/400 of the gain at 20 Hz. Its ring takes some 11 000 frames a time constant.
+    let cycles = MIN_CUTOFF.get() / RATE;
+    let out = modulated(
+        1_000.0,
+        BUTTERWORTH,
+        Source::Constant(-20.0),
+        Source::Silence,
+        Source::Sine(cycles),
+        500,
+    );
+    near(
+        amplitude(&out, cycles, 4_800),
+        butterworth_low_pass(1.0, MIN_CUTOFF.get()),
+        1e-7,
+        "gain at 20 Hz",
     );
 }
 
@@ -206,7 +237,7 @@ fn a_cell_outside_the_range_is_clamped_where_the_filter_reads_it() {
 fn a_nan_or_infinite_control_input_moves_nothing() {
     let noise = Source::Noise(0.5);
     let plain = modulated(1_000.0, 2.0, Source::Silence, Source::Silence, noise, 8);
-    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+    for bad in [0.0, -0.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         let bent = modulated(
             1_000.0,
             2.0,
@@ -223,27 +254,45 @@ fn a_nan_or_infinite_control_input_moves_nothing() {
     }
 }
 
-#[test]
-fn the_filter_is_retargeted_every_16_frames_at_the_control_value_of_the_first_frame_of_the_stretch()
-{
-    // The cutoff input steps from 0 to +1 octave at frame 40, inside the stretch 32..48 whose first
-    // frame still reads 0: the filter moves to 2 kHz at frame 48, over the dsp filter's 16 frames.
-    let signal = Source::Noise(0.5);
-    let step = Step::new(64, signal, Source::Silence).with_control(0, Source::Step(40));
-    let (node, _) = filter::<f64>(Response::LowPass, 1_000.0, BUTTERWORTH);
-    let got = samples(node, &[step]);
+/// The dsp's low-pass at `cutoff` and `q`.
+fn low_pass(cutoff: f64, q: f64) -> SvfCoefficients<f64> {
+    SvfCoefficients::from(
+        Design::<f64>::lowpass(Hz::new(cutoff), Q::new(q).unwrap(), SampleRate::HZ_48000).unwrap(),
+    )
+}
 
-    let rate = SampleRate::HZ_48000;
-    let design = |hz: f64| {
-        SvfCoefficients::from(
-            Design::<f64>::lowpass(Hz::new(hz), Q::new(BUTTERWORTH).unwrap(), rate).unwrap(),
-        )
-    };
-    let mut bare = Filter::new(ChannelCount::MONO, design(1_000.0), Samples::new(16));
+/// `signal` through the state-variable recursion, at the coefficients `at` gives each frame.
+fn recursion(
+    signal: Source,
+    frames: usize,
+    at: impl Fn(usize) -> SvfCoefficients<f64>,
+) -> Vec<f64> {
+    let mut state = SvfState::default();
+    (0..frames)
+        .map(|n| at(n).tick(&mut state, signal.at(0, 0, n as u64)))
+        .collect()
+}
+
+#[test]
+fn a_cell_written_inside_a_stretch_is_ramped_to_from_the_next_grid_point() {
+    // The cutoff cell is written at frame 40, inside the stretch 32..48: the filter moves to 2 kHz
+    // from frame 48, over the dsp filter's 16 frames.
+    let signal = Source::Noise(0.5);
+    let (node, controls) = filter::<f64>(Response::LowPass, 1_000.0, BUTTERWORTH);
+    let instance = Instance::new(node).with_tweak_at(40, move || {
+        controls.cutoff.store(Hz::new(2_000.0));
+    });
+    let got = played(instance, SHAPE, &[Step::new(64, signal, Source::Silence)]);
+
+    let mut bare = Filter::new(
+        ChannelCount::MONO,
+        low_pass(1_000.0, BUTTERWORTH),
+        Samples::new(16),
+    );
     let input: Vec<f64> = (0..64).map(|n| signal.at(0, 0, n)).collect();
     let mut want = vec![0.0; 64];
     for (range, hz) in [(0..48, 1_000.0), (48..64, 2_000.0)] {
-        bare.retarget(design(hz));
+        bare.retarget(low_pass(hz, BUTTERWORTH));
         let mut block = Block::new(
             Planes::new(&input[range.clone()], ChannelCount::MONO).unwrap(),
             PlanesMut::new(&mut want[range], ChannelCount::MONO).unwrap(),
@@ -251,10 +300,145 @@ fn the_filter_is_retargeted_every_16_frames_at_the_control_value_of_the_first_fr
         .unwrap();
         bare.process(&mut block).unwrap();
     }
-    assert_eq!(
-        got.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
-        want.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+    same_bits(&got, &want, "the cell write");
+}
+
+#[test]
+fn audio_rate_inputs_are_read_at_every_eighth_frame_and_apply_up_to_the_next() {
+    // Noise on both inputs: the coefficients of a frame are the design at what the inputs read at
+    // the last multiple of 8.
+    let (signal, cutoff, q) = (Source::Noise(0.5), Source::Noise(2.0), Source::Noise(0.5));
+    let got = modulated(1_000.0, 2.0, cutoff, q, signal, 2);
+    let want = recursion(signal, 960, |n| {
+        let at = (n - n % 8) as u64;
+        low_pass(1_000.0 * cutoff.at(1, 0, at).exp2(), 2.0 + q.at(2, 0, at))
+    });
+    for (n, (a, b)) in got.iter().zip(&want).enumerate() {
+        near(*a, *b, 1e-12, &format!("frame {n}"));
+    }
+}
+
+#[test]
+fn a_step_on_an_input_acts_at_the_next_multiple_of_8() {
+    for input in 0..2 {
+        let stepped = |at: u64| {
+            let (node, _) = filter::<f64>(Response::LowPass, 1_000.0, BUTTERWORTH);
+            let step = Step::new(64, Source::Noise(0.5), Source::Silence)
+                .with_control(input, Source::Step(at));
+            samples(node, &[step])
+        };
+        let (at_40, at_48) = (stepped(40), stepped(48));
+        let first = at_40
+            .iter()
+            .zip(&at_48)
+            .position(|(a, b)| a.to_bits() != b.to_bits());
+        assert_eq!(first, Some(40), "input {input}");
+        for at in 41..48 {
+            same_bits(
+                &stepped(at),
+                &at_48,
+                &format!("input {input}, step at {at}"),
+            );
+        }
+    }
+}
+
+#[test]
+fn a_cell_written_under_a_wired_input_still_ramps() {
+    // An input of one octave stays on while the cutoff cell is written from 1 kHz to 2 kHz at
+    // frame 640: the cell goes there in a straight line over 16 frames, each designed an octave up.
+    let signal = Source::Noise(0.5);
+    let (node, controls) = filter::<f64>(Response::LowPass, 1_000.0, BUTTERWORTH);
+    let instance = Instance::new(node).with_tweak_at(640, move || {
+        controls.cutoff.store(Hz::new(2_000.0));
+    });
+    let step = Step::new(64, signal, Source::Silence).with_control(0, Source::Constant(1.0));
+    let got = played(instance, SHAPE, &vec![step; 12]);
+    let want = recursion(signal, 768, |n| {
+        let k = (n as f64 - 639.0).clamp(0.0, 16.0);
+        low_pass(2.0 * (1_000.0 + 1_000.0 * k / 16.0), BUTTERWORTH)
+    });
+    for (n, (a, b)) in got.iter().zip(&want).enumerate() {
+        near(*a, *b, 1e-12, &format!("frame {n}"));
+    }
+}
+
+#[test]
+fn audio_rate_inputs_give_the_same_bits_in_blocks_of_1_17_64_and_512_frames() {
+    let play = |block: usize| {
+        let (node, _) = filter::<f64>(Response::LowPass, 1_000.0, BUTTERWORTH);
+        let step = Step::new(block, Source::Noise(0.5), Source::Silence)
+            .with_control(0, Source::Noise(2.0))
+            .with_control(1, Source::Noise(0.3));
+        samples(node, &vec![step; 8_704 / block])
+    };
+    let whole = play(512);
+    for block in [1, 17, 64] {
+        same_bits(&play(block), &whole, &format!("blocks of {block} frames"));
+    }
+}
+
+#[test]
+fn a_filter_skipped_between_audio_rate_inputs_gives_the_bits_of_one_that_runs_the_silence() {
+    // Blocks of 61 frames, so that what is skipped is no whole number of strides of 8: a filter
+    // that did not count the skipped frames would read its inputs at other frames than the graph's.
+    let wired = Step::new(61, Source::Noise(0.5), Source::Silence)
+        .with_control(0, Source::Noise(2.0))
+        .with_control(1, Source::Noise(0.3));
+    for silent in [200, 201, 202, 203] {
+        let mut script = vec![wired; 3];
+        script.extend(vec![
+            Step::new(61, Source::Silence, Source::Silence);
+            silent
+        ]);
+        script.extend(vec![wired; 3]);
+        let summary = idle_is_honest(
+            || Instance::new(filter::<f64>(Response::LowPass, 1_000.0, 2.0).0),
+            SHAPE,
+            RenderConfig::default(),
+            &script,
+        );
+        assert!(summary.skipped > 100, "{} blocks skipped", summary.skipped);
+    }
+}
+
+#[test]
+fn a_filter_first_called_inside_the_graphs_stream_reads_its_inputs_at_the_graphs_multiples_of_8() {
+    // The first call is at output frame 3: the inputs are read at frames 8, 16 and so on of the
+    // graph, and the frames before the first of them are not moved.
+    let (mut node, _) = filter::<f64>(Response::LowPass, 1_000.0, BUTTERWORTH);
+    let mut rig = NodeRig::prepare(&mut node, RenderConfig::default()).unwrap();
+    let ports: Vec<_> = rig
+        .declaration()
+        .audio_inputs()
+        .iter()
+        .map(|(port, _)| port)
+        .collect();
+    let out = rig.declaration().audio_outputs().iter().next().unwrap().0;
+    let (signal, cutoff) = (Source::Noise(0.5), Source::Noise(2.0));
+    for n in 0..61 {
+        let frame = 3 + n as u64;
+        rig.audio_input_mut(ports[0]).plane_mut(0)[n] = signal.at(0, 0, frame);
+        rig.audio_input_mut(ports[1]).plane_mut(0)[n] = cutoff.at(1, 0, frame);
+    }
+    rig.silence_audio_input(ports[2]);
+    let output = OutputFrame::new(
+        Frame::new(3),
+        Alignment::new(Samples::ZERO),
+        Arrival::new(Samples::ZERO),
     );
+    rig.run(Samples::new(61), output).unwrap();
+    let got = rig.audio_output(out).plane(0).to_vec();
+
+    let mut state = SvfState::default();
+    for (n, y) in got.iter().enumerate() {
+        let frame = 3 + n as u64;
+        let at = frame - frame % 8;
+        let octaves = if at < 3 { 0.0 } else { cutoff.at(1, 0, at) };
+        let want = low_pass(1_000.0 * octaves.exp2(), BUTTERWORTH)
+            .tick(&mut state, signal.at(0, 0, frame));
+        near(*y, want, 1e-12, &format!("frame {frame}"));
+    }
 }
 
 #[test]
@@ -290,8 +474,7 @@ fn the_ports_are_the_signal_then_the_cutoff_input_then_the_resonance_input() {
 
 #[test]
 fn a_write_to_the_cutoff_cell_after_prepare_moves_the_response_from_the_next_block() {
-    use tutti_graph_node::RenderConfig;
-    use tutti_nodes_contract::{Instance, render};
+    use tutti_nodes_contract::render;
     let cycles = 2_000.0 / RATE;
     let (node, controls) = filter::<f64>(Response::LowPass, 1_000.0, BUTTERWORTH);
     let instance = Instance::new(node).with_tweak(move |block| {

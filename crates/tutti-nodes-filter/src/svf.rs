@@ -1,35 +1,41 @@
 //! The state-variable filter node.
 
-use crate::design::{Response, cutoff_range, design};
-use crate::runner::{Aim, Runner, section_engine};
+use crate::design::{GRID, Response, cutoff_range, shape};
+use crate::runner::{Aim, Engine, Runner};
 use core::marker::PhantomData;
-use tutti_buffers::{ChannelCount, ChannelMap, Float};
+use core::ops::Range;
+use tutti_buffers::{Block, BlockMismatch, ChannelCount, ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
-use tutti_dsp_section::{Filter, Svf as Design, SvfCoefficients};
+use tutti_dsp_section::{
+    ModulatedSvf, ModulatedSvfSignals, Svf as Design, SvfControls as DspControls,
+};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
 use tutti_nodes_control::{Control, Setting};
+use tutti_nodes_idle::Idle;
 use tutti_param::{Param, Stepped};
-use tutti_units::{Hz, Q, SampleRate};
+use tutti_units::{Hz, Latency, Q, SampleRate, Samples, Tail};
 
 /// The cells an app writes to move a [`Svf`]; clones share the cells.
 ///
 /// The cutoff is clamped to [`MIN_CUTOFF`](crate::MIN_CUTOFF) up to the upper edge of the dsp
 /// design's `Svf::cutoff_range` at the sample rate, and the resonance to its `Svf::MIN_Q` up to
-/// `Svf::MAX_Q`, where the filter reads them, after the
-/// control input has moved them; a cell keeps what was written.
+/// `Svf::MAX_Q`, where the filter reads them; a cell keeps what was written. What a control input
+/// adds is clamped by the filter to the dsp's own ranges: the resonance to the same one, the cutoff
+/// to `Svf::cutoff_range`, whose lower edge is 1 Hz, so an input may take the cutoff below the 20 Hz
+/// that bounds the cell.
 #[derive(Clone, Debug)]
 pub struct SvfControls {
-    /// The cutoff or centre frequency. A control input moves it in octaves.
+    /// The cutoff or centre frequency. A control input moves it in octaves, frame by frame.
     pub cutoff: Param<Hz>,
-    /// The quality factor. A control input moves it linearly.
+    /// The quality factor. A control input moves it linearly, frame by frame.
     pub resonance: Param<Q>,
     /// What the filter passes. No control input moves it. A write is taken at the next grid point
-    /// and the filter ramps to the coefficients of the new response in [`GRID`](crate::GRID)
+    /// and the filter ramps to the coefficients of the new response in [`GRID`]
     /// frames, with the state it has: every response is the same state-variable section.
     pub response: Param<Response>,
 }
 
-/// A state-variable filter over tutti-dsp-section's trapezoidal design, of a response and a
+/// A state-variable filter over tutti-dsp-section's `ModulatedSvf`, of a response and a
 /// width chosen when it is built.
 ///
 /// # Ports
@@ -43,28 +49,36 @@ pub struct SvfControls {
 ///
 /// The response is a setting with no control input, since an offset to a choice means nothing.
 /// The signal has a port of its input and one of its output, not an in-place port, because the
-/// dsp `Filter` reads one block and writes another and has no in-place form. A control input left
+/// dsp filter reads one block and writes another and has no in-place form. A control input left
 /// unwired reads silence, which moves nothing.
 ///
 /// # Controls
 ///
-/// The filter is aimed at every frame that is a multiple of [`GRID`](crate::GRID) (counted from frame 0 of the
-/// graph's outputs, so the output does not depend on where the blocks were cut), at the value each
-/// control has at that frame, and the dsp `Filter` ramps to it in [`GRID`](crate::GRID) frames. A block that
-/// starts between two points begins with a stretch that keeps the aim of the block before. A
-/// control input that is NaN or infinite at that frame moves nothing. The design is made again
-/// only when a value it is made from moved, so a filter whose control inputs are silent and whose
-/// cells stay put is not redesigned.
+/// The filter is aimed at the cells and the response at every frame that is a multiple of
+/// [`GRID`] (counted from frame 0 of the graph's outputs, so the output does not depend
+/// on where the blocks were cut), and ramps there in [`GRID`] frames. A block that
+/// starts between two points begins with a stretch that keeps the aim of the block before. The
+/// design is made again only when a value it is made from moved.
+///
+/// A control input is added to its control's ramped value by the dsp filter
+/// ([`Control::modulation`](tutti_nodes_control::Control::modulation), the dsp's
+/// `ModulatedSvfSignals`) and is never ramped itself. The inputs are read every
+/// [`ModulatedSvf::STRIDE`](tutti_dsp_section::ModulatedSvf::STRIDE) (8) frames, at the frames of
+/// the graph's outputs that are a multiple of it: the offsets of that frame apply up to the next
+/// one, and the frames between are not read. A frame that is not finite moves nothing.
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is the dsp `Filter`'s (none). With the signal and both control inputs silent for
-/// the filter's tail to 120 dB down (`Filter::tail`) the node reports idle, and clears the
-/// filter's state in that call, so that the calls the renderer then skips and calls that would
-/// have filtered silence give the same bits. The node stays idle through the silent calls that
-/// follow whatever the cells do meanwhile. The first call after a skip takes the filter to the
-/// design of the cells' values at once, as the calls it missed would have let it finish, and
-/// ramps from there to what the control inputs read.
+/// The latency is the dsp filter's (none). With the signal and both control inputs silent the node
+/// reports idle when the filter's tail to 120 dB down (`ModulatedSvf::tail`) has run, clearing the
+/// filter's state in that call, so that the calls the renderer then skips and calls that would have
+/// filtered silence give the same bits, or when every state is exactly 0
+/// (`ModulatedSvf::is_at_rest`), clearing nothing, whichever comes first. The filter states no tail
+/// while it ramps or after a call with an offset on an input. The node stays idle through the silent
+/// calls that follow whatever the cells do meanwhile. The first call after a skip takes the filter
+/// to the design of the cells' values at once, as the calls it missed would have let it finish, and
+/// moves its count of frames on by the frames skipped (`ModulatedSvf::advance`), so the frames the
+/// inputs are read at stay those of the graph.
 ///
 /// # Example
 ///
@@ -145,6 +159,7 @@ impl<F: Float> Node<F> for Svf<F> {
             response: Setting::new(self.response.clone()),
             cutoff,
             resonance,
+            rate,
         };
         let runner = Runner::new(aim, rate, self.map.channels(), signal, out);
         ports.set_latency(runner.latency());
@@ -156,26 +171,80 @@ struct SvfAim {
     response: Setting<Response>,
     cutoff: Control<Hz>,
     resonance: Control<Q>,
+    rate: SampleRate,
+}
+
+/// The dsp filter and the two controls whose inputs it reads frame by frame.
+struct SvfEngine<F: Float> {
+    filter: ModulatedSvf<F>,
+    cutoff: Control<Hz>,
+    resonance: Control<Q>,
+}
+
+impl<F: Float> Engine<F> for SvfEngine<F> {
+    type Design = DspControls;
+
+    fn retarget(&mut self, design: DspControls) {
+        self.filter.retarget(design);
+    }
+
+    fn jump_to_target(&mut self) {
+        self.filter.jump_to_target();
+    }
+
+    fn reset(&mut self) {
+        self.filter.reset();
+    }
+
+    fn tail(&self) -> Tail {
+        self.filter.tail(Idle::FLOOR)
+    }
+
+    fn is_at_rest(&self) -> bool {
+        self.filter.is_at_rest()
+    }
+
+    fn latency(&self) -> Latency {
+        self.filter.latency()
+    }
+
+    fn advance(&mut self, frames: Samples) {
+        self.filter.advance(frames);
+    }
+
+    fn process(
+        &mut self,
+        inputs: &AudioInputs<'_, '_, F>,
+        frames: Range<usize>,
+        block: &mut Block<'_, F>,
+    ) -> Result<(), BlockMismatch> {
+        let signals = ModulatedSvfSignals {
+            cutoff: self.cutoff.modulation(inputs, frames.clone()),
+            q: self.resonance.modulation(inputs, frames),
+        };
+        self.filter.process(signals, block)
+    }
 }
 
 impl<F: Float> Aim<F, 3> for SvfAim {
-    type Design = SvfCoefficients<F>;
-    type Engine = Filter<SvfCoefficients<F>>;
+    type Design = DspControls;
+    type Engine = SvfEngine<F>;
 
-    fn engine(&self, initial: SvfCoefficients<F>, width: ChannelCount) -> Self::Engine {
-        section_engine(initial, width)
+    fn engine(&self, initial: DspControls, width: ChannelCount) -> SvfEngine<F> {
+        SvfEngine {
+            filter: ModulatedSvf::new(width, initial, self.rate, Samples::new(GRID)),
+            cutoff: self.cutoff.clone(),
+            resonance: self.resonance.clone(),
+        }
     }
 
     fn is_silent(&self, inputs: &AudioInputs<'_, '_, F>) -> bool {
         self.cutoff.is_silent(inputs) && self.resonance.is_silent(inputs)
     }
 
-    fn at(&self, inputs: &AudioInputs<'_, '_, F>, frame: usize) -> [f64; 3] {
-        [
-            self.cutoff.at(inputs, frame),
-            self.resonance.at(inputs, frame),
-            self.response.step(),
-        ]
+    fn at(&self, _inputs: &AudioInputs<'_, '_, F>, _frame: usize) -> [f64; 3] {
+        // The engine adds the control inputs itself, frame by frame.
+        <Self as Aim<F, 3>>::values(self)
     }
 
     fn values(&self) -> [f64; 3] {
@@ -186,13 +255,12 @@ impl<F: Float> Aim<F, 3> for SvfAim {
         ]
     }
 
-    fn design(&self, values: [f64; 3], rate: SampleRate) -> SvfCoefficients<F> {
-        // The step is a whole number below the count, which `from_step` reads exactly.
-        design(
-            Response::from_step(values[2] as u32),
-            values[0],
-            values[1],
-            rate,
-        )
+    fn design(&self, values: [f64; 3], _rate: SampleRate) -> DspControls {
+        DspControls {
+            // The step is a whole number below the count, which `from_step` reads exactly.
+            shape: shape(Response::from_step(values[2] as u32)),
+            cutoff: Hz::new(values[0]),
+            q: Q::clamped(values[1]),
+        }
     }
 }

@@ -44,7 +44,8 @@ output 0.
 
 A node whose runner takes a signal per frame shall give it the control input with `Control::modulation`, which borrows the
 input's plane under the control's own `Offset`, and retarget the runner to `Control::value`: the node shall not apply the
-offset itself there, and shall not copy the plane.
+offset itself there, and shall not copy the plane. The control's range then bounds the cell alone, and the sum is kept in the
+runner's own domain (N6).
 
 *Test* (`tutti-nodes-control`): `an_input_of_plus_one_octave_doubles_the_cell`;
 `a_modulation_borrows_the_frames_asked_of_the_control_input_under_the_controls_law`; `an_unwired_input_gives_a_modulation_of_zeros`;
@@ -69,14 +70,21 @@ offset of 5000 octaves): the control reads as the cell. A cell is a range-checke
 
 <a id="n5"></a>**N5.** A node whose runner is aimed shall read its control inputs on a grid (N15) and aim the runner at the
 value each control has at the first frame of the stretch, and the runner ramps between designs. `GRID` is 16 frames for the
-filter, the compressor and the gain nodes. A node whose runner takes its control per frame shall read the control input at every frame: the
+filters, the compressor and the gain nodes. A node whose runner takes its control per frame shall read the control input at every frame: the
 oscillator's frequency and amplitude, the compressor's threshold (`DynamicsSignals`), the feedback delay's time and
 feedback (`DelaySignals`), the ring modulator's frequency, the frequency shifter's shift and the tremolo's and auto-pan's rate and
 depth (`RingModulatorSignals`, `FrequencyShifterSignals`, `TremoloSignals`, `AutoPanSignals`), the swept delay's centre, depth, rate
 and feedback (`ModulatedDelaySignals`) and the vibrato's centre, swing and rate (`VibratoSignals`), these through
-`Control::modulation` (N2). The cells of such a runner are still aimed on the grid.
+`Control::modulation` (N2). The cells of such a runner are still aimed on the grid. The state-variable filter's cutoff and
+resonance inputs go to the dsp's `ModulatedSvf` through `Control::modulation` too, which reads them every 8 frames
+(`ModulatedSvf::STRIDE`), at the frames of the graph's outputs that are a multiple of 8: a node over it shall move its count on,
+by `advance`, over every frame it was not called for, those before its first call among them.
 
-*Test* (`tutti-nodes-filter`): `the_filter_is_retargeted_every_16_frames_at_the_control_value_of_the_first_frame_of_the_stretch`;
+*Test* (`tutti-nodes-filter`): `a_cell_written_inside_a_stretch_is_ramped_to_from_the_next_grid_point`;
+`audio_rate_inputs_are_read_at_every_eighth_frame_and_apply_up_to_the_next`; `a_step_on_an_input_acts_at_the_next_multiple_of_8`;
+`a_cell_written_under_a_wired_input_still_ramps`; `audio_rate_inputs_give_the_same_bits_in_blocks_of_1_17_64_and_512_frames`;
+`a_filter_skipped_between_audio_rate_inputs_gives_the_bits_of_one_that_runs_the_silence`;
+`a_filter_first_called_inside_the_graphs_stream_reads_its_inputs_at_the_graphs_multiples_of_8`;
 (`tutti-nodes-oscillator`): `the_frequency_input_is_read_at_every_frame_and_the_phase_integrates_it`; `an_amplitude_input_is_read_at_every_frame`;
 (`tutti-nodes-delay`): `a_time_input_moves_the_read_at_the_frame_it_moves`; `a_sine_on_the_time_input_moves_the_read_frame_by_frame`;
 (`tutti-nodes-dynamics`): `a_threshold_input_is_read_at_every_frame`;
@@ -87,7 +95,9 @@ as the argument of `Control::declare`, and the range shall be the dsp crate's wh
 cutoff is `MIN_CUTOFF` (20 Hz, the floor of every cutoff control of the filter crate) up to the upper edge of `Svf::cutoff_range`
 at the sample rate it is prepared for (0.499 of the rate) and its resonance
 `Svf::MIN_Q` up to `Svf::MAX_Q`, the compressor's makeup is `MAX_MAKEUP` either way and its threshold runs from `Db::FLOOR`
-up to `MAX_THRESHOLD`; the oscillator's amplitude is at most 1 000 000. The clamp is applied after the offset, and a cell
+up to `MAX_THRESHOLD`; the oscillator's amplitude is at most 1 000 000. The clamp is applied after the offset, except where the
+runner takes the input itself (N5): it then bounds the sum by its own domain, which for the state-variable filter's cutoff
+reaches down to 1 Hz, under the 20 Hz floor of the cell. A cell
 keeps what was written. A value above the top shall play at the top, not at the last value that worked. A dsp design the
 node makes from values in range shall be a clamped constructor (`Svf::lowpass_clamped`, `CompressorCurve::clamped`,
 `Dynamics::retarget_clamped`, `EnvelopeFilter::retarget_clamped`, `DiodeClipper::retarget_clamped`, the reverbs' `retarget_clamped`, `Sweep::vibrato_clamped`), so that the node has no error branch to carry and no previous design to keep. Where the dsp's range is the whole of a quantity the control reaches it (the vibrato's swing and rate, from 0, which is a plain delay). A control whose range depends on another control
@@ -96,7 +106,7 @@ or below the one before it as 1 percent above it, and splits that would pass the
 clamped design (`CrossoverDesign::clamped`) does the rest. A cutoff, centre or corner control of the filter crate shares the one
 floor, 20 Hz, which narrows the dsp's 1 Hz on purpose; its drive controls take the dsp's range, `MIN_DRIVE` up to `MAX_DRIVE` (the waveshaper's, from 0 to a quarter of the largest `f32`).
 
-*Test* (`tutti-nodes-filter`): `a_cutoff_below_the_lowest_reads_as_the_lowest`; `a_cutoff_above_the_highest_reads_as_the_highest_not_as_the_last_design_that_worked`;
+*Test* (`tutti-nodes-filter`): `a_cutoff_cell_below_the_lowest_reads_as_20_hz`; `a_cutoff_input_reaches_below_the_cells_floor_down_to_the_dsps_1_hz`; `a_cutoff_above_the_highest_reads_as_the_highest_not_as_the_last_design_that_worked`;
 `a_resonance_below_the_lowest_reads_as_the_lowest`; `a_resonance_above_the_highest_reads_as_the_highest`; `a_cell_outside_the_range_is_clamped_where_the_filter_reads_it`;
 `a_split_at_or_below_the_one_before_it_reads_as_one_percent_above_it`; `splits_past_the_top_read_just_under_it`; `a_drive_above_the_highest_reads_as_the_highest`; `a_gain_above_the_highest_reads_as_the_highest`;
 (`tutti-nodes-control`): `the_result_is_kept_inside_the_range`; `a_cell_outside_the_range_reads_as_the_nearest_end`;
@@ -557,7 +567,8 @@ leave the key filter off, so their figures are the follower's. `DynamicEq` and `
 in flight and while silence would still design other coefficients (the level, the movement, the detector's mean square), and their
 nodes state it in a call with sound as well, so that the silence is counted from the first figure stated after a sound (N7).
 
-A runner of a feedback line answers the same question for the delay family and the reverb family: `Delay`, `ModulatedDelay`, `Phaser`, `Comb`,
+The state-variable filter's `ModulatedSvf` answers it too (every state exactly 0), and states no tail while it ramps or after a
+call with an offset on an input. A runner of a feedback line answers the same question for the delay family and the reverb family: `Delay`, `ModulatedDelay`, `Phaser`, `Comb`,
 `FdnReverb`, `PlateReverb`, `SpringReverb` and `Freeverb` (and the strings) are at rest when every state the next frame reads is exactly 0, so silent
 input gives exactly 0 out for ever, and a node over one asks `Idle::rest_at` with it. A quiet call reports when the tail has run, clearing the runner,
 or when the runner is at rest, clearing nothing, whichever comes first: a tail that is `Tail::Unknown` (a phaser, a flanger at a feedback of 0.95, a
@@ -581,7 +592,7 @@ cleared. A reverb that never fades (frozen, `Tail::Unbounded`) does not count th
 `a_leveller_whose_range_is_zero_is_skipped_once_its_window_has_emptied`; (`tutti-nodes-delay`):
 `a_flanger_at_a_feedback_of_0_95_is_skipped_through_its_silence_and_honouring_it_gives_the_same_bits`;
 `a_feedback_that_an_input_drove_past_0_8_reports_idle_only_once_the_line_is_at_rest`;
-(`tutti-nodes-filter`): `the_idle_reports_of_a_feedback_comb_with_no_proven_tail_are_honest`; `a_feedforward_comb_reports_idle_once_the_delay_has_passed_after_the_sound`;
+(`tutti-nodes-filter`): `a_filter_whose_states_are_zero_reports_idle_without_waiting_for_its_tail`; `the_idle_reports_of_a_feedback_comb_with_no_proven_tail_are_honest`; `a_feedforward_comb_reports_idle_once_the_delay_has_passed_after_the_sound`;
 (`tutti-nodes-reverb`): `a_spring_reports_idle_when_its_runner_is_at_rest_before_the_tail_has_run`;
 `a_plate_reports_idle_when_its_modulated_runner_is_at_rest_before_the_tail_has_run`;
 `a_plate_whose_modulation_outruns_its_decay_has_no_proven_tail_and_reports_idle_at_rest`;

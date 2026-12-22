@@ -2,6 +2,7 @@
 //! grid it is retargeted on and the idle report.
 
 use crate::design::GRID;
+use core::ops::Range;
 use tutti_buffers::{Block, BlockMismatch, ChannelCount, Float};
 use tutti_dsp_section::{Filter, Section};
 use tutti_graph_node::{AudioInput, AudioInputs, AudioOutput, Io, Processor};
@@ -28,8 +29,8 @@ pub(crate) trait Engine<F: Float>: Send {
     fn tail(&self) -> Tail;
 
     /// Whether every state the next frame reads is exactly 0, so silent input gives exactly 0 out
-    /// for ever. An engine with no such check (a filter section) is never at rest and reports by
-    /// its tail alone.
+    /// for ever. An engine with no such check (a `Filter` of a section) is never at rest and reports
+    /// by its tail alone.
     fn is_at_rest(&self) -> bool {
         false
     }
@@ -37,8 +38,19 @@ pub(crate) trait Engine<F: Float>: Send {
     /// The latency.
     fn latency(&self) -> Latency;
 
-    /// Filters `block`.
-    fn process(&mut self, block: &mut Block<'_, F>) -> Result<(), BlockMismatch>;
+    /// Moves on over `frames` frames of the graph's outputs that the node was not called for. An
+    /// engine that counts no frames does nothing.
+    fn advance(&mut self, _frames: Samples) {}
+
+    /// Filters `block`, the frames `frames` of the call. `inputs` are the audio inputs of the call,
+    /// which an engine whose control inputs act frame by frame reads over `frames`; the others read
+    /// their signal from `block` alone.
+    fn process(
+        &mut self,
+        inputs: &AudioInputs<'_, '_, F>,
+        frames: Range<usize>,
+        block: &mut Block<'_, F>,
+    ) -> Result<(), BlockMismatch>;
 }
 
 /// A dsp `Filter` of a section is an engine.
@@ -65,7 +77,12 @@ impl<F: Float, S: Section<Sample = F, State: Send> + Send> Engine<F> for Filter<
         Filter::latency(self)
     }
 
-    fn process(&mut self, block: &mut Block<'_, F>) -> Result<(), BlockMismatch> {
+    fn process(
+        &mut self,
+        _inputs: &AudioInputs<'_, '_, F>,
+        _frames: Range<usize>,
+        block: &mut Block<'_, F>,
+    ) -> Result<(), BlockMismatch> {
         Filter::process(self, block)
     }
 }
@@ -89,7 +106,9 @@ pub(crate) trait Aim<F: Float, const N: usize>: Send + 'static {
     /// Whether every control input is silent in this block.
     fn is_silent(&self, inputs: &AudioInputs<'_, '_, F>) -> bool;
 
-    /// The value of each control at `frame` of the block, clamped to the control's range.
+    /// The value of each control that the design is aimed at from `frame` of the block, clamped
+    /// to the control's range. An aim whose engine takes its control inputs frame by frame answers
+    /// the cells alone.
     fn at(&self, inputs: &AudioInputs<'_, '_, F>, frame: usize) -> [f64; N];
 
     /// The value of each control with its inputs silent.
@@ -107,6 +126,8 @@ pub(crate) struct Runner<F: Float, A: Aim<F, N>, const N: usize> {
     engine: A::Engine,
     aimed: Aimed<N>,
     idle: Idle,
+    /// The graph output frame the last call ended at.
+    next: u64,
     signal: AudioInput,
     out: AudioOutput,
 }
@@ -125,6 +146,7 @@ impl<F: Float, A: Aim<F, N>, const N: usize> Runner<F, A, N> {
             engine: aim.engine(aim.design(values, rate), width),
             aimed: Aimed::new(values),
             idle: Idle::new(Tail::Unknown),
+            next: 0,
             aim,
             rate,
             signal,
@@ -142,6 +164,14 @@ impl<F: Float, A: Aim<F, N>, const N: usize> Processor<F> for Runner<F, A, N> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let resumed = self.idle.resumed();
         let (first, frames) = (io.output_frame(), io.block_frames());
+        // The frames since the last call ended: the calls the renderer skipped, and before the
+        // first call every frame of the graph's outputs, so an engine's count is the graph's.
+        let gap = first.get().saturating_sub(self.next);
+        self.next = first.get().saturating_add(frames.get() as u64);
+        if gap > 0 {
+            self.engine
+                .advance(Samples::new(usize::try_from(gap).unwrap_or(usize::MAX)));
+        }
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -165,8 +195,9 @@ impl<F: Float, A: Aim<F, N>, const N: usize> Processor<F> for Runner<F, A, N> {
                         self.engine.retarget(self.aim.design(values, self.rate));
                     }
                 }
-                run_range(&input, &mut output, cell.range, |block| {
-                    self.engine.process(block)
+                let range = cell.range;
+                run_range(&input, &mut output, range.clone(), |block| {
+                    self.engine.process(&inputs, range, block)
                 });
             }
         }

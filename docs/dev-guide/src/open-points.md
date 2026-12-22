@@ -55,9 +55,6 @@ a node; each is a change to the crate named.
   the dynamic equalizer's band-pass, and the nodes leave it at `Off` (the band-pass of the dynamic equalizer is the runner's
   own): a node control for a high-pass on the key would be a control of an enum's variant and an `Hz`, which `Control`
   does not carry.
-- **A per-sample cutoff has no ready runner.** `SvfCoefficients::tick` with a state of the caller's own is the documented
-  path, but the `Filter` owns its states privately, so a node that wants per-sample control has to give up the filter's NaN
-  reset and ramp, and rewrite them.
 - **`Dynamics::process` takes its threshold as a slice per frame and nothing else per frame.** A node whose ratio or times
   are driven at audio rate has no signal for them, so it reads them on a grid. A `DynamicsSignals` field for each, with the
   same rule for a frame that is not finite, would let the compressor read them per frame too.

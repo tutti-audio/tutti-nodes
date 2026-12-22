@@ -4,6 +4,7 @@ use crate::design::GRID;
 use crate::runner::{Aim, Engine, Runner};
 use core::marker::PhantomData;
 use core::num::NonZeroUsize;
+use core::ops::Range;
 use tutti_buffers::{Block, BlockMismatch, ChannelCount, ChannelMap, Float};
 use tutti_dsp_delay_line::Comb as Dsp;
 use tutti_dsp_interpolation::Offset;
@@ -257,7 +258,12 @@ impl<F: Float> Engine<F> for CombEngine<F> {
         self.comb.latency()
     }
 
-    fn process(&mut self, block: &mut Block<'_, F>) -> Result<(), BlockMismatch> {
+    fn process(
+        &mut self,
+        _inputs: &AudioInputs<'_, '_, F>,
+        _frames: Range<usize>,
+        block: &mut Block<'_, F>,
+    ) -> Result<(), BlockMismatch> {
         self.comb.process(block)
     }
 }
