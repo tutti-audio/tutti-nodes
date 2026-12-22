@@ -1,16 +1,34 @@
 //! What the tests of the reverb nodes share: the helpers of the contract crate, the impulse
 //! response of a node and the figures read off it.
 
-use tutti_buffers::Float;
-use tutti_graph_node::Node;
+use tutti_buffers::{Float, MaxBlock};
+use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{Instance, Shape, Source, Step};
 pub(crate) use tutti_nodes_contract::{channel, near, played};
+use tutti_units::SampleRate;
 
 /// The sample rate of `RenderConfig::default()`.
 pub(crate) const RATE: f64 = 48_000.0;
 
 /// The frames of a block of the scripts.
 pub(crate) const BLOCK: usize = 64;
+
+/// The configuration of the default but at `rate`: a reverb's rest comes after seconds of audio,
+/// and a low rate keeps a test that runs the silence to it short.
+pub(crate) fn config_at(rate: SampleRate) -> RenderConfig {
+    RenderConfig::new(
+        rate,
+        MaxBlock::new(tutti_units::Samples::new(512)).unwrap(),
+        RenderMode::Realtime,
+    )
+}
+
+/// The calls of `BLOCK` frames that follow the call the dsp's own runner is at rest in, of `silent`
+/// calls after the one that holds the impulse: a node that reports idle when its runner is at rest
+/// `rest` frames after the impulse skips the calls after that one.
+pub(crate) fn blocks_after_rest(rest: usize, silent: usize) -> usize {
+    silent + 1 - rest.div_ceil(BLOCK)
+}
 
 /// The output channels of `node` over `frames` frames after an impulse at frame 0 on every channel
 /// of its signal input, the control inputs silent.
@@ -68,7 +86,9 @@ pub(crate) fn correlation(a: &[f64], b: &[f64]) -> f64 {
 pub(crate) mod freeze {
     use super::{BLOCK, played};
     use tutti_graph_node::RenderConfig;
-    use tutti_nodes_contract::{Instance, Shape, Source, Step, idle_is_honest};
+    use tutti_nodes_contract::{
+        Instance, Shape, Source, Step, idle_is_honest, render_honouring_idle,
+    };
 
     /// The frame the setting is written at: inside the stretch 2592 to 2608 of the grid of 16.
     const WRITE: u64 = 2_596;
@@ -193,6 +213,29 @@ pub(crate) mod freeze {
         assert!(
             frozen < 1e-8 * thawed,
             "the frozen reverb mutes its input: {frozen:e}"
+        );
+    }
+
+    /// A frozen reverb with sound in it is never skipped or reported idle, and honouring its
+    /// reports gives the bits of dropping them: the loop at gain one never fades, so it is never at
+    /// rest, whatever the silence it is given.
+    pub(crate) fn a_frozen_reverb_with_sound_in_it_is_never_idle(
+        make: impl Fn(Option<u64>) -> Instance<f32>,
+        shape: Shape,
+    ) {
+        let mut script = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); 3];
+        script.extend(vec![
+            Step::new(BLOCK, Source::Silence, Source::Silence);
+            600
+        ]);
+        let at = 2 * BLOCK as u64;
+        let summary = idle_is_honest(|| make(Some(at)), shape, RenderConfig::default(), &script);
+        assert_eq!(summary.skipped, 0, "a frozen reverb is never skipped");
+        let rendered =
+            render_honouring_idle(make(Some(at)), shape, RenderConfig::default(), &script);
+        assert_eq!(
+            rendered.reported, 0,
+            "the loop holds sound, it is not at rest"
         );
     }
 }

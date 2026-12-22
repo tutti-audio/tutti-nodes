@@ -179,39 +179,40 @@ pub fn through_runner(
 }
 
 /// The frames a runner takes to reach rest after an impulse at the first frame of every channel of
-/// `channels`: `process` runs it over chunks of 16 frames under flush-to-zero (as a renderer runs a
-/// node), the first with the impulse and the rest silent, until `at_rest` says it is, and the count
-/// is the frames run. It is the dsp's own figure for a node whose tail is `Tail::Unknown`.
+/// its input of `inputs` channels: `process` runs it over blocks of 16 frames into `outputs`
+/// channels under flush-to-zero (as a renderer runs a node), the first with the impulse and the rest
+/// silent, until `at_rest` says it is, and the count is the frames run. It is the dsp's own figure
+/// for a node whose tail is `Tail::Unknown`.
 ///
 /// # Panics
 ///
 /// When `limit` frames are not enough.
-pub fn frames_to_rest<R>(
+pub fn frames_to_rest<F: Float, R>(
     runner: &mut R,
-    channels: ChannelCount,
-    mut process: impl FnMut(&mut R, &mut Block<'_, f64>),
+    inputs: ChannelCount,
+    outputs: ChannelCount,
+    mut process: impl FnMut(&mut R, &mut Block<'_, F>),
     at_rest: impl Fn(&R) -> bool,
     limit: usize,
 ) -> usize {
     const CHUNK: usize = 16;
-    let width = channels.count();
-    let mut input = vec![0.0; width * CHUNK];
+    let mut input = vec![F::ZERO; inputs.count() * CHUNK];
     for plane in input.chunks_mut(CHUNK) {
-        plane[0] = 1.0;
+        plane[0] = F::ONE;
     }
-    let mut out = vec![0.0; width * CHUNK];
+    let mut out = vec![F::ZERO; outputs.count() * CHUNK];
     flush_denormals::with_no_denormals(|| {
         let mut frames = 0;
         while frames < limit {
             {
                 let mut block = Block::new(
-                    Planes::new(&input, channels).unwrap(),
-                    PlanesMut::new(&mut out, channels).unwrap(),
+                    Planes::new(&input, inputs).unwrap(),
+                    PlanesMut::new(&mut out, outputs).unwrap(),
                 )
                 .unwrap();
                 process(runner, &mut block);
             }
-            input.fill(0.0);
+            input.fill(F::ZERO);
             frames += CHUNK;
             if at_rest(runner) {
                 return frames;

@@ -95,10 +95,13 @@ pub struct PlateControls {
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is none. With the signal and every control input silent for the plate's tail the node
-/// reports idle and clears the plate and the pre-delay in that call. The tail is the dsp's
-/// `PlateReverb::tail` to the idle floor of 120 dB, and the longest the pre-delay can be at present,
-/// and follows the controls.
+/// The latency is none. With the signal and every control input silent the node reports idle when
+/// the plate's tail has run, clearing the plate and the pre-delay in that call, or when the plate
+/// and the pre-delay are exactly at rest (`PlateReverb::is_at_rest`), clearing nothing, whichever
+/// comes first. The tail is the dsp's `PlateReverb::tail` to the idle floor of 120 dB, and the
+/// longest the pre-delay can be at present, and follows the controls; where the dsp proves none
+/// (`Tail::Unknown`, a modulation that costs more per trip than the decay takes away) only the
+/// exact rest reports. A frozen plate that keeps sound is never at rest and never reports.
 ///
 /// The modulation's phase runs with the chunks of 32 frames since the plate was last cleared. The
 /// first call after a skip moves the plate on by the frames skipped (`PlateReverb::advance`), so
@@ -311,6 +314,10 @@ impl<F: Float> Engine<F> for PlateEngine<F> {
 
     fn tail(&self) -> Tail {
         self.reverb.tail(Idle::FLOOR)
+    }
+
+    fn is_at_rest(&self) -> bool {
+        self.reverb.is_at_rest()
     }
 
     fn advance(&mut self, frames: Samples) {

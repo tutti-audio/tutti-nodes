@@ -2,19 +2,19 @@
 //! the width and the level, the controls and their ranges, the checks every node passes and idle.
 
 use crate::support::{
-    BLOCK, RATE, channel, correlation, first_nonzero, freeze, impulse_response, near, played,
-    schroeder_t60,
+    BLOCK, RATE, blocks_after_rest, channel, config_at, correlation, first_nonzero, freeze,
+    impulse_response, near, played, schroeder_t60,
 };
-use tutti_buffers::{ChannelMap, Float, MaxBlock};
-use tutti_dsp_reverb::MaxDecay;
+use tutti_buffers::{ChannelCount, ChannelMap, Float, MaxBlock};
+use tutti_dsp_reverb::{FdnControls as DspControls, FdnLayout, FdnReverb, MaxDecay};
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, f32_agrees_with_f64, idle_is_honest,
+    Instance, Shape, Source, Step, f32_agrees_with_f64, frames_to_rest, idle_is_honest,
     non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
     render_honouring_idle, silent_control_equals_cell, writes_every_output_sample,
 };
 use tutti_nodes_reverb::{Fdn, FdnControls};
-use tutti_units::{Db, Hz, Mix, SampleRate, Samples, Seconds, StereoWidth};
+use tutti_units::{Db, Hz, Mix, SampleRate, Samples, Seconds, StereoWidth, Tail};
 
 /// One signal input and the low, mid, high, size, diffusion, depth, rate, pre-delay, width and wet
 /// control inputs.
@@ -541,4 +541,140 @@ fn a_high_longer_than_the_mid_is_read_as_the_mid_and_the_network_still_moves() {
             .any(|(a, b)| a.to_bits() != b.to_bits()),
         "the write moved nothing"
     );
+}
+
+/// The sample rate of the idle tests: low, so that a network that rings for seconds reaches exact
+/// rest in a short render, and over twice the 4 kHz of the network's highest crossover.
+fn low_rate() -> SampleRate {
+    SampleRate::new(8_500.0).unwrap()
+}
+
+/// A mono network of one line of its shortest length at `decay` seconds in every band, its lines
+/// modulated at the largest depth and rate, as the node and as the dsp's own runner, in `f32` at
+/// `low_rate`.
+fn modulated_network(decay: f64) -> (Fdn<f32>, FdnControls, FdnReverb<f32>) {
+    let longest = MaxDecay::new(Seconds::new(60.0)).unwrap();
+    let (node, controls) = Fdn::<f32>::new(ChannelMap::MONO, 1, longest);
+    let mut aim = DspControls::DEFAULT;
+    aim.low = Some(Seconds::new(decay));
+    aim.mid = aim.low;
+    aim.high = aim.low;
+    aim.size = Mix::DRY;
+    aim.depth = Mix::WET;
+    aim.rate = Hz::new(5.0);
+    for cell in [&controls.low, &controls.mid, &controls.high] {
+        cell.store(Seconds::new(decay));
+    }
+    controls.size.store(Mix::DRY);
+    controls.depth.store(Mix::WET);
+    controls.rate.store(Hz::new(5.0));
+    let layout = FdnLayout::tuned(low_rate(), 1)
+        .with_width(ChannelCount::STEREO)
+        .with_max_decay(longest);
+    let mut bare = FdnReverb::<f32>::new(&layout, low_rate()).unwrap();
+    bare.retarget_clamped(&aim);
+    bare.jump_to_target();
+    (node, controls, bare)
+}
+
+/// The frames the dsp's runner takes to reach rest after an impulse.
+fn network_rest(bare: &mut FdnReverb<f32>) -> usize {
+    frames_to_rest(
+        bare,
+        ChannelCount::MONO,
+        ChannelCount::STEREO,
+        |runner, block| runner.process(block).unwrap(),
+        FdnReverb::is_at_rest,
+        10_000_000,
+    )
+}
+
+#[test]
+fn a_network_reports_idle_when_its_modulated_lines_are_at_rest_before_the_tail_has_run() {
+    // With the lines modulated, the dsp's tail to 120 dB is longer than the frames its own runner
+    // takes to reach exactly 0 in `f32`: the node reports in the first call that ends at or after
+    // the runner's rest and skips the calls after it.
+    let (node, _, mut bare) = modulated_network(5.0);
+    let Tail::Finite(tail) = bare.tail(Db::new(-120.0)) else {
+        panic!("the network's tail is not finite");
+    };
+    let rest = network_rest(&mut bare);
+    assert!(
+        rest + 2 * BLOCK < tail.get(),
+        "rest at {rest}, tail {}",
+        tail.get()
+    );
+    let silent = tail.get().div_ceil(BLOCK) + 20;
+    let rendered = render_honouring_idle(
+        Instance::new(node),
+        SHAPE,
+        config_at(low_rate()),
+        &ring_script(1, silent),
+    );
+    let want = blocks_after_rest(rest, silent);
+    assert!(
+        (want - 2..=want + 2).contains(&rendered.skipped),
+        "{} calls skipped, want {want} (at rest after {rest} frames, tail {})",
+        rendered.skipped,
+        tail.get()
+    );
+}
+
+#[test]
+fn a_network_whose_modulation_outruns_its_decay_has_no_proven_tail_and_reports_idle_at_rest() {
+    // A decay of 13 s of the shortest line at the largest depth and rate: each trip loses less to
+    // the decay than the modulation costs, the dsp proves no length for the ring-out (`Unknown`), so
+    // the tail never reports, and the node reports when the runner is at rest.
+    let (node, _, mut bare) = modulated_network(13.0);
+    assert_eq!(bare.tail(Db::new(-120.0)), Tail::Unknown);
+    let rest = network_rest(&mut bare);
+    let silent = rest.div_ceil(BLOCK) + 100;
+    let rendered = render_honouring_idle(
+        Instance::new(node),
+        SHAPE,
+        config_at(low_rate()),
+        &ring_script(1, silent),
+    );
+    let want = blocks_after_rest(rest, silent);
+    assert!(
+        (want - 2..=want + 2).contains(&rendered.skipped),
+        "{} calls skipped, want {want} (at rest after {rest} frames)",
+        rendered.skipped
+    );
+}
+
+#[test]
+fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_when_the_lines_report_before_the_tail()
+ {
+    // The reports come from the lines' exact rest with the modulation on, so the phase is moved on
+    // by the frames skipped, and a size written in the middle of the silence is taken from the first
+    // call after the skip.
+    let sound = |n| vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); n];
+    let silence = |n| vec![Step::new(BLOCK, Source::Silence, Source::Silence); n];
+    let mut steps = sound(3);
+    steps.extend(silence(4_500));
+    steps.extend(sound(3));
+    steps.extend(silence(20));
+    let summary = idle_is_honest(
+        || {
+            let (node, controls, _) = modulated_network(5.0);
+            Instance::new(node).with_tweak_at(64 * 4_400, move || {
+                controls.size.store(Mix::new(0.5).unwrap());
+                controls.pre_delay.store(Seconds::new(0.02));
+            })
+        },
+        SHAPE,
+        config_at(low_rate()),
+        &steps,
+    );
+    assert!(
+        summary.skipped > 100,
+        "the network was skipped in {} blocks",
+        summary.skipped
+    );
+}
+
+#[test]
+fn a_frozen_network_with_sound_in_it_is_never_idle() {
+    freeze::a_frozen_reverb_with_sound_in_it_is_never_idle(freezing::<f32>, SHAPE);
 }

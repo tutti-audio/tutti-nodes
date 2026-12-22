@@ -72,10 +72,11 @@ pub struct SpringControls {
 /// # Latency, tail and idle
 ///
 /// The latency is none: the echoes are the effect. With the signal and every control input silent
-/// for the spring's tail the node reports idle and clears the springs and the pre-delay in that
-/// call, so that the calls the renderer then skips and calls that would have run on silence give the
-/// same bits. The tail is the dsp's `SpringReverb::tail` to the idle floor of 120 dB, and the longest
-/// the pre-delay can be at present, and follows the controls. The first call after a skip moves the
+/// the node reports idle when the spring's tail has run, clearing the springs and the pre-delay in
+/// that call, or when they are exactly at rest (`SpringReverb::is_at_rest`), clearing nothing,
+/// whichever comes first, so that the calls the renderer then skips and calls that would have run on
+/// silence give the same bits. The tail is the dsp's `SpringReverb::tail` to the idle floor of
+/// 120 dB, and the longest the pre-delay can be at present, and follows the controls. The first call after a skip moves the
 /// spring on by the frames skipped (`SpringReverb::advance`): the chunk count and the ramps.
 ///
 /// # Example
@@ -217,6 +218,10 @@ impl<F: Float> Engine<F> for SpringEngine<F> {
 
     fn tail(&self) -> Tail {
         self.reverb.tail(Idle::FLOOR)
+    }
+
+    fn is_at_rest(&self) -> bool {
+        self.reverb.is_at_rest()
     }
 
     fn advance(&mut self, frames: Samples) {

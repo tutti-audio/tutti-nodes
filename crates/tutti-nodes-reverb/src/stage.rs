@@ -77,9 +77,12 @@ pub(crate) trait Engine<F: Float>: Send {
     fn run(&mut self, block: &mut Block<'_, F>) -> Result<(), BlockMismatch>;
     /// The ring-out to `Idle::FLOOR`.
     fn tail(&self) -> Tail;
-    /// Moves the runner on by `frames` frames of silent input without running them, from the state
-    /// `reset` leaves: what a runner keeps besides its signal (the phase of its modulation, its
-    /// counts) is where those frames would leave it.
+    /// Whether every state the next frame reads is exactly 0, so silent input gives exactly 0 out
+    /// for ever.
+    fn is_at_rest(&self) -> bool;
+    /// Moves the runner on by `frames` frames of silent input without running them, from a state
+    /// that is cleared (`reset`) or at rest (`is_at_rest`): what a runner keeps besides its signal
+    /// (the phase of its modulation, its counts) is where those frames would leave it.
     fn advance(&mut self, frames: Samples);
     /// Clears the state.
     fn reset(&mut self);
@@ -279,6 +282,11 @@ impl<F: Float> Stage<F> {
         }
     }
 
+    /// Whether the pre-delay's line is exactly at rest.
+    pub(crate) fn is_at_rest(&self) -> bool {
+        self.pre.is_at_rest()
+    }
+
     /// Clears the pre-delay's line.
     pub(crate) fn reset(&mut self) {
         self.pre.reset();
@@ -309,8 +317,9 @@ impl<F: Float, E: Engine<F> + 'static> Processor<F> for Reverb<F, E> {
         let skipped = self.idle.skipped(first, frames);
         let (engine, stage) = &mut self.parts;
         if resumed {
-            // The runner was cleared in the call that reported and has not run since: it is where
-            // the silence that was skipped leaves it, but for the phase it kept counting.
+            // The runner was cleared in the call that reported, or was at rest, and has not run
+            // since: it is where the silence that was skipped leaves it, but for the phase it kept
+            // counting.
             engine.advance(skipped);
         }
         let quiet;
@@ -331,19 +340,20 @@ impl<F: Float, E: Engine<F> + 'static> Processor<F> for Reverb<F, E> {
                 stage.run(engine, &input, &mut output, cell.range);
             }
         }
-        // A reverb that never rings out (a frozen one) holds its sound: the silence it is given
-        // does not count towards a tail it may have once it thaws.
-        let mut rings_out = true;
+        // A reverb that never fades (a frozen one) keeps its sound: the silence it is given does not
+        // count towards a tail it may have once it thaws, and it is never at rest while it keeps
+        // any. A tail the dsp cannot prove (`Unknown`) still reports by the runners' exact rest.
+        let mut fades = true;
         if quiet {
             let tail = stage.tail(engine.tail());
             self.idle.set_tail(tail);
-            rings_out = !matches!(tail, Tail::Unbounded | Tail::Unknown);
+            fades = tail != Tail::Unbounded;
         }
         if self.idle.rest_at(
-            quiet && rings_out,
+            quiet && fades,
             frames,
             &mut self.parts,
-            |_| false,
+            |(engine, stage)| engine.is_at_rest() && stage.is_at_rest(),
             |(engine, stage)| {
                 engine.reset();
                 stage.reset();

@@ -98,10 +98,14 @@ pub struct FdnControls {
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is none. With the signal and every control input silent for the network's tail the
-/// node reports idle and clears the network and the pre-delay in that call. The tail is the dsp's
-/// `FdnReverb::tail` to the idle floor of 120 dB, and the longest the pre-delay can be at present,
-/// and follows the controls.
+/// The latency is none. With the signal and every control input silent the node reports idle when the
+/// network's tail has run, clearing the network and the pre-delay in that call, or when every line
+/// and shelf and the pre-delay are exactly at rest (`FdnReverb::is_at_rest`), clearing nothing,
+/// whichever comes first. The tail is the dsp's `FdnReverb::tail` to the idle floor of 120 dB, and
+/// the longest the pre-delay can be at present, and follows the controls; where the dsp proves none
+/// (`Tail::Unknown`, a modulation that costs more per trip than the decay takes away, or a line
+/// that moves) only the exact rest reports. A frozen network that keeps sound is never at rest and
+/// never reports.
 ///
 /// The modulation's phase runs with the chunks of 32 frames since the network was last cleared. The
 /// first call after a skip moves the network on by the frames skipped (`FdnReverb::advance`), so
@@ -308,6 +312,10 @@ impl<F: Float> Engine<F> for FdnEngine<F> {
 
     fn tail(&self) -> Tail {
         self.reverb.tail(Idle::FLOOR)
+    }
+
+    fn is_at_rest(&self) -> bool {
+        self.reverb.is_at_rest()
     }
 
     fn advance(&mut self, frames: Samples) {

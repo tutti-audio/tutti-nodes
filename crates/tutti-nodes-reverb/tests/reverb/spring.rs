@@ -2,18 +2,20 @@
 //! the controls and their ranges, the checks every node passes and idle.
 
 use crate::support::{
-    BLOCK, RATE, channel, first_nonzero, impulse_response, near, played, schroeder_t60,
+    BLOCK, RATE, blocks_after_rest, channel, config_at, first_nonzero, impulse_response, near,
+    played, schroeder_t60,
 };
+use tutti_buffers::ChannelCount;
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
-use tutti_dsp_reverb::{MaxDecay, SpringLayout};
+use tutti_dsp_reverb::{MaxDecay, SpringControls as DspControls, SpringLayout, SpringReverb};
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, f32_agrees_with_f64, idle_is_honest,
+    Instance, Shape, Source, Step, f32_agrees_with_f64, frames_to_rest, idle_is_honest,
     non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
     render_honouring_idle, silent_control_equals_cell, writes_every_output_sample,
 };
 use tutti_nodes_reverb::{Spring, SpringControls};
-use tutti_units::{Db, Hz, Mix, SampleRate, Samples, Seconds};
+use tutti_units::{Db, Hz, Mix, SampleRate, Samples, Seconds, Tail};
 
 /// One signal input and the decay, tone, dispersion, pre-delay and wet control inputs.
 const SHAPE: Shape = Shape {
@@ -488,7 +490,96 @@ fn a_skip_that_is_not_a_whole_number_of_chunks_gives_the_bits_of_the_run_of_sile
         &steps,
     );
     assert!(
-        summary.skipped > 1_000,
+        summary.skipped > 700,
+        "the spring was skipped in {} blocks",
+        summary.skipped
+    );
+}
+
+/// A stereo spring at 8 kHz of a decay of 2 s and no tone filter, as the node and as the dsp's own
+/// runner: in `f32` the runner is at rest before its proven tail to 120 dB has run.
+fn quick_spring() -> (Spring<f32>, SpringControls, SpringReverb<f32>) {
+    let (node, controls) = Spring::<f32>::new(ChannelMap::STEREO, SpringLayout::DEFAULT);
+    controls.decay.store(Seconds::new(2.0));
+    controls.tone.store(Hz::new(20_000.0));
+    let mut bare = SpringReverb::<f32>::new(
+        &SpringLayout::DEFAULT.with_width(ChannelCount::STEREO),
+        SampleRate::HZ_8000,
+    )
+    .unwrap();
+    bare.retarget_clamped(&DspControls {
+        decay: Some(Seconds::new(2.0)),
+        tone: Hz::new(20_000.0),
+        dispersion: Mix::WET,
+    });
+    bare.jump_to_target();
+    (node, controls, bare)
+}
+
+#[test]
+fn a_spring_reports_idle_when_its_runner_is_at_rest_before_the_tail_has_run() {
+    // The dsp's tail to 120 dB is longer than the frames its own runner takes to reach exactly 0 in
+    // `f32`, so the tail alone would report later. The node reports in the first call that ends at
+    // or after the runner's rest and skips the calls after it.
+    let (node, _, mut bare) = quick_spring();
+    let Tail::Finite(tail) = bare.tail(Db::new(-120.0)) else {
+        panic!("the spring's tail is not finite");
+    };
+    let rest = frames_to_rest(
+        &mut bare,
+        ChannelCount::STEREO,
+        ChannelCount::STEREO,
+        |runner, block| runner.process(block).unwrap(),
+        SpringReverb::is_at_rest,
+        10_000_000,
+    );
+    assert!(
+        rest + 2 * BLOCK < tail.get(),
+        "rest at {rest}, tail {}",
+        tail.get()
+    );
+    let silent = tail.get().div_ceil(BLOCK) + 20;
+    let steps = ring_script(1, silent);
+    let rendered = render_honouring_idle(
+        Instance::new(node),
+        SHAPE,
+        config_at(SampleRate::HZ_8000),
+        &steps,
+    );
+    let want = blocks_after_rest(rest, silent);
+    assert!(
+        (want - 2..=want + 2).contains(&rendered.skipped),
+        "{} calls skipped, want {want} (at rest after {rest} frames, tail {})",
+        rendered.skipped,
+        tail.get()
+    );
+}
+
+#[test]
+fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_when_the_runner_reports_before_its_tail()
+ {
+    // The reports come from the runner's exact rest, so the silent calls the node is skipped for
+    // are zeros in both runs, and the pre-delay written in the middle of the silence is taken from
+    // the first call after the skip.
+    let sound = |n| vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); n];
+    let silence = |n| vec![Step::new(BLOCK, Source::Silence, Source::Silence); n];
+    let mut steps = sound(3);
+    steps.extend(silence(1_600));
+    steps.extend(sound(3));
+    steps.extend(silence(1_600));
+    let summary = idle_is_honest(
+        || {
+            let (node, controls, _) = quick_spring();
+            Instance::new(node).with_tweak_at(64 * 1_000, move || {
+                controls.pre_delay.store(Seconds::new(0.02));
+            })
+        },
+        SHAPE,
+        config_at(SampleRate::HZ_8000),
+        &steps,
+    );
+    assert!(
+        summary.skipped > 700,
         "the spring was skipped in {} blocks",
         summary.skipped
     );

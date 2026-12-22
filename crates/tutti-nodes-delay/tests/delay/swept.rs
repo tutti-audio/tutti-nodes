@@ -490,6 +490,7 @@ fn a_flanger_at_a_feedback_of_0_95_has_no_proven_tail_and_reports_idle_once_its_
     let rest = frames_to_rest(
         &mut bare,
         ChannelCount::MONO,
+        ChannelCount::MONO,
         |runner, block| runner.process(block).unwrap(),
         ModulatedDelay::is_at_rest,
         200_000,

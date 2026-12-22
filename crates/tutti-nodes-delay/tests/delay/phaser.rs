@@ -494,6 +494,7 @@ fn a_phaser_has_no_proven_tail_and_reports_idle_once_every_chain_is_at_rest() {
     let rest = frames_to_rest(
         &mut bare,
         ChannelCount::MONO,
+        ChannelCount::MONO,
         |runner, block| runner.process(block).unwrap(),
         Design::is_at_rest,
         500_000,

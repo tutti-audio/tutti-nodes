@@ -73,11 +73,14 @@ pub struct FreeverbControls {
 /// # Latency, tail and idle
 ///
 /// The latency is none: the pre-delay and the reverb are the effect. With the signal and every
-/// control input silent for the reverb's tail the node reports idle and clears the reverb and the
-/// pre-delay in that call, so that the calls the renderer then skips and calls that would have
-/// reverberated silence give the same bits. The tail is the dsp reverb's to the idle floor of 120 dB
-/// (`Freeverb::tail`), and the longest the pre-delay can be at present, and follows the controls. The first call after a skip takes every control to its aim
-/// at once.
+/// control input silent the node reports idle when the reverb's tail has run, clearing the reverb
+/// and the pre-delay in that call, or when every comb and all-pass and the pre-delay are exactly at
+/// rest (`Freeverb::is_at_rest`), clearing nothing, whichever comes first, so that the calls the
+/// renderer then skips and calls that would have reverberated silence give the same bits. The tail
+/// is the dsp reverb's to the idle floor of 120 dB (`Freeverb::tail`), and the longest the
+/// pre-delay can be at present, and follows the controls. The first call after a skip takes every
+/// control to its aim at once and moves the chunk count and the ramps on by the frames skipped
+/// (`Freeverb::advance`).
 ///
 /// # Example
 ///
@@ -216,7 +219,13 @@ impl<F: Float> Engine<F> for FreeverbEngine<F> {
         self.reverb.tail(Idle::FLOOR)
     }
 
-    fn advance(&mut self, _frames: Samples) {}
+    fn is_at_rest(&self) -> bool {
+        self.reverb.is_at_rest()
+    }
+
+    fn advance(&mut self, frames: Samples) {
+        self.reverb.advance(frames);
+    }
 
     fn reset(&mut self) {
         self.reverb.reset();

@@ -2,14 +2,14 @@
 //! their ranges, the checks every node passes and idle.
 
 use crate::support::{
-    BLOCK, RATE, channel, correlation, first_nonzero, freeze, impulse_response, near, played,
-    schroeder_t60,
+    BLOCK, RATE, blocks_after_rest, channel, config_at, correlation, first_nonzero, freeze,
+    impulse_response, near, played, schroeder_t60,
 };
-use tutti_buffers::{ChannelMap, Float, MaxBlock};
+use tutti_buffers::{ChannelCount, ChannelMap, Float, MaxBlock};
 use tutti_dsp_reverb::{MaxDecay, PlateControls as DspControls, PlateLayout, PlateReverb};
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, f32_agrees_with_f64, idle_is_honest,
+    Instance, Shape, Source, Step, f32_agrees_with_f64, frames_to_rest, idle_is_honest,
     non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
     render_honouring_idle, silent_control_equals_cell, writes_every_output_sample,
 };
@@ -477,4 +477,130 @@ fn a_plate_reports_idle_when_the_dsps_tail_to_the_floor_has_run() {
         "{} blocks skipped, want {want}",
         rendered.skipped
     );
+}
+
+/// A mono plate at 8 kHz with the lattices modulated at the largest depth and rate, of `decay`
+/// seconds, as the node and as the dsp's own runner.
+fn modulated_plate(decay: f64) -> (Plate<f32>, PlateControls, PlateReverb<f32>) {
+    let longest = MaxDecay::new(Seconds::new(60.0)).unwrap();
+    let (node, controls) = Plate::<f32>::new(ChannelMap::MONO, longest);
+    let aim = DspControls {
+        decay: Some(Seconds::new(decay)),
+        damping: Mix::DRY,
+        bandwidth: Hz::new(21_600.0),
+        depth: Mix::WET,
+        rate: Hz::new(5.0),
+        ..DspControls::DEFAULT
+    };
+    controls.decay.store(Seconds::new(decay));
+    controls.damping.store(Mix::DRY);
+    controls.bandwidth.store(Hz::new(21_600.0));
+    controls.depth.store(Mix::WET);
+    controls.rate.store(Hz::new(5.0));
+    let mut bare = PlateReverb::<f32>::new(&PlateLayout::new(longest), SampleRate::HZ_8000);
+    bare.retarget_clamped(&aim);
+    bare.jump_to_target();
+    (node, controls, bare)
+}
+
+/// The frames the dsp's runner takes to reach rest after an impulse.
+fn plate_rest(bare: &mut PlateReverb<f32>) -> usize {
+    frames_to_rest(
+        bare,
+        ChannelCount::MONO,
+        ChannelCount::STEREO,
+        |runner, block| runner.process(block).unwrap(),
+        PlateReverb::is_at_rest,
+        10_000_000,
+    )
+}
+
+#[test]
+fn a_plate_reports_idle_when_its_modulated_runner_is_at_rest_before_the_tail_has_run() {
+    // With the lattices modulated, the dsp's tail to 120 dB is longer than the frames its own runner
+    // takes to reach exactly 0 in `f32`: the node reports in the first call that ends at or after the
+    // runner's rest and skips the calls after it.
+    let (node, _, mut bare) = modulated_plate(4.0);
+    let Tail::Finite(tail) = bare.tail(Db::new(-120.0)) else {
+        panic!("the plate's tail is not finite");
+    };
+    let rest = plate_rest(&mut bare);
+    assert!(
+        rest + 2 * BLOCK < tail.get(),
+        "rest at {rest}, tail {}",
+        tail.get()
+    );
+    let silent = tail.get().div_ceil(BLOCK) + 20;
+    let rendered = render_honouring_idle(
+        Instance::new(node),
+        SHAPE,
+        config_at(SampleRate::HZ_8000),
+        &ring_script(1, silent),
+    );
+    let want = blocks_after_rest(rest, silent);
+    assert!(
+        (want - 2..=want + 2).contains(&rendered.skipped),
+        "{} calls skipped, want {want} (at rest after {rest} frames, tail {})",
+        rendered.skipped,
+        tail.get()
+    );
+}
+
+#[test]
+fn a_plate_whose_modulation_outruns_its_decay_has_no_proven_tail_and_reports_idle_at_rest() {
+    // A decay of 26 s with the lattices at the largest depth and rate: the dsp proves no length for
+    // the ring-out (`Unknown`), so the tail never reports, and the node reports when the runner is at
+    // rest.
+    let (node, _, mut bare) = modulated_plate(26.0);
+    assert_eq!(bare.tail(Db::new(-120.0)), Tail::Unknown);
+    let rest = plate_rest(&mut bare);
+    let silent = rest.div_ceil(BLOCK) + 100;
+    let rendered = render_honouring_idle(
+        Instance::new(node),
+        SHAPE,
+        config_at(SampleRate::HZ_8000),
+        &ring_script(1, silent),
+    );
+    let want = blocks_after_rest(rest, silent);
+    assert!(
+        (want - 2..=want + 2).contains(&rendered.skipped),
+        "{} calls skipped, want {want} (at rest after {rest} frames)",
+        rendered.skipped
+    );
+}
+
+#[test]
+fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_when_the_runner_reports_before_its_tail()
+ {
+    // The reports come from the runner's exact rest with the lattices modulated, so the oscillator
+    // is moved on by the frames skipped and the cells written in the middle of the silence are taken
+    // from the first call after it.
+    let sound = |n| vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); n];
+    let silence = |n| vec![Step::new(BLOCK, Source::Silence, Source::Silence); n];
+    let mut steps = sound(3);
+    steps.extend(silence(4_000));
+    steps.extend(sound(3));
+    steps.extend(silence(20));
+    let summary = idle_is_honest(
+        || {
+            let (node, controls, _) = modulated_plate(4.0);
+            Instance::new(node).with_tweak_at(64 * 3_800, move || {
+                controls.depth.store(Mix::new(0.5).unwrap());
+                controls.pre_delay.store(Seconds::new(0.02));
+            })
+        },
+        SHAPE,
+        config_at(SampleRate::HZ_8000),
+        &steps,
+    );
+    assert!(
+        summary.skipped > 200,
+        "the plate was skipped in {} blocks",
+        summary.skipped
+    );
+}
+
+#[test]
+fn a_frozen_plate_with_sound_in_it_is_never_idle() {
+    freeze::a_frozen_reverb_with_sound_in_it_is_never_idle(freezing::<f32>, SHAPE);
 }

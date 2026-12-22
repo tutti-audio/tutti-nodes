@@ -2,8 +2,8 @@
 //! and their ranges, the checks every node passes and idle.
 
 use crate::support::{
-    BLOCK, RATE, channel, correlation, first_nonzero, freeze, impulse_response, near, played,
-    schroeder_t60,
+    BLOCK, RATE, channel, config_at, correlation, first_nonzero, freeze, impulse_response, near,
+    played, schroeder_t60,
 };
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
@@ -448,12 +448,14 @@ fn a_freeverb_never_reports_idle_while_its_input_has_sound() {
 
 #[test]
 fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
+    // At 8 kHz the dsp's tail of this reverb to 120 dB is 35293 frames, 552 calls: the silences
+    // are longer than it.
     let sound = |n| vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); n];
     let silence = |n| vec![Step::new(BLOCK, Source::Silence, Source::Silence); n];
     let mut steps = sound(3);
-    steps.extend(silence(3_000));
+    steps.extend(silence(1_000));
     steps.extend(sound(3));
-    steps.extend(silence(3_000));
+    steps.extend(silence(1_000));
     for map in [ChannelMap::STEREO, ChannelMap::MONO] {
         let summary = idle_is_honest(
             || {
@@ -464,7 +466,7 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
                 Instance::new(node)
             },
             SHAPE,
-            RenderConfig::default(),
+            config_at(SampleRate::HZ_8000),
             &steps,
         );
         assert!(
@@ -577,11 +579,12 @@ fn a_freeze_written_while_the_freeverb_is_skipped_is_heard_from_the_first_call_a
 
 #[test]
 fn silence_counted_while_frozen_does_not_cut_the_ring_after_a_thaw() {
-    // Noise, then a freeze and 3500 blocks of silence (over the tail of the thawed reverb, 186416 frames), then
-    // a thaw: the reverb still holds its sound and rings from there, so the blocks after the
-    // thaw are not zero, and the node has reported idle in none of the blocks.
+    // At 8 kHz, noise, then a freeze and 1000 blocks of silence (64000 frames, over the 57035 of
+    // the dsp's tail of the thawed reverb to 120 dB), then a thaw: the reverb still keeps its sound
+    // and rings from there, so the blocks after the thaw are not zero, and the node has reported
+    // idle in none of the blocks.
     let freeze_at = 3 * BLOCK as u64;
-    let thaw_at = (3 + 3_500) * BLOCK as u64;
+    let thaw_at = (3 + 1_000) * BLOCK as u64;
     let (node, controls) = Freeverb::<f64>::new(ChannelMap::MONO);
     let instance = Instance::new(node)
         .with_tweak_at(freeze_at, {
@@ -592,15 +595,86 @@ fn silence_counted_while_frozen_does_not_cut_the_ring_after_a_thaw() {
     let mut script = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); 3];
     script.extend(vec![
         Step::new(BLOCK, Source::Silence, Source::Silence);
-        3_600
+        1_100
     ]);
-    let rendered = render_honouring_idle(instance, SHAPE, RenderConfig::default(), &script);
+    let rendered = render_honouring_idle(instance, SHAPE, config_at(SampleRate::HZ_8000), &script);
     assert_eq!(rendered.skipped, 0, "a frozen reverb is never skipped");
     assert_eq!(rendered.reported, 0, "the reverb is ringing, not rung out");
-    let after_thaw = &rendered.blocks[3 + 3_501..3 + 3_511];
+    let after_thaw = &rendered.blocks[3 + 1_001..3 + 1_011];
     let peak = after_thaw
         .iter()
         .flatten()
         .fold(0.0, |peak: f64, y| peak.max(y.abs()));
     assert!(peak > 1e-3, "{peak:e}");
+}
+
+#[test]
+fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_when_the_room_moves_in_the_skip()
+{
+    // The room and the damping written in the middle of the silence, after the node has reported:
+    // the call after the skip takes them at once, and the chunk count and the ramps are where the
+    // frames of silence would have left them (`Freeverb::advance`).
+    let sound = |n| vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); n];
+    let silence = |n| vec![Step::new(BLOCK, Source::Silence, Source::Silence); n];
+    let mut steps = sound(3);
+    steps.extend(silence(1_000));
+    steps.extend(sound(3));
+    steps.extend(silence(1_000));
+    let summary = idle_is_honest(
+        || {
+            let (node, controls) = Freeverb::<f32>::new(ChannelMap::MONO);
+            controls.room.store(Mix::new(0.1).unwrap());
+            controls.damp.store(Mix::new(0.1).unwrap());
+            Instance::new(node).with_tweak_at(64 * 800 + 37, move || {
+                controls.room.store(Mix::new(0.7).unwrap());
+                controls.damp.store(Mix::new(0.4).unwrap());
+            })
+        },
+        SHAPE,
+        config_at(SampleRate::HZ_8000),
+        &steps,
+    );
+    assert!(
+        summary.skipped > 300,
+        "the reverb was skipped in {} blocks",
+        summary.skipped
+    );
+}
+
+#[test]
+fn a_frozen_freeverb_with_sound_in_it_is_never_idle() {
+    freeze::a_frozen_reverb_with_sound_in_it_is_never_idle(freezing::<f32>, SHAPE);
+}
+
+#[test]
+fn a_skip_that_is_not_a_whole_number_of_chunks_gives_the_bits_of_the_run_of_silence() {
+    // Blocks of 17 frames put the skipped stretch off the reverb's chunks of 32 frames: the chunk
+    // count moves on by the frames skipped (`Freeverb::advance`), and the first sound after it lands
+    // where the run of silence puts it. The sound returns with the control inputs moving, so that
+    // the ramps of the design run.
+    let sound = |n| vec![Step::new(17, Source::Noise(0.5), Source::Silence); n];
+    let silence = |n| vec![Step::new(17, Source::Silence, Source::Silence); n];
+    let mut steps = sound(40);
+    steps.extend(silence(3_000));
+    steps.extend(vec![
+        Step::new(17, Source::Noise(0.5), Source::Noise(0.5));
+        200
+    ]);
+    steps.extend(silence(3_000));
+    let summary = idle_is_honest(
+        || {
+            let (node, controls) = Freeverb::<f64>::new(ChannelMap::STEREO);
+            controls.room.store(Mix::new(0.1).unwrap());
+            controls.damp.store(Mix::new(0.1).unwrap());
+            Instance::new(node)
+        },
+        SHAPE,
+        config_at(SampleRate::HZ_8000),
+        &steps,
+    );
+    assert!(
+        summary.skipped > 700,
+        "the reverb was skipped in {} blocks",
+        summary.skipped
+    );
 }
