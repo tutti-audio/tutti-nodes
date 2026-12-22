@@ -10,7 +10,7 @@ use tutti_graph_node::{
 use tutti_nodes_control::{Aimed, Control, Grid, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
-use tutti_units::{Hz, Samples, Tail};
+use tutti_units::{Hz, Tail};
 
 /// The cell an app writes to move a [`FrequencyShifter`]; clones share the cell.
 ///
@@ -70,7 +70,7 @@ pub struct FrequencyShifterControls {
 /// use tutti_buffers::ChannelMap;
 /// use tutti_graph_node::{Node, RenderConfig};
 /// use tutti_nodes_modulator::FrequencyShifter;
-/// use tutti_units::{Hz, Samples, Tail};
+/// use tutti_units::{Hz, Tail};
 ///
 /// let (mut shifter, controls) = FrequencyShifter::<f32>::new(ChannelMap::STEREO, Hz::new(100.0));
 /// controls.shift.store(Hz::new(-50.0));
@@ -186,11 +186,7 @@ impl<F: Float> Processor<F> for ShifterProcessor<F> {
         if quiet {
             self.idle.set_tail(self.shifter.tail(Idle::FLOOR));
         }
-        // `advance` by no frames silences the networks and leaves the carrier where it is.
-        if self
-            .idle
-            .rest(quiet, frames, || self.shifter.advance(Samples::ZERO))
-        {
+        if self.idle.rest(quiet, frames, || self.shifter.reset()) {
             io.report_idle();
         }
     }

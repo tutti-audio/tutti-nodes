@@ -52,7 +52,8 @@ pub struct BitCrusherControls {
 /// The crusher is aimed at every frame that is a multiple of [`GRID`] (counted from frame 0 of the
 /// graph's outputs, so the output does not depend on where the blocks were cut), at the value each
 /// control has at that frame. The depth and the hold are not smoothed: a change is heard from its
-/// frame. The aim is made again only when a value moved.
+/// frame. The aim is made again only when a value moved. The first call after a skip aims at the
+/// cells at once; a control input is read from the next multiple of [`GRID`].
 ///
 /// # Latency, tail and idle
 ///
@@ -60,6 +61,12 @@ pub struct BitCrusherControls {
 /// value captured at the last frame of input is repeated for. The node reports idle once the signal
 /// and both control inputs have been silent for that tail, and clears the captured values in that
 /// call; a hold of millions of frames reports idle after millions of silent frames.
+///
+/// The position in the hold is counted from frame 0 of the graph's outputs: the first call, when it
+/// comes after frame 0, and the first call after a skip move it on by the frames not called for
+/// (`BitCrusher::advance`), so the values are captured on the frames they are captured on for a
+/// node called through the silence. A hold written to the cell while the node is skipped counts the
+/// whole skip at the new hold.
 ///
 /// # Example
 ///
@@ -159,8 +166,9 @@ struct BitCrusherProcessor<F: Float> {
 
 impl<F: Float> Processor<F> for BitCrusherProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
-        let resumed = self.idle.resumed();
         let (first, frames) = (io.output_frame(), io.block_frames());
+        let skipped = self.idle.skipped(first, frames);
+        let resumed = self.idle.resumed();
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -171,7 +179,16 @@ impl<F: Float> Processor<F> for BitCrusherProcessor<F> {
             let mut output = outputs.get_mut(self.out);
             for cell in Grid::new(GRID).cells(first, frames) {
                 let start = cell.range.start;
-                if cell.on_grid || (resumed && start == 0) {
+                if resumed && start == 0 {
+                    // The frames not called for ran on silent control inputs: the cells are what
+                    // was aimed at, and the frames count in the hold.
+                    let values = [self.bits.value(), self.hold.value()];
+                    if self.aimed.moved(values) {
+                        self.crusher.retarget(&aim(values));
+                    }
+                    self.crusher.advance(skipped);
+                }
+                if cell.on_grid {
                     let values = [self.bits.at(&inputs, start), self.hold.at(&inputs, start)];
                     if self.aimed.moved(values) {
                         self.crusher.retarget(&aim(values));

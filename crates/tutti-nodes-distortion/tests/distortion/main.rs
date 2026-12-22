@@ -11,6 +11,7 @@ static ALLOC: AllocDisabler = AllocDisabler;
 
 mod circuits;
 mod contract;
+mod counts;
 mod crusher;
 mod idle;
 mod oversampling;
