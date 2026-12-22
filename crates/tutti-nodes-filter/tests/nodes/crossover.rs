@@ -11,7 +11,8 @@ use crate::common::{
 };
 use std::f64::consts::PI;
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
-use tutti_dsp_recursive_design::{Crossover as Dsp, CrossoverDesign};
+use tutti_dsp_interpolation::{Modulation, Offset};
+use tutti_dsp_recursive_design::{Crossover as Dsp, CrossoverDesign, CrossoverSignals};
 use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_contract::{Instance, Shape, Source, Step, render_honouring_idle};
 use tutti_nodes_filter::{Crossover, CrossoverControls};
@@ -330,7 +331,13 @@ fn the_output_is_the_dsp_crossovers_until_the_ring_out_is_over_and_exact_zero_af
             PlanesMut::new(&mut want, ChannelCount::STEREO).unwrap(),
         )
         .unwrap();
-        bare.process(&mut block).unwrap();
+        let zeros = [0.0; BLOCK];
+        let still = Modulation {
+            law: Offset::Linear,
+            frames: &zeros[..],
+        };
+        bare.process(CrossoverSignals { splits: [still; 5] }, &mut block)
+            .unwrap();
         if index < loud + silent - skipped {
             assert_eq!(
                 node_block.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),

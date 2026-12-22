@@ -4,7 +4,10 @@ use crate::support::{
     BLOCK, blocks, every_check, honest, idle_of, idle_script, near, played_unwired, widths_agree,
 };
 use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, Planes, PlanesMut};
-use tutti_dsp_dynamics::{EnvelopeFilter as Dsp, EnvelopeFilterControls as DspControls};
+use tutti_dsp_dynamics::{
+    EnvelopeFilter as Dsp, EnvelopeFilterControls as DspControls, EnvelopeFilterSignals,
+};
+use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_contract::{Instance, Shape, Source, Step};
 use tutti_nodes_dynamics::{EnvelopeFilter, EnvelopeFilterControls, FilterResponse};
@@ -298,7 +301,20 @@ fn the_silence_is_counted_from_the_first_block_that_states_a_tail() {
                 0.0
             }
         });
+        let zeros = [0.0; BLOCK];
+        let still = Modulation {
+            law: Offset::Linear,
+            frames: &zeros[..],
+        };
+        let signals = EnvelopeFilterSignals {
+            base: still,
+            depth: still,
+            q: still,
+            attack: still,
+            release: still,
+        };
         dsp.process(
+            signals,
             &mut Block::new(
                 Planes::new(&input, ChannelCount::MONO).unwrap(),
                 PlanesMut::new(&mut output, ChannelCount::MONO).unwrap(),

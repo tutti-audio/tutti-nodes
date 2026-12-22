@@ -3,10 +3,10 @@
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_dynamics::{
-    EnvelopeFilter as Runner, EnvelopeFilterControls as RunnerControls, FilterResponse,
-    clamped_ballistics,
+    EnvelopeFilter as Runner, EnvelopeFilterControls as RunnerControls, EnvelopeFilterSignals,
+    FilterResponse, clamped_ballistics,
 };
-use tutti_dsp_interpolation::Offset;
+use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_dsp_section::Svf;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
@@ -245,8 +245,21 @@ impl<F: Float> Processor<F> for EnvelopeFilterProcessor<F> {
                         self.filter.jump_to_target();
                     }
                 }
+                // A grid cell is at most `GRID` frames long.
+                let zeros = [F::ZERO; GRID];
+                let still = Modulation {
+                    law: Offset::Linear,
+                    frames: &zeros[..],
+                };
+                let signals = EnvelopeFilterSignals {
+                    base: still,
+                    depth: still,
+                    q: still,
+                    attack: still,
+                    release: still,
+                };
                 run_range(&signal, &mut output, cell.range, |block| {
-                    self.filter.process(block)
+                    self.filter.process(signals, block)
                 });
             }
         }

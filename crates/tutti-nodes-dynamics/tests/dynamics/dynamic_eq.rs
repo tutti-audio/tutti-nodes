@@ -6,7 +6,8 @@ use crate::support::{
     skipping_equals_running, sound_between_silences, widths_agree,
 };
 use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, MaxBlock, Planes, PlanesMut};
-use tutti_dsp_dynamics::{DynamicEq as Dsp, DynamicEqControls as DspControls};
+use tutti_dsp_dynamics::{DynamicEq as Dsp, DynamicEqControls as DspControls, DynamicEqSignals};
+use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{
     Instance, Shape, Source, Step, first_call_equals_silence_before, render_honouring_idle,
@@ -308,7 +309,21 @@ fn arrival_blocks(mode: DynamicMode, loud: usize) -> usize {
             }
         });
         let key = Planes::new(&input, ChannelCount::MONO).unwrap();
+        let zeros = [0.0; BLOCK];
+        let still = Modulation {
+            law: Offset::Linear,
+            frames: &zeros[..],
+        };
+        let signals = DynamicEqSignals {
+            centre: still,
+            q: still,
+            threshold: still,
+            attack: still,
+            release: still,
+            range: still,
+        };
         eq.process(
+            signals,
             key,
             &mut Block::new(
                 key,

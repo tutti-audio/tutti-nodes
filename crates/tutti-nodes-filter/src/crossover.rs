@@ -4,8 +4,8 @@ use crate::design::{GRID, cutoff_range};
 use core::fmt;
 use core::marker::PhantomData;
 use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, PlanesBuf};
-use tutti_dsp_interpolation::Offset;
-use tutti_dsp_recursive_design::{Crossover as Dsp, CrossoverDesign, MAX_SPLITS};
+use tutti_dsp_interpolation::{Modulation, Offset};
+use tutti_dsp_recursive_design::{Crossover as Dsp, CrossoverDesign, CrossoverSignals, MAX_SPLITS};
 use tutti_graph_node::{AudioInput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
 use tutti_nodes_control::{Aimed, Control, Grid};
 use tutti_nodes_idle::Idle;
@@ -281,12 +281,21 @@ impl<F: Float> Processor<F> for CrossoverProcessor<F> {
                     }
                 }
                 let range = cell.range;
+                // A grid cell is at most `GRID` frames long.
+                let zeros = [F::ZERO; GRID];
+                let still = Modulation {
+                    law: Offset::Linear,
+                    frames: &zeros[..],
+                };
+                let signals = CrossoverSignals {
+                    splits: [still; MAX_SPLITS],
+                };
                 let mut scratch = self.scratch.as_planes_mut();
                 let done = match Block::new(
                     input.slice(range.clone()),
                     scratch.slice_mut(range.clone()),
                 ) {
-                    Ok(mut block) => self.crossover.process(&mut block).is_ok(),
+                    Ok(mut block) => self.crossover.process(signals, &mut block).is_ok(),
                     Err(_) => false,
                 };
                 for (band, (_, mut planes)) in outputs.iter_mut().enumerate() {

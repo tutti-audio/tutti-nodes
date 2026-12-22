@@ -4,10 +4,10 @@ use crate::Key;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_dynamics::{
-    DynamicEq as Runner, DynamicEqControls as RunnerControls, DynamicMode, MAX_THRESHOLD,
-    clamped_ballistics,
+    DynamicEq as Runner, DynamicEqControls as RunnerControls, DynamicEqSignals, DynamicMode,
+    MAX_THRESHOLD, clamped_ballistics,
 };
-use tutti_dsp_interpolation::Offset;
+use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_dsp_section::Svf;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
@@ -300,12 +300,26 @@ impl<F: Float> Processor<F> for DynamicEqProcessor<F> {
                     }
                 }
                 let range = cell.range;
+                // A grid cell is at most `GRID` frames long.
+                let zeros = [F::ZERO; GRID];
+                let still = Modulation {
+                    law: Offset::Linear,
+                    frames: &zeros[..],
+                };
+                let signals = DynamicEqSignals {
+                    centre: still,
+                    q: still,
+                    threshold: still,
+                    attack: still,
+                    release: still,
+                    range: still,
+                };
                 run_range(&signal, &mut output, range.clone(), |block| {
                     let key = match self.key {
                         Some(port) => inputs.get(port).slice(range),
                         None => block.input(),
                     };
-                    self.eq.process(key, block)
+                    self.eq.process(signals, key, block)
                 });
             }
         }

@@ -8,7 +8,7 @@ use tutti_dsp_dynamics::{
     MAX_MAKEUP, MAX_THRESHOLD, Multiband as Runner, MultibandControls as RunnerControls,
     MultibandSignals, clamped_ballistics,
 };
-use tutti_dsp_interpolation::Offset;
+use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_dsp_recursive_design::{CrossoverDesign, MAX_SPLITS};
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
@@ -453,7 +453,14 @@ impl<F: Float> Processor<F> for MultibandProcessor<F> {
                 let range = cell.range;
                 // A band the multiband was not built with is not read: the first band's signals
                 // stand in for it.
+                // A grid cell is at most `GRID` frames long.
+                let zeros = [F::ZERO; GRID];
+                let still = Modulation {
+                    law: Offset::Linear,
+                    frames: &zeros[..],
+                };
                 let signals = MultibandSignals {
+                    splits: [still; MAX_SPLITS],
                     bands: core::array::from_fn(|band| {
                         let ports = self.bands.get(band).unwrap_or(&self.bands[0]);
                         ports.signals(&inputs, range.clone())
