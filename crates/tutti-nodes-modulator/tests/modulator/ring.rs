@@ -1,7 +1,9 @@
 //! The ring modulator: the sum and difference frequencies of two sines at stated amplitudes, the
 //! carrier of a stated frequency, the controls and their ranges, and the checks every node passes.
 
-use crate::support::{channel, near, played, played_unwired, same_after, same_bits, script, tone};
+use crate::support::{
+    assert_near, assert_same_after, assert_same_bits, channel, played, played_unwired, script, tone,
+};
 use std::f64::consts::TAU;
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
@@ -37,10 +39,10 @@ fn two_sines_give_the_sum_and_the_difference_frequencies_at_half_the_amplitude()
         &script(20, 480, Source::Sine(1_000.0 / 48_000.0), Source::Silence),
     );
     let at = |hz: f64| tone(&out, hz / 48_000.0, 4_800, 4_800).0;
-    near(at(2_000.0), 0.5, 1e-9, "the difference frequency");
-    near(at(4_000.0), 0.5, 1e-9, "the sum frequency");
-    near(at(1_000.0), 0.0, 1e-9, "the input");
-    near(at(3_000.0), 0.0, 1e-9, "the carrier");
+    assert_near(at(2_000.0), 0.5, 1e-9, "the difference frequency");
+    assert_near(at(4_000.0), 0.5, 1e-9, "the sum frequency");
+    assert_near(at(1_000.0), 0.0, 1e-9, "the input");
+    assert_near(at(3_000.0), 0.0, 1e-9, "the carrier");
 }
 
 #[test]
@@ -54,7 +56,7 @@ fn a_carrier_of_a_quarter_cycle_a_frame_multiplies_by_the_sine_of_a_quarter_turn
     );
     let want = [0.0, 2.0, 0.0, -2.0, 0.0, 2.0, 0.0, -2.0];
     for (n, (got, want)) in out.iter().zip(want).enumerate() {
-        near(*got, want, 1e-9, &format!("frame {n}"));
+        assert_near(*got, want, 1e-9, &format!("frame {n}"));
     }
 }
 
@@ -66,12 +68,12 @@ fn every_channel_is_multiplied_by_the_same_carrier() {
         SHAPE,
         &script(1, 8, Source::Constant(1.0), Source::Silence),
     );
-    same_bits(
+    assert_same_bits(
         &channel(&out, 8, 2, 0),
         &channel(&out, 8, 2, 1),
         "the two channels",
     );
-    near(
+    assert_near(
         channel(&out, 8, 2, 0)[1],
         1.0,
         1e-9,
@@ -91,7 +93,7 @@ fn modulated(frequency: f64, controls: &[(usize, Source)]) -> Vec<f64> {
 
 #[test]
 fn a_frequency_input_of_plus_one_octave_gives_the_output_of_the_cell_at_twice_the_frequency() {
-    same_after(
+    assert_same_after(
         &modulated(1_000.0, &[(0, Source::Constant(1.0))]),
         &modulated(2_000.0, &[]),
         0,
@@ -105,7 +107,7 @@ fn zero_and_non_finite_control_inputs_give_the_bits_of_the_cell_alone() {
     let plain = modulated(1_000.0, &[]);
     for value in [0.0, -0.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         let wired = modulated(1_000.0, &[(0, Source::Constant(value))]);
-        same_bits(&plain, &wired, &format!("{value}"));
+        assert_same_bits(&plain, &wired, &format!("{value}"));
     }
 }
 #[test]
@@ -124,10 +126,10 @@ fn a_frequency_written_to_the_cell_moves_the_carrier_from_the_next_block() {
         &script(8, 16, Source::Constant(1.0), Source::Silence),
     );
     for gain in &out[..=64] {
-        near(*gain, 0.0, 1e-12, "before the write");
+        assert_near(*gain, 0.0, 1e-12, "before the write");
     }
-    near(out[65], 1.0, 1e-9, "a quarter turn on");
-    near(out[67], -1.0, 1e-9, "three quarters on");
+    assert_near(out[65], 1.0, 1e-9, "a quarter turn on");
+    assert_near(out[67], -1.0, 1e-9, "three quarters on");
 }
 
 #[test]
@@ -144,10 +146,10 @@ fn the_carrier_takes_a_cell_written_between_grid_points_at_the_next_one() {
         &script(1, 128, Source::Constant(1.0), Source::Silence),
     );
     for gain in &out[..=48] {
-        near(*gain, 0.0, 1e-12, "before the grid point");
+        assert_near(*gain, 0.0, 1e-12, "before the grid point");
     }
-    near(out[49], 1.0, 1e-9, "a quarter turn on");
-    near(out[51], -1.0, 1e-9, "three quarters on");
+    assert_near(out[49], 1.0, 1e-9, "a quarter turn on");
+    assert_near(out[51], -1.0, 1e-9, "three quarters on");
 }
 
 #[test]
@@ -161,7 +163,7 @@ fn a_sine_on_the_frequency_input_moves_the_carrier_frame_by_frame() {
     let out = played_unwired(node, SHAPE, &vec![step; 32]);
     let mut cycles = 0.0;
     for (n, y) in out.iter().enumerate() {
-        near(*y, (TAU * cycles).sin(), 1e-6, &format!("frame {n}"));
+        assert_near(*y, (TAU * cycles).sin(), 1e-6, &format!("frame {n}"));
         cycles += 1_000.0 * (TAU * 0.01 * n as f64).sin().exp2() / 48_000.0;
     }
 }
@@ -291,7 +293,7 @@ fn a_modulated_output_is_the_same_bits_whatever_the_blocks_are_cut_at() {
     };
     let whole = play(64);
     for block in [1, 17, 512] {
-        same_bits(&whole, &play(block), &format!("block {block}"));
+        assert_same_bits(&whole, &play(block), &format!("block {block}"));
     }
 }
 

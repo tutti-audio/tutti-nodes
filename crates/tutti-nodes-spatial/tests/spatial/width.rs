@@ -2,7 +2,8 @@
 //! idle.
 
 use crate::support::{
-    bits, channel, checks_at_every_block, every_check, idle_script, near, played, rendered, script,
+    assert_near, bits, channel, checks_at_every_block, every_check, idle_script, played, rendered,
+    script,
 };
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_node::{Node, RenderConfig};
@@ -99,7 +100,7 @@ fn a_width_of_zero_gives_two_identical_channels_the_mid() {
     assert_eq!(left, 0.5);
     let (left, right) = pair(0.0, 0.3, -0.7);
     assert_eq!(left.to_bits(), right.to_bits());
-    near(left, -0.2, 1e-15, "the mid");
+    assert_near(left, -0.2, 1e-15, "the mid");
 }
 
 #[test]
@@ -107,8 +108,8 @@ fn a_width_of_one_leaves_the_pair_as_it_is() {
     let (left, right) = pair(1.0, 0.75, 0.25);
     assert_eq!((left, right), (0.75, 0.25));
     let (left, right) = pair(1.0, 0.3, -0.7);
-    near(left, 0.3, 1e-15, "left");
-    near(right, -0.7, 1e-15, "right");
+    assert_near(left, 0.3, 1e-15, "left");
+    assert_near(right, -0.7, 1e-15, "right");
 }
 
 #[test]
@@ -116,8 +117,8 @@ fn a_larger_width_scales_the_side_and_keeps_the_mid() {
     // The mid 0.5 and the side 0.25 at width 2 are L' = 0.5 + 0.5 and R' = 0.5 - 0.5.
     assert_eq!(pair(2.0, 0.75, 0.25), (1.0, 0.0));
     let (left, right) = pair(12.0, 0.75, 0.25);
-    near((left + right) / 2.0, 0.5, 1e-15, "the mid");
-    near((left - right) / 2.0, 3.0, 1e-15, "the side");
+    assert_near((left + right) / 2.0, 0.5, 1e-15, "the mid");
+    assert_near((left - right) / 2.0, 3.0, 1e-15, "the side");
 }
 
 #[test]
@@ -135,7 +136,7 @@ fn a_cell_past_the_ends_reads_as_the_nearer_end() {
         ),
     );
     // 12 plus 5 is kept at 12: the side 0.25 times 12 is 3.
-    near(
+    assert_near(
         channel(&out, 64, 2, 0)[200],
         3.5,
         1e-12,
@@ -172,13 +173,13 @@ fn a_new_width_is_reached_in_16_frames_in_a_straight_line_from_the_next_grid_poi
     assert!(right[..32].iter().all(|&x| x == 0.25));
     for i in 0..16 {
         let w = 1.0 - (i + 1) as f64 / 16.0;
-        near(
+        assert_near(
             left[32 + i],
             0.5 + w * 0.25,
             1e-12,
             &format!("left ramp frame {i}"),
         );
-        near(
+        assert_near(
             right[32 + i],
             0.5 - w * 0.25,
             1e-12,
@@ -192,7 +193,7 @@ fn a_new_width_is_reached_in_16_frames_in_a_straight_line_from_the_next_grid_poi
 fn a_write_between_two_grid_points_is_aimed_at_the_next_one() {
     let (left, _) = moved_at_block(40, 0.0);
     assert!(left[..48].iter().all(|&x| x == 0.75));
-    near(left[48], 0.75 - 0.25 / 16.0, 1e-12, "first ramp frame");
+    assert_near(left[48], 0.75 - 0.25 / 16.0, 1e-12, "first ramp frame");
     assert_eq!(left[63], 0.5);
 }
 

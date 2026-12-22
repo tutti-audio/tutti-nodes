@@ -168,7 +168,7 @@ entry on the final upstream shapes where it changes a bullet of it.
 - **A cell is written at a frame and not at a block.** `Instance::with_tweak_at(frame, ..)` splits the block the frame falls
   inside, so a test says when a cell is written and the write lands there at any block length; the idle tests of the oscillator
   nodes and the multiband use it. `with_tweak` by block index stays for the cells that move on every block.
-- **The helpers of the test binaries are the contract's.** `script`, `played`, `near`, `same_after`, `amplitude`, `tone`,
+- **The helpers of the test binaries are the contract's.** `script`, `played`, `assert_near`, `assert_same_after`, `amplitude`, `tone`,
   `channel`, `through_runner` and the rest of `measure` replace the copies in each crate's `support` module.
 
 ## 2026-12-21: the sources

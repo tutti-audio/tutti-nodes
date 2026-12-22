@@ -2,7 +2,7 @@
 //! control input, the range and idle.
 
 use crate::support::{
-    bits, checks_at_every_block, every_check, idle_script, near, rendered, samples, script,
+    assert_near, bits, checks_at_every_block, every_check, idle_script, rendered, samples, script,
 };
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_node::{Node, RenderConfig};
@@ -124,7 +124,7 @@ fn a_gain_of_20_db_is_ten_and_one_of_minus_20_db_is_a_tenth() {
     for (db, want) in [(20.0, 10.0), (-20.0, 0.1), (40.0, 100.0), (-40.0, 0.01)] {
         let heard = constant_through(db, 1.0, 4);
         for (n, &x) in heard.iter().enumerate() {
-            near(x, want, 1e-12, &format!("{db} dB at frame {n}"));
+            assert_near(x, want, 1e-12, &format!("{db} dB at frame {n}"));
         }
     }
 }
@@ -132,13 +132,13 @@ fn a_gain_of_20_db_is_ten_and_one_of_minus_20_db_is_a_tenth() {
 #[test]
 fn a_gain_of_minus_6_db_is_the_amplitude_0_501_and_plus_6_db_is_1_995() {
     // 10^(-6/20) and 10^(6/20), to 15 digits.
-    near(
+    assert_near(
         constant_through(-6.0, 1.0, 2)[100],
         0.501_187_233_627_272_3,
         1e-12,
         "-6 dB",
     );
-    near(
+    assert_near(
         constant_through(6.0, 1.0, 2)[100],
         1.995_262_314_968_879_6,
         1e-12,
@@ -154,8 +154,8 @@ fn a_gain_scales_each_channel_of_a_stereo_signal_alike() {
     for (block, planes) in heard.chunks(128).enumerate() {
         for (channel, plane) in planes.chunks(64).enumerate() {
             for (frame, &x) in plane.iter().enumerate() {
-                let input = Source::Noise(0.5).at(0, channel, (block * 64 + frame) as u64);
-                near(
+                let input = Source::Noise(0.5).sample_at(0, channel, (block * 64 + frame) as u64);
+                assert_near(
                     x,
                     0.1 * input,
                     1e-12,
@@ -174,7 +174,7 @@ fn the_lowest_gain_is_exact_silence_and_the_one_above_it_is_not() {
         "-144 dB is not +0.0"
     );
     let above = constant_through(-143.0, 1.0, 4);
-    near(above[100], 10f64.powf(-143.0 / 20.0), 1e-18, "-143 dB");
+    assert_near(above[100], 10f64.powf(-143.0 / 20.0), 1e-18, "-143 dB");
     assert!(above[100] > 0.0);
 }
 
@@ -195,7 +195,7 @@ fn a_cell_below_the_lowest_gain_reads_as_silence_and_one_above_the_highest_reads
         SHAPE,
         &script(3, 64, Source::Constant(1.0), Source::Silence),
     );
-    near(high[150], 1_000.0, 1e-9, "+60 dB");
+    assert_near(high[150], 1_000.0, 1e-9, "+60 dB");
 }
 
 /// A mono f64 gain whose cell moves to `db` before block `at` of a script of constant 1.0 in blocks
@@ -221,10 +221,10 @@ fn a_new_gain_is_reached_in_16_frames_in_a_straight_line_from_the_next_grid_poin
     assert!(heard[..32].iter().all(|&x| x == 1.0));
     for i in 0..16 {
         let want = 1.0 + (0.1 - 1.0) * (i + 1) as f64 / 16.0;
-        near(heard[32 + i], want, 1e-12, &format!("ramp frame {i}"));
+        assert_near(heard[32 + i], want, 1e-12, &format!("ramp frame {i}"));
     }
     for (n, &x) in heard.iter().enumerate().skip(48) {
-        near(x, 0.1, 1e-12, &format!("frame {n} after the ramp"));
+        assert_near(x, 0.1, 1e-12, &format!("frame {n} after the ramp"));
     }
 }
 
@@ -233,8 +233,8 @@ fn a_write_between_two_grid_points_is_aimed_at_the_next_one() {
     // The block starts at frame 40; the next grid point is frame 48. Frames 40..48 keep the old gain.
     let heard = moved_at_block(1, 40, -20.0, 4);
     assert!(heard[..48].iter().all(|&x| x == 1.0));
-    near(heard[48], 1.0 - 0.9 / 16.0, 1e-12, "first ramp frame");
-    near(heard[63], 0.1, 1e-12, "last ramp frame");
+    assert_near(heard[48], 1.0 - 0.9 / 16.0, 1e-12, "first ramp frame");
+    assert_near(heard[63], 0.1, 1e-12, "last ramp frame");
 }
 
 #[test]
@@ -246,9 +246,9 @@ fn a_control_input_of_plus_20_db_multiplies_the_gain_by_ten() {
         &script(4, 64, Source::Constant(0.5), Source::Constant(20.0)),
     );
     // The cell is at -20 dB and the first aim is at 0 dB: the ramp is 16 frames from 0.1 to 1.
-    near(heard[0], 0.5 * (0.1 + 0.9 / 16.0), 1e-12, "first frame");
+    assert_near(heard[0], 0.5 * (0.1 + 0.9 / 16.0), 1e-12, "first frame");
     for (n, &x) in heard.iter().enumerate().skip(16) {
-        near(x, 0.5, 1e-12, &format!("frame {n}"));
+        assert_near(x, 0.5, 1e-12, &format!("frame {n}"));
     }
 }
 
@@ -268,9 +268,9 @@ fn a_control_input_is_read_at_the_frames_that_are_multiples_of_16() {
     );
     for i in 0..16 {
         let want = 1.0 + (high - 1.0) * (i + 1) as f64 / 16.0;
-        near(heard[32 + i], want, 1e-12, &format!("ramp frame {i}"));
+        assert_near(heard[32 + i], want, 1e-12, &format!("ramp frame {i}"));
     }
-    near(heard[48], high, 1e-12, "frame 48");
+    assert_near(heard[48], high, 1e-12, "frame 48");
 }
 
 #[test]

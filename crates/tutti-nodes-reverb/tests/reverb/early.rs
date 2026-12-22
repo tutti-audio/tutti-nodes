@@ -1,7 +1,7 @@
 //! The early reflections: each tap at its stated frame and gain, the width of the output, the input
 //! mean, the checks every node passes and idle.
 
-use crate::support::{BLOCK, channel, near, played};
+use crate::support::{BLOCK, assert_near, channel, played};
 use tutti_buffers::{ChannelIndex, ChannelMap, Float, MaxBlock};
 use tutti_dsp_reverb::Tap;
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
@@ -77,16 +77,16 @@ fn the_reflections_are_not_latency() {
 #[test]
 fn an_impulse_comes_out_at_each_tap_with_its_gain_and_nowhere_else() {
     let out = response(ChannelMap::MONO, Source::Impulse(0), 8);
-    near(out[0][100], 0.5, 1e-15, "the tap at 100");
-    near(out[1][300], 0.75, 1e-15, "the tap at 300");
+    assert_near(out[0][100], 0.5, 1e-15, "the tap at 100");
+    assert_near(out[1][300], 0.75, 1e-15, "the tap at 300");
     // A delay of 250.25 puts `g (1 - 0.25)` at 250 and `g 0.25` at 251.
-    near(
+    assert_near(
         out[0][250],
         -0.25 * 0.75,
         1e-15,
         "the tap at 250.25, whole part",
     );
-    near(
+    assert_near(
         out[0][251],
         -0.25 * 0.25,
         1e-15,
@@ -100,8 +100,8 @@ fn an_impulse_comes_out_at_each_tap_with_its_gain_and_nowhere_else() {
 fn the_input_is_the_mean_of_its_channels() {
     // An impulse on the right channel of a stereo input only, comes out at half its gain.
     let out = response(ChannelMap::STEREO, Source::ImpulseOn(1, 0), 8);
-    near(out[0][100], 0.25, 1e-15, "the tap at 100");
-    near(out[1][300], 0.375, 1e-15, "the tap at 300");
+    assert_near(out[0][100], 0.25, 1e-15, "the tap at 100");
+    assert_near(out[1][300], 0.375, 1e-15, "the tap at 300");
 }
 
 #[test]
@@ -109,7 +109,7 @@ fn a_tap_at_a_delay_of_zero_is_the_direct_sound() {
     let node = EarlyReflections::<f64>::new(ChannelMap::MONO, &[tap(0.0, 0.5, 0)]).unwrap();
     let steps = vec![Step::new(BLOCK, Source::Impulse(5), Source::Silence); 2];
     let out = played(Instance::new(node), SHAPE, &steps);
-    near(out[5], 0.5, 1e-15, "the direct tap");
+    assert_near(out[5], 0.5, 1e-15, "the direct tap");
 }
 
 #[test]

@@ -2,7 +2,8 @@
 //! control input and idle.
 
 use crate::support::{
-    bits, channel, checks_at_every_block, every_check, idle_script, near, played, rendered, script,
+    assert_near, bits, channel, checks_at_every_block, every_check, idle_script, played, rendered,
+    script,
 };
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_node::{Node, RenderConfig};
@@ -104,18 +105,18 @@ fn feeds(law: PanLaw, position: f64) -> (f64, f64) {
 #[test]
 fn the_centre_is_half_each_under_the_linear_law_which_is_6_db_down() {
     let (left, right) = feeds(PanLaw::Linear, 0.0);
-    near(left, 0.5, 1e-15, "left");
-    near(right, 0.5, 1e-15, "right");
-    near(20.0 * left.log10(), -6.02, 0.01, "decibels");
+    assert_near(left, 0.5, 1e-15, "left");
+    assert_near(right, 0.5, 1e-15, "right");
+    assert_near(20.0 * left.log10(), -6.02, 0.01, "decibels");
 }
 
 #[test]
 fn the_centre_is_one_over_root_two_each_under_the_constant_power_laws_which_is_3_db_down() {
     for law in [PanLaw::SquareRoot, PanLaw::Sine] {
         let (left, right) = feeds(law, 0.0);
-        near(left, std::f64::consts::FRAC_1_SQRT_2, 1e-15, "left");
-        near(right, std::f64::consts::FRAC_1_SQRT_2, 1e-15, "right");
-        near(20.0 * left.log10(), -3.01, 0.01, "decibels");
+        assert_near(left, std::f64::consts::FRAC_1_SQRT_2, 1e-15, "left");
+        assert_near(right, std::f64::consts::FRAC_1_SQRT_2, 1e-15, "right");
+        assert_near(20.0 * left.log10(), -3.01, 0.01, "decibels");
     }
 }
 
@@ -123,9 +124,9 @@ fn the_centre_is_one_over_root_two_each_under_the_constant_power_laws_which_is_3
 fn the_centre_of_the_compromise_law_is_4_5_db_down() {
     // sqrt(cos(pi/4) / 2).
     let (left, right) = feeds(PanLaw::Compromise, 0.0);
-    near(left, 0.594_603_557_501_360_5, 1e-15, "left");
-    near(right, 0.594_603_557_501_360_5, 1e-15, "right");
-    near(20.0 * left.log10(), -4.5, 0.02, "decibels");
+    assert_near(left, 0.594_603_557_501_360_5, 1e-15, "left");
+    assert_near(right, 0.594_603_557_501_360_5, 1e-15, "right");
+    assert_near(20.0 * left.log10(), -4.5, 0.02, "decibels");
 }
 
 #[test]
@@ -142,8 +143,8 @@ fn a_position_of_a_half_has_the_gains_of_each_law() {
     ];
     for (law, left, right) in want {
         let (l, r) = feeds(law, 0.5);
-        near(l, left, 1e-15, &format!("{law:?} left"));
-        near(r, right, 1e-15, &format!("{law:?} right"));
+        assert_near(l, left, 1e-15, &format!("{law:?} left"));
+        assert_near(r, right, 1e-15, &format!("{law:?} right"));
     }
 }
 
@@ -151,10 +152,10 @@ fn a_position_of_a_half_has_the_gains_of_each_law() {
 fn the_gains_sum_to_one_under_the_linear_law_and_their_squares_under_the_power_laws() {
     for position in [-1.0, -0.75, -0.2, 0.0, 0.3, 0.9, 1.0] {
         let (l, r) = feeds(PanLaw::Linear, position);
-        near(l + r, 1.0, 1e-15, &format!("linear at {position}"));
+        assert_near(l + r, 1.0, 1e-15, &format!("linear at {position}"));
         for law in [PanLaw::SquareRoot, PanLaw::Sine] {
             let (l, r) = feeds(law, position);
-            near(l * l + r * r, 1.0, 1e-15, &format!("{law:?} at {position}"));
+            assert_near(l * l + r * r, 1.0, 1e-15, &format!("{law:?} at {position}"));
         }
     }
 }
@@ -202,13 +203,13 @@ fn a_new_position_is_reached_in_16_frames_in_a_straight_line_from_the_next_grid_
     assert!(right[..32].iter().all(|&x| x == 0.5));
     for i in 0..16 {
         let k = (i + 1) as f64 / 16.0;
-        near(
+        assert_near(
             left[32 + i],
             0.5 + 0.5 * k,
             1e-12,
             &format!("left ramp frame {i}"),
         );
-        near(
+        assert_near(
             right[32 + i],
             0.5 - 0.5 * k,
             1e-12,
@@ -225,8 +226,8 @@ fn a_write_between_two_grid_points_is_aimed_at_the_next_one() {
     // The block starts at frame 40; the next grid point is frame 48.
     let (left, _) = moved_at_block(1, 40, -1.0);
     assert!(left[..48].iter().all(|&x| x == 0.5));
-    near(left[48], 0.5 + 0.5 / 16.0, 1e-12, "first ramp frame");
-    near(left[63], 1.0, 1e-12, "last ramp frame");
+    assert_near(left[48], 0.5 + 0.5 / 16.0, 1e-12, "first ramp frame");
+    assert_near(left[63], 1.0, 1e-12, "last ramp frame");
 }
 
 #[test]
@@ -238,8 +239,8 @@ fn a_control_input_of_a_half_moves_the_position_by_a_half() {
         &script(4, 64, Source::Constant(1.0), Source::Constant(0.5)),
     );
     let (left, right) = (channel(&out, 64, 2, 0), channel(&out, 64, 2, 1));
-    near(left[200], 0.25, 1e-12, "left");
-    near(right[200], 0.75, 1e-12, "right");
+    assert_near(left[200], 0.25, 1e-12, "left");
+    assert_near(right[200], 0.75, 1e-12, "right");
 }
 
 #[test]

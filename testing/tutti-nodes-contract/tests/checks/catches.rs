@@ -195,7 +195,7 @@ fn a_write_that_does_not_give_the_stated_figure_is_caught() {
         SHAPE,
         RenderConfig::default(),
         script,
-        |_, _, frame| 0.25 * script.signal.at(0, 0, frame),
+        |_, _, frame| 0.25 * script.signal.sample_at(0, 0, frame),
         0.0,
     );
 }

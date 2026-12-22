@@ -2,7 +2,8 @@
 //! feedback's impulse response, the controls and their ranges, and the checks every node passes.
 
 use crate::support::{
-    RATE, amplitude, channel, near, played, played_at, played_unwired, same_after, script,
+    RATE, amplitude, assert_near, assert_same_after, channel, played, played_unwired,
+    played_with_config, script,
 };
 use core::num::NonZeroUsize;
 use std::f64::consts::{PI, TAU};
@@ -69,7 +70,7 @@ fn the_break_frequency_is_the_range_at_the_crest_and_the_trough_of_the_sweep() {
             SHAPE,
             &script(12, 400, Source::Impulse(frame), Source::Silence),
         );
-        near(
+        assert_near(
             out[frame as usize],
             coefficient(hz, RATE),
             1e-9,
@@ -86,7 +87,7 @@ fn a_depth_of_zero_parks_the_break_frequency_at_the_bottom_of_the_range() {
         SHAPE,
         &script(12, 400, Source::Impulse(600), Source::Silence),
     );
-    near(out[600], coefficient(200.0, RATE), 1e-9, "the coefficient");
+    assert_near(out[600], coefficient(200.0, RATE), 1e-9, "the coefficient");
 }
 
 /// The amplitude of the sum of a sine of `hz` and the output of a phaser of `count` stages parked
@@ -125,7 +126,7 @@ fn a_chain_of_four_stages_parked_at_1_khz_has_notches_at_the_frequencies_of_its_
         );
     }
     // At the break frequency the four quarter turns are one whole turn, and the sum is 1 + 1.
-    near(
+    assert_near(
         sum_at(4, 1_000.0, 1_000.0),
         2.0,
         1e-3,
@@ -136,7 +137,7 @@ fn a_chain_of_four_stages_parked_at_1_khz_has_notches_at_the_frequencies_of_its_
 #[test]
 fn a_chain_of_two_stages_has_its_one_notch_at_the_break_frequency() {
     assert!(sum_at(2, 1_500.0, 1_500.0) < 1e-3);
-    near(sum_at(2, 1_500.0, 100.0), 2.0, 5e-2, "the sum near DC");
+    assert_near(sum_at(2, 1_500.0, 100.0), 2.0, 5e-2, "the sum near DC");
 }
 
 #[test]
@@ -159,7 +160,7 @@ fn the_feedback_makes_the_impulse_response_of_the_chain_over_its_loop() {
         want[n] = b - c * (1.0 - f) * y1 + f * y2;
     }
     for (n, (got, want)) in out.iter().zip(want).enumerate() {
-        near(*got, want, 1e-12, &format!("frame {n}"));
+        assert_near(*got, want, 1e-12, &format!("frame {n}"));
     }
 }
 
@@ -177,13 +178,13 @@ fn the_second_channel_of_a_quarter_cycle_spread_is_a_quarter_cycle_ahead() {
         SHAPE,
         &script(1, 400, Source::Impulse(0), Source::Silence),
     );
-    near(
+    assert_near(
         channel(&out, 400, 2, 0)[0],
         coefficient(2_100.0, RATE),
         1e-9,
         "channel 0",
     );
-    near(
+    assert_near(
         channel(&out, 400, 2, 1)[0],
         coefficient(4_000.0, RATE),
         1e-9,
@@ -201,13 +202,13 @@ fn a_range_above_the_ceiling_of_the_rate_is_kept_at_90_percent_of_nyquist() {
         MaxBlock::new(Samples::new(512)).unwrap(),
         RenderMode::Realtime,
     );
-    let out = played_at(
+    let out = played_with_config(
         Instance::new(node),
         SHAPE,
         config,
         &script(2, 100, Source::Impulse(100), Source::Silence),
     );
-    near(
+    assert_near(
         out[100],
         coefficient(3_600.0, 8_000.0),
         1e-9,
@@ -238,7 +239,7 @@ fn each_control_input_gives_the_output_of_the_cell_at_the_moved_value() {
     for (name, input, offset, [rate, depth, feedback]) in cases {
         let by_input = modulated(2.5, 0.25, 0.2, &[(input, offset)]);
         let by_cell = modulated(rate, depth, feedback, &[]);
-        same_after(&by_input, &by_cell, 4_000, 1e-9, name);
+        assert_same_after(&by_input, &by_cell, 4_000, 1e-9, name);
     }
 }
 
@@ -246,7 +247,7 @@ fn each_control_input_gives_the_output_of_the_cell_at_the_moved_value() {
 fn a_depth_and_a_feedback_past_their_largest_read_as_the_largest() {
     let deep = modulated(2.5, 0.5, 0.5, &[(1, Source::Constant(3.0))]);
     let full = modulated(2.5, 1.0, 0.5, &[]);
-    same_after(&deep, &full, 4_000, 1e-9, "depth");
+    assert_same_after(&deep, &full, 4_000, 1e-9, "depth");
     // From a cell at the largest feedback an input that asks for more changes nothing, bit for bit.
     let loud = modulated(2.5, 0.5, 0.99, &[(2, Source::Constant(3.0))]);
     let largest = modulated(2.5, 0.5, 0.99, &[]);
@@ -288,7 +289,7 @@ fn a_depth_written_to_the_cell_moves_the_sweep_from_the_next_block() {
         SHAPE,
         &script(40, 64, Source::Impulse(600), Source::Silence),
     );
-    near(
+    assert_near(
         out[600],
         coefficient(4_000.0, RATE),
         1e-9,
@@ -319,7 +320,7 @@ fn the_phaser_is_aimed_at_the_frames_that_are_multiples_of_16_at_the_value_of_th
         feedback: Feedback::new(0.5).unwrap(),
     };
     let mut bare = Design::<f64>::new(&layout, &controls);
-    let input: Vec<f64> = (0..128).map(|n| signal.at(0, 0, n)).collect();
+    let input: Vec<f64> = (0..128).map(|n| signal.sample_at(0, 0, n)).collect();
     let mut want = vec![0.0; 128];
     for (range, hz) in [(0..48, 5.0), (48..128, 10.0)] {
         bare.retarget(&DesignControls {

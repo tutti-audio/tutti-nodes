@@ -8,7 +8,7 @@ use tutti_nodes_contract::{
     non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
     render, render_honouring_idle, silent_control_equals_cell, writes_every_output_sample,
 };
-pub(crate) use tutti_nodes_contract::{bits, near};
+pub(crate) use tutti_nodes_contract::{assert_near, bits};
 
 /// The frames of the blocks of the idle scripts.
 pub(crate) const BLOCK: usize = 64;
@@ -203,7 +203,7 @@ pub(crate) fn input_is_the_moved_cell(
         &with_input(script, control, Source::Constant(offset)),
     );
     let moved = last(moved, script);
-    near(
+    assert_near(
         driven,
         moved,
         1e-9 * moved.abs(),

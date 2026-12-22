@@ -2,8 +2,8 @@
 //! the controls and their ranges, the checks every node passes and idle.
 
 use crate::support::{
-    BLOCK, RATE, assert_reports_at_the_tail, blocks_after_rest, channel, config_at, first_nonzero,
-    impulse_response, near, played, played_with_a_write_in_a_skip, schroeder_t60,
+    BLOCK, RATE, assert_near, assert_reports_at_the_tail, blocks_after_rest, channel, config_at,
+    first_nonzero, impulse_response, played, played_with_a_write_in_a_skip, schroeder_t60,
 };
 use tutti_buffers::ChannelCount;
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
@@ -91,7 +91,7 @@ fn echo_k_has_the_loop_gain_of_a_trip_to_the_k() {
     let gain = 10f64.powf(-3.0 * trip as f64 / (decay * RATE));
     let out = response(spring::<f64>(decay, 0.0).0, 5 * trip);
     for k in 0..4 {
-        near(
+        assert_near(
             out[(k + 1) * trip],
             gain.powi(k as i32),
             1e-9,
@@ -120,7 +120,7 @@ fn the_wet_level_scales_the_first_echo_by_its_decibels() {
         let (node, controls) = spring::<f64>(2.0, 0.0);
         controls.wet.store(Db::new(db));
         let out = response(node, 3_000);
-        near(
+        assert_near(
             out[LOOP + CHIRP],
             10f64.powf(db / 20.0),
             1e-9,
@@ -141,7 +141,7 @@ fn with_no_dispersion_the_energy_falls_60_db_in_the_decay_to_within_a_trip() {
     let trip = (LOOP + CHIRP) as f64 / RATE;
     for decay in [0.5, 1.0, 2.0] {
         let out = response(spring::<f64>(decay, 0.0).0, (4.0 * decay * RATE) as usize);
-        near(schroeder_t60(&out), decay, trip, &format!("{decay} s"));
+        assert_near(schroeder_t60(&out), decay, trip, &format!("{decay} s"));
     }
 }
 
@@ -175,7 +175,7 @@ fn a_decay_input_adds_seconds_to_the_cell() {
     }
     let out = played(Instance::new(node), SHAPE, &script);
     let trip = (LOOP + CHIRP) as f64 / RATE;
-    near(
+    assert_near(
         schroeder_t60(&out),
         1.0,
         trip + 0.02,
@@ -230,7 +230,7 @@ fn a_pre_delay_longer_than_the_springs_tail_is_not_cut_off_by_the_report() {
     // spring's tail alone would come before the impulse had left the pre-delay and clear it. The
     // first echo of the spring is `1`, at the pre-delay and the loop and the stages.
     let peak = loudest_after_the_pre_delay(0.4, 0.4);
-    near(peak, 1.0, 1e-9, "the first echo");
+    assert_near(peak, 1.0, 1e-9, "the first echo");
 }
 
 #[test]
@@ -477,7 +477,7 @@ fn a_decay_written_while_the_spring_is_skipped_is_heard_in_full_from_the_first_c
     let out = played_with_a_write_in_a_skip(make, SHAPE, &steps, 3_400);
     let at = 64 * 3_501 + 2 * (LOOP + CHIRP);
     let gain = 10f64.powf(-3.0 * (LOOP + CHIRP) as f64 / (2.0 * RATE));
-    near(out[at], gain, 1e-9, "the second echo of the second impulse");
+    assert_near(out[at], gain, 1e-9, "the second echo of the second impulse");
 }
 
 #[test]

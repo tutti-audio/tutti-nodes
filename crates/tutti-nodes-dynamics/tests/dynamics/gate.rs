@@ -2,9 +2,9 @@
 //! inputs and idle.
 
 use crate::support::{
-    BLOCK, a_write_as_the_tail_runs_out_is_ramped, acts_from, amplitude, bits, blocks, db,
-    driven_between_silences, driven_is_the_same_at_every_cut, every_check, honest, idle_of,
-    idle_script, input_is_the_moved_cell, near, played, played_unwired, skipping_equals_running,
+    BLOCK, a_write_as_the_tail_runs_out_is_ramped, acts_from, amplitude, assert_near, bits, blocks,
+    db, driven_between_silences, driven_is_the_same_at_every_cut, every_check, honest, idle_of,
+    idle_script, input_is_the_moved_cell, played, played_unwired, skipping_equals_running,
     sound_between_silences, widths_agree, zero_and_nan_inputs_move_nothing,
 };
 use tutti_buffers::{ChannelMap, Float};
@@ -149,14 +149,14 @@ fn a_key_under_the_threshold_closes_the_gate_to_its_range() {
     // -30 dB.
     let step = Step::new(480, Source::Constant(0.001), Source::Silence);
     let got = at_rest(gate::<f64>(Key::Own).0, OWN, step);
-    near(got, 0.001 * amplitude(-30.0), 1e-12, "the closed gate");
+    assert_near(got, 0.001 * amplitude(-30.0), 1e-12, "the closed gate");
 }
 
 #[test]
 fn a_key_over_the_threshold_opens_the_gate_to_unity() {
     let step = Step::new(480, Source::Constant(0.1), Source::Silence);
     let got = at_rest(gate::<f64>(Key::Own).0, OWN, step);
-    near(got, 0.1, 1e-12, "the open gate");
+    assert_near(got, 0.1, 1e-12, "the open gate");
 }
 
 #[test]
@@ -172,13 +172,13 @@ fn the_gate_stays_open_for_the_hold_after_the_key_falls() {
     script.extend(blocks(2, closed));
     let out = played_unwired(gate::<f64>(Key::SideChain).0, SIDE_CHAIN, &script);
     let fall = 12 * 480;
-    near(out[fall - 1], 1.0, 1e-12, "the last frame of the key");
-    near(out[fall + 479], 1.0, 1e-12, "the last frame of the hold");
+    assert_near(out[fall - 1], 1.0, 1e-12, "the last frame of the key");
+    assert_near(out[fall + 479], 1.0, 1e-12, "the last frame of the hold");
     assert!(out[fall + 480] < 1.0 - 1e-4, "{}", out[fall + 480]);
     // 480 frames of release at 240 frames of time constant: the open fraction is 1/e of what it was
     // after 240 frames.
     let open_fraction = |n: usize| (out[n] - amplitude(-30.0)) / (1.0 - amplitude(-30.0));
-    near(
+    assert_near(
         open_fraction(fall + 480 + 239),
         (-1.0f64).exp(),
         1e-3,
@@ -193,7 +193,7 @@ fn the_expander_turns_a_level_under_the_threshold_down_by_ratio_less_one_per_db(
     let step = Step::new(480, Source::Constant(level), Source::Silence);
     let got = at_rest(expander::<f64>(Key::Own), EXPANDER, step);
     let cut = (2.0 - 1.0) * (-40.0 - db(level));
-    near(
+    assert_near(
         got,
         level * amplitude(-cut),
         1e-12,
@@ -208,7 +208,7 @@ fn the_expander_stops_at_its_range() {
     let level = amplitude(-75.0);
     let step = Step::new(480, Source::Constant(level), Source::Silence);
     let got = at_rest(expander::<f64>(Key::Own), EXPANDER, step);
-    near(
+    assert_near(
         got,
         level * amplitude(-30.0),
         1e-12,
@@ -220,7 +220,7 @@ fn the_expander_stops_at_its_range() {
 fn a_loud_key_opens_a_quiet_signal_and_a_silent_key_closes_a_loud_one() {
     let loud_key = Step::new(480, Source::Constant(0.001), Source::Silence)
         .with_signal(1, Source::Constant(0.5));
-    near(
+    assert_near(
         at_rest(gate::<f64>(Key::SideChain).0, SIDE_CHAIN, loud_key),
         0.001,
         1e-12,
@@ -228,7 +228,7 @@ fn a_loud_key_opens_a_quiet_signal_and_a_silent_key_closes_a_loud_one() {
     );
     let silent_key =
         Step::new(480, Source::Constant(0.5), Source::Silence).with_signal(1, Source::Silence);
-    near(
+    assert_near(
         at_rest(gate::<f64>(Key::SideChain).0, SIDE_CHAIN, silent_key),
         0.5 * amplitude(-30.0),
         1e-12,
@@ -258,7 +258,7 @@ fn a_threshold_input_of_plus_forty_db_is_a_threshold_of_zero_db() {
     let step = Step::new(480, Source::Constant(0.1), Source::Silence)
         .with_control(0, Source::Constant(40.0));
     let got = at_rest(gate::<f64>(Key::Own).0, OWN, step);
-    near(got, 0.1 * amplitude(-30.0), 1e-12, "the threshold at 0 dB");
+    assert_near(got, 0.1 * amplitude(-30.0), 1e-12, "the threshold at 0 dB");
 }
 
 #[test]
@@ -266,7 +266,7 @@ fn a_range_input_of_minus_ten_db_closes_the_gate_ten_db_deeper() {
     let step = Step::new(480, Source::Constant(0.001), Source::Silence)
         .with_control(4, Source::Constant(-10.0));
     let got = at_rest(gate::<f64>(Key::Own).0, OWN, step);
-    near(got, 0.001 * amplitude(-40.0), 1e-12, "the range at -40 dB");
+    assert_near(got, 0.001 * amplitude(-40.0), 1e-12, "the range at -40 dB");
 }
 
 #[test]
@@ -274,7 +274,7 @@ fn a_range_past_zero_reads_as_zero() {
     let step = Step::new(480, Source::Constant(0.001), Source::Silence)
         .with_control(4, Source::Constant(100.0));
     let got = at_rest(gate::<f64>(Key::Own).0, OWN, step);
-    near(got, 0.001, 1e-12, "the range at 0 dB");
+    assert_near(got, 0.001, 1e-12, "the range at 0 dB");
 }
 
 #[test]
@@ -289,7 +289,7 @@ fn a_hold_input_of_plus_ten_ms_doubles_the_hold() {
     script.extend(blocks(3, closed));
     let out = played(gate::<f64>(Key::SideChain).0, SIDE_CHAIN, &script);
     let fall = 12 * 480;
-    near(
+    assert_near(
         out[fall + 959],
         1.0,
         1e-12,
@@ -305,7 +305,7 @@ fn a_ratio_input_moves_the_expander_ratio_in_octaves() {
     let step = Step::new(480, Source::Constant(level), Source::Silence)
         .with_control(1, Source::Constant(1.5f64.log2()));
     let got = at_rest(expander::<f64>(Key::Own), EXPANDER, step);
-    near(got, level * amplitude(-20.0), 1e-12, "the ratio at 3");
+    assert_near(got, level * amplitude(-20.0), 1e-12, "the ratio at 3");
 }
 
 #[test]
@@ -345,7 +345,7 @@ fn a_threshold_input_is_read_at_every_frame() {
     controls.threshold.store(Db::new(-20.5));
     let out = played(node, OWN, &blocks(8, step));
     // The hold of 10 ms, 480 frames, keeps it open until frame 1201 + 480.
-    near(out[1_200 + 480], 0.1, 1e-9, "the last frame of the hold");
+    assert_near(out[1_200 + 480], 0.1, 1e-9, "the last frame of the hold");
     assert!(out[1_201 + 480] < 0.1 - 1e-6, "{}", out[1_201 + 480]);
 }
 

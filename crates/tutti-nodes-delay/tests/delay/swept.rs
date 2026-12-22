@@ -3,7 +3,8 @@
 //! oracle of the grid and of the exact rest.
 
 use crate::support::{
-    RATE, channel, loudest, near, played, played_unwired, same_after, same_bits, script, seconds,
+    RATE, assert_near, assert_same_after, assert_same_bits, channel, loudest, played,
+    played_unwired, script, seconds,
 };
 use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, MaxBlock, Planes, PlanesMut};
 use tutti_dsp_delay_line::{DelayTime, InterpolationMode};
@@ -86,13 +87,13 @@ fn a_swept_delay_reads_at_the_centre_plus_the_depth_times_the_sine_of_the_frame(
             12,
         )
     };
-    near(
+    assert_near(
         at(600 - 28)[600],
         1.0,
         1e-9,
         "the impulse at the crest of the sweep",
     );
-    near(
+    assert_near(
         at(1_800 - 12)[1_800],
         1.0,
         1e-9,
@@ -111,7 +112,7 @@ fn the_second_channel_of_a_quarter_cycle_spread_is_a_quarter_cycle_ahead() {
         SHAPE,
         &script(12, 400, Source::Impulse(1_200 - 12), Source::Silence),
     );
-    near(
+    assert_near(
         channel(&out, 400, 2, 1)[1_200],
         1.0,
         1e-9,
@@ -123,7 +124,7 @@ fn the_second_channel_of_a_quarter_cycle_spread_is_a_quarter_cycle_ahead() {
 fn echo_k_of_a_swept_delay_has_amplitude_feedback_to_the_k() {
     let out = mono(sweep(100.0, 0.0, 1.0, 0.5), Source::Impulse(0), 64, 16);
     for k in 0..8 {
-        near(
+        assert_near(
             out[(k + 1) * 100],
             0.5f64.powi(k as i32),
             1e-9,
@@ -216,7 +217,7 @@ fn each_control_input_gives_the_output_of_the_cell_at_the_moved_value() {
     for (name, input, offset, moved) in cases {
         let by_input = modulated(base, &[(input, offset)]);
         let by_cell = modulated(moved, &[]);
-        same_after(&by_input, &by_cell, 8_000, 1e-9, name);
+        assert_same_after(&by_input, &by_cell, 8_000, 1e-9, name);
     }
 }
 
@@ -253,7 +254,7 @@ fn a_centre_written_to_the_cell_moves_the_delay_from_the_next_block() {
         SHAPE,
         &script(96, 64, Source::Impulse(5_000), Source::Silence),
     );
-    near(out[5_200], 1.0, 1e-9, "the impulse at the written centre");
+    assert_near(out[5_200], 1.0, 1e-9, "the impulse at the written centre");
 }
 
 #[test]
@@ -269,7 +270,7 @@ fn a_cell_written_inside_a_stretch_is_aimed_at_the_next_grid_point() {
     let got = played(instance, SHAPE, &[Step::new(128, signal, Source::Silence)]);
 
     let mut bare = bare_swept(&base);
-    let input: Vec<f64> = (0..128).map(|n| signal.at(0, 0, n)).collect();
+    let input: Vec<f64> = (0..128).map(|n| signal.sample_at(0, 0, n)).collect();
     let mut want = vec![0.0; 128];
     for (range, depth) in [(0..48, 0.0), (48..128, 0.01)] {
         bare.retarget(&Sweep {
@@ -300,13 +301,13 @@ const SLOW: f64 = 0.001;
 /// The frames from `from` of `out` are [`SLOW`] read at `delay(n)` frames before frame `n`.
 fn reads_at(out: &[f64], from: usize, delay: impl Fn(usize) -> f64) {
     for (n, &y) in out.iter().enumerate().skip(from) {
-        near(y, delayed_sine(n, delay(n)), 1e-6, &format!("frame {n}"));
+        assert_near(y, delayed_sine(n, delay(n)), 1e-6, &format!("frame {n}"));
     }
 }
 
 /// What the control input `input` reads at frame `n` of a script.
 fn wire(source: Source, input: usize, n: usize) -> f64 {
-    source.at(SHAPE.signals + input, 0, n as u64)
+    source.sample_at(SHAPE.signals + input, 0, n as u64)
 }
 
 #[test]
@@ -368,14 +369,14 @@ fn a_feedback_input_is_taken_at_the_frame_it_moves() {
         played_unwired(node, SHAPE, &[step])
     };
     // A step is 1, which the feedback takes as its greatest, 0.99.
-    near(
+    assert_near(
         echo(100)[200],
         0.99,
         1e-9,
         "a step at the frame of the push",
     );
-    near(echo(101)[200], 0.0, 1e-12, "a step a frame after it");
-    near(echo(101)[100], 1.0, 1e-9, "the first echo");
+    assert_near(echo(101)[200], 0.0, 1e-12, "a step a frame after it");
+    assert_near(echo(101)[100], 1.0, 1e-9, "the first echo");
 }
 
 #[test]
@@ -407,7 +408,7 @@ fn audio_rate_inputs_give_the_same_bits_in_blocks_of_1_17_64_and_512_frames() {
     };
     let whole = play(512);
     for block in [1, 17, 64] {
-        same_bits(&play(block), &whole, &format!("blocks of {block} frames"));
+        assert_same_bits(&play(block), &whole, &format!("blocks of {block} frames"));
     }
 }
 
@@ -684,7 +685,7 @@ fn a_delay_between_two_frames_is_read_with_a_cubic_hermite_spline() {
         (21, 9.0 / 16.0),
         (22, -1.0 / 16.0),
     ] {
-        near(out[n], want, 1e-9, &format!("frame {n}"));
+        assert_near(out[n], want, 1e-9, &format!("frame {n}"));
     }
 }
 

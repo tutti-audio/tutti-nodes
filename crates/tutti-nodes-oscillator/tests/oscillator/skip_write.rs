@@ -76,7 +76,7 @@ fn oscillator_writes(controls: OscillatorControls) -> Vec<CellWrite> {
     } = controls;
     vec![
         put("frequency", frequency, Hz::new(1_500.0)),
-        put("amplitude", amplitude, full()).that_sounds(),
+        put("amplitude", amplitude, full()).with_sound(),
     ]
 }
 
@@ -133,7 +133,7 @@ fn a_wavetable_oscillator_wakes_for_each_of_its_cells() {
         } = controls;
         vec![
             put("frequency", frequency, Hz::new(1_500.0)),
-            put("amplitude", amplitude, full()).that_sounds(),
+            put("amplitude", amplitude, full()).with_sound(),
             put("position", position, Normalized::clamped(1.0)),
         ]
     }
@@ -163,7 +163,7 @@ fn a_noise_wakes_for_its_cell() {
         1,
         || Noise::<f64>::new(NoiseColour::Pink, 7, Amplitude::new(0.0).unwrap()),
         |controls| controls.amplitude.store(full()),
-        |NoiseControls { amplitude }| vec![put("amplitude", amplitude, full()).that_sounds()],
+        |NoiseControls { amplitude }| vec![put("amplitude", amplitude, full()).with_sound()],
     );
 }
 
@@ -179,6 +179,6 @@ fn a_chaos_wakes_for_its_cell() {
             .unwrap()
         },
         |controls: ChaosControls| controls.amplitude.store(full()),
-        |ChaosControls { amplitude }| vec![put("amplitude", amplitude, full()).that_sounds()],
+        |ChaosControls { amplitude }| vec![put("amplitude", amplitude, full()).with_sound()],
     );
 }

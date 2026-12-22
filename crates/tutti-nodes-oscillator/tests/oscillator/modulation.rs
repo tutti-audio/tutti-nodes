@@ -2,7 +2,7 @@
 
 use crate::support::{RATE, oscillator, play, play_plain};
 use tutti_nodes_contract::Source;
-use tutti_nodes_contract::near;
+use tutti_nodes_contract::assert_near;
 use tutti_nodes_oscillator::{MAX_AMPLITUDE, OscillatorWave};
 
 #[test]
@@ -25,14 +25,14 @@ fn a_frequency_input_of_minus_one_octave_halves_the_frequency_to_a_period_of_96_
     let (node, _) = oscillator::<f64>(OscillatorWave::Sine, 1_000.0, 1.0);
     let out = play(node, 4, 480, Source::Constant(-1.0), Source::Silence);
     for n in 0..480 {
-        near(
+        assert_near(
             out[n + 96],
             out[n],
             1e-12,
             &format!("frame {n} one period on"),
         );
     }
-    near(out[24], 1.0, 1e-12, "the peak, a quarter of 96 frames on");
+    assert_near(out[24], 1.0, 1e-12, "the peak, a quarter of 96 frames on");
 }
 
 #[test]
@@ -47,7 +47,7 @@ fn the_frequency_input_is_read_at_every_frame_and_the_phase_integrates_it() {
         } else {
             500.0 * 100.0 / RATE + 1_000.0 * (n - 100) as f64 / RATE
         };
-        near(
+        assert_near(
             *y,
             (std::f64::consts::TAU * cycles).sin(),
             1e-9,
@@ -60,14 +60,14 @@ fn the_frequency_input_is_read_at_every_frame_and_the_phase_integrates_it() {
 fn an_amplitude_input_of_plus_20_db_multiplies_the_amplitude_by_ten() {
     let (node, _) = oscillator::<f64>(OscillatorWave::Sine, 1_000.0, 0.5);
     let out = play(node, 1, 480, Source::Silence, Source::Constant(20.0));
-    near(out[12], 5.0, 1e-9, "the peak");
+    assert_near(out[12], 5.0, 1e-9, "the peak");
 }
 
 #[test]
 fn an_amplitude_input_of_minus_20_db_divides_the_amplitude_by_ten() {
     let (node, _) = oscillator::<f64>(OscillatorWave::Sine, 1_000.0, 0.5);
     let out = play(node, 1, 480, Source::Silence, Source::Constant(-20.0));
-    near(out[12], 0.05, 1e-12, "the peak");
+    assert_near(out[12], 0.05, 1e-12, "the peak");
 }
 
 #[test]
@@ -75,14 +75,14 @@ fn an_amplitude_input_is_read_at_every_frame() {
     // The input steps from 0 to +1 dB at frame 100. The sine peaks at frames 12 + 48k.
     let (node, _) = oscillator::<f64>(OscillatorWave::Sine, 1_000.0, 0.5);
     let out = play(node, 1, 480, Source::Silence, Source::Step(100));
-    near(
+    assert_near(
         out[60],
         0.5 * (std::f64::consts::TAU * 60.0 / 48.0).sin(),
         1e-9,
         "before the step",
     );
     let plus_one_db = 10.0_f64.powf(1.0 / 20.0);
-    near(out[108], 0.5 * plus_one_db, 1e-9, "after the step");
+    assert_near(out[108], 0.5 * plus_one_db, 1e-9, "after the step");
 }
 
 #[test]
@@ -113,7 +113,7 @@ fn an_amplitude_past_the_largest_reads_as_the_largest_and_stays_finite_at_f32() 
             play(node, 1, 256, Source::Silence, Source::Silence)
         };
         assert!(out.iter().all(|y| y.is_finite()), "unwired {unwired}");
-        near(
+        assert_near(
             out[12],
             MAX_AMPLITUDE,
             1.0,
@@ -159,10 +159,10 @@ fn a_write_to_the_frequency_cell_after_prepare_moves_the_pitch_from_the_next_blo
     let blocks = render(instance, SHAPE, RenderConfig::default(), &script);
     // 1 kHz repeats every 48 frames; 2 kHz every 24.
     for n in 0..48 {
-        near(blocks[0][n + 48], blocks[0][n], 1e-9, "1 kHz");
+        assert_near(blocks[0][n + 48], blocks[0][n], 1e-9, "1 kHz");
     }
     for n in 0..48 {
-        near(blocks[1][n + 24], blocks[1][n], 1e-9, "2 kHz");
+        assert_near(blocks[1][n + 24], blocks[1][n], 1e-9, "2 kHz");
     }
 }
 
@@ -171,5 +171,5 @@ fn an_amplitude_input_cannot_take_the_gain_past_the_largest() {
     // 1e5 at +40 dB is 1e7, past the largest amplitude of 1e6.
     let (node, _) = oscillator::<f32>(OscillatorWave::Sine, 1_000.0, 1.0e5);
     let out = play(node, 1, 256, Source::Silence, Source::Constant(40.0));
-    near(out[12], MAX_AMPLITUDE, 1.0, "the peak");
+    assert_near(out[12], MAX_AMPLITUDE, 1.0, "the peak");
 }

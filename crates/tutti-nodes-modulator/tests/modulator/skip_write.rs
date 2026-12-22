@@ -90,7 +90,7 @@ fn a_carrier_frequency_written_while_skipped_applies_from_the_writes_block() {
         script,
         |write, _, frame| {
             let cycles = (1_000.0 * write as f64 + 1_500.0 * (frame - write) as f64) / 48_000.0;
-            script.signal.at(0, 0, frame) * (TAU * cycles).sin()
+            script.signal.sample_at(0, 0, frame) * (TAU * cycles).sin()
         },
         1e-9,
     );
@@ -109,7 +109,7 @@ fn shifted_after(script: SkipWrite, write: usize) -> Vec<f64> {
     shifter.retarget(&aim(1_500.0));
     shifter.advance(Samples::new(resumed - write));
     let input: Vec<f64> = (0..script.after * script.block)
-        .map(|n| script.signal.at(0, 0, (resumed + n) as u64))
+        .map(|n| script.signal.sample_at(0, 0, (resumed + n) as u64))
         .collect();
     let mut output = vec![0.0; input.len()];
     let zeros = vec![0.0; input.len()];

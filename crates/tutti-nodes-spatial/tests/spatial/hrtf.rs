@@ -2,14 +2,15 @@
 //! directions, the control inputs and idle.
 
 use crate::support::{
-    bits, channel, checks_at_every_block, every_check, idle_script, near, played, rendered, script,
+    assert_near, bits, channel, checks_at_every_block, every_check, idle_script, played, rendered,
+    script,
 };
 use std::sync::Arc;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_fir::FftFloat;
 use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, f32_agrees_with_f64, idle_is_honest, same_bits,
+    Instance, Shape, Source, Step, assert_same_bits, f32_agrees_with_f64, idle_is_honest,
 };
 use tutti_nodes_spatial::{Hrtf, HrtfControls, HrtfMeasurement, HrtfSet};
 use tutti_units::{Azimuth, Direction, Elevation, SampleRate, Samples};
@@ -161,7 +162,7 @@ fn ears(azimuth: f64) -> (Vec<f64>, Vec<f64>) {
 
 fn assert_all_near(got: &[f64], want: &[f64], what: &str) {
     for (n, (g, w)) in got.iter().zip(want).enumerate() {
-        near(*g, *w, 1e-12, &format!("{what}, tap {n}"));
+        assert_near(*g, *w, 1e-12, &format!("{what}, tap {n}"));
     }
 }
 
@@ -315,10 +316,10 @@ fn a_response_longer_than_the_partition_sounds_the_same_bits_after_a_skip_as_aft
                     // Past the tail a convolver that runs the silence writes the rounding of its
                     // transforms where a cleared one writes zero.
                     for (&got, &want) in got.iter().zip(want) {
-                        near(got, want, 1e-15, &at(index));
+                        assert_near(got, want, 1e-15, &at(index));
                     }
                 } else {
-                    same_bits(got, want, &at(index));
+                    assert_same_bits(got, want, &at(index));
                 }
             }
         }

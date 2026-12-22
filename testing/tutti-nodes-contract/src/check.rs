@@ -56,7 +56,7 @@ fn through_rig<F: Float>(
     let mut rig = NodeRig::<F>::prepare(&mut instance.node, config)
         .expect("the node prepares for the config");
     rig.honour_idle(pass.honour_idle);
-    let wiring = Wiring::of(rig.declaration(), shape);
+    let wiring = Wiring::from_declaration(rig.declaration(), shape);
     let mut frame0 = first_frame;
     for (block, step) in script.iter().enumerate() {
         (instance.tweak)(block);
@@ -532,7 +532,7 @@ fn assert_heard(written: &[Vec<u64>], unwritten: &[Vec<u64>], bound: f64) {
 }
 
 /// The node called in every block, with no report honoured.
-const fn reference(script: SkipWrite) -> Pass {
+const fn reference_pass(script: SkipWrite) -> Pass {
     if script.marked_reference {
         Pass::FLAGGED
     } else {
@@ -592,7 +592,14 @@ fn called_from<F: Float>(
     script: SkipWrite,
     from: usize,
 ) -> Vec<Vec<u64>> {
-    let mut blocks = bits_of(instance, config, shape, &script.steps(), reference(script)).0;
+    let mut blocks = bits_of(
+        instance,
+        config,
+        shape,
+        &script.steps(),
+        reference_pass(script),
+    )
+    .0;
     blocks.split_off(from)
 }
 
@@ -707,7 +714,7 @@ impl CellWrite {
     /// The write starts a node sounding over silent inputs (a source's amplitude raised from zero),
     /// so it is not asked to be skipped again.
     #[must_use]
-    pub fn that_sounds(mut self) -> Self {
+    pub fn with_sound(mut self) -> Self {
         self.sounds = true;
         self
     }
@@ -724,7 +731,7 @@ impl CellWrite {
 ///
 /// Each write is made 1 and 2 blocks before the sound of `script`, and again 200 blocks before it,
 /// after which the node has to be skipped once more before the sound, unless the write
-/// [`sounds`](CellWrite::that_sounds): a node that keeps waking for a value it has read, or never
+/// [`sounds`](CellWrite::with_sound): a node that keeps waking for a value it has read, or never
 /// reads it, is never skipped again.
 ///
 /// # Panics

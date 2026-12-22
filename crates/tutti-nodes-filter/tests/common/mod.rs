@@ -10,7 +10,7 @@ use tutti_nodes_contract::{
 
 pub(crate) const RATE: f64 = 48_000.0;
 
-pub(crate) use tutti_nodes_contract::{amplitude, near};
+pub(crate) use tutti_nodes_contract::{amplitude, assert_near};
 
 /// The output of `node` over `script`, the planes of its outputs one after the other in each block,
 /// the blocks end to end.

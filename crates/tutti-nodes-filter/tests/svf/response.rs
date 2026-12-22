@@ -4,7 +4,7 @@
 use crate::support::{RATE, RESPONSES, SHAPE, filter, script};
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::{
-    Instance, Source, Step, amplitude, idle_is_honest, near, played, played_unwired,
+    Instance, Source, Step, amplitude, assert_near, idle_is_honest, played, played_unwired,
     render_honouring_idle,
 };
 use tutti_nodes_filter::Response;
@@ -37,7 +37,7 @@ fn every_response_written_to_a_running_filter_has_its_gain_at_the_cutoff() {
             SHAPE,
             &script(96, 480, Source::Sine(cycles), Source::Silence),
         );
-        near(
+        assert_near(
             amplitude(&out, cycles, 4_800),
             gain_at_cutoff(to),
             1e-6,
@@ -61,7 +61,7 @@ fn a_response_written_inside_a_stretch_changes_the_output_from_the_next_grid_poi
         .position(|(a, b)| a.to_bits() != b.to_bits())
         .unwrap();
     assert!((112..128).contains(&first), "first difference at {first}");
-    near(amplitude(&before, cycles, 4_800), 1.0, 0.02, "the low-pass");
+    assert_near(amplitude(&before, cycles, 4_800), 1.0, 0.02, "the low-pass");
     assert!(amplitude(&after, cycles, 4_800) < 0.02);
 }
 

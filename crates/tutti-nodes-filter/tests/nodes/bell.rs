@@ -3,7 +3,7 @@
 //! and 1 far from it.
 
 use crate::common::{
-    Checks, at_rest, every_check_at_both_widths, gain_at, idle_reports_are_honest, near,
+    Checks, assert_near, at_rest, every_check_at_both_widths, gain_at, idle_reports_are_honest,
     widths_agree,
 };
 use tutti_buffers::{ChannelMap, Float};
@@ -98,7 +98,7 @@ fn f32_and_f64_agree_to_a_few_units_in_the_last_place() {
 #[test]
 fn a_bell_has_its_gain_at_the_centre_and_gain_one_at_dc() {
     for gain in [-12.0, 6.0, 12.0] {
-        near(
+        assert_near(
             gain_at(
                 bell::<f64>(ChannelMap::MONO, 1_000.0, gain).0,
                 SHAPE,
@@ -109,7 +109,7 @@ fn a_bell_has_its_gain_at_the_centre_and_gain_one_at_dc() {
             1e-6,
             &format!("gain at the centre at {gain} dB"),
         );
-        near(
+        assert_near(
             at_rest(bell::<f64>(ChannelMap::MONO, 1_000.0, gain).0, SHAPE),
             1.0,
             1e-6,
@@ -121,7 +121,7 @@ fn a_bell_has_its_gain_at_the_centre_and_gain_one_at_dc() {
 #[test]
 fn a_bell_near_nyquist_keeps_its_gain_at_the_centre() {
     // 16 kHz at a rate of 48 kHz, where the cookbook bell is squeezed.
-    near(
+    assert_near(
         gain_at(
             bell::<f64>(ChannelMap::MONO, 16_000.0, 12.0).0,
             SHAPE,
@@ -136,7 +136,7 @@ fn a_bell_near_nyquist_keeps_its_gain_at_the_centre() {
 
 #[test]
 fn a_gain_of_zero_decibels_is_the_identity() {
-    near(
+    assert_near(
         gain_at(
             bell::<f64>(ChannelMap::MONO, 1_000.0, 0.0).0,
             SHAPE,
@@ -151,7 +151,7 @@ fn a_gain_of_zero_decibels_is_the_identity() {
 
 #[test]
 fn a_gain_control_input_adds_its_decibels_to_the_cell() {
-    near(
+    assert_near(
         gain_at(
             bell::<f64>(ChannelMap::MONO, 1_000.0, 6.0).0,
             SHAPE,
@@ -166,7 +166,7 @@ fn a_gain_control_input_adds_its_decibels_to_the_cell() {
 
 #[test]
 fn a_centre_control_input_of_one_octave_puts_the_bell_at_twice_the_centre() {
-    near(
+    assert_near(
         gain_at(
             bell::<f64>(ChannelMap::MONO, 1_000.0, 12.0).0,
             SHAPE,
@@ -183,7 +183,7 @@ fn a_centre_control_input_of_one_octave_puts_the_bell_at_twice_the_centre() {
 fn a_gain_above_the_highest_reads_as_the_highest() {
     // The dsp bell takes 120 dB at most: a cell of 1000 dB plays as 120 dB at the centre.
     let (node, _) = bell::<f64>(ChannelMap::MONO, 4_000.0, 1_000.0);
-    near(
+    assert_near(
         gain_at(node, SHAPE, 4_000.0, &[]) / amplitude_of(120.0),
         1.0,
         1e-3,

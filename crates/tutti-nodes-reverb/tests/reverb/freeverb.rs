@@ -2,8 +2,8 @@
 //! and their ranges, the checks every node passes and idle.
 
 use crate::support::{
-    BLOCK, FAR, RATE, assert_reports_at_the_tail, call, channel, config_at, correlation,
-    first_nonzero, freeze, impulse_response, near, played, schroeder_t60,
+    BLOCK, FAR, RATE, assert_near, assert_reports_at_the_tail, call, channel, config_at,
+    correlation, first_nonzero, freeze, impulse_response, played, schroeder_t60,
 };
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
 use tutti_dsp_reverb::{Freeverb as DspFreeverb, FreeverbControls as DspControls};
@@ -74,7 +74,7 @@ fn the_first_sound_is_the_shortest_comb_of_each_channel_at_the_rate() {
     let out = response(node, 2_000);
     assert_eq!(first_nonzero(&out[0]), Some(1_215));
     assert_eq!(first_nonzero(&out[1]), Some(1_240));
-    near(out[0][1_215], 0.015, 1e-12, "the left impulse");
+    assert_near(out[0][1_215], 0.015, 1e-12, "the left impulse");
 }
 
 #[test]
@@ -97,7 +97,7 @@ fn the_wet_level_scales_the_impulse_by_its_decibels() {
         let (node, controls) = reverb::<f64>(0.5, 0.5);
         controls.wet.store(Db::new(db));
         let out = response(node, 1_300);
-        near(
+        assert_near(
             out[0][1_215],
             0.015 * 10f64.powf(db / 20.0),
             1e-12,
@@ -140,7 +140,7 @@ fn a_pre_delay_input_adds_seconds_to_the_cell() {
 fn a_wet_input_adds_decibels_to_the_cell() {
     let (node, _) = reverb::<f64>(0.5, 0.5);
     let out = response_with_input(node, 4, 20.0);
-    near(out[1_215], 0.15, 1e-12, "the first sound at +20 dB");
+    assert_near(out[1_215], 0.15, 1e-12, "the first sound at +20 dB");
 }
 
 #[test]
@@ -199,7 +199,7 @@ fn a_wet_level_above_the_greatest_reads_as_the_greatest() {
     let (node, controls) = reverb::<f64>(0.5, 0.5);
     controls.wet.store(Db::new(40.0));
     let out = response(node, 1_300);
-    near(
+    assert_near(
         out[0][1_215],
         0.015 * 10f64.powf(24.0 / 20.0),
         1e-12,
@@ -254,7 +254,7 @@ fn a_width_of_zero_makes_the_two_channels_the_same_signal() {
     let out = response(node, 20_000);
     assert!(out[0].iter().any(|&y| y != 0.0));
     assert_eq!(out[0], out[1], "the channels are one signal");
-    near(correlation(&out[0], &out[1]), 1.0, 1e-12, "correlation");
+    assert_near(correlation(&out[0], &out[1]), 1.0, 1e-12, "correlation");
 }
 
 #[test]
@@ -558,16 +558,16 @@ fn a_room_written_while_the_reverb_is_skipped_is_heard_from_the_first_call_after
     // The first sound after the second impulse is the shortest comb at either room; the second
     // trip of that comb differs by the gain 0.7 against 0.98.
     let at = 64 * 3_501 + 1_215;
-    near(zero[at], 0.015, 1e-8, "the first echo at room 0");
-    near(one[at], 0.015, 1e-8, "the first echo at room 1");
+    assert_near(zero[at], 0.015, 1e-8, "the first echo at room 0");
+    assert_near(one[at], 0.015, 1e-8, "the first echo at room 1");
     let second = at + 1_215;
-    near(
+    assert_near(
         zero[second] / zero[at],
         0.7,
         0.2,
         "the second echo at room 0",
     );
-    near(
+    assert_near(
         one[second] / one[at],
         0.98,
         0.2,

@@ -2,9 +2,9 @@
 //! inputs and the idle rule.
 
 use crate::support::{
-    BLOCK, acts_from, amplitude, blocks, db, driven_is_the_same_at_every_cut, every_check, honest,
-    idle_of, idle_script, input_is_the_moved_cell, near, played_unwired, widths_agree,
-    written_as_the_tail_runs_out, zero_and_nan_inputs_move_nothing,
+    BLOCK, acts_from, amplitude, assert_near, blocks, db, driven_is_the_same_at_every_cut,
+    every_check, honest, idle_of, idle_script, input_is_the_moved_cell, played_unwired,
+    widths_agree, written_as_the_tail_runs_out, zero_and_nan_inputs_move_nothing,
 };
 use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, Planes, PlanesMut};
 use tutti_dsp_dynamics::{
@@ -15,8 +15,8 @@ use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_dsp_recursive_design::CrossoverDesign;
 use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, first_call_equals_silence_before, render_honouring_idle,
-    same_after,
+    Instance, Shape, Source, Step, assert_same_after, first_call_equals_silence_before,
+    render_honouring_idle,
 };
 use tutti_nodes_dynamics::{BandControls, Multiband, MultibandControls};
 use tutti_units::{Ballistics, CompressionRatio, Db, Hz, SampleRate, Samples, Seconds, Tail};
@@ -107,7 +107,7 @@ fn bands_with_no_reduction_and_no_makeup_sum_to_an_all_pass() {
             THREE,
             Step::new(480, source, Source::Silence),
         );
-        near(peak, 1.0, 2e-3, "an all-pass");
+        assert_near(peak, 1.0, 2e-3, "an all-pass");
     }
 }
 
@@ -122,7 +122,7 @@ fn the_low_band_compresses_a_constant_by_the_static_curve() {
     let step = Step::new(480, Source::Constant(0.5), Source::Silence);
     let out = played_unwired(node, THREE, &blocks(100, step));
     let want = 0.5 * amplitude(-(db(0.5) + 18.0) * 0.75);
-    near(*out.last().unwrap(), want, 1e-9, "the low band's curve");
+    assert_near(*out.last().unwrap(), want, 1e-9, "the low band's curve");
 }
 
 #[test]
@@ -140,12 +140,12 @@ fn a_makeup_moves_only_its_own_band() {
         controls.bands[band].makeup.store(Db::new(6.0));
         let step = Step::new(480, source, Source::Silence);
         let peak = steady_peak(node, THREE, step);
-        near(peak, want, bound, &format!("the makeup of band {band}"));
+        assert_near(peak, want, bound, &format!("the makeup of band {band}"));
         for other in (0..3).filter(|&other| other != band) {
             let (node, controls) = three::<f64>();
             controls.bands[other].makeup.store(Db::new(6.0));
             let peak = steady_peak(node, THREE, step);
-            near(
+            assert_near(
                 peak,
                 want / gain,
                 0.005 * want,
@@ -165,7 +165,7 @@ fn a_split_input_of_plus_four_octaves_moves_the_first_split_from_100_hz_to_1600_
     let peak = steady_peak(node, THREE, step);
     let m = 0.625f64.powi(4);
     let want = 1.0 / (1.0 + m) + m / (1.0 + m) * amplitude(6.0);
-    near(peak, want, 0.005 * want, "the sum of the bands at 1.6 kHz");
+    assert_near(peak, want, 0.005 * want, "the sum of the bands at 1.6 kHz");
 }
 
 #[test]
@@ -180,7 +180,7 @@ fn a_threshold_input_moves_the_threshold_of_its_band_in_db() {
         .with_control(2, Source::Constant(6.0));
     let out = played_unwired(node, THREE, &blocks(100, step));
     let want = 0.5 * amplitude(-(db(0.5) + 12.0) * 0.75);
-    near(*out.last().unwrap(), want, 1e-9, "a threshold of -12 dB");
+    assert_near(*out.last().unwrap(), want, 1e-9, "a threshold of -12 dB");
 }
 
 #[test]
@@ -198,7 +198,7 @@ fn a_threshold_input_of_a_later_band_moves_that_band_and_no_other() {
         steady_peak(node, THREE, step)
     };
     assert!(compressed(0.0) < 0.5, "{}", compressed(0.0));
-    near(
+    assert_near(
         compressed(30.0),
         1.0,
         2e-3,
@@ -214,7 +214,7 @@ fn a_ratio_input_of_plus_two_octaves_makes_four_to_one_of_one_to_one_on_its_band
         .with_control(3, Source::Constant(2.0));
     let out = played_unwired(three::<f64>().0, THREE, &blocks(100, step));
     let want = 0.5 * amplitude(-(db(0.5) + 18.0) * 0.75);
-    near(*out.last().unwrap(), want, 1e-9, "4:1 on the low band");
+    assert_near(*out.last().unwrap(), want, 1e-9, "4:1 on the low band");
 }
 
 #[test]
@@ -227,7 +227,7 @@ fn a_split_below_the_one_before_it_is_read_just_above_it() {
     controls.splits[1].store(Hz::new(50.0));
     controls.bands[1].makeup.store(Db::new(-20.0));
     let peak = steady_peak(node, THREE, Step::new(480, KILOHERTZ, Source::Silence));
-    near(peak, 1.0, 2e-3, "the sine in the top band");
+    assert_near(peak, 1.0, 2e-3, "the sine in the top band");
 }
 
 #[test]
@@ -241,7 +241,7 @@ fn a_split_past_the_top_is_read_just_under_it() {
     controls.bands[0].makeup.store(Db::new(-20.0));
     controls.splits[0].store(Hz::new(30_000.0));
     let peak = steady_peak(node, TWO, Step::new(480, KILOHERTZ, Source::Silence));
-    near(peak, 0.1, 2e-3, "the sine in the low band");
+    assert_near(peak, 0.1, 2e-3, "the sine in the low band");
 }
 
 #[test]
@@ -389,7 +389,7 @@ fn a_bypass_written_inside_a_stretch_changes_the_output_from_the_next_grid_point
             .fold(0.0, |p, x| f64::max(p, x.abs()))
     };
     assert!(peak(&before) < 0.5, "{}", peak(&before));
-    near(peak(&after), 1.0, 2e-3, "the bypassed band passes as it is");
+    assert_near(peak(&after), 1.0, 2e-3, "the bypassed band passes as it is");
 }
 
 #[test]
@@ -409,7 +409,7 @@ fn a_solo_written_inside_a_stretch_changes_the_output_from_the_next_grid_point()
     // Soloing the band that holds the sine leaves it alone: only the soloed band is heard, and the
     // other bands hold none of it.
     let middle = compressed_middle(Some(100), |controls| controls.bands[1].solo.store(true));
-    near(peak(&middle), peak(&before), 5e-3, "the middle band alone");
+    assert_near(peak(&middle), peak(&before), 5e-3, "the middle band alone");
 }
 
 #[test]
@@ -623,7 +623,7 @@ fn a_split_cell_written_on_the_grid_ramps_as_the_dsp_multiband_retargeted_there_
     .unwrap();
     dsp.retarget(&settings(100.0)).unwrap();
     dsp.jump_to_target();
-    let input: Vec<f64> = (0..2_048).map(|n| KILOHERTZ.at(0, 0, n)).collect();
+    let input: Vec<f64> = (0..2_048).map(|n| KILOHERTZ.sample_at(0, 0, n)).collect();
     let mut output = vec![0.0; 2_048];
     let zeros = vec![0.0; 2_048];
     for (range, low) in [(0..1_024, 100.0), (1_024..2_048, 2_000.0)] {
@@ -697,7 +697,7 @@ fn a_write_as_the_multiband_tail_runs_out_is_heard(makeup: Db, write: fn(&Multib
         },
         TWO,
     );
-    same_after(&skipped, &called, 0, 1e-5, "skipped against never skipped");
+    assert_same_after(&skipped, &called, 0, 1e-5, "skipped against never skipped");
 }
 
 #[test]

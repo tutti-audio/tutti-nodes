@@ -2,7 +2,7 @@
 //! conversion of ambisonic formats, the refusals and idle.
 
 use crate::support::{
-    channel, checks_at_every_block, every_check, idle_script, near, played, rendered, script,
+    assert_near, channel, checks_at_every_block, every_check, idle_script, played, rendered, script,
 };
 use tutti_buffers::{
     AmbisonicFormat, AmbisonicNormalization, AmbisonicOrder, AmbisonicOrdering, ChannelCount,
@@ -86,13 +86,13 @@ fn over_noise(fold: Fold<f64>, width: usize) -> Vec<Vec<f64>> {
 }
 
 fn input(c: usize, frame: usize) -> f64 {
-    Source::Noise(0.5).at(0, c, frame as u64)
+    Source::Noise(0.5).sample_at(0, c, frame as u64)
 }
 
 /// Panics unless `stream` is `want(frame)` within `bound` at every frame.
 fn is(stream: &[f64], want: impl Fn(usize) -> f64, bound: f64, what: &str) {
     for (frame, &got) in stream.iter().enumerate() {
-        near(got, want(frame), bound, &format!("{what}, frame {frame}"));
+        assert_near(got, want(frame), bound, &format!("{what}, frame {frame}"));
     }
 }
 

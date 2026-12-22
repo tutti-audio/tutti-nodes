@@ -2,9 +2,9 @@
 //! inputs and idle.
 
 use crate::support::{
-    BLOCK, acts_from, amplitude, blocks, db, driven_between_silences,
+    BLOCK, acts_from, amplitude, assert_near, blocks, db, driven_between_silences,
     driven_is_the_same_at_every_cut, every_check, honest, idle_of, idle_script,
-    input_is_the_moved_cell, near, played, played_unwired, skipping_equals_running, widths_agree,
+    input_is_the_moved_cell, played, played_unwired, skipping_equals_running, widths_agree,
     zero_and_nan_inputs_move_nothing,
 };
 use tutti_buffers::{ChannelMap, Float};
@@ -112,7 +112,7 @@ fn a_level_over_the_threshold_comes_out_at_the_ceiling() {
         SHAPE,
         &script,
     );
-    near(*out.last().unwrap(), amplitude(-1.0), 1e-12, "the ceiling");
+    assert_near(*out.last().unwrap(), amplitude(-1.0), 1e-12, "the ceiling");
 }
 
 #[test]
@@ -124,7 +124,7 @@ fn a_level_under_the_threshold_is_moved_by_the_drive() {
         SHAPE,
         &script,
     );
-    near(
+    assert_near(
         *out.last().unwrap(),
         0.1 * amplitude(5.0),
         1e-12,
@@ -182,14 +182,14 @@ fn the_gain_recovers_over_the_release_time_constant_after_the_peak() {
     );
     let at = 2_400 + 48 + 239;
     let want = 0.1 * (drive + (g0 - drive) * (-1.0f64).exp());
-    near(
+    assert_near(
         out[at],
         want,
         1e-6 * want,
         "one release time constant after the peak",
     );
     // The output a frame before the peak leaves the window is still the peak's, at the ceiling.
-    near(
+    assert_near(
         out[2_400 + 47],
         amplitude(-1.0),
         1e-12,
@@ -215,7 +215,7 @@ fn a_true_peak_limiter_limits_the_reconstructed_peak_a_sample_peak_limiter_leave
         &script,
     );
     let tail = |out: &[f64]| peak(&out[out.len() - 480..]);
-    near(
+    assert_near(
         tail(&sample),
         ceiling,
         1e-9,
@@ -223,7 +223,7 @@ fn a_true_peak_limiter_limits_the_reconstructed_peak_a_sample_peak_limiter_leave
     );
     let difference = db(tail(&true_peak) / tail(&sample));
     let want = db((72.0f64.to_radians()).sin());
-    near(
+    assert_near(
         difference,
         want,
         0.1,
@@ -241,7 +241,7 @@ fn a_ceiling_input_moves_the_ceiling_in_db() {
         SHAPE,
         &blocks(8, step),
     );
-    near(
+    assert_near(
         *out.last().unwrap(),
         amplitude(-4.0),
         1e-12,
@@ -259,7 +259,7 @@ fn a_threshold_input_moves_the_drive() {
         SHAPE,
         &blocks(8, step),
     );
-    near(*out.last().unwrap(), 0.1, 1e-12, "no drive");
+    assert_near(*out.last().unwrap(), 0.1, 1e-12, "no drive");
 }
 
 #[test]
@@ -279,7 +279,7 @@ fn a_release_input_of_plus_one_octave_doubles_the_release() {
     );
     // 480 frames of time constant: after 479 frames of recovery, 1 - 1/e.
     let want = 0.1 * (drive + (g0 - drive) * (-1.0f64).exp());
-    near(
+    assert_near(
         out[2_400 + 48 + 479],
         want,
         1e-6 * want,
@@ -299,7 +299,7 @@ fn a_release_under_a_millisecond_reads_as_a_millisecond() {
     script.extend(blocks(2, quiet));
     let out = played(node, SHAPE, &script);
     let want = 0.1 * (drive + (g0 - drive) * (-1.0f64).exp());
-    near(out[2_400 + 48 + 47], want, 1e-6 * want, "a release of 1 ms");
+    assert_near(out[2_400 + 48 + 47], want, 1e-6 * want, "a release of 1 ms");
 }
 
 #[test]

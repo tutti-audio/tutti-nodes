@@ -9,7 +9,7 @@ use tutti_nodes_contract::{
     non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
     render_honouring_idle, silent_control_equals_cell, writes_every_output_sample,
 };
-pub(crate) use tutti_nodes_contract::{bits, near, script};
+pub(crate) use tutti_nodes_contract::{assert_near, bits, script};
 
 /// The output of `instance` over `script` as the renderer calls it: a silent input is marked, an
 /// idle node is skipped and an output it marks silent reads as zeros.

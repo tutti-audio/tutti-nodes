@@ -91,7 +91,7 @@ fn every_channel_of_a_node_that_inverts_all_is_negated_bit_for_bit() {
     for (block, planes) in out.chunks(64).enumerate() {
         for (c, plane) in planes.chunks(32).enumerate() {
             for (frame, &x) in plane.iter().enumerate() {
-                let input = Source::Noise(0.5).at(0, c, (block * 32 + frame) as u64);
+                let input = Source::Noise(0.5).sample_at(0, c, (block * 32 + frame) as u64);
                 assert_eq!(
                     x.to_bits(),
                     (-input).to_bits(),
@@ -138,7 +138,7 @@ fn a_channel_of_a_surround_map_is_the_one_inverted() {
     let out = played(Instance::new(node), SHAPE, &steps);
     for (c, plane) in out.chunks(8).enumerate() {
         for (frame, &x) in plane.iter().enumerate() {
-            let input = Source::Noise(0.5).at(0, c, frame as u64);
+            let input = Source::Noise(0.5).sample_at(0, c, frame as u64);
             let want = if c == 2 || c == 5 { -input } else { input };
             assert_eq!(x.to_bits(), want.to_bits(), "channel {c} frame {frame}");
         }

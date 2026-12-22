@@ -93,7 +93,7 @@ fn put<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) ->
 /// The write that freezes a reverb. A reverb frozen while empty keeps being called: a frozen
 /// reverb never reports idle, so it is not asked to be skipped again.
 fn freeze(cell: Param<bool>) -> CellWrite {
-    put("frozen", cell, true).that_sounds()
+    put("frozen", cell, true).with_sound()
 }
 
 fn plate() -> (Plate<f32>, PlateControls) {

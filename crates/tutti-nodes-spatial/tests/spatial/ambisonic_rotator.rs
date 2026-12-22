@@ -2,7 +2,8 @@
 //! energy it preserves, the glide, the control inputs and idle.
 
 use crate::support::{
-    bits, channel, checks_at_every_block, every_check, idle_script, near, played, rendered, script,
+    assert_near, bits, channel, checks_at_every_block, every_check, idle_script, played, rendered,
+    script,
 };
 use tutti_buffers::{
     AmbisonicFormat, AmbisonicNormalization, AmbisonicOrder, AmbisonicOrdering, ChannelMap, Float,
@@ -114,7 +115,7 @@ fn turned(front: Direction, roll: f64, input: [f64; 4]) -> Vec<f64> {
 
 fn assert_all_near(got: &[f64], want: &[f64], what: &str) {
     for (c, (g, w)) in got.iter().zip(want).enumerate() {
-        near(*g, *w, 1e-12, &format!("{what}, channel {c}"));
+        assert_near(*g, *w, 1e-12, &format!("{what}, channel {c}"));
     }
 }
 
@@ -171,7 +172,7 @@ fn second_order_follows_the_turn_of_the_front_along_the_horizon() {
         SHAPE,
         &script(4, 64, Source::Noise(0.5), Source::Silence),
     );
-    let input = |c: usize, frame: usize| Source::Noise(0.5).at(0, c, frame as u64);
+    let input = |c: usize, frame: usize| Source::Noise(0.5).sample_at(0, c, frame as u64);
     let channels: Vec<Vec<f64>> = (0..9).map(|c| channel(&out, 64, 9, c)).collect();
     for frame in 100..256 {
         let a: Vec<f64> = (0..9).map(|c| input(c, frame)).collect();
@@ -187,7 +188,7 @@ fn second_order_follows_the_turn_of_the_front_along_the_horizon() {
             (2.0 * t).cos() * a[8] - (2.0 * t).sin() * a[4],
         ];
         for (stream, w) in channels.iter().zip(want) {
-            near(stream[frame], w, 1e-12, &format!("frame {frame}"));
+            assert_near(stream[frame], w, 1e-12, &format!("frame {frame}"));
         }
     }
 }
@@ -210,9 +211,9 @@ fn a_rotation_keeps_the_energy_of_every_degree_in_every_frame() {
                 .map(|s| s[frame].powi(2))
                 .sum();
             let sent: f64 = range
-                .map(|c| Source::Noise(0.5).at(0, c, frame as u64).powi(2))
+                .map(|c| Source::Noise(0.5).sample_at(0, c, frame as u64).powi(2))
                 .sum();
-            near(
+            assert_near(
                 heard,
                 sent,
                 1e-12,
@@ -241,18 +242,18 @@ fn a_glide_blends_the_two_matrices_so_the_energy_dips_between_and_returns_after(
     assert!(field[1][..32].iter().all(|&y| y == 0.0));
     for i in 0..16 {
         let k = (i + 1) as f64 / 16.0;
-        near(field[1][32 + i], k, 1e-12, &format!("y {i}"));
-        near(field[3][32 + i], 1.0 - k, 1e-12, &format!("x {i}"));
+        assert_near(field[1][32 + i], k, 1e-12, &format!("y {i}"));
+        assert_near(field[3][32 + i], 1.0 - k, 1e-12, &format!("x {i}"));
     }
     let energy = |frame: usize| (1..4).map(|c| field[c][frame].powi(2)).sum::<f64>();
-    near(
+    assert_near(
         energy(32 + 7),
         (0.5f64).powi(2) * 2.0,
         1e-12,
         "the middle of the glide",
     );
     assert!(energy(32 + 7) < 1.0);
-    near(energy(60), 1.0, 1e-12, "after the glide");
+    assert_near(energy(60), 1.0, 1e-12, "after the glide");
 }
 
 #[test]

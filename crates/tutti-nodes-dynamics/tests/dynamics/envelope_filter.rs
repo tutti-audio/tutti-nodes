@@ -1,9 +1,9 @@
 //! The envelope filter: the response at the cutoff the level sets, the control inputs and idle.
 
 use crate::support::{
-    BLOCK, acts_from, blocks, driven_between_silences_in, driven_is_the_same_at_every_cut,
-    every_check, honest, idle_of, idle_script, near, played_unwired, skipping_equals_running,
-    widths_agree, zero_and_nan_inputs_move_nothing,
+    BLOCK, acts_from, assert_near, blocks, driven_between_silences_in,
+    driven_is_the_same_at_every_cut, every_check, honest, idle_of, idle_script, played_unwired,
+    skipping_equals_running, widths_agree, zero_and_nan_inputs_move_nothing,
 };
 use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, Planes, PlanesMut};
 use tutti_dsp_dynamics::{
@@ -101,7 +101,7 @@ fn a_fixed_cutoff_has_the_gain_of_its_response_at_the_cutoff() {
         (FilterResponse::BandPass, 1.0),
     ] {
         let peak = steady_peak(filter::<f64>(response).0, sine(KILOHERTZ));
-        near(
+        assert_near(
             peak,
             want,
             0.01 * want,
@@ -113,14 +113,14 @@ fn a_fixed_cutoff_has_the_gain_of_its_response_at_the_cutoff() {
 #[test]
 fn a_fixed_cutoff_passes_or_stops_a_constant_as_its_response_does() {
     let step = sine(Source::Constant(0.5));
-    near(
+    assert_near(
         steady_peak(filter::<f64>(FilterResponse::LowPass).0, step),
         0.5,
         1e-6,
         "a low-pass at DC",
     );
     for response in [FilterResponse::HighPass, FilterResponse::BandPass] {
-        near(
+        assert_near(
             steady_peak(filter::<f64>(response).0, step),
             0.0,
             1e-6,
@@ -137,7 +137,7 @@ fn a_full_scale_level_moves_the_cutoff_by_the_depth() {
     // 1 / sqrt((1 - 4)^2 + 4 / 4) = 0.3162.
     let (node, controls) = filter::<f64>(FilterResponse::LowPass);
     controls.depth.store(Semitones::new(12.0));
-    near(
+    assert_near(
         steady_peak(node, sine(TWO_KILOHERTZ)),
         2.0,
         0.03,
@@ -147,7 +147,7 @@ fn a_full_scale_level_moves_the_cutoff_by_the_depth() {
         filter::<f64>(FilterResponse::LowPass).0,
         sine(TWO_KILOHERTZ),
     );
-    near(fixed, 0.3162, 0.005, "the cutoff at 1 kHz");
+    assert_near(fixed, 0.3162, 0.005, "the cutoff at 1 kHz");
 }
 
 #[test]
@@ -156,7 +156,7 @@ fn a_negative_depth_sweeps_the_cutoff_down() {
     let (node, controls) = filter::<f64>(FilterResponse::LowPass);
     controls.depth.store(Semitones::new(-12.0));
     let source = Source::Sine(500.0 / 48_000.0);
-    near(
+    assert_near(
         steady_peak(node, sine(source)),
         2.0,
         0.03,
@@ -168,7 +168,7 @@ fn a_negative_depth_sweeps_the_cutoff_down() {
 fn a_base_input_of_plus_one_octave_doubles_the_cutoff() {
     let step = sine(TWO_KILOHERTZ).with_control(0, Source::Constant(1.0));
     let peak = steady_peak(filter::<f64>(FilterResponse::LowPass).0, step);
-    near(peak, 2.0, 0.02, "a cutoff at 2 kHz");
+    assert_near(peak, 2.0, 0.02, "a cutoff at 2 kHz");
 }
 
 #[test]
@@ -176,7 +176,7 @@ fn a_depth_input_of_plus_twelve_semitones_adds_an_octave_of_depth() {
     let (node, controls) = filter::<f64>(FilterResponse::LowPass);
     controls.depth.store(Semitones::new(0.0));
     let step = sine(TWO_KILOHERTZ).with_control(1, Source::Constant(12.0));
-    near(
+    assert_near(
         steady_peak(node, step),
         2.0,
         0.03,
@@ -190,7 +190,7 @@ fn a_quality_input_of_plus_one_adds_one_to_the_quality() {
     // quality, but a low-pass at its cutoff has a gain of the quality.
     let step = sine(KILOHERTZ).with_control(2, Source::Constant(1.0));
     let peak = steady_peak(filter::<f64>(FilterResponse::LowPass).0, step);
-    near(peak, 3.0, 0.03, "a quality of 3");
+    assert_near(peak, 3.0, 0.03, "a quality of 3");
 }
 
 #[test]
@@ -468,7 +468,7 @@ fn a_cell_written_on_the_grid_ramps_as_the_dsp_filter_retargeted_there_does() {
     });
     let written = tutti_nodes_contract::played(node, SHAPE, &script);
     let mut dsp = dsp_filter(0.0, 1.0);
-    let input: Vec<f64> = (0..2_048).map(|n| KILOHERTZ.at(0, 0, n)).collect();
+    let input: Vec<f64> = (0..2_048).map(|n| KILOHERTZ.sample_at(0, 0, n)).collect();
     let mut output = vec![0.0; 2_048];
     let zeros = vec![0.0; 2_048];
     for (range, base) in [(0..1_024, 1_000.0), (1_024..2_048, 4_000.0)] {

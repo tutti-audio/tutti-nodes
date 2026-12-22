@@ -6,8 +6,8 @@
 //! answers at `D`, `2 D`, `3 D` with `1`, `g`, `g^2`, and has the gain `1 / (1 - g)` at `rate / D`.
 
 use crate::common::{
-    Checks, at_rest, every_check_at_both_widths, gain_at, idle_reports_are_honest, near, samples,
-    widths_agree,
+    Checks, assert_near, at_rest, every_check_at_both_widths, gain_at, idle_reports_are_honest,
+    samples, widths_agree,
 };
 use core::num::NonZeroUsize;
 use tutti_buffers::{ChannelMap, Float};
@@ -177,8 +177,8 @@ fn a_feedforward_comb_has_the_gain_one_minus_g_at_half_the_peak_frequency_and_on
             &[],
         )
     };
-    near(at(1_000.0), 1.5, 1e-6, "peak");
-    near(at(500.0), 0.5, 1e-6, "notch");
+    assert_near(at(1_000.0), 1.5, 1e-6, "peak");
+    assert_near(at(500.0), 0.5, 1e-6, "notch");
 }
 
 #[test]
@@ -191,13 +191,13 @@ fn a_negative_feedforward_gain_swaps_the_peaks_and_the_notches() {
             &[],
         )
     };
-    near(at(1_000.0), 0.5, 1e-6, "notch");
-    near(at(500.0), 1.5, 1e-6, "peak");
+    assert_near(at(1_000.0), 0.5, 1e-6, "notch");
+    assert_near(at(500.0), 1.5, 1e-6, "peak");
 }
 
 #[test]
 fn a_feedback_comb_has_the_gain_one_over_one_minus_g_at_the_peak_frequency() {
-    near(
+    assert_near(
         gain_at(
             mono(CombForm::Feedback, 0.5),
             shape(CombForm::Feedback),
@@ -208,7 +208,7 @@ fn a_feedback_comb_has_the_gain_one_over_one_minus_g_at_the_peak_frequency() {
         1e-6,
         "peak",
     );
-    near(
+    assert_near(
         gain_at(
             mono(CombForm::Feedback, 0.5),
             shape(CombForm::Feedback),
@@ -225,7 +225,7 @@ fn a_feedback_comb_has_the_gain_one_over_one_minus_g_at_the_peak_frequency() {
 fn a_gain_beyond_the_range_of_the_form_reads_as_the_edge_of_it() {
     // A feedback loop stops at 0.99 and a feedforward comb at 1: a cell of 1 is 0.99 for a feedback comb.
     let (node, _) = comb::<f64>(ChannelMap::MONO, CombForm::Feedback, DELAY, 1.0);
-    near(
+    assert_near(
         gain_at(node, shape(CombForm::Feedback), 1_000.0, &[]),
         100.0,
         1e-3,
@@ -235,7 +235,7 @@ fn a_gain_beyond_the_range_of_the_form_reads_as_the_edge_of_it() {
 
 #[test]
 fn a_gain_control_input_adds_to_the_gain() {
-    near(
+    assert_near(
         gain_at(
             mono(CombForm::Feedforward, 0.25),
             shape(CombForm::Feedforward),
@@ -258,7 +258,7 @@ fn damping_keeps_the_gain_at_dc() {
             .damping
             .unwrap()
             .store(Normalized::new(damping).unwrap());
-        near(
+        assert_near(
             at_rest(node, shape(CombForm::Feedback)),
             2.0,
             1e-6,
@@ -275,9 +275,9 @@ fn damping_d_gives_the_first_echo_g_times_one_minus_d_and_the_next_frame_g_d_tim
     let (node, controls) = comb::<f64>(ChannelMap::MONO, CombForm::Feedback, DELAY, g);
     controls.damping.unwrap().store(Normalized::new(d).unwrap());
     let out = impulse_response(node, CombForm::Feedback, 3 * DELAY);
-    near(out[DELAY], 1.0, 1e-12, "first echo");
-    near(out[2 * DELAY], g * (1.0 - d), 1e-12, "second echo");
-    near(out[2 * DELAY + 1], g * d * (1.0 - d), 1e-12, "its smear");
+    assert_near(out[DELAY], 1.0, 1e-12, "first echo");
+    assert_near(out[2 * DELAY], g * (1.0 - d), 1e-12, "second echo");
+    assert_near(out[2 * DELAY + 1], g * d * (1.0 - d), 1e-12, "its smear");
 }
 
 #[test]
@@ -289,8 +289,8 @@ fn a_damping_control_input_adds_to_the_damping() {
             .with_control(1, Source::Constant(d)),
     ];
     let out = samples(node, shape(CombForm::Feedback), &script);
-    near(out[2 * DELAY], g * (1.0 - d), 1e-12, "second echo");
-    near(out[2 * DELAY + 1], g * d * (1.0 - d), 1e-12, "its smear");
+    assert_near(out[2 * DELAY], g * (1.0 - d), 1e-12, "second echo");
+    assert_near(out[2 * DELAY + 1], g * d * (1.0 - d), 1e-12, "its smear");
 }
 
 #[test]

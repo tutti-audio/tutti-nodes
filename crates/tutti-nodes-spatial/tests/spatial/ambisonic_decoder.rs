@@ -2,7 +2,7 @@
 //! vertices of a cube, the scalings, the refusals and idle.
 
 use crate::support::{
-    channel, checks_at_every_block, every_check, idle_script, near, played, rendered, script,
+    assert_near, channel, checks_at_every_block, every_check, idle_script, played, rendered, script,
 };
 use tutti_buffers::{
     AmbisonicFormat, AmbisonicNormalization, AmbisonicOrder, AmbisonicOrdering, ChannelCount,
@@ -160,18 +160,18 @@ fn the_sampling_decoder_of_a_cube_gives_one_plus_three_cosine_over_eight() {
     for (c, direction) in layout.directions().iter().enumerate() {
         let v = vector(*direction);
         let cosine = s[0] * v[0] + s[1] * v[1] + s[2] * v[2];
-        near(
+        assert_near(
             got[c],
             (1.0 + 3.0 * cosine) / 8.0,
             1e-12,
             &format!("speaker {c}"),
         );
     }
-    near(got.iter().sum(), 1.0, 1e-12, "the sum of the gains");
+    assert_near(got.iter().sum(), 1.0, 1e-12, "the sum of the gains");
     // The speaker the wave comes from is the loudest, at a half, and the opposite one is
     // out of phase at minus a quarter.
-    near(got[0], 0.5, 1e-12, "the nearest");
-    near(got[6], -0.25, 1e-12, "the opposite");
+    assert_near(got[0], 0.5, 1e-12, "the nearest");
+    assert_near(got[6], -0.25, 1e-12, "the opposite");
 }
 
 #[test]
@@ -194,7 +194,7 @@ fn an_n3d_field_decodes_to_the_same_feeds_as_the_sn3d_field_of_the_same_wave() {
         [1.0, root * y, root * z, root * x],
     );
     for (a, b) in got.iter().zip(&sn3d) {
-        near(*a, *b, 1e-12, "n3d against sn3d");
+        assert_near(*a, *b, 1e-12, "n3d against sn3d");
     }
 }
 

@@ -2,8 +2,8 @@
 //! their ranges, the checks every node passes and idle.
 
 use crate::support::{
-    BLOCK, FAR, RATE, assert_reports_at_the_tail, blocks_after_rest, call, channel, config_at,
-    correlation, first_nonzero, freeze, impulse_response, near, noise_at, played,
+    BLOCK, FAR, RATE, assert_near, assert_reports_at_the_tail, blocks_after_rest, call, channel,
+    config_at, correlation, first_nonzero, freeze, impulse_response, noise_at, played,
     played_with_a_write_in_a_skip, schroeder_t60,
 };
 use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, MaxBlock, Planes, PlanesMut};
@@ -131,7 +131,7 @@ fn with_no_diffusion_the_tank_is_a_plain_loop_that_falls_60_db_in_the_decay() {
         let (node, controls) = plate::<f64>(decay);
         controls.diffusion.store(Mix::DRY);
         let out = response(node, (3.0 * decay * RATE) as usize + 1);
-        near(
+        assert_near(
             schroeder_t60(&both(&out)) / decay,
             1.0,
             0.05,
@@ -155,7 +155,7 @@ fn a_decay_input_adds_seconds_to_the_cell() {
     }
     let out = played(Instance::new(node), SHAPE, &script);
     let (left, right) = (channel(&out, BLOCK, 2, 0), channel(&out, BLOCK, 2, 1));
-    near(
+    assert_near(
         schroeder_t60(&both(&[left, right])),
         1.0,
         0.1,

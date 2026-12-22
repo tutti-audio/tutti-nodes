@@ -2,7 +2,7 @@
 //! arrives at, a fade begun during a fade, the control input and idle.
 
 use crate::support::{
-    bits, checks_at_every_block, every_check, idle_script, near, rendered, samples, script,
+    assert_near, bits, checks_at_every_block, every_check, idle_script, rendered, samples, script,
 };
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_node::{Node, RenderConfig};
@@ -130,7 +130,7 @@ fn a_fade_in_reaches_its_level_at_exactly_its_length_in_frames() {
             "length {length}: before the fade"
         );
         for i in 0..length - 1 {
-            near(
+            assert_near(
                 heard[64 + i],
                 (i + 1) as f64 / length as f64,
                 1e-12,
@@ -151,7 +151,7 @@ fn a_fade_out_reaches_exact_silence_at_exactly_its_length_in_frames() {
     let heard = written_before_block_1(length, 1.0, 0.0, 64, 8);
     assert!(heard[..64].iter().all(|&x| x == 1.0));
     for i in 0..length - 1 {
-        near(
+        assert_near(
             heard[64 + i],
             1.0 - (i + 1) as f64 / length as f64,
             1e-12,
@@ -173,7 +173,7 @@ fn a_level_written_between_two_grid_points_starts_the_fade_at_the_next_one() {
     // The block starts at frame 40; the next grid point is frame 48.
     let heard = written_before_block_1(32, 0.0, 1.0, 40, 6);
     assert!(heard[..48].iter().all(|x| x.to_bits() == 0));
-    near(heard[48], 1.0 / 32.0, 1e-12, "first frame of the fade");
+    assert_near(heard[48], 1.0 / 32.0, 1e-12, "first frame of the fade");
     assert!(heard[48 + 31..].iter().all(|&x| x == 1.0));
 }
 
@@ -192,14 +192,14 @@ fn a_level_written_during_a_fade_starts_a_new_fade_from_where_the_level_is() {
         SHAPE,
         &script(8, 64, Source::Constant(1.0), Source::Silence),
     );
-    near(
+    assert_near(
         heard[127],
         0.5,
         1e-12,
         "the level at frame 127, the end of the first half",
     );
     for i in 0..127 {
-        near(
+        assert_near(
             heard[128 + i],
             0.5 * (1.0 - (i + 1) as f64 / 128.0),
             1e-12,
@@ -221,7 +221,7 @@ fn a_control_input_adds_to_the_level_and_the_sum_stays_between_0_and_1() {
     };
     // The first aim, at frame 0, is cell plus input: the fade from the cell to it takes 32 frames.
     let heard = from_input(0.25, 0.5);
-    near(heard[0], 0.25 + 0.5 / 32.0, 1e-12, "first frame");
+    assert_near(heard[0], 0.25 + 0.5 / 32.0, 1e-12, "first frame");
     assert!(heard[31..].iter().all(|&x| x == 0.75));
     assert!(from_input(0.75, 0.5)[31..].iter().all(|&x| x == 1.0));
     assert!(
@@ -338,7 +338,7 @@ fn a_level_written_while_the_node_is_skipped_starts_its_fade_in_the_writes_block
     // The fade of 100 frames goes on in the block of sound: frame 384 is its step 65.
     for (n, &x) in seen.blocks[6].iter().enumerate() {
         let step = (65 + n).min(100);
-        near(
+        assert_near(
             x,
             1.0 - 0.75 * step as f64 / 100.0,
             1e-12,

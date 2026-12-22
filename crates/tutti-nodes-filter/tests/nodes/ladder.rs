@@ -5,8 +5,8 @@
 //! have the same gains at the cutoff and none at DC. `k = 4 resonance`.
 
 use crate::common::{
-    Checks, RATE, at_rest, every_check_at_both_widths, gain_at, idle_reports_are_honest_after,
-    near, widths_agree,
+    Checks, RATE, assert_near, at_rest, every_check_at_both_widths, gain_at,
+    idle_reports_are_honest_after, widths_agree,
 };
 use std::f64::consts::PI;
 use tutti_buffers::{ChannelMap, Float};
@@ -174,22 +174,22 @@ fn f32_and_f64_agree_to_a_few_units_in_the_last_place_for_every_tap() {
 #[test]
 fn a_low_pass_at_resonance_zero_has_the_gain_one_half_or_one_quarter_at_the_cutoff() {
     let at = |ty| gain_at(linear(ty, 0.0), SHAPE, 1_000.0, &[]);
-    near(at(LadderType::LP12), 0.5, 1e-6, "LP12 at the cutoff");
-    near(at(LadderType::LP24), 0.25, 1e-6, "LP24 at the cutoff");
+    assert_near(at(LadderType::LP12), 0.5, 1e-6, "LP12 at the cutoff");
+    assert_near(at(LadderType::LP24), 0.25, 1e-6, "LP24 at the cutoff");
 }
 
 #[test]
 fn a_high_pass_at_resonance_zero_has_the_gain_of_its_low_pass_at_the_cutoff_and_none_at_dc() {
     let at = |ty| gain_at(linear(ty, 0.0), SHAPE, 1_000.0, &[]);
-    near(at(LadderType::HP12), 0.5, 1e-6, "HP12 at the cutoff");
-    near(at(LadderType::HP24), 0.25, 1e-6, "HP24 at the cutoff");
-    near(
+    assert_near(at(LadderType::HP12), 0.5, 1e-6, "HP12 at the cutoff");
+    assert_near(at(LadderType::HP24), 0.25, 1e-6, "HP24 at the cutoff");
+    assert_near(
         at_rest(linear(LadderType::HP12, 0.0), SHAPE),
         0.0,
         1e-9,
         "HP12 at DC",
     );
-    near(
+    assert_near(
         at_rest(linear(LadderType::HP24, 0.0), SHAPE),
         0.0,
         1e-9,
@@ -201,7 +201,7 @@ fn a_high_pass_at_resonance_zero_has_the_gain_of_its_low_pass_at_the_cutoff_and_
 fn a_low_pass_has_the_gain_one_over_one_plus_k_at_dc() {
     for resonance in [0.0, 0.25, 0.5] {
         for ty in [LadderType::LP12, LadderType::LP24] {
-            near(
+            assert_near(
                 at_rest(linear(ty, resonance), SHAPE),
                 1.0 / (1.0 + 4.0 * resonance),
                 1e-9,
@@ -214,13 +214,13 @@ fn a_low_pass_has_the_gain_one_over_one_plus_k_at_dc() {
 #[test]
 fn the_resonance_moves_the_gain_at_the_cutoff_to_one_over_four_minus_k() {
     // k = 2 at a resonance of 0.5: a 24 dB low-pass has 1 / (4 - 2), a 12 dB one 0.5 / (1 - 0.5).
-    near(
+    assert_near(
         gain_at(linear(LadderType::LP24, 0.5), SHAPE, 1_000.0, &[]),
         0.5,
         1e-6,
         "LP24 at resonance 0.5",
     );
-    near(
+    assert_near(
         gain_at(linear(LadderType::LP12, 0.5), SHAPE, 1_000.0, &[]),
         1.0,
         1e-6,
@@ -238,7 +238,7 @@ fn the_drive_multiplies_the_input_of_a_linear_ladder() {
         0.0,
         2.0,
     );
-    near(
+    assert_near(
         gain_at(node, SHAPE, 1_000.0, &[]),
         0.5,
         1e-6,
@@ -260,7 +260,7 @@ fn a_drive_above_the_highest_reads_as_the_highest() {
             0.0,
             drive,
         );
-        near(
+        assert_near(
             gain_at(node, SHAPE, 1_000.0, &[]),
             want,
             1e-6 * want,
@@ -272,7 +272,7 @@ fn a_drive_above_the_highest_reads_as_the_highest() {
 #[test]
 fn a_drive_control_input_adds_to_the_drive() {
     // A cell of 1 and an input of +1 is a drive of 2: a gain of 0.5 at the cutoff.
-    near(
+    assert_near(
         gain_at(
             linear(LadderType::LP24, 0.0),
             SHAPE,
@@ -287,7 +287,7 @@ fn a_drive_control_input_adds_to_the_drive() {
 
 #[test]
 fn a_cutoff_control_input_of_one_octave_puts_the_low_pass_gain_at_twice_the_cutoff() {
-    near(
+    assert_near(
         gain_at(
             linear(LadderType::LP24, 0.0),
             SHAPE,
@@ -303,7 +303,7 @@ fn a_cutoff_control_input_of_one_octave_puts_the_low_pass_gain_at_twice_the_cuto
 #[test]
 fn a_resonance_control_input_adds_to_the_resonance() {
     // A cell of 0 and an input of +0.5 is a resonance of 0.5: a gain of 0.5 at the cutoff.
-    near(
+    assert_near(
         gain_at(
             linear(LadderType::LP24, 0.0),
             SHAPE,
@@ -326,7 +326,7 @@ fn a_cutoff_below_the_lowest_reads_as_the_lowest() {
         0.0,
         1.0,
     );
-    near(
+    assert_near(
         gain_at(node, SHAPE, 20.0, &[]),
         0.25,
         1e-6,
@@ -347,7 +347,7 @@ fn a_cutoff_above_the_highest_reads_as_the_highest_not_as_the_last_design_that_w
         1.0,
     );
     let warp = (PI * 10_000.0 / RATE).tan() / (PI * 0.499).tan();
-    near(
+    assert_near(
         gain_at(node, SHAPE, 10_000.0, &[]),
         (1.0 + warp * warp).powi(-2),
         1e-6,

@@ -1,7 +1,9 @@
 //! The vibrato: where the delay reads for a stated swing, the controls and their ranges, the control
 //! inputs frame by frame, idle and the checks every node passes.
 
-use crate::support::{RATE, near, played, played_unwired, same_after, same_bits, script, seconds};
+use crate::support::{
+    RATE, assert_near, assert_same_after, assert_same_bits, played, played_unwired, script, seconds,
+};
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{
@@ -43,8 +45,8 @@ fn a_vibrato_reads_at_the_centre_plus_the_depth_of_its_swing_times_the_sine_of_t
             &script(12, 400, Source::Impulse(enters), Source::Silence),
         )
     };
-    near(at(600 - 28)[600], 1.0, 1e-9, "the impulse at the crest");
-    near(
+    assert_near(at(600 - 28)[600], 1.0, 1e-9, "the impulse at the crest");
+    assert_near(
         at(1_800 - 12)[1_800],
         1.0,
         1e-9,
@@ -61,7 +63,7 @@ fn a_swing_of_zero_or_a_rate_of_zero_is_a_plain_delay_at_the_centre() {
             SHAPE,
             &script(8, 64, Source::Impulse(37), Source::Silence),
         );
-        near(out[37 + 20], 1.0, 1e-12, "the impulse at the centre");
+        assert_near(out[37 + 20], 1.0, 1e-12, "the impulse at the centre");
         let elsewhere = out
             .iter()
             .enumerate()
@@ -104,7 +106,7 @@ fn each_control_input_gives_the_output_of_the_cell_at_the_moved_value() {
     for (name, input, offset, [centre, swing, rate]) in cases {
         let by_input = modulated(20.0, 50.0, 5.0, &[(input, offset)]);
         let by_cell = modulated(centre, swing, rate, &[]);
-        same_after(&by_input, &by_cell, 4_000, 1e-9, name);
+        assert_same_after(&by_input, &by_cell, 4_000, 1e-9, name);
     }
 }
 
@@ -130,13 +132,13 @@ const SLOW: f64 = 0.001;
 fn reads_at(out: &[f64], delay: impl Fn(usize) -> f64) {
     for (n, &y) in out.iter().enumerate().skip(600) {
         let want = (std::f64::consts::TAU * SLOW * (n as f64 - delay(n))).sin();
-        near(y, want, 1e-6, &format!("frame {n}"));
+        assert_near(y, want, 1e-6, &format!("frame {n}"));
     }
 }
 
 /// What the control input `input` reads at frame `n` of a script.
 fn wire(source: Source, input: usize, n: usize) -> f64 {
-    source.at(SHAPE.signals + input, 0, n as u64)
+    source.sample_at(SHAPE.signals + input, 0, n as u64)
 }
 
 /// The frames the delay moves either side of its centre at `swing` cents and `rate` Hz.
@@ -206,7 +208,7 @@ fn audio_rate_vibrato_inputs_give_the_same_bits_in_blocks_of_1_17_64_and_512_fra
     };
     let whole = play(512);
     for block in [1, 17, 64] {
-        same_bits(&play(block), &whole, &format!("blocks of {block} frames"));
+        assert_same_bits(&play(block), &whole, &format!("blocks of {block} frames"));
     }
 }
 
@@ -276,7 +278,7 @@ fn a_centre_written_to_the_cell_moves_the_delay_from_the_next_block() {
         SHAPE,
         &script(96, 64, Source::Impulse(5_000), Source::Silence),
     );
-    near(out[5_200], 1.0, 1e-5, "the impulse at the written centre");
+    assert_near(out[5_200], 1.0, 1e-5, "the impulse at the written centre");
 }
 
 #[test]
@@ -424,7 +426,7 @@ fn a_centre_above_the_largest_reads_as_30_ms() {
         SHAPE,
         &script(40, 64, Source::Impulse(0), Source::Silence),
     );
-    near(out[1_440], 1.0, 1e-5, "the impulse at the largest centre");
+    assert_near(out[1_440], 1.0, 1e-5, "the impulse at the largest centre");
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! The graphic equalizer: a bank of cookbook bells at the ISO 266 centres, one gain each.
 
 use crate::common::{
-    Checks, at_rest, every_check_at_both_widths, gain_at, idle_reports_are_honest_at, near,
+    Checks, assert_near, at_rest, every_check_at_both_widths, gain_at, idle_reports_are_honest_at,
     widths_agree,
 };
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
@@ -116,7 +116,7 @@ fn f32_and_f64_agree_to_a_few_units_in_the_last_place_for_every_bank() {
 fn a_flat_bank_is_the_identity() {
     for bands in BANKS {
         for hz in [100.0, 1_000.0, 8_000.0] {
-            near(
+            assert_near(
                 gain_at(eq::<f64>(ChannelMap::MONO, bands).0, shape(bands), hz, &[]),
                 1.0,
                 1e-9,
@@ -134,7 +134,7 @@ fn a_bank_with_every_band_boosted_has_gain_one_at_dc() {
         for gain in controls.gains.iter() {
             gain.store(Db::new(6.0));
         }
-        near(
+        assert_near(
             at_rest(node, shape(bands)),
             1.0,
             1e-9,
@@ -150,7 +150,7 @@ fn a_band_boosted_with_the_others_flat_has_its_gain_at_its_centre() {
     let (node, controls) = eq::<f64>(ChannelMap::MONO, bands);
     controls.gains[5].store(Db::new(12.0));
     let got = gain_at(node, shape(bands), 1_000.0, &[]);
-    near(got, amplitude_of(12.0), 1e-6, "gain at 1 kHz");
+    assert_near(got, amplitude_of(12.0), 1e-6, "gain at 1 kHz");
 }
 
 #[test]
@@ -158,7 +158,7 @@ fn a_gain_control_input_adds_its_decibels_to_the_band() {
     let bands = GraphicBands::Octave;
     let (node, controls) = eq::<f64>(ChannelMap::MONO, bands);
     controls.gains[5].store(Db::new(6.0));
-    near(
+    assert_near(
         gain_at(node, shape(bands), 1_000.0, &[(5, Source::Constant(6.0))]),
         amplitude_of(12.0),
         1e-6,

@@ -23,7 +23,7 @@ pub fn script(blocks: usize, block: usize, signal: Source, control: Source) -> V
 /// When the node panics.
 #[must_use]
 pub fn played<F: Float>(instance: Instance<F>, shape: Shape, script: &[Step]) -> Vec<f64> {
-    played_at(instance, shape, RenderConfig::default(), script)
+    played_with_config(instance, shape, RenderConfig::default(), script)
 }
 
 /// [`played`] at `config`.
@@ -32,7 +32,7 @@ pub fn played<F: Float>(instance: Instance<F>, shape: Shape, script: &[Step]) ->
 ///
 /// When the node panics.
 #[must_use]
-pub fn played_at<F: Float>(
+pub fn played_with_config<F: Float>(
     instance: Instance<F>,
     shape: Shape,
     config: RenderConfig,
@@ -63,7 +63,7 @@ pub fn played_unwired<F: Float>(instance: Instance<F>, shape: Shape, script: &[S
 /// # Panics
 ///
 /// When it is not.
-pub fn near(got: f64, want: f64, bound: f64, what: &str) {
+pub fn assert_near(got: f64, want: f64, bound: f64, what: &str) {
     assert!(
         (got - want).abs() <= bound,
         "{what}: got {got}, want {want} within {bound}"
@@ -75,7 +75,7 @@ pub fn near(got: f64, want: f64, bound: f64, what: &str) {
 /// # Panics
 ///
 /// When the lengths differ or a pair is further apart than `bound`.
-pub fn same_after(a: &[f64], b: &[f64], from: usize, bound: f64, what: &str) {
+pub fn assert_same_after(a: &[f64], b: &[f64], from: usize, bound: f64, what: &str) {
     assert_eq!(a.len(), b.len(), "{what}: the lengths differ");
     for (n, (x, y)) in a.iter().zip(b).enumerate().skip(from) {
         assert!((x - y).abs() <= bound, "{what}: frame {n}: {x} against {y}");
@@ -93,7 +93,7 @@ pub fn bits(samples: &[f64]) -> Vec<u64> {
 /// # Panics
 ///
 /// When the lengths differ or a sample differs in a bit.
-pub fn same_bits(a: &[f64], b: &[f64], what: &str) {
+pub fn assert_same_bits(a: &[f64], b: &[f64], what: &str) {
     assert_eq!(a.len(), b.len(), "{what}: the lengths differ");
     let at = a
         .iter()
@@ -160,7 +160,7 @@ pub fn through_runner(
     for (index, range) in stretches.iter().enumerate() {
         let len = range.len();
         let input: Vec<f64> = (0..width)
-            .flat_map(|c| range.clone().map(move |n| signal.at(0, c, n as u64)))
+            .flat_map(|c| range.clone().map(move |n| signal.sample_at(0, c, n as u64)))
             .collect();
         let mut planes = vec![0.0; width * len];
         {

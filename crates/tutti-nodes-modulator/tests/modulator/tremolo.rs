@@ -1,7 +1,9 @@
 //! The tremolo: the gain at the crest and the trough of the wave for a stated depth, the controls and
 //! their ranges, and the checks every node passes.
 
-use crate::support::{channel, near, played, played_unwired, same_after, same_bits, script};
+use crate::support::{
+    assert_near, assert_same_after, assert_same_bits, channel, played, played_unwired, script,
+};
 use std::f64::consts::TAU;
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
@@ -54,10 +56,10 @@ fn a_tremolo_at_a_stated_depth_has_gain_one_at_the_crest_and_one_minus_the_depth
     // trough (frame 360), and `1 - d / 2` at the start, where the sine is at zero.
     for d in [1.0, 0.5, 0.25] {
         let gain = gains(d);
-        near(gain[120], 1.0, 1e-9, "the crest");
-        near(gain[360], 1.0 - d, 1e-9, "the trough");
-        near(gain[0], 1.0 - d / 2.0, 1e-9, "the start");
-        near(
+        assert_near(gain[120], 1.0, 1e-9, "the crest");
+        assert_near(gain[360], 1.0 - d, 1e-9, "the trough");
+        assert_near(gain[0], 1.0 - d / 2.0, 1e-9, "the start");
+        assert_near(
             gain[480 + 360],
             1.0 - d,
             1e-9,
@@ -70,8 +72,8 @@ fn a_tremolo_at_a_stated_depth_has_gain_one_at_the_crest_and_one_minus_the_depth
 fn a_negative_depth_swings_the_gain_the_other_way() {
     // Gain `1 - |d| (1 + u) / 2`: 1 at the trough and `1 - |d|` at the crest.
     let gain = gains(-0.75);
-    near(gain[120], 0.25, 1e-9, "the crest");
-    near(gain[360], 1.0, 1e-9, "the trough");
+    assert_near(gain[120], 0.25, 1e-9, "the crest");
+    assert_near(gain[360], 1.0, 1e-9, "the trough");
 }
 
 #[test]
@@ -83,7 +85,10 @@ fn a_depth_of_zero_passes_the_signal_unchanged() {
         &script(3, 100, Source::Noise(0.5), Source::Silence),
     );
     for (n, y) in out.iter().enumerate() {
-        assert_eq!(y.to_bits(), Source::Noise(0.5).at(0, 0, n as u64).to_bits());
+        assert_eq!(
+            y.to_bits(),
+            Source::Noise(0.5).sample_at(0, 0, n as u64).to_bits()
+        );
     }
 }
 
@@ -96,8 +101,8 @@ fn a_negative_rate_runs_the_wave_backwards() {
         SHAPE,
         &script(1, 480, Source::Constant(1.0), Source::Silence),
     );
-    near(gain[120], 0.0, 1e-9, "the trough at frame 120");
-    near(gain[360], 1.0, 1e-9, "the crest at frame 360");
+    assert_near(gain[120], 0.0, 1e-9, "the trough at frame 120");
+    assert_near(gain[360], 1.0, 1e-9, "the crest at frame 360");
 }
 
 #[test]
@@ -114,8 +119,8 @@ fn every_channel_has_the_same_gain() {
         &script(1, 480, Source::Constant(1.0), Source::Silence),
     );
     let (left, right) = (channel(&out, 480, 2, 0), channel(&out, 480, 2, 1));
-    same_bits(&left, &right, "the two channels");
-    near(left[360], 0.0, 1e-9, "the trough");
+    assert_same_bits(&left, &right, "the two channels");
+    assert_near(left[360], 0.0, 1e-9, "the trough");
 }
 
 /// The output of a mono tremolo over noise with `controls` on its control inputs.
@@ -139,7 +144,7 @@ fn each_control_input_gives_the_output_of_the_cell_at_the_moved_value() {
     for (name, input, offset, [rate, depth_value]) in cases {
         let by_input = modulated(5.0, 0.5, &[(input, offset)]);
         let by_cell = modulated(rate, depth_value, &[]);
-        same_after(&by_input, &by_cell, 0, 1e-9, name);
+        assert_same_after(&by_input, &by_cell, 0, 1e-9, name);
     }
 }
 
@@ -149,7 +154,7 @@ fn zero_and_non_finite_control_inputs_give_the_bits_of_the_cell_alone() {
     for value in [0.0, -0.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         for input in 0..2 {
             let wired = modulated(5.0, 0.5, &[(input, Source::Constant(value))]);
-            same_bits(&plain, &wired, &format!("{value} on input {input}"));
+            assert_same_bits(&plain, &wired, &format!("{value} on input {input}"));
         }
     }
 }
@@ -160,8 +165,8 @@ fn a_depth_moved_beyond_one_reads_as_one() {
     let step = Step::new(480, Source::Constant(1.0), Source::Silence)
         .with_control(1, Source::Constant(7.0));
     let gain = played_unwired(node, SHAPE, &[step; 2]);
-    near(gain[360], 0.0, 1e-9, "the trough");
-    near(gain[480 + 120], 1.0, 1e-9, "the crest");
+    assert_near(gain[360], 0.0, 1e-9, "the trough");
+    assert_near(gain[480 + 120], 1.0, 1e-9, "the crest");
 }
 
 #[test]
@@ -180,14 +185,14 @@ fn a_depth_written_to_the_cell_reaches_its_value_in_one_grid_step() {
         SHAPE,
         &script(8, 16, Source::Constant(1.0), Source::Silence),
     );
-    near(out[63], 1.0, 1e-12, "before the write");
+    assert_near(out[63], 1.0, 1e-12, "before the write");
     assert!(
         out[64] < 1.0 && out[64] > 0.5,
         "the first frame {}",
         out[64]
     );
     for gain in &out[80..] {
-        near(*gain, 0.5, 1e-12, "after the ramp");
+        assert_near(*gain, 0.5, 1e-12, "after the ramp");
     }
 }
 
@@ -204,7 +209,7 @@ fn the_tremolo_takes_a_cell_written_between_grid_points_at_the_next_one() {
         SHAPE,
         &script(1, 128, Source::Constant(1.0), Source::Silence),
     );
-    near(out[47], 1.0, 1e-12, "before the grid point");
+    assert_near(out[47], 1.0, 1e-12, "before the grid point");
     assert!(out[48] < 1.0, "the first frame {}", out[48]);
 }
 
@@ -218,7 +223,7 @@ fn a_sine_on_the_depth_input_moves_the_gain_frame_by_frame() {
     let out = played_unwired(node, SHAPE, &vec![step; 4]);
     for (n, y) in out.iter().enumerate() {
         let d = (0.25 + (TAU * 0.05 * n as f64).sin()).clamp(-1.0, 1.0);
-        near(*y, 1.0 - d.abs() / 2.0, 1e-9, &format!("frame {n}"));
+        assert_near(*y, 1.0 - d.abs() / 2.0, 1e-9, &format!("frame {n}"));
     }
 }
 
@@ -233,7 +238,7 @@ fn a_sine_on_the_rate_input_moves_the_wave_frame_by_frame() {
     let mut cycles = 0.0;
     for (n, y) in out.iter().enumerate() {
         let want = (1.0 + (TAU * cycles).sin()) / 2.0;
-        near(*y, want, 1e-6, &format!("frame {n}"));
+        assert_near(*y, want, 1e-6, &format!("frame {n}"));
         cycles += RATE_HZ * (TAU * 0.01 * n as f64).sin().exp2() / 48_000.0;
     }
 }
@@ -249,14 +254,14 @@ fn a_depth_written_under_a_wired_depth_input_still_ramps() {
     let step = Step::new(16, Source::Constant(1.0), Source::Silence)
         .with_control(1, Source::Constant(0.5));
     let out = played(instance, SHAPE, &vec![step; 8]);
-    near(out[63], 0.75, 1e-12, "before the write");
+    assert_near(out[63], 0.75, 1e-12, "before the write");
     assert!(
         out[64] < 0.75 && out[64] > 0.5,
         "the first frame {}",
         out[64]
     );
     for gain in &out[80..] {
-        near(*gain, 0.5, 1e-12, "after the ramp");
+        assert_near(*gain, 0.5, 1e-12, "after the ramp");
     }
 }
 #[test]
@@ -399,7 +404,7 @@ fn a_modulated_output_is_the_same_bits_whatever_the_blocks_are_cut_at() {
     };
     let whole = play(64);
     for block in [1, 17, 512] {
-        same_bits(&whole, &play(block), &format!("block {block}"));
+        assert_same_bits(&whole, &play(block), &format!("block {block}"));
     }
 }
 

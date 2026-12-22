@@ -2,7 +2,7 @@
 //! smootherstep of the position, the ramp, the control input and idle.
 
 use crate::support::{
-    bits, checks_at_every_block, every_check, idle_script, near, rendered, samples, script,
+    assert_near, bits, checks_at_every_block, every_check, idle_script, rendered, samples, script,
 };
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_node::{Node, RenderConfig};
@@ -141,13 +141,13 @@ fn position_0_is_the_first_signal_and_position_1_the_second_for_each_law() {
 fn the_equal_power_law_is_3_db_down_on_each_signal_at_the_middle() {
     for (first, second) in [(1.0, 0.0), (0.0, 1.0)] {
         let gain = blend(FadeLaw::EqualPower, 0.5, first, second);
-        near(
+        assert_near(
             gain,
             std::f64::consts::FRAC_1_SQRT_2,
             1e-12,
             "the gain at the middle",
         );
-        near(
+        assert_near(
             20.0 * gain.log10(),
             -3.010_299_956_639_812,
             1e-9,
@@ -159,7 +159,7 @@ fn the_equal_power_law_is_3_db_down_on_each_signal_at_the_middle() {
 #[test]
 fn the_equal_amplitude_law_is_half_of_each_signal_at_the_middle() {
     for (first, second) in [(1.0, 0.0), (0.0, 1.0)] {
-        near(
+        assert_near(
             blend(FadeLaw::EqualAmplitude, 0.5, first, second),
             0.5,
             1e-15,
@@ -173,9 +173,9 @@ fn the_gains_sum_to_one_under_equal_amplitude_and_their_squares_under_equal_powe
     for at in [0.0, 0.125, 0.3, 0.5, 0.75, 0.9, 1.0] {
         let sum = |law| (blend(law, at, 1.0, 0.0), blend(law, at, 0.0, 1.0));
         let (out, incoming) = sum(FadeLaw::EqualAmplitude);
-        near(out + incoming, 1.0, 1e-12, &format!("the sum at {at}"));
+        assert_near(out + incoming, 1.0, 1e-12, &format!("the sum at {at}"));
         let (out, incoming) = sum(FadeLaw::EqualPower);
-        near(
+        assert_near(
             out * out + incoming * incoming,
             1.0,
             1e-12,
@@ -188,14 +188,14 @@ fn the_gains_sum_to_one_under_equal_amplitude_and_their_squares_under_equal_powe
 fn the_equal_amplitude_gains_follow_the_smootherstep_of_the_position() {
     // At x = 1/4 the smootherstep is 0.103515625.
     let s = smootherstep(0.25);
-    near(s, 0.103_515_625, 1e-15, "the oracle");
-    near(
+    assert_near(s, 0.103_515_625, 1e-15, "the oracle");
+    assert_near(
         blend(FadeLaw::EqualAmplitude, 0.25, 1.0, 0.0),
         1.0 - s,
         1e-12,
         "first signal",
     );
-    near(
+    assert_near(
         blend(FadeLaw::EqualAmplitude, 0.25, 0.0, 1.0),
         s,
         1e-12,
@@ -214,7 +214,7 @@ fn a_position_between_two_1024ths_is_read_as_it_is() {
     // bound, so a position rounded to a multiple of 1/1024 would fail.
     let at = 257.3 / 1024.0;
     let gain = blend(FadeLaw::EqualAmplitude, at, 0.0, 1.0);
-    near(gain, smootherstep(at), 1e-12, "the gain");
+    assert_near(gain, smootherstep(at), 1e-12, "the gain");
     assert!(
         (smootherstep(at) - smootherstep(257.0 / 1024.0)).abs() > 1e-5,
         "the oracle tells the rounded position from the exact one"
@@ -233,7 +233,7 @@ fn the_ends_and_the_middle_of_each_law_are_exact() {
     }
     for (first, second) in [(1.0, 0.0), (0.0, 1.0)] {
         assert_eq!(blend(FadeLaw::EqualAmplitude, 0.5, first, second), 0.5);
-        near(
+        assert_near(
             blend(FadeLaw::EqualPower, 0.5, first, second),
             std::f64::consts::FRAC_1_SQRT_2,
             2e-16,
@@ -262,7 +262,7 @@ fn the_gains_move_in_a_straight_line_to_the_new_position_in_16_frames_from_a_gri
     let heard = written_before_block_1(FadeLaw::EqualAmplitude, 0.5, 32);
     assert!(heard[..32].iter().all(|&x| x == 1.0));
     for i in 0..16 {
-        near(
+        assert_near(
             heard[32 + i],
             1.0 + (0.5 - 1.0) * (i + 1) as f64 / 16.0,
             1e-12,
@@ -276,7 +276,7 @@ fn the_gains_move_in_a_straight_line_to_the_new_position_in_16_frames_from_a_gri
 fn a_position_written_between_two_grid_points_is_aimed_at_the_next_one() {
     let heard = written_before_block_1(FadeLaw::EqualAmplitude, 0.5, 40);
     assert!(heard[..48].iter().all(|&x| x == 1.0));
-    near(heard[48], 1.0 - 0.5 / 16.0, 1e-12, "first ramp frame");
+    assert_near(heard[48], 1.0 - 0.5 / 16.0, 1e-12, "first ramp frame");
 }
 
 #[test]
@@ -289,8 +289,8 @@ fn a_control_input_adds_to_the_position_and_the_sum_stays_between_0_and_1() {
             .last()
             .unwrap()
     };
-    near(with_input(0.0, 0.5), 0.5, 1e-15, "0 plus 0.5");
-    near(with_input(0.25, 0.25), 0.5, 1e-15, "0.25 plus 0.25");
+    assert_near(with_input(0.0, 0.5), 0.5, 1e-15, "0 plus 0.5");
+    assert_near(with_input(0.25, 0.25), 0.5, 1e-15, "0.25 plus 0.25");
     assert_eq!(
         with_input(0.5, 3.0),
         0.0,

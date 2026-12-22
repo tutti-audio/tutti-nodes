@@ -24,7 +24,7 @@
 //! | [`f32_agrees_with_f64`] | the two widths play the same stream to within a stated bound |
 //! | [`process_does_not_allocate`] | `process` allocates and frees nothing |
 //!
-//! The figures the test binaries of the node crates share are here too ([`script()`], [`played`], [`near`],
+//! The figures the test binaries of the node crates share are here too ([`script()`], [`played`], [`assert_near`],
 //! [`amplitude`], [`tone`], [`through_runner`] and the rest of the measuring helpers).
 #![forbid(unsafe_code)]
 
@@ -41,8 +41,8 @@ pub use check::{
     writes_every_output_sample,
 };
 pub use measure::{
-    amplitude, bits, channel, frames_to_rest, near, played, played_at, played_unwired, same_after,
-    same_bits, script, through_runner, tone,
+    amplitude, assert_near, assert_same_after, assert_same_bits, bits, channel, frames_to_rest,
+    played, played_unwired, played_with_config, script, through_runner, tone,
 };
 pub use script::{
     Instance, MAX_CONTROLS, MAX_SIGNALS, Shape, Source, Step, sound_between_silences,

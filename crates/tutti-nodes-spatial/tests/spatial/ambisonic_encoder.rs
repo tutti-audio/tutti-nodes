@@ -2,7 +2,8 @@
 //! in AmbiX's order and scalings, the glide, the control inputs and idle.
 
 use crate::support::{
-    bits, channel, checks_at_every_block, every_check, idle_script, near, played, rendered, script,
+    assert_near, bits, channel, checks_at_every_block, every_check, idle_script, played, rendered,
+    script,
 };
 use tutti_buffers::{
     AmbisonicFormat, AmbisonicNormalization, AmbisonicOrder, AmbisonicOrdering, ChannelMap, Float,
@@ -117,7 +118,7 @@ fn coefficients(format: AmbisonicFormat, direction: Direction) -> Vec<f64> {
 fn assert_all_near(got: &[f64], want: &[f64], what: &str) {
     assert_eq!(got.len(), want.len());
     for (c, (g, w)) in got.iter().zip(want).enumerate() {
-        near(*g, *w, 1e-12, &format!("{what}, channel {c}"));
+        assert_near(*g, *w, 1e-12, &format!("{what}, channel {c}"));
     }
 }
 
@@ -230,9 +231,9 @@ fn n3d_is_sn3d_times_the_root_of_two_n_plus_one_in_degree_n() {
     };
     for c in 0..9 {
         let factor = f64::from(2 * degree(c) + 1).sqrt();
-        near(n[c], s[c] * factor, 1e-12, &format!("channel {c}"));
+        assert_near(n[c], s[c] * factor, 1e-12, &format!("channel {c}"));
     }
-    near(
+    assert_near(
         n[1],
         3.0f64.sqrt() * (33.0f64.to_radians().sin() * 21.0f64.to_radians().cos()),
         1e-12,
@@ -283,8 +284,8 @@ fn a_new_direction_is_reached_in_16_frames_in_a_straight_line_from_the_next_grid
     assert!(field[1][..32].iter().all(|&y| y == 0.0));
     for i in 0..16 {
         let k = (i + 1) as f64 / 16.0;
-        near(field[1][32 + i], k, 1e-12, &format!("y ramp {i}"));
-        near(field[3][32 + i], 1.0 - k, 1e-12, &format!("x ramp {i}"));
+        assert_near(field[1][32 + i], k, 1e-12, &format!("y ramp {i}"));
+        assert_near(field[3][32 + i], 1.0 - k, 1e-12, &format!("x ramp {i}"));
         assert_eq!(field[0][32 + i], 1.0, "w stays");
     }
     assert!(field[1][48..].iter().all(|&y| y == 1.0));

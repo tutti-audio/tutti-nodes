@@ -2,9 +2,9 @@
 //! inputs and idle.
 
 use crate::support::{
-    BLOCK, a_write_as_the_tail_runs_out_is_ramped, acts_from, amplitude, blocks, db,
+    BLOCK, a_write_as_the_tail_runs_out_is_ramped, acts_from, amplitude, assert_near, blocks, db,
     driven_between_silences, driven_is_the_same_at_every_cut, every_check, honest, idle_of,
-    idle_script, input_is_the_moved_cell, near, played, widths_agree, with_input,
+    idle_script, input_is_the_moved_cell, played, widths_agree, with_input,
     zero_and_nan_inputs_move_nothing,
 };
 use tutti_buffers::{ChannelMap, Float};
@@ -76,7 +76,7 @@ fn the_onset_of_a_constant_is_lifted_by_the_attack_times_one_less_the_ratio_of_t
     for n in [1, 10, 48, 200] {
         let (fast, slow) = rising(n);
         let want = amplitude(12.0 * (1.0 - slow / fast));
-        near(
+        assert_near(
             out[n - 1],
             want,
             1e-9,
@@ -90,7 +90,7 @@ fn a_negative_attack_cuts_the_onset() {
     let script = blocks(1, Step::new(480, Source::Constant(1.0), Source::Silence));
     let out = played(shaper::<f64>(-12.0, 0.0).0, SHAPE, &script);
     let (fast, slow) = rising(48);
-    near(
+    assert_near(
         out[47],
         amplitude(-12.0 * (1.0 - slow / fast)),
         1e-9,
@@ -102,7 +102,7 @@ fn a_negative_attack_cuts_the_onset() {
 fn a_steady_level_is_not_changed() {
     let script = blocks(80, Step::new(480, Source::Constant(0.5), Source::Silence));
     let out = played(shaper::<f64>(12.0, -12.0).0, SHAPE, &script);
-    near(*out.last().unwrap(), 0.5, 1e-4, "a steady level");
+    assert_near(*out.last().unwrap(), 0.5, 1e-4, "a steady level");
 }
 
 #[test]
@@ -120,7 +120,7 @@ fn the_decay_of_a_fall_is_moved_by_the_sustain_times_one_less_the_ratio_of_the_e
         let fall = |tau: f64| 0.1 + 0.9 * (-(n as f64) / tau).exp();
         let (fast, slow) = (fall(48.0), fall(1440.0));
         let want = 0.1 * amplitude(-12.0 * (1.0 - fast / slow));
-        near(
+        assert_near(
             out[from + n - 1],
             want,
             2e-4,
@@ -152,7 +152,7 @@ fn an_attack_input_of_plus_six_db_adds_six_db_to_the_amount() {
         Step::new(480, Source::Step(480), Source::Silence).with_control(0, Source::Constant(6.0));
     let out = played(shaper::<f64>(6.0, 0.0).0, SHAPE, &[step; 2]);
     let (fast, slow) = rising(48);
-    near(
+    assert_near(
         out[480 + 47],
         amplitude(12.0 * (1.0 - slow / fast)),
         1e-9,
@@ -173,7 +173,7 @@ fn a_sustain_input_of_minus_six_db_adds_minus_six_db_to_the_amount() {
     let n = 400;
     let fall = |tau: f64| 0.1 + 0.9 * (-(n as f64) / tau).exp();
     let want = 0.1 * amplitude(-12.0 * (1.0 - fall(48.0) / fall(1440.0)));
-    near(out[80 * 480 + n - 1], want, 2e-4, "a sustain of -12 dB");
+    assert_near(out[80 * 480 + n - 1], want, 2e-4, "a sustain of -12 dB");
 }
 
 #[test]
@@ -191,7 +191,7 @@ fn the_envelope_times_set_how_fast_the_onset_is_read() {
     );
     let f = 1.0 - (-1.0f64).exp();
     let s = 1.0 - (-96.0f64 / 1440.0).exp();
-    near(
+    assert_near(
         out[95],
         amplitude(12.0 * (1.0 - s / f)),
         1e-9,
@@ -298,10 +298,10 @@ fn an_amount_input_scales_the_gain_from_the_frame_it_moves() {
     for (control, at, level) in [(0, 101, 1.0), (1, 701, 0.1)] {
         let driven = with_input(&script, control, Source::Step(at as u64));
         let driven = tutti_nodes_contract::played(lifting::<f64>(), SHAPE, &driven);
-        near(driven[at - 1], plain[at - 1], 0.0, "the frame before");
+        assert_near(driven[at - 1], plain[at - 1], 0.0, "the frame before");
         for n in [at, at + 100] {
             let want = db(plain[n] / level) * 7.0 / 6.0;
-            near(db(driven[n] / level), want, 1e-9, &format!("frame {n}"));
+            assert_near(db(driven[n] / level), want, 1e-9, &format!("frame {n}"));
         }
     }
 }

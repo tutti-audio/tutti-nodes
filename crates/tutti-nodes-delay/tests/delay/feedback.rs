@@ -1,15 +1,15 @@
 //! The feedback delay: where the impulse and each echo appear and how loud they are, the controls
 //! and their ranges, the checks every node passes and idle.
 
-use crate::support::{RATE, channel, loudest, near, played, played_unwired, script};
+use crate::support::{RATE, assert_near, channel, loudest, played, played_unwired, script};
 use std::f64::consts::TAU;
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
 use tutti_dsp_delay_line::DelayTime;
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, f32_agrees_with_f64, idle_is_honest,
+    Instance, Shape, Source, Step, assert_same_bits, f32_agrees_with_f64, idle_is_honest,
     non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
-    render_honouring_idle, same_bits, silent_control_equals_cell, writes_every_output_sample,
+    render_honouring_idle, silent_control_equals_cell, writes_every_output_sample,
 };
 use tutti_nodes_delay::{FeedbackDelay, FeedbackDelayControls};
 use tutti_units::{Feedback, SampleRate, Samples, Seconds};
@@ -45,7 +45,7 @@ fn an_impulse_appears_at_exactly_the_delay_in_frames() {
     for frames in [1.0, 17.0, 480.0, 4_801.0] {
         let out = mono(frames, 0.0, Source::Impulse(37), 160);
         let at = 37 + frames as usize;
-        near(out[at], 1.0, 1e-12, &format!("the impulse at {at}"));
+        assert_near(out[at], 1.0, 1e-12, &format!("the impulse at {at}"));
         for (n, y) in out.iter().enumerate() {
             if n != at {
                 assert!(y.abs() < 1e-12, "{frames} frames: {y} at frame {n}");
@@ -73,7 +73,7 @@ fn each_channel_is_its_own_line() {
     assert!(left.iter().all(|&y| y == 0.0), "the left channel is silent");
     for k in 0..4 {
         let at = 37 + (k + 1) * 100;
-        near(
+        assert_near(
             right[at],
             0.5f64.powi(k as i32),
             1e-12,
@@ -90,7 +90,7 @@ fn echo_k_has_amplitude_feedback_to_the_k() {
     let out = mono(frames, feedback, Source::Impulse(0), 32);
     for k in 0..12 {
         let at = (k + 1) * frames as usize;
-        near(
+        assert_near(
             out[at],
             feedback.powi(k as i32),
             1e-12,
@@ -118,7 +118,7 @@ fn a_time_above_the_longest_reads_as_the_longest() {
         SHAPE,
         &script(400, 64, Source::Impulse(0), Source::Silence),
     );
-    near(out[4_800], 1.0, 1e-12, "the impulse at the longest delay");
+    assert_near(out[4_800], 1.0, 1e-12, "the impulse at the longest delay");
 }
 
 #[test]
@@ -129,8 +129,8 @@ fn a_time_input_adds_seconds_to_the_cell() {
     let step =
         Step::new(64, Source::Impulse(0), Source::Silence).with_control(0, Source::Constant(0.01));
     let out = played_unwired(node, SHAPE, &vec![step; 20]);
-    near(out[960], 1.0, 1e-9, "the impulse at the summed delay");
-    near(out[480], 0.0, 1e-9, "nothing at the cell's delay");
+    assert_near(out[960], 1.0, 1e-9, "the impulse at the summed delay");
+    assert_near(out[480], 0.0, 1e-9, "nothing at the cell's delay");
 }
 
 #[test]
@@ -145,13 +145,13 @@ fn a_time_input_moves_the_read_at_the_frame_it_moves() {
             .with_control(0, Source::Step(at));
         let out = played_unwired(node, SHAPE, &vec![step; 800]);
         let short = if heard_short { 1.0 } else { 0.0 };
-        near(
+        assert_near(
             out[1_100],
             short,
             1e-9,
             &format!("step at {at}: frame 1100"),
         );
-        near(
+        assert_near(
             out[49_100],
             1.0,
             1e-9,
@@ -172,7 +172,7 @@ fn a_sine_on_the_time_input_moves_the_read_frame_by_frame() {
     let out = played_unwired(node, SHAPE, &vec![step; 2_100]);
     for (n, &y) in out.iter().enumerate().skip(130_000) {
         let delayed = n as f64 - (72_000.0 + 48_000.0 * (TAU * 0.01 * n as f64).sin());
-        near(
+        assert_near(
             y,
             (TAU * 0.001 * delayed).sin(),
             1e-5,
@@ -227,7 +227,7 @@ fn control_inputs_of_zeros_and_of_nan_leave_the_echo_train_of_the_cells_to_the_b
             SHAPE,
             &script(16, 64, Source::Impulse(0), control),
         );
-        same_bits(&out, &want, &format!("{control:?}"));
+        assert_same_bits(&out, &want, &format!("{control:?}"));
     }
 }
 
@@ -238,8 +238,8 @@ fn a_feedback_input_adds_to_the_cell_and_stops_at_the_largest() {
     let step =
         Step::new(64, Source::Impulse(0), Source::Silence).with_control(1, Source::Constant(1.0));
     let out = played_unwired(node, SHAPE, &vec![step; 8]);
-    near(out[200], 0.99, 1e-12, "echo 1 at the largest feedback");
-    near(
+    assert_near(out[200], 0.99, 1e-12, "echo 1 at the largest feedback");
+    assert_near(
         out[300],
         0.99 * 0.99,
         1e-12,
@@ -339,7 +339,7 @@ fn a_modulated_output_is_the_same_bits_whatever_the_blocks_are_cut_at() {
     };
     let whole = play(64);
     for block in [1, 17, 512] {
-        same_bits(&whole, &play(block), &format!("block {block}"));
+        assert_same_bits(&whole, &play(block), &format!("block {block}"));
     }
 }
 
@@ -462,7 +462,7 @@ fn the_output_is_the_echo_train_until_the_ring_out_is_over_and_exact_zero_after_
             0.0
         };
         if n < first_skipped {
-            near(y, want, 1e-12, &format!("frame {n}"));
+            assert_near(y, want, 1e-12, &format!("frame {n}"));
         } else {
             assert_eq!(y.to_bits(), 0, "frame {n} is +0.0");
             left_out = left_out.max(want);
@@ -621,7 +621,7 @@ fn a_time_written_while_the_delay_is_skipped_is_heard_in_full_from_the_first_cal
         rendered.skipped
     );
     let heard: Vec<f64> = rendered.blocks.iter().flatten().copied().collect();
-    near(
+    assert_near(
         heard[loud_at + 960],
         1.0,
         1e-12,

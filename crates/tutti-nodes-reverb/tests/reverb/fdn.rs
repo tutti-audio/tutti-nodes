@@ -2,8 +2,8 @@
 //! the width and the level, the controls and their ranges, the checks every node passes and idle.
 
 use crate::support::{
-    BLOCK, FAR, RATE, assert_reports_at_the_tail, blocks_after_rest, call, channel, config_at,
-    correlation, first_nonzero, freeze, impulse_response, near, noise_at, played,
+    BLOCK, FAR, RATE, assert_near, assert_reports_at_the_tail, blocks_after_rest, call, channel,
+    config_at, correlation, first_nonzero, freeze, impulse_response, noise_at, played,
     played_with_a_write_in_a_skip, schroeder_t60,
 };
 use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, MaxBlock, Planes, PlanesMut};
@@ -88,7 +88,7 @@ fn the_first_sound_is_the_shortest_line_at_the_size_with_the_input_and_output_ga
     let (node, _) = network::<f64>(2.0, 2.0, 2.0);
     let out = response(node, 2_000);
     assert_eq!(first_nonzero(&out[0]), Some(1_122));
-    near(
+    assert_near(
         out[0][1_122],
         0.5 / 8f64.sqrt(),
         1e-12,
@@ -126,7 +126,7 @@ fn the_wet_level_scales_the_first_sound_by_its_decibels() {
         let (node, controls) = network::<f64>(2.0, 2.0, 2.0);
         controls.wet.store(Db::new(db));
         let out = response(node, 1_200);
-        near(
+        assert_near(
             out[0][1_122],
             0.5 / 8f64.sqrt() * 10f64.powf(db / 20.0),
             1e-12,
@@ -143,7 +143,7 @@ fn the_energy_falls_60_db_in_the_decay_time() {
         let (node, _) = network::<f64>(decay, decay, decay);
         let out = response(node, (3.0 * decay * RATE) as usize + 1);
         let t60 = schroeder_t60(&both(&out));
-        near(t60 / decay, 1.0, 0.05, &format!("{decay} s"));
+        assert_near(t60 / decay, 1.0, 0.05, &format!("{decay} s"));
     }
 }
 
@@ -153,7 +153,7 @@ fn a_mid_or_a_high_longer_than_the_band_before_it_is_read_as_that_band() {
     // a mid of 8 s then as 1 s too, so the whole network falls in 1 s.
     let (node, _) = network::<f64>(1.0, 8.0, 4.0);
     let out = response(node, 3 * 48_000);
-    near(schroeder_t60(&both(&out)) / 1.0, 1.0, 0.05, "t60 over 1 s");
+    assert_near(schroeder_t60(&both(&out)) / 1.0, 1.0, 0.05, "t60 over 1 s");
 }
 
 #[test]
@@ -167,7 +167,7 @@ fn a_decay_above_the_longest_reads_as_the_longest() {
         decay.store(Seconds::new(5.0));
     }
     let out = response(node, 3 * 48_000);
-    near(schroeder_t60(&both(&out)), 1.0, 0.05, "t60 at the longest");
+    assert_near(schroeder_t60(&both(&out)), 1.0, 0.05, "t60 at the longest");
 }
 
 #[test]
@@ -186,7 +186,7 @@ fn a_decay_input_adds_seconds_to_the_three_bands() {
     }
     let out = played(Instance::new(node), SHAPE, &script);
     let (left, right) = (channel(&out, BLOCK, 2, 0), channel(&out, BLOCK, 2, 1));
-    near(
+    assert_near(
         schroeder_t60(&both(&[left, right])),
         2.0,
         0.2,
@@ -497,7 +497,7 @@ fn a_decay_written_while_the_network_is_skipped_is_heard_in_full_from_the_first_
     let (left, right) = (channel(&out, BLOCK, 2, 0), channel(&out, BLOCK, 2, 1));
     let from = 64 * 3_501;
     let second = both(&[left[from..].to_vec(), right[from..].to_vec()]);
-    near(
+    assert_near(
         schroeder_t60(&second) / 4.0,
         1.0,
         0.05,

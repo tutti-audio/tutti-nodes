@@ -3,8 +3,8 @@
 //! radians a frame.
 
 use crate::common::{
-    Checks, RATE, at_rest, every_check_at_both_widths, gain_at, idle_reports_are_honest_after,
-    near, samples, widths_agree,
+    Checks, RATE, assert_near, at_rest, every_check_at_both_widths, gain_at,
+    idle_reports_are_honest_after, samples, widths_agree,
 };
 use std::f64::consts::TAU;
 use tutti_buffers::{ChannelMap, Float};
@@ -92,7 +92,7 @@ fn f32_and_f64_agree_to_a_few_units_in_the_last_place() {
 #[test]
 fn the_gain_at_dc_is_zero() {
     for corner in [20.0, 100.0, 400.0] {
-        near(
+        assert_near(
             at_rest(blocker::<f64>(ChannelMap::MONO, corner).0, SHAPE),
             0.0,
             1e-9,
@@ -106,7 +106,7 @@ fn a_constant_input_decays_as_the_pole_to_the_frame() {
     let script = vec![Step::new(480, Source::Constant(1.0), Source::Silence); 4];
     let out = samples(blocker::<f64>(ChannelMap::MONO, 100.0).0, SHAPE, &script);
     for n in [0, 1, 480, 1_000] {
-        near(
+        assert_near(
             out[n],
             pole(100.0).powi(n as i32),
             1e-9,
@@ -119,7 +119,7 @@ fn a_constant_input_decays_as_the_pole_to_the_frame() {
 fn the_gain_follows_the_analytic_response() {
     for corner in [20.0, 100.0] {
         for hz in [50.0, 100.0, 1_000.0, 10_000.0] {
-            near(
+            assert_near(
                 gain_at(blocker::<f64>(ChannelMap::MONO, corner).0, SHAPE, hz, &[]),
                 analytic(corner, hz),
                 1e-6,
@@ -131,7 +131,7 @@ fn the_gain_follows_the_analytic_response() {
 
 #[test]
 fn a_corner_control_input_of_one_octave_doubles_the_corner() {
-    near(
+    assert_near(
         gain_at(
             blocker::<f64>(ChannelMap::MONO, 100.0).0,
             SHAPE,
@@ -146,7 +146,7 @@ fn a_corner_control_input_of_one_octave_doubles_the_corner() {
 
 #[test]
 fn a_corner_below_the_lowest_reads_as_the_lowest() {
-    near(
+    assert_near(
         gain_at(blocker::<f64>(ChannelMap::MONO, 1.0).0, SHAPE, 50.0, &[]),
         analytic(20.0, 50.0),
         1e-6,

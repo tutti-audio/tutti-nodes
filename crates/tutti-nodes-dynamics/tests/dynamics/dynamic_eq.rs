@@ -2,9 +2,10 @@
 //! inputs and idle.
 
 use crate::support::{
-    BLOCK, acts_from, amplitude, blocks, driven_between_silences, driven_is_the_same_at_every_cut,
-    every_check, honest, idle_of, idle_script, near, played_unwired, skipping_equals_running,
-    sound_between_silences, widths_agree, zero_and_nan_inputs_move_nothing,
+    BLOCK, acts_from, amplitude, assert_near, blocks, driven_between_silences,
+    driven_is_the_same_at_every_cut, every_check, honest, idle_of, idle_script, played_unwired,
+    skipping_equals_running, sound_between_silences, widths_agree,
+    zero_and_nan_inputs_move_nothing,
 };
 use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, MaxBlock, Planes, PlanesMut};
 use tutti_dsp_dynamics::{DynamicEq as Dsp, DynamicEqControls as DspControls, DynamicEqSignals};
@@ -109,7 +110,7 @@ fn a_band_level_over_the_threshold_cuts_the_centre_by_the_height_over_it_times_o
         OWN,
         Step::new(480, CENTRE, Source::Silence),
     );
-    near(
+    assert_near(
         peak,
         amplitude(-15.0),
         0.01 * amplitude(-15.0),
@@ -122,7 +123,7 @@ fn the_cut_stops_at_the_range() {
     let (node, controls) = band::<f64>(Key::Own, DynamicMode::Downward);
     controls.range.store(Db::new(9.0));
     let peak = steady_peak(node, OWN, Step::new(480, CENTRE, Source::Silence));
-    near(
+    assert_near(
         peak,
         amplitude(-9.0),
         0.01 * amplitude(-9.0),
@@ -135,7 +136,7 @@ fn a_band_level_under_the_threshold_is_not_cut() {
     let (node, controls) = band::<f64>(Key::Own, DynamicMode::Downward);
     controls.threshold.store(Db::new(6.0));
     let peak = steady_peak(node, OWN, Step::new(480, CENTRE, Source::Silence));
-    near(peak, 1.0, 0.01, "no cut under the threshold");
+    assert_near(peak, 1.0, 0.01, "no cut under the threshold");
 }
 
 #[test]
@@ -146,7 +147,7 @@ fn an_upward_band_under_the_threshold_is_lifted_by_the_depth_under_it_times_one_
     controls.threshold.store(Db::new(10.0));
     controls.ratio.store(CompressionRatio::new(2.0).unwrap());
     let peak = steady_peak(node, OWN, Step::new(480, CENTRE, Source::Silence));
-    near(
+    assert_near(
         peak,
         amplitude(5.0),
         0.01 * amplitude(5.0),
@@ -163,7 +164,7 @@ fn a_level_far_from_the_band_does_not_move_it() {
         OWN,
         Step::new(480, FAR, Source::Silence),
     );
-    near(peak, 1.0, 0.01, "a sine far from the band");
+    assert_near(peak, 1.0, 0.01, "a sine far from the band");
 }
 
 #[test]
@@ -176,7 +177,7 @@ fn the_key_decides_the_cut_and_the_signal_is_cut() {
         SIDE_CHAIN,
         step(CENTRE),
     );
-    near(
+    assert_near(
         cut,
         amplitude(-15.0),
         0.01 * amplitude(-15.0),
@@ -188,7 +189,7 @@ fn the_key_decides_the_cut_and_the_signal_is_cut() {
             SIDE_CHAIN,
             step(key),
         );
-        near(peak, 1.0, 0.01, "a key that does not cut");
+        assert_near(peak, 1.0, 0.01, "a key that does not cut");
     }
 }
 
@@ -200,7 +201,7 @@ fn a_centre_input_of_plus_one_octave_moves_the_band_to_the_signal() {
     controls.centre.store(Hz::new(500.0));
     let step = Step::new(480, CENTRE, Source::Silence).with_control(0, Source::Constant(1.0));
     let peak = steady_peak(node, OWN, step);
-    near(
+    assert_near(
         peak,
         amplitude(-15.0),
         0.01 * amplitude(-15.0),
@@ -212,7 +213,7 @@ fn a_centre_input_of_plus_one_octave_moves_the_band_to_the_signal() {
 fn a_threshold_input_of_plus_twenty_db_lifts_the_threshold_over_the_level() {
     let step = Step::new(480, CENTRE, Source::Silence).with_control(2, Source::Constant(20.0));
     let peak = steady_peak(band::<f64>(Key::Own, DynamicMode::Downward).0, OWN, step);
-    near(peak, 1.0, 0.01, "a threshold of 0 dB");
+    assert_near(peak, 1.0, 0.01, "a threshold of 0 dB");
 }
 
 #[test]
@@ -220,7 +221,7 @@ fn a_ratio_input_of_plus_one_octave_doubles_the_ratio() {
     // 8:1 cuts by 20 (1 - 1/8) = 17.5 dB, under the range of 24 dB.
     let step = Step::new(480, CENTRE, Source::Silence).with_control(3, Source::Constant(1.0));
     let peak = steady_peak(band::<f64>(Key::Own, DynamicMode::Downward).0, OWN, step);
-    near(
+    assert_near(
         peak,
         amplitude(-17.5),
         0.01 * amplitude(-17.5),
@@ -232,7 +233,7 @@ fn a_ratio_input_of_plus_one_octave_doubles_the_ratio() {
 fn a_range_input_of_minus_fifteen_db_cuts_the_range_to_nine() {
     let step = Step::new(480, CENTRE, Source::Silence).with_control(6, Source::Constant(-15.0));
     let peak = steady_peak(band::<f64>(Key::Own, DynamicMode::Downward).0, OWN, step);
-    near(
+    assert_near(
         peak,
         amplitude(-9.0),
         0.01 * amplitude(-9.0),
@@ -590,7 +591,7 @@ fn a_cell_written_on_the_grid_ramps_as_the_dsp_equalizer_retargeted_there_does()
     });
     let written = tutti_nodes_contract::played(node, OWN, &script);
     let mut dsp = dsp_band(DynamicMode::Downward);
-    let input: Vec<f64> = (0..2_048).map(|n| CENTRE.at(0, 0, n)).collect();
+    let input: Vec<f64> = (0..2_048).map(|n| CENTRE.sample_at(0, 0, n)).collect();
     let mut output = vec![0.0; 2_048];
     let zeros = vec![0.0; 2_048];
     for (range, threshold) in [(0..1_024, -20.0), (1_024..2_048, -40.0)] {

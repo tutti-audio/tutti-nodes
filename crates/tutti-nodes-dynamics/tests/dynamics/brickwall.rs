@@ -1,9 +1,9 @@
 //! The brickwall: the exact clip, the control input at every frame and idle.
 
 use crate::support::{
-    BLOCK, amplitude, bits, blocks, driven_between_silences, driven_is_the_same_at_every_cut,
-    every_check, honest, idle_of, idle_script, input_is_the_moved_cell, near, played,
-    skipping_equals_running, widths_agree,
+    BLOCK, amplitude, assert_near, bits, blocks, driven_between_silences,
+    driven_is_the_same_at_every_cut, every_check, honest, idle_of, idle_script,
+    input_is_the_moved_cell, played, skipping_equals_running, widths_agree,
 };
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_node::{Node, RenderConfig};
@@ -61,7 +61,7 @@ fn a_sample_over_the_ceiling_comes_out_at_it_and_one_under_it_is_untouched() {
         let script = blocks(2, Step::new(64, Source::Constant(input), Source::Silence));
         let out = played(brickwall::<f64>(-6.0), SHAPE, &script);
         for (frame, &x) in out.iter().enumerate() {
-            near(x, want, 1e-15, &format!("{input} at frame {frame}"));
+            assert_near(x, want, 1e-15, &format!("{input} at frame {frame}"));
         }
         if input.abs() < ceiling {
             assert!(out.iter().all(|&x| x == input));
@@ -88,8 +88,8 @@ fn a_stereo_brickwall_clips_each_channel_on_its_own() {
     let step = Step::new(64, Source::Constant(0.75), Source::Silence);
     let out = played(node, SHAPE, &[step]);
     assert_eq!(out.len(), 128);
-    near(out[0], amplitude(-6.0), 1e-15, "the left channel");
-    near(out[64], amplitude(-6.0), 1e-15, "the right channel");
+    assert_near(out[0], amplitude(-6.0), 1e-15, "the left channel");
+    assert_near(out[64], amplitude(-6.0), 1e-15, "the right channel");
 }
 
 #[test]
@@ -99,9 +99,9 @@ fn a_ceiling_input_moves_the_ceiling_in_db_at_every_frame() {
     let step =
         Step::new(480, Source::Constant(0.9), Source::Silence).with_control(0, Source::Step(100));
     let out = played(brickwall::<f64>(-6.0), SHAPE, &[step]);
-    near(out[99], amplitude(-6.0), 1e-15, "the frame before the step");
-    near(out[100], amplitude(-5.0), 1e-15, "the frame of the step");
-    near(out[479], amplitude(-5.0), 1e-15, "the end of the block");
+    assert_near(out[99], amplitude(-6.0), 1e-15, "the frame before the step");
+    assert_near(out[100], amplitude(-5.0), 1e-15, "the frame of the step");
+    assert_near(out[479], amplitude(-5.0), 1e-15, "the end of the block");
 }
 
 #[test]

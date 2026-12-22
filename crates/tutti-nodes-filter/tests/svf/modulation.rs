@@ -8,7 +8,7 @@ use tutti_dsp_section::{Filter, Svf as Design, SvfCoefficients, SvfState};
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Alignment, Arrival, Node, OutputFrame, RenderConfig};
 use tutti_nodes_contract::{Instance, Source, Step, idle_is_honest, played};
-use tutti_nodes_contract::{amplitude, near, same_bits};
+use tutti_nodes_contract::{amplitude, assert_near, assert_same_bits};
 use tutti_nodes_filter::{MIN_CUTOFF, Response, Svf};
 use tutti_units::{Frame, Hz, Q, SampleRate, Samples};
 
@@ -67,7 +67,7 @@ fn a_control_input_of_plus_one_octave_puts_the_gain_q_at_twice_the_cutoff() {
         Source::Sine(cycles),
         48,
     );
-    near(
+    assert_near(
         amplitude(&out, cycles, 4_800),
         BUTTERWORTH,
         1e-6,
@@ -86,7 +86,7 @@ fn a_control_input_of_minus_one_octave_puts_the_gain_q_at_half_the_cutoff() {
         Source::Sine(cycles),
         48,
     );
-    near(
+    assert_near(
         amplitude(&out, cycles, 4_800),
         BUTTERWORTH,
         1e-6,
@@ -106,7 +106,7 @@ fn a_resonance_input_adds_to_the_resonance_in_q_itself() {
         Source::Sine(cycles),
         48,
     );
-    near(
+    assert_near(
         amplitude(&out, cycles, 4_800),
         2.0,
         1e-6,
@@ -125,7 +125,7 @@ fn a_resonance_below_the_lowest_reads_as_the_lowest() {
         Source::Sine(cycles),
         48,
     );
-    near(
+    assert_near(
         amplitude(&out, cycles, 4_800),
         Design::<f64>::MIN_Q.get(),
         1e-6,
@@ -146,7 +146,7 @@ fn a_resonance_above_the_highest_reads_as_the_highest() {
         Source::Sine(cycles),
         blocks,
     );
-    near(
+    assert_near(
         amplitude(&out, cycles, 4_800) / Design::<f64>::MAX_Q.get(),
         1.0,
         1e-3,
@@ -173,7 +173,7 @@ fn a_cutoff_cell_below_the_lowest_reads_as_20_hz() {
         Source::Sine(cycles),
         48,
     );
-    near(
+    assert_near(
         amplitude(&out, cycles, 4_800),
         BUTTERWORTH,
         1e-6,
@@ -194,7 +194,7 @@ fn a_cutoff_input_reaches_below_the_cells_floor_down_to_the_dsps_1_hz() {
         Source::Sine(cycles),
         500,
     );
-    near(
+    assert_near(
         amplitude(&out, cycles, 4_800),
         butterworth_low_pass(1.0, MIN_CUTOFF.get()),
         1e-7,
@@ -219,7 +219,7 @@ fn a_cutoff_above_the_highest_reads_as_the_highest_not_as_the_last_design_that_w
     let warp =
         (std::f64::consts::PI * 10_000.0 / RATE).tan() / (std::f64::consts::PI * top / RATE).tan();
     let want = 1.0 / ((1.0 - warp * warp).powi(2) + (warp / BUTTERWORTH).powi(2)).sqrt();
-    near(amplitude(&out, cycles, 4_800), want, 1e-6, "gain at 10 kHz");
+    assert_near(amplitude(&out, cycles, 4_800), want, 1e-6, "gain at 10 kHz");
 }
 
 #[test]
@@ -269,7 +269,7 @@ fn recursion(
 ) -> Vec<f64> {
     let mut state = SvfState::default();
     (0..frames)
-        .map(|n| at(n).tick(&mut state, signal.at(0, 0, n as u64)))
+        .map(|n| at(n).tick(&mut state, signal.sample_at(0, 0, n as u64)))
         .collect()
 }
 
@@ -289,7 +289,7 @@ fn a_cell_written_inside_a_stretch_is_ramped_to_from_the_next_grid_point() {
         low_pass(1_000.0, BUTTERWORTH),
         Samples::new(16),
     );
-    let input: Vec<f64> = (0..64).map(|n| signal.at(0, 0, n)).collect();
+    let input: Vec<f64> = (0..64).map(|n| signal.sample_at(0, 0, n)).collect();
     let mut want = vec![0.0; 64];
     for (range, hz) in [(0..48, 1_000.0), (48..64, 2_000.0)] {
         bare.retarget(low_pass(hz, BUTTERWORTH));
@@ -300,7 +300,7 @@ fn a_cell_written_inside_a_stretch_is_ramped_to_from_the_next_grid_point() {
         .unwrap();
         bare.process(&mut block).unwrap();
     }
-    same_bits(&got, &want, "the cell write");
+    assert_same_bits(&got, &want, "the cell write");
 }
 
 #[test]
@@ -311,10 +311,13 @@ fn audio_rate_inputs_are_read_at_every_eighth_frame_and_apply_up_to_the_next() {
     let got = modulated(1_000.0, 2.0, cutoff, q, signal, 2);
     let want = recursion(signal, 960, |n| {
         let at = (n - n % 8) as u64;
-        low_pass(1_000.0 * cutoff.at(1, 0, at).exp2(), 2.0 + q.at(2, 0, at))
+        low_pass(
+            1_000.0 * cutoff.sample_at(1, 0, at).exp2(),
+            2.0 + q.sample_at(2, 0, at),
+        )
     });
     for (n, (a, b)) in got.iter().zip(&want).enumerate() {
-        near(*a, *b, 1e-12, &format!("frame {n}"));
+        assert_near(*a, *b, 1e-12, &format!("frame {n}"));
     }
 }
 
@@ -334,7 +337,7 @@ fn a_step_on_an_input_acts_at_the_next_multiple_of_8() {
             .position(|(a, b)| a.to_bits() != b.to_bits());
         assert_eq!(first, Some(40), "input {input}");
         for at in 41..48 {
-            same_bits(
+            assert_same_bits(
                 &stepped(at),
                 &at_48,
                 &format!("input {input}, step at {at}"),
@@ -359,7 +362,7 @@ fn a_cell_written_under_a_wired_input_still_ramps() {
         low_pass(2.0 * (1_000.0 + 1_000.0 * k / 16.0), BUTTERWORTH)
     });
     for (n, (a, b)) in got.iter().zip(&want).enumerate() {
-        near(*a, *b, 1e-12, &format!("frame {n}"));
+        assert_near(*a, *b, 1e-12, &format!("frame {n}"));
     }
 }
 
@@ -374,7 +377,7 @@ fn audio_rate_inputs_give_the_same_bits_in_blocks_of_1_17_64_and_512_frames() {
     };
     let whole = play(512);
     for block in [1, 17, 64] {
-        same_bits(&play(block), &whole, &format!("blocks of {block} frames"));
+        assert_same_bits(&play(block), &whole, &format!("blocks of {block} frames"));
     }
 }
 
@@ -418,8 +421,8 @@ fn a_filter_first_called_inside_the_graphs_stream_reads_its_inputs_at_the_graphs
     let (signal, cutoff) = (Source::Noise(0.5), Source::Noise(2.0));
     for n in 0..61 {
         let frame = 3 + n as u64;
-        rig.audio_input_mut(ports[0]).plane_mut(0)[n] = signal.at(0, 0, frame);
-        rig.audio_input_mut(ports[1]).plane_mut(0)[n] = cutoff.at(1, 0, frame);
+        rig.audio_input_mut(ports[0]).plane_mut(0)[n] = signal.sample_at(0, 0, frame);
+        rig.audio_input_mut(ports[1]).plane_mut(0)[n] = cutoff.sample_at(1, 0, frame);
     }
     rig.silence_audio_input(ports[2]);
     let output = OutputFrame::new(
@@ -434,10 +437,14 @@ fn a_filter_first_called_inside_the_graphs_stream_reads_its_inputs_at_the_graphs
     for (n, y) in got.iter().enumerate() {
         let frame = 3 + n as u64;
         let at = frame - frame % 8;
-        let octaves = if at < 3 { 0.0 } else { cutoff.at(1, 0, at) };
+        let octaves = if at < 3 {
+            0.0
+        } else {
+            cutoff.sample_at(1, 0, at)
+        };
         let want = low_pass(1_000.0 * octaves.exp2(), BUTTERWORTH)
-            .tick(&mut state, signal.at(0, 0, frame));
-        near(*y, want, 1e-12, &format!("frame {frame}"));
+            .tick(&mut state, signal.sample_at(0, 0, frame));
+        assert_near(*y, want, 1e-12, &format!("frame {frame}"));
     }
 }
 
@@ -492,7 +499,7 @@ fn a_write_to_the_cutoff_cell_after_prepare_moves_the_response_from_the_next_blo
     .flatten()
     .collect();
     // 2 kHz is the cutoff of the filter the cell moved to, not of the one it was built as.
-    near(
+    assert_near(
         amplitude(&out, cycles, 4_800),
         BUTTERWORTH,
         1e-6,

@@ -5,7 +5,7 @@ use crate::support::{CYCLE, off_the_lines_db, play_shaped, play_unwired, wavefor
 use std::sync::Arc;
 use tutti_buffers::ChannelMap;
 use tutti_graph_node::{Node, RenderConfig};
-use tutti_nodes_contract::{Shape, Source, near};
+use tutti_nodes_contract::{Shape, Source, assert_near};
 use tutti_nodes_oscillator::{Wavetable, WavetableOscillator};
 use tutti_units::{Amplitude, Hz, Normalized};
 
@@ -30,7 +30,7 @@ fn node(frequency: f64, amplitude: f64, position: f64) -> WavetableOscillator<f6
 
 fn assert_reads(out: &[f64], amplitude: f64, at: impl Fn(usize) -> f64, what: &str) {
     for (n, y) in out.iter().enumerate() {
-        near(*y, amplitude * at(n), 1e-9, &format!("{what}, frame {n}"));
+        assert_near(*y, amplitude * at(n), 1e-9, &format!("{what}, frame {n}"));
     }
 }
 
@@ -92,7 +92,7 @@ fn half_the_step_reads_between_the_samples_at_the_dsps_interpolation_bound() {
             let t = std::f64::consts::TAU * theta / CYCLE as f64;
             t.sin() + 0.5 * (3.0 * t).sin()
         };
-        near(*y, want, bound, &format!("frame {n}"));
+        assert_near(*y, want, bound, &format!("frame {n}"));
     }
 }
 

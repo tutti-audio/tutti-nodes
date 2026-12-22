@@ -2,7 +2,7 @@
 //! contribution of each weight, the ramp, the control inputs, the range and idle.
 
 use crate::support::{
-    bits, checks_at_every_block, every_check, idle_script, near, rendered, samples, script,
+    assert_near, bits, checks_at_every_block, every_check, idle_script, rendered, samples, script,
 };
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_node::{Node, RenderConfig};
@@ -168,9 +168,9 @@ fn a_stereo_mix_weighs_each_channel_alike() {
         for (channel, plane) in planes.chunks(64).enumerate() {
             for (frame, &x) in plane.iter().enumerate() {
                 let at = (block * 64 + frame) as u64;
-                let want = 0.5 * Source::Noise(0.5).at(0, channel, at)
-                    + 0.25 * Source::Noise(0.5).at(1, channel, at);
-                near(
+                let want = 0.5 * Source::Noise(0.5).sample_at(0, channel, at)
+                    + 0.25 * Source::Noise(0.5).sample_at(1, channel, at);
+                assert_near(
                     x,
                     want,
                     1e-12,
@@ -194,7 +194,7 @@ fn a_new_weight_is_reached_in_16_frames_in_a_straight_line_and_the_other_weights
     let heard = samples(instance, shape(2), &vec![step; 4]);
     assert!(heard[..32].iter().all(|&x| x == 1.5));
     for i in 0..16 {
-        near(
+        assert_near(
             heard[32 + i],
             0.5 + (1.0 - (i + 1) as f64 / 16.0),
             1e-12,

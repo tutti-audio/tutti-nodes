@@ -171,7 +171,7 @@ fn a_hold_written_while_skipped_counts_from_the_frame_the_node_reads_it() {
             let x = if captured < resumed {
                 0.0
             } else {
-                noise.at(0, 0, captured as u64)
+                noise.sample_at(0, 0, captured as u64)
             };
             assert_eq!(y, (x * 128.0).round_ties_even() / 128.0, "frame {frame}");
         }

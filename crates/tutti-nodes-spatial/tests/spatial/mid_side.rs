@@ -2,7 +2,7 @@
 //! trip and idle.
 
 use crate::support::{
-    checks_at_every_block, every_check, idle_script, near, played, rendered, script,
+    assert_near, checks_at_every_block, every_check, idle_script, played, rendered, script,
 };
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_node::{Node, RenderConfig};
@@ -107,8 +107,8 @@ fn decoding_what_encoding_wrote_gives_the_pair_back_to_the_rounding() {
         let (mid, side) = pair(Conversion::Encode, left, right);
         let (l, r) = pair(Conversion::Decode, mid, side);
         let bound = f64::EPSILON * left.abs().max(right.abs());
-        near(l, left, bound, "left");
-        near(r, right, bound, "right");
+        assert_near(l, left, bound, "left");
+        assert_near(r, right, bound, "right");
     }
     // A pair whose sum and difference are exact comes back bit for bit.
     let (mid, side) = pair(Conversion::Encode, 0.75, 0.25);

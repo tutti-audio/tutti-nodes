@@ -103,7 +103,7 @@ impl Source {
     /// The sample of the input at position `port` (signals first, then controls), `channel` at
     /// the `frame` of the script.
     #[must_use]
-    pub fn at(self, port: usize, channel: usize, frame: u64) -> f64 {
+    pub fn sample_at(self, port: usize, channel: usize, frame: u64) -> f64 {
         match self {
             Self::Silence => 0.0,
             Self::Noise(amplitude) => {
@@ -217,7 +217,7 @@ pub(crate) struct Wiring {
 impl Wiring {
     /// The ports of `declaration`; panics when it does not fit `shape` or has a port the checks
     /// do not drive.
-    pub(crate) fn of(declaration: &Declaration, shape: Shape) -> Self {
+    pub(crate) fn from_declaration(declaration: &Declaration, shape: Shape) -> Self {
         assert!(
             declaration.audio_in_places().is_empty()
                 && declaration.event_inputs().is_empty()
@@ -281,7 +281,7 @@ pub(crate) fn fill<F: Float>(
     for channel in 0..planes.channels().count() {
         let plane = planes.plane_mut(channel);
         for (at, sample) in plane.iter_mut().take(frames).enumerate() {
-            let value = source.at(port, channel, frame0 + at as u64);
+            let value = source.sample_at(port, channel, frame0 + at as u64);
             // `from_design` saturates an infinity to the largest finite value.
             *sample = if value.is_finite() {
                 F::from_design(value)

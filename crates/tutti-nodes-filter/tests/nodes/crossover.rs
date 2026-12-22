@@ -6,8 +6,8 @@
 //! `1 / (1 + w^4)`.
 
 use crate::common::{
-    Checks, RATE, amplitude, every_check_at_both_widths, idle_reports_are_honest_after, near,
-    widths_agree,
+    Checks, RATE, amplitude, assert_near, every_check_at_both_widths,
+    idle_reports_are_honest_after, widths_agree,
 };
 use std::f64::consts::PI;
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
@@ -171,7 +171,7 @@ fn f32_and_f64_agree_for_every_layout() {
 #[test]
 fn both_bands_of_a_split_are_6_db_down_at_the_split() {
     for band in [0, 1] {
-        near(
+        assert_near(
             gain(mono(&[1_000.0]), 1, band, 1_000.0),
             0.5,
             1e-6,
@@ -183,13 +183,13 @@ fn both_bands_of_a_split_are_6_db_down_at_the_split() {
 #[test]
 fn a_band_has_the_warped_prototype_gain_away_from_the_split() {
     let w = warp(4_000.0, 1_000.0);
-    near(
+    assert_near(
         gain(mono(&[1_000.0]), 1, 0, 4_000.0),
         1.0 / (1.0 + w.powi(4)),
         1e-6,
         "low band at 4 kHz",
     );
-    near(
+    assert_near(
         gain(mono(&[1_000.0]), 1, 1, 4_000.0),
         w.powi(4) / (1.0 + w.powi(4)),
         1e-6,
@@ -206,7 +206,7 @@ fn the_bands_sum_to_a_flat_magnitude() {
             let sum: Vec<f64> = (0..out[0].len())
                 .map(|n| out.iter().map(|band| band[n]).sum())
                 .collect();
-            near(
+            assert_near(
                 amplitude(&sum, cycles, 4_800),
                 1.0,
                 1e-6,
@@ -220,9 +220,9 @@ fn the_bands_sum_to_a_flat_magnitude() {
 fn the_lowest_band_has_gain_one_at_dc_and_the_others_none() {
     let out = bands(mono(&[300.0, 3_000.0]), 2, &[], Source::Constant(1.0), 200);
     let last: Vec<f64> = out.iter().map(|band| *band.last().unwrap()).collect();
-    near(last[0], 1.0, 1e-9, "band 0 at DC");
-    near(last[1], 0.0, 1e-9, "band 1 at DC");
-    near(last[2], 0.0, 1e-9, "band 2 at DC");
+    assert_near(last[0], 1.0, 1e-9, "band 0 at DC");
+    assert_near(last[1], 0.0, 1e-9, "band 1 at DC");
+    assert_near(last[2], 0.0, 1e-9, "band 2 at DC");
 }
 
 #[test]
@@ -230,14 +230,14 @@ fn the_middle_band_has_the_prototype_gain_of_both_of_its_splits_at_each_of_them(
     // At the lower split the band is its high-pass, 0.5, times the low-pass of the upper split
     // `1 / (1 + w^4)`; at the upper split it is the low-pass, 0.5, times the high-pass of the lower.
     let low = warp(300.0, 3_000.0).powi(4);
-    near(
+    assert_near(
         gain(mono(&[300.0, 3_000.0]), 2, 1, 300.0),
         0.5 / (1.0 + low),
         1e-6,
         "at the lower split",
     );
     let high = warp(3_000.0, 300.0).powi(4);
-    near(
+    assert_near(
         gain(mono(&[300.0, 3_000.0]), 2, 1, 3_000.0),
         0.5 * high / (1.0 + high),
         1e-6,
@@ -255,14 +255,14 @@ fn a_split_control_input_of_one_octave_puts_the_split_at_twice_the_frequency() {
         Source::Sine(cycles),
         200,
     );
-    near(amplitude(&out[0], cycles, 4_800), 0.5, 1e-6, "low band");
-    near(amplitude(&out[1], cycles, 4_800), 0.5, 1e-6, "high band");
+    assert_near(amplitude(&out[0], cycles, 4_800), 0.5, 1e-6, "low band");
+    assert_near(amplitude(&out[1], cycles, 4_800), 0.5, 1e-6, "high band");
 }
 
 #[test]
 fn a_split_below_the_lowest_reads_as_the_lowest() {
     let (node, _) = crossover::<f64>(ChannelMap::MONO, &[1.0]);
-    near(gain(node, 1, 0, 20.0), 0.5, 1e-6, "low band at 20 Hz");
+    assert_near(gain(node, 1, 0, 20.0), 0.5, 1e-6, "low band at 20 Hz");
 }
 
 #[test]
@@ -270,7 +270,7 @@ fn a_split_at_or_below_the_one_before_it_reads_as_one_percent_above_it() {
     // The cells say 1000 Hz and 500 Hz: the second split reads 1010 Hz, where the top band, the
     // high-pass of both splits, is 6 dB down from the second and `w^4 / (1 + w^4)` of the first.
     let w = warp(1_010.0, 1_000.0);
-    near(
+    assert_near(
         gain(mono(&[1_000.0, 500.0]), 2, 2, 1_010.0),
         0.5 * w.powi(4) / (1.0 + w.powi(4)),
         1e-6,
@@ -284,7 +284,7 @@ fn splits_past_the_top_read_just_under_it() {
     // 1 percent under it. The top band is the high-pass of order 4 of both.
     let top = 0.499 * RATE;
     let high = |w: f64| w.powi(4) / (1.0 + w.powi(4));
-    near(
+    assert_near(
         gain(mono(&[1.0e9, 1.0e9]), 2, 2, 23_900.0),
         high(warp(23_900.0, top / 1.01)) * high(warp(23_900.0, top)),
         1e-6,
@@ -440,7 +440,9 @@ fn a_split_cell_written_on_the_grid_ramps_as_the_dsp_crossover_retargeted_there_
         Samples::new(16),
     )
     .unwrap();
-    let input: Vec<f64> = (0..2_048).map(|n| Source::Noise(0.5).at(0, 0, n)).collect();
+    let input: Vec<f64> = (0..2_048)
+        .map(|n| Source::Noise(0.5).sample_at(0, 0, n))
+        .collect();
     let mut output = vec![0.0; 2 * 2_048];
     let zeros = vec![0.0; 2_048];
     for (range, split) in [(0..1_024, 1_000.0), (1_024..2_048, 4_000.0)] {

@@ -2,7 +2,9 @@
 //! with a sine of the wanted frequency, the image it leaves, the controls, and the checks every
 //! node passes.
 
-use crate::support::{channel, near, played, played_unwired, same_after, same_bits, script, tone};
+use crate::support::{
+    assert_near, assert_same_after, assert_same_bits, channel, played, played_unwired, script, tone,
+};
 use std::f64::consts::TAU;
 use tutti_buffers::{ChannelCount, ChannelMap, Float, MaxBlock};
 use tutti_dsp_modulator as dsp;
@@ -68,7 +70,7 @@ fn a_sine_shifted_up_by_1_khz_comes_out_at_exactly_4_khz_at_the_amplitude_of_the
     let out = shifted(3_000.0, 1_000.0);
     let (offset, amplitude) = offset_from(&out, 4_000.0);
     assert!(offset.abs() < 1e-3, "off 4 kHz by {offset} Hz");
-    near(amplitude, 1.0, 0.01, "the amplitude at 4 kHz");
+    assert_near(amplitude, 1.0, 0.01, "the amplitude at 4 kHz");
 }
 
 #[test]
@@ -76,7 +78,7 @@ fn a_sine_shifted_down_by_1_khz_comes_out_at_exactly_2_khz() {
     let out = shifted(3_000.0, -1_000.0);
     let (offset, amplitude) = offset_from(&out, 2_000.0);
     assert!(offset.abs() < 1e-3, "off 2 kHz by {offset} Hz");
-    near(amplitude, 1.0, 0.01, "the amplitude at 2 kHz");
+    assert_near(amplitude, 1.0, 0.01, "the amplitude at 2 kHz");
 }
 
 #[test]
@@ -100,7 +102,7 @@ fn a_shift_of_zero_leaves_a_sine_at_its_frequency_and_amplitude() {
     let out = shifted(3_000.0, 0.0);
     let (offset, amplitude) = offset_from(&out, 3_000.0);
     assert!(offset.abs() < 1e-3, "off 3 kHz by {offset} Hz");
-    near(amplitude, 1.0, 0.01, "the amplitude at 3 kHz");
+    assert_near(amplitude, 1.0, 0.01, "the amplitude at 3 kHz");
 }
 
 /// The output of a mono shifter by `shift` over a sine at 3 kHz with `controls` on its control input.
@@ -117,10 +119,10 @@ fn modulated(shift: f64, controls: &[(usize, Source)]) -> Vec<f64> {
 fn a_shift_input_of_plus_500_hz_adds_500_hz_to_the_cell() {
     let by_input = modulated(500.0, &[(0, Source::Constant(500.0))]);
     let by_cell = modulated(1_000.0, &[]);
-    same_after(&by_input, &by_cell, 0, 1e-12, "+500 Hz");
+    assert_same_after(&by_input, &by_cell, 0, 1e-12, "+500 Hz");
     let (offset, amplitude) = offset_from(&by_input, 4_000.0);
     assert!(offset.abs() < 1e-3, "off 4 kHz by {offset} Hz");
-    near(amplitude, 1.0, 0.01, "the amplitude at 4 kHz");
+    assert_near(amplitude, 1.0, 0.01, "the amplitude at 4 kHz");
 }
 
 #[test]
@@ -128,7 +130,7 @@ fn zero_and_non_finite_control_inputs_give_the_bits_of_the_cell_alone() {
     let plain = modulated(1_000.0, &[]);
     for value in [0.0, -0.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         let wired = modulated(1_000.0, &[(0, Source::Constant(value))]);
-        same_bits(&plain, &wired, &format!("{value}"));
+        assert_same_bits(&plain, &wired, &format!("{value}"));
     }
 }
 #[test]
@@ -148,8 +150,8 @@ fn a_shift_written_to_the_cell_moves_the_output_from_the_next_block() {
     );
     let before = tone(&out, 3_000.0 / RATE, 2_400, 2_400).0;
     let after = tone(&out, 4_000.0 / RATE, 9_600, 4_800).0;
-    near(before, 1.0, 0.01, "3 kHz before the write");
-    near(after, 1.0, 0.01, "4 kHz after the write");
+    assert_near(before, 1.0, 0.01, "3 kHz before the write");
+    assert_near(after, 1.0, 0.01, "4 kHz after the write");
 }
 
 #[test]
@@ -160,7 +162,7 @@ fn every_channel_is_shifted_by_the_same_carrier() {
         SHAPE,
         &script(4, 480, Source::Sine(3_000.0 / RATE), Source::Silence),
     );
-    same_bits(
+    assert_same_bits(
         &channel(&out, 480, 2, 0),
         &channel(&out, 480, 2, 1),
         "the two channels",
@@ -186,7 +188,7 @@ fn the_carrier_takes_a_cell_written_between_grid_points_at_the_next_one() {
     };
     let (moved, still) = (play(true), play(false));
     // The carrier is at phase 0 at frame 48, where both read it.
-    same_bits(&moved[..=48], &still[..=48], "up to the grid point");
+    assert_same_bits(&moved[..=48], &still[..=48], "up to the grid point");
     assert_ne!(moved[49].to_bits(), still[49].to_bits(), "after it");
 }
 
@@ -204,7 +206,7 @@ fn noise_on_the_shift_input_moves_the_shift_frame_by_frame() {
         .map(|n| {
             let phase = TAU * (3_000.0 * n as f64 / RATE + carrier);
             // The control input is the port after the signal.
-            carrier += (1_000.0 + noise.at(1, 0, n as u64)) / RATE;
+            carrier += (1_000.0 + noise.sample_at(1, 0, n as u64)) / RATE;
             phase
         })
         .collect();
@@ -216,7 +218,7 @@ fn noise_on_the_shift_input_moves_the_shift_frame_by_frame() {
     }
     let network = cos.atan2(sin);
     for (n, (y, phase)) in out.iter().zip(&phases).enumerate().skip(2_000) {
-        near(*y, (phase + network).sin(), 0.02, &format!("frame {n}"));
+        assert_near(*y, (phase + network).sin(), 0.02, &format!("frame {n}"));
     }
 }
 #[test]
@@ -377,7 +379,7 @@ fn a_modulated_output_is_the_same_bits_whatever_the_blocks_are_cut_at() {
     };
     let whole = play(64);
     for block in [1, 17, 512] {
-        same_bits(&whole, &play(block), &format!("block {block}"));
+        assert_same_bits(&whole, &play(block), &format!("block {block}"));
     }
 }
 

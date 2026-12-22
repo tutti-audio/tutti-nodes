@@ -2,7 +2,8 @@
 //! speakers, the glide, the control inputs, the refusals and idle.
 
 use crate::support::{
-    bits, channel, checks_at_every_block, every_check, idle_script, near, played, rendered, script,
+    assert_near, bits, channel, checks_at_every_block, every_check, idle_script, played, rendered,
+    script,
 };
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
 use tutti_dsp_spatial::SpeakerLayout;
@@ -133,7 +134,7 @@ fn a_source_on_a_speaker_is_that_speaker_alone() {
     assert_eq!(gains(stereo(), at(-30.0, 0.0)), [0.0, 1.0]);
     let want = [0.0, 1.0, 0.0, 0.0];
     for (got, want) in gains(quad(), at(135.0, 0.0)).iter().zip(want) {
-        near(*got, want, 1e-12, "quad speaker 1");
+        assert_near(*got, want, 1e-12, "quad speaker 1");
     }
 }
 
@@ -141,11 +142,11 @@ fn a_source_on_a_speaker_is_that_speaker_alone() {
 fn a_source_half_way_between_two_speakers_is_one_over_root_two_on_each() {
     let half = std::f64::consts::FRAC_1_SQRT_2;
     let got = gains(stereo(), at(0.0, 0.0));
-    near(got[0], half, 1e-12, "front left");
-    near(got[1], half, 1e-12, "front right");
+    assert_near(got[0], half, 1e-12, "front left");
+    assert_near(got[1], half, 1e-12, "front right");
     let got = gains(quad(), at(90.0, 0.0));
-    near(got[0], half, 1e-12, "quad speaker 0");
-    near(got[1], half, 1e-12, "quad speaker 1");
+    assert_near(got[0], half, 1e-12, "quad speaker 0");
+    assert_near(got[1], half, 1e-12, "quad speaker 1");
     assert_eq!((got[2], got[3]), (0.0, 0.0));
 }
 
@@ -157,9 +158,9 @@ fn a_source_between_a_stereo_pair_follows_the_tangent_law_at_unit_power() {
         let t = bearing.to_radians().tan() / 30.0f64.to_radians().tan();
         let norm = (2.0 * (1.0 + t * t)).sqrt();
         let got = gains(stereo(), at(bearing, 0.0));
-        near(got[0], (1.0 + t) / norm, 1e-12, &format!("{bearing} left"));
-        near(got[1], (1.0 - t) / norm, 1e-12, &format!("{bearing} right"));
-        near(got[0] * got[0] + got[1] * got[1], 1.0, 1e-12, "power");
+        assert_near(got[0], (1.0 + t) / norm, 1e-12, &format!("{bearing} left"));
+        assert_near(got[1], (1.0 - t) / norm, 1e-12, &format!("{bearing} right"));
+        assert_near(got[0] * got[0] + got[1] * got[1], 1.0, 1e-12, "power");
     }
 }
 
@@ -173,7 +174,7 @@ fn the_squares_of_the_gains_sum_to_one_wherever_the_source_sits_in_a_base() {
         (33.0, 80.0),
     ] {
         let got = gains(octahedron(), at(azimuth, elevation));
-        near(
+        assert_near(
             got.iter().map(|g| g * g).sum(),
             1.0,
             1e-12,
@@ -190,7 +191,7 @@ fn a_source_at_the_middle_of_an_octant_is_one_over_root_three_on_its_three_speak
     let got = gains(octahedron(), at(45.0, elevation));
     let third = 1.0 / 3.0f64.sqrt();
     for c in [0, 1, 4] {
-        near(got[c], third, 1e-12, &format!("speaker {c}"));
+        assert_near(got[c], third, 1e-12, &format!("speaker {c}"));
     }
     for c in [2, 3, 5] {
         assert!(got[c].abs() < 1e-12, "speaker {c} sounds: {}", got[c]);
@@ -202,7 +203,7 @@ fn a_bearing_a_turn_away_is_the_same_direction_wrapped() {
     let wrapped = gains(quad(), at(90.0 - 360.0, 0.0));
     let plain = gains(quad(), at(90.0, 0.0));
     for (a, b) in wrapped.iter().zip(&plain) {
-        near(*a, *b, 1e-12, "wrapped");
+        assert_near(*a, *b, 1e-12, "wrapped");
     }
 }
 
@@ -229,16 +230,16 @@ fn a_new_direction_is_reached_in_16_frames_in_a_straight_line_from_the_next_grid
     let half = std::f64::consts::FRAC_1_SQRT_2;
     let (left, right) = moved_to(30.0);
     assert!(left[..32].iter().all(|&x| x == left[0]));
-    near(left[0], half, 1e-12, "before");
+    assert_near(left[0], half, 1e-12, "before");
     for i in 0..16 {
         let k = (i + 1) as f64 / 16.0;
-        near(
+        assert_near(
             left[32 + i],
             half + (1.0 - half) * k,
             1e-12,
             &format!("left ramp {i}"),
         );
-        near(
+        assert_near(
             right[32 + i],
             half * (1.0 - k),
             1e-12,
@@ -295,7 +296,7 @@ fn a_control_input_adds_degrees_to_the_height() {
     let out = played(Instance::new(node), SHAPE, &steps);
     for c in 0..6 {
         let want = if c == 4 { 1.0 } else { 0.0 };
-        near(
+        assert_near(
             channel(&out, 64, 6, c)[200],
             want,
             1e-12,

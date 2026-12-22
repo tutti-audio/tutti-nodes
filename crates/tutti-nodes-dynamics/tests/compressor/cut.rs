@@ -34,7 +34,7 @@ fn the_compressor_does_work_in_the_stream_the_proof_cuts() {
     let step = Step::new(128, Source::Noise(0.5), Source::Noise(0.3));
     let out = samples(compressor::<f64>(Key::Own).0, OWN, &vec![step; 50]);
     let input: Vec<f64> = (0..out.len() as u64)
-        .map(|n| Source::Noise(0.5).at(0, 0, n))
+        .map(|n| Source::Noise(0.5).sample_at(0, 0, n))
         .collect();
     let peak = |x: &[f64]| x.iter().fold(0.0f64, |peak, v| peak.max(v.abs()));
     assert!(

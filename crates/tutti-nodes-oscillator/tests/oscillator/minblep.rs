@@ -5,7 +5,7 @@ use crate::support::{off_the_lines_db, play, play_plain, table};
 use std::sync::Arc;
 use tutti_buffers::ChannelMap;
 use tutti_graph_node::{Node, RenderConfig};
-use tutti_nodes_contract::{Source, near};
+use tutti_nodes_contract::{Source, assert_near};
 use tutti_nodes_oscillator::{MinBlepOscillator, MinBlepTable, MinBlepWave};
 use tutti_units::{Amplitude, Hz};
 
@@ -37,7 +37,7 @@ fn a_saw_away_from_its_jumps_is_the_ramp_of_the_phase_at_every_frame() {
         if phase(hz, n) * RATE / hz <= span + 1.0 {
             continue;
         }
-        near(
+        assert_near(
             *y,
             0.7 * (2.0 * phase(hz, n) - 1.0),
             1e-9,
@@ -74,7 +74,7 @@ fn a_square_is_plus_amplitude_for_half_a_period_then_minus_away_from_its_edges()
             continue;
         }
         let want = if phase(hz, n) < 0.5 { 0.7 } else { -0.7 };
-        near(*y, want, 1e-9, &format!("frame {n}"));
+        assert_near(*y, want, 1e-9, &format!("frame {n}"));
         checked += 1;
     }
     assert!(
@@ -150,7 +150,7 @@ fn an_amplitude_input_of_minus_20_db_divides_a_minblep_square_by_ten() {
         Source::Silence,
         Source::Constant(-20.0),
     );
-    near(out[20], 0.05, 1e-12, "the high half");
+    assert_near(out[20], 0.05, 1e-12, "the high half");
 }
 
 #[test]

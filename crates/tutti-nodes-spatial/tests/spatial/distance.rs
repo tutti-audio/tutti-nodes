@@ -1,7 +1,9 @@
 //! The distance node: the checks every node passes, the delay, the inverse-distance gain, the air,
 //! the Doppler shift, the tail and idle.
 
-use crate::support::{channel, checks_at_every_block, idle_script, near, played, rendered, script};
+use crate::support::{
+    assert_near, channel, checks_at_every_block, idle_script, played, rendered, script,
+};
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
 use tutti_dsp_spatial::{Distance as Dsp, DistanceDesign, ReferenceDistance};
 use tutti_graph_node::{Node, RenderConfig};
@@ -136,7 +138,7 @@ fn mono(design: DistanceDesign, at: f64, signal: Source, blocks: usize) -> Vec<f
 #[test]
 fn an_impulse_at_3_43_m_arrives_480_frames_later_at_one_over_3_43() {
     let out = mono(design(50.0), 3.43, Source::Impulse(37), 8);
-    near(out[37 + 480], 1.0 / 3.43, 1e-9, "the impulse");
+    assert_near(out[37 + 480], 1.0 / 3.43, 1e-9, "the impulse");
     for (n, y) in out.iter().enumerate() {
         if n != 37 + 480 {
             assert!(y.abs() < 1e-9, "{y} at frame {n}");
@@ -156,7 +158,7 @@ fn the_level_is_the_reference_over_the_distance_and_never_more_than_one() {
         (10.0, 0.1),
     ] {
         let out = mono(design(10.0), at, Source::Constant(1.0), 12);
-        near(out[3_000], want, 1e-12, &format!("{at} m"));
+        assert_near(out[3_000], want, 1e-12, &format!("{at} m"));
     }
 }
 
@@ -164,7 +166,7 @@ fn the_level_is_the_reference_over_the_distance_and_never_more_than_one() {
 fn doubling_the_distance_beyond_the_reference_is_6_db_down() {
     let one = mono(design(10.0), 2.0, Source::Constant(1.0), 12)[3_000];
     let two = mono(design(10.0), 4.0, Source::Constant(1.0), 12)[3_000];
-    near(20.0 * (two / one).log10(), -6.02, 0.01, "decibels");
+    assert_near(20.0 * (two / one).log10(), -6.02, 0.01, "decibels");
 }
 
 #[test]
@@ -175,9 +177,9 @@ fn a_reference_of_100_m_passes_a_source_at_10_m_at_full_level_and_one_at_200_m_a
     };
     // 200 m is 27,989 frames of delay.
     let out = mono(design, 10.0, Source::Constant(1.0), 200);
-    near(out[40_000], 1.0, 1e-12, "10 m inside a reference of 100 m");
+    assert_near(out[40_000], 1.0, 1e-12, "10 m inside a reference of 100 m");
     let out = mono(design, 200.0, Source::Constant(1.0), 200);
-    near(out[40_000], 0.5, 1e-12, "200 m");
+    assert_near(out[40_000], 0.5, 1e-12, "200 m");
 }
 
 /// The gain of the one-pole low-pass of cutoff `fc` at `f` hertz at the rate of the tests, from its
@@ -211,8 +213,8 @@ fn the_air_has_unit_gain_at_dc_and_a_cutoff_that_falls_with_the_distance() {
     for (at, cutoff) in [(3.43, 4_000.0), (6.86, 2_000.0)] {
         let level = 1.0 / at;
         let dc = mono(design, at, Source::Constant(1.0), 40);
-        near(dc[9_000], level, 1e-9, &format!("{at} m at DC"));
-        near(
+        assert_near(dc[9_000], level, 1e-9, &format!("{at} m at DC"));
+        assert_near(
             sine_at(design, at),
             level * one_pole_gain(cutoff, 3_000.0),
             1e-6,
@@ -229,7 +231,7 @@ fn a_source_inside_the_reference_has_the_air_of_the_reference() {
         reference: ReferenceDistance::new(10.0).unwrap(),
         ..design(10.0)
     };
-    near(
+    assert_near(
         sine_at(design, 3.43),
         one_pole_gain(4_000.0, 3_000.0),
         1e-6,
@@ -244,7 +246,7 @@ fn a_cutoff_beyond_nyquist_is_limited_to_it() {
         air_cutoff: Some(Hz::new(100_000.0)),
         ..design(10.0)
     };
-    near(
+    assert_near(
         sine_at(design, 3.43),
         one_pole_gain(RATE / 2.0, 3_000.0) / 3.43,
         1e-6,
@@ -294,7 +296,7 @@ fn each_channel_has_its_own_line() {
     );
     let (left, right) = (channel(&out, 256, 2, 0), channel(&out, 256, 2, 1));
     assert!(left.iter().all(|&x| x == 0.0), "the left channel is silent");
-    near(right[37 + 480], 1.0 / 3.43, 1e-9, "the right channel");
+    assert_near(right[37 + 480], 1.0 / 3.43, 1e-9, "the right channel");
 }
 
 #[test]
@@ -306,7 +308,7 @@ fn a_control_input_adds_metres_to_the_distance() {
         SHAPE,
         &script(12, 256, Source::Constant(1.0), Source::Constant(1.0)),
     );
-    near(out[3_000], 0.5, 1e-12, "2 m");
+    assert_near(out[3_000], 0.5, 1e-12, "2 m");
 }
 
 #[test]
@@ -318,7 +320,7 @@ fn a_distance_past_the_farthest_is_heard_at_the_farthest() {
         SHAPE,
         &script(12, 256, Source::Constant(1.0), Source::Silence),
     );
-    near(out[3_000], 0.1, 1e-12, "10 m");
+    assert_near(out[3_000], 0.1, 1e-12, "10 m");
 }
 
 #[test]
@@ -483,5 +485,5 @@ fn the_delayed_sound_is_heard_through_blocks_whose_input_is_marked_silent() {
     let mut steps = script(1, 64, Source::Impulse(37), Source::Silence);
     steps.extend(script(11, 64, Source::Silence, Source::Silence));
     let seen = rendered(Instance::new(node), SHAPE, &steps);
-    near(seen.blocks[8][517 - 512], 1.0 / 3.43, 1e-9, "the echo");
+    assert_near(seen.blocks[8][517 - 512], 1.0 / 3.43, 1e-9, "the echo");
 }

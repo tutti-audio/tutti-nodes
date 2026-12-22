@@ -2,9 +2,9 @@
 //! and idle.
 
 use crate::support::{
-    BLOCK, acts_from, amplitude, blocks, driven_between_silences, driven_is_the_same_at_every_cut,
-    every_check, honest, idle_of, idle_script, input_is_the_moved_cell, near, played,
-    skipping_equals_running, sound_between_silences, widths_agree,
+    BLOCK, acts_from, amplitude, assert_near, blocks, driven_between_silences,
+    driven_is_the_same_at_every_cut, every_check, honest, idle_of, idle_script,
+    input_is_the_moved_cell, played, skipping_equals_running, sound_between_silences, widths_agree,
     zero_and_nan_inputs_move_nothing,
 };
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
@@ -91,7 +91,7 @@ fn a_programme_is_levelled_to_the_target_loudness() {
     // A sine of -3.01 LKFS to a target of -23 LKFS needs 19.99 dB of cut, within the 30 dB allowed:
     // the output is a sine of amplitude 10^((-23 + 3.0103) / 20) = 0.1002.
     let peak = steady_peak(leveller::<f64>(-23.0, 12.0, 30.0, -50.0).0, 8);
-    near(
+    assert_near(
         peak,
         amplitude(-23.0 - LOUDNESS),
         0.002 * amplitude(-23.0 - LOUDNESS),
@@ -103,7 +103,7 @@ fn a_programme_is_levelled_to_the_target_loudness() {
 fn a_programme_under_the_target_is_boosted_to_it() {
     // A target of +5 LKFS needs 8.01 dB of boost, within 12 dB: the output amplitude is 10^(8.01/20).
     let peak = steady_peak(leveller::<f64>(5.0, 12.0, 12.0, -50.0).0, 8);
-    near(
+    assert_near(
         peak,
         amplitude(5.0 - LOUDNESS),
         0.005 * amplitude(5.0 - LOUDNESS),
@@ -114,30 +114,30 @@ fn a_programme_under_the_target_is_boosted_to_it() {
 #[test]
 fn the_cut_is_limited_to_max_cut() {
     let peak = steady_peak(leveller::<f64>(-23.0, 12.0, 6.0, -50.0).0, 8);
-    near(peak, amplitude(-6.0), 1e-6, "a cut of 6 dB");
+    assert_near(peak, amplitude(-6.0), 1e-6, "a cut of 6 dB");
 }
 
 #[test]
 fn the_boost_is_limited_to_max_boost() {
     let peak = steady_peak(leveller::<f64>(5.0, 3.0, 12.0, -50.0).0, 8);
-    near(peak, amplitude(3.0), 1e-6, "a boost of 3 dB");
+    assert_near(peak, amplitude(3.0), 1e-6, "a boost of 3 dB");
 }
 
 #[test]
 fn a_programme_under_the_gate_is_not_boosted() {
     // The sine's loudness of -3.01 LKFS is under a gate of 0 LKFS: the gain does not rise from 0 dB.
     let peak = steady_peak(leveller::<f64>(5.0, 12.0, 12.0, 0.0).0, 4);
-    near(peak, 1.0, 1e-12, "the programme under the gate");
+    assert_near(peak, 1.0, 1e-12, "the programme under the gate");
 }
 
 /// The gain, in dB, applied at frame `frame` of `out` to the sine, read where the sine is large.
 fn gain_at(out: &[f64], frame: usize) -> (usize, f64) {
     let at = (frame..)
-        .find(|&n| SINE.at(0, 0, n as u64).abs() > 0.9)
+        .find(|&n| SINE.sample_at(0, 0, n as u64).abs() > 0.9)
         .unwrap();
     (
         at,
-        20.0 * (out[at] / SINE.at(0, 0, at as u64)).abs().log10(),
+        20.0 * (out[at] / SINE.sample_at(0, 0, at as u64)).abs().log10(),
     )
 }
 
@@ -151,7 +151,7 @@ fn the_gain_falls_with_the_attack_time_constant_from_the_first_reading() {
     let (at, got) = gain_at(&out, 4_800 + 2_400);
     let k = (at - 4_800) as f64;
     let want = -6.0 * (1.0 - (-(k + 1.0) / 2_400.0).exp());
-    near(
+    assert_near(
         got,
         want,
         1e-6,
@@ -159,7 +159,7 @@ fn the_gain_falls_with_the_attack_time_constant_from_the_first_reading() {
     );
     let (at, got) = gain_at(&out, 4_000);
     assert!(at < 4_800);
-    near(got, 0.0, 1e-9, "the gain before the first reading");
+    assert_near(got, 0.0, 1e-9, "the gain before the first reading");
 }
 
 #[test]
@@ -173,7 +173,7 @@ fn the_gain_rises_with_the_release_time_constant() {
     let (at, got) = gain_at(&out, 4_800 + 960);
     let k = (at - 4_800) as f64;
     let want = 3.0 * (1.0 - (-(k + 1.0) / 960.0).exp());
-    near(
+    assert_near(
         got,
         want,
         1e-6,
@@ -192,7 +192,7 @@ fn an_attack_input_of_plus_one_octave_doubles_the_attack_time() {
     let (at, got) = gain_at(&out, 4_800 + 4_800);
     let k = (at - 4_800) as f64;
     let want = -6.0 * (1.0 - (-(k + 1.0) / 4_800.0).exp());
-    near(got, want, 1e-6, "an attack of 100 ms");
+    assert_near(got, want, 1e-6, "an attack of 100 ms");
 }
 
 #[test]
@@ -203,7 +203,7 @@ fn a_cut_input_of_plus_six_db_allows_six_db_more_cut() {
         SHAPE,
         &blocks(800, step),
     );
-    near(
+    assert_near(
         out[out.len() - 480..]
             .iter()
             .fold(0.0, |p: f64, x| p.max(x.abs())),
@@ -225,7 +225,7 @@ fn a_boost_input_and_a_target_input_move_their_controls_in_db() {
         SHAPE,
         &blocks(800, step),
     );
-    near(
+    assert_near(
         out[out.len() - 480..]
             .iter()
             .fold(0.0, |p: f64, x| p.max(x.abs())),

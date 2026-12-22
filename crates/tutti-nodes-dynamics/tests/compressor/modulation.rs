@@ -19,7 +19,7 @@ fn last_with(inputs: &[(usize, Source)]) -> f64 {
         .unwrap()
 }
 
-fn near(got: f64, want: f64, what: &str) {
+fn assert_near(got: f64, want: f64, what: &str) {
     assert!(
         (got - want).abs() <= 1e-9 * want.abs(),
         "{what}: got {got}, want {want}"
@@ -35,7 +35,7 @@ fn cut_output(cut_db: f64) -> f64 {
 fn a_threshold_input_of_plus_six_db_is_a_threshold_six_db_higher() {
     // The threshold is -12 dB: the level of -6.02 dB is 5.98 dB over it, cut by 4.48 dB at 4:1.
     let cut = (20.0 * 0.5f64.log10() + 12.0) * 0.75;
-    near(
+    assert_near(
         last_with(&[(0, Source::Constant(6.0))]),
         cut_output(cut),
         "the threshold at -12 dB",
@@ -46,7 +46,7 @@ fn a_threshold_input_of_plus_six_db_is_a_threshold_six_db_higher() {
 fn a_ratio_input_of_plus_one_octave_doubles_the_ratio() {
     // 4 and an input of +1 octave is 8:1: the cut is 11.98 dB * 7/8.
     let cut = (20.0 * 0.5f64.log10() + 18.0) * 7.0 / 8.0;
-    near(
+    assert_near(
         last_with(&[(1, Source::Constant(1.0))]),
         cut_output(cut),
         "the ratio at 8",
@@ -98,7 +98,7 @@ fn a_release_input_of_minus_two_octaves_quarters_the_release_time() {
 #[test]
 fn a_makeup_input_of_plus_six_db_multiplies_the_gain_by_ten_to_the_six_over_twenty() {
     let plain = last_with(&[]);
-    near(
+    assert_near(
         last_with(&[(4, Source::Constant(6.0))]),
         plain * 10f64.powf(6.0 / 20.0),
         "the makeup at 6 dB",
@@ -109,7 +109,7 @@ fn a_makeup_input_of_plus_six_db_multiplies_the_gain_by_ten_to_the_six_over_twen
 fn a_makeup_past_the_largest_reads_as_the_largest() {
     // The dsp processor's largest makeup is 400 dB either way.
     let plain = last_with(&[]);
-    near(
+    assert_near(
         last_with(&[(4, Source::Constant(500.0))]),
         plain * 10f64.powf(400.0 / 20.0),
         "the makeup at 400 dB",
@@ -122,7 +122,7 @@ fn a_cell_outside_the_range_is_clamped_where_the_compressor_reads_it() {
     controls.makeup.store(Db::new(450.0));
     let step = Step::new(480, Source::Constant(0.5), Source::Silence);
     let out = samples(node, OWN, &blocks(48, step));
-    near(
+    assert_near(
         *out.last().unwrap(),
         last_with(&[]) * 10f64.powf(400.0 / 20.0),
         "the makeup cell at 450 dB",
@@ -147,7 +147,7 @@ fn a_threshold_input_is_read_at_every_frame() {
         Step::new(480, Source::Constant(0.5), Source::Silence).with_control(0, Source::Step(2_401));
     let out = samples(compressor::<f64>(Key::Own).0, OWN, &blocks(16, step));
     let cut = |threshold: f64| (20.0 * 0.5f64.log10() - threshold) * 0.75;
-    near(
+    assert_near(
         out[2_400],
         cut_output(cut(-18.0)),
         "the frame before the step",
@@ -192,7 +192,7 @@ fn a_write_to_the_ratio_cell_after_prepare_moves_the_cut_from_the_next_block() {
         .flatten()
         .collect();
     let cut = (20.0 * 0.5f64.log10() + 18.0) * 7.0 / 8.0;
-    near(*out.last().unwrap(), cut_output(cut), "ratio 8");
+    assert_near(*out.last().unwrap(), cut_output(cut), "ratio 8");
 }
 
 /// The cut of a constant 0.5 at the compressor's -18 dB and 4:1, in dB.
@@ -206,7 +206,7 @@ fn a_makeup_input_acts_at_the_frame_it_moves() {
     let step = Step::new(480, Source::Constant(0.5), Source::Silence)
         .with_control(4, Source::Step(19_207));
     let out = samples(compressor::<f64>(Key::Own).0, OWN, &blocks(48, step));
-    near(
+    assert_near(
         out[19_207] / out[19_206],
         10f64.powf(1.0 / 20.0),
         "the frame of the step over the one before",
@@ -224,7 +224,7 @@ fn an_attack_input_acts_at_the_frame_it_moves() {
         let fast = ((n + 1) as f64).min(21.0) / 48.0;
         let slow = ((n + 1) as f64 - 21.0).max(0.0) / 96.0;
         let cut = full_cut() * (1.0 - (-fast - slow).exp());
-        near(out[n], cut_output(cut), &format!("frame {n}"));
+        assert_near(out[n], cut_output(cut), &format!("frame {n}"));
     }
 }
 
@@ -243,7 +243,7 @@ fn a_release_input_acts_at_the_frame_it_moves() {
         let fast = ((m + 1) as f64).min(100.0) / 4_800.0;
         let slow = ((m + 1) as f64 - 100.0).max(0.0) / 9_600.0;
         let left = full_cut() * (-fast - slow).exp();
-        near(
+        assert_near(
             out[19_200 + m],
             0.05 * 10f64.powf(-left / 20.0),
             &format!("quiet frame {m}"),

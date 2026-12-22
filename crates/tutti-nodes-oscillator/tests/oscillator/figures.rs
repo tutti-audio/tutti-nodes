@@ -1,7 +1,7 @@
 //! The waves at figures the formulas give: a sine at 1 kHz at 48 kHz has a period of 48 frames.
 
 use crate::support::{oscillator, play_plain};
-use tutti_nodes_contract::near;
+use tutti_nodes_contract::assert_near;
 use tutti_nodes_oscillator::OscillatorWave;
 
 /// 1 kHz at 48 kHz: 48 frames to a cycle.
@@ -16,7 +16,7 @@ fn one_kilohertz(wave: OscillatorWave, amplitude: f64) -> Vec<f64> {
 fn a_sine_at_1_khz_at_48_khz_repeats_every_48_frames() {
     let out = one_kilohertz(OscillatorWave::Sine, 0.5);
     for n in 0..out.len() - PERIOD {
-        near(
+        assert_near(
             out[n + PERIOD],
             out[n],
             1e-12,
@@ -25,7 +25,7 @@ fn a_sine_at_1_khz_at_48_khz_repeats_every_48_frames() {
     }
     // No shorter period: the sample half a period on is the negative.
     for n in 0..PERIOD {
-        near(
+        assert_near(
             out[n + PERIOD / 2],
             -out[n],
             1e-12,
@@ -37,11 +37,11 @@ fn a_sine_at_1_khz_at_48_khz_repeats_every_48_frames() {
 #[test]
 fn a_sine_has_its_zero_at_frame_0_and_its_peak_at_the_amplitude_a_quarter_period_on() {
     let out = one_kilohertz(OscillatorWave::Sine, 0.5);
-    near(out[0], 0.0, 1e-12, "frame 0");
-    near(out[PERIOD / 4], 0.5, 1e-12, "the peak");
-    near(out[3 * PERIOD / 4], -0.5, 1e-12, "the trough");
+    assert_near(out[0], 0.0, 1e-12, "frame 0");
+    assert_near(out[PERIOD / 4], 0.5, 1e-12, "the peak");
+    assert_near(out[3 * PERIOD / 4], -0.5, 1e-12, "the trough");
     let peak = out.iter().fold(0.0_f64, |peak, x| peak.max(x.abs()));
-    near(peak, 0.5, 1e-12, "no sample past the amplitude");
+    assert_near(peak, 0.5, 1e-12, "no sample past the amplitude");
 }
 
 #[test]
@@ -50,7 +50,7 @@ fn a_sine_follows_sin_two_pi_f_n_over_the_rate_at_every_frame() {
     let out = play_plain(node, 2_000);
     for (n, y) in out.iter().enumerate() {
         let want = 0.8 * (std::f64::consts::TAU * 1_234.5 * n as f64 / 48_000.0).sin();
-        near(*y, want, 1e-9, &format!("frame {n}"));
+        assert_near(*y, want, 1e-9, &format!("frame {n}"));
     }
 }
 
@@ -59,7 +59,7 @@ fn a_saw_rises_from_minus_amplitude_to_amplitude_over_a_period() {
     let out = one_kilohertz(OscillatorWave::Saw, 1.0);
     // `2p - 1`, away from the wrap where PolyBLEP corrects it.
     for (n, y) in out.iter().enumerate().take(PERIOD - 2).skip(2) {
-        near(
+        assert_near(
             *y,
             2.0 * n as f64 / PERIOD as f64 - 1.0,
             1e-9,
@@ -72,8 +72,8 @@ fn a_saw_rises_from_minus_amplitude_to_amplitude_over_a_period() {
 fn a_square_is_plus_amplitude_for_half_a_period_then_minus() {
     let out = one_kilohertz(OscillatorWave::Square, 0.7);
     for n in 2..PERIOD / 2 - 2 {
-        near(out[n], 0.7, 1e-9, &format!("frame {n}"));
-        near(
+        assert_near(out[n], 0.7, 1e-9, &format!("frame {n}"));
+        assert_near(
             out[n + PERIOD / 2],
             -0.7,
             1e-9,
@@ -89,7 +89,7 @@ fn a_triangle_is_the_closed_form_one_minus_four_times_the_distance_from_half_awa
     let out = one_kilohertz(OscillatorWave::Triangle, 0.3);
     for n in [6, 12, 18, 30, 36, 42] {
         let p = n as f64 / PERIOD as f64;
-        near(
+        assert_near(
             out[n],
             0.3 * (1.0 - 4.0 * (p - 0.5).abs()),
             1e-9,

@@ -5,7 +5,7 @@
 //! and each numerator has modulus 1, so every response has the gain `1 / (2 - k)` there.
 
 use crate::common::{
-    Checks, at_rest, every_check_at_both_widths, gain_at, idle_reports_are_honest, near,
+    Checks, assert_near, at_rest, every_check_at_both_widths, gain_at, idle_reports_are_honest,
     widths_agree,
 };
 use tutti_buffers::{ChannelMap, Float};
@@ -162,7 +162,7 @@ fn f32_and_f64_agree_to_a_few_units_in_the_last_place_for_every_mode() {
 fn every_mode_has_the_gain_one_over_two_minus_k_at_the_cutoff() {
     for mode in MODES {
         for (resonance, want) in [(0.0, 0.5), (0.5, 1.0), (0.75, 2.0)] {
-            near(
+            assert_near(
                 gain_at(linear(mode, resonance), SHAPE, 1_000.0, &[]),
                 want,
                 1e-6,
@@ -174,14 +174,14 @@ fn every_mode_has_the_gain_one_over_two_minus_k_at_the_cutoff() {
 
 #[test]
 fn the_low_pass_has_gain_one_at_dc_and_the_others_none() {
-    near(
+    assert_near(
         at_rest(linear(SallenKeyMode::LowPass, 0.5), SHAPE),
         1.0,
         1e-9,
         "low-pass at DC",
     );
     for mode in [SallenKeyMode::BandPass, SallenKeyMode::HighPass] {
-        near(
+        assert_near(
             at_rest(linear(mode, 0.5), SHAPE),
             0.0,
             1e-9,
@@ -192,7 +192,7 @@ fn the_low_pass_has_gain_one_at_dc_and_the_others_none() {
 
 #[test]
 fn a_cutoff_control_input_of_one_octave_puts_the_gain_at_twice_the_cutoff() {
-    near(
+    assert_near(
         gain_at(
             linear(SallenKeyMode::LowPass, 0.0),
             SHAPE,
@@ -207,7 +207,7 @@ fn a_cutoff_control_input_of_one_octave_puts_the_gain_at_twice_the_cutoff() {
 
 #[test]
 fn a_resonance_control_input_adds_to_the_resonance() {
-    near(
+    assert_near(
         gain_at(
             linear(SallenKeyMode::LowPass, 0.0),
             SHAPE,
@@ -229,7 +229,7 @@ fn a_cutoff_below_the_lowest_reads_as_the_lowest() {
         1.0,
         0.0,
     );
-    near(
+    assert_near(
         gain_at(node, SHAPE, 20.0, &[]),
         0.5,
         1e-6,

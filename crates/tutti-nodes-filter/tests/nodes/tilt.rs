@@ -2,8 +2,8 @@
 //! whose gain is `-gain / 2` dB at DC, 0 dB at the centre and `+gain / 2` dB at Nyquist.
 
 use crate::common::{
-    Checks, RATE, at_rest, every_check_at_both_widths, gain_at, idle_reports_are_honest, near,
-    widths_agree,
+    Checks, RATE, assert_near, at_rest, every_check_at_both_widths, gain_at,
+    idle_reports_are_honest, widths_agree,
 };
 use std::f64::consts::PI;
 use tutti_buffers::{ChannelMap, Float};
@@ -85,13 +85,13 @@ fn f32_and_f64_agree_to_a_few_units_in_the_last_place() {
 #[test]
 fn a_tilt_has_gain_one_at_the_centre_and_minus_half_its_decibels_at_dc() {
     for gain in [-12.0, 6.0, 12.0] {
-        near(
+        assert_near(
             gain_at(tilt::<f64>(ChannelMap::MONO, gain).0, SHAPE, 1_000.0, &[]),
             1.0,
             1e-6,
             &format!("gain at the centre at {gain} dB"),
         );
-        near(
+        assert_near(
             at_rest(tilt::<f64>(ChannelMap::MONO, gain).0, SHAPE),
             amplitude_of(-gain / 2.0),
             1e-9,
@@ -107,7 +107,7 @@ fn a_tilt_has_the_warped_prototype_gain_at_10_khz() {
     let a = amplitude_of(12.0 / 2.0);
     let w = (PI * 10_000.0 / RATE).tan() / (PI * 1_000.0 / RATE).tan();
     let want = (1.0 + a * a * w * w).sqrt() / (a * a + w * w).sqrt();
-    near(
+    assert_near(
         gain_at(tilt::<f64>(ChannelMap::MONO, 12.0).0, SHAPE, 10_000.0, &[]),
         want,
         1e-6,
@@ -117,7 +117,7 @@ fn a_tilt_has_the_warped_prototype_gain_at_10_khz() {
 
 #[test]
 fn a_gain_of_zero_decibels_is_the_identity() {
-    near(
+    assert_near(
         gain_at(tilt::<f64>(ChannelMap::MONO, 0.0).0, SHAPE, 5_000.0, &[]),
         1.0,
         1e-9,
@@ -137,7 +137,7 @@ fn a_gain_control_input_adds_its_decibels_to_the_cell() {
             48
         ],
     );
-    near(
+    assert_near(
         *wired.last().unwrap(),
         amplitude_of(-6.0),
         1e-9,
@@ -147,7 +147,7 @@ fn a_gain_control_input_adds_its_decibels_to_the_cell() {
 
 #[test]
 fn a_centre_control_input_of_one_octave_puts_the_pivot_at_twice_the_centre() {
-    near(
+    assert_near(
         gain_at(
             tilt::<f64>(ChannelMap::MONO, 12.0).0,
             SHAPE,

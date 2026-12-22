@@ -5,8 +5,8 @@
 //! filter its attenuation down (the stopband edge).
 
 use crate::common::{
-    Checks, RATE, amplitude, at_rest, every_check_at_both_widths, gain_at,
-    idle_reports_are_honest_after, near, samples, widths_agree,
+    Checks, RATE, amplitude, assert_near, at_rest, every_check_at_both_widths, gain_at,
+    idle_reports_are_honest_after, samples, widths_agree,
 };
 use std::f64::consts::{FRAC_1_SQRT_2, PI};
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
@@ -170,7 +170,7 @@ fn f32_and_f64_agree_to_the_bound_for_every_family() {
 fn a_butterworth_filter_of_every_order_is_3_db_down_at_the_cutoff() {
     for n in [1, 2, 3, 4, 8, 16] {
         for ty in TYPES {
-            near(
+            assert_near(
                 gain_at(
                     mono(ty, CutAlignment::Butterworth(order(n))),
                     SHAPE,
@@ -189,7 +189,7 @@ fn a_butterworth_filter_of_every_order_is_3_db_down_at_the_cutoff() {
 fn a_butterworth_low_pass_has_the_warped_prototype_gain_two_octaves_above_the_cutoff() {
     // The prototype `1 / sqrt(1 + w^(2 n))` at the analog frequency `w` the bilinear map gives.
     let warp = (PI * 4_000.0 / RATE).tan() / (PI * 1_000.0 / RATE).tan();
-    near(
+    assert_near(
         gain_at(
             mono(FilterType::LowPass, CutAlignment::Butterworth(order(4))),
             SHAPE,
@@ -204,7 +204,7 @@ fn a_butterworth_low_pass_has_the_warped_prototype_gain_two_octaves_above_the_cu
 
 #[test]
 fn a_low_pass_has_gain_one_at_dc_and_a_high_pass_none() {
-    near(
+    assert_near(
         at_rest(
             mono(FilterType::LowPass, CutAlignment::Butterworth(order(4))),
             SHAPE,
@@ -213,7 +213,7 @@ fn a_low_pass_has_gain_one_at_dc_and_a_high_pass_none() {
         1e-9,
         "low-pass at DC",
     );
-    near(
+    assert_near(
         at_rest(
             mono(FilterType::HighPass, CutAlignment::Butterworth(order(4))),
             SHAPE,
@@ -228,7 +228,7 @@ fn a_low_pass_has_gain_one_at_dc_and_a_high_pass_none() {
 fn a_linkwitz_riley_filter_is_6_db_down_at_the_cutoff() {
     for n in [2, 4, 8] {
         for ty in TYPES {
-            near(
+            assert_near(
                 gain_at(mono(ty, lr(n)), SHAPE, 1_000.0, &[]),
                 0.5,
                 1e-6,
@@ -248,7 +248,7 @@ fn a_linkwitz_riley_low_pass_and_high_pass_sum_to_a_flat_magnitude() {
             let low = samples(mono(FilterType::LowPass, lr(n)), SHAPE, &script);
             let high = samples(mono(FilterType::HighPass, lr(n)), SHAPE, &script);
             let sum: Vec<f64> = low.iter().zip(&high).map(|(a, b)| a + b).collect();
-            near(
+            assert_near(
                 amplitude(&sum, cycles, 4_800),
                 1.0,
                 1e-6,
@@ -262,7 +262,7 @@ fn a_linkwitz_riley_low_pass_and_high_pass_sum_to_a_flat_magnitude() {
 fn a_chebyshev_one_filter_is_its_ripple_down_at_the_cutoff() {
     for db in [0.5, 1.0, 3.0] {
         for ty in TYPES {
-            near(
+            assert_near(
                 gain_at(mono(ty, chebyshev_one(db)), SHAPE, 1_000.0, &[]),
                 Db::new(-db).to_amplitude().get(),
                 1e-6,
@@ -276,7 +276,7 @@ fn a_chebyshev_one_filter_is_its_ripple_down_at_the_cutoff() {
 fn a_chebyshev_two_filter_is_its_attenuation_down_at_the_cutoff() {
     for db in [30.0, 40.0] {
         for ty in TYPES {
-            near(
+            assert_near(
                 gain_at(mono(ty, chebyshev_two(db)), SHAPE, 1_000.0, &[]),
                 Db::new(-db).to_amplitude().get(),
                 1e-6,
@@ -289,7 +289,7 @@ fn a_chebyshev_two_filter_is_its_attenuation_down_at_the_cutoff() {
 #[test]
 fn an_elliptic_filter_is_its_ripple_down_at_the_passband_edge() {
     for ty in TYPES {
-        near(
+        assert_near(
             gain_at(mono(ty, elliptic(0.5, 60.0)), SHAPE, 1_000.0, &[]),
             Db::new(-0.5).to_amplitude().get(),
             1e-6,
@@ -300,7 +300,7 @@ fn an_elliptic_filter_is_its_ripple_down_at_the_passband_edge() {
 
 #[test]
 fn a_cutoff_control_input_of_one_octave_puts_the_gain_at_twice_the_cutoff() {
-    near(
+    assert_near(
         gain_at(
             mono(FilterType::LowPass, CutAlignment::Butterworth(order(4))),
             SHAPE,
@@ -321,7 +321,7 @@ fn a_cutoff_below_the_lowest_reads_as_the_lowest() {
         CutAlignment::Butterworth(order(2)),
         1.0,
     );
-    near(
+    assert_near(
         gain_at(node, SHAPE, 20.0, &[]),
         FRAC_1_SQRT_2,
         1e-6,
@@ -340,7 +340,7 @@ fn a_cutoff_above_the_highest_reads_as_the_highest_not_as_the_last_design_that_w
         1.0e9,
     );
     let warp = (PI * 10_000.0 / RATE).tan() / (PI * 0.499).tan();
-    near(
+    assert_near(
         gain_at(node, SHAPE, 10_000.0, &[]),
         1.0 / (1.0 + warp.powi(4)).sqrt(),
         1e-6,

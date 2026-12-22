@@ -4,8 +4,8 @@
 //! its decibels at the frequency; a high shelf has 1 at DC and half the decibels at the frequency.
 
 use crate::common::{
-    Checks, RATE, at_rest, every_check_at_both_widths, gain_at, idle_reports_are_honest, near,
-    widths_agree,
+    Checks, RATE, assert_near, at_rest, every_check_at_both_widths, gain_at,
+    idle_reports_are_honest, widths_agree,
 };
 use std::f64::consts::PI;
 use tutti_buffers::{ChannelMap, Float};
@@ -128,13 +128,13 @@ fn f32_and_f64_agree_to_a_few_units_in_the_last_place_for_every_shape() {
 #[test]
 fn a_peak_has_its_gain_at_the_frequency_and_gain_one_at_dc() {
     for gain in [-12.0, 6.0, 12.0] {
-        near(
+        assert_near(
             gain_at(mono(BandShape::Peak, gain), SHAPE, 1_000.0, &[]),
             amplitude_of(gain),
             1e-6,
             &format!("gain at the frequency at {gain} dB"),
         );
-        near(
+        assert_near(
             at_rest(mono(BandShape::Peak, gain), SHAPE),
             1.0,
             1e-9,
@@ -146,7 +146,7 @@ fn a_peak_has_its_gain_at_the_frequency_and_gain_one_at_dc() {
 #[test]
 fn a_gain_of_zero_decibels_is_the_identity_for_every_shape() {
     for shape in SHAPES {
-        near(
+        assert_near(
             gain_at(mono(shape, 0.0), SHAPE, 1_000.0, &[]),
             1.0,
             1e-9,
@@ -157,13 +157,13 @@ fn a_gain_of_zero_decibels_is_the_identity_for_every_shape() {
 
 #[test]
 fn a_low_shelf_has_its_gain_at_dc_and_half_the_decibels_at_the_frequency() {
-    near(
+    assert_near(
         at_rest(mono(BandShape::LowShelf, 12.0), SHAPE),
         amplitude_of(12.0),
         1e-9,
         "gain at DC",
     );
-    near(
+    assert_near(
         gain_at(mono(BandShape::LowShelf, 12.0), SHAPE, 1_000.0, &[]),
         amplitude_of(6.0),
         1e-6,
@@ -173,13 +173,13 @@ fn a_low_shelf_has_its_gain_at_dc_and_half_the_decibels_at_the_frequency() {
 
 #[test]
 fn a_high_shelf_has_gain_one_at_dc_and_half_the_decibels_at_the_frequency() {
-    near(
+    assert_near(
         at_rest(mono(BandShape::HighShelf, 12.0), SHAPE),
         1.0,
         1e-9,
         "gain at DC",
     );
-    near(
+    assert_near(
         gain_at(mono(BandShape::HighShelf, 12.0), SHAPE, 1_000.0, &[]),
         amplitude_of(6.0),
         1e-6,
@@ -189,7 +189,7 @@ fn a_high_shelf_has_gain_one_at_dc_and_half_the_decibels_at_the_frequency() {
 
 #[test]
 fn a_gain_control_input_adds_its_decibels_to_the_cell() {
-    near(
+    assert_near(
         gain_at(
             mono(BandShape::Peak, 6.0),
             SHAPE,
@@ -204,7 +204,7 @@ fn a_gain_control_input_adds_its_decibels_to_the_cell() {
 
 #[test]
 fn a_frequency_control_input_of_one_octave_puts_the_peak_at_twice_the_frequency() {
-    near(
+    assert_near(
         gain_at(
             mono(BandShape::Peak, 12.0),
             SHAPE,
@@ -226,7 +226,7 @@ fn a_q_control_input_adds_to_the_q() {
     let re = 1.0 - w * w;
     let want = re.hypot(w * a / q) / re.hypot(w / (a * q));
     let (node, _) = band::<f64>(ChannelMap::MONO, BandShape::Peak, 0.5, 6.0);
-    near(
+    assert_near(
         gain_at(node, SHAPE, 2_000.0, &[(1, Source::Constant(0.5))]),
         want,
         1e-6,
@@ -238,7 +238,7 @@ fn a_q_control_input_adds_to_the_q() {
 fn a_frequency_below_the_lowest_reads_as_the_lowest() {
     let (node, controls) = band::<f64>(ChannelMap::MONO, BandShape::Peak, 1.0, 12.0);
     controls.frequency.store(Hz::new(1.0));
-    near(
+    assert_near(
         gain_at(node, SHAPE, 20.0, &[]),
         amplitude_of(12.0),
         1e-6,

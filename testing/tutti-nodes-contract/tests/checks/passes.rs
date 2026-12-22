@@ -180,14 +180,14 @@ fn a_node_whose_cell_is_written_at_a_frame_passes_the_check_of_the_cut() {
 #[test]
 fn a_source_that_differs_per_channel_reads_each_channel_its_own_value() {
     let levels = Source::Levels([0.1, -0.2, 0.3, 0.4]);
-    assert_eq!(levels.at(0, 0, 5), 0.1);
-    assert_eq!(levels.at(0, 1, 5), -0.2);
-    assert_eq!(levels.at(3, 3, 900), 0.4);
-    assert_eq!(levels.at(0, 4, 5), 0.0, "past the fourth channel");
+    assert_eq!(levels.sample_at(0, 0, 5), 0.1);
+    assert_eq!(levels.sample_at(0, 1, 5), -0.2);
+    assert_eq!(levels.sample_at(3, 3, 900), 0.4);
+    assert_eq!(levels.sample_at(0, 4, 5), 0.0, "past the fourth channel");
     let impulse = Source::ImpulseOn(1, 40);
-    assert_eq!(impulse.at(0, 1, 40), 1.0);
-    assert_eq!(impulse.at(0, 0, 40), 0.0, "the other channel");
-    assert_eq!(impulse.at(0, 1, 41), 0.0, "the other frame");
+    assert_eq!(impulse.sample_at(0, 1, 40), 1.0);
+    assert_eq!(impulse.sample_at(0, 0, 40), 0.0, "the other channel");
+    assert_eq!(impulse.sample_at(0, 1, 41), 0.0, "the other frame");
 }
 
 #[test]
@@ -256,7 +256,7 @@ fn a_node_that_wakes_for_its_cell_passes_the_waking_checks() {
         SHAPE,
         config,
         script,
-        |_, _, frame| 0.5 * script.signal.at(0, 0, frame),
+        |_, _, frame| 0.5 * script.signal.sample_at(0, 0, frame),
         0.0,
     );
     every_cell_wakes(

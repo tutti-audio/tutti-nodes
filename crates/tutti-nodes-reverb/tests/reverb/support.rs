@@ -5,7 +5,7 @@ use tutti_buffers::{Float, MaxBlock};
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Alignment, Arrival, Node, OutputFrame, RenderConfig, RenderMode};
 use tutti_nodes_contract::{Instance, Shape, Source, Step, render_honouring_idle};
-pub(crate) use tutti_nodes_contract::{channel, near, played};
+pub(crate) use tutti_nodes_contract::{assert_near, channel, played};
 use tutti_units::{Frame, SampleRate, Samples, Tail};
 
 /// The sample rate of `RenderConfig::default()`.
@@ -37,7 +37,7 @@ pub(crate) const FAR: u64 = 16 * (1 << 20) + 5;
 /// The signal of a call that starts at graph frame `start`, `frames` long.
 pub(crate) fn noise_at(start: u64, frames: usize) -> Vec<f32> {
     (start..start + frames as u64)
-        .map(|frame| Source::Noise(0.5).at(0, 0, frame) as f32)
+        .map(|frame| Source::Noise(0.5).sample_at(0, 0, frame) as f32)
         .collect()
 }
 

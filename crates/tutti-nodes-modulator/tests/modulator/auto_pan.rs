@@ -1,7 +1,9 @@
 //! The auto-pan: the equal-power gains at stated positions, the controls and their ranges, and the
 //! checks every node passes.
 
-use crate::support::{channel, near, played, played_unwired, same_after, same_bits, script};
+use crate::support::{
+    assert_near, assert_same_after, assert_same_bits, channel, played, played_unwired, script,
+};
 use std::f64::consts::{FRAC_1_SQRT_2, TAU};
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
@@ -50,8 +52,8 @@ fn a_pan_at_the_centre_scales_each_side_by_the_square_root_of_a_half() {
     // Depth 0 keeps the position at the centre, where `cos(pi/4) = sin(pi/4)`: -3 dB each side.
     let (left, right) = gains(0.0);
     for n in [0, 100, 479] {
-        near(left[n], FRAC_1_SQRT_2, 1e-12, "left");
-        near(right[n], FRAC_1_SQRT_2, 1e-12, "right");
+        assert_near(left[n], FRAC_1_SQRT_2, 1e-12, "left");
+        assert_near(right[n], FRAC_1_SQRT_2, 1e-12, "right");
     }
 }
 
@@ -59,11 +61,11 @@ fn a_pan_at_the_centre_scales_each_side_by_the_square_root_of_a_half() {
 fn a_full_depth_pan_is_hard_right_at_the_crest_and_hard_left_at_the_trough() {
     // Position `p = u`: the left gain is `cos(pi/4 (1 + p))` and the right is `sin(pi/4 (1 + p))`.
     let (left, right) = gains(1.0);
-    near(left[0], FRAC_1_SQRT_2, 1e-9, "the centre at the start");
-    near(left[120], 0.0, 1e-9, "left at the crest");
-    near(right[120], 1.0, 1e-9, "right at the crest");
-    near(left[360], 1.0, 1e-9, "left at the trough");
-    near(right[360], 0.0, 1e-9, "right at the trough");
+    assert_near(left[0], FRAC_1_SQRT_2, 1e-9, "the centre at the start");
+    assert_near(left[120], 0.0, 1e-9, "left at the crest");
+    assert_near(right[120], 1.0, 1e-9, "right at the crest");
+    assert_near(left[360], 1.0, 1e-9, "left at the trough");
+    assert_near(right[360], 0.0, 1e-9, "right at the trough");
 }
 
 #[test]
@@ -73,17 +75,17 @@ fn a_half_depth_pan_reaches_three_eighths_of_a_quarter_turn_either_side() {
     let (left, right) = gains(0.5);
     let crest = 3.0 * std::f64::consts::PI / 8.0;
     let trough = std::f64::consts::PI / 8.0;
-    near(left[120], crest.cos(), 1e-9, "left at the crest");
-    near(right[120], crest.sin(), 1e-9, "right at the crest");
-    near(left[360], trough.cos(), 1e-9, "left at the trough");
-    near(right[360], trough.sin(), 1e-9, "right at the trough");
+    assert_near(left[120], crest.cos(), 1e-9, "left at the crest");
+    assert_near(right[120], crest.sin(), 1e-9, "right at the crest");
+    assert_near(left[360], trough.cos(), 1e-9, "left at the trough");
+    assert_near(right[360], trough.sin(), 1e-9, "right at the trough");
 }
 
 #[test]
 fn a_negative_depth_sweeps_the_opposite_way() {
     let (left, right) = gains(-1.0);
-    near(left[120], 1.0, 1e-9, "left at the crest");
-    near(right[360], 1.0, 1e-9, "right at the trough");
+    assert_near(left[120], 1.0, 1e-9, "left at the crest");
+    assert_near(right[360], 1.0, 1e-9, "right at the trough");
 }
 
 #[test]
@@ -95,13 +97,13 @@ fn a_negative_rate_sweeps_the_opposite_way() {
         SHAPE,
         &script(1, 480, Source::Constant(1.0), Source::Silence),
     );
-    near(
+    assert_near(
         channel(&out, 480, 2, 0)[120],
         1.0,
         1e-9,
         "left at frame 120",
     );
-    near(
+    assert_near(
         channel(&out, 480, 2, 1)[360],
         1.0,
         1e-9,
@@ -114,7 +116,7 @@ fn the_power_of_a_source_in_both_channels_is_one_at_every_frame() {
     // The squares of the two gains sum to 1 wherever the position is.
     let (left, right) = gains(0.8);
     for (n, (l, r)) in left.iter().zip(&right).enumerate() {
-        near(
+        assert_near(
             l * l + r * r,
             1.0,
             1e-12,
@@ -145,7 +147,7 @@ fn each_control_input_gives_the_output_of_the_cell_at_the_moved_value() {
         let by_input = modulated(5.0, 0.5, &[(input, offset)]);
         let by_cell = modulated(rate, depth_value, &[]);
         for c in 0..2 {
-            same_after(
+            assert_same_after(
                 &channel(&by_input, 480, 2, c),
                 &channel(&by_cell, 480, 2, c),
                 0,
@@ -162,7 +164,7 @@ fn zero_and_non_finite_control_inputs_give_the_bits_of_the_cell_alone() {
     for value in [0.0, -0.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         for input in 0..2 {
             let wired = modulated(5.0, 0.5, &[(input, Source::Constant(value))]);
-            same_bits(&plain, &wired, &format!("{value} on input {input}"));
+            assert_same_bits(&plain, &wired, &format!("{value} on input {input}"));
         }
     }
 }
@@ -184,8 +186,8 @@ fn a_depth_written_to_the_cell_reaches_its_value_in_one_grid_step() {
         &script(40, 16, Source::Constant(1.0), Source::Silence),
     );
     let left = channel(&out, 16, 2, 0);
-    near(left[63], FRAC_1_SQRT_2, 1e-12, "before the write");
-    near(left[64 + 120], 0.0, 1e-9, "left at the crest, full depth");
+    assert_near(left[63], FRAC_1_SQRT_2, 1e-12, "before the write");
+    assert_near(left[64 + 120], 0.0, 1e-9, "left at the crest, full depth");
     // At frame 69 the ramp has not finished, so the position is short of the full depth's.
     let early = 64 + 5;
     let u = (std::f64::consts::TAU * RATE_HZ * 5.0 / 48_000.0).sin();
@@ -212,8 +214,8 @@ fn the_auto_pan_takes_a_cell_written_between_grid_points_at_the_next_one() {
         &script(1, 128, Source::Constant(1.0), Source::Silence),
     );
     let right = channel(&out, 128, 2, 1);
-    near(right[48], FRAC_1_SQRT_2, 1e-9, "the start of the wave");
-    near(right[52], 1.0, 1e-9, "the crest");
+    assert_near(right[48], FRAC_1_SQRT_2, 1e-9, "the start of the wave");
+    assert_near(right[52], 1.0, 1e-9, "the crest");
 }
 
 /// The left and right gains of a position `p` under the equal-power law.
@@ -237,7 +239,7 @@ fn a_sine_on_the_rate_input_and_on_the_depth_input_moves_the_position_frame_by_f
         let d = (0.5 + (TAU * 0.05 * n as f64).sin()).clamp(-1.0, 1.0);
         let want = law(d * (TAU * cycles).sin());
         for (side, want) in sides.iter().zip(want) {
-            near(side[n], want, 1e-6, &format!("frame {n}"));
+            assert_near(side[n], want, 1e-6, &format!("frame {n}"));
         }
         cycles += RATE_HZ * (TAU * 0.01 * n as f64).sin().exp2() / 48_000.0;
     }
@@ -259,13 +261,13 @@ fn a_depth_written_under_a_wired_depth_input_still_ramps() {
         .chunks(32)
         .flat_map(|block| block[16..].to_vec())
         .collect();
-    near(right[52], law(0.5)[1], 1e-9, "a crest before the write");
+    assert_near(right[52], law(0.5)[1], 1e-9, "a crest before the write");
     assert!(
         right[68] > law(0.5)[1] && right[68] < 1.0,
         "a crest inside the ramp {}",
         right[68]
     );
-    near(right[84], 1.0, 1e-9, "a crest after the ramp");
+    assert_near(right[84], 1.0, 1e-9, "a crest after the ramp");
 }
 #[test]
 fn the_ports_are_the_stereo_signal_then_the_rate_input_then_the_depth_input_then_the_output() {
@@ -409,7 +411,7 @@ fn a_modulated_output_is_the_same_bits_whatever_the_blocks_are_cut_at() {
     let whole = planes(play(64), 64);
     for block in [1, 17, 512] {
         for (plane, (a, b)) in whole.iter().zip(planes(play(block), block)).enumerate() {
-            same_bits(a, &b, &format!("block {block}, plane {plane}"));
+            assert_same_bits(a, &b, &format!("block {block}, plane {plane}"));
         }
     }
 }
