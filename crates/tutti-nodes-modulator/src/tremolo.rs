@@ -62,11 +62,12 @@ pub struct TremoloControls {
 ///
 /// The latency is none and the tail is none: the gain applies to the frame it is computed for. The
 /// node reports idle in the first call whose signal and control inputs are all silent, and the
-/// renderer then skips it with exact zeros out. The wave's phase runs with the frames: the first
-/// call after a skip takes the effect to its cells' values and moves the wave and the depth ramp
-/// on by the frames skipped (`Tremolo::advance`), so honouring a report and dropping it give the
-/// same bits. A rate written to the cell while the node is skipped runs the whole skip at the new
-/// rate.
+/// renderer then skips it with exact zeros out. A write to a cell wakes a skipped node
+/// (`Processor::wakes`), which moves the wave and the depth ramp on by the frames skipped
+/// (`Tremolo::advance`), on the values it had, before it reads the cell: from that call on it plays
+/// as a node called all along does, so a written rate applies from its own block and a written
+/// depth ramps. A node first called past frame 0 of the graph's outputs takes its cells at once, and the frames
+/// before it run on them.
 ///
 /// # Example
 ///
@@ -163,7 +164,7 @@ impl<F: Float> Node<F> for Tremolo<F> {
             depth,
             out,
         };
-        Ok(ports.finish_unwoken(processor))
+        Ok(ports.finish(processor))
     }
 }
 
@@ -180,8 +181,18 @@ struct TremoloProcessor {
 impl<F: Float> Processor<F> for TremoloProcessor {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
-        let skipped = self.idle.skipped(first, frames);
-        let resumed = self.idle.resumed();
+        // A node first called past frame 0 takes its cells at once: the frames before it run on them.
+        let adding = self.idle.is_first() && first.get() > 0;
+        if adding {
+            let values = [self.rate.value(), self.depth.value()];
+            if self.aimed.moved(values) {
+                self.tremolo.retarget(&aim(values));
+            }
+            self.tremolo.jump_to_target();
+        }
+        // The wave and the depth ramp run through the skipped frames before any cell is read, so a
+        // woken node runs them on the values it had.
+        self.tremolo.advance(self.idle.skipped(first, frames));
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -191,16 +202,6 @@ impl<F: Float> Processor<F> for TremoloProcessor {
             let input = inputs.get(self.signal);
             let mut output = outputs.get_mut(self.out);
             for cell in Grid::new(GRID).cells(first, frames) {
-                let start = cell.range.start;
-                if resumed && start == 0 {
-                    // The calls that were skipped ran on silent control inputs: the effect is at
-                    // the cells' values and its wave is the skipped frames on.
-                    let rest = [self.rate.value(), self.depth.value()];
-                    self.tremolo.retarget(&aim(rest));
-                    self.tremolo.jump_to_target();
-                    self.tremolo.advance(skipped);
-                    self.aimed = Aimed::new(rest);
-                }
                 if cell.on_grid {
                     let values = [self.rate.value(), self.depth.value()];
                     if self.aimed.moved(values) {

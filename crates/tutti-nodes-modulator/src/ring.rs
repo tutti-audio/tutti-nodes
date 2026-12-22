@@ -56,11 +56,10 @@ pub struct RingModulatorControls {
 /// # Latency, tail and idle
 ///
 /// The latency is none and the tail is none: the modulator has no memory. The node reports idle in
-/// the first call whose signal and control input are both silent. The carrier's phase runs with
-/// the frames: the first call after a skip takes the frequency to its cell's value and moves the
-/// carrier on by the frames skipped (`RingModulator::advance`), so honouring a report and dropping
-/// it give the same bits. A frequency written to the cell while the node is skipped runs the
-/// whole skip at the new frequency.
+/// the first call whose signal and control input are both silent. A write to the frequency cell
+/// wakes a skipped node (`Processor::wakes`), which moves the carrier on by the frames skipped
+/// (`RingModulator::advance`), at the frequency it had, before it reads the cell: from that call on
+/// it plays as a node called all along does, so the new frequency applies from its own block.
 ///
 /// # Example
 ///
@@ -132,7 +131,7 @@ impl<F: Float> Node<F> for RingModulator<F> {
             frequency,
             out,
         };
-        Ok(ports.finish_unwoken(processor))
+        Ok(ports.finish(processor))
     }
 }
 
@@ -148,8 +147,17 @@ struct RingProcessor {
 impl<F: Float> Processor<F> for RingProcessor {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
-        let skipped = self.idle.skipped(first, frames);
-        let resumed = self.idle.resumed();
+        // A node first called past frame 0 takes its cells at once: the frames before it run on them.
+        let adding = self.idle.is_first() && first.get() > 0;
+        if adding {
+            let value = self.frequency.value();
+            if self.aimed.moved([value]) {
+                self.ring.retarget(&aim(value));
+            }
+        }
+        // The carrier runs through the skipped frames before the cell is read, so a woken node runs
+        // them at the frequency it had.
+        self.ring.advance(self.idle.skipped(first, frames));
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -158,15 +166,6 @@ impl<F: Float> Processor<F> for RingProcessor {
             let input = inputs.get(self.signal);
             let mut output = outputs.get_mut(self.out);
             for cell in Grid::new(GRID).cells(first, frames) {
-                let start = cell.range.start;
-                if resumed && start == 0 {
-                    // The calls that were skipped ran on a silent control input: the carrier is at
-                    // the cell's frequency and the skipped frames on.
-                    let rest = self.frequency.value();
-                    self.ring.retarget(&aim(rest));
-                    self.ring.advance(skipped);
-                    self.aimed = Aimed::new([rest]);
-                }
                 if cell.on_grid {
                     let value = self.frequency.value();
                     if self.aimed.moved([value]) {

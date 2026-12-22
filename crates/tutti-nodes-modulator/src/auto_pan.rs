@@ -61,8 +61,9 @@ pub struct AutoPanControls {
 /// # Latency, tail and idle
 ///
 /// The latency is none and the tail is none. The node reports idle in the first call whose
-/// signal and control inputs are all silent and moves its wave on by the frames it was skipped,
-/// as [`Tremolo`](crate::Tremolo) does (`AutoPan::advance`).
+/// signal and control inputs are all silent. A write to a cell wakes it, and it moves its wave and
+/// depth ramp on by the frames skipped before it reads the cell, as [`Tremolo`](crate::Tremolo)
+/// does (`AutoPan::advance`).
 ///
 /// # Example
 ///
@@ -145,7 +146,7 @@ impl<F: Float> Node<F> for AutoPan<F> {
             depth,
             out,
         };
-        Ok(ports.finish_unwoken(processor))
+        Ok(ports.finish(processor))
     }
 }
 
@@ -162,8 +163,18 @@ struct AutoPanProcessor {
 impl<F: Float> Processor<F> for AutoPanProcessor {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
-        let skipped = self.idle.skipped(first, frames);
-        let resumed = self.idle.resumed();
+        // A node first called past frame 0 takes its cells at once: the frames before it run on them.
+        let adding = self.idle.is_first() && first.get() > 0;
+        if adding {
+            let values = [self.rate.value(), self.depth.value()];
+            if self.aimed.moved(values) {
+                self.pan.retarget(&aim(values));
+            }
+            self.pan.jump_to_target();
+        }
+        // The wave and the depth ramp run through the skipped frames before any cell is read, so a
+        // woken node runs them on the values it had.
+        self.pan.advance(self.idle.skipped(first, frames));
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -173,16 +184,6 @@ impl<F: Float> Processor<F> for AutoPanProcessor {
             let input = inputs.get(self.signal);
             let mut output = outputs.get_mut(self.out);
             for cell in Grid::new(GRID).cells(first, frames) {
-                let start = cell.range.start;
-                if resumed && start == 0 {
-                    // The calls that were skipped ran on silent control inputs: the effect is at
-                    // the cells' values and its wave is the skipped frames on.
-                    let rest = [self.rate.value(), self.depth.value()];
-                    self.pan.retarget(&aim(rest));
-                    self.pan.jump_to_target();
-                    self.pan.advance(skipped);
-                    self.aimed = Aimed::new(rest);
-                }
                 if cell.on_grid {
                     let values = [self.rate.value(), self.depth.value()];
                     if self.aimed.moved(values) {

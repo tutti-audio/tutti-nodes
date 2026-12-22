@@ -10,7 +10,7 @@ a node; each is a change to the crate named.
 
 ## The node crates
 
-- **The delay, distortion (but the waveshaper), filter, gain, modulator, reverb and spatial processors are not woken.** They are
+- **The delay, distortion (but the waveshaper), filter, gain, reverb and spatial processors are not woken.** They are
   finished with `Ports::finish_unwoken` (the contract lists the crates). Until each moves on by the frames skipped before it
   reads its cells (N8):
   - a cell written while one is skipped takes effect without its ramp, because the first call after a skip jumps the runner to

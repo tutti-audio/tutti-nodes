@@ -450,6 +450,9 @@ The owner approved four changes to how nodes publish and take values. Each is re
 - **A report stands through a woken call unless the node says `moved`.** Most values are covered by the dsp's `advance`; a
   runner that must come to rest again, or whose ramp has no closed form, is asked again. A clear waits for a ramp it would cut
   short (`await_ramp`).
+- **A late node's oscillator runs the frames before it on the cells it takes.** A node first called past frame 0 aims at its
+  cells and then moves on over those frames: the values it was prepared with are not of them, and it plays as a node there from
+  frame 0 with the same cells.
 - **The sources report idle at an amplitude of 0.** This replaces the rule that a source never does.
 - **The families are moved over one at a time.** The waking checks are asked for per script (`SkipWrite::waking`), and the
   crates with an unwoken processor are a list that only shrinks.
