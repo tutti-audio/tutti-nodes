@@ -333,3 +333,18 @@ The owner approved four changes to how nodes publish and take values. Each is re
 - **The feedback delay's inputs are per frame.** The runner is aimed at the cells alone, on the grid, and takes the inputs as
   `DelaySignals`; the aim of both on the grid, which moved an input at the dsp's slew, is gone. The pre-delay of the reverbs takes
   signals of zeros. The swept delays stay on the grid until their runner takes a signal.
+
+## 2026-12-22: the round that moved the dsp pin to c1e36af
+
+- **The silent count holds only frames that the current tail covers.** `RingOut` starts it again when a finite figure follows an
+  unknown or unbounded one and when a figure is shorter, and keeps it when a figure grows. Keeping the count across a shorter
+  figure was rejected: nothing proves that the state a longer design left is under the floor after the shorter design's ring-out.
+  The call that first states the new figure is not counted, because the state may have moved within it. The price is that a cell
+  written more often than the ring-out keeps a node from reporting until its runner is at rest (see the open points).
+- **A node whose state moves with its signal states an unknown tail in a call with sound.** The envelope filter and the dynamic
+  equalizer do, so that the count starts from the first figure after the sound and not from the silence in which the runner had
+  none to give.
+- **The four modulators take their control inputs per frame.** The grid aims the cells alone, so a written depth still ramps, and
+  the dsp's `Modulation` signals carry the inputs.
+- **The crossover node asks the dsp crossover for its tail.** The dsp keeps the figure of its target and states none while a
+  split moves, so the node's own copy went, and with it its dependency on `tutti-dsp-lti`.

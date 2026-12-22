@@ -65,19 +65,21 @@ explicit zeros. A node may skip the per-frame read while its control inputs are 
 offset of 5000 octaves): the control reads as the cell. A cell is a range-checked unit, so it cannot hold a NaN.
 
 *Test* (`tutti-nodes-control`): `an_input_that_is_not_finite_moves_nothing`; (`tutti-nodes-filter`): `a_nan_or_infinite_control_input_moves_nothing`;
-(`tutti-nodes-oscillator`): `a_nan_or_infinite_control_input_moves_nothing`; (`tutti-nodes-dynamics`): `a_nan_or_infinite_control_input_moves_nothing`; (`tutti-nodes-gain`): `a_nan_or_infinite_control_input_moves_nothing`; (`tutti-nodes-delay`): `a_nan_or_infinite_control_input_moves_nothing`; `a_nan_or_infinite_control_input_moves_nothing`; `a_nan_or_infinite_control_input_moves_nothing`; (`tutti-nodes-modulator`): `a_nan_or_infinite_control_input_moves_nothing`.
+(`tutti-nodes-oscillator`): `a_nan_or_infinite_control_input_moves_nothing`; (`tutti-nodes-dynamics`): `a_nan_or_infinite_control_input_moves_nothing`; (`tutti-nodes-gain`): `a_nan_or_infinite_control_input_moves_nothing`; (`tutti-nodes-delay`): `a_nan_or_infinite_control_input_moves_nothing`; `a_nan_or_infinite_control_input_moves_nothing`; `a_nan_or_infinite_control_input_moves_nothing`; (`tutti-nodes-modulator`): `zero_and_non_finite_control_inputs_give_the_bits_of_the_cell_alone`.
 
 <a id="n5"></a>**N5.** A node whose runner is aimed shall read its control inputs on a grid (N15) and aim the runner at the
 value each control has at the first frame of the stretch, and the runner ramps between designs. `GRID` is 16 frames for the
 filter, the compressor and the gain nodes. A node whose runner takes its control per frame shall read the control input at every frame: the
-oscillator's frequency and amplitude, the compressor's threshold (`DynamicsSignals`) and the feedback delay's time and
-feedback (`DelaySignals`, through `Control::modulation`, N2).
+oscillator's frequency and amplitude, the compressor's threshold (`DynamicsSignals`), the feedback delay's time and
+feedback (`DelaySignals`), the ring modulator's frequency, the frequency shifter's shift and the tremolo's and auto-pan's rate and
+depth (`RingModulatorSignals`, `FrequencyShifterSignals`, `TremoloSignals`, `AutoPanSignals`), these through
+`Control::modulation` (N2). The cells of such a runner are still aimed on the grid.
 
 *Test* (`tutti-nodes-filter`): `the_filter_is_retargeted_every_16_frames_at_the_control_value_of_the_first_frame_of_the_stretch`;
 (`tutti-nodes-oscillator`): `the_frequency_input_is_read_at_every_frame_and_the_phase_integrates_it`; `an_amplitude_input_is_read_at_every_frame`;
 (`tutti-nodes-delay`): `a_time_input_moves_the_read_at_the_frame_it_moves`; `a_sine_on_the_time_input_moves_the_read_frame_by_frame`;
 (`tutti-nodes-dynamics`): `a_threshold_input_is_read_at_every_frame`;
-(`tutti-nodes-gain`): `a_control_input_is_read_at_the_frames_that_are_multiples_of_16`; (`tutti-nodes-delay`): `the_sweep_is_aimed_at_the_frames_that_are_multiples_of_16_at_the_value_of_the_first_frame`; `the_phaser_is_aimed_at_the_frames_that_are_multiples_of_16_at_the_value_of_the_first_frame`; (`tutti-nodes-modulator`): `the_tremolo_is_aimed_at_the_frames_that_are_multiples_of_16_at_the_value_of_the_first_frame`; `the_auto_pan_is_aimed_at_the_frames_that_are_multiples_of_16_at_the_value_of_the_first_frame`; `the_carrier_is_aimed_at_the_frames_that_are_multiples_of_16_at_the_value_of_the_first_frame`.
+(`tutti-nodes-gain`): `a_control_input_is_read_at_the_frames_that_are_multiples_of_16`; (`tutti-nodes-delay`): `the_sweep_is_aimed_at_the_frames_that_are_multiples_of_16_at_the_value_of_the_first_frame`; `the_phaser_is_aimed_at_the_frames_that_are_multiples_of_16_at_the_value_of_the_first_frame`; (`tutti-nodes-modulator`): `the_carrier_takes_a_cell_written_between_grid_points_at_the_next_one`; `the_tremolo_takes_a_cell_written_between_grid_points_at_the_next_one`; `the_auto_pan_takes_a_cell_written_between_grid_points_at_the_next_one`; `a_sine_on_the_frequency_input_moves_the_carrier_frame_by_frame`; `noise_on_the_shift_input_moves_the_shift_frame_by_frame`; `a_sine_on_the_depth_input_moves_the_gain_frame_by_frame`; `a_sine_on_the_rate_input_moves_the_wave_frame_by_frame`; `a_sine_on_the_rate_input_and_on_the_depth_input_moves_the_position_frame_by_frame`.
 
 <a id="n6"></a>**N6.** The node, not the offset, shall give each control the range it can play, in the control's own unit,
 as the argument of `Control::declare`, and the range shall be the dsp crate's where the dsp crate states one: the filter's
@@ -112,20 +114,34 @@ down, below what an `f32` sample resolves): `Filter::tail` for the filter and `D
 again each silent block (`Idle::set_tail` ignores it once the node has reported), because the tail follows the design the controls aim at (N8 says what follows
 a report). A node shall not estimate the tail from a time constant of its own, and shall not run a filter over a ring-out to find it on the
 audio thread: the tail it asks is the dsp type's answer at the floor `Idle::FLOOR`, which is read from the poles and residues
-(the filter sections; the crossover design's `Lti::tail`, for the crossover and the multiband compressor) or is cheap by
-construction. A node asks a design's own tail, which is not kept between asks, once a design (the crossover). Every dsp type
-that states a tail takes the floor (`Delay::tail`, `ModulatedDelay::tail`, `Phaser::tail`, `FrequencyShifter::tail`), and the
-node asks it for `Idle::FLOOR` and uses the count as it is. A dsp tail is a bound for every input from the input's peak (an
-input of one sign included): the frame past which the response sums to under the floor, so the report never comes before the
-ring-out of the input that rings longest. It is `Tail::Unknown` where no bound is proven (the phaser always; a moving cubic
+(the filter sections; `Crossover::tail` and `Multiband::tail`, which keep the figure of the design they aim at) or is cheap by
+construction. Every dsp type that states a tail takes the floor (`Delay::tail`, `ModulatedDelay::tail`, `Phaser::tail`,
+`FrequencyShifter::tail`, `Crossover::tail`), and the node asks it for `Idle::FLOOR` and uses the count as it is. A dsp tail is a
+bound for every input from the input's peak (an input of one sign included): the frame past which the response sums to under the
+floor, so the report never comes before the ring-out of the input that rings longest. It is `Tail::Unknown` where no bound is proven (the phaser always; a moving cubic
 read at a feedback of 0.8 and over; a string on a glide; a reverb whose modulation costs more per trip than the decay takes
 away); `Tail::Unbounded` is a ring that never fades. A `Filter` whose coefficients are moving to a new design states
-`Tail::Unknown` until the ramp has arrived, so a node over one does not report during a ramp: a cell written in the silence is
-reached first, and then the silence counted is read against the new design's figure. The exception is N35.
+`Tail::Unknown` until the ramp has arrived, and so do a `Crossover`, a `Multiband`, a `DynamicEq` and an `EnvelopeFilter` whose
+coefficients are moving or can still move (N35, N36), so a node over one does not report until they have arrived.
+
+The silence counted against a figure shall be silence that the figure covers (`RingOut::set_tail`). A silent frame counted while
+the tail was `Tail::Unknown`, or unbounded, or under a design with a shorter ring-out than the frames it was counted against
+allow, says nothing about the figure that follows: a node that reported on it could clear a state that had not decayed. So the
+count starts again when a finite tail follows an unknown or unbounded one, and when a figure is shorter than the one before it
+(a design with a shorter ring-out has not been shown to cover what the longer one left). A figure that grows keeps the count: the
+frames counted so far are then weighed against a longer tail, which is the safe side. The call at whose end the new figure is
+first stated is not counted either, because the state may have moved within it. A node whose state moves with its signal states
+`Tail::Unknown`, after `rest`, in a call with sound, so that the count starts from the first figure stated after the sound (the
+envelope filter and the dynamic equalizer). A cell that moves more often in the silence than the tail takes to run keeps the
+node from reporting; a runner at exact rest (N35) still reports.
 
 *Test* (`tutti-nodes-idle`): `a_tail_of_100_frames_is_rung_out_on_the_second_silent_block_of_64`; `a_tail_is_rung_out_at_exactly_its_length`;
 `a_block_with_sound_starts_the_count_again`; `no_tail_is_rung_out_on_the_first_silent_block_and_not_on_a_block_with_sound`;
-`an_unbounded_or_unknown_tail_is_never_rung_out`; (`tutti-nodes-filter`): `a_feedback_comb_with_no_proven_tail_reports_idle_once_its_line_is_at_rest`; (`tutti-nodes-filter`): `the_output_is_the_dsp_filters_until_the_ring_out_is_over_and_exact_zero_after_it`;
+`an_unbounded_or_unknown_tail_is_never_rung_out`; `a_tail_that_was_unknown_counts_from_the_end_of_the_first_call_that_states_it`;
+`a_tail_that_shortens_counts_again_and_one_that_grows_keeps_the_count`; `a_shorter_tail_and_a_tail_after_an_unbounded_one_count_again`;
+`a_tail_stated_as_unknown_in_a_call_with_sound_counts_from_the_second_silent_call`; `a_runner_at_rest_reports_in_the_first_call_of_a_tail_that_was_unknown`;
+(`tutti-nodes-dynamics`): `a_shorter_design_written_in_a_silence_is_counted_from_the_write`; `the_silence_is_counted_from_the_first_block_that_states_a_tail`;
+`a_band_that_comes_to_rest_inside_the_first_silent_block_counts_from_the_block_after_it`; (`tutti-nodes-filter`): `a_feedback_comb_with_no_proven_tail_reports_idle_once_its_line_is_at_rest`; (`tutti-nodes-filter`): `the_output_is_the_dsp_filters_until_the_ring_out_is_over_and_exact_zero_after_it`;
 `a_cutoff_written_in_the_silence_reports_no_idle_while_the_filter_ramps`;
 `a_ring_out_longer_than_the_silence_is_never_reported_as_idle`; `a_block_with_sound_in_the_middle_of_the_silence_restarts_the_count`; `a_filter_never_reports_idle_while_a_control_input_has_sound`; `a_filter_never_reports_idle_while_its_input_has_sound`;
 (`tutti-nodes-dynamics`): `the_compressor_is_skipped_once_its_gain_has_eased_back`; `a_gain_that_has_not_eased_back_is_never_reported_idle`;
@@ -280,7 +296,7 @@ block length, and the output is still the same bits.
 (`tutti-nodes-contract`): `an_output_that_depends_on_where_the_stream_is_cut_is_caught`;
 (`tutti-nodes-filter`): `a_modulated_output_is_the_same_bits_whatever_the_blocks_are_cut_at`;
 (`tutti-nodes-dynamics`): `a_modulated_compressor_is_the_same_bits_whatever_the_blocks_are_cut_at`; (`tutti-nodes-gain`): `the_crossfade_passes_the_checks_at_f64_mono`; `the_other_controls_are_aimed_at_the_frames_that_are_multiples_of_16`;
-and the contract's `output_does_not_depend_on_the_cut` over every node: `every_response_passes_the_checks_at_f64_mono`, `every_wave_passes_the_checks_at_f64`, `the_compressor_passes_the_checks_with_a_side_chain`; (`tutti-nodes-delay`): `a_modulated_output_is_the_same_bits_whatever_the_blocks_are_cut_at`; `the_swept_delay_passes_the_checks_at_f64_mono`; `the_vibrato_passes_the_checks_at_f64_mono`; `the_phaser_passes_the_checks_at_f64_mono`; (`tutti-nodes-modulator`): `the_tremolo_passes_the_checks_at_f64_mono`; `the_auto_pan_passes_the_checks_at_f64`; `the_ring_modulator_passes_the_checks_at_f64_mono`; `the_frequency_shifter_passes_the_checks_at_f64_mono`.
+and the contract's `output_does_not_depend_on_the_cut` over every node: `every_response_passes_the_checks_at_f64_mono`, `every_wave_passes_the_checks_at_f64`, `the_compressor_passes_the_checks_with_a_side_chain`; (`tutti-nodes-delay`): `a_modulated_output_is_the_same_bits_whatever_the_blocks_are_cut_at`; `the_swept_delay_passes_the_checks_at_f64_mono`; `the_vibrato_passes_the_checks_at_f64_mono`; `the_phaser_passes_the_checks_at_f64_mono`; (`tutti-nodes-modulator`): `a_modulated_output_is_the_same_bits_whatever_the_blocks_are_cut_at`; `the_tremolo_passes_the_checks_at_f64_mono`; `the_auto_pan_passes_the_checks_at_f64`; `the_ring_modulator_passes_the_checks_at_f64_mono`; `the_frequency_shifter_passes_the_checks_at_f64_mono`.
 
 <a id="n16"></a>**N16.** A node shall make its design again only when a value it is made from moved: `tutti_nodes_control::Aimed`
 holds the values the design was last made for and answers `moved` for a stretch's values, bit for bit. A control input that is
@@ -431,7 +447,9 @@ over `GRID` frames, and a negative rate shall run the wave backwards.
 
 *Test* (`tutti-nodes-modulator`): `a_tremolo_at_a_stated_depth_has_gain_one_at_the_crest_and_one_minus_the_depth_at_the_trough`;
 `a_negative_depth_swings_the_gain_the_other_way`; `a_depth_of_zero_passes_the_signal_unchanged`;
-`every_channel_has_the_same_gain`; `a_depth_written_to_the_cell_reaches_its_value_in_one_grid_step`.
+`every_channel_has_the_same_gain`; `a_depth_written_to_the_cell_reaches_its_value_in_one_grid_step`;
+`a_depth_written_under_a_wired_depth_input_still_ramps`; `a_sine_on_the_depth_input_moves_the_gain_frame_by_frame`;
+`a_sine_on_the_rate_input_moves_the_wave_frame_by_frame`.
 
 <a id="n28"></a>**N28.** An auto-pan shall scale the left channel by `cos(pi/4 (1 + p))` and the right by `sin(pi/4 (1 + p))` at the position
 `p = d u` for the depth `d` and the wave `u` in `-1..=1` at that frame (the MIDI Default Pan Formula). The squares of the two gains shall
@@ -441,7 +459,8 @@ sum to 1 at every frame, so that a source in both channels keeps its power acros
 *Test* (`tutti-nodes-modulator`): `a_pan_at_the_centre_scales_each_side_by_the_square_root_of_a_half`;
 `a_full_depth_pan_is_hard_right_at_the_crest_and_hard_left_at_the_trough`;
 `a_half_depth_pan_reaches_three_eighths_of_a_quarter_turn_either_side`; `a_negative_depth_sweeps_the_opposite_way`;
-`the_power_of_a_source_in_both_channels_is_one_at_every_frame`.
+`the_power_of_a_source_in_both_channels_is_one_at_every_frame`;
+`a_sine_on_the_rate_input_and_on_the_depth_input_moves_the_position_frame_by_frame`.
 
 <a id="n29"></a>**N29.** A ring modulator shall multiply every channel by one sine carrier that starts at phase 0 at frame 0 of the node. A sine of
 amplitude `a` at `f` through a carrier at `fc` shall give two sines, at `|f - fc|` and at `f + fc`, each of amplitude `a / 2`, and none at `f`
@@ -449,7 +468,8 @@ or at `fc`. A change of the carrier's frequency shall bend the phase's slope and
 
 *Test* (`tutti-nodes-modulator`): `two_sines_give_the_sum_and_the_difference_frequencies_at_half_the_amplitude`;
 `a_carrier_of_a_quarter_cycle_a_frame_multiplies_by_the_sine_of_a_quarter_turn_per_frame`;
-`every_channel_is_multiplied_by_the_same_carrier`.
+`every_channel_is_multiplied_by_the_same_carrier`; `a_sine_on_the_frequency_input_moves_the_carrier_frame_by_frame`;
+`honouring_the_idle_reports_gives_the_same_bits_with_audio_rate_control_inputs`.
 
 <a id="n30"></a>**N30.** A frequency shifter shall move a sine at `f` to `f + s` for the shift `s`, exactly in frequency and at the amplitude of the
 input, or to `|f + s|` when that is below zero. The frequency shall be exact to a millihertz, measured by the drift of the phase of
@@ -459,7 +479,8 @@ apart. Within the quadrature band of the dsp (0.002 to 0.998 of the Nyquist freq
 
 *Test* (`tutti-nodes-modulator`): `a_sine_shifted_up_by_1_khz_comes_out_at_exactly_4_khz_at_the_amplitude_of_the_input`;
 `a_sine_shifted_down_by_1_khz_comes_out_at_exactly_2_khz`; `the_image_of_a_shift_is_under_0_0062_of_the_wanted_sine`;
-`a_shift_of_zero_leaves_a_sine_at_its_frequency_and_amplitude`; `every_channel_is_shifted_by_the_same_carrier`.
+`a_shift_of_zero_leaves_a_sine_at_its_frequency_and_amplitude`; `every_channel_is_shifted_by_the_same_carrier`;
+`noise_on_the_shift_input_moves_the_shift_frame_by_frame`.
 
 ## 1.10 Distortion
 
@@ -522,6 +543,11 @@ band that lifts silence gives the bits of the run of silence, which the contract
 (`skipping_equals_running`) compares with a node that is never skipped to the bit as well, with no bound. The leveller that cut a programme comes to rest in `f32`
 (about 3.2 s at 48 kHz) as in `f64`.
 
+A tail of a gain runner counts the ring of its key filter before the follower's (`Dynamics::tail`, `Gate::tail`); the dynamics nodes
+leave the key filter off, so their figures are the follower's. `DynamicEq` and `EnvelopeFilter` state `Tail::Unknown` while a ramp is
+in flight and while silence would still design other coefficients (the level, the movement, the detector's mean square), and their
+nodes state it in a call with sound as well, so that the silence is counted from the first figure stated after a sound (N7).
+
 A runner of a feedback line answers the same question for the delay family and the reverb family: `Delay`, `ModulatedDelay`, `Phaser`, `Comb`,
 `FdnReverb`, `PlateReverb`, `SpringReverb` and `Freeverb` (and the strings) are at rest when every state the next frame reads is exactly 0, so silent
 input gives exactly 0 out for ever, and a node over one asks `Idle::rest_at` with it. A quiet call reports when the tail has run, clearing the runner,
@@ -553,10 +579,11 @@ cleared. A reverb that never fades (frozen, `Tail::Unbounded`) does not count th
 `a_frozen_plate_with_sound_in_it_is_never_idle`; `a_frozen_network_with_sound_in_it_is_never_idle`; `a_frozen_freeverb_with_sound_in_it_is_never_idle`;
 `silence_counted_while_frozen_does_not_cut_the_ring_after_a_thaw`.
 
-<a id="n36"></a>**N36.** The crossover and the multiband compressor shall report idle by N7 with the tail of their crossover design to
-`Idle::FLOOR` (`CrossoverDesign`'s `Lti::tail`, the longest of its bands, bounded in closed form from the poles and residues of
-each band's sections and never short), which the
-multiband takes together with its compressors' gains coming to rest (`Multiband::tail`). Both clear their states in the call that
+<a id="n36"></a>**N36.** The crossover and the multiband compressor shall report idle by N7 with the figure of their dsp runner to
+`Idle::FLOOR` (`Crossover::tail`, the longest of its bands, bounded in closed form from the poles and residues of each band's
+sections and never short; `Multiband::tail`, which bounds the sum of the bands with the most makeup and takes the compressors' gains
+coming to rest). Both runners state `Tail::Unknown` while a split moves, so a split written in the silence is reached first, and
+then the silence is counted against the figure of the new design. Both clear their states in the call that
 reports, and the first call after a skip takes every control to its cell's value at once. A split the cells hold out of order or
 out of range is moved into the crossover's range by the dsp's clamped design (`CrossoverDesign::clamped`, each split at least
 0.1 percent above the one before it and under 0.499 of the rate); the crossover node keeps its own spacing of 1 percent first. The multiband's bands rest at 0 dB for every threshold the node takes (the
@@ -566,8 +593,9 @@ states to 0), so the node reports by the tail.
 *Test* (`tutti-nodes-dynamics`): `the_multiband_is_skipped_once_its_crossover_and_gains_have_rung_out`;
 `a_multiband_never_reports_idle_while_a_signal_or_control_input_has_sound`; `a_split_below_the_one_before_it_is_read_just_above_it`;
 `a_split_past_the_top_is_read_just_under_it`; `a_count_of_splits_the_crossover_cannot_make_is_refused_when_the_node_is_prepared`;
+`a_multiband_with_makeup_reports_idle_when_the_dsps_tail_has_run`;
 (`tutti-nodes-filter`): `the_output_is_the_dsp_crossovers_until_the_ring_out_is_over_and_exact_zero_after_it`;
-`the_idle_reports_are_honest_for_every_layout`.
+`the_idle_reports_are_honest_for_every_layout`; `a_split_written_in_the_silence_reports_no_idle_while_the_splits_move`.
 
 <a id="n37"></a>**N37.** The figures of the dynamics nodes shall be the static curves of their runners at a stated level, in the
 analytic form: the gain of a closed gate is its range; the gain of an expander `ratio - 1` dB for each dB under the threshold,

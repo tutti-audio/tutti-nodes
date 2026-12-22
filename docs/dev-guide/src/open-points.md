@@ -79,11 +79,6 @@ a node; each is a change to the crate named.
 - **The oversampler keeps a NaN for the length of its filters.** `Oversampler::upsample` has no non-finite rule, so the node
   scans its input and resets the half-bands after a block that had one; an oversampler that reset itself would take the scan
   away.
-- **The modulators take their controls once per call and no signal per frame.** `RingModulator::retarget` and
-  `FrequencyShifter::retarget` take a frequency and a shift for the whole call, so a control input reaches the carrier on the
-  grid and audio-rate frequency modulation of the carrier is not played; a `RingModulator` or a `FrequencyShifter` that takes a
-  frequency or a shift per frame (as `Delay::process` does its time) would let the node read the input at every frame. The
-  tremolo's and the auto-pan's rate and depth are in the same case, which suits a rate that sweeps slowly.
 - **A pre-delay, a width and a wet level are not in the dsp reverbs.** The reverb nodes compose them (N64) from `Delay` and
   a mid/side gain of their own, which is a few lines of arithmetic over two planes; a `Width` runner and a `Delay` of no
   feedback with a stated tail would let a node call them.
@@ -97,6 +92,15 @@ a node; each is a change to the crate named.
   belongs in the dsp first.
 - **The plate's tail is loose for a short decay.** A short plate states about 1.8x its measured ring-out at -120 dB and 2.4x at -60 dB,
   the least a bound that multiplies the factors reaches; closer needs a signed response at design time.
+- **A multiband with a band key filter is not proven.** `Multiband::tail` follows each band's compressor, and no bound is proven
+  for one whose key is filtered; the node leaves the key filter off.
+- **The figure of a key filter's ring assumes a key within full scale.** `Dynamics::tail` and `Gate::tail` count the ring of the
+  key filter from a peak of 1, so a louder key can ring longer than the figure says.
+- **A custom `GainCurve` is assumed monotone under `Db::FLOOR`.** The gain tails decide whether a curve still moves under the floor
+  from its value there, which a curve that moves and comes back under the floor would defeat.
+- **A cell that moves faster than the ring-out keeps a node from idling.** The silent count starts again for every shorter figure,
+  so a cell written again and again in the silence leaves only the runner's exact rest to report by. A dsp figure that bounds the
+  state left by the design before would let the count be kept.
 - **A string on a glide has no proven tail.** `KarplusStrong`, `WaveguideString` and `BowedString` answer `Tail::Unknown` until the
   glide has reached its target, because the loop changes in time and the lemma for a fixed loop does not cover it.
 - **The bowed string has no proven tail until the bow lifts.** `BowedString::tail` is `Tail::Unknown` while the bow drives the
@@ -118,14 +122,10 @@ a node; each is a change to the crate named.
 - **A cascade's tail is loose.** The bound of a `Series` is a product of its sections' weights: 1.7 to 3.1 times the measured
   ring-out for a Butterworth cascade and 3.5 to 9 times for a 31-band graphic equalizer, so a node over one is called for longer than
   it needs.
-- **`Svf` and `Filter` with moving coefficients have no proven tail.** They answer `Tail::Unknown` while a ramp is in flight, and at
-  arrival the proven figure of the new design, which does not cover what the old design left in the state. The node's count of
-  silence does not start again when a design moves (`Idle` has no way to be told), so a shorter design written in the silence
-  during a long ring-out can report before that state has fallen to the floor.
-- **`Crossover::tail` and `Multiband::tail` answer during a ramp.** They give the figure of the design the splits are moving to, where a
-  `Filter` says `Tail::Unknown`.
-- **`Multiband::tail` computes the crossover design's tail on every ask.** `CrossoverDesign::tail` is not kept, so the multiband node
-  pays about a microsecond a section of each band in each quiet block until it reports.
+- **A figure does not cover the state the design before it left.** `Svf`, `Filter`, `Crossover`, `Multiband`, `DynamicEq` and
+  `EnvelopeFilter` answer `Tail::Unknown` while their coefficients move, and at arrival the figure of the new design, proven for
+  that design's own response to its input. `Idle` starts its count again for a shorter figure, so the silence is counted against
+  the new design, and keeps it for a longer one; neither is a bound on what the old design left in the state.
 - **The dynamics runners have no tail for a signal-driven threshold.** A threshold that follows a signal moves the knee in time, and
   the tail reads the design at the aim.
 - **`DiodeClipper`'s stiff-mode term is measured.** The tail of the clipper's stiff mode is read against a measured ring-out and
