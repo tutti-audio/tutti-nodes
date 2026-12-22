@@ -10,9 +10,10 @@ use tutti_buffers::{ChannelMap, Float, MaxBlock};
 use tutti_dsp_reverb::{MaxDecay, SpringControls as DspControls, SpringLayout, SpringReverb};
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, f32_agrees_with_f64, frames_to_rest, idle_is_honest,
-    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
-    render_honouring_idle, silent_control_equals_cell, writes_every_output_sample,
+    Instance, Shape, Source, Step, f32_agrees_with_f64, first_call_equals_silence_before,
+    frames_to_rest, idle_is_honest, non_finite_input_does_not_latch,
+    output_does_not_depend_on_the_cut, process_does_not_allocate, render_honouring_idle,
+    silent_control_equals_cell, writes_every_output_sample,
 };
 use tutti_nodes_reverb::{Spring, SpringControls};
 use tutti_units::{Db, Hz, Mix, SampleRate, Samples, Seconds, Tail};
@@ -583,4 +584,16 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_when_the_runn
         "the spring was skipped in {} blocks",
         summary.skipped
     );
+}
+
+#[test]
+fn a_spring_first_called_mid_stream_counts_its_chunks_from_frame_0() {
+    for first in [3, 1_003] {
+        first_call_equals_silence_before(
+            || Instance::new(spring::<f64>(2.0, 0.5).0),
+            SHAPE,
+            RenderConfig::default(),
+            first,
+        );
+    }
 }

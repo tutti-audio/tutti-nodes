@@ -6,9 +6,10 @@ use std::f64::consts::TAU;
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, f32_agrees_with_f64, idle_is_honest,
-    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
-    silent_control_equals_cell, sound_between_silences, writes_every_output_sample,
+    Instance, Shape, Source, Step, f32_agrees_with_f64, first_call_equals_silence_before,
+    idle_is_honest, non_finite_input_does_not_latch, output_does_not_depend_on_the_cut,
+    process_does_not_allocate, silent_control_equals_cell, sound_between_silences,
+    writes_every_output_sample,
 };
 use tutti_nodes_modulator::{RingModulator, RingModulatorControls};
 use tutti_units::{Hz, SampleRate, Samples};
@@ -318,4 +319,16 @@ fn honouring_the_idle_reports_gives_the_same_bits_with_audio_rate_control_inputs
         "skipped in {} blocks",
         summary.skipped
     );
+}
+
+#[test]
+fn a_ring_modulator_first_called_mid_stream_plays_its_carrier_at_the_graphs_phase() {
+    for first in [3, 1_003] {
+        first_call_equals_silence_before(
+            || Instance::new(ring::<f64>(440.0).0),
+            SHAPE,
+            RenderConfig::default(),
+            first,
+        );
+    }
 }

@@ -54,6 +54,11 @@ pub struct WavetableControls {
 /// waveforms) is made again for every frame while the frequency or the position control input has
 /// sound, and once per block while both read silence.
 ///
+/// # Phase
+///
+/// The phase is 0 at the node's first call and counts the frames the node has sounded since, as
+/// [`Oscillator`](crate::Oscillator)'s does: what a node plays depends on when it was added.
+///
 /// # Silence
 ///
 /// An amplitude of exactly zero with a silent amplitude control input writes `+0.0` to the whole

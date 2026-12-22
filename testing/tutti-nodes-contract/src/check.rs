@@ -49,13 +49,14 @@ fn through_rig<F: Float>(
     shape: Shape,
     script: &[Step],
     pass: Pass,
+    first_frame: u64,
     mut after: impl FnMut(usize, u64, &NodeRig<F>, &Wiring),
 ) {
     let mut rig = NodeRig::<F>::prepare(&mut instance.node, config)
         .expect("the node prepares for the config");
     rig.honour_idle(pass.honour_idle);
     let wiring = Wiring::of(rig.declaration(), shape);
-    let mut frame0 = 0u64;
+    let mut frame0 = first_frame;
     for (block, step) in script.iter().enumerate() {
         (instance.tweak)(block);
         let end = frame0 + step.frames as u64;
@@ -147,6 +148,7 @@ fn bits_of<F: Float>(
         shape,
         script,
         pass,
+        0,
         |_, _, rig, wiring| {
             skipped += usize::from(rig.skipped());
             blocks.push(output_bits(rig, wiring));
@@ -189,14 +191,22 @@ pub fn writes_every_output_sample<F: Float>(
     for control in [Source::Silence, Source::Noise(0.25)] {
         let script = standard_script(max_block(config), control);
         for pass in BOTH {
-            through_rig(make(), config, shape, &script, pass, |block, _, rig, _| {
-                assert!(
-                    rig.outputs_finite(),
-                    "block {block} ({} frames, control {control:?}, marked {}): an output sample was left unwritten or is not finite",
-                    script[block].frames,
-                    pass.flag_silent,
-                );
-            });
+            through_rig(
+                make(),
+                config,
+                shape,
+                &script,
+                pass,
+                0,
+                |block, _, rig, _| {
+                    assert!(
+                        rig.outputs_finite(),
+                        "block {block} ({} frames, control {control:?}, marked {}): an output sample was left unwritten or is not finite",
+                        script[block].frames,
+                        pass.flag_silent,
+                    );
+                },
+            );
         }
     }
 }
@@ -245,6 +255,7 @@ pub fn non_finite_input_does_not_latch<F: Float>(
                     shape,
                     &script,
                     pass,
+                    0,
                     |index, frame0, rig, _| {
                         let first_clear =
                             (clear_from * block) as u64 + latency as u64 + block as u64;
@@ -310,6 +321,7 @@ pub fn impulse_arrives_at_latency<F: Float>(
             shape,
             &script,
             pass,
+            0,
             |_, frame0, rig, wiring| {
                 if first.is_some() {
                     return;
@@ -388,6 +400,7 @@ pub fn impulse_is_centred_on_latency<F: Float>(
             shape,
             &script,
             pass,
+            0,
             |_, frame0, rig, wiring| {
                 let planes = wiring
                     .outputs
@@ -502,6 +515,7 @@ fn assert_reports_follow_the_ring_out<F: Float>(
         shape,
         script,
         Pass::FLAGGED,
+        0,
         |block, frame0, rig, wiring| {
             let planes: Vec<Vec<f64>> = wiring
                 .outputs
@@ -604,6 +618,7 @@ pub fn output_does_not_depend_on_the_cut<F: Float>(
                     shape,
                     &script,
                     pass,
+                    0,
                     |_, _, rig, wiring| {
                         for (at, block) in plane_bits(rig, wiring).into_iter().enumerate() {
                             if planes.len() <= at {
@@ -628,6 +643,77 @@ pub fn output_does_not_depend_on_the_cut<F: Float>(
                 }
             }
         }
+    }
+}
+
+/// The frames the node of [`first_call_equals_silence_before`] is read over from its first call.
+const FRAMES_AFTER_FIRST_CALL: usize = 16_384;
+
+/// A node first called at graph output frame `first` plays the bits of the same node called from
+/// frame 0 with silence on every input up to `first`: what it counts in frames (the phase of an
+/// oscillator, a grid of its own) is the graph's, wherever it was added.
+///
+/// Both runs then read the same 16384 frames: noise on the signals, with the control inputs silent
+/// and with noise on them. Neither calls `make`'s `tweak` by the block, because the two scripts cut
+/// the stream before `first` differently; no cell moves.
+///
+/// A node whose output depends on when it was added does not pass this check, and a test of its
+/// crate says why: a generator that reads no frame count (its phase counts the frames it has
+/// sounded, or its stream starts when it is prepared).
+///
+/// # Panics
+///
+/// When an output bit differs, the output is all zeros (the check would compare nothing), or the
+/// node panics.
+pub fn first_call_equals_silence_before<F: Float>(
+    mut make: impl FnMut() -> Instance<F>,
+    shape: Shape,
+    config: RenderConfig,
+    first: u64,
+) {
+    let longest = max_block(config);
+    for control in [Source::Silence, Source::Noise(0.25)] {
+        let step = |frames| Step::new(frames, Source::Noise(0.5), control);
+        let mut read = vec![step(17.min(longest)), step(1)];
+        let mut left = FRAMES_AFTER_FIRST_CALL;
+        while left > 0 {
+            read.push(step(longest.min(left)));
+            left -= longest.min(left);
+        }
+        let silence = |frames| Step::new(frames, Source::Silence, Source::Silence);
+        let whole = usize::try_from(first).expect("the first frame fits a usize");
+        let mut from_0 = vec![silence(longest); whole / longest];
+        if !whole.is_multiple_of(longest) {
+            from_0.push(silence(whole % longest));
+        }
+        let before = from_0.len();
+        from_0.extend_from_slice(&read);
+        let mut bits = |script: &[Step], first_frame| {
+            let mut instance = make();
+            instance.tweak = Box::new(|_| {});
+            let mut blocks = Vec::new();
+            through_rig(
+                instance,
+                config,
+                shape,
+                script,
+                Pass::FLAGGED,
+                first_frame,
+                |_, _, rig, wiring| blocks.push(output_bits(rig, wiring)),
+            );
+            blocks
+        };
+        let driven = bits(&from_0, 0).split_off(before);
+        let added = bits(&read, first);
+        assert!(
+            added.iter().flatten().any(|&y| f64::from_bits(y) != 0.0),
+            "control {control:?}: the node first called at frame {first} played nothing",
+        );
+        assert_same_bits(&added, &driven, |a, b| {
+            format!(
+                "control {control:?}: first called at frame {first} the node gives {a:e}, driven from frame 0 it gives {b:e}"
+            )
+        });
     }
 }
 
@@ -696,6 +782,7 @@ pub fn process_does_not_allocate<F: Float>(
                 shape,
                 &script,
                 guarded(pass),
+                0,
                 |_, _, _, _| {},
             );
         }
@@ -706,6 +793,7 @@ pub fn process_does_not_allocate<F: Float>(
         shape,
         &quiet_between_sound(max_block(config).min(64)),
         guarded(Pass::HONOURING),
+        0,
         |_, _, _, _| {},
     );
 }
@@ -738,6 +826,7 @@ pub fn render<F: Float>(
         shape,
         script,
         Pass::UNFLAGGED,
+        0,
         |_, _, rig, wiring| {
             blocks.push(
                 output_bits(rig, wiring)
@@ -789,6 +878,7 @@ pub fn render_honouring_idle<F: Float>(
         shape,
         script,
         Pass::HONOURING,
+        0,
         |_, _, rig, wiring| {
             seen.blocks.push(
                 output_bits(rig, wiring)

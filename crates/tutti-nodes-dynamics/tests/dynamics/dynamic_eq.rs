@@ -8,7 +8,9 @@ use crate::support::{
 use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, MaxBlock, Planes, PlanesMut};
 use tutti_dsp_dynamics::{DynamicEq as Dsp, DynamicEqControls as DspControls};
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
-use tutti_nodes_contract::{Instance, Shape, Source, Step, render_honouring_idle};
+use tutti_nodes_contract::{
+    Instance, Shape, Source, Step, first_call_equals_silence_before, render_honouring_idle,
+};
 use tutti_nodes_dynamics::{DynamicEq, DynamicEqControls, DynamicMode, Key};
 use tutti_units::{CompressionRatio, Db, Hz, Q, Samples, Seconds};
 
@@ -459,4 +461,16 @@ fn an_upward_band_that_lifts_silence_skips_to_the_bits_of_the_run_of_silence() {
 fn an_upward_band_that_lifts_silence_passes_the_contracts_honest_idle_to_the_bit() {
     assert!(honest(lifting::<f32>, OWN, &lifting_script(2_500)) > 1_000);
     assert!(honest(lifting::<f64>, OWN, &lifting_script(5_000)) > 500);
+}
+
+#[test]
+fn a_dynamic_eq_first_called_mid_stream_designs_on_the_graphs_interval() {
+    for first in [3, 1_003] {
+        first_call_equals_silence_before(
+            || Instance::new(band::<f64>(Key::Own, DynamicMode::Downward).0),
+            OWN,
+            RenderConfig::default(),
+            first,
+        );
+    }
 }

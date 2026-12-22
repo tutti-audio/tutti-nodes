@@ -63,6 +63,9 @@ pub(crate) enum Fault {
     MeanOfTwoDeclaredAsTwo,
     /// `y = x` plus the value of the cell the test writes, read at every frame of the call.
     AddsACell,
+    /// `y = x` plus a little that grows with the frames the node has been called for, so the
+    /// output depends on when the node was added.
+    CountsItsOwnFrames,
 }
 
 pub(crate) struct Probe {
@@ -173,6 +176,10 @@ impl<F: Float> Processor<F> for ProbeProcessor<F> {
                     Fault::AddsTheControl => input + control.plane(0)[i],
                     Fault::DependsOnTheCut => input + F::from_design(1e-3 * i as f64),
                     Fault::CoarseAtF32 if size_of::<F>() == 4 => input + F::lit(1e-3),
+                    Fault::CountsItsOwnFrames => {
+                        self.state += F::ONE;
+                        input + F::lit(1e-6) * self.state
+                    }
                     _ => input,
                 };
             }

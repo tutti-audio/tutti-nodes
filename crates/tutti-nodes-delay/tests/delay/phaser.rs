@@ -12,10 +12,10 @@ use tutti_dsp_time_varying_delay::{
 };
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, f32_agrees_with_f64, frames_to_rest, idle_is_honest,
-    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
-    render_honouring_idle, silent_control_equals_cell, sound_between_silences,
-    writes_every_output_sample,
+    Instance, Shape, Source, Step, f32_agrees_with_f64, first_call_equals_silence_before,
+    frames_to_rest, idle_is_honest, non_finite_input_does_not_latch,
+    output_does_not_depend_on_the_cut, process_does_not_allocate, render_honouring_idle,
+    silent_control_equals_cell, sound_between_silences, writes_every_output_sample,
 };
 use tutti_nodes_delay::{Phaser, PhaserControls};
 use tutti_units::{Db, Feedback, Hz, Normalized, Phase, SampleRate, Samples, Tail};
@@ -514,4 +514,16 @@ fn a_phaser_has_no_proven_tail_and_reports_idle_once_every_chain_is_at_rest() {
         "{} blocks skipped, want {want} (at rest after {rest} frames)",
         rendered.skipped
     );
+}
+
+#[test]
+fn a_phaser_first_called_mid_stream_sweeps_at_the_graphs_phase() {
+    for first in [3, 1_003] {
+        first_call_equals_silence_before(
+            || Instance::new(phaser::<f64>(4, SweepRange::DEFAULT, 1.0, 0.8, 0.5).0),
+            SHAPE,
+            RenderConfig::default(),
+            first,
+        );
+    }
 }

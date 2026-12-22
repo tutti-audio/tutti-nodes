@@ -42,6 +42,12 @@ pub struct OscillatorControls {
 /// frequency and the amplitude are read once per block. No design is made from them, so the node
 /// has no grid and no record of what it was last aimed at.
 ///
+/// # Phase
+///
+/// The phase is 0 at the node's first call and counts the frames the node has sounded since. It is
+/// not read from the frames of the graph's outputs, so what a node plays depends on when it was
+/// added.
+///
 /// # Silence
 ///
 /// An amplitude of exactly zero with a silent amplitude control input writes `+0.0` to the whole

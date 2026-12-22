@@ -8,7 +8,7 @@ use crate::support::{
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
 use tutti_dsp_dynamics::{ChannelWeight, ChannelWeights};
 use tutti_graph_node::{Node, RenderConfig};
-use tutti_nodes_contract::{Instance, Shape, Source, Step};
+use tutti_nodes_contract::{Instance, Shape, Source, Step, first_call_equals_silence_before};
 use tutti_nodes_dynamics::{Leveller, LevellerControls};
 use tutti_units::{Db, Seconds};
 
@@ -346,4 +346,16 @@ fn a_cut_that_the_silence_keeps_gives_the_same_bits_when_the_leveller_is_skipped
     assert!(honest(make::<f32>, SHAPE, &script) > 100);
     let skipped = skipping_equals_running(make::<f32>, SHAPE, &script);
     assert!(skipped > 100, "{skipped} blocks skipped");
+}
+
+#[test]
+fn a_leveller_first_called_mid_stream_completes_its_hops_on_the_graphs_grid() {
+    for first in [3, 1_003] {
+        first_call_equals_silence_before(
+            || Instance::new(leveller::<f64>(-23.0, 12.0, 12.0, -50.0).0),
+            SHAPE,
+            RenderConfig::default(),
+            first,
+        );
+    }
 }

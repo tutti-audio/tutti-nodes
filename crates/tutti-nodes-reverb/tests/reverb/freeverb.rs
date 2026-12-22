@@ -8,9 +8,10 @@ use crate::support::{
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, f32_agrees_with_f64, idle_is_honest,
-    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
-    render_honouring_idle, silent_control_equals_cell, writes_every_output_sample,
+    Instance, Shape, Source, Step, f32_agrees_with_f64, first_call_equals_silence_before,
+    idle_is_honest, non_finite_input_does_not_latch, output_does_not_depend_on_the_cut,
+    process_does_not_allocate, render_honouring_idle, silent_control_equals_cell,
+    writes_every_output_sample,
 };
 use tutti_nodes_reverb::{Freeverb, FreeverbControls};
 use tutti_units::{Db, Mix, SampleRate, Samples, Seconds, StereoWidth};
@@ -677,4 +678,16 @@ fn a_skip_that_is_not_a_whole_number_of_chunks_gives_the_bits_of_the_run_of_sile
         "the reverb was skipped in {} blocks",
         summary.skipped
     );
+}
+
+#[test]
+fn a_freeverb_first_called_mid_stream_counts_its_chunks_from_frame_0() {
+    for first in [3, 1_003] {
+        first_call_equals_silence_before(
+            || Instance::new(reverb::<f64>(0.5, 0.5).0),
+            SHAPE,
+            RenderConfig::default(),
+            first,
+        );
+    }
 }

@@ -6,9 +6,10 @@ use std::f64::consts::{FRAC_1_SQRT_2, TAU};
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, f32_agrees_with_f64, idle_is_honest,
-    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
-    silent_control_equals_cell, sound_between_silences, writes_every_output_sample,
+    Instance, Shape, Source, Step, f32_agrees_with_f64, first_call_equals_silence_before,
+    idle_is_honest, non_finite_input_does_not_latch, output_does_not_depend_on_the_cut,
+    process_does_not_allocate, silent_control_equals_cell, sound_between_silences,
+    writes_every_output_sample,
 };
 use tutti_nodes_modulator::{AutoPan, AutoPanControls, LfoWave};
 use tutti_units::{Bipolar, Hz, SampleRate, Samples};
@@ -440,4 +441,16 @@ fn honouring_the_idle_reports_gives_the_same_bits_with_audio_rate_control_inputs
         "skipped in {} blocks",
         summary.skipped
     );
+}
+
+#[test]
+fn an_auto_pan_first_called_mid_stream_plays_its_wave_at_the_graphs_phase() {
+    for first in [3, 1_003] {
+        first_call_equals_silence_before(
+            || Instance::new(pan::<f64>(RATE_HZ, 0.75).0),
+            SHAPE,
+            RenderConfig::default(),
+            first,
+        );
+    }
 }

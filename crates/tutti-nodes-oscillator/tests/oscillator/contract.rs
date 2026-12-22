@@ -1,15 +1,18 @@
 //! The checks every node passes, for every wave at both widths.
 
-use crate::support::{SHAPE, WAVES, oscillator};
+use crate::support::{SHAPE, WAVES, oscillator, table};
 use tutti_buffers::Float;
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::{
-    Instance, Source, Step, f32_agrees_with_f64, idle_is_honest, non_finite_input_does_not_latch,
-    output_does_not_depend_on_the_cut, process_does_not_allocate, silent_control_equals_cell,
-    writes_every_output_sample,
+    Instance, Shape, Source, Step, f32_agrees_with_f64, first_call_equals_silence_before,
+    idle_is_honest, non_finite_input_does_not_latch, output_does_not_depend_on_the_cut,
+    process_does_not_allocate, silent_control_equals_cell, writes_every_output_sample,
 };
-use tutti_nodes_oscillator::OscillatorWave;
-use tutti_units::{Amplitude, Hz};
+use tutti_nodes_oscillator::{
+    Chaos, ChaosSystem, LogisticRate, MinBlepOscillator, MinBlepWave, Noise, NoiseColour,
+    OscillatorWave, Wavetable, WavetableOscillator,
+};
+use tutti_units::{Amplitude, Hz, Normalized};
 
 /// An oscillator whose frequency and amplitude move to a new value before every block.
 fn moving<F: Float>(wave: OscillatorWave) -> Instance<F> {
@@ -81,4 +84,101 @@ fn a_source_with_no_signal_input_is_honest_about_idle_and_is_never_skipped() {
         );
         assert_eq!(summary.skipped, 0, "{wave:?}");
     }
+}
+
+// The generators of this crate are exempt from `first_call_equals_silence_before`: what they play
+// depends on when they were added. An oscillator's phase starts at 0 at its first call and counts
+// the frames it has sounded (at an amplitude of zero it stays), and a noise or chaos stream starts
+// when the node is prepared and moves only as it is played. None of them reads a frame of the
+// graph, so each must fail the check, with its text.
+
+#[test]
+#[should_panic(expected = "first called at frame 1003")]
+fn an_oscillator_starts_its_phase_at_its_first_call() {
+    first_call_equals_silence_before(
+        || Instance::new(oscillator::<f64>(OscillatorWave::Sine, 440.0, 0.5).0),
+        SHAPE,
+        RenderConfig::default(),
+        1_003,
+    );
+}
+
+#[test]
+#[should_panic(expected = "first called at frame 1003")]
+fn a_minblep_oscillator_starts_its_phase_at_its_first_call() {
+    first_call_equals_silence_before(
+        || {
+            let (node, _) = MinBlepOscillator::<f64>::new(
+                MinBlepWave::Saw,
+                table(),
+                Hz::new(440.0),
+                Amplitude::new(0.5).unwrap(),
+            );
+            Instance::new(node)
+        },
+        SHAPE,
+        RenderConfig::default(),
+        1_003,
+    );
+}
+
+#[test]
+#[should_panic(expected = "first called at frame 1003")]
+fn a_wavetable_oscillator_starts_its_phase_at_its_first_call() {
+    first_call_equals_silence_before(
+        || {
+            let cycle: Vec<f64> = (0..64)
+                .map(|i| (std::f64::consts::TAU * f64::from(i) / 64.0).sin())
+                .collect();
+            let table = std::sync::Arc::new(Wavetable::new(&[&cycle]).unwrap());
+            let (node, _) = WavetableOscillator::new(
+                table,
+                Hz::new(440.0),
+                Amplitude::new(0.5).unwrap(),
+                Normalized::MIN,
+            );
+            Instance::new(node)
+        },
+        Shape {
+            signals: 0,
+            controls: 3,
+        },
+        RenderConfig::default(),
+        1_003,
+    );
+}
+
+#[test]
+#[should_panic(expected = "first called at frame 1003")]
+fn a_noise_starts_its_stream_when_it_is_added() {
+    first_call_equals_silence_before(
+        || Instance::new(Noise::<f64>::new(NoiseColour::Pink, 7, Amplitude::new(0.5).unwrap()).0),
+        Shape {
+            signals: 0,
+            controls: 1,
+        },
+        RenderConfig::default(),
+        1_003,
+    );
+}
+
+#[test]
+#[should_panic(expected = "first called at frame 1003")]
+fn a_chaos_starts_its_orbit_when_it_is_added() {
+    first_call_equals_silence_before(
+        || {
+            let system = ChaosSystem::logistic(LogisticRate::new(3.9).unwrap());
+            Instance::new(
+                Chaos::<f64>::new(system, Amplitude::new(0.5).unwrap())
+                    .unwrap()
+                    .0,
+            )
+        },
+        Shape {
+            signals: 0,
+            controls: 1,
+        },
+        RenderConfig::default(),
+        1_003,
+    );
 }

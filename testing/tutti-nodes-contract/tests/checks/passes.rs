@@ -3,10 +3,10 @@
 use crate::probe::{Fault, SHAPE, instance, instance_with_cell};
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, f32_agrees_with_f64, idle_is_honest, impulse_arrives_at_latency,
-    impulse_is_centred_on_latency, non_finite_input_does_not_latch,
-    output_does_not_depend_on_the_cut, render, render_honouring_idle, silent_control_equals_cell,
-    writes_every_output_sample,
+    Instance, Shape, Source, Step, f32_agrees_with_f64, first_call_equals_silence_before,
+    idle_is_honest, impulse_arrives_at_latency, impulse_is_centred_on_latency,
+    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, render,
+    render_honouring_idle, silent_control_equals_cell, writes_every_output_sample,
 };
 
 fn loud_silent_loud(block: usize) -> Vec<Step> {
@@ -25,6 +25,7 @@ fn every_check<F: tutti_buffers::Float>() {
     silent_control_equals_cell(|| instance::<F>(Fault::None), SHAPE, config);
     silent_control_equals_cell(|| instance::<F>(Fault::AddsTheControl), SHAPE, config);
     output_does_not_depend_on_the_cut(|| instance::<F>(Fault::None), SHAPE, config);
+    first_call_equals_silence_before(|| instance::<F>(Fault::None), SHAPE, config, 1_003);
 }
 
 #[test]

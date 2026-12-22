@@ -4,9 +4,9 @@ use crate::support::{RESPONSES, SHAPE};
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::{
-    Instance, Source, Step, f32_agrees_with_f64, idle_is_honest, impulse_arrives_at_latency,
-    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
-    silent_control_equals_cell, writes_every_output_sample,
+    Instance, Source, Step, f32_agrees_with_f64, first_call_equals_silence_before, idle_is_honest,
+    impulse_arrives_at_latency, non_finite_input_does_not_latch, output_does_not_depend_on_the_cut,
+    process_does_not_allocate, silent_control_equals_cell, writes_every_output_sample,
 };
 use tutti_nodes_filter::{Response, Svf};
 use tutti_units::{Hz, Q};
@@ -144,5 +144,29 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_for_every_res
             "{response:?}: the filter was skipped in {} blocks",
             summary.skipped
         );
+    }
+}
+
+#[test]
+fn a_filter_first_called_mid_stream_counts_its_frames_from_the_graphs_frame_0() {
+    for first in [3, 1_003] {
+        for response in RESPONSES {
+            first_call_equals_silence_before(
+                || {
+                    Instance::new(
+                        Svf::<f64>::new(
+                            ChannelMap::MONO,
+                            response,
+                            Hz::new(1_000.0),
+                            Q::BUTTERWORTH,
+                        )
+                        .0,
+                    )
+                },
+                SHAPE,
+                RenderConfig::default(),
+                first,
+            );
+        }
     }
 }

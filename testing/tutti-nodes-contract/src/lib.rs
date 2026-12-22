@@ -18,6 +18,7 @@
 //! | [`idle_is_honest`] | honouring or dropping the idle reports gives the same bits, and a report comes after the ring-out |
 //! | [`silent_control_equals_cell`] | a silent control input moves nothing |
 //! | [`output_does_not_depend_on_the_cut`] | the same stream gives the same bits in blocks of any length |
+//! | [`first_call_equals_silence_before`] | a node first called mid-stream plays as one called from frame 0 through silence |
 //! | [`f32_agrees_with_f64`] | the two widths play the same stream to within a stated bound |
 //! | [`process_does_not_allocate`] | `process` allocates and frees nothing |
 //!
@@ -30,8 +31,8 @@ mod measure;
 mod script;
 
 pub use check::{
-    IdleSummary, Rendered, f32_agrees_with_f64, idle_is_honest, impulse_arrives_at_latency,
-    impulse_is_centred_on_latency, non_finite_input_does_not_latch,
+    IdleSummary, Rendered, f32_agrees_with_f64, first_call_equals_silence_before, idle_is_honest,
+    impulse_arrives_at_latency, impulse_is_centred_on_latency, non_finite_input_does_not_latch,
     output_does_not_depend_on_the_cut, process_does_not_allocate, render, render_honouring_idle,
     silent_control_equals_cell, writes_every_output_sample,
 };

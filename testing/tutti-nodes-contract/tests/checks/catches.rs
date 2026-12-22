@@ -3,8 +3,8 @@
 use crate::probe::{Fault, SHAPE, instance};
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::{
-    Source, Step, f32_agrees_with_f64, idle_is_honest, impulse_arrives_at_latency,
-    impulse_is_centred_on_latency, non_finite_input_does_not_latch,
+    Source, Step, f32_agrees_with_f64, first_call_equals_silence_before, idle_is_honest,
+    impulse_arrives_at_latency, impulse_is_centred_on_latency, non_finite_input_does_not_latch,
     output_does_not_depend_on_the_cut, silent_control_equals_cell, writes_every_output_sample,
 };
 
@@ -151,5 +151,16 @@ fn a_response_half_a_frame_late_that_declares_two_frames_is_caught() {
         || instance::<f32>(Fault::MeanOfTwoDeclaredAsTwo),
         SHAPE,
         RenderConfig::default(),
+    );
+}
+
+#[test]
+#[should_panic(expected = "first called at frame 3")]
+fn a_node_that_counts_the_frames_it_was_called_for_is_caught() {
+    first_call_equals_silence_before(
+        || instance::<f64>(Fault::CountsItsOwnFrames),
+        SHAPE,
+        RenderConfig::default(),
+        3,
     );
 }

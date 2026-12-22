@@ -13,10 +13,10 @@ use tutti_dsp_time_varying_delay::{
 };
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, f32_agrees_with_f64, frames_to_rest, idle_is_honest,
-    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
-    render_honouring_idle, silent_control_equals_cell, sound_between_silences,
-    writes_every_output_sample,
+    Instance, Shape, Source, Step, f32_agrees_with_f64, first_call_equals_silence_before,
+    frames_to_rest, idle_is_honest, non_finite_input_does_not_latch,
+    output_does_not_depend_on_the_cut, process_does_not_allocate, render_honouring_idle,
+    silent_control_equals_cell, sound_between_silences, writes_every_output_sample,
 };
 use tutti_nodes_delay::{SweptDelay, SweptDelayControls};
 use tutti_units::{Db, Feedback, Hz, Phase, SampleRate, Samples, Seconds, Tail};
@@ -757,4 +757,22 @@ fn a_flanger_at_a_feedback_of_0_95_is_skipped_through_its_silence_and_honouring_
         "skipped in {} blocks",
         summary.skipped
     );
+}
+
+#[test]
+fn a_chorus_and_a_flanger_first_called_mid_stream_sweep_at_the_graphs_phase() {
+    for first in [3, 1_003] {
+        first_call_equals_silence_before(
+            || Instance::new(SweptDelay::<f64>::chorus(ChannelMap::STEREO).0),
+            SHAPE,
+            RenderConfig::default(),
+            first,
+        );
+        first_call_equals_silence_before(
+            || Instance::new(SweptDelay::<f32>::flanger(ChannelMap::MONO).0),
+            SHAPE,
+            RenderConfig::default(),
+            first,
+        );
+    }
 }

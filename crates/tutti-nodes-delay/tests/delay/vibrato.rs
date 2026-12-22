@@ -5,9 +5,10 @@ use crate::support::{RATE, near, played, played_unwired, same_after, same_bits, 
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, f32_agrees_with_f64, idle_is_honest,
-    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
-    silent_control_equals_cell, sound_between_silences, writes_every_output_sample,
+    Instance, Shape, Source, Step, f32_agrees_with_f64, first_call_equals_silence_before,
+    idle_is_honest, non_finite_input_does_not_latch, output_does_not_depend_on_the_cut,
+    process_does_not_allocate, silent_control_equals_cell, sound_between_silences,
+    writes_every_output_sample,
 };
 use tutti_nodes_delay::{Vibrato, VibratoControls};
 use tutti_units::{Cents, Hz, SampleRate, Samples, Seconds};
@@ -424,4 +425,16 @@ fn a_centre_above_the_largest_reads_as_30_ms() {
         &script(40, 64, Source::Impulse(0), Source::Silence),
     );
     near(out[1_440], 1.0, 1e-5, "the impulse at the largest centre");
+}
+
+#[test]
+fn a_vibrato_first_called_mid_stream_sweeps_at_the_graphs_phase() {
+    for first in [3, 1_003] {
+        first_call_equals_silence_before(
+            || Instance::new(vibrato::<f64>(96.0, Cents::new(50.0), 5.0).0),
+            SHAPE,
+            RenderConfig::default(),
+            first,
+        );
+    }
 }
