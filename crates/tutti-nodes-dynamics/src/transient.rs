@@ -5,10 +5,11 @@ use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_dynamics::{
     GAIN_RAMP, TransientControls as RunnerControls, TransientShaper as Runner, TransientTimes,
 };
+use tutti_dsp_interpolation::Offset;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Aimed, Control, Grid, Offset, run_range};
+use tutti_nodes_control::{Aimed, Control, Grid, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Db, Tail};

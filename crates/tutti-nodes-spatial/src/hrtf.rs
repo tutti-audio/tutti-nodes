@@ -5,9 +5,10 @@ use crate::steer::{GRID, Steer, Steered};
 use std::sync::Arc;
 use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_fir::FftFloat;
+use tutti_dsp_interpolation::Offset;
 use tutti_dsp_spatial::{HrtfBinaural, HrtfSet};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::{Control, Offset};
+use tutti_nodes_control::Control;
 use tutti_param::Param;
 use tutti_units::{Azimuth, Direction, Elevation, Samples, Tail};
 

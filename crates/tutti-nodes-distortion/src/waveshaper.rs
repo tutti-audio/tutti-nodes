@@ -4,11 +4,12 @@ use crate::stage::Stage;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
 use tutti_dsp_fir::OversamplingFactor;
+use tutti_dsp_interpolation::Offset;
 use tutti_dsp_nonlinear::{Waveshape, Waveshaper as Shaper, WaveshaperControls as Aim};
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Control, Offset};
+use tutti_nodes_control::Control;
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Drive, Samples};

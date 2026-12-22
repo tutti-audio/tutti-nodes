@@ -8,23 +8,10 @@ A control of a node is a cell the node owns and an app writes (a `tutti_param::P
 
 A choice or a switch (a `tutti_param::Stepped` value: a `bool`, an enum with `#[derive(Stepped)]`) has no control input, since an offset to a choice means nothing: `Setting::new(cell)` is the cell alone, a node reads `value()` where it reads its controls, and records `step()` in the same `Aimed`, so a write is taken at the next grid point and the first call after a skip takes it with the controls.
 
-`Offset` names the three units an offset can be in:
+How the input moves the cell is a `tutti_dsp_interpolation::Offset`, which `declare` takes: `Linear` adds it (a mix, a pan, a time, a resonance), `Octaves` scales by two to it (a frequency) and `Decibels` by ten to a twentieth of it (a gain). An offset that is not finite moves nothing. The range of a control is the node's to give, since only the node knows it (a cutoff stays under Nyquist at the rate it is prepared for), and it is applied after the offset.
 
-| `Offset` | Result | For |
-|---|---|---|
-| `Linear` | `value + offset` | a mix, a pan, a time, a resonance |
-| `Octaves` | `value * 2^offset` | a frequency |
-| `Decibels` | `value * 10^(offset / 20)` | a gain |
-
-An offset that is not finite moves nothing. The range of a control is the node's to give, since only the node knows it (a cutoff stays under Nyquist at the rate it is prepared for), and it is applied after the offset.
-
-```rust
-use tutti_nodes_control::Offset;
-
-assert_eq!(Offset::Octaves.apply(1_000.0, 1.0), 2_000.0);
-assert_eq!(Offset::Octaves.apply(1_000.0, f64::NAN), 1_000.0);
-```
+A runner that takes a signal per frame is given the input itself: `control.modulation(&inputs, frames)` is the input's own plane over those frames with the control's `Offset`, a `tutti_dsp_interpolation::Modulation`, and `control.value()` is the base the runner is retargeted to.
 
 A node whose runner is aimed at a design reads its controls on a `Grid`: the points are the multiples of a step counted from frame 0 of the graph's outputs, so the output does not depend on where the renderer cut the stream, and a block that starts between two points begins with a partial stretch that keeps the previous target. `Aimed` records the values a design was last made for, so the design is made again only when one moved. `run_range` runs a processor over one stretch and leaves silence in it if the processor refuses.
 
-The crate is std and depends on the node interface (`tutti-graph-node`), `tutti-param`, `tutti-buffers` and `tutti-units`.
+The crate is std and depends on the node interface (`tutti-graph-node`), `tutti-param`, `tutti-buffers`, `tutti-units` and `tutti-dsp-interpolation`.

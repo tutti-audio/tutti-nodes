@@ -19,7 +19,7 @@ std-only = true
 workspace = true
 
 [dependencies]
-# `Control`, `Grid`, `Aimed` and `Offset`: the controls, where they are read and when the target moves.
+# `Control`, `Grid` and `Aimed`: the controls, where they are read and when the target moves.
 tutti-nodes-control.workspace = true
 # `Idle`: when the node has nothing left to ramp and may report idle.
 tutti-nodes-idle.workspace = true

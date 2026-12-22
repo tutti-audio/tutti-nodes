@@ -3,9 +3,10 @@
 use crate::source::amplitude_control;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
+use tutti_dsp_interpolation::Offset;
 use tutti_dsp_oscillator as dsp;
 use tutti_graph_node::{AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::{Control, Offset};
+use tutti_nodes_control::Control;
 use tutti_param::Param;
 use tutti_units::{Amplitude, Hz, SampleRate};
 

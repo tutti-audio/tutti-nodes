@@ -3,10 +3,11 @@
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_dynamics::{Brickwall as Runner, BrickwallSignals, MAX_THRESHOLD};
+use tutti_dsp_interpolation::Offset;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Control, Offset, run_range};
+use tutti_nodes_control::{Control, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::Db;

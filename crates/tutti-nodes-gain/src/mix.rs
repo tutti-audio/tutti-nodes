@@ -3,11 +3,12 @@
 use crate::weigh::{GRID, accumulate, clear};
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
+use tutti_dsp_interpolation::Offset;
 use tutti_dsp_interpolation::Ramp;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Aimed, Control, Grid, Offset};
+use tutti_nodes_control::{Aimed, Control, Grid};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Gain, Samples, Tail};

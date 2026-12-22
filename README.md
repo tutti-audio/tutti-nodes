@@ -16,7 +16,7 @@ Levels are computed from the dependencies a crate always has (a crate is one abo
 
 | Level | Crate | What it is |
 |---|---|---|
-| 0 | [`tutti-nodes-control`](crates/tutti-nodes-control) | `Control`: a cell, the control input that moves it on the node's `Declaration` and the range it stays in; `Offset`, how an input moves a control (octaves, decibels or linear); `Grid`, the frames a control is read at, anchored to the output frame; `Aimed`, the values a design was last made for. std; depends on the node interface. |
+| 0 | [`tutti-nodes-control`](crates/tutti-nodes-control) | `Control`: a cell, the control input that moves it on the node's `Declaration` and the range it stays in; `Control::modulation`, the input as a signal a dsp runner takes; `Grid`, the frames a control is read at, anchored to the output frame; `Aimed`, the values a design was last made for. std; depends on the node interface. |
 | 0 | [`tutti-nodes-idle`](crates/tutti-nodes-idle) | `Idle` and `RingOut`: count silent input frames against a `Tail`, say when a node may report idle and clear its state in that call, keep the report through the calls it skips and say how many frames were skipped. `no_std`. |
 | 0 | [`tutti-nodes-inlet`](crates/tutti-nodes-inlet) | `Inlet`, the frames a producer writes into a ring played bit for bit; `FollowingInlet`, the same for a producer whose clock drifts, read through a sinc resampler (`rubato`) that a PI loop on the ring's fill steers within 1000 ppm; `EventInlet`, events placed at their frames. Each returns a writer for the producer; the following inlet also returns its readings (ratio, fill, losses, lead). std. |
 | 0 | [`tutti-nodes-tap`](crates/tutti-nodes-tap) | `AudioTap`, which is also the recorder, and `EventTap`: nodes with no output that copy their input into a ring the app drains, stamped with the output frame, counting what a full ring refuses. std. |
@@ -46,7 +46,7 @@ tutti-nodes is a set of crates in levels. A crate depends only on crates at a lo
 
 ## Controls
 
-A control of a node is a `tutti_param::Param<U>` cell that the node owns and an app writes, and a mono audio control input that the node always adds to its declaration (`tutti_nodes_control::Control::declare`). The value on the input is an offset, added to the cell in the control's own unit (`tutti_nodes_control::Offset`), and an unwired input reads silence, which is the offset 0. A modulation source reaches a control by a wire to its control input. The conventions are in the [reference](docs/reference/src/conventions/node-conventions.md) and the decision behind them is in the [contributor guide](docs/dev-guide/src/decisions.md).
+A control of a node is a `tutti_param::Param<U>` cell that the node owns and an app writes, and a mono audio control input that the node always adds to its declaration (`tutti_nodes_control::Control::declare`). The value on the input is an offset, added to the cell in the control's own unit (`tutti_dsp_interpolation::Offset`), and an unwired input reads silence, which is the offset 0. A modulation source reaches a control by a wire to its control input. The conventions are in the [reference](docs/reference/src/conventions/node-conventions.md) and the decision behind them is in the [contributor guide](docs/dev-guide/src/decisions.md).
 
 ## Dependencies
 

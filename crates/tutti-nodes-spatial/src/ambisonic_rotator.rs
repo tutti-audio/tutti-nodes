@@ -7,9 +7,10 @@ use tutti_buffers::{
     AmbisonicFormat, AmbisonicNormalization, AmbisonicOrdering, Block, BlockMismatch, ChannelMap,
     Float,
 };
+use tutti_dsp_interpolation::Offset;
 use tutti_dsp_spatial::{AmbisonicFormatError, AmbisonicRotator as Dsp, Rotation};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::{Control, Offset};
+use tutti_nodes_control::Control;
 use tutti_param::Param;
 use tutti_units::{ArcDegrees, Azimuth, Direction, Elevation, Samples};
 

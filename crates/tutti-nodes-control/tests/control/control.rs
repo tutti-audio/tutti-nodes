@@ -2,12 +2,13 @@
 
 use std::f64::consts::SQRT_2;
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
+use tutti_dsp_interpolation::Offset;
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{
     Alignment, Arrival, AudioOutput, Declaration, Io, OutputFrame, Processor, RenderConfig,
     RenderMode,
 };
-use tutti_nodes_control::{Control, Offset};
+use tutti_nodes_control::Control;
 use tutti_param::Param;
 use tutti_units::{Frame, Hz, SampleRate, Samples};
 

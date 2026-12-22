@@ -19,7 +19,9 @@ std-only = true
 workspace = true
 
 [dependencies]
-# `Control`, `Grid`, `Aimed` and `Offset`: the controls, where they are read and when the effect is aimed.
+# `Offset`: how a control input moves a control.
+tutti-dsp-interpolation.workspace = true
+# `Control`, `Grid` and `Aimed`: the controls, where they are read and when the effect is aimed.
 tutti-nodes-control.workspace = true
 # `Idle`: when the modulator has rung out and may report idle.
 tutti-nodes-idle.workspace = true

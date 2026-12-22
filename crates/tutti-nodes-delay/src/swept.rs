@@ -4,11 +4,12 @@ use crate::GRID;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_delay_line::{DelayTime, InterpolationMode};
+use tutti_dsp_interpolation::Offset;
 use tutti_dsp_time_varying_delay::{ModulatedDelay, ModulatedDelayLayout, Sweep};
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Aimed, Control, Grid, Offset, run_range};
+use tutti_nodes_control::{Aimed, Control, Grid, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Feedback, Hz, Phase, Samples, Seconds, Tail};

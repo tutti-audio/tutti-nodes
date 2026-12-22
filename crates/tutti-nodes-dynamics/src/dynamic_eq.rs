@@ -7,11 +7,12 @@ use tutti_dsp_dynamics::{
     DynamicEq as Runner, DynamicEqControls as RunnerControls, DynamicMode, MAX_THRESHOLD,
     clamped_ballistics,
 };
+use tutti_dsp_interpolation::Offset;
 use tutti_dsp_section::Svf;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Aimed, Control, Grid, Offset, run_range};
+use tutti_nodes_control::{Aimed, Control, Grid, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{CompressionRatio, Db, Hz, Q, Samples, Seconds, Tail};

@@ -3,9 +3,10 @@
 use crate::stage::{Cells, Engine, Reverb, Stage};
 use core::marker::PhantomData;
 use tutti_buffers::{Block, BlockMismatch, ChannelCount, ChannelMap, Float};
+use tutti_dsp_interpolation::Offset;
 use tutti_dsp_reverb::{FdnControls as Aim, FdnLayout, FdnReverb as Dsp, MAX_LINES, MaxDecay};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::{Aimed, Control, Offset, Setting};
+use tutti_nodes_control::{Aimed, Control, Setting};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Db, Hz, Mix, Samples, Seconds, StereoWidth, Tail};

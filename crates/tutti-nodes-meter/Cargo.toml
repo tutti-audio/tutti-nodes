@@ -19,6 +19,8 @@ std-only = true
 workspace = true
 
 [dependencies]
+# `Offset`: how a control input moves a control.
+tutti-dsp-interpolation.workspace = true
 # `Control`, `Grid` and `Aimed`: the smoothing time of a meter and the frames it is read on.
 tutti-nodes-control.workspace = true
 # `Node`, `Processor`, `Declaration` and `Io`.

@@ -5,11 +5,12 @@ use crate::stage::Stage;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_fir::OversamplingFactor;
+use tutti_dsp_interpolation::Offset;
 use tutti_dsp_nonlinear::{TubeDrive, TubeStage as Circuit, TubeStageControls as Aim};
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Aimed, Control, Grid, Offset};
+use tutti_nodes_control::{Aimed, Control, Grid};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Db, Samples, Tail};

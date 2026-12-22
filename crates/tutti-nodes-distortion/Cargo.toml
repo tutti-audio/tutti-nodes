@@ -19,7 +19,9 @@ std-only = true
 workspace = true
 
 [dependencies]
-# `Control`, `Grid`, `Aimed`, `Offset` and `run_range`: the controls, where they are read and when the design is made.
+# `Offset`: how a control input moves a control.
+tutti-dsp-interpolation.workspace = true
+# `Control`, `Grid`, `Aimed` and `run_range`: the controls, where they are read and when the design is made.
 tutti-nodes-control.workspace = true
 # `Idle`: when a node has rung out and may report idle.
 tutti-nodes-idle.workspace = true

@@ -36,14 +36,18 @@ choice, because the dsp's runner has a different state for each (a cut filter's 
 (`tutti-nodes-gain`): `the_ports_are_the_signal_then_the_gain_input_then_the_output`; `the_ports_are_the_two_signals_then_the_position_input_then_the_output`; `the_ports_are_the_signals_then_a_weight_input_for_each_then_the_output`; `the_ports_are_the_signal_then_the_level_input_then_the_output`; (`tutti-nodes-delay`): `the_ports_are_the_signal_then_the_time_input_then_the_feedback_input_then_the_output`; `a_time_written_to_the_cell_glides_at_an_eighth_of_a_frame_per_frame`; `the_ports_are_the_signal_then_the_four_control_inputs_then_the_output`; `a_centre_written_to_the_cell_moves_the_delay_from_the_next_block`; `the_ports_are_the_signal_then_the_three_control_inputs_then_the_output`; `the_ports_are_the_signal_then_the_rate_input_then_the_depth_input_then_the_feedback_input`; `a_depth_written_to_the_cell_moves_the_sweep_from_the_next_block`; (`tutti-nodes-modulator`): `the_ports_are_the_signal_then_the_rate_input_then_the_depth_input_then_the_output`; `a_depth_written_to_the_cell_reaches_its_value_in_one_grid_step`; `the_ports_are_the_stereo_signal_then_the_rate_input_then_the_depth_input_then_the_output`; `the_ports_are_the_signal_then_the_frequency_input_then_the_output`; `a_frequency_written_to_the_cell_moves_the_carrier_from_the_next_block`; `the_ports_are_the_signal_then_the_shift_input_then_the_output`; `a_shift_written_to_the_cell_moves_the_output_from_the_next_block`.
 
 <a id="n2"></a>**N2.** The value a control input carries shall be an offset added to the cell in the control's own unit,
-by `tutti_nodes_control::Offset`, in one of three forms: `Linear` gives `value + offset` (a mix, a pan, a time, a
+by `tutti_dsp_interpolation::Offset`, in one of three forms: `Linear` gives `value + offset` (a mix, a pan, a time, a
 resonance), `Octaves` gives `value * 2^offset` (a frequency) and `Decibels` gives `value * 10^(offset / 20)` (a gain).
 A cell whose unit is itself logarithmic or a weight (a gain in decibels, a mix weight) takes `Linear`, which adds decibels or adds to the weight, and `Decibels` is for a value stored as an amplitude. Each form shall map the offset 0 to the value itself. The input shall never replace the cell, because a node cannot tell a
 wire to silence from no wire: a control that took the input as its value would read 0 Hz when the modulator happens to
 output 0.
 
-*Test* (`tutti-nodes-control`): `linear_adds_the_offset_to_the_value`; `octaves_scales_the_value_by_two_to_the_offset`;
-`decibels_scales_the_value_by_ten_to_the_offset_over_twenty`; `an_offset_of_zero_moves_nothing_in_any_unit`;
+A node whose runner takes a signal per frame shall give it the control input with `Control::modulation`, which borrows the
+input's plane under the control's own `Offset`, and retarget the runner to `Control::value`: the node shall not apply the
+offset itself there, and shall not copy the plane.
+
+*Test* (`tutti-nodes-control`): `an_input_of_plus_one_octave_doubles_the_cell`;
+`a_modulation_borrows_the_frames_asked_of_the_control_input_under_the_controls_law`; `an_unwired_input_gives_a_modulation_of_zeros`;
 (`tutti-nodes-filter`): `a_control_input_of_plus_one_octave_gives_the_response_of_the_cell_at_twice_the_cutoff`; `a_resonance_input_adds_to_the_resonance_in_q_itself`;
 (`tutti-nodes-oscillator`): `a_frequency_input_of_plus_one_octave_doubles_the_frequency`; `an_amplitude_input_of_plus_20_db_multiplies_the_amplitude_by_ten`;
 (`tutti-nodes-gain`): `a_control_input_of_plus_20_db_multiplies_the_gain_by_ten`; `a_control_input_adds_to_its_own_weight_only`; (`tutti-nodes-delay`): `a_time_input_adds_seconds_to_the_cell`; `a_feedback_input_adds_to_the_cell_and_stops_at_the_largest`; `each_control_input_gives_the_output_of_the_cell_at_the_moved_value`; `each_control_input_gives_the_output_of_the_cell_at_the_moved_value`; (`tutti-nodes-modulator`): `each_control_input_gives_the_output_of_the_cell_at_the_moved_value`; `a_frequency_input_of_plus_one_octave_gives_the_output_of_the_cell_at_twice_the_frequency`; `a_shift_input_of_plus_500_hz_adds_500_hz_to_the_cell`.
@@ -60,8 +64,7 @@ explicit zeros. A node may skip the per-frame read while its control inputs are 
 <a id="n4"></a>**N4.** An offset that is NaN or infinite shall move nothing, and so shall one whose result is not finite (an
 offset of 5000 octaves): the control reads as the cell. A cell is a range-checked unit, so it cannot hold a NaN.
 
-*Test* (`tutti-nodes-control`): `a_nan_or_infinite_offset_returns_the_value_unchanged`; `an_offset_whose_result_overflows_returns_the_value_unchanged`;
-`a_zero_value_stays_zero_where_the_scale_overflows`; (`tutti-nodes-filter`): `a_nan_or_infinite_control_input_moves_nothing`;
+*Test* (`tutti-nodes-control`): `an_input_that_is_not_finite_moves_nothing`; (`tutti-nodes-filter`): `a_nan_or_infinite_control_input_moves_nothing`;
 (`tutti-nodes-oscillator`): `a_nan_or_infinite_control_input_moves_nothing`; (`tutti-nodes-dynamics`): `a_nan_or_infinite_control_input_moves_nothing`; (`tutti-nodes-gain`): `a_nan_or_infinite_control_input_moves_nothing`; (`tutti-nodes-delay`): `a_nan_or_infinite_control_input_moves_nothing`; `a_nan_or_infinite_control_input_moves_nothing`; `a_nan_or_infinite_control_input_moves_nothing`; (`tutti-nodes-modulator`): `a_nan_or_infinite_control_input_moves_nothing`.
 
 <a id="n5"></a>**N5.** A node whose runner is aimed shall read its control inputs on a grid (N15) and aim the runner at the

@@ -4,9 +4,10 @@ use crate::angles::{bearings, direction};
 use crate::steer::{GRID, Steer, Steered};
 use core::marker::PhantomData;
 use tutti_buffers::{AmbisonicFormat, Block, BlockMismatch, ChannelMap, Float};
+use tutti_dsp_interpolation::Offset;
 use tutti_dsp_spatial::{AmbisonicEncoder as Dsp, Harmonics, HarmonicsError};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::{Control, Offset};
+use tutti_nodes_control::Control;
 use tutti_param::Param;
 use tutti_units::{Azimuth, Direction, Elevation, Samples};
 

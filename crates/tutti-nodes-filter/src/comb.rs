@@ -6,9 +6,10 @@ use core::marker::PhantomData;
 use core::num::NonZeroUsize;
 use tutti_buffers::{Block, BlockMismatch, ChannelCount, ChannelMap, Float};
 use tutti_dsp_delay_line::Comb as Dsp;
+use tutti_dsp_interpolation::Offset;
 use tutti_dsp_section::OnePole;
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::{Control, Offset};
+use tutti_nodes_control::Control;
 use tutti_param::Param;
 use tutti_units::{Bipolar, Latency, Normalized, SampleRate, Samples, Tail};
 

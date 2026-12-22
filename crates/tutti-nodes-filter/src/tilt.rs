@@ -4,10 +4,11 @@ use crate::design::{cutoff_range, series};
 use crate::runner::{Aim, Runner, section_engine};
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
+use tutti_dsp_interpolation::Offset;
 use tutti_dsp_recursive_design::Tilt as Design;
 use tutti_dsp_section::{Filter, MAX_GAIN, Series, SvfCoefficients};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::{Control, Offset};
+use tutti_nodes_control::Control;
 use tutti_param::Param;
 use tutti_units::{Db, Hz, SampleRate};
 

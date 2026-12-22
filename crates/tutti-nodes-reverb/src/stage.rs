@@ -6,11 +6,11 @@ use tutti_buffers::{Block, BlockMismatch, ChannelCount, ChannelMap, Float, Plane
 use tutti_dsp_delay_line::{
     DELAY_SLEW, Delay, DelayControls, DelayLayout, DelaySignals, DelayTime,
 };
-use tutti_dsp_interpolation::{Modulation, Offset as DspOffset, Ramp};
+use tutti_dsp_interpolation::{Modulation, Offset, Ramp};
 use tutti_graph_node::{
     AudioInput, AudioInputs, AudioOutput, Declaration, Io, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Aimed, Control, Grid, Offset};
+use tutti_nodes_control::{Aimed, Control, Grid};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Db, SampleRate, Samples, Seconds, StereoWidth, Tail};
@@ -259,7 +259,7 @@ impl<F: Float> Stage<F> {
         // A range is a grid cell, so it is never longer than the signal.
         let zeros = [F::ZERO; GRID];
         let still = Modulation {
-            law: DspOffset::Linear,
+            law: Offset::Linear,
             frames: &zeros,
         };
         let signals = DelaySignals {

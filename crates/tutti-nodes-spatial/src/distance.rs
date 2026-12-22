@@ -3,9 +3,10 @@
 use crate::steer::{Steer, Steered};
 use core::marker::PhantomData;
 use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
+use tutti_dsp_interpolation::Offset;
 use tutti_dsp_spatial::{Distance as Dsp, DistanceDesign};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::{Control, Offset};
+use tutti_nodes_control::Control;
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Metres, Tail};

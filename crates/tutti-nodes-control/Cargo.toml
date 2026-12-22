@@ -19,6 +19,8 @@ std-only = true
 workspace = true
 
 [dependencies]
+# `Offset`, how a control input moves a control, and `Modulation`, the input as a runner takes it.
+tutti-dsp-interpolation.workspace = true
 # `AudioInput`, `AudioInputs` and `Declaration`: the control input a control declares and reads.
 tutti-graph-node.workspace = true
 # `Real`, the float math (`exp2`, `powf`) of an offset, `Quantity`, `Frame` and `Samples`.
@@ -32,8 +34,8 @@ tutti-buffers.workspace = true
 tutti-graph-node = { workspace = true, features = ["testing"] }
 
 [[test]]
-name = "offset"
-path = "tests/offset/main.rs"
+name = "control"
+path = "tests/control/main.rs"
 
 [package.metadata.docs.rs]
 all-features = true

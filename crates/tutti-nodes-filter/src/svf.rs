@@ -4,9 +4,10 @@ use crate::design::{Response, cutoff_range, design};
 use crate::runner::{Aim, Runner, section_engine};
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
+use tutti_dsp_interpolation::Offset;
 use tutti_dsp_section::{Filter, Svf as Design, SvfCoefficients};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::{Control, Offset, Setting};
+use tutti_nodes_control::{Control, Setting};
 use tutti_param::{Param, Stepped};
 use tutti_units::{Hz, Q, SampleRate};
 

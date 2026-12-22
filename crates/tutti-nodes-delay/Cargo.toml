@@ -19,7 +19,7 @@ std-only = true
 workspace = true
 
 [dependencies]
-# `Control`, `Grid`, `Aimed` and `Offset`: the controls, where they are read and when the design is made.
+# `Control`, `Grid` and `Aimed`: the controls, where they are read and when the design is made.
 tutti-nodes-control.workspace = true
 # `Idle`: when the feedback delay has rung out and may report idle.
 tutti-nodes-idle.workspace = true

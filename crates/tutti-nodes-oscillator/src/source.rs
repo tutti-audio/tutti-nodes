@@ -1,8 +1,9 @@
 //! What the source nodes share: the amplitude control and the pass that scales a stream by it.
 
 use tutti_buffers::Float;
+use tutti_dsp_interpolation::Offset;
 use tutti_graph_node::{AudioOutput, Declaration, Io};
-use tutti_nodes_control::{Control, Offset};
+use tutti_nodes_control::Control;
 use tutti_param::Param;
 use tutti_units::Amplitude;
 

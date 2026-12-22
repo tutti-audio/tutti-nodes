@@ -19,7 +19,9 @@ std-only = true
 workspace = true
 
 [dependencies]
-# `Control` and `Offset`: the two controls and how a control input moves them.
+# `Offset`: how a control input moves a control.
+tutti-dsp-interpolation.workspace = true
+# `Control`: the two controls and their control inputs.
 tutti-nodes-control.workspace = true
 # `Node`, `Processor`, `Declaration` and `Io`.
 tutti-graph-node.workspace = true

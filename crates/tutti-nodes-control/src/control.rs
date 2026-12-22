@@ -1,8 +1,8 @@
 //! A control: a cell, how a control input moves it, the range it stays in and its port.
 
-use crate::Offset;
-use core::ops::RangeInclusive;
+use core::ops::{Range, RangeInclusive};
 use tutti_buffers::{ChannelMap, Float};
+use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_graph_node::{AudioInput, AudioInputs, Declaration};
 use tutti_param::{Param, ParamValue};
 use tutti_units::Quantity;
@@ -13,11 +13,14 @@ use tutti_units::Quantity;
 /// A node adds the control input to its [`Declaration`] with [`declare`](Self::declare), which
 /// keeps the port the declaration returns, so the node names the port nowhere else. A processor
 /// reads the control at a frame with [`at`](Self::at), and asks [`is_silent`](Self::is_silent)
-/// whether its input is silent in the block.
+/// whether its input is silent in the block. A runner that takes a per-frame signal is given the
+/// input itself with [`modulation`](Self::modulation) and the control's [`value`](Self::value) as
+/// its base.
 ///
 /// ```
+/// use tutti_dsp_interpolation::Offset;
 /// use tutti_graph_node::Declaration;
-/// use tutti_nodes_control::{Control, Offset};
+/// use tutti_nodes_control::Control;
 /// use tutti_param::Param;
 /// use tutti_units::Hz;
 ///
@@ -90,6 +93,30 @@ impl<U: ParamValue + Quantity> Control<U> {
         }
         let offset = inputs.get(self.port).plane(0)[frame].into();
         self.keep(self.offset.apply(self.cell.load().get(), offset))
+    }
+
+    /// The control input over the frames `frames` of the block as a signal a runner adds to the
+    /// control: the input's own plane, not a copy, with the control's [`Offset`]. An unwired input
+    /// reads silence, which is a signal of zeros and moves nothing.
+    ///
+    /// The runner adds it to the value it was retargeted to ([`value`](Self::value)), so neither
+    /// the control's range nor its clamp applies to the sum: the runner keeps it in its own
+    /// domain. A frame that is not finite is 0.
+    ///
+    /// # Panics
+    ///
+    /// If `frames` is not a range of frames of the block, or the control was declared on another
+    /// node.
+    #[must_use]
+    pub fn modulation<'b, F: Float>(
+        &self,
+        inputs: &AudioInputs<'_, 'b, F>,
+        frames: Range<usize>,
+    ) -> Modulation<'b, F> {
+        Modulation {
+            law: self.offset,
+            frames: &inputs.get(self.port).plane(0)[frames],
+        }
     }
 
     /// `value` inside the range; NaN reads as the low end.

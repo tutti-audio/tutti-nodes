@@ -4,8 +4,9 @@ use crate::scale::Scale;
 use crate::weigh::GRID;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
+use tutti_dsp_interpolation::Offset;
 use tutti_graph_node::{Declaration, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::{Control, Offset};
+use tutti_nodes_control::Control;
 use tutti_param::Param;
 use tutti_units::{Db, Samples};
 
