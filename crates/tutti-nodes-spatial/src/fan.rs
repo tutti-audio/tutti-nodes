@@ -33,6 +33,13 @@ impl Fan {
         }
     }
 
+    /// Moves every gain on by `frames` frames without writing them.
+    pub(crate) fn advance(&mut self, frames: Samples) {
+        for ramp in &mut self.ramps {
+            ramp.advance(frames);
+        }
+    }
+
     /// Writes output `c` as the block's mono input times gain `c`.
     pub(crate) fn process<F: Float>(
         &mut self,

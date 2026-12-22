@@ -11,7 +11,7 @@ use tutti_dsp_spatial::SpeakerLayout;
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
 use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
-use tutti_units::{Azimuth, Direction, Elevation};
+use tutti_units::{Azimuth, Direction, Elevation, Samples};
 
 /// The cells an app writes to move a [`Vbap`]; clones share the cells.
 ///
@@ -62,9 +62,12 @@ pub struct VbapControls {
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is none. The tail is none: with the source and both control inputs silent and every
-/// gain arrived at its aim the node reports idle. The first call after a skip takes the gains to
-/// their aims at once.
+/// The latency is none. The tail is none: with the source and both control inputs silent the node
+/// reports idle, whether or not every gain has arrived at its aim.
+///
+/// A write to a cell wakes a skipped node. The first call after a skip moves the gains on by the
+/// frames skipped before it reads a cell, so the output is that of a node called all along. A node
+/// first called past frame 0 of the graph's outputs takes its cells' direction at once.
 ///
 /// # Example
 ///
@@ -150,7 +153,7 @@ impl<F: Float> Node<F> for Vbap<F> {
             azimuth,
             elevation,
         };
-        Ok(ports.finish_unwoken(Steered::new::<F>(steer, signal, out)))
+        Ok(ports.finish(Steered::new::<F>(steer, signal, out)))
     }
 }
 
@@ -188,5 +191,9 @@ impl<F: Float> Steer<F, 2> for VbapSteer {
 
     fn process(&mut self, block: &mut Block<'_, F>) -> Result<(), BlockMismatch> {
         self.fan.process(block)
+    }
+
+    fn advance(&mut self, frames: Samples) {
+        self.fan.advance(frames);
     }
 }

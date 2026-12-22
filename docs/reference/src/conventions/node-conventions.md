@@ -229,7 +229,7 @@ phaser) shall not report either while that aim is not the cells': skipped frames
 
 A cell written while a node that is not woken is skipped shall be heard from the first call after it. The output from the write
 on shall be that of the same node called through the silence with the same write, where clearing makes the two equal, and
-otherwise the node's own stated figure: a glide (a pre-delay) is at the cell at once. Every node with cells and an idle path is checked in the `skip_write` module of its test
+otherwise the node's own stated figure: a glide is at the cell at once. Every node with cells and an idle path is checked in the `skip_write` module of its test
 binary. A node with no cells (the decorrelator, the early reflections, the decoder, the fold, the mid/side matrix, the polarity
 node) has nothing to write, and a node that never reports idle (the hysteresis stage, the meters, the taps and the other ends
 of a ring, N49) is never skipped.
@@ -405,7 +405,7 @@ reads nothing and keeps the target the previous block's last stretch aimed at, s
 whatever the renderer's cut, and a node's output is the same bits at every block length. A node first called past frame 0 is
 the one exception: it takes the cells' values at once in that call. A node a write wakes (N8) reads at the points of its grid
 and nowhere else, as one called all along does. The first call after a skip of a node a write does not wake takes the runner to
-the cells' values: the spatial nodes take them in that call and read a control input from the next point of the grid on. A control input whose runner takes it per frame (N5) has no
+the cells' values: the ambisonic encoder and rotator take them in that call and read a control input from the next point of the grid on. A control input whose runner takes it per frame (N5) has no
 grid and is cut-independent by construction. A cell written at a stated frame (`Instance::with_tweak_at`) lands at that frame at every
 block length, and the output is still the same bits.
 
@@ -693,6 +693,11 @@ silence. A crusher first called past frame 0 counts the frames before the call a
 `a_crusher_first_called_late_plays_as_one_called_from_the_start`;
 `a_hold_written_while_skipped_counts_from_the_frame_the_node_reads_it`; (`tutti-nodes-spatial`):
 `a_response_longer_than_the_partition_sounds_the_same_bits_after_a_skip_as_after_the_silence`;
+`every_cell_of_the_width_wakes_it`; `every_cell_of_the_distance_wakes_it`; `every_cell_of_the_panner_wakes_it`;
+`every_cell_of_vbap_wakes_it`; `every_cell_of_the_hrtf_wakes_it`;
+`a_long_response_bearing_written_while_skipped_is_heard_from_the_first_call_after_it`; `a_woken_width_reports_idle_before_it_has_arrived`;
+`a_woken_panner_reports_idle_before_its_gains_have_arrived`; `a_woken_distance_waits_for_its_tail_and_not_for_its_arrival`;
+`a_distance_is_idle_once_the_tail_of_the_move_that_was_made_has_run`;
 `honouring_the_idle_reports_of_a_long_response_gives_the_same_bits_as_dropping_them`;
 `a_renderer_first_called_late_plays_as_one_called_from_the_start`; (`tutti-nodes-dynamics`):
 `a_driven_filter_skipped_over_the_silences_gives_the_bits_of_the_filter_run_through_them`;
@@ -713,6 +718,7 @@ silence. A crusher first called past frame 0 counts the frames before the call a
 `a_freeverb_first_called_mid_stream_counts_its_chunks_from_frame_0`; `a_spring_first_called_mid_stream_counts_its_chunks_from_frame_0`;
 `a_network_first_called_far_into_the_stream_is_moved_on_by_every_frame_before_it`;
 `a_network_resumed_after_a_long_skip_is_moved_on_by_every_frame_skipped`;
+`a_rate_written_before_a_first_call_past_frame_0_has_run_since_frame_0`;
 `a_plate_first_called_far_into_the_stream_is_moved_on_by_every_frame_before_it`;
 `a_plate_resumed_after_a_long_skip_is_moved_on_by_every_frame_skipped`;
 (`tutti-nodes-oscillator`):
@@ -1112,7 +1118,7 @@ silence has lasted the tail.
 `a_receding_source_plays_flat_by_the_speed_over_the_speed_of_sound`;
 `the_delayed_sound_is_heard_through_blocks_whose_input_is_marked_silent`;
 `a_distance_reports_idle_once_the_delay_and_the_read_have_rung_out`; `the_tail_with_air_is_the_dsps_tail_to_the_floor`;
-`a_distance_does_not_report_idle_before_it_has_arrived`; `a_distance_is_idle_as_soon_as_the_move_that_was_made_has_arrived`.
+`a_woken_distance_waits_for_its_tail_and_not_for_its_arrival`; `a_distance_is_idle_once_the_tail_of_the_move_that_was_made_has_run`.
 
 <a id="n60"></a>**N60.** The VBAP node shall give the gains of `SpeakerLayout::gains` for the direction the controls give, scaled to
 unit power: a source on a speaker is that speaker alone, one half way between the two speakers of a pair is `1/sqrt(2)` on each, a
@@ -1172,7 +1178,8 @@ by the scale of each degree.
 
 <a id="n63"></a>**N63.** A spatial node that glides its coefficients (the panner, the width, the distance, VBAP, the ambisonic encoder
 and rotator, the HRTF renderer) shall aim them on the grid (N15), reach the aim in 16 frames in a straight line unless the dsp says
-otherwise, and report idle only once the glide has arrived. A node whose gain for a silent input could be a negative zero shall
+otherwise. A node a write wakes (N8) may report idle during a glide, since it moves the glide on over the skipped frames; the
+ambisonic encoder and rotator, which are not woken, shall report idle only once it has arrived. A node whose gain for a silent input could be a negative zero shall
 write +0.0, and a node that clears a convolver or a delay line after a block that wrote a NaN or an infinity shall pass the
 non-finite block on and clear it (N10). The responses of the HRTF renderer shall be those of the set it is given: a source on a
 measured direction is that measurement's pair of responses, and one between two is their blend by the tangent law.
@@ -1180,7 +1187,7 @@ measured direction is that measurement's pair of responses, and one between two 
 *Test* (`tutti-nodes-spatial`): `a_new_position_is_reached_in_16_frames_in_a_straight_line_from_the_next_grid_point`;
 `a_new_width_is_reached_in_16_frames_in_a_straight_line_from_the_next_grid_point`;
 `a_new_direction_is_reached_in_16_frames_in_a_straight_line_from_the_next_grid_point`;
-`a_panner_does_not_report_idle_before_its_gains_have_arrived`; `a_width_does_not_report_idle_before_it_has_arrived`;
+`a_woken_panner_reports_idle_before_its_gains_have_arrived`; `a_woken_width_reports_idle_before_it_has_arrived`;
 `an_encoder_does_not_report_idle_before_its_coefficients_have_arrived`; `a_rotator_does_not_report_idle_before_it_has_arrived`;
 `a_nan_in_the_signal_is_passed_on_and_the_convolvers_are_cleared_after_it`;
 `an_encoder_first_called_late_plays_as_one_called_from_the_start`;
@@ -1254,8 +1261,8 @@ node clears the reverb and the pre-delay in the call that a tail first reports, 
 as N8 says. A reverb whose tail is `Tail::Unbounded` (frozen) neither counts the silence nor reports while it keeps sound.
 
 The feedback delay network, the plate, the spring and Freeverb keep the phase of their modulation, the count of their chunks of 32 frames and their ramps since
-they were last cleared (from frame 0 if never). The first call after a skip moves the reverb on by the frames skipped (the dsp's `advance`, bit for bit as running the
-silence would leave them, with the lines empty), so the phase continues through a skip and honouring a report gives the same bits as dropping it
+they were last cleared (from frame 0 if never). A write to a cell wakes a skipped reverb (N8). The first call after a skip moves the reverb on by the frames skipped (the dsp's `advance`, bit for bit as running the
+silence would leave them, with the lines empty), and the ramps of the pre-delay, the width and the wet level with it, before it reads a cell, so the phase continues through a skip and honouring a report gives the same bits as dropping it
 for any depth of modulation and any length of skip. Freeverb moves its chunk count and its ramps on, which the test of the skip that is not a whole number of chunks pins.
 
 *Test* (`tutti-nodes-reverb`): `the_output_is_the_reverbs_until_the_ring_out_is_over_and_exact_zero_after_it`;
@@ -1270,10 +1277,13 @@ for any depth of modulation and any length of skip. Freeverb moves its chunk cou
 `honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_while_the_lines_are_modulated`;
 `honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_while_the_lattices_are_modulated`;
 `a_room_written_while_the_reverb_is_skipped_is_heard_from_the_first_call_after_it`;
-`a_pre_delay_written_while_the_reverb_is_skipped_is_heard_in_full_from_the_first_call_after_it`;
+`a_pre_delay_written_while_the_reverb_is_skipped_glides_from_the_block_that_wakes_it`;
+`a_pre_delay_that_glided_away_while_skipped_adds_nothing_to_the_next_tail`;
+`a_cell_written_before_a_first_call_past_frame_0_is_taken_at_once`;
+`every_cell_of_the_plate_wakes_it`; `every_cell_of_the_fdn_wakes_it`; `every_cell_of_freeverb_wakes_it`; `every_cell_of_the_spring_wakes_it`;
 `a_plate_reports_idle_when_the_dsps_tail_to_the_floor_has_run`; `a_skip_that_is_not_a_whole_number_of_chunks_gives_the_bits_of_the_run_of_silence`;
 `a_high_longer_than_the_mid_is_read_as_the_mid_and_the_network_still_moves`;
-`a_size_written_while_the_network_is_skipped_is_heard_in_full_from_the_first_call_after_it`;
+`a_size_written_while_the_network_is_skipped_glides_from_the_block_that_wakes_it`;
 `a_decay_written_while_the_network_is_skipped_is_heard_in_full_from_the_first_call_after_it`;
 `a_decay_written_while_the_plate_is_skipped_is_heard_in_full_from_the_first_call_after_it`;
 `a_decay_written_while_the_spring_is_skipped_is_heard_in_full_from_the_first_call_after_it`;

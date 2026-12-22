@@ -442,10 +442,11 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_while_the_lin
 }
 
 #[test]
-fn a_size_written_while_the_network_is_skipped_is_heard_in_full_from_the_first_call_after_it() {
-    // A size moves a line half a frame in 32, so it takes seconds to land; the call after a skip takes
-    // it at once, and the first sound of an impulse is the shortest line at the new size, 1683 frames
-    // at a size of 1, and not at the 1122 of the size it was at.
+fn a_size_written_while_the_network_is_skipped_glides_from_the_block_that_wakes_it() {
+    // A size moves a line half a frame in 32. The write at block 3 400 wakes the skipped network and
+    // the lines move from there, as in a network called all along: the impulse of block 3 501 comes
+    // out of the shortest line 1242 frames later, the line's 1122 and a frame for each 64 of the
+    // 6464 + 1242 frames since the write, and not at the 1683 of a size of 1.
     let impulse = 64 * 3_501;
     let mut steps = ring_script(1, 3_500);
     steps.push(Step::new(
@@ -465,7 +466,7 @@ fn a_size_written_while_the_network_is_skipped_is_heard_in_full_from_the_first_c
     });
     let out = tutti_nodes_contract::played_unwired(instance, SHAPE, &steps);
     let left = channel(&out, BLOCK, 2, 0);
-    assert_eq!(first_nonzero(&left[impulse..]), Some(1_683));
+    assert_eq!(first_nonzero(&left[impulse..]), Some(1_242));
 }
 
 #[test]
@@ -720,6 +721,33 @@ fn a_network_first_called_mid_stream_modulates_at_the_graphs_phase() {
             first,
         );
     }
+}
+
+#[test]
+fn a_rate_written_before_a_first_call_past_frame_0_has_run_since_frame_0() {
+    // The frames before a node was there ran on its cells: a network prepared at one rate of
+    // modulation and written another before it is first called, far into the stream, is at the
+    // phase of one prepared at the written rate.
+    let network_at = |rate: f64| {
+        let (node, controls) = network::<f32>(2.0, 2.0, 2.0);
+        controls.depth.store(Mix::WET);
+        controls.rate.store(Hz::new(rate));
+        (node, controls)
+    };
+    let (mut written, controls) = network_at(0.5);
+    let mut written = NodeRig::prepare(&mut written, RenderConfig::default()).unwrap();
+    controls.rate.store(Hz::new(3.0));
+    let (mut built, _controls) = network_at(3.0);
+    let mut built = NodeRig::prepare(&mut built, RenderConfig::default()).unwrap();
+    let mut sound = false;
+    for block in 0..FAR_BLOCKS {
+        let at = FAR + block * BLOCK as u64;
+        let signal = noise_at(at, BLOCK);
+        let got = call(&mut written, at, &signal);
+        assert_eq!(got, call(&mut built, at, &signal), "block {block}");
+        sound |= got.iter().flatten().any(|&y| y != 0.0);
+    }
+    assert!(sound, "the network is heard");
 }
 
 /// The frames read after a call far into the stream: many round trips of the network's lines.

@@ -420,11 +420,11 @@ fn the_tail_with_air_is_the_dsps_tail_to_the_floor() {
 }
 
 #[test]
-fn a_distance_is_idle_as_soon_as_the_move_that_was_made_has_arrived() {
-    // The farthest distance is 3.43 m and the slew 0.5, so the longest move takes 960 frames. A move
-    // from 0 to 0.343 m, 48 frames of delay, takes 96: written before block 2 (frame 128, a grid
-    // point) it has arrived after block 3, and the tail of 50 frames is over by then, so block 3
-    // reports and blocks 4 to 31 are skipped.
+fn a_distance_is_idle_once_the_tail_of_the_move_that_was_made_has_run() {
+    // The farthest distance is 3.43 m and the slew 0.5. A move from 0 to 0.343 m, 48 frames of
+    // delay, takes 96: written before block 2 (frame 128, a grid point) it is still moving when the
+    // tail of 50 frames is over at the end of block 2, which reports, and blocks 3 to 31 are
+    // skipped.
     let design = DistanceDesign {
         slew: 0.5,
         ..design(3.43)
@@ -438,7 +438,7 @@ fn a_distance_is_idle_as_soon_as_the_move_that_was_made_has_arrived() {
         }
     });
     let seen = rendered(instance, SHAPE, &steps);
-    assert_eq!((seen.reported, seen.skipped), (1, 28));
+    assert_eq!((seen.reported, seen.skipped), (1, 29));
 }
 
 #[test]
@@ -454,12 +454,11 @@ fn a_distance_never_reports_idle_while_its_input_or_control_input_has_sound() {
 }
 
 #[test]
-fn a_distance_does_not_report_idle_before_it_has_arrived() {
+fn a_woken_distance_waits_for_its_tail_and_not_for_its_arrival() {
     // The farthest distance is 3.43 m, 480 frames of delay, and a slew of 0.5 gives 960 frames to
     // arrive. The cell is written before block 2 (frame 128, a grid point) and the tail of 482
-    // frames is over after block 9, but the distance arrives only after block 16, and the silence
-    // is counted from there: the eighth block after it, block 23, reports and blocks 24 to 31 are
-    // skipped.
+    // frames is over after block 9, while the distance is still moving: block 9 reports and
+    // blocks 10 to 31 are skipped.
     let design = DistanceDesign {
         slew: 0.5,
         ..design(3.43)
@@ -473,7 +472,7 @@ fn a_distance_does_not_report_idle_before_it_has_arrived() {
         }
     });
     let seen = rendered(instance, SHAPE, &steps);
-    assert_eq!((seen.reported, seen.skipped), (1, 8));
+    assert_eq!((seen.reported, seen.skipped), (1, 22));
 }
 
 #[test]

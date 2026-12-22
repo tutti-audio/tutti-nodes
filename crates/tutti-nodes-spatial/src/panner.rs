@@ -9,7 +9,7 @@ use tutti_dsp_spatial::{PanLaw, pan_gains};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
 use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
-use tutti_units::Pan;
+use tutti_units::{Pan, Samples};
 
 /// The cell an app writes to move a [`Panner`]; clones share the cell.
 ///
@@ -58,9 +58,12 @@ pub struct PannerControls {
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is none. The tail is none: with the source and the control input silent and both
-/// gains arrived at their aims the node reports idle. The first call after a skip takes the gains
-/// to their aims at once.
+/// The latency is none. The tail is none: with the source and the control input silent the node
+/// reports idle, whether or not the gains have arrived at their aims.
+///
+/// A write to a cell wakes a skipped node. The first call after a skip moves the gains on by the
+/// frames skipped before it reads a cell, so the output is that of a node called all along. A node
+/// first called past frame 0 of the graph's outputs takes its cell's position at once.
 ///
 /// # Example
 ///
@@ -118,7 +121,7 @@ impl<F: Float> Node<F> for Panner<F> {
             fan: Fan::new(&gains),
             pan,
         };
-        Ok(ports.finish_unwoken(Steered::new::<F>(steer, signal, out)))
+        Ok(ports.finish(Steered::new::<F>(steer, signal, out)))
     }
 }
 
@@ -157,5 +160,9 @@ impl<F: Float> Steer<F, 1> for PanSteer {
 
     fn process(&mut self, block: &mut Block<'_, F>) -> Result<(), BlockMismatch> {
         self.fan.process(block)
+    }
+
+    fn advance(&mut self, frames: Samples) {
+        self.fan.advance(frames);
     }
 }

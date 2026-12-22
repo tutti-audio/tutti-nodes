@@ -1,6 +1,6 @@
 //! The Freeverb node.
 
-use crate::stage::{Cells, Engine, Reverb, Stage};
+use crate::stage::{Cells, Engine, Reading, Reverb, Stage, read};
 use core::marker::PhantomData;
 use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
@@ -79,10 +79,13 @@ pub struct FreeverbControls {
 /// rest (`Freeverb::is_at_rest`), clearing nothing, whichever comes first, so that the calls the
 /// renderer then skips and calls that would have reverberated silence give the same bits. The tail
 /// is the dsp reverb's to the idle floor of 120 dB (`Freeverb::tail`), and the longest the
-/// pre-delay can be at present, and follows the controls. The first call after a skip takes every
-/// control to its aim at once and moves the chunk count and the ramps on by the frames skipped
-/// (`Freeverb::advance`). A node first called past frame 0 of the graph's outputs takes the frames
-/// before it as skipped, so its chunks fall on the graph's multiples of 32.
+/// pre-delay can be at present, and follows the controls.
+///
+/// A write to a cell wakes a skipped node. The first call after a skip moves the chunk count and the
+/// ramps of the reverb (`Freeverb::advance`), the pre-delay, the width and the level on by the frames
+/// skipped, on the controls they had, before it reads a cell, so the output is that of a node called
+/// all along. A node first called past frame 0 of the graph's outputs takes the frames before it as
+/// skipped, so its chunks fall on the graph's multiples of 32, and takes its controls at once.
 ///
 /// # Example
 ///
@@ -181,7 +184,7 @@ impl<F: Float> Node<F> for Freeverb<F> {
             damp,
             frozen,
         };
-        Ok(ports.finish_unwoken(Reverb::new(engine, stage, signal)))
+        Ok(ports.finish(Reverb::new(engine, stage, signal)))
     }
 }
 
@@ -194,19 +197,20 @@ struct FreeverbEngine<F: Float> {
 }
 
 impl<F: Float> Engine<F> for FreeverbEngine<F> {
-    fn aim(&mut self, inputs: &AudioInputs<'_, '_, F>, frame: usize, jump: bool) {
+    fn aim(&mut self, reading: Reading<'_, '_, '_, F>) {
         let values = [
-            self.room.at(inputs, frame),
-            self.damp.at(inputs, frame),
+            read(&self.room, reading),
+            read(&self.damp, reading),
             self.frozen.step(),
         ];
         if self.aimed.moved(values) {
             self.reverb.retarget(&aim([values[0], values[1]]));
             self.reverb.set_frozen(self.frozen.value());
         }
-        if jump {
-            self.reverb.jump_to_target();
-        }
+    }
+
+    fn jump(&mut self) {
+        self.reverb.jump_to_target();
     }
 
     fn is_silent(&self, inputs: &AudioInputs<'_, '_, F>) -> bool {

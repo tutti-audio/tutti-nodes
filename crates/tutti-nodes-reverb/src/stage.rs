@@ -10,8 +10,8 @@ use tutti_dsp_interpolation::{Modulation, Offset, Ramp};
 use tutti_graph_node::{AudioInput, AudioInputs, AudioOutput, Io, Processor, RenderConfig};
 use tutti_nodes_control::{Aimed, Control, Grid, Ports};
 use tutti_nodes_idle::Idle;
-use tutti_param::Param;
-use tutti_units::{Db, SampleRate, Samples, Seconds, StereoWidth, Tail};
+use tutti_param::{Param, ParamValue};
+use tutti_units::{Db, Quantity, SampleRate, Samples, Seconds, StereoWidth, Tail};
 
 /// The frames between two reads of the controls: the step of the control grid and the length of
 /// the ramps of the width and the wet level.
@@ -63,12 +63,28 @@ fn amplitude(db: f64) -> f64 {
     }
 }
 
+/// Where an aim reads the controls: at a frame of the block, each cell moved by its control input,
+/// or (`None`) from the cells alone, which is what they read while every control input is silent.
+pub(crate) type Reading<'r, 'a, 'b, F> = Option<(&'r AudioInputs<'a, 'b, F>, usize)>;
+
+/// The value of `control` where `reading` says.
+pub(crate) fn read<F: Float, U: ParamValue + Quantity + Send + Sync + 'static>(
+    control: &Control<U>,
+    reading: Reading<'_, '_, '_, F>,
+) -> f64 {
+    reading.map_or_else(
+        || control.value(),
+        |(inputs, frame)| control.at(inputs, frame),
+    )
+}
+
 /// A runner of a reverb node: what the processor asks of the dsp type, so that one processor drives
 /// them all.
 pub(crate) trait Engine<F: Float>: Send {
-    /// Reads the runner's controls at `frame` of the block and aims it at them; with `jump` it takes
-    /// them at once.
-    fn aim(&mut self, inputs: &AudioInputs<'_, '_, F>, frame: usize, jump: bool);
+    /// Reads the runner's controls where `reading` says and aims it at them.
+    fn aim(&mut self, reading: Reading<'_, '_, '_, F>);
+    /// Takes the runner to its aim at once.
+    fn jump(&mut self);
     /// Whether every control input of the runner is silent in this block.
     fn is_silent(&self, inputs: &AudioInputs<'_, '_, F>) -> bool;
     /// Runs the block.
@@ -80,7 +96,8 @@ pub(crate) trait Engine<F: Float>: Send {
     fn is_at_rest(&self) -> bool;
     /// Moves the runner on by `frames` frames of silent input without running them, from a state
     /// that is cleared (`reset`) or at rest (`is_at_rest`): what a runner keeps besides its signal
-    /// (the phase of its modulation, its counts) is where those frames would leave it.
+    /// (the phase of its modulation, its counts, the ramps of its controls) is where those frames
+    /// would leave it.
     fn advance(&mut self, frames: Samples);
     /// Clears the state.
     fn reset(&mut self);
@@ -167,6 +184,21 @@ impl<F: Float> Stage<F> {
         }
     }
 
+    /// Moves the stage on by `frames` frames of silent input without running them, from a
+    /// pre-delay line that is cleared or at rest: the ramps of the pre-delay, the width and the
+    /// level, and the reach of the pre-delay, are where those frames would leave them.
+    pub(crate) fn advance(&mut self, frames: Samples) {
+        self.pre.advance(frames);
+        self.width_ramp.advance(frames);
+        self.wet_ramp.advance(frames);
+        self.reach_after(frames.get());
+    }
+
+    /// The reach after `frames` more frames of the pre-delay's glide.
+    fn reach_after(&mut self, frames: usize) {
+        self.reach = (self.reach - DELAY_SLEW * frames as f64 / self.rate.get()).max(self.target);
+    }
+
     /// The output port.
     pub(crate) fn out(&self) -> AudioOutput {
         self.out
@@ -179,12 +211,11 @@ impl<F: Float> Stage<F> {
             && self.wet.is_silent(inputs)
     }
 
-    /// Aims the pre-delay, the width and the wet level at the controls at `frame`; with `jump` they
-    /// are there at once.
-    pub(crate) fn aim(&mut self, inputs: &AudioInputs<'_, '_, F>, frame: usize, jump: bool) {
-        let time = self.pre_delay.at(inputs, frame);
-        let width = self.width.as_ref().map_or(1.0, |w| w.at(inputs, frame));
-        let gain = self.wet.at(inputs, frame);
+    /// Aims the pre-delay, the width and the wet level at the controls where `reading` says.
+    pub(crate) fn aim(&mut self, reading: Reading<'_, '_, '_, F>) {
+        let time = read(&self.pre_delay, reading);
+        let width = self.width.as_ref().map_or(1.0, |w| read(w, reading));
+        let gain = read(&self.wet, reading);
         if self.aimed.moved([time, width, gain]) {
             self.pre.retarget(&Self::pre_controls(time), None);
             self.width_ramp.retarget_in(width, Samples::new(GRID));
@@ -193,12 +224,14 @@ impl<F: Float> Stage<F> {
             self.target = time;
             self.reach = self.reach.max(self.target);
         }
-        if jump {
-            self.pre.jump_to_target();
-            self.width_ramp.jump_to_target();
-            self.wet_ramp.jump_to_target();
-            self.reach = self.target;
-        }
+    }
+
+    /// Takes the pre-delay, the width and the wet level to their aims at once.
+    pub(crate) fn jump(&mut self) {
+        self.pre.jump_to_target();
+        self.width_ramp.jump_to_target();
+        self.wet_ramp.jump_to_target();
+        self.reach = self.target;
     }
 
     /// Runs the frames `range` of `input` through the pre-delay, `engine` and the width and level
@@ -213,7 +246,7 @@ impl<F: Float> Stage<F> {
         let frames = range.len();
         let gain = self.wet_ramp.block(Samples::new(frames));
         let width = self.width_ramp.block(Samples::new(frames));
-        self.reach = (self.reach - DELAY_SLEW * frames as f64 / self.rate.get()).max(self.target);
+        self.reach_after(frames);
         let mut cell = output.slice_mut(range.clone());
         let input = input.slice(range);
         if !self.render(engine, input, &mut cell) {
@@ -318,15 +351,25 @@ impl<F: Float, E: Engine<F>> Reverb<F, E> {
 impl<F: Float, E: Engine<F> + 'static> Processor<F> for Reverb<F, E> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
+        // A node first called past graph frame 0. Asked before `skipped`, which counts the call.
+        let adding = self.idle.is_first() && first.get() > 0;
         let skipped = self.idle.skipped(first, frames);
-        let resumed = self.idle.resumed();
         let (engine, stage) = &mut self.parts;
-        if resumed {
-            // The runner was cleared in the call that reported, or was at rest, and has not run
-            // since: it is where the silence that was skipped leaves it, but for the phase it kept
-            // counting.
-            engine.advance(skipped);
+        if adding {
+            // The frames before the node was there ran on silent control inputs, at the cells'
+            // values: the runner and the stage are taken there before they move on over them, so
+            // the phase of a modulation is that of a node there from frame 0.
+            engine.aim(None);
+            stage.aim(None);
+            engine.jump();
+            stage.jump();
         }
+        // The runner was cleared in the call that reported, or was at rest, and has not run since.
+        // It and the stage move on over the frames skipped on the controls they had, before a cell
+        // is read: a write that woke the node then starts its ramp where a node called all along
+        // starts it.
+        engine.advance(skipped);
+        stage.advance(skipped);
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -337,10 +380,9 @@ impl<F: Float, E: Engine<F> + 'static> Processor<F> for Reverb<F, E> {
             let mut output = outputs.get_mut(stage.out());
             for cell in Grid::new(GRID).cells(first, frames) {
                 let start = cell.range.start;
-                let first_after_skip = resumed && start == 0;
-                if cell.on_grid || first_after_skip {
-                    engine.aim(&inputs, start, first_after_skip);
-                    stage.aim(&inputs, start, first_after_skip);
+                if cell.on_grid {
+                    engine.aim(Some((&inputs, start)));
+                    stage.aim(Some((&inputs, start)));
                 }
                 stage.run(engine, &input, &mut output, cell.range);
             }

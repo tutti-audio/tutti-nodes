@@ -454,3 +454,20 @@ The owner approved four changes to how nodes publish and take values. Each is re
 - **The families are moved over one at a time.** The waking checks are asked for per script (`SkipWrite::waking`), and the
   crates with an unwoken processor are a list that only shrinks.
 
+## 2026-12-23: the reverbs are woken
+
+- **The stage and the runner move on together, before a cell is read.** `Engine::advance` and the stage's own `advance` (the
+  pre-delay's `Delay::advance`, the width and wet `Ramp`s, the pre-delay's reach) take the skipped frames, so no ramp is left
+  for the reverb to stay awake for: neither `Idle::await_ramp` nor `Idle::moved` is said.
+- **A first call past frame 0 aims from the cells alone, then advances.** The runner and the stage take the cells' values at the
+  top of the call and move on over the frames before it on them, so the phase of a modulation is that of a reverb there from
+  frame 0. It reads its control inputs from the next point of the grid on, as a reverb called from frame 0 through silence does.
+- **A reverb frozen while empty is not skipped again.** A frozen reverb never reports idle, so its waking check does not ask
+  it to be.
+
+## 2026-12-23: the spatial nodes are woken, but the ambisonic encoder and rotator
+
+- **A woken spatial node does not wait for its glide.** Every one of their dsps has an exact `advance`, so it reports once
+  silent (the distance and the HRTF renderer once their tail has run) and the glide moves on over the skipped frames.
+- **The encoder and rotator stay unwoken (`Steer::WAKES`).** Their dsp's glide does not land exactly on its aim (open
+  points). Snapping it from the node was rejected as a workaround for the dsp.

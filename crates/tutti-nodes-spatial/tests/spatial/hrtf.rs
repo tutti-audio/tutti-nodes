@@ -247,10 +247,22 @@ fn a_nan_or_infinite_control_input_moves_nothing() {
     }
 }
 
+/// [`moving`] with a write in every 16th block only: a write wakes the node in its block, so most
+/// of each silence is skipped, with writes landing in the skips.
+fn moving_sparsely<F: Float + FftFloat>() -> Instance<F> {
+    let (node, controls) = hrtf::<F>(30.0);
+    Instance::new(node).with_tweak(move |block| {
+        if block % 16 == 0 {
+            let value = [30.0, -30.0, 0.0, 12.0, -20.0][block / 16 % 5];
+            controls.azimuth.store(Azimuth::new(value));
+        }
+    })
+}
+
 #[test]
 fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
     let summary = idle_is_honest(
-        moving::<f32>,
+        moving_sparsely::<f32>,
         SHAPE,
         RenderConfig::default(),
         &idle_script(64),

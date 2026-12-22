@@ -58,9 +58,14 @@ pub struct HrtfControls {
 /// # Latency, tail and idle
 ///
 /// The latency is none: the head of every response is a direct filter. The tail is the frames of a
-/// response after its first, exact, so with the source and both control inputs silent for it and
-/// the weights arrived at their aims the node reports idle and clears the convolvers in that call.
-/// The first call after a skip takes the weights to their aims at once.
+/// response after its first, exact, so with the source and both control inputs silent for it the
+/// node reports idle and clears the convolvers in that call, whether or not the weights have
+/// arrived at their aims.
+///
+/// A write to a cell wakes a skipped node. The first call after a skip moves the weights and the
+/// convolvers on by the frames skipped before it reads a cell, so the output is that of a node
+/// called all along. A node first called past frame 0 of the graph's outputs takes its cells'
+/// direction at once.
 ///
 /// # Example
 ///
@@ -135,7 +140,7 @@ impl<F: Float + FftFloat> Node<F> for Hrtf<F> {
             azimuth,
             elevation,
         };
-        Ok(ports.finish_unwoken(Steered::new::<F>(steer, signal, out)))
+        Ok(ports.finish(Steered::new::<F>(steer, signal, out)))
     }
 }
 

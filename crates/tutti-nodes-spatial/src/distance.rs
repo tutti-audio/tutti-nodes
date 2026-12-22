@@ -9,7 +9,7 @@ use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, 
 use tutti_nodes_control::{Control, Ports};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
-use tutti_units::{Metres, Tail};
+use tutti_units::{Metres, Samples, Tail};
 
 /// The cell an app writes to move a [`Distance`]; clones share the cell.
 ///
@@ -52,11 +52,13 @@ pub struct DistanceControls {
 ///
 /// The latency is none: the delay is the effect. The tail is the dsp's (`Distance::tail`, to 120 dB
 /// down) for the distance it moves to or from: the delay and the frames of a read, which are exact,
-/// and with an air cutoff the air's ring-out. With the signal and the control input silent for it,
-/// and the distance arrived at its aim (`Distance::is_arrived`: the glide or the move at the
-/// design's `slew` that the last write that moved it asked for has had its frames), the node
-/// reports idle and clears the line and the air in that call. The first call after a skip takes the
-/// distance to its aim at once.
+/// and with an air cutoff the air's ring-out. With the signal and the control input silent for it
+/// the node reports idle and clears the line and the air in that call, whether or not the distance
+/// has arrived at its aim.
+///
+/// A write to a cell wakes a skipped node. The first call after a skip moves the distance on by the
+/// frames skipped before it reads a cell, so the output is that of a node called all along. A node
+/// first called past frame 0 of the graph's outputs takes its cell's distance at once.
 ///
 /// # Example
 ///
@@ -128,7 +130,7 @@ impl<F: Float> Node<F> for Distance<F> {
         dsp.jump_to_target();
         ports.set_latency(dsp.latency());
         let steer = DistanceSteer { dsp, distance };
-        Ok(ports.finish_unwoken(Steered::new::<F>(steer, signal, out)))
+        Ok(ports.finish(Steered::new::<F>(steer, signal, out)))
     }
 }
 
@@ -162,15 +164,15 @@ impl<F: Float> Steer<F, 1> for DistanceSteer<F> {
         self.dsp.process(block)
     }
 
-    fn is_arrived(&self, _since: usize) -> bool {
-        self.dsp.is_arrived()
-    }
-
     fn tail(&self) -> Tail {
         self.dsp.tail(Idle::FLOOR)
     }
 
     fn clear(&mut self) {
         self.dsp.reset();
+    }
+
+    fn advance(&mut self, frames: Samples) {
+        self.dsp.advance(frames);
     }
 }

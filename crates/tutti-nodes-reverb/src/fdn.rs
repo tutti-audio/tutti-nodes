@@ -1,6 +1,6 @@
 //! The feedback delay network node.
 
-use crate::stage::{Cells, Engine, Reverb, Stage};
+use crate::stage::{Cells, Engine, Reading, Reverb, Stage, read};
 use core::marker::PhantomData;
 use tutti_buffers::{Block, BlockMismatch, ChannelCount, ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
@@ -108,11 +108,13 @@ pub struct FdnControls {
 /// that moves) only the exact rest reports. A frozen network that keeps sound is never at rest and
 /// never reports.
 ///
-/// The modulation's phase runs with the chunks of 32 frames since the network was last cleared. The
-/// first call after a skip moves the network on by the frames skipped (`FdnReverb::advance`), so
-/// the network that was skipped and the network that rendered the silence are at the same phase,
-/// with every line empty, and give the same bits. A node first called past frame 0 of the graph's
-/// outputs takes the frames before it as skipped.
+/// A write to a cell wakes a skipped node. The modulation's phase runs with the chunks of 32 frames
+/// since the network was last cleared. The first call after a skip moves the network
+/// (`FdnReverb::advance`), the pre-delay, the width and the level on by the frames skipped, on the
+/// controls they had, before it reads a cell, so the network that was skipped and the network that
+/// rendered the silence are at the same phase and the same point of every ramp, with every line
+/// empty, and give the same bits. A node first called past frame 0 of the graph's outputs takes the
+/// frames before it as skipped, and takes its controls at once.
 ///
 /// # Example
 ///
@@ -263,7 +265,7 @@ impl<F: Float> Node<F> for Fdn<F> {
             rate,
             frozen,
         };
-        Ok(ports.finish_unwoken(Reverb::new(engine, stage, signal)))
+        Ok(ports.finish(Reverb::new(engine, stage, signal)))
     }
 }
 
@@ -279,15 +281,15 @@ struct FdnEngine<F: Float> {
 }
 
 impl<F: Float> Engine<F> for FdnEngine<F> {
-    fn aim(&mut self, inputs: &AudioInputs<'_, '_, F>, frame: usize, jump: bool) {
+    fn aim(&mut self, reading: Reading<'_, '_, '_, F>) {
         let values = [
-            self.decays[0].at(inputs, frame),
-            self.decays[1].at(inputs, frame),
-            self.decays[2].at(inputs, frame),
-            self.size.at(inputs, frame),
-            self.diffusion.at(inputs, frame),
-            self.depth.at(inputs, frame),
-            self.rate.at(inputs, frame),
+            read(&self.decays[0], reading),
+            read(&self.decays[1], reading),
+            read(&self.decays[2], reading),
+            read(&self.size, reading),
+            read(&self.diffusion, reading),
+            read(&self.depth, reading),
+            read(&self.rate, reading),
             self.frozen.step(),
         ];
         if self.aimed.moved(values) {
@@ -295,9 +297,10 @@ impl<F: Float> Engine<F> for FdnEngine<F> {
                 .retarget_clamped(&aim(core::array::from_fn(|n| values[n])));
             self.reverb.set_frozen(self.frozen.value());
         }
-        if jump {
-            self.reverb.jump_to_target();
-        }
+    }
+
+    fn jump(&mut self) {
+        self.reverb.jump_to_target();
     }
 
     fn is_silent(&self, inputs: &AudioInputs<'_, '_, F>) -> bool {

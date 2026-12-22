@@ -156,6 +156,9 @@ struct EncoderSteer {
 }
 
 impl<F: Float> Steer<F, 2> for EncoderSteer {
+    // The dsp's glide does not land on its aim ([`Steer::WAKES`]).
+    const WAKES: bool = false;
+
     fn is_silent(&self, inputs: &AudioInputs<'_, '_, F>) -> bool {
         self.azimuth.is_silent(inputs) && self.elevation.is_silent(inputs)
     }

@@ -1,20 +1,62 @@
-//! A cell written while a spatial node is skipped is heard from the first call after it, against the
-//! same node called through the silence. The decoder, the fold, the mid/side matrix and the polarity
-//! node have no case: they have no cells.
+//! A cell written while a spatial node is skipped wakes it, and the node plays as the same node
+//! called through the silence does. The decoder, the fold, the mid/side matrix and the polarity
+//! node have no case: they have no cells. The ambisonic encoder and rotator are not woken yet: a
+//! write to one is heard from the first call after the skip.
+//!
+//! The blocks of the woken nodes are 8 frames, half the grid: a glide of 16 frames is unfinished
+//! when the woken node is skipped again, and it has to move it on over the skipped frames.
 
 #[cfg(feature = "fft")]
-use crate::hrtf::set;
+use crate::hrtf::{long_set, set};
 use tutti_buffers::{AmbisonicFormat, AmbisonicOrder, ChannelMap};
 use tutti_dsp_spatial::DistanceDesign;
 use tutti_graph_node::{Node, RenderConfig};
-use tutti_nodes_contract::{Instance, Shape, SkipWrite, write_while_skipped_is_heard};
-use tutti_nodes_spatial::{
-    AmbisonicEncoder, AmbisonicRotator, Distance, PanLaw, Panner, SpeakerLayout, Vbap, Width,
+use tutti_nodes_contract::{
+    CellWrite, Instance, Shape, SkipWrite, every_cell_wakes, write_while_skipped_is_heard,
 };
+use tutti_nodes_spatial::{
+    AmbisonicEncoder, AmbisonicRotator, Distance, DistanceControls, PanLaw, Panner, PannerControls,
+    SpeakerLayout, Vbap, VbapControls, Width, WidthControls,
+};
+use tutti_param::{Param, ParamValue};
 use tutti_units::{Azimuth, Direction, Elevation, Metres, Pan, StereoWidth};
 
+/// The blocks of silence, longer than the tail of every node here and the 200 blocks that follow
+/// the earliest write.
+const SILENT: usize = 600;
+
+fn script() -> SkipWrite {
+    SkipWrite {
+        block: 8,
+        // A source 10 m away is heard 1400 frames after the sound comes back.
+        after: 200,
+        ..SkipWrite::new(SILENT)
+    }
+    .waking()
+}
+
 fn heard<N: Node<f64> + 'static, W: FnOnce() + 'static>(
-    signals: usize,
+    controls: usize,
+    bound: f64,
+    mut make: impl FnMut() -> (N, W),
+) {
+    write_while_skipped_is_heard(
+        || {
+            let (node, write) = make();
+            (Instance::new(node), write)
+        },
+        Shape {
+            signals: 1,
+            controls,
+        },
+        RenderConfig::default(),
+        script(),
+        bound,
+    );
+}
+
+/// The check for a node a write does not wake: heard from the first call after the skip.
+fn heard_after_the_skip<N: Node<f64> + 'static, W: FnOnce() + 'static>(
     controls: usize,
     mut make: impl FnMut() -> (N, W),
 ) {
@@ -23,11 +65,42 @@ fn heard<N: Node<f64> + 'static, W: FnOnce() + 'static>(
             let (node, write) = make();
             (Instance::new(node), write)
         },
-        Shape { signals, controls },
+        Shape {
+            signals: 1,
+            controls,
+        },
         RenderConfig::default(),
-        SkipWrite::new(600),
+        SkipWrite::new(SILENT),
         1e-5,
     );
+}
+
+/// Every cell of the node `make` gives, with a write for each, wakes it. Every cell here has a
+/// control input.
+fn cells<N: Node<f64> + 'static>(
+    controls: usize,
+    bound: f64,
+    mut make: impl FnMut() -> (N, Vec<CellWrite>),
+) {
+    every_cell_wakes(
+        || {
+            let (node, writes) = make();
+            (Instance::new(node), writes)
+        },
+        Shape {
+            signals: 1,
+            controls,
+        },
+        0,
+        RenderConfig::default(),
+        script(),
+        bound,
+    );
+}
+
+/// The write of `value` to `cell`, as the cell `name`.
+fn put<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) -> CellWrite {
+    CellWrite::new(name, move || cell.store(value))
 }
 
 fn at(azimuth: f64) -> Direction {
@@ -38,71 +111,172 @@ fn first_order() -> AmbisonicFormat {
     AmbisonicFormat::ambix(AmbisonicOrder::new(1).unwrap())
 }
 
+fn encoder() -> (
+    AmbisonicEncoder<f64>,
+    tutti_nodes_spatial::AmbisonicEncoderControls,
+) {
+    AmbisonicEncoder::new(first_order(), at(0.0)).unwrap()
+}
+
+fn rotator() -> (
+    AmbisonicRotator<f64>,
+    tutti_nodes_spatial::AmbisonicRotatorControls,
+) {
+    AmbisonicRotator::new(first_order(), at(0.0), Azimuth::new(0.0)).unwrap()
+}
+
+fn distance() -> (Distance<f64>, DistanceControls) {
+    Distance::new(
+        ChannelMap::MONO,
+        DistanceDesign::new(Metres::new(100.0).unwrap()),
+        Metres::new(1.0).unwrap(),
+    )
+}
+
+fn panner() -> (Panner<f64>, PannerControls) {
+    Panner::new(PanLaw::Sine, Pan::new(0.0).unwrap())
+}
+
+fn vbap() -> (Vbap<f64>, VbapControls) {
+    let layout = SpeakerLayout::new(&[at(30.0), at(-30.0)]).unwrap();
+    Vbap::new(layout, ChannelMap::STEREO, at(30.0)).unwrap()
+}
+
+/// The width has a stereo signal input. Two channels of the same noise have no side signal, so the
+/// width is heard from the second channel's noise, which is its own.
+fn width() -> (Width<f64>, WidthControls) {
+    Width::new(StereoWidth::new(1.0).unwrap())
+}
+
 #[test]
 fn an_encoder_bearing_written_while_skipped_is_heard_from_the_first_call_after_it() {
-    heard(1, 2, || {
-        let (node, controls) = AmbisonicEncoder::new(first_order(), at(0.0)).unwrap();
+    heard_after_the_skip(2, || {
+        let (node, controls) = encoder();
         (node, move || controls.azimuth.store(Azimuth::new(90.0)))
     });
 }
 
 #[test]
 fn a_rotator_bearing_written_while_skipped_is_heard_from_the_first_call_after_it() {
-    heard(1, 3, || {
-        let (node, controls) =
-            AmbisonicRotator::new(first_order(), at(0.0), Azimuth::new(0.0)).unwrap();
+    heard_after_the_skip(3, || {
+        let (node, controls) = rotator();
         (node, move || controls.azimuth.store(Azimuth::new(90.0)))
     });
 }
 
 #[test]
 fn a_distance_written_while_skipped_is_heard_from_the_first_call_after_it() {
-    heard(1, 1, || {
-        let (node, controls) = Distance::new(
-            ChannelMap::MONO,
-            DistanceDesign::new(Metres::new(100.0).unwrap()),
-            Metres::new(1.0).unwrap(),
-        );
+    heard(1, 0.0, || {
+        let (node, controls) = distance();
         (node, move || {
             controls.distance.store(Metres::new(10.0).unwrap())
         })
     });
 }
 
-#[cfg(feature = "fft")]
-#[test]
-fn an_hrtf_bearing_written_while_skipped_is_heard_from_the_first_call_after_it() {
-    heard(1, 2, || {
-        let (node, controls) = tutti_nodes_spatial::Hrtf::new(set::<f64>(), at(60.0));
-        (node, move || controls.azimuth.store(Azimuth::new(-60.0)))
-    });
-}
-
 #[test]
 fn a_pan_written_while_skipped_is_heard_from_the_first_call_after_it() {
-    heard(1, 1, || {
-        let (node, controls) = Panner::new(PanLaw::Sine, Pan::new(0.0).unwrap());
+    heard(1, 0.0, || {
+        let (node, controls) = panner();
         (node, move || controls.pan.store(Pan::new(0.75).unwrap()))
     });
 }
 
 #[test]
 fn a_vbap_bearing_written_while_skipped_is_heard_from_the_first_call_after_it() {
-    heard(1, 2, || {
-        let layout = SpeakerLayout::new(&[at(30.0), at(-30.0)]).unwrap();
-        let (node, controls) = Vbap::new(layout, ChannelMap::STEREO, at(30.0)).unwrap();
+    heard(2, 0.0, || {
+        let (node, controls) = vbap();
         (node, move || controls.azimuth.store(Azimuth::new(-30.0)))
     });
 }
 
 #[test]
 fn a_width_written_while_skipped_is_heard_from_the_first_call_after_it() {
-    // The width has a stereo signal input. Two channels of the same noise have no side signal, so
-    // the width is heard from the second channel's noise, which is its own.
-    heard(1, 1, || {
-        let (node, controls) = Width::new(StereoWidth::new(1.0).unwrap());
+    heard(1, 0.0, || {
+        let (node, controls) = width();
         (node, move || {
             controls.width.store(StereoWidth::new(0.0).unwrap())
         })
+    });
+}
+
+#[test]
+fn every_cell_of_the_distance_wakes_it() {
+    cells(1, 0.0, || {
+        let (node, controls) = distance();
+        let DistanceControls { distance } = controls;
+        let writes = vec![put("distance", distance, Metres::new(10.0).unwrap())];
+        (node, writes)
+    });
+}
+
+#[test]
+fn every_cell_of_the_panner_wakes_it() {
+    cells(1, 0.0, || {
+        let (node, controls) = panner();
+        let PannerControls { pan } = controls;
+        (node, vec![put("pan", pan, Pan::new(0.75).unwrap())])
+    });
+}
+
+#[test]
+fn every_cell_of_vbap_wakes_it() {
+    cells(2, 0.0, || {
+        let (node, controls) = vbap();
+        let VbapControls { azimuth, elevation } = controls;
+        let writes = vec![
+            put("azimuth", azimuth, Azimuth::new(-30.0)),
+            put("elevation", elevation, Elevation::UP),
+        ];
+        (node, writes)
+    });
+}
+
+#[test]
+fn every_cell_of_the_width_wakes_it() {
+    cells(1, 0.0, || {
+        let (node, controls) = width();
+        let WidthControls { width } = controls;
+        let writes = vec![put("width", width, StereoWidth::new(0.0).unwrap())];
+        (node, writes)
+    });
+}
+
+/// The bound of a renderer whose response is longer than a partition, the one `hrtf.rs` states for
+/// its idle reports: a node that reported idle cleared its convolvers, where the node called through
+/// the silence may keep the rounding of the FFT of its partitioned tail, under 1e-15. A response
+/// with no partitioned tail is checked exactly.
+#[cfg(feature = "fft")]
+const PARTITIONED_BOUND: f64 = 1e-15;
+
+#[cfg(feature = "fft")]
+#[test]
+fn an_hrtf_bearing_written_while_skipped_is_heard_from_the_first_call_after_it() {
+    heard(2, 0.0, || {
+        let (node, controls) = tutti_nodes_spatial::Hrtf::new(set::<f64>(), at(60.0));
+        (node, move || controls.azimuth.store(Azimuth::new(-60.0)))
+    });
+}
+
+#[cfg(feature = "fft")]
+#[test]
+fn a_long_response_bearing_written_while_skipped_is_heard_from_the_first_call_after_it() {
+    heard(2, PARTITIONED_BOUND, || {
+        let (node, controls) = tutti_nodes_spatial::Hrtf::new(long_set::<f64>(1_000), at(60.0));
+        (node, move || controls.azimuth.store(Azimuth::new(-60.0)))
+    });
+}
+
+#[cfg(feature = "fft")]
+#[test]
+fn every_cell_of_the_hrtf_wakes_it() {
+    cells(2, 0.0, || {
+        let (node, controls) = tutti_nodes_spatial::Hrtf::new(set::<f64>(), at(60.0));
+        let tutti_nodes_spatial::HrtfControls { azimuth, elevation } = controls;
+        let writes = vec![
+            put("azimuth", azimuth, Azimuth::new(-60.0)),
+            put("elevation", elevation, Elevation::UP),
+        ];
+        (node, writes)
     });
 }

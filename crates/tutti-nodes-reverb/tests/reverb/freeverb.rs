@@ -2,11 +2,12 @@
 //! and their ranges, the checks every node passes and idle.
 
 use crate::support::{
-    BLOCK, RATE, assert_reports_at_the_tail, channel, config_at, correlation, first_nonzero,
-    freeze, impulse_response, near, played, schroeder_t60,
+    BLOCK, FAR, RATE, assert_reports_at_the_tail, call, channel, config_at, correlation,
+    first_nonzero, freeze, impulse_response, near, played, schroeder_t60,
 };
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
 use tutti_dsp_reverb::{Freeverb as DspFreeverb, FreeverbControls as DspControls};
+use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{
     Instance, Shape, Source, Step, f32_agrees_with_f64, first_call_equals_silence_before,
@@ -493,10 +494,12 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
 }
 
 #[test]
-fn a_pre_delay_written_while_the_reverb_is_skipped_is_heard_in_full_from_the_first_call_after_it() {
-    // The pre-delay is 0 while the reverb rings out and is skipped, 960 frames after block 3 400, and
-    // an impulse follows: the first sound is the comb's 1215 frames and the 960 after the impulse, not
-    // a pre-delay that glides up at an eighth of a frame per frame from 0.
+fn a_pre_delay_written_while_the_reverb_is_skipped_glides_from_the_block_that_wakes_it() {
+    // The pre-delay is 0 while the reverb rings out and is skipped, and 960 frames from block 3 400,
+    // where the write wakes it: the delay grows by an eighth of a frame per frame from there, as in a
+    // reverb called all along. The impulse of block 3 501, 6464 frames after the write, leaves the
+    // pre-delay x frames later where x = (6464 + x) / 8, 923 frames, and the comb 1215 after that.
+    // A pre-delay taken at once would give 960 + 1215.
     let impulse = 64 * 3_501;
     let mut steps = ring_script(1, 3_500);
     steps.push(Step::new(
@@ -517,7 +520,7 @@ fn a_pre_delay_written_while_the_reverb_is_skipped_is_heard_in_full_from_the_fir
     let out = tutti_nodes_contract::played_unwired(instance, SHAPE, &steps);
     let left = channel(&out, BLOCK, 2, 0);
     let after = first_nonzero(&left[impulse..]);
-    assert_eq!(after, Some(1_215 + 960));
+    assert_eq!(after, Some(923 + 1_215));
 }
 
 #[test]
@@ -704,4 +707,64 @@ fn a_freeverb_first_called_mid_stream_counts_its_chunks_from_frame_0() {
             first,
         );
     }
+}
+
+/// The stage moves the reach of its pre-delay on over skipped frames: a pre-delay that glided away
+/// while the reverb was skipped adds nothing to the tail of what comes after.
+#[test]
+fn a_pre_delay_that_glided_away_while_skipped_adds_nothing_to_the_next_tail() {
+    let impulse = 64 * 5_001;
+    let mut steps = ring_script(1, 5_000);
+    let before = steps.len() + 1;
+    steps.push(Step::new(
+        BLOCK,
+        Source::Impulse(impulse as u64),
+        Source::Silence,
+    ));
+    steps.extend(vec![
+        Step::new(BLOCK, Source::Silence, Source::Silence);
+        3_000
+    ]);
+    // The blocks the reverb is called for from the impulse on, with a pre-delay of `frames` frames
+    // until block 3 400, long after it has rung out, and none after it.
+    let called = |frames: f64| {
+        let skipped = |steps: &[Step]| {
+            let (node, controls) = reverb::<f64>(0.0, 0.0);
+            controls.pre_delay.store(Seconds::new(frames / RATE));
+            let instance = Instance::new(node).with_tweak(move |block| {
+                if block == 3_400 {
+                    controls.pre_delay.store(Seconds::ZERO);
+                }
+            });
+            render_honouring_idle(instance, SHAPE, RenderConfig::default(), steps).skipped
+        };
+        let (all, head) = (skipped(&steps), skipped(&steps[..before - 1]));
+        assert!(skipped(&steps[..3_400]) > 0, "the write lands in a skip");
+        steps.len() - (before - 1) - (all - head)
+    };
+    // 9600 frames glide away in 76 800, 1200 blocks, ending before the impulse
+    // of block 5 001.
+    // To a block: a reach left a hair above none by the subtraction rounds up to a frame.
+    let (glided, none) = (called(9_600.0), called(0.0));
+    assert!(glided <= none + 1, "{glided} blocks against {none}");
+}
+
+#[test]
+fn a_cell_written_before_a_first_call_past_frame_0_is_taken_at_once() {
+    // The node is prepared with no pre-delay, 960 frames are written and it is first called far into
+    // the stream, on an impulse: the first sound is the pre-delay's 960 frames and the comb's 1215
+    // later, not at the end of a glide up from none.
+    let (mut node, controls) = reverb::<f32>(0.0, 0.0);
+    let mut rig = NodeRig::prepare(&mut node, RenderConfig::default()).unwrap();
+    controls.pre_delay.store(Seconds::new(960.0 / RATE));
+    let mut left = Vec::new();
+    for block in 0..60 {
+        let mut signal = [0.0f32; BLOCK];
+        if block == 0 {
+            signal[0] = 1.0;
+        }
+        let [heard, _] = call(&mut rig, FAR + block * BLOCK as u64, &signal);
+        left.extend(heard.into_iter().map(f64::from));
+    }
+    assert_eq!(first_nonzero(&left), Some(960 + 1_215));
 }

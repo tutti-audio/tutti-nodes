@@ -47,9 +47,12 @@ pub struct WidthControls {
 ///
 /// # Latency, tail and idle
 ///
-/// The latency and the tail are none. With the pair and the control input silent and the width
-/// arrived at its aim the node reports idle. The first call after a skip takes the width to its
-/// aim at once.
+/// The latency and the tail are none. With the pair and the control input silent the node reports
+/// idle, whether or not the width has arrived at its aim.
+///
+/// A write to a cell wakes a skipped node. The first call after a skip moves the width on by the
+/// frames skipped before it reads a cell, so the output is that of a node called all along. A node
+/// first called past frame 0 of the graph's outputs takes its cell's width at once.
 ///
 /// # Example
 ///
@@ -103,7 +106,7 @@ impl<F: Float> Node<F> for Width<F> {
         widening.retarget(StereoWidth::clamped(width.value()));
         widening.jump_to_target();
         let steer = WidthSteer { widening, width };
-        Ok(ports.finish_unwoken(Steered::new::<F>(steer, signal, out)))
+        Ok(ports.finish(Steered::new::<F>(steer, signal, out)))
     }
 }
 
@@ -135,5 +138,9 @@ impl<F: Float> Steer<F, 1> for WidthSteer<F> {
 
     fn process(&mut self, block: &mut Block<'_, F>) -> Result<(), BlockMismatch> {
         self.widening.process(block)
+    }
+
+    fn advance(&mut self, frames: Samples) {
+        self.widening.advance(frames);
     }
 }
