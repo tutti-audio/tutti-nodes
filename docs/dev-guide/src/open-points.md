@@ -55,8 +55,6 @@ a node; each is a change to the crate named.
   the dynamic equalizer's band-pass, and the nodes leave it at `Off` (the band-pass of the dynamic equalizer is the runner's
   own): a node control for a high-pass on the key would be a control of an enum's variant and an `Hz`, which `Control`
   does not carry.
-- **The dynamic equalizer takes no per-frame signal.** Its node reads its control inputs on the 16-frame grid where the
-  other dynamics nodes add them at every frame.
 - **A reset of the envelope filter starts its design interval again.** `EnvelopeFilter::reset` (and `DynamicEq::reset`) sets the
   position in the 16-frame design interval to 0, so after a report the designs count from the end of the call that reports and
   not from frame 0 of the graph's outputs: they differ from those of a node that is never skipped unless that end is a multiple

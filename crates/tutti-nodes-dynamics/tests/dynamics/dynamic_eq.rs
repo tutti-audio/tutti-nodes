@@ -2,8 +2,9 @@
 //! inputs and idle.
 
 use crate::support::{
-    BLOCK, amplitude, blocks, every_check, honest, idle_of, idle_script, near, played_unwired,
-    skipping_equals_running, sound_between_silences, widths_agree,
+    BLOCK, acts_from, amplitude, blocks, driven_between_silences, driven_is_the_same_at_every_cut,
+    every_check, honest, idle_of, idle_script, near, played_unwired, skipping_equals_running,
+    sound_between_silences, widths_agree, zero_and_nan_inputs_move_nothing,
 };
 use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, MaxBlock, Planes, PlanesMut};
 use tutti_dsp_dynamics::{DynamicEq as Dsp, DynamicEqControls as DspControls, DynamicEqSignals};
@@ -264,6 +265,18 @@ fn script(loud: usize, silent: usize, key: Source, control: Source) -> Vec<Step>
     script
 }
 
+/// The dsp controls of [`band`] in `mode`.
+fn dsp_controls(mode: DynamicMode) -> DspControls {
+    DspControls {
+        mode,
+        threshold: Db::new(-20.0),
+        ratio: Some(CompressionRatio::new(4.0).unwrap()),
+        times: tutti_units::Ballistics::new(Seconds::new(0.002), Seconds::new(0.002)).unwrap(),
+        range: Db::new(24.0),
+        ..DspControls::default()
+    }
+}
+
 /// The dsp equalizer with the controls of [`band`] in `mode`, at its aim.
 fn dsp_band(mode: DynamicMode) -> Dsp<f64> {
     let mut eq = Dsp::<f64>::new(
@@ -272,15 +285,7 @@ fn dsp_band(mode: DynamicMode) -> Dsp<f64> {
         Samples::new(16),
     )
     .unwrap();
-    eq.retarget(&DspControls {
-        mode,
-        threshold: Db::new(-20.0),
-        ratio: Some(CompressionRatio::new(4.0).unwrap()),
-        times: tutti_units::Ballistics::new(Seconds::new(0.002), Seconds::new(0.002)).unwrap(),
-        range: Db::new(24.0),
-        ..DspControls::default()
-    })
-    .unwrap();
+    eq.retarget(&dsp_controls(mode)).unwrap();
     eq.jump_to_target();
     eq
 }
@@ -488,4 +493,136 @@ fn a_dynamic_eq_first_called_mid_stream_designs_on_the_graphs_interval() {
             first,
         );
     }
+}
+
+/// A mono band at 1 kHz over noise, with a threshold of -40 dB and `range` dB of range.
+fn working<F: Float>(range: f64) -> Instance<F> {
+    let (node, controls) = band::<F>(Key::Own, DynamicMode::Downward);
+    controls.threshold.store(Db::new(-40.0));
+    controls.range.store(Db::new(range));
+    Instance::new(node)
+}
+
+#[test]
+fn the_centre_and_quality_inputs_act_from_the_next_8th_frame() {
+    // A step at frame 1009 is read first at frame 1016, the next multiple of the dsp's stride of 8
+    // frames and no multiple of the grid's 16, and a pulse of one frame between two strides is never
+    // read.
+    let script = [Step::new(2_048, CENTRE, Source::Silence)];
+    for control in 0..2 {
+        let step = acts_from(
+            || working::<f64>(24.0),
+            OWN,
+            &script,
+            control,
+            Source::Step(1_009),
+        );
+        let at = step.expect("the step is heard");
+        assert!(
+            (1_016..1_024).contains(&at),
+            "input {control} acts from {at}"
+        );
+        let pulse = acts_from(
+            || working::<f64>(24.0),
+            OWN,
+            &script,
+            control,
+            Source::Impulse(1_009),
+        );
+        assert_eq!(pulse, None, "input {control} reads a pulse between strides");
+    }
+}
+
+#[test]
+fn the_threshold_attack_release_and_range_inputs_are_read_at_every_frame() {
+    // A pulse of one frame at 1101, between two strides of 8 frames, moves the movement of that
+    // frame, and the designs after it see it: the threshold and the range on a sine, whose cut is
+    // past a range of 6 dB for the range, the attack on a sine that starts at 996, and the release
+    // on a sine that stops at 1000.
+    let tone = |signal| [Step::new(2_048, signal, Source::Silence)];
+    let stopped = [
+        Step::new(1_000, CENTRE, Source::Silence),
+        Step::new(1_048, Source::Silence, Source::Silence),
+    ];
+    let cases: [(usize, &[Step], f64); 4] = [
+        (2, &tone(CENTRE), 48.0),
+        (4, &tone(Source::Step(996)), 48.0),
+        (5, &stopped, 48.0),
+        (6, &tone(CENTRE), 6.0),
+    ];
+    for (control, script, range) in cases {
+        let at = acts_from(
+            || working::<f64>(range),
+            OWN,
+            script,
+            control,
+            Source::Impulse(1_101),
+        );
+        let at = at.unwrap_or_else(|| panic!("input {control} reads no pulse"));
+        assert!(at > 1_101, "input {control} acts from {at}");
+    }
+}
+
+#[test]
+fn a_cell_written_on_the_grid_ramps_as_the_dsp_equalizer_retargeted_there_does() {
+    // The threshold is written to -40 dB at frame 1024. The dsp equalizer, retargeted at 1024 and
+    // run on, moves to it.
+    let script = [Step::new(512, CENTRE, Source::Silence); 4];
+    let (node, controls) = band::<f64>(Key::Own, DynamicMode::Downward);
+    let node = Instance::new(node).with_tweak_at(1_024, move || {
+        controls.threshold.store(Db::new(-40.0));
+    });
+    let written = tutti_nodes_contract::played(node, OWN, &script);
+    let mut dsp = dsp_band(DynamicMode::Downward);
+    let input: Vec<f64> = (0..2_048).map(|n| CENTRE.at(0, 0, n)).collect();
+    let mut output = vec![0.0; 2_048];
+    let zeros = vec![0.0; 2_048];
+    for (range, threshold) in [(0..1_024, -20.0), (1_024..2_048, -40.0)] {
+        dsp.retarget(&DspControls {
+            threshold: Db::new(threshold),
+            ..dsp_controls(DynamicMode::Downward)
+        })
+        .unwrap();
+        let still = Modulation {
+            law: Offset::Linear,
+            frames: &zeros[range.clone()],
+        };
+        let key = Planes::new(&input[range.clone()], ChannelCount::MONO).unwrap();
+        let mut block = Block::new(
+            Planes::new(&input[range.clone()], ChannelCount::MONO).unwrap(),
+            PlanesMut::new(&mut output[range], ChannelCount::MONO).unwrap(),
+        )
+        .unwrap();
+        dsp.process(
+            DynamicEqSignals {
+                centre: still,
+                q: still,
+                threshold: still,
+                attack: still,
+                release: still,
+                range: still,
+            },
+            key,
+            &mut block,
+        )
+        .unwrap();
+    }
+    assert_eq!(written, output);
+}
+
+#[test]
+fn zeros_and_non_finite_values_on_the_band_inputs_give_the_bits_of_the_cells() {
+    zero_and_nan_inputs_move_nothing(|| working::<f32>(24.0), OWN, Source::Noise(0.5));
+}
+
+#[test]
+fn a_driven_band_gives_the_same_bits_at_every_cut() {
+    driven_is_the_same_at_every_cut(|| working::<f32>(24.0), OWN);
+}
+
+#[test]
+fn a_driven_band_skipped_over_the_silences_gives_the_bits_of_the_band_run_through_them() {
+    let script = driven_between_silences(OWN, 700);
+    let skipped = skipping_equals_running(|| working::<f64>(24.0), OWN, &script);
+    assert!(skipped > 100, "{skipped} blocks skipped");
 }

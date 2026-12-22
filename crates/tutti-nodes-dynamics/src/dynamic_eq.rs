@@ -7,7 +7,7 @@ use tutti_dsp_dynamics::{
     DynamicEq as Runner, DynamicEqControls as RunnerControls, DynamicEqSignals, DynamicMode,
     MAX_THRESHOLD, clamped_ballistics,
 };
-use tutti_dsp_interpolation::{Modulation, Offset};
+use tutti_dsp_interpolation::Offset;
 use tutti_dsp_section::Svf;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
@@ -17,18 +17,18 @@ use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{CompressionRatio, Db, Hz, Q, Samples, Seconds, Tail};
 
-/// The frames between two reads of the controls, and between two designs of the bell: the controls
-/// are aimed at every frame that is a multiple of it, and the dsp equalizer designs the bell at the
-/// same interval.
+/// The frames between two reads of the cells and the ratio's control input, and between two designs
+/// of the bell: they are aimed at every frame that is a multiple of it, and the dsp equalizer designs
+/// the bell at the same interval.
 const GRID: usize = 16;
 
 /// The cells an app writes to move a [`DynamicEq`]; clones share the cells.
 ///
-/// Each control is read where the node's control input has moved it, and kept inside its range:
-/// the centre in the dsp design's `Svf::cutoff_range` at the sample rate, the quality from its
+/// Each cell is kept inside its range: the centre in the dsp design's `Svf::cutoff_range` at the sample rate, the quality from its
 /// `Svf::MIN_Q` up to `Svf::MAX_Q`, the threshold from the level of silence (`Db::FLOOR`, -144 dB)
 /// up to the dsp's `MAX_THRESHOLD`, the ratio from 1 up, the times from zero up and the range from 0
-/// to the dsp's `DynamicEqControls::MAX_RANGE` (100 dB).
+/// to the dsp's `DynamicEqControls::MAX_RANGE` (100 dB). The ratio is kept there with its control
+/// input; what the other control inputs add is kept by the dsp runner in its own domain.
 #[derive(Clone, Debug)]
 pub struct DynamicEqControls {
     /// The centre of the band. A control input moves it in octaves.
@@ -75,10 +75,15 @@ pub struct DynamicEqControls {
 ///
 /// # Controls
 ///
-/// Every control is aimed at every frame that is a multiple of 16 counted from frame 0 of the
-/// graph's outputs, so the output does not depend on where the blocks were cut; the bell is
-/// designed at the same interval and ramps between designs. The design is made again only when a
-/// value it is made from moved. The knee is hard.
+/// The cells, and the ratio's control input, are read at every frame that is a multiple of 16 counted
+/// from frame 0 of the graph's outputs, and on the first frame after a skip; a value that moved aims
+/// the equalizer, whose bell ramps to the new design. The other control inputs go to the dsp runner
+/// frame by frame (`DynamicEqSignals`) and are never ramped: the centre and the quality are read at
+/// every 8th frame counted from the frame the node was built at (frame 0 of the graph's outputs, for a
+/// node that was skipped or added late), so an input acts from the next of those, and the threshold,
+/// the attack, the release and the range are read at every frame. The bell is still designed every 16
+/// frames. A frame that is not finite moves nothing, and the output does not depend on where the
+/// blocks were cut. The knee is hard.
 ///
 /// # Latency, tail and idle
 ///
@@ -91,7 +96,8 @@ pub struct DynamicEqControls {
 /// or after a stretch with no figure, that states one. An upward band whose curve lifts
 /// silence (a threshold over -144 dB, a ratio over 1 and a range over 0 dB) rests away from 0 dB,
 /// and reports idle once the dsp equalizer says it is at rest (`DynamicEq::is_at_rest`), keeping
-/// its state. The first call after a skip moves the equalizer's design interval on by the frames
+/// its state. A control input that moves a control leaves the dsp equalizer with no tail until a call
+/// whose inputs are all silent. The first call after a skip moves the equalizer's design interval on by the frames
 /// skipped, and the first call of all by the frames of the graph's outputs before it, so the designs
 /// fall on the same frames wherever the node was added.
 ///
@@ -284,13 +290,13 @@ impl<F: Float> Processor<F> for DynamicEqProcessor<F> {
                 let first_after_skip = resumed && start == 0;
                 if cell.on_grid || first_after_skip {
                     let values = [
-                        self.centre.at(&inputs, start),
-                        self.quality.at(&inputs, start),
-                        self.threshold.at(&inputs, start),
+                        self.centre.value(),
+                        self.quality.value(),
+                        self.threshold.value(),
                         self.ratio.at(&inputs, start),
-                        self.attack.at(&inputs, start),
-                        self.release.at(&inputs, start),
-                        self.range.at(&inputs, start),
+                        self.attack.value(),
+                        self.release.value(),
+                        self.range.value(),
                     ];
                     if self.aimed.moved(values) {
                         self.eq.retarget_clamped(&aim(values, self.mode));
@@ -300,19 +306,13 @@ impl<F: Float> Processor<F> for DynamicEqProcessor<F> {
                     }
                 }
                 let range = cell.range;
-                // A grid cell is at most `GRID` frames long.
-                let zeros = [F::ZERO; GRID];
-                let still = Modulation {
-                    law: Offset::Linear,
-                    frames: &zeros[..],
-                };
                 let signals = DynamicEqSignals {
-                    centre: still,
-                    q: still,
-                    threshold: still,
-                    attack: still,
-                    release: still,
-                    range: still,
+                    centre: self.centre.modulation(&inputs, range.clone()),
+                    q: self.quality.modulation(&inputs, range.clone()),
+                    threshold: self.threshold.modulation(&inputs, range.clone()),
+                    attack: self.attack.modulation(&inputs, range.clone()),
+                    release: self.release.modulation(&inputs, range.clone()),
+                    range: self.range.modulation(&inputs, range.clone()),
                 };
                 run_range(&signal, &mut output, range.clone(), |block| {
                     let key = match self.key {

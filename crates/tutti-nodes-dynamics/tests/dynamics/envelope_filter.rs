@@ -410,9 +410,9 @@ fn following<F: Float>() -> Instance<F> {
 
 #[test]
 fn the_base_depth_and_quality_inputs_act_from_the_next_8th_frame() {
-    // A step at frame 1001 is read first at frame 1008, the next multiple of the dsp's stride of 8
-    // frames, and nothing before it moves; a pulse of one frame at 1001, between two strides, is
-    // never read.
+    // A step at frame 1009 is read first at frame 1016, the next multiple of the dsp's stride of 8
+    // frames and no multiple of the grid's 16, and a pulse of one frame at 1009, between two strides,
+    // is never read.
     let script = [Step::new(2_048, KILOHERTZ, Source::Silence)];
     for control in 0..3 {
         let step = acts_from(
@@ -420,11 +420,11 @@ fn the_base_depth_and_quality_inputs_act_from_the_next_8th_frame() {
             SHAPE,
             &script,
             control,
-            Source::Step(1_001),
+            Source::Step(1_009),
         );
         let at = step.expect("the step is heard");
         assert!(
-            (1_008..1_016).contains(&at),
+            (1_016..1_024).contains(&at),
             "input {control} acts from {at}"
         );
         let pulse = acts_from(
@@ -432,7 +432,7 @@ fn the_base_depth_and_quality_inputs_act_from_the_next_8th_frame() {
             SHAPE,
             &script,
             control,
-            Source::Impulse(1_001),
+            Source::Impulse(1_009),
         );
         assert_eq!(pulse, None, "input {control} reads a pulse between strides");
     }
