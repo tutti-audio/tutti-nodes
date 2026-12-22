@@ -6,7 +6,7 @@ use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_spatial::{Distance as Dsp, DistanceDesign};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::Control;
+use tutti_nodes_control::{Control, Ports};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Metres, Tail};
@@ -115,7 +115,7 @@ impl<F: Float> Node<F> for Distance<F> {
         let rate = config.sample_rate();
         let mut dsp = Dsp::<F>::new(self.map.channels(), rate, &self.design)
             .map_err(|error| PrepareError::Failed(Box::new(error)))?;
-        let mut ports = Declaration::new();
+        let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
         let distance = Control::declare(
             &mut ports,
@@ -128,7 +128,7 @@ impl<F: Float> Node<F> for Distance<F> {
         dsp.jump_to_target();
         ports.set_latency(dsp.latency());
         let steer = DistanceSteer { dsp, distance };
-        Ok((ports, Box::new(Steered::new::<F>(steer, signal, out))))
+        Ok(ports.finish_unwoken(Steered::new::<F>(steer, signal, out)))
     }
 }
 

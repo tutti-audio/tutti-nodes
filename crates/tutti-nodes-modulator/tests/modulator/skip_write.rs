@@ -87,7 +87,7 @@ fn a_carrier_frequency_written_while_skipped_runs_the_whole_skip_at_the_new_freq
         ONE,
         RenderConfig::default(),
         script,
-        |_, frame| {
+        |_, _, frame| {
             let cycles =
                 (1_000.0 * reported as f64 + 1_500.0 * (frame - reported) as f64) / 48_000.0;
             script.signal.at(0, 0, frame) * (TAU * cycles).sin()
@@ -141,7 +141,7 @@ fn a_shift_written_while_skipped_runs_the_whole_skip_at_the_new_shift() {
         ONE,
         RenderConfig::default(),
         script,
-        move |_, frame| match usize::try_from(frame).unwrap().checked_sub(resumed) {
+        move |_, _, frame| match usize::try_from(frame).unwrap().checked_sub(resumed) {
             Some(n) => output[n],
             None => 0.0,
         },

@@ -12,7 +12,7 @@ use tutti_dsp_section::Svf;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Aimed, Control, Grid, run_range};
+use tutti_nodes_control::{Aimed, Control, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{CompressionRatio, Db, Hz, Q, Samples, Seconds, Tail};
@@ -172,7 +172,7 @@ impl<F: Float> Node<F> for DynamicEq<F> {
         config: &RenderConfig,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let rate = config.sample_rate();
-        let mut ports = Declaration::new();
+        let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
         let key = (self.key == Key::SideChain).then(|| ports.audio_input(self.map));
         let cells = &self.cells;
@@ -245,7 +245,7 @@ impl<F: Float> Node<F> for DynamicEq<F> {
             range,
             out,
         };
-        Ok((ports, Box::new(processor)))
+        Ok(ports.finish_unwoken(processor))
     }
 }
 

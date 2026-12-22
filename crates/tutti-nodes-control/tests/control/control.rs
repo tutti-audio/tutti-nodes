@@ -5,10 +5,9 @@ use tutti_buffers::{ChannelMap, Float, MaxBlock};
 use tutti_dsp_interpolation::Offset;
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{
-    Alignment, Arrival, AudioOutput, Declaration, Io, OutputFrame, Processor, RenderConfig,
-    RenderMode,
+    Alignment, Arrival, AudioOutput, Io, OutputFrame, Processor, RenderConfig, RenderMode,
 };
-use tutti_nodes_control::Control;
+use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
 use tutti_units::{Frame, Hz, SampleRate, Samples};
 
@@ -33,7 +32,7 @@ impl<F: Float> Processor<F> for Reader {
 /// What a control of `cell` Hz over 20 Hz to 20 kHz reads over `FRAMES` frames with `input` on its
 /// control input; `flag` marks the input silent as the renderer does for an unwired one.
 fn read(cell: f64, input: f64, flag: bool) -> Vec<f64> {
-    let mut ports = Declaration::new();
+    let mut ports = Ports::new();
     let control = Control::declare(
         &mut ports,
         Param::new(Hz::new(cell)),
@@ -47,7 +46,8 @@ fn read(cell: f64, input: f64, flag: bool) -> Vec<f64> {
         MaxBlock::new(Samples::new(FRAMES)).unwrap(),
         RenderMode::Realtime,
     );
-    let mut rig = NodeRig::<f64>::new(ports, Box::new(Reader { control, out }), config).unwrap();
+    let (declaration, processor) = ports.finish(Reader { control, out });
+    let mut rig = NodeRig::<f64>::new(declaration, processor, config).unwrap();
     rig.audio_input_mut(port).plane_mut(0).fill(input);
     if flag {
         rig.silence_audio_input(port);

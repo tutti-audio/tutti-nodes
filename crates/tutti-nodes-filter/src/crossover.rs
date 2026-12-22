@@ -7,7 +7,7 @@ use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, PlanesBuf};
 use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_dsp_recursive_design::{Crossover as Dsp, CrossoverDesign, CrossoverSignals, MAX_SPLITS};
 use tutti_graph_node::{AudioInput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::{Aimed, Control, Grid};
+use tutti_nodes_control::{Aimed, Control, Grid, Ports};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Hz, SampleRate, Samples, Tail};
@@ -154,7 +154,7 @@ impl<F: Float> Node<F> for Crossover<F> {
         config: &RenderConfig,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let rate = config.sample_rate();
-        let mut ports = Declaration::new();
+        let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
         let splits: Vec<Control<Hz>> = self
             .cells
@@ -189,7 +189,7 @@ impl<F: Float> Node<F> for Crossover<F> {
             signal,
             width: width.count(),
         };
-        Ok((ports, Box::new(processor)))
+        Ok(ports.finish_unwoken(processor))
     }
 }
 

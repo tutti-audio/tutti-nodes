@@ -17,6 +17,7 @@
 //! | [`impulse_is_centred_on_latency`] | the response of a linear-phase node is centred on the declared latency |
 //! | [`idle_is_honest`] | honouring or dropping the idle reports gives the same bits, and a report comes after the ring-out |
 //! | [`write_while_skipped_is_heard`] | a cell written while the node is skipped is heard from the first call after it |
+//! | [`every_cell_wakes`] | a write to any one cell wakes a skipped node, which plays as one called all along |
 //! | [`silent_control_equals_cell`] | a silent control input moves nothing |
 //! | [`output_does_not_depend_on_the_cut`] | the same stream gives the same bits in blocks of any length |
 //! | [`first_call_equals_silence_before`] | a node first called mid-stream plays as one called from frame 0 through silence |
@@ -32,11 +33,12 @@ mod measure;
 mod script;
 
 pub use check::{
-    IdleSummary, Rendered, SkipWrite, f32_agrees_with_f64, first_call_equals_silence_before,
-    idle_is_honest, impulse_arrives_at_latency, impulse_is_centred_on_latency,
-    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
-    render, render_honouring_idle, silent_control_equals_cell, write_while_skipped_gives,
-    write_while_skipped_is_heard, writes_every_output_sample,
+    CellWrite, IdleSummary, Rendered, SkipWrite, every_cell_wakes, f32_agrees_with_f64,
+    first_call_equals_silence_before, idle_is_honest, impulse_arrives_at_latency,
+    impulse_is_centred_on_latency, non_finite_input_does_not_latch,
+    output_does_not_depend_on_the_cut, process_does_not_allocate, render, render_honouring_idle,
+    silent_control_equals_cell, write_while_skipped_gives, write_while_skipped_is_heard,
+    writes_every_output_sample,
 };
 pub use measure::{
     amplitude, bits, channel, frames_to_rest, near, played, played_at, played_unwired, same_after,

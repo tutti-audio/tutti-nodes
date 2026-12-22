@@ -109,6 +109,13 @@ impl RingOut {
 /// Before its first call a node was skipped from graph output frame 0: a node whose state counts
 /// frames asks [`skipped`](Self::skipped) for them.
 ///
+/// A node is also called after a report when a cell it reads was written (`Processor::wakes`). It
+/// moves its state on by the frames skipped, on the values it had, and only then reads its cells,
+/// so it does what a node called all along does. A report stands through such a call, the next
+/// frames skipped being those after it, unless the node says [`moved`](Self::moved): a value it
+/// applied leaves something for silence to do. And a node whose clear would cut a ramp short says
+/// [`await_ramp`](Self::await_ramp).
+///
 /// A node that has reported idle stays idle through the silent calls that follow: while the last
 /// call reported, [`set_tail`](Self::set_tail) does nothing. A tail asked again after a cell moved
 /// could be longer than the silence counted so far, and a node that rang again in a call the
@@ -134,6 +141,10 @@ pub struct Idle {
     latched: bool,
     /// The graph output frame the last call ended at; `None` before the first.
     next: Option<u64>,
+    /// Whether a report ended for a value that moved: the runner rests by its own word alone.
+    rechecking: bool,
+    /// Whether the next rest finds a ramp a clear would cut short.
+    ramping: bool,
 }
 
 impl Idle {
@@ -150,6 +161,8 @@ impl Idle {
             reported: false,
             latched: false,
             next: None,
+            rechecking: false,
+            ramping: false,
         }
     }
 
@@ -172,6 +185,38 @@ impl Idle {
     /// for a first call past frame 0 as well.
     pub const fn resumed(&mut self) -> bool {
         core::mem::replace(&mut self.reported, false)
+    }
+
+    /// Whether no call has been made yet, so this is the node's first. Ask it before
+    /// [`skipped`](Self::skipped), which counts the call.
+    ///
+    /// A node first called past graph frame 0 takes its cells at once: the values it was prepared
+    /// with are from before the frames it was not there for.
+    #[must_use]
+    pub const fn is_first(&self) -> bool {
+        self.next.is_none()
+    }
+
+    /// Ends the report the last call left, after a call the renderer woke the node in read a value
+    /// that the silence may now act on (a gain that rests elsewhere, a ramp with no closed form):
+    /// [`rest_at`](Self::rest_at) asks its `at_rest` again, and reports once it says so, with no
+    /// clear. It does nothing where no report stands.
+    ///
+    /// A node does not say it for a value its `advance` covers, and stays reported.
+    pub const fn moved(&mut self) {
+        if self.latched {
+            self.latched = false;
+            self.rechecking = true;
+        }
+    }
+
+    /// While `ramping`, the next [`rest`](Self::rest) or [`rest_at`](Self::rest_at) neither clears
+    /// nor reports: a ramp is still going that the clear would take to its aim at once, or that
+    /// nothing moves on over skipped frames. The silent frames still count, so the report follows
+    /// the ramp's end and no tail later. A report that already stands is not asked about: its
+    /// runner is moved on over the ramp by its `advance`.
+    pub const fn await_ramp(&mut self, ramping: bool) {
+        self.ramping = ramping;
     }
 
     /// The frames of the graph's outputs the node was not called for before this call, which starts
@@ -202,7 +247,8 @@ impl Idle {
     /// silent) and returns whether the node reports idle. When it does it has called `clear`
     /// first, and the node reports on its `Io`.
     pub fn rest(&mut self, quiet: bool, frames: Samples, clear: impl FnOnce()) -> bool {
-        let rung_out = self.ring.after(quiet, frames);
+        let rung_out = self.ring.after(quiet, frames) && !self.ramping;
+        self.ramping = false;
         self.latched = rung_out;
         if rung_out {
             clear();
@@ -237,15 +283,22 @@ impl Idle {
         at_rest: impl FnOnce(&R) -> bool,
         clear: impl FnOnce(&mut R),
     ) -> bool {
+        let ramping = core::mem::replace(&mut self.ramping, false);
         if quiet && self.latched {
             self.reported = true;
             return true;
         }
-        let rung_out = self.ring.after(quiet, frames);
-        if rung_out {
-            clear(runner);
+        self.rechecking &= quiet;
+        if self.rechecking {
+            // The count has already run and a clear has already been made, or was never needed.
+            self.latched = !ramping && at_rest(runner);
+        } else {
+            let rung_out = self.ring.after(quiet, frames) && !ramping;
+            if rung_out {
+                clear(runner);
+            }
+            self.latched = rung_out || (quiet && !ramping && at_rest(runner));
         }
-        self.latched = rung_out || (quiet && at_rest(runner));
         self.reported |= self.latched;
         self.latched
     }

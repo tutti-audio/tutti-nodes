@@ -6,7 +6,7 @@ use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_reverb::{MaxDecay, SpringControls as Aim, SpringLayout, SpringReverb as Dsp};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::{Aimed, Control};
+use tutti_nodes_control::{Aimed, Control, Ports};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Db, Hz, Mix, Samples, Seconds, Tail};
@@ -149,7 +149,7 @@ impl<F: Float> Node<F> for Spring<F> {
         &mut self,
         config: &RenderConfig,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let mut ports = Declaration::new();
+        let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
         let decay = Control::declare(
             &mut ports,
@@ -182,7 +182,7 @@ impl<F: Float> Node<F> for Spring<F> {
             tone,
             dispersion,
         };
-        Ok((ports, Box::new(Reverb::new(engine, stage, signal))))
+        Ok(ports.finish_unwoken(Reverb::new(engine, stage, signal)))
     }
 }
 

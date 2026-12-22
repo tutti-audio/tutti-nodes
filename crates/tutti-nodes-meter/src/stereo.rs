@@ -8,7 +8,7 @@ use tutti_dsp_dynamics::{Follower, clamped_ballistics};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_section::OnePoleState;
 use tutti_graph_node::{AudioInput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::{Aimed, Control};
+use tutti_nodes_control::{Aimed, Control, Ports};
 use tutti_param::Param;
 use tutti_rt_slot::SlotReceiver;
 use tutti_units::{Amplitude, Bipolar, Db, Frame, SampleRate, Seconds};
@@ -132,7 +132,7 @@ impl<F: Float> Node<F> for StereoMeter<F> {
         &mut self,
         config: &RenderConfig,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let mut ports = Declaration::new();
+        let mut ports = Ports::new();
         let signal = ports.audio_input(ChannelMap::STEREO);
         let time = Control::declare(
             &mut ports,
@@ -155,7 +155,7 @@ impl<F: Float> Node<F> for StereoMeter<F> {
             pending: 0,
             writers: self.writers.lend()?,
         };
-        Ok((ports, Box::new(processor)))
+        Ok(ports.finish(processor))
     }
 }
 

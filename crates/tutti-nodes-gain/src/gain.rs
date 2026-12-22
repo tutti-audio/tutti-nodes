@@ -6,7 +6,7 @@ use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_graph_node::{Declaration, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::Control;
+use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
 use tutti_units::{Db, Samples};
 
@@ -112,7 +112,7 @@ impl<F: Float> Node<F> for Gain<F> {
         &mut self,
         _config: &RenderConfig,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let mut ports = Declaration::new();
+        let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
         let gain = Control::declare(
             &mut ports,
@@ -122,6 +122,6 @@ impl<F: Float> Node<F> for Gain<F> {
         );
         let out = ports.audio_output(self.map);
         let processor = Scale::new(gain, amplitude, Samples::new(GRID), signal, out);
-        Ok((ports, Box::new(processor)))
+        Ok(ports.finish_unwoken(processor))
     }
 }

@@ -7,7 +7,7 @@ use tutti_buffers::{ChannelCount, ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_section::{Filter, Section, Svf};
 use tutti_graph_node::{AudioInputs, Declaration, Processor};
-use tutti_nodes_control::Control;
+use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
 use tutti_units::{Db, Hz, Q, SampleRate};
 
@@ -99,7 +99,7 @@ pub(crate) fn declare<F: Float, B: Band<F>>(
     band: B,
     rate: SampleRate,
 ) -> (Declaration, Box<dyn Processor<F>>) {
-    let mut ports = Declaration::new();
+    let mut ports = Ports::new();
     let signal = ports.audio_input(map);
     let aim = Voiced {
         band,
@@ -120,5 +120,5 @@ pub(crate) fn declare<F: Float, B: Band<F>>(
     let out = ports.audio_output(map);
     let runner = Runner::new(aim, rate, map.channels(), signal, out);
     ports.set_latency(runner.latency());
-    (ports, Box::new(runner))
+    ports.finish_unwoken(runner)
 }

@@ -6,7 +6,7 @@ use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_reverb::{MaxDecay, PlateControls as Aim, PlateLayout, PlateReverb as Dsp};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::{Aimed, Control, Setting};
+use tutti_nodes_control::{Aimed, Control, Ports, Setting};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Db, Hz, Mix, Samples, Seconds, StereoWidth, Tail};
@@ -193,7 +193,7 @@ impl<F: Float> Node<F> for Plate<F> {
         &mut self,
         config: &RenderConfig,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let mut ports = Declaration::new();
+        let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
         let decay = Control::declare(
             &mut ports,
@@ -240,7 +240,7 @@ impl<F: Float> Node<F> for Plate<F> {
             config,
         );
         let mut reverb = Dsp::new(&PlateLayout::new(self.max_decay), config.sample_rate());
-        let frozen = Setting::new(self.frozen.clone());
+        let frozen = ports.setting(self.frozen.clone());
         let aimed = [
             decay.value(),
             damping.value(),
@@ -264,7 +264,7 @@ impl<F: Float> Node<F> for Plate<F> {
             rate,
             frozen,
         };
-        Ok((ports, Box::new(Reverb::new(engine, stage, signal))))
+        Ok(ports.finish_unwoken(Reverb::new(engine, stage, signal)))
     }
 }
 

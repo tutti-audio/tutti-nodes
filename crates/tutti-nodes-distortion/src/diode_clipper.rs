@@ -10,7 +10,7 @@ use tutti_dsp_nonlinear::{ClipperDrive, DiodeClipper as Circuit, DiodeClipperCon
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Aimed, Control, Grid};
+use tutti_nodes_control::{Aimed, Control, Grid, Ports};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Db, Hz, Samples, Tail};
@@ -146,7 +146,7 @@ impl<F: Float> Node<F> for DiodeClipper<F> {
             self.map.channels(),
             config.max_block(),
         )?;
-        let mut ports = Declaration::new();
+        let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
         let cutoff = Control::declare(
             &mut ports,
@@ -180,7 +180,7 @@ impl<F: Float> Node<F> for DiodeClipper<F> {
             drive,
             out,
         };
-        Ok((ports, Box::new(processor)))
+        Ok(ports.finish_unwoken(processor))
     }
 }
 

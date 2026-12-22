@@ -7,10 +7,8 @@ use tutti_dsp_delay_line::{
     DELAY_SLEW, Delay, DelayControls, DelayLayout, DelaySignals, DelayTime,
 };
 use tutti_dsp_interpolation::{Modulation, Offset, Ramp};
-use tutti_graph_node::{
-    AudioInput, AudioInputs, AudioOutput, Declaration, Io, Processor, RenderConfig,
-};
-use tutti_nodes_control::{Aimed, Control, Grid};
+use tutti_graph_node::{AudioInput, AudioInputs, AudioOutput, Io, Processor, RenderConfig};
+use tutti_nodes_control::{Aimed, Control, Grid, Ports};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Db, SampleRate, Samples, Seconds, StereoWidth, Tail};
@@ -112,7 +110,7 @@ impl<F: Float> Stage<F> {
     /// Adds the control inputs of the stage (the pre-delay, the width when there are cells for it,
     /// the wet level) and the output of `out_map` to `ports`.
     pub(crate) fn declare(
-        ports: &mut Declaration,
+        ports: &mut Ports,
         cells: &Cells,
         input: ChannelMap,
         out_map: ChannelMap,

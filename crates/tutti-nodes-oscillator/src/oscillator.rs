@@ -6,7 +6,7 @@ use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_oscillator as dsp;
 use tutti_graph_node::{AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::Control;
+use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
 use tutti_units::{Amplitude, Hz, SampleRate};
 
@@ -105,7 +105,7 @@ impl<F: Float> Node<F> for Oscillator<F> {
         &mut self,
         config: &RenderConfig,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let mut ports = Declaration::new();
+        let mut ports = Ports::new();
         let frequency = Control::declare(
             &mut ports,
             self.frequency.clone(),
@@ -121,7 +121,7 @@ impl<F: Float> Node<F> for Oscillator<F> {
             amplitude,
             out,
         };
-        Ok((ports, Box::new(processor)))
+        Ok(ports.finish_unwoken(processor))
     }
 }
 

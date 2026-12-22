@@ -7,7 +7,7 @@ use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_spatial::{PanLaw, pan_gains};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::Control;
+use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
 use tutti_units::Pan;
 
@@ -103,7 +103,7 @@ impl<F: Float> Node<F> for Panner<F> {
         &mut self,
         _config: &RenderConfig,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let mut ports = Declaration::new();
+        let mut ports = Ports::new();
         let signal = ports.audio_input(ChannelMap::MONO);
         let pan = Control::declare(
             &mut ports,
@@ -118,7 +118,7 @@ impl<F: Float> Node<F> for Panner<F> {
             fan: Fan::new(&gains),
             pan,
         };
-        Ok((ports, Box::new(Steered::new::<F>(steer, signal, out))))
+        Ok(ports.finish_unwoken(Steered::new::<F>(steer, signal, out)))
     }
 }
 

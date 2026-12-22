@@ -3,8 +3,9 @@
 use crate::probe::{Fault, SHAPE, instance, scaled};
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::{
-    SkipWrite, Source, Step, f32_agrees_with_f64, first_call_equals_silence_before, idle_is_honest,
-    impulse_arrives_at_latency, impulse_is_centred_on_latency, non_finite_input_does_not_latch,
+    CellWrite, SkipWrite, Source, Step, every_cell_wakes, f32_agrees_with_f64,
+    first_call_equals_silence_before, idle_is_honest, impulse_arrives_at_latency,
+    impulse_is_centred_on_latency, non_finite_input_does_not_latch,
     output_does_not_depend_on_the_cut, silent_control_equals_cell, write_while_skipped_gives,
     write_while_skipped_is_heard, writes_every_output_sample,
 };
@@ -211,7 +212,82 @@ fn a_write_that_does_not_give_the_stated_figure_is_caught() {
         SHAPE,
         RenderConfig::default(),
         script,
-        |_, frame| 0.25 * script.signal.at(0, 0, frame),
+        |_, _, frame| 0.25 * script.signal.at(0, 0, frame),
+        0.0,
+    );
+}
+
+/// The write of `scaled` as the one cell of its node.
+fn one_cell(fault: Fault) -> (tutti_nodes_contract::Instance<f64>, Vec<CellWrite>) {
+    let (instance, write) = scaled(fault);
+    (instance, vec![CellWrite::new("gain", write)])
+}
+
+fn woken(fault: Fault) {
+    write_while_skipped_is_heard(
+        || scaled(fault),
+        SHAPE,
+        RenderConfig::default(),
+        SkipWrite::new(200).waking(),
+        0.0,
+    );
+}
+
+#[test]
+#[should_panic(expected = "the write does not wake the node")]
+fn a_node_that_does_not_wake_for_a_write_is_caught() {
+    woken(Fault::ScalesByACellAndSkips);
+}
+
+#[test]
+#[should_panic(expected = "1 blocks before the sound: block 1 from the write")]
+fn a_node_that_takes_the_write_it_woke_for_a_call_late_is_caught() {
+    // Over a silent signal the late call writes zeros as the called node does, so the signal has
+    // to be there in the write's block: the write 1 block before the sound is heard one block late.
+    woken(Fault::WakesAndTakesTheWriteLate);
+}
+
+#[test]
+#[should_panic(expected = "not skipped in the block before the write")]
+fn a_write_to_a_node_that_was_not_asleep_is_refused() {
+    woken(Fault::AddsACell);
+}
+
+#[test]
+#[should_panic(expected = "cell `gain` written 1 blocks before the sound: block 1023")]
+fn a_cell_that_does_not_wake_is_caught_by_name() {
+    every_cell_wakes(
+        || one_cell(Fault::ScalesByACellAndSkips),
+        SHAPE,
+        0,
+        RenderConfig::default(),
+        SkipWrite::new(1_020).waking(),
+        0.0,
+    );
+}
+
+#[test]
+#[should_panic(expected = "not skipped again before the sound")]
+fn a_node_that_keeps_waking_for_a_value_it_read_is_caught() {
+    every_cell_wakes(
+        || one_cell(Fault::KeepsWaking),
+        SHAPE,
+        0,
+        RenderConfig::default(),
+        SkipWrite::new(300).waking(),
+        0.0,
+    );
+}
+
+#[test]
+#[should_panic(expected = "0 writes for a node of 1 control inputs")]
+fn a_cell_with_no_write_is_refused() {
+    every_cell_wakes(
+        || (scaled(Fault::ScalesByACellAndWakes).0, Vec::new()),
+        SHAPE,
+        0,
+        RenderConfig::default(),
+        SkipWrite::new(300).waking(),
         0.0,
     );
 }

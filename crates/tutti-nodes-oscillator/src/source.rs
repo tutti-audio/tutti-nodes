@@ -2,8 +2,8 @@
 
 use tutti_buffers::Float;
 use tutti_dsp_interpolation::Offset;
-use tutti_graph_node::{AudioOutput, Declaration, Io};
-use tutti_nodes_control::Control;
+use tutti_graph_node::{AudioOutput, Io};
+use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
 use tutti_units::Amplitude;
 
@@ -13,10 +13,7 @@ pub const MAX_AMPLITUDE: f64 = 1.0e6;
 
 /// Adds the amplitude control input to `ports`: `cell` moved by decibels and kept at or below
 /// [`MAX_AMPLITUDE`].
-pub(crate) fn amplitude_control(
-    ports: &mut Declaration,
-    cell: Param<Amplitude>,
-) -> Control<Amplitude> {
+pub(crate) fn amplitude_control(ports: &mut Ports, cell: Param<Amplitude>) -> Control<Amplitude> {
     Control::declare(
         ports,
         cell,

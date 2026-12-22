@@ -4,10 +4,9 @@ use tutti_buffers::{ChannelMap, Float, MaxBlock};
 use tutti_dsp_interpolation::Offset;
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{
-    Alignment, Arrival, AudioOutput, Declaration, Io, OutputFrame, Processor, RenderConfig,
-    RenderMode,
+    Alignment, Arrival, AudioOutput, Io, OutputFrame, Processor, RenderConfig, RenderMode,
 };
-use tutti_nodes_control::Control;
+use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
 use tutti_units::{Frame, Hz, SampleRate, Samples};
 
@@ -52,7 +51,7 @@ impl<F: Float> Processor<F> for Reader {
 /// The two outputs of the reader over `FRAMES` frames with `input` on the control input, or with
 /// it unwired.
 fn read(input: Option<[f64; FRAMES]>) -> (Vec<f64>, Vec<f64>) {
-    let mut ports = Declaration::new();
+    let mut ports = Ports::new();
     let control = Control::declare(
         &mut ports,
         Param::new(Hz::new(1_000.0)),
@@ -72,7 +71,8 @@ fn read(input: Option<[f64; FRAMES]>) -> (Vec<f64>, Vec<f64>) {
         offsets,
         moved,
     };
-    let mut rig = NodeRig::<f64>::new(ports, Box::new(reader), config).unwrap();
+    let (declaration, processor) = ports.finish(reader);
+    let mut rig = NodeRig::<f64>::new(declaration, processor, config).unwrap();
     match input {
         Some(input) => rig
             .audio_input_mut(port)

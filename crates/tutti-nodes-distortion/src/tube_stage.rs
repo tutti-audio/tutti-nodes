@@ -10,7 +10,7 @@ use tutti_dsp_nonlinear::{TubeDrive, TubeStage as Circuit, TubeStageControls as 
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Aimed, Control, Grid};
+use tutti_nodes_control::{Aimed, Control, Grid, Ports};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Db, Samples, Tail};
@@ -132,7 +132,7 @@ impl<F: Float> Node<F> for TubeStage<F> {
             self.map.channels(),
             config.max_block(),
         )?;
-        let mut ports = Declaration::new();
+        let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
         let drive = Control::declare(
             &mut ports,
@@ -159,7 +159,7 @@ impl<F: Float> Node<F> for TubeStage<F> {
             drive,
             out,
         };
-        Ok((ports, Box::new(processor)))
+        Ok(ports.finish_unwoken(processor))
     }
 }
 

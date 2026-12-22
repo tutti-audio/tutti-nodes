@@ -11,7 +11,7 @@ use tutti_dsp_section::Svf;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Aimed, Control, Grid, run_range};
+use tutti_nodes_control::{Aimed, Control, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Hz, Q, Samples, Seconds, Semitones, Tail};
@@ -150,7 +150,7 @@ impl<F: Float> Node<F> for EnvelopeFilter<F> {
         config: &RenderConfig,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let rate = config.sample_rate();
-        let mut ports = Declaration::new();
+        let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
         let cells = &self.cells;
         let seconds = Seconds::ZERO..=Seconds::new(f64::MAX);
@@ -204,7 +204,7 @@ impl<F: Float> Node<F> for EnvelopeFilter<F> {
             release,
             out,
         };
-        Ok((ports, Box::new(processor)))
+        Ok(ports.finish_unwoken(processor))
     }
 }
 

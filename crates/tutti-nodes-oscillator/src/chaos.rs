@@ -4,7 +4,7 @@ use crate::source::{amplitude_control, scaled_by_amplitude};
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_chaos as dsp;
 use tutti_graph_node::{AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::Control;
+use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
 use tutti_units::Amplitude;
 
@@ -211,7 +211,7 @@ impl<F: Float> Node<F> for Chaos<F> {
         &mut self,
         _config: &RenderConfig,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let mut ports = Declaration::new();
+        let mut ports = Ports::new();
         let amplitude = amplitude_control(&mut ports, self.amplitude.clone());
         let out = ports.audio_output(ChannelMap::MONO);
         let processor = ChaosProcessor {
@@ -219,7 +219,7 @@ impl<F: Float> Node<F> for Chaos<F> {
             amplitude,
             out,
         };
-        Ok((ports, Box::new(processor)))
+        Ok(ports.finish_unwoken(processor))
     }
 }
 

@@ -8,7 +8,7 @@ use tutti_dsp_interpolation::{FadeLaw, Ramp};
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Aimed, Control, Grid};
+use tutti_nodes_control::{Aimed, Control, Grid, Ports};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Normalized, Samples, Tail};
@@ -104,7 +104,7 @@ impl<F: Float> Node<F> for Crossfade<F> {
         &mut self,
         _config: &RenderConfig,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let mut ports = Declaration::new();
+        let mut ports = Ports::new();
         let first = ports.audio_input(self.map);
         let second = ports.audio_input(self.map);
         let position = Control::declare(
@@ -126,7 +126,7 @@ impl<F: Float> Node<F> for Crossfade<F> {
             position,
             out,
         };
-        Ok((ports, Box::new(processor)))
+        Ok(ports.finish_unwoken(processor))
     }
 }
 

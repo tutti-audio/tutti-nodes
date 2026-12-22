@@ -3,7 +3,7 @@
 use crate::probe::{Fault, SHAPE, instance, instance_with_cell, scaled};
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::{
-    Instance, Shape, SkipWrite, Source, Step, f32_agrees_with_f64,
+    CellWrite, Instance, Shape, SkipWrite, Source, Step, every_cell_wakes, f32_agrees_with_f64,
     first_call_equals_silence_before, idle_is_honest, impulse_arrives_at_latency,
     impulse_is_centred_on_latency, non_finite_input_does_not_latch,
     output_does_not_depend_on_the_cut, render, render_honouring_idle, silent_control_equals_cell,
@@ -250,7 +250,39 @@ fn a_write_heard_on_resume_passes_against_the_run_and_against_its_figure() {
         SHAPE,
         RenderConfig::default(),
         script,
-        |_, frame| 0.5 * script.signal.at(0, 0, frame),
+        |_, _, frame| 0.5 * script.signal.at(0, 0, frame),
+        0.0,
+    );
+}
+
+#[test]
+fn a_node_that_wakes_for_its_cell_passes_the_waking_checks() {
+    let config = RenderConfig::default();
+    let script = SkipWrite::new(300).waking();
+    write_while_skipped_is_heard(
+        || scaled(Fault::ScalesByACellAndWakes),
+        SHAPE,
+        config,
+        script,
+        0.0,
+    );
+    write_while_skipped_gives(
+        || scaled(Fault::ScalesByACellAndWakes),
+        SHAPE,
+        config,
+        script,
+        |_, _, frame| 0.5 * script.signal.at(0, 0, frame),
+        0.0,
+    );
+    every_cell_wakes(
+        || {
+            let (instance, write) = scaled(Fault::ScalesByACellAndWakes);
+            (instance, vec![CellWrite::new("gain", write)])
+        },
+        SHAPE,
+        0,
+        config,
+        script,
         0.0,
     );
 }

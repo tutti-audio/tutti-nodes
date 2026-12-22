@@ -12,7 +12,7 @@ use tutti_dsp_nonlinear::{
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Aimed, Control, Grid};
+use tutti_nodes_control::{Aimed, Control, Grid, Ports};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Db, Samples};
@@ -137,7 +137,7 @@ impl<F: Float> Node<F> for Hysteresis<F> {
             self.map.channels(),
             config.max_block(),
         )?;
-        let mut ports = Declaration::new();
+        let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
         let drive = Control::declare(
             &mut ports,
@@ -165,7 +165,7 @@ impl<F: Float> Node<F> for Hysteresis<F> {
             drive,
             out,
         };
-        Ok((ports, Box::new(processor)))
+        Ok(ports.finish_unwoken(processor))
     }
 }
 

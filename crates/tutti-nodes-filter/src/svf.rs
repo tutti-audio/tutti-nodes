@@ -10,7 +10,7 @@ use tutti_dsp_section::{
     ModulatedSvf, ModulatedSvfSignals, Svf as Design, SvfControls as DspControls,
 };
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::{Control, Setting};
+use tutti_nodes_control::{Control, Ports, Setting};
 use tutti_nodes_idle::Idle;
 use tutti_param::{Param, Stepped};
 use tutti_units::{Hz, Latency, Q, SampleRate, Samples, Tail};
@@ -141,7 +141,7 @@ impl<F: Float> Node<F> for Svf<F> {
         config: &RenderConfig,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let rate = config.sample_rate();
-        let mut ports = Declaration::new();
+        let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
         let cutoff = Control::declare(
             &mut ports,
@@ -157,14 +157,14 @@ impl<F: Float> Node<F> for Svf<F> {
         );
         let out = ports.audio_output(self.map);
         let aim = SvfAim {
-            response: Setting::new(self.response.clone()),
+            response: ports.setting(self.response.clone()),
             cutoff,
             resonance,
             rate,
         };
         let runner = Runner::new(aim, rate, self.map.channels(), signal, out);
         ports.set_latency(runner.latency());
-        Ok((ports, Box::new(runner)))
+        Ok(ports.finish_unwoken(runner))
     }
 }
 

@@ -13,7 +13,7 @@ use tutti_dsp_recursive_design::{CrossoverDesign, MAX_SPLITS};
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Aimed, Control, Grid, Setting, run_range};
+use tutti_nodes_control::{Aimed, Control, Grid, Ports, Setting, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::{Param, Stepped};
 use tutti_units::{CompressionRatio, Db, Hz, Samples, Seconds, Tail};
@@ -199,7 +199,7 @@ struct BandPorts {
 }
 
 impl BandPorts {
-    fn declare(ports: &mut Declaration, cells: &BandControls) -> Self {
+    fn declare(ports: &mut Ports, cells: &BandControls) -> Self {
         let seconds = Seconds::ZERO..=Seconds::new(f64::MAX);
         Self {
             threshold: Control::declare(
@@ -227,8 +227,8 @@ impl BandPorts {
                 Offset::Linear,
                 -MAX_MAKEUP..=MAX_MAKEUP,
             ),
-            bypass: Setting::new(cells.bypass.clone()),
-            solo: Setting::new(cells.solo.clone()),
+            bypass: ports.setting(cells.bypass.clone()),
+            solo: ports.setting(cells.solo.clone()),
         }
     }
 
@@ -316,7 +316,7 @@ impl<F: Float> Node<F> for Multiband<F> {
             }));
         }
         let design = CrossoverDesign::clamped(self.splits[0], &self.splits[1..], rate);
-        let mut ports = Declaration::new();
+        let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
         let splits: Vec<Control<Hz>> = self
             .cells
@@ -367,7 +367,7 @@ impl<F: Float> Node<F> for Multiband<F> {
         processor.retarget(&aimed);
         processor.multiband.jump_to_target();
         ports.set_latency(processor.multiband.latency());
-        Ok((ports, Box::new(processor)))
+        Ok(ports.finish_unwoken(processor))
     }
 }
 

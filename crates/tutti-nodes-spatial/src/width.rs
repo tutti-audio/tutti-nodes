@@ -6,7 +6,7 @@ use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_spatial::StereoWidening;
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::Control;
+use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
 use tutti_units::{Samples, StereoWidth};
 
@@ -90,7 +90,7 @@ impl<F: Float> Node<F> for Width<F> {
         &mut self,
         _config: &RenderConfig,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let mut ports = Declaration::new();
+        let mut ports = Ports::new();
         let signal = ports.audio_input(ChannelMap::STEREO);
         let width = Control::declare(
             &mut ports,
@@ -103,7 +103,7 @@ impl<F: Float> Node<F> for Width<F> {
         widening.retarget(StereoWidth::clamped(width.value()));
         widening.jump_to_target();
         let steer = WidthSteer { widening, width };
-        Ok((ports, Box::new(Steered::new::<F>(steer, signal, out))))
+        Ok(ports.finish_unwoken(Steered::new::<F>(steer, signal, out)))
     }
 }
 

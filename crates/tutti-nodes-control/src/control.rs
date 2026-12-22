@@ -1,17 +1,22 @@
 //! A control: a cell, how a control input moves it, the range it stays in and its port.
 
 use core::ops::{Range, RangeInclusive};
+use std::sync::Arc;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::{Modulation, Offset};
-use tutti_graph_node::{AudioInput, AudioInputs, Declaration};
+use tutti_graph_node::{AudioInput, AudioInputs};
 use tutti_param::{Param, ParamValue};
 use tutti_units::Quantity;
+
+use crate::Ports;
+use crate::ports::Read;
 
 /// One control of a node: the cell an app writes, the mono control input that moves it, how the
 /// input moves it ([`Offset`]) and the range the result stays in.
 ///
-/// A node adds the control input to its [`Declaration`] with [`declare`](Self::declare), which
-/// keeps the port the declaration returns, so the node names the port nowhere else. A processor
+/// A node adds the control input to its [`Ports`] with [`declare`](Self::declare), which keeps
+/// the port the declaration returns, so the node names the port nowhere else, and adds the cell to
+/// the cells whose writes wake the node ([`Ports::finish`]). Every read of the cell is recorded. A processor
 /// reads the control at a frame with [`at`](Self::at), and asks [`is_silent`](Self::is_silent)
 /// whether its input is silent in the block. A runner that takes a per-frame signal is given the
 /// input itself with [`modulation`](Self::modulation) and the control's [`value`](Self::value) as
@@ -19,12 +24,11 @@ use tutti_units::Quantity;
 ///
 /// ```
 /// use tutti_dsp_interpolation::Offset;
-/// use tutti_graph_node::Declaration;
-/// use tutti_nodes_control::Control;
+/// use tutti_nodes_control::{Control, Ports};
 /// use tutti_param::Param;
 /// use tutti_units::Hz;
 ///
-/// let mut ports = Declaration::new();
+/// let mut ports = Ports::new();
 /// let cutoff = Control::declare(
 ///     &mut ports,
 ///     Param::new(Hz::new(1_000.0)),
@@ -36,24 +40,24 @@ use tutti_units::Quantity;
 /// ```
 #[derive(Clone, Debug)]
 pub struct Control<U: ParamValue> {
-    cell: Param<U>,
+    cell: Arc<Read<U>>,
     offset: Offset,
     low: f64,
     high: f64,
     port: AudioInput,
 }
 
-impl<U: ParamValue + Quantity> Control<U> {
+impl<U: ParamValue + Quantity + Send + Sync + 'static> Control<U> {
     /// Adds a mono control input to `ports` and returns the control that reads it: `cell` moved by
     /// the input as `offset` says, and kept inside `range`.
     pub fn declare(
-        ports: &mut Declaration,
+        ports: &mut Ports,
         cell: Param<U>,
         offset: Offset,
         range: RangeInclusive<U>,
     ) -> Self {
         Self {
-            cell,
+            cell: ports.read(cell, |value| value.get().to_bits()),
             offset,
             low: range.start().get(),
             high: range.end().get(),

@@ -2,6 +2,7 @@
 
 use crate::script::{Instance, Shape, Source, Step, Wiring, fill, standard_script};
 use assert_no_alloc::assert_no_alloc;
+use std::fmt;
 use tutti_buffers::Float;
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig};
@@ -433,8 +434,17 @@ pub fn impulse_is_centred_on_latency<F: Float>(
     }
 }
 
-/// The blocks between the write of [`write_while_skipped_is_heard`] and the sound that follows it.
+/// The blocks between the write of [`write_while_skipped_is_heard`] and the sound that follows it,
+/// for a node a write does not wake.
 const BLOCKS_FROM_WRITE_TO_SOUND: usize = 100;
+
+/// The blocks between the write and the sound, for a node a write wakes: short enough for a ramp of
+/// a few milliseconds to be unfinished when the sound comes, and long enough for it to be done.
+const WAKING_LEADS: [usize; 4] = [1, 2, 3, BLOCKS_FROM_WRITE_TO_SOUND];
+
+/// The blocks between the write and the sound of the second script of [`every_cell_wakes`]: long
+/// enough for what the write moved to come to rest and the node to be skipped again.
+const BLOCKS_TO_REST_AGAIN: usize = 200;
 
 /// The blocks of sound before the silence of a [`SkipWrite`].
 const BLOCKS_BEFORE_THE_SILENCE: usize = 4;
@@ -442,6 +452,10 @@ const BLOCKS_BEFORE_THE_SILENCE: usize = 4;
 /// The script of a cell written while a node is skipped: four blocks of `signal`, `silent` blocks of
 /// silence on every input and `after` blocks of `signal`, the control inputs silent throughout. The
 /// write lands at the start of the block that is 100 blocks before the sound comes back.
+///
+/// A node whose processor wakes for a write to its cells says so with [`waking`](Self::waking),
+/// which changes what the checks ask of it: the write lands 1, 2, 3 and 100 blocks before the
+/// sound, and the node is called in the write's block.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SkipWrite {
     /// What every signal input reads while there is sound.
@@ -452,6 +466,13 @@ pub struct SkipWrite {
     pub silent: usize,
     /// The blocks of sound after the silence.
     pub after: usize,
+    /// Whether a write to a cell wakes the node ([`Processor::wakes`](tutti_graph_node::Processor::wakes)).
+    pub wakes: bool,
+    /// Whether the node the output is compared with, called in every block, has its silent inputs
+    /// marked silent; only a script of [`waking`](Self::waking) asks. A node whose state moves by
+    /// whether an input is marked (a source, whose phase stands while its amplitude reads zero)
+    /// needs it; any other is compared with a node that reads every input, and so never reports.
+    pub marked_reference: bool,
 }
 
 impl SkipWrite {
@@ -464,10 +485,27 @@ impl SkipWrite {
             block: 64,
             silent,
             after: 4,
+            wakes: false,
+            marked_reference: false,
         }
     }
 
-    /// The frame the write lands at.
+    /// The script for a node a write wakes.
+    #[must_use]
+    pub const fn waking(mut self) -> Self {
+        self.wakes = true;
+        self
+    }
+
+    /// The script whose node called in every block has its silent inputs marked
+    /// ([`marked_reference`](Self::marked_reference)).
+    #[must_use]
+    pub const fn with_marked_reference(mut self) -> Self {
+        self.marked_reference = true;
+        self
+    }
+
+    /// The frame the write lands at, for a node a write does not wake.
     ///
     /// # Panics
     ///
@@ -572,6 +610,102 @@ fn assert_heard(written: &[Vec<u64>], unwritten: &[Vec<u64>], bound: f64) {
     );
 }
 
+/// The node called in every block, with no report honoured.
+const fn reference(script: SkipWrite) -> Pass {
+    if script.marked_reference {
+        Pass::FLAGGED
+    } else {
+        Pass::UNFLAGGED
+    }
+}
+
+/// Plays the node of `instance`, whose write lands at the start of block `write`, as the renderer
+/// calls it, and returns the output from that block on with whether each of those blocks was
+/// skipped.
+///
+/// Panics unless the node was skipped in the block before the write, so it had reported idle and the
+/// write lands while it sleeps, and is called in the write's block.
+fn woken_from<F: Float>(
+    instance: Instance<F>,
+    config: RenderConfig,
+    shape: Shape,
+    script: SkipWrite,
+    write: usize,
+    what: &str,
+) -> (Vec<Vec<u64>>, Vec<bool>) {
+    let (mut heard, mut skipped) = (Vec::new(), Vec::new());
+    through_rig(
+        instance,
+        config,
+        shape,
+        &script.steps(),
+        Pass::HONOURING,
+        0,
+        |block, _, rig, wiring| {
+            if block + 1 == write {
+                assert!(
+                    rig.skipped(),
+                    "{what}: block {block}: the node is not skipped in the block before the write, so the check would compare nothing"
+                );
+            }
+            if block == write {
+                assert!(
+                    !rig.skipped(),
+                    "{what}: block {block}: the write does not wake the node"
+                );
+            }
+            if block >= write {
+                heard.push(output_bits(rig, wiring));
+                skipped.push(rig.skipped());
+            }
+        },
+    );
+    (heard, skipped)
+}
+
+/// The output of the node of `instance` from block `from` on, called in every block.
+fn called_from<F: Float>(
+    instance: Instance<F>,
+    config: RenderConfig,
+    shape: Shape,
+    script: SkipWrite,
+    from: usize,
+) -> Vec<Vec<u64>> {
+    let mut blocks = bits_of(instance, config, shape, &script.steps(), reference(script)).0;
+    blocks.split_off(from)
+}
+
+/// Panics where `heard`, the output from the write's block on, is further than `bound` from `want`.
+fn assert_as_called(heard: &[Vec<u64>], want: &[Vec<u64>], bound: f64, what: &str) {
+    let (apart, block, sample) = furthest(heard, want);
+    assert!(
+        apart <= bound,
+        "{what}: block {block} from the write, output sample {sample}: skipped through the write the node gives {:e}, called through it {:e}",
+        f64::from_bits(heard[block][sample]),
+        f64::from_bits(want[block][sample]),
+    );
+}
+
+/// The block `lead` blocks before the sound of `script`.
+fn block_of_lead(script: SkipWrite, lead: usize) -> usize {
+    assert!(
+        script.silent > lead + 1,
+        "the silence is {} blocks, too short for a write {lead} before its end",
+        script.silent
+    );
+    script.resume_block() - lead
+}
+
+/// The node of `make` with its write done at the start of block `write` of `script`.
+fn written_at<F: Float, W: FnOnce() + 'static>(
+    make: &mut impl FnMut() -> (Instance<F>, W),
+    script: SkipWrite,
+    write: usize,
+) -> Instance<F> {
+    let (instance, store) = make();
+    instance.with_tweak_at((write * script.block) as u64, store)
+}
+
 /// A cell written while the node is skipped is heard from the first call after it: the output from
 /// that call on is within `bound` of the output of a node that was never skipped and had the same
 /// write at the same graph frame.
@@ -584,11 +718,16 @@ fn assert_heard(written: &[Vec<u64>], unwritten: &[Vec<u64>], bound: f64) {
 /// after the write to finish its ramps. A node whose clearing differs from running the silence gives
 /// a `bound` that covers what is left of its ring, and 0 otherwise.
 ///
+/// With a [`waking`](SkipWrite::waking) script the node is instead called in the write's block, the
+/// write lands 1, 2, 3 and 100 blocks before the sound, and the output is compared from the write's
+/// block on: the node moves on by the frames it was skipped for before it reads the cell, so a ramp
+/// the write starts is where a node called all along has it.
+///
 /// # Panics
 ///
-/// When the node is not skipped from the block of the write to the sound, when the write changes
-/// nothing a listener could hear, or when a sample after the silence is further than `bound` from the
-/// reference.
+/// When the node is not skipped up to the write, is not called in the write's block where the script
+/// is waking and is called before the sound where it is not, when the write changes nothing a
+/// listener could hear, or when a sample is further than `bound` from the reference.
 pub fn write_while_skipped_is_heard<F: Float, W: FnOnce() + 'static>(
     mut make: impl FnMut() -> (Instance<F>, W),
     shape: Shape,
@@ -596,6 +735,34 @@ pub fn write_while_skipped_is_heard<F: Float, W: FnOnce() + 'static>(
     script: SkipWrite,
     bound: f64,
 ) {
+    if script.wakes {
+        for lead in WAKING_LEADS {
+            let what = format!("a write {lead} blocks before the sound");
+            let write = block_of_lead(script, lead);
+            let (heard, _) = woken_from(
+                written_at(&mut make, script, write),
+                config,
+                shape,
+                script,
+                write,
+                &what,
+            );
+            let called = called_from(
+                written_at(&mut make, script, write),
+                config,
+                shape,
+                script,
+                write,
+            );
+            assert_heard(
+                &called,
+                &called_from(make().0, config, shape, script, write),
+                bound,
+            );
+            assert_as_called(&heard, &called, bound, &what);
+        }
+        return;
+    }
     let heard = resumed_after_skip(written(&mut make, script), config, shape, script);
     let run = |instance| {
         let mut blocks = bits_of(instance, config, shape, &script.steps(), Pass::UNFLAGGED).0;
@@ -612,10 +779,116 @@ pub fn write_while_skipped_is_heard<F: Float, W: FnOnce() + 'static>(
     );
 }
 
+/// The write of one cell of a node, for [`every_cell_wakes`].
+pub struct CellWrite {
+    name: &'static str,
+    write: Box<dyn FnOnce()>,
+    sounds: bool,
+}
+
+impl fmt::Debug for CellWrite {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CellWrite")
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
+
+impl CellWrite {
+    /// The write of the cell `name`, which stores a value other than the one it holds.
+    #[must_use]
+    pub fn new(name: &'static str, write: impl FnOnce() + 'static) -> Self {
+        Self {
+            name,
+            write: Box::new(write),
+            sounds: false,
+        }
+    }
+
+    /// The write starts a node sounding over silent inputs (a source's amplitude raised from zero),
+    /// so it is not asked to be skipped again.
+    #[must_use]
+    pub fn that_sounds(mut self) -> Self {
+        self.sounds = true;
+        self
+    }
+}
+
+/// Every cell of a node wakes it: a write to each one, alone, while the node is skipped, has the
+/// node called in the write's block, giving the output of a node called all along within `bound`.
+///
+/// `make` gives a fresh node and a write for every cell, in the same order each time: one for each
+/// control input the declaration has (`shape.controls`) and one for each of the `settings`, the
+/// cells with no control input. A test builds the list by destructuring the node's controls with no
+/// `..`, so that a new cell is a compile error until it has a write, and the count here fails a
+/// node whose declaration has a control input the list does not cover.
+///
+/// Each write is made 1 and 2 blocks before the sound of `script`, and again 200 blocks before it,
+/// after which the node has to be skipped once more before the sound, unless the write
+/// [`sounds`](CellWrite::that_sounds): a node that keeps waking for a value it has read, or never
+/// reads it, is never skipped again.
+///
+/// # Panics
+///
+/// When the script is not [`waking`](SkipWrite::waking), the list is not of
+/// `shape.controls + settings` writes, the node is not skipped up to a write, a write does not wake
+/// it, it is not skipped again where it has to be, or a sample is further than `bound` from the
+/// node called all along.
+pub fn every_cell_wakes<F: Float>(
+    mut make: impl FnMut() -> (Instance<F>, Vec<CellWrite>),
+    shape: Shape,
+    settings: usize,
+    config: RenderConfig,
+    script: SkipWrite,
+    bound: f64,
+) {
+    assert!(script.wakes, "the script is not of a node a write wakes");
+    let cells = make().1.len();
+    assert_eq!(
+        cells,
+        shape.controls + settings,
+        "{cells} writes for a node of {} control inputs and {settings} settings",
+        shape.controls,
+    );
+    for cell in 0..cells {
+        // 2 blocks: a ramp of a few milliseconds the write starts is then unfinished when the sound
+        // comes, in a block the node was not woken in.
+        for lead in [1, 2, BLOCKS_TO_REST_AGAIN] {
+            let write = block_of_lead(script, lead);
+            let mut written = || {
+                let (instance, mut writes) = make();
+                let CellWrite {
+                    name,
+                    write: store,
+                    sounds,
+                } = writes.swap_remove(cell);
+                let at = (write * script.block) as u64;
+                (instance.with_tweak_at(at, store), name, sounds)
+            };
+            let (instance, name, sounds) = written();
+            let what = format!("cell `{name}` written {lead} blocks before the sound");
+            let (heard, skipped) = woken_from(instance, config, shape, script, write, &what);
+            if lead == BLOCKS_TO_REST_AGAIN && !sounds {
+                // The last block before the sound.
+                assert!(
+                    skipped[lead - 1],
+                    "{what}: the node is not skipped again before the sound"
+                );
+            }
+            let called = called_from(written().0, config, shape, script, write);
+            assert_as_called(&heard, &called, bound, &what);
+        }
+    }
+}
+
 /// As [`write_while_skipped_is_heard`], against a stated figure, for a write that a node called
 /// through the silence would take differently (a rate, which moves a phase for as long as it is in
-/// force): `figure(plane, frame)` is what the output plane `plane` (the planes of the outputs counted
-/// one after the other) holds at graph frame `frame` after the silence.
+/// force): `figure(write, plane, frame)` is what the output plane `plane` (the planes of the outputs
+/// counted one after the other) holds at graph frame `frame` after the silence, with the write at
+/// graph frame `write`.
+///
+/// With a [`waking`](SkipWrite::waking) script the write lands 1, 2, 3 and 100 blocks before the
+/// sound and the node is called in its block, as there.
 ///
 /// # Panics
 ///
@@ -625,29 +898,55 @@ pub fn write_while_skipped_gives<F: Float, W: FnOnce() + 'static>(
     shape: Shape,
     config: RenderConfig,
     script: SkipWrite,
-    mut figure: impl FnMut(usize, u64) -> f64,
+    mut figure: impl FnMut(u64, usize, u64) -> f64,
     bound: f64,
 ) {
+    let mut wanted = |heard: &[Vec<u64>], write: usize| -> Vec<Vec<u64>> {
+        let at = (write * script.block) as u64;
+        heard
+            .iter()
+            .enumerate()
+            .map(|(block, samples)| {
+                let first = ((script.resume_block() + block) * script.block) as u64;
+                (0..samples.len())
+                    .map(|i| {
+                        figure(at, i / script.block, first + (i % script.block) as u64).to_bits()
+                    })
+                    .collect()
+            })
+            .collect()
+    };
+    let mut check = |heard: Vec<Vec<u64>>, unwritten: &[Vec<u64>], write: usize| {
+        let want = wanted(&heard, write);
+        assert_heard(&want, unwritten, bound);
+        let (apart, block, sample) = furthest(&heard, &want);
+        assert!(
+            apart <= bound,
+            "block {block} after the silence, output sample {sample}: the node gives {:e}, the figure is {:e}",
+            f64::from_bits(heard[block][sample]),
+            f64::from_bits(want[block][sample]),
+        );
+    };
+    if script.wakes {
+        for lead in WAKING_LEADS {
+            let what = format!("a write {lead} blocks before the sound");
+            let write = block_of_lead(script, lead);
+            let (mut heard, _) = woken_from(
+                written_at(&mut make, script, write),
+                config,
+                shape,
+                script,
+                write,
+                &what,
+            );
+            let unwritten = called_from(make().0, config, shape, script, script.resume_block());
+            check(heard.split_off(lead), &unwritten, write);
+        }
+        return;
+    }
     let heard = resumed_after_skip(written(&mut make, script), config, shape, script);
     let unwritten = resumed_after_skip(make().0, config, shape, script);
-    let want: Vec<Vec<u64>> = heard
-        .iter()
-        .enumerate()
-        .map(|(block, samples)| {
-            let first = ((script.resume_block() + block) * script.block) as u64;
-            (0..samples.len())
-                .map(|i| figure(i / script.block, first + (i % script.block) as u64).to_bits())
-                .collect()
-        })
-        .collect();
-    assert_heard(&want, &unwritten, bound);
-    let (apart, block, sample) = furthest(&heard, &want);
-    assert!(
-        apart <= bound,
-        "block {block} after the silence, output sample {sample}: the node gives {:e}, the figure is {:e}",
-        f64::from_bits(heard[block][sample]),
-        f64::from_bits(want[block][sample]),
-    );
+    check(heard, &unwritten, script.write_block());
 }
 
 /// What [`idle_is_honest`] saw.

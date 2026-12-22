@@ -7,7 +7,7 @@ use tutti_buffers::{ChannelCount, ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_section::{Filter, FirstOrder};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::Control;
+use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
 use tutti_units::{Hz, SampleRate};
 
@@ -98,7 +98,7 @@ impl<F: Float> Node<F> for DcBlocker<F> {
         config: &RenderConfig,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let rate = config.sample_rate();
-        let mut ports = Declaration::new();
+        let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
         let corner = Control::declare(
             &mut ports,
@@ -115,7 +115,7 @@ impl<F: Float> Node<F> for DcBlocker<F> {
             out,
         );
         ports.set_latency(runner.latency());
-        Ok((ports, Box::new(runner)))
+        Ok(ports.finish_unwoken(runner))
     }
 }
 

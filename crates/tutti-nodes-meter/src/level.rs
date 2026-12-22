@@ -7,7 +7,7 @@ use tutti_buffers::{ChannelMap, Float, Planes};
 use tutti_dsp_dynamics::{Detector, MeanSquare, Measure, Peak, clamped_ballistics};
 use tutti_dsp_interpolation::Offset;
 use tutti_graph_node::{AudioInput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::{Aimed, Control, Grid};
+use tutti_nodes_control::{Aimed, Control, Grid, Ports};
 use tutti_param::Param;
 use tutti_rt_slot::SlotReceiver;
 use tutti_units::{Amplitude, Ballistics, Db, Frame, SampleRate, Seconds};
@@ -163,7 +163,7 @@ impl<F: Float> Node<F> for LevelMeter<F> {
         &mut self,
         config: &RenderConfig,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let mut ports = Declaration::new();
+        let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
         let time = Control::declare(
             &mut ports,
@@ -188,7 +188,7 @@ impl<F: Float> Node<F> for LevelMeter<F> {
             highest: vec![F::ZERO; width].into_boxed_slice(),
             writers,
         };
-        Ok((ports, Box::new(processor)))
+        Ok(ports.finish(processor))
     }
 }
 

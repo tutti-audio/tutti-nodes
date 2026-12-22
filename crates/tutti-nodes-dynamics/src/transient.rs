@@ -10,7 +10,7 @@ use tutti_dsp_interpolation::Offset;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Aimed, Control, Grid, run_range};
+use tutti_nodes_control::{Aimed, Control, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Db, Tail};
@@ -130,7 +130,7 @@ impl<F: Float> Node<F> for TransientShaper<F> {
         config: &RenderConfig,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let rate = config.sample_rate();
-        let mut ports = Declaration::new();
+        let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
         let amount = -RunnerControls::MAX_AMOUNT..=RunnerControls::MAX_AMOUNT;
         let attack = Control::declare(
@@ -160,7 +160,7 @@ impl<F: Float> Node<F> for TransientShaper<F> {
             sustain,
             out,
         };
-        Ok((ports, Box::new(processor)))
+        Ok(ports.finish_unwoken(processor))
     }
 }
 

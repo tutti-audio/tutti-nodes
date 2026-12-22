@@ -1,8 +1,11 @@
 //! A setting: a stepped cell a node reads on its grid, with no control input.
 
-use tutti_param::{Param, Stepped};
+use std::sync::Arc;
+use tutti_param::Stepped;
 
-/// A choice or a switch of a node: the cell an app writes, a [`Stepped`] value (a `bool`, an enum
+use crate::ports::Read;
+
+/// A choice or a switch of a node, made by [`Ports::setting`](crate::Ports::setting): the cell an app writes, a [`Stepped`] value (a `bool`, an enum
 /// with `#[derive(Stepped)]`), and no control input.
 ///
 /// A control input adds an offset to a value, and an offset to a choice means nothing, so a
@@ -13,11 +16,11 @@ use tutti_param::{Param, Stepped};
 /// [`value`](Self::value) at the first frame of its call, as it does the cells of its controls.
 ///
 /// ```
-/// use tutti_nodes_control::Setting;
+/// use tutti_nodes_control::Ports;
 /// use tutti_param::Param;
 ///
 /// let bypass = Param::new(false);
-/// let setting = Setting::new(bypass.clone());
+/// let setting = Ports::new().setting(bypass.clone());
 /// assert!(!setting.value());
 /// assert_eq!(setting.step(), 0.0);
 /// bypass.store(true);
@@ -26,13 +29,11 @@ use tutti_param::{Param, Stepped};
 /// ```
 #[derive(Clone, Debug)]
 pub struct Setting<S: Stepped> {
-    cell: Param<S>,
+    cell: Arc<Read<S>>,
 }
 
 impl<S: Stepped> Setting<S> {
-    /// The setting that reads `cell`.
-    #[must_use]
-    pub const fn new(cell: Param<S>) -> Self {
+    pub(crate) const fn new(cell: Arc<Read<S>>) -> Self {
         Self { cell }
     }
 

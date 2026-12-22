@@ -7,7 +7,7 @@ use tutti_dsp_modulator as dsp;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Aimed, Control, Grid, run_range};
+use tutti_nodes_control::{Aimed, Control, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Hz, Tail};
@@ -114,7 +114,7 @@ impl<F: Float> Node<F> for FrequencyShifter<F> {
         config: &RenderConfig,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let top = nyquist(config.sample_rate());
-        let mut ports = Declaration::new();
+        let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
         let shift = Control::declare(&mut ports, self.shift.clone(), Offset::Linear, -top..=top);
         let out = ports.audio_output(self.map);
@@ -130,7 +130,7 @@ impl<F: Float> Node<F> for FrequencyShifter<F> {
             shift,
             out,
         };
-        Ok((ports, Box::new(processor)))
+        Ok(ports.finish_unwoken(processor))
     }
 }
 

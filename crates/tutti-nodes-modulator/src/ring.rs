@@ -8,7 +8,7 @@ use tutti_dsp_modulator as dsp;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Aimed, Control, Grid, run_range};
+use tutti_nodes_control::{Aimed, Control, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Hz, SampleRate, Tail};
@@ -112,7 +112,7 @@ impl<F: Float> Node<F> for RingModulator<F> {
         config: &RenderConfig,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let rate: SampleRate = config.sample_rate();
-        let mut ports = Declaration::new();
+        let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
         let frequency = Control::declare(
             &mut ports,
@@ -132,7 +132,7 @@ impl<F: Float> Node<F> for RingModulator<F> {
             frequency,
             out,
         };
-        Ok((ports, Box::new(processor)))
+        Ok(ports.finish_unwoken(processor))
     }
 }
 

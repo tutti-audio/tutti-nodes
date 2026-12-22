@@ -307,3 +307,82 @@ fn the_frames_skipped_after_a_report_that_cleared_once_are_the_gap_between_calls
     assert!(call(&mut idle, true, &mut runner));
     assert_eq!(idle.skipped(Frame::new(320), BLOCK), Samples::ZERO);
 }
+
+#[test]
+fn a_call_is_the_first_until_skipped_has_counted_it() {
+    let mut idle = Idle::new(Tail::None);
+    assert!(idle.is_first());
+    let _ = idle.skipped(Frame::new(128), BLOCK);
+    assert!(!idle.is_first());
+}
+
+#[test]
+fn a_report_that_a_value_moved_ends_is_made_again_by_the_runners_word_and_never_clears() {
+    let mut idle = Idle::new(Tail::None);
+    let (mut cleared, at_rest) = (0, Cell::new(false));
+    let mut call =
+        |idle: &mut Idle| idle.rest_at(true, BLOCK, &mut cleared, |_| at_rest.get(), |n| *n += 1);
+    assert!(call(&mut idle), "the tail has run");
+    idle.moved();
+    assert!(!call(&mut idle), "the runner is not at rest");
+    assert!(!call(&mut idle), "though the tail ran long ago");
+    at_rest.set(true);
+    assert!(call(&mut idle));
+    at_rest.set(false);
+    assert!(call(&mut idle), "the report stands again");
+    assert_eq!(cleared, 1, "cleared by the first report only");
+}
+
+#[test]
+fn a_call_with_sound_after_a_value_moved_counts_the_tail_again() {
+    let mut idle = Idle::new(Tail::None);
+    let mut cleared = 0;
+    let mut call =
+        |idle: &mut Idle, quiet| idle.rest_at(quiet, BLOCK, &mut cleared, |_| false, |n| *n += 1);
+    assert!(call(&mut idle, true));
+    idle.moved();
+    assert!(!call(&mut idle, false));
+    assert!(call(&mut idle, true), "the tail reports, as at first");
+    assert_eq!(cleared, 2);
+}
+
+#[test]
+fn moved_says_nothing_where_no_report_stands() {
+    let mut idle = Idle::new(Tail::Finite(Samples::new(64)));
+    let mut cleared = 0;
+    idle.moved();
+    assert!(idle.rest_at(true, BLOCK, &mut cleared, |_| false, |n| *n += 1));
+    assert_eq!(cleared, 1);
+}
+
+#[test]
+fn a_ramp_awaited_keeps_the_call_from_clearing_and_the_frames_still_count() {
+    for at_rest in [false, true] {
+        let mut idle = Idle::new(Tail::Finite(Samples::new(64)));
+        let mut cleared = 0;
+        idle.await_ramp(true);
+        assert!(!idle.rest_at(true, BLOCK, &mut cleared, |_| at_rest, |n| *n += 1));
+        assert_eq!(cleared, 0, "at rest by its own word: {at_rest}");
+        // Said for one call only; the 64 frames counted under it cover the tail.
+        assert!(idle.rest_at(true, Samples::new(1), &mut cleared, |_| false, |n| *n += 1));
+        assert_eq!(cleared, 1);
+    }
+    let mut idle = Idle::new(Tail::None);
+    let mut cleared = 0;
+    idle.await_ramp(true);
+    assert!(!idle.rest(true, BLOCK, || cleared += 1));
+    assert!(idle.rest(true, BLOCK, || cleared += 1));
+    assert_eq!(cleared, 1);
+}
+
+#[test]
+fn a_ramp_awaited_after_a_value_moved_keeps_the_report_back() {
+    let mut idle = Idle::new(Tail::None);
+    let mut runner = 0;
+    let mut call = |idle: &mut Idle| idle.rest_at(true, BLOCK, &mut runner, |_| true, |n| *n += 1);
+    assert!(call(&mut idle));
+    idle.moved();
+    idle.await_ramp(true);
+    assert!(!call(&mut idle));
+    assert!(call(&mut idle));
+}

@@ -10,7 +10,7 @@ use tutti_dsp_delay_line::Comb as Dsp;
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_section::OnePole;
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::Control;
+use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
 use tutti_units::{Bipolar, Latency, Normalized, SampleRate, Samples, Tail};
 
@@ -132,7 +132,7 @@ impl<F: Float> Node<F> for Comb<F> {
         config: &RenderConfig,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let rate = config.sample_rate();
-        let mut ports = Declaration::new();
+        let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
         let gain = Control::declare(
             &mut ports,
@@ -157,7 +157,7 @@ impl<F: Float> Node<F> for Comb<F> {
         };
         let runner = Runner::new(aim, rate, self.map.channels(), signal, out);
         ports.set_latency(runner.latency());
-        Ok((ports, Box::new(runner)))
+        Ok(ports.finish_unwoken(runner))
     }
 }
 

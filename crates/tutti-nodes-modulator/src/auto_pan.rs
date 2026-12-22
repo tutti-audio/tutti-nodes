@@ -9,7 +9,7 @@ use tutti_dsp_oscillator::LfoWave;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Aimed, Control, Grid, run_range};
+use tutti_nodes_control::{Aimed, Control, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Bipolar, Hz, Samples, Tail};
@@ -118,7 +118,7 @@ impl<F: Float> Node<F> for AutoPan<F> {
         config: &RenderConfig,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let top = nyquist(config.sample_rate());
-        let mut ports = Declaration::new();
+        let mut ports = Ports::new();
         let signal = ports.audio_input(ChannelMap::STEREO);
         let rate = Control::declare(&mut ports, self.rate.clone(), Offset::Octaves, -top..=top);
         let depth = Control::declare(
@@ -145,7 +145,7 @@ impl<F: Float> Node<F> for AutoPan<F> {
             depth,
             out,
         };
-        Ok((ports, Box::new(processor)))
+        Ok(ports.finish_unwoken(processor))
     }
 }
 

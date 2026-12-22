@@ -70,6 +70,12 @@ pub(crate) enum Fault {
     ScalesByACellAndSkips,
     /// The same, but the first call after a report keeps the `g` of the call that reported.
     DropsAWriteMadeWhileSkipped,
+    /// `y = g x` as `ScalesByACellAndSkips`, and it wakes for a `g` it has not read.
+    ScalesByACellAndWakes,
+    /// The same, but the call it wakes for keeps the `g` it had.
+    WakesAndTakesTheWriteLate,
+    /// The same, but once woken it says it wakes in every block from then on.
+    KeepsWaking,
 }
 
 pub(crate) struct Probe {
@@ -90,6 +96,9 @@ struct ProbeProcessor<F> {
     /// The gain of the last call, and whether that call reported idle.
     gain: F,
     reported: bool,
+    /// The bits of the cell last read, and whether it has ever woken.
+    read: u64,
+    woken: bool,
 }
 
 impl<F: Float> Node<F> for Probe {
@@ -120,6 +129,8 @@ impl<F: Float> Node<F> for Probe {
             older: F::ZERO,
             gain: F::ZERO,
             reported: false,
+            read: self.cell.load(Ordering::Relaxed),
+            woken: false,
         };
         Ok((ports, Box::new(processor)))
     }
@@ -129,9 +140,11 @@ impl<F: Float> Processor<F> for ProbeProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let written = F::from_design(f64::from_bits(self.cell.load(Ordering::Relaxed)));
         let resumed = std::mem::take(&mut self.reported);
-        if !(resumed && self.fault == Fault::DropsAWriteMadeWhileSkipped) {
+        let late = resumed && self.fault == Fault::WakesAndTakesTheWriteLate;
+        if !(resumed && self.fault == Fault::DropsAWriteMadeWhileSkipped) && !late {
             self.gain = written;
         }
+        self.read = self.cell.load(Ordering::Relaxed);
         let (signal_silent, control_silent);
         {
             let (inputs, mut outputs) = io.audio();
@@ -182,9 +195,11 @@ impl<F: Float> Processor<F> for ProbeProcessor<F> {
                     Fault::AddsACell => {
                         input + F::from_design(f64::from_bits(self.cell.load(Ordering::Relaxed)))
                     }
-                    Fault::ScalesByACellAndSkips | Fault::DropsAWriteMadeWhileSkipped => {
-                        self.gain * input
-                    }
+                    Fault::ScalesByACellAndSkips
+                    | Fault::DropsAWriteMadeWhileSkipped
+                    | Fault::ScalesByACellAndWakes
+                    | Fault::WakesAndTakesTheWriteLate
+                    | Fault::KeepsWaking => self.gain * input,
                     Fault::KeepsItsSumWhileIdle => {
                         self.state += input;
                         self.state
@@ -209,7 +224,11 @@ impl<F: Float> Processor<F> for ProbeProcessor<F> {
         }
         if matches!(
             self.fault,
-            Fault::ScalesByACellAndSkips | Fault::DropsAWriteMadeWhileSkipped
+            Fault::ScalesByACellAndSkips
+                | Fault::DropsAWriteMadeWhileSkipped
+                | Fault::ScalesByACellAndWakes
+                | Fault::WakesAndTakesTheWriteLate
+                | Fault::KeepsWaking
         ) && signal_silent
         {
             self.reported = true;
@@ -224,6 +243,18 @@ impl<F: Float> Processor<F> for ProbeProcessor<F> {
         if reports && signal_silent {
             self.state = F::ZERO;
             io.report_idle();
+        }
+    }
+
+    fn wakes(&mut self) -> bool {
+        let written = self.cell.load(Ordering::Relaxed) != self.read;
+        match self.fault {
+            Fault::ScalesByACellAndWakes | Fault::WakesAndTakesTheWriteLate => written,
+            Fault::KeepsWaking => {
+                self.woken |= written;
+                self.woken
+            }
+            _ => false,
         }
     }
 }

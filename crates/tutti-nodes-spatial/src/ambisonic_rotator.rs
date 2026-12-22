@@ -10,7 +10,7 @@ use tutti_buffers::{
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_spatial::{AmbisonicFormatError, AmbisonicRotator as Dsp, Rotation};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::Control;
+use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
 use tutti_units::{ArcDegrees, Azimuth, Direction, Elevation, Samples};
 
@@ -142,7 +142,7 @@ impl<F: Float> Node<F> for AmbisonicRotator<F> {
         _config: &RenderConfig,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let map = ChannelMap::Ambisonic(self.format);
-        let mut ports = Declaration::new();
+        let mut ports = Ports::new();
         let signal = ports.audio_input(map);
         let azimuth =
             Control::declare(&mut ports, self.azimuth.clone(), Offset::Linear, bearings());
@@ -164,7 +164,7 @@ impl<F: Float> Node<F> for AmbisonicRotator<F> {
             elevation,
             roll,
         };
-        Ok((ports, Box::new(Steered::new::<F>(steer, signal, out))))
+        Ok(ports.finish_unwoken(Steered::new::<F>(steer, signal, out)))
     }
 }
 
