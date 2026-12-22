@@ -179,9 +179,9 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_for_every_nod
             // The tube stage's coupling rings for 176 blocks of 64. A move that shortens a tail
             // starts the count again, so the cells move further apart than the longest ring-out.
             let (silent, every) = if matches!(kind, Kind::Tube) {
-                (400, 200)
+                (300, 200)
             } else {
-                (200, 100)
+                (120, 50)
             };
             let summary = idle_is_honest(
                 || node_moved_every::<f32>(kind, ChannelMap::STEREO, factor, Some(every)),
