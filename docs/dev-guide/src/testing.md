@@ -21,7 +21,8 @@ chapter gives the rules a test follows and the commands that run each kind.
 
 `tutti-nodes-contract` holds the checks that every node passes. Each takes `make`, a closure that builds a fresh
 `Instance` of the node, the `Shape` of its audio inputs (how many are signals and how many are control inputs) and a
-`RenderConfig`; it panics with a message that names the rule.
+`RenderConfig`; it panics with a message that names the rule. A node under test has audio inputs, audio outputs and event
+inputs; the contract drives no event output and no in-place port.
 
 | Check | Rule | Reference |
 |---|---|---|
@@ -29,10 +30,11 @@ chapter gives the rules a test follows and the commands that run each kind.
 | `non_finite_input_does_not_latch` | A block of NaN, of +infinity and of -infinity on the signals, then on the control inputs, is followed by finite output. | N10 |
 | `impulse_arrives_at_latency` | An impulse at frame 37 first appears at 37 plus the declared latency. The node's response to an impulse must start at once, which a node with an attack of its own does not. | N12 |
 | `impulse_is_centred_on_latency` | The energy centroid of the response to an impulse at frame 37 is at 37 plus the declared latency, to within half a frame: for a symmetric (linear-phase) response, whose latency is its centre and which answers before it. | N12 |
-| `idle_is_honest` | The rig runs the script twice with an input of exact zeros marked silent (`silence_audio_input`): with `honour_idle` on it skips a block when the node reported idle and every input is silent, with it off it calls every block. The outputs are the same bits, and the summary says how many blocks were skipped, so a node that can idle asserts that some were. The run that calls every block is also read against the idle floor: the last frame of a call that reports and every frame after it while the inputs stay silent are within 1e-5 of the loudest output (and of 1.0), which catches a report that comes before the ring-out. The comparison is exact to the bit, and the nodes that rest away from the clear are compared with a node that is never skipped (`skipping_equals_running` of the dynamics tests), which the contract's pair of runs (both clear at the same call) cannot tell from one that cleared to the wrong gain. | N8 |
+| `idle_is_honest` | The rig runs the script twice with an input of exact zeros marked silent (`silence_audio_input`): with `honour_idle` on it skips a block when the node reported idle, every input is silent and no event arrives, with it off it calls every block. The outputs are the same bits, and the summary says how many blocks were skipped, so a node that can idle asserts that some were. The run that calls every block is also read against the idle floor: the last frame of a call that reports and every frame after it while the inputs stay silent and no event arrives are within 1e-5 of the loudest output (and of 1.0), which catches a report that comes before the ring-out. The comparison is exact to the bit, and the nodes that rest away from the clear are compared with a node that is never skipped (`skipping_equals_running` of the dynamics tests), which the contract's pair of runs (both clear at the same call) cannot tell from one that cleared to the wrong gain. | N8 |
 | `write_while_skipped_is_heard` | A node is rendered until it has reported idle, a cell is written while its calls are skipped, 1, 2, 3 and 100 blocks before the sound, and the node must be called in the write's block. Its output from there on is that of the same node called in every block with the same write at the same graph frame, within a stated bound. The check fails if the node was not skipped before the write (nothing would be tested) or if the write changes nothing (nothing would be compared). A source, whose stream stands by whether its amplitude input is marked silent, is compared with one whose silent inputs are marked (`with_marked_reference`). | N8 |
 | `write_while_skipped_gives` | As the check above, against a stated figure in place of the called node, for a write whose result has a closed form (a carrier's frequency: the old one up to the write's block, the new one from it on). The figure is given the frame of the write. | N8 |
 | `every_cell_wakes` | Each of a node's cells alone is written while it is skipped, 1, 2 and 200 blocks before the sound. It is called in the write's block, gives the bits of the node called in every block, and after the 200-block write is skipped again before the sound (unless the write itself makes it sound). The list of writes must be as long as the declaration has control inputs plus the settings the test states, and a test builds it by destructuring the node's controls with no `..`, so a new cell does not compile until it has a write. | N8 |
+| `event_while_skipped_is_heard` | A node is rendered until it has reported idle and an event is added at one of its event inputs, 1, 2, 3 and 100 blocks before the sound, at the first, a middle and the last frame of its block. Before the event's frame the output is bit for bit that of the node without the event; from the block on it is that of the same node called in every block, within a stated bound. The check fails if the node was not skipped before the event's block or if the event changes nothing. | N8 |
 | `silent_control_equals_cell` | A control input marked silent and the same zeros not marked give the same bits. | N3, N16 |
 | `output_does_not_depend_on_the_cut` | The same stream cut into blocks of 1, 7, 16, 17, 64 frames and the longest gives the same bits, with the control inputs silent (marked and not) and with noise on them. The cells do not move. | N15 |
 | `first_call_equals_silence_before` | A node first called at graph frame N gives the bits of the same node called from frame 0 with silence on every input up to N, over 16384 frames with the control inputs silent and with noise on them. The nodes that sweep or count frames, and the spatial nodes that have cells, run it at N = 3 and N = 1003; a generator, whose phase or stream starts when it is added, does not and its tests say so. | N35 |
@@ -47,7 +49,16 @@ A node's `Instance` can carry a `tweak`, called with the block's index before ea
 checks then also cover a cell that moves, in blocks where the control inputs are silent and where they are not;
 `output_does_not_depend_on_the_cut` does not call it, because a cell written between blocks moves the stream at a block, and
 where the blocks end is the cut. A `with_tweak_at(frame, ..)` writes at a frame instead: the rig splits the block `frame` falls
-inside, so the write lands at that frame whatever the blocks are, and the check of the cut calls it. A `Step` names what each of
+inside, so the write lands at that frame whatever the blocks are, and the check of the cut calls it. The events of the event inputs belong to the `Instance` (`with_events(port, events)`, a list of `Timed<Ump>` whose offsets
+count frames from the first block of the script). A check builds scripts of its own, with its own block lengths, so the events
+are stated by frame and each call gets the ones that fall inside it, at their offsets within the call, in the rig's event
+slots (`NodeRig::event_input_mut`), as the renderer gives them; the rig never skips a call that holds an event. The checks of
+written samples, idle honesty, the cut, the first call and allocation refuse a case that gives an event input no event in the
+frames they play. The check of the cut plays 600 frames. The first call check gives neither side an event before the frame of
+the first call, where every input is silent. `SkipWrite::resume_frame` is where the sound after the silence starts, for a case
+whose node needs an event to sound again.
+
+A `Step` names what each of
 up to `MAX_SIGNALS` signal inputs and `MAX_CONTROLS` control inputs reads, and a `Source` may differ by channel
 (`Source::Levels`, `Source::ImpulseOn`).
 
@@ -57,7 +68,9 @@ exact rest after an impulse under flush-to-zero, the figure a test of a node who
 about its node, and takes these from the contract.
 
 The contract crate tests itself: each check has a test that a node built to break its rule fails it (`tests/checks`), and
-the allocation check has a test that a clean node passes under the allocator (`tests/alloc`).
+the allocation check has a test that a clean node passes under the allocator (`tests/alloc`). The checks of a node with an
+event input are tested with a gate that a note opens (`tests/checks/gate.rs`); the allocation gate aborts the process, so
+the test of a node that allocates for an event runs the check in a child of the test binary and reads how it ended.
 
 ## Commands
 

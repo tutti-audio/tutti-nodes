@@ -205,6 +205,23 @@ shall therefore clear its recursive state in the call that reports, so that a sk
 exact `+0.0` (`tutti_nodes_idle::Idle`: `rest` takes the clearing as an argument, so a report never leaves a state behind).
 The contract checks the honesty with the rig's `honour_idle` on and off. A source reports idle only where N45 says.
 
+**Events.** An event at an event input shall act from its frame on and never before it, the same whether the node was skipped
+or called up to its block: the renderer calls a node in any block that holds an event, and gives the events at their offsets
+within the block. A node with an event input shall pass the checks with events in the stream, and shall not report idle while
+what an event started is still to be heard.
+
+*Test* (`tutti-nodes-contract`): `event_while_skipped_is_heard`; `an_honest_gate_passes_every_check_at_f32`;
+`an_honest_gate_passes_every_check_at_f64`; `an_honest_gate_agrees_across_the_widths`;
+`an_honest_gate_sleeps_between_its_notes_and_is_woken_by_the_next`; `an_honest_gate_passes_the_skipped_writes`;
+`a_gate_that_opens_before_the_frame_of_its_note_is_caught_at_the_wake`;
+`a_gate_that_ignores_the_frame_of_its_note_is_caught_by_the_cut`; `a_gate_that_drops_the_note_that_woke_it_is_caught`;
+`a_note_that_is_not_heard_is_refused`; `a_gate_that_stays_idle_after_a_note_on_is_caught`;
+`a_gate_that_stops_writing_at_an_event_is_caught`; `a_gate_that_counts_the_frames_it_was_called_for_is_caught`;
+`a_gate_that_does_not_wake_for_its_level_is_caught`; `a_case_whose_events_miss_the_cut_check_is_refused`;
+`a_case_whose_events_miss_the_written_samples_check_is_refused`;
+`a_case_whose_events_miss_the_first_call_check_is_refused`; `a_case_whose_events_miss_the_idle_script_is_refused`;
+`events_for_a_port_the_node_has_not_are_refused`.
+
 A node that has reported idle shall stay idle through the silent calls that follow, unless a value it applied in one of them
 leaves silence something to do. A tail asked again after a cell moved could be longer than the silence counted so far, and a
 node that then rang again in the call that is not skipped would differ from the skipped one. `Idle` holds the rule for every
@@ -330,6 +347,7 @@ no offset (N4).
 <a id="n11"></a>**N11.** `process` shall not allocate or free: a node builds every buffer in `prepare`.
 
 *Test* (`tutti-nodes-contract`): `process_does_not_allocate`; `a_node_that_allocates_nothing_in_process_passes_at_f32_and_f64`;
+`a_node_that_reads_its_events_without_allocating_passes`; `a_node_that_allocates_for_an_event_aborts_the_check`;
 (`tutti-nodes-filter`): `every_response_passes_the_checks_at_f32_mono`; (`tutti-nodes-oscillator`): `every_wave_passes_the_checks_at_f64`; (`tutti-nodes-gain`): `the_crossfade_passes_the_checks_at_f32_mono`; (`tutti-nodes-delay`): `the_delay_passes_the_checks_at_f32_mono`; `the_swept_delay_passes_the_checks_at_f32_mono`; `the_vibrato_passes_the_checks_at_f32_mono`; `the_phaser_passes_the_checks_at_f32_mono`; (`tutti-nodes-modulator`): `the_tremolo_passes_the_checks_at_f32_mono`; `the_auto_pan_passes_the_checks_at_f32`; `the_ring_modulator_passes_the_checks_at_f32_mono`; `the_frequency_shifter_passes_the_checks_at_f32_mono`.
 
 ## 1.4 Latency and width

@@ -2,6 +2,8 @@
 //! breaks none: a check that cannot fail checks nothing.
 
 mod catches;
+mod events;
+mod gate;
 mod passes;
 mod probe;
 mod rest;

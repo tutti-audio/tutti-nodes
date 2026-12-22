@@ -2,13 +2,19 @@
 
 use std::fmt;
 use tutti_buffers::{Float, PlanesMut};
-use tutti_graph_node::{AudioInput, AudioOutput, Declaration, Node};
+use tutti_events::Timed;
+use tutti_graph_node::{AudioInput, AudioOutput, Declaration, EventInput, Node};
+use tutti_ump::Ump;
+use tutti_units::Samples;
 
 /// A node under test, with the hook that moves its controls between blocks.
 pub struct Instance<F: Float> {
     pub(crate) node: Box<dyn Node<F>>,
     pub(crate) tweak: Box<dyn FnMut(usize)>,
     pub(crate) tweaks_at: Vec<(u64, Option<Box<dyn FnOnce()>>)>,
+    /// The events of each event input, by the position of the port, each list sorted by the frame
+    /// of the script its offset counts.
+    pub(crate) events: Vec<Vec<Timed<Ump>>>,
 }
 
 impl<F: Float> fmt::Debug for Instance<F> {
@@ -24,6 +30,64 @@ impl<F: Float> Instance<F> {
             node: Box::new(node),
             tweak: Box::new(|_| {}),
             tweaks_at: Vec::new(),
+            events: Vec::new(),
+        }
+    }
+
+    /// Gives the event input at `port` (the position among the node's event inputs, in the order it
+    /// declares them) these events. The offset of each counts frames from the first block of the
+    /// script, not from the start of a block: a check cuts the stream into blocks of its own, and
+    /// every call gets the events that fall inside it, each at its offset within the call, as the
+    /// renderer gives them. Events at one frame keep the order they are given in, those of an
+    /// earlier call of this method first.
+    ///
+    /// The rig has room for one event per frame of the largest block in each call, and a check panics
+    /// past it.
+    #[must_use]
+    pub fn with_events(
+        mut self,
+        port: usize,
+        events: impl IntoIterator<Item = Timed<Ump>>,
+    ) -> Self {
+        if self.events.len() <= port {
+            self.events.resize_with(port + 1, Vec::new);
+        }
+        self.events[port].extend(events);
+        self.events[port].sort_by_key(|event| event.offset);
+        self
+    }
+
+    /// The events of `port` in the frames `start..end` of the script, their offsets counted from
+    /// `start`.
+    pub(crate) fn events_in(
+        &self,
+        port: usize,
+        start: u64,
+        end: u64,
+    ) -> impl Iterator<Item = Timed<Ump>> + '_ {
+        self.events
+            .get(port)
+            .into_iter()
+            .flatten()
+            .filter(move |event| (start..end).contains(&frame_of(event)))
+            .map(move |event| Timed {
+                offset: Samples::new((frame_of(event) - start) as usize),
+                value: event.value,
+            })
+    }
+
+    /// Whether any event input is given an event in the frames `start..end` of the script.
+    pub(crate) fn has_events_in(events: &[Vec<Timed<Ump>>], start: u64, end: u64) -> bool {
+        events
+            .iter()
+            .flatten()
+            .any(|event| (start..end).contains(&frame_of(event)))
+    }
+
+    /// Drops the events before `frame` of the script.
+    pub(crate) fn drop_events_before(&mut self, frame: u64) {
+        for events in &mut self.events {
+            events.retain(|event| frame_of(event) >= frame);
         }
     }
 
@@ -66,6 +130,11 @@ impl<F: Float> Instance<F> {
             }
         }
     }
+}
+
+/// The frame of the script an event given to an [`Instance`] is at.
+fn frame_of(event: &Timed<Ump>) -> u64 {
+    event.offset.get() as u64
 }
 
 /// The audio inputs of a node: `signals` ports of any width, then `controls` mono control inputs.
@@ -212,6 +281,7 @@ pub(crate) struct Wiring {
     pub(crate) signals: Vec<AudioInput>,
     pub(crate) controls: Vec<AudioInput>,
     pub(crate) outputs: Vec<AudioOutput>,
+    pub(crate) events: Vec<EventInput>,
 }
 
 impl Wiring {
@@ -220,10 +290,9 @@ impl Wiring {
     pub(crate) fn from_declaration(declaration: &Declaration, shape: Shape) -> Self {
         assert!(
             declaration.audio_in_places().is_empty()
-                && declaration.event_inputs().is_empty()
                 && declaration.event_outputs().is_empty()
                 && declaration.event_in_places().is_empty(),
-            "the contract drives audio inputs and outputs only",
+            "the contract drives audio inputs, audio outputs and event inputs only",
         );
         let inputs: Vec<_> = declaration.audio_inputs().iter().collect();
         assert_eq!(
@@ -255,6 +324,11 @@ impl Wiring {
             controls: controls.iter().map(|&(port, _)| port).collect(),
             outputs: declaration
                 .audio_outputs()
+                .iter()
+                .map(|(port, _)| port)
+                .collect(),
+            events: declaration
+                .event_inputs()
                 .iter()
                 .map(|(port, _)| port)
                 .collect(),

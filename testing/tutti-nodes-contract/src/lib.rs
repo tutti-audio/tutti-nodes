@@ -6,8 +6,13 @@
 //! an input of exact zeros is marked silent with `silence_audio_input` where a check presents it as
 //! the renderer does an unwired one, and a node is skipped while idle with `honour_idle`.
 //!
-//! A node under test has audio inputs and audio outputs only: no in-place port and no event port.
-//! Its audio inputs are `signals` ports of any width followed by `controls` mono control inputs.
+//! A node under test has audio inputs, audio outputs and event inputs: no in-place port and no event
+//! output. Its audio inputs are `signals` ports of any width followed by `controls` mono control
+//! inputs. The events of its event inputs are part of the [`Instance`]
+//! ([`with_events`](Instance::with_events)), at frames of the script, and every check gives them to
+//! the node as the renderer does: each call gets the events that fall inside it, and a call with an
+//! event is never skipped. A check whose verdict rests on the events refuses a case that gives an
+//! event input none.
 //!
 //! | Check | Rule |
 //! |---|---|
@@ -18,6 +23,7 @@
 //! | [`idle_is_honest`] | honouring or dropping the idle reports gives the same bits, and a report comes after the ring-out |
 //! | [`write_while_skipped_is_heard`] | a cell written while the node is skipped is heard from the first call after it |
 //! | [`every_cell_wakes`] | a write to any one cell wakes a skipped node, which plays as one called all along |
+//! | [`event_while_skipped_is_heard`] | an event wakes a skipped node, acts from its frame on, and the node plays as one called all along |
 //! | [`silent_control_equals_cell`] | a silent control input moves nothing |
 //! | [`output_does_not_depend_on_the_cut`] | the same stream gives the same bits in blocks of any length |
 //! | [`first_call_equals_silence_before`] | a node first called mid-stream plays as one called from frame 0 through silence |
@@ -33,9 +39,9 @@ mod measure;
 mod script;
 
 pub use check::{
-    CellWrite, IdleSummary, Rendered, SkipWrite, every_cell_wakes, f32_agrees_with_f64,
-    first_call_equals_silence_before, idle_is_honest, impulse_arrives_at_latency,
-    impulse_is_centred_on_latency, non_finite_input_does_not_latch,
+    CellWrite, IdleSummary, Rendered, SkipWrite, event_while_skipped_is_heard, every_cell_wakes,
+    f32_agrees_with_f64, first_call_equals_silence_before, idle_is_honest,
+    impulse_arrives_at_latency, impulse_is_centred_on_latency, non_finite_input_does_not_latch,
     output_does_not_depend_on_the_cut, process_does_not_allocate, render, render_honouring_idle,
     silent_control_equals_cell, write_while_skipped_gives, write_while_skipped_is_heard,
     writes_every_output_sample,

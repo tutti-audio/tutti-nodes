@@ -484,3 +484,12 @@ The owner approved four changes to how nodes publish and take values. Each is re
   of a path for each channel is one convolver for each.
 - **The convolution reverb has a dry level.** The other reverbs output the wet signal alone (N64); this one can blend the dry
   signal in itself, starting silent. Its dry signal is not delayed, so it takes no response with a latency.
+
+## 2026-12-23: the contract drives event inputs
+
+- **Events are stated by frame of the script, on the `Instance`.** A list for each block would be tied to one cut, and the
+  checks build scripts of their own. `Shape` and `Step` are unchanged, so a case of an audio node is as it was.
+- **An event is not a write.** `event_while_skipped_is_heard` adds the event itself, at several frames of the block, and also
+  compares the node with and without it up to the event's frame: a node that applies an event at the start of its block does so
+  skipped and called alike, so the comparison of those two alone would pass it.
+- **A case that feeds no event is refused** by the checks whose verdict rests on the events, since they would compare nothing.

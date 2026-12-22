@@ -14,6 +14,9 @@ workspace = true
 [dependencies]
 tutti-units.workspace = true
 tutti-buffers.workspace = true
+# `Timed` and `Ump`, the events a case gives to a node's event inputs.
+tutti-events.workspace = true
+tutti-ump.workspace = true
 # `NodeRig`, which runs a node the way the renderer does.
 tutti-graph-node = { workspace = true, features = ["testing"] }
 # The renderer runs every node under it, so a check does too.

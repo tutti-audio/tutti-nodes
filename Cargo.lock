@@ -1068,7 +1068,9 @@ dependencies = [
  "assert_no_alloc",
  "flush-denormals",
  "tutti-buffers",
+ "tutti-events",
  "tutti-graph-node",
+ "tutti-ump",
  "tutti-units",
 ]
 
