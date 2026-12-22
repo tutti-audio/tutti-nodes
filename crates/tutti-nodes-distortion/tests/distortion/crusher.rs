@@ -67,7 +67,7 @@ fn a_value_is_rounded_to_the_nearest_level_and_a_tie_goes_to_the_even_one() {
 }
 
 #[test]
-fn each_captured_value_is_held_for_the_hold_rounded_to_a_whole_number_of_frames() {
+fn each_captured_value_lasts_for_the_hold_rounded_to_a_whole_number_of_frames() {
     // A sine of 23 frames a cycle at 8 bits, repeated for 4 frames: frame n reads input frame
     // 4 floor(n / 4); a hold of 2.5 is 2 frames (ties to even) and of 2.6 is 3.
     for (hold, frames) in [(4.0, 4usize), (2.5, 2), (2.6, 3)] {

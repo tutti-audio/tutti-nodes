@@ -122,7 +122,7 @@ fn a_node_whose_f32_output_strays_from_its_f64_output_is_caught() {
 
 #[test]
 #[should_panic(expected = "the tail is too short")]
-fn a_report_before_the_ring_out_is_caught_though_both_runs_clear_at_the_same_call() {
+fn a_report_before_the_ring_out_is_caught_though_both_passes_clear_at_the_same_call() {
     let step = |signal| Step::new(64, signal, Source::Silence);
     let script = [
         step(Source::Noise(0.5)),

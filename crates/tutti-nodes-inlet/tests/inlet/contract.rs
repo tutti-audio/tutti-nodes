@@ -1,7 +1,7 @@
 //! The checks every node passes, for the plain inlet and the following inlet at both widths.
 //!
 //! An inlet has no input, so the checks that feed one do not apply. The ring is filled with a
-//! sine before each run, enough for the longest script. The following inlet's ratio follows the
+//! sine before each script, enough for the longest script. The following inlet's ratio follows the
 //! ring's fill once per block, so its output depends on where the blocks are cut: it is not
 //! given `output_does_not_depend_on_the_cut`, and the plain inlet is.
 

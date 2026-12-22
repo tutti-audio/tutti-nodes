@@ -478,7 +478,7 @@ fn lifting_script(block: usize, silent: usize) -> Vec<Step> {
 }
 
 #[test]
-fn an_upward_band_that_lifts_silence_skips_to_the_bits_of_the_run_of_silence() {
+fn an_upward_band_that_lifts_silence_skips_to_the_bits_of_running_the_silence() {
     for block in [17, 61, BLOCK] {
         let script = lifting_script(block, 2_500);
         let skipped = skipping_equals_running(lifting::<f32>, OWN, &script);

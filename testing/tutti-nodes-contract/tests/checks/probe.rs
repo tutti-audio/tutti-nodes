@@ -48,7 +48,7 @@ pub(crate) enum Fault {
     /// which the renderer reads as zeros.
     MarksSilenceWithoutWriting,
     /// `y = 0.9 y + x`, which reports idle and clears `y` in the first silent block, long before
-    /// the ring is over: both runs of the idle check clear at the same call.
+    /// the ring is over: both passes of the idle check clear at the same call.
     ReportsBeforeTheRingOut,
     /// `y = 0.9 y + x`, which reports idle and clears `y` once `y` is under 1e-9.
     ReportsAfterTheRingOut,

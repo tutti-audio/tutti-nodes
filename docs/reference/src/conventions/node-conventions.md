@@ -293,7 +293,7 @@ follows a control moving during the ring-out). Honouring and dropping a report g
 as well, because the node clears its state in the call that reports; the floor is what catches it.
 
 *Test* (`tutti-nodes-contract`): `idle_is_honest`; `an_idle_report_over_a_kept_state_is_caught`;
-`a_report_before_the_ring_out_is_caught_though_both_runs_clear_at_the_same_call`;
+`a_report_before_the_ring_out_is_caught_though_both_passes_clear_at_the_same_call`;
 `a_node_that_reports_idle_once_its_ring_is_under_the_floor_is_honest_and_is_skipped`;
 (`tutti-nodes-idle`): `a_runner_at_rest_reports_without_clearing_and_a_runner_not_at_rest_does_not`; `a_block_with_sound_reports_nothing_even_for_a_runner_at_rest`;
 `a_report_at_rest_is_not_taken_back_by_a_runner_that_moved_after_it`; `a_ring_out_clears_the_runner_once_and_the_silent_calls_after_it_clear_nothing`;
@@ -698,7 +698,7 @@ silence. A crusher first called past frame 0 counts the frames before the call a
 `honouring_the_idle_reports_of_a_long_response_gives_the_same_bits_as_dropping_them`;
 `a_renderer_first_called_late_plays_as_one_called_from_the_start`; (`tutti-nodes-dynamics`):
 `a_driven_filter_skipped_over_the_silences_gives_the_bits_of_the_filter_run_through_them`;
-`an_upward_band_that_lifts_silence_skips_to_the_bits_of_the_run_of_silence`;
+`an_upward_band_that_lifts_silence_skips_to_the_bits_of_running_the_silence`;
 (`tutti-nodes-idle`): `the_frames_before_a_first_call_are_skipped_from_frame_0_and_the_call_is_resumed`;
 `a_first_call_at_frame_0_skipped_nothing_and_is_not_resumed`; (`tutti-nodes-delay`):
 `a_chorus_and_a_flanger_first_called_mid_stream_sweep_at_the_graphs_phase`;
@@ -724,7 +724,7 @@ silence. A crusher first called past frame 0 counts the frames before the call a
 `a_chaos_starts_its_orbit_when_it_is_added`; (`tutti-nodes-contract`): `a_node_that_counts_the_frames_it_was_called_for_is_caught`.
 
 A runner at rest is at rest exactly: the filter states of a ring end at 0 under flush-to-zero, so a skipped
-band that lifts silence gives the bits of the run of silence, which the contract's `idle_is_honest` compares to the bit, and the node's own check
+band that lifts silence gives the bits of running the silence, which the contract's `idle_is_honest` compares to the bit, and the node's own check
 (`skipping_equals_running`) compares with a node that is never skipped to the bit as well, with no bound. The leveller that cut a programme comes to rest in `f32`
 (about 3.2 s at 48 kHz) as in `f64`.
 
@@ -748,7 +748,7 @@ cleared. A reverb that never fades (frozen, `Tail::Unbounded`) does not count th
 `an_upward_compressor_that_lifts_silence_gives_the_bits_of_one_that_runs_the_silence`;
 `an_upward_compressor_that_leaves_silence_alone_is_skipped`;
 `an_upward_band_that_lifts_silence_is_skipped_once_its_detector_has_fallen_to_rest`;
-`an_upward_band_that_lifts_silence_skips_to_the_bits_of_the_run_of_silence`;
+`an_upward_band_that_lifts_silence_skips_to_the_bits_of_running_the_silence`;
 `an_upward_band_that_lifts_silence_passes_the_contracts_honest_idle_to_the_bit`;
 `an_upward_band_that_leaves_silence_alone_is_skipped`; `a_gate_at_the_level_of_silence_is_skipped_once_it_is_open`;
 `a_gate_that_rests_open_gives_the_bits_of_one_that_runs_the_silence`;
@@ -1048,7 +1048,7 @@ reads, in samples that are atomic words. A graph with a loop shall render the sa
 count the frames of the block as lost (`Losses::lost` of a cumulative `SharedCounter<Losses>`, which the two halves add to) and go on without waiting: the return writes silence and the send writes nothing. A pair called in step
 loses nothing, a non-finite sample is passed on once and kept nowhere, and neither half allocates.
 
-*Test* (`tutti-nodes-feedback`): `a_pair_called_in_step_for_a_long_run_loses_nothing`;
+*Test* (`tutti-nodes-feedback`): `a_pair_called_in_step_over_many_blocks_loses_nothing`;
 `a_return_called_more_often_than_its_send_plays_silence_and_counts_the_frames`;
 `a_send_called_more_often_than_its_return_skips_the_write_and_counts_the_frames`;
 `halves_called_for_different_block_lengths_count_the_frames`;
@@ -1276,7 +1276,7 @@ for any depth of modulation and any length of skip. Freeverb moves its chunk cou
 `a_pre_delay_that_glided_away_while_skipped_adds_nothing_to_the_next_tail`;
 `a_cell_written_before_a_first_call_past_frame_0_is_taken_at_once`;
 `every_cell_of_the_plate_wakes_it`; `every_cell_of_the_fdn_wakes_it`; `every_cell_of_freeverb_wakes_it`; `every_cell_of_the_spring_wakes_it`;
-`a_plate_reports_idle_when_the_dsps_tail_to_the_floor_has_run`; `a_skip_that_is_not_a_whole_number_of_chunks_gives_the_bits_of_the_run_of_silence`;
+`a_plate_reports_idle_when_the_dsps_tail_to_the_floor_has_run`; `a_skip_that_is_not_a_whole_number_of_chunks_gives_the_bits_of_running_the_silence`;
 `a_high_longer_than_the_mid_is_read_as_the_mid_and_the_network_still_moves`;
 `a_size_written_while_the_network_is_skipped_glides_from_the_block_that_wakes_it`;
 `a_decay_written_while_the_network_is_skipped_is_heard_in_full_from_the_first_call_after_it`;
@@ -1348,7 +1348,7 @@ converged nothing shall be lost. The integral shall stop where the clamped ratio
 resampler's own ratio is its inverse.
 
 *Test* (`tutti-nodes-inlet`): `the_fill_and_the_ratio_follow_the_critically_damped_response`;
-`the_peak_error_is_the_drift_over_e_times_the_bandwidth`; `the_ratio_is_held_to_the_band_and_does_not_wind_up`;
+`the_peak_error_is_the_drift_over_e_times_the_bandwidth`; `the_ratio_stays_inside_the_band_and_does_not_wind_up`;
 `a_long_block_does_not_destabilise_the_loop`; `the_bandwidth_is_range_checked`; `the_ratio_is_range_checked_to_1000_ppm`;
 `a_producer_50_ppm_fast_is_followed_and_nothing_is_lost`; `a_producer_50_ppm_slow_is_followed_and_nothing_is_lost`;
 `a_producer_800_ppm_fast_is_followed_and_nothing_is_lost`; `a_producer_800_ppm_slow_is_followed_and_nothing_is_lost`;

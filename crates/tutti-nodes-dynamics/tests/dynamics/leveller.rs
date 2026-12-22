@@ -336,7 +336,7 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
 fn a_cut_that_the_silence_keeps_gives_the_same_bits_when_the_leveller_is_skipped() {
     // The programme of the script is cut by 12 dB, and the cut is still there when the sound
     // returns, in the leveller that was skipped and in the one that ran the silence; the hop of the
-    // window falls where the run of silence puts it.
+    // window falls where running the silence puts it.
     fn leveller_instance<F: Float>() -> Instance<F> {
         let (node, _) = leveller::<F>(-23.0, 12.0, 12.0, -50.0);
         Instance::new(node)

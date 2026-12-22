@@ -116,7 +116,7 @@ fn the_peak_error_is_the_drift_over_e_times_the_bandwidth() {
 /// not the end of the band a sum grown to 0.9 by 2000 blocks would hold. A fill on target with
 /// nothing learned is exactly unity.
 #[test]
-fn the_ratio_is_held_to_the_band_and_does_not_wind_up() {
+fn the_ratio_stays_inside_the_band_and_does_not_wind_up() {
     let block = Samples::new(BLOCK);
     let w = natural_frequency(LoopBandwidth::DEFAULT.to_hz());
     let mut c = FillController::new(Samples::new(TARGET), RATE);

@@ -865,14 +865,14 @@ pub struct IdleSummary {
 /// every block.
 ///
 /// That agreement is blind to a tail that is too short: a node that reports while it still rings
-/// clears its state in the call that reports, so the call is the same in both runs and the calls
-/// after it are zeros in both. The run that calls every block is therefore also read against the
+/// clears its state in the call that reports, so the call is the same in both passes and the calls
+/// after it are zeros in both. The pass that calls every block is therefore also read against the
 /// idle floor (`Idle::FLOOR` of `tutti-nodes-idle`, -120 dB, with 20 dB of margin for a tail that follows a control moving during the ring-out, an amplitude of 1e-5): the last frame of a call that reports idle, and every frame
 /// of the calls after it while every input stays silent, must be within the floor of the loudest
 /// output so far (and of a full-scale 1.0). A node that reports before its output has died away
 /// ends the call that reports above it.
 ///
-/// The summary says how many calls the honouring run skipped, so a test of a node that is meant to
+/// The summary says how many calls the honouring pass skipped, so a test of a node that is meant to
 /// report idle asserts it did.
 ///
 /// # Panics

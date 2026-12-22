@@ -10,7 +10,7 @@ use tutti_rt_metrics::{Counter, CounterWriter, counter};
 use tutti_rt_slot::SlotReceiver;
 use tutti_units::{Frame, Losses, Samples};
 
-/// The spans the ring of a tap holds at once: a span is a run of frames at consecutive output
+/// The spans the ring of a tap holds at once: a span is frames at consecutive output
 /// frames, and a new one starts after a loss or a jump of the output frame.
 ///
 /// A block that would start a span the ring has no room to note is lost whole and counted.
@@ -188,7 +188,7 @@ impl<F: Float> Processor<F> for Tap<F> {
     }
 }
 
-/// A run of frames read from an [`AudioTapReader`], at consecutive output frames.
+/// A stretch of frames read from an [`AudioTapReader`], at consecutive output frames.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Span {
     /// The output frame of the span's first frame.

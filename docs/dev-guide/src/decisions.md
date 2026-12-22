@@ -404,7 +404,7 @@ The owner approved four changes to how nodes publish and take values. Each is re
   where clearing each of them left a called filter and a skipped one at different places in the design interval.
 - **A write made during a skip is checked on every node with cells.** The contract renders a node until it reports idle,
   writes a cell while its calls are skipped and compares what follows with the same node called through the silence, or with a
-  stated figure where a skip is not a run (a carrier's frequency). It fails when the node was not skipped at the write or
+  stated figure where a skip does not run (a carrier's frequency). It fails when the node was not skipped at the write or
   when the write changes nothing, since a test that never skips proves nothing about a skip.
 
 ## 2026-12-22: the round that moved the dsp pin to acf50a0

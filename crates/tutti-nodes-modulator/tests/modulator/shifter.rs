@@ -210,7 +210,7 @@ fn noise_on_the_shift_input_moves_the_shift_frame_by_frame() {
             phase
         })
         .collect();
-    // The network has settled after 2000 frames.
+    // The network is steady after 2000 frames.
     let (mut sin, mut cos) = (0.0, 0.0);
     for (y, phase) in out.iter().zip(&phases).skip(2_000) {
         sin += y * phase.sin();

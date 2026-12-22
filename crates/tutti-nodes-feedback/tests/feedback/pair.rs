@@ -172,7 +172,7 @@ fn the_delay_is_not_latency() {
 }
 
 #[test]
-fn a_pair_called_in_step_for_a_long_run_loses_nothing() {
+fn a_pair_called_in_step_over_many_blocks_loses_nothing() {
     let mut rigs = Rigs::<f32>::new(ChannelMap::MONO, 64, 64);
     for (n, order) in [Order::SendFirst, Order::ReturnFirst]
         .into_iter()

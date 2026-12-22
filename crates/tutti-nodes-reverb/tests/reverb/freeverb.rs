@@ -665,10 +665,10 @@ fn a_frozen_freeverb_with_sound_in_it_is_never_idle() {
 }
 
 #[test]
-fn a_skip_that_is_not_a_whole_number_of_chunks_gives_the_bits_of_the_run_of_silence() {
+fn a_skip_that_is_not_a_whole_number_of_chunks_gives_the_bits_of_running_the_silence() {
     // Blocks of 17 frames put the skipped stretch off the reverb's chunks of 32 frames: the chunk
     // count moves on by the frames skipped (`Freeverb::advance`), and the first sound after it lands
-    // where the run of silence puts it. The sound returns with the control inputs moving, so that
+    // where running the silence puts it. The sound returns with the control inputs moving, so that
     // the ramps of the design run.
     let sound = |n| vec![Step::new(17, Source::Noise(0.5), Source::Silence); n];
     let silence = |n| vec![Step::new(17, Source::Silence, Source::Silence); n];

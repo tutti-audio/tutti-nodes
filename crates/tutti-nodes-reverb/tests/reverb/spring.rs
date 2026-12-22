@@ -481,9 +481,9 @@ fn a_decay_written_while_the_spring_is_skipped_is_heard_in_full_from_the_first_c
 }
 
 #[test]
-fn a_skip_that_is_not_a_whole_number_of_chunks_gives_the_bits_of_the_run_of_silence() {
+fn a_skip_that_is_not_a_whole_number_of_chunks_gives_the_bits_of_running_the_silence() {
     // Blocks of 17 frames put the skipped stretch off the spring's chunks of 32 frames: the chunk
-    // count moves on by the frames skipped, and the first sound after it lands where the run of
+    // count moves on by the frames skipped, and the first sound after it lands where running the
     // silence puts it.
     let sound = |n| vec![Step::new(17, Source::Noise(0.5), Source::Silence); n];
     let silence = |n| vec![Step::new(17, Source::Silence, Source::Silence); n];
@@ -575,7 +575,7 @@ fn a_spring_reports_idle_when_its_runner_is_at_rest_before_the_tail_has_run() {
 fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_when_the_runner_reports_before_its_tail()
  {
     // The reports come from the runner's exact rest, so the silent calls the node is skipped for
-    // are zeros in both runs, and the pre-delay written in the middle of the silence is taken from
+    // are zeros in both passes, and the pre-delay written in the middle of the silence is taken from
     // the first call after the skip.
     let sound = |n| vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); n];
     let silence = |n| vec![Step::new(BLOCK, Source::Silence, Source::Silence); n];
