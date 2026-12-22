@@ -83,12 +83,11 @@ feedback (`DelaySignals`), the ring modulator's frequency, the frequency shifter
 depth (`RingModulatorSignals`, `FrequencyShifterSignals`, `TremoloSignals`, `AutoPanSignals`), the swept delay's centre, depth, rate
 and feedback (`ModulatedDelaySignals`), the vibrato's centre, swing and rate (`VibratoSignals`) the envelope filter's attack
 and release (`EnvelopeFilterSignals`) and the dynamic equalizer's threshold, attack, release and range (`DynamicEqSignals`), these through `Control::modulation` (N2). The cells of such a runner are still aimed on the grid, and so are the control inputs it takes no
-signal for (the compressor's, the upward nodes', the expander's, the multiband's and the dynamic equalizer's ratios, the upward nodes' range and the
-multiband's splits). The state-variable filter's cutoff and
+signal for (the compressor's, the upward nodes', the expander's, the multiband's and the dynamic equalizer's ratios, the upward nodes' range). The state-variable filter's cutoff and
 resonance inputs go to the dsp's `ModulatedSvf` through `Control::modulation` too, which reads them every 8 frames
 (`ModulatedSvf::STRIDE`), at the frames of the graph's outputs that are a multiple of 8: a node over it shall move its count on,
 by `advance`, over every frame it was not called for, those before its first call among them. The envelope filter's base,
-depth and quality, the dynamic equalizer's centre and quality and the crossover's splits are read by their dsp runners at
+depth and quality, the dynamic equalizer's centre and quality and the crossover's and the multiband's splits are read by their dsp runners at
 every 8th frame the same way, and each runner is moved on by `advance` over every frame it was not called for.
 
 *Test* (`tutti-nodes-filter`): `a_cell_written_inside_a_stretch_is_ramped_to_from_the_next_grid_point`;
@@ -98,7 +97,10 @@ every 8th frame the same way, and each runner is moved on by `advance` over ever
 `a_filter_first_called_inside_the_graphs_stream_reads_its_inputs_at_the_graphs_multiples_of_8`;
 `a_split_input_acts_from_the_next_8th_frame`; `a_split_cell_written_on_the_grid_ramps_as_the_dsp_crossover_retargeted_there_does`;
 `driven_splits_give_the_same_bits_at_every_cut`; `a_driven_crossover_skipped_over_the_silences_is_honest_in_blocks_of_17_frames`;
-`a_crossover_first_called_late_plays_as_one_called_from_the_start`;
+`a_crossover_first_called_late_plays_as_one_called_from_the_start`; (`tutti-nodes-dynamics`): `a_split_input_acts_from_the_next_8th_frame`;
+`a_split_cell_written_on_the_grid_ramps_as_the_dsp_multiband_retargeted_there_does`;
+`honouring_the_reports_of_a_driven_multiband_in_blocks_of_17_frames_gives_the_same_bits`;
+`a_multiband_first_called_late_plays_as_one_called_from_the_start`;
 (`tutti-nodes-oscillator`): `the_frequency_input_is_read_at_every_frame_and_the_phase_integrates_it`; `an_amplitude_input_is_read_at_every_frame`;
 (`tutti-nodes-delay`): `a_time_input_moves_the_read_at_the_frame_it_moves`; `a_sine_on_the_time_input_moves_the_read_frame_by_frame`;
 (`tutti-nodes-dynamics`): `a_threshold_input_is_read_at_every_frame`; `a_makeup_input_acts_at_the_frame_it_moves`;

@@ -60,8 +60,6 @@ a node; each is a change to the crate named.
   not from frame 0 of the graph's outputs: they differ from those of a node that is never skipped unless that end is a multiple
   of 16. Honouring and dropping the reports give the same bits either way. `advance` cannot put it right, because it also moves
   the offsets' stride, which `reset` keeps.
-- **The multiband's splits have no signal.** `MultibandSignals` moves the bands' compressors alone, so a split's control input
-  is read on the grid and ramps as a written cell does.
 - **`Sos::svf` and `Series` take their section count as a const.** A cut filter of a chosen family and order, whose order is a
   value of the app, runs as `Series<_, 16>` (the sections of a Linkwitz-Riley filter of order 32), and the graphic equalizer
   as `Series<_, 31>`; a smaller design pads the series with the identity, which costs nothing past the sections it has.

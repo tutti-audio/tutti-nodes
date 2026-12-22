@@ -18,8 +18,8 @@ use tutti_nodes_idle::Idle;
 use tutti_param::{Param, Stepped};
 use tutti_units::{CompressionRatio, Db, Hz, Samples, Seconds, Tail};
 
-/// The frames between two reads of the cells and the control inputs of the splits and ratios, and
-/// between two solutions of a moving split.
+/// The frames between two reads of the cells and the control inputs of the ratios, and between two
+/// solutions of a moving split.
 const GRID: usize = 16;
 
 /// The values of a band: its five controls, then its bypass and its solo as steps.
@@ -91,15 +91,17 @@ pub struct MultibandControls {
 ///
 /// # Controls
 ///
-/// The threshold, the makeup and the times of a band take their control inputs at every frame
-/// (`MultibandSignals`), so an input at audio rate acts per frame. The cells, bypasses and solos, and
-/// the control inputs of the splits and ratios, are read at every frame that is a multiple of 16
-/// counted from frame 0 of the graph's outputs, so the output does not depend on where the blocks were
-/// cut; a moving split ramps its coefficients over 16 frames, a makeup cell over 5 ms, and a bypass or
-/// a solo over the dsp's gain ramp. The design is made again only when a value moved.
-/// A control input is never ramped: it is added to the control at every frame by the dsp runner,
-/// which keeps the sum in its own domain, not in the range of the cell. A frame that is not finite
-/// moves nothing.
+/// The splits and the threshold, makeup and times of a band take their control inputs through the dsp
+/// runner (`MultibandSignals`): the threshold, the makeup and the times at every frame, so an input
+/// at audio rate acts per frame, and the splits at every 8th frame counted from the frame the node was
+/// built at (frame 0 of the graph's outputs, for a node that was skipped or added late), so a split's
+/// input acts from the next of those. The cells, bypasses and solos, and the control inputs of the
+/// ratios, are read at every frame that is a multiple of 16 counted from frame 0 of the graph's
+/// outputs, so the output does not depend on where the blocks were cut; a moved split cell ramps its
+/// coefficients over 16 frames, a makeup cell over 5 ms, and a bypass or a solo over the dsp's gain
+/// ramp. The design is made again only when a value moved.
+/// A control input is never ramped: it is added to the control by the dsp runner, which keeps the sum
+/// in its own domain, not in the range of the cell. A frame that is not finite moves nothing.
 ///
 /// # Latency, tail and idle
 ///
@@ -107,8 +109,9 @@ pub struct MultibandControls {
 /// `Multiband::tail` to 120 dB down (the crossover's ring-out, read from the poles of its sections
 /// and followed far enough that the sum of the bands with their makeup is under that floor, then the
 /// bands' gains coming to rest; no figure while a split moves) the node reports idle and clears the
-/// crossover and the compressors in that call. The first call after a skip takes every control and
-/// setting to its cell's value at once.
+/// crossover and the compressors in that call. The first call after a skip moves the crossover on by
+/// the frames skipped (`Multiband::advance`) and takes every control and setting to its cell's value
+/// at once.
 ///
 /// # Example
 ///
@@ -416,8 +419,9 @@ impl<F: Float> MultibandProcessor<F> {
 
 impl<F: Float> Processor<F> for MultibandProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
-        let resumed = self.idle.resumed();
         let (first, frames) = (io.output_frame(), io.block_frames());
+        self.multiband.advance(self.idle.skipped(first, frames));
+        let resumed = self.idle.resumed();
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -440,7 +444,7 @@ impl<F: Float> Processor<F> for MultibandProcessor<F> {
                 if cell.on_grid {
                     let mut values = [0.0; VALUES];
                     for (value, control) in values.iter_mut().zip(&self.splits) {
-                        *value = control.at(&inputs, start);
+                        *value = control.value();
                     }
                     for (band, ports) in self.bands.iter().enumerate() {
                         let at = count + BAND * band;
@@ -452,15 +456,18 @@ impl<F: Float> Processor<F> for MultibandProcessor<F> {
                 }
                 let range = cell.range;
                 // A band the multiband was not built with is not read: the first band's signals
-                // stand in for it.
+                // stand in for it. A split it has not takes a signal of zeros, which is not read.
                 // A grid cell is at most `GRID` frames long.
                 let zeros = [F::ZERO; GRID];
-                let still = Modulation {
+                let mut splits = [Modulation {
                     law: Offset::Linear,
                     frames: &zeros[..],
-                };
+                }; MAX_SPLITS];
+                for (signal, split) in splits.iter_mut().zip(&self.splits) {
+                    *signal = split.modulation(&inputs, range.clone());
+                }
                 let signals = MultibandSignals {
-                    splits: [still; MAX_SPLITS],
+                    splits,
                     bands: core::array::from_fn(|band| {
                         let ports = self.bands.get(band).unwrap_or(&self.bands[0]);
                         ports.signals(&inputs, range.clone())

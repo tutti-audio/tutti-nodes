@@ -391,3 +391,19 @@ The owner approved four changes to how nodes publish and take values. Each is re
 - **The ratios, the upward range and the splits stay on the grid.** Their runners take no signal for them.
 - **The makeup cell ramps over the one length the runner is built with.** No node needs another, so none calls
   `retarget_clamped_in`.
+
+## 2026-12-22: the round that moved the dsp pin to 54d79cf
+
+- **The envelope filter, the dynamic equalizer, the crossover and the multiband take their control inputs in the runner.** The
+  envelope filter's base, depth and quality, the dynamic equalizer's centre and quality and the splits are read at every 8th
+  frame from the node's first; the attack and release of the envelope filter and the threshold, attack, release and range of
+  the equalizer at every frame. The equalizer's ratio stays on the grid. The cells are aimed on the grid as before, and each
+  runner is moved on by `advance` over every frame it was not called for, those before the first call among them.
+- **The envelope filter is cleared once when it reports.** Its `advance` is for a filter reset and not retargeted since, so
+  the node takes `Idle::rest_at`, which clears in the call that first reports and leaves the silent calls after it to run on,
+  where clearing each of them left a called filter and a skipped one at different places in the design interval. A reset
+  also sets that interval's position to 0, which the dsp does not put right (open points).
+- **A write made during a skip is checked on every node with cells.** The contract renders a node until it reports idle,
+  writes a cell while its calls are skipped and compares what follows with the same node called through the silence, or with a
+  stated figure where a skip is not a run (a carrier's frequency). It fails when the node was not skipped at the write or
+  when the write changes nothing, since a test that never skips proves nothing about a skip.

@@ -6,14 +6,17 @@ use crate::support::{
     idle_of, idle_script, input_is_the_moved_cell, near, played_unwired, widths_agree,
     zero_and_nan_inputs_move_nothing,
 };
-use tutti_buffers::{ChannelCount, ChannelMap, Float};
+use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, Planes, PlanesMut};
 use tutti_dsp_dynamics::{
-    CompressorCurve, DynamicsControls, GAIN_RAMP, Multiband as Dsp,
-    MultibandControls as DspControls,
+    CompressorCurve, DynamicsControls, DynamicsSignals, GAIN_RAMP, Multiband as Dsp,
+    MultibandControls as DspControls, MultibandSignals,
 };
+use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_dsp_recursive_design::CrossoverDesign;
 use tutti_graph_node::{Node, RenderConfig};
-use tutti_nodes_contract::{Instance, Shape, Source, Step, render_honouring_idle};
+use tutti_nodes_contract::{
+    Instance, Shape, Source, Step, first_call_equals_silence_before, render_honouring_idle,
+};
 use tutti_nodes_dynamics::{BandControls, Multiband, MultibandControls};
 use tutti_units::{Ballistics, CompressionRatio, Db, Hz, SampleRate, Samples, Seconds, Tail};
 
@@ -547,17 +550,127 @@ fn a_driven_multiband_is_the_same_bits_whatever_the_blocks_are_cut_at() {
 
 #[test]
 fn a_driven_multiband_is_skipped_once_it_has_rung_out_and_its_reports_are_honest() {
-    // The splits have no signal and ramp after a move, so their inputs stay silent here.
     fn bands_driven() -> Instance<f64> {
         Instance::new(low_band::<f64>(0.001).0)
     }
     let step = |signal| Step::new(BLOCK, signal, Source::Silence);
     let mut driven = step(Source::Noise(0.5));
-    for control in 2..17 {
+    for control in 0..17 {
         driven = driven.with_control(control, Source::Noise(0.3));
     }
     let quiet = blocks(2_500, step(Source::Silence));
     let loud = blocks(8, driven);
     let script = [&loud[..], &quiet, &loud, &quiet, &loud].concat();
     assert!(honest(bands_driven, THREE, &script) > 500);
+}
+
+#[test]
+fn a_split_input_acts_from_the_next_8th_frame() {
+    // A step at frame 1009 is read first at frame 1016, the next multiple of the dsp's stride of 8
+    // frames and no multiple of the grid's 16, and a pulse of one frame between two strides is never
+    // read.
+    let script = [Step::new(2_048, Source::Noise(0.5), Source::Silence)];
+    let from = |source| {
+        acts_from(
+            || Instance::new(three::<f64>().0),
+            THREE,
+            &script,
+            0,
+            source,
+        )
+    };
+    let at = from(Source::Step(1_009)).expect("the step is heard");
+    assert!((1_016..1_024).contains(&at), "the input acts from {at}");
+    assert_eq!(from(Source::Impulse(1_009)), None);
+}
+
+#[test]
+fn a_split_cell_written_on_the_grid_ramps_as_the_dsp_multiband_retargeted_there_does() {
+    let script = [Step::new(512, KILOHERTZ, Source::Silence); 4];
+    let (node, controls) = three::<f64>();
+    let cells = controls.clone();
+    let node = Instance::new(node).with_tweak_at(1_024, move || {
+        cells.splits[0].store(Hz::new(2_000.0));
+    });
+    let written = tutti_nodes_contract::played(node, THREE, &script);
+    let design =
+        |low| CrossoverDesign::clamped(Hz::new(low), &[Hz::new(10_000.0)], SampleRate::HZ_48000);
+    let settings = |low| {
+        let mut settings = DspControls::new(design(low));
+        for (band, cells) in settings.bands.iter_mut().zip(&controls.bands) {
+            let curve = CompressorCurve::clamped(
+                cells.threshold.load(),
+                Some(cells.ratio.load()),
+                Db::UNITY,
+            );
+            band.compressor = DynamicsControls::new(curve);
+            band.compressor.times =
+                Ballistics::new(cells.attack.load(), cells.release.load()).unwrap();
+            band.compressor.makeup = cells.makeup.load();
+        }
+        settings
+    };
+    let mut dsp = Dsp::<f64>::new(
+        ChannelCount::MONO,
+        design(100.0),
+        GAIN_RAMP.to_samples_ceil(SampleRate::HZ_48000),
+        Samples::new(16),
+    )
+    .unwrap();
+    dsp.retarget(&settings(100.0)).unwrap();
+    dsp.jump_to_target();
+    let input: Vec<f64> = (0..2_048).map(|n| KILOHERTZ.at(0, 0, n)).collect();
+    let mut output = vec![0.0; 2_048];
+    let zeros = vec![0.0; 2_048];
+    for (range, low) in [(0..1_024, 100.0), (1_024..2_048, 2_000.0)] {
+        dsp.retarget(&settings(low)).unwrap();
+        let still = Modulation {
+            law: Offset::Linear,
+            frames: &zeros[range.clone()],
+        };
+        let band = DynamicsSignals {
+            threshold: still,
+            makeup: still,
+            attack: still,
+            release: still,
+        };
+        let mut block = Block::new(
+            Planes::new(&input[range.clone()], ChannelCount::MONO).unwrap(),
+            PlanesMut::new(&mut output[range], ChannelCount::MONO).unwrap(),
+        )
+        .unwrap();
+        dsp.process(
+            MultibandSignals {
+                splits: [still; 5],
+                bands: [band; 6],
+            },
+            &mut block,
+        )
+        .unwrap();
+    }
+    assert_eq!(written, output);
+}
+
+#[test]
+fn honouring_the_reports_of_a_driven_multiband_in_blocks_of_17_frames_gives_the_same_bits() {
+    let mut script = vec![Step::new(17, Source::Noise(0.5), Source::Noise(0.3)); 40];
+    script.extend(vec![Step::new(17, Source::Silence, Source::Silence); 6_000]);
+    script.extend(vec![
+        Step::new(17, Source::Noise(0.5), Source::Noise(0.3));
+        40
+    ]);
+    let skipped = honest(|| Instance::new(low_band::<f32>(0.001).0), THREE, &script);
+    assert!(skipped > 100, "{skipped} blocks skipped");
+}
+
+#[test]
+fn a_multiband_first_called_late_plays_as_one_called_from_the_start() {
+    for first in [3, 1_003] {
+        first_call_equals_silence_before(
+            || Instance::new(three::<f32>().0),
+            THREE,
+            RenderConfig::default(),
+            first,
+        );
+    }
 }
