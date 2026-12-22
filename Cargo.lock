@@ -1368,6 +1368,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-nodes-synthesis"
+version = "0.1.0"
+dependencies = [
+ "assert_no_alloc",
+ "thiserror",
+ "tutti-buffers",
+ "tutti-dsp-fir",
+ "tutti-dsp-interpolation",
+ "tutti-dsp-synthesis",
+ "tutti-graph-node",
+ "tutti-nodes-contract",
+ "tutti-nodes-control",
+ "tutti-param",
+ "tutti-rt-metrics",
+ "tutti-units",
+]
+
+[[package]]
 name = "tutti-nodes-tap"
 version = "0.1.0"
 dependencies = [

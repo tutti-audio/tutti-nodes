@@ -12,6 +12,7 @@
 | 1 | `tutti-nodes-delay` | `-control`, `-idle` |
 | 1 | `tutti-nodes-envelope` | `-control`, `-idle` |
 | 1 | `tutti-nodes-resonator` | `-control`, `-idle` |
+| 1 | `tutti-nodes-synthesis` | `-control` |
 | 1 | `tutti-nodes-distortion` | `-control`, `-idle` |
 | 1 | `tutti-nodes-modulator` | `-control` |
 | 1 | `tutti-nodes-convolution` | `-control`, `-idle` |

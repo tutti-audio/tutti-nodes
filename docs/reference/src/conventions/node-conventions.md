@@ -1532,4 +1532,22 @@ report idle.
 `a_pick_combs_delayed_pulse_is_heard_before_it_reports_idle`; `a_clarinet_sounds_its_pitch_under_a_steady_breath_and_is_never_skipped`;
 `every_cell_of_the_modal_and_formant_resonators_wakes_them`; `every_cell_of_the_pick_comb_and_the_strings_wakes_them`.
 
+<a id="n85"></a>**N85.** A synthesis node (`Fm`, `Additive`, `Vosim`, `Fof`, `Grains`) has controls and no signal input, and shall never report
+idle: it has no amplitude that rests it in every case, and a voice is shaped by an envelope through a `Vca`. It shall take its cells
+at its first call, wherever that falls on the grid, with no ramp, and its streams count from that call. Its cells shall be read on
+the grid, and the inputs its dsp takes per frame (the FM frequency and index, the VOSIM fundamental and amplitude, the FOF
+fundamental and amplitude) at every frame. An FM voice shall declare the delay of its down-sampling filter, rounded up, as its
+latency. `Fof` and `Grains` shall count the grains they drop (`Losses::refused`).
+
+*Test* (`tutti-nodes-synthesis`): `an_fm_pair_has_sidebands_at_the_bessel_figures_of_its_index`;
+`an_fm_voice_is_as_late_as_the_latency_it_declares`; `an_additive_bank_is_the_sum_of_its_partials_below_nyquist`;
+`vosim_is_a_train_of_squared_sine_pulses_each_a_share_of_the_one_before`; `fof_is_a_damped_sine_started_each_period_and_summed`;
+`fof_counts_the_grains_it_has_no_room_for`; `a_grain_is_the_recording_at_its_position_and_pitch_under_a_hann_window`;
+`a_granular_player_counts_the_grains_it_has_no_room_for`; `each_control_input_of_an_fm_voice_adds_to_its_cell`;
+`each_control_input_of_an_additive_bank_adds_to_its_cell`; `each_control_input_of_a_vosim_adds_to_its_cell`;
+`each_control_input_of_a_fof_adds_to_its_cell`; `each_control_input_of_a_granular_player_adds_to_its_cell`;
+`the_fm_voice_passes_the_checks`; `the_additive_bank_passes_the_checks`; `the_vosim_passes_the_checks`; `the_fof_passes_the_checks`;
+`the_granular_player_passes_the_checks`; `a_cell_written_before_the_first_call_is_played_from_its_first_frame`;
+`a_source_first_called_off_the_grid_plays_from_its_first_frame`.
+
 [R13 and R17 of the graph reference]: https://github.com/tutti-audio/tutti-graph/blob/main/docs/reference/src/requirements/nodes-wires.md
