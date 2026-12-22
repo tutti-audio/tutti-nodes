@@ -8,7 +8,6 @@ use std::path::Path;
 
 /// The node crates with a processor that is not woken.
 const TODO: &[&str] = &[
-    "tutti-nodes-delay",
     "tutti-nodes-distortion",
     "tutti-nodes-filter",
     "tutti-nodes-gain",

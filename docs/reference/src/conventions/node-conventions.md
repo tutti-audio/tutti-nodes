@@ -224,12 +224,12 @@ then read its cells, at the points of its grid. It takes the cells' values at on
 (`Idle::is_first`), and there before the move, so an oscillator runs the frames before the node was added on them. Where the new values leave something for silence to do that `advance` does not cover (a gain that now rests
 elsewhere, a ramp with no closed form), it shall say `Idle::moved`, and `rest_at` asks the runner again whether it is at rest,
 with no clear. While a ramp is going that a clear would take to its aim at once, or that nothing moves over skipped frames, it
-shall neither clear nor report (`Idle::await_ramp`).
+shall neither clear nor report (`Idle::await_ramp`). A node that aims its runner with what a control input adds on the grid (the
+phaser) shall not report either while that aim is not the cells': skipped frames would run at it.
 
 A cell written while a node that is not woken is skipped shall be heard from the first call after it. The output from the write
 on shall be that of the same node called through the silence with the same write, where clearing makes the two equal, and
-otherwise the node's own stated figure: a glide (a delay time, a
-pre-delay) is at the cell at once. Every node with cells and an idle path is checked in the `skip_write` module of its test
+otherwise the node's own stated figure: a glide (a pre-delay) is at the cell at once. Every node with cells and an idle path is checked in the `skip_write` module of its test
 binary. A node with no cells (the decorrelator, the early reflections, the decoder, the fold, the mid/side matrix, the polarity
 node) has nothing to write, and a node that never reports idle (the hysteresis stage, the meters, the taps and the other ends
 of a ring, N49) is never skipped.
@@ -264,7 +264,13 @@ of a ring, N49) is never skipped.
 `a_tremolo_added_mid_stream_takes_the_cells_written_before_its_first_call`;
 `an_auto_pan_added_mid_stream_takes_the_cells_written_before_its_first_call`;
 `a_ring_modulator_added_mid_stream_takes_the_frequency_written_before_its_first_call`;
-`a_shifter_added_mid_stream_takes_the_shift_written_before_its_first_call`.
+`a_shifter_added_mid_stream_takes_the_shift_written_before_its_first_call`; (`tutti-nodes-delay`):
+`every_cell_of_the_feedback_delay_wakes_it`; `every_cell_of_the_swept_delay_wakes_it`; `every_cell_of_the_vibrato_wakes_it`;
+`every_cell_of_the_phaser_wakes_it`; `a_delay_added_mid_stream_takes_the_cells_written_before_its_first_call`;
+`a_swept_delay_added_mid_stream_takes_the_cells_written_before_its_first_call`;
+`a_vibrato_added_mid_stream_takes_the_cells_written_before_its_first_call`;
+`a_phaser_added_mid_stream_takes_the_cells_written_before_its_first_call`;
+`a_phaser_whose_rate_input_falls_silent_between_grid_points_is_skipped_at_the_cells_rate`.
 
 A runner that is cleared once and moved on by the frames skipped (`advance`), or that says itself when one more frame of silence changes no
 state (`is_at_rest`), takes `Idle::rest_at`: the call that first reports clears the runner when the tail has run, or leaves it when the runner is at rest,
@@ -524,9 +530,8 @@ frame is the one its swing and rate of that frame give.
 <a id="n25"></a>**N25.** A node whose dsp runner has an oscillator that runs with the frames shall report idle by the same rule as any
 other node (N7) and shall move the oscillator on, in the first call after a skip, by the frames that were skipped: the distance
 from the end of the call that reported to the `output_frame` of the call (`Idle::skipped`), through the dsp's `advance`. A node a
-write wakes (N8) does so before it reads its cells, so a rate (or a shift, or a frequency) written while it was skipped applies
-from the write's block, on the phase the old value left. A node a write does not wake takes the runner to its cells' values
-first, so a rate written during its skip runs the whole skip. A node whose product with
+write wakes (N8), as every such node is, does so before it reads its cells, so a rate (or a shift, or a frequency) written while
+it was skipped applies from the write's block, on the phase the old value left. A node whose product with
 silence is a negative zero (the ring modulator's carrier is negative half the time) writes exact zeros for a silent signal, because
 a skipped call writes `+0.0`. A swept delay, a vibrato and a phaser move the oscillator on by `advance(skipped)` whether the report came from the tail (the line
 cleared) or from the exact rest (nothing cleared).

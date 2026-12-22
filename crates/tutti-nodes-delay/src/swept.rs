@@ -95,13 +95,12 @@ pub struct SweptDelayControls {
 /// moves, so its tail is `Tail::Unknown` and only the exact check reports. A feedback that a control
 /// input drove counts as the feedback of the line until the line is silent: after an input took it
 /// to 0.8 or more the tail stays unknown until the line is at rest, whatever the cell says. The
-/// oscillator
-/// runs with the frames: the first call after a skip takes the controls to their cells' values
-/// and moves the oscillator and the ramps on by the frames skipped (`ModulatedDelay::advance`),
-/// so honouring a report and dropping it give the same bits. A rate written to the cell while the
-/// node is skipped sweeps the whole skip at the new rate. A node first called past frame 0 of the
-/// graph's outputs takes the frames before it as skipped, so its oscillator is where it would be had
-/// the node been there from frame 0.
+/// oscillator runs with the frames: a write to a cell wakes a skipped node (`Processor::wakes`),
+/// which moves the oscillator and the ramps on by the frames skipped (`ModulatedDelay::advance`),
+/// on the values it had, before it reads the cell. From that call on it plays as a node called all
+/// along does, so a written rate applies from its own block. A node first called past frame 0 of
+/// the graph's outputs takes its cells at once and the frames before it as skipped, so its
+/// oscillator is where it would be had the node been there from frame 0.
 ///
 /// # Example
 ///
@@ -245,7 +244,7 @@ impl<F: Float> Node<F> for SweptDelay<F> {
             feedback,
             out,
         };
-        Ok(ports.finish_unwoken(processor))
+        Ok(ports.finish(processor))
     }
 }
 
@@ -264,8 +263,27 @@ struct SweptDelayProcessor<F: Float> {
 impl<F: Float> Processor<F> for SweptDelayProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
+        // A node first called past frame 0 takes its cells at once: the frames before it run on them.
+        let adding = self.idle.is_first() && first.get() > 0;
+        if adding {
+            let values = [
+                self.centre.value(),
+                self.depth.value(),
+                self.rate.value(),
+                self.feedback.value(),
+            ];
+            if self.aimed.moved(values) {
+                self.delay.retarget(&aim(values));
+            }
+            self.delay.jump_to_target();
+        }
+        // The oscillator and the ramps run through the skipped frames before any cell is read, so a
+        // woken node runs them on the values it had. The dsp's `advance` clears the line, so it is
+        // asked only for frames that were skipped.
         let skipped = self.idle.skipped(first, frames);
-        let resumed = self.idle.resumed();
+        if skipped.get() > 0 {
+            self.delay.advance(skipped);
+        }
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -277,9 +295,7 @@ impl<F: Float> Processor<F> for SweptDelayProcessor<F> {
             let input = inputs.get(self.signal);
             let mut output = outputs.get_mut(self.out);
             for cell in Grid::new(GRID).cells(first, frames) {
-                let start = cell.range.start;
-                let first_after_skip = resumed && start == 0;
-                if cell.on_grid || first_after_skip {
+                if cell.on_grid {
                     let values = [
                         self.centre.value(),
                         self.depth.value(),
@@ -288,12 +304,6 @@ impl<F: Float> Processor<F> for SweptDelayProcessor<F> {
                     ];
                     if self.aimed.moved(values) {
                         self.delay.retarget(&aim(values));
-                    }
-                    if first_after_skip {
-                        // The calls that were skipped ran on silent control inputs: the sweep is at
-                        // the cells' values, and its oscillator is the skipped frames on.
-                        self.delay.jump_to_target();
-                        self.delay.advance(skipped);
                     }
                 }
                 let signals = ModulatedDelaySignals {

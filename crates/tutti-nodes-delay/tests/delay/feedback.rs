@@ -598,7 +598,8 @@ fn honouring_the_idle_reports_gives_the_same_bits_with_audio_rate_control_inputs
 #[test]
 fn a_time_written_while_the_delay_is_skipped_is_heard_in_full_from_the_first_call_after_it() {
     // 480 frames of delay, then 400 blocks of silence (the delay is skipped for most of them), a
-    // write of 960 frames, and an impulse: it leaves 960 frames later, not on the glide from 480.
+    // write of 960 frames, which wakes it, and an impulse 100 blocks later: the glide from 480 ran
+    // over the frames skipped since, so the impulse leaves 960 frames later.
     let (node, controls) = delay::<f64>(2.0, 480.0, 0.0);
     let loud_at = 64 * 401;
     let instance = Instance::new(node).with_tweak(move |block| {

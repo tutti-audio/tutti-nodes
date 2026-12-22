@@ -80,8 +80,10 @@ pub struct FeedbackDelayControls {
 /// nothing, whichever comes first. A tail the dsp cannot prove is `Tail::Unknown` and only the
 /// exact check reports. The tail is that of the cells: what a control input added while the signal
 /// sounded is not part of it. The calls the renderer then skips and calls that would have delayed
-/// silence give the same bits. The first call after a skip takes the time and the feedback to
-/// the cells' values at once.
+/// silence give the same bits. A write to a cell wakes a skipped node (`Processor::wakes`), which
+/// moves the ramps on by the frames skipped (`Delay::advance`) before it reads the cell, so from
+/// that call on it plays as a node called all along does: a written time glides and a written
+/// feedback ramps. A node first called past frame 0 of the graph's outputs takes its cells at once.
 ///
 /// # Example
 ///
@@ -188,7 +190,7 @@ impl<F: Float> Node<F> for FeedbackDelay<F> {
             feedback,
             out,
         };
-        Ok(ports.finish_unwoken(processor))
+        Ok(ports.finish(processor))
     }
 }
 
@@ -204,8 +206,19 @@ struct FeedbackDelayProcessor<F: Float> {
 
 impl<F: Float> Processor<F> for FeedbackDelayProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
-        let resumed = self.idle.resumed();
         let (first, frames) = (io.output_frame(), io.block_frames());
+        // A node first called past frame 0 takes its cells at once: the frames before it run on them.
+        let adding = self.idle.is_first() && first.get() > 0;
+        if adding {
+            let values = cells(&self.time, &self.feedback);
+            if self.aimed.moved(values) {
+                self.delay.retarget(&aim(values), None);
+            }
+            self.delay.jump_to_target();
+        }
+        // The ramps run through the skipped frames before any cell is read, so a woken node runs
+        // them to the values it had.
+        self.delay.advance(self.idle.skipped(first, frames));
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -215,15 +228,10 @@ impl<F: Float> Processor<F> for FeedbackDelayProcessor<F> {
             let input = inputs.get(self.signal);
             let mut output = outputs.get_mut(self.out);
             for cell in Grid::new(GRID).cells(first, frames) {
-                let start = cell.range.start;
-                let first_after_skip = resumed && start == 0;
-                if cell.on_grid || first_after_skip {
+                if cell.on_grid {
                     let values = cells(&self.time, &self.feedback);
                     if self.aimed.moved(values) {
                         self.delay.retarget(&aim(values), None);
-                    }
-                    if first_after_skip {
-                        self.delay.jump_to_target();
                     }
                 }
                 let signals = DelaySignals {

@@ -94,11 +94,12 @@ pub struct VibratoControls {
 /// # Latency, tail and idle
 ///
 /// The latency is none: the sweep is the effect and not processing delay. The node reports idle
-/// and moves its oscillator on by the frames it was skipped, as [`SweptDelay`](crate::SweptDelay)
-/// does: the three control inputs and the signal must be silent, and the node reports when the
-/// dsp's tail (`Vibrato::tail` to `Idle::FLOOR`, 120 dB down) has run or the line is exactly at
-/// rest (`Vibrato::is_at_rest`), whichever comes first. The oscillator is at phase 0 at frame 0 of
-/// the graph's outputs: a node first called past it takes the frames before as skipped.
+/// when the three control inputs and the signal are silent and the dsp's tail (`Vibrato::tail` to
+/// `Idle::FLOOR`, 120 dB down) has run or the line is exactly at rest (`Vibrato::is_at_rest`),
+/// whichever comes first. A write to a cell wakes a skipped node, which moves its oscillator on by
+/// the frames skipped before it reads the cell, as [`SweptDelay`](crate::SweptDelay) does. The
+/// oscillator is at phase 0 at frame 0 of the graph's outputs: a node first called past it takes
+/// the frames before as skipped.
 ///
 /// # Example
 ///
@@ -210,7 +211,7 @@ impl<F: Float> Node<F> for Vibrato<F> {
             rate,
             out,
         };
-        Ok(ports.finish_unwoken(processor))
+        Ok(ports.finish(processor))
     }
 }
 
@@ -228,8 +229,23 @@ struct VibratoProcessor<F: Float> {
 impl<F: Float> Processor<F> for VibratoProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
+        // A node first called past frame 0 takes its cells at once: the frames before it run on them.
+        let adding = self.idle.is_first() && first.get() > 0;
+        if adding {
+            let values = [self.centre.value(), self.swing.value(), self.rate.value()];
+            if self.aimed.moved(values) {
+                let (at, swung, speed) = controls(values);
+                self.delay.retarget(at, swung, speed);
+            }
+            self.delay.jump_to_target();
+        }
+        // The oscillator and the ramps run through the skipped frames before any cell is read, so a
+        // woken node runs them on the values it had. The dsp's `advance` clears the line, so it is
+        // asked only for frames that were skipped.
         let skipped = self.idle.skipped(first, frames);
-        let resumed = self.idle.resumed();
+        if skipped.get() > 0 {
+            self.delay.advance(skipped);
+        }
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -240,19 +256,11 @@ impl<F: Float> Processor<F> for VibratoProcessor<F> {
             let input = inputs.get(self.signal);
             let mut output = outputs.get_mut(self.out);
             for cell in Grid::new(GRID).cells(first, frames) {
-                let start = cell.range.start;
-                let first_after_skip = resumed && start == 0;
-                if cell.on_grid || first_after_skip {
+                if cell.on_grid {
                     let values = [self.centre.value(), self.swing.value(), self.rate.value()];
                     if self.aimed.moved(values) {
                         let (at, swung, speed) = controls(values);
                         self.delay.retarget(at, swung, speed);
-                    }
-                    if first_after_skip {
-                        // The calls that were skipped ran on silent control inputs: the sweep is at
-                        // the cells' values, and its oscillator is the skipped frames on.
-                        self.delay.jump_to_target();
-                        self.delay.advance(skipped);
                     }
                 }
                 let signals = VibratoSignals {

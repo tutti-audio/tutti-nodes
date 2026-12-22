@@ -80,10 +80,13 @@ pub struct PhaserControls {
 /// The latency is none: the sweep is the effect. The dsp proves no tail for a phaser
 /// (`Phaser::tail` is `Tail::Unknown`), so the node reports idle once the signal and the three
 /// control inputs are silent and every chain is exactly at rest (`Phaser::is_at_rest`), clearing
-/// nothing, and the first call after a skip moves the oscillator on by the frames skipped
-/// (`Phaser::advance`), so honouring a report and dropping it give the same bits. A rate written to the cell while the node is skipped sweeps
-/// the whole skip at the new rate. A node first called past frame 0 of the graph's outputs takes
-/// the frames before it as skipped.
+/// nothing. With blocks under [`GRID`] frames it also waits for a point of the grid to aim at the
+/// cells again after a control input moved the aim. A write to a cell wakes a skipped node
+/// (`Processor::wakes`), which moves the oscillator and the ramps on by the frames skipped
+/// (`Phaser::advance`), on the values it had, before it reads the cell: from that call on it plays
+/// as a node called all along does, so a written rate applies from its own block. A node first
+/// called past frame 0 of the graph's outputs takes its cells at once and the frames before it as
+/// skipped.
 ///
 /// # Example
 ///
@@ -214,7 +217,7 @@ impl<F: Float> Node<F> for Phaser<F> {
             feedback,
             out,
         };
-        Ok(ports.finish_unwoken(processor))
+        Ok(ports.finish(processor))
     }
 }
 
@@ -232,8 +235,22 @@ struct PhaserProcessor<F: Float> {
 impl<F: Float> Processor<F> for PhaserProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
+        // A node first called past frame 0 takes its cells at once: the frames before it run on them.
+        let adding = self.idle.is_first() && first.get() > 0;
+        if adding {
+            let values = [self.rate.value(), self.depth.value(), self.feedback.value()];
+            if self.aimed.moved(values) {
+                self.phaser.retarget(&aim(values));
+            }
+            self.phaser.jump_to_target();
+        }
+        // The oscillator and the ramps run through the skipped frames before any cell is read, so a
+        // woken node runs them on the values it had. The dsp's `advance` clears the chains, so it is
+        // asked only for frames that were skipped.
         let skipped = self.idle.skipped(first, frames);
-        let resumed = self.idle.resumed();
+        if skipped.get() > 0 {
+            self.phaser.advance(skipped);
+        }
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -245,15 +262,6 @@ impl<F: Float> Processor<F> for PhaserProcessor<F> {
             let mut output = outputs.get_mut(self.out);
             for cell in Grid::new(GRID).cells(first, frames) {
                 let start = cell.range.start;
-                if resumed && start == 0 {
-                    // The calls that were skipped ran on silent control inputs: the phaser is at
-                    // the cells' values, and its oscillator is the skipped frames on.
-                    let rest = [self.rate.value(), self.depth.value(), self.feedback.value()];
-                    self.phaser.retarget(&aim(rest));
-                    self.phaser.jump_to_target();
-                    self.phaser.advance(skipped);
-                    self.aimed = Aimed::new(rest);
-                }
                 if cell.on_grid {
                     let values = [
                         self.rate.at(&inputs, start),
@@ -271,6 +279,10 @@ impl<F: Float> Processor<F> for PhaserProcessor<F> {
         }
         if quiet {
             self.idle.set_tail(self.phaser.tail(Idle::FLOOR));
+            // A block with no point of the grid leaves the aim where the control inputs last took
+            // it, which skipped frames would run at: the report waits for the aim at the cells.
+            let cells = [self.rate.value(), self.depth.value(), self.feedback.value()];
+            self.idle.await_ramp(self.aimed != Aimed::new(cells));
         }
         if self.idle.rest_at(
             quiet,
