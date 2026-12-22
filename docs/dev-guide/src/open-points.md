@@ -5,26 +5,21 @@ a node; each is a change to the crate named.
 
 ## tutti-graph-node
 
-- **A cell write cannot wake a skipped node.** The renderer skips an idle node until an audio input has sound or an event
-  input has an event. A node whose output depends on a cell (an oscillator at amplitude 0, whose app then raises the
-  amplitude) would stay silent. The oscillator therefore never reports idle. A node that wants to be skipped needs a way
-  to be woken by something that is not an input.
-- **A cell written while a node is skipped takes effect without its ramp.** The first call after a skip jumps the runner to the
-  cells' values (`Idle::resumed`), which is what the skipped calls would have done if they were longer than the ramp. A ramp
-  longer than the stretch of silence before the sound (the compressor's makeup ramp of 5 ms, against a skip of one block) has
-  not finished in a node that was called through the silence, so the two differ for a cell written shortly before the
-  sound; a fade is the same case with its own length. The contract moves the compressor's makeup only in the checks that do not skip.
-- **A hold written while the bit crusher is skipped counts the whole skip.** The position in the hold depends on the holds of
-  the frames before, and the node moves it on by the frames skipped at the hold of the cell in the first call after the skip
-  (`BitCrusher::advance`). The captured frames can then differ from those of a node called through the silence. A crusher that
-  captured on the multiples of its hold, counted from frame 0, would not depend on when the cell was written.
-- **A rate written while an oscillator node is skipped plays the whole skip.** The first call after a skip moves the oscillator on
-  by the frames skipped at the rate of the cell at that call (`Idle::skipped`, the dsp's `advance`), because the call cannot know
-  when the cell was written; the skipped calls, called as dropped reports, would have swept the stretch before the write at the old
-  rate. The idle tests of these nodes write the other cells during a skip, and a rate before it. A write that carried its frame
-  (the graph's) would let the node advance in two steps.
 - **`Source::Constant(f64::INFINITY)` through `Real::from_design` becomes `f64::MAX`**, which is documented but easy to
   miss when a test feeds a non-finite block (`Float::from_f32` keeps an infinity).
+
+## The node crates
+
+- **The delay, distortion (but the waveshaper), filter, gain, modulator, reverb and spatial processors are not woken.** They are
+  finished with `Ports::finish_unwoken` (the contract lists the crates). Until each moves on by the frames skipped before it
+  reads its cells (N8):
+  - a cell written while one is skipped takes effect without its ramp, because the first call after a skip jumps the runner to
+    the cells' values (`Idle::resumed`), and a ramp longer than the silence before the sound has not finished in a node that was
+    called through it;
+  - a hold written while the bit crusher is skipped counts the whole skip (`BitCrusher::advance` at the new hold);
+  - a rate written while an oscillating modulator is skipped plays the whole skip at the new rate (`Idle::skipped`, the dsp's
+    `advance`).
+  Woken, a write is applied in the block it lands before, after the skip has been counted on the old values.
 
 ## The contract
 
@@ -53,6 +48,10 @@ a node; each is a change to the crate named.
   node drops the first result and the filter crate reads the second as the empty series when it is refused (`design::series`).
   Moving the band count into the type was judged worse than the `Result`, and `Sos::svf` waits on a series whose capacity is a
   value (the item on `Series` below).
+- **`Multiband` does not say that a makeup is ramping.** `Multiband::reset` takes a band's makeup to its aim at once, and there
+  is no `is_makeup_ramping` as `Dynamics` has, so the node cannot wait for the ramp (`Idle::await_ramp`): a makeup written in
+  the last few milliseconds before the tail runs out jumps in the clear, and sound that comes back within 5 ms of the write
+  differs from a node that was never skipped.
 - **`Limiter` has no side-chain key and `Leveller`, `TransientShaper` and `EnvelopeFilter` measure their own input.** The nodes
   declare no key port for them because the runners take none; a key for the limiter would need `Limiter::process` to take one.
 - **The dynamics runners' key filter is left off.** `KeyFilter` is a field of `DynamicsControls`, `GateControls` and
@@ -161,8 +160,8 @@ a node; each is a change to the crate named.
   position control input at audio rate costs a `log2` a frame; the dsp offers no cheaper update of a step for a new frequency
   at the same table.
 - **No source but the oscillator has `advance`.** The minBLEP oscillator, the wavetable oscillator, the noise and the chaos
-  runners cannot move on by a count of frames without playing them. It would not change the sources (they never report idle,
-  because nothing wakes them), and the minBLEP oscillator's pending corrections would need to be dropped by it.
+  runners cannot move on by a count of frames without playing them. It would not change the sources, which report idle only at
+  an amplitude of 0, where nothing moves.
 - **`LoudnessMeter::integrated` is a pass over every stored gating block.** The dsp's own doc calls it "a call for a display, not
   for each audio block" (0.4 ms for an hour, 9.6 ms for a day), so the node writes the integrated loudness and the range once per
   second of output frames. An integrated loudness kept as the histogram the loudness range already is (a fixed number of bins,

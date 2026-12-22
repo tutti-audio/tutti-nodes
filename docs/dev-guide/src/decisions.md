@@ -176,7 +176,7 @@ entry on the final upstream shapes where it changes a bullet of it.
 The choices of the oscillator crate's second pass, which added the minBLEP oscillator, the wavetable oscillator, the noise node
 and the chaos node beside the oscillator.
 
-- **A source never reports idle, and the dsp's `advance` does not change that.** The existing oscillator's rule holds for all five
+- **A source never reports idle, and the dsp's `advance` does not change that** (replaced 2026-12-23: a write now wakes a node). The existing oscillator's rule holds for all five
   (N45): the renderer skips an idle node until an input has sound, and a source's only inputs are control inputs a cell write does
   not touch. `advance` answers where the phase is after a skip; the open question of a source is who ends the skip.
 - **The minBLEP oscillator is a type of its own and the wave is a setting.** Its runner takes a table and keeps a ring of pending
@@ -435,3 +435,23 @@ The owner approved four changes to how nodes publish and take values. Each is re
 - **The first call after a skip reads no control input off the grid.** The spatial nodes take the cells' values there and read
   their inputs from the next multiple of 16, as the distortion circuits do. Reading the input at the call's first frame aimed a
   node first called off the grid at a value one called from frame 0 had not read.
+
+## 2026-12-23: a write wakes a skipped node
+
+- **The graph asks, the node compares (`Processor::wakes`).** A node about to be skipped is asked whether it wakes, so a write
+  needs no handle back to the renderer. The alternative, a stamp on the graph that every writer bumps, was prototyped and
+  rejected: it puts a graph type in the app's write path.
+- **The cells are recorded where they are made.** `Control::declare` and `Ports::setting` are the only ways to a cell a
+  processor reads, and both take a `Ports`, so `Ports::finish` covers every cell without a node listing them.
+  `Setting::new` is gone.
+- **Old values first, then the cells.** A woken call moves the state on by the skipped frames on the values the node had, and
+  only then reads, which is what a node called all along did. The jump to the cells' values on resume is kept for a first call
+  past frame 0 alone, and, until they are moved over, for the processors finished unwoken.
+- **A report stands through a woken call unless the node says `moved`.** Most values are covered by the dsp's `advance`; a
+  runner that must come to rest again, or whose ramp has no closed form, is asked again. A clear waits for a ramp it would cut
+  short (`await_ramp`).
+- **The sources report idle at an amplitude of 0.** This replaces the rule that a source never does.
+- **The families are moved over one at a time.** The waking checks are asked for per script (`SkipWrite::waking`), and the
+  crates with an unwoken processor are a list that only shrinks.
+- **The bit crusher's idle comparison still keeps the hold still**, because the crusher is not woken yet.
+

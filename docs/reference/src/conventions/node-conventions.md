@@ -13,16 +13,17 @@ at which it reads the controls whose runner is aimed rather than driven per fram
 
 <a id="n1"></a>**N1.** A control shall be a cell the node owns and the app writes, and a mono audio control input that the
 node always adds to its declaration, whether or not anything is wired to it. A node shall add the control input with
-`tutti_nodes_control::Control::declare` on its `Declaration`, which keeps the port the declaration returns, so that the
-port is named once and the processor reads the control through the same value. The node shall return the cell's handle to the
+`tutti_nodes_control::Control::declare` on its `tutti_nodes_control::Ports` (a `Declaration` that records the cells), which
+keeps the port the declaration returns, so that the port is named once and the processor reads the control through the same
+value. The node shall return the cell's handle to the
 app together with the node, so that a write to a clone of the handle is a write to the cell the node reads. A node shall
 add its signal ports first, then its control inputs, in the order its documentation gives; a node with no signal input adds
 the control inputs first.
 
 A choice or a switch of a node (a `bool`, an enum with `#[derive(Stepped)]`) shall be a `tutti_nodes_control::Setting` over a
-`Param` of that type, and has no control input: an offset to a choice means nothing. The node reads it where it reads its
+`Param` of that type, made by `Ports::setting`, and has no control input: an offset to a choice means nothing. The node reads it where it reads its
 controls, at the points of its grid, records `Setting::step` in the `Aimed` of its design, and so takes a write at the next grid
-point; the first call after a skip takes it with the controls (N8). The multiband's bypass and solo of each band, the three
+point; a write to one wakes a skipped node as a write to a control's cell does (N8). The multiband's bypass and solo of each band, the three
 reverbs' freeze and the state-variable filter's response are settings; a kind that cannot be a setting is a construction-time
 choice, because the dsp's runner has a different state for each (a cut filter's order is a number of sections).
 
@@ -201,31 +202,63 @@ node from reporting; a runner at exact rest (N35) still reports.
 
 <a id="n8"></a>**N8.** Honouring a node's idle reports and dropping them shall give the same bits. A node that reports idle
 shall therefore clear its recursive state in the call that reports, so that a skipped call and a call on silence both give
-exact `+0.0`, and shall jump the runner to the cells' values in the first call after a report
-(`tutti_nodes_idle::Idle`: `rest` takes the clearing as an argument, so a report never leaves a state behind, and `resumed`
-is true for the call that follows a report). A source reports idle only where N45 says. The contract checks the honesty
-with the rig's `honour_idle` on and off.
+exact `+0.0` (`tutti_nodes_idle::Idle`: `rest` takes the clearing as an argument, so a report never leaves a state behind).
+The contract checks the honesty with the rig's `honour_idle` on and off. A source reports idle only where N45 says.
 
-A node that has reported idle shall stay idle through the silent calls that follow, whatever its cells do meanwhile, and shall
-take the first call after the report to the design of the cells' values before it aims at what the control inputs read (at
-that call's first frame, or, for the nodes N15 names, at the next point of the grid). A tail asked again after a cell moved
-could be longer than the silence counted so far, and a node that then rang again in the call that is not skipped would differ from the skipped one; the calls a report skips would have
-run on silent control inputs, at the cells' values. `Idle` holds the rule for every node: `set_tail` does nothing while the
-last call reported, and a call with sound ends that.
+A node that has reported idle shall stay idle through the silent calls that follow, unless a value it applied in one of them
+leaves silence something to do. A tail asked again after a cell moved could be longer than the silence counted so far, and a
+node that then rang again in the call that is not skipped would differ from the skipped one. `Idle` holds the rule for every
+node: `set_tail` does nothing while the last call reported, and a call with sound ends that.
 
-A cell written while a node is skipped shall be heard from the first call after it. The output from the write on shall be that
-of the same node called through the silence with the same write, where clearing makes the two equal, and otherwise the node's
-own stated figure: a carrier's frequency and a frequency shifter's shift move the carrier's phase over every skipped frame at
-the cell the first call after the skip reads (the modulators' rule), and a glide (a delay time, a pre-delay) is at the cell at
-once. Every node with cells and an idle path is checked for it in the `skip_write` module of its test binary. A node with no
-cells (the decorrelator, the early reflections, the decoder, the fold, the mid/side matrix, the polarity node) has nothing to
-write, and a node that never reports idle (the hysteresis stage, the meters, the taps and the
-other ends of a ring, N49) is never skipped.
+**Waking.** The renderer asks a node it is about to skip whether it wakes (`Processor::wakes`), and calls it in that block if it
+does. A node shall be woken by a write to any of its cells, and shall not list them: it builds its declaration on
+`tutti_nodes_control::Ports`, which every `Control` and `Setting` is made on, and finishes it with `Ports::finish`, which
+compares each of those cells with the value the processor last read of it. A node shall read every cell, in every state it
+can report idle in, or a write to the cell it does not read wakes it for ever. A processor finished with
+`Ports::finish_unwoken` is not woken; the crates that still have one are listed by the contract's
+`the_crates_that_finish_a_processor_unwoken_are_the_listed_ones`, and the list only shrinks.
+
+A woken node shall give, from the write's block on, the bits of a node called all along. So in each call it shall, in this
+order: move its state on by the frames it was not called for, on the values it had (`Idle::skipped`, the dsp's `advance`);
+then read its cells, at the points of its grid. It takes the cells' values at once only in a first call past frame 0
+(`Idle::is_first`). Where the new values leave something for silence to do that `advance` does not cover (a gain that now rests
+elsewhere, a ramp with no closed form), it shall say `Idle::moved`, and `rest_at` asks the runner again whether it is at rest,
+with no clear. While a ramp is going that a clear would take to its aim at once, or that nothing moves over skipped frames, it
+shall neither clear nor report (`Idle::await_ramp`).
+
+A cell written while a node that is not woken is skipped shall be heard from the first call after it. The output from the write
+on shall be that of the same node called through the silence with the same write, where clearing makes the two equal, and
+otherwise the node's own stated figure: a carrier's frequency and a frequency shifter's shift move the carrier's phase over
+every skipped frame at the cell the first call after the skip reads (the modulators' rule), and a glide (a delay time, a
+pre-delay) is at the cell at once. Every node with cells and an idle path is checked in the `skip_write` module of its test
+binary. A node with no cells (the decorrelator, the early reflections, the decoder, the fold, the mid/side matrix, the polarity
+node) has nothing to write, and a node that never reports idle (the hysteresis stage, the meters, the taps and the other ends
+of a ring, N49) is never skipped.
 
 *Test* (`tutti-nodes-contract`): `write_while_skipped_is_heard`; `write_while_skipped_gives`;
 `a_write_heard_on_resume_passes_against_the_run_and_against_its_figure`; `a_write_dropped_on_resume_is_caught`;
 `a_write_to_a_node_that_is_never_skipped_is_refused`; `a_write_that_is_not_heard_is_refused`;
-`a_write_that_does_not_give_the_stated_figure_is_caught`;
+`a_write_that_does_not_give_the_stated_figure_is_caught`; `every_cell_wakes`;
+`a_node_that_wakes_for_its_cell_passes_the_waking_checks`; `a_node_that_does_not_wake_for_a_write_is_caught`;
+`a_node_that_takes_the_write_it_woke_for_a_call_late_is_caught`; `a_write_to_a_node_that_was_not_asleep_is_refused`;
+`a_cell_that_does_not_wake_is_caught_by_name`; `a_node_that_keeps_waking_for_a_value_it_read_is_caught`;
+`a_cell_with_no_write_is_refused`; `the_crates_that_finish_a_processor_unwoken_are_the_listed_ones`;
+(`tutti-nodes-control`): `a_write_to_a_control_or_a_setting_wakes_until_the_cell_is_read`;
+`a_processor_that_wakes_of_its_own_still_does_on_ports_with_no_write`; `a_processor_finished_unwoken_does_not_wake_for_a_write`;
+(`tutti-nodes-idle`): `a_call_is_the_first_until_skipped_has_counted_it`;
+`a_report_that_a_value_moved_ends_is_made_again_by_the_runners_word_and_never_clears`;
+`a_call_with_sound_after_a_value_moved_counts_the_tail_again`; `moved_says_nothing_where_no_report_stands`;
+`a_ramp_awaited_keeps_the_call_from_clearing_and_the_frames_still_count`; `a_ramp_awaited_after_a_value_moved_keeps_the_report_back`;
+(`tutti-nodes-dynamics`): `every_cell_of_the_compressor_wakes_it`; `every_cell_of_the_upward_compressor_wakes_it`;
+`every_cell_of_the_upward_expander_wakes_it`; `every_cell_of_the_gate_wakes_it`; `every_cell_of_the_expander_wakes_it`;
+`every_cell_of_the_limiter_wakes_it`; `every_cell_of_the_brickwall_wakes_it`; `every_cell_of_the_leveller_wakes_it`;
+`every_cell_of_the_transient_shaper_wakes_it`; `every_cell_of_the_dynamic_eq_wakes_it`;
+`every_cell_of_an_upward_dynamic_eq_wakes_it`; `every_cell_of_the_envelope_filter_wakes_it`;
+`every_cell_of_the_multiband_wakes_it`; `a_makeup_written_as_the_tail_runs_out_ramps_to_its_aim_before_the_compressor_is_skipped`;
+`a_range_written_as_the_tail_runs_out_is_ramped_before_the_gate_is_skipped`;
+`an_attack_written_as_the_tail_runs_out_is_ramped_before_the_shaper_is_skipped`;
+`an_expander_makeup_written_as_the_tail_runs_out_is_ramped_before_it_is_skipped`;
+(`tutti-nodes-distortion`): `a_waveshaper_drive_written_while_skipped_wakes_it`;
 (`tutti-nodes-modulator`): `a_carrier_frequency_written_while_skipped_runs_the_whole_skip_at_the_new_frequency`;
 `a_shift_written_while_skipped_runs_the_whole_skip_at_the_new_shift`.
 
@@ -350,10 +383,11 @@ cannot be measured by a sine (a gain at Nyquist) is pinned at a point the prewar
 its runner at every frame that is a multiple of the step (`Grid::new(step).cells(first, frames)`), counted from frame 0 of the
 outputs and never from the first frame of a block. A block that starts between two points begins with a partial stretch that
 reads nothing and keeps the target the previous block's last stretch aimed at, so the stretches of a stream are the same
-whatever the renderer's cut, and a node's output is the same bits at every block length. The first call after a skip
-(N8) is the one exception: it takes the runner to the cells' values and aims at its first frame from there. The diode clipper,
-the hysteresis stage, the tube stage, the bit crusher and the spatial nodes take the cells' values in that call and read a control
-input from the next point of the grid on, as a node called all along does. A control input whose runner takes it per frame (N5) has no
+whatever the renderer's cut, and a node's output is the same bits at every block length. A node first called past frame 0 is
+the one exception: it takes the cells' values at once in that call. A node a write wakes (N8) reads at the points of its grid
+and nowhere else, as one called all along does. The first call after a skip of a node a write does not wake takes the runner to
+the cells' values: the diode clipper, the hysteresis stage, the tube stage, the bit crusher and the spatial nodes take them in
+that call and read a control input from the next point of the grid on. A control input whose runner takes it per frame (N5) has no
 grid and is cut-independent by construction. A cell written at a stated frame (`Instance::with_tweak_at`) lands at that frame at every
 block length, and the output is still the same bits.
 
@@ -719,7 +753,7 @@ cleared. A reverb that never fades (frozen, `Tail::Unbounded`) does not count th
 sections and never short; `Multiband::tail`, which bounds the sum of the bands with the most makeup and takes the compressors' gains
 coming to rest). Both runners state `Tail::Unknown` while a split moves, so a split written in the silence is reached first, and
 then the silence is counted against the figure of the new design. Both clear their states in the call that
-reports, and the first call after a skip takes every control to its cell's value at once. A split the cells hold out of order or
+reports, and a write to any of its cells wakes it (N8). A split the cells hold out of order or
 out of range is moved into the crossover's range by the dsp's clamped design (`CrossoverDesign::clamped`, each split at least
 0.1 percent above the one before it and under 0.499 of the rate); the crossover node keeps its own spacing of 1 percent on its
 cells first, and what its control inputs add is kept by the runner's clamp alone. The multiband's bands rest at 0 dB for every threshold the node takes (the
