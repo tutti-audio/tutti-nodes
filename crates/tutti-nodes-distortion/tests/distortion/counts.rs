@@ -137,10 +137,11 @@ fn a_crusher_first_called_late_plays_as_one_called_from_the_start() {
 }
 
 #[test]
-fn a_hold_written_while_skipped_counts_the_whole_skip_at_the_new_hold() {
-    // A hold of 1 reports idle in the first silent block, which ends at frame 192. A hold of 3
-    // written at frame 320 is counted from that report: the values are captured on frame 191 and
-    // every third frame after it. At 8 bits a level is a step of 1/128.
+fn a_hold_written_while_skipped_counts_from_the_frame_the_node_reads_it() {
+    // A hold of 1 reports idle in the first silent block, which ends at frame 192, and captures on
+    // every frame up to the write. A hold of 3 written at frame 320, a point of the grid, wakes the
+    // node: the frames skipped count at the hold of 1, so the last capture is frame 319 and the
+    // next ones are frame 322 and every third after it. At 8 bits a level is a step of 1/128.
     let make = || {
         let (node, controls) = BitCrusher::<f64>::new(ChannelMap::MONO);
         controls.bits.store(BitDepth::new(8.0).unwrap());
@@ -160,12 +161,13 @@ fn a_hold_written_while_skipped_counts_the_whole_skip_at_the_new_hold() {
         RenderConfig::default(),
         &script,
     );
-    assert_eq!(rendered.skipped, 7);
+    // Blocks 3 and 4 before the write and 6 to 9 after it: block 5 is the call the write wakes.
+    assert_eq!(rendered.skipped, 6);
     let resumed = 10 * 64;
     for (block, out) in rendered.blocks.iter().enumerate().skip(10) {
         for (n, &y) in out.iter().enumerate() {
             let frame = block * 64 + n;
-            let captured = frame - (frame - 191) % 3;
+            let captured = frame - (frame - 319) % 3;
             let x = if captured < resumed {
                 0.0
             } else {

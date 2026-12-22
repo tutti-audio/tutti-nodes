@@ -54,6 +54,8 @@ pub struct DcBlockerControls {
 ///
 /// The latency is none. With the signal and the control input silent for the filter's tail to 120
 /// dB down (`Filter::tail`) the node reports idle and clears the filter's state in that call.
+/// A write to a cell wakes a skipped node (`Processor::wakes`), so from that call on it plays as a
+/// node called all along does.
 ///
 /// # Example
 ///
@@ -115,7 +117,7 @@ impl<F: Float> Node<F> for DcBlocker<F> {
             out,
         );
         ports.set_latency(runner.latency());
-        Ok(ports.finish_unwoken(runner))
+        Ok(ports.finish(runner))
     }
 }
 

@@ -67,8 +67,20 @@ fn moving<F: Float>(
     mode: SallenKeyMode,
     saturation: SallenKeySaturation,
 ) -> Instance<F> {
+    moved_every(map, mode, saturation, 1)
+}
+
+/// [`moving`] with its cells moved once every `every` blocks: a write wakes the node, so one written
+/// before every block is never skipped.
+fn moved_every<F: Float>(
+    map: ChannelMap,
+    mode: SallenKeyMode,
+    saturation: SallenKeySaturation,
+    every: usize,
+) -> Instance<F> {
     let (node, controls) = key::<F>(map, mode, saturation, 1_000.0, 0.4);
     Instance::new(node).with_tweak(move |block| {
+        let block = block / every;
         controls
             .cutoff
             .store(Hz::new(500.0 + 250.0 * (block % 7) as f64));
@@ -126,7 +138,7 @@ fn the_idle_reports_are_honest_for_every_mode() {
     for mode in MODES {
         for saturation in saturations() {
             idle_reports_are_honest(
-                || moving::<f32>(ChannelMap::STEREO, mode, saturation),
+                || moved_every::<f32>(ChannelMap::STEREO, mode, saturation, 5),
                 SHAPE,
                 64,
             );

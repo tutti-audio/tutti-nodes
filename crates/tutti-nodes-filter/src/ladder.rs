@@ -47,6 +47,8 @@ pub use tutti_dsp_analog_filter::{LadderSaturation, LadderType};
 /// to 120 dB down (`Filter::tail`) the node reports idle and clears the filter's state in that
 /// call. A resonance of 1 under the linear model never decays, and the node then never reports
 /// idle.
+/// A write to a cell wakes a skipped node (`Processor::wakes`), so from that call on it plays as a
+/// node called all along does.
 ///
 /// # Example
 ///

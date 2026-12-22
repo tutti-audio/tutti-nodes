@@ -51,7 +51,9 @@ pub struct GainControls {
 /// The latency is none. The tail is none: with the signal and the control input silent, and the
 /// amplitude arrived at its aim, the node reports idle. Its output is silence for silent input
 /// whatever the amplitude, so a report before the ramp has arrived would change what the next
-/// loud block hears. The first call after a skip takes the amplitude to its aim at once.
+/// loud block hears. A write to the cell wakes a skipped node (`Processor::wakes`), so from the
+/// write's block on it plays as a node called all along does, the ramp the write starts with it. A
+/// node first called past frame 0 takes the amplitude to its aim at once.
 ///
 /// # Example
 ///
@@ -122,6 +124,6 @@ impl<F: Float> Node<F> for Gain<F> {
         );
         let out = ports.audio_output(self.map);
         let processor = Scale::new(gain, amplitude, Samples::new(GRID), signal, out);
-        Ok(ports.finish_unwoken(processor))
+        Ok(ports.finish(processor))
     }
 }

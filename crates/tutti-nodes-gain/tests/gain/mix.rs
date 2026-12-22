@@ -32,11 +32,17 @@ fn mix<F: Float>(of: &[f64]) -> (Mix<F>, MixControls) {
 /// A mix of `n` inputs whose weights move to new values before every block, one of them to a
 /// negative weight, so a check also covers cells that change.
 fn moving<F: Float>(map: ChannelMap, n: usize) -> Instance<F> {
+    moved_every(map, n, 1)
+}
+
+/// [`moving`] with its weights moved once every `every` blocks: a write wakes the node, so one
+/// written before every block is never skipped.
+fn moved_every<F: Float>(map: ChannelMap, n: usize, every: usize) -> Instance<F> {
     let start: Vec<Gain> = (0..n).map(|i| Gain::new(1.0 / (1 + i) as f64)).collect();
     let (node, controls) = Mix::<F>::new(map, &start);
     Instance::new(node).with_tweak(move |block| {
         for (i, weight) in controls.weights.iter().enumerate() {
-            let step = (block + i) % 4;
+            let step = (block / every + i) % 4;
             weight.store(Gain::new(if step == 3 {
                 -0.5
             } else {
@@ -258,14 +264,14 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
     for n in [2, 3] {
         for block in [64, 100] {
             let summary = idle_is_honest(
-                || moving::<f32>(ChannelMap::STEREO, n),
+                || moved_every::<f32>(ChannelMap::STEREO, n, 5),
                 shape(n),
                 config,
                 &idle_script(block),
             );
             assert!(summary.skipped > 100, "skipped {} blocks", summary.skipped);
             let summary = idle_is_honest(
-                || moving::<f64>(ChannelMap::MONO, n),
+                || moved_every::<f64>(ChannelMap::MONO, n, 5),
                 shape(n),
                 config,
                 &idle_script(block),
@@ -328,7 +334,7 @@ fn a_mix_does_not_report_idle_before_its_weights_have_arrived() {
 }
 
 #[test]
-fn a_weight_written_while_the_node_is_skipped_is_heard_in_full_from_the_first_call_after_it() {
+fn a_weight_written_while_the_node_is_skipped_wakes_it_and_is_reached_over_silence() {
     let (node, controls) = mix::<f64>(&[1.0, 1.0]);
     let loud = Step::new(64, Source::Constant(1.0), Source::Silence);
     let quiet = Step::new(64, Source::Silence, Source::Silence);
@@ -341,7 +347,9 @@ fn a_weight_written_while_the_node_is_skipped_is_heard_in_full_from_the_first_ca
         }
     });
     let seen = rendered(instance, shape(2), &steps);
-    assert_eq!(seen.skipped, 3);
+    // The write wakes the node for block 4, whose 64 frames the ramp of 16 ends in: blocks 3 and 5
+    // are skipped.
+    assert_eq!(seen.skipped, 2);
     assert!(
         seen.blocks[6].iter().all(|&x| x == -2.0),
         "{:?}",

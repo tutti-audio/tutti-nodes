@@ -10,13 +10,12 @@ a node; each is a change to the crate named.
 
 ## The node crates
 
-- **The distortion (but the waveshaper), filter, gain, reverb and spatial processors are not woken.** They are
+- **The reverb and spatial processors are not woken.** They are
   finished with `Ports::finish_unwoken` (the contract lists the crates). Until each moves on by the frames skipped before it
   reads its cells (N8):
   - a cell written while one is skipped takes effect without its ramp, because the first call after a skip jumps the runner to
     the cells' values (`Idle::resumed`), and a ramp longer than the silence before the sound has not finished in a node that was
-    called through it;
-  - a hold written while the bit crusher is skipped counts the whole skip (`BitCrusher::advance` at the new hold).
+    called through it.
   Woken, a write is applied in the block it lands before, after the skip has been counted on the old values.
 
 ## The contract

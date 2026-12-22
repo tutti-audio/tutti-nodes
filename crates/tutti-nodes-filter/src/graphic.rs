@@ -61,6 +61,8 @@ pub struct GraphicControls {
 ///
 /// The latency is none. With the signal and every control input silent for the bank's tail to 120
 /// dB down (`Filter::tail`) the node reports idle and clears the filter's state in that call.
+/// A write to a cell wakes a skipped node (`Processor::wakes`), so from that call on it plays as a
+/// node called all along does.
 ///
 /// # Example
 ///
@@ -130,7 +132,7 @@ impl<F: Float> Node<F> for GraphicEq<F> {
         };
         let runner = Runner::new(aim, rate, self.map.channels(), signal, out);
         ports.set_latency(runner.latency());
-        Ok(ports.finish_unwoken(runner))
+        Ok(ports.finish(runner))
     }
 }
 

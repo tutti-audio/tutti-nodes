@@ -59,8 +59,10 @@ impl MixControls {
 /// # Latency, tail and idle
 ///
 /// The latency is none. The tail is none: with every signal and every control input silent, and
-/// every weight arrived at its aim, the node reports idle. The first call after a skip takes the
-/// weights to their aims at once.
+/// every weight arrived at its aim, the node reports idle. A write to a cell wakes a skipped node
+/// (`Processor::wakes`), so from the write's block on it plays as a node called all along does, the
+/// ramps the write starts with it. A node first called past frame 0 takes the weights to their aims
+/// at once.
 ///
 /// # Example
 ///
@@ -138,7 +140,7 @@ impl<F: Float> Node<F> for Mix<F> {
             weights,
             out,
         };
-        Ok(ports.finish_unwoken(processor))
+        Ok(ports.finish(processor))
     }
 }
 
@@ -153,8 +155,11 @@ struct MixProcessor {
 
 impl<F: Float> Processor<F> for MixProcessor {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
-        let resumed = self.idle.resumed();
         let (first, frames) = (io.output_frame(), io.block_frames());
+        // A node first called past frame 0 takes its cells at once.
+        let adding = self.idle.is_first() && first.get() > 0;
+        // A node reports only once its ramps have arrived, so the frames skipped move nothing.
+        self.idle.skipped(first, frames);
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -163,8 +168,7 @@ impl<F: Float> Processor<F> for MixProcessor {
             let mut output = outputs.get_mut(self.out);
             for cell in Grid::new(GRID).cells(first, frames) {
                 let start = cell.range.start;
-                let first_after_skip = resumed && start == 0;
-                let aim = cell.on_grid || first_after_skip;
+                let at_once = adding && start == 0;
                 clear(&mut output, cell.range.clone());
                 for (((ramp, aimed), weight), &signal) in self
                     .ramps
@@ -173,13 +177,19 @@ impl<F: Float> Processor<F> for MixProcessor {
                     .zip(&self.weights)
                     .zip(&self.signals)
                 {
-                    if aim {
-                        let value = weight.at(&inputs, start);
+                    if at_once {
+                        // The cell alone: a control input is read from the next point of the grid
+                        // on, as a node called from frame 0 reads it.
+                        let value = weight.value();
                         if aimed.moved([value]) {
                             ramp.retarget_in(value, Samples::new(GRID));
                         }
-                        if first_after_skip {
-                            ramp.jump_to_target();
+                        ramp.jump_to_target();
+                    }
+                    if cell.on_grid {
+                        let value = weight.at(&inputs, start);
+                        if aimed.moved([value]) {
+                            ramp.retarget_in(value, Samples::new(GRID));
                         }
                     }
                     let gain = ramp.block(Samples::new(cell.range.len()));

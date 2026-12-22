@@ -80,7 +80,7 @@ impl core::error::Error for SplitCountError {}
 /// # Controls
 ///
 /// The cells are read at every frame that is a multiple of [`GRID`] (counted from frame 0 of the
-/// graph's outputs) and on the first frame after a skip, and the dsp moves its splits to a new design
+/// graph's outputs) and on the first frame of a node added past frame 0, and the dsp moves its splits to a new design
 /// in [`GRID`] frames; the design is made again only when a cell moved. The control inputs go to the
 /// dsp runner (`CrossoverSignals`) and are never ramped: they are read at every 8th frame counted from
 /// the frame the node was built at (frame 0 of the graph's outputs, for a node that was skipped or
@@ -93,7 +93,9 @@ impl core::error::Error for SplitCountError {}
 /// bands, to 120 dB down (`Crossover::tail`, read from the poles of each band's sections, and no
 /// figure while a split moves or a control input moved one in the last call), the node reports idle
 /// and clears the states in that call, and a skipped crossover is moved on by the frames skipped
-/// (`Crossover::advance`). The bands are written through a scratch buffer of the largest block that
+/// (`Crossover::advance`). A write to a cell wakes a skipped node (`Processor::wakes`), which moves
+/// the crossover on before it reads the cell, so from that call on it plays as a node called all
+/// along does. The bands are written through a scratch buffer of the largest block that
 /// the node allocates when it is prepared.
 ///
 /// # Example
@@ -189,7 +191,7 @@ impl<F: Float> Node<F> for Crossover<F> {
             signal,
             width: width.count(),
         };
-        Ok(ports.finish_unwoken(processor))
+        Ok(ports.finish(processor))
     }
 }
 
@@ -249,8 +251,17 @@ impl<F: Float> CrossoverProcessor<F> {
 impl<F: Float> Processor<F> for CrossoverProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
-        self.crossover.advance(self.idle.skipped(first, frames));
-        let resumed = self.idle.resumed();
+        // A node first called past frame 0 takes its cells at once.
+        let adding = self.idle.is_first() && first.get() > 0;
+        let skipped = self.idle.skipped(first, frames);
+        if adding {
+            let cells = self.aim.values();
+            self.retarget(self.aim.design(cells));
+            self.crossover.jump_to_target();
+            self.aimed = Aimed::new(cells);
+        }
+        // The frames skipped move the crossover on, before a woken node reads a cell.
+        self.crossover.advance(skipped);
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -258,16 +269,6 @@ impl<F: Float> Processor<F> for CrossoverProcessor<F> {
                 && self.aim.splits.iter().all(|split| split.is_silent(&inputs));
             let input = inputs.get(self.signal);
             for cell in Grid::new(GRID).cells(first, frames) {
-                let start = cell.range.start;
-                if resumed && start == 0 {
-                    // The calls that were skipped would have run on silent control inputs: the
-                    // crossover is at the design of the cells' values, and what the controls read
-                    // at this frame moves it from there.
-                    let rest = self.aim.values();
-                    self.retarget(self.aim.design(rest));
-                    self.crossover.jump_to_target();
-                    self.aimed = Aimed::new(rest);
-                }
                 if cell.on_grid {
                     let values = self.aim.values();
                     if self.aimed.moved(values) {

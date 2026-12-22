@@ -48,8 +48,9 @@ pub struct FadeControls {
 /// # Latency, tail and idle
 ///
 /// The latency is none. The tail is none: with the signal and the control input silent, and the
-/// level arrived at its aim, the node reports idle. The first call after a skip takes the level to
-/// its aim at once.
+/// level arrived at its aim, the node reports idle. A write to the cell wakes a skipped node
+/// (`Processor::wakes`), so the fade starts in the write's block, as in a node called all along. A
+/// node first called past frame 0 takes the level to its aim at once.
 ///
 /// # Example
 ///
@@ -117,6 +118,6 @@ impl<F: Float> Node<F> for Fade<F> {
         );
         let out = ports.audio_output(self.map);
         let processor = Scale::new(level, amplitude, self.length, signal, out);
-        Ok(ports.finish_unwoken(processor))
+        Ok(ports.finish(processor))
     }
 }

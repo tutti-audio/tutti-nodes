@@ -30,9 +30,17 @@ fn fade<F: Float>(length: usize, start: f64) -> (Fade<F>, FadeControls) {
 /// A fade of 32 frames whose cell moves between 0, a half and 1 before every block, so a check also
 /// covers a cell that changes.
 fn moving<F: Float>(map: ChannelMap) -> Instance<F> {
+    moved_every(map, 1)
+}
+
+/// [`moving`] with its level moved once every `every` blocks: a write wakes the node, so one written
+/// before every block is never skipped.
+fn moved_every<F: Float>(map: ChannelMap, every: usize) -> Instance<F> {
     let (node, controls) = Fade::<F>::new(map, Samples::new(32), level(0.5));
     Instance::new(node).with_tweak(move |block| {
-        controls.level.store(level([0.5, 1.0, 0.0][block % 3]));
+        controls
+            .level
+            .store(level([0.5, 1.0, 0.0][block / every % 3]));
     })
 }
 
@@ -244,14 +252,14 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
     let config = RenderConfig::default();
     for block in [64, 100] {
         let summary = idle_is_honest(
-            || moving::<f32>(ChannelMap::STEREO),
+            || moved_every::<f32>(ChannelMap::STEREO, 5),
             SHAPE,
             config,
             &idle_script(block),
         );
         assert!(summary.skipped > 100, "skipped {} blocks", summary.skipped);
         let summary = idle_is_honest(
-            || moving::<f64>(ChannelMap::MONO),
+            || moved_every::<f64>(ChannelMap::MONO, 5),
             SHAPE,
             config,
             &idle_script(block),
@@ -309,7 +317,7 @@ fn a_fade_reports_idle_at_once_when_it_is_at_rest_and_never_while_it_has_sound()
 }
 
 #[test]
-fn a_level_written_while_the_node_is_skipped_is_reached_at_once_by_the_first_call_after_it() {
+fn a_level_written_while_the_node_is_skipped_starts_its_fade_in_the_writes_block() {
     let (node, controls) = fade::<f64>(100, 1.0);
     let loud = Step::new(64, Source::Constant(1.0), Source::Silence);
     let quiet = Step::new(64, Source::Silence, Source::Silence);
@@ -319,16 +327,22 @@ fn a_level_written_while_the_node_is_skipped_is_reached_at_once_by_the_first_cal
     let seen = rendered_fade(
         node,
         move |block| {
-            if block == 4 {
+            if block == 5 {
                 controls.level.store(level(0.25));
             }
         },
         &steps,
     );
-    assert_eq!(seen.skipped, 3);
-    assert!(
-        seen.blocks[6].iter().all(|&x| x == 0.25),
-        "{:?}",
-        &seen.blocks[6][..4]
-    );
+    // Blocks 3 and 4 are skipped, and the write wakes the node for block 5, at frame 320.
+    assert_eq!(seen.skipped, 2);
+    // The fade of 100 frames goes on in the block of sound: frame 384 is its step 65.
+    for (n, &x) in seen.blocks[6].iter().enumerate() {
+        let step = (65 + n).min(100);
+        near(
+            x,
+            1.0 - 0.75 * step as f64 / 100.0,
+            1e-12,
+            &format!("frame {n}"),
+        );
+    }
 }

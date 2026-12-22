@@ -48,8 +48,11 @@ impl<U: ParamValue + Quantity> Scale<U> {
 
 impl<F: Float, U: ParamValue + Quantity> Processor<F> for Scale<U> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
-        let resumed = self.idle.resumed();
         let (first, frames) = (io.output_frame(), io.block_frames());
+        // A node first called past frame 0 takes its cells at once.
+        let adding = self.idle.is_first() && first.get() > 0;
+        // A node reports only once its ramps have arrived, so the frames skipped move nothing.
+        self.idle.skipped(first, frames);
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -59,14 +62,20 @@ impl<F: Float, U: ParamValue + Quantity> Processor<F> for Scale<U> {
             let mut output = outputs.get_mut(self.out);
             for cell in Grid::new(GRID).cells(first, frames) {
                 let start = cell.range.start;
-                let first_after_skip = resumed && start == 0;
-                if cell.on_grid || first_after_skip {
-                    let value = self.control.at(&inputs, start);
+                let at_once = adding && start == 0;
+                if at_once {
+                    // The cell alone: a control input is read from the next point of the grid on,
+                    // as a node called from frame 0 reads it.
+                    let value = self.control.value();
                     if self.aimed.moved([value]) {
                         self.ramp.retarget_in((self.amplitude)(value), self.steps);
                     }
-                    if first_after_skip {
-                        self.ramp.jump_to_target();
+                    self.ramp.jump_to_target();
+                }
+                if cell.on_grid {
+                    let value = self.control.at(&inputs, start);
+                    if self.aimed.moved([value]) {
+                        self.ramp.retarget_in((self.amplitude)(value), self.steps);
                     }
                 }
                 let gain = self.ramp.block(Samples::new(cell.range.len()));

@@ -8,7 +8,7 @@ use tutti_dsp_nonlinear::{Curve, TubeStage, Waveshape};
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::{Instance, Source, Step, idle_is_honest, render, render_honouring_idle};
 use tutti_nodes_distortion::{BitCrusher, DiodeClipper, Waveshaper};
-use tutti_units::{BitDepth, Db, HoldFactor, Hz, SampleRate, Samples, Tail};
+use tutti_units::{Db, HoldFactor, Hz, SampleRate, Samples, Tail};
 
 const BLOCK: usize = 64;
 
@@ -165,17 +165,6 @@ fn long_script(silent: usize) -> Vec<Step> {
     script
 }
 
-/// A stereo crusher of a hold of 3 frames, which does not divide the block of the script, its depth
-/// moved once every `every` blocks.
-fn crusher_of_hold_3(every: usize) -> Instance<f32> {
-    let (node, controls) = BitCrusher::<f32>::new(ChannelMap::STEREO);
-    controls.hold.store(HoldFactor::new(3.0).unwrap());
-    Instance::new(node).with_tweak(move |block| {
-        let bits = 2.0 + (block / every % 6) as f64;
-        controls.bits.store(BitDepth::new(bits).unwrap());
-    })
-}
-
 #[test]
 fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_for_every_node() {
     let config = RenderConfig::default();
@@ -195,13 +184,7 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_for_every_nod
                 (120, 50)
             };
             let summary = idle_is_honest(
-                || match kind {
-                    // A hold written while the node is skipped is counted over the whole skip
-                    // (`counts::a_hold_written_while_skipped_counts_the_whole_skip_at_the_new_hold`),
-                    // so only the depth moves here.
-                    Kind::Crusher => crusher_of_hold_3(every),
-                    _ => node_moved_every::<f32>(kind, ChannelMap::STEREO, factor, Some(every)),
-                },
+                || node_moved_every::<f32>(kind, ChannelMap::STEREO, factor, Some(every)),
                 kind.shape(),
                 config,
                 &long_script(silent),

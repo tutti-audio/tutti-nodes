@@ -49,8 +49,15 @@ fn mono(form: CombForm, gain: f64) -> Comb<f64> {
 }
 
 fn moving<F: Float>(map: ChannelMap, form: CombForm) -> Instance<F> {
+    moved_every(map, form, 1)
+}
+
+/// [`moving`] with its cells moved once every `every` blocks: a write wakes the node, so one written
+/// before every block is never skipped.
+fn moved_every<F: Float>(map: ChannelMap, form: CombForm, every: usize) -> Instance<F> {
     let (node, controls) = comb::<F>(map, form, 37, 0.4);
     Instance::new(node).with_tweak(move |block| {
+        let block = block / every;
         controls
             .gain
             .store(Bipolar::new(0.1 * (block % 8) as f64).unwrap());
@@ -108,7 +115,11 @@ fn every_form_passes_the_checks_at_both_widths_mono_and_stereo() {
 #[test]
 fn the_idle_reports_are_honest_for_every_form() {
     for form in FORMS {
-        idle_reports_are_honest(|| moving::<f32>(ChannelMap::STEREO, form), shape(form), 64);
+        idle_reports_are_honest(
+            || moved_every::<f32>(ChannelMap::STEREO, form, 5),
+            shape(form),
+            64,
+        );
     }
 }
 

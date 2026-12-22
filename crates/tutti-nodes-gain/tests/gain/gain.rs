@@ -27,9 +27,15 @@ fn gain<F: Float>(db: f64) -> (Gain<F>, GainControls) {
 /// check also covers a cell that changes, in blocks where the control input is silent and where it
 /// is not.
 fn moving<F: Float>(map: ChannelMap) -> Instance<F> {
+    moved_every(map, 1)
+}
+
+/// [`moving`] with its cell moved once every `every` blocks: a write wakes the node, so one written
+/// before every block is never skipped.
+fn moved_every<F: Float>(map: ChannelMap, every: usize) -> Instance<F> {
     let (node, controls) = Gain::<F>::new(map, Db::new(-6.0));
     Instance::new(node).with_tweak(move |block| {
-        controls.gain.store(match block % 7 {
+        controls.gain.store(match block / every % 7 {
             6 => GainControls::MIN,
             n => Db::new(-3.0 * n as f64),
         });
@@ -298,14 +304,14 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
     let config = RenderConfig::default();
     for block in [64, 100] {
         let summary = idle_is_honest(
-            || moving::<f32>(ChannelMap::STEREO),
+            || moved_every::<f32>(ChannelMap::STEREO, 5),
             SHAPE,
             config,
             &idle_script(block),
         );
         assert!(summary.skipped > 100, "skipped {} blocks", summary.skipped);
         let summary = idle_is_honest(
-            || moving::<f64>(ChannelMap::MONO),
+            || moved_every::<f64>(ChannelMap::MONO, 5),
             SHAPE,
             config,
             &idle_script(block),
@@ -371,7 +377,7 @@ fn a_gain_does_not_report_idle_before_its_ramp_has_arrived() {
 }
 
 #[test]
-fn a_gain_written_while_the_node_is_skipped_is_heard_in_full_from_the_first_call_after_it() {
+fn a_gain_written_while_the_node_is_skipped_wakes_it_and_is_reached_over_silence() {
     let (node, controls) = gain::<f64>(0.0);
     let mut steps = script(2, 64, Source::Constant(1.0), Source::Silence);
     steps.extend(script(4, 64, Source::Silence, Source::Silence));
@@ -385,11 +391,13 @@ fn a_gain_written_while_the_node_is_skipped_is_heard_in_full_from_the_first_call
         },
         &steps,
     );
-    assert_eq!(seen.skipped, 3);
+    // The write wakes the node for block 4, whose 64 frames the ramp of 16 ends in: blocks 3 and 5
+    // are skipped.
+    assert_eq!(seen.skipped, 2);
     let last = &seen.blocks[6];
     assert!(
         last.iter().all(|&x| (x - 0.1).abs() <= 1e-12),
-        "the first call after the skip ramped: {:?}",
+        "the ramp had not arrived: {:?}",
         &last[..4]
     );
 }

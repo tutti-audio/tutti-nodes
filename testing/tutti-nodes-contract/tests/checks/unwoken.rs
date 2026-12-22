@@ -7,13 +7,7 @@ use std::fs;
 use std::path::Path;
 
 /// The node crates with a processor that is not woken.
-const TODO: &[&str] = &[
-    "tutti-nodes-distortion",
-    "tutti-nodes-filter",
-    "tutti-nodes-gain",
-    "tutti-nodes-reverb",
-    "tutti-nodes-spatial",
-];
+const TODO: &[&str] = &["tutti-nodes-reverb", "tutti-nodes-spatial"];
 
 /// Whether any source file under `dir` finishes a processor unwoken.
 fn finishes_unwoken(dir: &Path) -> bool {

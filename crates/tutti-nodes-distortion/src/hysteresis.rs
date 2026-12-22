@@ -165,7 +165,7 @@ impl<F: Float> Node<F> for Hysteresis<F> {
             drive,
             out,
         };
-        Ok(ports.finish_unwoken(processor))
+        Ok(ports.finish(processor))
     }
 }
 
@@ -182,8 +182,18 @@ struct HysteresisProcessor<F: Float> {
 impl<F: Float> Processor<F> for HysteresisProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
+        // A node first called past frame 0 takes its cells at once.
+        let adding = self.idle.is_first() && first.get() > 0;
         let skipped = self.stage.runner_frames(self.idle.skipped(first, frames));
-        let resumed = self.idle.resumed();
+        if adding {
+            let value = self.drive.value();
+            if self.aimed.moved([value]) {
+                self.circuit.retarget(&aim(value));
+            }
+            self.circuit.jump_to_target();
+        }
+        // The frames skipped move the ramps and the chunks on, before a woken node reads a cell.
+        self.circuit.advance(skipped);
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -192,16 +202,6 @@ impl<F: Float> Processor<F> for HysteresisProcessor<F> {
             let mut output = outputs.get_mut(self.out);
             for cell in Grid::new(GRID).cells(first, frames) {
                 let start = cell.range.start;
-                if resumed && start == 0 {
-                    // The frames not called for ran on silent control inputs: the circuit is at
-                    // the cells, and its chunks count the frames.
-                    let value = self.drive.value();
-                    if self.aimed.moved([value]) {
-                        self.circuit.retarget(&aim(value));
-                    }
-                    self.circuit.jump_to_target();
-                    self.circuit.advance(skipped);
-                }
                 if cell.on_grid {
                     let value = self.drive.at(&inputs, start);
                     if self.aimed.moved([value]) {

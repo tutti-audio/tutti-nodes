@@ -75,11 +75,11 @@ pub struct SvfControls {
 /// filtered silence give the same bits, or when every state is exactly 0
 /// (`ModulatedSvf::is_at_rest`), clearing nothing, whichever comes first. The filter states no tail
 /// while it ramps or after a call with an offset on an input. The node stays idle through the silent
-/// calls that follow whatever the cells do meanwhile. The first call after a skip takes the filter
-/// to the design of the cells' values at once, as the calls it missed would have let it finish, and
-/// moves its count of frames on by the frames skipped (`ModulatedSvf::advance`), so the frames the
-/// inputs are read at stay those of the graph. A node first called past frame 0 of the graph's
-/// outputs takes the frames before it the same way.
+/// calls that follow. A write to a cell wakes a skipped node (`Processor::wakes`), which moves the
+/// filter's count of frames on by the frames skipped (`ModulatedSvf::advance`) before it reads the
+/// cell, so the frames the inputs are read at stay those of the graph, and from that call on it
+/// plays as a node called all along does. A node first called past frame 0 of the graph's outputs
+/// counts the frames before it the same way, and takes its cells at once.
 ///
 /// # Example
 ///
@@ -164,7 +164,7 @@ impl<F: Float> Node<F> for Svf<F> {
         };
         let runner = Runner::new(aim, rate, self.map.channels(), signal, out);
         ports.set_latency(runner.latency());
-        Ok(ports.finish_unwoken(runner))
+        Ok(ports.finish(runner))
     }
 }
 

@@ -46,8 +46,15 @@ fn mono(shape: BandShape, gain: f64) -> EqBand<f64> {
 }
 
 fn moving<F: Float>(map: ChannelMap, shape: BandShape) -> Instance<F> {
+    moved_every(map, shape, 1)
+}
+
+/// [`moving`] with its cells moved once every `every` blocks: a write wakes the node, so one written
+/// before every block is never skipped.
+fn moved_every<F: Float>(map: ChannelMap, shape: BandShape, every: usize) -> Instance<F> {
     let (node, controls) = band::<F>(map, shape, 1.0, 6.0);
     Instance::new(node).with_tweak(move |block| {
+        let block = block / every;
         controls
             .frequency
             .store(Hz::new(500.0 + 250.0 * (block % 7) as f64));
@@ -98,7 +105,11 @@ fn every_shape_passes_the_checks_at_both_widths_mono_and_stereo() {
 #[test]
 fn the_idle_reports_are_honest_for_every_shape() {
     for shape in SHAPES {
-        idle_reports_are_honest(|| moving::<f32>(ChannelMap::STEREO, shape), SHAPE, 64);
+        idle_reports_are_honest(
+            || moved_every::<f32>(ChannelMap::STEREO, shape, 5),
+            SHAPE,
+            64,
+        );
     }
 }
 

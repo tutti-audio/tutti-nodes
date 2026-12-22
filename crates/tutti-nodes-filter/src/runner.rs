@@ -38,9 +38,10 @@ pub(crate) trait Engine<F: Float>: Send {
     /// The latency.
     fn latency(&self) -> Latency;
 
-    /// Moves on over `frames` frames of the graph's outputs that the node was not called for. An
-    /// engine that counts no frames does nothing.
-    fn advance(&mut self, _frames: Samples) {}
+    /// Moves on over `frames` frames of the graph's outputs that the node was not called for, as
+    /// silent input does to a state at rest: the ramp to a new design and whatever frames the
+    /// engine counts.
+    fn advance(&mut self, frames: Samples);
 
     /// Filters `block`, the frames `frames` of the call. `inputs` are the audio inputs of the call,
     /// which an engine whose control inputs act frame by frame reads over `frames`; the others read
@@ -75,6 +76,10 @@ impl<F: Float, S: Section<Sample = F, State: Send> + Send> Engine<F> for Filter<
 
     fn latency(&self) -> Latency {
         Filter::latency(self)
+    }
+
+    fn advance(&mut self, frames: Samples) {
+        Filter::advance(self, frames);
     }
 
     fn process(
@@ -160,8 +165,18 @@ impl<F: Float, A: Aim<F, N>, const N: usize> Runner<F, A, N> {
 impl<F: Float, A: Aim<F, N>, const N: usize> Processor<F> for Runner<F, A, N> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
-        self.engine.advance(self.idle.skipped(first, frames));
-        let resumed = self.idle.resumed();
+        // A node first called past frame 0 takes its cells at once.
+        let adding = self.idle.is_first() && first.get() > 0;
+        let skipped = self.idle.skipped(first, frames);
+        if adding {
+            // The cells alone: a control input is read from the next point of the grid on.
+            let cells = self.aim.values();
+            self.engine.retarget(self.aim.design(cells, self.rate));
+            self.engine.jump_to_target();
+            self.aimed = Aimed::new(cells);
+        }
+        // The frames skipped move the engine on, before a woken node reads a cell.
+        self.engine.advance(skipped);
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -170,15 +185,6 @@ impl<F: Float, A: Aim<F, N>, const N: usize> Processor<F> for Runner<F, A, N> {
             let mut output = outputs.get_mut(self.out);
             for cell in Grid::new(GRID).cells(first, frames) {
                 let start = cell.range.start;
-                if resumed && start == 0 {
-                    // The calls that were skipped would have run on silent control inputs: the
-                    // engine is at the design of the cells' values, and what the controls read at
-                    // this frame ramps from there.
-                    let rest = self.aim.values();
-                    self.engine.retarget(self.aim.design(rest, self.rate));
-                    self.engine.jump_to_target();
-                    self.aimed = Aimed::new(rest);
-                }
                 if cell.on_grid {
                     let values = self.aim.at(&inputs, start);
                     if self.aimed.moved(values) {

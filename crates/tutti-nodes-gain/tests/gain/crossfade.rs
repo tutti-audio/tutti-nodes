@@ -32,9 +32,17 @@ fn crossfade<F: Float>(law: FadeLaw, at: f64) -> (Crossfade<F>, CrossfadeControl
 /// A crossfade whose position moves before every block over the whole of 0 to 1, so a check also
 /// covers a cell that changes.
 fn moving<F: Float>(map: ChannelMap, law: FadeLaw) -> Instance<F> {
+    moved_every(map, law, 1)
+}
+
+/// [`moving`] with its position moved once every `every` blocks: a write wakes the node, so one
+/// written before every block is never skipped.
+fn moved_every<F: Float>(map: ChannelMap, law: FadeLaw, every: usize) -> Instance<F> {
     let (node, controls) = Crossfade::<F>::new(map, law, position(0.25));
     Instance::new(node).with_tweak(move |block| {
-        controls.position.store(position((block % 5) as f64 / 4.0));
+        controls
+            .position
+            .store(position((block / every % 5) as f64 / 4.0));
     })
 }
 
@@ -317,14 +325,14 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
     for law in LAWS {
         for block in [64, 100] {
             let summary = idle_is_honest(
-                || moving::<f32>(ChannelMap::STEREO, law),
+                || moved_every::<f32>(ChannelMap::STEREO, law, 5),
                 SHAPE,
                 config,
                 &idle_script(block),
             );
             assert!(summary.skipped > 100, "skipped {} blocks", summary.skipped);
             let summary = idle_is_honest(
-                || moving::<f64>(ChannelMap::MONO, law),
+                || moved_every::<f64>(ChannelMap::MONO, law, 5),
                 SHAPE,
                 config,
                 &idle_script(block),
@@ -383,7 +391,7 @@ fn a_crossfade_does_not_report_idle_before_its_gains_have_arrived() {
 }
 
 #[test]
-fn a_position_written_while_the_node_is_skipped_is_heard_in_full_from_the_first_call_after_it() {
+fn a_position_written_while_the_node_is_skipped_wakes_it_and_is_reached_over_silence() {
     let (node, controls) = crossfade::<f64>(FadeLaw::EqualAmplitude, 0.0);
     let loud = Step::new(64, Source::Constant(1.0), Source::Silence);
     let quiet = Step::new(64, Source::Silence, Source::Silence);
@@ -396,7 +404,9 @@ fn a_position_written_while_the_node_is_skipped_is_heard_in_full_from_the_first_
         }
     });
     let seen = rendered(instance, SHAPE, &steps);
-    assert_eq!(seen.skipped, 3);
+    // The write wakes the node for block 4, whose 64 frames the ramp of 16 ends in: blocks 3 and 5
+    // are skipped.
+    assert_eq!(seen.skipped, 2);
     // Both inputs read 1.0 and the position is 1: the second signal alone, from the first frame.
     assert!(
         seen.blocks[6].iter().all(|&x| x == 1.0),

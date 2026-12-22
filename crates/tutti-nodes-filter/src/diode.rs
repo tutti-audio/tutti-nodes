@@ -35,7 +35,9 @@ pub use tutti_dsp_analog_filter::DiodeSaturation;
 ///
 /// As for [`Ladder`](crate::Ladder): the filter is aimed every [`GRID`](crate::GRID) frames, the
 /// latency is none, and the node reports idle once the signal and the control inputs have been
-/// silent for the filter's tail to 120 dB down. The ranges are those of [`AnalogControls`].
+/// silent for the filter's tail to 120 dB down. A write to a cell wakes a skipped node
+/// (`Processor::wakes`), so from that call on it plays as a node called all along does. The ranges
+/// are those of [`AnalogControls`].
 ///
 /// # Example
 ///

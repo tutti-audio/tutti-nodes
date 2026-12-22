@@ -26,8 +26,15 @@ fn tilt<F: Float>(map: ChannelMap, gain: f64) -> (Tilt<F>, TiltControls) {
 }
 
 fn moving<F: Float>(map: ChannelMap) -> Instance<F> {
+    moved_every(map, 1)
+}
+
+/// [`moving`] with its cells moved once every `every` blocks: a write wakes the node, so one written
+/// before every block is never skipped.
+fn moved_every<F: Float>(map: ChannelMap, every: usize) -> Instance<F> {
     let (node, controls) = tilt::<F>(map, 6.0);
     Instance::new(node).with_tweak(move |block| {
+        let block = block / every;
         controls
             .centre
             .store(Hz::new(500.0 + 250.0 * (block % 7) as f64));
@@ -62,7 +69,7 @@ fn the_tilt_passes_the_checks_at_both_widths_mono_and_stereo() {
 
 #[test]
 fn the_idle_reports_are_honest() {
-    idle_reports_are_honest(|| moving::<f32>(ChannelMap::STEREO), SHAPE, 64);
+    idle_reports_are_honest(|| moved_every::<f32>(ChannelMap::STEREO, 5), SHAPE, 64);
 }
 
 #[test]

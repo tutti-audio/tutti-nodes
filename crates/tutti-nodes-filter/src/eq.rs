@@ -120,5 +120,5 @@ pub(crate) fn declare<F: Float, B: Band<F>>(
     let out = ports.audio_output(map);
     let runner = Runner::new(aim, rate, map.channels(), signal, out);
     ports.set_latency(runner.latency());
-    ports.finish_unwoken(runner)
+    ports.finish(runner)
 }

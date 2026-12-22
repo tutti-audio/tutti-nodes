@@ -417,12 +417,9 @@ The owner approved four changes to how nodes publish and take values. Each is re
   tube stage call `advance` with the frames of `Idle::skipped` times the oversampling factor, which is exactly the number of
   frames the oversampler would have handed them, and the bit crusher calls it with the frames as they are. Each does it after
   a late first call too.
-- **The first call after a skip aims the circuits and the crusher at the cells.** A control input is read from the next
-  multiple of 16, as a node called all along reads it. Reading the input at the call's first frame aimed a node first called
-  off the grid at a value one called from frame 0 had not read.
-- **The idle comparison keeps the crusher's hold still.** A hold written during a skip is counted over the whole skip at the
-  new hold (open points), so a comparison bit for bit cannot move it there; it moves the depth, at a hold of 3 frames that does
-  not divide the block, and a separate test pins what a written hold does.
+- **A circuit or a crusher first called past frame 0 aims at the cells.** A control input is read from the next multiple of
+  16, as a node called all along reads it. Reading the input at the call's first frame aimed a node first called off the grid
+  at a value one called from frame 0 had not read.
 
 ## 2026-12-22: the round that moved the dsp pin to 98070fc
 
@@ -456,5 +453,4 @@ The owner approved four changes to how nodes publish and take values. Each is re
 - **The sources report idle at an amplitude of 0.** This replaces the rule that a source never does.
 - **The families are moved over one at a time.** The waking checks are asked for per script (`SkipWrite::waking`), and the
   crates with an unwoken processor are a list that only shrinks.
-- **The bit crusher's idle comparison still keeps the hold still**, because the crusher is not woken yet.
 

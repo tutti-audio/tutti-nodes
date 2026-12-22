@@ -71,6 +71,8 @@ pub struct CombControls {
 /// for a feedback comb) has run, clearing the delay line in that call, or when the line is exactly at
 /// rest (`Comb::is_at_rest`), clearing nothing, whichever comes first. A damped feedback comb whose
 /// tail the dsp cannot prove (`Tail::Unknown`, as at a damping of 1) reports by the exact rest alone.
+/// A write to a cell wakes a skipped node (`Processor::wakes`), so from that call on it plays as a
+/// node called all along does.
 ///
 /// # Example
 ///
@@ -157,7 +159,7 @@ impl<F: Float> Node<F> for Comb<F> {
         };
         let runner = Runner::new(aim, rate, self.map.channels(), signal, out);
         ports.set_latency(runner.latency());
-        Ok(ports.finish_unwoken(runner))
+        Ok(ports.finish(runner))
     }
 }
 
@@ -256,6 +258,10 @@ impl<F: Float> Engine<F> for CombEngine<F> {
 
     fn latency(&self) -> Latency {
         self.comb.latency()
+    }
+
+    fn advance(&mut self, frames: Samples) {
+        self.comb.advance(frames);
     }
 
     fn process(

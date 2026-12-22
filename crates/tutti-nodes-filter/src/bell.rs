@@ -43,6 +43,8 @@ use tutti_units::{Db, Hz, Q, SampleRate};
 /// The latency is none. With the signal and the three control inputs silent for the filter's tail
 /// to 120 dB down (`Filter::tail`) the node reports idle and clears the filter's state in that
 /// call.
+/// A write to a cell wakes a skipped node (`Processor::wakes`), so from that call on it plays as a
+/// node called all along does.
 ///
 /// # Example
 ///

@@ -52,8 +52,8 @@ pub struct BitCrusherControls {
 /// The crusher is aimed at every frame that is a multiple of [`GRID`] (counted from frame 0 of the
 /// graph's outputs, so the output does not depend on where the blocks were cut), at the value each
 /// control has at that frame. The depth and the hold are not smoothed: a change is heard from its
-/// frame. The aim is made again only when a value moved. The first call after a skip aims at the
-/// cells at once; a control input is read from the next multiple of [`GRID`].
+/// frame. The aim is made again only when a value moved. A node first called past frame 0 aims at
+/// the cells on that frame, and counts the frames before it at that hold; a control input is read from the next multiple of [`GRID`].
 ///
 /// # Latency, tail and idle
 ///
@@ -64,9 +64,10 @@ pub struct BitCrusherControls {
 ///
 /// The position in the hold is counted from frame 0 of the graph's outputs: the first call, when it
 /// comes after frame 0, and the first call after a skip move it on by the frames not called for
-/// (`BitCrusher::advance`), so the values are captured on the frames they are captured on for a
-/// node called through the silence. A hold written to the cell while the node is skipped counts the
-/// whole skip at the new hold.
+/// (`BitCrusher::advance`) at the hold it had, so the values are captured on the frames they are
+/// captured on for a node called through the silence. A write to a cell wakes a skipped node
+/// (`Processor::wakes`), which moves the position on before it reads the cell, so from that call on
+/// it plays as a node called all along does.
 ///
 /// # Example
 ///
@@ -150,7 +151,7 @@ impl<F: Float> Node<F> for BitCrusher<F> {
             hold,
             out,
         };
-        Ok(ports.finish_unwoken(processor))
+        Ok(ports.finish(processor))
     }
 }
 
@@ -167,8 +168,18 @@ struct BitCrusherProcessor<F: Float> {
 impl<F: Float> Processor<F> for BitCrusherProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
+        // A node first called past frame 0 takes its cells at once.
+        let adding = self.idle.is_first() && first.get() > 0;
         let skipped = self.idle.skipped(first, frames);
-        let resumed = self.idle.resumed();
+        if adding {
+            // The frames before a first call count at the hold the node takes there.
+            let values = [self.bits.value(), self.hold.value()];
+            if self.aimed.moved(values) {
+                self.crusher.retarget(&aim(values));
+            }
+        }
+        // The frames skipped count in the hold the crusher had, before a cell is read.
+        self.crusher.advance(skipped);
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -179,15 +190,6 @@ impl<F: Float> Processor<F> for BitCrusherProcessor<F> {
             let mut output = outputs.get_mut(self.out);
             for cell in Grid::new(GRID).cells(first, frames) {
                 let start = cell.range.start;
-                if resumed && start == 0 {
-                    // The frames not called for ran on silent control inputs: the cells are what
-                    // was aimed at, and the frames count in the hold.
-                    let values = [self.bits.value(), self.hold.value()];
-                    if self.aimed.moved(values) {
-                        self.crusher.retarget(&aim(values));
-                    }
-                    self.crusher.advance(skipped);
-                }
                 if cell.on_grid {
                     let values = [self.bits.at(&inputs, start), self.hold.at(&inputs, start)];
                     if self.aimed.moved(values) {

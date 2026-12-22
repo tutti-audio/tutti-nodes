@@ -257,7 +257,16 @@ of a ring, N49) is never skipped.
 `a_range_written_as_the_tail_runs_out_is_ramped_before_the_gate_is_skipped`;
 `an_attack_written_as_the_tail_runs_out_is_ramped_before_the_shaper_is_skipped`;
 `an_expander_makeup_written_as_the_tail_runs_out_is_ramped_before_it_is_skipped`;
-(`tutti-nodes-distortion`): `a_waveshaper_drive_written_while_skipped_wakes_it`;
+(`tutti-nodes-distortion`): `a_waveshaper_drive_written_while_skipped_is_heard_from_the_first_call_after_it`;
+`a_crusher_hold_written_while_skipped_counts_the_skip_at_the_old_hold`; `every_cell_of_the_crusher_wakes_it`;
+`every_cell_of_the_diode_clipper_wakes_it`; `every_cell_of_the_tube_stage_wakes_it`; `every_cell_of_the_waveshaper_wakes_it`;
+`a_distortion_node_first_called_late_takes_its_cells_at_once`; (`tutti-nodes-filter`): `every_cell_of_the_svf_wakes_it`;
+`every_cell_of_the_feedforward_comb_wakes_it`; `every_cell_of_the_feedback_comb_wakes_it`; `every_cell_of_the_cut_filter_wakes_it`;
+`every_cell_of_the_dc_blocker_wakes_it`; `every_cell_of_the_diode_ladder_wakes_it`; `every_cell_of_the_ladder_wakes_it`;
+`every_cell_of_the_sallen_key_filter_wakes_it`; `every_cell_of_the_bell_wakes_it`; `every_cell_of_the_eq_band_wakes_it`;
+`every_cell_of_the_tilt_wakes_it`; `every_cell_of_the_graphic_bank_wakes_it`; `every_cell_of_the_crossover_wakes_it`;
+`a_filter_first_called_late_takes_its_cells_at_once`; `a_filter_node_first_called_late_takes_its_cells_at_once`;
+`a_crossover_first_called_late_takes_its_splits_at_once`;
 (`tutti-nodes-modulator`): `a_carrier_frequency_written_while_skipped_applies_from_the_writes_block`;
 `a_shift_written_while_skipped_applies_from_the_writes_block`; `every_cell_of_the_tremolo_wakes_it`;
 `every_cell_of_the_auto_pan_wakes_it`; `every_cell_of_the_ring_modulator_wakes_it`; `every_cell_of_the_frequency_shifter_wakes_it`;
@@ -298,8 +307,8 @@ as well, because the node clears its state in the call that reports; the floor i
 `the_idle_reports_are_honest_for_every_layout`; `the_idle_reports_are_honest_for_every_bank`; `the_idle_reports_are_honest_for_every_tap`;
 (`tutti-nodes-oscillator`): `a_write_to_the_amplitude_cell_is_heard_after_the_oscillator_has_been_silent`;
 `a_sounding_oscillator_is_never_skipped_whatever_its_control_inputs_do`;
-(`tutti-nodes-gain`): `a_gain_written_while_the_node_is_skipped_is_heard_in_full_from_the_first_call_after_it`; `a_weight_written_while_the_node_is_skipped_is_heard_in_full_from_the_first_call_after_it`;
-`a_position_written_while_the_node_is_skipped_is_heard_in_full_from_the_first_call_after_it`; `a_level_written_while_the_node_is_skipped_is_reached_at_once_by_the_first_call_after_it`; (`tutti-nodes-delay`): `honouring_the_idle_reports_gives_the_same_bits_as_dropping_them`; `a_time_written_while_the_delay_is_skipped_is_heard_in_full_from_the_first_call_after_it`.
+(`tutti-nodes-gain`): `a_gain_written_while_the_node_is_skipped_wakes_it_and_is_reached_over_silence`; `a_weight_written_while_the_node_is_skipped_wakes_it_and_is_reached_over_silence`;
+`a_position_written_while_the_node_is_skipped_wakes_it_and_is_reached_over_silence`; `a_level_written_while_the_node_is_skipped_starts_its_fade_in_the_writes_block`; `every_cell_of_the_gain_wakes_it`; `every_cell_of_the_fade_wakes_it`; `every_cell_of_the_crossfade_wakes_it`; `every_cell_of_the_mix_wakes_it`; `a_gain_node_first_called_late_takes_its_cells_at_once`; (`tutti-nodes-delay`): `honouring_the_idle_reports_gives_the_same_bits_as_dropping_them`; `a_time_written_while_the_delay_is_skipped_is_heard_in_full_from_the_first_call_after_it`.
 
 ## 1.3 The audio thread
 
@@ -396,8 +405,7 @@ reads nothing and keeps the target the previous block's last stretch aimed at, s
 whatever the renderer's cut, and a node's output is the same bits at every block length. A node first called past frame 0 is
 the one exception: it takes the cells' values at once in that call. A node a write wakes (N8) reads at the points of its grid
 and nowhere else, as one called all along does. The first call after a skip of a node a write does not wake takes the runner to
-the cells' values: the diode clipper, the hysteresis stage, the tube stage, the bit crusher and the spatial nodes take them in
-that call and read a control input from the next point of the grid on. A control input whose runner takes it per frame (N5) has no
+the cells' values: the spatial nodes take them in that call and read a control input from the next point of the grid on. A control input whose runner takes it per frame (N5) has no
 grid and is cut-independent by construction. A cell written at a stated frame (`Instance::with_tweak_at`) lands at that frame at every
 block length, and the output is still the same bits.
 
@@ -674,16 +682,16 @@ a first call past frame 0 is taken as the call after a report is, so it plays th
 silence. A generator, which never reports idle, does not: an oscillator's phase starts at its first call and a noise or chaos
 stream when it is prepared.
 
-A count that depends on the value of a cell (the bit crusher's position in its hold) is moved on at the value the cell has in the first
-call after the skip, because the call cannot know when the cell was written: a hold written during a skip counts the whole skip at the new
-hold, where a node called through the silence counted the frames before the write at the old one. The HRTF renderer is moved on by
+A count that depends on the value of a cell (the bit crusher's position in its hold) is moved on at the value the node had, before
+the cell is read: a write wakes the node (N8), so the frames before the write count at the old hold, as in a node called through the
+silence. A crusher first called past frame 0 counts the frames before the call at the hold it takes there. The HRTF renderer is moved on by
 `HrtfBinaural::advance`, its glide and the position of every convolver in its partition with it.
 
 *Test* (`tutti-nodes-distortion`): `a_skipped_circuit_ramps_on_the_chunks_of_one_called_through_the_silence`;
 `a_circuit_first_called_late_plays_as_one_called_from_the_start`;
 `a_skipped_crusher_captures_on_the_frames_of_one_called_through_the_silence`;
 `a_crusher_first_called_late_plays_as_one_called_from_the_start`;
-`a_hold_written_while_skipped_counts_the_whole_skip_at_the_new_hold`; (`tutti-nodes-spatial`):
+`a_hold_written_while_skipped_counts_from_the_frame_the_node_reads_it`; (`tutti-nodes-spatial`):
 `a_response_longer_than_the_partition_sounds_the_same_bits_after_a_skip_as_after_the_silence`;
 `honouring_the_idle_reports_of_a_long_response_gives_the_same_bits_as_dropping_them`;
 `a_renderer_first_called_late_plays_as_one_called_from_the_start`; (`tutti-nodes-dynamics`):

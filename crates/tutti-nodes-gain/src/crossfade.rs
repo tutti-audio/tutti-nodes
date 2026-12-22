@@ -52,8 +52,10 @@ pub struct CrossfadeControls {
 /// # Latency, tail and idle
 ///
 /// The latency is none. The tail is none: with both signals and the control input silent, and the
-/// gains arrived at their aim, the node reports idle. The first call after a skip takes the gains
-/// to their aim at once.
+/// gains arrived at their aim, the node reports idle. A write to the cell wakes a skipped node
+/// (`Processor::wakes`), so from the write's block on it plays as a node called all along does, the
+/// ramps the write starts with it. A node first called past frame 0 takes the gains to their aim at
+/// once.
 ///
 /// # Example
 ///
@@ -126,7 +128,7 @@ impl<F: Float> Node<F> for Crossfade<F> {
             position,
             out,
         };
-        Ok(ports.finish_unwoken(processor))
+        Ok(ports.finish(processor))
     }
 }
 
@@ -142,10 +144,25 @@ struct CrossfadeProcessor {
     out: AudioOutput,
 }
 
+impl CrossfadeProcessor {
+    /// Moves the gains to those of `position` in [`GRID`] frames, unless they are aimed there.
+    fn aim(&mut self, position: f64) {
+        if self.aimed.moved([position]) {
+            let (out, incoming) = self.law.gains_at::<f64>(position);
+            let steps = Samples::new(GRID);
+            self.first_gain.retarget_in(out, steps);
+            self.second_gain.retarget_in(incoming, steps);
+        }
+    }
+}
+
 impl<F: Float> Processor<F> for CrossfadeProcessor {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
-        let resumed = self.idle.resumed();
         let (first, frames) = (io.output_frame(), io.block_frames());
+        // A node first called past frame 0 takes its cells at once.
+        let adding = self.idle.is_first() && first.get() > 0;
+        // A node reports only once its ramps have arrived, so the frames skipped move nothing.
+        self.idle.skipped(first, frames);
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -156,19 +173,16 @@ impl<F: Float> Processor<F> for CrossfadeProcessor {
             let mut output = outputs.get_mut(self.out);
             for cell in Grid::new(GRID).cells(first, frames) {
                 let start = cell.range.start;
-                let first_after_skip = resumed && start == 0;
-                if cell.on_grid || first_after_skip {
-                    let position = self.position.at(&inputs, start);
-                    if self.aimed.moved([position]) {
-                        let (out, incoming) = self.law.gains_at::<f64>(position);
-                        let steps = Samples::new(GRID);
-                        self.first_gain.retarget_in(out, steps);
-                        self.second_gain.retarget_in(incoming, steps);
-                    }
-                    if first_after_skip {
-                        self.first_gain.jump_to_target();
-                        self.second_gain.jump_to_target();
-                    }
+                let at_once = adding && start == 0;
+                if at_once {
+                    // The cell alone: a control input is read from the next point of the grid on,
+                    // as a node called from frame 0 reads it.
+                    self.aim(self.position.value());
+                    self.first_gain.jump_to_target();
+                    self.second_gain.jump_to_target();
+                }
+                if cell.on_grid {
+                    self.aim(self.position.at(&inputs, start));
                 }
                 let length = Samples::new(cell.range.len());
                 let (first_block, second_block) = (
