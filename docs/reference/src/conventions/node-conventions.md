@@ -208,9 +208,9 @@ wakes nothing, so a skipped oscillator would stay silent after its amplitude is 
 with the rig's `honour_idle` on and off.
 
 A node that has reported idle shall stay idle through the silent calls that follow, whatever its cells do meanwhile, and shall
-take the first call after the report to the design of the cells' values before it aims at what the control inputs read at
-that call's first frame. A tail asked again after a cell moved could be longer than the silence counted so far, and a node
-that then rang again in the call that is not skipped would differ from the skipped one; the calls a report skips would have
+take the first call after the report to the design of the cells' values before it aims at what the control inputs read (at
+that call's first frame, or, for the nodes N15 names, at the next point of the grid). A tail asked again after a cell moved
+could be longer than the silence counted so far, and a node that then rang again in the call that is not skipped would differ from the skipped one; the calls a report skips would have
 run on silent control inputs, at the cells' values. `Idle` holds the rule for every node: `set_tail` does nothing while the
 last call reported, and a call with sound ends that.
 
@@ -352,7 +352,9 @@ its runner at every frame that is a multiple of the step (`Grid::new(step).cells
 outputs and never from the first frame of a block. A block that starts between two points begins with a partial stretch that
 reads nothing and keeps the target the previous block's last stretch aimed at, so the stretches of a stream are the same
 whatever the renderer's cut, and a node's output is the same bits at every block length. The first call after a skip
-(N8) is the one exception: it takes the runner to the cells' values and aims at its first frame from there. A control input whose runner takes it per frame (N5) has no
+(N8) is the one exception: it takes the runner to the cells' values and aims at its first frame from there. The diode clipper,
+the hysteresis stage, the tube stage, the bit crusher and the spatial nodes take the cells' values in that call and read a control
+input from the next point of the grid on, as a node called all along does. A control input whose runner takes it per frame (N5) has no
 grid and is cut-independent by construction. A cell written at a stated frame (`Instance::with_tweak_at`) lands at that frame at every
 block length, and the output is still the same bits.
 
@@ -624,7 +626,7 @@ a `reset` and the skipped frames are given to the runner's `advance` afterwards,
 an oversampler counts exactly the factor for each frame of the graph's). A dsp `restart` goes back to the start of a timeline or a random
 stream and is not an idle clear.
 
-A node that counts frames (an oscillator's phase, a design interval, a hop, a chunk, a position in a hold, a stride of 8 frames) shall count those of the
+A node that counts frames (an oscillator's phase, a design interval, a hop, a chunk, a position in a hold, a stride of 8 frames, a partition of a convolver) shall count those of the
 graph's outputs, wherever it was first called: the frames before its first call are frames it was skipped for (`Idle::skipped`), and
 a first call past frame 0 is taken as the call after a report is, so it plays the bits of the same node called from frame 0 through
 silence. A generator, which never reports idle, does not: an oscillator's phase starts at its first call and a noise or chaos
@@ -632,14 +634,17 @@ stream when it is prepared.
 
 A count that depends on the value of a cell (the bit crusher's position in its hold) is moved on at the value the cell has in the first
 call after the skip, because the call cannot know when the cell was written: a hold written during a skip counts the whole skip at the new
-hold, where a node called through the silence counted the frames before the write at the old one. The convolvers of the HRTF renderer have
-no `advance`, so their positions in the partitions count the frames they ran.
+hold, where a node called through the silence counted the frames before the write at the old one. The HRTF renderer is moved on by
+`HrtfBinaural::advance`, its glide and the position of every convolver in its partition with it.
 
 *Test* (`tutti-nodes-distortion`): `a_skipped_circuit_ramps_on_the_chunks_of_one_called_through_the_silence`;
 `a_circuit_first_called_late_plays_as_one_called_from_the_start`;
 `a_skipped_crusher_captures_on_the_frames_of_one_called_through_the_silence`;
 `a_crusher_first_called_late_plays_as_one_called_from_the_start`;
-`a_hold_written_while_skipped_counts_the_whole_skip_at_the_new_hold`; (`tutti-nodes-dynamics`):
+`a_hold_written_while_skipped_counts_the_whole_skip_at_the_new_hold`; (`tutti-nodes-spatial`):
+`a_response_longer_than_the_partition_sounds_the_same_bits_after_a_skip_as_after_the_silence`;
+`honouring_the_idle_reports_of_a_long_response_gives_the_same_bits_as_dropping_them`;
+`a_renderer_first_called_late_plays_as_one_called_from_the_start`; (`tutti-nodes-dynamics`):
 `a_driven_filter_skipped_over_the_silences_gives_the_bits_of_the_filter_run_through_them`;
 `an_upward_band_that_lifts_silence_skips_to_the_bits_of_the_run_of_silence`;
 (`tutti-nodes-idle`): `the_frames_before_a_first_call_are_skipped_from_frame_0_and_the_call_is_resumed`;
@@ -1125,6 +1130,12 @@ measured direction is that measurement's pair of responses, and one between two 
 `a_panner_does_not_report_idle_before_its_gains_have_arrived`; `a_width_does_not_report_idle_before_it_has_arrived`;
 `an_encoder_does_not_report_idle_before_its_coefficients_have_arrived`; `a_rotator_does_not_report_idle_before_it_has_arrived`;
 `a_nan_in_the_signal_is_passed_on_and_the_convolvers_are_cleared_after_it`;
+`an_encoder_first_called_late_plays_as_one_called_from_the_start`;
+`a_rotator_first_called_late_plays_as_one_called_from_the_start`;
+`a_distance_first_called_late_plays_as_one_called_from_the_start`;
+`a_panner_first_called_late_plays_as_one_called_from_the_start`;
+`a_vbap_panner_first_called_late_plays_as_one_called_from_the_start`;
+`a_width_first_called_late_plays_as_one_called_from_the_start`;
 `a_source_on_a_measured_direction_is_heard_through_that_measurements_responses`;
 `a_source_between_two_measurements_is_the_blend_of_their_responses_by_the_tangent_law`;
 `a_renderer_reports_idle_once_the_response_has_rung_out_and_not_while_it_sounds`.

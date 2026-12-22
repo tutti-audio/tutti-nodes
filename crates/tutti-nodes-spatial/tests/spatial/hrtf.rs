@@ -8,7 +8,9 @@ use std::sync::Arc;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_fir::FftFloat;
 use tutti_graph_node::{Node, RenderConfig};
-use tutti_nodes_contract::{Instance, Shape, Source, f32_agrees_with_f64, idle_is_honest};
+use tutti_nodes_contract::{
+    Instance, Shape, Source, Step, f32_agrees_with_f64, idle_is_honest, same_bits,
+};
 use tutti_nodes_spatial::{Hrtf, HrtfControls, HrtfMeasurement, HrtfSet};
 use tutti_units::{Azimuth, Direction, Elevation, SampleRate, Samples};
 
@@ -45,8 +47,44 @@ pub(crate) fn set<F: Float + FftFloat>() -> Arc<HrtfSet<F>> {
     Arc::new(HrtfSet::new(&measurements, rate, rate, Samples::new(8)).unwrap())
 }
 
+/// The set of [`set`] with responses of `taps` taps in partitions of 64 frames: each a decaying
+/// pseudo-random sequence from a fixed seed.
+pub(crate) fn long_set<F: Float + FftFloat>(taps: usize) -> Arc<HrtfSet<F>> {
+    let mut state = 0x2545_f491_4f6c_dd1d_u64;
+    let mut response = || -> Vec<f64> {
+        (0..taps)
+            .map(|n| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                let x = (state >> 11) as f64 / (1u64 << 53) as f64 - 0.5;
+                x * (1.0 - n as f64 / taps as f64)
+            })
+            .collect()
+    };
+    let (near, far) = (response(), response());
+    let rate = SampleRate::HZ_48000;
+    let measurements = [
+        HrtfMeasurement {
+            direction: at(60.0),
+            left: &near,
+            right: &far,
+        },
+        HrtfMeasurement {
+            direction: at(-60.0),
+            left: &far,
+            right: &near,
+        },
+    ];
+    Arc::new(HrtfSet::new(&measurements, rate, rate, Samples::new(64)).unwrap())
+}
+
 fn hrtf<F: Float + FftFloat>(azimuth: f64) -> (Hrtf<F>, HrtfControls) {
     Hrtf::new(set::<F>(), at(azimuth))
+}
+
+fn node_of(taps: usize) -> Hrtf<f64> {
+    Hrtf::new(long_set::<f64>(taps), at(30.0)).0
 }
 
 /// A renderer whose bearing cell moves to a new direction before every block.
@@ -218,6 +256,76 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
         &idle_script(64),
     );
     assert!(summary.skipped > 100, "skipped {} blocks", summary.skipped);
+}
+
+/// A renderer of responses of `taps` taps whose bearing cell moves every 89th block. The writes are
+/// counted in blocks, so they land on the same frames whether the node is called or skipped.
+fn moving_long(taps: usize) -> Instance<f64> {
+    let (node, controls) = Hrtf::new(long_set::<f64>(taps), at(30.0));
+    Instance::new(node).with_tweak(move |block| {
+        controls.azimuth.store(Azimuth::new(
+            [30.0, -30.0, 0.0, 12.0, -20.0][block / 89 % 5],
+        ));
+    })
+}
+
+/// Sound and silence three times over and then sound, in blocks of `block` frames. Each silence is
+/// past the tail of `taps` taps and past every partition of 64 frames that a convolver keeps of the
+/// sound, and each has another length.
+fn gaps(taps: usize, block: usize) -> Vec<Step> {
+    let mut steps = Vec::new();
+    for silent in [taps + 256, taps + 357, taps + 486_usize] {
+        steps.extend(script(5, block, Source::Noise(0.5), Source::Silence));
+        let blocks = silent.div_ceil(block) + 2;
+        steps.extend(script(blocks, block, Source::Silence, Source::Silence));
+    }
+    steps.extend(script(20, block, Source::Noise(0.5), Source::Silence));
+    steps
+}
+
+#[test]
+fn a_response_longer_than_the_partition_sounds_the_same_bits_after_a_skip_as_after_the_silence() {
+    for taps in [100, 1000] {
+        for block in [17, 61] {
+            // The reference is called for every block with no input marked silent, so it never
+            // reports and never clears: it runs the silence.
+            let steps = gaps(taps, block);
+            let skipping = rendered(Instance::new(node_of(taps)), SHAPE, &steps);
+            assert!(skipping.skipped > 0, "{taps} taps, blocks of {block}");
+            let called = played(Instance::new(node_of(taps)), SHAPE, &steps);
+            let at = |index: usize| format!("{taps} taps, blocks of {block}, block {index}");
+            for (index, (step, (got, want))) in steps
+                .iter()
+                .zip(skipping.blocks.iter().zip(called.chunks(2 * block)))
+                .enumerate()
+            {
+                if step.signals[0] == Source::Silence {
+                    // Past the tail a convolver that runs the silence writes the rounding of its
+                    // transforms where a cleared one writes zero.
+                    for (&got, &want) in got.iter().zip(want) {
+                        near(got, want, 1e-15, &at(index));
+                    }
+                } else {
+                    same_bits(got, want, &at(index));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn honouring_the_idle_reports_of_a_long_response_gives_the_same_bits_as_dropping_them() {
+    for taps in [100, 1000] {
+        for block in [17, 61] {
+            let summary = idle_is_honest(
+                || moving_long(taps),
+                SHAPE,
+                RenderConfig::default(),
+                &gaps(taps, block),
+            );
+            assert!(summary.skipped > 0, "{taps} taps, blocks of {block}");
+        }
+    }
 }
 
 #[test]

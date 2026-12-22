@@ -177,11 +177,6 @@ a node; each is a change to the crate named.
 - **`clamped_ballistics` is in `tutti-dsp-dynamics`**, where its own doc says it lives until `tutti-units` has the clamped form;
   the level and stereo meters use it for their one time constant.
 
-- **The convolvers have no `advance`.** `HrtfBinaural::reset` (and `Convolver::reset`) keeps the position in the partition and
-  nothing moves it on by a count of frames, so a skipped HRTF renderer, or one first called after frame 0, cuts its partitions
-  on other frames than one run through the silence. With a response longer than the set's partition the two differ by the
-  rounding of the transforms (a unit in the last place at `f64`); within it, as in the node's tests, they are the same bits.
-  An `advance(Samples)` on the convolver and the renderer would let the node move them on with `Idle::skipped`.
 - **`HrtfSet` states no rate.** A `HrtfSet` is built for one rate and does not say which, so the HRTF node cannot
   check it against the graph's rate in `prepare`; the app builds the set at the rate it runs the graph at. A set that carries its
   rate, or a node that builds the set from the measurements in `prepare`, would let the node refuse a mismatch.

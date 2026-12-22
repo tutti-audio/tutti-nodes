@@ -6,7 +6,7 @@ use tutti_buffers::{Block, BlockMismatch, Float};
 use tutti_graph_node::{AudioInput, AudioInputs, AudioOutput, Io, Processor};
 use tutti_nodes_control::{Aimed, Grid, run_range};
 use tutti_nodes_idle::Idle;
-use tutti_units::Tail;
+use tutti_units::{Samples, Tail};
 
 /// The frames between two points at which a node aims its dsp at its controls, and the length of
 /// the glide each aim takes.
@@ -45,6 +45,10 @@ pub(crate) trait Steer<F: Float, const N: usize>: Send {
 
     /// Clears what the dsp remembers of its input.
     fn clear(&mut self) {}
+
+    /// Moves the dsp on by `frames` frames of silence it was not called for: a dsp that counts
+    /// frames overrides this.
+    fn advance(&mut self, _frames: Samples) {}
 }
 
 /// The processor of one signal input, the controls of `S` and one output.
@@ -78,8 +82,11 @@ impl<S, const N: usize> Steered<S, N> {
 
 impl<F: Float, S: Steer<F, N>, const N: usize> Processor<F> for Steered<S, N> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
-        let resumed = self.idle.resumed();
         let (first, frames) = (io.output_frame(), io.block_frames());
+        // Asked before `resumed`, so that a first call past frame 0 is resumed too.
+        let skipped = self.idle.skipped(first, frames);
+        let resumed = self.idle.resumed();
+        self.steer.advance(skipped);
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -92,15 +99,22 @@ impl<F: Float, S: Steer<F, N>, const N: usize> Processor<F> for Steered<S, N> {
             for cell in Grid::new(GRID).cells(first, frames) {
                 let start = cell.range.start;
                 let first_after_skip = resumed && start == 0;
-                if cell.on_grid || first_after_skip {
+                if first_after_skip {
+                    // The calls skipped ran on silent control inputs, at the cells' values: the dsp
+                    // is taken there, and reads its inputs at the points of the grid like a dsp
+                    // that was called for them.
+                    let values = self.steer.values();
+                    if self.aimed.moved(values) {
+                        self.steer.aim(values);
+                    }
+                    self.steer.jump();
+                    self.since = GRID;
+                }
+                if cell.on_grid {
                     let values = self.steer.at(&inputs, start);
                     if self.aimed.moved(values) {
                         self.steer.aim(values);
                         self.since = 0;
-                    }
-                    if first_after_skip {
-                        self.steer.jump();
-                        self.since = GRID;
                     }
                 }
                 let length = cell.range.len();

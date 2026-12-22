@@ -423,3 +423,15 @@ The owner approved four changes to how nodes publish and take values. Each is re
 - **The idle comparison keeps the crusher's hold still.** A hold written during a skip is counted over the whole skip at the
   new hold (open points), so a comparison bit for bit cannot move it there; it moves the depth, at a hold of 3 frames that does
   not divide the block, and a separate test pins what a written hold does.
+
+## 2026-12-22: the round that moved the dsp pin to 98070fc
+
+- **The HRTF renderer is moved on by the frames it is not called for.** `HrtfBinaural::advance` is exact from any state and
+  its cost does not grow with the frames, so `Steer` has an `advance` that only the HRTF renderer overrides, and `Steered` passes
+  it `Idle::skipped` before it first aims. A skipped renderer of a response longer than the set's partition then sounds the bits
+  of one that ran the silence.
+- **A spatial node's first call past frame 0 is a skip.** `Steered` calls `Idle::skipped`, so a late first call takes the cells'
+  values at once, as a call after a report does.
+- **The first call after a skip reads no control input off the grid.** The spatial nodes take the cells' values there and read
+  their inputs from the next multiple of 16, as the distortion circuits do. Reading the input at the call's first frame aimed a
+  node first called off the grid at a value one called from frame 0 had not read.

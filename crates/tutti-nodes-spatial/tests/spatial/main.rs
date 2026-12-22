@@ -13,6 +13,7 @@ mod ambisonic_decoder;
 mod ambisonic_encoder;
 mod ambisonic_rotator;
 mod distance;
+mod first_call;
 mod fold;
 #[cfg(feature = "fft")]
 mod hrtf;
