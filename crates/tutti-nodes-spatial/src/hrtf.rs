@@ -62,6 +62,10 @@ pub struct HrtfControls {
 /// the weights arrived at their aims the node reports idle and clears the convolvers in that call.
 /// The first call after a skip takes the weights to their aims at once.
 ///
+/// The convolvers cut a response longer than the set's partition into partitions counted over the
+/// frames they ran, which the dsp cannot move on over a skip: with such a set a skipped render
+/// differs from one called through the silence by the rounding of the transforms.
+///
 /// # Example
 ///
 /// ```

@@ -401,9 +401,25 @@ The owner approved four changes to how nodes publish and take values. Each is re
   runner is moved on by `advance` over every frame it was not called for, those before the first call among them.
 - **The envelope filter is cleared once when it reports.** Its `advance` is for a filter reset and not retargeted since, so
   the node takes `Idle::rest_at`, which clears in the call that first reports and leaves the silent calls after it to run on,
-  where clearing each of them left a called filter and a skipped one at different places in the design interval. A reset
-  also sets that interval's position to 0, which the dsp does not put right (open points).
+  where clearing each of them left a called filter and a skipped one at different places in the design interval.
 - **A write made during a skip is checked on every node with cells.** The contract renders a node until it reports idle,
   writes a cell while its calls are skipped and compares what follows with the same node called through the silence, or with a
   stated figure where a skip is not a run (a carrier's frequency). It fails when the node was not skipped at the write or
   when the write changes nothing, since a test that never skips proves nothing about a skip.
+
+## 2026-12-22: the round that moved the dsp pin to acf50a0
+
+- **A dsp `reset` keeps every count.** It clears signal state only; the design intervals, chunk counts, partition positions,
+  hold counts, phases and dither streams stay, and the call that goes back to a start is `restart` (`reseed` for
+  `GrainScheduler`). A node's idle clear is therefore `reset`, the frequency shifter's included, and no node calls `restart`:
+  the oscillators and generators never report idle, and the modulators move their phase on by `advance`.
+- **The circuits and the crusher count the frames they are not called for.** The diode clipper, the hysteresis stage and the
+  tube stage call `advance` with the frames of `Idle::skipped` times the oversampling factor, which is exactly the number of
+  frames the oversampler would have handed them, and the bit crusher calls it with the frames as they are. Each does it after
+  a late first call too.
+- **The first call after a skip aims the circuits and the crusher at the cells.** A control input is read from the next
+  multiple of 16, as a node called all along reads it. Reading the input at the call's first frame aimed a node first called
+  off the grid at a value one called from frame 0 had not read.
+- **The idle comparison keeps the crusher's hold still.** A hold written during a skip is counted over the whole skip at the
+  new hold (open points), so a comparison bit for bit cannot move it there; it moves the depth, at a hold of 3 frames that does
+  not divide the block, and a separate test pins what a written hold does.

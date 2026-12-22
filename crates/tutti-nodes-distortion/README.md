@@ -37,4 +37,6 @@ assert_eq!(declaration.audio_outputs().len(), 1);
 
 The waveshaper reads its drive at every frame, because the dsp `Waveshaper` takes it per frame. The circuits and the crusher are aimed every 16 frames (`GRID`) at the control inputs' values, counted from frame 0 of the graph's outputs, so the output is the same bits whatever the renderer's block length. A node reports idle once its signal and control inputs have been silent for its tail: a memoryless waveshaper without oversampling at once, the circuits for the dsp's ring-out to 120 dB, the crusher for its hold, and the hysteresis stage never (the remanence holds for ever).
 
+The circuits are designed in chunks of 16 frames of their rate, and the crusher holds for a count of frames; both are counted from frame 0 of the graph's outputs, over the frames a node is not called for. The first call after a skip aims at the cells and reads a control input from the next multiple of 16.
+
 The crate adapts algorithms to the node interface and holds no algorithm of its own.

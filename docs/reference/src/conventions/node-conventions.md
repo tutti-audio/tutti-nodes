@@ -201,7 +201,7 @@ node from reporting; a runner at exact rest (N35) still reports.
 
 <a id="n8"></a>**N8.** Honouring a node's idle reports and dropping them shall give the same bits. A node that reports idle
 shall therefore clear its recursive state in the call that reports, so that a skipped call and a call on silence both give
-exact `+0.0`, and shall take the first call after a report as a restart, jumping the runner to the cells' values
+exact `+0.0`, and shall jump the runner to the cells' values in the first call after a report
 (`tutti_nodes_idle::Idle`: `rest` takes the clearing as an argument, so a report never leaves a state behind, and `resumed`
 is true for the call that follows a report). A node that has no input to wake it shall not report idle: a write to a cell
 wakes nothing, so a skipped oscillator would stay silent after its amplitude is raised. The contract checks the honesty
@@ -619,13 +619,30 @@ states to 0. A runner with an `advance` (`DynamicEq`, `Leveller`: the design int
 frames skipped in the first call after the skip. Being at rest is a matter of the controls, at offsets of zero: a node is
 skipped only while its control inputs are silent, whatever they drove before.
 
-A node that counts frames (an oscillator's phase, a design interval, a hop, a chunk, a stride of 8 frames) shall count those of the
+A dsp `reset` clears signal state only and keeps every count anchored on absolute frames, so the node's clear in the call that reports is
+a `reset` and the skipped frames are given to the runner's `advance` afterwards, in frames of the rate the runner runs at (a runner behind
+an oversampler counts exactly the factor for each frame of the graph's). A dsp `restart` goes back to the start of a timeline or a random
+stream and is not an idle clear.
+
+A node that counts frames (an oscillator's phase, a design interval, a hop, a chunk, a position in a hold, a stride of 8 frames) shall count those of the
 graph's outputs, wherever it was first called: the frames before its first call are frames it was skipped for (`Idle::skipped`), and
 a first call past frame 0 is taken as the call after a report is, so it plays the bits of the same node called from frame 0 through
 silence. A generator, which never reports idle, does not: an oscillator's phase starts at its first call and a noise or chaos
 stream when it is prepared.
 
-*Test* (`tutti-nodes-idle`): `the_frames_before_a_first_call_are_skipped_from_frame_0_and_the_call_is_resumed`;
+A count that depends on the value of a cell (the bit crusher's position in its hold) is moved on at the value the cell has in the first
+call after the skip, because the call cannot know when the cell was written: a hold written during a skip counts the whole skip at the new
+hold, where a node called through the silence counted the frames before the write at the old one. The convolvers of the HRTF renderer have
+no `advance`, so their positions in the partitions count the frames they ran.
+
+*Test* (`tutti-nodes-distortion`): `a_skipped_circuit_ramps_on_the_chunks_of_one_called_through_the_silence`;
+`a_circuit_first_called_late_plays_as_one_called_from_the_start`;
+`a_skipped_crusher_captures_on_the_frames_of_one_called_through_the_silence`;
+`a_crusher_first_called_late_plays_as_one_called_from_the_start`;
+`a_hold_written_while_skipped_counts_the_whole_skip_at_the_new_hold`; (`tutti-nodes-dynamics`):
+`a_driven_filter_skipped_over_the_silences_gives_the_bits_of_the_filter_run_through_them`;
+`an_upward_band_that_lifts_silence_skips_to_the_bits_of_the_run_of_silence`;
+(`tutti-nodes-idle`): `the_frames_before_a_first_call_are_skipped_from_frame_0_and_the_call_is_resumed`;
 `a_first_call_at_frame_0_skipped_nothing_and_is_not_resumed`; (`tutti-nodes-delay`):
 `a_chorus_and_a_flanger_first_called_mid_stream_sweep_at_the_graphs_phase`;
 `a_vibrato_first_called_mid_stream_sweeps_at_the_graphs_phase`; `a_phaser_first_called_mid_stream_sweeps_at_the_graphs_phase`;
@@ -1169,8 +1186,8 @@ falls 60 dB between the 60 dB times of its shortest and its longest comb, `L / f
 `PlateReverb` and `SpringReverb`, with no doubling), or by N35 when the reverb and the pre-delay are exactly at rest (`is_at_rest`), and with the longest the pre-delay can be at present added to it: the aim of the pre-delay, or
 the last longest less an eighth of a frame for each frame since (the slew), whichever is more, and two frames for the read between two. A pre-delay
 written down glides, so the impulse that entered at the longer delay is still in the line while the cell reads 0, and the tail covers it. The
-node clears the reverb and the pre-delay in the call that a tail first reports, clears nothing in one that the exact rest reports, and takes the first call after a report as a
-restart by N8. A reverb whose tail is `Tail::Unbounded` (frozen) neither counts the silence nor reports while it keeps sound.
+node clears the reverb and the pre-delay in the call that a tail first reports, clears nothing in one that the exact rest reports, and takes the first call after a report
+as N8 says. A reverb whose tail is `Tail::Unbounded` (frozen) neither counts the silence nor reports while it keeps sound.
 
 The feedback delay network, the plate, the spring and Freeverb keep the phase of their modulation, the count of their chunks of 32 frames and their ramps since
 they were last cleared (from frame 0 if never). The first call after a skip moves the reverb on by the frames skipped (the dsp's `advance`, bit for bit as running the

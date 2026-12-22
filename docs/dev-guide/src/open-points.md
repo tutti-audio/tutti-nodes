@@ -14,6 +14,10 @@ a node; each is a change to the crate named.
   longer than the stretch of silence before the sound (the compressor's makeup ramp of 5 ms, against a skip of one block) has
   not finished in a node that was called through the silence, so the two differ for a cell written shortly before the
   sound; a fade is the same case with its own length. The contract moves the compressor's makeup only in the checks that do not skip.
+- **A hold written while the bit crusher is skipped counts the whole skip.** The position in the hold depends on the holds of
+  the frames before, and the node moves it on by the frames skipped at the hold of the cell in the first call after the skip
+  (`BitCrusher::advance`). The captured frames can then differ from those of a node called through the silence. A crusher that
+  captured on the multiples of its hold, counted from frame 0, would not depend on when the cell was written.
 - **A rate written while an oscillator node is skipped plays the whole skip.** The first call after a skip moves the oscillator on
   by the frames skipped at the rate of the cell at that call (`Idle::skipped`, the dsp's `advance`), because the call cannot know
   when the cell was written; the skipped calls, called as dropped reports, would have swept the stretch before the write at the old
@@ -55,11 +59,6 @@ a node; each is a change to the crate named.
   the dynamic equalizer's band-pass, and the nodes leave it at `Off` (the band-pass of the dynamic equalizer is the runner's
   own): a node control for a high-pass on the key would be a control of an enum's variant and an `Hz`, which `Control`
   does not carry.
-- **A reset of the envelope filter starts its design interval again.** `EnvelopeFilter::reset` (and `DynamicEq::reset`) sets the
-  position in the 16-frame design interval to 0, so after a report the designs count from the end of the call that reports and
-  not from frame 0 of the graph's outputs: they differ from those of a node that is never skipped unless that end is a multiple
-  of 16. Honouring and dropping the reports give the same bits either way. `advance` cannot put it right, because it also moves
-  the offsets' stride, which `reset` keeps.
 - **`Sos::svf` and `Series` take their section count as a const.** A cut filter of a chosen family and order, whose order is a
   value of the app, runs as `Series<_, 16>` (the sections of a Linkwitz-Riley filter of order 32), and the graphic equalizer
   as `Series<_, 31>`; a smaller design pads the series with the identity, which costs nothing past the sections it has.
@@ -178,6 +177,11 @@ a node; each is a change to the crate named.
 - **`clamped_ballistics` is in `tutti-dsp-dynamics`**, where its own doc says it lives until `tutti-units` has the clamped form;
   the level and stereo meters use it for their one time constant.
 
+- **The convolvers have no `advance`.** `HrtfBinaural::reset` (and `Convolver::reset`) keeps the position in the partition and
+  nothing moves it on by a count of frames, so a skipped HRTF renderer, or one first called after frame 0, cuts its partitions
+  on other frames than one run through the silence. With a response longer than the set's partition the two differ by the
+  rounding of the transforms (a unit in the last place at `f64`); within it, as in the node's tests, they are the same bits.
+  An `advance(Samples)` on the convolver and the renderer would let the node move them on with `Idle::skipped`.
 - **`HrtfSet` states no rate.** A `HrtfSet` is built for one rate and does not say which, so the HRTF node cannot
   check it against the graph's rate in `prepare`; the app builds the set at the rate it runs the graph at. A set that carries its
   rate, or a node that builds the set from the measurements in `prepare`, would let the node refuse a mismatch.
