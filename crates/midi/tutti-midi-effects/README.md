@@ -4,7 +4,7 @@
 [![docs.rs](https://docs.rs/tutti-midi-effects/badge.svg)](https://docs.rs/tutti-midi-effects)
 [![license](https://img.shields.io/crates/l/tutti-midi-effects.svg)](#license)
 
-MIDI effects: Universal MIDI Packets in, packets out, with the MIDI 1.0 and MIDI 2.0 channel voice messages each kept in their own protocol. `Transpose` moves notes by semitones, `ChannelMap` moves Groups and channels, and `MidiFilter` keeps messages by Group, channel, kind and key range. Under them is the `NoteLedger`, which remembers the output note of every sounding input note: a Note Off ends what its Note On started, although a setting changed in between, and the per-note messages (Polyphonic Pressure, Per-Note Pitch Bend, the per-note controllers and management, Portamento Control) follow their note.
+MIDI effects: Universal MIDI Packets in, packets out, with the MIDI 1.0 and MIDI 2.0 channel voice messages each kept in their own protocol. `Transpose` moves notes by semitones, `ChannelMap` moves Groups and channels, `MidiFilter` keeps messages by Group, channel, kind and key range, and `VelocityLaw` moves the velocity of each Note On. Under them is the `NoteLedger`, which remembers the output note of every sounding input note: a Note Off ends what its Note On started, although a setting changed in between, and the per-note messages (Polyphonic Pressure, Per-Note Pitch Bend, the per-note controllers and management, Portamento Control) follow their note.
 
 A `Scheduler` keeps events to come by frame, in a fixed capacity, for the effects that send them later.
 

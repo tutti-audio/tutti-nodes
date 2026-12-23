@@ -7,6 +7,7 @@
 //! - [`ChannelMap`]: Groups and channels moved, by a table of [`Routes`].
 //! - [`MidiFilter`]: the Groups, channels, kinds of message ([`Kind`]) and keys a [`Pass`]
 //!   keeps.
+//! - [`VelocityLaw`]: what the velocity of each Note On becomes, an [`Exponent`] among its laws.
 //! - [`NoteEffect`]: what such an effect is: a ledger and the map that is its settings.
 //! - [`NoteLedger`] and [`NoteMap`]: what every effect that moves notes is built on. The map says
 //!   where a channel and a note go; the ledger remembers where each sounding note went.
@@ -24,6 +25,7 @@ mod filter;
 mod ledger;
 mod schedule;
 mod transpose;
+mod velocity;
 
 pub use channel_map::{ChannelMap, Routes};
 pub use effect::NoteEffect;
@@ -33,6 +35,7 @@ pub use schedule::{Scheduler, SchedulerFull};
 pub use transpose::{Transpose, Transposition};
 /// The set of Groups, channels or kinds a [`Pass`] names.
 pub use tutti_midi_set::Set;
+pub use velocity::{Exponent, VelocityLaw};
 
 // A node moves its effect to the thread that renders.
 const _: () = {
@@ -40,4 +43,5 @@ const _: () = {
     shared_between_threads::<Transpose>();
     shared_between_threads::<ChannelMap>();
     shared_between_threads::<MidiFilter>();
+    shared_between_threads::<VelocityLaw>();
 };
