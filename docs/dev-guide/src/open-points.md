@@ -55,8 +55,12 @@ a node; each is a change to the crate named.
   scans its input and resets the half-bands after a block that had one; an oversampler that reset itself would take the scan
   away.
 - **A pre-delay, a width and a wet level are not in the dsp reverbs.** The reverb nodes compose them (N64) from `Delay` and
-  a mid/side gain of their own, which is a few lines of arithmetic over two planes; a `Width` runner and a `Delay` of no
-  feedback with a stated tail would let a node call them.
+  a mid/side gain of their own, which is a few lines of arithmetic over two planes; a `Delay` of no feedback with a stated
+  tail would let a node call it.
+- **The reverb stage cannot take its width from `StereoWidening`.** `tutti-dsp-spatial`'s runner computes mid and side in the
+  sample format, so at a width of 1 an `f32` output is within a rounding of its input and not equal to it, while N64 gives the
+  reverb's own channels at 1 and the plate's tests compare them bit for bit. The stage computes them in `f64`, which is exact
+  for `f32`. A `StereoWidening` that passes its input through once its width has arrived at 1 would let the stage call it.
 - **`FdnReverb::new` takes a table of at most 16 line lengths in `FdnLayout::tuned`, and the layout is for a rate.** The
   node takes a count of lines and builds the layout in `prepare`, so a layout of its own lengths (`FdnLayout::new`) is not
   offered, and neither is a Hadamard matrix.
