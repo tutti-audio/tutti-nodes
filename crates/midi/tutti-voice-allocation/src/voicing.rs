@@ -115,11 +115,11 @@ use tutti_ump::per_note::{NOTE_CONTROLS, NoteEvent};
 use tutti_ump::receiver::{self as ump_receiver, NoteData};
 use tutti_ump::{Address, Group, Message, Ump};
 use tutti_units::{Amplitude, Losses, Seconds, Semitones};
+use tutti_universal_sysex::device_control::master::Master;
 use tutti_universal_sysex::receiver as universal_receiver;
 use tutti_universal_sysex::tuning::{Capacity, KeyTable, NoSuchTuning};
 use tutti_universal_sysex::{Addressed, DeviceId};
 
-use crate::master::MasterGain;
 use crate::{Holds, NoteControl, NoteId, Phase};
 
 const CHANNELS: usize = 16;
@@ -1260,7 +1260,7 @@ impl<L: Layout> VoiceAllocator<L> {
     /// valid until the next call.
     ///
     /// - **Master Volume and Balance** (M1 p.57) change the
-    ///   [`master_gain`](Self::master_gain), which the instrument reads when it renders; no
+    ///   [`master`](Self::master) levels, which the instrument applies to its output; no
     ///   command.
     /// - **Master Fine and Coarse Tuning** (CA-025) move every channel's pitch:
     ///   a [`VoiceCommand::Retune`] for each channel but the Rhythm Channels.
@@ -1342,12 +1342,15 @@ impl<L: Layout> VoiceAllocator<L> {
         self.receiver.losses()
     }
 
-    /// The gain the instrument's output is multiplied by: the Master Volume and
-    /// Balance sent to this device and to all of them (M1 p.57). Unity until a
-    /// message says otherwise.
+    /// The Master Volume, Balance and Tuning the Universal messages set, for
+    /// this device and for all of them (M1 p.57, CA-025). The tuning already
+    /// moves the voices. The volume and the balance are the instrument's to
+    /// apply to its output: the volume by General MIDI 2's law
+    /// ([`tutti_general_midi::master::gain`]), the balance by a curve of its
+    /// own, since no specification gives one.
     #[must_use]
-    pub fn master_gain(&self) -> MasterGain {
-        MasterGain::from_master(self.universal().master())
+    pub fn master(&self) -> &Master {
+        self.universal().master()
     }
 
     /// The glide a note on `key` makes from `from`, the receiver's source note.

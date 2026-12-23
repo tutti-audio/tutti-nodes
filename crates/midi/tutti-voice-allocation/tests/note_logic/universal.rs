@@ -39,28 +39,27 @@ fn retunes(commands: &[VoiceCommand]) -> Vec<(u8, f64)> {
         .collect()
 }
 
-fn gain(core: &VoiceAllocator) -> (f64, f64) {
-    let g = core.master_gain();
-    (g.left.get(), g.right.get())
+/// The Master Volumes and Balances `core` keeps, each `[all-call, own]`.
+fn levels(core: &VoiceAllocator) -> ([u16; 2], [u16; 2]) {
+    let master = core.master();
+    (
+        master.volumes().map(U14::get),
+        master.balances().map(U14::get),
+    )
 }
 
-/// M1 p.57: balance `00 00` is hard left, `7F 7F` hard right, and the centre
-/// (`40 00`) leaves both sides alone; the knob attenuates the side it turns
-/// away from.
+/// The levels before any message (M1 p.57): full volume, centred balance.
+const DEFAULT_LEVELS: ([u16; 2], [u16; 2]) = ([0x3FFF; 2], [0x2000; 2]);
+
+/// M1 p.57: Master Volume and Balance are kept as sent, the all-call level and
+/// the device's own apart, for the instrument to apply; they tell no voice.
 #[test]
-fn master_balance_attenuates_the_side_it_turns_from() {
+fn master_volume_and_balance_are_kept_for_the_instrument() {
     let mut core = VoiceAllocator::new(VoiceConfig::poly(NonZeroUsize::new(4).unwrap()));
-    apply_universal(&mut core, ALL, balance(0x2000));
-    assert_eq!(gain(&core), (1.0, 1.0));
-    apply_universal(&mut core, ALL, balance(0));
-    assert_eq!(gain(&core), (1.0, 0.0));
-    apply_universal(&mut core, ALL, balance(0x3FFF));
-    assert_eq!(gain(&core), (0.0, 1.0));
-    apply_universal(&mut core, ALL, balance(0x1000));
-    assert_eq!(gain(&core), (1.0, 0.5));
-    // Two knobs, both a quarter of the way left: the right side halves twice.
-    apply_universal(&mut core, OWN, balance(0x1000));
-    assert_eq!(gain(&core), (1.0, 0.25));
+    assert_eq!(levels(&core), DEFAULT_LEVELS);
+    assert!(apply_universal(&mut core, ALL, volume(0x2000)).is_empty());
+    assert!(apply_universal(&mut core, OWN, balance(0x1000)).is_empty());
+    assert_eq!(levels(&core), ([0x2000, 0x3FFF], [0x2000, 0x1000]));
 }
 
 /// [`VoiceAllocator::reset`] is a fresh start: the volume, balance and tuning
@@ -74,7 +73,7 @@ fn reset_returns_the_own_and_all_call_master_levels_to_their_defaults() {
     }
     apply_universal(&mut core, ALL, coarse_tuning(0x4C));
     core.reset();
-    assert_eq!(gain(&core), (1.0, 1.0));
+    assert_eq!(levels(&core), DEFAULT_LEVELS);
     let channel = MidiChannel::new(0).unwrap();
     assert_eq!(core.channel_pitch(channel), Semitones::new(0.0));
 }
@@ -155,12 +154,12 @@ fn every_voice_of_a_note_is_told_its_keys_tuning() {
 fn the_identity_messages_change_nothing() {
     let mut core = VoiceAllocator::new(VoiceConfig::poly(NonZeroUsize::new(4).unwrap()));
     step(&mut core, 0, note_on(60));
-    let before = (core.channels().to_vec(), gain(&core));
+    let before = (core.channels().to_vec(), levels(&core));
     let identity_request = Universal::NonRealTime(universal::NonRealTime::GeneralInformation(
         general_information::Message::IdentityRequest,
     ));
     assert!(apply_universal(&mut core, ALL, identity_request).is_empty());
-    assert_eq!((core.channels().to_vec(), gain(&core)), before);
+    assert_eq!((core.channels().to_vec(), levels(&core)), before);
 }
 
 /// The frequency data word of a pitch in semitones and steps of 1/16384.
