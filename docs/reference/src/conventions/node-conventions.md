@@ -22,7 +22,7 @@ the control inputs first.
 
 A choice or a switch of a node (a `bool`, an enum with `#[derive(Stepped)]`) shall be a `tutti_nodes_control::Setting` over a
 `Param` of that type, made by `Ports::setting`, and has no control input: an offset to a choice means nothing. The node reads it where it reads its
-controls, at the points of its grid, records `Setting::step` in the `Aimed` of its design, and so takes a write at the next grid
+controls, at the points of its grid, records `Setting::step` in the `DesignedValues` of its design, and so takes a write at the next grid
 point; a write to one wakes a skipped node as a write to a control's cell does (N8). The multiband's bypass and solo of each band, the three
 reverbs' freeze and the state-variable filter's response are settings; a kind that cannot be a setting is a construction-time
 choice, because the dsp's runner has a different state for each (a cut filter's order is a number of sections).
@@ -236,10 +236,10 @@ can report idle in, or a write to the cell it does not read wakes it for ever.
 A woken node shall give, from the write's block on, the bits of a node called all along. So in each call it shall, in this
 order: move its state on by the frames it was not called for, on the values it had (`Idle::start_block`, the dsp's `advance`);
 then read its cells, at the points of its grid. It takes the cells' values at once only in a first call past frame 0
-(`Idle::is_first`), and there before the move, so an oscillator runs the frames before the node was added on them. Where the new values leave something for silence to do that `advance` does not cover (a gain that now rests
+(`Idle::is_first_call`), and there before the move, so an oscillator runs the frames before the node was added on them. Where the new values leave something for silence to do that `advance` does not cover (a gain that now rests
 elsewhere, a ramp with no closed form), it shall say `Idle::end_report`, and `rest_runner` asks the runner again whether it is at rest,
 with no clear. While a ramp is going that a clear would take to its aim at once, or that nothing moves over skipped frames, it
-shall neither clear nor report (`Idle::await_ramp`). A node that aims its runner with what a control input adds on the grid (the
+shall neither clear nor report (`Idle::set_ramping`). A node that aims its runner with what a control input adds on the grid (the
 phaser) shall not report either while that aim is not the cells': skipped frames would run at it.
 
 Every node with cells and an idle path is checked in the `skip_write` module of its test binary. A node with no cells (the
@@ -436,7 +436,7 @@ block length, and the output is still the same bits.
 `a_driven_shaper_is_the_same_bits_whatever_the_blocks_are_cut_at`; (`tutti-nodes-gain`): `the_crossfade_passes_the_checks_at_f64_mono`;
 and the contract's `output_does_not_depend_on_the_cut` over every node: `every_response_passes_the_checks_at_f64_mono`, `every_wave_passes_the_checks_at_f64`, `the_compressor_passes_the_checks_with_a_side_chain`; (`tutti-nodes-delay`): `a_modulated_output_is_the_same_bits_whatever_the_blocks_are_cut_at`; `the_swept_delay_passes_the_checks_at_f64_mono`; `the_vibrato_passes_the_checks_at_f64_mono`; `the_phaser_passes_the_checks_at_f64_mono`; (`tutti-nodes-modulator`): `a_modulated_output_is_the_same_bits_whatever_the_blocks_are_cut_at`; `the_tremolo_passes_the_checks_at_f64_mono`; `the_auto_pan_passes_the_checks_at_f64`; `the_ring_modulator_passes_the_checks_at_f64_mono`; `the_frequency_shifter_passes_the_checks_at_f64_mono`.
 
-<a id="n16"></a>**N16.** A node shall make its design again only when a value it is made from moved: `tutti_nodes_control::Aimed`
+<a id="n16"></a>**N16.** A node shall make its design again only when a value it is made from moved: `tutti_nodes_control::DesignedValues`
 holds the values the design was last made for and answers `update` for a stretch's values, bit for bit. A control input that is
 silent in the block reads as its cell without being read (N3), so a node whose control inputs are silent and whose cells stay
 put makes no design at all on a stream. Skipping a design the runner already has changes no output bit, because the runner

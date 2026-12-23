@@ -54,7 +54,7 @@ impl EventInletWriter {
 
     /// The events the ring has room for now.
     #[must_use]
-    pub fn free(&self) -> usize {
+    pub fn remaining_capacity(&self) -> usize {
         self.producer.slots()
     }
 

@@ -8,7 +8,7 @@ use tutti_dsp_interpolation::Offset;
 use tutti_dsp_waveguide as dsp;
 use tutti_dsp_waveguide::{LowestPitch, ReedClosure, ReedTable, ReflectionPole};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::{Aimed, Control, Ports};
+use tutti_nodes_control::{Control, DesignedValues, Ports};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Bipolar, Hz, Samples, Tail};
@@ -127,7 +127,7 @@ impl<F: Float> Node<F> for Clarinet<F> {
             frequency,
             closure,
             reflection,
-            aimed: Aimed::new(values),
+            designed: DesignedValues::new(values),
         };
         bore.clarinet.retarget(&controls(values));
         Ok(ports.finish(Runner::new(bore, signal, out)))
@@ -148,7 +148,7 @@ struct Bore<F> {
     frequency: Control<Hz>,
     closure: Control<Bipolar>,
     reflection: Control<Bipolar>,
-    aimed: Aimed<3>,
+    designed: DesignedValues<3>,
 }
 
 impl<F: Float> Resonator<F> for Bore<F> {
@@ -171,7 +171,7 @@ impl<F: Float> Resonator<F> for Bore<F> {
                 self.reflection.value(),
             ],
         };
-        if self.aimed.update(values) {
+        if self.designed.update(values) {
             self.clarinet.retarget(&controls(values));
         }
     }

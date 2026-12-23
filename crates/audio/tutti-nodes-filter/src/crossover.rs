@@ -7,7 +7,7 @@ use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, PlanesBuf};
 use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_dsp_recursive_design::{Crossover as Dsp, CrossoverDesign, CrossoverSignals, MAX_SPLITS};
 use tutti_graph_node::{AudioInput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::{Aimed, Control, Grid, Ports};
+use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Hz, SampleRate, Samples, Tail};
@@ -183,7 +183,7 @@ impl<F: Float> Node<F> for Crossover<F> {
         let crossover = Dsp::new(width, initial, Samples::new(GRID), Samples::new(GRID))
             .map_err(|error| PrepareError::Failed(Box::new(error)))?;
         let processor = CrossoverProcessor {
-            aimed: Aimed::new(values),
+            designed: DesignedValues::new(values),
             scratch: PlanesBuf::zero(channels, Samples::new(config.max_block().get())),
             crossover,
             aim,
@@ -234,7 +234,7 @@ impl CrossoverAim {
 struct CrossoverProcessor<F: Float> {
     crossover: Dsp<F>,
     aim: CrossoverAim,
-    aimed: Aimed<MAX_SPLITS>,
+    designed: DesignedValues<MAX_SPLITS>,
     scratch: PlanesBuf<F>,
     idle: Idle,
     signal: AudioInput,
@@ -252,13 +252,13 @@ impl<F: Float> Processor<F> for CrossoverProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
         // A node first called past frame 0 takes its cells at once.
-        let adding = self.idle.is_first() && first.get() > 0;
+        let adding = self.idle.is_first_call() && first.get() > 0;
         let skipped = self.idle.start_block(first, frames);
         if adding {
             let cells = self.aim.values();
             self.retarget(self.aim.design(cells));
             self.crossover.jump_to_target();
-            self.aimed = Aimed::new(cells);
+            self.designed = DesignedValues::new(cells);
         }
         // The frames skipped move the crossover on, before a woken node reads a cell.
         self.crossover.advance(skipped);
@@ -271,7 +271,7 @@ impl<F: Float> Processor<F> for CrossoverProcessor<F> {
             for cell in Grid::new(GRID).cells(first, frames) {
                 if cell.on_grid {
                     let values = self.aim.values();
-                    if self.aimed.update(values) {
+                    if self.designed.update(values) {
                         self.retarget(self.aim.design(values));
                     }
                 }

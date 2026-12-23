@@ -10,7 +10,7 @@ use tutti_dsp_waveguide::{
     LowestPitch,
 };
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::{Aimed, Control, Ports};
+use tutti_nodes_control::{Control, DesignedValues, Ports};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Hz, Normalized, Samples, Seconds, Tail};
@@ -150,7 +150,7 @@ impl<F: Float> Node<F> for PluckedString<F> {
             frequency,
             decay,
             stretch,
-            aimed: Aimed::new(values),
+            designed: DesignedValues::new(values),
         };
         pluck.string.retarget(&pluck.controls(values));
         Ok(ports.finish(Runner::new(pluck, signal, out)))
@@ -164,7 +164,7 @@ struct Pluck<F> {
     frequency: Control<Hz>,
     decay: Control<Seconds>,
     stretch: Control<Normalized>,
-    aimed: Aimed<3>,
+    designed: DesignedValues<3>,
 }
 
 impl<F: Float> Pluck<F> {
@@ -203,7 +203,7 @@ impl<F: Float> Resonator<F> for Pluck<F> {
 
     fn aim(&mut self, at: Option<(&AudioInputs<'_, '_, F>, usize)>) {
         let values = self.values(at);
-        if self.aimed.update(values) {
+        if self.designed.update(values) {
             let controls = self.controls(values);
             // With no inputs to read, the node is being added: there is nothing to glide from.
             match at {

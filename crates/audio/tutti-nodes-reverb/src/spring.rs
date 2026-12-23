@@ -6,7 +6,7 @@ use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_reverb::{MaxDecay, SpringControls as Aim, SpringLayout, SpringReverb as Dsp};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::{Aimed, Control, Ports};
+use tutti_nodes_control::{Control, DesignedValues, Ports};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Db, Hz, Mix, Samples, Seconds, Tail};
@@ -175,12 +175,12 @@ impl<F: Float> Node<F> for Spring<F> {
         let stage = Stage::declare(&mut ports, &self.cells, self.map, self.map, config);
         let mut reverb =
             Dsp::new(&self.layout, config.sample_rate()).map_err(PrepareError::failed)?;
-        let aimed = [decay.value(), tone.value(), dispersion.value()];
-        reverb.retarget_clamped(&aim(aimed));
+        let designed = [decay.value(), tone.value(), dispersion.value()];
+        reverb.retarget_clamped(&aim(designed));
         reverb.jump_to_target();
         let engine = SpringEngine {
             reverb,
-            aimed: Aimed::new(aimed),
+            designed: DesignedValues::new(designed),
             decay,
             tone,
             dispersion,
@@ -191,7 +191,7 @@ impl<F: Float> Node<F> for Spring<F> {
 
 struct SpringEngine<F: Float> {
     reverb: Dsp<F>,
-    aimed: Aimed<3>,
+    designed: DesignedValues<3>,
     decay: Control<Seconds>,
     tone: Control<Hz>,
     dispersion: Control<Mix>,
@@ -204,7 +204,7 @@ impl<F: Float> Engine<F> for SpringEngine<F> {
             read(&self.tone, reading),
             read(&self.dispersion, reading),
         ];
-        if self.aimed.update(values) {
+        if self.designed.update(values) {
             self.reverb.retarget_clamped(&aim(values));
         }
     }

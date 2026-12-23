@@ -41,7 +41,7 @@ fn gain(gain: f64) -> ImpulseResponse<f64> {
 fn block(runner: &mut ResponseRunner<ImpulseResponse<f64>>, out: &mut Vec<f64>) {
     let input = [1.0; BLOCK];
     let mut output = [0.0; BLOCK];
-    runner.block(Samples::ZERO, |lent| {
+    runner.process_block(Samples::ZERO, |lent| {
         let mut block = Block::new(Planes::mono(&input), PlanesMut::mono(&mut output)).unwrap();
         if lent.process(&mut block).is_err() {
             output = [0.0; BLOCK];

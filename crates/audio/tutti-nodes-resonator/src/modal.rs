@@ -7,7 +7,7 @@ use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_synthesis::{ModalBank, ModalControls, ModalSignals, Modes};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::{Aimed, Control, Ports};
+use tutti_nodes_control::{Control, DesignedValues, Ports};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Hz, Samples, Seconds, Tail};
@@ -133,7 +133,7 @@ impl<F: Float> Node<F> for ModalResonator<F> {
                 bank,
                 frequency,
                 decay,
-                aimed: Aimed::new(values),
+                designed: DesignedValues::new(values),
             },
             signal,
             out,
@@ -153,7 +153,7 @@ struct Modal<F: Float> {
     bank: ModalBank<F>,
     frequency: Control<Hz>,
     decay: Control<Seconds>,
-    aimed: Aimed<2>,
+    designed: DesignedValues<2>,
 }
 
 impl<F: Float> Resonator<F> for Modal<F> {
@@ -164,7 +164,7 @@ impl<F: Float> Resonator<F> for Modal<F> {
     fn aim(&mut self, _at: Option<(&AudioInputs<'_, '_, F>, usize)>) {
         // The cells alone: the dsp adds the control inputs to its ramp.
         let values = [self.frequency.value(), self.decay.value()];
-        if self.aimed.update(values) {
+        if self.designed.update(values) {
             self.bank.retarget(&controls(values));
         }
     }

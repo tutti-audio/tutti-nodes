@@ -8,7 +8,7 @@ use tutti_dsp_interpolation::Offset;
 use tutti_dsp_synthesis as dsp;
 use tutti_dsp_synthesis::{FormantControls, Formants};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::{Aimed, Control, Ports, Setting};
+use tutti_nodes_control::{Control, DesignedValues, Ports, Setting};
 use tutti_nodes_idle::Idle;
 use tutti_param::{Param, Stepped};
 use tutti_units::{Mix, Samples, Tail};
@@ -170,11 +170,11 @@ impl<F: Float> Node<F> for FormantFilter<F> {
             self.map.channels(),
             config.sample_rate(),
         );
-        let aimed = Aimed::new(cells.values());
+        let designed = DesignedValues::new(cells.values());
         let mut tract = Tract {
             filter,
             cells,
-            aimed,
+            designed,
         };
         tract.filter.retarget(&tract.cells.design());
         tract.filter.jump_to_target();
@@ -212,7 +212,7 @@ impl Cells {
 struct Tract<F: Float> {
     filter: dsp::FormantFilter<F>,
     cells: Cells,
-    aimed: Aimed<4>,
+    designed: DesignedValues<4>,
 }
 
 impl<F: Float> Resonator<F> for Tract<F> {
@@ -222,7 +222,7 @@ impl<F: Float> Resonator<F> for Tract<F> {
 
     fn aim(&mut self, _at: Option<(&AudioInputs<'_, '_, F>, usize)>) {
         // The cells alone: the dsp adds the control input to the mix.
-        if self.aimed.update(self.cells.values()) {
+        if self.designed.update(self.cells.values()) {
             self.filter.retarget(&self.cells.design());
         }
     }

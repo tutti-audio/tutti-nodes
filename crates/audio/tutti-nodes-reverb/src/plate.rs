@@ -6,7 +6,7 @@ use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_reverb::{MaxDecay, PlateControls as Aim, PlateLayout, PlateReverb as Dsp};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::{Aimed, Control, Ports, Setting};
+use tutti_nodes_control::{Control, DesignedValues, Ports, Setting};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Db, Hz, Mix, Samples, Seconds, StereoWidth, Tail};
@@ -243,7 +243,7 @@ impl<F: Float> Node<F> for Plate<F> {
         );
         let mut reverb = Dsp::new(&PlateLayout::new(self.max_decay), config.sample_rate());
         let frozen = ports.setting(self.frozen.clone());
-        let aimed = [
+        let designed = [
             decay.value(),
             damping.value(),
             bandwidth.value(),
@@ -252,12 +252,12 @@ impl<F: Float> Node<F> for Plate<F> {
             rate.value(),
             frozen.step(),
         ];
-        reverb.retarget_clamped(&aim(core::array::from_fn(|n| aimed[n])));
+        reverb.retarget_clamped(&aim(core::array::from_fn(|n| designed[n])));
         reverb.set_frozen(frozen.value());
         reverb.jump_to_target();
         let engine = PlateEngine {
             reverb,
-            aimed: Aimed::new(aimed),
+            designed: DesignedValues::new(designed),
             decay,
             damping,
             bandwidth,
@@ -272,7 +272,7 @@ impl<F: Float> Node<F> for Plate<F> {
 
 struct PlateEngine<F: Float> {
     reverb: Dsp<F>,
-    aimed: Aimed<7>,
+    designed: DesignedValues<7>,
     decay: Control<Seconds>,
     damping: Control<Mix>,
     bandwidth: Control<Hz>,
@@ -293,7 +293,7 @@ impl<F: Float> Engine<F> for PlateEngine<F> {
             read(&self.rate, reading),
             self.frozen.step(),
         ];
-        if self.aimed.update(values) {
+        if self.designed.update(values) {
             self.reverb
                 .retarget_clamped(&aim(core::array::from_fn(|n| values[n])));
             self.reverb.set_frozen(self.frozen.value());

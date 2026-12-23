@@ -56,7 +56,7 @@ calls and no builder and no `build`, which the graph checks when it accepts the 
   stays `no_std` and does not depend on the node interface.
 - **A key is a kind chosen at construction (D1 and D2).** `Key::Own` or `Key::SideChain`, with the second port declared only
   for a side-chain. D3's fall back to self-keying on a silent key is not taken: a silent key is silence.
-- **A steady path (new).** `Aimed` records the values a design was made for, so a node whose control inputs are silent and
+- **A steady path (new).** `DesignedValues` records the values a design was made for, so a node whose control inputs are silent and
   whose cells stay put makes no design at all, with no change of output.
 - **Silence is read through the view.** `AudioInputs::is_silent` on the view `Io::audio` returns removes the flag read before
   the borrow and the second pass that tracked it.
@@ -237,7 +237,7 @@ The owner approved four changes to how nodes publish and take values. Each is re
 - **A choice or a switch is a `Setting` (owner).** `tutti_param::Param` takes a `Stepped` value (a `bool`, an enum with
   `#[derive(Stepped)]`) stored as its step, but `Control::declare` needs a continuous `Quantity` and a control input, and an
   offset to a choice means nothing. `tutti_nodes_control::Setting` is the cell without the port: the node reads `value` at the
-  points of its grid and records `step` in the `Aimed` of its design, so a write is taken at the next grid point, and the first
+  points of its grid and records `step` in the `DesignedValues` of its design, so a write is taken at the next grid point, and the first
   call after a skip reads it with the controls and jumps to it. It is used where the dsp can change the choice while running
   without a different state: the multiband's bypass and solo of each band, the freeze of the freeverb, the network and the
   plate (the spring has none), and the response of the state-variable filter (every response is the same section, so the
@@ -446,7 +446,7 @@ The owner approved four changes to how nodes publish and take values. Each is re
   frame 0 alone.
 - **A report stands through a woken call unless the node says `end_report`.** Most values are covered by the dsp's `advance`; a
   runner that must come to rest again, or whose ramp has no closed form, is asked again. A clear waits for a ramp it would cut
-  short (`await_ramp`).
+  short (`set_ramping`).
 - **A late node's oscillator runs the frames before it on the cells it takes.** A node first called past frame 0 aims at its
   cells and then moves on over those frames: the values it was prepared with are not of them, and it plays as a node there from
   frame 0 with the same cells.
@@ -457,7 +457,7 @@ The owner approved four changes to how nodes publish and take values. Each is re
 
 - **The stage and the runner move on together, before a cell is read.** `Engine::advance` and the stage's own `advance` (the
   pre-delay's `Delay::advance`, the width and wet `Ramp`s, the pre-delay's reach) take the skipped frames, so no ramp is left
-  for the reverb to stay awake for: neither `Idle::await_ramp` nor `Idle::end_report` is said.
+  for the reverb to stay awake for: neither `Idle::set_ramping` nor `Idle::end_report` is said.
 - **A first call past frame 0 aims from the cells alone, then advances.** The runner and the stage take the cells' values at the
   top of the call and move on over the frames before it on them, so the phase of a modulation is that of a reverb there from
   frame 0. It reads its control inputs from the next point of the grid on, as a reverb called from frame 0 through silence does.

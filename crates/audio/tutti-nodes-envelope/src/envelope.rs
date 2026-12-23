@@ -12,7 +12,7 @@ use tutti_graph_node::{
     AudioInput, AudioInputs, AudioOutput, Declaration, Io, Node, PrepareError, Processor,
     RenderConfig,
 };
-use tutti_nodes_control::{Aimed, Control, Grid, Ports};
+use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Normalized, SampleRate, Seconds, Tail};
@@ -304,7 +304,7 @@ impl<F: Float> Node<F> for Envelope<F> {
         let values = stages.values();
         let processor = EnvelopeProcessor {
             envelope: dsp::Envelope::new(design(values, self.shape, rate)),
-            aimed: Aimed::new(values),
+            designed: DesignedValues::new(values),
             idle: Idle::new(Tail::Unknown),
             stages,
             curves: self.shape,
@@ -322,7 +322,7 @@ struct EnvelopeProcessor {
     stages: Stages,
     curves: Curves,
     rate: SampleRate,
-    aimed: Aimed<6>,
+    designed: DesignedValues<6>,
     idle: Idle,
     gate: AudioInput,
     trigger: AudioInput,
@@ -333,7 +333,7 @@ impl<F: Float> Processor<F> for EnvelopeProcessor {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
         // A node first called past frame 0 takes its cells at once.
-        let adding = self.idle.is_first() && first.get() > 0;
+        let adding = self.idle.is_first_call() && first.get() > 0;
         self.envelope.advance(self.idle.start_block(first, frames));
         let (quiet, silent);
         {
@@ -354,7 +354,7 @@ impl<F: Float> Processor<F> for EnvelopeProcessor {
                     } else {
                         self.stages.values_at(&inputs, start)
                     };
-                    if self.aimed.update(values) {
+                    if self.designed.update(values) {
                         self.envelope
                             .retarget(design(values, self.curves, self.rate));
                     }

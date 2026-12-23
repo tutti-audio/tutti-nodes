@@ -8,7 +8,7 @@ use tutti_dsp_interpolation::{FadeLaw, Ramp};
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Aimed, Control, Grid, Ports};
+use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Normalized, Samples, Tail};
@@ -121,7 +121,7 @@ impl<F: Float> Node<F> for Crossfade<F> {
             law: self.law,
             first_gain: Ramp::new(first_gain),
             second_gain: Ramp::new(second_gain),
-            aimed: Aimed::new([position.value()]),
+            designed: DesignedValues::new([position.value()]),
             idle: Idle::new(Tail::None),
             first,
             second,
@@ -136,7 +136,7 @@ struct CrossfadeProcessor {
     law: FadeLaw,
     first_gain: Ramp<f64>,
     second_gain: Ramp<f64>,
-    aimed: Aimed<1>,
+    designed: DesignedValues<1>,
     idle: Idle,
     first: AudioInput,
     second: AudioInput,
@@ -147,7 +147,7 @@ struct CrossfadeProcessor {
 impl CrossfadeProcessor {
     /// Moves the gains to those of `position` in [`GRID`] frames, unless they are aimed there.
     fn aim(&mut self, position: f64) {
-        if self.aimed.update([position]) {
+        if self.designed.update([position]) {
             let (out, incoming) = self.law.gains_at::<f64>(position);
             let steps = Samples::new(GRID);
             self.first_gain.retarget_in(out, steps);
@@ -160,7 +160,7 @@ impl<F: Float> Processor<F> for CrossfadeProcessor {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
         // A node first called past frame 0 takes its cells at once.
-        let adding = self.idle.is_first() && first.get() > 0;
+        let adding = self.idle.is_first_call() && first.get() > 0;
         // A node reports only once its ramps have arrived, so the frames skipped move nothing.
         self.idle.start_block(first, frames);
         let quiet;

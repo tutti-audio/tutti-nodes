@@ -113,7 +113,7 @@ impl RingOut {
 /// so it does what a node called all along does. A report stands through such a call, the next
 /// frames skipped being those after it, unless the node says [`end_report`](Self::end_report): a value it
 /// applied leaves something for silence to do. And a node whose clear would cut a ramp short says
-/// [`await_ramp`](Self::await_ramp).
+/// [`set_ramping`](Self::set_ramping).
 ///
 /// A node that has reported idle stays idle through the silent calls that follow: while the last
 /// call reported, [`set_tail`](Self::set_tail) does nothing. A tail asked again after a cell moved
@@ -192,7 +192,7 @@ impl Idle {
     /// A node first called past graph frame 0 takes its cells at once: the values it was prepared
     /// with are from before the frames it was not there for.
     #[must_use]
-    pub const fn is_first(&self) -> bool {
+    pub const fn is_first_call(&self) -> bool {
         self.next.is_none()
     }
 
@@ -214,7 +214,7 @@ impl Idle {
     /// nothing moves on over skipped frames. The silent frames still count, so the report follows
     /// the ramp's end and no tail later. A report that already stands is not asked about: its
     /// runner is moved on over the ramp by its `advance`.
-    pub const fn await_ramp(&mut self, ramping: bool) {
+    pub const fn set_ramping(&mut self, ramping: bool) {
         self.ramping = ramping;
     }
 

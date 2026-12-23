@@ -8,7 +8,7 @@ use tutti_dsp_interpolation::Offset;
 use tutti_dsp_waveguide as dsp;
 use tutti_dsp_waveguide::LowestPitch;
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::{Aimed, Control, Ports};
+use tutti_nodes_control::{Control, DesignedValues, Ports};
 use tutti_param::Param;
 use tutti_units::{Hz, Normalized, Tail};
 
@@ -112,7 +112,7 @@ impl<F: Float> Node<F> for PickComb<F> {
             comb: dsp::PickComb::new(self.lowest, rate),
             frequency,
             position,
-            aimed: Aimed::new(values),
+            designed: DesignedValues::new(values),
         };
         comb.retarget(values);
         Ok(ports.finish(Runner::new(comb, signal, out)))
@@ -123,7 +123,7 @@ struct Comb<F> {
     comb: dsp::PickComb<F>,
     frequency: Control<Hz>,
     position: Control<Normalized>,
-    aimed: Aimed<2>,
+    designed: DesignedValues<2>,
 }
 
 impl<F: Float> Comb<F> {
@@ -146,7 +146,7 @@ impl<F: Float> Resonator<F> for Comb<F> {
             ],
             None => [self.frequency.value(), self.position.value()],
         };
-        if self.aimed.update(values) {
+        if self.designed.update(values) {
             self.retarget(values);
         }
     }

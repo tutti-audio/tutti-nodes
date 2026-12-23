@@ -8,7 +8,7 @@ use tutti_dsp_interpolation::Offset;
 use tutti_dsp_waveguide as dsp;
 use tutti_dsp_waveguide::{BowedControls, CaptureVelocity, LowestPitch};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::{Aimed, Control, Ports};
+use tutti_nodes_control::{Control, DesignedValues, Ports};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Amplitude, Hz, Normalized, Samples, Seconds, Tail};
@@ -156,7 +156,7 @@ impl<F: Float> Node<F> for BowedString<F> {
             string: dsp::BowedString::new(self.lowest, rate),
             force_cell: force.value(),
             force,
-            aimed: Aimed::new(values),
+            designed: DesignedValues::new(values),
             cells,
         };
         bowed.string.retarget(&controls(values));
@@ -210,7 +210,7 @@ struct Bowed<F> {
     force: Control<Normalized>,
     /// The force cell as of the last point of the grid.
     force_cell: f64,
-    aimed: Aimed<5>,
+    designed: DesignedValues<5>,
 }
 
 impl<F: Float> Resonator<F> for Bowed<F> {
@@ -226,7 +226,7 @@ impl<F: Float> Resonator<F> for Bowed<F> {
     fn aim(&mut self, at: Option<(&AudioInputs<'_, '_, F>, usize)>) {
         self.force_cell = self.force.value();
         let values = self.cells.values(at);
-        if self.aimed.update(values) {
+        if self.designed.update(values) {
             // With no inputs to read, the node is being added: there is nothing to glide from.
             match at {
                 Some(_) => self

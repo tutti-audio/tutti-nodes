@@ -4,7 +4,7 @@
 
 use tutti_buffers::{Block, BlockMismatch, Float};
 use tutti_graph_node::{AudioInput, AudioInputs, AudioOutput, Io, Processor};
-use tutti_nodes_control::{Aimed, Grid, run_range};
+use tutti_nodes_control::{DesignedValues, Grid, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_units::{Samples, Tail};
 
@@ -49,7 +49,7 @@ pub(crate) trait Steer<F: Float, const N: usize>: Send {
 /// The processor of one signal input, the controls of `S` and one output.
 pub(crate) struct Steered<S, const N: usize> {
     steer: S,
-    aimed: Aimed<N>,
+    designed: DesignedValues<N>,
     idle: Idle,
     signal: AudioInput,
     out: AudioOutput,
@@ -62,7 +62,7 @@ impl<S, const N: usize> Steered<S, N> {
         S: Steer<F, N>,
     {
         let values = self.steer.values();
-        if self.aimed.update(values) {
+        if self.designed.update(values) {
             self.steer.aim(values);
         }
         self.steer.jump();
@@ -73,10 +73,10 @@ impl<S, const N: usize> Steered<S, N> {
     where
         S: Steer<F, N>,
     {
-        let aimed = Aimed::new(steer.values());
+        let designed = DesignedValues::new(steer.values());
         Self {
             steer,
-            aimed,
+            designed,
             idle: Idle::new(Tail::Unknown),
             signal,
             out,
@@ -88,7 +88,7 @@ impl<F: Float, S: Steer<F, N>, const N: usize> Processor<F> for Steered<S, N> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
         // A node first called past graph frame 0. Asked before `start_block`, which counts the call.
-        let adding = self.idle.is_first() && first.get() > 0;
+        let adding = self.idle.is_first_call() && first.get() > 0;
         if adding {
             // The frames before the node was there ran on silent control inputs, at the cells'
             // values: the dsp is taken there before it moves on over them, and reads its inputs at
@@ -111,7 +111,7 @@ impl<F: Float, S: Steer<F, N>, const N: usize> Processor<F> for Steered<S, N> {
                 let start = cell.range.start;
                 if cell.on_grid {
                     let values = self.steer.values_at(&inputs, start);
-                    if self.aimed.update(values) {
+                    if self.designed.update(values) {
                         self.steer.aim(values);
                     }
                 }

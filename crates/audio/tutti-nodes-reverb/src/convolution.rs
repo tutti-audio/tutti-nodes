@@ -4,7 +4,7 @@ use crate::stage::{Cells, GRID, Reading, Stage, WET_MAX, WET_MIN, amplitude, rea
 use tutti_buffers::{ChannelCount, ChannelMap, Float, Planes, PlanesMut};
 use tutti_dsp_interpolation::{Offset, Ramp};
 use tutti_graph_node::{AudioInput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::{Aimed, Control, Grid, Ports};
+use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_nodes_convolution::{
     FftFloat, ImpulseResponse, MatrixImpulseResponse, Response, ResponseError, ResponseHandle,
     ResponseRefused, ResponseRunner, ResponseSlot, Swap,
@@ -216,7 +216,7 @@ impl<F: Float + FftFloat, R: Response<Float = F>> Node<F> for ConvolutionReverb<
         Ok(ports.finish(Convolving {
             runner,
             stage,
-            dry_aimed: Aimed::new([level]),
+            dry_aimed: DesignedValues::new([level]),
             dry_ramp: Ramp::new(amplitude(level)),
             dry,
             idle: Idle::new(Tail::Unknown),
@@ -229,7 +229,7 @@ struct Convolving<F: Float, R: Response<Float = F>> {
     runner: ResponseRunner<R>,
     stage: Stage<F>,
     dry: Control<Db>,
-    dry_aimed: Aimed<1>,
+    dry_aimed: DesignedValues<1>,
     dry_ramp: Ramp<f64>,
     idle: Idle,
     signal: AudioInput,
@@ -238,12 +238,12 @@ struct Convolving<F: Float, R: Response<Float = F>> {
 /// Aims the dry level at its control where `reading` says.
 fn aim_dry<F: Float>(
     dry: &Control<Db>,
-    aimed: &mut Aimed<1>,
+    designed: &mut DesignedValues<1>,
     ramp: &mut Ramp<f64>,
     reading: Reading<'_, '_, '_, F>,
 ) {
     let level = read(dry, reading);
-    if aimed.update([level]) {
+    if designed.update([level]) {
         ramp.retarget_in(amplitude(level), Samples::new(GRID));
     }
 }
@@ -263,7 +263,7 @@ impl<F: Float, R: Response<Float = F>> Processor<F> for Convolving<F, R> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
         // A node first called past graph frame 0 takes its cells at once.
-        let adding = self.idle.is_first() && first.get() > 0;
+        let adding = self.idle.is_first_call() && first.get() > 0;
         let skipped = self.idle.start_block(first, frames);
         let Self {
             runner,
@@ -295,7 +295,7 @@ impl<F: Float, R: Response<Float = F>> Processor<F> for Convolving<F, R> {
                     .all(|&x| Into::<f64>::into(x).is_finite())
             });
             let mut output = outputs.get_mut(stage.out());
-            runner.block(skipped, |lent| {
+            runner.process_block(skipped, |lent| {
                 for cell in Grid::new(GRID).cells(first, frames) {
                     if cell.on_grid {
                         let reading = Some((&inputs, cell.range.start));
@@ -324,7 +324,7 @@ impl<F: Float, R: Response<Float = F>> Processor<F> for Convolving<F, R> {
                     tail => tail,
                 };
                 idle.set_tail(stage.tail(tail));
-                idle.await_ramp(lent.is_fading());
+                idle.set_ramping(lent.is_fading());
             });
         }
         if idle.rest_runner(

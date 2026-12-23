@@ -7,7 +7,7 @@ use tutti_dsp_modulator as dsp;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Aimed, Control, Grid, Ports, run_range};
+use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Hz, Tail};
@@ -118,13 +118,16 @@ impl<F: Float> Node<F> for FrequencyShifter<F> {
         let signal = ports.audio_input(self.map);
         let shift = Control::declare(&mut ports, self.shift.clone(), Offset::Linear, -top..=top);
         let out = ports.audio_output(self.map);
-        let aimed = shift.value();
-        let shifter =
-            dsp::FrequencyShifter::<F>::new(self.map.channels(), config.sample_rate(), &aim(aimed));
+        let designed = shift.value();
+        let shifter = dsp::FrequencyShifter::<F>::new(
+            self.map.channels(),
+            config.sample_rate(),
+            &aim(designed),
+        );
         ports.set_latency(shifter.latency());
         let processor = ShifterProcessor {
             shifter,
-            aimed: Aimed::new([aimed]),
+            designed: DesignedValues::new([designed]),
             idle: Idle::new(Tail::Unknown),
             signal,
             shift,
@@ -136,7 +139,7 @@ impl<F: Float> Node<F> for FrequencyShifter<F> {
 
 struct ShifterProcessor<F: Float> {
     shifter: dsp::FrequencyShifter<F>,
-    aimed: Aimed<1>,
+    designed: DesignedValues<1>,
     idle: Idle,
     signal: AudioInput,
     shift: Control<Hz>,
@@ -147,10 +150,10 @@ impl<F: Float> Processor<F> for ShifterProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
         // A node first called past frame 0 takes its cells at once: the frames before it run on them.
-        let adding = self.idle.is_first() && first.get() > 0;
+        let adding = self.idle.is_first_call() && first.get() > 0;
         if adding {
             let value = self.shift.value();
-            if self.aimed.update([value]) {
+            if self.designed.update([value]) {
                 self.shifter.retarget(&aim(value));
             }
         }
@@ -170,7 +173,7 @@ impl<F: Float> Processor<F> for ShifterProcessor<F> {
             for cell in Grid::new(GRID).cells(first, frames) {
                 if cell.on_grid {
                     let value = self.shift.value();
-                    if self.aimed.update([value]) {
+                    if self.designed.update([value]) {
                         self.shifter.retarget(&aim(value));
                     }
                 }

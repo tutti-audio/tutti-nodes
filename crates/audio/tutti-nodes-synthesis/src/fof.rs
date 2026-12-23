@@ -8,7 +8,7 @@ use tutti_dsp_interpolation::Offset;
 use tutti_dsp_synthesis as dsp;
 use tutti_dsp_synthesis::{FofControls as Design, MaxGrains};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::{Aimed, Control, Ports};
+use tutti_nodes_control::{Control, DesignedValues, Ports};
 use tutti_param::Param;
 use tutti_rt_metrics::{Counter, CounterWriter, counter};
 use tutti_units::{Amplitude, Hz, Losses, Seconds};
@@ -154,7 +154,7 @@ impl<F: Float> Node<F> for Fof<F> {
                 rise,
                 duration,
                 amplitude,
-                aimed: Aimed::new(values),
+                designed: DesignedValues::new(values),
                 dropped,
                 counted: 0,
             },
@@ -181,7 +181,7 @@ struct Cloud {
     rise: Control<Seconds>,
     duration: Control<Seconds>,
     amplitude: Control<Amplitude>,
-    aimed: Aimed<4>,
+    designed: DesignedValues<4>,
     dropped: CounterWriter<Losses>,
     /// The dsp's count of dropped grains as of the last block counted.
     counted: u64,
@@ -195,7 +195,7 @@ impl<F: Float> Generator<F> for Cloud {
             self.rise.value_at(inputs, frame),
             self.duration.value_at(inputs, frame),
         ];
-        if self.aimed.update(values) {
+        if self.designed.update(values) {
             self.fof.retarget(&design(values));
         }
     }

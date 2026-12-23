@@ -100,7 +100,7 @@ fn a_full_ring_refuses_a_push_and_returns_the_event() {
     assert_eq!(writer.capacity(), 2);
     writer.push(Frame::new(0), note_on(1)).unwrap();
     writer.push(Frame::new(1), note_on(2)).unwrap();
-    assert_eq!(writer.free(), 0);
+    assert_eq!(writer.remaining_capacity(), 0);
     match writer.push(Frame::new(2), note_on(3)) {
         Err(TrySendError::Full((frame, event))) => {
             assert_eq!((frame, event), (Frame::new(2), note_on(3)));

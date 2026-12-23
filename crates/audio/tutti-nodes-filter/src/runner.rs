@@ -6,7 +6,7 @@ use core::ops::Range;
 use tutti_buffers::{Block, BlockMismatch, ChannelCount, Float};
 use tutti_dsp_section::{Filter, Section};
 use tutti_graph_node::{AudioInput, AudioInputs, AudioOutput, Io, Processor};
-use tutti_nodes_control::{Aimed, Grid, run_range};
+use tutti_nodes_control::{DesignedValues, Grid, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_units::{Latency, SampleRate, Samples, Tail};
 
@@ -129,7 +129,7 @@ pub(crate) struct Runner<F: Float, A: Aim<F, N>, const N: usize> {
     aim: A,
     rate: SampleRate,
     engine: A::Engine,
-    aimed: Aimed<N>,
+    designed: DesignedValues<N>,
     idle: Idle,
     signal: AudioInput,
     out: AudioOutput,
@@ -147,7 +147,7 @@ impl<F: Float, A: Aim<F, N>, const N: usize> Runner<F, A, N> {
         let values = aim.values();
         Self {
             engine: aim.engine(aim.design(values, rate), width),
-            aimed: Aimed::new(values),
+            designed: DesignedValues::new(values),
             idle: Idle::new(Tail::Unknown),
             aim,
             rate,
@@ -166,14 +166,14 @@ impl<F: Float, A: Aim<F, N>, const N: usize> Processor<F> for Runner<F, A, N> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
         // A node first called past frame 0 takes its cells at once.
-        let adding = self.idle.is_first() && first.get() > 0;
+        let adding = self.idle.is_first_call() && first.get() > 0;
         let skipped = self.idle.start_block(first, frames);
         if adding {
             // The cells alone: a control input is read from the next point of the grid on.
             let cells = self.aim.values();
             self.engine.retarget(self.aim.design(cells, self.rate));
             self.engine.jump_to_target();
-            self.aimed = Aimed::new(cells);
+            self.designed = DesignedValues::new(cells);
         }
         // The frames skipped move the engine on, before a woken node reads a cell.
         self.engine.advance(skipped);
@@ -187,7 +187,7 @@ impl<F: Float, A: Aim<F, N>, const N: usize> Processor<F> for Runner<F, A, N> {
                 let start = cell.range.start;
                 if cell.on_grid {
                     let values = self.aim.values_at(&inputs, start);
-                    if self.aimed.update(values) {
+                    if self.designed.update(values) {
                         self.engine.retarget(self.aim.design(values, self.rate));
                     }
                 }

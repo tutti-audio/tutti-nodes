@@ -8,19 +8,19 @@
 /// whose cells stay put is not redesigned at each point of its [`Grid`](crate::Grid).
 ///
 /// ```
-/// use tutti_nodes_control::Aimed;
+/// use tutti_nodes_control::DesignedValues;
 ///
-/// let mut aimed = Aimed::new([1_000.0, 0.7]);
-/// assert!(!aimed.update([1_000.0, 0.7]));
-/// assert!(aimed.update([2_000.0, 0.7]));
-/// assert!(!aimed.update([2_000.0, 0.7]));
+/// let mut designed = DesignedValues::new([1_000.0, 0.7]);
+/// assert!(!designed.update([1_000.0, 0.7]));
+/// assert!(designed.update([2_000.0, 0.7]));
+/// assert!(!designed.update([2_000.0, 0.7]));
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Aimed<const N: usize> {
+pub struct DesignedValues<const N: usize> {
     bits: [u64; N],
 }
 
-impl<const N: usize> Aimed<N> {
+impl<const N: usize> DesignedValues<N> {
     /// The record of a design made for `values`.
     #[must_use]
     pub fn new(values: [f64; N]) -> Self {

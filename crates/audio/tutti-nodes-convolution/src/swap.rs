@@ -230,7 +230,7 @@ impl<R: Response> ResponseSlot<R> {
 
 /// The processor's side of a response: the dsp's runner and the reader that lends it the response.
 ///
-/// Call [`block`](Self::block) once for each block, and [`wakes`](Self::wakes) from
+/// Call [`process_block`](Self::process_block) once for each block, and [`wakes`](Self::wakes) from
 /// [`Processor::wakes`](tutti_graph_node::Processor::wakes). Neither allocates, locks or frees.
 pub struct ResponseRunner<R: Response> {
     reader: Reader<Published<R>>,
@@ -257,7 +257,11 @@ impl<R: Response> ResponseRunner<R> {
     /// Lends the response for one block: moves the runner on over `skipped` frames of silence, on
     /// the response it was on, then starts the fade to a new one, calls `block`, and says the
     /// response applied if no fade is left.
-    pub fn block<T>(&mut self, skipped: Samples, block: impl FnOnce(&mut Lent<'_, R>) -> T) -> T {
+    pub fn process_block<T>(
+        &mut self,
+        skipped: Samples,
+        block: impl FnOnce(&mut Lent<'_, R>) -> T,
+    ) -> T {
         let loan = self.reader.lend();
         let published: &Published<R> = &loan;
         let current = &published.current;

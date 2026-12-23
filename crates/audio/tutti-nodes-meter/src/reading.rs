@@ -11,7 +11,7 @@ use tutti_rt_slot::{Returned, SlotReceiver, SlotSender, slot};
 use tutti_units::{Bipolar, Db, Frame};
 
 /// A quantity a [`Reading`] holds, as the `f64` it is stored in.
-pub trait Quantity: Copy + 'static {
+pub trait ReadingValue: Copy + 'static {
     /// The `f64` the quantity is stored as.
     #[must_use]
     fn to_f64(self) -> f64;
@@ -21,7 +21,7 @@ pub trait Quantity: Copy + 'static {
     fn from_f64(value: f64) -> Option<Self>;
 }
 
-impl Quantity for Db {
+impl ReadingValue for Db {
     fn to_f64(self) -> f64 {
         self.get()
     }
@@ -31,7 +31,7 @@ impl Quantity for Db {
     }
 }
 
-impl Quantity for Bipolar {
+impl ReadingValue for Bipolar {
     fn to_f64(self) -> f64 {
         self.get()
     }
@@ -63,7 +63,7 @@ pub struct Reading<Q> {
     value: Option<Q>,
 }
 
-impl<Q: Quantity> Reading<Q> {
+impl<Q: ReadingValue> Reading<Q> {
     /// The reading of `value` at `frame`; `None` is a reading of nothing yet, as a loudness
     /// before its window has filled.
     #[must_use]
@@ -107,12 +107,12 @@ pub(crate) struct Writer<Q> {
     quantity: PhantomData<fn(Q)>,
 }
 
-impl<Q: Quantity> Writer<Q> {
+impl<Q: ReadingValue> Writer<Q> {
     /// Replaces the reading. Does not allocate, free, lock or wait.
     pub(crate) fn set(&mut self, reading: Reading<Q>) {
         self.cell.write(Raw {
             frame: reading.frame.get(),
-            value: reading.value.map_or(0.0, Quantity::to_f64),
+            value: reading.value.map_or(0.0, ReadingValue::to_f64),
             present: u64::from(reading.value.is_some()),
         });
     }
@@ -138,7 +138,7 @@ impl<Q> Clone for Readout<Q> {
     }
 }
 
-impl<Q: Quantity> Readout<Q> {
+impl<Q: ReadingValue> Readout<Q> {
     /// The last reading the node wrote.
     ///
     /// Wait-free for the node. A read that overlaps a write is discarded and made again, so it
@@ -159,7 +159,7 @@ impl<Q: Quantity> Readout<Q> {
 }
 
 /// A writer and the reader of its cell. Allocates; call it on the control side.
-pub(crate) fn cell<Q: Quantity>() -> (Writer<Q>, Readout<Q>) {
+pub(crate) fn cell<Q: ReadingValue>() -> (Writer<Q>, Readout<Q>) {
     let cell = SeqLockWriter::new();
     let readout = Readout {
         cell: cell.reader(),

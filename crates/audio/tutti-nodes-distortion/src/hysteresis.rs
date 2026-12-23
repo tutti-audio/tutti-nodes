@@ -12,7 +12,7 @@ use tutti_dsp_nonlinear::{
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Aimed, Control, Grid, Ports};
+use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Db, Samples};
@@ -146,20 +146,20 @@ impl<F: Float> Node<F> for Hysteresis<F> {
             HysteresisDrive::MIN.get()..=HysteresisDrive::MAX.get(),
         );
         let out = ports.audio_output(self.map);
-        let aimed = drive.value();
+        let designed = drive.value();
         let mut circuit = Circuit::new(
             self.map.channels(),
             self.material,
             Samples::new(GRID * stage.times()),
         );
-        circuit.retarget(&aim(aimed));
+        circuit.retarget(&aim(designed));
         circuit.jump_to_target();
         ports.set_latency(stage.latency_with(circuit.latency()));
         let tail = stage.graph_rate_tail(circuit.tail(Idle::FLOOR));
         let processor = HysteresisProcessor {
             circuit,
             stage,
-            aimed: Aimed::new([aimed]),
+            designed: DesignedValues::new([designed]),
             idle: Idle::new(tail),
             signal,
             drive,
@@ -172,7 +172,7 @@ impl<F: Float> Node<F> for Hysteresis<F> {
 struct HysteresisProcessor<F: Float> {
     circuit: Circuit<F>,
     stage: Stage<F>,
-    aimed: Aimed<1>,
+    designed: DesignedValues<1>,
     idle: Idle,
     signal: AudioInput,
     drive: Control<Db>,
@@ -183,13 +183,13 @@ impl<F: Float> Processor<F> for HysteresisProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
         // A node first called past frame 0 takes its cells at once.
-        let adding = self.idle.is_first() && first.get() > 0;
+        let adding = self.idle.is_first_call() && first.get() > 0;
         let skipped = self
             .stage
             .runner_frames(self.idle.start_block(first, frames));
         if adding {
             let value = self.drive.value();
-            if self.aimed.update([value]) {
+            if self.designed.update([value]) {
                 self.circuit.retarget(&aim(value));
             }
             self.circuit.jump_to_target();
@@ -206,7 +206,7 @@ impl<F: Float> Processor<F> for HysteresisProcessor<F> {
                 let start = cell.range.start;
                 if cell.on_grid {
                     let value = self.drive.value_at(&inputs, start);
-                    if self.aimed.update([value]) {
+                    if self.designed.update([value]) {
                         self.circuit.retarget(&aim(value));
                     }
                 }

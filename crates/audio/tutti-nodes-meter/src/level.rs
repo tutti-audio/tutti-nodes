@@ -7,7 +7,7 @@ use tutti_buffers::{ChannelMap, Float, Planes};
 use tutti_dsp_dynamics::{Detector, MeanSquare, Measure, Peak, clamped_ballistics};
 use tutti_dsp_interpolation::Offset;
 use tutti_graph_node::{AudioInput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::{Aimed, Control, Grid, Ports};
+use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_param::Param;
 use tutti_rt_slot::SlotReceiver;
 use tutti_units::{Amplitude, Ballistics, Db, Frame, SampleRate, Seconds};
@@ -180,7 +180,7 @@ impl<F: Float> Node<F> for LevelMeter<F> {
         let writers = self.writers.lend()?;
         let processor = LevelProcessor {
             signal,
-            aimed: Aimed::new([time.value()]),
+            designed: DesignedValues::new([time.value()]),
             time,
             level: self.level,
             rate,
@@ -270,7 +270,7 @@ impl<F: Float> Bank<F> {
 struct LevelProcessor<F: Float> {
     signal: AudioInput,
     time: Control<Seconds>,
-    aimed: Aimed<1>,
+    designed: DesignedValues<1>,
     level: Level,
     rate: SampleRate,
     bank: Bank<F>,
@@ -292,7 +292,7 @@ impl<F: Float> Processor<F> for LevelProcessor<F> {
         for cell in Grid::new(GRID).cells(first, frames) {
             if cell.on_grid {
                 let time = self.time.value_at(&inputs, cell.range.start);
-                if self.aimed.update([time]) {
+                if self.designed.update([time]) {
                     self.bank.retarget(times(self.level, time), self.rate);
                 }
             }

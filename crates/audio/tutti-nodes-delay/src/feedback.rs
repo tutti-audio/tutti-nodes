@@ -7,7 +7,7 @@ use tutti_dsp_interpolation::Offset;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Aimed, Control, Grid, Ports, run_range};
+use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Feedback, Samples, Seconds, Tail};
@@ -175,15 +175,15 @@ impl<F: Float> Node<F> for FeedbackDelay<F> {
             Feedback::NEUTRAL..=Feedback::MAX_STABLE,
         );
         let out = ports.audio_output(self.map);
-        let aimed = cells(&time, &feedback);
+        let designed = cells(&time, &feedback);
         let layout = DelayLayout::new(self.map.channels(), self.max_delay);
         let mut delay = Delay::new(&layout, config.sample_rate(), Samples::new(GRID));
-        delay.retarget(&aim(aimed), None);
+        delay.retarget(&aim(designed), None);
         delay.jump_to_target();
         ports.set_latency(delay.latency());
         let processor = FeedbackDelayProcessor {
             delay,
-            aimed: Aimed::new(aimed),
+            designed: DesignedValues::new(designed),
             idle: Idle::new(Tail::Unknown),
             signal,
             time,
@@ -196,7 +196,7 @@ impl<F: Float> Node<F> for FeedbackDelay<F> {
 
 struct FeedbackDelayProcessor<F: Float> {
     delay: Delay<F>,
-    aimed: Aimed<2>,
+    designed: DesignedValues<2>,
     idle: Idle,
     signal: AudioInput,
     time: Control<Seconds>,
@@ -208,10 +208,10 @@ impl<F: Float> Processor<F> for FeedbackDelayProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
         // A node first called past frame 0 takes its cells at once: the frames before it run on them.
-        let adding = self.idle.is_first() && first.get() > 0;
+        let adding = self.idle.is_first_call() && first.get() > 0;
         if adding {
             let values = cells(&self.time, &self.feedback);
-            if self.aimed.update(values) {
+            if self.designed.update(values) {
                 self.delay.retarget(&aim(values), None);
             }
             self.delay.jump_to_target();
@@ -230,7 +230,7 @@ impl<F: Float> Processor<F> for FeedbackDelayProcessor<F> {
             for cell in Grid::new(GRID).cells(first, frames) {
                 if cell.on_grid {
                     let values = cells(&self.time, &self.feedback);
-                    if self.aimed.update(values) {
+                    if self.designed.update(values) {
                         self.delay.retarget(&aim(values), None);
                     }
                 }

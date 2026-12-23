@@ -11,7 +11,7 @@ use tutti_dsp_interpolation::Offset;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Aimed, Control, Grid, Ports, run_range};
+use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{CompressionRatio, Db, Seconds, Tail};
@@ -182,7 +182,7 @@ impl<F: Float> Node<F> for Compressor<F> {
             -MAX_MAKEUP..=MAX_MAKEUP,
         );
         let out = ports.audio_output(self.map);
-        let aimed = [
+        let designed = [
             threshold.value(),
             ratio.value(),
             attack.value(),
@@ -195,12 +195,12 @@ impl<F: Float> Node<F> for Compressor<F> {
             GAIN_RAMP.to_samples_ceil(rate),
             CompressorCurve::default(),
         );
-        dynamics.retarget_clamped(&aim(aimed));
+        dynamics.retarget_clamped(&aim(designed));
         dynamics.jump_to_target();
         ports.set_latency(dynamics.latency());
         let processor = CompressorProcessor {
             dynamics,
-            aimed: Aimed::new(aimed),
+            designed: DesignedValues::new(designed),
             idle: Idle::new(Tail::Unknown),
             signal,
             key,
@@ -217,7 +217,7 @@ impl<F: Float> Node<F> for Compressor<F> {
 
 struct CompressorProcessor<F: Float> {
     dynamics: Dynamics<F, CompressorCurve>,
-    aimed: Aimed<5>,
+    designed: DesignedValues<5>,
     idle: Idle,
     signal: AudioInput,
     key: Option<AudioInput>,
@@ -233,7 +233,7 @@ impl<F: Float> Processor<F> for CompressorProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
         // A node first called past frame 0 takes its cells at once.
-        let adding = self.idle.is_first() && first.get() > 0;
+        let adding = self.idle.is_first_call() && first.get() > 0;
         self.dynamics.advance(self.idle.start_block(first, frames));
         let quiet;
         {
@@ -258,7 +258,7 @@ impl<F: Float> Processor<F> for CompressorProcessor<F> {
                         self.release.value(),
                         self.makeup.value(),
                     ];
-                    if self.aimed.update(values) {
+                    if self.designed.update(values) {
                         self.dynamics.retarget_clamped(&aim(values));
                     }
                     if at_once {
@@ -285,7 +285,7 @@ impl<F: Float> Processor<F> for CompressorProcessor<F> {
             self.idle.set_tail(self.dynamics.tail(Idle::FLOOR));
         }
         // The clear takes a makeup ramp to its aim at once: it waits for the ramp.
-        self.idle.await_ramp(self.dynamics.is_makeup_ramping());
+        self.idle.set_ramping(self.dynamics.is_makeup_ramping());
         // Cleared once: `advance` moves the makeup of a cleared compressor on.
         if self.idle.rest_runner(
             quiet,

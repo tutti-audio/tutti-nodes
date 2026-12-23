@@ -12,7 +12,7 @@ use tutti_dsp_section::Svf;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Aimed, Control, Grid, Ports, run_range};
+use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{CompressionRatio, Db, Hz, Q, Samples, Seconds, Tail};
@@ -217,7 +217,7 @@ impl<F: Float> Node<F> for DynamicEq<F> {
             Db::UNITY..=RunnerControls::MAX_RANGE,
         );
         let out = ports.audio_output(self.map);
-        let aimed = [
+        let designed = [
             centre.value(),
             quality.value(),
             threshold.value(),
@@ -228,13 +228,13 @@ impl<F: Float> Node<F> for DynamicEq<F> {
         ];
         let mut eq = Runner::new(self.map.channels(), rate, Samples::new(GRID))
             .map_err(PrepareError::failed)?;
-        eq.retarget_clamped(&aim(aimed, self.mode));
+        eq.retarget_clamped(&aim(designed, self.mode));
         eq.jump_to_target();
         ports.set_latency(eq.latency());
         let processor = DynamicEqProcessor {
             eq,
             mode: self.mode,
-            aimed: Aimed::new(aimed),
+            designed: DesignedValues::new(designed),
             idle: Idle::new(Tail::Unknown),
             signal,
             key,
@@ -254,7 +254,7 @@ impl<F: Float> Node<F> for DynamicEq<F> {
 struct DynamicEqProcessor<F: Float> {
     eq: Runner<F>,
     mode: DynamicMode,
-    aimed: Aimed<7>,
+    designed: DesignedValues<7>,
     idle: Idle,
     signal: AudioInput,
     key: Option<AudioInput>,
@@ -272,7 +272,7 @@ impl<F: Float> Processor<F> for DynamicEqProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
         // A node first called past frame 0 takes its cells at once.
-        let adding = self.idle.is_first() && first.get() > 0;
+        let adding = self.idle.is_first_call() && first.get() > 0;
         self.eq.advance(self.idle.start_block(first, frames));
         let quiet;
         {
@@ -301,7 +301,7 @@ impl<F: Float> Processor<F> for DynamicEqProcessor<F> {
                         self.release.value(),
                         self.range.value(),
                     ];
-                    if self.aimed.update(values) {
+                    if self.designed.update(values) {
                         self.eq.retarget_clamped(&aim(values, self.mode));
                         // The band ramps to the new values, and can rest elsewhere.
                         self.idle.end_report();

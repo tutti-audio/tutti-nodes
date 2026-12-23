@@ -8,7 +8,7 @@ use tutti_dsp_interpolation::Offset;
 use tutti_dsp_synthesis as dsp;
 use tutti_dsp_synthesis::Partials;
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::{Aimed, Control, Ports};
+use tutti_nodes_control::{Control, DesignedValues, Ports};
 use tutti_param::Param;
 use tutti_units::{Amplitude, Hz, Samples};
 
@@ -95,7 +95,7 @@ impl<F: Float> Node<F> for Additive<F> {
                 bank: dsp::AdditiveBank::new(self.partials.clone(), rate, Samples::new(GRID)),
                 frequency,
                 level,
-                aimed: Aimed::new([f64::NAN; 2]),
+                designed: DesignedValues::new([f64::NAN; 2]),
             },
             out,
         );
@@ -107,7 +107,7 @@ struct Bank<F: Float> {
     bank: dsp::AdditiveBank<F>,
     frequency: Control<Hz>,
     level: Control<Amplitude>,
-    aimed: Aimed<2>,
+    designed: DesignedValues<2>,
 }
 
 impl<F: Float> Generator<F> for Bank<F> {
@@ -116,7 +116,7 @@ impl<F: Float> Generator<F> for Bank<F> {
             self.frequency.value_at(inputs, frame),
             self.level.value_at(inputs, frame),
         ];
-        if self.aimed.update(values) {
+        if self.designed.update(values) {
             self.bank.retarget(&dsp::AdditiveControls {
                 frequency: Hz::new(values[0]),
                 level: Amplitude::clamped(values[1]),

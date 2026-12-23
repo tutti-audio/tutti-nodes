@@ -10,7 +10,7 @@ use tutti_dsp_interpolation::Offset;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Aimed, Control, Grid, Ports, run_range};
+use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Db, Tail};
@@ -143,19 +143,19 @@ impl<F: Float> Node<F> for TransientShaper<F> {
         );
         let sustain = Control::declare(&mut ports, self.sustain.clone(), Offset::Linear, amount);
         let out = ports.audio_output(self.map);
-        let aimed = [attack.value(), sustain.value()];
+        let designed = [attack.value(), sustain.value()];
         let mut shaper = Runner::new(
             self.map.channels(),
             rate,
             self.times,
             GAIN_RAMP.to_samples_ceil(rate),
         );
-        shaper.retarget_clamped(&aim(aimed));
+        shaper.retarget_clamped(&aim(designed));
         shaper.jump_to_target();
         ports.set_latency(shaper.latency());
         let processor = TransientProcessor {
             shaper,
-            aimed: Aimed::new(aimed),
+            designed: DesignedValues::new(designed),
             idle: Idle::new(Tail::Unknown),
             signal,
             attack,
@@ -168,7 +168,7 @@ impl<F: Float> Node<F> for TransientShaper<F> {
 
 struct TransientProcessor<F: Float> {
     shaper: Runner<F>,
-    aimed: Aimed<2>,
+    designed: DesignedValues<2>,
     idle: Idle,
     signal: AudioInput,
     attack: Control<Db>,
@@ -180,7 +180,7 @@ impl<F: Float> Processor<F> for TransientProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
         // A node first called past frame 0 takes its cells at once.
-        let adding = self.idle.is_first() && first.get() > 0;
+        let adding = self.idle.is_first_call() && first.get() > 0;
         self.shaper.advance(self.idle.start_block(first, frames));
         let quiet;
         {
@@ -195,7 +195,7 @@ impl<F: Float> Processor<F> for TransientProcessor<F> {
                 let at_once = adding && start == 0;
                 if cell.on_grid || at_once {
                     let values = [self.attack.value(), self.sustain.value()];
-                    if self.aimed.update(values) {
+                    if self.designed.update(values) {
                         self.shaper.retarget_clamped(&aim(values));
                     }
                     if at_once {
@@ -216,7 +216,7 @@ impl<F: Float> Processor<F> for TransientProcessor<F> {
             self.idle.set_tail(self.shaper.tail(Idle::FLOOR));
         }
         // The clear takes a ramp to its aim at once: it waits for the ramp.
-        self.idle.await_ramp(self.shaper.is_ramping());
+        self.idle.set_ramping(self.shaper.is_ramping());
         // Cleared once: `advance` moves the amounts of a cleared shaper on.
         if self
             .idle

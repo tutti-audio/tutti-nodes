@@ -11,7 +11,7 @@ use tutti_dsp_section::Svf;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Aimed, Control, Grid, Ports, run_range};
+use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Hz, Q, Samples, Seconds, Semitones, Tail};
@@ -182,7 +182,7 @@ impl<F: Float> Node<F> for EnvelopeFilter<F> {
         );
         let release = Control::declare(&mut ports, cells.release.clone(), Offset::Octaves, seconds);
         let out = ports.audio_output(self.map);
-        let aimed = [
+        let designed = [
             base.value(),
             depth.value(),
             quality.value(),
@@ -191,12 +191,12 @@ impl<F: Float> Node<F> for EnvelopeFilter<F> {
         ];
         let mut filter = Runner::new(self.map.channels(), rate, self.response, Samples::new(GRID))
             .map_err(PrepareError::failed)?;
-        filter.retarget_clamped(&aim(aimed));
+        filter.retarget_clamped(&aim(designed));
         filter.jump_to_target();
         ports.set_latency(filter.latency());
         let processor = EnvelopeFilterProcessor {
             filter,
-            aimed: Aimed::new(aimed),
+            designed: DesignedValues::new(designed),
             idle: Idle::new(Tail::Unknown),
             signal,
             base,
@@ -212,7 +212,7 @@ impl<F: Float> Node<F> for EnvelopeFilter<F> {
 
 struct EnvelopeFilterProcessor<F: Float> {
     filter: Runner<F>,
-    aimed: Aimed<5>,
+    designed: DesignedValues<5>,
     idle: Idle,
     signal: AudioInput,
     base: Control<Hz>,
@@ -227,7 +227,7 @@ impl<F: Float> Processor<F> for EnvelopeFilterProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
         // A node first called past frame 0 takes its cells at once.
-        let adding = self.idle.is_first() && first.get() > 0;
+        let adding = self.idle.is_first_call() && first.get() > 0;
         self.filter.advance(self.idle.start_block(first, frames));
         let quiet;
         {
@@ -251,7 +251,7 @@ impl<F: Float> Processor<F> for EnvelopeFilterProcessor<F> {
                         self.attack.value(),
                         self.release.value(),
                     ];
-                    if self.aimed.update(values) {
+                    if self.designed.update(values) {
                         self.filter.retarget_clamped(&aim(values));
                     }
                     if at_once {

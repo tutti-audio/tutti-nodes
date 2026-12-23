@@ -9,7 +9,7 @@ use tutti_dsp_interpolation::Offset;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Aimed, Control, Grid, Ports, run_range};
+use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Db, Seconds, Tail};
@@ -183,17 +183,17 @@ impl<F: Float> Node<F> for Limiter<F> {
             RunnerControls::MIN_RELEASE..=Seconds::new(f64::MAX),
         );
         let out = ports.audio_output(self.map);
-        let aimed = [threshold.value(), ceiling.value(), release.value()];
+        let designed = [threshold.value(), ceiling.value(), release.value()];
         let mut limiter = match self.detection {
             Detection::SamplePeak => Runner::new(self.map.channels(), rate, self.lookahead),
             Detection::TruePeak => Runner::true_peak(self.map.channels(), rate, self.lookahead)
                 .map_err(PrepareError::failed)?,
         };
-        limiter.retarget_clamped(&aim(aimed));
+        limiter.retarget_clamped(&aim(designed));
         ports.set_latency(limiter.latency());
         let processor = LimiterProcessor {
             limiter,
-            aimed: Aimed::new(aimed),
+            designed: DesignedValues::new(designed),
             idle: Idle::new(Tail::Unknown),
             signal,
             threshold,
@@ -207,7 +207,7 @@ impl<F: Float> Node<F> for Limiter<F> {
 
 struct LimiterProcessor<F: Float> {
     limiter: Runner<F>,
-    aimed: Aimed<3>,
+    designed: DesignedValues<3>,
     idle: Idle,
     signal: AudioInput,
     threshold: Control<Db>,
@@ -220,7 +220,7 @@ impl<F: Float> Processor<F> for LimiterProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
         // A node first called past frame 0 takes its cells at once.
-        let adding = self.idle.is_first() && first.get() > 0;
+        let adding = self.idle.is_first_call() && first.get() > 0;
         let _ = self.idle.start_block(first, frames);
         let quiet;
         {
@@ -239,7 +239,7 @@ impl<F: Float> Processor<F> for LimiterProcessor<F> {
                         self.ceiling.value(),
                         self.release.value(),
                     ];
-                    if self.aimed.update(values) {
+                    if self.designed.update(values) {
                         self.limiter.retarget_clamped(&aim(values));
                     }
                 }

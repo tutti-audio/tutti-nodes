@@ -379,7 +379,7 @@ fn the_writer_of_a_following_inlet_refuses_a_push_of_the_wrong_width() {
             view: ChannelCount::STEREO,
         })
     );
-    assert_eq!(writer.free(), Samples::new(100));
+    assert_eq!(writer.remaining_capacity(), Samples::new(100));
     assert_eq!(writer.losses(), Losses::ZERO);
 }
 

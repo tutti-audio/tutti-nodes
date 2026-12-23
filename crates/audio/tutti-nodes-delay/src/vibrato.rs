@@ -9,7 +9,7 @@ use tutti_dsp_time_varying_delay::{ModulatedDelayLayout, Vibrato as Engine, Vibr
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Aimed, Control, Grid, Ports, run_range};
+use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Cents, Hz, Samples, Seconds, Tail};
@@ -190,7 +190,7 @@ impl<F: Float> Node<F> for Vibrato<F> {
             Hz::new(0.0)..=MAX_RATE,
         );
         let out = ports.audio_output(self.map);
-        let aimed = [centre.value(), swing.value(), rate.value()];
+        let designed = [centre.value(), swing.value(), rate.value()];
         let layout = ModulatedDelayLayout::new(
             self.map.channels(),
             config.sample_rate(),
@@ -198,12 +198,12 @@ impl<F: Float> Node<F> for Vibrato<F> {
             Samples::new(GRID),
         )
         .with_interpolation(InterpolationMode::CubicHermite);
-        let (at, swung, speed) = controls(aimed);
+        let (at, swung, speed) = controls(designed);
         let delay = Engine::new(&layout, at, swung, speed);
         ports.set_latency(delay.latency());
         let processor = VibratoProcessor {
             delay,
-            aimed: Aimed::new(aimed),
+            designed: DesignedValues::new(designed),
             idle: Idle::new(Tail::Unknown),
             signal,
             centre,
@@ -217,7 +217,7 @@ impl<F: Float> Node<F> for Vibrato<F> {
 
 struct VibratoProcessor<F: Float> {
     delay: Engine<F>,
-    aimed: Aimed<3>,
+    designed: DesignedValues<3>,
     idle: Idle,
     signal: AudioInput,
     centre: Control<Seconds>,
@@ -230,10 +230,10 @@ impl<F: Float> Processor<F> for VibratoProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
         // A node first called past frame 0 takes its cells at once: the frames before it run on them.
-        let adding = self.idle.is_first() && first.get() > 0;
+        let adding = self.idle.is_first_call() && first.get() > 0;
         if adding {
             let values = [self.centre.value(), self.swing.value(), self.rate.value()];
-            if self.aimed.update(values) {
+            if self.designed.update(values) {
                 let (at, swung, speed) = controls(values);
                 self.delay.retarget(at, swung, speed);
             }
@@ -254,7 +254,7 @@ impl<F: Float> Processor<F> for VibratoProcessor<F> {
             for cell in Grid::new(GRID).cells(first, frames) {
                 if cell.on_grid {
                     let values = [self.centre.value(), self.swing.value(), self.rate.value()];
-                    if self.aimed.update(values) {
+                    if self.designed.update(values) {
                         let (at, swung, speed) = controls(values);
                         self.delay.retarget(at, swung, speed);
                     }

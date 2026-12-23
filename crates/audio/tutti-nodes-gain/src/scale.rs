@@ -5,7 +5,7 @@ use crate::weigh::{GRID, accumulate, clear};
 use tutti_buffers::Float;
 use tutti_dsp_interpolation::Ramp;
 use tutti_graph_node::{AudioInput, AudioOutput, Io, Processor};
-use tutti_nodes_control::{Aimed, Control, Grid};
+use tutti_nodes_control::{Control, DesignedValues, Grid};
 use tutti_nodes_idle::Idle;
 use tutti_param::ParamValue;
 use tutti_units::{Quantity, Samples, Tail};
@@ -17,7 +17,7 @@ pub(crate) struct Scale<U: ParamValue> {
     amplitude: fn(f64) -> f64,
     steps: Samples,
     ramp: Ramp<f64>,
-    aimed: Aimed<1>,
+    designed: DesignedValues<1>,
     idle: Idle,
     signal: AudioInput,
     out: AudioOutput,
@@ -35,7 +35,7 @@ impl<U: ParamValue + Quantity> Scale<U> {
         let value = control.value();
         Self {
             ramp: Ramp::new(amplitude(value)),
-            aimed: Aimed::new([value]),
+            designed: DesignedValues::new([value]),
             idle: Idle::new(Tail::None),
             control,
             amplitude,
@@ -50,7 +50,7 @@ impl<F: Float, U: ParamValue + Quantity> Processor<F> for Scale<U> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
         // A node first called past frame 0 takes its cells at once.
-        let adding = self.idle.is_first() && first.get() > 0;
+        let adding = self.idle.is_first_call() && first.get() > 0;
         // A node reports only once its ramps have arrived, so the frames skipped move nothing.
         self.idle.start_block(first, frames);
         let quiet;
@@ -67,14 +67,14 @@ impl<F: Float, U: ParamValue + Quantity> Processor<F> for Scale<U> {
                     // The cell alone: a control input is read from the next point of the grid on,
                     // as a node called from frame 0 reads it.
                     let value = self.control.value();
-                    if self.aimed.update([value]) {
+                    if self.designed.update([value]) {
                         self.ramp.retarget_in((self.amplitude)(value), self.steps);
                     }
                     self.ramp.jump_to_target();
                 }
                 if cell.on_grid {
                     let value = self.control.value_at(&inputs, start);
-                    if self.aimed.update([value]) {
+                    if self.designed.update([value]) {
                         self.ramp.retarget_in((self.amplitude)(value), self.steps);
                     }
                 }

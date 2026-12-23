@@ -11,7 +11,7 @@ use tutti_dsp_time_varying_delay::{
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Aimed, Control, Grid, Ports, run_range};
+use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Feedback, Hz, Phase, Samples, Seconds, Tail};
@@ -217,7 +217,7 @@ impl<F: Float> Node<F> for SweptDelay<F> {
             Feedback::NEUTRAL..=Feedback::MAX_STABLE,
         );
         let out = ports.audio_output(self.map);
-        let aimed = [
+        let designed = [
             centre.value(),
             depth.value(),
             rate.value(),
@@ -231,11 +231,11 @@ impl<F: Float> Node<F> for SweptDelay<F> {
         )
         .with_spread(self.spread)
         .with_interpolation(InterpolationMode::CubicHermite);
-        let delay = ModulatedDelay::new(&layout, &aim(aimed));
+        let delay = ModulatedDelay::new(&layout, &aim(designed));
         ports.set_latency(delay.latency());
         let processor = SweptDelayProcessor {
             delay,
-            aimed: Aimed::new(aimed),
+            designed: DesignedValues::new(designed),
             idle: Idle::new(Tail::Unknown),
             signal,
             centre,
@@ -250,7 +250,7 @@ impl<F: Float> Node<F> for SweptDelay<F> {
 
 struct SweptDelayProcessor<F: Float> {
     delay: ModulatedDelay<F>,
-    aimed: Aimed<4>,
+    designed: DesignedValues<4>,
     idle: Idle,
     signal: AudioInput,
     centre: Control<Seconds>,
@@ -264,7 +264,7 @@ impl<F: Float> Processor<F> for SweptDelayProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
         // A node first called past frame 0 takes its cells at once: the frames before it run on them.
-        let adding = self.idle.is_first() && first.get() > 0;
+        let adding = self.idle.is_first_call() && first.get() > 0;
         if adding {
             let values = [
                 self.centre.value(),
@@ -272,7 +272,7 @@ impl<F: Float> Processor<F> for SweptDelayProcessor<F> {
                 self.rate.value(),
                 self.feedback.value(),
             ];
-            if self.aimed.update(values) {
+            if self.designed.update(values) {
                 self.delay.retarget(&aim(values));
             }
             self.delay.jump_to_target();
@@ -298,7 +298,7 @@ impl<F: Float> Processor<F> for SweptDelayProcessor<F> {
                         self.rate.value(),
                         self.feedback.value(),
                     ];
-                    if self.aimed.update(values) {
+                    if self.designed.update(values) {
                         self.delay.retarget(&aim(values));
                     }
                 }

@@ -8,7 +8,7 @@ use tutti_dsp_quantization::{BitCrusher as Crusher, BitCrusherControls as Aim};
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Aimed, Control, Grid, Ports, run_range};
+use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{BitDepth, HoldFactor, Tail};
@@ -139,12 +139,12 @@ impl<F: Float> Node<F> for BitCrusher<F> {
             HoldFactor::MIN..=HoldFactor::MAX,
         );
         let out = ports.audio_output(self.map);
-        let aimed = [bits.value(), hold.value()];
-        let crusher = Crusher::new(self.map.channels(), aim(aimed));
+        let designed = [bits.value(), hold.value()];
+        let crusher = Crusher::new(self.map.channels(), aim(designed));
         ports.set_latency(crusher.latency());
         let processor = BitCrusherProcessor {
             crusher,
-            aimed: Aimed::new(aimed),
+            designed: DesignedValues::new(designed),
             idle: Idle::new(Tail::Unknown),
             signal,
             bits,
@@ -157,7 +157,7 @@ impl<F: Float> Node<F> for BitCrusher<F> {
 
 struct BitCrusherProcessor<F: Float> {
     crusher: Crusher<F>,
-    aimed: Aimed<2>,
+    designed: DesignedValues<2>,
     idle: Idle,
     signal: AudioInput,
     bits: Control<BitDepth>,
@@ -169,12 +169,12 @@ impl<F: Float> Processor<F> for BitCrusherProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
         // A node first called past frame 0 takes its cells at once.
-        let adding = self.idle.is_first() && first.get() > 0;
+        let adding = self.idle.is_first_call() && first.get() > 0;
         let skipped = self.idle.start_block(first, frames);
         if adding {
             // The frames before a first call count at the hold the node takes there.
             let values = [self.bits.value(), self.hold.value()];
-            if self.aimed.update(values) {
+            if self.designed.update(values) {
                 self.crusher.retarget(&aim(values));
             }
         }
@@ -195,7 +195,7 @@ impl<F: Float> Processor<F> for BitCrusherProcessor<F> {
                         self.bits.value_at(&inputs, start),
                         self.hold.value_at(&inputs, start),
                     ];
-                    if self.aimed.update(values) {
+                    if self.designed.update(values) {
                         self.crusher.retarget(&aim(values));
                     }
                 }

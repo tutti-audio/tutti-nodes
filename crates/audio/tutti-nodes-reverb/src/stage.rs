@@ -8,7 +8,7 @@ use tutti_dsp_delay_line::{
 };
 use tutti_dsp_interpolation::{Modulation, Offset, Ramp};
 use tutti_graph_node::{AudioInput, AudioInputs, AudioOutput, Io, Processor, RenderConfig};
-use tutti_nodes_control::{Aimed, Control, Grid, Ports};
+use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_nodes_idle::Idle;
 use tutti_param::{Param, ParamValue};
 use tutti_units::{Db, Quantity, SampleRate, Samples, Seconds, StereoWidth, Tail};
@@ -109,7 +109,7 @@ pub(crate) struct Stage<F: Float> {
     pre_delay: Control<Seconds>,
     width: Option<Control<StereoWidth>>,
     wet: Control<Db>,
-    aimed: Aimed<3>,
+    designed: DesignedValues<3>,
     width_ramp: Ramp<f64>,
     wet_ramp: Ramp<f64>,
     /// The longest the pre-delay's present delay can be, in seconds: the aim, or the last reach
@@ -162,7 +162,7 @@ impl<F: Float> Stage<F> {
         pre.jump_to_target();
         Self {
             pre,
-            aimed: Aimed::new([time, width_now, gain]),
+            designed: DesignedValues::new([time, width_now, gain]),
             width_ramp: Ramp::new(width_now),
             wet_ramp: Ramp::new(amplitude(gain)),
             reach: time,
@@ -216,7 +216,7 @@ impl<F: Float> Stage<F> {
         let time = read(&self.pre_delay, reading);
         let width = self.width.as_ref().map_or(1.0, |w| read(w, reading));
         let gain = read(&self.wet, reading);
-        if self.aimed.update([time, width, gain]) {
+        if self.designed.update([time, width, gain]) {
             self.pre.retarget(&Self::pre_controls(time), None);
             self.width_ramp.retarget_in(width, Samples::new(GRID));
             self.wet_ramp
@@ -352,7 +352,7 @@ impl<F: Float, E: Engine<F> + 'static> Processor<F> for Reverb<F, E> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
         // A node first called past graph frame 0. Asked before `start_block`, which counts the call.
-        let adding = self.idle.is_first() && first.get() > 0;
+        let adding = self.idle.is_first_call() && first.get() > 0;
         let skipped = self.idle.start_block(first, frames);
         let (engine, stage) = &mut self.parts;
         if adding {

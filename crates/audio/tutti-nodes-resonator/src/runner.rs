@@ -83,7 +83,7 @@ impl<F: Float, R: Resonator<F>> Processor<F> for Runner<R> {
         let (first, frames) = (io.output_frame(), io.block_frames());
         // A node first called past frame 0 takes its cells before the frames it was not there for
         // move the resonator on.
-        let adding = self.idle.is_first() && first.get() > 0;
+        let adding = self.idle.is_first_call() && first.get() > 0;
         let skipped = self.idle.start_block(first, frames);
         if adding {
             // The cells alone: a control input is read from the next point of the grid on.

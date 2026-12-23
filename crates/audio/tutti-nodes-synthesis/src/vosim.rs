@@ -8,7 +8,7 @@ use tutti_dsp_interpolation::Offset;
 use tutti_dsp_synthesis as dsp;
 use tutti_dsp_synthesis::{PulseCount, VosimControls as Design};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::{Aimed, Control, Ports};
+use tutti_nodes_control::{Control, DesignedValues, Ports};
 use tutti_param::Param;
 use tutti_units::{Amplitude, Hz, Normalized};
 
@@ -119,7 +119,7 @@ impl<F: Float> Node<F> for Vosim<F> {
                 formant,
                 decay,
                 amplitude,
-                aimed: Aimed::new(values),
+                designed: DesignedValues::new(values),
             },
             out,
         );
@@ -142,7 +142,7 @@ struct Train {
     formant: Control<Hz>,
     decay: Control<Normalized>,
     amplitude: Control<Amplitude>,
-    aimed: Aimed<2>,
+    designed: DesignedValues<2>,
 }
 
 impl<F: Float> Generator<F> for Train {
@@ -151,7 +151,7 @@ impl<F: Float> Generator<F> for Train {
             self.formant.value_at(inputs, frame),
             self.decay.value_at(inputs, frame),
         ];
-        if self.aimed.update(values) {
+        if self.designed.update(values) {
             self.vosim.retarget(&design(self.pulses, values));
         }
     }

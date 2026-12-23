@@ -11,7 +11,7 @@ use tutti_dsp_interpolation::Offset;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Aimed, Control, Grid, Ports, run_range};
+use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{CompressionRatio, Db, Seconds, Tail};
@@ -130,7 +130,7 @@ impl Cells {
             Db::UNITY..=MAX_RANGE,
         );
         let out = ports.audio_output(self.map);
-        let aimed = [
+        let designed = [
             threshold.value(),
             ratio.value(),
             attack.value(),
@@ -144,13 +144,13 @@ impl Cells {
             GAIN_RAMP.to_samples_ceil(rate),
             C::lift(Db::UNITY, CompressionRatio::MIN, Db::UNITY),
         );
-        let controls = aim::<C>(aimed);
+        let controls = aim::<C>(designed);
         dynamics.retarget_clamped(&controls);
         dynamics.jump_to_target();
         ports.set_latency(dynamics.latency());
         let processor = UpwardProcessor {
             dynamics,
-            aimed: Aimed::new(aimed),
+            designed: DesignedValues::new(designed),
             idle: Idle::new(Tail::Unknown),
             signal,
             key,
@@ -324,7 +324,7 @@ impl<F: Float> Node<F> for UpwardExpander<F> {
 
 struct UpwardProcessor<F: Float, C: Lift> {
     dynamics: Dynamics<F, C>,
-    aimed: Aimed<6>,
+    designed: DesignedValues<6>,
     idle: Idle,
     signal: AudioInput,
     key: Option<AudioInput>,
@@ -341,7 +341,7 @@ impl<F: Float, C: Lift> Processor<F> for UpwardProcessor<F, C> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
         // A node first called past frame 0 takes its cells at once.
-        let adding = self.idle.is_first() && first.get() > 0;
+        let adding = self.idle.is_first_call() && first.get() > 0;
         self.dynamics.advance(self.idle.start_block(first, frames));
         let quiet;
         {
@@ -368,7 +368,7 @@ impl<F: Float, C: Lift> Processor<F> for UpwardProcessor<F, C> {
                         self.makeup.value(),
                         self.range.value_at(&inputs, start),
                     ];
-                    if self.aimed.update(values) {
+                    if self.designed.update(values) {
                         let controls = aim::<C>(values);
                         self.dynamics.retarget_clamped(&controls);
                         // A gain can rest elsewhere for the new values.
@@ -405,7 +405,7 @@ impl<F: Float, C: Lift> Processor<F> for UpwardProcessor<F, C> {
             self.idle.set_tail(tail);
         }
         // The clear takes a makeup ramp to its aim at once: it waits for the ramp.
-        self.idle.await_ramp(self.dynamics.is_makeup_ramping());
+        self.idle.set_ramping(self.dynamics.is_makeup_ramping());
         if self.idle.rest_runner(
             quiet,
             frames,

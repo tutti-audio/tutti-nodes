@@ -9,7 +9,7 @@ use tutti_dsp_oscillator::LfoWave;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Aimed, Control, Grid, Ports, run_range};
+use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Bipolar, Hz, Samples, Tail};
@@ -146,18 +146,18 @@ impl<F: Float> Node<F> for Tremolo<F> {
             Bipolar::MIN..=Bipolar::MAX,
         );
         let out = ports.audio_output(self.map);
-        let aimed = [rate.value(), depth.value()];
+        let designed = [rate.value(), depth.value()];
         let tremolo = dsp::Tremolo::new(
             self.map.channels(),
             config.sample_rate(),
             self.wave,
-            &aim(aimed),
+            &aim(designed),
             Samples::new(GRID),
         );
         ports.set_latency(tremolo.latency());
         let processor = TremoloProcessor {
             tremolo,
-            aimed: Aimed::new(aimed),
+            designed: DesignedValues::new(designed),
             idle: Idle::new(Tail::None),
             signal,
             rate,
@@ -170,7 +170,7 @@ impl<F: Float> Node<F> for Tremolo<F> {
 
 struct TremoloProcessor {
     tremolo: dsp::Tremolo,
-    aimed: Aimed<2>,
+    designed: DesignedValues<2>,
     idle: Idle,
     signal: AudioInput,
     rate: Control<Hz>,
@@ -182,10 +182,10 @@ impl<F: Float> Processor<F> for TremoloProcessor {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
         // A node first called past frame 0 takes its cells at once: the frames before it run on them.
-        let adding = self.idle.is_first() && first.get() > 0;
+        let adding = self.idle.is_first_call() && first.get() > 0;
         if adding {
             let values = [self.rate.value(), self.depth.value()];
-            if self.aimed.update(values) {
+            if self.designed.update(values) {
                 self.tremolo.retarget(&aim(values));
             }
             self.tremolo.jump_to_target();
@@ -204,7 +204,7 @@ impl<F: Float> Processor<F> for TremoloProcessor {
             for cell in Grid::new(GRID).cells(first, frames) {
                 if cell.on_grid {
                     let values = [self.rate.value(), self.depth.value()];
-                    if self.aimed.update(values) {
+                    if self.designed.update(values) {
                         self.tremolo.retarget(&aim(values));
                     }
                 }

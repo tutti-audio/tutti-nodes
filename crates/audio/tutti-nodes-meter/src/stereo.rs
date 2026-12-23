@@ -8,7 +8,7 @@ use tutti_dsp_dynamics::{Follower, clamped_ballistics};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_section::OnePoleState;
 use tutti_graph_node::{AudioInput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::{Aimed, Control, Ports};
+use tutti_nodes_control::{Control, DesignedValues, Ports};
 use tutti_param::Param;
 use tutti_rt_slot::SlotReceiver;
 use tutti_units::{Amplitude, Bipolar, Db, Frame, SampleRate, Seconds};
@@ -145,7 +145,7 @@ impl<F: Float> Node<F> for StereoMeter<F> {
         let step_rate = SampleRate::new(rate.get() / STRETCH as f64).unwrap_or(rate);
         let processor = StereoProcessor {
             signal,
-            aimed: Aimed::new([time.value()]),
+            designed: DesignedValues::new([time.value()]),
             follower: follower(time.value(), step_rate),
             time,
             step_rate,
@@ -167,7 +167,7 @@ fn follower(time: f64, step_rate: SampleRate) -> Follower<f64> {
 struct StereoProcessor<F: Float> {
     signal: AudioInput,
     time: Control<Seconds>,
-    aimed: Aimed<1>,
+    designed: DesignedValues<1>,
     follower: Follower<f64>,
     step_rate: SampleRate,
     /// The smoothed correlation, balance, mid and side.
@@ -205,7 +205,7 @@ impl<F: Float> Processor<F> for StereoProcessor<F> {
             if self.pending == STRETCH {
                 self.pending = 0;
                 let time = self.time.value_at(&inputs, frame);
-                if self.aimed.update([time]) {
+                if self.designed.update([time]) {
                     self.follower = follower(time, self.step_rate);
                 }
                 // Both stretches are `STRETCH` long, so the read never refuses; it reads as neutral

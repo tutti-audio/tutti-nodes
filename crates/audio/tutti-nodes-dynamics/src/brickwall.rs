@@ -9,7 +9,7 @@ use tutti_dsp_interpolation::Offset;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Aimed, Control, Grid, Ports, run_range};
+use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::Db;
@@ -118,13 +118,13 @@ impl<F: Float> Node<F> for Brickwall<F> {
             Db::FLOOR..=MAX_THRESHOLD,
         );
         let out = ports.audio_output(self.map);
-        let aimed = [ceiling.value()];
+        let designed = [ceiling.value()];
         let mut wall = Runner::new(self.map.channels());
-        wall.retarget_clamped(&aim(aimed));
+        wall.retarget_clamped(&aim(designed));
         ports.set_latency(wall.latency());
         let processor = BrickwallProcessor {
             wall,
-            aimed: Aimed::new(aimed),
+            designed: DesignedValues::new(designed),
             idle: Idle::new(wall.tail(Idle::FLOOR)),
             signal,
             ceiling,
@@ -136,7 +136,7 @@ impl<F: Float> Node<F> for Brickwall<F> {
 
 struct BrickwallProcessor<F: Float> {
     wall: Runner<F>,
-    aimed: Aimed<1>,
+    designed: DesignedValues<1>,
     idle: Idle,
     signal: AudioInput,
     ceiling: Control<Db>,
@@ -147,7 +147,7 @@ impl<F: Float> Processor<F> for BrickwallProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
         // A node first called past frame 0 takes its cells at once.
-        let adding = self.idle.is_first() && first.get() > 0;
+        let adding = self.idle.is_first_call() && first.get() > 0;
         let _ = self.idle.start_block(first, frames);
         let quiet;
         {
@@ -158,7 +158,7 @@ impl<F: Float> Processor<F> for BrickwallProcessor<F> {
             for cell in Grid::new(GRID).cells(first, frames) {
                 if cell.on_grid || (adding && cell.range.start == 0) {
                     let values = [self.ceiling.value()];
-                    if self.aimed.update(values) {
+                    if self.designed.update(values) {
                         self.wall.retarget_clamped(&aim(values));
                     }
                 }

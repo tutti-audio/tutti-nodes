@@ -6,7 +6,7 @@ use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_reverb::{Freeverb as Dsp, FreeverbControls as Aim};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::{Aimed, Control, Ports, Setting};
+use tutti_nodes_control::{Control, DesignedValues, Ports, Setting};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Db, Mix, Samples, Seconds, StereoWidth, Tail};
@@ -172,14 +172,14 @@ impl<F: Float> Node<F> for Freeverb<F> {
             config,
         );
         let frozen = ports.setting(self.frozen.clone());
-        let aimed = [room.value(), damp.value(), frozen.step()];
+        let designed = [room.value(), damp.value(), frozen.step()];
         let mut reverb = Dsp::new(config.sample_rate());
-        reverb.retarget(&aim([aimed[0], aimed[1]]));
+        reverb.retarget(&aim([designed[0], designed[1]]));
         reverb.set_frozen(frozen.value());
         reverb.jump_to_target();
         let engine = FreeverbEngine {
             reverb,
-            aimed: Aimed::new(aimed),
+            designed: DesignedValues::new(designed),
             room,
             damp,
             frozen,
@@ -190,7 +190,7 @@ impl<F: Float> Node<F> for Freeverb<F> {
 
 struct FreeverbEngine<F: Float> {
     reverb: Dsp<F>,
-    aimed: Aimed<3>,
+    designed: DesignedValues<3>,
     room: Control<Mix>,
     damp: Control<Mix>,
     frozen: Setting<bool>,
@@ -203,7 +203,7 @@ impl<F: Float> Engine<F> for FreeverbEngine<F> {
             read(&self.damp, reading),
             self.frozen.step(),
         ];
-        if self.aimed.update(values) {
+        if self.designed.update(values) {
             self.reverb.retarget(&aim([values[0], values[1]]));
             self.reverb.set_frozen(self.frozen.value());
         }

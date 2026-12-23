@@ -332,9 +332,9 @@ fn the_frames_skipped_after_a_report_that_cleared_once_are_the_gap_between_calls
 #[test]
 fn a_call_is_the_first_until_skipped_has_counted_it() {
     let mut idle = Idle::new(Tail::None);
-    assert!(idle.is_first());
+    assert!(idle.is_first_call());
     let _ = idle.start_block(Frame::new(128), BLOCK);
-    assert!(!idle.is_first());
+    assert!(!idle.is_first_call());
 }
 
 #[test]
@@ -383,7 +383,7 @@ fn a_ramp_awaited_keeps_the_call_from_clearing_and_the_frames_still_count() {
     for at_rest in [false, true] {
         let mut idle = Idle::new(Tail::Finite(Samples::new(64)));
         let mut cleared = 0;
-        idle.await_ramp(true);
+        idle.set_ramping(true);
         assert!(!idle.rest_runner(true, BLOCK, &mut cleared, |_| at_rest, |n| *n += 1));
         assert_eq!(cleared, 0, "at rest by its own word: {at_rest}");
         // Said for one call only; the 64 frames counted under it cover the tail.
@@ -392,7 +392,7 @@ fn a_ramp_awaited_keeps_the_call_from_clearing_and_the_frames_still_count() {
     }
     let mut idle = Idle::new(Tail::None);
     let mut cleared = 0;
-    idle.await_ramp(true);
+    idle.set_ramping(true);
     assert!(!idle.rest(true, BLOCK, || cleared += 1));
     assert!(idle.rest(true, BLOCK, || cleared += 1));
     assert_eq!(cleared, 1);
@@ -406,7 +406,7 @@ fn a_ramp_awaited_after_a_value_moved_keeps_the_report_back() {
         |idle: &mut Idle| idle.rest_runner(true, BLOCK, &mut runner, |_| true, |n| *n += 1);
     assert!(call(&mut idle));
     idle.end_report();
-    idle.await_ramp(true);
+    idle.set_ramping(true);
     assert!(!call(&mut idle));
     assert!(call(&mut idle));
 }

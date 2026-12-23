@@ -11,7 +11,7 @@ use tutti_dsp_interpolation::Offset;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Aimed, Control, Grid, Ports, run_range};
+use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{CompressionRatio, Db, Seconds, Tail};
@@ -120,7 +120,7 @@ impl Cells {
             -MAX_RANGE..=Db::UNITY,
         );
         let out = ports.audio_output(self.map);
-        let aimed = [
+        let designed = [
             threshold.value(),
             ratio.as_ref().map_or(0.0, Control::value),
             attack.value(),
@@ -129,12 +129,12 @@ impl Cells {
             range.value(),
         ];
         let mut gate = Runner::new(self.map.channels(), rate, GAIN_RAMP.to_samples_ceil(rate));
-        gate.retarget_clamped(&aim(aimed, ratio.is_some()));
+        gate.retarget_clamped(&aim(designed, ratio.is_some()));
         gate.jump_to_target();
         ports.set_latency(gate.latency());
         let processor = GateProcessor {
             gate,
-            aimed: Aimed::new(aimed),
+            designed: DesignedValues::new(designed),
             idle: Idle::new(Tail::Unknown),
             signal,
             key,
@@ -339,7 +339,7 @@ impl<F: Float> Node<F> for Expander<F> {
 
 struct GateProcessor<F: Float> {
     gate: Runner<F>,
-    aimed: Aimed<6>,
+    designed: DesignedValues<6>,
     idle: Idle,
     signal: AudioInput,
     key: Option<AudioInput>,
@@ -356,7 +356,7 @@ impl<F: Float> Processor<F> for GateProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
         // A node first called past frame 0 takes its cells at once.
-        let adding = self.idle.is_first() && first.get() > 0;
+        let adding = self.idle.is_first_call() && first.get() > 0;
         // A gate has nothing to move over skipped frames: it does not report with a ramp going.
         let _ = self.idle.start_block(first, frames);
         let quiet;
@@ -386,7 +386,7 @@ impl<F: Float> Processor<F> for GateProcessor<F> {
                         self.hold.value(),
                         self.range.value(),
                     ];
-                    if self.aimed.update(values) {
+                    if self.designed.update(values) {
                         self.gate
                             .retarget_clamped(&aim(values, self.ratio.is_some()));
                         // A gate can rest elsewhere for the new values, over a ramp.
@@ -424,7 +424,7 @@ impl<F: Float> Processor<F> for GateProcessor<F> {
             };
             self.idle.set_tail(tail);
         }
-        self.idle.await_ramp(self.gate.is_range_ramping());
+        self.idle.set_ramping(self.gate.is_range_ramping());
         if self.idle.rest_runner(
             quiet,
             frames,

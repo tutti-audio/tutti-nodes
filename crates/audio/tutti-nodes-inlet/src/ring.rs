@@ -55,7 +55,7 @@ impl<F: Float> InletWriter<F> {
 
     /// The frames the ring has room for now.
     #[must_use]
-    pub fn free(&self) -> Samples {
+    pub fn remaining_capacity(&self) -> Samples {
         Samples::new(self.producer.slots() / self.map.channels().count().max(1))
     }
 

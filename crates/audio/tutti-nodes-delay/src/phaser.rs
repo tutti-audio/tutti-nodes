@@ -11,7 +11,7 @@ use tutti_dsp_time_varying_delay::{
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Aimed, Control, Grid, Ports, run_range};
+use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Feedback, Hz, Normalized, Phase, Samples, Tail};
@@ -204,12 +204,12 @@ impl<F: Float> Node<F> for Phaser<F> {
         )
         .map_err(PrepareError::failed)?
         .with_spread(self.spread);
-        let aimed = [sweep.value(), depth.value(), feedback.value()];
-        let phaser = Design::new(&layout, &aim(aimed));
+        let designed = [sweep.value(), depth.value(), feedback.value()];
+        let phaser = Design::new(&layout, &aim(designed));
         ports.set_latency(phaser.latency());
         let processor = PhaserProcessor {
             phaser,
-            aimed: Aimed::new(aimed),
+            designed: DesignedValues::new(designed),
             idle: Idle::new(Tail::Unknown),
             signal,
             rate: sweep,
@@ -223,7 +223,7 @@ impl<F: Float> Node<F> for Phaser<F> {
 
 struct PhaserProcessor<F: Float> {
     phaser: Design<F>,
-    aimed: Aimed<3>,
+    designed: DesignedValues<3>,
     idle: Idle,
     signal: AudioInput,
     rate: Control<Hz>,
@@ -236,10 +236,10 @@ impl<F: Float> Processor<F> for PhaserProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
         // A node first called past frame 0 takes its cells at once: the frames before it run on them.
-        let adding = self.idle.is_first() && first.get() > 0;
+        let adding = self.idle.is_first_call() && first.get() > 0;
         if adding {
             let values = [self.rate.value(), self.depth.value(), self.feedback.value()];
-            if self.aimed.update(values) {
+            if self.designed.update(values) {
                 self.phaser.retarget(&aim(values));
             }
             self.phaser.jump_to_target();
@@ -264,7 +264,7 @@ impl<F: Float> Processor<F> for PhaserProcessor<F> {
                         self.depth.value_at(&inputs, start),
                         self.feedback.value_at(&inputs, start),
                     ];
-                    if self.aimed.update(values) {
+                    if self.designed.update(values) {
                         self.phaser.retarget(&aim(values));
                     }
                 }
@@ -278,7 +278,8 @@ impl<F: Float> Processor<F> for PhaserProcessor<F> {
             // A block with no point of the grid leaves the aim where the control inputs last took
             // it, which skipped frames would run at: the report waits for the aim at the cells.
             let cells = [self.rate.value(), self.depth.value(), self.feedback.value()];
-            self.idle.await_ramp(self.aimed != Aimed::new(cells));
+            self.idle
+                .set_ramping(self.designed != DesignedValues::new(cells));
         }
         if self.idle.rest_runner(
             quiet,

@@ -8,7 +8,7 @@ use tutti_dsp_interpolation::Ramp;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Aimed, Control, Grid, Ports};
+use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Gain, Samples, Tail};
@@ -131,9 +131,9 @@ impl<F: Float> Node<F> for Mix<F> {
                 .iter()
                 .map(|weight| Ramp::new(weight.value()))
                 .collect(),
-            aimed: weights
+            designed: weights
                 .iter()
-                .map(|weight| Aimed::new([weight.value()]))
+                .map(|weight| DesignedValues::new([weight.value()]))
                 .collect(),
             idle: Idle::new(Tail::None),
             signals,
@@ -146,7 +146,7 @@ impl<F: Float> Node<F> for Mix<F> {
 
 struct MixProcessor {
     ramps: Vec<Ramp<f64>>,
-    aimed: Vec<Aimed<1>>,
+    designed: Vec<DesignedValues<1>>,
     idle: Idle,
     signals: Vec<AudioInput>,
     weights: Vec<Control<Gain>>,
@@ -157,7 +157,7 @@ impl<F: Float> Processor<F> for MixProcessor {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
         // A node first called past frame 0 takes its cells at once.
-        let adding = self.idle.is_first() && first.get() > 0;
+        let adding = self.idle.is_first_call() && first.get() > 0;
         // A node reports only once its ramps have arrived, so the frames skipped move nothing.
         self.idle.start_block(first, frames);
         let quiet;
@@ -170,10 +170,10 @@ impl<F: Float> Processor<F> for MixProcessor {
                 let start = cell.range.start;
                 let at_once = adding && start == 0;
                 clear(&mut output, cell.range.clone());
-                for (((ramp, aimed), weight), &signal) in self
+                for (((ramp, designed), weight), &signal) in self
                     .ramps
                     .iter_mut()
-                    .zip(&mut self.aimed)
+                    .zip(&mut self.designed)
                     .zip(&self.weights)
                     .zip(&self.signals)
                 {
@@ -181,14 +181,14 @@ impl<F: Float> Processor<F> for MixProcessor {
                         // The cell alone: a control input is read from the next point of the grid
                         // on, as a node called from frame 0 reads it.
                         let value = weight.value();
-                        if aimed.update([value]) {
+                        if designed.update([value]) {
                             ramp.retarget_in(value, Samples::new(GRID));
                         }
                         ramp.jump_to_target();
                     }
                     if cell.on_grid {
                         let value = weight.value_at(&inputs, start);
-                        if aimed.update([value]) {
+                        if designed.update([value]) {
                             ramp.retarget_in(value, Samples::new(GRID));
                         }
                     }

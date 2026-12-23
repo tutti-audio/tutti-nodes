@@ -10,7 +10,7 @@ use tutti_dsp_nonlinear::{ClipperDrive, DiodeClipper as Circuit, DiodeClipperCon
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Aimed, Control, Grid, Ports};
+use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Db, Hz, Samples, Tail};
@@ -163,19 +163,19 @@ impl<F: Float> Node<F> for DiodeClipper<F> {
             ClipperDrive::MIN.get()..=ClipperDrive::MAX.get(),
         );
         let out = ports.audio_output(self.map);
-        let aimed = [cutoff.value(), drive.value()];
+        let designed = [cutoff.value(), drive.value()];
         let mut circuit = Circuit::new(
             self.map.channels(),
             stage.rate(),
             Samples::new(GRID * stage.times()),
         );
-        circuit.retarget_clamped(&aim(aimed));
+        circuit.retarget_clamped(&aim(designed));
         circuit.jump_to_target();
         ports.set_latency(stage.latency_with(circuit.latency()));
         let processor = DiodeClipperProcessor {
             circuit,
             stage,
-            aimed: Aimed::new(aimed),
+            designed: DesignedValues::new(designed),
             idle: Idle::new(Tail::Unknown),
             signal,
             cutoff,
@@ -189,7 +189,7 @@ impl<F: Float> Node<F> for DiodeClipper<F> {
 struct DiodeClipperProcessor<F: Float> {
     circuit: Circuit<F>,
     stage: Stage<F>,
-    aimed: Aimed<2>,
+    designed: DesignedValues<2>,
     idle: Idle,
     signal: AudioInput,
     cutoff: Control<Hz>,
@@ -201,13 +201,13 @@ impl<F: Float> Processor<F> for DiodeClipperProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
         // A node first called past frame 0 takes its cells at once.
-        let adding = self.idle.is_first() && first.get() > 0;
+        let adding = self.idle.is_first_call() && first.get() > 0;
         let skipped = self
             .stage
             .runner_frames(self.idle.start_block(first, frames));
         if adding {
             let values = [self.cutoff.value(), self.drive.value()];
-            if self.aimed.update(values) {
+            if self.designed.update(values) {
                 self.circuit.retarget_clamped(&aim(values));
             }
             self.circuit.jump_to_target();
@@ -229,7 +229,7 @@ impl<F: Float> Processor<F> for DiodeClipperProcessor<F> {
                         self.cutoff.value_at(&inputs, start),
                         self.drive.value_at(&inputs, start),
                     ];
-                    if self.aimed.update(values) {
+                    if self.designed.update(values) {
                         self.circuit.retarget_clamped(&aim(values));
                     }
                 }

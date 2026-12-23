@@ -12,7 +12,7 @@ use tutti_units::{Samples, Tail};
 const P: usize = 16;
 
 /// What frame `n` of a fade of `fade` frames from `old` to `new`, started at frame `start`, holds.
-fn mix(old: f64, new: f64, start: usize, fade: usize, n: usize) -> f64 {
+fn crossfaded(old: f64, new: f64, start: usize, fade: usize, n: usize) -> f64 {
     if n < start {
         return old;
     }
@@ -35,7 +35,7 @@ fn a_fade_is_the_linear_mix_of_the_two_responses_and_ends_on_the_new_one() {
         out.extend(rig.stream(6, 64, |_, n| noise(0, n)));
         for (n, &y) in out.iter().enumerate() {
             let x = |k| noise(0, k);
-            let want = mix(
+            let want = crossfaded(
                 direct(x, &old, latency, n),
                 direct(x, &new, latency, n),
                 AT,
@@ -64,7 +64,7 @@ fn a_matrix_fades_to_its_new_response_alike() {
     let out = rig.run(64, |_, _| 1.0);
     for (c, scale) in [1.0, 2.0].into_iter().enumerate() {
         for (n, &y) in out[c].iter().enumerate() {
-            let want = mix(0.5 * scale, 0.25 * scale, 0, FADE, n);
+            let want = crossfaded(0.5 * scale, 0.25 * scale, 0, FADE, n);
             assert_near(y, want, 1e-12, "the matrix");
         }
     }
@@ -93,7 +93,7 @@ fn a_second_publish_before_the_first_is_applied_is_refused_and_given_back() {
         // The refused response did not reach the convolver.
         assert_near(
             out[0],
-            mix(1.0, 0.5, 64, 100, rig.frame - 64),
+            crossfaded(1.0, 0.5, 64, 100, rig.frame - 64),
             1e-12,
             "the fade",
         );
@@ -203,7 +203,7 @@ fn a_longer_response_taken_before_the_node_has_rested_rings_out_to_its_own_tail(
     );
     assert_near(
         out[30],
-        0.5 * mix(1.0, 0.0, 16, 8, 30),
+        0.5 * crossfaded(1.0, 0.0, 16, 8, 30),
         1e-12,
         "the fade is over by the echo",
     );
@@ -224,7 +224,7 @@ fn a_shorter_fade_still_counts_the_longer_tail() {
     out.extend(rig.stream(30, 16, impulse));
     assert_near(
         out[200],
-        0.5 * mix(1.0, 0.0, 16, 400, 200),
+        0.5 * crossfaded(1.0, 0.0, 16, 400, 200),
         1e-12,
         "the old echo in the fade",
     );
@@ -288,7 +288,7 @@ fn the_tail_of_a_fade_is_the_longer_of_the_two_responses() {
         ResponseSlot::new(ChannelCount::MONO, delta_at(90), swap(91, 100)).unwrap();
     let mut runner = slot.prepare(&RenderConfig::default()).unwrap();
     let mut tail_after = |handle_frames: usize| {
-        runner.block(Samples::ZERO, |lent| {
+        runner.process_block(Samples::ZERO, |lent| {
             let input = vec![1.0; handle_frames];
             let mut output = vec![0.0; handle_frames];
             let mut block = Block::new(Planes::mono(&input), PlanesMut::mono(&mut output)).unwrap();

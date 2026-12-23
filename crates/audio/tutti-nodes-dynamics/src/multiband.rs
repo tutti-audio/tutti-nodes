@@ -13,7 +13,7 @@ use tutti_dsp_recursive_design::{CrossoverDesign, MAX_SPLITS};
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Aimed, Control, Grid, Ports, Setting, run_range};
+use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, Setting, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::{Param, Stepped};
 use tutti_units::{CompressionRatio, Db, Hz, Samples, Seconds, Tail};
@@ -350,26 +350,26 @@ impl<F: Float> Node<F> for Multiband<F> {
             Samples::new(GRID),
         )
         .map_err(PrepareError::failed)?;
-        let mut aimed = [0.0; VALUES];
-        for (value, control) in aimed.iter_mut().zip(&splits) {
+        let mut designed = [0.0; VALUES];
+        for (value, control) in designed.iter_mut().zip(&splits) {
             *value = control.value();
         }
         for (band, ports) in bands.iter().enumerate() {
             let at = splits.len() + BAND * band;
-            aimed[at..at + BAND].copy_from_slice(&ports.values());
+            designed[at..at + BAND].copy_from_slice(&ports.values());
         }
         let mut processor = MultibandProcessor {
             multiband,
             rate,
             design,
-            aimed: Aimed::new(aimed),
+            designed: DesignedValues::new(designed),
             idle: Idle::new(Tail::Unknown),
             signal,
             splits,
             bands,
             out,
         };
-        processor.retarget(&aimed);
+        processor.retarget(&designed);
         processor.multiband.jump_to_target();
         ports.set_latency(processor.multiband.latency());
         Ok(ports.finish(processor))
@@ -381,7 +381,7 @@ struct MultibandProcessor<F: Float> {
     rate: tutti_units::SampleRate,
     /// The splits the crossover is aimed at.
     design: CrossoverDesign,
-    aimed: Aimed<VALUES>,
+    designed: DesignedValues<VALUES>,
     idle: Idle,
     signal: AudioInput,
     splits: Vec<Control<Hz>>,
@@ -426,7 +426,7 @@ impl<F: Float> Processor<F> for MultibandProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
         // A node first called past frame 0 takes its cells at once.
-        let adding = self.idle.is_first() && first.get() > 0;
+        let adding = self.idle.is_first_call() && first.get() > 0;
         self.multiband.advance(self.idle.start_block(first, frames));
         let quiet;
         {
@@ -444,7 +444,7 @@ impl<F: Float> Processor<F> for MultibandProcessor<F> {
                     let rest = self.rest();
                     self.retarget(&rest);
                     self.multiband.jump_to_target();
-                    self.aimed = Aimed::new(rest);
+                    self.designed = DesignedValues::new(rest);
                 }
                 if cell.on_grid {
                     let mut values = [0.0; VALUES];
@@ -455,7 +455,7 @@ impl<F: Float> Processor<F> for MultibandProcessor<F> {
                         let at = count + BAND * band;
                         values[at..at + BAND].copy_from_slice(&ports.values_at(&inputs, start));
                     }
-                    if self.aimed.update(values) {
+                    if self.designed.update(values) {
                         self.retarget(&values);
                     }
                 }
@@ -487,7 +487,7 @@ impl<F: Float> Processor<F> for MultibandProcessor<F> {
             self.idle.set_tail(self.multiband.tail(Idle::FLOOR));
         }
         // The clear takes a makeup, bypass or solo ramp to its aim at once: it waits for the ramps.
-        self.idle.await_ramp(self.multiband.is_ramping());
+        self.idle.set_ramping(self.multiband.is_ramping());
         if self.idle.rest_runner(
             quiet,
             frames,

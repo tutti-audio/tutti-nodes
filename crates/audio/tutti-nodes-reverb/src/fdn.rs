@@ -6,7 +6,7 @@ use tutti_buffers::{Block, BlockMismatch, ChannelCount, ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_reverb::{FdnControls as Aim, FdnLayout, FdnReverb as Dsp, MAX_LINES, MaxDecay};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::{Aimed, Control, Ports, Setting};
+use tutti_nodes_control::{Control, DesignedValues, Ports, Setting};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Db, Hz, Mix, Samples, Seconds, StereoWidth, Tail};
@@ -242,7 +242,7 @@ impl<F: Float> Node<F> for Fdn<F> {
             .with_max_decay(self.max_decay);
         let mut reverb = Dsp::new(&layout, config.sample_rate()).map_err(PrepareError::failed)?;
         let frozen = ports.setting(self.frozen.clone());
-        let aimed = [
+        let designed = [
             decays[0].value(),
             decays[1].value(),
             decays[2].value(),
@@ -252,12 +252,12 @@ impl<F: Float> Node<F> for Fdn<F> {
             rate.value(),
             frozen.step(),
         ];
-        reverb.retarget_clamped(&aim(core::array::from_fn(|n| aimed[n])));
+        reverb.retarget_clamped(&aim(core::array::from_fn(|n| designed[n])));
         reverb.set_frozen(frozen.value());
         reverb.jump_to_target();
         let engine = FdnEngine {
             reverb,
-            aimed: Aimed::new(aimed),
+            designed: DesignedValues::new(designed),
             decays,
             size,
             diffusion,
@@ -271,7 +271,7 @@ impl<F: Float> Node<F> for Fdn<F> {
 
 struct FdnEngine<F: Float> {
     reverb: Dsp<F>,
-    aimed: Aimed<8>,
+    designed: DesignedValues<8>,
     decays: [Control<Seconds>; 3],
     size: Control<Mix>,
     diffusion: Control<Mix>,
@@ -292,7 +292,7 @@ impl<F: Float> Engine<F> for FdnEngine<F> {
             read(&self.rate, reading),
             self.frozen.step(),
         ];
-        if self.aimed.update(values) {
+        if self.designed.update(values) {
             self.reverb
                 .retarget_clamped(&aim(core::array::from_fn(|n| values[n])));
             self.reverb.set_frozen(self.frozen.value());

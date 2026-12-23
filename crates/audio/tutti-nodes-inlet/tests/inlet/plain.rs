@@ -69,19 +69,19 @@ fn a_short_ring_plays_what_it_has_then_silence_and_counts_exactly_the_rest() {
 #[test]
 fn a_full_ring_refuses_a_push_whole_and_returns_the_frames() {
     let (_inlet, mut writer) = Inlet::<f32>::new(ChannelMap::MONO, Samples::new(8), RATE);
-    assert_eq!(writer.free(), Samples::new(8));
+    assert_eq!(writer.remaining_capacity(), Samples::new(8));
     let first = ramp::<f32>(0, 6);
     writer.push(mono(&first)).unwrap();
-    assert_eq!(writer.free(), Samples::new(2));
+    assert_eq!(writer.remaining_capacity(), Samples::new(2));
     let second = ramp::<f32>(6, 3);
     match writer.push(mono(&second)) {
         Err(PushError::Full(back)) => assert_eq!(back.samples(), &second[..]),
         other => panic!("not refused as full: {other:?}"),
     }
     // Nothing of the refused push was written.
-    assert_eq!(writer.free(), Samples::new(2));
+    assert_eq!(writer.remaining_capacity(), Samples::new(2));
     writer.push(mono(&ramp::<f32>(6, 2))).unwrap();
-    assert_eq!(writer.free(), Samples::ZERO);
+    assert_eq!(writer.remaining_capacity(), Samples::ZERO);
 }
 
 #[test]
@@ -115,7 +115,7 @@ fn a_push_of_the_wrong_width_is_refused_by_name_and_changes_nothing() {
     );
     let message = writer.push(mono(&wrong)).unwrap_err().to_string();
     assert!(message.contains('2') && message.contains('1'), "{message}");
-    assert_eq!(writer.free(), Samples::new(16));
+    assert_eq!(writer.remaining_capacity(), Samples::new(16));
     assert_eq!(writer.losses(), Losses::ZERO);
 
     writer

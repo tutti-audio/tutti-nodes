@@ -11,7 +11,7 @@ use crate::ports::Read;
 /// A control input adds an offset to a value, and an offset to a choice means nothing, so a
 /// setting declares no port. A node reads it where it reads its [`Control`](crate::Control)s, at the
 /// points of its [`Grid`](crate::Grid), and records [`step`](Self::step) in the same
-/// [`Aimed`](crate::Aimed) as the controls' values, so a write is taken at the next grid point and
+/// [`DesignedValues`](crate::DesignedValues) as the controls' values, so a write is taken at the next grid point and
 /// the design is made again only when the choice moved. After a skip the node reads
 /// [`value`](Self::value) at the first frame of its call, as it does the cells of its controls.
 ///
@@ -43,7 +43,7 @@ impl<S: Stepped> Setting<S> {
         self.cell.load()
     }
 
-    /// The step of [`value`](Self::value) as an `f64`, to record in an [`Aimed`](crate::Aimed)
+    /// The step of [`value`](Self::value) as an `f64`, to record in an [`DesignedValues`](crate::DesignedValues)
     /// beside the values of the node's controls.
     #[must_use]
     pub fn step(&self) -> f64 {

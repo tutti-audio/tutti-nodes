@@ -11,7 +11,7 @@ use tutti_dsp_interpolation::Offset;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Aimed, Control, Grid, Ports, run_range};
+use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Db, Seconds, Tail};
@@ -233,7 +233,7 @@ impl<F: Float> Node<F> for Leveller<F> {
         );
         let release = Control::declare(&mut ports, cells.release.clone(), Offset::Octaves, seconds);
         let out = ports.audio_output(self.map);
-        let aimed = [
+        let designed = [
             target.value(),
             max_boost.value(),
             max_cut.value(),
@@ -243,11 +243,11 @@ impl<F: Float> Node<F> for Leveller<F> {
         ];
         let mut leveller =
             Runner::new(config.sample_rate(), &weights).map_err(PrepareError::failed)?;
-        leveller.retarget_clamped(&aim(aimed));
+        leveller.retarget_clamped(&aim(designed));
         ports.set_latency(leveller.latency());
         let processor = LevellerProcessor {
             leveller,
-            aimed: Aimed::new(aimed),
+            designed: DesignedValues::new(designed),
             idle: Idle::new(Tail::Unknown),
             signal,
             target,
@@ -264,7 +264,7 @@ impl<F: Float> Node<F> for Leveller<F> {
 
 struct LevellerProcessor<F: Float> {
     leveller: Runner<F>,
-    aimed: Aimed<6>,
+    designed: DesignedValues<6>,
     idle: Idle,
     signal: AudioInput,
     target: Control<Db>,
@@ -280,7 +280,7 @@ impl<F: Float> Processor<F> for LevellerProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
         // A node first called past frame 0 takes its cells at once.
-        let adding = self.idle.is_first() && first.get() > 0;
+        let adding = self.idle.is_first_call() && first.get() > 0;
         self.leveller.advance(self.idle.start_block(first, frames));
         let quiet;
         {
@@ -305,7 +305,7 @@ impl<F: Float> Processor<F> for LevellerProcessor<F> {
                         self.attack.value(),
                         self.release.value(),
                     ];
-                    if self.aimed.update(values) {
+                    if self.designed.update(values) {
                         self.leveller.retarget_clamped(&aim(values));
                         // The gain can aim elsewhere for the new values.
                         self.idle.end_report();
