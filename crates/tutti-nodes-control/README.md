@@ -4,7 +4,7 @@ How a control of a tutti node is read.
 
 A control of a node is a cell the node owns and an app writes (a `tutti_param::Param<U>`, a value in the control's own unit) and a mono audio input that the node always adds to its declaration, the control input. The value read off the control input is an offset added to the cell, in the control's own unit, so an unwired input (silence, the offset 0) adds nothing and the node never needs to know whether anything is wired. A modulation source (an LFO, an envelope, an automation curve) reaches a control by a wire to its control input, several sources into one input sum as audio does, and the input is audio-rate, so a source at audio rate is frequency modulation.
 
-A node being prepared builds its declaration on a `Ports`, which dereferences to a `Declaration` and records the cells the node's processor reads. `Control::declare(&mut ports, cell, offset, range)` adds the control input to it and returns the `Control`, which keeps the port the declaration returned, so the node names the port once. `control.at(&inputs, frame)` is the cell moved by the input at a frame and kept inside the range; a silent input reads as the cell without being read.
+A node being prepared builds its declaration on a `Ports`, which dereferences to a `Declaration` and records the cells the node's processor reads. `Control::declare(&mut ports, cell, offset, range)` adds the control input to it and returns the `Control`, which keeps the port the declaration returned, so the node names the port once. `control.value_at(&inputs, frame)` is the cell moved by the input at a frame and kept inside the range; a silent input reads as the cell without being read.
 
 A choice or a switch (a `tutti_param::Stepped` value: a `bool`, an enum with `#[derive(Stepped)]`) has no control input, since an offset to a choice means nothing: `ports.setting(cell)` is the cell alone, a node reads `value()` where it reads its controls, and records `step()` in the same `DesignedValues`, so a write is taken at the next grid point and the first call after a skip takes it with the controls.
 
@@ -15,5 +15,28 @@ A runner that takes a signal per frame is given the input itself: `control.modul
 A node whose runner is aimed at a design reads its controls on a `Grid`: the points are the multiples of a step counted from frame 0 of the graph's outputs, so the output does not depend on where the renderer cut the stream, and a block that starts between two points begins with a partial stretch that keeps the previous target. `DesignedValues` records the values a design was last made for, so the design is made again only when one moved. `run_range` runs a processor over one stretch and leaves silence in it if the processor refuses.
 
 `ports.finish(processor)` gives the processor a `Processor::wakes` that compares every cell made on the ports with the value last read of it, so a write wakes a node that reported idle and no node lists its cells.
+
+A node declares its controls on the ports and reads them in its processor:
+
+```rust
+use tutti_dsp_interpolation::Offset;
+use tutti_nodes_control::{Control, Ports};
+use tutti_param::Param;
+use tutti_units::Hz;
+
+let mut ports = Ports::new();
+let cell = Param::new(Hz::new(1_000.0));
+let cutoff = Control::declare(
+    &mut ports,
+    cell.clone(),
+    Offset::Octaves,
+    Hz::new(20.0)..=Hz::new(20_000.0),
+);
+assert_eq!(ports.audio_inputs().len(), 1);
+assert_eq!(cutoff.value(), 1_000.0);
+// An app writes the cell, from any thread.
+cell.store(Hz::new(2_000.0));
+assert_eq!(cutoff.value(), 2_000.0);
+```
 
 The crate is std and depends on the node interface (`tutti-graph-node`), `tutti-param`, `tutti-buffers`, `tutti-units` and `tutti-dsp-interpolation`.

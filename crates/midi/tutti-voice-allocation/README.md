@@ -8,6 +8,31 @@ The note logic of an instrument: what a synthesizer or a sampler does with each 
 
 It makes no sound, has no audio and starts no thread, and after construction it allocates nothing. It is `no_std` with `alloc`.
 
+```rust
+use tutti_midi1::{MidiChannel, channel_voice::NoteNumber};
+use tutti_ump::midi2::{Attribute, ChannelVoice, Velocity};
+use tutti_voice_allocation::{Patch, VoiceAllocator, VoiceCommand, VoiceConfig, VoiceSpec};
+
+/// An instrument that sounds one voice for each note.
+struct OneVoice;
+
+impl Patch for OneVoice {
+    fn voices(&self, _: MidiChannel, _: NoteNumber, _: Velocity, spec: &mut dyn FnMut(VoiceSpec)) {
+        spec(VoiceSpec { group: None, scope: 0, tag: 0 });
+    }
+}
+
+let mut allocator = VoiceAllocator::new(VoiceConfig::default());
+let note_on = ChannelVoice::NoteOn {
+    note: NoteNumber::new(60).unwrap(),
+    velocity: Velocity::CENTER,
+    attribute: Attribute::NoAttributeData,
+};
+// The closure answers the envelope level of a sounding voice; there is none yet.
+let commands = allocator.receive(MidiChannel::MIN, note_on, &OneVoice, |_| None);
+assert!(matches!(commands, [VoiceCommand::Start { .. }]));
+```
+
 It is no node and takes nothing of the tutti graph. Part of [tutti-nodes](https://github.com/tutti-audio/tutti-nodes).
 
 ## License

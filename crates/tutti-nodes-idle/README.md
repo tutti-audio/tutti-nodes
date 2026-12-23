@@ -2,7 +2,7 @@
 
 When a tutti node may report idle.
 
-A node reports idle (`Io::report_idle`) once its input has been silent for longer than it keeps ringing, and the renderer then skips it, with silent outputs, until an input has sound again. `RingOut` is the count: it is built from a `tutti_units::Tail`, takes one `after(input_silent, frames)` per block, and returns `true` once the input has been silent for at least the tail.
+A node reports idle (`Io::report_idle`) once its input has been silent for longer than it keeps ringing, and the renderer then skips it, with silent outputs, until an input has sound again. `RingOut` is the count: it is built from a `tutti_units::Tail`, takes one `count_block(input_silent, frames)` per block, and returns `true` once the input has been silent for at least the tail.
 
 | Tail | `count_block` returns `true` |
 |---|---|
@@ -38,6 +38,6 @@ assert!(cleared && idle.take_resumed());
 
 `start_block(first, frames)` is the number of frames of the graph's outputs the node was not called for before a call: before the first call every frame from frame 0, and after a call that reported idle the frames from the end of that call. A node whose state counts frames (the phase of an oscillator, a position on a grid of its own) passes it to the dsp's `advance`, so the count is the graph's wherever the node was first called. Call it before `take_resumed()`, which then answers `true` for a first call past frame 0 too, as for the call after a report.
 
-A node that reported is also called when a cell it reads was written (`Processor::wakes`). It moves its runner on by the frames `start_block` answers, on the values it had, and only then reads its cells, so it does what a node called all along does; it takes its cells at once only in a first call past frame 0 (`is_first_call`). The report stands through that call unless the node says `moved()`, for a value the silence may now act on: `rest_at` then asks `at_rest` again, with no clear, and reports once it answers `true`. `set_ramping(true)` before a rest keeps that call from clearing and reporting while a clear would cut a ramp short; the silent frames still count.
+A node that reported is also called when a cell it reads was written (`Processor::wakes`). It moves its runner on by the frames `start_block` answers, on the values it had, and only then reads its cells, so it does what a node called all along does; it takes its cells at once only in a first call past frame 0 (`is_first_call`). The report stands through that call unless the node says `end_report()`, for a value the silence may now act on: `rest_runner` then asks `at_rest` again, with no clear, and reports once it answers `true`. `set_ramping(true)` before a rest keeps that call from clearing and reporting while a clear would cut a ramp short; the silent frames still count.
 
 The crate is `no_std` and depends on `tutti-units` only.
