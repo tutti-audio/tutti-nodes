@@ -4,6 +4,7 @@
 mod catches;
 mod events;
 mod gate;
+mod midi;
 mod passes;
 mod probe;
 mod rest;

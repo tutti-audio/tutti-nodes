@@ -1,10 +1,15 @@
 # tutti-nodes
 
-Built-in audio nodes for the tutti graph, in small crates that each hold one family.
+Built-in audio and MIDI-driven nodes for the tutti graph, in small crates that each hold one family.
 
 ## Scope
 
 This repository adapts the algorithms of [tutti-dsp](https://github.com/tutti-audio/tutti-dsp) to the node interface of [tutti-graph](https://github.com/tutti-audio/tutti-graph). A node here is a `Node<F>` for any graph float `F` (`f32` or `f64`): its `prepare` builds a dsp runner for a render configuration and returns the node's `Declaration` and its `Processor`. The crates also state the conventions every node follows, so that a family of nodes behaves alike: how a control reaches a node, when a node reports idle, and what a node does with a NaN.
+
+A node driven by MIDI reads Universal MIDI Packets from an event input and turns them into what a node driven by signals,
+or a plugin, takes. Which note sounds is `tutti-voicing`'s, of
+[tutti-midi](https://github.com/tutti-audio/tutti-midi), and what a packet says is `tutti-ump`'s, of
+[tutti-midi-spec](https://github.com/tutti-audio/tutti-midi-spec).
 
 It does not hold algorithms. An algorithm that is not in tutti-dsp goes to tutti-dsp first, and a node crate only adapts it: it owns the cells of the controls, reads the ports, calls the runner and reports latency and idle. It does not hold the graph, which runs the nodes and knows nothing of what they compute, and it does not hold the session, which places nodes in a graph, names their controls and writes their cells. A node works on the graph alone.
 
@@ -15,7 +20,9 @@ In the stack, these crates depend on tutti-graph (the node interface), tutti-dsp
 A crate's directory says what it is:
 
 - `crates/`, at its top level, holds the crates with no node, which the families share (`tutti-nodes-control`, `tutti-nodes-idle`).
-- `crates/audio/` holds the node families, one crate each.
+- `crates/audio/` holds the node families driven by signals, one crate each, the inlets and taps among them, which carry
+  events without reading them.
+- `crates/midi/` holds the node families driven by MIDI: those whose nodes read what a packet says.
 - `testing/` holds what is never published.
 
 Levels are computed from the dependencies a crate always has (a crate is one above the highest crate of this repository it requires, and 0 if it requires none).
@@ -41,8 +48,11 @@ Levels are computed from the dependencies a crate always has (a crate is one abo
 | 1 | [`tutti-nodes-meter`](crates/audio/tutti-nodes-meter) | `LevelMeter` (peak or RMS), `LoudnessMeter` (BS.1770 momentary, short-term, integrated and range), `TruePeakMeter` and `StereoMeter`, over `tutti-dsp-dynamics` and `tutti-dsp-analysis`: sinks that publish their readings, exactly and stamped with the output frame, in `tutti-rt-seqlock` cells. |
 | 1 | [`tutti-nodes-feedback`](crates/audio/tutti-nodes-feedback) | `feedback`, which makes a `FeedbackSend` and a `FeedbackReturn`: two nodes around one ring that put a signal back into the graph a fixed number of frames later, without a cycle, the same bits whichever runs first. |
 | 1 | [`tutti-nodes-spatial`](crates/audio/tutti-nodes-spatial) | `Panner`, `MidSide`, `Width` and `Polarity` (a mono source placed, a stereo pair converted and widened, channels inverted); `Distance` (delay, level and air by distance); `Vbap` and `AmbisonicEncoder`, `AmbisonicRotator` and `AmbisonicDecoder` (a source panned to a speaker layout and placed, turned and decoded in an AmbiX field); `Fold` (a channel map converted to another's); `Hrtf` behind `fft`: over `tutti-dsp-spatial`, each node declaring the map of every port. |
+| 1 | [`tutti-midi-nodes-cv`](crates/midi/tutti-midi-nodes-cv) | MIDI to control signals: `NoteToCv`, the notes of an event input as gate, trigger, pitch and velocity; `ControllersToCv`, its controllers, bend, pressure and per-note expression as signals. |
 
-`testing/tutti-nodes-contract` is not published: the checks every node passes (every output sample written, no NaN latched, latency delivered as declared (or a symmetric response centred on it), idle honest and after the ring-out, a silent control input moves nothing, the same bits at every block length, `f32` and `f64` within a bound, no allocation in `process`), built on the node rig of `tutti-graph-node`.
+Planned, not built: `tutti-midi-nodes-event` (MIDI-to-MIDI processors) and `tutti-midi-nodes-synth` (instruments).
+
+`testing/tutti-nodes-contract` is not published: the checks every node passes (every output sample written, no NaN latched, latency delivered as declared (or a symmetric response centred on it), idle honest and after the ring-out, a silent control input moves nothing, the same bits at every block length, `f32` and `f64` within a bound, no allocation in `process`), built on the node rig of `tutti-graph-node`; its `midi` module holds the packets a test of a MIDI node is written from.
 
 ## How the crates are cut
 
@@ -60,7 +70,7 @@ A control of a node is a `tutti_param::Param<U>` cell that the node owns and an 
 
 ## Dependencies
 
-Every dependency is declared once, in the root `[workspace.dependencies]`. `tutti-units`, `tutti-buffers`, `tutti-graph-node` (and `tutti-graph`, a dev-dependency of the feedback tests), `tutti-rt-metrics`, the `tutti-dsp` crates and `flush-denormals` are git dependencies pinned by full revision until they are on crates.io, and crates.io refuses a crate with a git dependency, so these crates are published after them (release-plz publishes in dependency order). Every repository of the build takes the same revision of each upstream, the one tutti-graph and tutti-dsp build against, or the types of the node interface do not unify.
+Every dependency is declared once, in the root `[workspace.dependencies]`. `tutti-units`, `tutti-buffers`, `tutti-graph-node` (and `tutti-graph`, a dev-dependency of the feedback tests), `tutti-rt-metrics`, the `tutti-dsp` crates `tutti-ump`, `tutti-voicing` (of the MIDI nodes) and `flush-denormals` are git dependencies pinned by full revision until they are on crates.io, and crates.io refuses a crate with a git dependency, so these crates are published after them (release-plz publishes in dependency order). Every repository of the build takes the same revision of each upstream, the one tutti-graph and tutti-dsp build against, or the types of the node interface do not unify.
 
 `tutti-nodes-idle` is `no_std` and builds for `x86_64-unknown-none`. `tutti-nodes-control` and the node crates need `std`, because the node interface does (`PrepareError::Failed` boxes a `std::error::Error`). Every crate builds for `wasm32-unknown-unknown`. CI checks both targets.
 

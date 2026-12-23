@@ -102,8 +102,8 @@ jobs:
           test -z "$bad" || { echo "too many or too long keywords: $bad"; exit 1; }
       # Every crate of an upstream repository takes one revision, or its types do not unify.
       - run: |
-          for repo in tutti-units tutti-buffers tutti-graph tutti-dsp; do
-            revs=$(grep -E "^[a-z_-]+ = \{ git = \"https://github.com/tutti-audio/$repo\"" Cargo.toml | grep -o 'rev = "[0-9a-f]*"' | sort -u | wc -l)
+          for repo in tutti-units tutti-buffers tutti-midi-spec tutti-rt tutti-graph tutti-dsp tutti-midi; do
+            revs=$(grep -E "^[a-z0-9_-]+ = \{ git = \"https://github.com/tutti-audio/$repo\"" Cargo.toml | grep -o 'rev = "[0-9a-f]*"' | sort -u | wc -l)
             test "$revs" = 1 || { echo "the crates of $repo need exactly one rev, found $revs"; exit 1; }
           done
       # The crates to check are asked of cargo, so a crate is found in whichever directory it is.

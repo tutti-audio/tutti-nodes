@@ -1,0 +1,35 @@
+# tutti-midi-nodes-cv
+
+MIDI to control signals for the tutti graph: the adapters between an event input and nodes driven by signals.
+
+| Node | Event input | Outputs (mono, audio rate) |
+|---|---|---|
+| `NoteToCv` | notes, with their bend, tuning and glide | gate, trigger, pitch in octaves, velocity |
+| `ControllersToCv` | controllers, bend, pressure, per-note expression | one for each `Signal` it is made with |
+
+`NoteToCv` is `tutti-voicing`'s `VoiceAllocator` with one voice, so note priority, legato, the pedals, bend, per-note
+pitch and portamento are voicing's rules. It is made mono or legato, with a reference note for pitch 0, and reads one
+Group, and every channel of it or one. A MIDI 1.0 packet is translated by `tutti-ump`, RPNs included.
+
+```rust
+use tutti_midi_nodes_cv::NoteToCv;
+use tutti_ump::midi1::channel_voice::NoteNumber;
+
+// Pitch 0 is A4: set an oscillator's frequency cell to 440 Hz and wire the pitch to its frequency input.
+let notes = NoteToCv::mono(NoteNumber::new(69).unwrap());
+```
+
+`ControllersToCv` is made with the signals to play: a controller number, the pitch bend in octaves, Channel Pressure,
+and of the note playing its Polyphonic Pressure or a per-note controller. Outputs step at their messages' frames and are
+not smoothed.
+
+```rust
+use tutti_midi_nodes_cv::{ControllersToCv, Signal};
+use tutti_ump::midi1::control_change::ControllerNumber;
+
+let brightness = ControllerNumber::new(74).unwrap();
+let signals = ControllersToCv::new([Signal::Controller(brightness), Signal::NotePressure])?;
+# Ok::<(), tutti_midi_nodes_cv::SignalError>(())
+```
+
+The crate adapts to the node interface and holds no note logic of its own.

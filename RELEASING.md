@@ -1,11 +1,12 @@
 # Releasing
 
 The crates of this repository depend on crates of `tutti-units` (`tutti-units`, `tutti-param`), `tutti-buffers`,
-`tutti-graph` (`tutti-graph-node`) and `tutti-dsp` (`tutti-dsp-section`, `tutti-dsp-interpolation`, `tutti-dsp-oscillator`), which are git
+`tutti-graph` (`tutti-graph-node`) `tutti-dsp` (`tutti-dsp-section`, `tutti-dsp-interpolation`, `tutti-dsp-oscillator`), `tutti-midi-spec` (`tutti-ump`)
+and `tutti-midi` (`tutti-voicing`), which are git
 dependencies pinned by revision until they are published, and crates.io refuses a crate with a git
-dependency. The order is fixed: `tutti-units`, `tutti-buffers`, `tutti-graph` and `tutti-dsp` are published first,
+dependency. The order is fixed: `tutti-units`, `tutti-buffers`, `tutti-graph`, `tutti-dsp`, `tutti-midi-spec` and `tutti-midi` are published first,
 then the crates here, lowest level first (`tutti-nodes-control` and `tutti-nodes-idle`, then `tutti-nodes-filter`,
-`tutti-nodes-oscillator` and `tutti-nodes-gain`). `tutti-nodes-contract` is `publish = false` and is never released.
+`tutti-nodes-oscillator`, `tutti-nodes-gain` and `tutti-midi-nodes-cv`). `tutti-nodes-contract` is `publish = false` and is never released.
 
 The crates here have independent versions. Each crate's `version` is in its own manifest, and a
 crate is bumped only when it, or a crate of this repository it depends on, changed; the
@@ -35,7 +36,7 @@ yet, in dependency order, once that PR has merged.
 Make these changes in one pull request, before the first release:
 
 1. In the root `Cargo.toml`, replace each `git` + `rev` entry (`tutti-units`, `tutti-param`,
-   `tutti-buffers`, `tutti-graph-node`, `tutti-dsp-section`, `tutti-dsp-interpolation`, `tutti-dsp-oscillator`, `flush-denormals`)
+   `tutti-buffers`, `tutti-graph-node`, `tutti-dsp-section`, `tutti-dsp-interpolation`, `tutti-dsp-oscillator`, `tutti-ump`, `tutti-voicing`, `flush-denormals`)
    by the published version. `tutti-graph-node`'s `testing` feature, which the contract crate turns on,
    is part of the published crate.
 2. In `deny.toml`, remove the `allow-git` list.

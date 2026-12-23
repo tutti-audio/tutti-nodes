@@ -3,9 +3,9 @@
 # PR merges. The versions are independent: a crate is bumped only when it (or a crate it depends on)
 # changed, and each crate has its own changelog and its own tag.
 #
-# Order: every crate here depends on crates of `tutti-units`, `tutti-buffers`, `tutti-graph` or
-# `tutti-dsp`, git dependencies until they are published, and crates.io refuses a crate with a git
-# dependency. The upstream crates are published first; only then can these be. release-plz
+# Order: every crate here depends on crates of `tutti-units`, `tutti-buffers`, `tutti-graph`,
+# `tutti-dsp`, `tutti-midi-spec` or `tutti-midi`, git dependencies until they are published, and
+# crates.io refuses a crate with a git dependency. The upstream crates are published first; only then can these be. release-plz
 # publishes in dependency order: a crate is published after the crates of this repository that it
 # names.
 [workspace]

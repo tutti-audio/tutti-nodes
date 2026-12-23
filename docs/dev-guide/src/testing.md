@@ -72,6 +72,11 @@ the allocation check has a test that a clean node passes under the allocator (`t
 event input are tested with a gate that a note opens (`tests/checks/gate.rs`); the allocation gate aborts the process, so
 the test of a node that allocates for an event runs the check in a child of the test binary and reads how it ended.
 
+A node driven by MIDI passes the same checks, with its events on the `Instance`. `event_while_skipped_is_heard` is its
+counterpart of the skipped cell write; the checks of cells (`write_while_skipped_is_heard`, `every_cell_wakes`) apply to a
+node that has cells. The contract's `midi` module holds what is about MIDI: the packets a case is written from, and a
+node's outputs as streams.
+
 ## Commands
 
 ```bash

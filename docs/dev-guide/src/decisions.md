@@ -493,3 +493,20 @@ The owner approved four changes to how nodes publish and take values. Each is re
   compares the node with and without it up to the event's frame: a node that applies an event at the start of its block does so
   skipped and called alike, so the comparison of those two alone would pass it.
 - **A case that feeds no event is refused** by the checks whose verdict rests on the events, since they would compare nothing.
+
+## 2026-12-23: the repository
+
+tutti-midi-nodes is the MIDI-consuming counterpart of tutti-nodes. A node of tutti-nodes takes signals, and an adapter
+here turns MIDI into them. MIDI-to-MIDI processors and instruments are planned as further families.
+
+## 2026-12-23: NoteToCv
+
+`NoteToCv` is `tutti-voicing`'s `VoiceAllocator` with one voice, mono or legato. It has no retrigger setting, since with one
+voice the mode decides, and no glide setting: glide is what MIDI tells the channel. Its trigger is one frame at a `Start`,
+and its pitch is in octaves from a reference note.
+
+## 2026-12-23: the MIDI nodes live in this repository (owner)
+
+The MIDI-driven nodes are in the same repository as the audio nodes, set apart by a directory: `crates/midi/` beside
+`crates/audio/`. This changes the entry "the repository" above: tutti-midi-nodes is no repository of its own, and its
+helpers are the `midi` module of `tutti-nodes-contract`. The package names are as they were.

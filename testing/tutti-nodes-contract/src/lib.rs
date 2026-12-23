@@ -32,10 +32,14 @@
 //!
 //! The figures the test binaries of the node crates share are here too ([`script()`], [`played`], [`assert_near`],
 //! [`amplitude`], [`tone`], [`through_runner`] and the rest of the measuring helpers).
+//!
+//! What a test of a node driven by MIDI adds (the packets it is given, its outputs as streams) is
+//! [`midi`].
 #![forbid(unsafe_code)]
 
 mod check;
 mod measure;
+pub mod midi;
 mod script;
 
 pub use check::{

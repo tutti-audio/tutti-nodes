@@ -21,11 +21,13 @@
 | 1 | `tutti-nodes-meter` | `-control` |
 | 1 | `tutti-nodes-feedback` | none |
 | 1 | `tutti-nodes-spatial` | `-control`, `-idle` |
+| 1 | `tutti-midi-nodes-cv` | `-control`, `-idle` |
 | | `tutti-nodes-contract` (`testing/`, never published) | none; dev-dependency of every node crate |
 
 A crate's directory says what it is. The top level of `crates/` holds the crates with no node, which the families share
-(`tutti-nodes-control`, `tutti-nodes-idle`); `crates/audio/` holds the node families, one crate each; `testing/` holds what
-is never published. A new crate goes where this rule puts it, and the workspace's `members` globs find it there.
+(`tutti-nodes-control`, `tutti-nodes-idle`). The node families are one crate each: `crates/midi/` holds those whose nodes
+read what a MIDI packet says, and `crates/audio/` every other one, the inlets and taps among them, which carry events
+without reading them. `testing/` holds what is never published. A new crate goes where this rule puts it, and the workspace's `members` globs find it there.
 
 A node crate holds adapters. It owns the cells of its controls, reads its ports through `Io`, calls a runner of tutti-dsp
 and states the runner's latency in its `Declaration`. Nothing a runner computes (a coefficient, a tail, a wave) is
@@ -39,8 +41,12 @@ and `Idle`, the rule that clears the node's state in the call that reports, keep
 quiet, never an `Io`, so it stays `no_std`, depends on `tutti-units` only and builds for `x86_64-unknown-none`. A node crate
 reports idle on its own `Io`.
 
+A MIDI node crate holds adapters too: it turns an event input into what a node driven by signals, or a plugin, takes.
+Note logic is `tutti-voicing`'s (of `tutti-midi`) and the reading of a packet `tutti-ump`'s (of `tutti-midi-spec`); what
+either lacks is added there, never worked around here.
+
 Every crate of an upstream repository takes one revision (`tutti-units` with `tutti-param`, `tutti-buffers`,
-`tutti-graph`, `tutti-dsp`, `flush-denormals`), which is the one the graph and the dsp crates build against. The `package`
+`tutti-graph`, `tutti-dsp`, `tutti-midi-spec`, `tutti-midi`, `tutti-rt`, `flush-denormals`), which is the one the graph and the dsp crates build against. The `package`
 job of CI checks it.
 
 The contract crate depends on `tutti-graph-node` with its `testing` feature, which a shipped build never turns on, so the

@@ -7,6 +7,9 @@ a node; each is a change to the crate named.
 
 - **`Source::Constant(f64::INFINITY)` through `Real::from_design` becomes `f64::MAX`**, which is documented but easy to
   miss when a test feeds a non-finite block (`Float::from_f32` keeps an infinity).
+- **A node cannot rest at a constant that is not zero.** A skipped node's outputs read as zeros, so a control-signal node
+  whose outputs are constant but not zero is called in every block (M9). A way to say "these outputs stay at these values"
+  would let it sleep.
 
 ## The contract
 
@@ -167,3 +170,9 @@ a node; each is a change to the crate named.
   node has no spread control and pans a point source; a `Normalized` (0 to 1) converts to no `SpreadAngle`.
 - **`Fold` has no per-channel gain control.** It is a matrix built once; a fold that follows a cell (a downmix level an app moves)
   would be a new node over `FoldLevels`, built again at a control's value.
+
+## tutti-voicing
+
+- **Universal System Exclusive is not read.** `VoiceAllocator::apply_universal` (master tuning, the MIDI Tuning Standard,
+  General MIDI System On) takes a message the Universal SysEx reader assembled; the MIDI nodes assemble none yet. This is
+  work in this repository, not in voicing.
