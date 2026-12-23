@@ -527,3 +527,19 @@ is, with no `tutti-midi-nodes-` prefix, since it has no node.
 
 - **The note ledger sends one Note Off for each Note On.** Two input notes on one output note are both sent, and their
   Note Offs go when the last one ends, because MIDI 1.0 asks a transmitter for a Note Off for every Note On.
+
+## 2026-12-24: the MIDI effect nodes
+
+- **An effect node's rate is its input's, plus what it keeps back.** One All Notes Off ends every note a node keeps, so one
+  event in for one out refuses Note Offs the first time it ends a chord. The nodes that keep notes declare their
+  capacity on top, and `ToMidi2` its 256 channels. Two streams can still ask for more (several All Notes Off with new notes
+  between them inside one block, and per-note messages to a key struck again under another shift); what is refused is
+  counted, and a Note Off among it is sent later.
+- **The settings are read at the start of a call.** The grid of N15 is for a runner that is aimed, and an event effect has
+  none. A shift is a `Param<Semitones>`; the routes, the pass and the velocity law are published through `arc_lend`, as each
+  is one value that must not be read half written.
+- **The velocity law has no ledger.** It moves no note, so it keeps nothing between events. It is `VelocityLaw` in
+  `tutti-midi-effects`, and the node is `VelocityCurve`.
+- **`ToMidi1` translates channel voice messages alone.** Every other packet is a Universal MIDI Packet that belongs to
+  neither protocol, so it passes; `Message::to_midi1` gives bytes, which `tutti_ump::byte_stream::parse_exact` reads back
+  as packets on their Group.

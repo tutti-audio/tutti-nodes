@@ -1,0 +1,12 @@
+//! The nodes of this crate: the contract, what each gives in a graph, and the translations.
+
+use assert_no_alloc::AllocDisabler;
+
+#[global_allocator]
+static ALLOC: AllocDisabler = AllocDisabler;
+
+mod contract;
+mod graph;
+mod rate;
+mod support;
+mod translation;

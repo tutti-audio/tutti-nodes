@@ -44,6 +44,7 @@ tutti-nodes-control = { path = "crates/tutti-nodes-control", version = "0.1.0" }
 tutti-nodes-idle = { path = "crates/tutti-nodes-idle", version = "0.1.0" }
 tutti-nodes-convolution = { path = "crates/audio/tutti-nodes-convolution", version = "0.1.0" }
 tutti-voice-allocation = { path = "crates/midi/tutti-voice-allocation", version = "0.1.0" }
+tutti-midi-effects = { path = "crates/midi/tutti-midi-effects", version = "0.1.0" }
 #
 # Pinned by full revision of their repositories until they are on crates.io. Every repository of
 # the build takes the same revision of each upstream, or its types do not unify: the revisions of

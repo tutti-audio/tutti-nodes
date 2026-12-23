@@ -1,0 +1,60 @@
+[package]
+name = "tutti-midi-nodes-event"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "MIDI to MIDI for the tutti graph: nodes that transpose, map channels, filter, shape velocities and translate between MIDI 1.0 and MIDI 2.0"
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["audio", "midi", "midi2", "effects", "node"]
+categories = ["multimedia::audio"]
+exclude.workspace = true
+
+[package.metadata.tutti]
+# `tutti-graph-node` needs std (`PrepareError::Failed` boxes a `std::error::Error`).
+std-only = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# The effects the nodes adapt, and their settings.
+tutti-midi-effects.workspace = true
+# `Ump`, the translation between the two protocols and the reader of one MIDI 1.0 message.
+tutti-ump.workspace = true
+# `Node`, `Processor`, `Declaration` and `Io`.
+tutti-graph-node.workspace = true
+# `Semitones`, `Seconds` and `Losses`.
+tutti-units.workspace = true
+# `Param`, the cell of a setting that is a number.
+tutti-param.workspace = true
+# `Float`, the sample width a node is prepared at.
+tutti-buffers.workspace = true
+# `Timed`, an event at a frame of a block.
+tutti-events.workspace = true
+# The cell a setting that is no number reaches the audio thread through; `Publisher` is in the public API.
+arc-lend.workspace = true
+# `SharedCounter`, the counts a node's handle reads.
+tutti-rt-metrics.workspace = true
+
+[dev-dependencies]
+# The checks every node passes, and what a MIDI node's test adds (`midi`).
+tutti-nodes-contract = { path = "../../../testing/tutti-nodes-contract" }
+# The graph the tests of a node between others build and render, and the ends of it: the events of a
+# test played in and copied out.
+tutti-graph.workspace = true
+tutti-nodes-inlet = { path = "../../audio/tutti-nodes-inlet" }
+tutti-nodes-tap = { path = "../../audio/tutti-nodes-tap" }
+# The MIDI 1.0 messages a test is written from.
+tutti-midi1.workspace = true
+# The allocation gate: the test binary installs `AllocDisabler`.
+assert_no_alloc.workspace = true
+
+[[test]]
+name = "event"
+path = "tests/event/main.rs"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

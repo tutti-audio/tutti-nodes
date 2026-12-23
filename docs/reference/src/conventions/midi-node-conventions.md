@@ -118,7 +118,7 @@ sample rate, never a clock's.
 
 ## 2.4 MIDI effects
 
-The effects are `tutti-midi-effects`, which has no node; an effect node passes its events to them, so these hold for it.
+The effects are `tutti-midi-effects`, which has no node; an effect node passes its events to them (section 2.5), so these hold for it.
 
 <a id="m18"></a>**M18.** A Note Off shall end what its Note On started, whatever the settings are by then. A Note Off with
 no Note On shall not be sent.
@@ -177,3 +177,56 @@ force.
 note it kept, whatever its settings are by then.
 
 *Test*: `a_split_keeps_its_keys_with_their_messages`; `a_filter_keeps_the_groups_channels_and_kinds_it_names`.
+
+<a id="m28"></a>**M28.** A velocity law shall move the velocity of a Note On in the width of its protocol and leave every
+other message. A MIDI 1.0 Note On shall never become velocity 0 (MIDI 1.0 p.10), and one at velocity 0, a Note Off, shall
+pass as it is. A MIDI 2.0 Note On at velocity 0 is a Note On (M2-104 section 7.4.2) and the law shall apply to it.
+
+*Test* (`tutti-midi-effects`): `a_midi1_note_on_never_becomes_velocity_0`;
+`a_midi1_note_on_at_velocity_0_passes_as_the_note_off_it_is`; `a_midi2_note_on_at_velocity_0_is_a_note_on_the_law_applies_to`;
+`each_law_gives_its_figure_in_the_width_of_the_note_on`; (`tutti-midi-nodes-event`):
+`a_velocity_curve_keeps_each_protocol_to_its_meaning_of_zero`.
+
+## 2.5 Effect nodes
+
+The nodes of `tutti-midi-nodes-event` have one event input and one event output.
+
+<a id="m29"></a>**M29.** An effect node shall declare one event out for each event in. A node that keeps notes shall add one
+for each note it can keep, since one All Notes Off ends them all. `ToMidi2` shall add one for each of the 256 channels, each
+of which can keep a Data Entry back, and `ToMidi1` shall declare four for one (M2-104 Appendix D.2.3).
+
+*Test*: `every_event_node_cuts_starts_allocates_and_keeps_its_rate_at_f32`;
+`all_notes_off_ends_every_note_within_the_declared_rate`; `a_timeout_stays_within_the_declared_rate_beside_a_full_window`;
+`a_registered_controller_stays_within_four_times_the_inputs_rate`; `a_velocity_curve_gives_one_event_for_each`.
+
+<a id="m30"></a>**M30.** An effect node shall read its settings at the start of each call, not on a grid: it has no runner
+to aim, and a sounding note keeps what it started with (M18). A write shall wake a skipped node (N8).
+
+*Test*: `a_note_off_ends_what_its_note_on_started_after_the_shift_changed_in_a_graph`;
+`a_setting_written_while_a_node_sleeps_is_heard`; `a_fractional_shift_is_rounded_to_the_nearest_semitone`.
+
+<a id="m31"></a>**M31.** A node that keeps notes shall send what was refused of its Note Offs at the start of the next call,
+and shall report idle unless one is still to be sent.
+
+*Test*: `a_refused_note_off_keeps_the_node_awake_until_it_is_sent`;
+`every_event_node_sleeps_between_its_events_and_gives_the_same`.
+
+<a id="m32"></a>**M32.** `ToMidi1` shall give the Default Translation of M2-104 Appendix D.2 for each MIDI 2.0 channel voice
+message, pass every other packet, and count a message that has no MIDI 1.0 form (D.2.8).
+
+*Test*: `a_midi2_velocity_of_0_is_velocity_1_in_midi1`;
+`what_has_no_midi1_form_is_counted_and_what_has_no_protocol_passes`.
+
+<a id="m33"></a>**M33.** `ToMidi2` shall give the Default Translation of M2-104 Appendix D.3 over its stream. A Data Entry
+MSB with no LSB shall be sent with an LSB of 0 at the output frame its timeout ends, as D.3.3 suggests, and the node shall
+not report idle while a timeout runs.
+
+*Test*: `a_data_entry_with_no_lsb_is_sent_at_the_end_of_its_timeout`; `a_data_entry_completed_in_time_is_sent_once`;
+`a_data_entry_a_reset_all_controllers_discards_is_counted_and_never_sent`; `a_midi2_packet_passes_to_midi2_as_it_is`.
+
+<a id="m34"></a>**M34.** A MIDI 1.0 stream translated to MIDI 2.0 and back, and a MIDI 2.0 value scaled from 7 bits
+translated to MIDI 1.0 and back, shall come out as they went in, but for what D.2 and D.3 change: a Note On at velocity 0
+is a Note Off of velocity 64.
+
+*Test*: `a_midi1_stream_comes_back_from_midi2_as_it_was`; `a_scaled_midi2_value_comes_back_from_midi1_as_it_was`;
+`a_note_on_at_velocity_0_comes_back_as_a_note_off_of_velocity_64`.

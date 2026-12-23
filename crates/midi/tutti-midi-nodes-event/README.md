@@ -1,0 +1,27 @@
+# tutti-midi-nodes-event
+
+MIDI to MIDI for the tutti graph: nodes with one event input and one event output.
+
+| Node | What it does | Output rate |
+|---|---|---|
+| `Transpose` | moves notes by semitones | the input's, and one for each note it keeps |
+| `ChannelMap` | moves Groups and channels | the input's, and one for each note it keeps |
+| `MidiFilter` | keeps messages by Group, channel, kind and key range | the input's, and one for each note it keeps |
+| `VelocityCurve` | moves Note On velocities by a power, a factor, an offset or a fixed value | the input's |
+| `ToMidi2` | MIDI 1.0 to MIDI 2.0, the Default Translation over a stream (M2-104 D.3) | the input's, and 256 |
+| `ToMidi1` | MIDI 2.0 to MIDI 1.0, the Default Translation (M2-104 D.2) | four times the input's |
+
+The first four keep each packet in its protocol; translation is a node of its own. Settings are cells the app writes
+(a `Param`, or a `Publisher` for one that is no number), read at the start of each call; no node has a control input.
+
+```rust
+use tutti_midi_nodes_event::{ToMidi2, Transpose};
+use tutti_units::{Seconds, Semitones};
+
+// An octave up, then to MIDI 2.0: wire one node's event output to the next one's input.
+let (up, controls) = Transpose::new(Semitones::new(12.0));
+let (to_midi2, losses) = ToMidi2::new(Seconds::new(0.1));
+```
+
+The algorithms of the first four are `tutti-midi-effects`, and the translation is `tutti-ump`'s: the crate adapts them
+to the node interface and holds no note logic of its own.

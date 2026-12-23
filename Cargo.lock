@@ -1145,6 +1145,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-midi-nodes-event"
+version = "0.1.0"
+dependencies = [
+ "arc-lend",
+ "assert_no_alloc",
+ "tutti-buffers",
+ "tutti-events",
+ "tutti-graph",
+ "tutti-graph-node",
+ "tutti-midi-effects",
+ "tutti-midi1",
+ "tutti-nodes-contract",
+ "tutti-nodes-inlet",
+ "tutti-nodes-tap",
+ "tutti-param",
+ "tutti-rt-metrics",
+ "tutti-ump",
+ "tutti-units",
+]
+
+[[package]]
 name = "tutti-midi-set"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=b0d9a4c4700a71595659fe84b4942e9578183397#b0d9a4c4700a71595659fe84b4942e9578183397"
