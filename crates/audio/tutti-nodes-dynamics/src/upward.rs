@@ -1,6 +1,7 @@
 //! The upward compressor and the upward expander nodes.
 
-use crate::Key;
+use crate::key::{KeyFilterCells, KeyFilterPorts, key_filter};
+use crate::{Key, KeyFilterControls, KeyFilterKind};
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_dynamics::{
@@ -68,6 +69,7 @@ struct Cells {
     map: ChannelMap,
     key: Key,
     cells: UpwardControls,
+    filter: Option<KeyFilterCells>,
 }
 
 impl Cells {
@@ -84,6 +86,7 @@ impl Cells {
             map,
             key,
             cells: controls.clone(),
+            filter: None,
         };
         (cells, controls)
     }
@@ -129,7 +132,12 @@ impl Cells {
             Offset::Linear,
             Db::UNITY..=MAX_RANGE,
         );
+        let filter = self
+            .filter
+            .as_ref()
+            .map(|f| f.declare::<F>(&mut ports, rate));
         let out = ports.audio_output(self.map);
+        let [cutoff, quality] = filter.as_ref().map_or([0.0; 2], KeyFilterPorts::values);
         let designed = [
             threshold.value(),
             ratio.value(),
@@ -137,6 +145,8 @@ impl Cells {
             release.value(),
             makeup.value(),
             range.value(),
+            cutoff,
+            quality,
         ];
         let mut dynamics = Dynamics::new(
             self.map.channels(),
@@ -144,7 +154,7 @@ impl Cells {
             GAIN_RAMP.to_samples_ceil(rate),
             C::lift(Db::UNITY, CompressionRatio::MIN, Db::UNITY),
         );
-        let controls = aim::<C>(designed);
+        let controls = aim::<C>(designed, filter.as_ref());
         dynamics.retarget_clamped(&controls);
         dynamics.jump_to_target();
         ports.set_latency(dynamics.latency());
@@ -160,15 +170,26 @@ impl Cells {
             release,
             makeup,
             range,
+            filter,
             out,
         };
         Ok(ports.finish(processor))
     }
 }
 
-/// The dsp controls for the threshold, ratio, attack, release, makeup and range, in that order.
-fn aim<C: Lift>(values: [f64; 6]) -> DynamicsControls<C> {
-    let [threshold, ratio, attack, release, makeup, range] = values;
+/// The dsp controls for the threshold, ratio, attack, release, makeup, range and the key filter's
+/// cutoff and quality, in that order.
+fn aim<C: Lift>(values: [f64; 8], filter: Option<&KeyFilterPorts>) -> DynamicsControls<C> {
+    let [
+        threshold,
+        ratio,
+        attack,
+        release,
+        makeup,
+        range,
+        cutoff,
+        quality,
+    ] = values;
     let curve = C::lift(
         Db::new(threshold),
         CompressionRatio::clamped(ratio),
@@ -177,6 +198,7 @@ fn aim<C: Lift>(values: [f64; 6]) -> DynamicsControls<C> {
     let mut controls = DynamicsControls::new(curve);
     controls.times = clamped_ballistics(Seconds::new(attack), Seconds::new(release));
     controls.makeup = Db::new(makeup);
+    controls.key_filter = key_filter(filter, [cutoff, quality]);
     controls
 }
 
@@ -191,7 +213,9 @@ fn aim<C: Lift>(values: [f64; 6]) -> DynamicsControls<C> {
 /// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
 /// 2. audio input 1, only with [`Key::SideChain`]: the key, of the signal's map;
 /// 3. a control input each, mono, for the threshold, the ratio, the attack, the release, the makeup
-///    and the range, in that order, each an offset in the unit [`UpwardControls`] names;
+///    and the range, in that order, each an offset in the unit [`UpwardControls`] names, and after
+///    them, only with [`with_key_filter`](Self::with_key_filter), one for the key filter's cutoff
+///    and one for its quality ([`KeyFilterControls`]);
 /// 4. audio output 0: the lifted signal, of the signal's map.
 ///
 /// A control input left unwired reads silence, which moves nothing.
@@ -203,7 +227,9 @@ fn aim<C: Lift>(values: [f64; 6]) -> DynamicsControls<C> {
 /// of the ratio and the range, are read at every frame that is a multiple of 16 counted from frame
 /// 0 of the graph's outputs, and on the first frame of a node added past frame 0, so the output
 /// does not depend on where the blocks were cut; the makeup cell ramps to a new value over 5 ms.
-/// The design is made again only when a value it is made from moved. The key is not filtered. A
+/// The design is made again only when a value it is made from moved. The key is filtered only
+/// with [`with_key_filter`](Self::with_key_filter), whose ring the dsp figures for a key within full
+/// scale. A
 /// control input is never ramped: it is added to the control at every frame by the dsp runner,
 /// which keeps the sum in its own domain, not in the range of the cell. A frame that is not finite
 /// moves nothing.
@@ -256,6 +282,16 @@ impl<F: Float> UpwardCompressor<F> {
             },
             controls,
         )
+    }
+
+    /// This upward compressor with its detector reading the key through a filter of `kind`, and the cells
+    /// that move the filter. The signal is not filtered. Two control inputs, the cutoff's and the
+    /// quality's, are added after the range's.
+    #[must_use]
+    pub fn with_key_filter(mut self, kind: KeyFilterKind) -> (Self, KeyFilterControls) {
+        let (filter, controls) = KeyFilterCells::new(kind);
+        self.cells.filter = Some(filter);
+        (self, controls)
     }
 }
 
@@ -311,6 +347,16 @@ impl<F: Float> UpwardExpander<F> {
             controls,
         )
     }
+
+    /// This upward expander with its detector reading the key through a filter of `kind`, and the cells
+    /// that move the filter. The signal is not filtered. Two control inputs, the cutoff's and the
+    /// quality's, are added after the range's.
+    #[must_use]
+    pub fn with_key_filter(mut self, kind: KeyFilterKind) -> (Self, KeyFilterControls) {
+        let (filter, controls) = KeyFilterCells::new(kind);
+        self.cells.filter = Some(filter);
+        (self, controls)
+    }
 }
 
 impl<F: Float> Node<F> for UpwardExpander<F> {
@@ -324,7 +370,7 @@ impl<F: Float> Node<F> for UpwardExpander<F> {
 
 struct UpwardProcessor<F: Float, C: Lift> {
     dynamics: Dynamics<F, C>,
-    designed: DesignedValues<6>,
+    designed: DesignedValues<8>,
     idle: Idle,
     signal: AudioInput,
     key: Option<AudioInput>,
@@ -334,6 +380,7 @@ struct UpwardProcessor<F: Float, C: Lift> {
     release: Control<Seconds>,
     makeup: Control<Db>,
     range: Control<Db>,
+    filter: Option<KeyFilterPorts>,
     out: AudioOutput,
 }
 
@@ -353,13 +400,18 @@ impl<F: Float, C: Lift> Processor<F> for UpwardProcessor<F, C> {
                 && self.attack.is_silent(&inputs)
                 && self.release.is_silent(&inputs)
                 && self.makeup.is_silent(&inputs)
-                && self.range.is_silent(&inputs);
+                && self.range.is_silent(&inputs)
+                && self.filter.as_ref().is_none_or(|f| f.is_silent(&inputs));
             let signal = inputs.get(self.signal);
             let mut output = outputs.get_mut(self.out);
             for cell in Grid::new(GRID).cells(first, frames) {
                 let start = cell.range.start;
                 let at_once = adding && start == 0;
                 if cell.on_grid || at_once {
+                    let [cutoff, quality] = self
+                        .filter
+                        .as_ref()
+                        .map_or([0.0; 2], |f| f.values_at(&inputs, start));
                     let values = [
                         self.threshold.value(),
                         self.ratio.value_at(&inputs, start),
@@ -367,9 +419,11 @@ impl<F: Float, C: Lift> Processor<F> for UpwardProcessor<F, C> {
                         self.release.value(),
                         self.makeup.value(),
                         self.range.value_at(&inputs, start),
+                        cutoff,
+                        quality,
                     ];
                     if self.designed.update(values) {
-                        let controls = aim::<C>(values);
+                        let controls = aim::<C>(values, self.filter.as_ref());
                         self.dynamics.retarget_clamped(&controls);
                         // A gain can rest elsewhere for the new values.
                         self.idle.end_report();

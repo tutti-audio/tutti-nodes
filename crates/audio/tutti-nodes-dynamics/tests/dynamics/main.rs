@@ -12,6 +12,7 @@ mod brickwall;
 mod dynamic_eq;
 mod envelope_filter;
 mod gate;
+mod key_filter;
 mod leveller;
 mod limiter;
 mod multiband;

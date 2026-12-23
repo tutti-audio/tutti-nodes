@@ -13,5 +13,6 @@ mod cut;
 mod figures;
 mod idle;
 mod key;
+mod key_filter;
 mod modulation;
 mod support;

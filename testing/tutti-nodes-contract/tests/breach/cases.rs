@@ -25,8 +25,8 @@ use tutti_nodes_distortion::{
 };
 use tutti_nodes_dynamics::{
     Brickwall, Compressor, Detection, DynamicEq, DynamicMode, EnvelopeFilter, Expander,
-    FilterResponse, Gate, Key, Leveller, Limiter, Lookahead, Multiband, TransientShaper,
-    TransientTimes, UpwardCompressor, UpwardExpander,
+    FilterResponse, Gate, Key, KeyFilterKind, Leveller, Limiter, Lookahead, Multiband,
+    TransientShaper, TransientTimes, UpwardCompressor, UpwardExpander,
 };
 use tutti_nodes_envelope::Envelope;
 use tutti_nodes_filter::{
@@ -222,6 +222,14 @@ fn dynamics() {
             plain(UpwardExpander::<f32>::new(stereo(), key).0)
         }));
     }
+    cases.push(keyed("compressor with a filtered key", || {
+        let (node, _) = Compressor::<f32>::new(stereo(), Key::SideChain);
+        plain(node.with_key_filter(KeyFilterKind::HighPass).0)
+    }));
+    cases.push(one("gate with a filtered key", || {
+        let (node, _) = Gate::<f32>::new(stereo(), Key::Own);
+        plain(node.with_key_filter(KeyFilterKind::BandPass).0)
+    }));
     assert_honest(cases);
 }
 

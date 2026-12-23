@@ -766,8 +766,8 @@ band that lifts silence gives the bits of running the silence, which the contrac
 (`skipping_equals_running`) compares with a node that is never skipped to the bit as well, with no bound. The leveller that cut a programme comes to rest in `f32`
 (about 3.2 s at 48 kHz) as in `f64`.
 
-A tail of a gain runner counts the ring of its key filter before the follower's (`Dynamics::tail`, `Gate::tail`); the dynamics nodes
-leave the key filter off, so their figures are the follower's. `DynamicEq` and `EnvelopeFilter` state `Tail::Unknown` while a ramp is
+A tail of a gain runner counts the ring of its key filter before the follower's (`Dynamics::tail`, `Gate::tail`); a node built with a key
+filter (N91) has that ring in its figure, and one without has the follower's alone. `DynamicEq` and `EnvelopeFilter` state `Tail::Unknown` while a ramp is
 in flight and while silence would still design other coefficients (the level, the movement, the detector's mean square), and their
 nodes state it in a call with sound as well, so that the silence is counted from the first figure stated after a sound (N7).
 
@@ -858,6 +858,25 @@ processing latency and is declared (N12).
 `the_cut_stops_at_the_range`; `the_low_band_compresses_a_constant_by_the_static_curve`; `a_makeup_moves_only_its_own_band`;
 `bands_with_no_reduction_and_no_makeup_sum_to_an_all_pass`; `a_fixed_cutoff_has_the_gain_of_its_response_at_the_cutoff`;
 `a_full_scale_level_moves_the_cutoff_by_the_depth`.
+
+<a id="n91"></a>**N91.** A compressor, a gate, an expander and an upward node shall read its key through the dsp's `KeyFilter`
+when it is built with a filter (`with_key_filter`, a high-pass or a band-pass), and as it is when it is not. The filter is on the
+detector's side alone and never on the signal. Its cutoff and quality shall be cells with control inputs (N1), declared only for
+a node with a filter, the cutoff kept inside `Svf::cutoff_range` and moved in octaves, the quality inside `Svf::MIN_Q` to
+`Svf::MAX_Q`; both are aimed on the grid (N5). The figure of the filter's ring assumes a key within full scale, and the node's
+documentation says so. The multiband has no key filter: its dsp tail is proven for unfiltered band keys only.
+
+*Test* (`tutti-nodes-dynamics`): `a_high_passed_key_drives_the_gain_with_the_high_pass_of_its_level`;
+`a_band_passed_key_drives_the_gain_with_the_band_pass_of_its_level_at_the_quality_of_the_cell`;
+`the_filter_inputs_move_the_cutoff_in_octaves_and_add_to_the_quality`;
+`a_band_pass_on_its_own_signal_turns_down_the_centre_and_leaves_a_low_tone_alone`;
+`a_key_filter_adds_the_cutoff_and_quality_inputs_after_the_makeups`; `a_gate_with_a_high_passed_key_stays_closed_on_a_bass_note`;
+`an_expander_with_a_high_passed_key_holds_its_range_on_a_bass_note`;
+`an_upward_compressor_with_a_high_passed_key_lifts_by_its_range_on_a_bass_note`;
+`an_upward_expander_with_a_high_passed_key_leaves_the_signal_on_a_bass_note`;
+`the_compressor_passes_the_checks_with_a_filtered_key`; `the_gate_and_the_upward_nodes_pass_the_checks_with_a_filtered_key`;
+`honouring_the_idle_reports_of_a_filtered_compressor_gives_the_same_bits`;
+`a_cutoff_written_while_a_filtered_compressor_is_skipped_is_heard`.
 
 ## 1.12 Meters
 

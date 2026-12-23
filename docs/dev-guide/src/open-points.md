@@ -42,12 +42,6 @@ a node; each is a change to the crate named.
   node drops the first result and the filter crate reads the second as the empty series when it is refused (`design::series`).
   Moving the band count into the type was judged worse than the `Result`, and `Sos::svf` waits on a series whose capacity is a
   value (the item on `Series` below).
-- **`Limiter` has no side-chain key and `Leveller`, `TransientShaper` and `EnvelopeFilter` measure their own input.** The nodes
-  declare no key port for them because the runners take none; a key for the limiter would need `Limiter::process` to take one.
-- **The dynamics runners' key filter is left off.** `KeyFilter` is a field of `DynamicsControls`, `GateControls` and
-  the dynamic equalizer's band-pass, and the nodes leave it at `Off` (the band-pass of the dynamic equalizer is the runner's
-  own): a node control for a high-pass on the key would be a control of an enum's variant and an `Hz`, which `Control`
-  does not carry.
 - **`Sos::svf` and `Series` take their section count as a const.** A cut filter of a chosen family and order, whose order is a
   value of the app, runs as `Series<_, 16>` (the sections of a Linkwitz-Riley filter of order 32), and the graphic equalizer
   as `Series<_, 31>`; a smaller design pads the series with the identity, which costs nothing past the sections it has.

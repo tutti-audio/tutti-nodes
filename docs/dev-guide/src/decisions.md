@@ -106,9 +106,8 @@ The family took the plainest option where the owner was silent.
   declares), the transient shaper a `TransientTimes`, the dynamic equalizer a `DynamicMode`, the envelope filter a
   `FilterResponse`, the multiband the splits it starts at (which fix the number of bands). The dsp types are re-exported
   because the public API exposes them.
-- **The knee is hard and the key is not filtered.** The compressor's choice is kept: `DynamicsControls::key_filter` stays `Off`
-  and the knee 0 dB, so each node has the controls an app moves most, and the dynamic equalizer's band-pass on its key is the
-  runner's own.
+- **The knee is hard.** The knee is 0 dB, so each node has the controls an app moves most, and the dynamic equalizer's
+  band-pass on its key is the runner's own.
 - **The thresholds and ceilings are read at every frame and the rest on the grid.** The gate's, the upward nodes', the limiter's
   (threshold and ceiling), the brickwall's ceiling and each multiband band's threshold take a per-frame signal of the runner;
   everything else is aimed every 16 frames.
@@ -543,3 +542,12 @@ is, with no `tutti-midi-nodes-` prefix, since it has no node.
 - **`ToMidi1` translates channel voice messages alone.** Every other packet is a Universal MIDI Packet that belongs to
   neither protocol, so it passes; `Message::to_midi1` gives bytes, which `tutti_ump::byte_stream::parse_exact` reads back
   as packets on their Group.
+
+## 2026-12-24: key filters and side-chain keys
+
+- **A key filter is a construction-time choice.** `with_key_filter(KeyFilterKind)` on the compressor, the gate, the expander and
+  the two upward nodes returns the node and the filter's cells; a node without it has no filter and no extra ports. A de-esser is a
+  compressor on its own signal with a band-pass.
+- **No side-chain key for the limiter, the leveller, the transient shaper and the envelope filter** (owner). Each measures
+  its own signal.
+- **The multiband has no key filter.** `Multiband::tail` is proven for unfiltered band keys only.

@@ -22,6 +22,11 @@ a makeup, a range or a ceiling, octaves for a ratio, a time or a frequency, as `
 adds nothing. A node whose key is `Key::SideChain` declares a second audio input of the signal's map, after the signal's, that
 only a side-chain node has; a key with nothing on it is silence.
 
+The compressor, the gate, the expander and the two upward nodes can read their key through a filter, chosen when they are built
+(`with_key_filter`, a high-pass or a band-pass of `KeyFilterKind`, with a cutoff and a quality, each a cell and a control input
+after the node's own). The signal is not filtered. A de-esser is a `Compressor` on its own signal with a band-pass. The dsp's
+figure for the filter's ring, which the node's tail counts, assumes a key within full scale.
+
 The ports of every node are, in this order: the signal input, the key input (with a side-chain only), the control inputs in the
 order the controls struct lists them, and the signal output. The documentation of each type gives them, with the units and ranges
 of the controls, the latency and when the node reports idle.
