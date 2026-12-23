@@ -10,6 +10,8 @@ static ALLOC: AllocDisabler = AllocDisabler;
 
 mod chaos;
 mod contract;
+#[cfg(feature = "min-blep-design")]
+mod design;
 mod figures;
 mod minblep;
 mod modulation;

@@ -18,6 +18,11 @@ std-only = true
 [lints]
 workspace = true
 
+[features]
+# `design_min_blep_table`, which designs the step of a `MinBlepOscillator`'s table: the minimum-phase
+# design of `tutti-dsp-fir`, behind that crate's `fft` feature.
+min-blep-design = ["dep:tutti-dsp-fir", "dep:thiserror", "tutti-dsp-fir/fft"]
+
 [dependencies]
 # `Offset`: how a control input moves a control.
 tutti-dsp-interpolation.workspace = true
@@ -39,6 +44,10 @@ tutti-dsp-synthesis = { workspace = true, features = ["fft"] }
 tutti-dsp-noise.workspace = true
 # The chaos maps and flows and their range-checked parameters, which `ChaosSystem` takes.
 tutti-dsp-chaos.workspace = true
+# The minimum-phase step `design_min_blep_table` designs.
+tutti-dsp-fir = { workspace = true, optional = true }
+# The `Error` derive of `MinBlepDesignError`.
+thiserror = { workspace = true, optional = true }
 
 [dev-dependencies]
 # The checks every node passes.

@@ -2,6 +2,8 @@
 #![forbid(unsafe_code)]
 
 mod chaos;
+#[cfg(feature = "min-blep-design")]
+mod design;
 mod minblep;
 mod noise;
 mod oscillator;
@@ -9,6 +11,8 @@ mod source;
 mod wavetable;
 
 pub use chaos::{Chaos, ChaosControls, ChaosSystem};
+#[cfg(feature = "min-blep-design")]
+pub use design::{MinBlepDesignError, design_min_blep_table};
 pub use minblep::MinBlepOscillator;
 pub use noise::{Noise, NoiseControls};
 pub use oscillator::{Oscillator, OscillatorControls};
@@ -16,7 +20,11 @@ pub use source::MAX_AMPLITUDE;
 pub use tutti_dsp_chaos::{
     Coefficient, Henon, HenonA, HenonB, Logistic, LogisticRate, Lorenz, Rossler, StepSize,
 };
+#[cfg(feature = "min-blep-design")]
+pub use tutti_dsp_fir::FirError;
 pub use tutti_dsp_noise::NoiseColour;
+#[cfg(feature = "min-blep-design")]
+pub use tutti_dsp_oscillator::MinBlepError;
 pub use tutti_dsp_oscillator::{MinBlepTable, MinBlepWave, OscillatorWave};
 pub use tutti_dsp_synthesis::Wavetable;
 pub use wavetable::{WavetableControls, WavetableOscillator};

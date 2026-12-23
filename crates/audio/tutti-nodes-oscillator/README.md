@@ -37,9 +37,35 @@ assert_eq!(declaration.audio_outputs().len(), 1);
 ```
 
 The control inputs are read at every frame, so a modulator wired to a frequency input at audio rate is frequency modulation, and a
-+1 on it plays an octave above the cell. A minBLEP table (`MinBlepTable::new` over `tutti_dsp_fir::min_blep_step`) and a wavetable (`Wavetable::new`) allocate and
++1 on it plays an octave above the cell. A minBLEP table (`design_min_blep_table`, or `MinBlepTable::new` over a step of the app's own) and a wavetable (`Wavetable::new`) allocate and
 transform, so the app builds them on its own thread and gives the node an `Arc`. At an amplitude of exactly zero, with nothing on
 the amplitude input, a source writes silence, marks its output silent and leaves its stream where it was. It then reports idle,
 and the renderer skips it until a control input has sound or one of its cells is written. At any other amplitude a source never reports.
+
+## The minBLEP table
+
+The `min-blep-design` feature, off by default, adds `design_min_blep_table`, which designs the table of a `MinBlepOscillator`
+with the minimum-phase step design of `tutti-dsp-fir` (that crate's `fft` feature):
+
+```rust
+# #[cfg(feature = "min-blep-design")]
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+use std::sync::Arc;
+use tutti_nodes_oscillator::{MinBlepOscillator, MinBlepWave, design_min_blep_table};
+use tutti_units::{Amplitude, Hz};
+
+// 64 entries to the sample and 16 zero crossings on each side.
+let table = Arc::new(design_min_blep_table(64.try_into()?, 16.try_into()?)?);
+let (_oscillator, _controls) = MinBlepOscillator::<f32>::new(
+    MinBlepWave::Saw,
+    table,
+    Hz::new(440.0),
+    Amplitude::new(0.5).unwrap(),
+);
+# Ok(())
+# }
+# #[cfg(not(feature = "min-blep-design"))]
+# fn main() {}
+```
 
 The crate adapts an algorithm to the node interface and holds no algorithm of its own.

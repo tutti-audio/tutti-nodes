@@ -1405,6 +1405,7 @@ name = "tutti-nodes-oscillator"
 version = "0.1.0"
 dependencies = [
  "assert_no_alloc",
+ "thiserror",
  "tutti-buffers",
  "tutti-dsp-chaos",
  "tutti-dsp-fir",
