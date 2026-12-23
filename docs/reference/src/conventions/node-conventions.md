@@ -222,6 +222,26 @@ what an event started is still to be heard.
 `a_case_whose_events_miss_the_first_call_check_is_refused`; `a_case_whose_events_miss_the_idle_script_is_refused`;
 `events_for_a_port_the_node_has_not_are_refused`.
 
+<a id="n86"></a>**N86.** A node with an event output shall give the same events, the same packets at the same frames,
+however the renderer cuts the stream, whether it was skipped or called up to the block, at `f32` and at `f64` where the
+node is made at both, and from the first call of a node added mid-stream as from one called since frame 0. It shall give no
+more events in any window of the largest block than the rate it declares for the output, and `process` shall not allocate
+to give one (N11). The renderer's own check of an idle report in a debug build reads audio outputs alone, so an event
+given after a report is for the node's tests to find.
+
+*Test* (`tutti-nodes-contract`): `output_does_not_depend_on_the_cut`; `idle_is_honest`; `events_stay_within_the_declared_rate`;
+`f32_agrees_with_f64`; `process_does_not_allocate`; `an_honest_echo_passes_every_check_of_its_events`;
+`an_event_timed_by_the_block_is_caught_by_the_cut`; `an_event_given_before_its_cause_is_caught_at_the_wake`;
+`an_event_dropped_by_a_skip_is_caught`; `an_event_after_an_idle_report_is_caught_though_no_call_is_skipped`;
+`an_event_dropped_in_the_call_that_wakes_is_caught`; `a_write_that_reaches_no_event_of_a_woken_node_is_caught`;
+`a_cell_whose_value_a_woken_node_keeps_old_is_caught`; `more_events_than_the_declared_factor_are_caught`;
+`an_event_refused_past_a_fixed_rate_is_caught`; `events_that_differ_across_the_widths_are_caught`;
+`events_that_depend_on_when_the_node_was_added_are_caught`; `an_event_that_depends_on_the_silence_flag_is_caught`;
+`an_event_output_that_gives_nothing_is_refused`; `a_figure_of_samples_is_refused_for_a_node_with_an_event_output`;
+`a_node_that_gives_events_without_allocating_passes`; `a_node_that_allocates_for_an_event_it_gives_aborts_the_check`;
+(`tutti-nodes-inlet`): `the_event_inlet_passes_the_checks_at_f32`; `the_event_inlet_passes_the_checks_at_f64`;
+`the_event_inlet_gives_the_same_events_at_both_widths`.
+
 A node that has reported idle shall stay idle through the silent calls that follow, unless a value it applied in one of them
 leaves silence something to do. A tail asked again after a cell moved could be longer than the silence counted so far, and a
 node that then rang again in the call that is not skipped would differ from the skipped one. `Idle` holds the rule for every

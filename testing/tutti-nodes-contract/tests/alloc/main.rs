@@ -5,12 +5,12 @@ use assert_no_alloc::AllocDisabler;
 use std::process::Command;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_node::{
-    AudioInput, AudioOutput, Declaration, EventInput, Io, Node, PrepareError, Processor,
-    RenderConfig,
+    AudioInput, AudioOutput, Declaration, EventInput, EventOutput, FixedRate, Io, Node,
+    PrepareError, Processor, RelativeRate, RenderConfig,
 };
+use tutti_nodes_contract::midi::{EVENTS_ONLY, timed};
 use tutti_nodes_contract::{Instance, Shape, process_does_not_allocate};
 use tutti_ump::Ump;
-use tutti_units::Samples;
 
 #[global_allocator]
 static ALLOC: AllocDisabler = AllocDisabler;
@@ -112,10 +112,12 @@ const NOTES_SHAPE: Shape = Shape {
     controls: 0,
 };
 
+fn note_on() -> Ump {
+    Ump::from_words(&[0x4090_3C00, 0xFFFF_0000]).expect("a note-on")
+}
+
 fn notes(allocates: bool) -> Instance<f64> {
-    let note_on = Ump::from_words(&[0x4090_3C00, 0xFFFF_0000]).expect("a note-on");
-    Instance::new(Notes { allocates })
-        .with_events(0, [tutti_events::Timed::new(Samples::new(5), note_on)])
+    Instance::new(Notes { allocates }).with_events(0, [timed(5, note_on())])
 }
 
 #[test]
@@ -123,21 +125,16 @@ fn a_node_that_reads_its_events_without_allocating_passes() {
     process_does_not_allocate(|| notes(false), NOTES_SHAPE, RenderConfig::default());
 }
 
-/// The allocation gate aborts the process, so the check runs in a child: this test binary, called
-/// again for this one test with the variable set.
-#[test]
-fn a_node_that_allocates_for_an_event_aborts_the_check() {
+/// The allocation gate aborts the process, so a check that has to fail runs in a child: this test
+/// binary, called again for the one test `name` with the variable set, which runs `check`.
+fn aborts(name: &str, check: fn()) {
     const CHILD: &str = "TUTTI_NODES_CONTRACT_CHILD";
     if std::env::var_os(CHILD).is_some() {
-        process_does_not_allocate(|| notes(true), NOTES_SHAPE, RenderConfig::default());
+        check();
         return;
     }
     let child = Command::new(std::env::current_exe().expect("the path of this test binary"))
-        .args([
-            "a_node_that_allocates_for_an_event_aborts_the_check",
-            "--exact",
-            "--nocapture",
-        ])
+        .args([name, "--exact", "--nocapture"])
         .env(CHILD, "1")
         .output()
         .expect("the test binary starts");
@@ -146,5 +143,79 @@ fn a_node_that_allocates_for_an_event_aborts_the_check() {
     assert!(
         said.contains("memory allocation of"),
         "the child said: {said}"
+    );
+}
+
+#[test]
+fn a_node_that_allocates_for_an_event_aborts_the_check() {
+    aborts(
+        "a_node_that_allocates_for_an_event_aborts_the_check",
+        || {
+            process_does_not_allocate(|| notes(true), NOTES_SHAPE, RenderConfig::default());
+        },
+    );
+}
+
+/// Gives each event of its input again; `allocates` makes it box every event it gives.
+struct Thru {
+    allocates: bool,
+}
+
+struct ThruProcessor {
+    allocates: bool,
+    notes: EventInput,
+    out: EventOutput,
+}
+
+impl<F: Float> Node<F> for Thru {
+    fn prepare(
+        &mut self,
+        _config: &RenderConfig,
+    ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
+        let mut ports = Declaration::new();
+        let notes = ports.event_input();
+        let none = FixedRate::new(0).ok_or_else(|| PrepareError::failed("no rate"))?;
+        let out = ports.event_output(RelativeRate::new(none).with_term(notes, 1));
+        let processor = ThruProcessor {
+            allocates: self.allocates,
+            notes,
+            out,
+        };
+        Ok((ports, Box::new(processor)))
+    }
+}
+
+impl<F: Float> Processor<F> for ThruProcessor {
+    fn process(&mut self, io: &mut Io<'_, '_, F>) {
+        let block = io.event_input(self.notes).iter();
+        // The events are read into a fixed array, as the writer borrows the whole of `io`.
+        let mut taken = [None; 4];
+        for (slot, event) in taken.iter_mut().zip(block) {
+            *slot = Some((event.offset, *event.value));
+        }
+        let mut out = io.event_output(self.out);
+        for (offset, event) in taken.into_iter().flatten() {
+            if self.allocates {
+                std::hint::black_box(Box::new(event));
+            }
+            let _ = out.push_at(offset, event);
+        }
+    }
+}
+
+fn thru(allocates: bool) -> Instance<f64> {
+    Instance::new(Thru { allocates }).with_events(0, [timed(5, note_on())])
+}
+
+#[test]
+fn a_node_that_gives_events_without_allocating_passes() {
+    process_does_not_allocate(|| thru(false), EVENTS_ONLY, RenderConfig::default());
+}
+
+#[test]
+fn a_node_that_allocates_for_an_event_it_gives_aborts_the_check() {
+    aborts(
+        "a_node_that_allocates_for_an_event_it_gives_aborts_the_check",
+        || process_does_not_allocate(|| thru(true), EVENTS_ONLY, RenderConfig::default()),
     );
 }

@@ -1,20 +1,24 @@
-//! The checks every node passes, for the plain inlet and the following inlet at both widths.
+//! The checks every node passes, for the plain inlet, the following inlet and the event inlet at
+//! both widths.
 //!
 //! An inlet has no input, so the checks that feed one do not apply. The ring is filled with a
 //! sine before each script, enough for the longest script. The following inlet's ratio follows the
 //! ring's fill once per block, so its output depends on where the blocks are cut: it is not
-//! given `output_does_not_depend_on_the_cut`, and the plain inlet is.
+//! given `output_does_not_depend_on_the_cut`, and the plain inlet is. The event inlet's ring is
+//! filled with events at frames of the graph, which its checks of events read.
 
 use crate::support::{RATE, config};
 use tutti_buffers::{ChannelMap, Float, Interleaved};
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, f32_agrees_with_f64, non_finite_input_does_not_latch,
+    Instance, Shape, Source, Step, events_stay_within_the_declared_rate, f32_agrees_with_f64,
+    first_call_equals_silence_before, idle_is_honest, non_finite_input_does_not_latch,
     output_does_not_depend_on_the_cut, process_does_not_allocate, render_honouring_idle,
     writes_every_output_sample,
 };
-use tutti_nodes_inlet::{FollowingInlet, Inlet, Resamplable};
-use tutti_units::Samples;
+use tutti_nodes_inlet::{EventInlet, FollowingInlet, Inlet, Resamplable};
+use tutti_ump::Ump;
+use tutti_units::{Frame, Samples};
 
 const SHAPE: Shape = Shape {
     signals: 0,
@@ -108,6 +112,53 @@ fn the_following_inlet_plays_the_same_stream_at_both_widths() {
         SHAPE,
         config(512),
         1e-5,
+    );
+}
+
+/// An event inlet of a ring of 64 events holding a note every 37 frames from `from`, 16 of them,
+/// each with its own note number: they end before frame `from + 600`.
+fn filled_events<F: Float>(from: u64) -> Instance<F> {
+    let (node, mut writer) = EventInlet::new(64);
+    for n in 0..16 {
+        let note = Ump::from_words(&[0x2090_0040 | (n << 8)]).unwrap();
+        writer
+            .push(Frame::new(from + 3 + 37 * u64::from(n)), note)
+            .unwrap();
+    }
+    Instance::new(node)
+}
+
+fn every_event_check<F: Float>() {
+    let config: RenderConfig = config(512);
+    writes_every_output_sample(|| filled_events::<F>(0), SHAPE, config);
+    output_does_not_depend_on_the_cut(|| filled_events::<F>(0), SHAPE, config);
+    // The frames of the ring are the graph's, so both runs of the check play the events from 1003.
+    first_call_equals_silence_before(|| filled_events::<F>(1003), SHAPE, config, 1003);
+    events_stay_within_the_declared_rate(|| filled_events::<F>(0), SHAPE, config);
+    process_does_not_allocate(|| filled_events::<F>(0), SHAPE, config);
+    let script = vec![Step::new(64, Source::Silence, Source::Silence); 20];
+    let idle = idle_is_honest(|| filled_events::<F>(0), SHAPE, config, &script);
+    assert_eq!(idle.skipped, 0);
+}
+
+#[test]
+fn the_event_inlet_passes_the_checks_at_f32() {
+    every_event_check::<f32>();
+}
+
+#[test]
+fn the_event_inlet_passes_the_checks_at_f64() {
+    every_event_check::<f64>();
+}
+
+#[test]
+fn the_event_inlet_gives_the_same_events_at_both_widths() {
+    f32_agrees_with_f64(
+        || filled_events::<f32>(0),
+        || filled_events::<f64>(0),
+        SHAPE,
+        config(512),
+        0.0,
     );
 }
 

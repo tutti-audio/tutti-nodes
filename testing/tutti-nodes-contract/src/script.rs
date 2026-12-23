@@ -3,7 +3,7 @@
 use std::fmt;
 use tutti_buffers::{Float, PlanesMut};
 use tutti_events::Timed;
-use tutti_graph_node::{AudioInput, AudioOutput, Declaration, EventInput, Node};
+use tutti_graph_node::{AudioInput, AudioOutput, Declaration, EventInput, EventOutput, Node};
 use tutti_ump::Ump;
 use tutti_units::Samples;
 
@@ -307,6 +307,7 @@ pub(crate) struct Wiring {
     pub(crate) controls: Vec<AudioInput>,
     pub(crate) outputs: Vec<AudioOutput>,
     pub(crate) events: Vec<EventInput>,
+    pub(crate) event_outputs: Vec<EventOutput>,
 }
 
 impl Wiring {
@@ -314,10 +315,8 @@ impl Wiring {
     /// do not drive.
     pub(crate) fn from_declaration(declaration: &Declaration, shape: Shape) -> Self {
         assert!(
-            declaration.audio_in_places().is_empty()
-                && declaration.event_outputs().is_empty()
-                && declaration.event_in_places().is_empty(),
-            "the contract drives audio inputs, audio outputs and event inputs only",
+            declaration.audio_in_places().is_empty() && declaration.event_in_places().is_empty(),
+            "the contract drives no in-place port",
         );
         let inputs: Vec<_> = declaration.audio_inputs().iter().collect();
         assert_eq!(
@@ -354,6 +353,11 @@ impl Wiring {
                 .collect(),
             events: declaration
                 .event_inputs()
+                .iter()
+                .map(|(port, _)| port)
+                .collect(),
+            event_outputs: declaration
+                .event_outputs()
                 .iter()
                 .map(|(port, _)| port)
                 .collect(),

@@ -6,13 +6,19 @@
 //! an input of exact zeros is marked silent with `silence_audio_input` where a check presents it as
 //! the renderer does an unwired one, and a node is skipped while idle with `honour_idle`.
 //!
-//! A node under test has audio inputs, audio outputs and event inputs: no in-place port and no event
-//! output. Its audio inputs are `signals` ports of any width followed by `controls` mono control
+//! A node under test has audio inputs, audio outputs, event inputs and event outputs, and no in-place
+//! port. Its audio inputs are `signals` ports of any width followed by `controls` mono control
 //! inputs. The events of its event inputs are part of the [`Instance`]
 //! ([`with_events`](Instance::with_events)), at frames of the script, and every check gives them to
 //! the node as the renderer does: each call gets the events that fall inside it, and a call with an
 //! event is never skipped. A check whose verdict rests on the events refuses a case that gives an
 //! event input none.
+//!
+//! A check that compares outputs compares the events of the event outputs with them, exactly: the
+//! same packets, word for word, at the same frames, port by port in the order the node gave them.
+//! The `bound` a check takes is for samples; no event may differ. The checks that compare a
+//! node's events, and [`process_does_not_allocate`], refuse a case in which an event output gives
+//! none. The checks of written samples, of non-finite input and of latency read audio alone.
 //!
 //! | Check | Rule |
 //! |---|---|
@@ -29,6 +35,7 @@
 //! | [`first_call_equals_silence_before`] | a node first called mid-stream plays as one called from frame 0 through silence |
 //! | [`f32_agrees_with_f64`] | the two widths play the same stream to within a stated bound |
 //! | [`process_does_not_allocate`] | `process` allocates and frees nothing |
+//! | [`events_stay_within_the_declared_rate`] | no event output goes past its declared rate, and no event is refused |
 //!
 //! The figures the test binaries of the node crates share are here too ([`script()`], [`played`], [`assert_near`],
 //! [`amplitude`], [`tone`], [`through_runner`] and the rest of the measuring helpers).
@@ -43,9 +50,10 @@ pub mod midi;
 mod script;
 
 pub use check::{
-    CellWrite, IdleSummary, Rendered, SkipWrite, event_while_skipped_is_heard, every_cell_wakes,
-    f32_agrees_with_f64, first_call_equals_silence_before, idle_is_honest,
-    impulse_arrives_at_latency, impulse_is_centred_on_latency, non_finite_input_does_not_latch,
+    CellWrite, IdleSummary, Rendered, SkipWrite, event_while_skipped_is_heard,
+    events_stay_within_the_declared_rate, every_cell_wakes, f32_agrees_with_f64,
+    first_call_equals_silence_before, idle_is_honest, impulse_arrives_at_latency,
+    impulse_is_centred_on_latency, non_finite_input_does_not_latch,
     output_does_not_depend_on_the_cut, process_does_not_allocate, render, render_honouring_idle,
     silent_control_equals_cell, write_while_skipped_gives, write_while_skipped_is_heard,
     writes_every_output_sample,

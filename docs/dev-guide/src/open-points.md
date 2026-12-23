@@ -124,8 +124,12 @@ a node; each is a change to the crate named.
   to 13.5% of `d`, so a producer more than 880 ppm off leaves the loop's model; one past 1000 ppm pins the ratio.
 - **The following inlet's output depends on where the blocks are cut.** The ratio follows the fill once per block, so it is
   not given `output_does_not_depend_on_the_cut`.
-- **The contract drives no event output.** It gives events to a node's event inputs and reads audio only, so the event
-  inlet, which writes events, is tested through the node rig directly.
+- **The contract drives no in-place port.** A node with an in-place audio or event port is refused by every check.
+- **The contract reads no latency of an event.** `impulse_arrives_at_latency` and `impulse_is_centred_on_latency` read
+  audio alone, so a node that declares latency and gives events has its latency pinned by its own tests.
+- **The renderer's debug check of an idle report reads audio alone.** `NodeMetrics::idle_breaches` counts a node that
+  reported idle and then wrote sound into an audio output, not one that then gave an event (tutti-graph's to add). The
+  contract reads the events itself (N86).
 - **The chaos runners take their parameters once and expose no start that is always inside.** `Iterated` and `Integrated` keep the
   map or the flow they were built with and have no `retarget`, so a chaos node has no control but its amplitude, and the app
   chooses the system when it builds the node. Their `new` returns `None` for a start outside the bound, and the bound of

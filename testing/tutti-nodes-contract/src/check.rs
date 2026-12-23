@@ -6,7 +6,9 @@ use std::fmt;
 use tutti_buffers::Float;
 use tutti_events::Timed;
 use tutti_graph_node::testing::NodeRig;
-use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig};
+use tutti_graph_node::{
+    Alignment, Arrival, EventSink, EventSource, OutputFrame, PortIndex, Rate, RenderConfig,
+};
 use tutti_ump::Ump;
 use tutti_units::{Frame, Samples};
 
@@ -45,8 +47,8 @@ impl Pass {
 const BOTH: [Pass; 2] = [Pass::UNFLAGGED, Pass::FLAGGED];
 
 /// The rig over the node of `instance`, and the script played through it; `after` sees the rig after
-/// each block, with the index of the block and its first frame. Returns the events each event input
-/// was given.
+/// each block, with the index of the block and its first frame. Returns what the node was given and
+/// how many event outputs it has.
 fn through_rig<F: Float>(
     mut instance: Instance<F>,
     config: RenderConfig,
@@ -55,7 +57,7 @@ fn through_rig<F: Float>(
     pass: Pass,
     first_frame: u64,
     mut after: impl FnMut(usize, u64, &NodeRig<F>, &Wiring),
-) -> Vec<usize> {
+) -> Driven {
     let mut rig = NodeRig::<F>::prepare(&mut instance.node, config)
         .expect("the node prepares for the config");
     rig.honour_idle(pass.honour_idle);
@@ -127,7 +129,18 @@ fn through_rig<F: Float>(
         }
         frame0 = end;
     }
-    delivered
+    Driven {
+        delivered,
+        event_outputs: wiring.event_outputs.len(),
+    }
+}
+
+/// What [`through_rig`] drove.
+struct Driven {
+    /// The events each event input was given.
+    delivered: Vec<usize>,
+    /// The event outputs of the node.
+    event_outputs: usize,
 }
 
 /// Panics unless every event input was given an event: a check of a node with event inputs whose
@@ -158,46 +171,135 @@ fn plane_bits<F: Float>(rig: &NodeRig<F>, wiring: &Wiring) -> Vec<Vec<u64>> {
         .collect()
 }
 
-/// The bits of every output sample of the last block of `rig`, the planes of the outputs one after
-/// the other.
-fn output_bits<F: Float>(rig: &NodeRig<F>, wiring: &Wiring) -> Vec<u64> {
-    plane_bits(rig, wiring).concat()
+/// One event an event output gave: the position of the port among the event outputs, the graph
+/// frame and the packet. Two are equal when all three are, the packet word for word.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Emitted {
+    port: usize,
+    frame: u64,
+    event: Ump,
 }
 
-/// The output of every block of `script` as `output_bits` reads it, the blocks skipped and the
-/// events each event input was given.
+impl fmt::Debug for Emitted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{:08x?} at frame {} of event output {}",
+            self.event.words(),
+            self.frame,
+            self.port
+        )
+    }
+}
+
+/// What a node gave in one block.
+struct Given {
+    /// The bits of every output sample, the planes of the audio outputs one after the other.
+    audio: Vec<u64>,
+    /// The events of the event outputs, port by port, each port's in the order it gave them.
+    events: Vec<Emitted>,
+}
+
+/// The events of the last block of `rig`, which started at graph frame `start`. A block the rig
+/// skipped holds none.
+fn emitted<F: Float>(rig: &NodeRig<F>, wiring: &Wiring, start: u64) -> Vec<Emitted> {
+    // Every offset is inside the call, which is no longer than the largest block.
+    let frames = rig.config().max_block().samples();
+    wiring
+        .event_outputs
+        .iter()
+        .enumerate()
+        .flat_map(|(port, &output)| {
+            rig.event_output(output)
+                .events(frames)
+                .iter()
+                .map(move |event| Emitted {
+                    port,
+                    frame: start + event.offset.get() as u64,
+                    event: *event.value,
+                })
+        })
+        .collect()
+}
+
+/// What the last block of `rig`, which started at graph frame `start`, holds.
+fn given<F: Float>(rig: &NodeRig<F>, wiring: &Wiring, start: u64) -> Given {
+    Given {
+        audio: plane_bits(rig, wiring).concat(),
+        events: emitted(rig, wiring, start),
+    }
+}
+
+/// The events of `blocks` as one stream, port by port, each port's in the order it gave them.
+fn event_stream(blocks: &[Given]) -> Vec<Emitted> {
+    let mut stream: Vec<Emitted> = blocks.iter().flat_map(|b| b.events.clone()).collect();
+    // A stable sort, so the order of a port's events is the order it gave them.
+    stream.sort_by_key(|event| event.port);
+    stream
+}
+
+/// Panics unless each of the `ports` event outputs is among `events`: a check of an event output
+/// that gives nothing compares nothing of it.
+fn assert_outputs_emit<'a>(events: impl IntoIterator<Item = &'a Emitted>, ports: usize) {
+    let mut seen = vec![false; ports];
+    for event in events {
+        seen[event.port] = true;
+    }
+    if let Some(port) = seen.iter().position(|&seen| !seen) {
+        panic!("event output {port} gives no event in the frames the check plays");
+    }
+}
+
+/// The output of every block of `script`, the blocks skipped and what the rig drove.
 fn bits_of<F: Float>(
     instance: Instance<F>,
     config: RenderConfig,
     shape: Shape,
     script: &[Step],
     pass: Pass,
-) -> (Vec<Vec<u64>>, usize, Vec<usize>) {
+) -> (Vec<Given>, usize, Driven) {
     let (mut blocks, mut skipped) = (Vec::new(), 0);
-    let delivered = through_rig(
+    let driven = through_rig(
         instance,
         config,
         shape,
         script,
         pass,
         0,
-        |_, _, rig, wiring| {
+        |_, start, rig, wiring| {
             skipped += usize::from(rig.is_skipped());
-            blocks.push(output_bits(rig, wiring));
+            blocks.push(given(rig, wiring, start));
         },
     );
-    (blocks, skipped, delivered)
+    (blocks, skipped, driven)
 }
 
-/// Panics at the first block and sample where `a` and `b` differ, with `what` naming the pair.
-fn assert_same_bits(a: &[Vec<u64>], b: &[Vec<u64>], what: impl Fn(f64, f64) -> String) {
+/// Panics at the first event where `a` and `b` differ, with `what` naming the pair.
+fn assert_same_events(a: &[Emitted], b: &[Emitted], what: &str) {
+    let at = (0..a.len().max(b.len())).find(|&at| a.get(at) != b.get(at));
+    if let Some(at) = at {
+        let say = |event: Option<&Emitted>| {
+            event.map_or_else(|| "no event".to_owned(), |event| format!("{event:?}"))
+        };
+        panic!(
+            "{what}: event {at} differs: {} against {}",
+            say(a.get(at)),
+            say(b.get(at))
+        );
+    }
+}
+
+/// Panics at the first block where `a` and `b` differ, in a sample or in an event, with `what`
+/// naming a pair of samples and `events` the pair of streams.
+fn assert_same_bits(a: &[Given], b: &[Given], what: impl Fn(f64, f64) -> String, events: &str) {
     for (block, (a, b)) in a.iter().zip(b).enumerate() {
-        if let Some(at) = a.iter().zip(b).position(|(x, y)| x != y) {
+        if let Some(at) = a.audio.iter().zip(&b.audio).position(|(x, y)| x != y) {
             panic!(
                 "block {block}, output sample {at}: {}",
-                what(f64::from_bits(a[at]), f64::from_bits(b[at])),
+                what(f64::from_bits(a.audio[at]), f64::from_bits(b.audio[at])),
             );
         }
+        assert_same_events(&a.events, &b.events, &format!("block {block}: {events}"));
     }
 }
 
@@ -223,7 +325,7 @@ pub fn writes_every_output_sample<F: Float>(
     for control in [Source::Silence, Source::Noise(0.25)] {
         let script = standard_script(max_block(config), control);
         for pass in BOTH {
-            let delivered = through_rig(
+            let driven = through_rig(
                 make(),
                 config,
                 shape,
@@ -239,7 +341,7 @@ pub fn writes_every_output_sample<F: Float>(
                     );
                 },
             );
-            assert_events_reach(&delivered);
+            assert_events_reach(&driven.delivered);
         }
     }
 }
@@ -545,10 +647,10 @@ impl SkipWrite {
 }
 
 /// The largest difference of two streams of blocks, with the block and the sample it is at.
-fn furthest(a: &[Vec<u64>], b: &[Vec<u64>]) -> (f64, usize, usize) {
+fn furthest(a: &[Given], b: &[Given]) -> (f64, usize, usize) {
     let mut worst = (0.0, 0, 0);
     for (block, (a, b)) in a.iter().zip(b).enumerate() {
-        for (at, (&a, &b)) in a.iter().zip(b).enumerate() {
+        for (at, (&a, &b)) in a.audio.iter().zip(&b.audio).enumerate() {
             let apart = (f64::from_bits(a) - f64::from_bits(b)).abs();
             // A NaN is as far apart as can be.
             let apart = if apart.is_nan() { f64::INFINITY } else { apart };
@@ -561,11 +663,11 @@ fn furthest(a: &[Vec<u64>], b: &[Vec<u64>]) -> (f64, usize, usize) {
 }
 
 /// Panics unless what was written (`cause`) changes the sound by more than ten times `bound` (and a
-/// millionth): a write that is not heard at all cannot be seen to be dropped.
-fn assert_heard(written: &[Vec<u64>], unwritten: &[Vec<u64>], bound: f64, cause: &str) {
+/// millionth) or changes an event: a write that is not heard at all cannot be seen to be dropped.
+fn assert_heard(written: &[Given], unwritten: &[Given], bound: f64, cause: &str) {
     let (apart, ..) = furthest(written, unwritten);
     assert!(
-        apart > (10.0 * bound).max(1e-6),
+        apart > (10.0 * bound).max(1e-6) || event_stream(written) != event_stream(unwritten),
         "the {cause} changes the sound that follows it by {apart:e} at most: the check would compare nothing"
     );
 }
@@ -592,7 +694,7 @@ fn woken_from<F: Float>(
     script: SkipWrite,
     write: usize,
     what: &str,
-) -> (Vec<Vec<u64>>, Vec<bool>) {
+) -> (Vec<Given>, Vec<bool>) {
     let (mut heard, mut skipped) = (Vec::new(), Vec::new());
     through_rig(
         instance,
@@ -601,7 +703,7 @@ fn woken_from<F: Float>(
         &script.steps(),
         Pass::HONOURING,
         0,
-        |block, _, rig, wiring| {
+        |block, start, rig, wiring| {
             if block + 1 == write {
                 assert!(
                     rig.is_skipped(),
@@ -615,7 +717,7 @@ fn woken_from<F: Float>(
                 );
             }
             if block >= write {
-                heard.push(output_bits(rig, wiring));
+                heard.push(given(rig, wiring, start));
                 skipped.push(rig.is_skipped());
             }
         },
@@ -630,7 +732,7 @@ fn called_from<F: Float>(
     shape: Shape,
     script: SkipWrite,
     from: usize,
-) -> Vec<Vec<u64>> {
+) -> Vec<Given> {
     let mut blocks = bits_of(
         instance,
         config,
@@ -643,15 +745,24 @@ fn called_from<F: Float>(
 }
 
 /// Panics where `heard`, the output from the block of the write or event (`cause`) on, is further
-/// than `bound` from `want`.
-fn assert_as_called(heard: &[Vec<u64>], want: &[Vec<u64>], bound: f64, what: &str, cause: &str) {
+/// than `bound` from `want`, or gives another event.
+fn assert_as_called(heard: &[Given], want: &[Given], bound: f64, what: &str, cause: &str) {
     let (apart, block, sample) = furthest(heard, want);
     assert!(
         apart <= bound,
         "{what}: block {block} from the {cause}, output sample {sample}: skipped until the {cause} the node gives {:e}, called all along {:e}",
-        f64::from_bits(heard[block][sample]),
-        f64::from_bits(want[block][sample]),
+        f64::from_bits(heard[block].audio[sample]),
+        f64::from_bits(want[block].audio[sample]),
     );
+    for (block, (heard, want)) in heard.iter().zip(want).enumerate() {
+        assert_same_events(
+            &heard.events,
+            &want.events,
+            &format!(
+                "{what}: block {block} from the {cause}, skipped until the {cause} against called all along"
+            ),
+        );
+    }
 }
 
 /// The block `lead` blocks before the sound of `script`.
@@ -846,18 +957,32 @@ pub fn write_while_skipped_gives<F: Float, W: FnOnce() + 'static>(
     mut figure: impl FnMut(u64, usize, u64) -> f64,
     bound: f64,
 ) {
-    let mut wanted = |heard: &[Vec<u64>], write: usize| -> Vec<Vec<u64>> {
+    let mut instance = make().0;
+    let outputs = NodeRig::<F>::prepare(&mut instance.node, config)
+        .expect("the node prepares")
+        .declaration()
+        .event_outputs()
+        .len();
+    assert_eq!(
+        outputs, 0,
+        "the figure states audio only: a node with event outputs is checked by write_while_skipped_is_heard",
+    );
+    let mut wanted = |heard: &[Given], write: usize| -> Vec<Given> {
         let at = (write * script.block) as u64;
         heard
             .iter()
             .enumerate()
-            .map(|(block, samples)| {
+            .map(|(block, given)| {
                 let first = ((script.resume_block() + block) * script.block) as u64;
-                (0..samples.len())
-                    .map(|i| {
-                        figure(at, i / script.block, first + (i % script.block) as u64).to_bits()
-                    })
-                    .collect()
+                Given {
+                    audio: (0..given.audio.len())
+                        .map(|i| {
+                            figure(at, i / script.block, first + (i % script.block) as u64)
+                                .to_bits()
+                        })
+                        .collect(),
+                    events: Vec::new(),
+                }
             })
             .collect()
     };
@@ -881,8 +1006,8 @@ pub fn write_while_skipped_gives<F: Float, W: FnOnce() + 'static>(
         assert!(
             apart <= bound,
             "block {block} after the silence, output sample {sample}: the node gives {:e}, the figure is {:e}",
-            f64::from_bits(heard[block][sample]),
-            f64::from_bits(want[block][sample]),
+            f64::from_bits(heard[block].audio[sample]),
+            f64::from_bits(want[block].audio[sample]),
         );
     }
 }
@@ -920,10 +1045,27 @@ pub fn event_while_skipped_is_heard<F: Float>(
             let (heard, _) = woken_from(with_event(), config, shape, script, block, &what);
             let called = called_from(with_event(), config, shape, script, block);
             let without = called_from(make(), config, shape, script, block);
+            let before = |block: &Given| -> Vec<Emitted> {
+                let at = at.get() as u64;
+                block
+                    .events
+                    .iter()
+                    .filter(|event| event.frame < at)
+                    .copied()
+                    .collect()
+            };
+            assert_same_events(
+                &before(&called[0]),
+                &before(&without[0]),
+                &format!(
+                    "{what}: the node acts before the event's frame, with the event against without it"
+                ),
+            );
             // The planes of a block follow one another, each `script.block` long.
             let early = called[0]
+                .audio
                 .iter()
-                .zip(&without[0])
+                .zip(&without[0].audio)
                 .enumerate()
                 .find(|&(sample, (a, b))| sample % script.block < offset && a != b);
             if let Some((sample, (&a, &b))) = early {
@@ -981,12 +1123,16 @@ pub fn idle_is_honest<F: Float>(
     config: RenderConfig,
     script: &[Step],
 ) -> IdleSummary {
-    let (honoured, skipped, delivered) = bits_of(make(), config, shape, script, Pass::HONOURING);
-    assert_events_reach(&delivered);
+    let (honoured, skipped, driven) = bits_of(make(), config, shape, script, Pass::HONOURING);
+    assert_events_reach(&driven.delivered);
     let (ignored, ..) = bits_of(make(), config, shape, script, Pass::FLAGGED);
-    assert_same_bits(&honoured, &ignored, |a, b| {
-        format!("honouring the idle reports gives {a:e} where dropping them gives {b:e}")
-    });
+    assert_same_bits(
+        &honoured,
+        &ignored,
+        |a, b| format!("honouring the idle reports gives {a:e} where dropping them gives {b:e}"),
+        "honouring the idle reports against dropping them",
+    );
+    assert_outputs_emit(&event_stream(&ignored), driven.event_outputs);
     assert_reports_follow_the_ring_out(make(), config, shape, script);
     IdleSummary {
         blocks: script.len(),
@@ -1062,6 +1208,13 @@ fn assert_reports_follow_the_ring_out<F: Float>(
                     }
                 }
             }
+            if reported
+                && is_silent_step(&script[block], shape)
+                && !Instance::<F>::has_events_in(&events, from, to)
+                && let Some(event) = emitted(rig, wiring, frame0).first()
+            {
+                panic!("{event:?} comes after the node reported idle");
+            }
             if rig.has_reported_idle() {
                 for (at, plane) in planes.iter().enumerate() {
                     if let Some(&y) = plane.last().filter(|y| y.abs() > bound) {
@@ -1096,11 +1249,19 @@ pub fn silent_control_equals_cell<F: Float>(
 ) {
     assert!(shape.controls > 0, "the node has no control input");
     let script = standard_script(max_block(config), Source::Silence);
-    let (marked, ..) = bits_of(make(), config, shape, &script, Pass::FLAGGED);
+    let (marked, _, driven) = bits_of(make(), config, shape, &script, Pass::FLAGGED);
     let (unmarked, ..) = bits_of(make(), config, shape, &script, Pass::UNFLAGGED);
-    assert_same_bits(&marked, &unmarked, |a, b| {
-        format!("a silent control input gives {a:e}, the same zeros not marked silent give {b:e}")
-    });
+    assert_same_bits(
+        &marked,
+        &unmarked,
+        |a, b| {
+            format!(
+                "a silent control input gives {a:e}, the same zeros not marked silent give {b:e}"
+            )
+        },
+        "a silent control input against the same zeros not marked silent",
+    );
+    assert_outputs_emit(&event_stream(&marked), driven.event_outputs);
 }
 
 /// The same stream gives the same output however it is cut into blocks.
@@ -1137,14 +1298,19 @@ pub fn output_does_not_depend_on_the_cut<F: Float>(
                 instance.tweak = Box::new(|_| {});
                 // The output samples of every plane, in frame order, planes one after the other.
                 let mut planes: Vec<Vec<u64>> = Vec::new();
-                let delivered = through_rig(
+                let mut blocks = Vec::new();
+                let driven = through_rig(
                     instance,
                     config,
                     shape,
                     &script,
                     pass,
                     0,
-                    |_, _, rig, wiring| {
+                    |_, start, rig, wiring| {
+                        blocks.push(Given {
+                            audio: Vec::new(),
+                            events: emitted(rig, wiring, start),
+                        });
                         for (at, block) in plane_bits(rig, wiring).into_iter().enumerate() {
                             if planes.len() <= at {
                                 planes.push(Vec::new());
@@ -1153,12 +1319,22 @@ pub fn output_does_not_depend_on_the_cut<F: Float>(
                         }
                     },
                 );
-                assert_events_reach(&delivered);
-                planes.concat()
+                assert_events_reach(&driven.delivered);
+                let events = event_stream(&blocks);
+                assert_outputs_emit(&events, driven.event_outputs);
+                (planes.concat(), events)
             };
-            let whole = stream(longest);
+            let (whole, whole_events) = stream(longest);
             for cut in cuts {
-                let cut_stream = stream(cut);
+                let (cut_stream, cut_events) = stream(cut);
+                assert_same_events(
+                    &cut_events,
+                    &whole_events,
+                    &format!(
+                        "control {control:?}, marked {}: cut into blocks of {cut} frames against blocks of {longest}",
+                        pass.flag_silent
+                    ),
+                );
                 if let Some(at) = whole.iter().zip(&cut_stream).position(|(a, b)| a != b) {
                     panic!(
                         "control {control:?}, marked {}: cut into blocks of {cut} frames the output differs from blocks of {longest} at position {at}: {:e} against {:e}",
@@ -1220,29 +1396,39 @@ pub fn first_call_equals_silence_before<F: Float>(
             instance.tweak = Box::new(|_| {});
             instance.drop_events_before(first);
             let mut blocks = Vec::new();
-            let delivered = through_rig(
+            let driven = through_rig(
                 instance,
                 config,
                 shape,
                 script,
                 Pass::FLAGGED,
                 first_frame,
-                |_, _, rig, wiring| blocks.push(output_bits(rig, wiring)),
+                |_, start, rig, wiring| blocks.push(given(rig, wiring, start)),
             );
-            (blocks, delivered)
+            (blocks, driven)
         };
-        let driven = bits(&from_0, 0).0.split_off(before);
-        let (added, delivered) = bits(&read, first);
-        assert_events_reach(&delivered);
+        let called_before = bits(&from_0, 0).0.split_off(before);
+        let (added, driven) = bits(&read, first);
+        assert_events_reach(&driven.delivered);
         assert!(
-            added.iter().flatten().any(|&y| f64::from_bits(y) != 0.0),
+            added.iter().any(|block| {
+                !block.events.is_empty() || block.audio.iter().any(|&y| f64::from_bits(y) != 0.0)
+            }),
             "control {control:?}: the node first called at frame {first} played nothing",
         );
-        assert_same_bits(&added, &driven, |a, b| {
-            format!(
-                "control {control:?}: first called at frame {first} the node gives {a:e}, driven from frame 0 it gives {b:e}"
-            )
-        });
+        assert_same_bits(
+            &added,
+            &called_before,
+            |a, b| {
+                format!(
+                    "control {control:?}: first called at frame {first} the node gives {a:e}, driven from frame 0 it gives {b:e}"
+                )
+            },
+            &format!(
+                "control {control:?}: first called at frame {first} against driven from frame 0"
+            ),
+        );
+        assert_outputs_emit(&event_stream(&added), driven.event_outputs);
     }
 }
 
@@ -1263,10 +1449,16 @@ pub fn f32_agrees_with_f64(
     bound: f64,
 ) {
     let script = standard_script(max_block(config), Source::Silence);
-    let (narrow, ..) = bits_of(narrow(), config, shape, &script, Pass::FLAGGED);
+    let (narrow, _, driven) = bits_of(narrow(), config, shape, &script, Pass::FLAGGED);
     let (wide, ..) = bits_of(wide(), config, shape, &script, Pass::FLAGGED);
+    assert_outputs_emit(&event_stream(&wide), driven.event_outputs);
     for (block, (a, b)) in narrow.iter().zip(&wide).enumerate() {
-        for (at, (&a, &b)) in a.iter().zip(b).enumerate() {
+        assert_same_events(
+            &a.events,
+            &b.events,
+            &format!("block {block}: f32 against f64"),
+        );
+        for (at, (&a, &b)) in a.audio.iter().zip(&b.audio).enumerate() {
             let (a, b) = (f64::from_bits(a), f64::from_bits(b));
             assert!(
                 (a - b).abs() <= bound,
@@ -1305,16 +1497,9 @@ pub fn process_does_not_allocate<F: Float>(
     for control in [Source::Silence, Source::Noise(0.25)] {
         let script = standard_script(max_block(config), control);
         for pass in BOTH {
-            let delivered = through_rig(
-                make(),
-                config,
-                shape,
-                &script,
-                guarded(pass),
-                0,
-                |_, _, _, _| {},
-            );
-            assert_events_reach(&delivered);
+            let (blocks, _, driven) = bits_of(make(), config, shape, &script, guarded(pass));
+            assert_events_reach(&driven.delivered);
+            assert_outputs_emit(&event_stream(&blocks), driven.event_outputs);
         }
     }
     through_rig(
@@ -1326,6 +1511,115 @@ pub fn process_does_not_allocate<F: Float>(
         0,
         |_, _, _, _| {},
     );
+}
+
+/// The frames [`events_stay_within_the_declared_rate`] plays.
+const FRAMES_OF_THE_RATE_CHECK: usize = 16_384;
+
+/// The most of `frames`, which are sorted, inside any stretch of `window` frames.
+fn densest(frames: &[u64], window: u64) -> u64 {
+    let mut first = 0;
+    let mut most = 0;
+    for (last, &frame) in frames.iter().enumerate() {
+        while frame - frames[first] >= window {
+            first += 1;
+        }
+        most = most.max((last - first + 1) as u64);
+    }
+    most
+}
+
+/// No event output goes past the rate the node declares for it, and none of its events is refused.
+///
+/// A rate is a count of events in any window of the largest block. The rig gives an event input
+/// the rate of one event a frame, so an output rate that follows the inputs is far above what a
+/// case sends, and a node that gives more events per event than it declares is refused nothing
+/// there. A graph is not so generous: the rate of an input is its source's. So each event output is
+/// read against the rate the graph would compute were every input's rate exactly what the case
+/// sends it: the most events the case's events have in one window. A rate that is fixed is its own
+/// figure, and a push past it is refused and counted by the rig, which fails the check too.
+///
+/// The events of the case are played over 16384 frames, in blocks of 1, 16 and the largest block,
+/// with noise on the signal inputs and the control inputs silent and with noise on them.
+///
+/// # Panics
+///
+/// When an event is refused, a window holds more events than the computed rate, the node has no
+/// event output, an event input or output carries no event, or the node panics.
+pub fn events_stay_within_the_declared_rate<F: Float>(
+    mut make: impl FnMut() -> Instance<F>,
+    shape: Shape,
+    config: RenderConfig,
+) {
+    let longest = max_block(config);
+    let window = longest as u64;
+    for cut in [1, 16.min(longest), longest] {
+        for control in [Source::Silence, Source::Noise(0.25)] {
+            let step = |frames| Step::new(frames, Source::Noise(0.5), control);
+            let mut script = vec![step(cut); FRAMES_OF_THE_RATE_CHECK / cut];
+            if !FRAMES_OF_THE_RATE_CHECK.is_multiple_of(cut) {
+                script.push(step(FRAMES_OF_THE_RATE_CHECK % cut));
+            }
+            let mut instance = make();
+            let declared = NodeRig::<F>::prepare(&mut instance.node, config)
+                .expect("the node prepares for the config")
+                .declaration()
+                .clone();
+            assert!(
+                !declared.event_outputs().is_empty(),
+                "the node has no event output"
+            );
+            let sent: Vec<u64> = (0..declared.event_inputs().len())
+                .map(|port| {
+                    let frames: Vec<u64> = instance
+                        .events_in(port, 0, FRAMES_OF_THE_RATE_CHECK as u64)
+                        .map(|event| event.offset.get() as u64)
+                        .collect();
+                    densest(&frames, window)
+                })
+                .collect();
+            let mut blocks = Vec::new();
+            // A node of its own: the one above is prepared.
+            let driven = through_rig(
+                make(),
+                config,
+                shape,
+                &script,
+                Pass::FLAGGED,
+                0,
+                |block, start, rig, wiring| {
+                    assert_eq!(
+                        rig.refused_events(),
+                        0,
+                        "block {block} of blocks of {cut} frames: an event was refused past the declared rate",
+                    );
+                    blocks.push(given(rig, wiring, start));
+                },
+            );
+            assert_events_reach(&driven.delivered);
+            let events = event_stream(&blocks);
+            assert_outputs_emit(&events, driven.event_outputs);
+            for (position, (port, _)) in declared.event_outputs().iter().enumerate() {
+                let rate = declared
+                    .event_rate(EventSource::Output(port), |sink| match sink {
+                        EventSink::Input(input) => Rate::new(sent[input.position()]),
+                        _ => Rate::ZERO,
+                    })
+                    .expect("the port is the declaration's");
+                let frames: Vec<u64> = events
+                    .iter()
+                    .filter(|event| event.port == position)
+                    .map(|event| event.frame)
+                    .collect();
+                let most = densest(&frames, window);
+                assert!(
+                    most <= rate.get(),
+                    "event output {position} gives {most} events in {window} frames, its declared rate is {} where its inputs have the rate of the events they are sent",
+                    rate.get(),
+                );
+            }
+        }
+    }
 }
 
 /// Sound, a long silence (the control inputs silent too), sound again.
@@ -1359,7 +1653,8 @@ pub fn render<F: Float>(
         0,
         |_, _, rig, wiring| {
             blocks.push(
-                output_bits(rig, wiring)
+                plane_bits(rig, wiring)
+                    .concat()
                     .into_iter()
                     .map(f64::from_bits)
                     .collect(),
@@ -1411,7 +1706,8 @@ pub fn render_honouring_idle<F: Float>(
         0,
         |_, _, rig, wiring| {
             seen.blocks.push(
-                output_bits(rig, wiring)
+                plane_bits(rig, wiring)
+                    .concat()
                     .into_iter()
                     .map(f64::from_bits)
                     .collect(),

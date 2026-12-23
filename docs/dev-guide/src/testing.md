@@ -21,8 +21,17 @@ chapter gives the rules a test follows and the commands that run each kind.
 
 `tutti-nodes-contract` holds the checks that every node passes. Each takes `make`, a closure that builds a fresh
 `Instance` of the node, the `Shape` of its audio inputs (how many are signals and how many are control inputs) and a
-`RenderConfig`; it panics with a message that names the rule. A node under test has audio inputs, audio outputs and event
-inputs; the contract drives no event output and no in-place port.
+`RenderConfig`; it panics with a message that names the rule. A node under test has audio inputs, audio outputs, event
+inputs and event outputs; the contract drives no in-place port.
+
+The checks that compare outputs compare the events of the event outputs with them, exactly: the same packets, word for
+word, at the same frames, port by port in the order the node gave them. A `bound` is for samples; no event may differ.
+This covers `idle_is_honest` (which also refuses an event that comes after a report while every input stays quiet),
+`write_while_skipped_is_heard`, `every_cell_wakes`, `event_while_skipped_is_heard`, `silent_control_equals_cell`,
+`output_does_not_depend_on_the_cut`, `first_call_equals_silence_before` and `f32_agrees_with_f64`. These,
+`process_does_not_allocate` and `events_stay_within_the_declared_rate` refuse a case in which an event output gives no
+event. `write_while_skipped_gives` states a figure of samples and refuses a node with an event output. The checks of
+written samples, of non-finite input and of latency read audio alone.
 
 | Check | Rule | Reference |
 |---|---|---|
@@ -39,6 +48,7 @@ inputs; the contract drives no event output and no in-place port.
 | `output_does_not_depend_on_the_cut` | The same stream cut into blocks of 1, 7, 16, 17, 64 frames and the longest gives the same bits, with the control inputs silent (marked and not) and with noise on them. The cells do not move. | N15 |
 | `first_call_equals_silence_before` | A node first called at graph frame N gives the bits of the same node called from frame 0 with silence on every input up to N, over 16384 frames with the control inputs silent and with noise on them. The nodes that sweep or count frames, and the spatial nodes that have cells, run it at N = 3 and N = 1003; a generator, whose phase or stream starts when it is added, does not and its tests say so. | N35 |
 | `f32_agrees_with_f64` | The `f32` and the `f64` node play the same stream within a bound the node states. | N13 |
+| `events_stay_within_the_declared_rate` | Over 16384 frames in blocks of 1, 16 and the largest, no push is refused, and no event output holds more events in any window of the largest block than the rate the graph would compute for it were each input's rate the most events the case sends it in one window. The rig alone gives an input the rate of one event a frame, so a node that gives more events per event than it declares would be refused nothing there. | N86 |
 | `process_does_not_allocate` | The script runs inside `assert_no_alloc`, once with the control inputs silent and once with noise on them, and then a script of sound, a long silence and sound again with the idle reports honoured. The test binary installs `assert_no_alloc::AllocDisabler`; with another global allocator the check passes whatever the node does. | N11 |
 
 Every check runs through `NodeRig` and nothing else: the contract has no driver of its own. `NodeRig` marks an input silent,
