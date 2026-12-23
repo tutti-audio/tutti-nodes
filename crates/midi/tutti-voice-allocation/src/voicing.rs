@@ -2615,46 +2615,57 @@ mod tests {
 
     /// Last-note priority with a stack of the keys that are down (this crate's rule; MIDI 1.0
     /// does not say): letting go the sounding key returns to the most recent
-    /// one that is down, a mono instrument restarting there.
+    /// one that is down, a mono instrument restarting there. The keys go down
+    /// in an order in which the most recent one is neither the first, the
+    /// highest nor the lowest.
     #[test]
     fn mono_returns_to_the_most_recent_key_that_is_down() {
         let mut s = Sim::new(MONO);
-        s.note_on(0, 60);
-        s.note_on(0, 64);
-        let back = s.note_off(0, 64);
-        assert_eq!(back.len(), 1, "{back:?}");
-        assert!(
-            matches!(back[0], VoiceCommand::Start { key: k, steal: Some(v), .. } if k == NoteNumber::new(60).unwrap() && v == voice_id(2)),
-            "{back:?}"
-        );
+        for key in [60, 72, 64, 67] {
+            s.note_on(0, key);
+        }
+        // Voice 4 sounds key 67. The return is to 64, then 72, then 60.
+        for (lifted, returned, voice) in [(67, 64, 4), (64, 72, 5), (72, 60, 6)] {
+            let back = s.note_off(0, lifted);
+            assert_eq!(back.len(), 1, "{back:?}");
+            assert!(
+                matches!(back[0], VoiceCommand::Start { key: k, steal: Some(v), .. } if k == NoteNumber::new(returned).unwrap() && v == voice_id(voice)),
+                "{back:?}"
+            );
+        }
         // 60 is the last one down: letting it go releases.
-        assert_eq!(s.note_off(0, 60), [release(3)]);
+        assert_eq!(s.note_off(0, 60), [release(7)]);
     }
 
-    /// Legato returns by moving the voice, with that key's own velocity.
+    /// Legato returns by moving the voice, with that key's own velocity, to the
+    /// most recent key that is down.
     #[test]
     fn legato_returns_without_an_attack() {
         let mut s = Sim::new(LEGATO);
-        s.send(
-            0,
-            ChannelVoice::NoteOn {
-                note: NoteNumber::new(60).unwrap(),
-                velocity: Velocity::new(0x3000),
-                attribute: Attribute::NoAttributeData,
-            },
-            &One,
-        );
-        s.note_on(0, 64);
-        assert_eq!(
-            s.note_off(0, 64),
-            [VoiceCommand::Retarget {
-                id: voice_id(1),
-                key: NoteNumber::new(60).unwrap(),
-                tune: Semitones::new(0.0),
-                velocity: Velocity::new(0x3000),
-                glide: None,
-            }]
-        );
+        let velocity = |key: u8| Velocity::new(u16::from(key) << 8);
+        for key in [60, 72, 64, 67] {
+            s.send(
+                0,
+                ChannelVoice::NoteOn {
+                    note: NoteNumber::new(key).unwrap(),
+                    velocity: velocity(key),
+                    attribute: Attribute::NoAttributeData,
+                },
+                &One,
+            );
+        }
+        for (lifted, returned) in [(67, 64), (64, 72), (72, 60)] {
+            assert_eq!(
+                s.note_off(0, lifted),
+                [VoiceCommand::Retarget {
+                    id: voice_id(1),
+                    key: NoteNumber::new(returned).unwrap(),
+                    tune: Semitones::new(0.0),
+                    velocity: velocity(returned),
+                    glide: None,
+                }]
+            );
+        }
         assert_eq!(s.note_off(0, 60), [release(1)]);
     }
 

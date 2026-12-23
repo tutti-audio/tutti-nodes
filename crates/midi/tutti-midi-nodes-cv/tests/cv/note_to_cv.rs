@@ -81,20 +81,32 @@ fn a_note_raises_the_gate_at_its_frame_and_its_note_off_drops_it() {
     );
 }
 
+/// Last-note priority (the allocator's rule): the keys go down in an order in which the most
+/// recent key that is down is neither the first, the highest nor the lowest.
 #[test]
 fn every_new_note_of_a_mono_node_attacks_and_a_legato_move_does_not() {
     let phrase = [
         sent(10, note_on(60, FULL)),
-        sent(100, note_on(64, FULL)),
+        sent(40, note_on(72, FULL)),
+        sent(70, note_on(64, FULL)),
+        sent(100, note_on(67, FULL)),
+        sent(150, note_off(67)),
         sent(200, note_off(64)),
+        sent(250, note_off(72)),
         sent(300, note_off(60)),
     ];
     let pitch = |n| match n {
         0..10 => 0.0,
-        100..200 => octaves(64.0),
+        10..40 => octaves(60.0),
+        40..70 => octaves(72.0),
+        70..100 => octaves(64.0),
+        100..150 => octaves(67.0),
+        150..200 => octaves(64.0),
+        200..250 => octaves(72.0),
         _ => octaves(60.0),
     };
-    for (node, attacks) in [(mono(), vec![10, 100, 200]), (legato(), vec![10])] {
+    let every = vec![10, 40, 70, 100, 150, 200, 250];
+    for (node, attacks) in [(mono(), every), (legato(), vec![10])] {
         let cv = play(node, phrase, 6);
         assert_eq!(frames_at_one(&cv.trigger), attacks, "{node:?}");
         assert_stream(
