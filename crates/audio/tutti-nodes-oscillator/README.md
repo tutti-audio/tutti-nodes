@@ -5,7 +5,7 @@ Source nodes for the tutti graph: nodes with no signal input whose output is a s
 | Node | Output | Controls (each a cell and a mono control input) |
 |---|---|---|
 | `Oscillator<F>` | the band-limited sine, saw, square or triangle of `tutti-dsp-oscillator` | frequency, amplitude |
-| `MinBlepOscillator<F>` | a saw or square whose jumps are corrected with a minBLEP table the app designs | frequency, amplitude |
+| `MinBlepOscillator<F>` | a saw or square whose jumps are corrected with a minBLEP table the app builds | frequency, amplitude |
 | `WavetableOscillator<F>` | a shared, band-limited `Wavetable` of single-cycle waveforms of `tutti-dsp-synthesis` | frequency, amplitude, position |
 | `Noise<F>` | white, pink, brown, blue or violet noise of `tutti-dsp-noise` from a seed | amplitude |
 | `Chaos<F>` | a logistic or Henon map or a Lorenz or Rossler flow of `tutti-dsp-chaos`, one step a sample | amplitude |
@@ -37,7 +37,7 @@ assert_eq!(declaration.audio_outputs().len(), 1);
 ```
 
 The control inputs are read at every frame, so a modulator wired to a frequency input at audio rate is frequency modulation, and a
-+1 on it plays an octave above the cell. A minBLEP table (`MinBlepTable::design`) and a wavetable (`Wavetable::new`) allocate and
++1 on it plays an octave above the cell. A minBLEP table (`MinBlepTable::new` over `tutti_dsp_fir::min_blep_step`) and a wavetable (`Wavetable::new`) allocate and
 transform, so the app builds them on its own thread and gives the node an `Arc`. At an amplitude of exactly zero, with nothing on
 the amplitude input, a source writes silence, marks its output silent and leaves its stream where it was. It then reports idle,
 and the renderer skips it until a control input has sound or one of its cells is written. At any other amplitude a source never reports.

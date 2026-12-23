@@ -29,7 +29,7 @@ fn shapes() -> Vec<Waveshape> {
     .into_iter()
     .map(Waveshape::new)
     .collect();
-    shapes.push(Waveshape::new(Curve::Tanh).first_order());
+    shapes.push(Waveshape::new(Curve::Tanh).with_first_order_antialiasing());
     shapes.push(Waveshape::second_order(SecondOrderCurve::Softsign));
     shapes
 }

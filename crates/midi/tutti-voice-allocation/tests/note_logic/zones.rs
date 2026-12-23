@@ -16,7 +16,7 @@ use tutti_ump::midi2::{
     Attribute, BendValue, ChannelVoice, ControlValue, Pitch, RegisteredPerNoteController, Velocity,
 };
 use tutti_units::{Amplitude, Semitones};
-use tutti_universal_sysex::universal::Reader;
+use tutti_universal_sysex::universal::{Reader, Received};
 use tutti_voice_allocation::{
     Instant, NoteControl, Patch, Scope, VoiceAllocator, VoiceCommand, VoiceConfig, VoiceId,
     VoiceSpec, Zones,
@@ -453,7 +453,7 @@ fn a_chase_carries_the_zones() {
                 step(&mut successor, address.channel.get(), voice);
             }
             Ok(tutti_ump::Message::SysEx7(..)) => {
-                if let Some(heard) = reader.push(ump) {
+                if let Some(Received::Message(heard)) = reader.push(ump) {
                     successor.apply_universal(heard);
                 }
             }

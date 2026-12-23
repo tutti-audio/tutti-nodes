@@ -45,8 +45,8 @@ tutti-dsp-chaos.workspace = true
 tutti-nodes-contract = { path = "../../../testing/tutti-nodes-contract" }
 # The spectrum estimate of the noise tests.
 tutti-dsp-fixtures.workspace = true
-# The minBLEP table of the tests: `MinBlepTable::design`.
-tutti-dsp-oscillator = { workspace = true, features = ["design"] }
+# The minimum-phase step the tests build their minBLEP table from.
+tutti-dsp-fir = { workspace = true, features = ["fft"] }
 # The allocation gate: the test binary installs `AllocDisabler`.
 assert_no_alloc.workspace = true
 

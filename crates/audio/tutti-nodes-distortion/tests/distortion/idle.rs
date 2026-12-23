@@ -66,7 +66,7 @@ fn an_oversampled_waveshaper_reports_idle_after_the_ring_of_its_half_bands() {
     // An impulse in the first block rings for twice the 65 frames of delay of the half-band
     // cascade; the tail is 65 frames of that ring and one of the first order of antialiasing, so
     // two silent blocks pass before the report and the third is the first skipped.
-    let shape = Waveshape::new(Curve::Tanh).first_order();
+    let shape = Waveshape::new(Curve::Tanh).with_first_order_antialiasing();
     let kind = Kind::Shaper(shape);
     let (skipped, left_out) = skipped_and_dropped(
         waveshaper(shape, Some(OversamplingFactor::X2)),
@@ -170,7 +170,7 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_for_every_nod
     let config = RenderConfig::default();
     let shapes = [
         Waveshape::new(Curve::Tanh),
-        Waveshape::new(Curve::HardClip).first_order(),
+        Waveshape::new(Curve::HardClip).with_first_order_antialiasing(),
     ];
     let mut kinds: Vec<Kind> = shapes.into_iter().map(Kind::Shaper).collect();
     kinds.extend([Kind::Clipper, Kind::Tube, Kind::Hysteresis, Kind::Crusher]);

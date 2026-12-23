@@ -83,7 +83,7 @@ fn an_impulse_through_a_nearly_linear_curve_is_centred_on_the_latency_and_has_un
 fn the_first_order_delays_by_half_a_frame() {
     // The mean of a linear curve over the segment between two inputs is their average: an impulse
     // of 1 gives d / 2 twice, a centre of 37.5 frames, which the node declares as 1 frame.
-    let shape = Waveshape::new(Curve::Tanh).first_order();
+    let shape = Waveshape::new(Curve::Tanh).with_first_order_antialiasing();
     assert_eq!(latency(shape, None), 1);
     let (instance, kind) = waveshaper_with_kind(shape, 0.001, None);
     let out = samples(
@@ -119,7 +119,7 @@ fn the_second_order_is_the_mean_of_three_inputs() {
 
 #[test]
 fn the_antialiasing_order_and_the_oversampler_add_their_latencies() {
-    let first = Waveshape::new(Curve::Tanh).first_order();
+    let first = Waveshape::new(Curve::Tanh).with_first_order_antialiasing();
     // At twice the rate a half frame is a quarter of one, which rounds to none.
     assert_eq!(latency(first, Some(OversamplingFactor::X2)), 65);
     let second = Waveshape::second_order(SecondOrderCurve::Softsign);

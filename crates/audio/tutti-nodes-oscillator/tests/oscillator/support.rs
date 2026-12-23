@@ -2,6 +2,7 @@
 
 use std::sync::{Arc, OnceLock};
 use tutti_buffers::Float;
+use tutti_dsp_fir::min_blep_step;
 use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_contract::{Instance, Shape, Source, Step, render, render_honouring_idle};
 use tutti_nodes_oscillator::{
@@ -117,8 +118,9 @@ pub(crate) fn play_unwired<F: Float>(
 pub(crate) fn table() -> Arc<MinBlepTable> {
     static TABLE: OnceLock<Arc<MinBlepTable>> = OnceLock::new();
     Arc::clone(TABLE.get_or_init(|| {
-        let design = MinBlepTable::design(64.try_into().unwrap(), 16.try_into().unwrap());
-        Arc::new(design.unwrap())
+        let oversampling = 64.try_into().unwrap();
+        let step = min_blep_step(oversampling, 16.try_into().unwrap()).unwrap();
+        Arc::new(MinBlepTable::new(&step, oversampling).unwrap())
     }))
 }
 

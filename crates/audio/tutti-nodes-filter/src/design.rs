@@ -64,5 +64,5 @@ pub(crate) const fn shape(response: Response) -> SvfShape {
 /// has at most `N` sections by construction (a cut filter of the largest order is 16, the graphic
 /// bank 31, a bell or a tilt 1), so the series holds all of them.
 pub(crate) fn series<F: Float, const N: usize>(sos: &Sos) -> Series<SvfCoefficients<F>, N> {
-    sos.svf().unwrap_or_default()
+    sos.to_svf().unwrap_or_default()
 }

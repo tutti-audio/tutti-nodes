@@ -40,7 +40,7 @@ impl<F: Float> Stage<F> {
             .map_err(PrepareError::failed)?;
         Ok(Self {
             rate: plan.high_rate(),
-            oversampler: Some(plan.state(width, max_block)),
+            oversampler: Some(plan.oversampler(width, max_block)),
             factor: Some(factor),
         })
     }

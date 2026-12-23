@@ -1940,6 +1940,7 @@ mod tests {
         Attribute, Bank, BendValue, ControlValue, Pitch, RegisteredPerNoteController,
     };
     use tutti_ump::reserved::MaybeReserved;
+    use tutti_universal_sysex::universal::Received;
     use tutti_universal_sysex::{Recipient, Universal, gm, universal};
 
     /// SplitMix64 from a fixed seed, for the random message tests.
@@ -2748,7 +2749,7 @@ mod tests {
                         control: NoteControl::Pitch(told),
                         ..
                     }
-                ] if told.note_number() == Semitones::new(72.5)
+                ] if told.to_semitones() == Semitones::new(72.5)
             ),
             "{back:?}"
         );
@@ -3675,7 +3676,7 @@ mod tests {
         for ump in packets {
             if let Ok(Message::Midi2ChannelVoice(address, voice)) = ump.decode() {
                 successor.send(address.channel.get(), voice, &One);
-            } else if let Some(heard) = reader.push(ump) {
+            } else if let Some(Received::Message(heard)) = reader.push(ump) {
                 successor.core.apply_universal(heard);
             }
         }

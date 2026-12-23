@@ -45,7 +45,7 @@ pub(crate) fn play(instance: Instance<f64>, controls: usize, script: &[Step]) ->
 pub(crate) fn pair(modulator: f64, carrier: f64) -> FmPatch {
     let ratio = |r| OperatorSpec::new(OperatorFrequency::Ratio(FrequencyRatio::new(r).unwrap()));
     FmPatch::new(Algorithm::chain(OperatorCount::new(2).unwrap()))
-        .operators(&[ratio(modulator), ratio(carrier)])
+        .with_operators(&[ratio(modulator), ratio(carrier)])
 }
 
 /// One operator that modulates itself.

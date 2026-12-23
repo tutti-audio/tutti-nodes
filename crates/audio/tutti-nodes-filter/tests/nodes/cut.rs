@@ -375,7 +375,7 @@ fn a_cutoff_written_in_the_silence_reports_no_idle_while_the_filter_ramps() {
     let design = CutDesign::new(FilterType::LowPass, linkwitz_riley(2))
         .unwrap()
         .design_clamped(Hz::new(5_000.0), SampleRate::HZ_48000);
-    let series: Series<SvfCoefficients<f64>, 16> = design.svf().unwrap();
+    let series: Series<SvfCoefficients<f64>, 16> = design.to_svf().unwrap();
     let filter = Filter::new(ChannelCount::MONO, series, Samples::new(16));
     let Tail::Finite(tail) = filter.tail(Db::new(-120.0)) else {
         panic!("the 5 kHz filter's tail is not finite");

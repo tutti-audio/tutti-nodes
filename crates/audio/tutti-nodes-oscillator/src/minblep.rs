@@ -22,9 +22,9 @@ impl Tone for dsp::MinBlepOscillator {
 /// `MinBlepOscillator`.
 ///
 /// It is a different runner from [`Oscillator`](crate::Oscillator): the correction is a table the
-/// app designs when it sets up (`MinBlepTable::design`, behind the `design` feature of
-/// tutti-dsp-oscillator, which allocates and transforms) and gives the node in an [`Arc`], so a
-/// table is shared by every node that plays it. The wave away from a jump is the naive wave,
+/// app builds when it sets up (`MinBlepTable::new` over the minimum-phase step of
+/// `tutti_dsp_fir::min_blep_step`, behind that crate's `fft` feature, which allocates and
+/// transforms) and gives the node in an [`Arc`], so a table is shared by every node that plays it. The wave away from a jump is the naive wave,
 /// exactly; the table's span of samples after a jump follow the band-limited step. The correction
 /// is causal, so the node has no latency.
 ///

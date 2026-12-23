@@ -253,7 +253,7 @@ impl Voice {
                 VoiceCommand::Control { id, control } => {
                     if let Some(note) = current.as_mut().filter(|note| note.id == id) {
                         if let NoteControl::Pitch(pitch) = control {
-                            note.told = Some(pitch.note_number().get());
+                            note.told = Some(pitch.to_semitones().get());
                         } else {
                             expression(Expression::Set(control));
                         }
