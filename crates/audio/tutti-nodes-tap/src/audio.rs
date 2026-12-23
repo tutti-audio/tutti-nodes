@@ -189,7 +189,7 @@ impl<F: Float> Processor<F> for Tap<F> {
 }
 
 /// A stretch of frames read from an [`AudioTapReader`], at consecutive output frames.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Span {
     /// The output frame of the span's first frame.
     pub start: Frame,

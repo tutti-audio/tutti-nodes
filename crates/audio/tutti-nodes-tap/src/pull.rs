@@ -1,7 +1,7 @@
 //! The answer of a read from a tap.
 
 /// What a read from a tap's ring answers; a read never waits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Pull<T> {
     /// A value was read.
     Ready(T),

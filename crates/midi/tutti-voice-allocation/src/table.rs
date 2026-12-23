@@ -235,8 +235,16 @@ impl<V: NoteVoice, L: Layout> VoiceTable<V, L> {
         self.active.is_empty()
     }
 
+    /// How many voices are sounding.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.active.len()
+    }
+
     /// The sounding voices, in the order they started.
-    pub fn iter(&self) -> impl Iterator<Item = &V> {
+    pub fn iter(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = &V> + ExactSizeIterator + core::iter::FusedIterator {
         self.active.iter().map(|s| &s.voice)
     }
 

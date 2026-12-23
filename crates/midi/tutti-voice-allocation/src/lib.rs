@@ -72,3 +72,9 @@ pub use voicing::{
     Glide, Mode, Order, Patch, Response, Retrigger, Steal, VoiceAllocator, VoiceCommand,
     VoiceConfig, VoiceId, VoiceSpec,
 };
+
+// An instrument moves its allocator to the thread that renders.
+const _: () = {
+    const fn shared_between_threads<T: Send + Sync>() {}
+    shared_between_threads::<VoiceAllocator>();
+};

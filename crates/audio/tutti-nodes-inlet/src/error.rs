@@ -54,7 +54,7 @@ impl fmt::Display for InletError {
 impl std::error::Error for InletError {}
 
 /// A view of another width than the inlet's: what a push refuses with [`PushError::Width`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct WidthMismatch {
     /// The channels of a frame the inlet takes.
     pub inlet: ChannelCount,

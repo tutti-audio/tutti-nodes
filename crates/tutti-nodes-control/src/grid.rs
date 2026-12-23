@@ -29,7 +29,7 @@ pub struct Grid {
 }
 
 /// A stretch of a block between two grid points.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct GridCell {
     /// The frames of the block the stretch covers.
     pub range: Range<usize>,

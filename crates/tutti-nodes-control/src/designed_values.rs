@@ -15,7 +15,7 @@
 /// assert!(designed.update([2_000.0, 0.7]));
 /// assert!(!designed.update([2_000.0, 0.7]));
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct DesignedValues<const N: usize> {
     bits: [u64; N],
 }

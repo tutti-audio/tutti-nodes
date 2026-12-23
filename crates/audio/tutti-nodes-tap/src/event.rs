@@ -12,7 +12,7 @@ use tutti_ump::Ump;
 use tutti_units::{Frame, Losses};
 
 /// An event read from an [`EventTapReader`], with the output frame it came out at.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TapEvent {
     /// The output frame of the event: the block's output frame and the event's offset in it.
     pub frame: Frame,

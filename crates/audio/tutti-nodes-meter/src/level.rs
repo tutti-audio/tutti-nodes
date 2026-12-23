@@ -19,7 +19,7 @@ const GRID: usize = 16;
 pub const MAX_TIME: Seconds = Seconds::new(60.0);
 
 /// What a [`LevelMeter`] reads of the signal.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Level {
     /// The sample peak: the magnitude of the samples, followed up at once and let go with the
     /// time constant of the control.

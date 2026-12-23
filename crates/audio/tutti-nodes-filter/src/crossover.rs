@@ -29,7 +29,7 @@ pub struct CrossoverControls {
 }
 
 /// What [`Crossover::new`] refuses: a count of splits that does not make two to six bands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SplitCountError {
     splits: usize,
 }

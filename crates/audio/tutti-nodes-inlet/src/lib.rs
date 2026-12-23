@@ -14,3 +14,13 @@ pub use events::{EventInlet, EventInletWriter};
 pub use follow::{FollowReadings, FollowingInlet, OUTPUT_DELAY, Resamplable};
 pub use inlet::Inlet;
 pub use ring::InletWriter;
+
+// An app moves a writer to its producer thread and reads the counts from any thread.
+const _: () = {
+    const fn crosses_threads<T: Send>() {}
+    const fn shared_between_threads<T: Send + Sync>() {}
+    crosses_threads::<InletWriter<f32>>();
+    crosses_threads::<InletWriter<f64>>();
+    crosses_threads::<EventInletWriter>();
+    shared_between_threads::<FollowReadings>();
+};

@@ -78,6 +78,13 @@ impl<Q: ReadingValue> Reading<Q> {
     }
 }
 
+/// [`Reading::none`].
+impl<Q: ReadingValue> Default for Reading<Q> {
+    fn default() -> Self {
+        Self::none()
+    }
+}
+
 /// The bytes a reading is copied as: the frame, the value and whether there is one.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]

@@ -207,7 +207,7 @@ pub enum Order {
 }
 
 /// What happens to a note when no slot is free.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Steal {
     /// The note is dropped; nothing sounding is disturbed.
     Never,
@@ -450,7 +450,7 @@ impl Default for VoiceConfig {
 }
 
 /// One voice a note becomes: what [`Patch::voices`] hands the core.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct VoiceSpec {
     /// Its exclusive group, `None` for none. A voice of a group, when it
     /// starts, ends every other voice of the same group and scope that a
@@ -621,7 +621,7 @@ pub enum VoiceCommand {
 }
 
 /// What a Universal message did (see [`VoiceAllocator::apply_universal`]).
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Clone, Copy)]
 pub struct Response<'a> {
     /// What the instrument must do, in order.
     pub commands: &'a [VoiceCommand],

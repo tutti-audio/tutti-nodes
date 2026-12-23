@@ -19,7 +19,7 @@ use tutti_voice_allocation::{Mode, NoteControl};
 use crate::voice::{Expression, Filter, Heard, Voice, events_at};
 
 /// What one output of a [`ControllersToCv`] follows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Signal {
     /// A Control Change of the channel, `0..=1`.
     ///
@@ -41,7 +41,7 @@ pub enum Signal {
 }
 
 /// A [`Signal`] that no message could move.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error, Hash)]
 pub enum SignalError {
     /// The controller carries no value of its own: part of a parameter or bank sequence (0, 6,
     /// 32, 38, 98 to 101), or a Channel Mode message (120 to 127).

@@ -13,3 +13,10 @@ pub use swap::{Lent, PublishError, ResponseHandle, ResponseRunner, ResponseSlot,
 pub use tutti_dsp_fir::{
     ConvolveError, FftFloat, MatrixResponseError, PartitionedResponseError, ResponseRefused,
 };
+
+// An app publishes from a thread of its own.
+const _: () = {
+    const fn crosses_threads<T: Send>() {}
+    crosses_threads::<ResponseHandle<ImpulseResponse<f32>>>();
+    crosses_threads::<ResponseHandle<MatrixImpulseResponse<f64>>>();
+};

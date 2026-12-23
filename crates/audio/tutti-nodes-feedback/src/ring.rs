@@ -9,7 +9,7 @@ use tutti_units::Losses;
 
 /// The delay of a pair is shorter than the largest block its graph renders, so the ring cannot
 /// hold a whole block ahead of the read.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct DelayShorterThanBlock {
     /// The delay of the pair, in frames.
     pub delay: usize,
@@ -30,7 +30,7 @@ impl fmt::Display for DelayShorterThanBlock {
 impl core::error::Error for DelayShorterThanBlock {}
 
 /// A half of a pair is prepared again while the processor its last `prepare` made is alive.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
 pub struct PreviousProcessorAlive;
 
 impl fmt::Display for PreviousProcessorAlive {
