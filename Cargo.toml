@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "testing/*"]
+# `crates/` holds the crates with no node at its top level and the node families under `crates/audio/`.
+members = ["crates/tutti-nodes-*", "crates/audio/*", "testing/*"]
 
 [workspace.package]
 version = "0.1.0"
@@ -40,7 +41,7 @@ debug_assert_with_mut_call = "warn"
 # The crates of this repository that another crate depends on, by the level they sit at (see the README).
 tutti-nodes-control = { path = "crates/tutti-nodes-control", version = "0.1.0" }
 tutti-nodes-idle = { path = "crates/tutti-nodes-idle", version = "0.1.0" }
-tutti-nodes-convolution = { path = "crates/tutti-nodes-convolution", version = "0.1.0" }
+tutti-nodes-convolution = { path = "crates/audio/tutti-nodes-convolution", version = "0.1.0" }
 #
 # Pinned by full revision of their repositories until they are on crates.io. Every repository of
 # the build takes the same revision of each upstream, or its types do not unify: the revisions of

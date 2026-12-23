@@ -9,7 +9,7 @@
 # publishes in dependency order: a crate is published after the crates of this repository that it
 # names.
 [workspace]
-# The changelog of each crate is `crates/<crate>/CHANGELOG.md`; there is no root changelog.
+# The changelog of each crate is `CHANGELOG.md` in the crate's directory; there is no root changelog.
 changelog_update = true
 # cargo-semver-checks grades each crate against its own last release.
 semver_check = true

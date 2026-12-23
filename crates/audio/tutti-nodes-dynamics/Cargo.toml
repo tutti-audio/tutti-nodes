@@ -1,0 +1,60 @@
+[package]
+name = "tutti-nodes-dynamics"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Dynamics nodes for the tutti graph over tutti-dsp-dynamics: a compressor, a gate, an expander, a limiter, a brickwall, a transient shaper, a leveller, a dynamic EQ, a multiband compressor and an envelope filter, each control a cell and a control input, and an optional side-chain key"
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["audio", "dsp", "compressor", "dynamics", "node"]
+categories = ["multimedia::audio"]
+exclude.workspace = true
+
+[package.metadata.tutti]
+# `tutti-graph-node` needs std (`PrepareError::Failed` boxes a `std::error::Error`).
+std-only = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# `Offset`: how a control input moves a control.
+tutti-dsp-interpolation.workspace = true
+# `Control`, `Grid` and `Aimed`: the five controls, where they are read and when the design is made.
+tutti-nodes-control.workspace = true
+# `Idle`: when the compressor has rung out and may report idle.
+tutti-nodes-idle.workspace = true
+# `Node`, `Processor`, `Declaration` and `Io`.
+tutti-graph-node.workspace = true
+# `Db`, `CompressionRatio`, `Seconds` and `SampleRate`.
+tutti-units.workspace = true
+# `Param`, the cell of each control.
+tutti-param.workspace = true
+# `ChannelMap` and `Float`: the width of the node and the sample format it compresses.
+tutti-buffers.workspace = true
+# `Dynamics`, its curve and its controls.
+tutti-dsp-dynamics.workspace = true
+# `Svf`: the ranges of the centre and the quality of a dynamic equalizer's band.
+tutti-dsp-section.workspace = true
+# `CrossoverDesign`: the splits of a multiband compressor.
+tutti-dsp-recursive-design.workspace = true
+
+[dev-dependencies]
+# The checks every node passes.
+tutti-nodes-contract = { path = "../../../testing/tutti-nodes-contract" }
+# The allocation gate: the test binary installs `AllocDisabler`.
+assert_no_alloc.workspace = true
+tutti-graph-node = { workspace = true, features = ["testing"] }
+
+[[test]]
+name = "compressor"
+path = "tests/compressor/main.rs"
+
+[[test]]
+name = "dynamics"
+path = "tests/dynamics/main.rs"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

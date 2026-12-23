@@ -1,0 +1,54 @@
+[package]
+name = "tutti-nodes-modulator"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Modulator nodes for the tutti graph: a tremolo, an auto-pan, a ring modulator and a frequency shifter over tutti-dsp-modulator, each control a cell and a control input"
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["audio", "dsp", "tremolo", "ring-modulator", "node"]
+categories = ["multimedia::audio"]
+exclude.workspace = true
+
+[package.metadata.tutti]
+# `tutti-graph-node` needs std (`PrepareError::Failed` boxes a `std::error::Error`).
+std-only = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# `Offset`: how a control input moves a control.
+tutti-dsp-interpolation.workspace = true
+# `Control`, `Grid` and `Aimed`: the controls, where they are read and when the effect is aimed.
+tutti-nodes-control.workspace = true
+# `Idle`: when the modulator has rung out and may report idle.
+tutti-nodes-idle.workspace = true
+# `Node`, `Processor`, `Declaration` and `Io`.
+tutti-graph-node.workspace = true
+# `Hz`, `Bipolar`, `Samples` and `Tail`.
+tutti-units.workspace = true
+# `Param`, the cell of each control.
+tutti-param.workspace = true
+# `ChannelMap` and `Float`: the width of the node and the sample format it modulates.
+tutti-buffers.workspace = true
+# `Tremolo`, `AutoPan`, `RingModulator` and `FrequencyShifter`, and their controls.
+tutti-dsp-modulator.workspace = true
+# `LfoWave`, which is in this crate's public API.
+tutti-dsp-oscillator.workspace = true
+
+[dev-dependencies]
+# The checks every node passes.
+tutti-nodes-contract = { path = "../../../testing/tutti-nodes-contract" }
+# The allocation gate: the test binary installs `AllocDisabler`.
+assert_no_alloc.workspace = true
+tutti-graph-node = { workspace = true, features = ["testing"] }
+
+[[test]]
+name = "modulator"
+path = "tests/modulator/main.rs"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

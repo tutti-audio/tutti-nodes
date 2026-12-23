@@ -106,10 +106,9 @@ jobs:
             revs=$(grep -E "^[a-z_-]+ = \{ git = \"https://github.com/tutti-audio/$repo\"" Cargo.toml | grep -o 'rev = "[0-9a-f]*"' | sort -u | wc -l)
             test "$revs" = 1 || { echo "the crates of $repo need exactly one rev, found $revs"; exit 1; }
           done
+      # The crates to check are asked of cargo, so a crate is found in whichever directory it is.
       - run: |
-          for dir in crates/*; do
-            [ -d "$dir" ] || continue
-            crate=$(basename "$dir")
+          for crate in $(cargo metadata --no-deps --format-version 1 --locked | jq -r '.packages[] | select(.publish != []) | .name'); do
             files=$(cargo package -p "$crate" --list --locked)
             for required in Cargo.toml README.md LICENSE-MIT LICENSE-APACHE src/lib.rs; do
               echo "$files" | grep -qx "$required" || { echo "missing from the $crate package: $required"; exit 1; }

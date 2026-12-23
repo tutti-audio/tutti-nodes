@@ -23,6 +23,10 @@
 | 1 | `tutti-nodes-spatial` | `-control`, `-idle` |
 | | `tutti-nodes-contract` (`testing/`, never published) | none; dev-dependency of every node crate |
 
+A crate's directory says what it is. The top level of `crates/` holds the crates with no node, which the families share
+(`tutti-nodes-control`, `tutti-nodes-idle`); `crates/audio/` holds the node families, one crate each; `testing/` holds what
+is never published. A new crate goes where this rule puts it, and the workspace's `members` globs find it there.
+
 A node crate holds adapters. It owns the cells of its controls, reads its ports through `Io`, calls a runner of tutti-dsp
 and states the runner's latency in its `Declaration`. Nothing a runner computes (a coefficient, a tail, a wave) is
 re-derived here.

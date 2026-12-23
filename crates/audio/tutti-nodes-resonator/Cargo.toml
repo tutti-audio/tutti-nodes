@@ -1,0 +1,54 @@
+[package]
+name = "tutti-nodes-resonator"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Resonator and string nodes for the tutti graph: modal and formant resonators, a pick comb, plucked, waveguide and bowed strings and a clarinet"
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["audio", "dsp", "resonator", "string", "node"]
+categories = ["multimedia::audio"]
+exclude.workspace = true
+
+[package.metadata.tutti]
+# `tutti-graph-node` needs std (`PrepareError::Failed` boxes a `std::error::Error`).
+std-only = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# `Control`, `Setting`, `Grid` and `Aimed`: the cells, where they are read and when a design moves.
+tutti-nodes-control.workspace = true
+# `Idle`: when a ring-out is over and the node may report idle.
+tutti-nodes-idle.workspace = true
+# `Node`, `Processor`, `Declaration` and `Io`.
+tutti-graph-node.workspace = true
+# The quantities of the controls.
+tutti-units.workspace = true
+# `Param`, the cell of each control, and `Stepped` for the voices and vowels.
+tutti-param.workspace = true
+# `ChannelMap`, `Block` and `Float`.
+tutti-buffers.workspace = true
+# The modal bank and the formant filter; their mode types are in this crate's public API.
+tutti-dsp-synthesis.workspace = true
+# The strings, the pick comb and the clarinet; their option types are in this crate's public API.
+tutti-dsp-waveguide.workspace = true
+# `Offset`, how a control input moves a control.
+tutti-dsp-interpolation.workspace = true
+
+[dev-dependencies]
+# The checks every node passes.
+tutti-nodes-contract = { path = "../../../testing/tutti-nodes-contract" }
+# The allocation gate: the test binary installs `AllocDisabler`.
+assert_no_alloc.workspace = true
+tutti-graph-node = { workspace = true, features = ["testing"] }
+
+[[test]]
+name = "resonator"
+path = "tests/resonator/main.rs"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
