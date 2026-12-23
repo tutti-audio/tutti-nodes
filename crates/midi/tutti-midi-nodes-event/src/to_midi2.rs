@@ -26,8 +26,8 @@ const CHANNELS: u32 = 256;
 ///
 /// The ports are one event input and one event output. The Control Changes of a Registered or
 /// Assignable Controller become one message, and a Bank Select goes with the Program Change after
-/// it (D.3.3 and D.3.4). A MIDI 2.0 message passes as it is, except a Control Change the Protocol
-/// ignores (CC 0, 6, 32, 38 and 98 to 101), and so does a packet of any other type.
+/// it (D.3.3 and D.3.4). Every other packet passes as it is, but for a MIDI 2.0 Control Change the
+/// Protocol ignores (CC 0, 6, 32, 38 and 98 to 101): it is not passed on.
 ///
 /// A Data Entry MSB (CC 6) is kept back for its LSB (CC 38). Some devices send none, so, as D.3.3
 /// suggests, the node sends what is still kept the node's timeout after the CC 6, at that output

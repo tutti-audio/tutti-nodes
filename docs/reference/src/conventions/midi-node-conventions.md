@@ -222,7 +222,8 @@ MSB with no LSB shall be sent with an LSB of 0 at the output frame its timeout e
 not report idle while a timeout runs.
 
 *Test*: `a_data_entry_with_no_lsb_is_sent_at_the_end_of_its_timeout`; `a_data_entry_completed_in_time_is_sent_once`;
-`a_data_entry_a_reset_all_controllers_discards_is_counted_and_never_sent`; `a_midi2_packet_passes_to_midi2_as_it_is`.
+`a_data_entry_a_reset_all_controllers_discards_is_counted_and_never_sent`; `a_midi2_packet_passes_to_midi2_as_it_is`;
+`a_midi2_control_change_the_protocol_ignores_is_not_passed_on`.
 
 <a id="m34"></a>**M34.** A MIDI 1.0 stream translated to MIDI 2.0 and back, and a MIDI 2.0 value scaled from 7 bits
 translated to MIDI 1.0 and back, shall come out as they went in, but for what D.2 and D.3 change: a Note On at velocity 0

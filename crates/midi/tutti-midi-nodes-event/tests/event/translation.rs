@@ -217,3 +217,23 @@ fn a_midi2_packet_passes_to_midi2_as_it_is() {
     chain.send(0, on2(60, 0));
     assert_eq!(chain.render(1), [(0, on2(60, 0))]);
 }
+
+#[test]
+fn a_midi2_control_change_the_protocol_ignores_is_not_passed_on() {
+    let (node, losses) = ToMidi2::new(Seconds::new(0.01));
+    let mut chain = Chain::new(vec![Box::new(node)], 64);
+    let change = |number| {
+        two(
+            0,
+            ChannelVoice::control_change(
+                ControllerNumber::new(number).unwrap(),
+                ControlValue::new(1),
+            ),
+        )
+    };
+    for (frame, number) in (0..).zip([0, 6, 32, 38, 98, 99, 100, 101, 7]) {
+        chain.send(frame, change(number));
+    }
+    assert_eq!(chain.render(4), [(8, change(7))]);
+    assert_eq!(losses.get(), Losses::ZERO);
+}
