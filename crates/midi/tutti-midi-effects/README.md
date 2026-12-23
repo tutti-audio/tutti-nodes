@@ -6,6 +6,8 @@
 
 MIDI effects: Universal MIDI Packets in, packets out, with the MIDI 1.0 and MIDI 2.0 channel voice messages each kept in their own protocol. `Transpose` moves notes by semitones. Under it is the `NoteLedger`, which remembers the output note of every sounding input note: a Note Off ends what its Note On started, although a setting changed in between, and the per-note messages (Polyphonic Pressure, Per-Note Pitch Bend, the per-note controllers and management, Portamento Control) follow their note.
 
+A `Scheduler` keeps events to come by frame, in a fixed capacity, for the effects that send them later.
+
 An effect reads one packet at a time and gives its output to a closure, which answers whether it took the packet, so a refusal is known at once: a refused Note Off is kept and sent later, and everything refused or dropped is counted. After construction nothing allocates. It is `no_std` with `alloc`, makes no sound and starts no thread.
 
 ```rust

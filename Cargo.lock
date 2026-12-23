@@ -1121,6 +1121,7 @@ dependencies = [
  "assert_no_alloc",
  "tutti-midi1",
  "tutti-ump",
+ "tutti-units",
 ]
 
 [[package]]

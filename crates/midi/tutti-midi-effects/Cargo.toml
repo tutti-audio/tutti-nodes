@@ -17,6 +17,7 @@ workspace = true
 [dependencies]
 tutti-ump = { workspace = true }
 tutti-midi1 = { workspace = true }
+tutti-units = { workspace = true }
 
 [dev-dependencies]
 assert_no_alloc = { workspace = true }

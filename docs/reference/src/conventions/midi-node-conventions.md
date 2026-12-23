@@ -158,3 +158,11 @@ Group.
 
 *Test*: `all_notes_off_ends_what_is_sounding_on_its_channel`;
 `a_system_reset_and_release_all_end_every_note_in_its_own_protocol`.
+
+
+<a id="m25"></a>**M25.** Events to come shall be kept in a fixed capacity, come out by frame and, at one frame, in the order
+they were pushed. A push past the capacity shall give the event back and be counted.
+
+*Test*: `events_come_out_by_frame_and_one_frame_in_the_order_pushed`;
+`a_span_takes_what_is_due_before_its_end_and_what_is_late`;
+`a_push_past_the_capacity_gives_the_event_back_and_is_counted`.
