@@ -42,11 +42,14 @@ quiet, never an `Io`, so it stays `no_std`, depends on `tutti-units` only and bu
 reports idle on its own `Io`.
 
 A MIDI node crate holds adapters too: it turns an event input into what a node driven by signals, or a plugin, takes.
-Note logic is `tutti-voicing`'s (of `tutti-midi`) and the reading of a packet `tutti-ump`'s (of `tutti-midi-spec`); what
-either lacks is added there, never worked around here.
+Which voice a note takes is `tutti-voice-allocation`'s, here; the note and channel rules are the receivers' and the
+reading of a packet `tutti-ump`'s (of `tutti-midi-spec`); what either lacks is added there, never worked around here.
+
+`tutti-voice-allocation` is under `crates/midi/` and has no node. It depends on nothing of the graph, which CI checks,
+and is `no_std`, so an instrument outside the graph takes it as it is.
 
 Every crate of an upstream repository takes one revision (`tutti-units` with `tutti-param`, `tutti-buffers`,
-`tutti-graph`, `tutti-dsp`, `tutti-midi-spec`, `tutti-midi`, `tutti-rt`, `flush-denormals`), which is the one the graph and the dsp crates build against. The `package`
+`tutti-graph`, `tutti-dsp`, `tutti-midi-spec`, `tutti-rt`, `flush-denormals`), which is the one the graph and the dsp crates build against. The `package`
 job of CI checks it.
 
 The contract crate depends on `tutti-graph-node` with its `testing` feature, which a shipped build never turns on, so the

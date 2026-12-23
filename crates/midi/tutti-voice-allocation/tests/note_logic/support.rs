@@ -9,7 +9,7 @@ use tutti_units::Amplitude;
 use tutti_universal_sysex::{
     Addressed, DeviceId, Recipient, Universal, device_control, gm, universal,
 };
-use tutti_voicing::{Patch, VoiceAllocator, VoiceCommand, VoiceSpec};
+use tutti_voice_allocation::{Patch, VoiceAllocator, VoiceCommand, VoiceSpec};
 
 /// The device's own Device ID, as a recipient.
 pub(crate) const OWN: Recipient = Recipient::Device(DeviceId::DEFAULT);

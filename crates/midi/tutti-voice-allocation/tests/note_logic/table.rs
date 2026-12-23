@@ -10,7 +10,7 @@ use tutti_midi1::control_change::ControllerNumber;
 use tutti_mpe::zone::{Configuration, Kind, MemberCount};
 use tutti_ump::midi2::{Attribute, ChannelVoice, ControlValue, Velocity};
 use tutti_units::{Amplitude, Semitones};
-use tutti_voicing::{
+use tutti_voice_allocation::{
     Glide, Instant, NoteStart, NoteVoice, Order, Steal, VoiceConfig, VoiceTable, Zones,
 };
 

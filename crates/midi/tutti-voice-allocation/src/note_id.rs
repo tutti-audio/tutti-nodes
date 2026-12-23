@@ -19,7 +19,7 @@ use tutti_midi1::channel_voice::NoteNumber;
 /// ```
 /// use tutti_midi1::MidiChannel;
 /// use tutti_midi1::channel_voice::NoteNumber;
-/// use tutti_voicing::NoteId;
+/// use tutti_voice_allocation::NoteId;
 ///
 /// let channel = MidiChannel::new(2).unwrap();
 /// let note = NoteNumber::new(60).unwrap();

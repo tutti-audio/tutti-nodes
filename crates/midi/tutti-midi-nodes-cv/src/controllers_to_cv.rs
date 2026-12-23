@@ -1,6 +1,7 @@
 //! [`ControllersToCv`]: controllers, bend, pressure and per-note expression as signals.
 
 use tutti_buffers::{ChannelMap, Float};
+use tutti_general_midi::pan;
 use tutti_graph_node::{
     AudioOutput, Declaration, EventInput, Io, Node, PrepareError, Processor, RenderConfig,
 };
@@ -10,11 +11,10 @@ use tutti_ump::Group;
 use tutti_ump::controller_state::ControllerState;
 use tutti_ump::midi1::MidiChannel;
 use tutti_ump::midi1::control_change::{ChannelState, ControllerNumber, StateValue};
-use tutti_ump::midi1::parameter_number::DataStep;
 use tutti_ump::midi2::{ChannelVoice, ControlValue, RegisteredPerNoteController};
 use tutti_ump::translation::is_ignored_by_midi2_receivers;
 use tutti_units::{Normalized, RoundFrom, Tail};
-use tutti_voicing::{Mode, NoteControl};
+use tutti_voice_allocation::{Mode, NoteControl};
 
 use crate::voice::{Expression, Filter, Heard, Voice, events_at};
 
@@ -131,7 +131,9 @@ fn kept(signal: Signal, state: &ControllerState) -> Option<f64> {
         Signal::Controller(ControllerNumber::MODULATION_WHEEL) => Some(state.modulation().get()),
         Signal::Controller(ControllerNumber::CHANNEL_VOLUME) => Some(state.volume().get()),
         Signal::Controller(ControllerNumber::EXPRESSION) => Some(state.expression().get()),
-        Signal::Controller(ControllerNumber::PAN) => Some(state.pan().get()),
+        Signal::Controller(ControllerNumber::PAN) => {
+            Some(pan::stereo_position_from_steps(state.pan_steps()).get())
+        }
         Signal::PitchBend => Some(state.pitch().get() / 12.0),
         Signal::ChannelPressure => Some(state.pressure().get()),
         _ => None,
@@ -178,10 +180,7 @@ fn moved(signal: Signal, message: ChannelVoice, state: &ControllerState) -> Opti
                 ChannelVoice::PitchBend(_)
                 | ChannelVoice::RegisteredController { .. }
                 | ChannelVoice::RelativeRegisteredController { .. } => true,
-                // A MIDI 1.0 Data Increment or Decrement steps the bend range.
-                ChannelVoice::ControlChange { controller, .. } => {
-                    reset || DataStep::from_controller(controller).is_some()
-                }
+                ChannelVoice::ControlChange { .. } => reset,
                 _ => false,
             };
             kept(signal, state).filter(|_| moves)

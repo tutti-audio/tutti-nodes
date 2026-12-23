@@ -10,17 +10,17 @@ use tutti_ump::Group;
 use tutti_ump::midi1::MidiChannel;
 use tutti_ump::midi1::channel_voice::NoteNumber;
 use tutti_units::{RoundFrom, Tail, Velocity};
-use tutti_voicing::{Glide, Mode};
+use tutti_voice_allocation::{Glide, Mode};
 
 use crate::voice::{Filter, Voice, events_at};
 
-/// Plays the notes of an event input as control signals: `tutti-voicing`'s `VoiceAllocator` with
+/// Plays the notes of an event input as control signals: `tutti-voice-allocation`'s `VoiceAllocator` with
 /// one voice.
 ///
 /// The ports are one event input and four mono outputs, in this order:
 ///
 /// 1. **gate**: 1 while the note is on (a key, or a pedal that keeps it), else 0.
-/// 2. **trigger**: 1 for the one frame a note starts with an attack (voicing's `Start`), else 0. A
+/// 2. **trigger**: 1 for the one frame a note starts with an attack (the allocator's `Start`), else 0. A
 ///    legato move to another key gives none.
 /// 3. **pitch**: octaves above the reference note, with the channel's bend and tuning, the note's
 ///    per-note pitch and the glide. It stays where it was after the gate falls.
@@ -32,7 +32,7 @@ use crate::voice::{Filter, Voice, events_at};
 /// the frequency the reference note has in the app's tuning (440 Hz for Note Number 69).
 ///
 /// Glide is MIDI's alone: Portamento Time (CC 5 and 37), Portamento On (CC 65) and Portamento
-/// Control (CC 84), as voicing reads them. The pitch leaves the source key at the note's frame and
+/// Control (CC 84), as the allocator reads them. The pitch leaves the source key at the note's frame and
 /// reaches the note's own after the glide's time, linearly in octaves.
 ///
 /// The node reports idle only while all four outputs are zero and no glide runs, which is until

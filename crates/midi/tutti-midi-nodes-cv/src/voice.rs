@@ -1,17 +1,15 @@
-//! The one voice a node of this crate follows: `tutti-voicing`'s allocator with a polyphony of 1,
+//! The one voice a node of this crate follows: `tutti-voice-allocation`'s allocator with a polyphony of 1,
 //! behind the Group and channel filter.
 
 use tutti_buffers::Float;
 use tutti_graph_node::{EventInput, Io};
 use tutti_ump::controller_state::ControllerState;
 use tutti_ump::midi1::MidiChannel;
-use tutti_ump::midi1::channel_voice::{self, NoteNumber};
-use tutti_ump::midi1::parameter_number::DataStep;
+use tutti_ump::midi1::channel_voice::NoteNumber;
 use tutti_ump::midi2::{ChannelVoice, Velocity};
-use tutti_ump::translation::Translator;
 use tutti_ump::{Group, Message, Ump};
 use tutti_units::{Amplitude, Samples, Semitones};
-use tutti_voicing::{
+use tutti_voice_allocation::{
     Glide, Mode, NoteControl, Patch, VoiceAllocator, VoiceCommand, VoiceConfig, VoiceId, VoiceSpec,
 };
 
@@ -120,7 +118,6 @@ pub(crate) struct Struck {
 #[derive(Debug)]
 pub(crate) struct Voice {
     filter: Filter,
-    translator: Translator,
     allocator: VoiceAllocator,
     current: Option<Current>,
 }
@@ -130,7 +127,6 @@ impl Voice {
         let rules = VoiceConfig::poly(core::num::NonZeroUsize::MIN).with_mode(mode);
         Self {
             filter,
-            translator: Translator::new(),
             allocator: VoiceAllocator::new(rules),
             current: None,
         }
@@ -151,37 +147,27 @@ impl Voice {
         self.allocator.channel(channel)
     }
 
+    fn reads(&self, channel: MidiChannel) -> bool {
+        self.filter.channel.is_none_or(|own| own == channel)
+    }
+
     /// Reads one packet, telling `expression` what it did to the per-note controllers. `None`
     /// for a packet the node does not read.
     pub(crate) fn hear(&mut self, ump: Ump, expression: impl FnMut(Expression)) -> Option<Heard> {
         if ump.group() != Some(self.filter.group) {
             return None;
         }
-        // Data Increment and Decrement step a registered parameter only in MIDI 1.0.
-        let step = match ump.decode() {
-            Ok(Message::Midi1ChannelVoice(
-                address,
-                channel_voice::Message::ControlChange { controller, .. },
-            )) => DataStep::from_controller(controller).map(|step| (address, step)),
-            _ => None,
+        let (address, message) = match ump.decode() {
+            Ok(Message::Midi1ChannelVoice(address, message)) if self.reads(address.channel) => {
+                // The MIDI 1.0 message as its MIDI 2.0 one, `None` for part of a sequence that
+                // is not complete: the allocator keeps the parameter each channel selected.
+                (address, self.allocator.translate(address.channel, message)?)
+            }
+            Ok(Message::Midi2ChannelVoice(address, message)) if self.reads(address.channel) => {
+                (address, message)
+            }
+            _ => return None,
         };
-        let ump = self.translator.push(ump)?;
-        let Ok(Message::Midi2ChannelVoice(address, message)) = ump.decode() else {
-            return None;
-        };
-        if self
-            .filter
-            .channel
-            .is_some_and(|channel| channel != address.channel)
-        {
-            return None;
-        }
-        if let Some((from, step)) = step
-            && let Some(rpn) = self.translator.selected_registered(from)
-        {
-            // It moves the channel's parameter; its commands are pitches `bend` reads.
-            let _ = self.allocator.step_parameter(from.channel, rpn, step);
-        }
         let struck = self.step(address.channel, message, expression);
         Some(Heard {
             channel: address.channel,
@@ -279,8 +265,9 @@ impl Voice {
                         expression(Expression::Clear);
                     }
                 }
-                // The channel's bend is read from the allocator.
-                VoiceCommand::Retune { .. } => {}
+                // The channel's bend is read from the allocator, and neither node has
+                // programs that a channel's role would change.
+                VoiceCommand::Retune { .. } | VoiceCommand::Role { .. } => {}
             }
         }
         struck

@@ -19,8 +19,10 @@ std-only = true
 workspace = true
 
 [dependencies]
-# `VoiceAllocator`: the note logic, with one voice.
-tutti-voicing.workspace = true
+# `VoiceAllocator`: which note the one voice plays.
+tutti-voice-allocation.workspace = true
+# The General MIDI laws a channel's state is read by (Pan, RP-036).
+tutti-general-midi.workspace = true
 # `Ump`, its decoding and the MIDI 1.0 translation; `Group` and `MidiChannel` are in the public API.
 tutti-ump.workspace = true
 # `Node`, `Processor`, `Declaration` and `Io`.

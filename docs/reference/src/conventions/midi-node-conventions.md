@@ -21,13 +21,13 @@ given a channel, of that channel alone.
 
 ## 2.1 NoteToCv
 
-<a id="m4"></a>**M4.** Which note plays shall be `tutti-voicing`'s `VoiceAllocator` with a polyphony of 1, mono or legato
+<a id="m4"></a>**M4.** Which note plays shall be `tutti-voice-allocation`'s `VoiceAllocator` with a polyphony of 1, mono or legato
 as the node is made. The gate shall be 1 while that voice is not released.
 
 *Test*: `every_new_note_of_a_mono_node_attacks_and_a_legato_move_does_not`;
 `the_damper_keeps_the_gate_until_it_comes_up_and_all_sound_off_drops_it`.
 
-<a id="m5"></a>**M5.** The trigger shall be 1 for the one frame at which voicing answers `Start`, and 0 everywhere else: a
+<a id="m5"></a>**M5.** The trigger shall be 1 for the one frame at which the allocator answers `Start`, and 0 everywhere else: a
 `Retarget` gives none. A Note Off and a Note On at one frame keep the gate at 1, and the trigger is then the only mark of
 the new note.
 
@@ -44,7 +44,7 @@ and per-note pitch, offset by its channel's bend. It shall stay after the gate f
 
 *Test*: `the_velocity_is_the_fraction_of_full_scale_kept_until_the_next_note`.
 
-<a id="m8"></a>**M8.** A glide shall be set by MIDI alone, as voicing reads it. The pitch shall leave the glide's source
+<a id="m8"></a>**M8.** A glide shall be set by MIDI alone, as the allocator reads it. The pitch shall leave the glide's source
 key at the note's frame and reach the note's own after the glide's time, linearly in octaves. A note with no glide ends
 the one before it.
 
@@ -77,7 +77,7 @@ the rest in `0..=1` of full scale.
 
 *Test*: `reset_all_controllers_returns_what_rp_015_names`.
 
-<a id="m13"></a>**M13.** A per-note signal shall be of the note voicing plays. It shall be 0 at a new note and then take
+<a id="m13"></a>**M13.** A per-note signal shall be of the note the allocator plays. It shall be 0 at a new note and then take
 what the note's number was told.
 
 *Test*: `per_note_signals_are_of_the_note_that_plays`.

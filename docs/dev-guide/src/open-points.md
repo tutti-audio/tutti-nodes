@@ -171,8 +171,8 @@ a node; each is a change to the crate named.
 - **`Fold` has no per-channel gain control.** It is a matrix built once; a fold that follows a cell (a downmix level an app moves)
   would be a new node over `FoldLevels`, built again at a control's value.
 
-## tutti-voicing
+## tutti-voice-allocation
 
 - **Universal System Exclusive is not read.** `VoiceAllocator::apply_universal` (master tuning, the MIDI Tuning Standard,
   General MIDI System On) takes a message the Universal SysEx reader assembled; the MIDI nodes assemble none yet. This is
-  work in this repository, not in voicing.
+  work in the node crates, not in the allocator.

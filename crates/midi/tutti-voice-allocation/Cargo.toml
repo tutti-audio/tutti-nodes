@@ -1,15 +1,15 @@
 [package]
-name = "tutti-voicing"
+name = "tutti-voice-allocation"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Decides what a note-driven instrument does with each MIDI message: start, release, steal or bend a voice, and what an MPE output sends"
+description = "Voice allocation for a note-driven instrument: what each MIDI message does to its voices (start, steal, layer, release, cut, bend, retune)"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
 keywords = ["midi", "midi2", "synthesizer", "polyphony", "mpe"]
 categories = ["multimedia::audio", "no-std"]
-exclude = ["tests/"]
+exclude.workspace = true
 
 [lints]
 workspace = true
@@ -20,7 +20,7 @@ tutti-midi1 = { workspace = true, features = ["receiver"] }
 tutti-midi-set = { workspace = true }
 tutti-universal-sysex = { workspace = true, features = ["receiver"] }
 tutti-general-midi = { workspace = true, features = ["mpe"] }
-tutti-mpe = { workspace = true, features = ["sender"] }
+tutti-mpe = { workspace = true }
 tutti-units = { workspace = true }
 
 [dev-dependencies]

@@ -106,7 +106,6 @@ use tutti_midi_set::Set;
 use tutti_midi1::active_sensing::Monitor;
 use tutti_midi1::channel_voice;
 use tutti_midi1::channel_voice::NoteNumber;
-use tutti_midi1::control_change::Stop;
 use tutti_midi1::receiver::{self as channel_notes, Overlap};
 use tutti_midi1::{Instant, MidiChannel, U7};
 use tutti_mpe::{Layout, Zones};
@@ -775,17 +774,18 @@ impl VoiceAllocator {
 }
 
 impl<L: Layout> VoiceAllocator<L> {
-    /// A core for `rules` with `layout` as its zones, `None` for no zone:
-    /// [`new`](VoiceAllocator::new) for other zones' rules than MPE 1.1's, such
-    /// as the MIDI-CI MPE Profile's. Allocates its tables; `step` never does.
+    /// A core for `rules` with `layout` as the zones its instrument configures,
+    /// `None` for no zone: [`new`](VoiceAllocator::new) for other zones' rules
+    /// than MPE 1.1's, such as the MIDI-CI MPE Profile's, or for an instrument
+    /// that is in MPE mode from power-up (M1-100 section 2.2.2).
+    /// [`reset`](Self::reset) returns to these zones. Allocates its tables;
+    /// `step` never does.
     #[must_use]
     pub fn with_layout(rules: VoiceConfig, layout: Option<L>) -> Self {
         let polyphony = rules.polyphony.get();
         let config = receiver_config(rules);
         // The core serves one Group, and gives the receiver its messages alone.
-        let mut receiver = Receiver::new(Group::MIN, config);
-        // No note sounds yet, so the zones say nothing to carry out.
-        receiver.set_layout(layout);
+        let receiver = Receiver::new(Group::MIN, config).with_initialized_layout(layout);
         Self {
             receiver,
             scope: None,
@@ -806,7 +806,10 @@ impl<L: Layout> VoiceAllocator<L> {
     }
 
     /// Forgets every note, pedal, controller, bend, key that is down and per-note
-    /// controller, returns each channel to no zone and to its role and mode in the
+    /// controller, returns to the zones [`with_layout`](Self::with_layout) was
+    /// given (none after [`new`](VoiceAllocator::new)), whatever an MPE
+    /// Configuration Message or [`set_layout`](Self::set_layout) has changed
+    /// since, returns each channel to its role and mode in the
     /// instrument's own mode, forgets the Active Sensing, and returns the Master
     /// Volume, Balance and Tuning to their defaults: a fresh start, which keeps the
     /// tuning programs. No command is returned; the instrument returns its pitches
@@ -834,7 +837,9 @@ impl<L: Layout> VoiceAllocator<L> {
     /// Every packet is on `group`, and there are at most
     /// [`CHASE_MESSAGES`](Self::CHASE_MESSAGES) of them:
     ///
-    /// - an MPE Configuration Message for each zone, first, since entering one
+    /// - an MPE Configuration Message that turns off each zone
+    ///   [`with_layout`](Self::with_layout) was given and this core no longer
+    ///   has, then one for each zone, first, since entering one
     ///   resets a channel (zones no such message configures are given to the
     ///   successor with [`set_layout`](Self::set_layout) before the first
     ///   packet);
@@ -1189,15 +1194,6 @@ impl<L: Layout> VoiceAllocator<L> {
     fn pass(&mut self, channel: MidiChannel, message: ChannelVoice) {
         let before = self.managers();
         self.receive(channel, message, NoteId::default(), |_| None);
-        // All Sound Off: every voice of the channel goes, a damped one too, which
-        // the receiver only follows as fading. In a zone the receiver stops each
-        // note itself, those included.
-        if self.scope == Some(Scope::Conventional)
-            && let ChannelVoice::ControlChange { controller, .. } = message
-            && controller.stop() == Some(Stop::Cut)
-        {
-            self.cut_where(|n| n.channel == channel);
-        }
         self.carry_out();
         self.retune_moved(before);
     }
@@ -3101,6 +3097,86 @@ mod tests {
     /// A draw in `0..n` from the stream.
     fn random_below(rng: &mut SplitMix64, n: u64) -> u64 {
         rng.next_u64() % n
+    }
+
+    /// One voice per note, in an exclusive group by the key's parity.
+    struct Parity;
+    impl Patch for Parity {
+        fn voices(
+            &self,
+            _: MidiChannel,
+            key: NoteNumber,
+            _: Velocity,
+            spec: &mut dyn FnMut(VoiceSpec),
+        ) {
+            spec(VoiceSpec {
+                group: NonZeroU16::new(u16::from(key.get() % 2) + 1),
+                scope: 0,
+                tag: 0,
+            });
+        }
+    }
+
+    /// M1 p.25: All Sound Off silences every note sounding on its channel. No
+    /// voice of the channel is left, whatever moved its sound away from the
+    /// note rules before: a Mono takeover, a Portamento Control, an exclusive
+    /// group's damping, a pedal or a release still running.
+    #[test]
+    fn all_sound_off_leaves_no_voice_on_its_channel() {
+        for stream in 0..600u64 {
+            let mut rng =
+                SplitMix64::new(0x5EED ^ (stream + 1).wrapping_mul(0xD1B5_4A32_D192_ED03));
+            let rules = POLY
+                .with_mode([Mode::Poly, Mode::Mono, Mode::Legato][(stream % 3) as usize])
+                .with_polyphony(NonZeroUsize::new(6).unwrap())
+                .with_exclusive_groups(true)
+                .with_redamper(true)
+                .with_retrigger(if stream % 2 == 0 {
+                    Retrigger::Replace
+                } else {
+                    Retrigger::Layer
+                });
+            let mut s = Sim::new(rules);
+            for _ in 0..120 {
+                let c = random_below(&mut rng, 2) as u8;
+                let k = 40 + random_below(&mut rng, 8) as u8;
+                let down = if random_below(&mut rng, 2) == 0 {
+                    127
+                } else {
+                    0
+                };
+                match random_below(&mut rng, 14) {
+                    0..=3 => {
+                        s.note_on_with(c, k, &Parity);
+                    }
+                    4..=6 => {
+                        s.note_off_with(c, k, &Parity);
+                    }
+                    7 => {
+                        s.control_change(c, [64, 65, 66, 68][(k % 4) as usize], down);
+                    }
+                    8 => {
+                        s.control_change(c, 84, k);
+                    }
+                    9 => {
+                        let number = [123, 126, 127][(k % 3) as usize];
+                        s.control_change(c, number, u8::from(number == 126));
+                    }
+                    10 => {
+                        if !s.voices.is_empty() {
+                            let at = random_below(&mut rng, s.voices.len() as u64) as usize;
+                            let gone = s.voices[at].id;
+                            s.end(gone);
+                        }
+                    }
+                    _ => {
+                        s.control_change(c, 120, 0);
+                        let left = s.core.notes.iter().filter(|n| n.channel.get() == c);
+                        assert_eq!(left.count(), 0, "stream {stream}: channel {c}");
+                    }
+                }
+            }
+        }
     }
 
     /// Random streams of notes (one and two layers), pedals, panics and

@@ -44,7 +44,6 @@
 //!   key tuning by.
 //! - [`Role`]: whether a channel is a Melody or a Rhythm Channel
 //!   ([`VoiceAllocator::role`]).
-//! - [`mpe::IdleLongest`]: the Member Channel each note of an MPE output takes.
 
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
@@ -52,7 +51,6 @@
 extern crate alloc;
 
 mod master;
-pub mod mpe;
 mod note_id;
 mod phase;
 mod table;

@@ -17,7 +17,7 @@ use tutti_ump::midi2::{
 };
 use tutti_units::{Amplitude, Semitones};
 use tutti_universal_sysex::universal::Reader;
-use tutti_voicing::{
+use tutti_voice_allocation::{
     Instant, NoteControl, Patch, Scope, VoiceAllocator, VoiceCommand, VoiceConfig, VoiceId,
     VoiceSpec, Zones,
 };
@@ -332,10 +332,10 @@ fn all_sound_off_cuts_a_damped_voice_too() {
         let damped = started(&send(struck_on, note_on(60)));
         let second = send(struck_on, note_on(62));
         assert!(second.contains(&VoiceCommand::Damp(damped)));
-        assert_eq!(
-            cut(&send(sent_on, control_change(120, 0))),
-            [damped, started(&second)]
-        );
+        // Which of the two cuts comes first is no rule: they are separate voices.
+        let mut cuts = cut(&send(sent_on, control_change(120, 0)));
+        cuts.sort_unstable();
+        assert_eq!(cuts, [damped, started(&second)]);
     }
 }
 
@@ -407,6 +407,34 @@ fn an_active_sensing_timeout_turns_the_voices_off() {
     assert_eq!(core.deadline(), None);
 }
 
+/// The zones a core is built with are what `reset` returns it to, whatever a
+/// message or `set_layout` changed since (M1-100 section 2.2.2: a device may be
+/// in MPE mode at power-up), and a chase turns off such a zone the core no
+/// longer has.
+#[test]
+fn reset_returns_to_the_zones_the_core_was_built_with() {
+    let mut core = VoiceAllocator::with_layout(rules(), Some(zones(3)));
+    step(&mut core, 0, configuration(7));
+    assert_eq!(core.layout(), Some(&zones(7)));
+    core.reset();
+    assert_eq!(core.layout(), Some(&zones(3)));
+    core.set_layout(None);
+    let mut successor = VoiceAllocator::with_layout(rules(), Some(zones(3)));
+    core.chase(Group::MIN, |ump| {
+        if let Ok(tutti_ump::Message::Midi2ChannelVoice(address, voice)) = ump.decode() {
+            step(&mut successor, address.channel.get(), voice);
+        }
+    });
+    assert_eq!(successor.layout().map(|z| z.zones().count()), None);
+    core.reset();
+    assert_eq!(core.layout(), Some(&zones(3)));
+
+    let mut core = VoiceAllocator::new(rules());
+    step(&mut core, 0, configuration(7));
+    core.reset();
+    assert_eq!(core.layout(), None);
+}
+
 /// A successor fed the chase has the zones and what their channels were told, so
 /// a note it is struck sounds as here.
 #[test]
@@ -418,7 +446,7 @@ fn a_chase_carries_the_zones() {
     assert!(packets.len() <= VoiceAllocator::CHASE_MESSAGES);
 
     let mut successor = VoiceAllocator::new(rules());
-    let mut reader = Reader::new(Group::MIN, tutti_voicing::DeviceId::DEFAULT);
+    let mut reader = Reader::new(Group::MIN, tutti_voice_allocation::DeviceId::DEFAULT);
     for ump in packets {
         match ump.decode() {
             Ok(tutti_ump::Message::Midi2ChannelVoice(address, voice)) => {

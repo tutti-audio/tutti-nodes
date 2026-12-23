@@ -510,3 +510,11 @@ and its pitch is in octaves from a reference note.
 The MIDI-driven nodes are in the same repository as the audio nodes, set apart by a directory: `crates/midi/` beside
 `crates/audio/`. This changes the entry "the repository" above: tutti-midi-nodes is no repository of its own, and its
 helpers are the `midi` module of `tutti-nodes-contract`. The package names are as they were.
+
+## 2026-12-23: the voice allocation is a crate here (owner)
+
+What `tutti-voicing` of tutti-midi kept after the note, channel, tuning and General MIDI rules moved to the receivers of
+tutti-midi-spec (voice allocation, stealing, layers, a patch's own exclusive sets, the return to a key that is down and
+the `VoiceCommand`s) is `tutti-voice-allocation`, under `crates/midi/`. It is named for what it does and takes no
+`tutti-midi-nodes-` prefix, since it has no node. It depends on nothing of the graph. This changes what the entry
+"NoteToCv" above names: `NoteToCv` is its `VoiceAllocator` with one voice. tutti-midi drops `tutti-voicing`.

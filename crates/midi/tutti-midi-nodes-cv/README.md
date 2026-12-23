@@ -7,9 +7,9 @@ MIDI to control signals for the tutti graph: the adapters between an event input
 | `NoteToCv` | notes, with their bend, tuning and glide | gate, trigger, pitch in octaves, velocity |
 | `ControllersToCv` | controllers, bend, pressure, per-note expression | one for each `Signal` it is made with |
 
-`NoteToCv` is `tutti-voicing`'s `VoiceAllocator` with one voice, so note priority, legato, the pedals, bend, per-note
-pitch and portamento are voicing's rules. It is made mono or legato, with a reference note for pitch 0, and reads one
-Group, and every channel of it or one. A MIDI 1.0 packet is translated by `tutti-ump`, RPNs included.
+`NoteToCv` is `tutti-voice-allocation`'s `VoiceAllocator` with one voice, so note priority, legato, the pedals, bend, per-note
+pitch and portamento are the allocator's and its receivers' rules. It is made mono or legato, with a reference note for pitch 0, and reads one
+Group, and every channel of it or one. A MIDI 1.0 packet is translated by the allocator's receiver, RPNs included.
 
 ```rust
 use tutti_midi_nodes_cv::NoteToCv;

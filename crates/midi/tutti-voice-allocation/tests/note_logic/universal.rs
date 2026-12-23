@@ -17,7 +17,9 @@ use tutti_universal_sysex::tuning::{
     FrequencyData, KeyChange, KeyChanges, NonRealTime, RealTime, SingleNoteTuningChangeBank,
 };
 use tutti_universal_sysex::{Addressed, Recipient, Universal, general_information, gm, universal};
-use tutti_voicing::{DeviceId, Patch, Role, VoiceAllocator, VoiceCommand, VoiceConfig, VoiceSpec};
+use tutti_voice_allocation::{
+    DeviceId, Patch, Role, VoiceAllocator, VoiceCommand, VoiceConfig, VoiceSpec,
+};
 
 fn control_change(n: u8, value7: u32) -> ChannelVoice {
     ChannelVoice::ControlChange {
