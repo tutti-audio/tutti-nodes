@@ -3,7 +3,7 @@ name = "tutti-nodes-distortion"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Distortion nodes for the tutti graph: a waveshaper, a diode clipper, a tube stage, a hysteresis stage and a bit crusher over tutti-dsp-nonlinear and tutti-dsp-quantization, each control a cell and a control input"
+description = "Distortion nodes for the tutti graph: a waveshaper, a diode clipper, a tube stage, a hysteresis stage, a bit crusher and a dithering, noise-shaping quantizer over tutti-dsp-nonlinear and tutti-dsp-quantization, each control a cell and a control input"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -35,8 +35,10 @@ tutti-param.workspace = true
 tutti-buffers.workspace = true
 # `Waveshaper`, `DiodeClipper`, `TubeStage` and `Hysteresis`, and what they are built from.
 tutti-dsp-nonlinear.workspace = true
-# `BitCrusher`.
+# `BitCrusher` and `Quantizer`.
 tutti-dsp-quantization.workspace = true
+# `SharedCounter`, the count of clipped samples.
+tutti-rt-metrics.workspace = true
 # `Oversampler`: the stage that raises the rate a nonlinear runner works at.
 tutti-dsp-fir.workspace = true
 

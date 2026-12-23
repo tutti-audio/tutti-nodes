@@ -15,6 +15,7 @@ mod counts;
 mod crusher;
 mod idle;
 mod oversampling;
+mod quantizer;
 mod skip_write;
 mod support;
 mod waveshaper;

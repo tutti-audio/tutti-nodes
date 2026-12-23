@@ -21,7 +21,7 @@ use tutti_nodes_convolution::{
 };
 use tutti_nodes_delay::{FeedbackDelay, Phaser, SweptDelay, Vibrato};
 use tutti_nodes_distortion::{
-    BitCrusher, DiodeClipper, Hysteresis, OversamplingFactor, TubeStage, Waveshaper,
+    BitCrusher, DiodeClipper, Hysteresis, OversamplingFactor, Quantizer, TubeStage, Waveshaper,
 };
 use tutti_nodes_dynamics::{
     Brickwall, Compressor, Detection, DynamicEq, DynamicMode, EnvelopeFilter, Expander,
@@ -151,6 +151,9 @@ fn distortions() {
                 .hold
                 .store(tutti_units::HoldFactor::new(100.0).expect("a hold"));
             plain(node)
+        }),
+        one("quantizer", || {
+            plain(Quantizer::<f32>::new(stereo(), None, 0).0)
         }),
     ];
     for factor in [None, over] {

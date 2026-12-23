@@ -692,6 +692,23 @@ a zero where the call it replaces writes that rest level (N8).
 `the_hysteresis_stage_never_reports_idle`; `a_crusher_reports_idle_once_its_hold_has_passed`;
 `honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_for_every_node`.
 
+<a id="n93"></a>**N93.** A quantizer node shall requantize its signal to the sample format it is built with, over the dsp's
+`Quantizer`: each sample rounded to the format's step (half to even, clipped to the range) with the dither of a shape given
+when it is built added first, seeded by a construction value that decides the noise, and with a noise shaper's error feedback
+where one is given. It shall count the samples it clips. It has no latency. With neither dither nor noise shaping it has no
+state, so it reports idle in the first silent block; with either it shall never report, since dithered silence is noise and the
+dsp states no tail for the fed-back error.
+
+*Test* (`tutti-nodes-distortion`): `without_dither_each_sample_is_the_nearest_step_and_halves_go_to_even`;
+`triangular_dither_gives_an_error_of_no_mean_and_a_power_of_a_quarter_of_a_step_squared`;
+`rectangular_dither_gives_an_error_of_no_mean_and_a_power_that_follows_the_input`;
+`first_order_noise_shaping_keeps_the_mean_that_rounding_alone_loses`; `the_seed_decides_the_noise`;
+`the_two_channels_get_noise_of_their_own`; `each_channel_is_quantized_from_its_own_input`;
+`a_sample_over_the_range_comes_out_at_the_top_step_and_is_counted`;
+`a_quantizer_of_no_noise_reports_idle_at_once_and_one_with_noise_never`;
+`honouring_the_idle_reports_of_a_quantizer_of_no_noise_gives_the_same_bits`; `the_quantizer_passes_the_checks`;
+`the_two_widths_of_a_quantizer_agree_to_a_step`.
+
 ## 1.11 Dynamics
 
 <a id="n35"></a>**N35.** A node shall report idle only where the state it leaves is the state the silence would have left. The dsp runners clear to a

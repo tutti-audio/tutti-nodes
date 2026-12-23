@@ -1303,6 +1303,7 @@ dependencies = [
  "tutti-nodes-control",
  "tutti-nodes-idle",
  "tutti-param",
+ "tutti-rt-metrics",
  "tutti-units",
 ]
 
