@@ -1,0 +1,32 @@
+[package]
+name = "tutti-voicing"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Decides what a note-driven instrument does with each MIDI message: start, release, steal or bend a voice, and what an MPE output sends"
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["midi", "midi2", "synthesizer", "polyphony", "mpe"]
+categories = ["multimedia::audio", "no-std"]
+exclude = ["tests/"]
+
+[lints]
+workspace = true
+
+[dependencies]
+tutti-ump = { workspace = true, features = ["receiver"] }
+tutti-midi1 = { workspace = true, features = ["receiver"] }
+tutti-midi-set = { workspace = true }
+tutti-universal-sysex = { workspace = true, features = ["receiver"] }
+tutti-general-midi = { workspace = true, features = ["mpe"] }
+tutti-mpe = { workspace = true, features = ["sender"] }
+tutti-units = { workspace = true }
+
+[dev-dependencies]
+assert_no_alloc = { workspace = true }
+tutti-midi-ci-profiles = { workspace = true }
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

@@ -3,6 +3,8 @@ resolver = "3"
 # `crates/` holds the crates with no node at its top level, the node families driven by signals under
 # `crates/audio/` and those driven by MIDI under `crates/midi/`.
 members = ["crates/tutti-nodes-*", "crates/audio/*", "crates/midi/*", "testing/*"]
+# tutti-voicing's sources as tutti-midi cec0a10 has them, not yet adapted to this workspace.
+exclude = ["crates/midi/tutti-voice-allocation"]
 
 [workspace.package]
 version = "0.1.0"

@@ -1,0 +1,77 @@
+#![doc = include_str!("../README.md")]
+//!
+//! # Items
+//!
+//! What a note-driven instrument decides before it makes sound, as one pure
+//! step.
+//!
+//! [`VoiceAllocator::step`] reads one channel voice message and the voices that now
+//! exist and returns the [`VoiceCommand`]s the instrument must carry out: start a
+//! voice (taking over another's slot when none is free), release one, cut one,
+//! move a channel's pitch. It renders no audio, owns no voice and allocates
+//! nothing after [`VoiceAllocator::new`]. What differs between instruments is a value
+//! of [`VoiceConfig`] and a [`Patch`]; the logic is the same for all of them. The
+//! instrument keeps its voices and its render, and does what the commands say.
+//!
+//! - [`VoiceAllocator`]: the note logic. Read it top to bottom; it is one file.
+//! - [`VoiceConfig`]: the declared differences ([`Mode`], [`Retrigger`], [`Steal`],
+//!   the polyphony).
+//! - [`Patch`]: what a note becomes.
+//! - [`ControllerState`]: what a channel has been told apart from its notes (the
+//!   continuous controllers at the resolution their messages carried, pressure,
+//!   the wheel and tuning, the Modulation Depth Range), one for each channel, read
+//!   from [`VoiceAllocator::channel`]. Legato, portamento and Portamento Control are
+//!   the note logic's and reach the instrument as a [`Glide`] on a [`VoiceCommand`].
+//! - [`VoiceAllocator::apply_universal`]: the Universal System Exclusive messages an
+//!   instrument reads (Master Volume and Balance, Master Fine and Coarse
+//!   Tuning, General MIDI System On, Level 2 System On and Off, and the MIDI Tuning
+//!   Standard, whose dump requests it answers with a [`Response::reply`]), read by
+//!   [`Reader`](tutti_universal_sysex::universal::Reader) at the
+//!   instrument's edge; [`MasterGain`] is the gain they set. The MIDI Tuning Standard
+//!   rides the same door: the tuning programs ([`Capacity`]), RPN 3 and 4 and
+//!   Scale/Octave Tuning reach a voice as the key's tuning (`VoiceCommand::Start`'s `tune`,
+//!   [`VoiceCommand::Tune`]).
+//! - [`VoiceAllocator::set_layout`], [`Zones`] and [`Scope`]: MPE zones, whose
+//!   notes are each told their pitch, pressure and third dimension.
+//! - [`VoiceAllocator::on_timeout`]: Active Sensing, over the caller's [`Instant`]s.
+//! - [`VoiceTable`]: the voices an instrument sounds ([`NoteVoice`]), in the slots
+//!   the allocator decides, with its commands carried out in order.
+//! - [`Holds`]: the note gate (key, sustain, sostenuto) of
+//!   [`VoiceAllocator::holds`].
+//! - [`Phase`]: what keeps a voice open.
+//! - [`NoteId`]: the id a strike takes, which the channel note receiver
+//!   ([`tutti_general_midi::mpe::Receiver`]) knows its note, per-note values and
+//!   key tuning by.
+//! - [`Role`]: whether a channel is a Melody or a Rhythm Channel
+//!   ([`VoiceAllocator::role`]).
+//! - [`mpe::IdleLongest`]: the Member Channel each note of an MPE output takes.
+
+#![cfg_attr(not(test), no_std)]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+mod master;
+pub mod mpe;
+mod note_id;
+mod phase;
+mod table;
+mod voicing;
+
+pub use master::MasterGain;
+pub use note_id::NoteId;
+pub use phase::Phase;
+pub use table::{NoteStart, NoteVoice, VoiceTable};
+pub use tutti_general_midi::channel::Role;
+pub use tutti_general_midi::mpe::Scope;
+pub use tutti_midi1::Instant;
+pub use tutti_midi1::holds::{Holds, Release};
+pub use tutti_mpe::{Layout, Zones};
+pub use tutti_ump::controller_state::ControllerState;
+pub use tutti_ump::per_note::NoteControl;
+pub use tutti_universal_sysex::DeviceId;
+pub use tutti_universal_sysex::tuning::{Capacity, Count, NoSuchTuning};
+pub use voicing::{
+    Glide, Mode, Order, Patch, Response, Retrigger, Steal, VoiceAllocator, VoiceCommand,
+    VoiceConfig, VoiceId, VoiceSpec,
+};
