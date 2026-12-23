@@ -22,7 +22,7 @@ use tutti_voice_allocation::{
     VoiceSpec, Zones,
 };
 
-use super::support::{ALL, One, apply_universal, coarse_tuning, note_on, step};
+use super::support::{ALL, One, apply_universal, coarse_tuning, note_on, receive};
 
 fn rules() -> VoiceConfig {
     VoiceConfig::poly(NonZeroUsize::new(16).unwrap())
@@ -32,13 +32,13 @@ fn channel(number: u8) -> MidiChannel {
     MidiChannel::new(number).unwrap()
 }
 
-fn key(number: u8) -> NoteNumber {
+fn note_number(number: u8) -> NoteNumber {
     NoteNumber::new(number).unwrap()
 }
 
 fn note_off(number: u8) -> ChannelVoice {
     ChannelVoice::NoteOff {
-        note: key(number),
+        note: note_number(number),
         velocity: Velocity::CENTER,
         attribute: Attribute::NoAttributeData,
     }
@@ -88,13 +88,13 @@ fn profile_zone() -> ZoneSet<Zone> {
 /// message on the wire does.
 fn lower_zone(members: u8) -> VoiceAllocator {
     let mut core = VoiceAllocator::new(rules());
-    step(&mut core, 0, configuration(members));
+    receive(&mut core, 0, configuration(members));
     core
 }
 
 /// Strikes `number` on channel `on` and returns the voice it starts.
 fn strike(core: &mut VoiceAllocator, on: u8, number: u8) -> VoiceId {
-    started(&step(core, on, note_on(number)))
+    started(&receive(core, on, note_on(number)))
 }
 
 fn started(commands: &[VoiceCommand]) -> VoiceId {
@@ -117,7 +117,7 @@ fn released(commands: &[VoiceCommand]) -> Vec<VoiceId> {
         .collect()
 }
 
-fn cut(commands: &[VoiceCommand]) -> Vec<VoiceId> {
+fn cut_ids(commands: &[VoiceCommand]) -> Vec<VoiceId> {
     commands
         .iter()
         .filter_map(|command| match *command {
@@ -140,7 +140,7 @@ fn retuned(commands: &[VoiceCommand]) -> Vec<(u8, Semitones)> {
 fn pitch(id: VoiceId, number: f64) -> VoiceCommand {
     VoiceCommand::Control {
         id,
-        control: NoteControl::Pitch(Pitch::from(key(0)).offset_by(Semitones::new(number))),
+        control: NoteControl::Pitch(Pitch::from(note_number(0)).offset_by(Semitones::new(number))),
     }
 }
 
@@ -152,9 +152,9 @@ fn a_zone_note_follows_its_member_bend_and_the_manager_bend() {
     let mut core = lower_zone(7);
     let first = strike(&mut core, 1, 60);
     let second = strike(&mut core, 2, 64);
-    let member = step(&mut core, 1, ChannelVoice::PitchBend(BendValue::MAX));
+    let member = receive(&mut core, 1, ChannelVoice::PitchBend(BendValue::MAX));
     assert_eq!(member, [pitch(first, 108.0)]);
-    let manager = step(&mut core, 0, ChannelVoice::PitchBend(BendValue::MAX));
+    let manager = receive(&mut core, 0, ChannelVoice::PitchBend(BendValue::MAX));
     assert_eq!(manager, [pitch(first, 110.0), pitch(second, 66.0)]);
     assert_eq!(core.channel_pitch(channel(1)), Semitones::new(0.0));
     assert_eq!(core.channel_pitch(channel(0)), Semitones::new(0.0));
@@ -166,7 +166,7 @@ fn a_zone_note_follows_its_member_bend_and_the_manager_bend() {
 #[test]
 fn a_tuning_message_tells_a_zone_note_its_pitch() {
     let mut core = VoiceAllocator::new(VoiceConfig::mono());
-    step(&mut core, 0, configuration(7));
+    receive(&mut core, 0, configuration(7));
     let first = strike(&mut core, 1, 60);
     let second = strike(&mut core, 1, 64);
     let commands = apply_universal(&mut core, ALL, coarse_tuning(76));
@@ -180,8 +180,8 @@ fn a_tuning_message_tells_a_zone_note_its_pitch() {
 #[test]
 fn a_zone_note_is_told_the_bend_it_starts_with() {
     let mut core = lower_zone(7);
-    step(&mut core, 1, ChannelVoice::PitchBend(BendValue::MAX));
-    let commands = step(&mut core, 1, note_on(60));
+    receive(&mut core, 1, ChannelVoice::PitchBend(BendValue::MAX));
+    let commands = receive(&mut core, 1, note_on(60));
     let id = started(&commands);
     assert!(matches!(commands[0], VoiceCommand::Start { .. }));
     assert_eq!(commands[1..], [pitch(id, 108.0)]);
@@ -194,11 +194,11 @@ fn a_managers_damper_keeps_the_zones_notes_down() {
     let mut core = lower_zone(7);
     let first = strike(&mut core, 1, 60);
     let second = strike(&mut core, 2, 62);
-    step(&mut core, 0, control_change(64, 127));
-    assert_eq!(released(&step(&mut core, 1, note_off(60))), []);
-    assert_eq!(released(&step(&mut core, 2, note_off(62))), []);
+    receive(&mut core, 0, control_change(64, 127));
+    assert_eq!(released(&receive(&mut core, 1, note_off(60))), []);
+    assert_eq!(released(&receive(&mut core, 2, note_off(62))), []);
     assert_eq!(
-        released(&step(&mut core, 0, control_change(64, 0))),
+        released(&receive(&mut core, 0, control_change(64, 0))),
         [first, second]
     );
 }
@@ -211,14 +211,14 @@ fn a_members_pressure_and_third_dimension_reach_its_note_alone() {
     strike(&mut core, 2, 62);
     let value = ControlValue::new(1 << 30);
     assert_eq!(
-        step(&mut core, 1, ChannelVoice::ChannelPressure(value)),
+        receive(&mut core, 1, ChannelVoice::ChannelPressure(value)),
         [VoiceCommand::Control {
             id: first,
             control: NoteControl::Pressure(value),
         }]
     );
     assert_eq!(
-        step(
+        receive(
             &mut core,
             1,
             ChannelVoice::ControlChange {
@@ -239,13 +239,13 @@ fn a_members_pressure_and_third_dimension_reach_its_note_alone() {
 #[test]
 fn a_configuration_message_stops_the_notes_of_the_channels_it_changes() {
     let mut core = VoiceAllocator::new(rules());
-    step(&mut core, 2, ChannelVoice::PitchBend(BendValue::MAX));
+    receive(&mut core, 2, ChannelVoice::PitchBend(BendValue::MAX));
     let releasing = strike(&mut core, 1, 59);
-    step(&mut core, 1, note_off(59));
+    receive(&mut core, 1, note_off(59));
     let entering = strike(&mut core, 2, 60);
     let outside = strike(&mut core, 8, 62);
-    let commands = step(&mut core, 0, configuration(3));
-    assert_eq!(cut(&commands), [releasing, entering]);
+    let commands = receive(&mut core, 0, configuration(3));
+    assert_eq!(cut_ids(&commands), [releasing, entering]);
     let pitches = retuned(&commands);
     for on in 0..=3 {
         assert!(pitches.contains(&(on, Semitones::new(0.0))), "{on}");
@@ -255,9 +255,9 @@ fn a_configuration_message_stops_the_notes_of_the_channels_it_changes() {
     // Shrinking the zone moves channels 2 and 3 out of it alone.
     let kept = strike(&mut core, 1, 64);
     let leaving = strike(&mut core, 3, 65);
-    let commands = step(&mut core, 0, configuration(1));
-    assert_eq!(cut(&commands), [leaving]);
-    assert!(!cut(&commands).contains(&kept) && !cut(&commands).contains(&outside));
+    let commands = receive(&mut core, 0, configuration(1));
+    assert_eq!(cut_ids(&commands), [leaving]);
+    assert!(!cut_ids(&commands).contains(&kept) && !cut_ids(&commands).contains(&outside));
     let mut told: Vec<u8> = retuned(&commands).iter().map(|r| r.0).collect();
     told.sort_unstable();
     told.dedup();
@@ -272,7 +272,7 @@ fn zones_the_instrument_sets_act_as_a_configuration_message() {
     apply_universal(&mut core, ALL, coarse_tuning(76));
     let before = strike(&mut core, 1, 60);
     let commands = core.set_layout(Some(zones(3))).to_vec();
-    assert_eq!(cut(&commands), [before]);
+    assert_eq!(cut_ids(&commands), [before]);
     assert!(retuned(&commands).contains(&(1, Semitones::new(0.0))));
     assert_eq!(core.channel_pitch(channel(1)), Semitones::new(0.0));
     let commands = core.set_layout(None).to_vec();
@@ -289,9 +289,12 @@ fn all_sound_off_in_an_mpe_zone_is_a_member_channels_alone() {
     let first = strike(&mut core, 1, 60);
     strike(&mut core, 2, 62);
     strike(&mut core, 0, 64);
-    step(&mut core, 1, note_off(60));
-    assert_eq!(cut(&step(&mut core, 1, control_change(120, 0))), [first]);
-    assert_eq!(step(&mut core, 0, control_change(120, 0)), []);
+    receive(&mut core, 1, note_off(60));
+    assert_eq!(
+        cut_ids(&receive(&mut core, 1, control_change(120, 0))),
+        [first]
+    );
+    assert_eq!(receive(&mut core, 0, control_change(120, 0)), []);
     assert_eq!(core.scope(), None);
 }
 
@@ -301,14 +304,14 @@ fn all_sound_off_in_an_mpe_zone_is_a_member_channels_alone() {
 fn all_sound_off_on_a_profile_manager_cuts_the_zone() {
     let mut core = VoiceAllocator::with_layout(rules(), Some(profile_zone()));
     let mut send = |on, voice| {
-        core.step(channel(on), voice, &One, |_| Some(Amplitude::UNITY))
+        core.receive(channel(on), voice, &One, |_| Some(Amplitude::UNITY))
             .to_vec()
     };
     let first = started(&send(1, note_on(60)));
     let releasing = started(&send(2, note_on(62)));
     let outside = started(&send(8, note_on(65)));
     send(2, note_off(62));
-    let gone = cut(&send(0, control_change(120, 0)));
+    let gone = cut_ids(&send(0, control_change(120, 0)));
     assert_eq!(gone, [first, releasing]);
     assert!(!gone.contains(&outside));
 }
@@ -326,20 +329,20 @@ fn all_sound_off_cuts_a_damped_voice_too() {
         let rules = rules().with_exclusive_groups(true);
         let mut core = VoiceAllocator::with_layout(rules, layout);
         let mut send = |on, voice| {
-            core.step(channel(on), voice, &Exclusive, |_| Some(Amplitude::UNITY))
+            core.receive(channel(on), voice, &Exclusive, |_| Some(Amplitude::UNITY))
                 .to_vec()
         };
         let damped = started(&send(struck_on, note_on(60)));
         let second = send(struck_on, note_on(62));
         assert!(second.contains(&VoiceCommand::Damp(damped)));
         // Which of the two cuts comes first is no rule: they are separate voices.
-        let mut cuts = cut(&send(sent_on, control_change(120, 0)));
+        let mut cuts = cut_ids(&send(sent_on, control_change(120, 0)));
         cuts.sort_unstable();
         assert_eq!(cuts, [damped, started(&second)]);
     }
 }
 
-/// The step says which channels its message reaches, for a Program Change the
+/// `receive` says which channels its message reaches, for a Program Change the
 /// instrument applies itself.
 #[test]
 fn a_program_changes_scope_is_told() {
@@ -349,11 +352,11 @@ fn a_program_changes_scope_is_told() {
         program: tutti_midi1::U7::new(48).unwrap(),
         bank: None,
     };
-    step(&mut core, 0, program);
+    receive(&mut core, 0, program);
     assert_eq!(core.scope(), Some(Scope::Zone(channel(0))));
-    step(&mut core, 1, program);
+    receive(&mut core, 1, program);
     assert_eq!(core.scope(), None);
-    step(&mut core, 8, program);
+    receive(&mut core, 8, program);
     assert_eq!(core.scope(), Some(Scope::Conventional));
 }
 
@@ -363,7 +366,7 @@ fn a_program_changes_scope_is_told() {
 fn the_profiles_zones_are_taken_as_a_layout() {
     let mut core = VoiceAllocator::with_layout(rules(), Some(profile_zone()));
     let mut send = |on, voice| {
-        core.step(channel(on), voice, &One, |_| Some(Amplitude::UNITY))
+        core.receive(channel(on), voice, &One, |_| Some(Amplitude::UNITY))
             .to_vec()
     };
     let id = started(&send(1, note_on(60)));
@@ -389,8 +392,8 @@ fn an_active_sensing_timeout_turns_the_voices_off() {
 
     let damped = strike(&mut core, 0, 60);
     let down = strike(&mut core, 9, 36);
-    step(&mut core, 0, control_change(64, 127));
-    step(&mut core, 0, note_off(60));
+    receive(&mut core, 0, control_change(64, 127));
+    receive(&mut core, 0, note_off(60));
     let later = start + Duration::from_millis(200);
     assert_eq!(core.receive_other(later), []);
     assert_eq!(core.deadline(), Some(later + over));
@@ -414,7 +417,7 @@ fn an_active_sensing_timeout_turns_the_voices_off() {
 #[test]
 fn reset_returns_to_the_zones_the_core_was_built_with() {
     let mut core = VoiceAllocator::with_layout(rules(), Some(zones(3)));
-    step(&mut core, 0, configuration(7));
+    receive(&mut core, 0, configuration(7));
     assert_eq!(core.layout(), Some(&zones(7)));
     core.reset();
     assert_eq!(core.layout(), Some(&zones(3)));
@@ -422,7 +425,7 @@ fn reset_returns_to_the_zones_the_core_was_built_with() {
     let mut successor = VoiceAllocator::with_layout(rules(), Some(zones(3)));
     core.chase(Group::MIN, |ump| {
         if let Ok(tutti_ump::Message::Midi2ChannelVoice(address, voice)) = ump.decode() {
-            step(&mut successor, address.channel.get(), voice);
+            receive(&mut successor, address.channel.get(), voice);
         }
     });
     assert_eq!(successor.layout().map(|z| z.zones().count()), None);
@@ -430,7 +433,7 @@ fn reset_returns_to_the_zones_the_core_was_built_with() {
     assert_eq!(core.layout(), Some(&zones(3)));
 
     let mut core = VoiceAllocator::new(rules());
-    step(&mut core, 0, configuration(7));
+    receive(&mut core, 0, configuration(7));
     core.reset();
     assert_eq!(core.layout(), None);
 }
@@ -440,7 +443,7 @@ fn reset_returns_to_the_zones_the_core_was_built_with() {
 #[test]
 fn a_chase_carries_the_zones() {
     let mut core = lower_zone(7);
-    step(&mut core, 1, ChannelVoice::PitchBend(BendValue::MAX));
+    receive(&mut core, 1, ChannelVoice::PitchBend(BendValue::MAX));
     let mut packets = Vec::new();
     core.chase(Group::MIN, |ump| packets.push(ump));
     assert!(packets.len() <= VoiceAllocator::CHASE_MESSAGES);
@@ -450,7 +453,7 @@ fn a_chase_carries_the_zones() {
     for ump in packets {
         match ump.decode() {
             Ok(tutti_ump::Message::Midi2ChannelVoice(address, voice)) => {
-                step(&mut successor, address.channel.get(), voice);
+                receive(&mut successor, address.channel.get(), voice);
             }
             Ok(tutti_ump::Message::SysEx7(..)) => {
                 if let Some(Received::Message(heard)) = reader.push(ump) {
@@ -460,7 +463,7 @@ fn a_chase_carries_the_zones() {
             other => panic!("unexpected {other:?}"),
         }
     }
-    let commands = step(&mut successor, 1, note_on(60));
+    let commands = receive(&mut successor, 1, note_on(60));
     assert_eq!(commands[1..], [pitch(started(&commands), 108.0)]);
 }
 
@@ -475,7 +478,7 @@ fn zones_and_active_sensing_allocate_nothing() {
         for round in 0..20u8 {
             let level = |_: VoiceId| Some(Amplitude::UNITY);
             let send = |core: &mut VoiceAllocator, on: u8, voice| {
-                std::hint::black_box(core.step(channel(on), voice, &One, level).len());
+                std::hint::black_box(core.receive(channel(on), voice, &One, level).len());
             };
             send(&mut core, 0, configuration(7 + round % 2));
             core.receive_active_sensing(start);

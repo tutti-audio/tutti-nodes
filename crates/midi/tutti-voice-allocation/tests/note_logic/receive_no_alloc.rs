@@ -1,4 +1,4 @@
-//! `VoiceAllocator::step` allocates nothing, on every path: poly stealing, the
+//! `VoiceAllocator::receive` allocates nothing, on every path: poly stealing, the
 //! exclusive cut, mono and legato takeover, the return to a key that is down, the
 //! pedals, the panics, the bends and the per-note controllers.
 
@@ -51,7 +51,7 @@ fn rules(mode: Mode) -> VoiceConfig {
 }
 
 #[test]
-fn step_is_allocation_free_in_every_mode() {
+fn receive_is_allocation_free_in_every_mode() {
     for mode in [Mode::Poly, Mode::Mono, Mode::Legato] {
         let mut core = VoiceAllocator::new(rules(mode));
         let mut voices: Vec<(VoiceId, Amplitude)> = Vec::with_capacity(4096);
@@ -157,7 +157,7 @@ fn step_is_allocation_free_in_every_mode() {
                 for &m in &messages {
                     // The instrument's side, without allocating: the views
                     // are rebuilt from what the commands left.
-                    for command in core.step(c, m, &Grouped, |id| {
+                    for command in core.receive(c, m, &Grouped, |id| {
                         voices.iter().find(|v| v.0 == id).map(|v| v.1)
                     }) {
                         match *command {
@@ -192,7 +192,7 @@ fn universal_is_allocation_free() {
         for round in 0..200u16 {
             for k in 40..46 {
                 let level = |_: VoiceId| Some(Amplitude::UNITY);
-                std::hint::black_box(core.step(
+                std::hint::black_box(core.receive(
                     MidiChannel::new(0).unwrap(),
                     note_on(k),
                     &Grouped,
@@ -275,14 +275,14 @@ fn mts_is_allocation_free() {
                 let channel = MidiChannel::new((round % 3) as u8).unwrap();
                 for k in 40..46 {
                     let level = |_: VoiceId| Some(Amplitude::UNITY);
-                    std::hint::black_box(core.step(channel, note_on(k), &Grouped, level));
+                    std::hint::black_box(core.receive(channel, note_on(k), &Grouped, level));
                 }
                 for (rpn, v) in [
                     (Rpn::TUNING_PROGRAM_SELECT, r % 10),
                     (Rpn::TUNING_BANK_SELECT, r % 3),
                 ] {
                     let level = |_: VoiceId| Some(Amplitude::UNITY);
-                    std::hint::black_box(core.step(channel, select(rpn, v), &Grouped, level));
+                    std::hint::black_box(core.receive(channel, select(rpn, v), &Grouped, level));
                 }
                 let bank = U7::new(r % 3).unwrap();
                 let program = U7::new(r % 10).unwrap();

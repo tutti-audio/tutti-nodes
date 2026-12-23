@@ -1,7 +1,7 @@
 //! The checks of a node with an event input: an honest gate passes them, and each way a gate can
 //! mishandle its events is caught.
 
-use crate::gate::{Fault, SHAPE, at, gate, note_off, note_on};
+use crate::gate::{Fault, SHAPE, gate, note_off, note_on, timed};
 use std::sync::atomic::Ordering;
 use tutti_buffers::Float;
 use tutti_events::Timed;
@@ -19,7 +19,12 @@ use tutti_ump::Ump;
 /// the start of a block.
 fn notes() -> Vec<Timed<Ump>> {
     (0..60)
-        .flat_map(|k| [at(k * 400 + 5, note_on()), at(k * 400 + 205, note_off())])
+        .flat_map(|k| {
+            [
+                timed(k * 400 + 5, note_on()),
+                timed(k * 400 + 205, note_off()),
+            ]
+        })
         .collect()
 }
 
@@ -30,9 +35,9 @@ fn played<F: Float>(fault: Fault) -> Instance<F> {
 /// A note that ends before the silence of `script` and one that starts with the sound after it.
 fn around_the_silence(script: SkipWrite) -> [Timed<Ump>; 3] {
     [
-        at(3, note_on()),
-        at(100, note_off()),
-        at(script.resume_frame(), note_on()),
+        timed(3, note_on()),
+        timed(100, note_off()),
+        timed(script.resume_frame(), note_on()),
     ]
 }
 
@@ -50,10 +55,10 @@ fn silent_signal() -> Vec<Step> {
 
 fn two_notes() -> [Timed<Ump>; 4] {
     [
-        at(10, note_on()),
-        at(300, note_off()),
-        at(700, note_on()),
-        at(750, note_off()),
+        timed(10, note_on()),
+        timed(300, note_off()),
+        timed(700, note_on()),
+        timed(750, note_off()),
     ]
 }
 
@@ -239,7 +244,7 @@ fn a_gate_that_counts_the_frames_it_was_called_for_is_caught() {
 
 /// A gate whose only note is past the frames the checks below read.
 fn late() -> Instance<f64> {
-    gate(Fault::None, [at(1 << 30, note_on())]).0
+    gate(Fault::None, [timed(1 << 30, note_on())]).0
 }
 
 #[test]
@@ -270,7 +275,7 @@ fn a_case_whose_events_miss_the_idle_script_is_refused() {
 #[should_panic(expected = "events to event input 1, and the node declares 1")]
 fn events_for_a_port_the_node_has_not_are_refused() {
     writes_every_output_sample(
-        || played::<f64>(Fault::None).with_events(1, [at(0, note_on())]),
+        || played::<f64>(Fault::None).with_events(1, [timed(0, note_on())]),
         SHAPE,
         RenderConfig::default(),
     );

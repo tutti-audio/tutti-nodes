@@ -5,7 +5,7 @@
 //! What a note-driven instrument decides before it makes sound, as one pure
 //! step.
 //!
-//! [`VoiceAllocator::step`] reads one channel voice message and the voices that now
+//! [`VoiceAllocator::receive`] reads one channel voice message and the voices that now
 //! exist and returns the [`VoiceCommand`]s the instrument must carry out: start a
 //! voice (taking over another's slot when none is free), release one, cut one,
 //! move a channel's pitch. It renders no audio, owns no voice and allocates

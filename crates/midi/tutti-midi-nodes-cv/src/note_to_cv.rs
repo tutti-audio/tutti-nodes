@@ -135,7 +135,7 @@ struct Ramp {
 
 impl Ramp {
     /// The offset at output frame `frame`, `None` once the glide has arrived.
-    fn at(self, frame: u64) -> Option<f64> {
+    fn offset_at(self, frame: u64) -> Option<f64> {
         let done = (frame - self.start) as f64;
         (done < self.frames).then(|| self.offset * (1.0 - done / self.frames))
     }
@@ -216,7 +216,9 @@ impl<F: Float> Processor<F> for NoteToCvProcessor {
             let mut output = io.audio_output(self.pitch);
             let plane = &mut output.plane_mut(0)[at..end];
             for (i, sample) in plane.iter_mut().enumerate() {
-                let offset = self.glide.and_then(|glide| glide.at(frame + i as u64));
+                let offset = self
+                    .glide
+                    .and_then(|glide| glide.offset_at(frame + i as u64));
                 if offset.is_none() {
                     self.glide = None;
                 }

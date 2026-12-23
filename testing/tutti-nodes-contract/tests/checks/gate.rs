@@ -53,7 +53,7 @@ pub(crate) fn note_off() -> Ump {
 }
 
 /// `event` at `frame` of the script.
-pub(crate) fn at(frame: u64, event: Ump) -> Timed<Ump> {
+pub(crate) fn timed(frame: u64, event: Ump) -> Timed<Ump> {
     Timed::new(Samples::new(frame as usize), event)
 }
 

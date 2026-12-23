@@ -2,7 +2,7 @@
 
 use tutti_events::Timed;
 use tutti_graph_node::RenderConfig;
-use tutti_nodes_contract::midi::{at, first, voice};
+use tutti_nodes_contract::midi::{first_address, midi2_ump, timed};
 use tutti_ump::Ump;
 use tutti_ump::midi2::ChannelVoice;
 
@@ -11,7 +11,7 @@ pub(crate) const BLOCK: usize = 64;
 
 /// A MIDI 2.0 message to the first channel of the first Group, at `frame` of the script.
 pub(crate) fn sent(frame: u64, message: ChannelVoice) -> Timed<Ump> {
-    at(frame, voice(first(), message))
+    timed(frame, midi2_ump(first_address(), message))
 }
 
 /// The sample rate of the default configuration, which the figures in frames are stated at.

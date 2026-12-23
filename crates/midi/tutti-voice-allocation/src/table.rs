@@ -178,7 +178,7 @@ impl<V: NoteVoice, L: Layout> VoiceTable<V, L> {
 
     /// Hands one channel voice message to the allocator and carries out what
     /// it says.
-    pub fn step<P: Patch + ?Sized>(
+    pub fn receive<P: Patch + ?Sized>(
         &mut self,
         channel: MidiChannel,
         message: ChannelVoice,
@@ -188,7 +188,7 @@ impl<V: NoteVoice, L: Layout> VoiceTable<V, L> {
         let active = &self.active;
         let commands = self
             .allocator
-            .step(channel, message, patch, |id| level(active, id));
+            .receive(channel, message, patch, |id| level(active, id));
         execute(&mut self.active, &mut self.free, commands, context);
     }
 

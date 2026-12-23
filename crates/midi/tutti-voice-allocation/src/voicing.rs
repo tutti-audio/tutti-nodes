@@ -1,6 +1,6 @@
 //! The note logic of an instrument, as one pure step.
 //!
-//! `VoiceAllocator::step(channel, message, patch, level)` reads one channel voice
+//! `VoiceAllocator::receive(channel, message, patch, level)` reads one channel voice
 //! message and the voices that exist, and returns the [`VoiceCommand`]s the
 //! instrument must carry out. It renders no audio, owns no voice and allocates
 //! nothing after [`VoiceAllocator::new`]. What differs between instruments is a value
@@ -8,11 +8,11 @@
 //!
 //! The core serves one Group's sixteen channels (M2-104 section 2.1.2: a Group's
 //! channels are separate from every other Group's): an instrument that plays
-//! one Group reads its messages and gives `step` the channel, so no Group is
+//! one Group reads its messages and gives `receive` the channel, so no Group is
 //! ever merged into these tables.
 //!
 //! Reading order: [`VoiceConfig`] (the declared differences), [`VoiceCommand`] (what comes
-//! out), then `VoiceAllocator::step`, which is the whole of it.
+//! out), then `VoiceAllocator::receive`, which is the whole of it.
 //!
 //! # What the instrument tells the core
 //!
@@ -43,7 +43,7 @@
 //! # MPE zones
 //!
 //! A channel is in a zone once an MPE Configuration Message
-//! ([`step`](VoiceAllocator::step) reads it) or
+//! ([`receive`](VoiceAllocator::receive) reads it) or
 //! [`VoiceAllocator::set_layout`] puts it there; a channel in none behaves as
 //! without this section. The zones' own rules are the receiver's
 //! ([`tutti_general_midi::mpe`]). What reaches the instrument:
@@ -700,7 +700,7 @@ pub struct VoiceAllocator<L = Zones> {
     /// and is, the per-note controllers, the tuning programs and the Master
     /// settings, each note known by its strike's id.
     receiver: Receiver<NoteId, L>,
-    /// What the last message [`step`](Self::step) read reaches.
+    /// What the last message [`receive`](Self::receive) read reaches.
     scope: Option<Scope>,
     /// The Active Sensing of the input.
     sensing: Monitor,
@@ -738,7 +738,7 @@ impl Retired {
 
 impl<L: Layout> Clone for VoiceAllocator<L> {
     /// A copy with its tables as roomy as the original's: a derived clone
-    /// would shrink them to their length, and `step` must never grow them.
+    /// would shrink them to their length, and `receive` must never grow them.
     fn clone(&self) -> Self {
         let mut notes = Vec::with_capacity(self.notes.capacity());
         notes.extend_from_slice(&self.notes);
@@ -761,7 +761,7 @@ impl<L: Layout> Clone for VoiceAllocator<L> {
 
 impl VoiceAllocator {
     /// A core for `rules`, in no zone, whose zones are MPE 1.1's. Allocates its
-    /// tables; `step` never does.
+    /// tables; `receive` never does.
     #[must_use]
     pub fn new(rules: VoiceConfig) -> Self {
         Self::with_layout(rules, None)
@@ -779,7 +779,7 @@ impl<L: Layout> VoiceAllocator<L> {
     /// than MPE 1.1's, such as the MIDI-CI MPE Profile's, or for an instrument
     /// that is in MPE mode from power-up (M1-100 section 2.2.2).
     /// [`reset`](Self::reset) returns to these zones. Allocates its tables;
-    /// `step` never does.
+    /// `receive` never does.
     #[must_use]
     pub fn with_layout(rules: VoiceConfig, layout: Option<L>) -> Self {
         let polyphony = rules.polyphony.get();
@@ -859,7 +859,7 @@ impl<L: Layout> VoiceAllocator<L> {
     ///   Pressure and CC 74.
     ///
     /// Feed the successor every packet in order: a Channel Voice message to
-    /// [`step`](Self::step), and a SysEx7 packet through a
+    /// [`receive`](Self::receive), and a SysEx7 packet through a
     /// [`Reader`](tutti_universal_sysex::universal::Reader) of `group` to
     /// [`apply_universal`](Self::apply_universal). Carry out the commands of
     /// both.
@@ -886,7 +886,7 @@ impl<L: Layout> VoiceAllocator<L> {
     }
 
     /// Reads a MIDI 1.0 Channel Voice message of `channel` as the MIDI 2.0 one
-    /// [`step`](Self::step) takes, by the Default Translation (M2-104 Appendix
+    /// [`receive`](Self::receive) takes, by the Default Translation (M2-104 Appendix
     /// D.3): a Note On at velocity 0 is a Note Off, a Control Change 88 prefixes
     /// the next velocity, and a registered parameter's Data Entry, Data
     /// Increment and Decrement (RP-018) come back as the value they make. `None`
@@ -923,7 +923,7 @@ impl<L: Layout> VoiceAllocator<L> {
         self.receiver.zones().layout()
     }
 
-    /// The channels the message of the last [`step`](Self::step) reaches:
+    /// The channels the message of the last [`receive`](Self::receive) reaches:
     /// [`Scope::Conventional`] for a channel in no zone, [`Scope::Zone`] for a
     /// Manager Channel's (every channel whose [`layout`](Self::layout) gives
     /// that Manager), [`Scope::Member`] for a Member Channel's own, and `None`
@@ -957,7 +957,7 @@ impl<L: Layout> VoiceAllocator<L> {
         self.turn_voices_off(timed_out)
     }
 
-    /// Any other input arrived at `now`: call it before [`step`](Self::step)
+    /// Any other input arrived at `now`: call it before [`receive`](Self::receive)
     /// or [`apply_universal`](Self::apply_universal) reads it. Returns the
     /// commands that turn every voice off when the silence before it was too
     /// long.
@@ -1036,7 +1036,7 @@ impl<L: Layout> VoiceAllocator<L> {
     }
 
     /// Whether `channel` is a Rhythm Channel that does not respond to `message`
-    /// ([`VoiceConfig::recommended_ignores`]). [`step`](Self::step) drops these
+    /// ([`VoiceConfig::recommended_ignores`]). [`receive`](Self::receive) drops these
     /// itself; an instrument that applies a message the core keeps nothing of,
     /// the Soft pedal or a Sound Controller (CC 67, 71 to 78), asks here first.
     #[must_use]
@@ -1138,7 +1138,7 @@ impl<L: Layout> VoiceAllocator<L> {
     /// value here to add to and are ignored, and Data Increment and Decrement
     /// (CC 96 and 97) are not read: a MIDI 1.0 input's are
     /// [`translate`](Self::translate)'s.
-    pub fn step<P: Patch + ?Sized>(
+    pub fn receive<P: Patch + ?Sized>(
         &mut self,
         channel: MidiChannel,
         message: ChannelVoice,
@@ -1176,7 +1176,7 @@ impl<L: Layout> VoiceAllocator<L> {
     }
 
     /// Gives the receiver `message`, keeping what it says in `received`.
-    fn receive(
+    fn feed_receiver(
         &mut self,
         channel: MidiChannel,
         message: ChannelVoice,
@@ -1193,7 +1193,7 @@ impl<L: Layout> VoiceAllocator<L> {
     /// out what it says of the notes, the channel's pitch and the zones.
     fn pass(&mut self, channel: MidiChannel, message: ChannelVoice) {
         let before = self.managers();
-        self.receive(channel, message, NoteId::default(), |_| None);
+        self.feed_receiver(channel, message, NoteId::default(), |_| None);
         self.carry_out();
         self.retune_moved(before);
     }
@@ -1436,7 +1436,7 @@ impl<L: Layout> VoiceAllocator<L> {
         // The receiver glides from it and uses it up; a Mono channel also needs
         // it, to know which releasing voice it moves.
         let source = self.channel_notes().portamento_source(channel);
-        self.receive(channel, message, id, |_| None);
+        self.feed_receiver(channel, message, id, |_| None);
         let mono = self.channel_notes().is_mono(channel);
         for i in 0..self.received.len() {
             let event = match self.received[i] {
@@ -1830,7 +1830,7 @@ impl<L: Layout> VoiceAllocator<L> {
         self.reconcile(levels);
         // The last-note priority: the most recent key that is down returns. A
         // Note Off strikes nothing, so the id is not used.
-        self.receive(channel, message, NoteId::default(), |mut keys| {
+        self.feed_receiver(channel, message, NoteId::default(), |mut keys| {
             keys.next_back().map(|down| down.id)
         });
         for i in 0..self.received.len() {
@@ -2064,7 +2064,7 @@ mod tests {
             let voices = &self.voices;
             let commands = self
                 .core
-                .step(MidiChannel::new(channel).unwrap(), message, patch, |id| {
+                .receive(MidiChannel::new(channel).unwrap(), message, patch, |id| {
                     voices.iter().find(|v| v.id == id).map(|v| v.level)
                 })
                 .to_vec();
@@ -2181,7 +2181,7 @@ mod tests {
         let mut core = VoiceAllocator::new(POLY);
         let ch = MidiChannel::new(0).unwrap();
         let never = |_: VoiceId| -> Option<Amplitude> { panic!("asked") };
-        core.step(
+        core.receive(
             ch,
             ChannelVoice::ControlChange {
                 controller: ControllerNumber::new(64).unwrap(),
@@ -2190,13 +2190,13 @@ mod tests {
             &One,
             never,
         );
-        core.step(
+        core.receive(
             ch,
             ChannelVoice::PitchBend(BendValue::new(1 << 31)),
             &One,
             never,
         );
-        core.step(
+        core.receive(
             ch,
             ChannelVoice::ChannelPressure(ControlValue::new(1 << 31)),
             &One,
@@ -2542,7 +2542,7 @@ mod tests {
             fn voices(
                 &self,
                 _: MidiChannel,
-                k: NoteNumber,
+                key: NoteNumber,
                 _: Velocity,
                 spec: &mut dyn FnMut(VoiceSpec),
             ) {
@@ -2551,7 +2551,7 @@ mod tests {
                     scope: 0,
                     tag: 0,
                 });
-                if k.get() < 61 {
+                if key.get() < 61 {
                     spec(VoiceSpec {
                         group: None,
                         scope: 0,
@@ -2588,11 +2588,11 @@ mod tests {
             fn voices(
                 &self,
                 _: MidiChannel,
-                k: NoteNumber,
+                key: NoteNumber,
                 _: Velocity,
                 spec: &mut dyn FnMut(VoiceSpec),
             ) {
-                if k.get() < 61 {
+                if key.get() < 61 {
                     spec(VoiceSpec {
                         group: None,
                         scope: 0,
@@ -2756,7 +2756,7 @@ mod tests {
     }
 
     /// A MIDI 1.0 registered parameter is read by `translate` as the MIDI 2.0
-    /// message `step` takes (M2-104 Appendix D.3.3).
+    /// message `receive` takes (M2-104 Appendix D.3.3).
     #[test]
     fn a_translated_midi1_registered_parameter_retunes_its_channel() {
         let mut s = Sim::new(POLY);
@@ -2931,7 +2931,7 @@ mod tests {
     /// The core allocates nothing after `new`: its tables never outgrow their
     /// capacity.
     #[test]
-    fn step_never_grows_its_tables() {
+    fn receive_never_grows_its_tables() {
         let mut s = Sim::new(POLY);
         let (n, o, r) = (
             s.core.notes.capacity(),
@@ -2985,16 +2985,16 @@ mod tests {
     const PITCH_60: u32 = 60 << 25;
 
     fn per_note_controller(
-        s: &mut Sim,
-        c: u8,
-        k: u8,
+        sim: &mut Sim,
+        channel: u8,
+        key: u8,
         controller: RegisteredPerNoteController,
         value: u32,
     ) {
-        let commands = s.send(
-            c,
+        let commands = sim.send(
+            channel,
             ChannelVoice::RegisteredPerNoteController {
-                note: NoteNumber::new(k).unwrap(),
+                note: NoteNumber::new(key).unwrap(),
                 controller: MaybeReserved::Value(controller),
                 value: ControlValue::new(value),
             },
@@ -3003,7 +3003,7 @@ mod tests {
         assert!(
             commands
                 .iter()
-                .all(|c| matches!(c, VoiceCommand::Control { .. }))
+                .all(|command| matches!(command, VoiceCommand::Control { .. }))
         );
     }
 

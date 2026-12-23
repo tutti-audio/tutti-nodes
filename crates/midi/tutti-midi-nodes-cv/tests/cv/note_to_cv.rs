@@ -5,7 +5,8 @@ use tutti_events::Timed;
 use tutti_midi_nodes_cv::NoteToCv;
 use tutti_nodes_contract::Instance;
 use tutti_nodes_contract::midi::{
-    at, bend, control, first, key, midi1, note_off, note_on, outputs, voice,
+    control_change, first_address, midi1_ump, midi2_ump, note_number, note_off, note_on, outputs,
+    pitch_bend, timed,
 };
 use tutti_ump::midi1::channel_voice;
 use tutti_ump::midi1::control_change::ControllerNumber;
@@ -34,11 +35,11 @@ fn play(node: NoteToCv, events: impl IntoIterator<Item = Timed<Ump>>, blocks: us
 }
 
 fn mono() -> NoteToCv {
-    NoteToCv::mono(key(69))
+    NoteToCv::mono(note_number(69))
 }
 
 fn legato() -> NoteToCv {
-    NoteToCv::legato(key(69))
+    NoteToCv::legato(note_number(69))
 }
 
 /// The pitch in octaves of the note `semitones` from Note Number 0, above A4.
@@ -132,7 +133,11 @@ fn the_pitch_is_octaves_above_the_reference_note() {
         1e-12,
         "pitch from A4",
     );
-    let cv = play(NoteToCv::mono(key(60)), [sent(0, note_on(72, FULL))], 1);
+    let cv = play(
+        NoteToCv::mono(note_number(60)),
+        [sent(0, note_on(72, FULL))],
+        1,
+    );
     assert_stream(&cv.pitch, |_| 1.0, 1e-12, "pitch from C4");
 }
 
@@ -140,12 +145,12 @@ fn the_pitch_is_octaves_above_the_reference_note() {
 fn a_bend_moves_the_pitch_by_the_channels_range_from_its_frame() {
     // A full bend spans 2 semitones until RPN 0 says otherwise.
     let events = [
-        sent(3, bend(u32::MAX)),
+        sent(3, pitch_bend(u32::MAX)),
         sent(20, note_on(69, FULL)),
-        sent(50, bend(0)),
+        sent(50, pitch_bend(0)),
         sent(80, note_off(69)),
         // The released note still bends.
-        sent(100, bend(0x8000_0000)),
+        sent(100, pitch_bend(0x8000_0000)),
     ];
     let cv = play(mono(), events, 2);
     let want = |n| match n {
@@ -159,7 +164,7 @@ fn a_bend_moves_the_pitch_by_the_channels_range_from_its_frame() {
 #[test]
 fn a_per_note_pitch_bend_moves_the_playing_note() {
     let per_note = ChannelVoice::PerNotePitchBend {
-        note: key(69),
+        note: note_number(69),
         value: BendValue::new(u32::MAX),
     };
     let events = [sent(0, note_on(69, FULL)), sent(30, per_note)];
@@ -175,22 +180,22 @@ fn a_midi1_registered_parameter_and_data_increment_set_the_bend_range() {
             controller: ControllerNumber::new(number).unwrap(),
             value: U7::new(value).unwrap(),
         };
-        midi1(first(), message)
+        midi1_ump(first_address(), message)
     };
-    let full = midi1(
-        first(),
+    let full = midi1_ump(
+        first_address(),
         channel_voice::Message::PitchBend(U14::new(0x3FFF).unwrap()),
     );
-    let note = channel_voice::Message::note_on(key(69), U7::new(127).unwrap());
+    let note = channel_voice::Message::note_on(note_number(69), U7::new(127).unwrap());
     let events = [
-        at(0, cc(101, 0)),
-        at(0, cc(100, 0)),
-        at(0, cc(6, 12)),
-        at(0, cc(38, 0)),
-        at(1, midi1(first(), note)),
-        at(10, full),
+        timed(0, cc(101, 0)),
+        timed(0, cc(100, 0)),
+        timed(0, cc(6, 12)),
+        timed(0, cc(38, 0)),
+        timed(1, midi1_ump(first_address(), note)),
+        timed(10, full),
         // One Data Increment of the sensitivity is one cent.
-        at(40, cc(96, 0)),
+        timed(40, cc(96, 0)),
     ];
     let cv = play(mono(), events, 1);
     let want = |n| match n {
@@ -203,7 +208,10 @@ fn a_midi1_registered_parameter_and_data_increment_set_the_bend_range() {
 
 /// Portamento On, and a Portamento Time of 8, which is 30 cents a millisecond.
 fn portamento() -> [Timed<Ump>; 2] {
-    [sent(0, control(65, u32::MAX)), sent(0, control(5, 8 << 25))]
+    [
+        sent(0, control_change(65, u32::MAX)),
+        sent(0, control_change(5, 8 << 25)),
+    ]
 }
 
 /// The pitch of a glide from `from` to `to` (semitones from Note Number 0) that starts at frame
@@ -240,10 +248,10 @@ fn portamento_glides_from_the_key_before_in_the_time_the_channel_was_told() {
 #[test]
 fn a_portamento_control_glides_one_note_from_its_key_with_the_bend_on_top() {
     let events = [
-        sent(0, control(5, 8 << 25)),
-        sent(0, bend(u32::MAX)),
+        sent(0, control_change(5, 8 << 25)),
+        sent(0, pitch_bend(u32::MAX)),
         // CC 84: the next note glides from key 48.
-        sent(0, control(84, 48 << 25)),
+        sent(0, control_change(84, 48 << 25)),
         sent(20, note_on(60, FULL)),
         sent(2_000, note_on(72, FULL)),
     ];
@@ -262,7 +270,7 @@ fn a_note_without_a_glide_ends_the_glide_before_it() {
     events.extend([
         sent(10, note_on(60, FULL)),
         sent(20, note_on(72, FULL)),
-        sent(100, control(65, 0)),
+        sent(100, control_change(65, 0)),
         sent(100, note_on(57, FULL)),
     ]);
     let cv = play(mono(), events, 4);
@@ -274,9 +282,9 @@ fn a_node_of_one_channel_hears_no_other() {
     let other = Address::from(MidiChannel::new(1).unwrap());
     let events = [
         sent(5, note_on(60, FULL)),
-        at(50, voice(other, note_on(72, 100))),
-        at(60, voice(other, bend(u32::MAX))),
-        at(70, voice(other, note_off(72))),
+        timed(50, midi2_ump(other, note_on(72, 100))),
+        timed(60, midi2_ump(other, pitch_bend(u32::MAX))),
+        timed(70, midi2_ump(other, note_off(72))),
     ];
     let cv = play(mono().with_channel(MidiChannel::MIN), events, 2);
     assert_eq!(frames_at_one(&cv.trigger), [5]);
@@ -312,7 +320,7 @@ fn a_node_hears_its_group_alone() {
     };
     let events = [
         sent(5, note_on(60, FULL)),
-        at(40, voice(second, note_on(72, FULL))),
+        timed(40, midi2_ump(second, note_on(72, FULL))),
     ];
     let cv = play(mono().with_group(second.group), events, 1);
     assert_eq!(frames_at_one(&cv.trigger), [40]);
@@ -341,12 +349,12 @@ fn the_velocity_is_the_fraction_of_full_scale_kept_until_the_next_note() {
 #[test]
 fn the_damper_keeps_the_gate_until_it_comes_up_and_all_sound_off_drops_it() {
     let events = [
-        sent(0, control(64, u32::MAX)),
+        sent(0, control_change(64, u32::MAX)),
         sent(10, note_on(60, FULL)),
         sent(20, note_off(60)),
-        sent(70, control(64, 0)),
+        sent(70, control_change(64, 0)),
         sent(100, note_on(60, FULL)),
-        sent(130, control(120, 0)),
+        sent(130, control_change(120, 0)),
     ];
     let cv = play(mono(), events, 3);
     let want = |n| f64::from(u8::from((10..70).contains(&n) || (100..130).contains(&n)));

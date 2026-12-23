@@ -1,4 +1,4 @@
-//! What the note-logic tests share: a one-voice patch, a step at a channel, and
+//! What the note-logic tests share: a one-voice patch, a `receive` at a channel, and
 //! the Universal System Exclusive messages.
 
 use tutti_midi1::MidiChannel;
@@ -68,12 +68,12 @@ impl Patch for One {
 }
 
 /// `message` on `channel`, every voice sounding at unit level.
-pub(crate) fn step(
+pub(crate) fn receive(
     core: &mut VoiceAllocator,
     channel: u8,
     message: ChannelVoice,
 ) -> Vec<VoiceCommand> {
-    core.step(MidiChannel::new(channel).unwrap(), message, &One, |_| {
+    core.receive(MidiChannel::new(channel).unwrap(), message, &One, |_| {
         Some(Amplitude::UNITY)
     })
     .to_vec()

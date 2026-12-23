@@ -63,7 +63,7 @@ fn table(polyphony: usize, steal: Steal) -> VoiceTable<Probe> {
 }
 
 fn send(table: &mut VoiceTable<Probe>, message: ChannelVoice) {
-    table.step(MidiChannel::new(0).unwrap(), message, &One, &());
+    table.receive(MidiChannel::new(0).unwrap(), message, &One, &());
 }
 
 fn note_off(key: u8) -> ChannelVoice {
@@ -195,7 +195,7 @@ fn a_fork_has_no_sounding_voice_and_plays_on_its_own() {
 fn zones_and_a_timeout_reach_the_voices() {
     let mut table = table(4, Steal::Never);
     let member = MidiChannel::new(1).unwrap();
-    table.step(member, note_on(60), &One, &());
+    table.receive(member, note_on(60), &One, &());
     send(&mut table, note_on(62));
     let count = MemberCount::new(1).unwrap();
     let zone = Zones::from_zone(Configuration::new(Kind::Upper, count).into());
@@ -205,7 +205,7 @@ fn zones_and_a_timeout_reach_the_voices() {
     table.set_layout(Some(zone), &());
     assert_eq!(keys(&table), [] as [u8; 0]);
 
-    table.step(member, note_on(64), &One, &());
+    table.receive(member, note_on(64), &One, &());
     let start = Instant::from_micros(0);
     table.receive_active_sensing(start, &());
     table.receive_other(start + Duration::from_millis(100), &());

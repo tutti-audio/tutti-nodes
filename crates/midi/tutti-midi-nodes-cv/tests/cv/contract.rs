@@ -5,7 +5,9 @@ use tutti_buffers::Float;
 use tutti_events::Timed;
 use tutti_graph_node::RenderConfig;
 use tutti_midi_nodes_cv::{ControllersToCv, NoteToCv, Signal};
-use tutti_nodes_contract::midi::{EVENTS_ONLY, bend, control, key, note_off, note_on};
+use tutti_nodes_contract::midi::{
+    EVENTS_ONLY, control_change, note_number, note_off, note_on, pitch_bend,
+};
 use tutti_nodes_contract::{
     Instance, SkipWrite, Source, Step, event_while_skipped_is_heard, f32_agrees_with_f64,
     first_call_equals_silence_before, idle_is_honest, output_does_not_depend_on_the_cut,
@@ -18,14 +20,17 @@ use tutti_ump::midi2::{ChannelVoice, ControlValue};
 /// A phrase every 700 frames, past the frames any check reads: glides, a legato move, a bend and
 /// a release.
 fn phrase() -> Vec<Timed<Ump>> {
-    let mut events = vec![sent(0, control(65, u32::MAX)), sent(0, control(5, 8 << 25))];
+    let mut events = vec![
+        sent(0, control_change(65, u32::MAX)),
+        sent(0, control_change(5, 8 << 25)),
+    ];
     events.extend((0..30).flat_map(|k| {
         let at = k * 700;
         [
             sent(at + 5, note_on(60, 30_000)),
-            sent(at + 101, bend(0xC000_0000)),
+            sent(at + 101, pitch_bend(0xC000_0000)),
             sent(at + 203, note_on(67, 50_000)),
-            sent(at + 205, bend(0x8000_0000)),
+            sent(at + 205, pitch_bend(0x8000_0000)),
             sent(at + 333, note_off(67)),
             sent(at + 455, note_off(60)),
         ]
@@ -38,7 +43,10 @@ fn played<F: Float>(node: NoteToCv) -> Instance<F> {
 }
 
 fn nodes() -> [NoteToCv; 2] {
-    [NoteToCv::mono(key(69)), NoteToCv::legato(key(69))]
+    [
+        NoteToCv::mono(note_number(69)),
+        NoteToCv::legato(note_number(69)),
+    ]
 }
 
 fn every_width<F: Float>() {
@@ -78,10 +86,10 @@ fn the_widths_of_a_note_to_cv_agree() {
 /// Messages that move no output: controllers and a bend with no note.
 fn before_any_note() -> [Timed<Ump>; 4] {
     [
-        sent(3, control(65, u32::MAX)),
-        sent(3, control(5, 8 << 25)),
-        sent(3, bend(u32::MAX)),
-        sent(3, control(84, 48 << 25)),
+        sent(3, control_change(65, u32::MAX)),
+        sent(3, control_change(5, 8 << 25)),
+        sent(3, pitch_bend(u32::MAX)),
+        sent(3, control_change(84, 48 << 25)),
     ]
 }
 
@@ -110,8 +118,8 @@ fn a_note_wakes_a_sleeping_note_to_cv_at_its_frame() {
         event_while_skipped_is_heard(
             || Instance::<f64>::new(node).with_events(0, before_any_note()),
             0,
-            tutti_nodes_contract::midi::voice(
-                tutti_nodes_contract::midi::first(),
+            tutti_nodes_contract::midi::midi2_ump(
+                tutti_nodes_contract::midi::first_address(),
                 note_on(60, 30_000),
             ),
             EVENTS_ONLY,
@@ -136,7 +144,7 @@ fn controllers() -> ControllersToCv {
 
 fn pressure(value: u32) -> ChannelVoice {
     ChannelVoice::PolyPressure {
-        note: key(60),
+        note: note_number(60),
         value: ControlValue::new(value),
     }
 }
@@ -147,9 +155,9 @@ fn moves() -> Vec<Timed<Ump>> {
         .flat_map(|k| {
             let at = u64::from(k) * 300;
             [
-                sent(at + 3, control(74, k << 26)),
+                sent(at + 3, control_change(74, k << 26)),
                 sent(at + 5, note_on(60, 30_000)),
-                sent(at + 71, bend(k << 26)),
+                sent(at + 71, pitch_bend(k << 26)),
                 sent(
                     at + 130,
                     ChannelVoice::ChannelPressure(ControlValue::new(k << 26)),
@@ -192,7 +200,10 @@ fn a_controllers_to_cv_sleeps_while_every_signal_is_zero() {
     let make = || {
         Instance::<f64>::new(controllers()).with_events(
             0,
-            [sent(700, control(74, 1 << 31)), sent(900, control(74, 0))],
+            [
+                sent(700, control_change(74, 1 << 31)),
+                sent(900, control_change(74, 0)),
+            ],
         )
     };
     let summary = idle_is_honest(make, EVENTS_ONLY, RenderConfig::default(), &script);
@@ -202,7 +213,7 @@ fn a_controllers_to_cv_sleeps_while_every_signal_is_zero() {
     let volume = ControllerNumber::CHANNEL_VOLUME;
     let kept = || {
         let node = ControllersToCv::new([Signal::Controller(volume)]).expect("a value");
-        Instance::<f64>::new(node).with_events(0, [sent(700, control(74, 1))])
+        Instance::<f64>::new(node).with_events(0, [sent(700, control_change(74, 1))])
     };
     // General MIDI's volume is not zero.
     let summary = idle_is_honest(kept, EVENTS_ONLY, RenderConfig::default(), &script);
@@ -212,11 +223,18 @@ fn a_controllers_to_cv_sleeps_while_every_signal_is_zero() {
 #[test]
 fn a_message_wakes_a_sleeping_controllers_to_cv_at_its_frame() {
     let script = SkipWrite::new(200);
-    for event in [control(74, u32::MAX), bend(u32::MAX), note_on(60, 30_000)] {
+    for event in [
+        control_change(74, u32::MAX),
+        pitch_bend(u32::MAX),
+        note_on(60, 30_000),
+    ] {
         event_while_skipped_is_heard(
             || Instance::<f64>::new(controllers()).with_events(0, [sent(3, pressure(u32::MAX))]),
             0,
-            tutti_nodes_contract::midi::voice(tutti_nodes_contract::midi::first(), event),
+            tutti_nodes_contract::midi::midi2_ump(
+                tutti_nodes_contract::midi::first_address(),
+                event,
+            ),
             EVENTS_ONLY,
             RenderConfig::default(),
             script,

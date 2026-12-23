@@ -21,26 +21,26 @@ pub const EVENTS_ONLY: Shape = Shape {
 
 /// `event` at `frame` of the script.
 #[must_use]
-pub fn at(frame: u64, event: Ump) -> Timed<Ump> {
+pub fn timed(frame: u64, event: Ump) -> Timed<Ump> {
     let frame = usize::try_from(frame).unwrap_or(usize::MAX);
     Timed::new(Samples::new(frame), event)
 }
 
 /// The packet of a MIDI 2.0 channel voice message to `address`.
 #[must_use]
-pub fn voice(address: Address, message: ChannelVoice) -> Ump {
+pub fn midi2_ump(address: Address, message: ChannelVoice) -> Ump {
     Message::Midi2ChannelVoice(address, message).into()
 }
 
 /// The packet of a MIDI 1.0 channel voice message to `address`.
 #[must_use]
-pub fn midi1(address: Address, message: channel_voice::Message) -> Ump {
+pub fn midi1_ump(address: Address, message: channel_voice::Message) -> Ump {
     Message::midi1(address, message).into()
 }
 
 /// The first channel of the first Group, which the messages below are sent to.
 #[must_use]
-pub fn first() -> Address {
+pub fn first_address() -> Address {
     Address::from(tutti_ump::midi1::MidiChannel::MIN)
 }
 
@@ -50,7 +50,7 @@ pub fn first() -> Address {
 ///
 /// When `key` is past 127.
 #[must_use]
-pub fn key(key: u8) -> NoteNumber {
+pub fn note_number(key: u8) -> NoteNumber {
     NoteNumber::new(key).expect("a Note Number is at most 127")
 }
 
@@ -58,7 +58,7 @@ pub fn key(key: u8) -> NoteNumber {
 #[must_use]
 pub fn note_on(note: u8, velocity: u16) -> ChannelVoice {
     ChannelVoice::NoteOn {
-        note: key(note),
+        note: note_number(note),
         velocity: Velocity::new(velocity),
         attribute: Attribute::NoAttributeData,
     }
@@ -68,7 +68,7 @@ pub fn note_on(note: u8, velocity: u16) -> ChannelVoice {
 #[must_use]
 pub fn note_off(note: u8) -> ChannelVoice {
     ChannelVoice::NoteOff {
-        note: key(note),
+        note: note_number(note),
         velocity: Velocity::CENTER,
         attribute: Attribute::NoAttributeData,
     }
@@ -80,7 +80,7 @@ pub fn note_off(note: u8) -> ChannelVoice {
 ///
 /// When `number` is past 127.
 #[must_use]
-pub fn control(number: u8, value: u32) -> ChannelVoice {
+pub fn control_change(number: u8, value: u32) -> ChannelVoice {
     ChannelVoice::ControlChange {
         controller: ControllerNumber::new(number).expect("a controller number is at most 127"),
         value: ControlValue::new(value),
@@ -89,7 +89,7 @@ pub fn control(number: u8, value: u32) -> ChannelVoice {
 
 /// A MIDI 2.0 Pitch Bend at the 32-bit `value`, the centre being `0x8000_0000`.
 #[must_use]
-pub fn bend(value: u32) -> ChannelVoice {
+pub fn pitch_bend(value: u32) -> ChannelVoice {
     ChannelVoice::PitchBend(BendValue::new(value))
 }
 

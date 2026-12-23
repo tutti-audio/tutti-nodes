@@ -88,22 +88,22 @@ pub(crate) enum Expression {
     Set(NoteControl),
 }
 
-/// Walks a block from frame `at`: gives `each` the packets at that frame and returns the frame of
+/// Walks a block from frame `start`: gives `each` the packets at that frame and returns the frame of
 /// the next one, or the end of the block.
 pub(crate) fn events_at<F: Float>(
     io: &Io<'_, '_, F>,
     port: EventInput,
-    at: usize,
+    start: usize,
     mut each: impl FnMut(Ump),
 ) -> usize {
-    let (_, rest) = io.event_input(port).split_at(Samples::new(at));
+    let (_, rest) = io.event_input(port).split_at(Samples::new(start));
     let Some((range, here)) = rest.segments().next() else {
         return io.block_frames().get();
     };
     for event in here {
         each(*event.value);
     }
-    at + range.end
+    start + range.end
 }
 
 /// A note the voice started or moved to.
@@ -168,7 +168,7 @@ impl Voice {
             }
             _ => return None,
         };
-        let struck = self.step(address.channel, message, expression);
+        let struck = self.receive(address.channel, message, expression);
         Some(Heard {
             channel: address.channel,
             message,
@@ -176,7 +176,7 @@ impl Voice {
         })
     }
 
-    fn step(
+    fn receive(
         &mut self,
         channel: MidiChannel,
         message: ChannelVoice,
@@ -184,7 +184,7 @@ impl Voice {
     ) -> Option<Struck> {
         let current = &mut self.current;
         let playing = current.map(|note| note.id);
-        let commands = self.allocator.step(channel, message, &OneVoice, |id| {
+        let commands = self.allocator.receive(channel, message, &OneVoice, |id| {
             (Some(id) == playing).then_some(Amplitude::UNITY)
         });
         let mut struck = None;

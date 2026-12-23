@@ -6,7 +6,7 @@
 use std::num::NonZeroUsize;
 
 use crate::support::{
-    ALL, OWN, apply_universal, balance, coarse_tuning, general_midi, note_on, step, volume,
+    ALL, OWN, apply_universal, balance, coarse_tuning, general_midi, note_on, receive, volume,
 };
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::control_change::ControllerNumber;
@@ -105,12 +105,12 @@ fn every_voice_of_a_note_is_told_its_keys_tuning() {
     );
     apply_universal(&mut core, ALL, stored_note(0, 64, frequency_data(63, 0)));
     let strike = |core: &mut VoiceAllocator, key| {
-        core.step(MidiChannel::MIN, note_on(key), &Layered, |_| {
+        core.receive(MidiChannel::MIN, note_on(key), &Layered, |_| {
             Some(Amplitude::UNITY)
         })
         .to_vec()
     };
-    step(&mut core, 0, control_change(65, 127));
+    receive(&mut core, 0, control_change(65, 127));
     strike(&mut core, 60);
     let moved: Vec<(f64, f64)> = strike(&mut core, 64)
         .iter()
@@ -153,7 +153,7 @@ fn every_voice_of_a_note_is_told_its_keys_tuning() {
 #[test]
 fn the_identity_messages_change_nothing() {
     let mut core = VoiceAllocator::new(VoiceConfig::poly(NonZeroUsize::new(4).unwrap()));
-    step(&mut core, 0, note_on(60));
+    receive(&mut core, 0, note_on(60));
     let before = (core.channels().to_vec(), levels(&core));
     let identity_request = Universal::NonRealTime(universal::NonRealTime::GeneralInformation(
         general_information::Message::IdentityRequest,
@@ -189,8 +189,8 @@ fn stored_note(program: u8, key: u8, frequency: FrequencyData) -> Universal {
 #[test]
 fn a_general_midi_reset_cuts_every_voice_and_retunes_every_channel() {
     let mut core = VoiceAllocator::new(VoiceConfig::poly(NonZeroUsize::new(4).unwrap()));
-    step(&mut core, 0, note_on(60));
-    step(&mut core, 5, note_on(62));
+    receive(&mut core, 0, note_on(60));
+    receive(&mut core, 5, note_on(62));
     let on = apply_universal(&mut core, ALL, general_midi(gm::Mode::Level2SystemOn));
     let cut: Vec<u64> = on
         .iter()
