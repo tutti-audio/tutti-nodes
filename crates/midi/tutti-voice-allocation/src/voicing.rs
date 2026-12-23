@@ -1439,11 +1439,11 @@ impl<L: Layout> VoiceAllocator<L> {
         self.feed_receiver(channel, message, id, |_| None);
         let mono = self.channel_notes().is_mono(channel);
         for i in 0..self.received.len() {
-            let event = match self.received[i] {
-                Event::GeneralMidi(Plain::Universal(Heard::ChannelVoice(
-                    ump_receiver::Event::Note(event),
-                ))) => event,
-                _ => continue,
+            let Event::GeneralMidi(Plain::Universal(Heard::ChannelVoice(
+                ump_receiver::Event::Note(event),
+            ))) = self.received[i]
+            else {
+                continue;
             };
             match event {
                 channel_notes::Event::Start(struck) if mono => {
@@ -1834,11 +1834,11 @@ impl<L: Layout> VoiceAllocator<L> {
             keys.next_back().map(|down| down.id)
         });
         for i in 0..self.received.len() {
-            let event = match self.received[i] {
-                Event::GeneralMidi(Plain::Universal(Heard::ChannelVoice(
-                    ump_receiver::Event::Note(event),
-                ))) => event,
-                _ => continue,
+            let Event::GeneralMidi(Plain::Universal(Heard::ChannelVoice(
+                ump_receiver::Event::Note(event),
+            ))) = self.received[i]
+            else {
+                continue;
             };
             match event {
                 channel_notes::Event::Start(back) => self.return_to(back, None, patch, levels),

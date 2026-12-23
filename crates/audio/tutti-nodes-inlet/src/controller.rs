@@ -49,12 +49,6 @@ impl LoopBandwidth {
     /// The bandwidth of a controller that is given none: 0.05 Hz, slow enough to follow the
     /// drift of a clock and not the jitter of a block.
     pub const DEFAULT: Self = Self(Hz::new(0.05));
-
-    /// The bandwidth in hertz.
-    #[must_use]
-    pub const fn to_hz(self) -> Hz {
-        self.0
-    }
 }
 
 impl Default for LoopBandwidth {
@@ -166,7 +160,7 @@ impl FillController {
         let span = block.get() as f64;
         let omega = self
             .bandwidth
-            .to_hz()
+            .get()
             .to_radians_per_frame(self.rate)
             .get()
             .min(MAX_STEP / span.max(1.0));

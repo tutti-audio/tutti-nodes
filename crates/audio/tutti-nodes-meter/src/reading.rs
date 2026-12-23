@@ -10,32 +10,20 @@ use tutti_rt_seqlock::{Attempt, SeqLockReader, SeqLockWriter};
 use tutti_rt_slot::{Returned, SlotReceiver, SlotSender, slot};
 use tutti_units::{Bipolar, Db, Frame};
 
-/// A quantity a [`Reading`] holds, as the `f64` it is stored in.
-pub trait ReadingValue: Copy + 'static {
-    /// The `f64` the quantity is stored as.
-    #[must_use]
-    fn to_f64(self) -> f64;
-
+/// A quantity a [`Reading`] holds, stored as the `f64` its [`tutti_units::Quantity::get`] gives.
+pub trait ReadingValue: tutti_units::Quantity + 'static {
     /// The quantity stored as `value`, or `None` for a value the quantity refuses.
     #[must_use]
     fn from_f64(value: f64) -> Option<Self>;
 }
 
 impl ReadingValue for Db {
-    fn to_f64(self) -> f64 {
-        self.get()
-    }
-
     fn from_f64(value: f64) -> Option<Self> {
         Some(Self::new(value))
     }
 }
 
 impl ReadingValue for Bipolar {
-    fn to_f64(self) -> f64 {
-        self.get()
-    }
-
     fn from_f64(value: f64) -> Option<Self> {
         Self::new(value)
     }
@@ -112,7 +100,7 @@ impl<Q: ReadingValue> Writer<Q> {
     pub(crate) fn set(&mut self, reading: Reading<Q>) {
         self.cell.write(Raw {
             frame: reading.frame.get(),
-            value: reading.value.map_or(0.0, ReadingValue::to_f64),
+            value: reading.value.map_or(0.0, tutti_units::Quantity::get),
             present: u64::from(reading.value.is_some()),
         });
     }

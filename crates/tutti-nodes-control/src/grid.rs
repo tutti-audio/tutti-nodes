@@ -78,10 +78,8 @@ pub fn run_range<F: Float>(
     range: Range<usize>,
     process: impl FnOnce(&mut Block<'_, F>) -> Result<(), BlockMismatch>,
 ) {
-    let done = match Block::new(input.slice(range.clone()), output.slice_mut(range.clone())) {
-        Ok(mut block) => process(&mut block).is_ok(),
-        Err(_) => false,
-    };
+    let done = Block::new(input.slice(range.clone()), output.slice_mut(range.clone()))
+        .is_ok_and(|mut block| process(&mut block).is_ok());
     if !done {
         output.slice_mut(range).silence();
     }
