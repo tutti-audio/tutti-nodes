@@ -10,9 +10,9 @@ use tutti_ump::Group;
 use tutti_ump::midi1::MidiChannel;
 use tutti_ump::midi1::channel_voice::NoteNumber;
 use tutti_units::{RoundFrom, Tail, Velocity};
-use tutti_voice_allocation::{Glide, Mode};
+use tutti_voice_allocation::{DeviceId, Glide, Mode};
 
-use crate::voice::{Filter, Voice, events_at};
+use crate::voice::{Filter, Heard, Voice, events_at};
 
 /// Plays the notes of an event input as control signals: `tutti-voice-allocation`'s `VoiceAllocator` with
 /// one voice.
@@ -37,6 +37,24 @@ use crate::voice::{Filter, Voice, events_at};
 ///
 /// The node reports idle only while all four outputs are zero and no glide runs, which is until
 /// its first note: after one, the velocity stays.
+///
+/// # System messages
+///
+/// The messages of the node's Group beside the notes, whatever its channel:
+///
+/// - **Universal System Exclusive** to its device ID or to all devices, as the allocator's
+///   `apply_universal` reads it. Master Fine and Coarse Tuning and the MIDI Tuning Standard move
+///   the pitch. A Bulk Tuning Dump Request is not answered (the node has no event output), and
+///   Master Volume and Balance move no signal.
+/// - **GM System On, Level 2 System On and GM System Off** drop the gate and put the
+///   controllers and the tuning in their initial state; the velocity stays. System On leaves
+///   every channel polyphonic and Channel 10 a Rhythm Channel (General MIDI 2 sections 2.5 and
+///   4.9), so until a System Off the voice goes to the latest note and none is returned to,
+///   with an attack at each, in a legato node too.
+/// - **Active Sensing**: after one, more than 330 ms with no message of the Group releases the
+///   note and lifts the pedals (MIDI 1.0 p.32). The time is that of the output frames at the
+///   graph's sample rate.
+/// - **System Reset** returns the node to what a new one is: every output zero.
 ///
 /// ```
 /// use tutti_graph_node::{Node, RenderConfig};
@@ -87,6 +105,14 @@ impl NoteToCv {
         self
     }
 
+    /// The node answering to `device` in Universal System Exclusive messages, besides All Call
+    /// ([`DeviceId::DEFAULT`] without this).
+    #[must_use]
+    pub const fn with_device(mut self, device: DeviceId) -> Self {
+        self.filter.device = device;
+        self
+    }
+
     /// The node reading the messages of `channel` alone. Without this it reads every channel of
     /// its Group, and the last note of any of them takes the voice.
     #[must_use]
@@ -111,7 +137,7 @@ impl<F: Float> Node<F> for NoteToCv {
             trigger,
             pitch,
             velocity,
-            voice: Voice::new(self.mode, self.filter),
+            voice: Voice::new(self.mode, self.filter, config.sample_rate()),
             reference: f64::from(self.reference.get()),
             sample_rate: config.sample_rate().get(),
             struck_velocity: 0.0,
@@ -182,13 +208,31 @@ impl<F: Float> Processor<F> for NoteToCvProcessor {
         while at < frames.get() {
             let mut attack = false;
             let mut struck = None;
-            let end = events_at(io, self.events, at, |ump| {
-                if let Some(note) = self.voice.hear(ump, |_| {}).and_then(|heard| heard.struck) {
-                    attack |= note.attack;
-                    struck = Some(note);
+            let frame = first + at as u64;
+            self.voice.on_timeout(frame);
+            let mut end = events_at(io, self.events, at, |ump| {
+                match self.voice.hear(ump, frame, |_| {}) {
+                    Some(Heard::Message {
+                        struck: Some(note), ..
+                    }) => {
+                        attack |= note.attack;
+                        struck = Some(note);
+                    }
+                    // What was struck before it in this frame is muted.
+                    Some(Heard::SystemMessage) => {
+                        (attack, struck, self.glide) = (false, None, None);
+                    }
+                    Some(Heard::PowerUp) => {
+                        (attack, struck, self.glide) = (false, None, None);
+                        self.struck_velocity = 0.0;
+                    }
+                    Some(Heard::Message { struck: None, .. } | Heard::Universal) | None => {}
                 }
             });
-            let frame = first + at as u64;
+            // The frame the input has been silent too long at starts a span of its own.
+            if let Some(due) = self.voice.deadline_frame() {
+                end = end.min(due.saturating_sub(first).try_into().unwrap_or(usize::MAX));
+            }
             if let Some(note) = struck {
                 self.struck_velocity = Velocity::round_from(note.velocity).get();
                 self.glide = note.glide.and_then(|glide| self.ramp(glide, frame));

@@ -32,4 +32,8 @@ let signals = ControllersToCv::new([Signal::Controller(brightness), Signal::Note
 # Ok::<(), tutti_midi_nodes_cv::SignalError>(())
 ```
 
+Both nodes also read the system messages of their Group: Universal System Exclusive (Master Fine and Coarse Tuning,
+the MIDI Tuning Standard, the General MIDI System messages), Active Sensing, with its time counted in output frames, and
+System Reset.
+
 The crate adapts to the node interface and holds no note logic of its own.

@@ -14,7 +14,7 @@ use tutti_ump::midi1::control_change::{ChannelState, ControllerNumber, StateValu
 use tutti_ump::midi2::{ChannelVoice, ControlValue, RegisteredPerNoteController};
 use tutti_ump::translation::is_ignored_by_midi2_receivers;
 use tutti_units::{Normalized, RoundFrom, Tail};
-use tutti_voice_allocation::{Mode, NoteControl};
+use tutti_voice_allocation::{DeviceId, Mode, NoteControl};
 
 use crate::voice::{Expression, Filter, Heard, Voice, events_at};
 
@@ -28,7 +28,8 @@ pub enum Signal {
     /// their LSB controller, and keep the resolution their messages carried, the 32 bits of a
     /// MIDI 2.0 value. Any other controller is 0 until sent, then its value over full scale.
     Controller(ControllerNumber),
-    /// The channel's pitch bend and channel tuning, in octaves, over the range RPN 0 gives.
+    /// The channel's pitch bend and channel tuning and the device's Master Tuning, in octaves,
+    /// the bend over the range RPN 0 gives.
     PitchBend,
     /// Channel Pressure, `0..=1`.
     ChannelPressure,
@@ -64,6 +65,19 @@ pub enum SignalError {
 /// stands.
 ///
 /// The node reports idle while every output is zero.
+///
+/// # System messages
+///
+/// The messages of the node's Group beside the channel's, whatever its channel:
+///
+/// - **Universal System Exclusive** to its device ID or to all devices, as the allocator's
+///   `apply_universal` reads it: Master Fine and Coarse Tuning move [`Signal::PitchBend`]. A
+///   Bulk Tuning Dump Request is not answered, and Master Volume and Balance move no signal.
+/// - **GM System On, Level 2 System On and GM System Off**, and **System Reset**, return every
+///   output to what a new node has.
+/// - **Active Sensing**: after one, more than 330 ms with no message of the Group releases the
+///   note and lifts the pedals (MIDI 1.0 p.32), so no key is returned to afterwards. The
+///   outputs stay. The time is that of the output frames at the graph's sample rate.
 ///
 /// ```
 /// use tutti_graph_node::{Node, RenderConfig};
@@ -117,6 +131,14 @@ impl ControllersToCv {
         self
     }
 
+    /// The node answering to `device` in Universal System Exclusive messages, besides All Call
+    /// ([`DeviceId::DEFAULT`] without this).
+    #[must_use]
+    pub fn with_device(mut self, device: DeviceId) -> Self {
+        self.filter.device = device;
+        self
+    }
+
     /// The node reading the messages of `channel` alone.
     #[must_use]
     pub fn with_channel(mut self, channel: MidiChannel) -> Self {
@@ -134,7 +156,6 @@ fn kept(signal: Signal, state: &ControllerState) -> Option<f64> {
         Signal::Controller(ControllerNumber::PAN) => {
             Some(pan::stereo_position_from_steps(state.pan_steps()).get())
         }
-        Signal::PitchBend => Some(state.pitch().get() / 12.0),
         Signal::ChannelPressure => Some(state.pressure().get()),
         _ => None,
     }
@@ -156,7 +177,26 @@ fn reset_value(number: ControllerNumber) -> Option<f64> {
         })
 }
 
-/// The value `signal` takes from a channel voice message, `None` if the message does not move it.
+/// The value a new node gives `signal`, in a channel whose state is `state`.
+fn initial(signal: Signal, state: &ControllerState) -> f64 {
+    kept(signal, state).unwrap_or(0.0)
+}
+
+/// Whether a channel voice message moves [`Signal::PitchBend`] to its channel's pitch.
+fn bends(message: ChannelVoice) -> bool {
+    match message {
+        ChannelVoice::PitchBend(_)
+        | ChannelVoice::RegisteredController { .. }
+        | ChannelVoice::RelativeRegisteredController { .. } => true,
+        ChannelVoice::ControlChange { controller, .. } => {
+            controller == ControllerNumber::RESET_ALL_CONTROLLERS
+        }
+        _ => false,
+    }
+}
+
+/// The value `signal` takes from a channel voice message, `None` if the message does not move it
+/// or it is the pitch bend ([`bends`]).
 /// `state` is the message's channel's, after it.
 fn moved(signal: Signal, message: ChannelVoice, state: &ControllerState) -> Option<f64> {
     let reset = matches!(
@@ -175,19 +215,12 @@ fn moved(signal: Signal, message: ChannelVoice, state: &ControllerState) -> Opti
             (None, _) if reset => reset_value(number),
             _ => None,
         },
-        Signal::PitchBend => {
-            let moves = match message {
-                ChannelVoice::PitchBend(_)
-                | ChannelVoice::RegisteredController { .. }
-                | ChannelVoice::RelativeRegisteredController { .. } => true,
-                ChannelVoice::ControlChange { .. } => reset,
-                _ => false,
-            };
-            kept(signal, state).filter(|_| moves)
-        }
         Signal::ChannelPressure => kept(signal, state)
             .filter(|_| reset || matches!(message, ChannelVoice::ChannelPressure(_))),
-        Signal::NotePressure | Signal::NoteController(_) | Signal::NoteAssignable(_) => None,
+        Signal::PitchBend
+        | Signal::NotePressure
+        | Signal::NoteController(_)
+        | Signal::NoteAssignable(_) => None,
     }
 }
 
@@ -197,11 +230,40 @@ struct Output {
     signal: Signal,
     port: AudioOutput,
     value: f64,
+    /// The channel a [`Signal::PitchBend`] is of: the last that moved it.
+    channel: MidiChannel,
     /// Whether it is zero in every frame of the block so far.
     zero: bool,
 }
 
 impl Output {
+    /// Takes the value `heard` gives the signal, if it gives one. `start` is the channel a new
+    /// node's values are of. A per-note signal is moved by [`express`](Self::express).
+    fn follow(&mut self, heard: Heard, voice: &Voice, start: MidiChannel) {
+        match heard {
+            Heard::Message {
+                channel, message, ..
+            } => {
+                if self.signal == Signal::PitchBend {
+                    if bends(message) {
+                        self.channel = channel;
+                    }
+                } else if let Some(value) = moved(self.signal, message, voice.channel(channel)) {
+                    self.value = value;
+                }
+            }
+            Heard::Universal => {}
+            Heard::SystemMessage | Heard::PowerUp => {
+                self.channel = start;
+                self.value = initial(self.signal, voice.channel(start));
+            }
+        }
+        // Read after any message: the Master Tuning and a channel's role move it too.
+        if self.signal == Signal::PitchBend {
+            self.value = voice.channel_bend(self.channel) / 12.0;
+        }
+    }
+
     fn express(&mut self, expression: Expression) {
         let per_note = matches!(
             self.signal,
@@ -235,25 +297,28 @@ impl Output {
 impl<F: Float> Node<F> for ControllersToCv {
     fn prepare(
         &mut self,
-        _config: &RenderConfig,
+        config: &RenderConfig,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Ports::new();
         let events = ports.event_input();
         // The per-note signals follow one note, the latest, which mono and legato agree on.
-        let voice = Voice::new(Mode::Mono, self.filter);
-        let start = voice.channel(self.filter.channel.unwrap_or(MidiChannel::MIN));
+        let voice = Voice::new(Mode::Mono, self.filter, config.sample_rate());
+        let channel = self.filter.channel.unwrap_or(MidiChannel::MIN);
+        let start = voice.channel(channel);
         let outputs = self
             .signals
             .iter()
             .map(|&signal| Output {
                 signal,
                 port: ports.audio_output(ChannelMap::MONO),
-                value: kept(signal, start).unwrap_or(0.0),
+                value: initial(signal, start),
+                channel,
                 zero: true,
             })
             .collect();
         let processor = ControllersToCvProcessor {
             events,
+            channel,
             voice,
             outputs,
             idle: Idle::new(Tail::None),
@@ -264,6 +329,8 @@ impl<F: Float> Node<F> for ControllersToCv {
 
 struct ControllersToCvProcessor {
     events: EventInput,
+    /// The channel a new node's values are of.
+    channel: MidiChannel,
     voice: Voice,
     outputs: Box<[Output]>,
     idle: Idle,
@@ -275,27 +342,28 @@ impl<F: Float> Processor<F> for ControllersToCvProcessor {
         for output in &mut self.outputs {
             output.zero = true;
         }
+        let first = io.output_frame().get();
         let mut at = 0;
         while at < frames.get() {
-            let (voice, outputs) = (&mut self.voice, &mut self.outputs);
-            let end = events_at(io, self.events, at, |ump| {
-                let heard = voice.hear(ump, |expression| {
+            let frame = first + at as u64;
+            self.voice.on_timeout(frame);
+            let (voice, outputs, start) = (&mut self.voice, &mut self.outputs, self.channel);
+            let mut end = events_at(io, self.events, at, |ump| {
+                let heard = voice.hear(ump, frame, |expression| {
                     for output in outputs.iter_mut() {
                         output.express(expression);
                     }
                 });
-                if let Some(Heard {
-                    channel, message, ..
-                }) = heard
-                {
-                    let state = voice.channel(channel);
+                if let Some(heard) = heard {
                     for output in outputs.iter_mut() {
-                        if let Some(value) = moved(output.signal, message, state) {
-                            output.value = value;
-                        }
+                        output.follow(heard, voice, start);
                     }
                 }
             });
+            // The frame the input has been silent too long at starts a span of its own.
+            if let Some(due) = self.voice.deadline_frame() {
+                end = end.min(due.saturating_sub(first).try_into().unwrap_or(usize::MAX));
+            }
             for output in &mut self.outputs {
                 io.audio_output(output.port).plane_mut(0)[at..end]
                     .fill(F::from_design(output.value));

@@ -1114,6 +1114,7 @@ dependencies = [
  "tutti-nodes-idle",
  "tutti-ump",
  "tutti-units",
+ "tutti-universal-sysex",
  "tutti-voice-allocation",
 ]
 

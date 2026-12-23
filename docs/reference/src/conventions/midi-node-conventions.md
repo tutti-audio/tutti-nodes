@@ -81,3 +81,37 @@ the rest in `0..=1` of full scale.
 what the note's number was told.
 
 *Test*: `per_note_signals_are_of_the_note_that_plays`.
+
+## 2.3 System messages
+
+Both nodes read these from their Group, whatever channel they are given.
+
+<a id="m14"></a>**M14.** A node shall read the Universal System Exclusive messages to its device ID or to all devices, and
+apply them as the allocator does. Master Fine and Coarse Tuning (CA-025) shall move the pitch, and so shall the MIDI
+Tuning Standard: a real-time change moves a sounding note.
+
+*Test* (`tutti-midi-nodes-cv`): `master_coarse_and_fine_tuning_shift_the_pitch`;
+`a_single_note_tuning_change_moves_that_note`; `a_universal_message_to_another_device_is_not_read`.
+
+<a id="m15"></a>**M15.** A General MIDI System message (General MIDI 2 section 4.9) shall drop the gate and put the
+controllers and the tuning in their initial state. After a System On every channel is polyphonic (section 2.5), so until a
+System Off the voice goes to the latest note and none is returned to.
+
+*Test*: `general_midi_system_messages_return_the_tuning_to_its_initial_state`;
+`a_system_message_or_system_reset_returns_the_controllers_to_their_initial_values`;
+`a_legato_node_is_polyphonic_from_general_midi_system_on_to_system_off`.
+
+<a id="m16"></a>**M16.** After an Active Sensing, more than 330 ms with no message of the Group shall release the note and
+lift the pedals (MIDI 1.0 p.32), at the first output frame past that time. The time is the output frame over the graph's
+sample rate, never a clock's.
+
+*Test*: `an_active_sensing_timeout_drops_the_gate_at_its_frame`;
+`the_active_sensing_time_is_counted_in_frames_at_the_graphs_rate`;
+`any_message_of_the_group_restarts_the_active_sensing_time`; `without_active_sensing_silence_turns_nothing_off`;
+`an_active_sensing_timeout_lifts_the_damper`;
+`an_active_sensing_timeout_leaves_a_controller_node_no_key_to_return_to`.
+
+<a id="m17"></a>**M17.** System Reset shall return a node to what a new one is (MIDI 1.0 p.33).
+
+*Test*: `system_reset_returns_a_note_node_to_its_power_up_condition`;
+`a_system_message_or_system_reset_returns_the_controllers_to_their_initial_values`.

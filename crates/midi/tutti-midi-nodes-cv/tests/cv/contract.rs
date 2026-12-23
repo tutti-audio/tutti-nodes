@@ -6,19 +6,21 @@ use tutti_events::Timed;
 use tutti_graph_node::RenderConfig;
 use tutti_midi_nodes_cv::{ControllersToCv, NoteToCv, Signal};
 use tutti_nodes_contract::midi::{
-    EVENTS_ONLY, control_change, note_number, note_off, note_on, pitch_bend,
+    EVENTS_ONLY, control_change, note_number, note_off, note_on, pitch_bend, timed,
 };
 use tutti_nodes_contract::{
     Instance, SkipWrite, Source, Step, event_while_skipped_is_heard, f32_agrees_with_f64,
     first_call_equals_silence_before, idle_is_honest, output_does_not_depend_on_the_cut,
     process_does_not_allocate, render_honouring_idle, writes_every_output_sample,
 };
-use tutti_ump::Ump;
 use tutti_ump::midi1::control_change::ControllerNumber;
+use tutti_ump::midi1::system::{self, RealTime};
 use tutti_ump::midi2::{ChannelVoice, ControlValue};
+use tutti_ump::{Group, Message, Ump, sysex7};
 
-/// A phrase every 700 frames, past the frames any check reads: glides, a legato move, a bend and
-/// a release.
+/// A phrase every 700 frames, past the frames any check reads: glides, a legato move, a bend, a
+/// release and the system messages (Active Sensing, Master Coarse Tuning, a Single Note Tuning
+/// Change, GM2 System On and System Reset).
 fn phrase() -> Vec<Timed<Ump>> {
     let mut events = vec![
         sent(0, control_change(65, u32::MAX)),
@@ -35,6 +37,32 @@ fn phrase() -> Vec<Timed<Ump>> {
             sent(at + 455, note_off(60)),
         ]
     }));
+    events.extend((0..30).flat_map(|k| system_messages(k * 700)));
+    events.sort_by_key(|event| event.offset);
+    events
+}
+
+fn system_messages(at: u64) -> Vec<Timed<Ump>> {
+    let real_time = |frame, message| {
+        let message = system::Message::RealTime(message);
+        timed(frame, Message::System(Group::MIN, message).into())
+    };
+    let sysex = |frame, bytes: &[u8]| {
+        let message = sysex7::Message::try_from(bytes).expect("a System Exclusive message");
+        let packets = message.packets(Group::MIN);
+        packets
+            .map(|packet| timed(frame, packet))
+            .collect::<Vec<_>>()
+    };
+    let mut events = vec![real_time(at + 2, RealTime::ActiveSensing)];
+    let coarse = [0xF0, 0x7F, 0x7F, 0x04, 0x04, 0x00, 0x42, 0xF7];
+    events.extend(sysex(at + 150, &coarse));
+    let retune = [
+        0xF0, 0x7F, 0x7F, 0x08, 0x02, 0x00, 0x01, 60, 61, 0x40, 0x00, 0xF7,
+    ];
+    events.extend(sysex(at + 250, &retune));
+    events.extend(sysex(at + 500, &[0xF0, 0x7E, 0x7F, 0x09, 0x03, 0xF7]));
+    events.push(real_time(at + 600, RealTime::Reset));
     events
 }
 
