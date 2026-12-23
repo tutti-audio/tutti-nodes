@@ -518,3 +518,12 @@ tutti-midi-spec (voice allocation, stealing, layers, a patch's own exclusive set
 the `VoiceCommand`s) is `tutti-voice-allocation`, under `crates/midi/`. It is named for what it does and takes no
 `tutti-midi-nodes-` prefix, since it has no node. It depends on nothing of the graph. This changes what the entry
 "NoteToCv" above names: `NoteToCv` is its `VoiceAllocator` with one voice. tutti-midi drops `tutti-voicing`.
+
+## 2026-12-24: the MIDI effects are a crate without the graph (owner, D11)
+
+The MIDI effect algorithms are `tutti-midi-effects`, under `crates/midi/`, which depends on nothing of the graph, and the
+effect nodes are thin wrappers over it, as the audio nodes are over tutti-dsp. It is named as `tutti-voice-allocation`
+is, with no `tutti-midi-nodes-` prefix, since it has no node.
+
+- **The note ledger sends one Note Off for each Note On.** Two input notes on one output note are both sent, and their
+  Note Offs go when the last one ends, because MIDI 1.0 asks a transmitter for a Note Off for every Note On.

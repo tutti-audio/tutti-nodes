@@ -24,6 +24,7 @@
 | 1 | `tutti-nodes-feedback` | none |
 | 1 | `tutti-nodes-spatial` | `-control`, `-idle` |
 | 1 | `tutti-midi-nodes-cv` | `-control`, `-idle` |
+| 0 | `tutti-midi-effects` | none (`no_std`) |
 | | `tutti-nodes-contract` (`testing/`, never published) | none; dev-dependency of every node crate |
 
 A crate's directory says what it is. The top level of `crates/` holds the crates with no node, which the families share
@@ -49,6 +50,10 @@ reading of a packet `tutti-ump`'s (of `tutti-midi-spec`); what either lacks is a
 
 `tutti-voice-allocation` is under `crates/midi/` and has no node. It depends on nothing of the graph, which CI checks,
 and is `no_std`, so an instrument outside the graph takes it as it is.
+
+`tutti-midi-effects` is the same kind of crate for the MIDI-to-MIDI effects: the algorithms live in it, with nothing of
+the graph, which the same CI step checks, and an effect node is a thin wrapper that owns the cells of its settings and
+passes its events through. It is to those nodes what tutti-dsp is to the audio nodes.
 
 Every crate of an upstream repository takes one revision (`tutti-units` with `tutti-param`, `tutti-buffers`,
 `tutti-graph`, `tutti-dsp`, `tutti-midi-spec`, `tutti-rt`, `flush-denormals`), which is the one the graph and the dsp crates build against. The `package`

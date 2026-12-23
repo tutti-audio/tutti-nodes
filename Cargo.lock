@@ -1115,6 +1115,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-midi-effects"
+version = "0.1.0"
+dependencies = [
+ "assert_no_alloc",
+ "tutti-midi1",
+ "tutti-ump",
+]
+
+[[package]]
 name = "tutti-midi-nodes-cv"
 version = "0.1.0"
 dependencies = [

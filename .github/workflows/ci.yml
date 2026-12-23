@@ -32,12 +32,15 @@ jobs:
       - run: cargo nextest run --workspace --all-features --locked --no-tests=pass
       # The allocation gate of the tests is on in a release build too.
       - run: cargo nextest run --workspace --all-features --locked --no-tests=pass --release
-      # The voice allocation is no node: it takes nothing of the graph, in any dependency.
+      # The voice allocation and the MIDI effects are no nodes: they take nothing of the graph, in
+      # any dependency.
       - run: |
-          tree=$(cargo tree -p tutti-voice-allocation --all-features --locked --prefix none)
-          if echo "$tree" | grep -E '^tutti-graph'; then
-            echo "tutti-voice-allocation depends on the graph"; exit 1
-          fi
+          for crate in tutti-voice-allocation tutti-midi-effects; do
+            tree=$(cargo tree -p "$crate" --all-features --locked --prefix none) || exit 1
+            if echo "$tree" | grep -E '^tutti-graph'; then
+              echo "$crate depends on the graph"; exit 1
+            fi
+          done
       # nextest does not run doctests.
       - run: cargo test --workspace --all-features --doc --locked
       - run: cargo clippy --workspace --all-targets --no-default-features --locked

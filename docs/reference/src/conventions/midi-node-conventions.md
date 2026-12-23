@@ -115,3 +115,46 @@ sample rate, never a clock's.
 
 *Test*: `system_reset_returns_a_note_node_to_its_power_up_condition`;
 `a_system_message_or_system_reset_returns_the_controllers_to_their_initial_values`.
+
+## 2.4 MIDI effects
+
+The effects are `tutti-midi-effects`, which has no node; an effect node passes its events to them, so these hold for it.
+
+<a id="m18"></a>**M18.** A Note Off shall end what its Note On started, whatever the settings are by then. A Note Off with
+no Note On shall not be sent.
+
+*Test* (`tutti-midi-effects`): `a_note_off_ends_what_its_note_on_started_after_the_shift_changed`;
+`two_strikes_of_one_key_end_oldest_first_each_on_its_own_note`; `a_refused_note_on_has_no_note_off`.
+
+<a id="m19"></a>**M19.** When input notes share an output note, its Note Offs shall be sent when the last of them ends, one
+for each Note On sent.
+
+*Test*: `inputs_on_one_output_note_end_it_only_with_the_last_one`.
+
+<a id="m20"></a>**M20.** A refused Note Off shall be kept, sent later and counted, and shall go before a new Note On of its
+note.
+
+*Test*: `a_refused_note_off_is_kept_counted_once_and_sent_later`;
+`a_pending_note_off_goes_before_a_new_note_on_of_its_note`.
+
+<a id="m21"></a>**M21.** Polyphonic Pressure, Per-Note Pitch Bend, the per-note controllers, Per-Note Management and
+Portamento Control shall follow their note.
+
+*Test*: `every_per_note_message_follows_its_note`; `a_message_after_the_note_off_goes_to_the_note_that_was_released`;
+`portamento_control_names_the_note_its_key_became`.
+
+<a id="m22"></a>**M22.** A note that leaves the range shall be dropped with its per-note messages, and counted. A pitch a
+note is told (Attribute Pitch 7.9, Registered Per-Note Controller #3) shall move with the note.
+
+*Test*: `a_note_out_of_range_is_dropped_with_its_messages`; `the_pitches_a_note_is_told_move_with_it`;
+`a_told_pitch_out_of_range_drops_what_tells_it`.
+
+<a id="m23"></a>**M23.** A packet shall keep its protocol.
+
+*Test*: `each_packet_keeps_its_protocol_group_and_channel`.
+
+<a id="m24"></a>**M24.** All Notes Off, All Sound Off and System Reset shall end what an effect sounds for their channel or
+Group.
+
+*Test*: `all_notes_off_ends_what_is_sounding_on_its_channel`;
+`a_system_reset_and_release_all_end_every_note_in_its_own_protocol`.

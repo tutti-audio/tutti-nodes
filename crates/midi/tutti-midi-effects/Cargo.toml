@@ -1,0 +1,30 @@
+[package]
+name = "tutti-midi-effects"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "MIDI effects over Universal MIDI Packets (transpose and the note ledger under it), with no audio graph and no allocation after construction"
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["midi", "midi2", "effects", "transpose", "ump"]
+categories = ["multimedia::audio", "no-std"]
+exclude.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+tutti-ump = { workspace = true }
+tutti-midi1 = { workspace = true }
+
+[dev-dependencies]
+assert_no_alloc = { workspace = true }
+
+[[test]]
+name = "effects"
+path = "tests/effects/main.rs"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
