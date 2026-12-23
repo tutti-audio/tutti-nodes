@@ -24,3 +24,9 @@ const _: () = {
     crosses_threads::<EventInletWriter>();
     shared_between_threads::<FollowReadings>();
 };
+
+// An app compares what `prepare` refused and keys a set or a map with it.
+const _: () = {
+    const fn compared_and_hashed<T: Eq + core::hash::Hash>() {}
+    compared_and_hashed::<InletError>();
+};

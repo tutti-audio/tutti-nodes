@@ -6,7 +6,7 @@ use tutti_units::{SampleRate, Samples};
 
 /// Why an inlet node could not be prepared; it is the cause of the `PrepareError::Failed` the
 /// node's `prepare` returns.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum InletError {
     /// The graph's sample rate is not the rate the inlet was made for. An inlet never resamples
