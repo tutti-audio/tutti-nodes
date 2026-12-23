@@ -11,6 +11,11 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+# The nodes that need an FFT feature of their crate: `ConvolutionReverb` and `Hrtf`, for the cases
+# of the `breach` tests.
+fft = ["tutti-nodes-reverb/fft", "tutti-nodes-spatial/fft"]
+
 [dependencies]
 tutti-units.workspace = true
 tutti-buffers.workspace = true
@@ -23,6 +28,34 @@ tutti-graph-node = { workspace = true, features = ["testing"] }
 flush-denormals.workspace = true
 # The allocation gate: the test binary of a node installs `AllocDisabler`.
 assert_no_alloc.workspace = true
+
+[dev-dependencies]
+# The graph the reports of every idle node are checked in.
+tutti-graph.workspace = true
+tutti-nodes-convolution = { path = "../../crates/audio/tutti-nodes-convolution" }
+tutti-nodes-delay = { path = "../../crates/audio/tutti-nodes-delay" }
+tutti-nodes-distortion = { path = "../../crates/audio/tutti-nodes-distortion" }
+tutti-nodes-dynamics = { path = "../../crates/audio/tutti-nodes-dynamics" }
+tutti-nodes-envelope = { path = "../../crates/audio/tutti-nodes-envelope" }
+tutti-nodes-filter = { path = "../../crates/audio/tutti-nodes-filter" }
+tutti-nodes-gain = { path = "../../crates/audio/tutti-nodes-gain" }
+tutti-nodes-modulator = { path = "../../crates/audio/tutti-nodes-modulator" }
+tutti-nodes-oscillator = { path = "../../crates/audio/tutti-nodes-oscillator" }
+tutti-nodes-resonator = { path = "../../crates/audio/tutti-nodes-resonator" }
+tutti-nodes-reverb = { path = "../../crates/audio/tutti-nodes-reverb" }
+tutti-nodes-spatial = { path = "../../crates/audio/tutti-nodes-spatial" }
+tutti-midi-nodes-cv = { path = "../../crates/midi/tutti-midi-nodes-cv" }
+# The types the constructors of those nodes take and do not re-export.
+tutti-dsp-delay-line.workspace = true
+tutti-dsp-nonlinear.workspace = true
+tutti-dsp-recursive-design.workspace = true
+tutti-dsp-reverb.workspace = true
+tutti-dsp-spatial.workspace = true
+tutti-dsp-time-varying-delay.workspace = true
+
+[[test]]
+name = "breach"
+path = "tests/breach/main.rs"
 
 [[test]]
 name = "checks"
