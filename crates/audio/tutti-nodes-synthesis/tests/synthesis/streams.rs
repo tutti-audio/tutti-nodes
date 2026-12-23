@@ -40,14 +40,14 @@ fn an_fm_voice_is_as_late_as_the_latency_it_declares() {
     let patch = pair(1.0, 1.0);
     let node = || Fm::<f64>::new(patch, Hz::new(750.0)).0;
     let (declaration, _) = node().prepare(&RenderConfig::default()).unwrap();
-    let declared = declaration.latency().get().get() as f64;
+    let latency = declaration.latency().get().get() as f64;
     let out = play(Instance::new(node()), shape(4).controls, &quiet(9_600));
     let (_, phase) = tone(&out, 750.0 / RATE, 4_800, 4_800);
     let late = (-phase).rem_euclid(TAU) / TAU * 64.0;
-    assert!(declared >= 1.0, "no latency declared");
+    assert!(latency >= 1.0, "no latency declared");
     assert!(
-        late <= declared + 1e-6 && late > declared - 1.0,
-        "late by {late} frames, declared {declared}"
+        late <= latency + 1e-6 && late > latency - 1.0,
+        "late by {late} frames, declared {latency}"
     );
 }
 

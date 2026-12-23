@@ -194,7 +194,7 @@ fn wakes_after(
     );
 }
 
-fn hz(name: &'static str, cell: tutti_param::Param<Hz>, to: f64) -> CellWrite {
+fn frequency_write(name: &'static str, cell: tutti_param::Param<Hz>, to: f64) -> CellWrite {
     CellWrite::new(name, move || cell.store(Hz::new(to)))
 }
 
@@ -212,7 +212,7 @@ fn every_cell_of_the_modal_and_formant_resonators_wakes_them() {
         let (node, controls) = modal::<f64>();
         let ModalResonatorControls { frequency, decay } = controls;
         let writes = vec![
-            hz("frequency", frequency, 600.0),
+            frequency_write("frequency", frequency, 600.0),
             seconds("decay", decay, 0.01),
         ];
         (Instance::new(node), writes)
@@ -248,7 +248,7 @@ fn every_cell_of_the_clarinet_wakes_it() {
             CellWrite::new(name, move || cell.store(Bipolar::clamped(to)))
         };
         let writes = vec![
-            hz("frequency", frequency, 300.0),
+            frequency_write("frequency", frequency, 300.0),
             pole("closure", closure, 0.2),
             pole("reflection", reflection, -0.3),
         ];
@@ -265,7 +265,7 @@ fn every_cell_of_the_pick_comb_and_the_strings_wakes_them() {
             position,
         } = controls;
         let writes = vec![
-            hz("frequency", frequency, 300.0),
+            frequency_write("frequency", frequency, 300.0),
             level("position", position, 0.4),
         ];
         (Instance::new(node), writes)
@@ -278,7 +278,7 @@ fn every_cell_of_the_pick_comb_and_the_strings_wakes_them() {
             stretch,
         } = controls;
         let writes = vec![
-            hz("frequency", frequency, 300.0),
+            frequency_write("frequency", frequency, 300.0),
             seconds("decay", decay, 0.01),
             level("stretch", stretch, 0.2),
         ];
@@ -293,7 +293,7 @@ fn every_cell_of_the_pick_comb_and_the_strings_wakes_them() {
             pickup,
         } = controls;
         let writes = vec![
-            hz("frequency", frequency, 300.0),
+            frequency_write("frequency", frequency, 300.0),
             seconds("decay", decay, 0.01),
             level("excitation", excitation, 0.4),
             level("pickup", pickup, 0.3),
@@ -311,7 +311,7 @@ fn every_cell_of_the_pick_comb_and_the_strings_wakes_them() {
             capture,
         } = controls;
         let writes = vec![
-            hz("frequency", frequency, 300.0),
+            frequency_write("frequency", frequency, 300.0),
             seconds("decay", decay, 0.01),
             level("bow", bow, 0.6),
             level("pickup", pickup, 0.3),

@@ -158,7 +158,7 @@ fn a_waveguide_string_sounds_the_pitch_of_its_length() {
     assert_pitch(&out[4_800..], half, 0.002, "driven half an octave up");
 }
 
-fn bow(script: Vec<Step>, force: f64) -> Vec<f64> {
+fn play_bowed(script: Vec<Step>, force: f64) -> Vec<f64> {
     let (node, controls) = BowedString::<f64>::new(Hz::new(220.0));
     controls.force.store(unit(force));
     ring(Instance::new(node), 6, &script)
@@ -166,24 +166,28 @@ fn bow(script: Vec<Step>, force: f64) -> Vec<f64> {
 
 #[test]
 fn a_bowed_string_sounds_its_pitch_for_as_long_as_it_is_bowed() {
-    let out = bow(blocks(48_000, Source::Constant(0.2)), 0.5);
+    let out = play_bowed(blocks(48_000, Source::Constant(0.2)), 0.5);
     let late = &out[36_000..];
     assert_pitch(late, 220.0, 0.01, "bowed");
     assert!(
         late.iter().any(|y| y.abs() > 0.05),
         "the bow does not sustain the string"
     );
-    let off = bow(blocks(4_800, Source::Constant(0.2)), 0.0);
+    let off = play_bowed(blocks(4_800, Source::Constant(0.2)), 0.0);
     assert_frames(&off, 0.0, "the bow off the string", |_| 0.0);
 }
 
 #[test]
 fn a_bows_force_input_adds_to_its_cell_at_every_frame() {
     let script = || blocks(4_800, Source::Constant(0.2));
-    let driven = bow(driven(script(), 4, Source::Constant(0.5)), 0.0);
-    assert_same_bits(&driven, &bow(script(), 0.5), "force 0 and 0.5 on the input");
+    let driven = play_bowed(driven(script(), 4, Source::Constant(0.5)), 0.0);
+    assert_same_bits(
+        &driven,
+        &play_bowed(script(), 0.5),
+        "force 0 and 0.5 on the input",
+    );
     // The input alone moves at the frame it moves, not at the grid's next point.
-    let step = bow(
+    let step = play_bowed(
         crate::support::driven(script(), 4, Source::Step(1_000)),
         0.0,
     );

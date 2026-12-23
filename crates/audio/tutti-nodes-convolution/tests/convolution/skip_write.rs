@@ -17,12 +17,12 @@ const SHAPE: Shape = Shape {
 };
 
 /// A response of 40 frames, past two partitions of 16: a gain at its first frame and at its last.
-fn h(gain: f64) -> Vec<f64> {
+fn impulse_response(gain: f64) -> Vec<f64> {
     crate::support::taps(40, &[(0, gain), (39, 0.5 * gain)])
 }
 
 fn mono(head: Head, gain: f64) -> ImpulseResponse<f64> {
-    response(&[&h(gain)], cut(16, head))
+    response(&[&impulse_response(gain)], cut(16, head))
 }
 
 fn convolver(head: Head) -> (Convolver<f64>, ResponseHandle<ImpulseResponse<f64>>) {
@@ -30,7 +30,7 @@ fn convolver(head: Head) -> (Convolver<f64>, ResponseHandle<ImpulseResponse<f64>
 }
 
 fn two_two(gain: f64) -> MatrixImpulseResponse<f64> {
-    let (a, b) = (h(gain), h(-gain));
+    let (a, b) = (impulse_response(gain), impulse_response(-gain));
     matrix(2, 2, &[&a, &b, &b, &a], cut(16, Head::Latent))
 }
 

@@ -15,7 +15,7 @@ pub(crate) fn modes() -> Modes {
     Modes::try_from(modes.as_slice()).unwrap()
 }
 
-fn bar() -> (ModalResonator<f64>, ModalResonatorControls) {
+fn bar_resonator() -> (ModalResonator<f64>, ModalResonatorControls) {
     ModalResonator::new(ChannelMap::MONO, modes())
 }
 
@@ -34,13 +34,13 @@ fn struck(k: usize, pitch: f64, ring: f64) -> f64 {
 
 #[test]
 fn each_mode_rings_at_its_frequency_and_falls_60_db_in_its_decay() {
-    let out = ring(Instance::new(bar().0), 2, &impulse(8_192, 0));
+    let out = ring(Instance::new(bar_resonator().0), 2, &impulse(8_192, 0));
     assert_frames(&out, 1e-9, "the two modes", |n| struck(n, 1.0, 1.0));
 }
 
 #[test]
 fn the_frequency_and_decay_cells_move_every_mode_by_the_first_ones_ratio() {
-    let (node, controls) = bar();
+    let (node, controls) = bar_resonator();
     controls.frequency.store(Hz::new(750.0));
     controls.decay.store(Seconds::new(0.5));
     // A block of 64 frames of silence first, so that the write at frame 0 has ramped in (240
@@ -55,7 +55,7 @@ fn the_frequency_and_decay_cells_move_every_mode_by_the_first_ones_ratio() {
 fn the_frequency_input_adds_octaves_and_the_decay_input_seconds() {
     let script = driven(impulse(4_096, 512), 0, Source::Constant(1.0));
     let script = driven(script, 1, Source::Constant(0.25));
-    let out = ring(Instance::new(bar().0), 2, &script);
+    let out = ring(Instance::new(bar_resonator().0), 2, &script);
     assert_frames(&out[512..], 1e-9, "the driven modes", |n| {
         struck(n, 2.0, 2.0)
     });

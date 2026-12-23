@@ -152,7 +152,7 @@ impl<F: Float + FftFloat> ImpulseResponse<F> {
     /// [`ResponseError::Latency`] past [`Latency::MAX`].
     pub fn with_delay(mut self, delay: Samples) -> Result<Self, ResponseError> {
         self.delay = delay;
-        declared(self.paths[0].latency(), delay)
+        declared_latency(self.paths[0].latency(), delay)
             .ok_or(ResponseError::Latency)
             .map(|_| self)
     }
@@ -186,7 +186,7 @@ impl<F: Float + FftFloat> ImpulseResponse<F> {
     /// The latency of a node over this response (see "Latency").
     #[must_use]
     pub fn latency(&self) -> Latency {
-        declared(self.paths[0].latency(), self.delay).unwrap_or(Latency::MAX)
+        declared_latency(self.paths[0].latency(), self.delay).unwrap_or(Latency::MAX)
     }
 
     /// The ring-out to `floor` of the input's peak, the convolver's latency included: the longest
@@ -283,7 +283,7 @@ impl<F: Float + FftFloat> MatrixImpulseResponse<F> {
     /// [`ResponseError::Latency`] past [`Latency::MAX`].
     pub fn with_delay(mut self, delay: Samples) -> Result<Self, ResponseError> {
         self.delay = delay;
-        declared(self.matrix.latency(), delay)
+        declared_latency(self.matrix.latency(), delay)
             .ok_or(ResponseError::Latency)
             .map(|_| self)
     }
@@ -321,7 +321,7 @@ impl<F: Float + FftFloat> MatrixImpulseResponse<F> {
     /// The latency of a node over this response.
     #[must_use]
     pub fn latency(&self) -> Latency {
-        declared(self.matrix.latency(), self.delay).unwrap_or(Latency::MAX)
+        declared_latency(self.matrix.latency(), self.delay).unwrap_or(Latency::MAX)
     }
 
     /// The ring-out to `floor` of the input's peak, the convolver's latency included: the longest
@@ -333,7 +333,7 @@ impl<F: Float + FftFloat> MatrixImpulseResponse<F> {
 }
 
 /// The latency of the convolver and the frames of the taps that are latency, together.
-fn declared(convolver: Latency, delay: Samples) -> Option<Latency> {
+fn declared_latency(convolver: Latency, delay: Samples) -> Option<Latency> {
     convolver.checked_add(Latency::new(delay)?)
 }
 
