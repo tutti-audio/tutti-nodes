@@ -1,0 +1,59 @@
+[package]
+name = "tutti-nodes-spectral"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Spectral nodes for the tutti graph: a pitch shifter with a semitone and a mix control over tutti-dsp-stft"
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["audio", "dsp", "pitch-shift", "stft", "node"]
+categories = ["multimedia::audio"]
+exclude.workspace = true
+
+[package.metadata.tutti]
+# `tutti-graph-node` needs std (`PrepareError::Failed` boxes a `std::error::Error`), and so does the FFT.
+std-only = true
+
+[lints]
+workspace = true
+
+[features]
+# `PitchShifter`, over the phase vocoder of `tutti-dsp-stft` and its FFT.
+fft = ["dep:tutti-dsp-stft", "tutti-dsp-stft/fft"]
+
+[dependencies]
+# `Offset`: how a control input moves a control; `Ramp`: the mix.
+tutti-dsp-interpolation.workspace = true
+# `Control`, `Grid` and `DesignedValues`: the controls and where they are read.
+tutti-nodes-control.workspace = true
+# `Node`, `Processor`, `Declaration` and `Io`.
+tutti-graph-node.workspace = true
+# `Semitones`, `Mix`, `Samples`, `Latency` and `Tail`.
+tutti-units.workspace = true
+# `Param`, the cell of each control.
+tutti-param.workspace = true
+# `ChannelMap`, `Planes`, `PlanesMut` and `Float`: the width of the node and the sample format.
+tutti-buffers.workspace = true
+# `PitchShifter`, `ColaGeometry` and `PitchShift`.
+tutti-dsp-stft = { workspace = true, optional = true }
+# `DelayLine`: the dry signal, late by the shifter's latency.
+tutti-dsp-delay-line.workspace = true
+
+[dev-dependencies]
+# The checks every node passes.
+tutti-nodes-contract = { path = "../../../testing/tutti-nodes-contract" }
+# The allocation gate: the test binary installs `AllocDisabler`.
+assert_no_alloc.workspace = true
+tutti-graph-node = { workspace = true, features = ["testing"] }
+# The dsp shifter, the oracle of the node's latency and tail.
+tutti-dsp-stft = { workspace = true, features = ["fft"] }
+
+[[test]]
+name = "spectral"
+path = "tests/spectral/main.rs"
+required-features = ["fft"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

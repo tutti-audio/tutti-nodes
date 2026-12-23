@@ -35,6 +35,7 @@ use tutti_nodes_filter::{
     SallenKeyMode, SallenKeySaturation, Svf, Tilt,
 };
 use tutti_nodes_gain::{Crossfade, Fade, FadeLaw, Gain as GainNode, Mix, Vca};
+use tutti_nodes_modulation::EnvelopeFollower;
 use tutti_nodes_modulator::{AutoPan, FrequencyShifter, LfoWave, RingModulator, Tremolo};
 use tutti_nodes_oscillator::{
     Chaos, ChaosSystem, LogisticRate, MinBlepOscillator, MinBlepTable, MinBlepWave, Noise,
@@ -53,6 +54,10 @@ use tutti_nodes_spatial::{
 };
 #[cfg(feature = "fft")]
 use tutti_nodes_spatial::{Hrtf, HrtfMeasurement, HrtfSet};
+#[cfg(feature = "fft")]
+use tutti_nodes_spectral::{HopSize, PitchShifter, WindowLength};
+#[cfg(feature = "fft")]
+use tutti_units::Semitones;
 use tutti_units::{
     Amplitude, Azimuth, Bipolar, Db, Direction, Drive, Elevation, Feedback, Gain, Hz, Metres,
     Normalized, Pan, Q, Resonance, SampleRate, SampleSpan, Samples, Seconds, StereoWidth,
@@ -334,6 +339,14 @@ fn modulators() {
 }
 
 #[test]
+fn modulation() {
+    assert_honest(vec![one("envelope follower", || {
+        let (attack, release) = (Seconds::new(0.001), Seconds::new(0.05));
+        plain(EnvelopeFollower::<f32>::new(stereo(), attack, release).0)
+    })]);
+}
+
+#[test]
 fn oscillators() {
     let half = Amplitude::new(0.5).expect("an amplitude");
     let off = Amplitude::new(0.0).expect("an amplitude");
@@ -439,6 +452,26 @@ fn convolution_reverb() {
             ConvolutionReverb::<f32, _>::new(stereo(), room, Swap::default()).expect("a reverb");
         controls.pre_delay.store(Seconds::new(0.02));
         controls.dry.store(Db::new(0.0));
+        plain(node)
+    })]);
+}
+
+#[cfg(feature = "fft")]
+#[test]
+fn spectral() {
+    // A window of 256 keeps the latency under the frames the signals sound for.
+    assert_honest(vec![one("pitch shifter", || {
+        let window = WindowLength::new(Samples::new(256)).expect("a window");
+        let hop = HopSize::new(Samples::new(64)).expect("a hop");
+        let shift = Semitones::new(7.0);
+        let (node, _) = PitchShifter::<f32>::new(
+            stereo(),
+            window,
+            hop,
+            shift,
+            tutti_units::Mix::new(0.5).expect("a mix"),
+        )
+        .expect("a geometry");
         plain(node)
     })]);
 }

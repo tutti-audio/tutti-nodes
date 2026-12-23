@@ -28,6 +28,7 @@ a node; each is a change to the crate named.
 - **A delay cannot follow a tempo.** `Delay` and its `DelaySync::Synced` take a tempo, and a node has no transport to read
   at `output_frame` yet (where the snapshot type lives is undecided). `FeedbackDelay` offers the time in seconds
   only and leaves `DelaySync::Synced` and `NoteTimes` out until the transport exists.
+- **An LFO cannot follow a tempo.** `Lfo` runs free at a rate in hertz, for the same reason; a rate in beats waits for the transport.
 
 ## tutti-dsp
 
@@ -114,6 +115,9 @@ a node; each is a change to the crate named.
   the figure it has and cannot ask for another depth.
 - **A Thiran all-pass of order 16 never reaches exact rest.** It can sustain rounding noise near 1e-17, so
   `ThiranAllPass::is_at_rest` can stay `false` for ever and a node over it reports by its tail alone.
+
+- **`Follower` and `Detector` have no public tail.** The envelope follower node reads `ring` over the release pole, as the dsp's own
+  private `pole_tail` does; a `Detector::tail(floor)` would replace those lines.
 
 ## The inlets
 

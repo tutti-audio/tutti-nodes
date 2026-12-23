@@ -875,6 +875,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-dsp-stft"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=a5d698b8ce6f464bd87b4e3ea21b52f4013ff7f4#a5d698b8ce6f464bd87b4e3ea21b52f4013ff7f4"
+dependencies = [
+ "libm",
+ "realfft",
+ "thiserror",
+ "tutti-buffers",
+ "tutti-dsp-interpolation",
+ "tutti-dsp-window",
+ "tutti-spectrum",
+ "tutti-units",
+]
+
+[[package]]
 name = "tutti-dsp-synthesis"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=a5d698b8ce6f464bd87b4e3ea21b52f4013ff7f4#a5d698b8ce6f464bd87b4e3ea21b52f4013ff7f4"
@@ -1182,11 +1197,13 @@ dependencies = [
  "tutti-nodes-envelope",
  "tutti-nodes-filter",
  "tutti-nodes-gain",
+ "tutti-nodes-modulation",
  "tutti-nodes-modulator",
  "tutti-nodes-oscillator",
  "tutti-nodes-resonator",
  "tutti-nodes-reverb",
  "tutti-nodes-spatial",
+ "tutti-nodes-spectral",
  "tutti-ump",
  "tutti-units",
 ]
@@ -1385,6 +1402,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-nodes-modulation"
+version = "0.1.0"
+dependencies = [
+ "assert_no_alloc",
+ "tutti-buffers",
+ "tutti-dsp-dynamics",
+ "tutti-dsp-interpolation",
+ "tutti-dsp-oscillator",
+ "tutti-dsp-section",
+ "tutti-graph-node",
+ "tutti-nodes-contract",
+ "tutti-nodes-control",
+ "tutti-nodes-idle",
+ "tutti-param",
+ "tutti-units",
+]
+
+[[package]]
 name = "tutti-nodes-modulator"
 version = "0.1.0"
 dependencies = [
@@ -1470,6 +1505,22 @@ dependencies = [
  "tutti-nodes-contract",
  "tutti-nodes-control",
  "tutti-nodes-idle",
+ "tutti-param",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-nodes-spectral"
+version = "0.1.0"
+dependencies = [
+ "assert_no_alloc",
+ "tutti-buffers",
+ "tutti-dsp-delay-line",
+ "tutti-dsp-interpolation",
+ "tutti-dsp-stft",
+ "tutti-graph-node",
+ "tutti-nodes-contract",
+ "tutti-nodes-control",
  "tutti-param",
  "tutti-units",
 ]

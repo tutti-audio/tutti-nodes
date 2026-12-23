@@ -12,9 +12,13 @@ publish = false
 workspace = true
 
 [features]
-# The nodes that need an FFT feature of their crate: `ConvolutionReverb` and `Hrtf`, for the cases
+# The nodes that need an FFT feature of their crate: `ConvolutionReverb`, `Hrtf` and `PitchShifter`, for the cases
 # of the `breach` tests.
-fft = ["tutti-nodes-reverb/fft", "tutti-nodes-spatial/fft"]
+fft = [
+    "tutti-nodes-reverb/fft",
+    "tutti-nodes-spatial/fft",
+    "tutti-nodes-spectral/fft",
+]
 
 [dependencies]
 tutti-units.workspace = true
@@ -39,9 +43,11 @@ tutti-nodes-dynamics = { path = "../../crates/audio/tutti-nodes-dynamics" }
 tutti-nodes-envelope = { path = "../../crates/audio/tutti-nodes-envelope" }
 tutti-nodes-filter = { path = "../../crates/audio/tutti-nodes-filter" }
 tutti-nodes-gain = { path = "../../crates/audio/tutti-nodes-gain" }
+tutti-nodes-modulation = { path = "../../crates/audio/tutti-nodes-modulation" }
 tutti-nodes-modulator = { path = "../../crates/audio/tutti-nodes-modulator" }
 tutti-nodes-oscillator = { path = "../../crates/audio/tutti-nodes-oscillator" }
 tutti-nodes-resonator = { path = "../../crates/audio/tutti-nodes-resonator" }
+tutti-nodes-spectral = { path = "../../crates/audio/tutti-nodes-spectral" }
 tutti-nodes-reverb = { path = "../../crates/audio/tutti-nodes-reverb" }
 tutti-nodes-spatial = { path = "../../crates/audio/tutti-nodes-spatial" }
 tutti-midi-nodes-cv = { path = "../../crates/midi/tutti-midi-nodes-cv" }

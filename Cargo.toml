@@ -83,6 +83,8 @@ tutti-dsp-noise = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "a5d
 tutti-dsp-chaos = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "a5d698b8ce6f464bd87b4e3ea21b52f4013ff7f4", version = "0.1.0" }
 tutti-dsp-waveguide = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "a5d698b8ce6f464bd87b4e3ea21b52f4013ff7f4", version = "0.1.0" }
 tutti-dsp-synthesis = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "a5d698b8ce6f464bd87b4e3ea21b52f4013ff7f4", version = "0.1.0" }
+# The pitch shifter of the spectral nodes, behind their `fft` feature.
+tutti-dsp-stft = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "a5d698b8ce6f464bd87b4e3ea21b52f4013ff7f4", version = "0.1.0" }
 # The receivers the voice allocation is built on, which keep what each channel and note was told.
 tutti-midi1 = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "b0d9a4c4700a71595659fe84b4942e9578183397", version = "0.1.0", default-features = false }
 tutti-midi-set = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "b0d9a4c4700a71595659fe84b4942e9578183397", version = "0.1.0" }

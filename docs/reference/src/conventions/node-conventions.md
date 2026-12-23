@@ -1573,4 +1573,48 @@ latency. `Fof` and `Grains` shall count the grains they drop (`Losses::refused`)
 `the_granular_player_passes_the_checks`; `a_cell_written_before_the_first_call_is_played_from_its_first_frame`;
 `a_source_first_called_off_the_grid_plays_from_its_first_frame`.
 
+## 1.21 Modulation sources
+
+<a id="n87"></a>**N87.** `Lfo` shall give the wave of `tutti_dsp_oscillator::Lfo` as a mono control signal whose phase is 0 at frame
+0 of the graph's outputs, wherever the node was added, with its rate taken on the grid (N15) and the phase kept when the rate
+moves. It shall never report idle. A node first called past frame 0 shall take its rate in that call and run the frames before at it.
+
+*Test* (`tutti-nodes-modulation`): `a_sine_lfo_follows_sin_two_pi_f_n_over_the_rate`;
+`a_triangle_and_a_square_have_their_values_at_the_quarters_of_the_period`; `a_negative_rate_runs_the_wave_backwards`;
+`an_octave_on_the_rate_input_gives_the_output_of_twice_the_rate`;
+`a_rate_written_between_grid_points_is_taken_at_the_next_and_keeps_the_phase`;
+`an_lfo_first_called_mid_stream_plays_its_wave_at_the_graphs_phase`;
+`an_lfo_first_called_mid_stream_takes_the_rate_written_before_that_call`; `an_lfo_never_reports_idle`.
+
+<a id="n88"></a>**N88.** `EnvelopeFollower` shall give the peak level of the loudest channel of its input as a mono control signal,
+smoothed with the attack time on a rise and the release time on a fall, each a time constant taken on the grid. It shall report
+idle once its inputs have been silent for the frames its release takes to reach `Idle::FLOOR`, or once its level is exactly 0.
+
+*Test* (`tutti-nodes-modulation`): `the_attack_and_release_cover_one_minus_one_over_e_in_their_time_constant`;
+`an_attack_of_zero_reaches_the_level_in_the_first_frame`; `the_follower_reads_the_loudest_channel`;
+`each_control_input_adds_seconds_to_its_time`; `a_time_written_between_grid_points_is_taken_at_the_next_one`;
+`a_follower_first_called_mid_stream_takes_the_cells_written_before_that_call`;
+`the_follower_reports_after_the_release_reaches_the_floor`; `honouring_the_idle_reports_gives_the_same_bits`.
+
+## 1.22 Spectral nodes
+
+<a id="n89"></a>**N89.** `PitchShifter` shall move the pitch of every channel by its shift, within -24 to 24 semitones, at the same
+duration, and write `dry * (1 - mix) + wet * mix` with the dry input as late as the declared latency, which is the dsp shifter's.
+The shift is taken on the grid (N15), and the mix ramps over it.
+
+*Test* (`tutti-nodes-spectral`): `the_declared_latency_is_the_dsp_shifters`;
+`an_octave_up_and_down_moves_a_sine_to_twice_and_half_its_frequency`; `a_shift_past_two_octaves_reads_as_two_octaves`;
+`a_mix_of_zero_is_the_input_late_by_the_latency_to_the_bit`;
+`a_mix_of_a_half_gives_half_of_the_input_and_half_of_the_shifted_sine`;
+`each_control_input_gives_the_output_of_the_cell_at_the_moved_value`;
+`a_mix_written_while_sound_plays_reaches_its_value_in_one_grid_step`.
+
+<a id="n90"></a>**N90.** `PitchShifter` shall end its output at the latency and the dsp's tail after the last nonzero input, the longest tail of
+the shifts in force since that frame, and then report idle. The next nonzero input shall start the stream as a new one, so that the
+output does not depend on the block cut or on whether the node was skipped.
+
+*Test* (`tutti-nodes-spectral`): `the_node_reports_after_the_latency_and_the_dsps_tail`;
+`the_output_ends_within_the_latency_and_the_tail`; `a_shift_raised_during_the_ring_out_does_not_cut_it_short`;
+`a_stream_that_rested_starts_again_as_a_new_one_whatever_the_blocks_are`; `honouring_the_idle_reports_gives_the_same_bits`.
+
 [R13 and R17 of the graph reference]: https://github.com/tutti-audio/tutti-graph/blob/main/docs/reference/src/requirements/nodes-wires.md

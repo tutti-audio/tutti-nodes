@@ -1,0 +1,33 @@
+# tutti-nodes-spectral
+
+Spectral nodes for the tutti graph, over the short-time Fourier transform of `tutti-dsp-stft`. They need the feature `fft` (off by default).
+
+`PitchShifter<F>` (`fft`) moves the pitch of every channel by up to two octaves either way without changing its duration, and blends the shifted signal with the input, which it delays by the same latency. It takes its width, a `ChannelMap`, and its window and hop when it is built. The shift in semitones and the mix are cells (`PitchShifterControls`), each with a control input. The declared latency is the dsp shifter's.
+
+```rust
+# #[cfg(feature = "fft")]
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+use tutti_buffers::ChannelMap;
+use tutti_graph_node::{Node, RenderConfig};
+use tutti_nodes_spectral::{HopSize, PitchShifter, WindowLength};
+use tutti_units::{Mix, Samples, Semitones};
+
+let (mut shifter, controls) = PitchShifter::<f32>::new(
+    ChannelMap::STEREO,
+    WindowLength::new(Samples::new(1_024)).ok_or("a window")?,
+    HopSize::new(Samples::new(256)).ok_or("a hop")?,
+    Semitones::new(7.0),
+    Mix::WET,
+)?;
+controls.semitones.store(Semitones::new(12.0));
+
+let (declaration, _processor) = shifter.prepare(&RenderConfig::default())?;
+assert_eq!(declaration.audio_inputs().len(), 3);
+assert!(declaration.latency().get().get() > 1_024);
+# Ok(())
+# }
+# #[cfg(not(feature = "fft"))]
+# fn main() {}
+```
+
+The crate adapts algorithms to the node interface and holds no algorithm of its own.

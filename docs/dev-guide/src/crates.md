@@ -15,6 +15,8 @@
 | 1 | `tutti-nodes-synthesis` | `-control` |
 | 1 | `tutti-nodes-distortion` | `-control`, `-idle` |
 | 1 | `tutti-nodes-modulator` | `-control` |
+| 1 | `tutti-nodes-modulation` | `-control`, `-idle` |
+| 1 | `tutti-nodes-spectral` | `-control` |
 | 1 | `tutti-nodes-convolution` | `-control`, `-idle` |
 | 1 | `tutti-nodes-reverb` | `-control`, `-idle`; `-convolution` behind `fft` |
 | 0 | `tutti-nodes-inlet` | none (std; depends on `tutti-graph-node`; the one crate that names `rubato`) |
