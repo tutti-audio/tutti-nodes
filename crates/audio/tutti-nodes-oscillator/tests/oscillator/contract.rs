@@ -9,8 +9,8 @@ use tutti_nodes_contract::{
     process_does_not_allocate, silent_control_equals_cell, writes_every_output_sample,
 };
 use tutti_nodes_oscillator::{
-    Chaos, ChaosSystem, LogisticRate, MinBlepOscillator, MinBlepWave, Noise, NoiseColour,
-    OscillatorWave, Wavetable, WavetableOscillator,
+    Chaos, ChaosSystem, LogisticRate, MinBlepOscillator, MinBlepSynced, MinBlepWave, Noise,
+    NoiseColour, OscillatorWave, PulseOscillator, SyncedOscillator, Wavetable, WavetableOscillator,
 };
 use tutti_units::{Amplitude, Hz, Normalized};
 
@@ -67,6 +67,101 @@ fn the_two_widths_play_the_same_sine_and_triangle() {
             WIDTH_BOUND,
         );
     }
+}
+
+/// A pulse whose frequency, amplitude and width move before every block.
+fn moving_pulse<F: Float>() -> Instance<F> {
+    let (node, controls) = PulseOscillator::<F>::new(
+        Hz::new(440.0),
+        Amplitude::new(0.5).unwrap(),
+        Normalized::clamped(0.5),
+    );
+    Instance::new(node).with_tweak(move |block| {
+        controls
+            .frequency
+            .store(Hz::new(100.0 * (1 + block % 9) as f64));
+        controls
+            .width
+            .store(Normalized::clamped(0.1 * (1 + block % 9) as f64));
+    })
+}
+
+/// A synced oscillator, of either correction, whose frequencies move before every block.
+fn moving_synced<F: Float>(minblep: bool) -> Instance<F> {
+    let amplitude = Amplitude::new(0.5).unwrap();
+    let (master, slave) = (Hz::new(220.0), Hz::new(550.0));
+    let (node, controls) = if minblep {
+        let (node, controls) =
+            MinBlepSynced::<F>::new(MinBlepWave::Saw, table(), master, slave, amplitude);
+        (Instance::new(node), controls)
+    } else {
+        let (node, controls) =
+            SyncedOscillator::<F>::new(OscillatorWave::Triangle, master, slave, amplitude);
+        (Instance::new(node), controls)
+    };
+    node.with_tweak(move |block| {
+        controls
+            .master
+            .store(Hz::new(100.0 * (1 + block % 9) as f64));
+        controls
+            .slave
+            .store(Hz::new(170.0 * (1 + block % 7) as f64));
+    })
+}
+
+fn every_check_of<F: Float>(mut make: impl FnMut() -> Instance<F>) {
+    let shape = Shape {
+        signals: 0,
+        controls: 3,
+    };
+    let config = RenderConfig::default();
+    writes_every_output_sample(&mut make, shape, config);
+    non_finite_input_does_not_latch(&mut make, shape, config);
+    silent_control_equals_cell(&mut make, shape, config);
+    output_does_not_depend_on_the_cut(&mut make, shape, config);
+    process_does_not_allocate(&mut make, shape, config);
+}
+
+#[test]
+fn the_pulse_passes_the_checks() {
+    every_check_of(moving_pulse::<f32>);
+    every_check_of(moving_pulse::<f64>);
+}
+
+#[test]
+fn the_synced_oscillators_pass_the_checks() {
+    for minblep in [false, true] {
+        every_check_of(|| moving_synced::<f32>(minblep));
+        every_check_of(|| moving_synced::<f64>(minblep));
+    }
+}
+
+#[test]
+#[should_panic(expected = "first called at frame 1003")]
+fn a_pulse_starts_its_phase_at_its_first_call() {
+    first_call_equals_silence_before(
+        moving_pulse::<f64>,
+        Shape {
+            signals: 0,
+            controls: 3,
+        },
+        RenderConfig::default(),
+        1_003,
+    );
+}
+
+#[test]
+#[should_panic(expected = "first called at frame 1003")]
+fn a_synced_oscillator_starts_its_phases_at_its_first_call() {
+    first_call_equals_silence_before(
+        || moving_synced::<f64>(false),
+        Shape {
+            signals: 0,
+            controls: 3,
+        },
+        RenderConfig::default(),
+        1_003,
+    );
 }
 
 #[test]

@@ -38,8 +38,9 @@ use tutti_nodes_gain::{Crossfade, Fade, FadeLaw, Gain as GainNode, Mix, Vca};
 use tutti_nodes_modulation::EnvelopeFollower;
 use tutti_nodes_modulator::{AutoPan, FrequencyShifter, LfoWave, RingModulator, Tremolo};
 use tutti_nodes_oscillator::{
-    Chaos, ChaosSystem, LogisticRate, MinBlepOscillator, MinBlepTable, MinBlepWave, Noise,
-    NoiseColour, Oscillator, OscillatorWave, Wavetable, WavetableOscillator,
+    Chaos, ChaosSystem, LogisticRate, MinBlepOscillator, MinBlepSynced, MinBlepTable, MinBlepWave,
+    Noise, NoiseColour, Oscillator, OscillatorWave, PulseOscillator, SyncedOscillator, Wavetable,
+    WavetableOscillator,
 };
 use tutti_nodes_resonator::{
     BowedString, Clarinet, FormantFilter, ModalResonator, Mode, Modes, PickComb, PluckedString,
@@ -378,6 +379,22 @@ fn oscillators() {
         }),
         case("oscillator", &[], move || {
             let (node, controls) = Oscillator::<f32>::new(OscillatorWave::Sine, pitch, half);
+            stopped(node, move || controls.amplitude.store(off))
+        }),
+        case("pulse", &[], move || {
+            let (node, controls) = PulseOscillator::<f32>::new(pitch, half, Normalized::MIN);
+            stopped(node, move || controls.amplitude.store(off))
+        }),
+        case("synced", &[], move || {
+            let (node, controls) =
+                SyncedOscillator::<f32>::new(OscillatorWave::Saw, pitch, Hz::new(990.0), half);
+            stopped(node, move || controls.amplitude.store(off))
+        }),
+        case("minblep synced", &[], move || {
+            let table =
+                Arc::new(MinBlepTable::new(&[0.0, 0.5, 1.0], NonZeroUsize::MIN).expect("a table"));
+            let (node, controls) =
+                MinBlepSynced::<f32>::new(MinBlepWave::Saw, table, pitch, Hz::new(990.0), half);
             stopped(node, move || controls.amplitude.store(off))
         }),
         case("wavetable", &[], move || {

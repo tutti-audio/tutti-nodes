@@ -6,13 +6,17 @@ Source nodes for the tutti graph: nodes with no signal input whose output is a s
 |---|---|---|
 | `Oscillator<F>` | the band-limited sine, saw, square or triangle of `tutti-dsp-oscillator` | frequency, amplitude |
 | `MinBlepOscillator<F>` | a saw or square whose jumps are corrected with a minBLEP table the app builds | frequency, amplitude |
+| `PulseOscillator<F>` | a band-limited pulse of a variable width | frequency, amplitude, width |
+| `SyncedOscillator<F>` | a hard-synced sine, saw, square or triangle: a master resets the wave | master, slave, amplitude |
+| `MinBlepSynced<F>` | a hard-synced saw or square with a minBLEP at the reset, over the app's table | master, slave, amplitude |
 | `WavetableOscillator<F>` | a shared, band-limited `Wavetable` of single-cycle waveforms of `tutti-dsp-synthesis` | frequency, amplitude, position |
 | `Noise<F>` | white, pink, brown, blue or violet noise of `tutti-dsp-noise` from a seed | amplitude |
 | `Chaos<F>` | a logistic or Henon map or a Lorenz or Rossler flow of `tutti-dsp-chaos`, one step a sample | amplitude |
 
-The frequency is a `Param<Hz>` and the amplitude a `Param<Amplitude>`, a linear gain; the position is a `Param<Normalized>`.
+The frequencies are `Param<Hz>` and the amplitude a `Param<Amplitude>`, a linear gain; the position and the width are
+`Param<Normalized>`. The master of a hard-synced node is a frequency and not a signal, since the dsp keeps its phase.
 Each is a cell an app writes through the node's `*Controls` and a mono control input that the node always declares; the value on
-the input is added to the cell as an offset (octaves for the frequency, decibels for the amplitude, linear for the position, as
+the input is added to the cell as an offset (octaves for the frequency, decibels for the amplitude, linear for the position and the width, as
 `tutti-nodes-control` defines), and an unwired input adds nothing. The ports are, in this order, the control inputs in the order of
 the table's controls and then the one mono output. A choice that is not a control (a wave, a table, a colour and a seed, a chaos
 system and its start) is made when the node is built.

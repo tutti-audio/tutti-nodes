@@ -7,7 +7,9 @@ mod design;
 mod minblep;
 mod noise;
 mod oscillator;
+mod pulse;
 mod source;
+mod synced;
 mod wavetable;
 
 pub use chaos::{Chaos, ChaosControls, ChaosSystem};
@@ -16,7 +18,9 @@ pub use design::{MinBlepDesignError, design_min_blep_table};
 pub use minblep::MinBlepOscillator;
 pub use noise::{Noise, NoiseControls};
 pub use oscillator::{Oscillator, OscillatorControls};
+pub use pulse::{PulseControls, PulseOscillator};
 pub use source::MAX_AMPLITUDE;
+pub use synced::{MinBlepSynced, SyncedControls, SyncedOscillator};
 pub use tutti_dsp_chaos::{
     Coefficient, Henon, HenonA, HenonB, Logistic, LogisticRate, Lorenz, Rossler, StepSize,
 };

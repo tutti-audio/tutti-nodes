@@ -951,7 +951,8 @@ next block. A peak reading is the highest level the follower had within the bloc
 ## 1.13 Sources
 
 A *source* is a node with no signal input: its output is a stream (a wave, a table, noise, an orbit) scaled by an amplitude.
-The oscillator, the minBLEP oscillator, the wavetable oscillator, the noise node and the chaos node are the sources.
+The oscillator, the minBLEP oscillator, the pulse oscillator, the two hard-synced oscillators, the wavetable oscillator, the
+noise node and the chaos node are the sources.
 
 <a id="n45"></a>**N45.** A source shall report idle only while its amplitude is exactly zero and its amplitude control input is
 silent. In that state it shall write `+0.0` to the whole block, mark the output silent for the renderer, and leave its stream
@@ -967,6 +968,8 @@ amplitude it shall never report, whatever its dsp offers.
 `an_amplitude_of_zero_with_sound_on_the_amplitude_input_is_not_marked_silent`;
 `a_nonzero_amplitude_does_not_mark_the_output_silent`; `a_write_to_the_amplitude_cell_is_heard_after_a_source_has_been_silent`;
 `an_oscillator_wakes_for_each_of_its_cells`; `a_minblep_oscillator_wakes_for_each_of_its_cells`;
+`a_pulse_wakes_for_each_of_its_cells`; `a_synced_oscillator_wakes_for_each_of_its_cells`;
+`a_minblep_synced_oscillator_wakes_for_each_of_its_cells`;
 `a_wavetable_oscillator_wakes_for_each_of_its_cells`; `a_noise_wakes_for_its_cell`; `a_chaos_wakes_for_its_cell`;
 `the_orbit_stays_at_its_start_while_the_amplitude_is_zero`.
 
@@ -995,6 +998,21 @@ its lines more than 120 dB under the fundamental. The table of either is built o
 `a_frequency_input_of_plus_one_octave_doubles_the_step_to_one_sample_a_frame`;
 `a_position_input_of_one_half_plays_the_middle_waveform`; `a_position_input_past_the_last_waveform_reads_as_the_last`;
 `a_saw_table_at_7007_8125_hz_has_its_aliases_more_than_120_db_under_its_fundamental`.
+
+<a id="n92"></a>**N92.** A pulse oscillator shall play the dsp's band-limited pulse, high for its width of each cycle and low for the
+rest, with a mean of twice the width less one times its amplitude, and shall take its width (0 to 1, a control input adding to
+it) at every frame. A hard-synced oscillator shall take the master and the slave as frequencies, each a control with an input
+in octaves read at every frame, since the dsp keeps the master's phase and takes no sync signal; the master's wrap shall reset
+the wave, which away from its jumps is the naive wave at the slave's rate, whether the reset is corrected with PolyBLEP and
+PolyBLAMP or with a minBLEP.
+
+*Test* (`tutti-nodes-oscillator`): `a_pulse_is_high_for_its_width_of_the_cycle_and_has_a_mean_of_twice_the_width_less_one`;
+`a_width_input_adds_to_the_width`; `a_width_input_is_read_at_every_frame`; `a_frequency_input_of_plus_one_octave_halves_the_period_of_a_pulse`;
+`a_synced_saw_restarts_with_the_master_and_climbs_at_the_slaves_rate`;
+`a_minblep_synced_saw_is_the_naive_synced_saw_away_from_its_jumps`; `a_master_input_of_plus_one_octave_halves_the_period_of_the_sync`;
+`a_slave_input_of_plus_one_octave_doubles_the_slaves_rate_and_keeps_the_period`; `the_pulse_passes_the_checks`;
+`the_synced_oscillators_pass_the_checks`; `a_pulse_starts_its_phase_at_its_first_call`;
+`a_synced_oscillator_starts_its_phases_at_its_first_call`.
 
 <a id="n47"></a>**N47.** A noise node shall be seeded when it is built, and the seed shall decide the stream: the same seed gives the
 same samples bit for bit, another seed other samples, and every prepare of the node starts the stream again at the seed. At

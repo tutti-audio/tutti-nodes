@@ -7,8 +7,9 @@ use tutti_nodes_contract::{
     CellWrite, Instance, Shape, SkipWrite, every_cell_wakes, write_while_skipped_is_heard,
 };
 use tutti_nodes_oscillator::{
-    Chaos, ChaosControls, ChaosSystem, MinBlepOscillator, MinBlepWave, Noise, NoiseColour,
-    NoiseControls, Oscillator, OscillatorControls, OscillatorWave, Wavetable, WavetableControls,
+    Chaos, ChaosControls, ChaosSystem, MinBlepOscillator, MinBlepSynced, MinBlepWave, Noise,
+    NoiseColour, NoiseControls, Oscillator, OscillatorControls, OscillatorWave, PulseControls,
+    PulseOscillator, SyncedControls, SyncedOscillator, Wavetable, WavetableControls,
     WavetableOscillator,
 };
 use tutti_param::{Param, ParamValue};
@@ -184,5 +185,87 @@ fn a_chaos_wakes_for_its_cell() {
         |ChaosControls { amplitude }| {
             vec![cell_write("amplitude", amplitude, full_amplitude()).with_sound()]
         },
+    );
+}
+
+#[test]
+fn a_pulse_wakes_for_each_of_its_cells() {
+    wakes(
+        3,
+        || {
+            PulseOscillator::<f64>::new(
+                Hz::new(1_000.0),
+                Amplitude::new(0.0).unwrap(),
+                Normalized::clamped(0.5),
+            )
+        },
+        |controls: PulseControls| {
+            controls.width.store(Normalized::clamped(0.25));
+            controls.amplitude.store(full_amplitude());
+        },
+        |PulseControls {
+             frequency,
+             amplitude,
+             width,
+         }| {
+            vec![
+                cell_write("frequency", frequency, Hz::new(1_500.0)),
+                cell_write("amplitude", amplitude, full_amplitude()).with_sound(),
+                cell_write("width", width, Normalized::clamped(0.25)),
+            ]
+        },
+    );
+}
+
+fn start_synced(controls: SyncedControls) {
+    controls.slave.store(Hz::new(2_700.0));
+    controls.amplitude.store(full_amplitude());
+}
+
+fn synced_writes(controls: SyncedControls) -> Vec<CellWrite> {
+    let SyncedControls {
+        master,
+        slave,
+        amplitude,
+    } = controls;
+    vec![
+        cell_write("master", master, Hz::new(1_500.0)),
+        cell_write("slave", slave, Hz::new(2_700.0)),
+        cell_write("amplitude", amplitude, full_amplitude()).with_sound(),
+    ]
+}
+
+#[test]
+fn a_synced_oscillator_wakes_for_each_of_its_cells() {
+    wakes(
+        3,
+        || {
+            SyncedOscillator::<f64>::new(
+                OscillatorWave::Saw,
+                Hz::new(1_000.0),
+                Hz::new(2_500.0),
+                Amplitude::new(0.0).unwrap(),
+            )
+        },
+        start_synced,
+        synced_writes,
+    );
+}
+
+#[test]
+fn a_minblep_synced_oscillator_wakes_for_each_of_its_cells() {
+    wakes(
+        3,
+        || {
+            MinBlepSynced::<f64>::new(
+                MinBlepWave::Saw,
+                table(),
+                Hz::new(1_000.0),
+                Hz::new(2_500.0),
+                Amplitude::new(0.0).unwrap(),
+            )
+        },
+        start_synced,
+        synced_writes,
     );
 }
