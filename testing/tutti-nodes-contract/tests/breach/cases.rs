@@ -32,7 +32,7 @@ use tutti_nodes_envelope::Envelope;
 use tutti_nodes_filter::{
     BandShape, Bell, Comb, CombForm, Crossover, Cut, DcBlocker, DiodeLadder, DiodeSaturation,
     EqBand, GraphicBands, GraphicEq, Ladder, LadderSaturation, LadderType, Response, SallenKey,
-    SallenKeyMode, SallenKeySaturation, Svf, Tilt,
+    SallenKeyMode, SallenKeySaturation, Slew, Svf, Tilt,
 };
 use tutti_nodes_gain::{Crossfade, Fade, FadeLaw, Gain as GainNode, Mix, Vca};
 use tutti_nodes_modulation::EnvelopeFollower;
@@ -251,6 +251,10 @@ fn filters() {
     let cutoff = Hz::new(800.0);
     let resonance = Resonance::new(0.5).expect("a resonance");
     assert_honest(vec![
+        one("slew", || {
+            let (rise, fall) = (Seconds::new(0.001), Seconds::new(0.002));
+            plain(Slew::<f32>::new(stereo(), rise, fall).0)
+        }),
         one("bell", || {
             plain(Bell::<f32>::new(stereo(), Hz::new(1_000.0), Q::BUTTERWORTH, Db::new(6.0)).0)
         }),

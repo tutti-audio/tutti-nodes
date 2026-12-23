@@ -483,6 +483,19 @@ the silence is a floor and not a path a render takes.
 
 *Test* (`tutti-nodes-control`): `a_processor_that_refuses_leaves_silence_in_the_range_and_nothing_outside_it`; `a_processor_that_accepts_writes_its_range`.
 
+<a id="n94"></a>**N94.** A slew node shall move each channel of its signal toward the input by a one-pole step a frame, with the time
+constant of its rise where the input is above the output and of its fall otherwise, over the dsp's `Follower`: after a time
+constant the output has covered `1 - 1/e` of the way, and a time of zero follows at once. Both times are cells, each moved in
+octaves by a mono control input and read on the grid. It has no latency. It reports idle once its inputs are silent and every
+channel is exactly 0.
+
+*Test* (`tutti-nodes-filter`): `the_output_rises_at_the_rise_time_and_falls_at_the_fall_time`;
+`a_time_of_zero_follows_the_signal_at_once`; `a_control_input_of_one_octave_doubles_its_own_time`;
+`each_channel_is_smoothed_on_its_own`; `a_slew_reports_idle_once_its_output_is_exactly_zero_and_skipping_changes_no_bit`;
+`a_slew_whose_output_has_not_reached_zero_is_never_skipped`; `a_rise_written_while_the_slew_is_skipped_is_heard`;
+`a_slew_first_called_late_takes_its_cells_at_once`; `the_slew_passes_the_checks_at_both_widths_mono_and_stereo`;
+`the_slews_two_widths_agree_to_a_few_units_in_the_last_place`.
+
 ## 1.7 Gains and fades
 
 <a id="n19"></a>**N19.** A node that multiplies signals by gains shall write, for each output sample, the sum over its inputs of

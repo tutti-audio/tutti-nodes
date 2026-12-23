@@ -21,4 +21,5 @@ mod graphic;
 mod ladder;
 mod sallen_key;
 mod skip_write;
+mod slew;
 mod tilt;

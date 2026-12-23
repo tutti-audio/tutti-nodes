@@ -15,6 +15,7 @@ mod graphic;
 mod ladder;
 mod runner;
 mod sallen_key;
+mod slew;
 mod svf;
 mod tilt;
 
@@ -31,6 +32,7 @@ pub use eq_band::{BandShape, EqBand};
 pub use graphic::{GraphicBands, GraphicControls, GraphicEq};
 pub use ladder::{Ladder, LadderSaturation, LadderType};
 pub use sallen_key::{SallenKey, SallenKeyMode, SallenKeySaturation};
+pub use slew::{Slew, SlewControls};
 pub use svf::{Svf, SvfControls};
 pub use tilt::{Tilt, TiltControls};
 

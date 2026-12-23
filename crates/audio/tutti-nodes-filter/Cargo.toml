@@ -3,7 +3,7 @@ name = "tutti-nodes-filter"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Filter nodes for the tutti graph: the state-variable filter, the Moog and diode ladders, the Sallen-Key filter, the cut filters, the equalizers, the crossover, the DC blocker and the comb, each control a cell and a control input"
+description = "Filter nodes for the tutti graph: the state-variable filter, the Moog and diode ladders, the Sallen-Key filter, the cut filters, the equalizers, the crossover, the DC blocker, the comb and the slew, each control a cell and a control input"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -41,6 +41,8 @@ tutti-dsp-analog-filter.workspace = true
 tutti-dsp-recursive-design.workspace = true
 # The comb.
 tutti-dsp-delay-line.workspace = true
+# `Follower`, the one-pole with a time to rise and one to fall, and the clamped `Ballistics`.
+tutti-dsp-dynamics.workspace = true
 
 [dev-dependencies]
 # The checks every node passes.
