@@ -45,7 +45,8 @@ pub struct Counts {
     /// Note Ons not sent: the ledger was full, the output refused the packet, or the output
     /// note still had a Note Off to deliver that the output refused again.
     pub refused_notes: u64,
-    /// Note Ons the map gave no output for, or whose Pitch 7.9 attribute left the pitch range.
+    /// Note Ons the map gave no output for (out of range, or filtered out), or whose Pitch 7.9
+    /// attribute left the pitch range.
     pub dropped_notes: u64,
     /// Per-note messages (and Portamento Controls) dropped with their note.
     pub dropped_messages: u64,

@@ -1119,6 +1119,7 @@ name = "tutti-midi-effects"
 version = "0.1.0"
 dependencies = [
  "assert_no_alloc",
+ "tutti-midi-set",
  "tutti-midi1",
  "tutti-ump",
  "tutti-units",

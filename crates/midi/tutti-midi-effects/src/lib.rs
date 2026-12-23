@@ -4,6 +4,9 @@
 //!
 //! - [`Transpose`]: every note moved by a number of semitones, its settings a
 //!   [`Transposition`].
+//! - [`ChannelMap`]: Groups and channels moved, by a table of [`Routes`].
+//! - [`MidiFilter`]: the Groups, channels, kinds of message ([`Kind`]) and keys a [`Pass`]
+//!   keeps.
 //! - [`NoteEffect`]: what such an effect is: a ledger and the map that is its settings.
 //! - [`NoteLedger`] and [`NoteMap`]: what every effect that moves notes is built on. The map says
 //!   where a channel and a note go; the ledger remembers where each sounding note went.
@@ -15,18 +18,26 @@
 
 extern crate alloc;
 
+mod channel_map;
 mod effect;
+mod filter;
 mod ledger;
 mod schedule;
 mod transpose;
 
+pub use channel_map::{ChannelMap, Routes};
 pub use effect::NoteEffect;
+pub use filter::{Kind, MidiFilter, Pass};
 pub use ledger::{Counts, NoteLedger, NoteMap};
 pub use schedule::{Scheduler, SchedulerFull};
 pub use transpose::{Transpose, Transposition};
+/// The set of Groups, channels or kinds a [`Pass`] names.
+pub use tutti_midi_set::Set;
 
 // A node moves its effect to the thread that renders.
 const _: () = {
     const fn shared_between_threads<T: Send + Sync>() {}
     shared_between_threads::<Transpose>();
+    shared_between_threads::<ChannelMap>();
+    shared_between_threads::<MidiFilter>();
 };

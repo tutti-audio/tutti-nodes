@@ -166,3 +166,14 @@ they were pushed. A push past the capacity shall give the event back and be coun
 *Test*: `events_come_out_by_frame_and_one_frame_in_the_order_pushed`;
 `a_span_takes_what_is_due_before_its_end_and_what_is_late`;
 `a_push_past_the_capacity_gives_the_event_back_and_is_counted`.
+
+<a id="m26"></a>**M26.** A channel map shall move a note's messages with the note, and a channel-wide message by the route in
+force.
+
+*Test*: `a_note_stays_on_the_channel_it_started_on_after_the_route_changed`;
+`two_channels_routed_to_one_share_its_notes`.
+
+<a id="m27"></a>**M27.** A filter shall keep a note or drop it with its per-note messages, and shall pass the Note Off of a
+note it kept, whatever its settings are by then.
+
+*Test*: `a_split_keeps_its_keys_with_their_messages`; `a_filter_keeps_the_groups_channels_and_kinds_it_names`.

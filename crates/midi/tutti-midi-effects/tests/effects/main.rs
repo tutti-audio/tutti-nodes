@@ -5,5 +5,6 @@
 static ALLOCATOR: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
 mod common;
+mod route;
 mod schedule;
 mod transpose;

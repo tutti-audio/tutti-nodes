@@ -3,7 +3,7 @@ name = "tutti-midi-effects"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "MIDI effects over Universal MIDI Packets (transpose and the note ledger under it), with no audio graph and no allocation after construction"
+description = "MIDI effects over Universal MIDI Packets (transpose, channel map, filter and the note ledger under them), with no audio graph and no allocation after construction"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -17,6 +17,7 @@ workspace = true
 [dependencies]
 tutti-ump = { workspace = true }
 tutti-midi1 = { workspace = true }
+tutti-midi-set = { workspace = true }
 tutti-units = { workspace = true }
 
 [dev-dependencies]
