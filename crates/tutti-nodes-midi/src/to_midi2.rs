@@ -15,7 +15,7 @@ use tutti_units::{Losses, Samples, Seconds};
 
 use crate::NOTES;
 use crate::events::each_event;
-use crate::sent::{keep_for, note_offs};
+use crate::sent::{keep_for, releases};
 
 /// The Groups, and the channels of each.
 const SIXTEEN: usize = 16;
@@ -44,7 +44,8 @@ const CHANNELS: u32 = 256;
 /// [`with_capacity`](Self::with_capacity), and asks the graph for a final call: a removed wire
 /// out of it, and its own removal, give a MIDI 2.0 Note Off for each note sent in MIDI 2.0, and
 /// a MIDI 1.0 one for a MIDI 1.0 Note On that passed
-/// ([`SentNotes`] has the rules). A Note On past the capacity is
+/// ([`SentNotes`] has the rules). The damper, Sostenuto and Hold 2 pedals it sent
+/// and left down are lifted after the Note Offs. A Note On past the capacity is
 /// not sent, and counted with what the output refused. A Data Entry kept back is not sent by the
 /// final call.
 ///
@@ -248,10 +249,10 @@ impl<F: Float> Processor<F> for ToMidi2Processor {
     }
 
     fn end(&mut self, io: &mut Io<'_, '_, F>) {
-        note_offs(&self.sent, &mut io.event_output(self.output));
+        releases(&self.sent, &mut io.event_output(self.output));
     }
 
     fn release(&mut self, _: EventOutput, events: &mut EventWriter<'_>) {
-        note_offs(&self.sent, events);
+        releases(&self.sent, events);
     }
 }

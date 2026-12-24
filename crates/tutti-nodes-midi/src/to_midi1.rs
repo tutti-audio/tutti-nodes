@@ -13,7 +13,7 @@ use tutti_units::Losses;
 
 use crate::NOTES;
 use crate::events::each_event;
-use crate::sent::{keep_for, note_offs};
+use crate::sent::{keep_for, releases};
 
 /// The most MIDI 1.0 messages one MIDI 2.0 message becomes: the four Control Changes of a
 /// Registered or Assignable Controller (M2-104 Appendix D.2.3).
@@ -43,7 +43,8 @@ const MOST_MESSAGES: u32 = 4;
 /// [`with_capacity`](Self::with_capacity), and asks the graph for a final call: a removed wire
 /// out of it, and its own removal, give a MIDI 1.0 Note Off for each note sent in MIDI 1.0, and
 /// a MIDI 2.0 one for a MIDI 2.0 Note On that passed
-/// ([`SentNotes`] has the rules). A Note On past the capacity is
+/// ([`SentNotes`] has the rules). The damper, Sostenuto and Hold 2 pedals it sent
+/// and left down are lifted after the Note Offs. A Note On past the capacity is
 /// not sent, and counted with what the output refused.
 ///
 /// ```
@@ -160,10 +161,10 @@ impl<F: Float> Processor<F> for ToMidi1Processor {
     }
 
     fn end(&mut self, io: &mut Io<'_, '_, F>) {
-        note_offs(&self.sent, &mut io.event_output(self.output));
+        releases(&self.sent, &mut io.event_output(self.output));
     }
 
     fn release(&mut self, _: EventOutput, events: &mut EventWriter<'_>) {
-        note_offs(&self.sent, events);
+        releases(&self.sent, events);
     }
 }

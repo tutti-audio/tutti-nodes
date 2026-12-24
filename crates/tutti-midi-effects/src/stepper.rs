@@ -184,15 +184,16 @@ impl Stepper {
             && (self.keys.active().is_empty() || !timing.is_running())
     }
 
-    /// The Note Offs of everything sounding: the notes made and the notes passed through.
-    pub(crate) fn note_offs(&self, emit: &mut dyn FnMut(Ump) -> bool) {
-        self.made.note_offs(&mut *emit);
-        self.through.note_offs(emit);
+    /// What ends everything sounding: the notes made and the notes passed through, then the pedals.
+    pub(crate) fn releases(&self, emit: &mut dyn FnMut(Ump) -> bool) {
+        // The notes made have no pedal: what goes through does, and its lifts come last.
+        self.made.releases(&mut *emit);
+        self.through.releases(emit);
     }
 
-    /// The most notes [`note_offs`](Self::note_offs) gives.
-    pub(crate) fn max_sounding(&self) -> usize {
-        self.made.capacity() + self.through.capacity()
+    /// The most messages [`releases`](Self::releases) gives.
+    pub(crate) fn max_releases(&self) -> usize {
+        self.made.max_releases() + self.through.max_releases()
     }
 
     pub(crate) fn counts(&self) -> Counts {

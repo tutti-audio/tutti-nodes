@@ -95,7 +95,8 @@ impl EventInletWriter {
 /// The node keeps the notes it played, [`NOTES`](EventInlet::NOTES) of them unless made
 /// [`with_note_capacity`](EventInlet::with_note_capacity), and asks the graph for a final call: a
 /// removed wire out of it, and its own removal, give a Note Off in the Note On's protocol for
-/// each ([`SentNotes`] has the rules). A Note On past that capacity is not played, and counts as
+/// each ([`SentNotes`] has the rules), and then the
+/// damper, Sostenuto and Hold 2 pedals it played and left down are lifted. A Note On past that capacity is not played, and counts as
 /// refused. An event still in the ring is not played by the final call.
 ///
 /// # Latency, tail and idle
@@ -173,11 +174,11 @@ impl<F: Float> Node<F> for EventInlet {
         let mut ports = Declaration::new();
         let out = ports.event_output(rate);
         // The largest rate an output can declare.
-        let notes = self.notes.min(1 << 20);
-        let releases = u32::try_from(notes)
+        let sent = SentNotes::new(self.notes.min(1 << 20));
+        let releases = u32::try_from(sent.max_releases())
             .ok()
             .and_then(FixedRate::new)
-            .unwrap_or(FixedRate::ZERO);
+            .unwrap_or(FixedRate::MAX);
         ports.set_final_call(releases);
         Ok((
             ports,
@@ -185,7 +186,7 @@ impl<F: Float> Node<F> for EventInlet {
                 consumer,
                 losses,
                 out,
-                sent: SentNotes::new(notes),
+                sent,
             }),
         ))
     }
@@ -235,11 +236,11 @@ impl<F: Float> Processor<F> for EventProcessor {
     fn end(&mut self, io: &mut Io<'_, '_, F>) {
         let mut out = io.event_output(self.out);
         self.sent
-            .note_offs(|off| out.push_at(Samples::ZERO, off).is_ok());
+            .releases(|off| out.push_at(Samples::ZERO, off).is_ok());
     }
 
     fn release(&mut self, _: EventOutput, events: &mut EventWriter<'_>) {
         self.sent
-            .note_offs(|off| events.push_at(Samples::ZERO, off).is_ok());
+            .releases(|off| events.push_at(Samples::ZERO, off).is_ok());
     }
 }

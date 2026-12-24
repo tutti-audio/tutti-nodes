@@ -10,6 +10,8 @@ use tutti_midi1::system;
 
 use crate::ledger::{ends_all_notes, note_off_for};
 
+use crate::pedals::Pedals;
+
 /// One Note On that was sent and has had no Note Off.
 #[derive(Clone, Copy, Debug)]
 struct Sounding {
@@ -44,7 +46,7 @@ struct Sounding {
 /// // A MIDI 1.0 Note On of key 60 goes out.
 /// assert!(sent.send(Ump::masked([0x2090_3C64, 0, 0, 0]), |_| true));
 /// let mut offs = Vec::new();
-/// sent.note_offs(|off| {
+/// sent.releases(|off| {
 ///     offs.push(off);
 ///     true
 /// });
@@ -55,6 +57,7 @@ pub struct SentNotes {
     /// Oldest first. Never longer than `capacity`.
     notes: Vec<Sounding>,
     capacity: usize,
+    pedals: Pedals,
 }
 
 impl SentNotes {
@@ -64,6 +67,7 @@ impl SentNotes {
         Self {
             notes: Vec::with_capacity(capacity),
             capacity,
+            pedals: Pedals::new(),
         }
     }
 
@@ -115,6 +119,7 @@ impl SentNotes {
         }
         let taken = emit(packet);
         if taken {
+            self.pedals.sent(packet);
             self.follow(&message);
         }
         taken
@@ -138,12 +143,21 @@ impl SentNotes {
         }
     }
 
-    /// Gives `emit` a Note Off for each note sounding, in the protocol of its Note On, oldest
-    /// first, and changes nothing: there are at most as many as the capacity. What `emit` does
-    /// not take is not sent again.
-    pub fn note_offs(&self, mut emit: impl FnMut(Ump) -> bool) {
+    /// Gives `emit` what ends every note sounding, and changes nothing: a Note Off for each in
+    /// the protocol of its Note On, oldest first, and then what lifts each pedal the output took
+    /// and was left down that keeps notes sounding, as
+    /// [`NoteLedger::releases`](crate::NoteLedger::releases) says. There are at most
+    /// [`max_releases`](Self::max_releases) messages. What `emit` does not take is not sent again.
+    pub fn releases(&self, mut emit: impl FnMut(Ump) -> bool) {
         for on in &self.notes {
             emit(on.off);
         }
+        self.pedals.lift(&mut emit);
+    }
+
+    /// The most messages [`releases`](Self::releases) gives.
+    #[must_use]
+    pub fn max_releases(&self) -> usize {
+        self.capacity + Pedals::MOST_LIFTS
     }
 }

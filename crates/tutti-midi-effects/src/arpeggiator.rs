@@ -153,16 +153,16 @@ impl Arpeggiator {
         self.stepper.is_idle(timing)
     }
 
-    /// Gives `emit` a Note Off for each note sounding, those made and those passed through, and
-    /// changes nothing: see [`NoteLedger::note_offs`](crate::NoteLedger::note_offs).
-    pub fn note_offs(&self, mut emit: impl FnMut(Ump) -> bool) {
-        self.stepper.note_offs(&mut emit);
+    /// Gives `emit` what ends every note sounding, those made and those passed through, and
+    /// changes nothing: see [`NoteLedger::releases`](crate::NoteLedger::releases).
+    pub fn releases(&self, mut emit: impl FnMut(Ump) -> bool) {
+        self.stepper.releases(&mut emit);
     }
 
-    /// The most notes [`note_offs`](Self::note_offs) gives.
+    /// The most messages [`releases`](Self::releases) gives.
     #[must_use]
-    pub fn max_sounding(&self) -> usize {
-        self.stepper.max_sounding()
+    pub fn max_releases(&self) -> usize {
+        self.stepper.max_releases()
     }
 
     /// What was refused, dropped or sent late so far.

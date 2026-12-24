@@ -17,7 +17,9 @@ use tutti_nodes_tap::{EventTap, Pull};
 use tutti_tempo::TempoMap;
 use tutti_units::{Beat, Bpm, Frame, Hz, Normalized, SampleRate, Samples, Seconds, Semitones};
 
-use crate::support::{cc, channel, off, on, on2};
+use crate::support::{cc, channel, off, on, on2, one, seven};
+use tutti_ump::midi1::channel_voice;
+use tutti_ump::midi1::control_change::ControllerNumber;
 
 /// Two keys pressed and never let go, and a third pressed and let go.
 fn keys() -> Vec<(u64, tutti_ump::Ump)> {
@@ -207,4 +209,68 @@ fn a_note_past_the_capacity_of_a_velocity_curve_is_not_sent_and_is_counted() {
 #[test]
 fn a_removed_clock_out_stops_its_receivers() {
     stops_what_it_started(|| Box::new(ClockOut::new(&playing()).0), 2);
+}
+
+/// The damper, Sostenuto and Hold 2 down on two channels, and a note.
+fn pedals() -> Vec<(u64, tutti_ump::Ump)> {
+    let mut input = vec![(5, on(60, 100))];
+    for channel in [0, 1] {
+        input.extend([64, 66, 69].map(|pedal| (10, pedal_on(channel, pedal, 127))));
+    }
+    input
+}
+
+fn pedal_on(channel: u8, controller: u8, value: u8) -> tutti_ump::Ump {
+    one(
+        channel,
+        channel_voice::Message::ControlChange {
+            controller: ControllerNumber::new(controller).unwrap(),
+            value: seven(value),
+        },
+    )
+}
+
+/// The node `make` builds, with room for one note, is fed [`pedals`]: each removal gives the
+/// Note Off and lifts the six pedals, which its final call has room for.
+fn lifts_the_pedals_it_passed_on(make: impl Fn() -> Box<dyn Node<f32>>) {
+    let got = releases_what_it_sounds(make, &pedals(), 2);
+    let lifts: Vec<_> = [0, 1]
+        .into_iter()
+        .flat_map(|channel| [64, 66, 69].map(|pedal| pedal_on(channel, pedal, 0)))
+        .collect();
+    assert_eq!((got.over_the_wire, got.at_the_end), (1, 1));
+    assert_eq!(got.others, [lifts.clone(), lifts]);
+}
+
+#[test]
+fn a_note_keeping_node_lifts_the_pedals_it_passed_on() {
+    lifts_the_pedals_it_passed_on(|| {
+        Box::new(Transpose::new(Semitones::new(7.0)).0.with_capacity(1))
+    });
+}
+
+#[test]
+fn a_velocity_curve_lifts_the_pedals_it_passed_on() {
+    lifts_the_pedals_it_passed_on(|| {
+        Box::new(
+            VelocityCurve::new(VelocityLaw::default())
+                .0
+                .with_capacity(1),
+        )
+    });
+}
+
+#[test]
+fn a_channel_map_lifts_the_pedals_on_the_channels_it_sent_them() {
+    let input = [(5, on(60, 100)), (10, pedal_on(0, 64, 127))];
+    let got = releases_what_it_sounds(
+        || {
+            let routes = Routes::identity().with(channel(0), channel(5));
+            Box::new(ChannelMap::new(routes).0)
+        },
+        &input,
+        2,
+    );
+    let lift = vec![pedal_on(5, 64, 0)];
+    assert_eq!(got.others, [lift.clone(), lift]);
 }

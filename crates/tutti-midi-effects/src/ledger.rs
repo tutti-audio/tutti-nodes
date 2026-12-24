@@ -2,6 +2,7 @@
 
 use alloc::vec::Vec;
 
+use crate::pedals::Pedals;
 use tutti_midi1::channel_voice::{self, NoteNumber};
 use tutti_midi1::control_change::ControllerNumber;
 use tutti_midi1::{U7, system};
@@ -163,6 +164,8 @@ pub struct NoteLedger {
     entries: Vec<Entry>,
     capacity: usize,
     counts: Counts,
+    /// What the output took and left down.
+    pedals: Pedals,
 }
 
 impl NoteLedger {
@@ -173,12 +176,8 @@ impl NoteLedger {
             entries: Vec::with_capacity(capacity),
             capacity,
             counts: Counts::default(),
+            pedals: Pedals::new(),
         }
-    }
-
-    /// The most notes the ledger keeps.
-    pub(crate) fn capacity(&self) -> usize {
-        self.capacity
     }
 
     /// What was refused, dropped or sent late so far.
@@ -187,14 +186,34 @@ impl NoteLedger {
         self.counts
     }
 
-    /// Gives `emit` a Note Off for each note the output was given a Note On of and no Note Off,
-    /// those still to be sent included, and leaves the ledger as it is: a receiver that goes away,
-    /// or a node that does, is told what to end. There are at most as many as the ledger's
-    /// capacity. What `emit` does not take is not counted.
-    pub fn note_offs(&self, mut emit: impl FnMut(Ump) -> bool) {
+    /// Gives `emit` what ends every note the output has sounding from this ledger, and leaves the
+    /// ledger as it is: a receiver that goes away, or a node that does, is told what to end.
+    ///
+    /// First a Note Off for each note the output was given a Note On of and no Note Off, those
+    /// still to be sent included; then, for each pedal the output took and was left down, a
+    /// Control Change of value 0 on its Channel, in its protocol: the damper (CC 64),
+    /// Sostenuto (CC 66) and Hold 2 (CC 69), which keep a note sounding past its Note Off. A
+    /// pedal that never went through the ledger is not touched. The Note Offs come first, as a
+    /// player lets the keys go before the foot: the pedals then end at once what they kept, the
+    /// notes of earlier Note Offs too. There are at most
+    /// [`max_releases`](Self::max_releases) messages. What `emit` does not take is not counted.
+    pub fn releases(&self, mut emit: impl FnMut(Ump) -> bool) {
         for sent in self.entries.iter().filter_map(|e| e.sent) {
             emit(sent.off);
         }
+        self.pedals.lift(&mut emit);
+    }
+
+    /// The most messages [`releases`](Self::releases) gives.
+    #[must_use]
+    pub fn max_releases(&self) -> usize {
+        self.capacity + Pedals::MOST_LIFTS
+    }
+
+    /// Reads a packet that went to the output without going through the ledger, for the pedals
+    /// it moves.
+    pub(crate) fn passed(&mut self, packet: Ump) {
+        self.pedals.sent(packet);
     }
 
     /// The Note Offs that a [`flush`](Self::flush) would send. A node with some is not idle.
@@ -209,8 +228,8 @@ impl NoteLedger {
         self.send_offs(&mut emit);
     }
 
-    /// Ends every note the ledger sounds, with a Note Off for each: before a node is removed or
-    /// bypassed. One the output refuses is kept, as ever.
+    /// Ends every note the ledger sounds, with a Note Off for each: before a node is bypassed.
+    /// One the output refuses is kept, as ever. It lifts no pedal.
     pub fn release_all(&mut self, mut emit: impl FnMut(Ump) -> bool) {
         self.release(|_| true);
         self.send_offs(&mut emit);
@@ -501,7 +520,9 @@ impl NoteLedger {
     }
 
     fn send(&mut self, packet: Ump, emit: &mut dyn FnMut(Ump) -> bool) {
-        if !emit(packet) {
+        if emit(packet) {
+            self.pedals.sent(packet);
+        } else {
             count(&mut self.counts.refused_messages);
         }
     }

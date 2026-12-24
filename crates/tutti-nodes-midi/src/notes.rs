@@ -9,6 +9,7 @@ use tutti_units::Samples;
 
 use crate::events::each_event;
 use crate::readings::NoteReadings;
+use crate::stepped::releases;
 
 /// The most notes a ledger is made for, which is the largest rate an output can declare.
 pub(crate) const MOST_NOTES: usize = 1 << 20;
@@ -29,8 +30,8 @@ pub(crate) trait Settings: Send + 'static {
 ///
 /// The output's rate is one event for each event of the input, and on top of that one for each
 /// note the ledger keeps: one All Notes Off ends them all, a Note Off for each from the one event.
-/// The node asks for a final call with room for as many Note Offs, which it gives over a removed
-/// wire and when it is removed.
+/// The node asks for a final call with room for the ledger's releases, which it gives over a
+/// removed wire and when it is removed.
 pub(crate) fn prepare<F: Float, S: Settings>(
     capacity: usize,
     settings: S,
@@ -44,11 +45,12 @@ pub(crate) fn prepare<F: Float, S: Settings>(
     let mut ports = Declaration::new();
     let input = ports.event_input();
     let output = ports.event_output(RelativeRate::new(kept).with_term(input, 1));
-    ports.set_final_call(kept);
+    let ledger = NoteLedger::new(capacity);
+    ports.set_final_call(releases(ledger.max_releases()));
     let processor = Notes {
         input,
         output,
-        ledger: NoteLedger::new(capacity),
+        ledger,
         settings,
         readings,
         seen: Counts::default(),
@@ -91,12 +93,12 @@ impl<F: Float, S: Settings> Processor<F> for Notes<S> {
     fn end(&mut self, io: &mut Io<'_, '_, F>) {
         let mut out = io.event_output(self.output);
         self.ledger
-            .note_offs(|packet| out.push_at(Samples::ZERO, packet).is_ok());
+            .releases(|packet| out.push_at(Samples::ZERO, packet).is_ok());
     }
 
     fn release(&mut self, _: EventOutput, events: &mut EventWriter<'_>) {
         self.ledger
-            .note_offs(|packet| events.push_at(Samples::ZERO, packet).is_ok());
+            .releases(|packet| events.push_at(Samples::ZERO, packet).is_ok());
     }
 
     fn wakes(&mut self) -> bool {

@@ -20,7 +20,8 @@ use tutti_nodes_control::Published;
 ///
 /// The routes are read at the start of each call. The output declares one event for each event of
 /// the input and one for each note the node keeps ([`with_capacity`](Self::with_capacity)). A removed wire
-/// out of the node, and the node's removal, give a Note Off for each note sounding. A bypass the
+/// out of the node, and the node's removal, give a Note Off for each note sounding, and then lift the pedals it
+/// passed on and left down ([`NoteLedger::releases`](tutti_midi_effects::NoteLedger::releases)). A bypass the
 /// graph does not tell a node of: what sounds past a bypassed node is ended by an All Notes Off
 /// sent through it beforehand.
 ///

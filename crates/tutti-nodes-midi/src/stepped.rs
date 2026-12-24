@@ -39,9 +39,9 @@ pub(crate) trait Stepped: Send + 'static {
     fn is_idle(&self, timing: StepTiming<'_>) -> bool;
     fn counts(&self) -> Counts;
     /// The Note Offs of what sounds, leaving it as it is.
-    fn note_offs(&self, emit: &mut dyn FnMut(Ump) -> bool);
-    /// The most notes [`note_offs`](Self::note_offs) gives.
-    fn max_sounding(&self) -> usize;
+    fn releases(&self, emit: &mut dyn FnMut(Ump) -> bool);
+    /// The most messages [`releases`](Self::releases) gives.
+    fn max_releases(&self) -> usize;
 }
 
 /// The ports and the processor of a node that plays in steps, keeping `keys` keys and
@@ -71,7 +71,7 @@ pub(crate) fn prepare<F: Float, E: Stepped>(
     let mut ports = Declaration::new();
     let input = ports.event_input();
     let output = ports.event_output(RelativeRate::new(rate).with_term(input, 1));
-    ports.set_final_call(releases(effect.max_sounding()));
+    ports.set_final_call(releases(effect.max_releases()));
     let processor = Steps {
         input,
         output,
@@ -146,12 +146,12 @@ impl<F: Float, E: Stepped> Processor<F> for Steps<E> {
     fn end(&mut self, io: &mut Io<'_, '_, F>) {
         let mut out = io.event_output(self.output);
         self.effect
-            .note_offs(&mut |packet| out.push_at(Samples::ZERO, packet).is_ok());
+            .releases(&mut |packet| out.push_at(Samples::ZERO, packet).is_ok());
     }
 
     fn release(&mut self, _: EventOutput, events: &mut EventWriter<'_>) {
         self.effect
-            .note_offs(&mut |packet| events.push_at(Samples::ZERO, packet).is_ok());
+            .releases(&mut |packet| events.push_at(Samples::ZERO, packet).is_ok());
     }
 
     fn wakes(&mut self) -> bool {

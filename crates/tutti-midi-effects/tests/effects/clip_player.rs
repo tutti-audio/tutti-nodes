@@ -376,6 +376,22 @@ fn a_loop_wrap_lifts_the_pedal_and_presses_it_again_where_the_loop_starts_with_i
 }
 
 #[test]
+fn releases_lift_a_pedal_only_a_chase_pressed() {
+    // The damper goes down at beat 1 and playback starts at beat 2: only the chase sends it.
+    let clip = clip(&[(1.0, control(64, 127)), (8.0, control(64, 0))]);
+    let transport = playing(stopped(tempo(120.0), MeterMap::default()), 0, 2.0);
+    let mut player = player();
+    let out = play(&mut player, &clip, &[(0, transport)], 1_024);
+    assert_eq!(out, [(0, control(64, 127))]);
+    let mut ends = Vec::new();
+    player.releases(|packet| {
+        ends.push(packet);
+        true
+    });
+    assert_eq!(ends, [control(64, 0)]);
+}
+
+#[test]
 fn a_midi2_clip_is_chased_in_midi2() {
     let volume = midi2(ChannelVoice::control_change(
         ControllerNumber::CHANNEL_VOLUME,

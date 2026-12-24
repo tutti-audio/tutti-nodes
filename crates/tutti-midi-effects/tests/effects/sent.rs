@@ -1,10 +1,11 @@
 //! `SentNotes`: what it keeps of a stream passed on, and the Note Offs it gives.
 
 use assert_no_alloc::assert_no_alloc;
-use tutti_midi_effects::SentNotes;
+use tutti_midi_effects::{NoteLedger, NoteMap, SentNotes};
 use tutti_midi1::channel_voice;
+use tutti_midi1::control_change::ControllerNumber;
 use tutti_midi1::system::{Message as System, RealTime};
-use tutti_ump::midi2::{ChannelVoice, Velocity};
+use tutti_ump::midi2::{ChannelVoice, ControlValue, Velocity};
 use tutti_ump::{Group, Message, Ump};
 
 use crate::common::{control, midi2, note, off, on};
@@ -16,7 +17,7 @@ fn send(sent: &mut SentNotes, packet: Ump) -> bool {
 
 fn ends(sent: &SentNotes) -> Vec<Ump> {
     let mut offs = Vec::new();
-    sent.note_offs(|off| {
+    sent.releases(|off| {
         offs.push(off);
         true
     });
@@ -111,4 +112,77 @@ fn a_system_reset_ends_the_notes_of_its_group() {
     ));
     assert!(send(&mut sent, zero));
     assert_eq!(ends(&sent), []);
+}
+
+/// A MIDI 2.0 Control Change of controller `number` on the first channel.
+fn control2(number: u8, value: u32) -> Ump {
+    let controller = ControllerNumber::new(number).unwrap();
+    midi2(ChannelVoice::control_change(
+        controller,
+        ControlValue::new(value),
+    ))
+}
+
+#[test]
+fn a_pedal_left_down_is_lifted_after_the_note_offs_in_its_protocol() {
+    let mut sent = SentNotes::new(4);
+    // The damper in MIDI 2.0, Sostenuto and Hold 2 in MIDI 1.0, and a note under them.
+    for packet in [
+        control2(64, u32::MAX),
+        control(66, 127),
+        control(69, 64),
+        on(60),
+    ] {
+        assert!(send(&mut sent, packet));
+    }
+    assert_eq!(
+        ends(&sent),
+        [end(60), control2(64, 0), control(66, 0), control(69, 0)]
+    );
+}
+
+#[test]
+fn only_a_pedal_that_went_out_down_and_keeps_a_note_is_lifted() {
+    let mut sent = SentNotes::new(4);
+    // Lifted again, never down, not taken by the output, and pedals that keep no note: the Soft
+    // pedal and the Legato Footswitch.
+    for packet in [control(64, 127), control(64, 63), control(66, 0)] {
+        assert!(send(&mut sent, packet));
+    }
+    assert!(!sent.send(control(69, 127), |_| false));
+    assert!(send(&mut sent, control(67, 127)) && send(&mut sent, control(68, 127)));
+    assert_eq!(ends(&sent), []);
+}
+
+#[test]
+fn reset_all_controllers_and_system_reset_leave_the_pedals_up() {
+    let mut sent = SentNotes::new(4);
+    for pedal in [64, 66, 69] {
+        assert!(send(&mut sent, control(pedal, 127)));
+    }
+    // RP-015 names the damper and Sostenuto; Hold 2 is lifted all the same.
+    assert!(send(&mut sent, control(121, 0)));
+    assert_eq!(ends(&sent), [control(69, 0)]);
+    let reset = Message::System(Group::MIN, System::RealTime(RealTime::Reset)).into();
+    assert!(send(&mut sent, reset));
+    assert_eq!(ends(&sent), []);
+}
+
+#[test]
+fn a_ledger_lifts_the_pedals_it_passed_on() {
+    struct Same;
+    impl NoteMap for Same {}
+    let mut ledger = NoteLedger::new(4);
+    for packet in [control(64, 127), on(60)] {
+        assert_no_alloc(|| ledger.receive(packet, &Same, |_| true));
+    }
+    // One the output does not take is not down there.
+    ledger.receive(control(66, 127), &Same, |_| false);
+    let mut ends = Vec::new();
+    ledger.releases(|packet| {
+        ends.push(packet);
+        true
+    });
+    assert_eq!(ends, [end(60), control(64, 0)]);
+    assert_eq!(ledger.max_releases(), 4 + 3 * 256);
 }

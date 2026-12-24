@@ -37,6 +37,7 @@ mod effect;
 mod filter;
 mod keys;
 mod ledger;
+mod pedals;
 mod repeat;
 mod schedule;
 mod sent;

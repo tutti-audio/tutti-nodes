@@ -300,18 +300,19 @@ impl MidiDelay {
             && self.echoes.pending_offs() == 0
     }
 
-    /// Gives `emit` a Note Off for each note sounding, those passed through and the echoes, and
-    /// changes nothing: see [`NoteLedger::note_offs`](crate::NoteLedger::note_offs). An echo still
+    /// Gives `emit` what ends every note sounding, those made and those passed through, and
+    /// changes nothing: see [`NoteLedger::releases`](crate::NoteLedger::releases). An echo still
     /// to come was not sent and has none.
-    pub fn note_offs(&self, mut emit: impl FnMut(Ump) -> bool) {
-        self.through.note_offs(&mut emit);
-        self.echoes.note_offs(emit);
+    pub fn releases(&self, mut emit: impl FnMut(Ump) -> bool) {
+        // The echoes have no pedal: what goes through does, and its lifts come last.
+        self.echoes.releases(&mut emit);
+        self.through.releases(emit);
     }
 
-    /// The most notes [`note_offs`](Self::note_offs) gives.
+    /// The most messages [`releases`](Self::releases) gives.
     #[must_use]
-    pub fn max_sounding(&self) -> usize {
-        self.through.capacity() + self.echoes.capacity()
+    pub fn max_releases(&self) -> usize {
+        self.through.max_releases() + self.echoes.max_releases()
     }
 
     /// What was refused, dropped or sent late so far. A refused echo is a refused note.

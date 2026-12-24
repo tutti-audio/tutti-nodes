@@ -136,18 +136,18 @@ impl ClipPlayer {
         counts
     }
 
-    /// Gives `emit` what ends every note sounding: a Note Off for each, and what lifts the pedals
-    /// the clip pressed that keep notes sounding (controllers 64, 66 and 69). It changes nothing:
-    /// a receiver that goes away, or a node that does, is told what to end.
-    pub fn releases(&self, mut emit: impl FnMut(Ump) -> bool) {
-        self.ledger.note_offs(&mut emit);
-        self.sent.lift(self.midi1, &mut emit);
+    /// Gives `emit` what ends every note sounding, and changes nothing: a Note Off for each, and
+    /// what lifts the pedals the output was left with that keep notes sounding
+    /// ([`NoteLedger::releases`](crate::NoteLedger::releases) has the rules), whether the clip's
+    /// events or a chase pressed them.
+    pub fn releases(&self, emit: impl FnMut(Ump) -> bool) {
+        self.ledger.releases(emit);
     }
 
     /// The most messages [`releases`](Self::releases) gives.
     #[must_use]
     pub fn max_releases(&self) -> usize {
-        self.ledger.capacity() + Moved::MOST_LIFTS
+        self.ledger.max_releases()
     }
 
     /// Says that the clip is another one from the next [`process`](Self::process) on, which ends
@@ -181,9 +181,12 @@ impl ClipPlayer {
         if matches!(transport.playback(), Playback::Stopped { .. }) {
             self.playing = false;
             self.ledger.release_all(|packet| emit(start, packet));
+            let ledger = &mut self.ledger;
             let refused = self
                 .sent
-                .give_back(self.midi1, Keep::Nothing, &mut |packet| emit(start, packet));
+                .give_back(self.midi1, Keep::Nothing, &mut |packet| {
+                    past_the_ledger(ledger, packet, |packet| emit(start, packet))
+                });
             self.refused = self.refused.saturating_add(refused);
             return;
         }
@@ -239,9 +242,12 @@ impl ClipPlayer {
         self.catch_up(clip, at, emit);
         if self.chasing {
             // A pedal down would keep the notes just ended sounding.
+            let ledger = &mut self.ledger;
             let lifted = self
                 .sent
-                .give_back(self.midi1, Keep::Continuous, &mut |packet| emit(at, packet));
+                .give_back(self.midi1, Keep::Continuous, &mut |packet| {
+                    past_the_ledger(ledger, packet, |packet| emit(at, packet))
+                });
             self.refused = self.refused.saturating_add(lifted);
         }
     }
@@ -257,7 +263,8 @@ impl ClipPlayer {
         if !self.chase.read_to(clip, self.cursor, &mut self.steps) {
             return;
         }
-        let mut send = |packet| emit(at, packet);
+        let ledger = &mut self.ledger;
+        let mut send = |packet| past_the_ledger(ledger, packet, |packet| emit(at, packet));
         let returned =
             self.sent
                 .give_back(self.midi1, Keep::MovedIn(self.chase.moved()), &mut send);
@@ -298,4 +305,13 @@ impl ClipPlayer {
             });
         }
     }
+}
+
+/// Sends a packet the ledger does not read, and tells it of one the output took.
+fn past_the_ledger(ledger: &mut NoteLedger, packet: Ump, emit: impl FnOnce(Ump) -> bool) -> bool {
+    let taken = emit(packet);
+    if taken {
+        ledger.passed(packet);
+    }
+    taken
 }

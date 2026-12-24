@@ -257,15 +257,14 @@ is a Note Off of velocity 64.
 
 <a id="m74"></a>**M74.** A node that sends notes (`Transpose`, `MidiFilter`, `ChannelMap`, `Arpeggiator`,
 `NoteRepeat`, `MidiDelay`, `ClipPlayer`, `VelocityCurve`, `ToMidi1`, `ToMidi2` and the `EventInlet` of
-`tutti-nodes-inlet`) shall ask the graph for a final call with room for the most it can have sounding:
-the notes its ledgers keep, and for a `ClipPlayer` also three pedals for each Channel of each Group. When a wire out of it
+`tutti-nodes-inlet`) shall ask the graph for a final call with room for the most it can have to send:
+a Note Off for each note its ledgers keep, and the pedals of M76, three for each Channel of each Group and ledger. When a wire out of it
 is removed it shall send over that wire, and over no other, one Note Off for each note sounding, in the protocol of its Note
 On, and go on as it was; on that wire they come after the block's own events, at the frame of the last of them or, with none,
 at the block's first frame. When it is removed it shall send one for each such note at the first frame of its last block.
 When a wire into a node is removed, the node that sends over it releases over it, and a node that passes notes on passes
 those Note Offs on. It shall start no note in either, and what had yet to go out (an echo to
-come) has no Note Off. A `ClipPlayer` shall also lift the damper, Sostenuto and Hold 2 (controllers 64, 66 and 69) that its
-clip left down, which would keep those notes sounding. A `ClockOut` shall ask for one too: while its
+come) has no Note Off. A `ClockOut` shall ask for one too: while its
 receivers are told to play, a removed wire out of it shall get a Stop, and no other wire one, and a removed node shall give
 one, at the frames a Note Off has above. A node that passes its packets on
 (`VelocityCurve`, `ToMidi1`, `ToMidi2`, `EventInlet`) changes none of them to keep this: it records what goes out
@@ -284,6 +283,22 @@ place, so every wire out of one can be released.
 `all_notes_off_keeps_the_note_offs_and_gives_up_places_to_new_notes`; `a_system_reset_ends_the_notes_of_its_group`;
 `a_clock_has_a_final_stop_only_while_its_receivers_are_told_to_play`; (`tutti-nodes-midi`):
 `a_removed_clock_out_stops_its_receivers`; (`tutti-nodes-contract`): `midi_effects`; `inlets_and_the_feedback_return`.
+
+<a id="m76"></a>**M76.** With the Note Offs of M74, a node that keeps or records notes shall lift each pedal it sent that is
+still down and keeps a note sounding past its Note Off: the damper (CC 64) and Sostenuto (CC 66) (MIDI 1.0 Detailed
+Specification 4.2.1, p. A-5) and Hold 2 (CC 69), whose effect is the receiver's. Legato Footswitch (CC 68, p. 14) has a
+Channel play one note at a time and keeps none, and the Soft pedal (CC 67) keeps none. It shall send a Control Change of
+value 0 on each Group and Channel it sent the pedal on, in the protocol it last pressed it in, and none for a pedal that
+never went through it. A System Reset it sends, and Reset All Controllers for the damper and Sostenuto (RP-015), leave the
+pedal up. The Note Offs shall come first: a player lets the keys go before the foot, and the lifts then end at once what
+the pedals kept, the notes of earlier Note Offs too. The final call's room shall cover both.
+
+*Test* (`tutti-midi-effects`): `a_pedal_left_down_is_lifted_after_the_note_offs_in_its_protocol`;
+`only_a_pedal_that_went_out_down_and_keeps_a_note_is_lifted`; `reset_all_controllers_and_system_reset_leave_the_pedals_up`;
+`a_ledger_lifts_the_pedals_it_passed_on`; `releases_lift_a_pedal_only_a_chase_pressed`; (`tutti-nodes-midi`): `a_note_keeping_node_lifts_the_pedals_it_passed_on`;
+`a_velocity_curve_lifts_the_pedals_it_passed_on`; `a_channel_map_lifts_the_pedals_on_the_channels_it_sent_them`;
+`a_clip_player_releases_its_notes_and_lifts_the_pedals_its_clip_pressed`; (`tutti-nodes-inlet`):
+`an_event_inlet_lifts_the_pedals_it_played`.
 
 ## 2.6 Instruments
 

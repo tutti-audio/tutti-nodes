@@ -130,7 +130,7 @@ impl<F: Float> Node<F> for MidiDelay {
         let factor = 1 + u32::from(MAX_REPEATS);
         let output = ports.event_output(RelativeRate::new(kept).with_term(input, factor));
         let effect = tutti_midi_effects::MidiDelay::new(NOTES, capacity);
-        ports.set_final_call(releases(effect.max_sounding()));
+        ports.set_final_call(releases(effect.max_releases()));
         let processor = Delay {
             input,
             output,
@@ -195,12 +195,12 @@ impl<F: Float> Processor<F> for Delay {
     fn end(&mut self, io: &mut Io<'_, '_, F>) {
         let mut out = io.event_output(self.output);
         self.effect
-            .note_offs(|packet| out.push_at(Samples::ZERO, packet).is_ok());
+            .releases(|packet| out.push_at(Samples::ZERO, packet).is_ok());
     }
 
     fn release(&mut self, _: EventOutput, events: &mut EventWriter<'_>) {
         self.effect
-            .note_offs(|packet| events.push_at(Samples::ZERO, packet).is_ok());
+            .releases(|packet| events.push_at(Samples::ZERO, packet).is_ok());
     }
 
     fn wakes(&mut self) -> bool {

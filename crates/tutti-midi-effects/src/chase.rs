@@ -54,9 +54,6 @@ const TRACKED: [(u8, u8); 21] = [
 
 /// The bits of the pedals and switches, the first six of [`TRACKED`], which are on from 64.
 const SWITCHES: u32 = 0x3F;
-/// The bits of the pedals that keep a note sounding past its Note Off: the damper (64),
-/// Sostenuto (66) and Hold 2 (69).
-const SUSTAINING: u32 = (1 << 0) | (1 << 2) | (1 << 5);
 const BEND: u32 = 1 << 21;
 const PRESSURE: u32 = 1 << 22;
 
@@ -92,28 +89,6 @@ impl Moved {
 
     pub(crate) fn is_clear(&self) -> bool {
         self.bits.iter().all(|&bits| bits == 0)
-    }
-
-    /// The most messages [`lift`](Self::lift) gives.
-    pub(crate) const MOST_LIFTS: usize = GROUPS * CHANNELS * SUSTAINING.count_ones() as usize;
-
-    /// Gives `emit` what lifts each pedal that is down and keeps notes sounding, and keeps what
-    /// is moved as it is.
-    pub(crate) fn lift(&self, midi1: bool, emit: &mut dyn FnMut(Ump) -> bool) {
-        for (position, bits) in self.bits.iter().enumerate() {
-            let down = bits & SUSTAINING;
-            let Some(address) = address(position).filter(|_| down != 0) else {
-                continue;
-            };
-            for (place, (number, value)) in TRACKED.into_iter().enumerate() {
-                if down & (1 << place) == 0 {
-                    continue;
-                }
-                if let Some(message) = returned(address, midi1, number, value) {
-                    emit(message.into());
-                }
-            }
-        }
     }
 
     /// Reads a packet that went to the receiver.

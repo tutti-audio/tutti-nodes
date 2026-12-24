@@ -5,19 +5,20 @@ use tutti_midi_effects::SentNotes;
 use tutti_units::Samples;
 
 use crate::notes::MOST_NOTES;
-use crate::stepped::releases;
+use crate::stepped::releases as room;
 
 /// The record of a node that keeps `capacity` notes, and its final call asked of `ports` with room
-/// for a Note Off for each.
+/// for its releases.
 pub(crate) fn keep_for(ports: &mut Declaration, capacity: usize) -> SentNotes {
     let capacity = capacity.min(MOST_NOTES);
-    ports.set_final_call(releases(capacity));
-    SentNotes::new(capacity)
+    let sent = SentNotes::new(capacity);
+    ports.set_final_call(room(sent.max_releases()));
+    sent
 }
 
-/// Writes the Note Offs of what sounds into `out`: the output of a removed node, at the first
+/// Writes what ends what sounds into `out`: the output of a removed node, at the first
 /// frame of its last block, or a removed wire, where the graph moves them up to the block's last
 /// event.
-pub(crate) fn note_offs(sent: &SentNotes, out: &mut EventWriter<'_>) {
-    sent.note_offs(|off| out.push_at(Samples::ZERO, off).is_ok());
+pub(crate) fn releases(sent: &SentNotes, out: &mut EventWriter<'_>) {
+    sent.releases(|off| out.push_at(Samples::ZERO, off).is_ok());
 }

@@ -179,3 +179,19 @@ fn a_note_past_the_note_capacity_is_not_played_and_counts_as_refused() {
     assert_eq!(play(&mut rig, 0, 64), [(3, note_on(60))]);
     assert_eq!(writer.losses(), Losses::refused(1));
 }
+
+#[test]
+fn an_event_inlet_lifts_the_pedals_it_played() {
+    let damper = |value: u32| Ump::from_words(&[0x20B0_4000 | value]).unwrap();
+    let got = releases_what_it_sounds(
+        || {
+            let (inlet, mut writer) = EventInlet::new(16);
+            writer.push(Frame::new(10), note_on(60)).unwrap();
+            writer.push(Frame::new(20), damper(127)).unwrap();
+            Box::new(inlet.with_note_capacity(1))
+        },
+        &[],
+        2,
+    );
+    assert_eq!(got.others, [vec![damper(0)], vec![damper(0)]]);
+}

@@ -210,12 +210,12 @@ impl Stepped for Arp {
         self.effect.is_idle(timing)
     }
 
-    fn note_offs(&self, emit: &mut dyn FnMut(Ump) -> bool) {
-        self.effect.note_offs(emit);
+    fn releases(&self, emit: &mut dyn FnMut(Ump) -> bool) {
+        self.effect.releases(emit);
     }
 
-    fn max_sounding(&self) -> usize {
-        self.effect.max_sounding()
+    fn max_releases(&self) -> usize {
+        self.effect.max_releases()
     }
 
     fn counts(&self) -> Counts {
