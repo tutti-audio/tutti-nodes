@@ -6,7 +6,7 @@ use core::num::NonZeroUsize;
 use tutti_buffers::Float;
 use tutti_events::Timed;
 use tutti_graph_node::RenderConfig;
-use tutti_midi_nodes_synth::{Instrument, InstrumentVoice};
+use tutti_midi_nodes_synth::{Instrument, InstrumentVoice, Modulation};
 use tutti_nodes_contract::midi::{first_address, midi1_ump, midi2_ump, note_number, timed};
 use tutti_nodes_contract::{Instance, Shape, Source, Step, render};
 use tutti_ump::midi1::U7;
@@ -84,9 +84,9 @@ impl InstrumentVoice for Level {
         *self = Self::delayed(self.delay);
     }
 
-    fn render<F: Float>(&mut self, bend: Semitones, out: &mut [F]) {
+    fn render<F: Float>(&mut self, modulation: &Modulation, out: &mut [F]) {
         let value = if self.on {
-            (f64::from(self.key) + bend.get()) / 1000.0
+            (f64::from(self.key) + modulation.bend.get()) / 1000.0
         } else {
             0.0
         };

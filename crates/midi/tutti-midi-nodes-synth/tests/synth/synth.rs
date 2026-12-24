@@ -4,7 +4,7 @@ use std::f64::consts::PI;
 
 use crate::support::{SHAPE, off, on, rules, sent, streams};
 use tutti_midi_nodes_synth::{
-    DAMP_TIME, Instrument, InstrumentVoice, MelodicPatch, SynthControls, SynthVoice,
+    DAMP_TIME, Instrument, InstrumentVoice, MelodicPatch, Modulation, SynthControls, SynthVoice,
 };
 use tutti_nodes_contract::Instance;
 use tutti_nodes_contract::midi::{note_number, pitch_bend};
@@ -42,7 +42,11 @@ fn note(key: u8, velocity: Velocity, glide: Option<Glide>) -> NoteStart {
 
 fn rendered(voice: &mut SynthVoice, bend: f64, frames: usize) -> Vec<f64> {
     let mut out = vec![0.0_f64; frames];
-    voice.render(Semitones::new(bend), &mut out);
+    let modulation = Modulation {
+        bend: Semitones::new(bend),
+        ..Modulation::default()
+    };
+    voice.render(&modulation, &mut out);
     out
 }
 

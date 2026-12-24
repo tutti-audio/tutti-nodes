@@ -305,6 +305,15 @@ note shall take the cells at once.
 `a_decay_written_under_a_decaying_note_changes_its_fall`; `a_write_after_damping_does_not_slow_the_note`;
 `a_new_note_takes_the_cells_at_once`.
 
+<a id="m72"></a>**M72.** `SynthVoice` shall have a vibrato: a sine of `LFO_RATE` that starts at zero with each note and moves
+the pitch either side by the Modulation Depth (CC 1) over the Modulation Depth Range (RPN 5), 50 cents at first, linear
+in cents (General MIDI 2 sections 3.3.2 and 3.4.4). A depth written under a note shall be reached in a straight line over
+`GAIN_RAMP`. The specification names no rate.
+
+*Test* (`tutti-midi-nodes-synth`): `the_modulation_wheel_swings_the_pitch_by_its_share_of_the_range`;
+`the_modulation_depth_range_sets_what_the_full_wheel_reaches`; `the_vibrato_is_a_sine_that_starts_with_the_note`;
+`the_wheel_moves_a_sounding_note_over_the_ramp`.
+
 <a id="m41"></a>**M41.** `MelodicPatch` shall start no voice for a note of a Rhythm Channel.
 
 *Test*: `a_melodic_patch_plays_no_note_of_a_rhythm_channel`.

@@ -15,13 +15,14 @@ use tutti_param::Param;
 use tutti_ump::midi1::channel_voice::NoteNumber;
 use tutti_ump::midi1::{MidiChannel, U7};
 use tutti_ump::{Group, Ump};
-use tutti_units::{Amplitude, Pan, Samples, Seconds, Semitones};
+use tutti_units::{Amplitude, Pan, Samples, Seconds};
 use tutti_voice_allocation::{
     FrameClock, Input, InputReader, Patch, VoiceAllocator, VoiceConfig, VoiceTable,
 };
 
 use crate::effects::{self, EFFECT_OUTPUTS};
 use crate::fade::{Fade, Played};
+use crate::modulation::Modulation;
 use crate::voice::InstrumentVoice;
 
 /// How long the gains of a sounding note take to reach what a Volume, Expression, Pan, send,
@@ -329,9 +330,10 @@ impl<F: Float, V: InstrumentVoice, P: Patch> InstrumentProcessor<F, V, P> {
         self.table.receive_other(now, &());
         // What each channel's voices are sounding at, which the message may move.
         let allocator = self.table.allocator();
-        let bends: [Semitones; CHANNELS] = core::array::from_fn(|index| {
-            MidiChannel::new(index as u8)
-                .map_or(Semitones::new(0.0), |of| allocator.channel_pitch(of))
+        let sounding: [Modulation; CHANNELS] = core::array::from_fn(|index| {
+            MidiChannel::new(index as u8).map_or_else(Modulation::default, |channel| {
+                Modulation::from_channel(allocator, channel)
+            })
         });
         let reads = |channel| self.channel.is_none_or(|own| own == channel);
         let (channel, message) = match input {
@@ -341,7 +343,7 @@ impl<F: Float, V: InstrumentVoice, P: Patch> InstrumentProcessor<F, V, P> {
                 } = self;
                 // The node has no event output to send a reply on.
                 let _ = table.apply_universal_silencing(addressed, &(), |played| {
-                    fade_out(fade, mono, &bends, played);
+                    fade_out(fade, mono, &sounding, played);
                 });
                 return;
             }
@@ -368,7 +370,7 @@ impl<F: Float, V: InstrumentVoice, P: Patch> InstrumentProcessor<F, V, P> {
             ..
         } = self;
         table.receive_silencing(channel, message, patch, &(), |played| {
-            fade_out(fade, mono, &bends, played);
+            fade_out(fade, mono, &sounding, played);
         });
     }
 
@@ -416,7 +418,7 @@ impl<F: Float, V: InstrumentVoice, P: Patch> InstrumentProcessor<F, V, P> {
             played.heard |= frames > 0;
             played
                 .voice
-                .render(allocator.channel_pitch(played.channel), mono);
+                .render(&Modulation::from_channel(allocator, played.channel), mono);
             let [left, right, reverb, chorus] = played
                 .gains
                 .each_mut()
@@ -445,19 +447,19 @@ impl<F: Float, V: InstrumentVoice, P: Patch> InstrumentProcessor<F, V, P> {
     }
 }
 
-/// Adds the note `played` sounds to the fades, at the bend of its channel and the gains it has,
+/// Adds the note `played` sounds to the fades, as its channel had it and at the gains it has,
 /// before its voice is taken from it. A note that gave no frame has nothing to fade.
 fn fade_out<F: Float, V: InstrumentVoice>(
     fade: &mut Fade<F, PLANES>,
     mono: &mut [F],
-    bends: &[Semitones; CHANNELS],
+    sounding: &[Modulation; CHANNELS],
     played: &mut Played<V>,
 ) {
     if !played.heard {
         return;
     }
     let mono = &mut mono[..CUT_FADE.get()];
-    played.voice.render(bends[played.channel.index()], mono);
+    played.voice.render(&sounding[played.channel.index()], mono);
     // Copies read the gains from this frame on; the note's own are aimed anew.
     let mut ramps = played.gains;
     let [left, right, reverb, chorus] = ramps.each_mut().map(|ramp| ramp.block(CUT_FADE));

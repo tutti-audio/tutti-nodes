@@ -11,3 +11,4 @@ mod host;
 mod keys;
 mod support;
 mod synth;
+mod vibrato;

@@ -2,7 +2,7 @@
 
 use tutti_buffers::Float;
 use tutti_dsp_interpolation::Ramp;
-use tutti_dsp_oscillator::{Oscillator, OscillatorStep, OscillatorWave};
+use tutti_dsp_oscillator::{Lfo, LfoWave, Oscillator, OscillatorStep, OscillatorWave};
 use tutti_dsp_section::{Svf, SvfCoefficients, SvfState};
 use tutti_dsp_synthesis::{Envelope, EnvelopeDesign, EnvelopeStage, EnvelopeStages};
 use tutti_param::Param;
@@ -14,11 +14,16 @@ use tutti_voice_allocation::{
 };
 
 use crate::instrument::GAIN_RAMP;
+use crate::modulation::Modulation;
 use crate::voice::InstrumentVoice;
 
 /// How long a [`SynthVoice`] that is damped (Damper off a key struck again, an exclusive set)
 /// takes to fall, at the longest.
 pub const DAMP_TIME: Seconds = Seconds::new(0.006);
+
+/// The rate of a [`SynthVoice`]'s LFO, 5 Hz. General MIDI 2 names no rate: the vibrato's is
+/// the sound's own (section 3.3.16 moves it from there).
+pub const LFO_RATE: Hz = Hz::new(5.0);
 
 /// The cells an app writes to move the [`SynthVoice`]s cloned from one; clones share the cells.
 ///
@@ -79,14 +84,22 @@ impl Settings {
 /// by an ADSR envelope with straight segments.
 ///
 /// The pitch is equal temperament with A4 (key 69) at 440 Hz, moved by the key's tuning, the
-/// channel's pitch and a glide; a per-note pitch replaces the key and its tuning. The level is
+/// channel's pitch, a glide and the vibrato; a per-note pitch replaces the key and its tuning. The level is
 /// the envelope times the square of the velocity, and a note moved to another key without a new
 /// attack keeps the level of the velocity it was struck with. The damper catching a release
 /// leaves it releasing.
 ///
+/// # Vibrato
+///
+/// An LFO moves the pitch either side by [`Modulation::lfo_pitch`] cents (General MIDI 2 section
+/// 3.3.2, Modulation Depth, and section 3.4.4, its range). It is a sine, one of the two waves the
+/// section allows, so it has no corner; it runs at [`LFO_RATE`] and starts at zero, rising, with
+/// each note. A note moved to another key without a new attack keeps it running. A depth written
+/// under a note is reached in a straight line over [`GAIN_RAMP`].
+///
 /// The voice responds to none of the Sound Controllers, CC 71 to 78 (General MIDI 2 sections
 /// 3.3.11 to 3.3.18): each is recommended and not required, and one that is not implemented has
-/// no mapping to meet (section 1). It has no vibrato.
+/// no mapping to meet (section 1).
 #[derive(Clone, Debug)]
 pub struct SynthVoice {
     controls: SynthControls,
@@ -106,6 +119,11 @@ pub struct SynthVoice {
     resonance: Ramp<f64>,
     /// Whether the note has been damped, which bounds its release whatever the cell says.
     damped: bool,
+    lfo: Lfo,
+    /// The vibrato's depth in cents, on its way to what the channel says.
+    vibrato: Ramp<f64>,
+    /// Whether the note has given no frame: it takes its channel's modulation at once.
+    fresh: bool,
     filter: SvfCoefficients<f64>,
     state: SvfState<f64>,
     envelope: Envelope,
@@ -137,6 +155,9 @@ impl SynthVoice {
             cutoff: Ramp::new(read.cutoff.get()),
             resonance: Ramp::new(read.resonance.get()),
             damped: false,
+            lfo: lfo(rate),
+            vibrato: Ramp::new(0.0),
+            fresh: true,
             filter: design_filter(read.cutoff, read.resonance, rate),
             state: SvfState::default(),
             envelope: Envelope::new(read.design(rate)),
@@ -165,6 +186,17 @@ impl SynthVoice {
         self.cutoff = Ramp::new(self.read.cutoff.get()).with_steps(steps);
         self.resonance = Ramp::new(self.read.resonance.get()).with_steps(steps);
         self.filter = design_filter(self.read.cutoff, self.read.resonance, self.rate);
+        self.vibrato = Ramp::new(0.0).with_steps(steps);
+        self.fresh = true;
+    }
+
+    /// Aims the modulation at what `modulation` says, or takes it for a note that is new.
+    fn follow_modulation(&mut self, modulation: &Modulation) {
+        self.vibrato.retarget(modulation.lfo_pitch.get());
+        if self.fresh {
+            self.fresh = false;
+            self.vibrato.jump_to_target();
+        }
     }
 
     /// Reads the cells of a note that is sounding and moves it toward them.
@@ -185,6 +217,10 @@ impl SynthVoice {
     }
 }
 
+fn lfo(rate: SampleRate) -> Lfo {
+    Lfo::new(LfoWave::Sine, LFO_RATE, rate)
+}
+
 fn design_filter(cutoff: Hz, resonance: Q, rate: SampleRate) -> SvfCoefficients<f64> {
     SvfCoefficients::from(Svf::<f64>::lowpass_clamped(cutoff, resonance, rate))
 }
@@ -200,6 +236,7 @@ impl NoteVoice for SynthVoice {
         let velocity = f64::from(note.velocity.get()) / f64::from(u16::MAX);
         self.gain = velocity * velocity;
         self.oscillator.restart();
+        self.lfo.restart();
         self.take_cells();
         self.damped = false;
         self.state = SvfState::default();
@@ -248,14 +285,15 @@ impl NoteVoice for SynthVoice {
 impl InstrumentVoice for SynthVoice {
     fn prepare(&mut self, rate: SampleRate) {
         self.rate = rate;
+        self.lfo = lfo(rate);
         self.state = SvfState::default();
         self.take_cells();
         self.damped = false;
         self.envelope = Envelope::new(self.read.design(rate));
     }
 
-    fn render<F: Float>(&mut self, bend: Semitones, out: &mut [F]) {
-        let pitch = self.told.unwrap_or(self.key + self.tune) + bend.get();
+    fn render<F: Float>(&mut self, modulation: &Modulation, out: &mut [F]) {
+        let pitch = self.told.unwrap_or(self.key + self.tune) + modulation.bend.get();
         let rate = self.rate;
         let step = |pitch: f64| {
             let hz = 440.0 * ((pitch - 69.0) / 12.0).exp2();
@@ -263,20 +301,26 @@ impl InstrumentVoice for SynthVoice {
         };
         if !self.envelope.is_idle() {
             self.follow_cells();
+            self.follow_modulation(modulation);
         }
         let filtering = self.cutoff.is_moving() || self.resonance.is_moving();
         let cutoff = self.cutoff.block(Samples::new(out.len()));
         let resonance = self.resonance.block(Samples::new(out.len()));
         let gliding = self.glide.is_moving();
         let glide = self.glide.block(Samples::new(out.len()));
+        let shaken = self.vibrato.is_moving() || modulation.lfo_pitch.get() != 0.0;
+        let vibrato = self.vibrato.block(Samples::new(out.len()));
         let steady = step(pitch);
         for (frame, sample) in out.iter_mut().enumerate() {
             if self.envelope.is_idle() {
                 *sample = F::ZERO;
                 continue;
             }
-            let at = if gliding {
-                step(pitch + glide.value_at(frame))
+            let wave = self.lfo.value().get();
+            self.lfo.advance(Samples::new(1));
+            let at = if gliding || shaken {
+                let glide = if gliding { glide.value_at(frame) } else { 0.0 };
+                step(pitch + glide + wave * vibrato.value_at(frame) / 100.0)
             } else {
                 steady
             };
