@@ -13,3 +13,4 @@ mod keys;
 mod support;
 mod synth;
 mod vibrato;
+mod voice;

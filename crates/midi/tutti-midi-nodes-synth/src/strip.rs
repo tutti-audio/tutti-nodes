@@ -1,0 +1,130 @@
+//! [`ChannelStrip`], General MIDI 2's level, pan and send laws for a voice of one signal.
+
+use tutti_buffers::Float;
+use tutti_dsp_interpolation::Ramp;
+use tutti_dsp_spatial::{PanLaw, pan_gains};
+use tutti_general_midi::{channel_volume, effect_send, key_based_instrument_control, pan};
+use tutti_ump::midi1::U7;
+use tutti_units::{Pan, SampleRate, Samples};
+
+use crate::channel::VoiceChannel;
+use crate::instrument::GAIN_RAMP;
+use crate::voice::VoiceOutputs;
+
+/// General MIDI 2's channel laws, for a voice that renders one signal and has no level, pan or
+/// sends of its own. [`SynthVoice`](crate::SynthVoice) is one.
+///
+/// # Laws
+///
+/// - Volume (CC 7) and Expression (CC 11) each by the square law (sections 3.3.4 and 3.3.6).
+/// - Pan (CC 10) at constant power by RP-036, so a centred signal is `cos(pi/4)` on each side.
+/// - Reverb Send Level (CC 91, section 3.3.19, 40 at first) and Chorus Send Level (CC 93,
+///   section 3.3.20, 0 at first), each linear in amplitude: a send is the signal as the main
+///   output has it, times the level.
+///
+/// A change reaches a sounding note's gains in a straight line over [`GAIN_RAMP`]; a new note
+/// is at them at once. Master Volume and the level cell are the instrument's, over every voice.
+///
+/// # Keys of a Rhythm Channel
+///
+/// Key-Based Instrument Control (CA-023; General MIDI 2 section 4.8) sets four values of one key
+/// of a Rhythm Channel, and they act on a sounding note too:
+///
+/// - Volume scales the note by `value / 64`, so 64 is the key as it was.
+/// - Pan places the key; without a message it is the Drum Set's preset (Appendix B). The
+///   channel's Pan moves it from there: the two positions, each from -1 to 1, are added and kept
+///   in that range.
+/// - Reverb Send and Chorus Send stand for the key's preset send, which here is the whole of the
+///   channel's level: the send is the channel's level times `value / 127`.
+///
+/// That the channel's Pan and send levels act over the whole kit, with the key's values inside
+/// them, is this strip's reading: the specification gives the key's values in place of its
+/// presets and names no law for the two together.
+#[derive(Clone, Debug)]
+pub struct ChannelStrip {
+    /// The left and right gains of the main output, and the reverb and chorus sends from it.
+    gains: [Ramp<f64>; 4],
+    /// Whether the note has given no frame: it takes its channel's gains at once.
+    fresh: bool,
+}
+
+impl Default for ChannelStrip {
+    /// A strip at 48 kHz.
+    fn default() -> Self {
+        Self::new(SampleRate::HZ_48000)
+    }
+}
+
+impl ChannelStrip {
+    /// A strip that renders at `rate`.
+    #[must_use]
+    pub fn new(rate: SampleRate) -> Self {
+        // `as` saturates, and a rate is positive.
+        let steps = Samples::new((GAIN_RAMP.get() * rate.get()).round() as usize);
+        Self {
+            gains: [Ramp::new(0.0).with_steps(steps); 4],
+            fresh: true,
+        }
+    }
+
+    /// Starts a new note, which is at its channel's gains from its first frame: call it from
+    /// [`NoteVoice::start`](tutti_voice_allocation::NoteVoice::start). A note moved to another key without a new
+    /// attack goes on, so its gains reach the new key's over the ramp.
+    pub fn restart(&mut self) {
+        self.fresh = true;
+    }
+
+    /// Takes the voice's next frames from the left plane of the main output, and writes them to
+    /// all six planes at the gains of `channel`.
+    pub fn apply<F: Float>(&mut self, channel: &VoiceChannel<'_>, out: &mut VoiceOutputs<'_, F>) {
+        for (ramp, target) in self.gains.iter_mut().zip(targets(channel)) {
+            ramp.retarget(target);
+            if self.fresh {
+                ramp.jump_to_target();
+            }
+        }
+        let frames = out.len();
+        self.fresh &= frames == 0;
+        let [left, right, reverb, chorus] = self
+            .gains
+            .each_mut()
+            .map(|ramp| ramp.block(Samples::new(frames)));
+        let [main_left, main_right] = &mut out.main;
+        let [reverb_left, reverb_right] = &mut out.reverb;
+        let [chorus_left, chorus_right] = &mut out.chorus;
+        for frame in 0..frames {
+            let sample = main_left[frame];
+            let (left, right) = (left.value_at(frame), right.value_at(frame));
+            let (reverb, chorus) = (reverb.value_at(frame), chorus.value_at(frame));
+            main_left[frame] = sample * F::from_design(left);
+            main_right[frame] = sample * F::from_design(right);
+            reverb_left[frame] = sample * F::from_design(left * reverb);
+            reverb_right[frame] = sample * F::from_design(right * reverb);
+            chorus_left[frame] = sample * F::from_design(left * chorus);
+            chorus_right[frame] = sample * F::from_design(right * chorus);
+        }
+    }
+}
+
+/// The gains of a note on `channel`: left and right of the main output, and the reverb and
+/// chorus sends from it.
+fn targets(channel: &VoiceChannel<'_>) -> [f64; 4] {
+    let state = channel.controllers;
+    let controls = channel.key_controls;
+    let level = channel_volume::gain(state.volume(), state.expression()).get()
+        * key_based_instrument_control::volume_ratio(controls.volume).get();
+    let mut position = pan::stereo_position_from_steps(state.pan_steps()).get();
+    if let Some(key_pan) = channel.key_pan {
+        // A 7-bit value is the 14-bit one with a zero LSB.
+        let own = pan::stereo_position_from_steps(f64::from(key_pan.get()) * 128.0);
+        position += own.get();
+    }
+    let (left, right) = pan_gains::<f64>(Pan::clamped(position), PanLaw::Sine);
+    let key_send = |value: Option<U7>| value.map_or(1.0, |value| f64::from(value.get()) / 127.0);
+    [
+        level * left,
+        level * right,
+        effect_send::level(state.reverb_send()).get() * key_send(controls.reverb_send),
+        effect_send::level(state.chorus_send()).get() * key_send(controls.chorus_send),
+    ]
+}

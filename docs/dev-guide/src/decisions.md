@@ -654,3 +654,19 @@ is, with no `tutti-midi-nodes-` prefix, since it has no node.
 - **Recording is the audio tap read on the control side.** `AutomationRecorder` turns the frames into points with the
   transport it is drained with, so the app drains before it publishes another. There are no record modes (touch, latch):
   how a take replaces a curve is the app's.
+
+## 2026-12-24: a voice places itself
+
+This changes "the voice is mono and the instrument places it" of the entry "the instrument node".
+
+- **A voice writes stereo and its sends.** A SoundFont bank applies Volume, Expression and Pan by modulators it can
+  replace, has its own send amounts and plays linked stereo samples, so the instrument can derive none of them. The
+  instrument sums the planes and applies Master Volume and the level cell, the two that are the device's.
+- **A voice reads one view of its channel**, `VoiceChannel`: the modulation, the whole `ControllerState` and the key's
+  controls. A new fact is a new field, not a new argument.
+- **General MIDI 2's channel laws are a `ChannelStrip`** that `SynthVoice` keeps, so another voice of one signal takes the
+  same laws.
+- **The Drum Set's preset Pan stays apart from the key controls.** It is the sound set's, so a voice with a pan of its
+  own reads only what messages set.
+- **A note that fades out reads its channel as it last sounded**, so what comes with the message that cuts it does not
+  move it.

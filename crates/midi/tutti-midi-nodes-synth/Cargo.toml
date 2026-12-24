@@ -21,7 +21,8 @@ workspace = true
 [dependencies]
 # `VoiceTable`, `Patch` and the edge of an event input.
 tutti-voice-allocation.workspace = true
-# The General MIDI 2 laws of Volume, Expression, Pan and Master Volume.
+# The General MIDI 2 laws of Volume, Expression, Pan and Master Volume; the Key-Based `Controls`
+# a voice reads are in the public API.
 tutti-general-midi.workspace = true
 # `Ump`; `Group` and `MidiChannel` are in the public API.
 tutti-ump.workspace = true

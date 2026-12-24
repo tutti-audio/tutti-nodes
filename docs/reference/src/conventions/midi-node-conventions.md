@@ -278,12 +278,15 @@ M1, M3 and M17 hold for it too.
 *Test* (`tutti-midi-nodes-synth`): `a_note_starts_and_stops_at_the_frames_of_its_events`;
 `a_bend_reaches_the_voices_of_its_channel_at_its_frame`; `polyphony_and_stealing_follow_the_allocator`.
 
-<a id="m36"></a>**M36.** A channel's Volume and Expression and the Master Volume shall each scale its voices by the square
-of the value (General MIDI 2 sections 3.3.4, 3.3.6 and 4.1), and its Pan shall place them at constant power (RP-036). A
-change shall move a sounding note's gains in a straight line over `GAIN_RAMP`; a new note shall be at them at once.
+<a id="m36"></a>**M36.** A `ChannelStrip` shall scale its signal by the square of its channel's Volume and of its Expression
+(General MIDI 2 sections 3.3.4 and 3.3.6) and place it by Pan at constant power (RP-036), and an instrument shall scale
+every voice by the square of Master Volume (section 4.1). A change shall move a sounding note's gains in a straight line
+over `GAIN_RAMP`; a new note shall be at them at once.
 
 *Test*: `volume_expression_and_pan_give_their_stated_gains`; `master_volume_is_the_square_of_its_value`;
-`a_sounding_channel_reaches_a_new_volume_over_the_gain_ramp`; `each_channel_has_its_own_level`.
+`master_volume_is_over_every_plane_of_a_voice`; `a_sounding_channel_reaches_a_new_volume_over_the_gain_ramp`;
+`each_channel_has_its_own_level`; `the_synth_voice_takes_its_channels_level_pan_and_send`;
+`a_synth_voice_taken_again_starts_at_its_channels_gains`.
 
 <a id="m37"></a>**M37.** An instrument shall act on System Reset, General MIDI System messages and an Active Sensing timeout
 as M15 to M17 say: each silences its voices or releases them at its own frame.
@@ -355,15 +358,15 @@ silence beside it in a straight line over `CUT_FADE` frames, summed with any oth
 `system_reset_silences_a_fading_note`; `a_stolen_synth_note_does_not_step`; (`tutti-voice-allocation`):
 `a_stolen_voice_is_told_before_it_starts_again`.
 
-<a id="m60"></a>**M60.** An instrument shall give a reverb send and a chorus send beside its output, each note at its channel's
-Reverb Send Level (CC 91, 40 at first) and Chorus Send Level (CC 93, 0 at first), linear in amplitude (General MIDI 2
-sections 3.3.19 and 3.3.20).
+<a id="m60"></a>**M60.** An instrument shall give a reverb send and a chorus send beside its output, each the sum of what its voices
+send. A `ChannelStrip` shall send its signal as the main output has it at its channel's Reverb Send Level (CC 91, 40 at
+first) and Chorus Send Level (CC 93, 0 at first), linear in amplitude (General MIDI 2 sections 3.3.19 and 3.3.20).
 
 *Test* (`tutti-midi-nodes-synth`): `each_channel_sends_to_the_reverb_and_the_chorus_at_its_levels`;
 `a_stolen_note_fades_on_the_sends`.
 
-<a id="m61"></a>**M61.** Key-Based Instrument Control (General MIDI 2 section 4.8) shall act on the sounding and the coming notes
-of its key of a Rhythm Channel: Volume scales by `value / 64`; Pan places the key, its Drum Set's preset until a message
+<a id="m61"></a>**M61.** In a `ChannelStrip`, Key-Based Instrument Control (General MIDI 2 section 4.8) shall act on the sounding and
+the coming notes of its key of a Rhythm Channel: Volume scales by `value / 64`; Pan places the key, its Drum Set's preset until a message
 gives one, and the channel's Pan moves it from there; Reverb Send and Chorus Send are the key's part of the channel's
 level, `value / 127`, the whole of it until a message gives one. A Melody Channel shall not respond.
 
@@ -392,6 +395,32 @@ silence at once.
 *Test* (`tutti-midi-nodes-synth`): `all_sound_off_and_system_on_fade_a_note_out_over_the_cut_fade`;
 `an_exclusive_group_fades_the_muted_note_out_over_the_cut_fade`; `all_sound_off_does_not_step_a_synth_note`;
 (`tutti-voice-allocation`): `a_cut_voice_is_told_before_it_is_freed`.
+
+<a id="m75"></a>**M75.** A voice of an instrument shall write its note in stereo and write its reverb and chorus sends, each to a
+plane of its own that is zero when the voice is given it, and every plane shall reach its output as written. Rendering a
+voice shall allocate nothing.
+
+*Test* (`tutti-midi-nodes-synth`): `a_voice_reads_its_channel_and_writes_every_plane_with_no_law_applied`;
+`a_voice_that_reads_its_channel_allocates_nothing`.
+
+<a id="m76"></a>**M76.** A voice shall be given with each span its channel's modulation, its whole controller state (every
+Control Change, Channel Pressure, the pitch wheel and its sensitivity, and the NRPN values of SoundFont 2.04 section 9.6)
+and the key's controls, as they are from their messages' frames. The instrument shall apply none of them to the voice's
+output: Master Volume and the level cell are all it applies.
+
+*Test*: `a_voice_reads_its_channel_and_writes_every_plane_with_no_law_applied`;
+`master_volume_is_over_every_plane_of_a_voice`.
+
+<a id="m77"></a>**M77.** The key controls a voice reads shall hold only what Key-Based Instrument Control messages set. The preset Pan
+of General MIDI 2's Drum Set (Appendix B) shall be given beside them, in the key's Pan, so that a voice whose sound has a
+pan of its own takes none of it.
+
+*Test*: `a_drum_sets_preset_pan_is_not_among_the_key_controls`; `a_keys_pan_places_it_and_the_channels_pan_moves_it`.
+
+<a id="m78"></a>**M78.** A note that fades out (M59, M71) shall be rendered with its channel's state and its key's controls as they
+were when the note last sounded, whatever came with the message that silenced it.
+
+*Test*: `a_fading_note_reads_the_channel_as_it_last_sounded`.
 
 ## 2.7 Effects that play in time
 

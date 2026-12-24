@@ -8,8 +8,8 @@ use tutti_voice_allocation::VoiceAllocator;
 /// The Modulation Wheel's controller number.
 const MODULATION_WHEEL: u8 = 1;
 
-/// What a note's channel has done to it, which an [`Instrument`](crate::Instrument) gives its
-/// voice with each span. The default does nothing.
+/// What a note's channel has done to its pitch and timbre, which a voice reads from its
+/// [`VoiceChannel`](crate::VoiceChannel). The default does nothing.
 ///
 /// # Controller Destination Setting
 ///

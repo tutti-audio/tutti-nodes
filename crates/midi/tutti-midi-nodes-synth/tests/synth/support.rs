@@ -6,7 +6,9 @@ use core::num::NonZeroUsize;
 use tutti_buffers::Float;
 use tutti_events::Timed;
 use tutti_graph_node::RenderConfig;
-use tutti_midi_nodes_synth::{Instrument, InstrumentVoice, Modulation};
+use tutti_midi_nodes_synth::{
+    ChannelStrip, Instrument, InstrumentVoice, VoiceChannel, VoiceOutputs,
+};
 use tutti_nodes_contract::midi::{first_address, midi1_ump, midi2_ump, note_number, timed};
 use tutti_nodes_contract::{Instance, Shape, Source, Step, render};
 use tutti_ump::midi1::U7;
@@ -31,7 +33,8 @@ pub(crate) const SHAPE: Shape = Shape {
 };
 
 /// A voice that writes `(key + bend) / 1000` while its note is on and ends at once on a
-/// release, so the output of a centred channel says which keys sound.
+/// release, so the output of a centred channel says which keys sound. A [`ChannelStrip`] places
+/// it.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Level {
     key: u8,
@@ -39,6 +42,7 @@ pub(crate) struct Level {
     /// The frames of silence each note starts with, and those still to come of this one.
     delay: usize,
     waiting: usize,
+    strip: ChannelStrip,
 }
 
 impl Level {
@@ -58,6 +62,7 @@ impl NoteVoice for Level {
         self.key = note.key.get();
         self.on = true;
         self.waiting = self.delay;
+        self.strip.restart();
     }
 
     fn retarget(&mut self, key: NoteNumber, _: Semitones, _: Velocity, _: Option<Glide>) {
@@ -80,20 +85,21 @@ impl NoteVoice for Level {
 }
 
 impl InstrumentVoice for Level {
-    fn prepare(&mut self, _: SampleRate) {
+    fn prepare(&mut self, rate: SampleRate) {
         *self = Self::delayed(self.delay);
+        self.strip = ChannelStrip::new(rate);
     }
 
-    fn render<F: Float>(&mut self, modulation: &Modulation, out: &mut [F]) {
+    fn render<F: Float>(&mut self, channel: &VoiceChannel<'_>, mut out: VoiceOutputs<'_, F>) {
         let value = if self.on {
-            (f64::from(self.key) + modulation.bend.get()) / 1000.0
+            (f64::from(self.key) + channel.modulation.bend.get()) / 1000.0
         } else {
             0.0
         };
         let silent = self.waiting.min(out.len());
         self.waiting -= silent;
-        out[..silent].fill(F::ZERO);
-        out[silent..].fill(F::from_design(value));
+        out.main[0][silent..].fill(F::from_design(value));
+        self.strip.apply(channel, &mut out);
     }
 
     fn is_at_rest(&self) -> bool {

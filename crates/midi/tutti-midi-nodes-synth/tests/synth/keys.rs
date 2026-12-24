@@ -14,9 +14,9 @@ use tutti_ump::midi1::{MidiChannel, U7};
 use tutti_ump::{Address, Group, Ump};
 
 /// Channel 1, a Melody Channel.
-const MELODY: u8 = 0;
+pub(crate) const MELODY: u8 = 0;
 /// Channel 10, the Rhythm Channel.
-const RHYTHM: u8 = 9;
+pub(crate) const RHYTHM: u8 = 9;
 
 /// The level of a channel at its initial Volume and Expression, as in `host`.
 fn initial() -> f64 {
@@ -35,14 +35,14 @@ fn sides(position: f64) -> [f64; 2] {
     [angle.cos(), angle.sin()]
 }
 
-fn address(channel: u8) -> Address {
+pub(crate) fn address(channel: u8) -> Address {
     Address {
         group: Group::MIN,
         channel: MidiChannel::new(channel).unwrap(),
     }
 }
 
-fn note(frame: u64, channel: u8, key: u8) -> Timed<Ump> {
+pub(crate) fn note(frame: u64, channel: u8, key: u8) -> Timed<Ump> {
     timed(frame, midi2_ump(address(channel), note_on(key, u16::MAX)))
 }
 
@@ -56,7 +56,7 @@ fn change(frame: u64, channel: u8, number: u8, value: u8) -> Timed<Ump> {
 
 /// Key-Based Instrument Control of `key` of `channel` (CA-023): each pair a controller number
 /// and its value.
-fn keyed(frame: u64, channel: u8, key: u8, pairs: &[(u8, u8)]) -> Vec<Timed<Ump>> {
+pub(crate) fn keyed(frame: u64, channel: u8, key: u8, pairs: &[(u8, u8)]) -> Vec<Timed<Ump>> {
     let mut bytes = vec![0xF0, 0x7F, 0x7F, 0x0A, 0x01, channel, key];
     bytes.extend(pairs.iter().flat_map(|&(number, value)| [number, value]));
     bytes.push(0xF7);
@@ -64,7 +64,7 @@ fn keyed(frame: u64, channel: u8, key: u8, pairs: &[(u8, u8)]) -> Vec<Timed<Ump>
 }
 
 const VOLUME: u8 = 7;
-const PAN: u8 = 10;
+pub(crate) const PAN: u8 = 10;
 const REVERB: u8 = 91;
 const CHORUS: u8 = 93;
 

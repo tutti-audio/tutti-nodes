@@ -13,9 +13,11 @@ use tutti_voice_allocation::{
     Glide, NoteControl, NoteStart, NoteVoice, Patch, Role, Strike, VoiceSpec,
 };
 
+use crate::channel::VoiceChannel;
 use crate::instrument::GAIN_RAMP;
 use crate::modulation::Modulation;
-use crate::voice::InstrumentVoice;
+use crate::strip::ChannelStrip;
+use crate::voice::{InstrumentVoice, VoiceOutputs};
 
 /// How long a [`SynthVoice`] that is damped (Damper off a key struck again, an exclusive set)
 /// takes to fall, at the longest.
@@ -89,6 +91,12 @@ impl Settings {
 /// attack keeps the level of the velocity it was struck with. The damper catching a release
 /// leaves it releasing.
 ///
+/// # Level, pan and sends
+///
+/// The voice is one signal that a [`ChannelStrip`] places: General MIDI 2's Volume, Expression,
+/// Pan, reverb and chorus sends and Key-Based Instrument Controls, with the Drum Set's preset
+/// Pan on a Rhythm Channel.
+///
 /// # Destinations
 ///
 /// Beside the pitch, the voice renders the rest of its channel's [`Modulation`] (General MIDI 2
@@ -144,6 +152,8 @@ pub struct SynthVoice {
     filter: SvfCoefficients<f64>,
     state: SvfState<f64>,
     envelope: Envelope,
+    /// Where the channel puts the signal.
+    strip: ChannelStrip,
 }
 
 impl SynthVoice {
@@ -183,6 +193,7 @@ impl SynthVoice {
             filter: design_filter(read.cutoff, read.resonance, rate),
             state: SvfState::default(),
             envelope: Envelope::new(read.design(rate)),
+            strip: ChannelStrip::new(rate),
             controls: controls.clone(),
         };
         (voice, controls)
@@ -289,6 +300,7 @@ impl NoteVoice for SynthVoice {
         self.damped = false;
         self.state = SvfState::default();
         self.envelope.start(self.read.design(self.rate));
+        self.strip.restart();
     }
 
     fn retarget(&mut self, key: NoteNumber, tune: Semitones, _: Velocity, glide: Option<Glide>) {
@@ -338,9 +350,25 @@ impl InstrumentVoice for SynthVoice {
         self.take_cells();
         self.damped = false;
         self.envelope = Envelope::new(self.read.design(rate));
+        self.strip = ChannelStrip::new(rate);
     }
 
-    fn render<F: Float>(&mut self, modulation: &Modulation, out: &mut [F]) {
+    fn render<F: Float>(&mut self, channel: &VoiceChannel<'_>, mut out: VoiceOutputs<'_, F>) {
+        self.render_mono(&channel.modulation, out.main[0]);
+        self.strip.apply(channel, &mut out);
+    }
+
+    fn is_at_rest(&self) -> bool {
+        self.envelope.is_idle()
+    }
+}
+
+impl SynthVoice {
+    /// Writes the next `out.len()` frames of the voice's one signal, before its
+    /// [`ChannelStrip`], with `modulation` on it: what a voice that places this sound by other
+    /// laws renders. The frames do not depend on how they are cut into calls. A voice at rest
+    /// writes zeros.
+    pub fn render_mono<F: Float>(&mut self, modulation: &Modulation, out: &mut [F]) {
         let pitch = self.told.unwrap_or(self.key + self.tune) + modulation.bend.get();
         let rate = self.rate;
         let step = |pitch: f64| {
@@ -392,10 +420,6 @@ impl InstrumentVoice for SynthVoice {
             self.envelope.advance(Samples::new(1));
             *sample = F::from_design(filtered * level);
         }
-    }
-
-    fn is_at_rest(&self) -> bool {
-        self.envelope.is_idle()
     }
 }
 

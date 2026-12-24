@@ -46,7 +46,7 @@ fn rendered(voice: &mut SynthVoice, bend: f64, frames: usize) -> Vec<f64> {
         bend: Semitones::new(bend),
         ..Modulation::default()
     };
-    voice.render(&modulation, &mut out);
+    voice.render_mono(&modulation, &mut out);
     out
 }
 

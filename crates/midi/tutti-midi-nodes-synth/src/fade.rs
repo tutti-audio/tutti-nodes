@@ -2,44 +2,49 @@
 
 use tutti_buffers::Float;
 use tutti_dsp_interpolation::Ramp;
-use tutti_ump::midi1::MidiChannel;
+use tutti_general_midi::key_based_instrument_control::Controls;
 use tutti_ump::midi1::channel_voice::NoteNumber;
+use tutti_ump::midi1::{MidiChannel, U7};
 use tutti_ump::midi2::Velocity;
 use tutti_units::{Amplitude, Samples, Semitones};
 use tutti_voice_allocation::{Glide, NoteControl, NoteStart, NoteVoice};
 
-/// A voice, the channel and key of its note, and the gains it sounds at.
+/// A voice, the channel and key of its note, and what the instrument keeps of them.
 #[derive(Clone, Debug)]
 pub(crate) struct Played<V> {
     pub(crate) voice: V,
     pub(crate) channel: MidiChannel,
     pub(crate) key: NoteNumber,
-    /// Whether the note has given a frame: until then its gains are taken at once, and there is
-    /// nothing to fade when another note takes the voice.
+    /// Whether the note has given a frame: until then Master Volume is taken at once, and there
+    /// is nothing to fade when another note takes the voice.
     pub(crate) heard: bool,
-    /// The left and right gains of the main output, and the reverb and chorus sends from it.
-    pub(crate) gains: [Ramp<f64>; 4],
+    /// The gain of Master Volume on the note.
+    pub(crate) master: Ramp<f64>,
+    /// The key's controls and Pan when the channel was last read for the note, which a fade of
+    /// it renders with.
+    pub(crate) key_controls: Controls,
+    pub(crate) key_pan: Option<U7>,
 }
 
 impl<V> Played<V> {
-    /// An idle `voice`, whose gains move over `ramp` frames.
+    /// An idle `voice`, whose Master Volume moves over `ramp` frames.
     pub(crate) fn new(voice: V, ramp: Samples) -> Self {
         Self {
             voice,
             channel: MidiChannel::MIN,
             key: NoteNumber::MIN,
             heard: false,
-            gains: [Ramp::new(0.0).with_steps(ramp); 4],
+            master: Ramp::new(0.0).with_steps(ramp),
+            key_controls: Controls::PRESET,
+            key_pan: None,
         }
     }
 
-    /// Aims the gains at `targets`: a sounding note moves there, a new one is there at once.
-    pub(crate) fn aim(&mut self, targets: [f64; 4]) {
-        for (ramp, target) in self.gains.iter_mut().zip(targets) {
-            ramp.retarget(target);
-            if !self.heard {
-                ramp.jump_to_target();
-            }
+    /// Aims Master Volume at `target`: a sounding note moves there, a new one is there at once.
+    pub(crate) fn aim(&mut self, target: f64) {
+        self.master.retarget(target);
+        if !self.heard {
+            self.master.jump_to_target();
         }
     }
 }
@@ -115,15 +120,15 @@ impl<F: Float, const N: usize> Fade<F, N> {
         }
     }
 
-    /// Adds `note`, one fade long, from the next frame on: it falls in a straight line to
-    /// silence, and each output takes it at the gain `gains` gives at that frame.
-    pub(crate) fn add(&mut self, note: &[F], gains: impl Fn(usize) -> [f64; N]) {
+    /// Adds `note`, one fade long on each output, from the next frame on: it falls in a straight
+    /// line to silence, at the gain `gain` gives at each frame.
+    pub(crate) fn add(&mut self, note: [&[F]; N], gain: impl Fn(usize) -> f64) {
         let length = self.planes.first().map_or(0, Vec::len);
-        for (frame, &sample) in note.iter().take(length).enumerate() {
-            let fall = (length - frame) as f64 / length as f64;
-            let index = (self.at + frame) % length;
-            for (plane, gain) in self.planes.iter_mut().zip(gains(frame)) {
-                plane[index] += sample * F::from_design(gain * fall);
+        for (plane, note) in self.planes.iter_mut().zip(note) {
+            for (frame, &sample) in note.iter().take(length).enumerate() {
+                let fall = (length - frame) as f64 / length as f64;
+                let index = (self.at + frame) % length;
+                plane[index] += sample * F::from_design(gain(frame) * fall);
             }
         }
         self.left = length;

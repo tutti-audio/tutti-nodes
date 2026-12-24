@@ -5,28 +5,28 @@ use core::marker::PhantomData;
 use core::ops::Range;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
-use tutti_dsp_spatial::{PanLaw, pan_gains};
-use tutti_general_midi::{channel_volume, effect_send, key_based_instrument_control, master, pan};
+use tutti_general_midi::master;
 use tutti_graph_node::{
     AudioOutput, Declaration, EventInput, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
-use tutti_ump::midi1::channel_voice::NoteNumber;
-use tutti_ump::midi1::{MidiChannel, U7};
+use tutti_ump::midi1::MidiChannel;
 use tutti_ump::{Group, Ump};
-use tutti_units::{Amplitude, Pan, Samples, Seconds};
+use tutti_units::{Amplitude, Samples, Seconds};
 use tutti_voice_allocation::{
-    FrameClock, Input, InputReader, Patch, VoiceAllocator, VoiceConfig, VoiceTable,
+    ControllerState, FrameClock, Input, InputReader, Patch, VoiceConfig, VoiceTable,
 };
 
+use crate::channel::VoiceChannel;
 use crate::effects::{self, EFFECT_OUTPUTS};
 use crate::fade::{Fade, Played};
 use crate::modulation::Modulation;
-use crate::voice::InstrumentVoice;
+use crate::voice::{InstrumentVoice, VoiceOutputs};
 
-/// How long the gains of a sounding note take to reach what a Volume, Expression, Pan, send,
-/// Master Volume or Key-Based Instrument Control message gives.
+/// How long the gains of a sounding note take to reach what a Master Volume message gives, and,
+/// through a [`ChannelStrip`](crate::ChannelStrip), a Volume, Expression, Pan, send or
+/// Key-Based Instrument Control message.
 pub const GAIN_RAMP: Seconds = Seconds::new(0.005);
 
 /// The frames over which a note silenced at once fades out, one a stolen voice played or one
@@ -103,24 +103,24 @@ pub struct InstrumentControls {
 ///   2.8.1);
 /// - every note on GM2 System On or GM1 System On, which mute without a click (section 4.9).
 ///
-/// The fading note follows no later message but System Reset, which silences it at once. A voice
-/// silenced before it gave a frame has nothing to fade.
+/// The fading note follows no later message but System Reset, which silences it at once. Its
+/// voice renders the fade with its channel's state and key controls as the note last had them.
+/// A voice silenced before it gave a frame has nothing to fade.
 ///
-/// # Level
+/// # Level and sends
 ///
-/// Each voice is mono and placed by its channel: Volume (CC 7), Expression (CC 11) and Master
-/// Volume by General MIDI 2's square law (sections 3.3.4, 3.3.6 and 4.1), and Pan (CC 10) at
-/// constant power by RP-036, so a centred voice is `cos(pi/4)` on each side. A change reaches a
-/// sounding note's gains in [`GAIN_RAMP`]; a new note is at them at once. The level cell is over
-/// all three outputs. Master Balance moves nothing: no specification gives its curve.
+/// Each voice is stereo, and writes what it sends to the reverb and the chorus
+/// ([`InstrumentVoice`]). What its channel's controllers do to the sound is the voice's:
+/// [`SynthVoice`](crate::SynthVoice) places its signal by a
+/// [`ChannelStrip`](crate::ChannelStrip), which has General MIDI 2's Volume, Expression, Pan,
+/// send levels and Key-Based Instrument Control. General MIDI 2 has one reverb and one chorus
+/// for the whole device, so each send output is the sum of what the voices send. The effects
+/// are the graph's nodes, wired after the send outputs.
 ///
-/// # Sends
-///
-/// General MIDI 2 has one reverb and one chorus for the whole device, and each channel sends to
-/// them: Reverb Send Level (CC 91, section 3.3.19, 40 at first) and Chorus Send Level (CC 93,
-/// section 3.3.20, 0 at first), each linear in amplitude. A send output is every note as the main
-/// output has it, times its channel's level. The effects are the graph's nodes, wired after the
-/// send outputs.
+/// Master Volume is over every voice's three outputs, by General MIDI 2's square law (section
+/// 4.1). A change reaches a sounding note in [`GAIN_RAMP`]; a new note is at it at once. The
+/// level cell is over all three outputs too. Master Balance moves nothing: no specification
+/// gives its curve.
 ///
 /// # Effect settings
 ///
@@ -141,22 +141,6 @@ pub struct InstrumentControls {
 /// A Type is heard as the parameters selecting it sets (the specification's names are examples
 /// of designs, not algorithms: section 4.4.1). A value changes at its message's frame, and
 /// GM2 System On, GM1 System On and System Reset return every output to 0.
-///
-/// # Keys of a Rhythm Channel
-///
-/// Key-Based Instrument Control (CA-023; General MIDI 2 section 4.8) sets four values of one key
-/// of a Rhythm Channel, and they act on a sounding note too:
-///
-/// - Volume scales the note by `value / 64`, so 64 is the key as it was.
-/// - Pan places the key; without a message it is the Drum Set's preset (Appendix B). The
-///   channel's Pan moves it from there: the two positions, each from -1 to 1, are added and kept
-///   in that range.
-/// - Reverb Send and Chorus Send stand for the key's preset send, which here is the whole of the
-///   channel's level: the send is the channel's level times `value / 127`.
-///
-/// That the channel's Pan and send levels act over the whole kit, with the key's values inside
-/// them, is this node's reading: the specification gives the key's values in place of its
-/// presets and names no law for the two together.
 ///
 /// # Idle
 ///
@@ -260,6 +244,8 @@ impl<F: Float, V: InstrumentVoice, P: Patch + Clone + Send + 'static> Node<F> fo
         // `as` saturates, and a rate is positive.
         let steps = Samples::new((GAIN_RAMP.get() * rate.get()).round() as usize);
         let table = VoiceTable::new(self.rules, || Played::new(voice.clone(), steps));
+        let heard_as = table.allocator().channels();
+        let span = block.max(CUT_FADE.get());
         let processor = InstrumentProcessor {
             events,
             level,
@@ -269,7 +255,8 @@ impl<F: Float, V: InstrumentVoice, P: Patch + Clone + Send + 'static> Node<F> fo
             channel: self.channel,
             table,
             patch: self.patch.clone(),
-            mono: vec![F::ZERO; block.max(CUT_FADE.get())],
+            note: core::array::from_fn(|_| vec![F::ZERO; span]),
+            heard_as,
             fade: Fade::new(CUT_FADE),
             mix: core::array::from_fn(|_| vec![F::ZERO; block]),
             settings,
@@ -290,8 +277,10 @@ struct InstrumentProcessor<F, V: InstrumentVoice, P> {
     channel: Option<MidiChannel>,
     table: VoiceTable<Played<V>>,
     patch: P,
-    /// One voice's block, or the frames of one note fading out.
-    mono: Vec<F>,
+    /// One voice's planes: its block, or the frames of one note fading out.
+    note: [Vec<F>; PLANES],
+    /// Each channel's state when it was last read for its notes, which a fade renders with.
+    heard_as: [ControllerState; CHANNELS],
     /// The notes silenced at once, still fading out.
     fade: Fade<F, PLANES>,
     /// The voices summed on each plane of the outputs, before the level.
@@ -306,13 +295,16 @@ struct InstrumentProcessor<F, V: InstrumentVoice, P> {
 }
 
 impl<F: Float, V: InstrumentVoice, P: Patch> InstrumentProcessor<F, V, P> {
-    /// Aims each voice's gains at what its channel and key have been told, and the control
-    /// outputs at what the effects have.
+    /// Aims each note at the Master Volume, and the control outputs at what the effects have,
+    /// and keeps what each channel and key are now for a fade to render with.
     fn aim(&mut self) {
         let allocator = self.table.allocator();
         self.setting = effects::outputs(allocator.reverb(), allocator.chorus()).map(F::from_design);
+        self.heard_as = allocator.channels();
         self.table.retain(|played, allocator| {
-            played.aim(gains(allocator, played.channel, played.key));
+            played.aim(master::gain(allocator.master()).get());
+            played.key_controls = allocator.key_controls(played.channel, played.key);
+            played.key_pan = allocator.key_pan(played.channel, played.key);
             true
         });
     }
@@ -339,11 +331,15 @@ impl<F: Float, V: InstrumentVoice, P: Patch> InstrumentProcessor<F, V, P> {
         let (channel, message) = match input {
             Input::Universal(&addressed) => {
                 let Self {
-                    table, mono, fade, ..
+                    table,
+                    note,
+                    heard_as,
+                    fade,
+                    ..
                 } = self;
                 // The node has no event output to send a reply on.
                 let _ = table.apply_universal_silencing(addressed, &(), |played| {
-                    fade_out(fade, mono, &sounding, played);
+                    fade_out(fade, note, &sounding, heard_as, played);
                 });
                 return;
             }
@@ -365,12 +361,13 @@ impl<F: Float, V: InstrumentVoice, P: Patch> InstrumentProcessor<F, V, P> {
         let Self {
             table,
             patch,
-            mono,
+            note,
+            heard_as,
             fade,
             ..
         } = self;
         table.receive_silencing(channel, message, patch, &(), |played| {
-            fade_out(fade, mono, &sounding, played);
+            fade_out(fade, note, &sounding, heard_as, played);
         });
     }
 
@@ -394,12 +391,12 @@ impl<F: Float, V: InstrumentVoice, P: Patch> InstrumentProcessor<F, V, P> {
         self.render_span(start..range.end);
     }
 
-    /// Sums the voices over `span`, each at its gains, and frees those that ended.
+    /// Sums the voices over `span`, each at the Master Volume, and frees those that ended.
     fn render_span(&mut self, span: Range<usize>) {
         let frames = span.len();
         let Self {
             table,
-            mono,
+            note,
             mix,
             fade,
             setting,
@@ -413,33 +410,21 @@ impl<F: Float, V: InstrumentVoice, P: Patch> InstrumentProcessor<F, V, P> {
         for plane in &mut mix {
             plane.fill(F::ZERO);
         }
-        let mono = &mut mono[..frames];
         table.retain(|played, allocator| {
             played.heard |= frames > 0;
-            played
-                .voice
-                .render(&Modulation::from_channel(allocator, played.channel), mono);
-            let [left, right, reverb, chorus] = played
-                .gains
-                .each_mut()
-                .map(|ramp| ramp.block(Samples::new(frames)));
-            let [
-                to_left,
-                to_right,
-                reverb_left,
-                reverb_right,
-                chorus_left,
-                chorus_right,
-            ] = &mut mix;
-            for (frame, &sample) in mono.iter().enumerate() {
-                let (left, right) = (left.value_at(frame), right.value_at(frame));
-                let (reverb, chorus) = (reverb.value_at(frame), chorus.value_at(frame));
-                to_left[frame] += sample * F::from_design(left);
-                to_right[frame] += sample * F::from_design(right);
-                reverb_left[frame] += sample * F::from_design(left * reverb);
-                reverb_right[frame] += sample * F::from_design(right * reverb);
-                chorus_left[frame] += sample * F::from_design(left * chorus);
-                chorus_right[frame] += sample * F::from_design(right * chorus);
+            let channel = VoiceChannel::new(
+                Modulation::from_channel(allocator, played.channel),
+                allocator.channel(played.channel),
+                allocator,
+                played.channel,
+                played.key,
+            );
+            let planes = render_voice(&mut played.voice, &channel, note, frames);
+            let master = played.master.block(Samples::new(frames));
+            for (mix, plane) in mix.iter_mut().zip(planes) {
+                for (frame, (sum, &sample)) in mix.iter_mut().zip(plane).enumerate() {
+                    *sum += sample * F::from_design(master.value_at(frame));
+                }
             }
             !played.voice.is_at_rest()
         });
@@ -447,60 +432,61 @@ impl<F: Float, V: InstrumentVoice, P: Patch> InstrumentProcessor<F, V, P> {
     }
 }
 
-/// Adds the note `played` sounds to the fades, as its channel had it and at the gains it has,
+/// Renders the next `frames` frames of `voice` into `planes`, which are zeroed first, and
+/// returns them.
+fn render_voice<'a, F: Float, V: InstrumentVoice>(
+    voice: &mut V,
+    channel: &VoiceChannel<'_>,
+    planes: &'a mut [Vec<F>; PLANES],
+    frames: usize,
+) -> [&'a [F]; PLANES] {
+    let mut planes = planes.each_mut().map(|plane| &mut plane[..frames]);
+    for plane in &mut planes {
+        plane.fill(F::ZERO);
+    }
+    let [
+        main_left,
+        main_right,
+        reverb_left,
+        reverb_right,
+        chorus_left,
+        chorus_right,
+    ] = planes.each_mut().map(|plane| &mut **plane);
+    voice.render(
+        channel,
+        VoiceOutputs {
+            main: [main_left, main_right],
+            reverb: [reverb_left, reverb_right],
+            chorus: [chorus_left, chorus_right],
+        },
+    );
+    planes.map(|plane| &*plane)
+}
+
+/// Adds the note `played` sounds to the fades, as its channel had it and at the gain it has,
 /// before its voice is taken from it. A note that gave no frame has nothing to fade.
 fn fade_out<F: Float, V: InstrumentVoice>(
     fade: &mut Fade<F, PLANES>,
-    mono: &mut [F],
+    note: &mut [Vec<F>; PLANES],
     sounding: &[Modulation; CHANNELS],
+    heard_as: &[ControllerState; CHANNELS],
     played: &mut Played<V>,
 ) {
     if !played.heard {
         return;
     }
-    let mono = &mut mono[..CUT_FADE.get()];
-    played.voice.render(&sounding[played.channel.index()], mono);
-    // Copies read the gains from this frame on; the note's own are aimed anew.
-    let mut ramps = played.gains;
-    let [left, right, reverb, chorus] = ramps.each_mut().map(|ramp| ramp.block(CUT_FADE));
-    fade.add(mono, |frame| {
-        let (left, right) = (left.value_at(frame), right.value_at(frame));
-        let (reverb, chorus) = (reverb.value_at(frame), chorus.value_at(frame));
-        [
-            left,
-            right,
-            left * reverb,
-            right * reverb,
-            left * chorus,
-            right * chorus,
-        ]
-    });
-}
-
-/// The gains of a note of `key` on `channel`: left and right of the main output, and the reverb
-/// and chorus sends from it.
-fn gains(allocator: &VoiceAllocator, channel: MidiChannel, key: NoteNumber) -> [f64; 4] {
-    let state = allocator.channel(channel);
-    // The presets on a Melody Channel.
-    let controls = allocator.key_controls(channel, key);
-    let level = channel_volume::gain(state.volume(), state.expression()).get()
-        * master::gain(allocator.master()).get()
-        * key_based_instrument_control::volume_ratio(controls.volume).get();
-    let mut position = pan::stereo_position_from_steps(state.pan_steps()).get();
-    // `None` on a Melody Channel, and for a key its Drum Set gives no sound.
-    if let Some(key_pan) = allocator.key_pan(channel, key) {
-        // A 7-bit value is the 14-bit one with a zero LSB.
-        let own = pan::stereo_position_from_steps(f64::from(key_pan.get()) * 128.0);
-        position += own.get();
-    }
-    let (left, right) = pan_gains::<f64>(Pan::clamped(position), PanLaw::Sine);
-    let key_send = |value: Option<U7>| value.map_or(1.0, |value| f64::from(value.get()) / 127.0);
-    [
-        level * left,
-        level * right,
-        effect_send::level(state.reverb_send()).get() * key_send(controls.reverb_send),
-        effect_send::level(state.chorus_send()).get() * key_send(controls.chorus_send),
-    ]
+    let index = played.channel.index();
+    let channel = VoiceChannel {
+        modulation: sounding[index],
+        controllers: &heard_as[index],
+        key_controls: played.key_controls,
+        key_pan: played.key_pan,
+    };
+    let planes = render_voice(&mut played.voice, &channel, note, CUT_FADE.get());
+    // A copy reads the gain from this frame on; the note's own is aimed anew.
+    let mut master = played.master;
+    let master = master.block(CUT_FADE);
+    fade.add(planes, |frame| master.value_at(frame));
 }
 
 impl<F: Float, V: InstrumentVoice, P: Patch + Send> Processor<F> for InstrumentProcessor<F, V, P> {
