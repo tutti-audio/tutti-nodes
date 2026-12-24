@@ -118,8 +118,7 @@ impl<F: Float> Stage<F> {
             run_range(input, output, range, process);
             return;
         };
-        let clean = (0..input.channels().count())
-            .all(|c| input.plane(c)[range.clone()].iter().all(|x| x.is_finite()));
+        // The oversampler resets itself after a block that had a NaN or an infinity.
         let up = oversampler.upsample(&input.slice(range.clone())).is_ok();
         let shaped = up && {
             let (high, processed) = oversampler.oversampled();
@@ -131,11 +130,6 @@ impl<F: Float> Stage<F> {
                 .is_ok();
         if !done {
             output.slice_mut(range).silence();
-        }
-        // The half-bands keep their input for as many frames as they are long: a block that had a
-        // NaN or an infinity is passed on, and the next one starts from rest.
-        if !clean {
-            oversampler.reset();
         }
     }
 }

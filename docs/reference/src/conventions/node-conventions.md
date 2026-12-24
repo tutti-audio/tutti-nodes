@@ -686,8 +686,8 @@ the same node at the graph's rate has an alias at 0.17.
 *Test* (`tutti-nodes-distortion`): `oversampling_keeps_the_aliasing_of_a_driven_sine_below_a_stated_level`.
 
 <a id="n33"></a>**N33.** The half-bands keep their input for as many frames as they are long, so a block that had a NaN or an
-infinity shall leave them at rest, and the next block shall start from silence: the node reads its input for the check before
-it up-samples (N10).
+infinity shall leave them at rest, and the next block shall start from silence (N10). The dsp `Oversampler` resets itself
+after such a block, so the node adds no scan of its own.
 
 *Test* (`tutti-nodes-distortion`): `the_checks_hold_in_blocks_of_one_frame_and_at_the_largest_block`;
 `every_node_passes_the_checks_at_f32_mono`; `every_node_passes_the_checks_at_f64_stereo`.

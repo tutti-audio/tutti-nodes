@@ -54,9 +54,6 @@ a node; each is a change to the crate named.
 - **The second order of antialiasing loses two digits in `f32`.** It divides a difference of two values the size of the
   input by the difference of the inputs, so the `f32` output strays from the `f64` one by up to 1e-4 (1e-5 for the other
   shapes).
-- **The oversampler keeps a NaN for the length of its filters.** `Oversampler::upsample` has no non-finite rule, so the node
-  scans its input and resets the half-bands after a block that had one; an oversampler that reset itself would take the scan
-  away.
 - **A pre-delay, a width and a wet level are not in the dsp reverbs.** The reverb nodes compose them (N64) from `Delay` and
   a mid/side gain of their own, which is a few lines of arithmetic over two planes; a `Delay` of no feedback with a stated
   tail would let a node call it.
