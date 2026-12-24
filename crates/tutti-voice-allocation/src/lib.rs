@@ -13,7 +13,7 @@
 //! of [`VoiceConfig`] and a [`Patch`]; the logic is the same for all of them. The
 //! instrument keeps its voices and its render, and does what the commands say.
 //!
-//! - [`VoiceAllocator`]: the note logic. Read it top to bottom; it is one file.
+//! - [`VoiceAllocator`]: the note logic.
 //! - [`VoiceConfig`]: the declared differences ([`Mode`], [`Retrigger`], [`Steal`],
 //!   the polyphony).
 //! - [`Patch`]: what a note becomes, told its [`Strike`]: key, velocity, program, bank and
