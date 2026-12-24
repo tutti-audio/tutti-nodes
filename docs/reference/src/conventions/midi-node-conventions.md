@@ -260,3 +260,23 @@ voice that gives silence keeps the node awake.
 
 *Test*: `an_instrument_sleeps_exactly_while_no_voice_sounds`; `an_instrument_with_a_voice_not_yet_heard_stays_awake`;
 `an_event_wakes_a_sleeping_instrument`.
+
+<a id="m39"></a>**M39.** `SynthVoice` shall sound its key in equal temperament with A4 at 440 Hz, moved by the key's
+tuning, the channel's pitch and a glide of a straight line of semitones; a per-note pitch shall replace the key and its
+tuning.
+
+*Test* (`tutti-midi-nodes-synth`): `a_note_sounds_at_its_keys_frequency_moved_by_tuning_bend_and_per_note_pitch`;
+`a_glide_moves_from_its_key_to_the_notes_in_its_time`.
+
+<a id="m40"></a>**M40.** `SynthVoice`'s level shall be its envelope times the square of the velocity, through its two-pole
+low-pass. A released voice shall be at rest when the fall ends, a damped one within `DAMP_TIME`, and a voice started again
+shall give what a new one gives.
+
+*Test*: `a_release_falls_in_a_straight_line_to_rest_and_velocity_is_squared`;
+`a_damped_voice_is_at_rest_within_the_damp_time`; `a_retargeted_voice_leaves_its_release`;
+`the_filter_attenuates_as_a_two_pole_low_pass_at_its_cutoff`; `a_started_voice_keeps_nothing_of_the_note_before`;
+`an_instrument_starts_the_synth_voice_at_its_events_frame`.
+
+<a id="m41"></a>**M41.** `MelodicPatch` shall start no voice for a note of a Rhythm Channel.
+
+*Test*: `a_melodic_patch_plays_no_note_of_a_rhythm_channel`.

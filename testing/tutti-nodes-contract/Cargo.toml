@@ -52,6 +52,8 @@ tutti-nodes-tap = { path = "../../crates/audio/tutti-nodes-tap" }
 tutti-nodes-reverb = { path = "../../crates/audio/tutti-nodes-reverb" }
 tutti-nodes-spatial = { path = "../../crates/audio/tutti-nodes-spatial" }
 tutti-midi-nodes-cv = { path = "../../crates/midi/tutti-midi-nodes-cv" }
+tutti-midi-nodes-synth = { path = "../../crates/midi/tutti-midi-nodes-synth" }
+tutti-voice-allocation.workspace = true
 # The types the constructors of those nodes take and do not re-export.
 tutti-dsp-delay-line.workspace = true
 tutti-dsp-nonlinear.workspace = true

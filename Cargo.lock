@@ -1187,7 +1187,10 @@ dependencies = [
  "assert_no_alloc",
  "tutti-buffers",
  "tutti-dsp-interpolation",
+ "tutti-dsp-oscillator",
+ "tutti-dsp-section",
  "tutti-dsp-spatial",
+ "tutti-dsp-synthesis",
  "tutti-events",
  "tutti-general-midi",
  "tutti-graph-node",
@@ -1257,6 +1260,7 @@ dependencies = [
  "tutti-graph",
  "tutti-graph-node",
  "tutti-midi-nodes-cv",
+ "tutti-midi-nodes-synth",
  "tutti-nodes-convolution",
  "tutti-nodes-delay",
  "tutti-nodes-distortion",
@@ -1274,6 +1278,7 @@ dependencies = [
  "tutti-nodes-tap",
  "tutti-ump",
  "tutti-units",
+ "tutti-voice-allocation",
 ]
 
 [[package]]

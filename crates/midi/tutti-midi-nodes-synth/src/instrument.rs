@@ -76,6 +76,22 @@ pub struct InstrumentControls {
 /// The node reports idle in a block no voice sounded in and that it ends with no voice, so from
 /// then on it gives zeros until an event arrives, and the renderer calls it again for that event. A
 /// write to the level cell wakes nothing: with no voice there is nothing it moves.
+///
+/// ```
+/// use core::num::NonZeroUsize;
+/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_midi_nodes_synth::{Instrument, MelodicPatch, SynthVoice};
+/// use tutti_voice_allocation::VoiceConfig;
+///
+/// let (voice, _voice_controls) = SynthVoice::new();
+/// let rules = VoiceConfig::poly(NonZeroUsize::new(32).unwrap());
+/// let (mut instrument, _controls) = Instrument::new(rules, MelodicPatch, voice);
+/// let (declaration, _processor) =
+///     Node::<f32>::prepare(&mut instrument, &RenderConfig::default())?;
+/// assert_eq!(declaration.event_inputs().len(), 1);
+/// assert_eq!(declaration.audio_outputs().len(), 1);
+/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// ```
 pub struct Instrument<V, P> {
     rules: VoiceConfig,
     patch: P,

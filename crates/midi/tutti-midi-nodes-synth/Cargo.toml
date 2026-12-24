@@ -33,7 +33,11 @@ tutti-nodes-control.workspace = true
 tutti-dsp-interpolation.workspace = true
 # The constant-power law of RP-036, which places a channel's voices.
 tutti-dsp-spatial.workspace = true
-# `Param`, the cell of the level.
+# The first voice's band-limited sawtooth, low-pass filter and envelope.
+tutti-dsp-oscillator.workspace = true
+tutti-dsp-section.workspace = true
+tutti-dsp-synthesis.workspace = true
+# `Param`, the cell of each control.
 tutti-param.workspace = true
 # `Amplitude`, `Seconds`, `Semitones` and `SampleRate`.
 tutti-units.workspace = true

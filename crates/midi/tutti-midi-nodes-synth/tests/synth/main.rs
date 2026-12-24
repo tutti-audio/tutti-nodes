@@ -8,3 +8,4 @@ static ALLOC: AllocDisabler = AllocDisabler;
 mod contract;
 mod host;
 mod support;
+mod synth;

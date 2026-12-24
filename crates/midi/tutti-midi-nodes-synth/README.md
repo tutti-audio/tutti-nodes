@@ -6,7 +6,7 @@ Instruments for the tutti graph: an event input's notes on voices, in stereo.
 |---|---|---|
 | `Instrument` | MIDI packets of one Group | stereo |
 
-`Instrument<V, P>` is `tutti-voice-allocation`'s `VoiceTable` with voices of type `V` (an `InstrumentVoice`, which renders a span of frames), started as the patch `P` says. A note starts at its event's frame. Volume, Expression, Pan and Master Volume follow General MIDI 2, Active Sensing and System Reset follow MIDI 1.0, and the node is idle while no voice sounds.
+`Instrument<V, P>` is `tutti-voice-allocation`'s `VoiceTable` with voices of type `V` (an `InstrumentVoice`, which renders a span of frames), started as the patch `P` says. A note starts at its event's frame. `SynthVoice`, the first voice, is a sawtooth through a low-pass filter shaped by an ADSR envelope, and `MelodicPatch` plays it on the Melody Channels. Volume, Expression, Pan and Master Volume follow General MIDI 2, Active Sensing and System Reset follow MIDI 1.0, and the node is idle while no voice sounds.
 
 Part of [tutti-nodes](https://github.com/tutti-audio/tutti-nodes).
 

@@ -563,5 +563,9 @@ is, with no `tutti-midi-nodes-` prefix, since it has no node.
 - **The voice is mono and the instrument places it.** Level and pan are the channel's, by General MIDI 2 and RP-036, and
   are one gain for each side of each channel, so they cost nothing for each voice. A change ramps over 5 ms on a sounding
   channel.
+- **The first voice is plain.** `SynthVoice` is one band-limited sawtooth, one low-pass and one ADSR envelope from the
+  dsp crates, with velocity squared as its level (General MIDI 2 leaves the curve of velocity to the instrument). Its
+  cells are read at note start, so it has no grid and no smoothing.
+- **`MelodicPatch` plays nothing on a Rhythm Channel**, whose keys are percussion sounds the voice does not have.
 - **The reading of system messages is the allocator crate's.** `InputReader` and `FrameClock` serve the CV nodes and the
   instrument.

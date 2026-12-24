@@ -13,6 +13,7 @@ use tutti_dsp_reverb::{MaxDecay, Tap, VelvetDensity, VelvetLength};
 use tutti_dsp_spatial::{DistanceDesign, SpeakerLayout};
 use tutti_dsp_time_varying_delay::SweepRange;
 use tutti_midi_nodes_cv::{ControllersToCv, NoteToCv, Signal as CvSignal};
+use tutti_midi_nodes_synth::{Instrument, MelodicPatch, SynthVoice};
 use tutti_nodes_contract::midi::{
     control_change, first_address, midi2_ump, note_number, note_off, note_on, pitch_bend, timed,
 };
@@ -66,6 +67,7 @@ use tutti_units::{
     Amplitude, ArcDegrees, Azimuth, Bipolar, Db, Direction, Drive, Elevation, Feedback, Gain, Hz,
     Metres, Normalized, Pan, Q, Resonance, SampleRate, SampleSpan, Samples, Seconds, StereoWidth,
 };
+use tutti_voice_allocation::VoiceConfig;
 
 const NOISE: Signal = Signal::Noise(0.5);
 
@@ -662,4 +664,24 @@ fn midi_to_cv() {
             ],
         },
     ]);
+}
+
+#[test]
+fn instruments() {
+    let message = |frame, message| timed(frame, midi2_ump(first_address(), message));
+    assert_honest(vec![Case {
+        // Idle until its first note and again once the release has ended.
+        name: "instrument",
+        make: Box::new(|| {
+            let rules = VoiceConfig::poly(NonZeroUsize::new(8).expect("8"));
+            plain(Instrument::new(rules, MelodicPatch, SynthVoice::new().0).0)
+        }),
+        signals: Vec::new(),
+        events: vec![
+            message(10, note_on(69, u16::MAX)),
+            message(2_000, note_off(69)),
+            message(40_000, note_on(81, u16::MAX)),
+            message(41_000, note_off(81)),
+        ],
+    }]);
 }

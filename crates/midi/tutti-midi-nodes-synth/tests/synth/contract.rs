@@ -6,7 +6,7 @@ use crate::support::{
 use tutti_buffers::Float;
 use tutti_events::Timed;
 use tutti_graph_node::RenderConfig;
-use tutti_midi_nodes_synth::Instrument;
+use tutti_midi_nodes_synth::{Instrument, MelodicPatch, SynthVoice};
 use tutti_nodes_contract::{
     Instance, SkipWrite, Source, Step, event_while_skipped_is_heard, f32_agrees_with_f64,
     first_call_equals_silence_before, idle_is_honest, non_finite_input_does_not_latch,
@@ -42,9 +42,18 @@ fn played<F: Float>() -> Instance<F> {
     Instance::new(instrument(4)).with_events(0, phrase())
 }
 
+fn played_synth<F: Float>() -> Instance<F> {
+    let node = Instrument::new(rules(4), MelodicPatch, SynthVoice::new().0).0;
+    Instance::new(node).with_events(0, phrase())
+}
+
 fn every_width<F: Float>() {
+    checks(played::<F>);
+    checks(played_synth::<F>);
+}
+
+fn checks<F: Float>(make: fn() -> Instance<F>) {
     let config = RenderConfig::default();
-    let make = played::<F>;
     writes_every_output_sample(make, SHAPE, config);
     non_finite_input_does_not_latch(make, SHAPE, config);
     output_does_not_depend_on_the_cut(make, SHAPE, config);
@@ -68,6 +77,13 @@ fn the_widths_of_an_instrument_agree() {
     f32_agrees_with_f64(
         played::<f32>,
         played::<f64>,
+        SHAPE,
+        RenderConfig::default(),
+        1e-6,
+    );
+    f32_agrees_with_f64(
+        played_synth::<f32>,
+        played_synth::<f64>,
         SHAPE,
         RenderConfig::default(),
         1e-6,
