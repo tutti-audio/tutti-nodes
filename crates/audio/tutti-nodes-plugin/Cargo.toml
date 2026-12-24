@@ -1,0 +1,72 @@
+[package]
+name = "tutti-nodes-plugin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "A node for the tutti graph that runs a CLAP or VST 3 plugin, in the app's process or in a server, with a control input for any of its parameters"
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["audio", "plugin", "clap", "vst3", "node"]
+categories = ["multimedia::audio"]
+exclude.workspace = true
+
+[package.metadata.tutti]
+# `tutti-graph-node` and `tutti-plugin` need std.
+std-only = true
+
+[lints]
+workspace = true
+
+# A browser runs no plugins, so the crate is empty there and takes nothing.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+# The plugins: both hostings, their events and the converters to and from UMP. All of it is in the public API.
+tutti-plugin.workspace = true
+# `Control`, `Ports`, `Grid` and `Published`: the control inputs, and the cells that wake the node.
+tutti-nodes-control.workspace = true
+# `RingOut`: when the tail of a plugin has passed.
+tutti-nodes-idle.workspace = true
+# `Node`, `Processor`, `Declaration` and `Io`.
+tutti-graph-node.workspace = true
+# `Offset`: a control input is added to the parameter's value.
+tutti-dsp-interpolation.workspace = true
+# The transport the plugin is told; `Transport` is in the public API.
+tutti-timeline.workspace = true
+# The cell a transport is published through; `Publisher` is in the public API.
+arc-lend.workspace = true
+# `Param`, the value of a parameter with a control input.
+tutti-param.workspace = true
+tutti-units.workspace = true
+tutti-buffers.workspace = true
+tutti-events.workspace = true
+# `Ump`, the events of the graph, and the assembler of System Exclusive messages.
+tutti-ump.workspace = true
+tutti-midi1.workspace = true
+# `SharedCounter`, the counts the app reads.
+tutti-rt-metrics.workspace = true
+# `slot`: hands the plugin's processor to the node's and back.
+tutti-rt-slot.workspace = true
+arrayvec.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tutti-graph-node = { workspace = true, features = ["testing"] }
+
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+# The checks every node passes, and the songs.
+tutti-nodes-contract = { path = "../../../testing/tutti-nodes-contract" }
+# The test plugin: its library is what the tests load, and its `transcript` reads what it recorded.
+tutti-shared-plugin.workspace = true
+assert_no_alloc.workspace = true
+# The tests without a harness: the main thread is the plugins'.
+libtest-mimic.workspace = true
+tempfile.workspace = true
+
+[[test]]
+name = "plugin"
+path = "tests/plugin/main.rs"
+harness = false
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

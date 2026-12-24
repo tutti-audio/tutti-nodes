@@ -17,6 +17,8 @@ pub struct Instance<F: Float> {
     pub(crate) events: Vec<Vec<Timed<Ump>>>,
     /// What each signal input reads, by the position of the port, wherever a script gives it noise.
     pub(crate) sounds: Vec<Option<Source>>,
+    /// Whether the event outputs give nothing.
+    pub(crate) quiet_events: bool,
 }
 
 impl<F: Float> fmt::Debug for Instance<F> {
@@ -34,6 +36,7 @@ impl<F: Float> Instance<F> {
             tweaks_at: Vec::new(),
             events: Vec::new(),
             sounds: Vec::new(),
+            quiet_events: false,
         }
     }
 
@@ -79,6 +82,16 @@ impl<F: Float> Instance<F> {
         }
         self.events[port].extend(events);
         self.events[port].sort_by_key(|event| event.offset);
+        self
+    }
+
+    /// Says that the node's event outputs give nothing: a check panics when one gives an event, and
+    /// not, as for any other instance, when one gives none.
+    ///
+    /// For a node whose ports are another program's, such as a plugin's.
+    #[must_use]
+    pub const fn with_quiet_event_outputs(mut self) -> Self {
+        self.quiet_events = true;
         self
     }
 

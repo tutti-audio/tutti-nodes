@@ -1,0 +1,159 @@
+//! When a plugin need not be called.
+
+use tutti_nodes_idle::RingOut;
+use tutti_plugin::{Format, ProcessStatus};
+use tutti_units::{Samples, Tail};
+
+/// What a block was, as far as resting goes.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BlockSeen {
+    /// `None` for a block that was lost.
+    pub(crate) status: Option<ProcessStatus>,
+    pub(crate) frames: Samples,
+    /// Nothing came in: no sound and no event.
+    pub(crate) input_silent: bool,
+    /// Every sample that went out is zero, and no event went out or is still to go.
+    pub(crate) output_silent: bool,
+    /// A note is down, at the plugin's inputs or its outputs.
+    pub(crate) has_notes: bool,
+    pub(crate) playing: bool,
+}
+
+/// Decides when the plugin has nothing to do.
+///
+/// A CLAP plugin says so itself, with the status of each block. A VST 3 plugin has its tail alone: it rests when that
+/// has passed since the last input. A VST 3 plugin with no audio input may play by the transport, as a drum machine
+/// does, and nothing it says tells that from an instrument at rest: it is called for as long as the song plays. One
+/// that sends events too may have a note to send later, as a note delay does, and its tail is of sound alone: it is
+/// always called.
+///
+/// Whatever the plugin says, it is called while there is a sound in its output, since the output of a node at rest is
+/// silence.
+#[derive(Debug)]
+pub(crate) struct Rest {
+    format: Format,
+    has_audio_input: bool,
+    has_event_output: bool,
+    ring: RingOut,
+}
+
+impl Rest {
+    pub(crate) fn new(
+        format: Format,
+        has_audio_input: bool,
+        has_event_output: bool,
+        tail: Tail,
+    ) -> Self {
+        Self {
+            format,
+            has_audio_input,
+            has_event_output,
+            ring: RingOut::new(tail),
+        }
+    }
+
+    pub(crate) fn set_tail(&mut self, tail: Tail) {
+        self.ring.set_tail(tail);
+    }
+
+    /// Whether the plugin need not be called until something comes in.
+    pub(crate) fn count_block(&mut self, block: BlockSeen) -> bool {
+        let rung_out = self
+            .ring
+            .count_block(block.input_silent && !block.has_notes, block.frames);
+        let done = match (block.status, self.format) {
+            (Some(ProcessStatus::Sleep | ProcessStatus::ContinueIfNotQuiet), _) => true,
+            (Some(ProcessStatus::Tail), _) => rung_out,
+            (Some(ProcessStatus::Continue), Format::Vst3) => {
+                rung_out && (self.has_audio_input || !block.playing && !self.has_event_output)
+            }
+            _ => false,
+        };
+        done && block.input_silent && block.output_silent
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FRAMES: Samples = Samples::new(64);
+
+    fn silence(status: ProcessStatus) -> BlockSeen {
+        BlockSeen {
+            status: Some(status),
+            frames: FRAMES,
+            input_silent: true,
+            output_silent: true,
+            has_notes: false,
+            playing: false,
+        }
+    }
+
+    /// How many blocks run before it rests, 100 at most, with a tail of four.
+    fn blocks(format: Format, has_audio_input: bool, block: BlockSeen) -> Option<usize> {
+        let tail = Tail::Finite(Samples::new(256));
+        let mut rest = Rest::new(format, has_audio_input, false, tail);
+        (0..100).find(|_| rest.count_block(block))
+    }
+
+    #[test]
+    fn a_clap_plugin_rests_when_it_says_so() {
+        let blocks = |status| blocks(Format::Clap, true, silence(status));
+        assert_eq!(blocks(ProcessStatus::Sleep), Some(0));
+        assert_eq!(blocks(ProcessStatus::ContinueIfNotQuiet), Some(0));
+        assert_eq!(blocks(ProcessStatus::Tail), Some(3));
+        assert_eq!(blocks(ProcessStatus::Continue), None);
+    }
+
+    #[test]
+    fn a_vst3_plugin_rests_after_its_tail() {
+        let silence = silence(ProcessStatus::Continue);
+        let playing = BlockSeen {
+            playing: true,
+            ..silence
+        };
+        let with_notes = BlockSeen {
+            has_notes: true,
+            ..silence
+        };
+        assert_eq!(blocks(Format::Vst3, true, silence), Some(3));
+        assert_eq!(blocks(Format::Vst3, true, with_notes), None);
+        // A generator may play by the transport.
+        assert_eq!(blocks(Format::Vst3, true, playing), Some(3));
+        assert_eq!(blocks(Format::Vst3, false, playing), None);
+        assert_eq!(blocks(Format::Vst3, false, silence), Some(3));
+    }
+
+    #[test]
+    fn a_vst3_plugin_that_makes_events_from_events_does_not_rest() {
+        let tail = Tail::Finite(Samples::ZERO);
+        let rests = |has_audio_input| {
+            let mut rest = Rest::new(Format::Vst3, has_audio_input, true, tail);
+            (0..100).any(|_| rest.count_block(silence(ProcessStatus::Continue)))
+        };
+        assert!(!rests(false));
+        assert!(rests(true));
+    }
+
+    #[test]
+    fn a_plugin_with_sound_or_a_lost_block_does_not_rest() {
+        let silence = silence(ProcessStatus::Sleep);
+        for block in [
+            BlockSeen {
+                input_silent: false,
+                ..silence
+            },
+            BlockSeen {
+                output_silent: false,
+                ..silence
+            },
+            BlockSeen {
+                status: None,
+                ..silence
+            },
+        ] {
+            assert_eq!(blocks(Format::Clap, true, block), None, "{block:?}");
+        }
+    }
+}

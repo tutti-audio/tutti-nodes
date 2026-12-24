@@ -33,8 +33,11 @@ jobs:
       # A node builds its readers where they name their cells to the graph.
       - run: bash docs/check-readers.sh
       - run: cargo clippy --workspace --all-targets --all-features --locked
+      # The plugin the tests of the plugin node load: cargo builds a library a test only names on request.
+      - run: cargo build -p tutti-nodes-test-plugin --locked
       - run: cargo nextest run --workspace --all-features --locked --no-tests=pass
       # The allocation gate of the tests is on in a release build too.
+      - run: cargo build -p tutti-nodes-test-plugin --locked --release
       - run: cargo nextest run --workspace --all-features --locked --no-tests=pass --release
       # The voice allocation and the MIDI effects are no nodes: they take nothing of the graph, in
       # any dependency.
@@ -115,7 +118,7 @@ jobs:
           test -z "$bad" || { echo "too many or too long keywords: $bad"; exit 1; }
       # Every crate of an upstream repository takes one revision, or its types do not unify.
       - run: |
-          for repo in tutti-units tutti-buffers tutti-midi-spec tutti-rt tutti-graph tutti-dsp tutti-soundfont; do
+          for repo in tutti-units tutti-buffers tutti-midi-spec tutti-rt tutti-graph tutti-dsp tutti-soundfont tutti-plugin; do
             revs=$(grep -E "^[a-z0-9_-]+ = \{ git = \"https://github.com/tutti-audio/$repo\"" Cargo.toml | grep -o 'rev = "[0-9a-f]*"' | sort -u | wc -l)
             test "$revs" = 1 || { echo "the crates of $repo need exactly one rev, found $revs"; exit 1; }
           done

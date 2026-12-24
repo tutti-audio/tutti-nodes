@@ -132,7 +132,11 @@ pub(crate) fn through_rig<F: Float>(
     }
     Driven {
         delivered,
-        event_outputs: wiring.event_outputs.len(),
+        event_outputs: if instance.quiet_events {
+            0
+        } else {
+            wiring.event_outputs.len()
+        },
     }
 }
 
@@ -140,7 +144,7 @@ pub(crate) fn through_rig<F: Float>(
 pub(crate) struct Driven {
     /// The events each event input was given.
     pub(crate) delivered: Vec<usize>,
-    /// The event outputs of the node.
+    /// The event outputs of the node, none when the instance says they are quiet.
     event_outputs: usize,
 }
 
@@ -244,7 +248,13 @@ fn event_stream(blocks: &[Given]) -> Vec<Emitted> {
 fn assert_outputs_emit<'a>(events: impl IntoIterator<Item = &'a Emitted>, ports: usize) {
     let mut seen = vec![false; ports];
     for event in events {
-        seen[event.port] = true;
+        let Some(seen) = seen.get_mut(event.port) else {
+            panic!(
+                "event output {} gives an event, and is said to be quiet",
+                event.port
+            );
+        };
+        *seen = true;
     }
     if let Some(port) = seen.iter().position(|&seen| !seen) {
         panic!("event output {port} gives no event in the frames the check plays");

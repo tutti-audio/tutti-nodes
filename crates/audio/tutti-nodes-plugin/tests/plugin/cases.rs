@@ -1,0 +1,779 @@
+//! What the node does for its plugin, read in the audio and in what the test plugin recorded.
+
+use std::time::Duration;
+
+use libtest_mimic::Trial;
+use tutti_buffers::Float;
+use tutti_events::Timed;
+use tutti_graph_node::testing::NodeRig;
+use tutti_graph_node::{
+    Alignment, Arrival, Node, OutputFrame, PrepareError, RenderConfig, RenderMode,
+};
+use tutti_midi1::data_format::system_exclusive;
+use tutti_midi1::system;
+use tutti_nodes_contract::midi::{
+    control_change, first_address, midi2_ump, note_off, note_on, timed,
+};
+use tutti_nodes_contract::releases_what_it_sounds;
+use tutti_nodes_contract::song::Song;
+use tutti_nodes_plugin::tutti_plugin::{Format, Notice, ProcessMode};
+use tutti_nodes_plugin::{AddControlError, Publisher};
+use tutti_param::Param;
+use tutti_shared_plugin::transcript::{Kind, Saved, field};
+use tutti_ump::function_block::GroupsSpanned;
+use tutti_ump::midi2::ChannelVoice;
+use tutti_ump::sysex7;
+use tutti_ump::{Group, Message, Ump};
+use tutti_units::{Frame, Losses, Normalized, Samples, Tail};
+
+use crate::app::{AnyNode, App, Case, Hosting, LIMIT, Made, normalized};
+
+/// The test plugin's scripts, as its `core::script` documents them.
+pub(crate) mod word {
+    pub(crate) const DELAY: u32 = 1;
+    /// Every sample is the value of `Gain`, in dB.
+    pub(crate) const LEVEL: u32 = 2;
+    /// Every sample is the highest key that is down, or 0.
+    pub(crate) const NOTES: u32 = 3;
+    pub(crate) const HALVE: u32 = 5;
+    /// Each block writes the test plugin's list of events.
+    pub(crate) const EMIT: u32 = 6;
+    /// A block never returns.
+    pub(crate) const HANG: u32 = 8;
+    pub(crate) const REFUSE_PROCESS: u32 = 1 << 18;
+    /// `Gain` cannot be automated.
+    pub(crate) const MANUAL_GAIN: u32 = 1 << 28;
+}
+
+/// `Gain`, -12 to 0 dB; it can be modulated in CLAP.
+const GAIN: u32 = 0;
+/// Its value, of 255, tells the plugin what to do.
+const SCRIPT: u32 = 4;
+/// CLAP: `process` answers `CLAP_PROCESS_SLEEP` from then on.
+const STATUS_SLEEP: f64 = 84.0 / 255.0;
+/// The frames of the tail the test plugin reports.
+const TAIL: usize = 8191;
+const BLOCK: usize = 64;
+
+type Run = fn(&App, Hosting);
+
+/// Each case by its name.
+macro_rules! cases {
+    ($($run:ident),* $(,)?) => {
+        [$((stringify!($run), $run as Run)),*]
+    };
+}
+
+pub(crate) fn trials(app: &App) -> Vec<Trial> {
+    let every_hosting = cases![
+        a_control_input_moves_its_parameter,
+        a_control_that_is_refused_is_an_error,
+        notes_reach_the_plugin_at_their_frames,
+        sysex_reaches_the_plugin_whole,
+        the_plugins_events_reach_the_graph,
+        what_the_plugin_sounds_is_released,
+        the_plugin_is_told_the_transport,
+        the_steady_time_never_goes_back,
+        a_failed_block_is_silent_and_counted,
+        the_processor_comes_back_when_the_node_is_gone,
+        another_configuration_is_refused,
+        a_plugin_at_rest_is_woken,
+        messages_without_an_event_are_counted,
+        messages_of_other_groups_are_counted,
+        the_notes_of_a_plugin_that_was_dropped_are_ended,
+        a_note_off_without_room_is_sent_later,
+    ];
+    // A CLAP plugin says itself when it is done.
+    let in_vst3 = cases![
+        a_new_tail_is_taken,
+        a_note_down_in_one_of_two_groups_is_down
+    ];
+    let in_a_server = cases![
+        a_late_block_is_silent_and_counted,
+        a_limit_without_end_waits_for_the_block,
+        the_notes_of_a_server_that_ended_are_ended,
+        a_server_that_ended_is_silence,
+    ];
+    let mut trials = Vec::new();
+    for hosting in Hosting::ALL {
+        let more = in_a_server.iter().filter(|_| hosting.in_server);
+        let more = more.chain(in_vst3.iter().filter(|_| hosting.format == Format::Vst3));
+        trials.extend(
+            every_hosting
+                .iter()
+                .chain(more)
+                .map(|&(name, run)| trial(app, hosting, name, run)),
+        );
+    }
+    trials
+}
+
+pub(crate) fn trial(
+    app: &App,
+    hosting: Hosting,
+    name: &str,
+    run: impl FnOnce(&App, Hosting) + Send + 'static,
+) -> Trial {
+    let app = app.clone();
+    Trial::test(format!("{hosting}::{name}"), move || {
+        run(&app, hosting);
+        Ok(())
+    })
+}
+
+pub(crate) fn case(hosting: Hosting, word: u32) -> Case {
+    Case {
+        hosting,
+        word,
+        controls: Vec::new(),
+        transport: Publisher::new(Song::Stopped.transport()),
+        mode: ProcessMode::Realtime,
+        limit: LIMIT,
+        own_server: false,
+        groups: GroupsSpanned::MIN,
+        out_events: 2048,
+    }
+}
+
+/// A prepared node, driven block after block.
+struct Player<F: Float> {
+    rig: NodeRig<F>,
+    frame: u64,
+    /// Whether every audio input is silent, marked as the renderer marks an unwired one.
+    silent: bool,
+}
+
+impl<F: Float> Player<F> {
+    fn new(node: &mut AnyNode<F>) -> Self {
+        let mut rig = NodeRig::prepare(node, RenderConfig::default()).expect("the node prepares");
+        rig.honour_idle(true);
+        Self {
+            rig,
+            frame: 0,
+            silent: true,
+        }
+    }
+
+    /// Runs a block with these events, and returns the first channel of the main output.
+    fn play(&mut self, events: &[Timed<Ump>]) -> Vec<f64> {
+        if self.silent {
+            self.silence();
+        }
+        if let Ok([port]) = self.rig.declaration().event_inputs().indices::<1>() {
+            let slots = self.rig.event_input_mut(port);
+            slots.clear();
+            let mut block = slots.events_mut(Samples::new(BLOCK));
+            for &event in events {
+                block.push(event).expect("room for the event");
+            }
+        }
+        self.run();
+        self.output()
+    }
+
+    fn run(&mut self) {
+        let output = OutputFrame::new(
+            Frame::new(self.frame),
+            Alignment::new(Samples::ZERO),
+            Arrival::new(Samples::ZERO),
+        );
+        self.rig
+            .run(Samples::new(BLOCK), output)
+            .expect("the block runs");
+        assert_eq!(self.rig.panic_message(), None);
+        self.frame += BLOCK as u64;
+    }
+
+    fn output(&self) -> Vec<f64> {
+        let port = self
+            .rig
+            .declaration()
+            .audio_outputs()
+            .iter()
+            .next()
+            .expect("an output")
+            .0;
+        let planes = self.rig.audio_output(port);
+        let plane = planes.plane(0);
+        plane[..BLOCK].iter().map(|&x| x.into()).collect()
+    }
+
+    fn silence(&mut self) {
+        let ports: Vec<_> = self
+            .rig
+            .declaration()
+            .audio_inputs()
+            .iter()
+            .map(|(port, _)| port)
+            .collect();
+        for port in ports {
+            self.rig.silence_audio_input(port);
+        }
+    }
+
+    /// The notes and controllers of the last block at the first event output: the frame, the channel and the message.
+    fn notes_out(&self) -> Vec<(usize, u8, (&'static str, u8))> {
+        let ports = self.rig.declaration().event_outputs();
+        let output = ports.iter().next().expect("an output").0;
+        let events = self.rig.event_output(output).events(Samples::new(BLOCK));
+        let read = |event: Timed<&Ump>| {
+            let Ok(Message::Midi2ChannelVoice(address, voice)) = event.value.decode() else {
+                return None;
+            };
+            let what = match voice {
+                ChannelVoice::NoteOn { note, .. } => ("on", note.get()),
+                ChannelVoice::NoteOff { note, .. } => ("off", note.get()),
+                ChannelVoice::ControlChange { controller, .. } => ("control", controller.get()),
+                _ => return None,
+            };
+            Some((event.offset.get(), address.channel.get(), what))
+        };
+        events.iter().filter_map(read).collect()
+    }
+
+    /// Runs silent blocks until the node is skipped, `most` at most, and returns how many ran before.
+    fn rest(&mut self, most: usize) -> Option<usize> {
+        (0..most).find(|_| {
+            self.play(&[]);
+            self.rig.is_skipped()
+        })
+    }
+}
+
+fn note(message: ChannelVoice) -> Ump {
+    midi2_ump(first_address(), message)
+}
+
+fn a_control_input_moves_its_parameter(app: &App, hosting: Hosting) {
+    let value = Param::new(normalized(0.5));
+    let mut case = case(hosting, word::LEVEL);
+    case.controls = vec![(GAIN, value.clone())];
+    let Made {
+        mut node,
+        plugin,
+        controls,
+        ..
+    } = app.make::<f32>(&case);
+    let mut player = Player::new(&mut node);
+    // -12 dB plus the value of 12 dB.
+    assert_eq!(player.play(&[]), [-6.0; BLOCK]);
+
+    player.silent = false;
+    // A quarter of the range from frame 32 of the block on.
+    player.rig.audio_input_mut(controls[0]).plane_mut(0)[..BLOCK]
+        .iter_mut()
+        .enumerate()
+        .for_each(|(frame, x)| *x = if frame < 32 { 0.0 } else { 0.25 });
+    let moved = player.play(&[]);
+    assert_eq!(moved[..32], [-6.0; 32]);
+    let modulated = hosting.format == Format::Clap;
+    // The test plugin records a modulation and does not apply it.
+    assert_eq!(moved[32..], [if modulated { -6.0 } else { -3.0 }; 32]);
+
+    player
+        .rig
+        .audio_input_mut(controls[0])
+        .plane_mut(0)
+        .fill(0.25);
+    player.play(&[]);
+
+    player.silent = true;
+    value.store(normalized(0.25));
+    assert_eq!(player.play(&[]), [-9.0; BLOCK]);
+
+    drop(player);
+    let saved = app.finish(plugin);
+    let modulations: Vec<_> = saved
+        .of(Kind::Modulation)
+        .map(|record| (record.id, record.value))
+        .collect();
+    let offsets: Vec<_> = saved
+        .of(Kind::ModulationAt)
+        .map(|record| record.value)
+        .collect();
+    if modulated {
+        // A quarter of 12 dB, again in the next block, then none of it.
+        assert_eq!(modulations, [(GAIN, 3.0), (GAIN, 3.0), (GAIN, 0.0)]);
+        assert_eq!(offsets, [32.0, 0.0, 0.0]);
+    } else {
+        assert_eq!(modulations, []);
+    }
+}
+
+fn a_control_that_is_refused_is_an_error(app: &App, hosting: Hosting) {
+    let refused = |ids: &[u32]| {
+        let mut case = case(hosting, word::HALVE);
+        case.controls = ids
+            .iter()
+            .map(|&id| (id, Param::new(Normalized::MIN)))
+            .collect();
+        app.try_make::<f32>(&case)
+            .err()
+            .expect("the control is refused")
+    };
+    // `Meter` is read-only, and the plugin has no parameter 99.
+    for id in [2, 99] {
+        let error = refused(&[id]);
+        assert!(
+            matches!(error, AddControlError::Refused { id: of, .. } if of.get() == id),
+            "{error}"
+        );
+    }
+    // A CLAP parameter can be modulated and not automated; a VST 3 one cannot be modulated.
+    let mut manual = case(hosting, word::HALVE | word::MANUAL_GAIN);
+    manual.controls = vec![(GAIN, Param::new(Normalized::MIN))];
+    let taken = app.try_make::<f32>(&manual).is_ok();
+    assert_eq!(taken, hosting.format == Format::Clap);
+    let error = refused(&[GAIN, GAIN]);
+    assert!(
+        matches!(error, AddControlError::Twice(id) if id.get() == GAIN),
+        "{error}"
+    );
+}
+
+fn notes_reach_the_plugin_at_their_frames(app: &App, hosting: Hosting) {
+    let Made { mut node, .. } = app.make::<f32>(&case(hosting, word::NOTES));
+    let mut player = Player::new(&mut node);
+    let first = player.play(&[timed(10, note(note_on(60, 0x8000)))]);
+    assert_eq!(first[..10], [0.0; 10]);
+    assert_eq!(first[10..], [60.0; BLOCK - 10]);
+    let second = player.play(&[timed(3, note(note_off(60)))]);
+    assert_eq!(second[..3], [60.0; 3]);
+    assert_eq!(second[3..], [0.0; BLOCK - 3]);
+}
+
+fn sysex_reaches_the_plugin_whole(app: &App, hosting: Hosting) {
+    let Made {
+        mut node,
+        plugin,
+        readings,
+        ..
+    } = app.make::<f32>(&case(hosting, word::HALVE));
+    let mut player = Player::new(&mut node);
+    let bytes: Vec<u8> = [0xF0].into_iter().chain(1..=20).chain([0xF7]).collect();
+    let message = sysex7::Message::try_from(&bytes[..]).expect("a message");
+    let packets: Vec<_> = message.packets(Group::MIN).collect();
+    // Four packets, the last two in the next block.
+    let at = |packets: &[Ump]| {
+        packets
+            .iter()
+            .map(|&packet| timed(7, packet))
+            .collect::<Vec<_>>()
+    };
+    player.play(&at(&packets[..2]));
+    player.play(&at(&packets[2..]));
+    drop(player);
+    let saved = app.finish(plugin);
+    assert_eq!(
+        saved
+            .of(Kind::SysEx)
+            .map(|record| record.value)
+            .collect::<Vec<_>>(),
+        [22.0]
+    );
+    let recorded: Vec<u8> = saved
+        .of(Kind::SysExBytes)
+        .flat_map(|record| {
+            record
+                .id
+                .to_le_bytes()
+                .into_iter()
+                .take(record.value as usize)
+        })
+        .collect();
+    assert_eq!(recorded, bytes);
+    assert!(system_exclusive(&bytes[1..21]).eq(recorded));
+    assert_eq!(readings.input_lost.get(), Losses::ZERO);
+}
+
+fn the_plugins_events_reach_the_graph(app: &App, hosting: Hosting) {
+    let Made { mut node, .. } = app.make::<f32>(&case(hosting, word::EMIT));
+    let mut player = Player::new(&mut node);
+    player.play(&[]);
+    let got = player.notes_out();
+    // The first of the test plugin's `emit_events`, by its documentation; channels count from 0.
+    assert_eq!(
+        got,
+        [
+            (0, 1, ("on", 60)),
+            (0, 1, ("on", 61)),
+            (1, 2, ("control", 74)),
+            (2, 1, ("off", 61))
+        ]
+    );
+}
+
+fn what_the_plugin_sounds_is_released(app: &App, hosting: Hosting) {
+    let case = case(hosting, word::EMIT);
+    let make = || Box::new(app.make::<f32>(&case).node) as Box<dyn Node<f32>>;
+    let released = releases_what_it_sounds(make, &[], 4);
+    // Each block starts key 60 and never ends it.
+    assert_eq!(released.over_the_wire, 5);
+}
+
+/// The fields of the last transport the plugin was told.
+fn last_transport(saved: &Saved) -> Vec<(u32, f64)> {
+    let at = saved
+        .records
+        .iter()
+        .rposition(|record| record.kind == Kind::Transport);
+    let fields = &saved.records[at.expect("a transport") + 1..];
+    fields
+        .iter()
+        .take_while(|record| record.kind == Kind::TransportValue)
+        .map(|record| (record.id, record.value))
+        .collect()
+}
+
+fn the_plugin_is_told_the_transport(app: &App, hosting: Hosting) {
+    // 120 BPM at 48 kHz: 24 000 frames a beat, in a loop from beat 0.25 to beat 1.5.
+    let mut case = case(hosting, word::HALVE);
+    case.transport = Publisher::new(Song::Loop.transport());
+    let Made {
+        mut node, plugin, ..
+    } = app.make::<f32>(&case);
+    let mut player = Player::new(&mut node);
+    // The first pass ends at beat 1.5, frame 36 000. 6000 frames later the song is at beat 0.5.
+    player.frame = 42_000;
+    player.play(&[]);
+    drop(player);
+    let told = last_transport(&app.finish(plugin));
+    // CLAP counts beats and seconds in units of 2^-31.
+    let fixed = f64::from(1_u32 << 31);
+    let want = match hosting.format {
+        Format::Clap => vec![
+            (field::TEMPO, 120.0),
+            (field::BEATS, 0.5 * fixed),
+            (field::LOOP_START_BEATS, 0.25 * fixed),
+            (field::LOOP_END_BEATS, 1.5 * fixed),
+            (field::SECONDS, 0.25 * fixed),
+        ],
+        _ => vec![
+            (field::TEMPO, 120.0),
+            (field::BEATS, 0.5),
+            (field::LOOP_START_BEATS, 0.25),
+            (field::LOOP_END_BEATS, 1.5),
+            (field::PROJECT_SAMPLES, 12_000.0),
+        ],
+    };
+    for (id, value) in want {
+        let got = told
+            .iter()
+            .find(|&&(field, _)| field == id)
+            .map(|&(_, value)| value);
+        assert_eq!(got, Some(value), "field {id} of {told:?}");
+    }
+}
+
+fn the_steady_time_never_goes_back(app: &App, hosting: Hosting) {
+    let Made {
+        mut node,
+        plugin,
+        readings,
+        ..
+    } = app.make::<f32>(&case(hosting, word::HALVE));
+    let mut player = Player::new(&mut node);
+    player.frame = 1000;
+    player.play(&[]);
+    // The graph's frame goes back when a latency elsewhere falls, and on by more than a block when a node was skipped.
+    player.frame = 900;
+    player.play(&[]);
+    player.frame = 5000;
+    player.play(&[]);
+    drop(player);
+    let saved = app.finish(plugin);
+    let times: Vec<_> = saved
+        .of(Kind::Block)
+        .filter(|record| record.id == 64)
+        .map(|record| record.value)
+        .collect();
+    assert_eq!(times, [1000.0, 1064.0, 5000.0]);
+    assert_eq!(readings.blocks_lost.get(), Losses::ZERO);
+}
+
+fn a_failed_block_is_silent_and_counted(app: &App, hosting: Hosting) {
+    let made = app.make::<f32>(&case(hosting, word::HALVE | word::REFUSE_PROCESS));
+    let Made {
+        mut node, readings, ..
+    } = made;
+    let mut player = Player::new(&mut node);
+    for blocks in 1..=3 {
+        assert_eq!(player.play(&[]), [0.0; BLOCK]);
+        assert_eq!(readings.blocks_lost.get().total(), blocks);
+    }
+}
+
+fn the_processor_comes_back_when_the_node_is_gone(app: &App, hosting: Hosting) {
+    let Made {
+        mut node, plugin, ..
+    } = app.make::<f64>(&case(hosting, word::HALVE));
+    let mut player = Player::new(&mut node);
+    player.play(&[]);
+    assert!(!app.has_processor(plugin), "the node has it");
+    let again = NodeRig::prepare(&mut node, RenderConfig::default()).err();
+    let again = again.expect("a node is prepared once").to_string();
+    assert!(again.contains("prepared before"), "{again}");
+    drop(player);
+    assert!(app.has_processor(plugin));
+    app.finish(plugin);
+
+    // A node that never was prepared gives it back too.
+    let Made { node, plugin, .. } = app.make::<f64>(&case(hosting, word::HALVE));
+    assert!(!app.has_processor(plugin));
+    drop(node);
+    assert!(app.has_processor(plugin));
+}
+
+fn another_configuration_is_refused(app: &App, hosting: Hosting) {
+    let Made { mut node, .. } = app.make::<f32>(&case(hosting, word::HALVE));
+    let config = RenderConfig::default();
+    let (rate, block, mode) = (config.sample_rate(), config.max_block(), config.mode());
+    let longer = tutti_buffers::MaxBlock::new(Samples::new(1024)).expect("a block");
+    let shorter = tutti_buffers::MaxBlock::new(Samples::new(64)).expect("a block");
+    let other = tutti_units::SampleRate::HZ_44100;
+    for (config, why) in [
+        (RenderConfig::new(other, block, mode), "sample rate"),
+        (RenderConfig::new(rate, longer, mode), "longer"),
+        (
+            RenderConfig::new(rate, block, RenderMode::Offline),
+            "offline",
+        ),
+    ] {
+        let error = NodeRig::prepare(&mut node, config).expect_err("a refusal");
+        assert!(matches!(error, PrepareError::Failed(_)));
+        assert!(error.to_string().contains(why), "{error}");
+    }
+    // Shorter blocks are what the plugin expects, and the refusals kept the processor.
+    NodeRig::prepare(&mut node, RenderConfig::new(rate, shorter, mode)).expect("the node prepares");
+}
+
+/// A node at rest over the test plugin, which a VST 3 plugin is after its tail and a CLAP one when it says so.
+fn at_rest(app: &App, hosting: Hosting, case: &Case) -> (Player<f32>, usize) {
+    let Made {
+        mut node, plugin, ..
+    } = app.make::<f32>(case);
+    let mut player = Player::new(&mut node);
+    let blocks = match hosting.format {
+        Format::Clap => {
+            app.set(plugin, SCRIPT, STATUS_SLEEP);
+            // The block that has the value answers it.
+            1
+        }
+        _ => TAIL.div_ceil(BLOCK),
+    };
+    assert_eq!(player.rest(2 * TAIL / BLOCK), Some(blocks));
+    (player, plugin)
+}
+
+fn a_plugin_at_rest_is_woken(app: &App, hosting: Hosting) {
+    let value = Param::new(normalized(0.5));
+    let mut case = case(hosting, word::HALVE);
+    case.controls = vec![(GAIN, value.clone())];
+    let (mut player, plugin) = at_rest(app, hosting, &case);
+    let mut calls_after = |wake: &dyn Fn()| {
+        player.play(&[]);
+        assert!(player.rig.is_skipped(), "it rests before");
+        wake();
+        player.play(&[]);
+        assert!(!player.rig.is_skipped(), "it is called");
+        assert!(player.rest(2 * TAIL / BLOCK).is_some(), "it rests again");
+    };
+    // `Mode`, which has no control input, and `Gain`, which has.
+    calls_after(&|| app.set(plugin, 1, 1.0));
+    calls_after(&|| value.store(normalized(0.75)));
+    calls_after(&|| app.notice(plugin, Notice::ProcessRequested));
+    calls_after(&|| case.transport.publish(Song::Stopped.transport()));
+
+    let note = [timed(0, note(note_on(60, 0x8000)))];
+    player.play(&note);
+    assert!(!player.rig.is_skipped(), "an event calls it");
+}
+
+fn messages_without_an_event_are_counted(app: &App, hosting: Hosting) {
+    let Made {
+        mut node, readings, ..
+    } = app.make::<f32>(&case(hosting, word::HALVE));
+    let mut player = Player::new(&mut node);
+    let clock = Message::System(
+        tutti_ump::Group::MIN,
+        system::Message::RealTime(system::RealTime::TimingClock),
+    )
+    .into();
+    player.play(&[timed(0, clock)]);
+    assert_eq!(readings.unsupported.get().total(), 1);
+    // A controller every format has a way for, or counts as an event that was not taken.
+    player.play(&[timed(0, note(control_change(74, 1 << 31)))]);
+    assert_eq!(readings.unsupported.get().total(), 1);
+}
+
+fn a_new_tail_is_taken(app: &App, hosting: Hosting) {
+    let Made {
+        mut node, plugin, ..
+    } = app.make::<f32>(&case(hosting, word::HALVE));
+    let mut player = Player::new(&mut node);
+    player.play(&[]);
+    app.notice(
+        plugin,
+        Notice::TailChanged(Tail::Finite(Samples::new(4 * BLOCK))),
+    );
+    let blocks = player.rest(2 * TAIL / BLOCK).expect("it rests");
+    assert!(blocks < 10, "{blocks} blocks, and the tail is 4");
+}
+
+fn a_late_block_is_silent_and_counted(app: &App, hosting: Hosting) {
+    let mut case = case(hosting, word::HANG);
+    case.limit = Duration::from_millis(1);
+    case.own_server = true;
+    let Made {
+        mut node,
+        plugin,
+        readings,
+        ..
+    } = app.make::<f32>(&case);
+    let mut player = Player::new(&mut node);
+    // The first is late, and the plugin is not done with it when the others come.
+    for lost in 1..=3 {
+        assert_eq!(player.play(&[]), [0.0; BLOCK]);
+        assert_eq!(readings.blocks_lost.get().total(), lost);
+    }
+    assert_eq!(
+        readings.blocks_lost.get(),
+        Losses::late(1) + Losses::refused(2)
+    );
+    app.kill_server(plugin);
+}
+
+fn a_limit_without_end_waits_for_the_block(app: &App, hosting: Hosting) {
+    let mut case = case(hosting, word::LEVEL);
+    case.limit = Duration::MAX;
+    let Made { mut node, .. } = app.make::<f32>(&case);
+    assert_eq!(Player::new(&mut node).play(&[]), [-6.0; BLOCK]);
+}
+
+fn the_notes_of_a_server_that_ended_are_ended(app: &App, hosting: Hosting) {
+    let mut case = case(hosting, word::EMIT);
+    case.own_server = true;
+    ends_its_notes(app, &case, App::kill_server);
+}
+
+fn the_notes_of_a_plugin_that_was_dropped_are_ended(app: &App, hosting: Hosting) {
+    ends_its_notes(app, &case(hosting, word::EMIT), App::drop_controller);
+}
+
+/// Plays a plugin that sounds notes, ends it with `end`, and reads that each note is ended once.
+fn ends_its_notes(app: &App, case: &Case, end: impl FnOnce(&App, usize)) {
+    let Made {
+        mut node, plugin, ..
+    } = app.make::<f32>(case);
+    let mut player = Player::new(&mut node);
+    let mut notes = || {
+        player.play(&[]);
+        player
+            .notes_out()
+            .into_iter()
+            .map(|(_, _, what)| what)
+            .collect::<Vec<_>>()
+    };
+    // Each block starts key 60, which it does not end.
+    notes();
+    notes();
+    end(app, plugin);
+    assert_eq!(notes(), [("off", 60); 2]);
+    assert_eq!(notes(), []);
+}
+
+fn a_server_that_ended_is_silence(app: &App, hosting: Hosting) {
+    let mut case = case(hosting, word::LEVEL);
+    case.own_server = true;
+    let Made {
+        mut node,
+        plugin,
+        readings,
+        ..
+    } = app.make::<f32>(&case);
+    let mut player = Player::new(&mut node);
+    assert_eq!(player.play(&[]), [-6.0; BLOCK]);
+    app.kill_server(plugin);
+    for lost in 1..=3 {
+        assert_eq!(player.play(&[]), [0.0; BLOCK]);
+        assert_eq!(readings.blocks_lost.get().total(), lost);
+    }
+}
+
+/// `message` on the first channel of the second group.
+fn in_group_2(message: ChannelVoice) -> Ump {
+    let mut address = first_address();
+    address.group = Group::new(1).expect("a group");
+    midi2_ump(address, message)
+}
+
+fn messages_of_other_groups_are_counted(app: &App, hosting: Hosting) {
+    let mut case = case(hosting, word::NOTES);
+    let sysex = sysex7::Message::try_from(&[0xF0, 0x7D, 0xF7][..]).expect("a message");
+    let packets = sysex.packets(Group::new(1).expect("a group"));
+    let mut events = vec![timed(0, in_group_2(note_on(60, 0x8000)))];
+    events.extend(packets.map(|packet| timed(0, packet)));
+    for (groups, key, lost, messages) in [(1, 0.0, 2, 0), (2, 60.0, 0, 1)] {
+        case.groups = GroupsSpanned::new(groups).expect("a count of groups");
+        let Made {
+            mut node,
+            plugin,
+            readings,
+            ..
+        } = app.make::<f32>(&case);
+        let mut player = Player::new(&mut node);
+        assert_eq!(player.play(&events), [key; BLOCK]);
+        drop(player);
+        assert_eq!(readings.unsupported.get().total(), lost);
+        assert_eq!(app.finish(plugin).of(Kind::SysEx).count(), messages);
+    }
+}
+
+fn a_note_off_without_room_is_sent_later(app: &App, hosting: Hosting) {
+    let mut case = case(hosting, word::EMIT);
+    // The room of a block of 512 frames, which eight blocks of 64 share: the plugin's events fill it early.
+    case.out_events = 40;
+    let Made {
+        mut node, plugin, ..
+    } = app.make::<f32>(&case);
+    let mut player = Player::new(&mut node);
+    let mut sounding = [0_usize; 128];
+    let mut play = |blocks: usize| {
+        for _ in 0..blocks {
+            player.play(&[]);
+            for (_, _, (what, key)) in player.notes_out() {
+                let notes = &mut sounding[usize::from(key)];
+                match what {
+                    "on" => *notes += 1,
+                    // The note-off of a note that itself found no room is for none.
+                    "off" => *notes = notes.saturating_sub(1),
+                    _ => {}
+                }
+            }
+        }
+        (sounding.iter().sum::<usize>(), player.rig.refused_events())
+    };
+    let (notes, refused) = play(16);
+    assert!(
+        notes > 0 && refused > 0,
+        "{notes} notes, {refused} events refused"
+    );
+    app.drop_controller(plugin);
+    assert_eq!(play(16).0, 0);
+}
+
+fn a_note_down_in_one_of_two_groups_is_down(app: &App, hosting: Hosting) {
+    let mut case = case(hosting, word::HALVE);
+    case.groups = GroupsSpanned::new(2).expect("a count of groups");
+    let Made { mut node, .. } = app.make::<f32>(&case);
+    let mut player = Player::new(&mut node);
+    let on = note_on(60, 0x8000);
+    player.play(&[
+        timed(0, note(on)),
+        timed(0, in_group_2(on)),
+        timed(1, in_group_2(note_off(60))),
+    ]);
+    assert_eq!(player.rest(2 * TAIL / BLOCK), None);
+    player.play(&[timed(0, note(note_off(60)))]);
+    assert!(player.rest(2 * TAIL / BLOCK).is_some());
+}

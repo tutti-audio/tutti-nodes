@@ -126,6 +126,16 @@ flush-denormals = { git = "https://github.com/tutti-audio/flush-denormals", rev 
 # The allocation gate of the per-block paths: a test binary installs `AllocDisabler`.
 assert_no_alloc = { version = "1.1.2", default-features = false }
 
+# The plugins the plugin node runs. Its default features are the app's choice: it turns them on by depending on
+# `tutti-plugin` itself.
+tutti-plugin = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "ebfd18fb9828ec02c1e86832b3f589e8d1e57740", version = "0.1.0", default-features = false, features = ["clap", "vst3"] }
+# The plugin the tests of the plugin node load; a dev-dependency only.
+tutti-shared-plugin = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "ebfd18fb9828ec02c1e86832b3f589e8d1e57740", version = "0.1.0" }
+libtest-mimic = { version = "0.8.1" }
+tempfile = { version = "3.10" }
+# A list of a fixed room, for the ports of a block.
+arrayvec = { version = "0.7.6", default-features = false }
+
 # The cell a new impulse response reaches the audio thread through.
 arc-lend = "0.2.4"
 # The `Error` derive of the error types.

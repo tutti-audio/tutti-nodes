@@ -1,0 +1,30 @@
+//! The plugin node over the test plugin of `tutti-plugin`, in each format and each hosting.
+//!
+//! A plugin is loaded on the main thread and makes audio on another, so this program has no harness: the main thread
+//! runs what the cases ask of it, and the cases run on threads of their own. It is also the server of the cases that
+//! need one.
+//!
+//! The library it loads is built first: `cargo build -p tutti-nodes-test-plugin`.
+
+#[cfg(not(target_family = "wasm"))]
+mod app;
+#[cfg(not(target_family = "wasm"))]
+mod cases;
+#[cfg(not(target_family = "wasm"))]
+mod table;
+
+#[cfg(not(target_family = "wasm"))]
+#[global_allocator]
+static ALLOCATOR: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
+
+#[cfg(not(target_family = "wasm"))]
+fn main() {
+    app::run(|app| {
+        let mut trials = table::trials(app);
+        trials.extend(cases::trials(app));
+        trials
+    });
+}
+
+#[cfg(target_family = "wasm")]
+fn main() {}

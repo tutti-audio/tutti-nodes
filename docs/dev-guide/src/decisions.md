@@ -693,3 +693,18 @@ This changes "the voice is mono and the instrument places it" of the entry "the 
 - **The range is of notes.** The dsp's line is as long as the eighth harmonic of the lowest note needs, so no harmonic
   moves a note of the range.
 
+## 2026-12-24: the plugin node
+
+- **`PluginNode` is one node for both hostings.** A plugin in the app's process and one in a server differ in how a block
+  is made and in nothing the graph sees, so the constructor is what differs: `PluginNode::in_server` takes the limit.
+- **The node of a server waits, up to a limit the app sets** (N122). The alternative was to play each block one block
+  late, which adds a block of latency to every plugin in a server and none in the app's process. R42 of the graph reference
+  has the exception.
+- **The node takes a plugin that is already activated**, and gives its processor back when the graph drops it. Loading,
+  activating and deactivating are main-thread work with errors of their own, and stay `tutti-plugin`'s calls.
+- **Only the parameters the app names get a control input** (`add_control`). A plugin may have thousands and a node at
+  most 64 ports of a kind. The others are set through the plugin's controller, and the node carries them.
+- **One control input for each, an offset** (N2), not one for automation and one for modulation. Where the format has
+  modulation the offset is sent as one.
+- **What the formats leave to the host stays with the app.** The node pauses nothing while a user holds a knob, and does
+  not reset a plugin when the song jumps.

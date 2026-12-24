@@ -6,12 +6,21 @@
 # path. The script lists every type with no entry, and fails; it fails too on what would hide a
 # node from it: two node types of one name, an impl a macro writes, and `Node` under another name.
 #
-# Optional arguments name another directory to search in place of `crates/`, and another table.
+# The table is `table.rs` of `tutti-nodes-contract`, and the `table.rs` of the tests of a crate that
+# runs its entries itself.
+#
+# Optional arguments name another directory to search in place of `crates/`, and other tables.
 set -u
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 searched=${1:-"$root/crates"}
-table=${2:-"$root/testing/tutti-nodes-contract/tests/table/table.rs"}
+tables=("${@:2}")
+if [ "${#tables[@]}" -eq 0 ]; then
+  tables=("$root/testing/tutti-nodes-contract/tests/table/table.rs")
+  while IFS= read -r file; do
+    tables+=("$file")
+  done < <(find "$root/crates" -path '*/tests/*' -name table.rs -exec grep -l -E '^[[:space:]]*node:' {} + | sort)
+fi
 
 # The code of every source file, without its comments, one file to a line, after the file's name.
 sources() {
@@ -36,7 +45,7 @@ if [ -z "$found" ]; then
   echo "no node found under $searched"
   exit 1
 fi
-entries=$(grep -o -E '^[[:space:]]*node:[[:space:]]*[A-Za-z0-9_:]+' "$table" | sed -E 's/.*[[:space:]]//; s/.*:://' | sort -u)
+entries=$(grep -h -o -E '^[[:space:]]*node:[[:space:]]*[A-Za-z0-9_:]+' "${tables[@]}" | sed -E 's/.*[[:space:]]//; s/.*:://' | sort -u)
 failed=0
 
 hidden=$(sources | grep -E '\bNode[[:space:]]+as[[:space:]]+[A-Z]' | cut -d: -f1)
@@ -67,5 +76,5 @@ while read -r file name; do
   esac
 done <<<"$found"
 
-echo "checked $checked nodes against $table"
+echo "checked $checked nodes against ${tables[*]}"
 [ "$failed" -eq 0 ]

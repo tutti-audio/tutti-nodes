@@ -1,0 +1,23 @@
+//! The transport as a plugin is told it.
+
+use tutti_plugin::Transport as PluginTransport;
+use tutti_timeline::{PlayState, Transport};
+use tutti_units::{Frame, FrameOffset, LoopRange};
+
+/// What `transport` reads at `frame`.
+pub(crate) fn transport_at(transport: &Transport, frame: Frame) -> PluginTransport {
+    let position = transport.position_at(frame);
+    let seconds = transport.tempo_map().seconds_at(position.beat);
+    let samples = (seconds.get() * transport.rate().get()).round();
+    PluginTransport {
+        playing: position.state != PlayState::Stopped,
+        recording: position.state == PlayState::Recording,
+        loop_range: transport
+            .loop_region()
+            .and_then(|region| LoopRange::new(region.start(), region.end())),
+        tempo: Some(position.tempo),
+        bar: Some(position.bar),
+        beat: Some(position.beat),
+        project_time: Some(FrameOffset::new(samples as i64)),
+    }
+}

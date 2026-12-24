@@ -5,7 +5,7 @@ use core::ops::{Deref, DerefMut};
 use core::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use tutti_buffers::Float;
-use tutti_graph_node::{Declaration, Io, Processor};
+use tutti_graph_node::{Declaration, EventOutput, EventWriter, Io, Processor};
 use tutti_param::{Param, ParamValue, Stepped};
 
 use crate::Setting;
@@ -145,6 +145,14 @@ struct Woken<P> {
 impl<F: Float, P: Processor<F>> Processor<F> for Woken<P> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         self.processor.process(io);
+    }
+
+    fn end(&mut self, io: &mut Io<'_, '_, F>) {
+        self.processor.end(io);
+    }
+
+    fn release(&mut self, port: EventOutput, events: &mut EventWriter<'_>) {
+        self.processor.release(port, events);
     }
 
     fn wakes(&mut self) -> bool {

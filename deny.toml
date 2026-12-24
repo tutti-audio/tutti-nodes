@@ -18,6 +18,8 @@ allow = [
     "Unicode-3.0",
     "Zlib",
     "BSD-1-Clause",
+    # libloading, which tutti-plugin opens a plugin's library with.
+    "ISC",
 ]
 confidence-threshold = 0.9
 # The tables of encoding_rs, which comes with tutti-midi-file, are the WHATWG Encoding Standard's, under BSD-3-Clause.
@@ -48,4 +50,9 @@ allow-git = [
     "https://github.com/tutti-audio/tutti-soundfont",
     # `tutti-vorbis`, for the `sf3` feature of `tutti-soundfont`.
     "https://github.com/tutti-audio/tutti-audio-formats",
+    "https://github.com/tutti-audio/tutti-plugin",
+    "https://github.com/tutti-audio/tutti-plugin-formats",
+    "https://github.com/tutti-audio/tutti-ipc",
+    "https://github.com/tutti-audio/tutti-vst3-sys",
+    "https://github.com/tutti-audio/tutti-ara-sys",
 ]

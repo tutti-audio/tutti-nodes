@@ -1,0 +1,390 @@
+//! [`PluginNode`]: what the app adds to the graph.
+
+use std::time::Duration;
+
+use arc_lend::Publisher;
+use thiserror::Error;
+use tutti_buffers::{ChannelMap, Float};
+use tutti_dsp_interpolation::Offset;
+use tutti_graph_node::{
+    AudioInput, Declaration, FixedRate, MAX_PORTS_PER_KIND, Node, PrepareContext, PrepareError,
+    Processor, RenderMode,
+};
+use tutti_nodes_control::{Control, Ports, Published};
+use tutti_param::Param;
+use tutti_plugin::param::ParamId;
+use tutti_plugin::{
+    Accepts, Activation, Format, Output, ProcessMode, PushErrorKind, Setup, in_process, server,
+};
+use tutti_rt_slot::{SlotReceiver, slot};
+use tutti_timeline::Transport;
+use tutti_ump::function_block::GroupsSpanned;
+use tutti_units::{Normalized, Semitones};
+
+use crate::block::PluginBlock;
+use crate::controls::{PluginControls, PluginReadings};
+use crate::events_in::EventsIn;
+use crate::events_out::EventsOut;
+use crate::hosted::Hosted;
+use crate::param::ParamControl;
+use crate::rest::Rest;
+
+/// A node that runs a CLAP or VST 3 plugin.
+///
+/// `P` is the plugin's processor: [`in_process::Processor`] for a plugin in your app
+/// ([`new`](Self::new)), or [`server::Processor`] for one in another process
+/// ([`in_server`](Self::in_server)). Both make the same node.
+///
+/// # Ports
+///
+/// - Audio: one port for each audio port that is on in the [`Setup`]'s layout, in the plugin's order.
+/// - After the audio inputs, one mono control input for each [`add_control`](Self::add_control).
+/// - Events: one port for each event port of the plugin.
+///
+/// # Details
+///
+/// - The plugin is told the position, tempo and loop of the transport at the start of each block.
+/// - The node has the latency the plugin gave when it was activated. When a plugin's latency changes it asks for a
+///   restart: activate it again and add a new node.
+/// - A block the plugin fails is silent, and counted in [`PluginReadings::blocks_lost`].
+/// - A plugin that has nothing to do is not called until there is something for it: sound, an event, a value or a notice.
+#[derive(Debug)]
+pub struct PluginNode<P> {
+    /// Taken by the first `prepare`.
+    processor: Option<SlotReceiver<P>>,
+    /// Read only for a plugin in a server.
+    limit: Duration,
+    format: Format,
+    accepts: Accepts,
+    activation: Activation,
+    setup: Setup,
+    transport: Publisher<Transport>,
+    notices: Publisher<tutti_units::Tail>,
+    readings: PluginReadings,
+    params: Vec<(ParamId, Param<Normalized>)>,
+    groups: GroupsSpanned,
+    bend_range: Semitones,
+}
+
+/// Why a parameter cannot have a control input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+#[non_exhaustive]
+pub enum AddControlError {
+    /// The plugin has no such parameter, or does not let a host automate or modulate it.
+    #[error("the plugin takes no automation of parameter {id:?}: {kind:?}")]
+    Refused {
+        /// The parameter.
+        id: ParamId,
+        /// What the plugin says of it.
+        kind: PushErrorKind,
+    },
+    /// The parameter has a control input already.
+    #[error("parameter {0:?} has a control input already")]
+    Twice(ParamId),
+    /// The node has as many audio inputs as a node can have: 64, those of the plugin included.
+    #[error("the node has no audio input left for parameter {0:?}")]
+    NoInputLeft(ParamId),
+}
+
+/// Why the graph's configuration is not the plugin's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+enum SetupError {
+    #[error("the plugin was activated for another sample rate than the graph's")]
+    Rate,
+    #[error("the graph's blocks are longer than the largest block the plugin was activated for")]
+    MaxBlock,
+    #[error("only one of the graph and the plugin is offline")]
+    Mode,
+    #[error("the plugin's processor is in a node that was prepared before")]
+    Taken,
+}
+
+impl<F: Float> PluginNode<in_process::Processor<F>> {
+    /// Creates a node for a plugin in your own process, and the controls you keep.
+    ///
+    /// `controller` is what activating the plugin gave with `processor`, and `setup` is what you activated it with.
+    ///
+    /// A plugin cannot make audio on the thread that loaded it, so render the graph on another one, also when you
+    /// export a song.
+    #[must_use]
+    pub fn new(
+        processor: in_process::Processor<F>,
+        controller: &in_process::Controller,
+        setup: &Setup,
+        transport: &Publisher<Transport>,
+    ) -> (Self, PluginControls<in_process::Processor<F>>) {
+        let accepts = processor.accepts().clone();
+        let format = controller.plugin_id().format();
+        let activation = controller.activation().clone();
+        Self::build(
+            processor,
+            accepts,
+            format,
+            activation,
+            setup,
+            transport,
+            Duration::ZERO,
+        )
+    }
+}
+
+impl<F: Float> PluginNode<server::Processor<F>> {
+    /// Creates a node for a plugin in a [`Server`](server::Server), and the controls you keep.
+    ///
+    /// The audio thread waits for the plugin's block, `limit` at most. A block that is not there by then is silent and
+    /// counted in [`PluginReadings::blocks_lost`], and so are the next ones until the plugin is done with it.
+    ///
+    /// While playing, choose a `limit` well below the length of a block: the rest of the graph needs time too. Several
+    /// servers one after another can each take their limit. To export a song, choose one that only a plugin that hangs
+    /// runs out, such as ten seconds.
+    #[must_use]
+    pub fn in_server(
+        processor: server::Processor<F>,
+        controller: &server::Controller,
+        setup: &Setup,
+        transport: &Publisher<Transport>,
+        limit: Duration,
+    ) -> (Self, PluginControls<server::Processor<F>>) {
+        let accepts = processor.accepts().clone();
+        let format = controller.plugin_id().format();
+        let activation = controller.activation().clone();
+        Self::build(
+            processor, accepts, format, activation, setup, transport, limit,
+        )
+    }
+}
+
+impl<P: Send> PluginNode<P> {
+    fn build(
+        processor: P,
+        accepts: Accepts,
+        format: Format,
+        activation: Activation,
+        setup: &Setup,
+        transport: &Publisher<Transport>,
+        limit: Duration,
+    ) -> (Self, PluginControls<P>) {
+        let (mut sender, receiver) = slot();
+        let sent = sender.send(processor);
+        debug_assert!(sent.is_ok(), "a new slot is empty");
+        let notices = Publisher::new(activation.tail());
+        let readings = PluginReadings::new();
+        let controls =
+            PluginControls::new(sender, notices.clone(), activation.tail(), readings.clone());
+        let node = Self {
+            processor: Some(receiver),
+            limit,
+            format,
+            accepts,
+            activation,
+            setup: setup.clone(),
+            transport: transport.clone(),
+            notices,
+            readings,
+            params: Vec::new(),
+            groups: GroupsSpanned::MIN,
+            bend_range: Semitones::new(48.0),
+        };
+        (node, controls)
+    }
+}
+
+impl<P> PluginNode<P> {
+    /// Gives a parameter of the plugin a value you write and a control input, and returns the input's port.
+    ///
+    /// The parameter is `value` plus the signal at the input, where 1 is the parameter's whole range. With nothing
+    /// connected it is `value`. The signal is read every 16 frames.
+    ///
+    /// From then on write `value` to change the parameter, and not `Controller::set`. Use the parameter's current value
+    /// to begin with: the plugin is given `value` in the first block. If your user moves the parameter in the plugin's
+    /// window, or the plugin loads a preset, the plugin's own value changes and `value` does not, so store the new one.
+    ///
+    /// A CLAP parameter that can be modulated gets the signal as modulation: its value, and what the plugin shows and
+    /// saves, stay `value`.
+    ///
+    /// # Errors
+    ///
+    /// The node is as it was. The plugin does not let the parameter be automated or modulated, the parameter has a
+    /// control input already, or the node has no input left.
+    pub fn add_control(
+        &mut self,
+        id: ParamId,
+        value: &Param<Normalized>,
+    ) -> Result<AudioInput, AddControlError> {
+        if self.params.iter().any(|&(added, _)| added == id) {
+            return Err(AddControlError::Twice(id));
+        }
+        let automation = self.accepts.check_automation(id);
+        if let Err(kind) = automation
+            && self.accepts.check_modulation(id).is_err()
+        {
+            return Err(AddControlError::Refused { id, kind });
+        }
+        if self.active_inputs().count() + self.params.len() >= MAX_PORTS_PER_KIND {
+            return Err(AddControlError::NoInputLeft(id));
+        }
+        self.params.push((id, value.clone()));
+        // The port `prepare` declares for it: the ports of a declaration are numbered as they are added.
+        let mut ports = Declaration::new();
+        for _ in 1..self.active_inputs().count() + self.params.len() {
+            ports.audio_input(ChannelMap::MONO);
+        }
+        Ok(ports.audio_input(ChannelMap::MONO))
+    }
+
+    /// Takes MIDI from the first `groups` groups of each event input. The default is the first group alone.
+    ///
+    /// A plugin has no groups: channel 1 of each is channel 1 of the plugin. Messages of other groups are counted in
+    /// [`PluginReadings::unsupported`]. Each group takes a few hundred KiB.
+    #[must_use]
+    pub fn with_groups(mut self, groups: GroupsSpanned) -> Self {
+        self.groups = groups;
+        self
+    }
+
+    /// Sets how far a full per-note pitch bend moves a note, until a message sets it. The default is 48 semitones.
+    #[must_use]
+    pub fn with_bend_range(mut self, range: Semitones) -> Self {
+        self.bend_range = range;
+        self
+    }
+
+    fn active_inputs(&self) -> impl Iterator<Item = ChannelMap> {
+        self.activation.layout().inputs().iter().flatten().copied()
+    }
+
+    fn check(&self, cx: &PrepareContext<'_>) -> Result<(), SetupError> {
+        let config = cx.config();
+        if config.sample_rate() != self.setup.rate {
+            return Err(SetupError::Rate);
+        }
+        if config.max_block().get() > self.setup.max_block.get() {
+            return Err(SetupError::MaxBlock);
+        }
+        if (config.mode() == RenderMode::Offline) != (self.setup.mode == ProcessMode::Offline) {
+            return Err(SetupError::Mode);
+        }
+        Ok(())
+    }
+}
+
+impl<F: Float, P: Hosted<F>> Node<F> for PluginNode<P> {
+    fn prepare(
+        &mut self,
+        cx: &mut PrepareContext<'_>,
+    ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
+        self.check(cx).map_err(PrepareError::failed)?;
+        let processor = self
+            .processor
+            .take()
+            .ok_or_else(|| PrepareError::failed(SetupError::Taken))?;
+
+        let mut ports = Ports::new();
+        let audio_inputs = self
+            .active_inputs()
+            .map(|map| ports.audio_input(map))
+            .collect::<Vec<_>>();
+        let params = self
+            .params
+            .iter()
+            .map(|(id, value)| {
+                let control = Control::declare(
+                    &mut ports,
+                    value.clone(),
+                    Offset::Linear,
+                    Normalized::MIN..=Normalized::MAX,
+                );
+                let modulatable = self.accepts.check_modulation(*id).is_ok();
+                ParamControl::new(*id, modulatable, control)
+            })
+            .collect();
+        let outputs = self.activation.layout().outputs().iter().flatten();
+        let audio_outputs = outputs
+            .map(|&map| ports.audio_output(map))
+            .collect::<Vec<_>>();
+
+        let events_in = EventsIn::new(&mut ports, &self.accepts, self.groups, self.bend_range);
+        let capacity = &self.setup.capacity;
+        let rate = |events: u32| FixedRate::new(events).unwrap_or(FixedRate::MAX);
+        let event_outputs = (0..self.activation.ports().event_outputs.len())
+            .map(|_| ports.event_output(rate(capacity.out_events.get())))
+            .collect::<Vec<_>>();
+        if !event_outputs.is_empty() {
+            ports.set_final_call(rate(capacity.notes.get()));
+        }
+        ports.set_latency(self.activation.latency());
+
+        let has_audio_input = !audio_inputs.is_empty();
+        let has_event_output = !event_outputs.is_empty();
+        let block = PluginBlock {
+            plugin: processor,
+            limit: self.limit,
+            audio_inputs: audio_inputs.into(),
+            audio_outputs: audio_outputs.into(),
+            params,
+            events_in,
+            events_out: EventsOut::new(event_outputs.into(), capacity),
+            output: Output::new(capacity),
+            transport: Published::new(&self.transport, cx),
+            notices: Published::new(&self.notices, cx),
+            steady_time: tutti_units::Frame::ZERO,
+            rest: Rest::new(
+                self.format,
+                has_audio_input,
+                has_event_output,
+                self.activation.tail(),
+            ),
+            readings: self.readings.clone(),
+            seen: crate::block::Seen::default(),
+        };
+        Ok(ports.finish(block))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tutti_buffers::MaxBlock;
+    use tutti_plugin::{Layout, ParamAccepts, ParamFlags, Ports as PluginPorts};
+    use tutti_units::{Latency, SampleRate, Tail};
+
+    use super::*;
+
+    #[test]
+    fn a_control_past_the_inputs_a_node_can_have_is_refused() {
+        let ports = PluginPorts::default();
+        let layout = Layout::default_for(&ports);
+        let setup = Setup::new(SampleRate::HZ_48000, MaxBlock::MAX, layout.clone());
+        let activation = Activation::new(
+            Latency::ZERO,
+            Tail::Finite(tutti_units::Samples::ZERO),
+            ports,
+            layout,
+        )
+        .expect("no ports");
+        let id = |raw: usize| ParamId::new(raw as u32);
+        let accepts = Accepts {
+            params: (0..=MAX_PORTS_PER_KIND)
+                .map(|raw| ParamAccepts::new(id(raw), ParamFlags::AUTOMATABLE))
+                .collect(),
+            ..Accepts::default()
+        };
+        let transport = Publisher::new(tutti_nodes_contract::song::Song::Stopped.transport());
+        let limit = Duration::ZERO;
+        let (mut node, _controls) = PluginNode::build(
+            (),
+            accepts,
+            Format::Clap,
+            activation,
+            &setup,
+            &transport,
+            limit,
+        );
+        let value = Param::new(Normalized::MIN);
+        for raw in 0..MAX_PORTS_PER_KIND {
+            node.add_control(id(raw), &value).expect("there is room");
+        }
+        let last = id(MAX_PORTS_PER_KIND);
+        let refused = node.add_control(last, &value);
+        assert_eq!(refused, Err(AddControlError::NoInputLeft(last)));
+    }
+}

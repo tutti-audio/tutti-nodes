@@ -1,0 +1,166 @@
+//! The node of this crate in the table of nodes (N111): the checks every node passes.
+//!
+//! The table of `tutti-nodes-contract` runs on libtest's threads and this node is made on the main one, so its entry
+//! is here. `docs/check-nodes.sh` reads the `node:` line.
+
+use libtest_mimic::Trial;
+use tutti_buffers::Float;
+use tutti_graph_node::RenderConfig;
+use tutti_nodes_contract::midi::{first_address, midi2_ump, note_off, note_on, timed};
+use tutti_nodes_contract::{
+    Instance, Shape, declaration_of, events_stay_within_the_declared_rate, f32_agrees_with_f64,
+    first_call_equals_silence_before, idle_is_honest, impulse_arrives_at_latency,
+    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
+    sound_between_silences, writes_every_output_sample,
+};
+
+use tutti_nodes_plugin::tutti_plugin::Format;
+
+use crate::app::{App, Hosting};
+use crate::cases::{case, trial, word};
+
+/// A node, the plugin's script and the latency it has with it.
+struct Entry {
+    name: &'static str,
+    word: u32,
+    latency: usize,
+}
+
+macro_rules! entry {
+    (node: $node:ident, name: $name:expr, word: $word:expr, latency: $latency:expr $(,)?) => {{
+        // The type is this crate's own.
+        #[allow(unused_imports)]
+        use tutti_nodes_plugin::$node as _;
+        Entry {
+            name: $name,
+            word: $word,
+            latency: $latency,
+        }
+    }};
+}
+
+pub(crate) fn trials(app: &App) -> Vec<Trial> {
+    let entries = [
+        entry! {
+            node: PluginNode,
+            name: "half",
+            word: word::HALVE,
+            latency: 0,
+        },
+        // The latency the test plugin reports, and delays by.
+        entry! {
+            node: PluginNode,
+            name: "delay",
+            word: word::DELAY,
+            latency: 137,
+        },
+    ];
+    let mut trials = Vec::new();
+    for hosting in Hosting::ALL {
+        for Entry {
+            name,
+            word,
+            latency,
+        } in &entries
+        {
+            let (word, latency) = (*word, *latency);
+            trials.push(trial(
+                app,
+                hosting,
+                &format!("{name}_f32"),
+                move |app, hosting| {
+                    checks::<f32>(app, hosting, word, latency);
+                },
+            ));
+            trials.push(trial(
+                app,
+                hosting,
+                &format!("{name}_f64"),
+                move |app, hosting| {
+                    checks::<f64>(app, hosting, word, latency);
+                },
+            ));
+            trials.push(trial(
+                app,
+                hosting,
+                &format!("{name}_widths"),
+                move |app, hosting| {
+                    widths(app, hosting, word);
+                },
+            ));
+        }
+        // Each block writes the test plugin's list of events.
+        trials.push(trial(app, hosting, "emit_rate", |app, hosting| {
+            let make = || instance_with_events(app, hosting);
+            let (config, shape) = (RenderConfig::default(), shape(app, hosting, word::EMIT));
+            events_stay_within_the_declared_rate(make, shape, config);
+            process_does_not_allocate(make, shape, config);
+        }));
+    }
+    trials
+}
+
+/// An instance whose plugin writes events in each block.
+fn instance_with_events(app: &App, hosting: Hosting) -> Instance<f32> {
+    let made = app.make::<f32>(&case(hosting, word::EMIT));
+    Instance::new(made.node).with_events(
+        0,
+        [timed(0, midi2_ump(first_address(), note_on(60, 0x8000)))],
+    )
+}
+
+/// An instance with a note at the start of the script and one past the frame a check starts at, which neither script of
+/// the plugin sounds.
+fn instance<F: Float>(app: &App, hosting: Hosting, word: u32) -> Instance<F> {
+    let made = app.make::<F>(&case(hosting, word));
+    let note = |message| midi2_ump(first_address(), message);
+    Instance::new(made.node)
+        .with_events(
+            0,
+            [0, 1100].into_iter().flat_map(|frame| {
+                [
+                    timed(frame, note(note_on(60, 0x8000))),
+                    timed(frame + 5, note(note_off(60))),
+                ]
+            }),
+        )
+        .with_quiet_event_outputs()
+}
+
+fn shape(app: &App, hosting: Hosting, word: u32) -> Shape {
+    let signals = app.make::<f32>(&case(hosting, word)).inputs;
+    Shape {
+        signals,
+        controls: 0,
+    }
+}
+
+fn checks<F: Float>(app: &App, hosting: Hosting, word: u32, latency: usize) {
+    let (config, shape) = (RenderConfig::default(), shape(app, hosting, word));
+    let make = || instance::<F>(app, hosting, word);
+    let declared = declaration_of(make(), config).latency().get().get();
+    assert_eq!(declared, latency, "the declared latency");
+    impulse_arrives_at_latency(make, shape, config);
+    writes_every_output_sample(make, shape, config);
+    non_finite_input_does_not_latch(make, shape, config);
+    output_does_not_depend_on_the_cut(make, shape, config);
+    first_call_equals_silence_before(make, shape, config, 1000);
+    process_does_not_allocate(make, shape, config);
+    // The silences are longer than the tail the test plugin reports, 8191 frames.
+    let script = sound_between_silences(config.max_block().get(), 20);
+    let idle = idle_is_honest(make, shape, config, &script);
+    // The test plugin says nothing in CLAP of when it is done.
+    assert_eq!(idle.skipped > 0, hosting.format == Format::Vst3, "{idle:?}");
+}
+
+fn widths(app: &App, hosting: Hosting, word: u32) {
+    let shape = shape(app, hosting, word);
+    f32_agrees_with_f64(
+        || instance::<f32>(app, hosting, word),
+        || instance::<f64>(app, hosting, word),
+        shape,
+        RenderConfig::default(),
+        // The noise, below 0.5, is rounded to `f32`; a half and a delay are exact.
+        f64::from(f32::EPSILON) / 4.0,
+    );
+}

@@ -1,11 +1,16 @@
 //! A processor finished on its ports wakes for a cell whose value has not been read since it was
 //! written.
 
+use tutti_buffers::ChannelMap;
 use tutti_dsp_interpolation::Offset;
-use tutti_graph_node::{Declaration, Io, Processor};
+use tutti_graph_node::testing::NodeRig;
+use tutti_graph_node::{
+    Alignment, Arrival, AudioOutput, Declaration, Io, Node, OutputFrame, PrepareContext,
+    PrepareError, Processor, RenderConfig,
+};
 use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
-use tutti_units::Hz;
+use tutti_units::{Frame, Hz, Samples};
 
 /// A processor that does nothing: the test reads the cells through clones of its controls, which
 /// share what was last read.
@@ -23,6 +28,33 @@ impl Processor<f64> for Restless {
 
     fn wakes(&mut self) -> bool {
         true
+    }
+}
+
+/// A processor that writes 1 in its final call, and 0 before it.
+struct Ending(AudioOutput);
+
+impl Processor<f64> for Ending {
+    fn process(&mut self, io: &mut Io<'_, '_, f64>) {
+        io.audio_output(self.0).plane_mut(0).fill(0.0);
+    }
+
+    fn end(&mut self, io: &mut Io<'_, '_, f64>) {
+        io.audio_output(self.0).plane_mut(0).fill(1.0);
+    }
+}
+
+/// A node with one output that a processor on `Ports` writes.
+struct EndingNode;
+
+impl Node<f64> for EndingNode {
+    fn prepare(
+        &mut self,
+        _cx: &mut PrepareContext<'_>,
+    ) -> Result<(Declaration, Box<dyn Processor<f64>>), PrepareError> {
+        let mut ports = Ports::new();
+        let output = ports.audio_output(ChannelMap::MONO);
+        Ok(ports.finish(Ending(output)))
     }
 }
 
@@ -68,4 +100,26 @@ fn a_processor_that_wakes_of_its_own_still_does_on_ports_with_no_write() {
     let _control = cutoff(&mut ports, &Param::new(Hz::new(1_000.0)));
     let (_, mut processor) = ports.finish::<f64>(Restless);
     assert!(processor.wakes());
+}
+
+#[test]
+fn a_processor_finished_on_its_ports_gets_its_final_call() {
+    let mut rig = NodeRig::prepare(&mut EndingNode, RenderConfig::default()).expect("prepared");
+    let [output] = rig
+        .declaration()
+        .audio_outputs()
+        .indices()
+        .expect("one output");
+    let frames = Samples::new(4);
+    let at = |frame| {
+        OutputFrame::new(
+            Frame::new(frame),
+            Alignment::new(Samples::ZERO),
+            Arrival::new(Samples::ZERO),
+        )
+    };
+    rig.run(frames, at(0)).expect("a block");
+    assert_eq!(rig.audio_output(output).plane(0)[..4], [0.0; 4]);
+    rig.end(frames, at(4)).expect("the final call");
+    assert_eq!(rig.audio_output(output).plane(0)[..4], [1.0; 4]);
 }

@@ -71,6 +71,9 @@ Every check runs through `NodeRig` and nothing else: the contract has no driver 
 honours an idle report, reads an output the node marked silent and did not write as zeros, and each call runs under
 `flush_denormals::with_no_denormals`, as the renderer does.
 
+A node whose event outputs are another program's, a plugin's, may give no event in a case: its `Instance` says so
+(`with_quiet_event_outputs`), and a check then panics when an output gives one, where it otherwise panics when one gives none.
+
 A node's `Instance` can carry a `tweak`, called with the block's index before each block, which writes the node's cells. The
 checks then also cover a cell that moves, in blocks where the control inputs are silent and where they are not;
 `output_does_not_depend_on_the_cut` does not call it, because a cell written between blocks moves the stream at a block, and
@@ -102,7 +105,8 @@ A test that only reads what a node declares, or why it refuses a config, prepare
 `tutti_graph_node::testing::prepare_alone`; a test that runs the node takes a `NodeRig`.
 
 Every node also has an entry in the table of nodes (`tests/table/table.rs`, N111): a new node adds one, stating its
-processing latency, or `docs/check-nodes.sh` fails. A sink's entry also names what reads it (`tests/table/sinks.rs`),
+processing latency, or `docs/check-nodes.sh` fails. The plugin node's entry is in its own crate (`tests/plugin/table.rs`),
+since a plugin is loaded on the main thread and libtest runs every test on another. A sink's entry also names what reads it (`tests/table/sinks.rs`),
 and runs the checks of its readings.
 
 A node driven by MIDI passes the same checks, with its events on the `Instance`. `event_while_skipped_is_heard` is its
@@ -113,6 +117,7 @@ node's outputs as streams.
 ## Commands
 
 ```bash
+cargo build -p tutti-nodes-test-plugin                    # the plugin the tests of tutti-nodes-plugin load
 cargo nextest run --workspace --all-features --locked     # nextest isolates each test
 cargo nextest run --workspace --all-features --locked --release
 cargo test --workspace --all-features --doc --locked      # nextest does not run doctests
@@ -129,6 +134,11 @@ LOOM_MAX_PREEMPTIONS=3 cargo --config 'build.rustflags=["--cfg=loom","-Dwarnings
 The test profile builds at `opt-level = 1` (`[profile.test]` in the workspace `Cargo.toml`): the tests that run a
 reverb or an oversampler over seconds of audio take several times longer unoptimized. Debug assertions and overflow
 checks stay on. Each test finishes within 5 s when it runs alone (`cargo nextest run -j 1` prints the time of each).
+
+`tutti-nodes-plugin` tests against the test plugin of `tutti-plugin`. Cargo builds no library of a git dependency by name, so
+`testing/tutti-nodes-test-plugin` builds it here; the test program fails, naming the command, when it was not built in the
+profile it runs in. The program is also the server its cases load plugins in, so it has no harness of its own but
+`libtest-mimic`, which nextest reads.
 
 Run the release build of the tests too: the allocation gate is on in release, because the workspace takes
 `assert_no_alloc` without its `disable_release` feature.

@@ -426,7 +426,8 @@ bound each node states for the contract's `f32_agrees_with_f64` over a stream wh
 (`tutti-nodes-gain`): `the_two_widths_play_the_same_mix`; `the_two_widths_play_the_same_crossfade`; `the_two_widths_play_the_same_fade`; (`tutti-nodes-delay`): `the_two_widths_play_the_same_stream`; `the_two_widths_play_the_same_swept_stream`; `the_two_widths_play_the_same_vibrato_stream`; `the_two_widths_play_the_same_phaser_stream`; (`tutti-nodes-modulator`): `the_two_widths_play_the_same_tremolo_stream`; `the_two_widths_play_the_same_auto_pan_stream`; `the_two_widths_play_the_same_ring_modulator_stream`; `the_two_widths_play_the_same_frequency_shifter_stream`.
 
 <a id="n111"></a>**N111.** Every node type under `crates/` shall have an entry in the table of nodes of
-`tutti-nodes-contract` (`tests/table/table.rs`), which builds it at settings typical of it and states its processing
+`tutti-nodes-contract` (`tests/table/table.rs`), or of its own crate where the crate runs the entry itself (the plugin
+node's, whose plugins are made on the main thread), which builds it at settings typical of it and states its processing
 latency in frames at 48 kHz, 0 included, as a figure with where it comes from. A musical delay (an echo, a reflection,
 the travel time of a distance) is not latency. An entry's path says whether an impulse is read through the node: where it
 is, the first response, or for a linear-phase or transform response its centre to within half a frame, is that many frames
@@ -2008,5 +2009,66 @@ and counts it once (`Losses::refused`).
 `a_lifter_written_to_a_running_vocoder_moves_it_as_the_dsps_setter_does`;
 `a_lifter_past_half_the_window_is_refused_and_counted`; `a_lifter_refused_before_the_node_is_prepared_is_counted`;
 `every_cell_of_the_vocoder_wakes_it`.
+
+## 1.23 The plugin node
+
+<a id="n120"></a>**N120.** `PluginNode` shall have the ports its plugin was activated with, in the plugin's order: one audio input or output for each
+active audio port, with its channels, and one event input or output for each note port. A control input for each parameter the app names comes
+after the audio inputs, in the order they were added. A parameter the plugin lacks, one it lets a host neither automate nor modulate, one with a
+control input already and one past the ports a node may have shall be refused with an error when it is added, and the node stays as it was.
+The node declares the plugin's latency.
+
+*Test* (`tutti-nodes-plugin`): `a_control_that_is_refused_is_an_error`;
+`a_control_past_the_inputs_a_node_can_have_is_refused`; `the_plugins_events_reach_the_graph`; the node's entry of
+the table (N111).
+
+<a id="n121"></a>**N121.** A parameter with a control input shall have the value of its cell with the offset of the input added, both in the
+parameter's whole range as 0 to 1, read on the grid (N15) and given to the plugin at the frame it changes. A CLAP parameter that takes
+modulation gets the offset as a modulation, which leaves the value the plugin shows and saves alone,
+and gets it again in each block, since a plugin may drop it with a state it loads; any other gets the sum as its value. A
+parameter without a control input is the app's to set through the plugin's controller, and the node carries what is set there.
+
+*Test* (`tutti-nodes-plugin`): `a_control_input_moves_its_parameter`; `a_plugin_at_rest_is_woken`.
+
+<a id="n122"></a>**N122.** The node of a plugin in a server shall wait for each block, and at most as long as the limit the app gave it. This
+is the exception R42 of the graph reference makes for a node whose sound another process makes: the audio thread waits for it nowhere else, and the wait has a bound.
+A block that is not there by then, one the plugin fails and one of a server that has ended shall be silence, and
+counted in `PluginReadings::blocks_lost`. A server that has ended is not waited for. After a block the plugin did not take or failed, the
+plugin is reset, and the notes it had sounding are ended on the wires.
+
+*Test* (`tutti-nodes-plugin`): `a_late_block_is_silent_and_counted`; `a_server_that_ended_is_silence`;
+`a_failed_block_is_silent_and_counted`; `a_limit_without_end_waits_for_the_block`;
+`the_notes_of_a_server_that_ended_are_ended`; `the_notes_of_a_plugin_that_was_dropped_are_ended`.
+
+<a id="n123"></a>**N123.** The node shall report idle only after a block with silence and no event on its inputs and exact zeros on its outputs, and
+where the plugin is done: a CLAP plugin says so with the status of the block; a VST 3 plugin, which says nothing, is done when its tail
+has passed and no note is down, and one without an audio input only while the song is stopped, since it may play by the
+transport, and never when it sends events, since it may have one to send later. An event the node has still to send keeps it from resting. The node shall wake for a value set on the controller or in a cell, for a transport published, and for a plugin
+that asks to be called.
+
+*Test* (`tutti-nodes-plugin`): `a_clap_plugin_rests_when_it_says_so`; `a_vst3_plugin_rests_after_its_tail`;
+`a_plugin_with_sound_or_a_lost_block_does_not_rest`;
+`a_vst3_plugin_that_makes_events_from_events_does_not_rest`; `a_plugin_at_rest_is_woken`; `a_new_tail_is_taken`.
+
+<a id="n124"></a>**N124.** The plugin's processor shall come back to the app when the graph has dropped the node, prepared or not
+(`PluginControls::take_back`), so that the app deactivates the plugin on the main thread. A second `prepare` shall be refused. So
+shall a sample rate, a render mode or a longer block than the plugin was activated for, and a refusal keeps the processor in the node.
+
+*Test* (`tutti-nodes-plugin`): `the_processor_comes_back_when_the_node_is_gone`; `another_configuration_is_refused`.
+
+<a id="n125"></a>**N125.** The node shall tell the plugin the transport as it is at the first frame of the block at the graph's output, and a steady time that
+never goes back: a block starts at the output frame, or where the block before it ended when that is later.
+
+*Test* (`tutti-nodes-plugin`): `the_plugin_is_told_the_transport`; `the_steady_time_never_goes_back`.
+
+<a id="n126"></a>**N126.** The packets of an event input shall reach the plugin as its format's events, each at its frame, a System Exclusive message
+when its last packet is there. What the plugin sends shall go out as MIDI 2.0 packets on the event output of its port, at its frame, within the
+declared rate, and each note it leaves on is ended on the wires (M74). A note-off that finds no room goes out with the next block that has it. A message the format has no event for is counted in `PluginReadings::unsupported`, and an event that finds no
+room in `input_lost` or `output_lost`.
+
+*Test* (`tutti-nodes-plugin`): `notes_reach_the_plugin_at_their_frames`; `sysex_reaches_the_plugin_whole`;
+`the_plugins_events_reach_the_graph`; `what_the_plugin_sounds_is_released`; `messages_without_an_event_are_counted`;
+`messages_of_other_groups_are_counted`; `a_note_down_in_one_of_two_groups_is_down`;
+`a_note_off_without_room_is_sent_later`.
 
 [R13 and R17 of the graph reference]: https://github.com/tutti-audio/tutti-graph/blob/main/docs/reference/src/requirements/nodes-wires.md

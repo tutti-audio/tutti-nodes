@@ -1,0 +1,27 @@
+//! A node that runs a CLAP or VST 3 plugin.
+#![doc = include_str!("../README.md")]
+#![forbid(unsafe_code)]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+// A browser runs no plugins: the crate is empty there.
+#![cfg(not(target_family = "wasm"))]
+
+mod block;
+mod controls;
+mod events_in;
+mod events_out;
+mod hosted;
+mod node;
+mod param;
+mod rest;
+mod song;
+
+pub use controls::{PluginControls, PluginReadings};
+pub use hosted::Hosted;
+pub use node::{AddControlError, PluginNode};
+
+/// The cell a node reads its transport from.
+pub use arc_lend::Publisher;
+/// Loads the plugins this crate's nodes run.
+pub use tutti_plugin;
+/// The playback state a node tells its plugin.
+pub use tutti_timeline;
