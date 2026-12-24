@@ -46,8 +46,8 @@ use tutti_nodes_oscillator::{
     WavetableOscillator,
 };
 use tutti_nodes_resonator::{
-    BowedString, Clarinet, Flute, FormantFilter, HighestPitch, LowestPitch, ModalResonator, Mode,
-    Modes, PickComb, PluckedString, Voice, Vowel, WaveguideString,
+    BowedString, Brass, Clarinet, DoubleReed, Flute, FormantFilter, HighestPitch, LowestPitch,
+    ModalResonator, Mode, Modes, PickComb, PluckedString, Voice, Vowel, WaveguideString,
 };
 #[cfg(feature = "fft")]
 use tutti_nodes_reverb::ConvolutionReverb;
@@ -486,6 +486,14 @@ fn resonators() {
             let lowest = LowestPitch::DEFAULT;
             let highest = HighestPitch::new(Hz::new(6_000.0)).expect("a pitch");
             plain(BowedString::<f32>::new(pitch, lowest, highest).0)
+        }),
+        case("brass instrument", &[Signal::Level(0.6)], move || {
+            let highest = HighestPitch::new(Hz::new(1_200.0)).expect("a pitch");
+            plain(Brass::<f32>::new(pitch, LowestPitch::DEFAULT, highest).0)
+        }),
+        case("double reed", &[Signal::Level(0.6)], move || {
+            let highest = HighestPitch::new(Hz::new(2_000.0)).expect("a pitch");
+            plain(DoubleReed::<f32>::new(pitch, LowestPitch::DEFAULT, highest).0)
         }),
         case("clarinet", &[Signal::Level(0.6)], move || {
             plain(Clarinet::<f32>::new(pitch).0)

@@ -14,3 +14,4 @@ mod formant;
 mod modal;
 mod string;
 mod support;
+mod wind;

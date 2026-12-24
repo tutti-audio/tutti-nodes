@@ -2,6 +2,7 @@
 
 use crate::modal::modes;
 use crate::support::bowed_wide;
+use crate::wind::{brass, reed};
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::{
@@ -11,10 +12,11 @@ use tutti_nodes_contract::{
     sound_between_silences, write_while_skipped_is_heard, writes_every_output_sample,
 };
 use tutti_nodes_resonator::{
-    BowedString, BowedStringControls, Clarinet, ClarinetControls, Flute, FluteControls,
-    FormantFilter, FormantFilterControls, JetRatio, ModalResonator, ModalResonatorControls,
-    PickComb, PickCombControls, PluckedString, PluckedStringControls, ReflectionPole, Voice, Vowel,
-    WaveguideString, WaveguideStringControls,
+    ApexRatio, BowedString, BowedStringControls, BrassControls, Clarinet, ClarinetControls,
+    DoubleReedControls, Flute, FluteControls, FormantFilter, FormantFilterControls, JetRatio,
+    LipDamping, ModalResonator, ModalResonatorControls, PickComb, PickCombControls, PluckedString,
+    PluckedStringControls, PressureRecovery, RadiationLoss, ReedAperture, ReflectionPole, Voice,
+    Vowel, WaveguideString, WaveguideStringControls,
 };
 use tutti_units::{Amplitude, Bipolar, Hz, Mix, Normalized, Seconds};
 
@@ -180,6 +182,30 @@ fn the_flute_passes_the_checks() {
     rests_within(BORE_SILENT, shape(4), || Instance::new(flute::<f64>().0));
 }
 
+#[test]
+fn the_brass_instrument_passes_the_checks() {
+    passes(
+        shape(4),
+        || Instance::new(brass::<f32>(466.0, 1_200.0).0),
+        || Instance::new(brass::<f64>(466.0, 1_200.0).0),
+    );
+    rests_within(BORE_SILENT, shape(4), || {
+        Instance::new(brass::<f64>(466.0, 1_200.0).0)
+    });
+}
+
+#[test]
+fn the_double_reed_passes_the_checks() {
+    passes(
+        shape(5),
+        || Instance::new(reed::<f32>(880.0).0),
+        || Instance::new(reed::<f64>(880.0).0),
+    );
+    rests_within(BORE_SILENT, shape(5), || {
+        Instance::new(reed::<f64>(880.0).0)
+    });
+}
+
 /// The silent blocks of the skip-write scripts, far past every ring here.
 const SILENT: usize = 320;
 
@@ -295,6 +321,58 @@ fn every_cell_of_the_flute_wakes_it() {
 }
 
 #[test]
+fn every_cell_of_the_brass_instrument_wakes_it() {
+    wakes_after(BORE_SILENT, shape(4), 0, || {
+        let (node, controls) = brass::<f64>(466.0, 1_200.0);
+        let BrassControls {
+            frequency,
+            lip,
+            damping,
+            reflection,
+        } = controls;
+        let writes = vec![
+            frequency_write("frequency", frequency, 349.5),
+            frequency_write("lip", lip, 857.0),
+            CellWrite::new("damping", move || {
+                damping.store(LipDamping::new(0.1).unwrap());
+            }),
+            CellWrite::new("reflection", move || {
+                reflection.store(ReflectionPole::new(-0.3).unwrap());
+            }),
+        ];
+        (Instance::new(node), writes)
+    });
+}
+
+#[test]
+fn every_cell_of_the_double_reed_wakes_it() {
+    wakes_after(BORE_SILENT, shape(5), 0, || {
+        let (node, controls) = reed::<f64>(880.0);
+        let DoubleReedControls {
+            frequency,
+            aperture,
+            recovery,
+            apex,
+            loss,
+        } = controls;
+        let writes = vec![
+            frequency_write("frequency", frequency, 600.0),
+            CellWrite::new("aperture", move || {
+                aperture.store(ReedAperture::new(0.2).unwrap());
+            }),
+            CellWrite::new("recovery", move || {
+                recovery.store(PressureRecovery::new(0.0).unwrap());
+            }),
+            CellWrite::new("apex", move || apex.store(ApexRatio::new(0.4).unwrap())),
+            CellWrite::new("loss", move || {
+                loss.store(RadiationLoss::new(0.05).unwrap())
+            }),
+        ];
+        (Instance::new(node), writes)
+    });
+}
+
+#[test]
 fn every_cell_of_the_pick_comb_and_the_strings_wakes_them() {
     wakes(shape(2), 0, || {
         let (node, controls) = pick::<f64>();
@@ -397,6 +475,18 @@ fn a_node_of_this_crate_first_called_late_takes_its_cells_at_once() {
     });
     takes_at_once(shape(4), || {
         let (node, controls) = flute::<f64>();
+        (Instance::new(node), move || {
+            controls.frequency.store(Hz::new(523.0));
+        })
+    });
+    takes_at_once(shape(4), || {
+        let (node, controls) = brass::<f64>(466.0, 1_200.0);
+        (Instance::new(node), move || {
+            controls.frequency.store(Hz::new(349.5));
+        })
+    });
+    takes_at_once(shape(5), || {
+        let (node, controls) = reed::<f64>(880.0);
         (Instance::new(node), move || {
             controls.frequency.store(Hz::new(523.0));
         })

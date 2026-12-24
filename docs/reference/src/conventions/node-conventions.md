@@ -1795,6 +1795,26 @@ the factor set on the node, and declare the dsp's latency (N12): none at a facto
 `a_violins_range_sounds_3500_hz_to_3_5_cents`; `a_pitch_above_a_bowed_strings_highest_sounds_the_highest`;
 `an_oversampled_bowed_string_is_idle_only_after_its_latency_too`.
 
+<a id="n114"></a>**N114.** `Brass` shall give the dsp's brass instrument driven by the mouth pressure on its first input, with controls for
+the frequency and the lips' resonance (both in octaves on their inputs), the lip damping and the bell's reflection pole. It
+shall take its pitch range when it is built as `BowedString` does (N109), clamp the frequency and the lips' resonance to it and
+to an eighth of the graph's rate, run the dsp's bore at the oversampling factor the dsp takes for that range, or at the factor
+set on the node, and declare the dsp's latency (N12). It shall report idle by N84, with the latency after the dsp's tail.
+
+*Test* (`tutti-nodes-resonator`): `a_brass_instrument_sounds_the_harmonic_its_lips_are_set_for_to_3_5_cents`;
+`the_brass_is_the_dsps_brass_at_its_controls`; `each_control_input_of_a_brass_instrument_adds_to_its_cell`;
+`a_brass_instrument_declares_the_dsps_latency`; `a_brass_instrument_rings_as_the_dsps_for_its_tail_and_latency_and_then_rests`;
+`the_brass_instrument_passes_the_checks`; `every_cell_of_the_brass_instrument_wakes_it`.
+
+<a id="n115"></a>**N115.** `DoubleReed` shall give the dsp's double reed driven by the mouth pressure on its first input, with controls for
+the frequency (in octaves on its input), the reed's aperture and pressure recovery, the bore's apex ratio and the radiation loss.
+It shall take its pitch range when it is built, and clamp its frequency to it and to an eighth of the graph's rate. It shall
+declare no latency and report idle by N84 with the dsp's tail.
+
+*Test* (`tutti-nodes-resonator`): `a_double_reed_sounds_its_pitch_to_3_5_cents`; `the_double_reed_is_the_dsps_at_its_controls`;
+`each_control_input_of_a_double_reed_adds_to_its_cell`; `a_double_reed_rings_as_the_dsps_for_its_tail_and_then_rests`;
+`the_double_reed_passes_the_checks`; `every_cell_of_the_double_reed_wakes_it`.
+
 <a id="n85"></a>**N85.** A synthesis node (`Fm`, `Additive`, `Vosim`, `Fof`, `Grains`) has controls and no signal input, and shall never report
 idle: it has no amplitude that rests it in every case, and a voice is shaped by an envelope through a `Vca`. It shall take its cells
 at its first call, wherever that falls on the grid, with no ramp, and its streams count from that call. Its cells shall be read on

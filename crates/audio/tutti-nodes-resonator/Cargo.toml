@@ -3,7 +3,7 @@ name = "tutti-nodes-resonator"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Resonator and string nodes for the tutti graph: modal and formant resonators, a pick comb, plucked, waveguide and bowed strings, a clarinet and a flute"
+description = "Resonator and string nodes for the tutti graph: modal and formant resonators, a pick comb, plucked, waveguide and bowed strings, a clarinet, a flute, a brass instrument and a double reed"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -33,7 +33,7 @@ tutti-param.workspace = true
 tutti-buffers.workspace = true
 # The modal bank and the formant filter; their mode types are in this crate's public API.
 tutti-dsp-synthesis.workspace = true
-# The strings, the pick comb, the clarinet and the flute; their option types are in this crate's public API.
+# The strings, the pick comb, the wind instruments; their option types are in this crate's public API.
 tutti-dsp-waveguide = { workspace = true, features = ["param"] }
 # `OversamplingFactor`, the override of a bowed string's factor, in this crate's public API.
 tutti-dsp-fir.workspace = true

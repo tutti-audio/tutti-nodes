@@ -12,6 +12,8 @@ Resonator and string nodes for the tutti graph: a signal drives each, and it rin
 | `BowedString<F>` | A waveguide string under a bow, built for the pitch range its constructor takes and oversampled as far as that asks; it declares that latency. | bow velocity, frequency, decay, bow position, pickup, force and capture control inputs, output |
 | `Clarinet<F>` | A reed and a cylindrical bore. | mouth pressure, frequency, closure and reflection control inputs, output |
 | `Flute<F>` | An air jet and an open bore. | mouth pressure, frequency, jet ratio, reflection and noise control inputs, output |
+| `Brass<F>` | A lip reed on a bore, built for a pitch range and oversampled as far as that asks; it declares that latency. | mouth pressure, frequency, lip, damping and reflection control inputs, output |
+| `DoubleReed<F>` | A double reed on a conical bore, built for a pitch range. | mouth pressure, frequency, aperture, recovery, apex and loss control inputs, output |
 
 The signal input is mono, but for `ModalResonator` and `FormantFilter`, which run every channel of their map.
 

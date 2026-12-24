@@ -71,8 +71,8 @@ use tutti_nodes_oscillator::{
     WavetableOscillator,
 };
 use tutti_nodes_resonator::{
-    BowedString, Clarinet, Flute, FormantFilter, HighestPitch, LowestPitch, ModalResonator, Mode,
-    Modes, PickComb, PluckedString, Voice, Vowel, WaveguideString,
+    BowedString, Brass, Clarinet, DoubleReed, Flute, FormantFilter, HighestPitch, LowestPitch,
+    ModalResonator, Mode, Modes, PickComb, PluckedString, Voice, Vowel, WaveguideString,
 };
 #[cfg(feature = "fft")]
 use tutti_nodes_reverb::{ConvolutionReverb, PitchShift, Shimmer};
@@ -799,7 +799,7 @@ fn oscillators() {
 fn resonators() {
     // The half-bands of an oversampled string: at a factor of 1 (up to 1 kHz) none, at a violin's
     // factor of 2 33 frames (half the 65 of the round trip, rounded up), at the factor of 4 of a
-    // range up to 6 kHz 36.
+    // range up to 6 kHz 36. A brass bore takes the same half-bands.
     row! {
         node: BowedString<F>,
         spec: centre("bowed string, a cello's range", 1, 0),
@@ -816,9 +816,28 @@ fn resonators() {
         make: bowed(6_000.0),
     }
     row! {
+        node: Brass<F>,
+        spec: no_impulse("brass instrument", 1, 0, "its input is a breath, which lips answer nonlinearly"),
+        make: brass(1_200.0),
+    }
+    row! {
+        node: Brass<F>,
+        spec: no_impulse("brass instrument, a range to 6 kHz", 1, 36, "its input is a breath, which lips answer nonlinearly"),
+        make: brass(6_000.0),
+    }
+    row! {
         node: Clarinet<F>,
         spec: no_impulse("clarinet", 1, 0, "its input is a breath, which a reed answers nonlinearly"),
         make: Clarinet::new(Hz::new(220.0)).0,
+    }
+    row! {
+        node: DoubleReed<F>,
+        spec: no_impulse("double reed", 1, 0, "its input is a breath, which a reed answers nonlinearly"),
+        make: DoubleReed::new(
+            Hz::new(440.0),
+            LowestPitch::DEFAULT,
+            HighestPitch::new(Hz::new(2_000.0)).expect("a pitch"),
+        ).0,
     }
     row! {
         node: Flute<F>,
@@ -853,6 +872,11 @@ fn resonators() {
         spec: no_impulse("waveguide string", 1, 0, "the wave reaches the pickup along the string, which is musical"),
         make: WaveguideString::new(Hz::new(220.0), Seconds::new(0.5)).0,
     }
+}
+
+fn brass<F: crate::row::Width>(highest: f64) -> Brass<F> {
+    let highest = HighestPitch::new(Hz::new(highest)).expect("a pitch");
+    Brass::new(Hz::new(116.5), LowestPitch::DEFAULT, highest).0
 }
 
 /// A bow that reads the string where it touches it, at 50 Hz, sticking at any speed: an impulse of
