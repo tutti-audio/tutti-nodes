@@ -225,6 +225,12 @@ impl<W: Send> core::fmt::Debug for Parked<W> {
     }
 }
 
+/// One cell for each of `count` readings. Allocates; call it on the control side.
+pub(crate) fn cells<Q: ReadingValue>(count: usize) -> (Box<[Writer<Q>]>, Box<[Readout<Q>]>) {
+    let (writers, readouts): (Vec<_>, Vec<_>) = (0..count).map(|_| cell()).unzip();
+    (writers.into(), readouts.into())
+}
+
 /// The request flag a [`Reset`] raises.
 const CLEAR: RequestFlag = RequestFlag::new(0).unwrap();
 

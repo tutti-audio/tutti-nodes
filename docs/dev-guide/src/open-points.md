@@ -146,13 +146,6 @@ a node; each is a change to the crate named.
 - **No source but the oscillator has `advance`.** The minBLEP oscillator, the wavetable oscillator, the noise and the chaos
   runners cannot move on by a count of frames without playing them. It would not change the sources, which report idle only at
   an amplitude of 0, where nothing moves.
-- **`TruePeakMeter` reads the largest peak of every channel together and since the reset only.** A peak for each channel, or a
-  peak of the last block alone, would need the meter to expose its per-channel history; the node has the one reading per channel.
-- **`stereo_reading` is a pure function of a stretch.** It keeps no state, so the node keeps a stretch of 16 frames of each channel
-  to make the reading independent of the block, and smooths the four readings with a `Follower` over stretches. The smoothed
-  correlation is the mean of the per-stretch correlations and not the correlation of the mean sums, which differ when the
-  levels move; an accumulating form (sums of `l*r`, `l*l` and `r*r` through the follower, the ratio read after) would give the
-  second and not need the stretch.
 - **The rotator's roll is a `Param<Azimuth>`.** The roll is a wrapped azimuth in degrees; `ArcDegrees` is a
   `ParamValue`, so a `Param<ArcDegrees>` would let the cell say it is an arc.
 - **`VbapGains` and the spread of `SpeakerLayout::mdap_gains` are not controls.** `SpreadAngle` is not a `ParamValue`, so the VBAP

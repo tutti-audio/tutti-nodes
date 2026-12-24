@@ -2,7 +2,7 @@
 
 use crate::support::{Played, frames};
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
-use tutti_buffers::ChannelMap;
+use tutti_buffers::{ChannelCount, ChannelMap};
 use tutti_nodes_meter::TruePeakMeter;
 
 const BLOCK: usize = 480;
@@ -41,6 +41,28 @@ fn the_largest_peak_of_any_channel_is_kept_through_silence() {
     played.play(frames(0.5), BLOCK, &right_half, &[], |_| {});
     let kept = readings.peak.get().value().unwrap().get();
     assert!((kept + 6.02).abs() <= 0.1, "{kept} dB TP");
+}
+
+/// Each channel reads its own true peak: a full-scale sine at a quarter of the sample rate, whose
+/// samples fall 45 degrees from its peaks, reads 0 dB TP, the same at half the amplitude -6.02 dB
+/// TP and a silent channel `-inf`; `peak` is the largest.
+#[test]
+fn each_channel_reads_the_true_peak_of_its_own_full_scale_sine() {
+    let (mut node, controls, readings) =
+        TruePeakMeter::<f64>::new(ChannelMap::Discrete(ChannelCount::clamped(3)));
+    let mut played = Played::new(&mut node);
+    let levels = |channel: usize, frame: u64| [1.0, 0.5, 0.0][channel] * quarter_tone(0, frame);
+    played.play(frames(0.1), BLOCK, &levels, &[], |_| {});
+    let read = |c| readings.channel(c).unwrap().value().unwrap().get();
+    assert_eq!(readings.channels(), 3);
+    assert!(read(0).abs() <= 0.1, "{}", read(0));
+    assert!((read(1) + 6.02).abs() <= 0.1, "{}", read(1));
+    assert_eq!(read(2), f64::NEG_INFINITY);
+    assert_eq!(readings.channel(3), None);
+    assert_eq!(readings.peak.get().value().unwrap().get(), read(0));
+    controls.reset.request();
+    played.play(frames(0.1), BLOCK, &|_, _| 0.0, &[], |_| {});
+    assert_eq!([read(0), read(1)], [f64::NEG_INFINITY; 2]);
 }
 
 /// A reset clears the hold: a quieter signal after it reads its own peak, and silence reads `-inf`.

@@ -920,13 +920,12 @@ weights from the sound system of the `ChannelMap` it is built over and refuse a 
 
 <a id="n39"></a>**N39.** A meter's reading shall leave the audio thread in a `tutti_rt_seqlock` cell that a `Readout` reads, whole: the
 exact quantity and the output frame it is current at are copied as one pair, so that a reader never sees a quantity with another
-reading's frame, and neither is rounded or cut to fit a word. The frame is `Io::output_frame()` plus the block's frames, the frame at the end of the block, less the frames of a
-partial stretch the reading has not taken in. The node writes each cell once per block (the readings of N41 once per second of
+reading's frame, and neither is rounded or cut to fit a word. The frame is `Io::output_frame()` plus the block's frames, the frame at the end of the block. The node writes each cell once per block (the readings of N41 once per second of
 output frames) with no allocation, no lock and no log. The writers of the cells are lent to the processor when the node is prepared, and come back when it drops; a node whose
 processor is alive refuses to prepare.
 
 *Test* (`tutti-nodes-meter`): `the_reading_is_stamped_with_the_output_frame_at_the_end_of_the_block`;
-`the_stamp_leaves_out_the_frames_of_an_incomplete_stretch`;
+`the_stereo_reading_is_stamped_with_the_end_of_its_block`;
 `a_level_is_read_to_the_last_digit_not_to_a_hundredth_of_a_decibel`; `a_balance_is_read_to_the_last_digit_not_to_a_32000th`;
 `a_frame_past_48_bits_is_stamped_whole`; `a_meter_prepared_again_writes_the_readings_it_wrote_before`;
 `a_reading_comes_out_bit_for_bit`; `nothing_measured_keeps_its_frame`; `a_reader_never_pairs_a_quantity_with_another_frame`;
@@ -949,11 +948,12 @@ cheaper reading (the momentary and short-term loudness) is written every block.
 *Test* (`tutti-nodes-meter`): `the_slow_readings_are_refreshed_once_per_second`;
 `the_slow_readings_are_first_written_by_the_block_that_reaches_a_second`.
 
-<a id="n42"></a>**N42.** A measurement that runs from the start of the signal (the true peak's hold, the integrated loudness and the
+<a id="n42"></a>**N42.** A measurement that runs from the start of the signal (the true peaks, of the true-peak meter and of the loudness meter, the integrated loudness and the
 loudness range) shall be started again by a `Reset` the app raises from any thread and the node takes once per block; the block that
 takes it measures from nothing and a reading of nothing yet is `None`.
 
-*Test* (`tutti-nodes-meter`): `a_reset_starts_the_measurement_again`; `a_reset_clears_the_hold`.
+*Test* (`tutti-nodes-meter`): `a_reset_starts_the_measurement_again`; `a_reset_clears_the_hold`;
+`the_loudness_meter_reads_the_true_peak_of_each_channel`; `each_channel_reads_the_true_peak_of_its_own_full_scale_sine`.
 
 <a id="n43"></a>**N43.** The figures of the meters shall be those the standards give, through the node: a full-scale sine reads 0 dBFS
 on the peak meter (a quarter-rate sine of samples 0, 1, 0, -1) and -3.01 dBFS on the RMS meter; the peak meter's default fall is 20 dB in 1.7 s
@@ -962,24 +962,30 @@ in one channel reads -3.01 LKFS (BS.1770-5 Annex 1) and a stereo sine at -23.0 d
 integrated within 0.1 LU (EBU Tech 3341); a part 30 dB under the rest is under the relative gate and leaves the integrated loudness
 where it was (BS.1770-5 eq. 6); two tones 10 LU apart have a loudness range of 10 LU within 1 LU (EBU Tech 3342 V4, table 1, case 1); a full-scale tone at a quarter of the
 sample rate with its samples 45 degrees from its peaks reads 0 dB TP where the samples read -3.01 dBFS (BS.1770-5 Annex 2,
-Attachment 1); a surround channel weighs 1.41 and the LFE nothing (Table 4).
+Attachment 1); a surround channel weighs 1.41 and the LFE nothing (Table 4). The true-peak meter and the loudness meter read
+the true peak of each channel on its own, the LFE's too. The stereo meter's correlation and balance of identical channels are
+exactly 1 and 0, and of inverted channels exactly -1 and 0.
 
 *Test* (`tutti-nodes-meter`): `a_full_scale_sine_peaks_at_0_dbfs`; `a_full_scale_sine_reads_minus_3_01_dbfs_on_an_rms_meter`;
 `the_peak_falls_20_db_in_1_7_seconds`; `the_rms_reaches_99_percent_of_the_power_in_300_ms`;
 `a_full_scale_997_hz_sine_in_one_channel_reads_minus_3_01_lkfs`; `a_stereo_sine_at_minus_23_dbfs_reads_minus_23_lufs`;
 `a_part_30_db_under_the_rest_is_gated_out_of_the_integrated_loudness`; `two_tones_10_lu_apart_have_a_range_of_10_lu`;
-`a_tone_with_samples_45_degrees_from_its_peaks_reads_0_db_tp_not_minus_3`; `the_channels_of_a_5_1_map_weigh_as_the_table_says`.
+`a_tone_with_samples_45_degrees_from_its_peaks_reads_0_db_tp_not_minus_3`; `the_channels_of_a_5_1_map_weigh_as_the_table_says`;
+`each_channel_reads_the_true_peak_of_its_own_full_scale_sine`; `the_loudness_meter_reads_the_true_peak_of_each_channel`;
+`a_sine_and_its_inverse_correlate_at_exactly_one_and_minus_one`.
 
 <a id="n44"></a>**N44.** A reading shall not depend on where the blocks were cut: an RMS level, the stereo readings and the momentary
-loudness at a frame are the same bits at every block length. A reading of two channels that the dsp takes over a stretch of frames
-shall be taken over stretches anchored to frame 0 of the graph's outputs, a stretch that a block ends inside being kept for the
-next block. A peak reading is the highest level the follower had within the block, so it is the block's.
+loudness at a frame are the same bits at every block length. The stereo meter shall smooth the five mean products of the two
+channels a frame at a time and read the correlation and the balance from the smoothed sums, so that each part of the signal
+weighs by its level and not by the number of frames. A peak reading is the highest level the follower had within the block, so
+it is the block's.
 
 A meter has no output, so the contract reads its readings (the checks of a sink): every meter gives the same readings at the
 same frames at every cut, a peak reading compared as the largest over the blocks between two frames that both cuts end a block on.
 
 *Test* (`tutti-nodes-meter`): `the_level_meters_pass_the_checks`; `the_loudness_meter_passes_the_checks`;
-`the_true_peak_meter_passes_the_checks`; `the_stereo_meter_passes_the_checks`; `a_zero_time_follows_the_signal_at_once`.
+`the_true_peak_meter_passes_the_checks`; `the_stereo_meter_passes_the_checks`; `a_zero_time_follows_the_signal_at_once`;
+`the_correlation_weighs_each_part_by_its_level`; `silence_after_a_signal_keeps_its_correlation_and_lowers_its_levels`.
 
 ## 1.13 Sources
 

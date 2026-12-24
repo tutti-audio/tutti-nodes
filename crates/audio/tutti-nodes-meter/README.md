@@ -6,9 +6,9 @@ any thread, every reading stamped with the output frame it is current at.
 | Node | What it reads | Ports, in order | Readings |
 |---|---|---|---|
 | `LevelMeter<F>` | The peak (instant attack, 20 dB in 1.7 s fall) or the RMS (300 ms rise, as a VU meter) of every channel, in dB relative to full scale. | signal, time control input | one `Reading<Db>` for each channel |
-| `LoudnessMeter<F>` | ITU-R BS.1770-5 loudness over the speakers of a sound system: momentary, short-term, gated integrated, loudness range. | signal | `momentary`, `short_term`, `integrated`, `range` (LUFS or LU) |
-| `TruePeakMeter<F>` | The true peak of BS.1770-5 Annex 2 (4 times oversampled), kept until reset, in dB TP. | signal | `peak` |
-| `StereoMeter<F>` | The correlation, balance, mid level and side level of two channels. | signal, time control input | `correlation`, `balance` (`Reading<Bipolar>`), `mid`, `side` (`Reading<Db>`) |
+| `LoudnessMeter<F>` | ITU-R BS.1770-5 loudness over the speakers of a sound system: momentary, short-term, gated integrated, loudness range. | signal | `momentary`, `short_term`, `integrated`, `range` (LUFS or LU), and the true peak of each channel (dB TP) |
+| `TruePeakMeter<F>` | The true peak of BS.1770-5 Annex 2 (4 times oversampled), kept until reset, in dB TP. | signal | the true peak of each channel and `peak`, the largest of them |
+| `StereoMeter<F>` | The correlation, balance, mid level and side level of two channels, read from their smoothed mean products. | signal, time control input | `correlation`, `balance` (`Reading<Bipolar>`), `mid`, `side` (`Reading<Db>`) |
 
 A meter has no output because the graph runs a node with no outputs every block and one source reaches any number of sinks, so a
 meter is wired beside the path it measures. It never reports idle: the stamp of each block is how a reader tells a quiet signal

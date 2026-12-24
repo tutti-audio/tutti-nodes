@@ -1,8 +1,8 @@
 //! The true-peak meter of ITU-R BS.1770.
 
-use crate::reading::{Parked, Reading, Readout, Reset, Writer, cell};
+use crate::reading::{Parked, Reading, Readout, Reset, Writer, cell, cells};
 use core::marker::PhantomData;
-use tutti_buffers::{ChannelMap, Float};
+use tutti_buffers::{ChannelIndex, ChannelMap, Float};
 use tutti_dsp_dynamics::TruePeakMeter as Dsp;
 use tutti_graph_node::{AudioInput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
 use tutti_rt_slot::SlotReceiver;
@@ -15,12 +15,35 @@ pub struct TruePeakControls {
     pub reset: Reset,
 }
 
-/// The reading a [`TruePeakMeter`] writes; clones read the same cell.
+/// The readings a [`TruePeakMeter`] writes; clones read the same cells.
 #[derive(Clone, Debug)]
 pub struct TruePeakReadings {
     /// The largest true peak of any channel since the start or the last reset, in dB TP; silence
     /// is `-inf`.
     pub peak: Readout<Db>,
+    channels: Box<[Readout<Db>]>,
+}
+
+impl TruePeakReadings {
+    /// The largest true peak of channel `channel` since the start or the last reset, in dB TP;
+    /// silence is `-inf`. `None` for a channel the meter lacks.
+    #[must_use]
+    pub fn channel(&self, channel: usize) -> Option<Reading<Db>> {
+        self.channels.get(channel).map(Readout::get)
+    }
+
+    /// The channels that are read.
+    #[must_use]
+    pub fn channels(&self) -> usize {
+        self.channels.len()
+    }
+}
+
+/// The writers of a true-peak meter.
+#[derive(Debug)]
+struct TruePeakWriters {
+    peak: Writer<Db>,
+    channels: Box<[Writer<Db>]>,
 }
 
 /// A true-peak meter: the largest magnitude of the signal oversampled four times by the 48-tap
@@ -39,8 +62,8 @@ pub struct TruePeakReadings {
 ///
 /// # Readings
 ///
-/// One [`Readout`], written every block: the kept peak in dB TP, stamped with the output frame at the
-/// end of the block. A NaN in the signal does not count as a peak, and an infinity holds the
+/// A [`Readout`] for each channel and one for the largest of them, each written every block: the
+/// kept peak in dB TP, stamped with the output frame at the end of the block. A NaN in the signal does not count as a peak, and an infinity holds the
 /// largest peak an `f64` has until the reset. The filter's coefficients are the standard's for
 /// 48 kHz; the dsp meter reads any rate with them, within the standard's allowance at 48 kHz and
 /// above.
@@ -68,23 +91,27 @@ pub struct TruePeakReadings {
 pub struct TruePeakMeter<F> {
     map: ChannelMap,
     reset: Reset,
-    writer: Parked<Writer<Db>>,
+    writers: Parked<TruePeakWriters>,
     float: PhantomData<fn() -> F>,
 }
 
 impl<F: Float> TruePeakMeter<F> {
-    /// A meter over `map`, the request that clears it and the reading it writes.
+    /// A meter over `map`, the request that clears it and the readings it writes. Allocates.
     #[must_use]
     pub fn new(map: ChannelMap) -> (Self, TruePeakControls, TruePeakReadings) {
         let controls = TruePeakControls {
             reset: Reset::new(),
         };
-        let (writer, peak) = cell();
-        let readings = TruePeakReadings { peak };
+        let (peak_writer, peak) = cell();
+        let (channel_writers, channels) = cells(map.channels().count());
+        let readings = TruePeakReadings { peak, channels };
         let node = Self {
             map,
             reset: controls.reset.clone(),
-            writer: Parked::new(writer),
+            writers: Parked::new(TruePeakWriters {
+                peak: peak_writer,
+                channels: channel_writers,
+            }),
             float: PhantomData,
         };
         (node, controls, readings)
@@ -102,7 +129,7 @@ impl<F: Float> Node<F> for TruePeakMeter<F> {
             signal,
             meter: Dsp::new(self.map.channels()),
             reset: self.reset.clone(),
-            peak: self.writer.lend()?,
+            writers: self.writers.lend()?,
         };
         Ok((ports, Box::new(processor)))
     }
@@ -112,12 +139,12 @@ struct TruePeakProcessor<F: Float> {
     signal: AudioInput,
     meter: Dsp<F>,
     reset: Reset,
-    peak: SlotReceiver<Writer<Db>>,
+    writers: SlotReceiver<TruePeakWriters>,
 }
 
 impl<F: Float> Processor<F> for TruePeakProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
-        let Some(peak) = self.peak.receive(|_| {}, |_, _| {}) else {
+        let Some(writers) = self.writers.receive(|_| {}, |_, _| {}) else {
             return;
         };
         let end = Frame::new(
@@ -132,6 +159,10 @@ impl<F: Float> Processor<F> for TruePeakProcessor<F> {
         // The signal has the width the meter was built for, so the call only refuses a block it
         // cannot measure, which leaves the peak where it was.
         let _ = self.meter.process(&inputs.get(self.signal));
-        peak.set(Reading::new(end, Some(self.meter.peak())));
+        writers.peak.set(Reading::new(end, Some(self.meter.peak())));
+        for (channel, writer) in writers.channels.iter_mut().enumerate() {
+            let peak = ChannelIndex::new(channel).and_then(|c| self.meter.channel_peak(c));
+            writer.set(Reading::new(end, peak));
+        }
     }
 }

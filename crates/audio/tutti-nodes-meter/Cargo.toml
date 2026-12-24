@@ -35,7 +35,7 @@ tutti-buffers.workspace = true
 tutti-dsp-dynamics.workspace = true
 # `OnePoleState`, the level a follower smooths.
 tutti-dsp-section.workspace = true
-# `stereo_reading`: the correlation, balance, mid and side of a stretch of two channels.
+# `StereoSums`: the mean products the correlation, balance, mid and side are read from.
 tutti-dsp-analysis.workspace = true
 # `SeqLockWriter` and `SeqLockReader`: where a reading and its frame leave the audio thread whole.
 tutti-rt-seqlock.workspace = true

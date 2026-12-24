@@ -78,6 +78,13 @@ fn loudness<F: Float>(map: ChannelMap) -> Sink<F> {
         for (slot, readout) in four.into_iter().enumerate() {
             out.push(reading(slot, readout.get(), Combine::Latest));
         }
+        for c in 0..readings.channels() {
+            out.push(reading(
+                4 + c,
+                readings.true_peak(c).unwrap(),
+                Combine::Latest,
+            ));
+        }
     })
 }
 
@@ -85,6 +92,13 @@ fn true_peak<F: Float>(map: ChannelMap) -> Sink<F> {
     let (node, _, readings) = TruePeakMeter::<F>::new(map);
     Sink::new(tutti_nodes_contract::Instance::new(node), move |out| {
         out.push(reading(0, readings.peak.get(), Combine::Latest));
+        for c in 0..readings.channels() {
+            out.push(reading(
+                1 + c,
+                readings.channel(c).unwrap(),
+                Combine::Latest,
+            ));
+        }
     })
 }
 

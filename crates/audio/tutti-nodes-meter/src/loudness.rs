@@ -1,10 +1,11 @@
 //! The loudness meter of ITU-R BS.1770.
 
-use crate::reading::{Parked, Reading, Readout, Reset, Writer, cell};
+use crate::reading::{Parked, Reading, Readout, Reset, Writer, cell, cells};
 use core::marker::PhantomData;
-use tutti_buffers::{ChannelMap, Float};
+use tutti_buffers::{ChannelIndex, ChannelMap, Float};
 use tutti_dsp_dynamics::{
-    ChannelWeightError, ChannelWeights, LoudnessMeter as Dsp, channel_weights,
+    ChannelWeightError, ChannelWeights, LoudnessMeter as Dsp, TruePeakMeter as TruePeakDsp,
+    channel_weights,
 };
 use tutti_graph_node::{AudioInput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
 use tutti_rt_slot::SlotReceiver;
@@ -13,8 +14,8 @@ use tutti_units::{Db, Frame, Seconds};
 /// What an app writes to move a [`LoudnessMeter`]: the request that starts the measurement again.
 #[derive(Clone, Debug)]
 pub struct LoudnessControls {
-    /// Clears the integrated loudness and the loudness range, and the windows of the momentary
-    /// and short-term loudness; the next block measures from nothing.
+    /// Clears the integrated loudness and the loudness range, the windows of the momentary and
+    /// short-term loudness and the true peaks; the next block measures from nothing.
     pub reset: Reset,
 }
 
@@ -34,10 +35,28 @@ pub struct LoudnessReadings {
     /// The loudness range of everything since the start or the last reset (EBU Tech 3342).
     /// Refreshed once per second of output frames.
     pub range: Readout<Db>,
+    true_peaks: Box<[Readout<Db>]>,
+}
+
+impl LoudnessReadings {
+    /// The largest true peak of channel `channel` since the start or the last reset, in dB TP
+    /// (BS.1770-5 Annex 2, the "maximum true peak level" of EBU Tech 3341); silence is `-inf`.
+    /// Every channel of the map has one, the LFE too, which has no weight in the loudness.
+    /// `None` for a channel the meter lacks.
+    #[must_use]
+    pub fn true_peak(&self, channel: usize) -> Option<Reading<Db>> {
+        self.true_peaks.get(channel).map(Readout::get)
+    }
+
+    /// The channels that have a true peak.
+    #[must_use]
+    pub fn channels(&self) -> usize {
+        self.true_peaks.len()
+    }
 }
 
 /// A loudness meter of a signal: the measurement of ITU-R BS.1770-5 over `tutti-dsp-dynamics`'
-/// `LoudnessMeter`, with no output.
+/// `LoudnessMeter` and the true peak of each channel of its `TruePeakMeter`, with no output.
 ///
 /// # Ports
 ///
@@ -53,8 +72,10 @@ pub struct LoudnessReadings {
 ///
 /// # Readings
 ///
-/// [`LoudnessReadings`] holds four [`Readout`]s. The momentary and short-term loudness are written
-/// every block. The integrated loudness and the loudness range are each a pass over a histogram of
+/// [`LoudnessReadings`] holds four [`Readout`]s of loudness and one of the true peak of each
+/// channel ([`true_peak`](LoudnessReadings::true_peak)). The momentary and short-term loudness and
+/// the true peaks are written every block; the true peaks are of the unweighted signal, oversampled
+/// as [`TruePeakMeter`](crate::TruePeakMeter) does it. The integrated loudness and the loudness range are each a pass over a histogram of
 /// 1000 bins, so they are written once per second of output frames, by the block that reaches a new
 /// second, and by the block that takes a reset; before the first of those they are
 /// [`Reading::none`](crate::Reading::none). The histograms are a fixed size, so the pass and the meter's memory do not
@@ -106,11 +127,13 @@ impl<F: Float> LoudnessMeter<F> {
         let (short_term_writer, short_term) = cell();
         let (integrated_writer, integrated) = cell();
         let (range_writer, range) = cell();
+        let (peak_writers, true_peaks) = cells(map.channels().count());
         let readings = LoudnessReadings {
             momentary,
             short_term,
             integrated,
             range,
+            true_peaks,
         };
         let node = Self {
             map,
@@ -121,6 +144,7 @@ impl<F: Float> LoudnessMeter<F> {
                 short_term: short_term_writer,
                 integrated: integrated_writer,
                 range: range_writer,
+                true_peaks: peak_writers,
             }),
             float: PhantomData,
         };
@@ -140,6 +164,7 @@ impl<F: Float> Node<F> for LoudnessMeter<F> {
         let processor = LoudnessProcessor {
             signal,
             meter,
+            peaks: TruePeakDsp::new(self.map.channels()),
             reset: self.reset.clone(),
             second: Seconds::new(1.0).to_samples(rate).get().max(1) as u64,
             writers: self.writers.lend()?,
@@ -151,19 +176,21 @@ impl<F: Float> Node<F> for LoudnessMeter<F> {
 struct LoudnessProcessor<F: Float> {
     signal: AudioInput,
     meter: Dsp<F>,
+    peaks: TruePeakDsp<F>,
     reset: Reset,
     /// The frames in a second.
     second: u64,
     writers: SlotReceiver<LoudnessWriters>,
 }
 
-/// The writers of the four readings.
+/// The writers of the readings.
 #[derive(Debug)]
 struct LoudnessWriters {
     momentary: Writer<Db>,
     short_term: Writer<Db>,
     integrated: Writer<Db>,
     range: Writer<Db>,
+    true_peaks: Box<[Writer<Db>]>,
 }
 
 impl<F: Float> Processor<F> for LoudnessProcessor<F> {
@@ -179,11 +206,18 @@ impl<F: Float> Processor<F> for LoudnessProcessor<F> {
         let reset = self.reset.take();
         if reset {
             self.meter.reset();
+            self.peaks.reset();
         }
         let (inputs, _) = io.audio();
         // The signal has the width the meter was built for, so the call only refuses a block it
         // cannot measure, which leaves the windows where they were.
-        let _ = self.meter.process(&inputs.get(self.signal));
+        let signal = inputs.get(self.signal);
+        let _ = self.meter.process(&signal);
+        let _ = self.peaks.process(&signal);
+        for (channel, writer) in writers.true_peaks.iter_mut().enumerate() {
+            let peak = ChannelIndex::new(channel).and_then(|c| self.peaks.channel_peak(c));
+            writer.set(Reading::new(end, peak));
+        }
         writers
             .momentary
             .set(Reading::new(end, self.meter.momentary()));

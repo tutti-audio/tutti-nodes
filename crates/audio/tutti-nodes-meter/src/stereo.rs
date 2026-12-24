@@ -3,19 +3,18 @@
 use crate::reading::{Parked, Reading, Readout, Writer, cell};
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
-use tutti_dsp_analysis::stereo_reading;
+use tutti_dsp_analysis::StereoSums;
 use tutti_dsp_dynamics::Follower;
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_section::OnePoleState;
 use tutti_graph_node::{AudioInput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::{Control, DesignedValues, Ports};
+use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_param::Param;
 use tutti_rt_slot::SlotReceiver;
-use tutti_units::{Amplitude, Ballistics, Bipolar, Db, Frame, SampleRate, Seconds};
+use tutti_units::{Ballistics, Bipolar, Db, Frame, SampleRate, Seconds};
 
-/// The frames a reading is taken over: a stretch of two channels is read in one pass, and the
-/// readings are smoothed at this step.
-const STRETCH: usize = 16;
+/// The frames the smoothing time is read on, counted from frame 0 of the graph's outputs.
+const GRID: usize = 16;
 
 /// The time constant of a [`StereoMeter`] at first: 300 ms, as the RMS meter's.
 pub const STEREO_TIME: Seconds = crate::RMS_TIME;
@@ -46,9 +45,11 @@ pub struct StereoReadings {
     pub side: Readout<Db>,
 }
 
-/// A stereo meter: the correlation, balance, mid level and side level of two channels, read over
-/// stretches of 16 frames by `tutti-dsp-analysis`'s `stereo_reading` and smoothed by a one-pole
-/// follower. It has no output.
+/// A stereo meter: the correlation, balance, mid level and side level of two channels. A one-pole
+/// follower smooths each of the five mean products of `tutti-dsp-analysis`'s [`StereoSums`] (of
+/// `l l`, `r r`, `l r`, and of the squares of the mid and of the side), and the readings are read
+/// from the smoothed sums, so the correlation and the balance are those of the recent signal
+/// weighted by its level. It has no output.
 ///
 /// # Ports
 ///
@@ -61,16 +62,17 @@ pub struct StereoReadings {
 ///
 /// # Readings
 ///
-/// [`StereoReadings`] holds four [`Readout`]s, written every block. A stretch of 16 frames is read when
-/// it is complete, counted from frame 0 of the graph's outputs, so the readings do not depend on
-/// where the blocks were cut; the frames of an incomplete stretch are not in the reading, and the
-/// stamp is the output frame the reading covers, up to 15 frames before the end of the block. A
-/// silent stretch reads as uncorrelated and centred with no mid and no side. A stretch with a NaN
-/// or an infinity reads the same.
+/// [`StereoReadings`] holds four [`Readout`]s, written every block with the readings at its last
+/// frame and stamped with the output frame at its end. Before any sound the meter reads
+/// uncorrelated and centred, with no mid and no side; the silence after a signal lowers every sum
+/// alike, so the levels fall while the correlation and the balance stay those of the signal. A frame
+/// with a NaN or an infinity is left out of all five sums.
 ///
 /// # Controls
 ///
-/// The time is read at the frame each stretch completes, and the follower retargeted when it moved.
+/// The time is read at every frame that is a multiple of 16 (counted from frame 0 of the graph's
+/// outputs), and the follower retargeted when it moved, so the readings at a frame do not depend on
+/// where the blocks were cut.
 ///
 /// # Latency and idle
 ///
@@ -141,27 +143,23 @@ impl<F: Float> Node<F> for StereoMeter<F> {
             Seconds::ZERO..=crate::MAX_TIME,
         );
         let rate = config.sample_rate();
-        // A stretch is one step of the follower, so its time constants count stretches.
-        let step_rate = SampleRate::new(rate.get() / STRETCH as f64).unwrap_or(rate);
         let processor = StereoProcessor {
             signal,
             designed: DesignedValues::new([time.value()]),
-            follower: follower(time.value(), step_rate),
+            follower: follower(time.value(), rate),
             time,
-            step_rate,
-            states: [OnePoleState::ZERO; 4],
-            left: [F::ZERO; STRETCH],
-            right: [F::ZERO; STRETCH],
-            pending: 0,
+            rate,
+            states: [OnePoleState::ZERO; 5],
+            float: PhantomData,
             writers: self.writers.lend()?,
         };
         Ok(ports.finish(processor))
     }
 }
 
-fn follower(time: f64, step_rate: SampleRate) -> Follower<f64> {
+fn follower(time: f64, rate: SampleRate) -> Follower<f64> {
     let time = Seconds::new(time);
-    Follower::new(Ballistics::clamped(time, time), step_rate)
+    Follower::new(Ballistics::clamped(time, time), rate)
 }
 
 struct StereoProcessor<F: Float> {
@@ -169,13 +167,10 @@ struct StereoProcessor<F: Float> {
     time: Control<Seconds>,
     designed: DesignedValues<1>,
     follower: Follower<f64>,
-    step_rate: SampleRate,
-    /// The smoothed correlation, balance, mid and side.
-    states: [OnePoleState<f64>; 4],
-    /// The frames of the stretch in progress, `pending` of them.
-    left: [F; STRETCH],
-    right: [F; STRETCH],
-    pending: usize,
+    rate: SampleRate,
+    /// The smoothed sums, in the order of [`StereoSums`]'s fields.
+    states: [OnePoleState<f64>; 5],
+    float: PhantomData<fn() -> F>,
     writers: SlotReceiver<StereoWriters>,
 }
 
@@ -193,51 +188,50 @@ impl<F: Float> Processor<F> for StereoProcessor<F> {
         let Some(writers) = self.writers.receive(|_| {}, |_, _| {}) else {
             return;
         };
-        let frames = io.block_frames().get();
-        let first = io.output_frame().get();
+        let frames = io.block_frames();
+        let first = io.output_frame();
+        let end = Frame::new(first.get().saturating_add(frames.get() as u64));
         let (inputs, _) = io.audio();
         let signal = inputs.get(self.signal);
         let (left, right) = (signal.plane(0), signal.plane(1));
-        for frame in 0..frames {
-            self.left[self.pending] = left[frame];
-            self.right[self.pending] = right[frame];
-            self.pending += 1;
-            if self.pending == STRETCH {
-                self.pending = 0;
-                let time = self.time.value_at(&inputs, frame);
+        for cell in Grid::new(GRID).cells(first, frames) {
+            if cell.on_grid {
+                let time = self.time.value_at(&inputs, cell.range.start);
                 if self.designed.update([time]) {
-                    self.follower = follower(time, self.step_rate);
+                    self.follower = follower(time, self.rate);
                 }
-                // Both stretches are `STRETCH` long, so the read never refuses; it reads as neutral
-                // when the stretch is silent or not finite.
-                if let Ok(reading) = stereo_reading(&self.left, &self.right) {
-                    let targets = [
-                        reading.correlation.get(),
-                        reading.balance.get(),
-                        reading.mid.get(),
-                        reading.side.get(),
-                    ];
-                    for (state, target) in self.states.iter_mut().zip(targets) {
-                        self.follower.step(state, target);
-                    }
+            }
+            for frame in cell.range {
+                // Both stretches are one frame long, so the sums are never refused.
+                let Ok(sums) = StereoSums::new(&left[frame..=frame], &right[frame..=frame]) else {
+                    continue;
+                };
+                let targets = [sums.left, sums.right, sums.cross, sums.mid, sums.side];
+                for (state, target) in self.states.iter_mut().zip(targets) {
+                    self.follower.step(state, target);
                 }
             }
         }
-        let covered = Frame::new((first + frames as u64).saturating_sub(self.pending as u64));
-        let level =
-            |state: &OnePoleState<f64>| Some(Db::from_amplitude(Amplitude::clamped(state.get())));
-        let bipolar = |state: &OnePoleState<f64>| Some(Bipolar::clamped(state.get()));
+        let [left, right, cross, mid, side] = self.states.map(|state| state.get());
+        let reading = StereoSums {
+            left,
+            right,
+            cross,
+            mid,
+            side,
+        }
+        .reading();
         writers
             .correlation
-            .set(Reading::new(covered, bipolar(&self.states[0])));
+            .set(Reading::new(end, Some(reading.correlation)));
         writers
             .balance
-            .set(Reading::new(covered, bipolar(&self.states[1])));
+            .set(Reading::new(end, Some(reading.balance)));
         writers
             .mid
-            .set(Reading::new(covered, level(&self.states[2])));
+            .set(Reading::new(end, Some(Db::from_amplitude(reading.mid))));
         writers
             .side
-            .set(Reading::new(covered, level(&self.states[3])));
+            .set(Reading::new(end, Some(Db::from_amplitude(reading.side))));
     }
 }

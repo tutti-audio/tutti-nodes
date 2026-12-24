@@ -1,6 +1,6 @@
 //! The peak and RMS level meter.
 
-use crate::reading::{Parked, Reading, Readout, Writer, cell};
+use crate::reading::{Parked, Reading, Readout, Writer, cells};
 use core::marker::PhantomData;
 use core::ops::Range;
 use tutti_buffers::{ChannelMap, Float, Planes};
@@ -143,14 +143,12 @@ impl<F: Float> LevelMeter<F> {
                 Level::Rms => RMS_TIME,
             }),
         };
-        let (writers, readouts): (Vec<_>, Vec<_>) =
-            (0..map.channels().count()).map(|_| cell()).unzip();
-        let readouts: Box<[_]> = readouts.into();
+        let (writers, readouts) = cells(map.channels().count());
         let node = Self {
             map,
             level,
             time: controls.time.clone(),
-            writers: Parked::new(writers.into()),
+            writers: Parked::new(writers),
             float: PhantomData,
         };
         let readings = LevelReadings { channels: readouts };

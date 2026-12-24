@@ -2,6 +2,7 @@
 //! the windows, the gates, the once-a-second readings, the channel weights and the reset.
 
 use crate::support::{Played, frames, sine, sine_in};
+use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
 use tutti_buffers::{ChannelMap, SoundSystem};
 use tutti_nodes_meter::{LoudnessMeter, LoudnessReadings, Reading};
 
@@ -139,6 +140,33 @@ fn the_channels_of_a_5_1_map_weigh_as_the_table_says() {
     assert!((loudness(&[0]) + 3.01).abs() <= 0.02);
     assert!((loudness(&[4]) + 1.52).abs() <= 0.02);
     assert_eq!(loudness(&[3]), f64::NEG_INFINITY);
+}
+
+/// The loudness meter reads the true peak of each channel of the unweighted signal: full-scale
+/// sines at a quarter of the sample rate, their samples 45 degrees from the peaks, in FL and in the
+/// LFE (which weighs nothing in the loudness) read 0 dB TP, FR at half amplitude -6.02 dB TP, and a
+/// reset clears them.
+#[test]
+fn the_loudness_meter_reads_the_true_peak_of_each_channel() {
+    // FL FR FC LFE SL SR
+    let map = ChannelMap::from(SoundSystem::Surround51);
+    let (mut node, controls, readings) = LoudnessMeter::<f64>::new(map).unwrap();
+    let mut played = Played::new(&mut node);
+    let tone = |channel: usize, frame: u64| {
+        let level = [1.0, 0.5, 0.0, 1.0, 0.0, 0.0][channel];
+        level * (FRAC_PI_2 * frame as f64 + FRAC_PI_4).sin()
+    };
+    played.play(frames(0.1), BLOCK, &tone, &[], |_| {});
+    let read = |c| readings.true_peak(c).unwrap().value().unwrap().get();
+    assert_eq!(readings.channels(), 6);
+    assert!(read(0).abs() <= 0.1, "{}", read(0));
+    assert!((read(1) + 6.02).abs() <= 0.1, "{}", read(1));
+    assert_eq!(read(2), f64::NEG_INFINITY);
+    assert!(read(3).abs() <= 0.1, "{}", read(3));
+    assert_eq!(readings.true_peak(6), None);
+    controls.reset.request();
+    played.play(frames(0.1), BLOCK, &|_, _| 0.0, &[], |_| {});
+    assert_eq!([read(0), read(3)], [f64::NEG_INFINITY; 2]);
 }
 
 /// A map with no speakers to weigh by is refused when the meter is built.
