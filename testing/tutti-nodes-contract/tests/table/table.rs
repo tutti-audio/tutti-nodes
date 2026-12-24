@@ -95,7 +95,7 @@ use tutti_nodes_synthesis::{
     OperatorFrequency, OperatorSpec, Partial, Partials, PulseCount, Vosim,
 };
 use tutti_nodes_tap::{AudioTap, EventTap};
-use tutti_ump::Ump;
+use tutti_ump::{Group, Ump, sysex7};
 #[cfg(feature = "fft")]
 use tutti_units::Semitones;
 use tutti_units::{
@@ -1141,7 +1141,8 @@ fn instruments() {
             let rules = VoiceConfig::poly(NonZeroUsize::new(8).expect("8"));
             Instrument::new(rules, MelodicPatch, SynthVoice::new().0).0
         },
-        with: |i: tutti_nodes_contract::Instance<F>| i.with_events(0, phrase()),
+        with: |i: tutti_nodes_contract::Instance<F>| i.with_events(0, instrument_phrase()),
+        release: Release::Nothing("its event output carries replies and no note"),
     }
     row! {
         node: Instrument<SoundFontVoice, SoundFontPatch>,
@@ -1150,8 +1151,25 @@ fn instruments() {
             let rules = VoiceConfig::poly(NonZeroUsize::new(8).expect("8"));
             soundfont_instrument(rules, soundfont()).0
         },
-        with: |i: tutti_nodes_contract::Instance<F>| i.with_events(0, phrase()),
+        with: |i: tutti_nodes_contract::Instance<F>| i.with_events(0, instrument_phrase()),
+        release: Release::Nothing("its event output carries replies and no note"),
     }
+}
+
+/// [`phrase`] with a Bulk Tuning Dump Request to all devices every 700 frames, so that an
+/// instrument's event output gives replies in the frames a check plays.
+fn instrument_phrase() -> Vec<Timed<Ump>> {
+    let request = sysex7::Message::try_from(&[0xF0, 0x7E, 0x7F, 0x08, 0x00, 0x00, 0xF7][..])
+        .expect("a System Exclusive message");
+    let mut events = phrase();
+    events.extend((0..24).flat_map(|k| {
+        request
+            .packets(Group::MIN)
+            .map(move |packet| timed(k * 700 + 9, packet))
+            .collect::<Vec<_>>()
+    }));
+    events.sort_by_key(|event| event.offset);
+    events
 }
 
 /// The testing crate's sound bank, one preset on one sample, looped.

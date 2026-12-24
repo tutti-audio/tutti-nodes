@@ -1,7 +1,7 @@
 //! The checks of `tutti-nodes-contract`, with events.
 
 use crate::support::{
-    BLOCK, Level, One, SHAPE, control, instrument, off, on, real_time, rules, streams,
+    BLOCK, Level, One, SHAPE, control, instrument, off, on, real_time, rules, streams, sysex,
 };
 use tutti_buffers::Float;
 use tutti_events::Timed;
@@ -15,6 +15,9 @@ use tutti_nodes_contract::{
 use tutti_nodes_instrument::{Instrument, MelodicPatch, SynthVoice};
 use tutti_ump::Ump;
 use tutti_ump::midi1::system::RealTime;
+
+/// A Bulk Tuning Dump Request of program 0 to all devices.
+const REQUEST: [u8; 7] = [0xF0, 0x7E, 0x7F, 0x08, 0x00, 0x00, 0xF7];
 
 /// Notes, levels and system messages every 700 frames, past the frames any check reads.
 fn phrase() -> Vec<Timed<Ump>> {
@@ -34,6 +37,8 @@ fn phrase() -> Vec<Timed<Ump>> {
             ]
         })
         .collect();
+    // Dump requests, so the event output gives replies within the frames every check reads.
+    events.extend((0..30).flat_map(|k| sysex(k * 700 + 9, &REQUEST)));
     events.sort_by_key(|event| event.offset);
     events
 }
@@ -103,16 +108,18 @@ fn the_widths_of_an_instrument_agree() {
 fn an_instrument_sleeps_exactly_while_no_voice_sounds() {
     let script = vec![Step::new(BLOCK, Source::Silence, Source::Silence); 30];
     let make = || {
-        Instance::<f64>::new(instrument(4)).with_events(
-            0,
-            [
-                control(3, 7, 90),
-                on(700, 60),
-                off(750, 60),
-                on(1_300, 62),
-                off(1_400, 62),
-            ],
-        )
+        Instance::<f64>::new(instrument(4))
+            .with_events(
+                0,
+                [
+                    control(3, 7, 90),
+                    on(700, 60),
+                    off(750, 60),
+                    on(1_300, 62),
+                    off(1_400, 62),
+                ],
+            )
+            .with_quiet_event_outputs()
     };
     let summary = idle_is_honest(make, SHAPE, RenderConfig::default(), &script);
     // Blocks 1 to 9 (the control change is in block 0). The first note starts in block 10 and
@@ -128,7 +135,9 @@ fn an_instrument_with_a_voice_not_yet_heard_stays_awake() {
     let script = vec![Step::new(BLOCK, Source::Silence, Source::Silence); 8];
     let make = || {
         let node = Instrument::new(rules(4), One, Level::delayed(200)).0;
-        Instance::<f64>::new(node).with_events(0, [on(3, 60)])
+        Instance::<f64>::new(node)
+            .with_events(0, [on(3, 60)])
+            .with_quiet_event_outputs()
     };
     let summary = idle_is_honest(make, SHAPE, RenderConfig::default(), &script);
     assert_eq!(summary.skipped, 0, "{summary:?}");
@@ -140,7 +149,7 @@ fn an_instrument_with_a_voice_not_yet_heard_stays_awake() {
 fn an_event_wakes_a_sleeping_instrument() {
     let script = SkipWrite::new(110);
     event_while_skipped_is_heard(
-        || Instance::<f64>::new(instrument(4)),
+        || Instance::<f64>::new(instrument(4)).with_quiet_event_outputs(),
         0,
         on(0, 60).value,
         SHAPE,

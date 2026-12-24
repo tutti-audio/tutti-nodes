@@ -19,7 +19,9 @@ mod voice;
 
 pub use channel::VoiceChannel;
 pub use effects::EffectSettings;
-pub use instrument::{CUT_FADE, GAIN_RAMP, Instrument, InstrumentControls, MAX_LEVEL};
+pub use instrument::{
+    CUT_FADE, GAIN_RAMP, Instrument, InstrumentControls, MAX_LEVEL, REPLIES_PER_BLOCK,
+};
 pub use modulation::{Modulation, SoundControllers};
 pub use strip::ChannelStrip;
 pub use synth::{DAMP_TIME, LFO_RATE, MelodicPatch, SynthControls, SynthVoice};

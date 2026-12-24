@@ -344,7 +344,9 @@ fn phrase() -> Vec<Timed<Ump>> {
 #[test]
 fn a_voice_that_reads_its_channel_allocates_nothing() {
     fn make<F: Float>() -> Instance<F> {
-        Instance::new(probe(1, controllers)).with_events(0, phrase())
+        Instance::new(probe(1, controllers))
+            .with_events(0, phrase())
+            .with_quiet_event_outputs()
     }
     let config = RenderConfig::default();
     process_does_not_allocate(make::<f32>, SHAPE, config);

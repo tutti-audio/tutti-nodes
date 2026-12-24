@@ -10,6 +10,7 @@ mod destinations;
 mod effects;
 mod host;
 mod keys;
+mod replies;
 mod sound;
 mod support;
 mod synth;

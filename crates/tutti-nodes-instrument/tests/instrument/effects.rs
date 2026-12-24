@@ -175,7 +175,9 @@ fn an_instrument_with_an_effect_setting_sleeps_at_it_until_a_reset() {
             4 * BLOCK as u64,
             &[0xF0, 0x7E, 0x7F, 0x09, 0x03, 0xF7],
         ));
-        Instance::<f64>::new(instrument(4)).with_events(0, events)
+        Instance::<f64>::new(instrument(4))
+            .with_events(0, events)
+            .with_quiet_event_outputs()
     };
     let summary = idle_is_honest(make, SHAPE, RenderConfig::default(), &script);
     // Block 0 gives the time and reports: blocks 1 to 3. Block 4 returns it: blocks 5 to 7.

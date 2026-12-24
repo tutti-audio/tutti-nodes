@@ -223,6 +223,9 @@ pub(crate) enum Release {
     /// A Stop to the receivers told to play, as [`stops_what_it_started`] has it, for the node
     /// this builds.
     Stop(fn() -> Box<dyn Node<f32>>),
+    /// Nothing: the node sends no note and starts no receiver, for the reason given, so it asks
+    /// for no final call.
+    Nothing(&'static str),
 }
 
 /// Holds an entry's release against the node's declaration and runs it.
@@ -236,6 +239,11 @@ fn release(spec: &Spec, release: Option<Release>, events: bool, asks: bool) {
         Some(Release::Stop(make)) => {
             assert!(asks, "{}: the node asks for no final call", spec.label);
             stops_what_it_started(make, 2);
+        }
+        Some(Release::Nothing(reason)) => {
+            assert!(events, "{}: the node has no event output", spec.label);
+            assert!(!asks, "{}: the node asks for a final call", spec.label);
+            println!("{}: releases nothing: {reason}", spec.label);
         }
         None => assert!(
             !events,

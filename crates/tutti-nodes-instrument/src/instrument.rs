@@ -1,5 +1,6 @@
 //! The instrument node.
 
+use arrayvec::ArrayVec;
 use core::fmt;
 use core::marker::PhantomData;
 use core::ops::Range;
@@ -7,15 +8,17 @@ use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_general_midi::master;
 use tutti_graph_node::{
-    AudioOutput, Declaration, EventInput, Io, Node, PrepareContext, PrepareError, Processor,
+    AudioOutput, Declaration, EventInput, EventOutput, FixedRate, Io, Node, PrepareContext,
+    PrepareError, Processor, RelativeRate,
 };
 use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
+use tutti_rt_metrics::SharedCounter;
 use tutti_ump::midi1::MidiChannel;
-use tutti_ump::{Group, Ump};
-use tutti_units::{Amplitude, Samples, Seconds};
+use tutti_ump::{Form, Group, Ump, sysex7};
+use tutti_units::{Amplitude, Losses, Samples, Seconds};
 use tutti_voice_allocation::{
-    ControllerState, FrameClock, Input, InputReader, Patch, VoiceConfig, VoiceTable,
+    Addressed, ControllerState, FrameClock, Input, InputReader, Patch, VoiceConfig, VoiceTable,
 };
 
 use crate::channel::VoiceChannel;
@@ -37,6 +40,14 @@ pub const CUT_FADE: Samples = Samples::new(256);
 /// a larger one reads as this, so the output of an `f32` graph stays finite.
 pub const MAX_LEVEL: f64 = 1.0e6;
 
+/// The most replies to Universal System Exclusive messages an [`Instrument`] sends in any span
+/// of the graph's largest block.
+pub const REPLIES_PER_BLOCK: usize = 4;
+
+/// The SysEx7 packets of the longest reply, a Bulk Tuning Dump with a bank: 407 bytes, six a
+/// packet.
+const REPLY_PACKETS: u32 = 68;
+
 const CHANNELS: usize = 16;
 
 /// The planes of the outputs: left and right of the main output, the reverb send and the chorus
@@ -52,6 +63,9 @@ pub struct InstrumentControls {
     /// The gain over the whole output, a linear gain. A control input moves it in decibels, at
     /// every frame.
     pub level: Param<Amplitude>,
+    /// The replies not sent, as past [`REPLIES_PER_BLOCK`] (`refused`), from when the node was
+    /// made.
+    pub unsent_replies: SharedCounter<Losses>,
 }
 
 /// A polyphonic instrument: notes in, stereo out, with the stereo sends of a reverb and a chorus
@@ -75,7 +89,8 @@ pub struct InstrumentControls {
 /// 7. audio output 4: mono, the chorus's Mod Rate, an offset in octaves;
 /// 8. audio output 5: mono, the chorus's Mod Depth, an offset in seconds;
 /// 9. audio output 6: mono, the chorus's Feedback, an offset added to the feedback;
-/// 10. audio output 7: mono, the chorus's send to the reverb, a linear gain.
+/// 10. audio output 7: mono, the chorus's send to the reverb, a linear gain;
+/// 11. event output: the replies, as SysEx7 packets on the node's Group.
 ///
 /// # Events
 ///
@@ -84,8 +99,20 @@ pub struct InstrumentControls {
 /// every channel, or of one, in MIDI 2.0 or, translated by the allocator's receiver, MIDI 1.0.
 /// Whatever the channel, it reads the Group's Universal System Exclusive messages (to its device
 /// ID or to all devices), Active Sensing (more than 330 ms with no message of the Group then
-/// turns every voice off, at the first frame past that time) and System Reset. A reply (a Bulk
-/// Tuning Dump) is dropped: the node has no event output.
+/// turns every voice off, at the first frame past that time) and System Reset.
+///
+/// # Replies
+///
+/// A Bulk Tuning Dump Request, with or without a bank, to the node's device ID or to all devices
+/// is answered with the dump (MIDI Tuning Updated Specification p.2), from the node's device ID,
+/// on the event output at the request's frame. Every packet of it is at that frame, in order: the
+/// port's rate counts events in a span of the graph's largest block, so a reply of 68 packets
+/// fits whatever that block is, and no reply is left half sent when the next request arrives.
+/// The output carries nothing else.
+///
+/// At most [`REPLIES_PER_BLOCK`] replies go out in any span of the graph's largest block. A
+/// request past that is not answered, and is counted in
+/// [`InstrumentControls::unsent_replies`].
 ///
 /// # Stealing and cuts
 ///
@@ -173,6 +200,7 @@ pub struct Instrument<V, P> {
     level: Param<Amplitude>,
     group: Group,
     channel: Option<MidiChannel>,
+    unsent_replies: SharedCounter<Losses>,
 }
 
 impl<V, P> fmt::Debug for Instrument<V, P> {
@@ -193,6 +221,7 @@ impl<V: InstrumentVoice, P: Patch + Clone + Send + 'static> Instrument<V, P> {
     pub fn new(rules: VoiceConfig, patch: P, voice: V) -> (Self, InstrumentControls) {
         let controls = InstrumentControls {
             level: Param::new(Amplitude::UNITY),
+            unsent_replies: SharedCounter::new(),
         };
         let node = Self {
             rules,
@@ -201,6 +230,7 @@ impl<V: InstrumentVoice, P: Patch + Clone + Send + 'static> Instrument<V, P> {
             level: controls.level.clone(),
             group: Group::MIN,
             channel: None,
+            unsent_replies: controls.unsent_replies.clone(),
         };
         (node, controls)
     }
@@ -238,6 +268,8 @@ impl<F: Float, V: InstrumentVoice, P: Patch + Clone + Send + 'static> Node<F> fo
         );
         let outs = core::array::from_fn(|_| ports.audio_output(ChannelMap::STEREO));
         let settings = core::array::from_fn(|_| ports.audio_output(ChannelMap::MONO));
+        let packets = FixedRate::new(REPLIES_PER_BLOCK as u32 * REPLY_PACKETS);
+        let reply = ports.event_output(RelativeRate::new(packets.unwrap_or(FixedRate::ZERO)));
         let block = config.max_block().get();
         let mut voice = self.voice.clone();
         voice.prepare(rate);
@@ -262,6 +294,12 @@ impl<F: Float, V: InstrumentVoice, P: Patch + Clone + Send + 'static> Node<F> fo
             settings,
             setting: [F::ZERO; EFFECT_OUTPUTS],
             controls: core::array::from_fn(|_| vec![F::ZERO; block]),
+            reply,
+            replies: ArrayVec::new(),
+            replied: [None; REPLIES_PER_BLOCK],
+            window: block as u64,
+            group: self.group,
+            unsent_replies: self.unsent_replies.clone(),
             float: PhantomData,
         };
         Ok(ports.finish(processor))
@@ -291,6 +329,15 @@ struct InstrumentProcessor<F, V: InstrumentVoice, P> {
     setting: [F; EFFECT_OUTPUTS],
     /// The block of each.
     controls: [Vec<F>; EFFECT_OUTPUTS],
+    reply: EventOutput,
+    /// The replies of this block, each with its offset in it.
+    replies: ArrayVec<(Samples, Addressed), REPLIES_PER_BLOCK>,
+    /// The output frames of the last replies taken, oldest first.
+    replied: [Option<u64>; REPLIES_PER_BLOCK],
+    /// The graph's largest block, the span the replies are counted over.
+    window: u64,
+    group: Group,
+    unsent_replies: SharedCounter<Losses>,
     float: PhantomData<fn() -> F>,
 }
 
@@ -309,15 +356,25 @@ impl<F: Float, V: InstrumentVoice, P: Patch> InstrumentProcessor<F, V, P> {
         });
     }
 
-    /// Reads one packet at output frame `frame`.
-    fn read(&mut self, ump: Ump, frame: u64) {
-        let Some(input) = self.input.read(ump) else {
-            return;
-        };
+    /// Keeps `reply`, asked for at output frame `frame`, `offset` into the block, to be sent,
+    /// unless [`REPLIES_PER_BLOCK`] were taken in the span of a largest block that ends there.
+    fn take_reply(&mut self, reply: Addressed, offset: Samples, frame: u64) {
+        let free = self.replied[0].is_none_or(|at| frame - at >= self.window);
+        if free && self.replies.try_push((offset, reply)).is_ok() {
+            self.replied.rotate_left(1);
+            self.replied[REPLIES_PER_BLOCK - 1] = Some(frame);
+        } else {
+            self.unsent_replies.add(Losses::refused(1));
+        }
+    }
+
+    /// Reads one packet at output frame `frame`, and returns the reply it asks for.
+    fn read(&mut self, ump: Ump, frame: u64) -> Option<Addressed> {
+        let input = self.input.read(ump)?;
         let now = self.clock.instant(frame);
         if input == Input::ActiveSensing {
             self.table.receive_active_sensing(now, &());
-            return;
+            return None;
         }
         self.table.receive_other(now, &());
         // What each channel's voices are sounding at, which the message may move.
@@ -337,26 +394,21 @@ impl<F: Float, V: InstrumentVoice, P: Patch> InstrumentProcessor<F, V, P> {
                     fade,
                     ..
                 } = self;
-                // The node has no event output to send a reply on.
-                let _ = table.apply_universal_silencing(addressed, &(), |played| {
+                return table.apply_universal_silencing(addressed, &(), |played| {
                     fade_out(fade, note, &sounding, heard_as, played);
                 });
-                return;
             }
             Input::SystemReset => {
                 self.table.reset();
                 self.fade.clear();
-                return;
+                return None;
             }
             Input::Midi1(channel, message) if reads(channel) => {
                 // `None` is part of a sequence that is not complete.
-                match self.table.translate(channel, message) {
-                    Some(message) => (channel, message),
-                    None => return,
-                }
+                (channel, self.table.translate(channel, message)?)
             }
             Input::Midi2(channel, message) if reads(channel) => (channel, message),
-            _ => return,
+            _ => return None,
         };
         let Self {
             table,
@@ -369,6 +421,7 @@ impl<F: Float, V: InstrumentVoice, P: Patch> InstrumentProcessor<F, V, P> {
         table.receive_silencing(channel, message, patch, &(), |played| {
             fade_out(fade, note, &sounding, heard_as, played);
         });
+        None
     }
 
     /// Renders the frames `range` of the block that starts at output frame `first` into the mix,
@@ -497,11 +550,26 @@ impl<F: Float, V: InstrumentVoice, P: Patch + Send> Processor<F> for InstrumentP
             if !events.is_empty() {
                 let frame = first + range.start as u64;
                 for event in events {
-                    self.read(*event.value, frame);
+                    if let Some(reply) = self.read(*event.value, frame) {
+                        self.take_reply(reply, Samples::new(range.start), frame);
+                    }
                 }
                 self.aim();
             }
             self.render(first, range);
+        }
+        if !self.replies.is_empty() {
+            let mut out = io.event_output(self.reply);
+            for (offset, reply) in self.replies.drain(..) {
+                let payload = reply.payload();
+                let packets =
+                    sysex7::Packets::from_part(self.group, payload.as_slice(), Form::Complete);
+                for packet in packets {
+                    // The port's rate has room for every reply taken.
+                    let pushed = out.push_at(offset, packet);
+                    debug_assert!(pushed.is_ok(), "a reply past the port's rate");
+                }
+            }
         }
         let mut silent = [false; OUTPUTS];
         let mut unset = [false; EFFECT_OUTPUTS];

@@ -80,9 +80,9 @@ pub use tutti_mpe::{Layout, Zones};
 pub use tutti_ump::controller_state::ControllerState;
 pub use tutti_ump::midi2::Bank;
 pub use tutti_ump::per_note::NoteControl;
-pub use tutti_universal_sysex::DeviceId;
 pub use tutti_universal_sysex::device_control::master::Master;
 pub use tutti_universal_sysex::tuning::{Capacity, Count, NoSuchTuning};
+pub use tutti_universal_sysex::{Addressed, DeviceId};
 pub use voicing::{
     Glide, Mode, Order, Patch, Response, Retrigger, Steal, Strike, VoiceAllocator, VoiceCommand,
     VoiceConfig, VoiceId, VoiceSpec,

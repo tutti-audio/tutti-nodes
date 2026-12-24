@@ -325,6 +325,17 @@ as M15 to M17 say: each silences its voices or releases them at its own frame.
 
 *Test*: `system_reset_and_general_midi_system_on_silence_the_voices`; `an_active_sensing_timeout_releases_at_its_frame`.
 
+<a id="m89"></a>**M89.** An instrument shall answer a Bulk Tuning Dump Request, with or without a bank, to its device ID or to
+all devices with the dump (MIDI Tuning Updated Specification p.2), on its event output at the request's frame, whole and
+in order. The output shall carry nothing else. A request past `REPLIES_PER_BLOCK` in any span of the graph's largest
+block shall be counted and not answered at all.
+
+*Test*: `a_dump_request_is_answered_at_its_frame`; `a_dump_request_with_a_bank_is_answered_whole`;
+`a_dump_request_to_another_device_is_not_answered`;
+`a_reply_goes_out_whole_in_a_block_of_fewer_frames_than_it_has_packets`;
+`a_reply_past_the_replies_a_block_takes_is_counted_and_not_sent_in_part`;
+`the_replies_of_a_block_are_counted_across_the_calls_it_lies_in`.
+
 <a id="m38"></a>**M38.** An instrument shall report idle only in a block no voice sounded in and that it ends with no voice. A
 voice that gives silence keeps the node awake.
 

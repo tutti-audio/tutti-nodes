@@ -257,6 +257,7 @@ fn an_instrument_of_synth_voices_sleeps_after_the_release() {
         let (node, _) = Instrument::new(rules(4), MelodicPatch, voice);
         Instance::<f64>::new(node)
             .with_events(0, [on(3, 69), sent(200, pitch_bend(0)), off(640, 69)])
+            .with_quiet_event_outputs()
     };
     let summary = idle_is_honest(make, SHAPE, Default::default(), &script);
     // At the Note Off the decay has reached 0.917, so the release takes 441 frames, into block

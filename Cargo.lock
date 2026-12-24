@@ -2189,6 +2189,7 @@ dependencies = [
 name = "tutti-nodes-instrument"
 version = "0.1.0"
 dependencies = [
+ "arrayvec",
  "assert_no_alloc",
  "tutti-buffers",
  "tutti-dsp-interpolation",
@@ -2202,6 +2203,7 @@ dependencies = [
  "tutti-nodes-contract",
  "tutti-nodes-control",
  "tutti-param",
+ "tutti-rt-metrics",
  "tutti-ump",
  "tutti-units",
  "tutti-universal-sysex",
