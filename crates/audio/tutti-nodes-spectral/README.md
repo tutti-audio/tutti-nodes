@@ -32,4 +32,6 @@ assert!(declaration.latency().get().get() > 1_024);
 
 `Denoiser<F, R>` (`fft`) scales each bin of a frame by the gain a rule of `tutti-dsp-spectral-mask` (`SpectralSubtraction`, `Wiener` or `LogSpectralAmplitude`) gives against the noise: a `NoiseProfile` the app captures and can replace while the node plays (`ProfileCell`), or, built with `Denoiser::tracking`, a tracker that follows the noise of the input. The rule's settings are fixed when the node is built. The declared latency is the window.
 
+`Hpss<F>` (`fft`) separates the harmonic part of a signal from the percussive part by the median filtering of `tutti-dsp-spectral-mask`, on two outputs, under an `HpssConfig` fixed when the node is built. The declared latency is the window and the lookahead of the median along time.
+
 The crate adapts algorithms to the node interface and holds no algorithm of its own.

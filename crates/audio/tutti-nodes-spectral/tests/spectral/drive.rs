@@ -1,9 +1,10 @@
 //! A node run over signals a test builds, and the figures read from what it writes.
 
-use tutti_buffers::Float;
+use tutti_buffers::{Float, MaxBlock};
 use tutti_graph_node::testing::NodeRig;
-use tutti_graph_node::{Alignment, Arrival, Node, OutputFrame, RenderConfig};
-use tutti_units::{Frame, Samples};
+use tutti_graph_node::{Alignment, Arrival, Node, OutputFrame, RenderConfig, RenderMode};
+use tutti_nodes_contract::{Source, assert_same_bits};
+use tutti_units::{Frame, SampleRate, Samples};
 
 /// The frames of a call.
 const BLOCK: usize = 64;
@@ -85,4 +86,42 @@ pub(crate) fn late(signal: &[f64], latency: usize) -> Vec<f64> {
     let mut out = vec![0.0; latency];
     out.extend_from_slice(&signal[..signal.len() - latency]);
     out
+}
+
+/// Panics unless a node that rested starts again as a new one, whatever its blocks are: noise,
+/// a silence longer than the ring-out, and noise from frame 9_101, inside a block, on each of the
+/// `channels` channels of the inputs.
+pub(crate) fn assert_rests_into_a_new_stream<N: Node<f64>>(
+    mut make: impl FnMut() -> N,
+    channels: usize,
+) {
+    let mut play = |first: bool, block: usize| {
+        let inputs: Vec<Vec<f64>> = (0..channels)
+            .map(|c| {
+                (0..12_000)
+                    .map(|n| match n {
+                        0..901 if first => Source::Noise(0.5).sample_at(c, 0, n),
+                        9_101.. => Source::Noise(0.3).sample_at(c, 0, n),
+                        _ => 0.0,
+                    })
+                    .collect()
+            })
+            .collect();
+        let config = RenderConfig::new(
+            SampleRate::HZ_48000,
+            MaxBlock::new(Samples::new(block)).unwrap(),
+            RenderMode::Realtime,
+        );
+        drive_in(make(), config, block, &inputs)
+    };
+    let whole = play(true, 64);
+    for block in [1, 17, 512] {
+        for (cut, out) in play(true, block).iter().zip(&whole) {
+            assert_same_bits(out, cut, "the cut");
+        }
+    }
+    for (fresh, out) in play(false, 64).iter().zip(&whole) {
+        assert!(fresh[9_101..].iter().any(|&y| y != 0.0), "no sound");
+        assert_same_bits(&out[9_101..], &fresh[9_101..], "as a fresh stream");
+    }
 }

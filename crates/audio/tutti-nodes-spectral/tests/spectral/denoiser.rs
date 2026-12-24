@@ -1,11 +1,11 @@
 //! The denoiser over a window of 1024 frames and a hop of 256 for what it does to a sine in noise,
 //! and over a window of 256 and a hop of 64 for the checks every node passes.
 
-use crate::drive::{drive, drive_in, energy, late};
-use tutti_buffers::{ChannelCount, ChannelMap, Float, MaxBlock, Planes, PlanesMut};
+use crate::drive::{assert_rests_into_a_new_stream, drive, energy, late};
+use tutti_buffers::{ChannelCount, ChannelMap, Float, Planes, PlanesMut};
 use tutti_dsp_spectral_mask as dsp;
 use tutti_dsp_stft::{ColaGeometry, StftGeometry};
-use tutti_graph_node::{Node, RenderConfig, RenderMode};
+use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_contract::{
     Instance, Shape, Source, assert_same_bits, f32_agrees_with_f64,
     first_call_equals_silence_before, idle_is_honest, impulse_is_centred_on_latency,
@@ -364,34 +364,17 @@ fn the_two_widths_play_the_same_denoiser_stream() {
 
 #[test]
 fn a_denoiser_that_rested_tracks_the_noise_anew_whatever_the_blocks_are() {
-    // Noise, a silence longer than the ring-out, and noise from frame 9_101, inside a block.
-    let play = |first: bool, block: usize| {
-        let input: Vec<f64> = (0..12_000)
-            .map(|n| match n {
-                0..901 if first => Source::Noise(0.5).sample_at(0, 0, n),
-                9_101.. => Source::Noise(0.3).sample_at(0, 0, n),
-                _ => 0.0,
-            })
-            .collect();
-        let node = Denoiser::<f64, _, _>::tracking(
-            ChannelMap::MONO,
-            window(256),
-            hop(256),
-            SpectralSubtraction::default(),
-            SearchWindow::new(8, 12).unwrap(),
-        )
-        .unwrap();
-        let config = RenderConfig::new(
-            SampleRate::HZ_48000,
-            MaxBlock::new(Samples::new(block)).unwrap(),
-            RenderMode::Realtime,
-        );
-        drive_in(node, config, block, &[input]).remove(0)
-    };
-    let whole = play(true, 64);
-    for block in [1, 17, 512] {
-        assert_same_bits(&whole, &play(true, block), "the cut");
-    }
-    let fresh = play(false, 64);
-    assert_same_bits(&whole[9_101..], &fresh[9_101..], "as a fresh stream");
+    assert_rests_into_a_new_stream(
+        || {
+            Denoiser::<f64, _, _>::tracking(
+                ChannelMap::MONO,
+                window(256),
+                hop(256),
+                SpectralSubtraction::default(),
+                SearchWindow::new(8, 12).unwrap(),
+            )
+            .unwrap()
+        },
+        1,
+    );
 }

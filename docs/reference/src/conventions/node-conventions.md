@@ -1699,6 +1699,16 @@ profile of other bins than the window's shall be refused where it is given.
 dsp's tail after the last nonzero input, and then report idle. The next nonzero input shall start the stream as a new one.
 
 *Test* (`tutti-nodes-spectral`): `the_denoiser_reports_after_the_latency_and_the_dsps_tail`;
-`a_denoiser_that_rested_tracks_the_noise_anew_whatever_the_blocks_are`; `honouring_the_idle_reports_gives_the_same_bits`.
+`a_denoiser_that_rested_tracks_the_noise_anew_whatever_the_blocks_are`; `honouring_the_idle_reports_gives_the_same_bits`;
+`the_separation_reports_after_the_latency_and_the_dsps_tail`; `honouring_a_separations_idle_reports_gives_the_same_bits`;
+`a_separation_that_rested_starts_again_as_a_new_one_whatever_the_blocks_are`.
+
+<a id="n97"></a>**N97.** `Hpss` shall write the harmonic part of its input to its first output and the percussive part to its second, each
+the dsp's separation of its part under the node's `HpssConfig`, with the declared latency the dsp's: the window and the
+lookahead of the median along time.
+
+*Test* (`tutti-nodes-spectral`): `a_sine_comes_out_harmonic_and_a_click_train_percussive`;
+`each_output_is_the_dsps_part_to_the_bit_through_its_ring_out`;
+`the_declared_latency_is_the_window_and_the_medians_lookahead`; `the_separation_passes_the_checks_at_both_widths`.
 
 [R13 and R17 of the graph reference]: https://github.com/tutti-audio/tutti-graph/blob/main/docs/reference/src/requirements/nodes-wires.md

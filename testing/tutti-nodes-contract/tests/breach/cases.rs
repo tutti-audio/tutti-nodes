@@ -57,8 +57,8 @@ use tutti_nodes_spatial::{
 use tutti_nodes_spatial::{Hrtf, HrtfMeasurement, HrtfSet};
 #[cfg(feature = "fft")]
 use tutti_nodes_spectral::{
-    Bin, ColumnCount, Denoiser, HopSize, NoiseProfile, PitchShifter, SpectralSubtraction,
-    WindowLength,
+    Bin, ColumnCount, Denoiser, HopSize, Hpss, HpssConfig, NoiseProfile, PitchShifter,
+    SpectralSubtraction, WindowLength,
 };
 #[cfg(feature = "fft")]
 use tutti_units::Semitones;
@@ -521,6 +521,12 @@ fn spectral() {
         )
         .expect("a denoiser");
         plain(node)
+    })]);
+    assert_honest(vec![one("separation", || {
+        // A latency of 768: the window and 8 hops of the median's lookahead.
+        let window = WindowLength::new(Samples::new(256)).expect("a window");
+        let hop = HopSize::new(Samples::new(64)).expect("a hop");
+        plain(Hpss::<f32>::new(stereo(), window, hop, HpssConfig::default()).expect("a separation"))
     })]);
 }
 

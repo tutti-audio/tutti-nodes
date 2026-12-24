@@ -168,3 +168,5 @@ a node; each is a change to the crate named.
 - **The dsp's `Denoiser` takes its gain rule once.** `rule` is read-only, so the over-subtraction, the floor and the smoothing
   are fixed when the node is built; only the noise profile can be replaced while it plays. A setter on each rule that keeps
   its state would let them be controls.
+- **The dsp's `Hpss` writes one part.** The node runs two of them on the same input for its two outputs, so the analysis and
+  both medians are made twice. A processor that writes both parts from one pass would halve the cost.

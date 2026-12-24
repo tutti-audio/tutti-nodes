@@ -10,4 +10,5 @@ static ALLOC: AllocDisabler = AllocDisabler;
 
 mod denoiser;
 mod drive;
+mod hpss;
 mod pitch_shifter;
