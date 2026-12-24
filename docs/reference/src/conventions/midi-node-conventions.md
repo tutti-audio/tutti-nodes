@@ -280,3 +280,60 @@ shall give what a new one gives.
 <a id="m41"></a>**M41.** `MelodicPatch` shall start no voice for a note of a Rhythm Channel.
 
 *Test*: `a_melodic_patch_plays_no_note_of_a_rhythm_channel`.
+
+## 2.7 Effects that play in time
+
+`Arpeggiator`, `NoteRepeat` and `MidiDelay` are `tutti-midi-effects`, with a node each in `tutti-midi-nodes-event`. M1, M18
+to M25 and M29 to M31 hold for them; their nodes declare a rate as their documentation states.
+
+<a id="m42"></a>**M42.** A synced step shall be on the frame `Transport::next_grid_frame` gives, and a free one a period after
+the step before, without drift. Two steps shall be at least `MIN_STEP` frames apart.
+
+*Test* (`tutti-midi-effects`): `step_frames_are_the_grid_frames_under_a_tempo_change`;
+`step_frames_are_the_grid_frames_under_a_meter_change`; `a_free_clock_keeps_fractions_of_a_frame`;
+`two_steps_are_at_least_the_smallest_distance_apart`; (`tutti-midi-nodes-event`):
+`a_synced_arpeggiator_in_a_graph_steps_on_the_transports_grid`.
+
+<a id="m43"></a>**M43.** A synced node shall read the transport at its output frame.
+
+*Test* (`tutti-midi-nodes-event`): `a_synced_node_reads_the_transport_at_its_output_frame`.
+
+<a id="m44"></a>**M44.** An arpeggiator shall play the keys that are down, those a pedal keeps among them, in its pattern's order over
+its octaves, each note for the gate's fraction of its step. A latched chord shall stay until another starts. All Notes Off,
+All Sound Off and System Reset shall empty the set.
+
+*Test* (`tutti-midi-effects`): `each_pattern_orders_a_chord_over_two_octaves`;
+`random_is_fixed_by_the_seed_and_the_step_and_plays_only_the_set`; `a_note_lasts_the_gates_fraction_of_its_step`;
+`a_latched_chord_stays_until_the_next_one`; `the_damper_keeps_a_released_key_in_the_set_and_is_not_sent_on`;
+`all_notes_off_and_a_system_reset_empty_the_set`.
+
+<a id="m45"></a>**M45.** A note repeat shall strike every key that is down at each step.
+
+*Test*: `a_repeat_strikes_every_key_that_is_down_at_each_step`.
+
+<a id="m46"></a>**M46.** Step `k` of a synced pattern shall be on grid line `k`. A seek or a loop wrap shall end the sounding
+note at its frame, and a stop shall end all notes. Each note made shall have exactly one Note Off.
+
+*Test*: `a_synced_arpeggiator_plays_step_k_on_grid_line_k`; `a_loop_wrap_goes_on_from_the_new_position_and_leaves_no_note`;
+`a_seek_ends_the_note_at_its_frame`; `a_wrap_inside_a_block_ends_the_note_at_the_wrap`;
+`a_stop_ends_all_notes_of_the_arpeggiator_and_the_repeat`; (`tutti-midi-nodes-event`):
+`a_published_transport_wakes_and_stops_a_synced_node`.
+
+<a id="m47"></a>**M47.** A MIDI delay shall pass its input, and send each note again the stated number of times at the
+interval, the velocity multiplied by the decay at each, with the note's own gate. A musical delay is no latency.
+
+*Test* (`tutti-midi-effects`): `echoes_come_at_the_interval_weaker_each_time_with_the_notes_gate`;
+`a_midi1_echo_never_becomes_velocity_0`; `a_note_off_keeps_the_interval_its_note_on_had`;
+`a_synced_echo_is_the_beats_later_by_the_tempo_map`.
+
+<a id="m48"></a>**M48.** An echo past the queue's capacity shall be refused and counted, and one taken shall have room for its
+Note Off. A stop shall end the echoes, and All Notes Off those of its channel.
+
+*Test*: `a_full_queue_refuses_and_counts`; `a_stop_ends_the_echoes_and_a_seek_leaves_no_stuck_note`;
+`all_notes_off_drops_the_echoes_to_come`.
+
+<a id="m49"></a>**M49.** A node that plays in time shall report idle only while nothing sounds and nothing is to come, and a
+published transport or a written cell shall wake it.
+
+*Test* (`tutti-midi-nodes-event`): `every_event_node_sleeps_between_its_events_and_gives_the_same`;
+`a_setting_written_while_a_node_sleeps_is_heard`; (`tutti-midi-effects`): `a_note_still_down_is_not_idle_and_its_echoes_end_after_it`.

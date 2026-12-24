@@ -1,12 +1,17 @@
 #![doc = include_str!("../README.md")]
 #![forbid(unsafe_code)]
 
+mod arpeggiator;
 mod channel_map;
+mod clock;
 mod events;
 mod filter;
+mod midi_delay;
+mod note_repeat;
 mod notes;
 mod published;
 mod readings;
+mod stepped;
 mod to_midi1;
 mod to_midi2;
 mod transpose;
@@ -15,8 +20,16 @@ mod velocity;
 /// The notes a node keeps at once unless it is made with another capacity.
 pub const NOTES: usize = 128;
 
+/// The keys an [`Arpeggiator`] or a [`NoteRepeat`] keeps unless it is made with another
+/// capacity.
+pub const KEY_CAPACITY: usize = 32;
+
+pub use arpeggiator::{Arpeggiator, ArpeggiatorControls};
 pub use channel_map::{ChannelMap, ChannelMapControls};
+pub use clock::{IntervalControl, StepControl};
 pub use filter::{MidiFilter, MidiFilterControls};
+pub use midi_delay::{ECHO_EVENTS, MidiDelay, MidiDelayControls};
+pub use note_repeat::{NoteRepeat, NoteRepeatControls};
 pub use readings::NoteReadings;
 pub use to_midi1::{ToMidi1, ToMidi1Readings};
 pub use to_midi2::ToMidi2;
@@ -26,6 +39,11 @@ pub use velocity::{VelocityCurve, VelocityCurveControls};
 /// The cell a setting that is no number is published through.
 pub use arc_lend::Publisher;
 /// The settings of the nodes, from the effects they adapt.
-pub use tutti_midi_effects::{Exponent, Kind, Pass, Routes, Set, VelocityLaw};
+pub use tutti_midi_effects::{
+    ArpSettings, Exponent, Kind, MAX_OCTAVES, MAX_REPEATS, MIN_STEP, Pass, Pattern, Routes, Set,
+    VelocityLaw,
+};
+/// The playback state the synced nodes read, which the app publishes.
+pub use tutti_timeline;
 /// How [`ToMidi1`] writes the smallest and the largest values.
 pub use tutti_ump::translation::Translation;

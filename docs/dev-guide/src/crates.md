@@ -24,7 +24,7 @@
 | 1 | `tutti-nodes-feedback` | none |
 | 1 | `tutti-nodes-spatial` | `-control`, `-idle` |
 | 1 | `tutti-midi-nodes-cv` | `-control`, `-idle` |
-| 0 | `tutti-midi-effects` | none (`no_std`) |
+| 0 | `tutti-midi-effects` | none (`no_std`; `tutti-timeline` from outside) |
 | 1 | `tutti-midi-nodes-synth` | `-control`, `tutti-voice-allocation` |
 | 1 | `tutti-midi-nodes-event` | `tutti-midi-effects` |
 | | `tutti-nodes-contract` (`testing/`, never published) | none; dev-dependency of every node crate |
@@ -58,7 +58,7 @@ the graph, which the same CI step checks, and an effect node is a thin wrapper t
 passes its events through. It is to those nodes what tutti-dsp is to the audio nodes.
 
 Every crate of an upstream repository takes one revision (`tutti-units` with `tutti-param`, `tutti-buffers`,
-`tutti-graph`, `tutti-dsp`, `tutti-midi-spec`, `tutti-rt`, `flush-denormals`), which is the one the graph and the dsp crates build against. The `package`
+`tutti-graph`, `tutti-dsp`, `tutti-midi-spec`, `tutti-rt`, `tutti-timeline`, `flush-denormals`), which is the one the graph and the dsp crates build against. The `package`
 job of CI checks it.
 
 The contract crate depends on `tutti-graph-node` with its `testing` feature, which a shipped build never turns on, so the

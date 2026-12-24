@@ -579,3 +579,17 @@ is, with no `tutti-midi-nodes-` prefix, since it has no node.
   width and wet level as the other reverbs, and `Fdn` and `Shimmer` declare the network's controls through one type.
 - **It never reports idle.** The dsp bounds its ring-out, but a skipped shimmer could not be moved on, so honouring a report
   would change its bits.
+
+## 2026-12-24: the MIDI effects that play in time
+
+- **The transport is `tutti-timeline`'s `Transport`** (D1), which `tutti-midi-effects` reads as a value and a node holds an
+  `arc_lend::Reader` of. A synced node evaluates it at its output frame.
+- **A synced step's place is its grid line.** Step `k` of a pattern is on line `k` counted from beat 0 (the nearest whole
+  number of divisions where a meter change moves the lines off them), so a seek or a loop wrap needs no state to restart
+  from, and a random pattern is a function of the seed and `k`.
+- **Two steps are at least 64 frames apart** (`MIN_STEP`), which bounds the steps of a block and with them the declared
+  rate. The bound is on the distance, not a count per block, so the cut does not change what is played.
+- **The delay's echoes are in frames.** A tempo change after a note arrived, a seek or a loop wrap moves no echo already
+  scheduled; a stop ends them. Echoes of one key that overlap end together, the ledger's rule.
+- **The arpeggiator and the note repeat read the pedals and do not send them on**, since a pedal downstream would keep
+  every note a step makes.

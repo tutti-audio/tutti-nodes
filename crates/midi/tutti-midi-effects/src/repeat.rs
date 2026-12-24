@@ -1,0 +1,103 @@
+//! [`NoteRepeat`].
+
+use alloc::vec::Vec;
+use core::ops::Range;
+
+use tutti_ump::{Group, Ump};
+use tutti_units::{Frame, Normalized};
+
+use crate::keys::Strike;
+use crate::ledger::Counts;
+use crate::step::StepTiming;
+use crate::stepper::{Choose, Stepper};
+
+/// The settings of a [`NoteRepeat`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RepeatSettings {
+    /// The length of each note as a fraction of its step, at least one frame.
+    pub gate: Normalized,
+}
+
+impl Default for RepeatSettings {
+    fn default() -> Self {
+        Self {
+            gate: Normalized::clamped(0.5),
+        }
+    }
+}
+
+/// Strikes every key of one Group that is down again at each step.
+///
+/// The set of keys, the steps, the gate, the jumps and stops of the transport and what goes through
+/// are [`Arpeggiator`](crate::Arpeggiator)'s, without a latch: free, the first step is at the
+/// frame of the first key, and a key added later sounds from the next step on. It is driven the
+/// same way, and allocates nothing after [`new`](Self::new).
+#[derive(Debug)]
+pub struct NoteRepeat {
+    stepper: Stepper,
+    gate: Normalized,
+}
+
+/// Every note of the set.
+struct All;
+
+impl Choose for All {
+    fn choose(&mut self, notes: &[Strike], _index: i64, chosen: &mut Vec<Strike>) {
+        chosen.extend_from_slice(notes);
+    }
+}
+
+impl NoteRepeat {
+    /// A repeat of the keys of `group` that keeps `capacity` of them, with the default settings.
+    /// Past the capacity the oldest key is dropped and counted.
+    #[must_use]
+    pub fn new(group: Group, capacity: usize) -> Self {
+        Self {
+            stepper: Stepper::new(group, capacity),
+            gate: RepeatSettings::default().gate,
+        }
+    }
+
+    /// Sets the settings of the steps from now on.
+    pub fn set_settings(&mut self, settings: RepeatSettings) {
+        self.gate = settings.gate;
+    }
+
+    /// Starts the frames of `span`: reads the transport's jumps and whether it plays.
+    pub fn begin(
+        &mut self,
+        span: Range<Frame>,
+        timing: StepTiming<'_>,
+        mut emit: impl FnMut(Frame, Ump) -> bool,
+    ) {
+        self.stepper.begin(span, timing, &mut emit);
+    }
+
+    /// Plays what falls before `to`.
+    pub fn advance(
+        &mut self,
+        to: Frame,
+        timing: StepTiming<'_>,
+        mut emit: impl FnMut(Frame, Ump) -> bool,
+    ) {
+        self.stepper
+            .advance(to, timing, self.gate, &mut All, &mut emit);
+    }
+
+    /// Reads the packet at frame `at`.
+    pub fn receive(&mut self, at: Frame, packet: Ump, mut emit: impl FnMut(Frame, Ump) -> bool) {
+        self.stepper.receive(at, packet, &mut emit);
+    }
+
+    /// Whether nothing is sounding or still to come until a key or the transport changes.
+    #[must_use]
+    pub fn is_idle(&self, timing: StepTiming<'_>) -> bool {
+        self.stepper.is_idle(timing)
+    }
+
+    /// What was refused, dropped or sent late so far.
+    #[must_use]
+    pub fn counts(&self) -> Counts {
+        self.stepper.counts()
+    }
+}

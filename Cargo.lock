@@ -1139,6 +1139,9 @@ dependencies = [
  "assert_no_alloc",
  "tutti-midi-set",
  "tutti-midi1",
+ "tutti-music",
+ "tutti-tempo",
+ "tutti-timeline",
  "tutti-ump",
  "tutti-units",
 ]
@@ -1179,6 +1182,8 @@ dependencies = [
  "tutti-nodes-tap",
  "tutti-param",
  "tutti-rt-metrics",
+ "tutti-tempo",
+ "tutti-timeline",
  "tutti-ump",
  "tutti-units",
 ]
@@ -1742,12 +1747,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-tempo"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-units?rev=6dbc46f1d487a0f70e2555514f097f1fdb8f4acd#6dbc46f1d487a0f70e2555514f097f1fdb8f4acd"
+dependencies = [
+ "libm",
+ "thiserror",
+ "tutti-units",
+]
+
+[[package]]
 name = "tutti-test-support"
 version = "0.0.0"
 source = "git+https://github.com/tutti-audio/tutti-units?rev=6dbc46f1d487a0f70e2555514f097f1fdb8f4acd#6dbc46f1d487a0f70e2555514f097f1fdb8f4acd"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "tutti-timeline"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-timeline?rev=d0e21db8b084ab16710ccc3f9d477b645af622e8#d0e21db8b084ab16710ccc3f9d477b645af622e8"
+dependencies = [
+ "arrayvec",
+ "libm",
+ "thiserror",
+ "tutti-music",
+ "tutti-tempo",
+ "tutti-units",
 ]
 
 [[package]]

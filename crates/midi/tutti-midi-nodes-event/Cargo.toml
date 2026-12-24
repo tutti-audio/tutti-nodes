@@ -3,7 +3,7 @@ name = "tutti-midi-nodes-event"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "MIDI to MIDI for the tutti graph: nodes that transpose, map channels, filter, shape velocities and translate between MIDI 1.0 and MIDI 2.0"
+description = "MIDI to MIDI for the tutti graph: nodes that transpose, map channels, filter, shape velocities, arpeggiate, repeat, delay and translate between MIDI 1.0 and MIDI 2.0"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -21,11 +21,13 @@ workspace = true
 [dependencies]
 # The effects the nodes adapt, and their settings.
 tutti-midi-effects.workspace = true
+# The transport a synced node reads; `Transport` is in the public API.
+tutti-timeline.workspace = true
 # `Ump`, the translation between the two protocols and the reader of one MIDI 1.0 message.
 tutti-ump.workspace = true
 # `Node`, `Processor`, `Declaration` and `Io`.
 tutti-graph-node.workspace = true
-# `Semitones`, `Seconds` and `Losses`.
+# `Semitones`, `Seconds`, `Hz`, `BeatDuration` and `Losses`.
 tutti-units.workspace = true
 # `Param`, the cell of a setting that is a number.
 tutti-param.workspace = true
@@ -39,6 +41,8 @@ arc-lend.workspace = true
 tutti-rt-metrics.workspace = true
 
 [dev-dependencies]
+# The tempo and meter maps the transports of the tests are built from.
+tutti-tempo.workspace = true
 # The checks every node passes, and what a MIDI node's test adds (`midi`).
 tutti-nodes-contract = { path = "../../../testing/tutti-nodes-contract" }
 # The graph the tests of a node between others build and render, and the ends of it: the events of a

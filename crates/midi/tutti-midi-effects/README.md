@@ -8,6 +8,8 @@ MIDI effects: Universal MIDI Packets in, packets out, with the MIDI 1.0 and MIDI
 
 A `Scheduler` keeps events to come by frame, in a fixed capacity, for the effects that send them later.
 
+Three effects play in time. `Arpeggiator` plays the keys that are down one by one and `NoteRepeat` strikes them all again, at the steps of a `StepClock`: a rate in hertz, or the grid lines of a [`tutti-timeline`](https://github.com/tutti-audio/tutti-timeline) `Transport`, where step `k` is on grid line `k`. `MidiDelay` sends each note again at an interval in seconds or beats. Each note one of them makes has exactly one Note Off, through a seek, a loop wrap and a stop. They are given a span of frames at a time and the transport in force for it.
+
 An effect reads one packet at a time and gives its output to a closure, which answers whether it took the packet, so a refusal is known at once: a refused Note Off is kept and sent later, and everything refused or dropped is counted. After construction nothing allocates. It is `no_std` with `alloc`, makes no sound and starts no thread.
 
 ```rust

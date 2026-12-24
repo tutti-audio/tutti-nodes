@@ -50,6 +50,11 @@ tutti-midi-effects = { path = "crates/midi/tutti-midi-effects", version = "0.1.0
 # the build takes the same revision of each upstream, or its types do not unify: the revisions of
 # `tutti-units` and `tutti-buffers` are the ones `tutti-graph` and `tutti-dsp` take.
 tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "6dbc46f1d487a0f70e2555514f097f1fdb8f4acd", version = "0.1.0", default-features = false }
+# The playback state a synced node reads: the beat, the tempo and the grid at a frame.
+tutti-timeline = { git = "https://github.com/tutti-audio/tutti-timeline", rev = "d0e21db8b084ab16710ccc3f9d477b645af622e8", version = "0.1.0" }
+# The tempo and meter maps the transports of the tests are built from; a dev-dependency only.
+tutti-tempo = { git = "https://github.com/tutti-audio/tutti-units", rev = "6dbc46f1d487a0f70e2555514f097f1fdb8f4acd", version = "0.1.0" }
+tutti-music = { git = "https://github.com/tutti-audio/tutti-units", rev = "6dbc46f1d487a0f70e2555514f097f1fdb8f4acd", version = "0.1.0" }
 # `Param<U>`, the cell a control is.
 tutti-param = { git = "https://github.com/tutti-audio/tutti-units", rev = "6dbc46f1d487a0f70e2555514f097f1fdb8f4acd", version = "0.1.0" }
 # `Ump`, the event a tap copies out and a MIDI node reads, and the MIDI types of its settings.

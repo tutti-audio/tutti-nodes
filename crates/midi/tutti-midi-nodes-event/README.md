@@ -8,10 +8,13 @@ MIDI to MIDI for the tutti graph: nodes with one event input and one event outpu
 | `ChannelMap` | moves Groups and channels | the input's, and one for each note it keeps |
 | `MidiFilter` | keeps messages by Group, channel, kind and key range | the input's, and one for each note it keeps |
 | `VelocityCurve` | moves Note On velocities by a power, a factor, an offset or a fixed value | the input's |
+| `Arpeggiator` | plays the keys that are down one at a time, free or on the beat | two for each step a block can hold, and the input's |
+| `NoteRepeat` | strikes the keys that are down again, free or on the beat | two for each step and key, and the input's |
+| `MidiDelay` | echoes notes in seconds or beats | the queue's, and 17 times the input's |
 | `ToMidi2` | MIDI 1.0 to MIDI 2.0, the Default Translation over a stream (M2-104 D.3) | the input's, and 256 |
 | `ToMidi1` | MIDI 2.0 to MIDI 1.0, the Default Translation (M2-104 D.2) | four times the input's |
 
-The first four keep each packet in its protocol; translation is a node of its own. Settings are cells the app writes
+All but the last two keep each packet in its protocol; translation is a node of its own. Settings are cells the app writes
 (a `Param`, or a `Publisher` for one that is no number), read at the start of each call; no node has a control input.
 
 ```rust
@@ -23,5 +26,8 @@ let (up, controls) = Transpose::new(Semitones::new(12.0));
 let (to_midi2, losses) = ToMidi2::new(Seconds::new(0.1));
 ```
 
-The algorithms of the first four are `tutti-midi-effects`, and the translation is `tutti-ump`'s: the crate adapts them
+The nodes that play in time are made `free` or `synced`. A synced one takes the `Publisher` of the `tutti_timeline::Transport`
+the app's transport publishes, and reads it at its output frame.
+
+The algorithms of all but the last two are `tutti-midi-effects`, and the translation is `tutti-ump`'s: the crate adapts them
 to the node interface and holds no note logic of its own.

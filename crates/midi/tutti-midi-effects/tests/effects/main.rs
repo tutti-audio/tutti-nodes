@@ -5,7 +5,10 @@
 static ALLOCATOR: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
 mod common;
+mod delay;
+mod player;
 mod route;
 mod schedule;
+mod steps;
 mod transpose;
 mod velocity;

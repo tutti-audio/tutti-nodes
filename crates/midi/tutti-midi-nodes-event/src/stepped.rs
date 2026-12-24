@@ -1,0 +1,136 @@
+//! The processor of the nodes that play in steps: an effect of `tutti-midi-effects` driven by the
+//! events of a block and the frames between them.
+
+use core::ops::Range;
+
+use tutti_buffers::Float;
+use tutti_graph_node::{
+    Declaration, EventInput, EventOutput, EventWriter, FixedRate, Io, Processor, RelativeRate,
+    RenderConfig,
+};
+use tutti_midi_effects::{Counts, MIN_STEP, StepTiming};
+use tutti_ump::Ump;
+use tutti_units::{Frame, Hz, Samples};
+
+use crate::clock::Clock;
+use crate::events::each_event;
+use crate::notes::MOST_NOTES;
+use crate::readings::NoteReadings;
+
+/// An effect that plays in steps, with its settings.
+pub(crate) trait Stepped: Send + 'static {
+    /// Reads the settings the node's cells hold.
+    fn read_settings(&mut self);
+    /// Whether a cell was written since [`read_settings`](Self::read_settings).
+    fn written(&mut self) -> bool;
+    fn begin(
+        &mut self,
+        span: Range<Frame>,
+        timing: StepTiming<'_>,
+        emit: &mut dyn FnMut(Frame, Ump) -> bool,
+    );
+    fn advance(
+        &mut self,
+        to: Frame,
+        timing: StepTiming<'_>,
+        emit: &mut dyn FnMut(Frame, Ump) -> bool,
+    );
+    fn receive(&mut self, at: Frame, packet: Ump, emit: &mut dyn FnMut(Frame, Ump) -> bool);
+    fn is_idle(&self, timing: StepTiming<'_>) -> bool;
+    fn counts(&self) -> Counts;
+}
+
+/// The ports and the processor of a node that plays in steps, keeping `keys` keys and
+/// sounding at most `notes` notes a step.
+///
+/// The output's rate is one event for each event of the input, and on top of that a Note On and a
+/// Note Off for each note of each step a window can hold, and the Note Offs of what sounds and
+/// what passes through.
+pub(crate) fn prepare<F: Float, E: Stepped>(
+    config: &RenderConfig,
+    keys: usize,
+    notes: usize,
+    effect: E,
+    clock: Clock<Hz>,
+    readings: NoteReadings,
+) -> (Declaration, Box<dyn Processor<F>>) {
+    let block = config.max_block().get() as u64;
+    let steps = block.div_ceil(MIN_STEP) + 2;
+    let events = steps
+        .saturating_mul(2 * notes as u64)
+        .saturating_add((keys + crate::NOTES) as u64)
+        .min(MOST_NOTES as u64);
+    let rate = u32::try_from(events)
+        .ok()
+        .and_then(FixedRate::new)
+        .unwrap_or(FixedRate::MAX);
+    let mut ports = Declaration::new();
+    let input = ports.event_input();
+    let output = ports.event_output(RelativeRate::new(rate).with_term(input, 1));
+    let processor = Steps {
+        input,
+        output,
+        effect,
+        clock,
+        readings,
+        seen: Counts::default(),
+    };
+    (ports, Box::new(processor))
+}
+
+struct Steps<E> {
+    input: EventInput,
+    output: EventOutput,
+    effect: E,
+    clock: Clock<Hz>,
+    readings: NoteReadings,
+    seen: Counts,
+}
+
+/// Writes a packet at the frame `at` of a block that starts at `start`.
+pub(crate) fn write<'a>(
+    out: &'a mut EventWriter<'_>,
+    start: Frame,
+) -> impl FnMut(Frame, Ump) -> bool + 'a {
+    move |at, packet| {
+        let offset = at.get().saturating_sub(start.get());
+        let offset = usize::try_from(offset).unwrap_or(usize::MAX);
+        out.push_at(Samples::new(offset), packet).is_ok()
+    }
+}
+
+impl<F: Float, E: Stepped> Processor<F> for Steps<E> {
+    fn process(&mut self, io: &mut Io<'_, '_, F>) {
+        let Self {
+            input,
+            output,
+            effect,
+            clock,
+            ..
+        } = self;
+        let start = io.output_frame();
+        let end = Frame::new(start.get().saturating_add(io.block_frames().get() as u64));
+        effect.read_settings();
+        let idle = clock.steps(|timing| {
+            let mut out = io.event_output(*output);
+            effect.begin(start..end, timing, &mut write(&mut out, start));
+            each_event(io, *input, *output, |offset, packet, out| {
+                let at = Frame::new(start.get().saturating_add(offset.get() as u64));
+                let mut emit = write(out, start);
+                effect.advance(at, timing, &mut emit);
+                effect.receive(at, packet, &mut emit);
+            });
+            let mut out = io.event_output(*output);
+            effect.advance(end, timing, &mut write(&mut out, start));
+            effect.is_idle(timing)
+        });
+        self.readings.add(self.effect.counts(), &mut self.seen);
+        if idle {
+            io.report_idle();
+        }
+    }
+
+    fn wakes(&mut self) -> bool {
+        self.clock.written() || self.effect.written()
+    }
+}

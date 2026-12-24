@@ -11,6 +11,11 @@ use tutti_ump::midi2::{
 use tutti_ump::reserved::MaybeReserved;
 use tutti_ump::{Address, Message, Ump};
 
+/// The map of an effect that moves no note.
+pub(crate) struct Unmoved;
+
+impl NoteMap for Unmoved {}
+
 /// Where an effect sends a channel and a note: the settings of an effect, as the ledger reads
 /// them.
 ///
@@ -58,6 +63,22 @@ pub struct Counts {
     pub unmatched_note_offs: u64,
     /// Note Ons sent on an output note that another input note was already sounding.
     pub collisions: u64,
+}
+
+impl Counts {
+    /// The counts of two ledgers together.
+    pub(crate) fn plus(self, other: Self) -> Self {
+        let add = u64::saturating_add;
+        Self {
+            refused_notes: add(self.refused_notes, other.refused_notes),
+            dropped_notes: add(self.dropped_notes, other.dropped_notes),
+            dropped_messages: add(self.dropped_messages, other.dropped_messages),
+            refused_messages: add(self.refused_messages, other.refused_messages),
+            late_note_offs: add(self.late_note_offs, other.late_note_offs),
+            unmatched_note_offs: add(self.unmatched_note_offs, other.unmatched_note_offs),
+            collisions: add(self.collisions, other.collisions),
+        }
+    }
 }
 
 fn count(counter: &mut u64) {
@@ -511,7 +532,7 @@ fn portamento_source(message: &Message) -> Option<NoteNumber> {
 
 /// All Sound Off (120), and All Notes Off with the four mode messages that also are one (123 to
 /// 127; MIDI 1.0 Detailed Specification, "Mode Messages as All Notes Off Messages").
-fn ends_all_notes(message: &Message) -> bool {
+pub(crate) fn ends_all_notes(message: &Message) -> bool {
     let controller = match *message {
         Message::Midi1ChannelVoice(_, channel_voice::Message::ControlChange { controller, .. })
         | Message::Midi2ChannelVoice(_, ChannelVoice::ControlChange { controller, .. }) => {

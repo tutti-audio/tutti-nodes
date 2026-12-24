@@ -148,6 +148,12 @@ impl<T> Scheduler<T> {
         self.refused
     }
 
+    /// Forgets the events `keep` answers `false` for. It takes a number of steps linear in the
+    /// events kept, and allocates nothing.
+    pub(crate) fn retain(&mut self, mut keep: impl FnMut(&T) -> bool) {
+        self.pending.retain(|pending| keep(&pending.event));
+    }
+
     /// Forgets every event.
     pub fn clear(&mut self) {
         self.pending.clear();

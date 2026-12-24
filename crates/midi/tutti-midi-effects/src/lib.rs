@@ -13,28 +13,43 @@
 //!   where a channel and a note go; the ledger remembers where each sounding note went.
 //! - [`Counts`]: what an effect refused, dropped or had to send late.
 //! - [`Scheduler`]: events to come, by frame, for an effect that sends them later.
+//! - [`Arpeggiator`] and [`NoteRepeat`]: the keys that are down played one by one, or all again, at the
+//!   steps of a [`StepClock`], free or on the grid of a [`Transport`](tutti_timeline::Transport).
+//! - [`MidiDelay`]: each note again at an interval, weaker each time.
 
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
 extern crate alloc;
 
+mod arpeggiator;
 mod channel_map;
+mod delay;
 mod effect;
 mod filter;
+mod keys;
 mod ledger;
+mod repeat;
 mod schedule;
+mod step;
+mod stepper;
 mod transpose;
 mod velocity;
 
+pub use arpeggiator::{ArpSettings, Arpeggiator, MAX_OCTAVES, Pattern};
 pub use channel_map::{ChannelMap, Routes};
+pub use delay::{DelaySettings, DelayTiming, MAX_REPEATS, MidiDelay};
 pub use effect::NoteEffect;
 pub use filter::{Kind, MidiFilter, Pass};
 pub use ledger::{Counts, NoteLedger, NoteMap};
+pub use repeat::{NoteRepeat, RepeatSettings};
 pub use schedule::{Scheduler, SchedulerFull};
+pub use step::{MIN_STEP, Step, StepClock, StepTiming};
 pub use transpose::{Transpose, Transposition};
 /// The set of Groups, channels or kinds a [`Pass`] names.
 pub use tutti_midi_set::Set;
+/// The playback state a synced effect reads.
+pub use tutti_timeline;
 pub use velocity::{Exponent, VelocityLaw};
 
 // A node moves its effect to the thread that renders.
@@ -44,4 +59,7 @@ const _: () = {
     shared_between_threads::<ChannelMap>();
     shared_between_threads::<MidiFilter>();
     shared_between_threads::<VelocityLaw>();
+    shared_between_threads::<Arpeggiator>();
+    shared_between_threads::<NoteRepeat>();
+    shared_between_threads::<MidiDelay>();
 };

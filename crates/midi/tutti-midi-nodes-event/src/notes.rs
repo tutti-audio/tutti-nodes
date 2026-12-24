@@ -11,7 +11,7 @@ use crate::events::each_event;
 use crate::readings::NoteReadings;
 
 /// The most notes a ledger is made for, which is the largest rate an output can declare.
-const MOST_NOTES: usize = 1 << 20;
+pub(crate) const MOST_NOTES: usize = 1 << 20;
 
 /// The settings of a node that keeps notes, as its processor reads them.
 pub(crate) trait Settings: Send + 'static {

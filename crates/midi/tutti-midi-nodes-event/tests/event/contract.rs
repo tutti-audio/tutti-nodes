@@ -4,8 +4,8 @@ use tutti_buffers::Float;
 use tutti_events::Timed;
 use tutti_graph_node::RenderConfig;
 use tutti_midi_nodes_event::{
-    ChannelMap, MidiFilter, Pass, Routes, ToMidi1, ToMidi2, Translation, Transpose, VelocityCurve,
-    VelocityLaw,
+    Arpeggiator, ChannelMap, IntervalControl, MidiDelay, MidiFilter, NoteRepeat, Pass, Routes,
+    ToMidi1, ToMidi2, Translation, Transpose, VelocityCurve, VelocityLaw,
 };
 use tutti_nodes_contract::midi::{EVENTS_ONLY, note_number, timed};
 use tutti_nodes_contract::{
@@ -16,9 +16,10 @@ use tutti_nodes_contract::{
 };
 use tutti_ump::Ump;
 use tutti_ump::midi2::{ChannelVoice, ControlValue};
-use tutti_units::{Gain, Seconds, Semitones};
+use tutti_units::{BeatDuration, Gain, Hz, Normalized, Seconds, Semitones};
 
 use crate::support::{cc, channel, off, on, on2, two};
+use crate::time::session;
 
 #[derive(Clone, Copy, Debug)]
 enum Which {
@@ -28,15 +29,32 @@ enum Which {
     VelocityCurve,
     ToMidi1,
     ToMidi2,
+    Arpeggiator,
+    NoteRepeat,
+    MidiDelay,
+    SyncedArpeggiator,
+    SyncedNoteRepeat,
+    SyncedMidiDelay,
 }
 
-const ALL: [Which; 6] = [
+/// The nodes whose output is on an absolute grid, not relative to their input.
+fn on_the_grid(which: Which) -> bool {
+    matches!(which, Which::SyncedArpeggiator | Which::SyncedNoteRepeat)
+}
+
+const ALL: [Which; 12] = [
     Which::Transpose,
     Which::ChannelMap,
     Which::MidiFilter,
     Which::VelocityCurve,
     Which::ToMidi1,
     Which::ToMidi2,
+    Which::Arpeggiator,
+    Which::NoteRepeat,
+    Which::MidiDelay,
+    Which::SyncedArpeggiator,
+    Which::SyncedNoteRepeat,
+    Which::SyncedMidiDelay,
 ];
 
 /// The node of `which` with `events`, and a write to its setting that changes what it gives.
@@ -82,6 +100,38 @@ fn node<F: Float>(
         }
         Which::ToMidi1 => (with(ToMidi1::new(Translation::Default).0, events), None),
         Which::ToMidi2 => (with(ToMidi2::new(Seconds::new(0.004)).0, events), None),
+        Which::Arpeggiator => {
+            let (node, controls) = Arpeggiator::free(Hz::new(200.0), 7);
+            let write = move || controls.gate.store(Normalized::clamped(0.25));
+            (with(node, events), Some(Box::new(write)))
+        }
+        Which::NoteRepeat => {
+            let (node, controls) = NoteRepeat::free(Hz::new(200.0));
+            let write = move || controls.gate.store(Normalized::clamped(0.25));
+            (with(node, events), Some(Box::new(write)))
+        }
+        Which::MidiDelay => {
+            let (node, controls) = MidiDelay::free(Seconds::new(0.002));
+            let write = move || controls.repeats.store(1);
+            (with(node, events), Some(Box::new(write)))
+        }
+        // A two-hundredth of a beat is 120 frames, and the loop of half a beat 12 000.
+        Which::SyncedArpeggiator => {
+            let (node, controls) = Arpeggiator::synced(&session(), BeatDuration::new(0.005), 7);
+            let write = move || controls.gate.store(Normalized::clamped(0.25));
+            (with(node, events), Some(Box::new(write)))
+        }
+        Which::SyncedNoteRepeat => {
+            let (node, controls) = NoteRepeat::synced(&session(), BeatDuration::new(0.005));
+            let write = move || controls.gate.store(Normalized::clamped(0.25));
+            (with(node, events), Some(Box::new(write)))
+        }
+        Which::SyncedMidiDelay => {
+            let (node, controls) = MidiDelay::synced(&session(), BeatDuration::new(0.004));
+            assert!(matches!(controls.interval, IntervalControl::Division(_)));
+            let write = move || controls.repeats.store(1);
+            (with(node, events), Some(Box::new(write)))
+        }
     }
 }
 
@@ -147,7 +197,9 @@ fn every_width<F: Float>() {
     for which in ALL {
         let make = || played::<F>(which);
         output_does_not_depend_on_the_cut(make, EVENTS_ONLY, config);
-        first_call_equals_silence_before(make, EVENTS_ONLY, config, 1_003);
+        if !on_the_grid(which) {
+            first_call_equals_silence_before(make, EVENTS_ONLY, config, 1_003);
+        }
         process_does_not_allocate(make, EVENTS_ONLY, config);
         events_stay_within_the_declared_rate(make, EVENTS_ONLY, config);
     }
