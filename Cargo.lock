@@ -871,6 +871,7 @@ dependencies = [
  "tutti-dsp-recursive-design",
  "tutti-dsp-section",
  "tutti-dsp-window",
+ "tutti-param",
  "tutti-units",
 ]
 

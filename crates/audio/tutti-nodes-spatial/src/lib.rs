@@ -36,7 +36,7 @@ pub use width::{Width, WidthControls};
 
 pub use tutti_dsp_spatial::{
     AmbisonicFormatError, DistanceDesign, FoldError, FoldLevels, HarmonicsError, PanLaw,
-    ReferenceDistance, SpeakerLayout,
+    ReferenceDistance, SpeakerLayout, SpreadAngle,
 };
 #[cfg(feature = "fft")]
 pub use tutti_dsp_spatial::{HrtfError, HrtfMeasurement, HrtfRateMismatch, HrtfSet};

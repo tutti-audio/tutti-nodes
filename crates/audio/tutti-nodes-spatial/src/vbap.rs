@@ -7,7 +7,7 @@ use crate::steer::{Steer, Steered};
 use core::marker::PhantomData;
 use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
-use tutti_dsp_spatial::SpeakerLayout;
+use tutti_dsp_spatial::{SpeakerLayout, SpreadAngle, VbapGains};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
 use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
@@ -16,8 +16,8 @@ use tutti_units::{Azimuth, Direction, Elevation, Samples};
 /// The cells an app writes to move a [`Vbap`]; clones share the cells.
 ///
 /// The bearing is clamped to -360 up to 360 degrees and wrapped to -180 up to 180 where the node
-/// reads it, after the control input has moved it, and the height to -90 up to 90 degrees; the
-/// cells keep what was written.
+/// reads it, after the control input has moved it, the height to -90 up to 90 degrees and the
+/// spread to 0 up to 180; the cells keep what was written.
 #[derive(Clone, Debug)]
 pub struct VbapControls {
     /// The bearing of the source in degrees, counter-clockwise from the front. A control input
@@ -26,6 +26,9 @@ pub struct VbapControls {
     /// The height of the source above the horizontal plane in degrees. A control input adds
     /// degrees to it.
     pub elevation: Param<Elevation>,
+    /// How wide the source is: the angle of its virtual sources from its direction, in degrees,
+    /// 0 for a point. A control input adds degrees to it.
+    pub spread: Param<SpreadAngle>,
 }
 
 /// A mono source panned to the speakers of a layout by vector base amplitude panning (Pulkki,
@@ -38,7 +41,8 @@ pub struct VbapControls {
 /// 1. audio input 0: the source, mono;
 /// 2. audio input 1: the bearing control input, mono, an offset in degrees;
 /// 3. audio input 2: the height control input, mono, an offset in degrees;
-/// 4. audio output 0: one feed for each speaker of the layout, in the layout's order, of the
+/// 4. audio input 3: the spread control input, mono, an offset in degrees;
+/// 5. audio output 0: one feed for each speaker of the layout, in the layout's order, of the
 ///    [`ChannelMap`] given to [`new`](Self::new).
 ///
 /// The input and the output differ in width, so the node declares both maps and the graph refuses
@@ -47,10 +51,14 @@ pub struct VbapControls {
 ///
 /// # Controls
 ///
-/// The gains are those of `SpeakerLayout::gains` for the direction the controls give: the speakers
-/// of the pair or triplet the direction lies in carry the source, scaled to unit power
-/// (`sum g^2 = 1`), and every other speaker is silent. A source on a speaker is that speaker
-/// alone; a source half way between two speakers of a pair is `1/sqrt(2)` on each.
+/// The gains are those of `SpeakerLayout::mdap_gains` for the direction and the spread the
+/// controls give. With a spread of 0, where the cell starts, they are the gains of a point
+/// (`SpeakerLayout::gains`): the speakers of the pair or triplet the direction lies in carry the
+/// source, scaled to unit power (`sum g^2 = 1`), and every other speaker is silent. A source on a
+/// speaker is that speaker alone; a source half way between two speakers of a pair is `1/sqrt(2)`
+/// on each. A wider source is panned by multiple-direction amplitude panning (Pulkki 1999) over
+/// virtual sources `spread` degrees from the direction, two to the sides on a planar layout and
+/// eight round it otherwise, their powers averaged.
 ///
 /// The gains are solved at every frame that is a multiple of [`GRID`](crate::GRID) (counted from
 /// frame 0 of the graph's outputs, so the output does not depend on where the blocks were cut),
@@ -62,7 +70,7 @@ pub struct VbapControls {
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is none. The tail is none: with the source and both control inputs silent the node
+/// The latency is none. The tail is none: with the source and all three control inputs silent the node
 /// reports idle, whether or not every gain has arrived at its aim.
 ///
 /// A write to a cell wakes a skipped node. The first call after a skip moves the gains on by the
@@ -73,7 +81,7 @@ pub struct VbapControls {
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_dsp_spatial::SpeakerLayout;
+/// use tutti_dsp_spatial::{SpeakerLayout, SpreadAngle, VbapGains};
 /// use tutti_graph_node::{Node, RenderConfig};
 /// use tutti_nodes_spatial::Vbap;
 /// use tutti_units::{Azimuth, Direction, Elevation};
@@ -83,7 +91,7 @@ pub struct VbapControls {
 /// let (mut vbap, controls) = Vbap::<f32>::new(layout, ChannelMap::STEREO, at(10.0))?;
 /// controls.azimuth.store(Azimuth::new(-10.0));
 /// let (declaration, _processor) = vbap.prepare(&RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 3);
+/// assert_eq!(declaration.audio_inputs().len(), 4);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
@@ -92,12 +100,13 @@ pub struct Vbap<F> {
     speakers: ChannelMap,
     azimuth: Param<Azimuth>,
     elevation: Param<Elevation>,
+    spread: Param<SpreadAngle>,
     float: PhantomData<fn() -> F>,
 }
 
 impl<F: Float> Vbap<F> {
-    /// A panner over `layout`, writing the feeds of `speakers`, with the source at `direction`,
-    /// and the cells that move it.
+    /// A panner over `layout`, writing the feeds of `speakers`, with a point source at
+    /// `direction`, and the cells that move and widen it.
     ///
     /// # Errors
     ///
@@ -116,12 +125,14 @@ impl<F: Float> Vbap<F> {
         let controls = VbapControls {
             azimuth: Param::new(direction.azimuth),
             elevation: Param::new(direction.elevation),
+            spread: Param::new(SpreadAngle::POINT),
         };
         let node = Self {
             layout,
             speakers,
             azimuth: controls.azimuth.clone(),
             elevation: controls.elevation.clone(),
+            spread: controls.spread.clone(),
             float: PhantomData,
         };
         Ok((node, controls))
@@ -143,15 +154,23 @@ impl<F: Float> Node<F> for Vbap<F> {
             Offset::Linear,
             Elevation::DOWN..=Elevation::UP,
         );
+        let spread = Control::declare(
+            &mut ports,
+            self.spread.clone(),
+            Offset::Linear,
+            SpreadAngle::MIN..=SpreadAngle::MAX,
+        );
         let out = ports.audio_output(self.speakers);
-        let gains = self
-            .layout
-            .gains(direction(azimuth.value(), elevation.value()));
+        let gains = spread_gains(
+            &self.layout,
+            [azimuth.value(), elevation.value(), spread.value()],
+        );
         let steer = VbapSteer {
             layout: self.layout.clone(),
             fan: Fan::new(gains.as_slice()),
             azimuth,
             elevation,
+            spread,
         };
         Ok(ports.finish(Steered::new::<F>(steer, signal, out)))
     }
@@ -162,26 +181,42 @@ struct VbapSteer {
     fan: Fan,
     azimuth: Control<Azimuth>,
     elevation: Control<Elevation>,
+    spread: Control<SpreadAngle>,
 }
 
-impl<F: Float> Steer<F, 2> for VbapSteer {
+/// The gains of `layout` for the controls' values `[bearing, height, spread]`.
+fn spread_gains(layout: &SpeakerLayout, values: [f64; 3]) -> VbapGains {
+    layout.mdap_gains(
+        direction(values[0], values[1]),
+        SpreadAngle::clamped(values[2]),
+    )
+}
+
+impl<F: Float> Steer<F, 3> for VbapSteer {
     fn is_silent(&self, inputs: &AudioInputs<'_, '_, F>) -> bool {
-        self.azimuth.is_silent(inputs) && self.elevation.is_silent(inputs)
+        self.azimuth.is_silent(inputs)
+            && self.elevation.is_silent(inputs)
+            && self.spread.is_silent(inputs)
     }
 
-    fn values_at(&self, inputs: &AudioInputs<'_, '_, F>, frame: usize) -> [f64; 2] {
+    fn values_at(&self, inputs: &AudioInputs<'_, '_, F>, frame: usize) -> [f64; 3] {
         [
             self.azimuth.value_at(inputs, frame),
             self.elevation.value_at(inputs, frame),
+            self.spread.value_at(inputs, frame),
         ]
     }
 
-    fn values(&self) -> [f64; 2] {
-        [self.azimuth.value(), self.elevation.value()]
+    fn values(&self) -> [f64; 3] {
+        [
+            self.azimuth.value(),
+            self.elevation.value(),
+            self.spread.value(),
+        ]
     }
 
-    fn aim(&mut self, values: [f64; 2]) {
-        let gains = self.layout.gains(direction(values[0], values[1]));
+    fn aim(&mut self, values: [f64; 3]) {
+        let gains = spread_gains(&self.layout, values);
         self.fan.aim(gains.as_slice());
     }
 

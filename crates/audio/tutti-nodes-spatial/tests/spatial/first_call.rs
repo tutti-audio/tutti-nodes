@@ -10,7 +10,7 @@ use tutti_nodes_contract::{Instance, Shape, first_call_equals_silence_before};
 use tutti_nodes_spatial::{
     AmbisonicEncoder, AmbisonicRotator, Distance, PanLaw, Panner, SpeakerLayout, Vbap, Width,
 };
-use tutti_units::{Azimuth, Direction, Elevation, Metres, Pan, StereoWidth};
+use tutti_units::{ArcDegrees, Azimuth, Direction, Elevation, Metres, Pan, StereoWidth};
 
 /// A node whose cell is written once it is prepared, so that the write is made before the first
 /// call and the dsp is built on the value before it.
@@ -77,7 +77,7 @@ fn an_encoder_first_called_late_plays_as_one_called_from_the_start() {
 fn a_rotator_first_called_late_plays_as_one_called_from_the_start() {
     first_call(3, || {
         let (node, controls) =
-            AmbisonicRotator::new(first_order(), direction(30.0), Azimuth::new(10.0)).unwrap();
+            AmbisonicRotator::new(first_order(), direction(30.0), ArcDegrees::new(10.0)).unwrap();
         (node, move || controls.azimuth.store(Azimuth::new(-90.0)))
     });
 }
@@ -119,7 +119,7 @@ fn a_panner_first_called_late_plays_as_one_called_from_the_start() {
 
 #[test]
 fn a_vbap_panner_first_called_late_plays_as_one_called_from_the_start() {
-    first_call(2, || {
+    first_call(3, || {
         let layout = SpeakerLayout::new(&[direction(30.0), direction(-30.0)]).unwrap();
         let (node, controls) = Vbap::new(layout, ChannelMap::STEREO, direction(10.0)).unwrap();
         (node, move || controls.azimuth.store(Azimuth::new(-20.0)))

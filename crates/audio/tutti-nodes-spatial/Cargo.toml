@@ -34,7 +34,8 @@ tutti-buffers.workspace = true
 # `Ramp`, the straight line each panning gain takes to its target.
 tutti-dsp-interpolation.workspace = true
 # The pan laws, mid/side, the widening, polarity, the distance, VBAP, the ambisonic coders and the fold.
-tutti-dsp-spatial.workspace = true
+# `param`: `SpreadAngle` is the value of the spread's cell.
+tutti-dsp-spatial = { workspace = true, features = ["param"] }
 
 # `FftFloat`, the float bound of the HRTF renderer's convolver.
 tutti-dsp-fir = { workspace = true, optional = true, features = ["fft"] }

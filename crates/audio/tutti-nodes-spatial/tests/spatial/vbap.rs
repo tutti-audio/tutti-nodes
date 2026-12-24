@@ -6,16 +6,16 @@ use crate::support::{
     script,
 };
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
-use tutti_dsp_spatial::SpeakerLayout;
+use tutti_dsp_spatial::{SpeakerLayout, SpreadAngle};
 use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_contract::{Instance, Shape, Source, f32_agrees_with_f64, idle_is_honest};
 use tutti_nodes_spatial::{Vbap, VbapControls};
 use tutti_units::{Azimuth, Direction, Elevation};
 
-/// One signal input and the bearing and height control inputs.
+/// One signal input and the bearing, height and spread control inputs.
 const SHAPE: Shape = Shape {
     signals: 1,
-    controls: 2,
+    controls: 3,
 };
 
 fn direction(azimuth: f64, elevation: f64) -> Direction {
@@ -65,6 +65,9 @@ fn moving<F: Float>() -> Instance<F> {
         controls
             .azimuth
             .store(Azimuth::new([45.0, 135.0, 90.0, -170.0, 0.0][block % 5]));
+        controls
+            .spread
+            .store(SpreadAngle::new([0.0, 60.0, 0.0, 90.0, 20.0][block % 5]).unwrap());
     })
 }
 
@@ -95,7 +98,7 @@ fn the_two_widths_play_the_same_stream() {
 }
 
 #[test]
-fn the_ports_are_the_source_then_the_two_inputs_then_one_output_of_the_speaker_map() {
+fn the_ports_are_the_source_then_the_three_inputs_then_one_output_of_the_speaker_map() {
     let (mut node, _, _) = panner::<f32>(quad(), direction(45.0, 0.0));
     let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
     let inputs: Vec<_> = declaration
@@ -103,10 +106,7 @@ fn the_ports_are_the_source_then_the_two_inputs_then_one_output_of_the_speaker_m
         .iter()
         .map(|(_, map)| *map)
         .collect();
-    assert_eq!(
-        inputs,
-        [ChannelMap::MONO, ChannelMap::MONO, ChannelMap::MONO]
-    );
+    assert_eq!(inputs, [ChannelMap::MONO; 4]);
     let outputs: Vec<_> = declaration
         .audio_outputs()
         .iter()
@@ -305,6 +305,55 @@ fn a_control_input_adds_degrees_to_the_height() {
     }
 }
 
+/// The quad's gains for a source at the front with the spread of the cell `spread` moved by
+/// `input` degrees.
+fn spread_front(spread: f64, input: f64) -> Vec<f64> {
+    let (node, controls, width) = panner::<f64>(quad(), direction(0.0, 0.0));
+    controls.spread.store(SpreadAngle::new(spread).unwrap());
+    let steps: Vec<_> = script(4, 64, Source::Constant(1.0), Source::Silence)
+        .into_iter()
+        .map(|s| s.with_control(2, Source::Constant(input)))
+        .collect();
+    let out = played(Instance::new(node), SHAPE, &steps);
+    (0..width)
+        .map(|c| channel(&out, 64, width, c)[200])
+        .collect()
+}
+
+/// A planar layout spreads a source over two virtual sources at the bearings `spread` to either
+/// side. At the front of the quad and 60 degrees, each is 15 degrees into a pair at right angles,
+/// so gains `cos 15` and `sin 15`, and the two halves of the power give `cos 15 / sqrt 2` on the
+/// front speakers and `sin 15 / sqrt 2` on the back ones. At 90 degrees every speaker has 1/2, and
+/// at 0 the source is a point on the front two.
+#[test]
+fn a_spread_source_at_the_front_of_a_quad_has_the_mean_power_of_its_two_virtual_sources() {
+    let (near, far) = (
+        15.0f64.to_radians().cos() * std::f64::consts::FRAC_1_SQRT_2,
+        15.0f64.to_radians().sin() * std::f64::consts::FRAC_1_SQRT_2,
+    );
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    for (cell, input, want) in [
+        (60.0, 0.0, [near, far, far, near]),
+        (90.0, 0.0, [0.5; 4]),
+        (0.0, 0.0, [half, 0.0, 0.0, half]),
+        // The input adds degrees, and the sum stays from 0 to 180.
+        (30.0, 30.0, [near, far, far, near]),
+        (60.0, -100.0, [half, 0.0, 0.0, half]),
+    ] {
+        let got = spread_front(cell, input);
+        for (c, (got, want)) in got.iter().zip(want).enumerate() {
+            assert_near(
+                *got,
+                want,
+                1e-12,
+                &format!("spread {cell}{input:+}, speaker {c}"),
+            );
+        }
+    }
+    let widest = spread_front(180.0, 0.0);
+    assert_eq!(spread_front(180.0, 100.0), widest);
+}
+
 #[test]
 fn a_nan_or_infinite_control_input_moves_nothing() {
     let cell = |control| {
@@ -376,6 +425,16 @@ fn a_panner_reports_idle_after_the_first_silent_block_and_not_while_it_sounds() 
         &script(60, 64, Source::Silence, Source::Noise(0.1)),
     );
     assert_eq!((seen.reported, seen.skipped), (0, 0));
+    // Any one control input alone keeps it from reporting, the spread's too.
+    for control in 0..3 {
+        let (node, _, _) = panner::<f64>(quad(), direction(45.0, 0.0));
+        let steps: Vec<_> = script(60, 64, Source::Silence, Source::Silence)
+            .into_iter()
+            .map(|s| s.with_control(control, Source::Noise(0.1)))
+            .collect();
+        let seen = rendered(Instance::new(node), SHAPE, &steps);
+        assert_eq!(seen.reported, 0, "control input {control}");
+    }
 }
 
 #[test]

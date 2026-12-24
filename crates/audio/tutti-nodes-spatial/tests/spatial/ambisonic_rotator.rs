@@ -11,7 +11,7 @@ use tutti_buffers::{
 use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_contract::{Instance, Shape, Source, f32_agrees_with_f64, idle_is_honest};
 use tutti_nodes_spatial::{AmbisonicRotator, AmbisonicRotatorControls};
-use tutti_units::{Azimuth, Direction, Elevation};
+use tutti_units::{ArcDegrees, Azimuth, Direction, Elevation};
 
 /// One signal input and the bearing, height and roll control inputs.
 const SHAPE: Shape = Shape {
@@ -33,7 +33,7 @@ fn rotator<F: Float>(
     front: Direction,
     roll: f64,
 ) -> (AmbisonicRotator<F>, AmbisonicRotatorControls) {
-    AmbisonicRotator::new(format, front, Azimuth::new(roll)).unwrap()
+    AmbisonicRotator::new(format, front, ArcDegrees::new(roll)).unwrap()
 }
 
 /// A first-order rotator whose cells move to a new rotation before every block.
@@ -48,7 +48,7 @@ fn moving<F: Float>() -> Instance<F> {
             .store(Elevation::new([0.0, 30.0, -60.0, 90.0, 10.0][block % 5]).unwrap());
         controls
             .roll
-            .store(Azimuth::new([0.0, 45.0, 0.0, -90.0, 120.0][block % 5]));
+            .store(ArcDegrees::new([0.0, 45.0, 0.0, -90.0, 120.0][block % 5]));
     })
 }
 
@@ -148,6 +148,29 @@ fn a_roll_of_90_degrees_about_the_front_carries_a_source_on_the_left_up() {
     assert_all_near(&got, &[1.0, 0.0, 1.0, 0.0], "left to up");
     let got = turned(direction(0.0, 0.0), 90.0, [1.0, 0.0, 0.0, 1.0]);
     assert_all_near(&got, &[1.0, 0.0, 0.0, 1.0], "ahead stays");
+}
+
+/// A roll of `t` carries a source on the left, `[w 1, y 1, z 0, x 0]`, to `y = cos t, z = sin t`,
+/// whether `t` is the cell's, a control input's or the sum of the two, and a turn less is
+/// the same roll.
+#[test]
+fn a_roll_of_30_degrees_leaves_cos_30_on_the_left_and_sin_30_up() {
+    let (s, c) = (30.0f64.to_radians().sin(), 30.0f64.to_radians().cos());
+    let want = [1.0, c, s, 0.0];
+    for roll in [30.0, -330.0] {
+        let got = turned(direction(0.0, 0.0), roll, [1.0, 1.0, 0.0, 0.0]);
+        assert_all_near(&got, &want, &format!("cell {roll}"));
+    }
+    for (cell, input) in [(0.0, 30.0), (75.0, -45.0)] {
+        let (node, _) = rotator::<f64>(AmbisonicFormat::ambix(order(1)), direction(0.0, 0.0), cell);
+        let steps: Vec<_> = script(4, 64, Source::Levels([1.0, 1.0, 0.0, 0.0]), Source::Silence)
+            .into_iter()
+            .map(|s| s.with_control(2, Source::Constant(input)))
+            .collect();
+        let out = played(Instance::new(node), SHAPE, &steps);
+        let got: Vec<f64> = (0..4).map(|c| channel(&out, 64, 4, c)[200]).collect();
+        assert_all_near(&got, &want, &format!("cell {cell} and input {input}"));
+    }
 }
 
 #[test]
@@ -300,21 +323,21 @@ fn a_nan_or_infinite_control_input_moves_nothing() {
 fn a_format_that_is_not_acn_with_sn3d_or_n3d_is_refused_where_the_node_is_built() {
     let front = direction(0.0, 0.0);
     let fuma = AmbisonicFormat::fuma(order(1)).unwrap();
-    assert!(AmbisonicRotator::<f32>::new(fuma, front, Azimuth::new(0.0)).is_err());
+    assert!(AmbisonicRotator::<f32>::new(fuma, front, ArcDegrees::new(0.0)).is_err());
     let max_n = AmbisonicFormat::new(
         order(1),
         AmbisonicOrdering::Acn,
         AmbisonicNormalization::MaxN,
     )
     .unwrap();
-    assert!(AmbisonicRotator::<f32>::new(max_n, front, Azimuth::new(0.0)).is_err());
+    assert!(AmbisonicRotator::<f32>::new(max_n, front, ArcDegrees::new(0.0)).is_err());
     let n3d = AmbisonicFormat::new(
         order(1),
         AmbisonicOrdering::Acn,
         AmbisonicNormalization::N3d,
     )
     .unwrap();
-    assert!(AmbisonicRotator::<f32>::new(n3d, front, Azimuth::new(0.0)).is_ok());
+    assert!(AmbisonicRotator::<f32>::new(n3d, front, ArcDegrees::new(0.0)).is_ok());
 }
 
 #[test]

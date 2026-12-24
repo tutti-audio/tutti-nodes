@@ -63,8 +63,8 @@ use tutti_nodes_spectral::{
 #[cfg(feature = "fft")]
 use tutti_units::Semitones;
 use tutti_units::{
-    Amplitude, Azimuth, Bipolar, Db, Direction, Drive, Elevation, Feedback, Gain, Hz, Metres,
-    Normalized, Pan, Q, Resonance, SampleRate, SampleSpan, Samples, Seconds, StereoWidth,
+    Amplitude, ArcDegrees, Azimuth, Bipolar, Db, Direction, Drive, Elevation, Feedback, Gain, Hz,
+    Metres, Normalized, Pan, Q, Resonance, SampleRate, SampleSpan, Samples, Seconds, StereoWidth,
 };
 
 const NOISE: Signal = Signal::Noise(0.5);
@@ -569,7 +569,7 @@ fn spatial() {
             )
         }),
         one("ambisonic rotator", move || {
-            let (node, _) = AmbisonicRotator::<f32>::new(format, at(30.0), Azimuth::new(0.0))
+            let (node, _) = AmbisonicRotator::<f32>::new(format, at(30.0), ArcDegrees::new(0.0))
                 .expect("a rotator");
             plain(node)
         }),

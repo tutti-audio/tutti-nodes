@@ -146,10 +146,6 @@ a node; each is a change to the crate named.
 - **No source but the oscillator has `advance`.** The minBLEP oscillator, the wavetable oscillator, the noise and the chaos
   runners cannot move on by a count of frames without playing them. It would not change the sources, which report idle only at
   an amplitude of 0, where nothing moves.
-- **The rotator's roll is a `Param<Azimuth>`.** The roll is a wrapped azimuth in degrees; `ArcDegrees` is a
-  `ParamValue`, so a `Param<ArcDegrees>` would let the cell say it is an arc.
-- **`VbapGains` and the spread of `SpeakerLayout::mdap_gains` are not controls.** `SpreadAngle` is not a `ParamValue`, so the VBAP
-  node has no spread control and pans a point source; a `Normalized` (0 to 1) converts to no `SpreadAngle`.
 - **`Fold` has no per-channel gain control.** It is a matrix built once; a fold that follows a cell (a downmix level an app moves)
   would be a new node over `FoldLevels`, built again at a control's value.
 - **The dsp's `Denoiser` takes its gain rule once.** `rule` is read-only, so the over-subtraction, the floor and the smoothing

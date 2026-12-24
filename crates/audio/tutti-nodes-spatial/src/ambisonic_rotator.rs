@@ -3,6 +3,7 @@
 use crate::angles::{bearings, direction};
 use crate::steer::{GRID, Steer, Steered};
 use core::marker::PhantomData;
+use core::ops::RangeInclusive;
 use tutti_buffers::{
     AmbisonicFormat, AmbisonicNormalization, AmbisonicOrdering, Block, BlockMismatch, ChannelMap,
     Float,
@@ -27,8 +28,9 @@ pub struct AmbisonicRotatorControls {
     /// The height the front of the field is carried to, in degrees. A control input adds degrees
     /// to it.
     pub elevation: Param<Elevation>,
-    /// The roll of the field about its new front, in degrees. A control input adds degrees to it.
-    pub roll: Param<Azimuth>,
+    /// The roll of the field about its new front, an arc positive from the left toward the top. A
+    /// control input adds degrees to it.
+    pub roll: Param<ArcDegrees>,
 }
 
 /// A sound field turned: the rotation that carries the front to a direction, after a roll about
@@ -53,8 +55,8 @@ pub struct AmbisonicRotatorControls {
 /// states it). A rotation is block diagonal by degree and each block is orthogonal, so it
 /// preserves the energy of every degree and the sum of the squares of the channels of a frame
 /// (under SN3D, weighted by `2n + 1` per degree), and the scaling of a degree does not change the
-/// block. The roll is a number of degrees in the cell's unit (`Azimuth`), which a `Param`
-/// accepts.
+/// block. The roll is an arc ([`ArcDegrees`]), which a whole turn leaves
+/// where it was.
 ///
 /// # Controls
 ///
@@ -79,11 +81,11 @@ pub struct AmbisonicRotatorControls {
 /// use tutti_buffers::{AmbisonicFormat, AmbisonicOrder};
 /// use tutti_graph_node::{Node, RenderConfig};
 /// use tutti_nodes_spatial::AmbisonicRotator;
-/// use tutti_units::{Azimuth, Direction, Elevation};
+/// use tutti_units::{ArcDegrees, Azimuth, Direction, Elevation};
 ///
 /// let format = AmbisonicFormat::ambix(AmbisonicOrder::new(2).unwrap());
 /// let front = Direction::new(Azimuth::new(0.0), Elevation::default());
-/// let (mut rotator, controls) = AmbisonicRotator::<f32>::new(format, front, Azimuth::new(0.0))?;
+/// let (mut rotator, controls) = AmbisonicRotator::<f32>::new(format, front, ArcDegrees::new(0.0))?;
 /// controls.azimuth.store(Azimuth::new(90.0));
 /// let (declaration, _processor) = rotator.prepare(&RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 4);
@@ -94,7 +96,7 @@ pub struct AmbisonicRotator<F> {
     format: AmbisonicFormat,
     azimuth: Param<Azimuth>,
     elevation: Param<Elevation>,
-    roll: Param<Azimuth>,
+    roll: Param<ArcDegrees>,
     float: PhantomData<fn() -> F>,
 }
 
@@ -108,7 +110,7 @@ impl<F: Float> AmbisonicRotator<F> {
     pub fn new(
         format: AmbisonicFormat,
         front: Direction,
-        roll: Azimuth,
+        roll: ArcDegrees,
     ) -> Result<(Self, AmbisonicRotatorControls), AmbisonicFormatError> {
         match (format.ordering(), format.normalization()) {
             (
@@ -154,7 +156,7 @@ impl<F: Float> Node<F> for AmbisonicRotator<F> {
             Offset::Linear,
             Elevation::DOWN..=Elevation::UP,
         );
-        let roll = Control::declare(&mut ports, self.roll.clone(), Offset::Linear, bearings());
+        let roll = Control::declare(&mut ports, self.roll.clone(), Offset::Linear, rolls());
         let out = ports.audio_output(map);
         let order = self.format.order();
         let steer = RotatorSteer {
@@ -175,6 +177,11 @@ fn rotation(order: tutti_buffers::AmbisonicOrder, values: [f64; 3]) -> Rotation 
     Rotation::new(order, direction(values[0], values[1]), roll(values[2]))
 }
 
+/// The rolls a control keeps to: a turn either way, as [`bearings`] keeps a bearing.
+fn rolls() -> RangeInclusive<ArcDegrees> {
+    ArcDegrees::new(-360.0)..=ArcDegrees::new(360.0)
+}
+
 /// The roll in degrees as the dsp's arc, wrapped.
 fn roll(degrees: f64) -> ArcDegrees {
     ArcDegrees::new(Azimuth::new(degrees).wrap().get())
@@ -184,7 +191,7 @@ struct RotatorSteer {
     dsp: Dsp,
     azimuth: Control<Azimuth>,
     elevation: Control<Elevation>,
-    roll: Control<Azimuth>,
+    roll: Control<ArcDegrees>,
 }
 
 impl<F: Float> Steer<F, 3> for RotatorSteer {

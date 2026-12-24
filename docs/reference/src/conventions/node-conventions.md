@@ -1178,7 +1178,7 @@ panner, the VBAP panner, the ambisonic encoder and the HRTF renderer take a mono
 and the fold take one map and write another.
 
 *Test* (`tutti-nodes-spatial`): `the_ports_are_the_mono_source_then_the_position_input_then_the_stereo_output`;
-`the_ports_are_the_source_then_the_two_inputs_then_one_output_of_the_speaker_map`;
+`the_ports_are_the_source_then_the_three_inputs_then_one_output_of_the_speaker_map`;
 `the_ports_are_the_source_then_the_two_inputs_then_the_field`; `the_ports_are_the_field_then_one_output_of_the_speaker_map`;
 `the_ports_are_the_source_map_then_the_destination_map`; `the_ports_are_the_source_then_the_two_inputs_then_the_stereo_output`;
 `a_map_of_another_width_than_the_layout_is_refused_where_the_node_is_built`;
@@ -1236,9 +1236,13 @@ source between a stereo pair follows the tangent law, and a source at the middle
 on each. The gains of a direction no pair or triplet contains shall be those of the speaker nearest it by angle, at gain 1 (the lowest index of two
 that are as near; a bearing that is NaN or infinite is the front), so every direction has gains, the starting one included, and the HRTF
 node shall weigh a direction no base of its set contains as the measurement nearest it. A map as wide as the layout has speakers is
-the one refusal when the node is built.
+the one refusal when the node is built. The gains above are those of a point. A spread control from 0 (where it starts) to 180
+degrees shall widen the source by `SpeakerLayout::mdap_gains`: the mean power of the virtual sources that far from the direction,
+so the squares of the gains still sum to 1; on a quad, a source at the front with a spread of 60 has `cos 15 / sqrt 2` on the
+front speakers and `sin 15 / sqrt 2` on the back ones, and with 90, 1/2 on every speaker.
 
-*Test* (`tutti-nodes-spatial`): `a_source_on_a_speaker_is_that_speaker_alone`;
+*Test* (`tutti-nodes-spatial`): `a_spread_source_at_the_front_of_a_quad_has_the_mean_power_of_its_two_virtual_sources`;
+`a_source_on_a_speaker_is_that_speaker_alone`;
 `a_source_half_way_between_two_speakers_is_one_over_root_two_on_each`;
 `a_source_between_a_stereo_pair_follows_the_tangent_law_at_unit_power`;
 `the_squares_of_the_gains_sum_to_one_wherever_the_source_sits_in_a_base`;
@@ -1252,7 +1256,8 @@ harmonics without the Condon-Shortley phase, scaled SN3D or N3D (SN3D times `sqr
 `1, y, z, x` with `y = sin(az) cos(el)`, `z = sin(el)` and `x = cos(az) cos(el)`, and the degree-2 channels the table of the AmbiX
 paper. A format of another order or scaling shall be refused at the node's construction. A rotation shall carry a source at a bearing
 to the bearing plus the turn of the front, a roll shall be positive from the left toward the top, and a rotation shall keep the
-energy of every degree in every frame once arrived; during a glide the blend of the two matrices dips below the input's energy by
+energy of every degree in every frame once arrived. The roll shall be an arc (`ArcDegrees`), from the cell and its control input,
+a turn either way: a roll of 30 degrees leaves `cos 30` of a source on the left there and carries `sin 30` of it up; during a glide the blend of the two matrices dips below the input's energy by
 `(1 - k)^2 + k^2` at step `k` of a straight glide between two orthogonal first-order fields. The sampling decoder shall give a plane wave
 the gains `(1 + 3 cos g) / 8` on the vertices of a cube at first order.
 
@@ -1264,6 +1269,7 @@ the gains `(1 + 3 cos g) / 8` on the vertices of a cube at first order.
 `a_turn_of_the_front_along_the_horizon_by_t_carries_a_source_at_a_bearing_to_that_bearing_plus_t`;
 `raising_the_front_to_the_top_carries_a_source_ahead_up`;
 `a_roll_of_90_degrees_about_the_front_carries_a_source_on_the_left_up`;
+`a_roll_of_30_degrees_leaves_cos_30_on_the_left_and_sin_30_up`;
 `second_order_follows_the_turn_of_the_front_along_the_horizon`;
 `a_rotation_keeps_the_energy_of_every_degree_in_every_frame`;
 `a_glide_blends_the_two_matrices_so_the_energy_dips_between_and_returns_after`;

@@ -9,6 +9,7 @@
 use crate::hrtf::{long_measurement_set, measurement_set};
 use tutti_buffers::{AmbisonicFormat, AmbisonicOrder, ChannelMap};
 use tutti_dsp_spatial::DistanceDesign;
+use tutti_dsp_spatial::SpreadAngle;
 use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_contract::{
     CellWrite, Instance, Shape, SkipWrite, every_cell_wakes, write_while_skipped_is_heard,
@@ -19,7 +20,7 @@ use tutti_nodes_spatial::{
     Width, WidthControls,
 };
 use tutti_param::{Param, ParamValue};
-use tutti_units::{Azimuth, Direction, Elevation, Metres, Pan, StereoWidth};
+use tutti_units::{ArcDegrees, Azimuth, Direction, Elevation, Metres, Pan, StereoWidth};
 
 /// The blocks of silence, longer than the tail of every node here and the 200 blocks that follow
 /// the earliest write.
@@ -95,7 +96,7 @@ fn encoder() -> (AmbisonicEncoder<f64>, AmbisonicEncoderControls) {
 }
 
 fn rotator() -> (AmbisonicRotator<f64>, AmbisonicRotatorControls) {
-    AmbisonicRotator::new(first_order(), direction(0.0), Azimuth::new(0.0)).unwrap()
+    AmbisonicRotator::new(first_order(), direction(0.0), ArcDegrees::new(0.0)).unwrap()
 }
 
 fn distance() -> (Distance<f64>, DistanceControls) {
@@ -157,7 +158,7 @@ fn a_pan_written_while_skipped_is_heard_from_the_first_call_after_it() {
 
 #[test]
 fn a_vbap_bearing_written_while_skipped_is_heard_from_the_first_call_after_it() {
-    heard(2, 0.0, || {
+    heard(3, 0.0, || {
         let (node, controls) = vbap();
         (node, move || controls.azimuth.store(Azimuth::new(-30.0)))
     });
@@ -198,7 +199,7 @@ fn every_cell_of_the_rotator_wakes_it() {
         let writes = vec![
             cell_write("azimuth", azimuth, Azimuth::new(90.0)),
             cell_write("elevation", elevation, Elevation::UP),
-            cell_write("roll", roll, Azimuth::new(90.0)),
+            cell_write("roll", roll, ArcDegrees::new(90.0)),
         ];
         (node, writes)
     });
@@ -225,12 +226,17 @@ fn every_cell_of_the_panner_wakes_it() {
 
 #[test]
 fn every_cell_of_vbap_wakes_it() {
-    cells(2, 0.0, || {
+    cells(3, 0.0, || {
         let (node, controls) = vbap();
-        let VbapControls { azimuth, elevation } = controls;
+        let VbapControls {
+            azimuth,
+            elevation,
+            spread,
+        } = controls;
         let writes = vec![
             cell_write("azimuth", azimuth, Azimuth::new(-30.0)),
             cell_write("elevation", elevation, Elevation::UP),
+            cell_write("spread", spread, SpreadAngle::new(90.0).unwrap()),
         ];
         (node, writes)
     });
