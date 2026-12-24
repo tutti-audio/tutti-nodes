@@ -2,6 +2,7 @@
 //! inputs and its silence once the breath stops.
 
 use crate::support::{RATE, blocks, cents, driven, partial, ring};
+use crate::tail::assert_cut_under_floor;
 use tutti_dsp_waveguide as dsp;
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::{
@@ -161,7 +162,7 @@ fn a_flute_is_silent_and_skipped_once_the_breath_stops() {
 }
 
 #[test]
-fn a_flute_rings_as_the_dsps_for_its_whole_tail_counted_again_from_a_moved_control() {
+fn a_flute_rings_as_the_dsps_until_what_it_stores_is_under_the_floor() {
     let hz = 2_000.0;
     let (blown, moved_at) = (4_800, 4_800 + 640);
     let controls = |reflection: f64| dsp::FluteControls {
@@ -210,7 +211,7 @@ fn a_flute_rings_as_the_dsps_for_its_whole_tail_counted_again_from_a_moved_contr
         }
         dsp.process(after);
         assert!(want[end - 64..].iter().any(|&y| y != 0.0), "no ring");
-        assert_same_bits(&out[..end], &want, "the ring-out");
+        assert_cut_under_floor(&out[..end], &want, "the ring-out");
     }
 }
 

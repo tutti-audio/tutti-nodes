@@ -80,9 +80,11 @@ a node; each is a change to the crate named.
 - **A cell that moves faster than the ring-out keeps a node from idling.** The silent count starts again for every shorter figure,
   so a cell written again and again in the silence leaves only the runner's exact rest to report by. A dsp figure that bounds the
   state left by the design before would let the count be kept.
-- **The wind nodes' tails are far longer than their rings.** `Brass::tail` holds against any lips and `ConicalBore::tail`
-  (the `DoubleReed` node's) against every passive reed, one that stores the bore's pressure and releases it later among
-  them, so both nodes mostly report idle by the bore's exact rest.
+- **The resonators ask for what they store on a slow clock.** `tail_now` reads every stored frame, so a node asks at most
+  once a largest block (N127) and reports idle up to two of them after the sound is under the floor.
+- **The graph has no per-block tail.** The split `tutti-graph` has no `Io::report_tail`, so a node can only report idle
+  (`Io::report_idle`): the figure `tail_now` answers is used as yes or no, and nothing downstream learns how long a
+  ring-out has left.
 - **A string on a glide has no proven tail.** `KarplusStrong`, `WaveguideString` and `BowedString` answer `Tail::Unknown` until the
   glide has reached its target, because the loop changes in time and the lemma for a fixed loop does not cover it.
 - **The damped comb has no tail where its Chernoff ladder fails.** `Comb::tail` and `CombFilter::tail_at_gain` answer

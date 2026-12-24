@@ -116,7 +116,7 @@ impl<F: Float> Node<F> for PickComb<F> {
             designed: DesignedValues::new(values),
         };
         comb.retarget(values);
-        Ok(ports.finish(Runner::new(comb, signal, out)))
+        Ok(ports.finish(Runner::new(comb, signal, out, cx.config())))
     }
 }
 

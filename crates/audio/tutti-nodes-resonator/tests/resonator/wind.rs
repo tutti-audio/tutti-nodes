@@ -2,6 +2,7 @@
 //! its control inputs, its latency and its silence once the breath stops.
 
 use crate::support::{RATE, blocks, cents, driven, partial, ring};
+use crate::tail::assert_cut_under_floor;
 use tutti_buffers::Float;
 use tutti_dsp_waveguide as dsp;
 use tutti_graph_node::RenderConfig;
@@ -378,7 +379,7 @@ fn rests_after(
     dsp[..blown].fill(pressure);
     want(&mut dsp);
     assert!(out[..blown].iter().any(|y| y.abs() > 0.01), "no tone");
-    assert_same_bits(&out[..blown + ring], &dsp[..blown + ring], "the ring-out");
+    assert_cut_under_floor(&out[..blown + ring], &dsp[..blown + ring], "the ring-out");
     let floor = pressure * Idle::FLOOR.to_amplitude().get();
     for (n, y) in out.iter().enumerate().skip(blown + ring) {
         assert!(y.abs() <= floor, "frame {n}: {y}");

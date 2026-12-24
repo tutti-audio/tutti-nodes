@@ -1,6 +1,6 @@
 //! The flute.
 
-use crate::runner::{Resonator, Runner, in_place};
+use crate::runner::{Resonator, Runner, floor, in_place};
 use core::marker::PhantomData;
 use core::ops::Range;
 use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
@@ -9,7 +9,6 @@ use tutti_dsp_waveguide as dsp;
 use tutti_dsp_waveguide::{JetRatio, LowestPitch, ReflectionPole};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, DesignedValues, Ports};
-use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Hz, Normalized, Samples, Tail};
 
@@ -44,17 +43,16 @@ pub struct FluteControls {
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is none. Once the pressure has been 0 for the dsp's ring-out to
-/// [`Idle::FLOOR`](tutti_nodes_idle::Idle::FLOOR), or the bore and the jet are exactly at rest, the
-/// node clears the flute, at the frame that happens, and it reports idle once its inputs are silent
-/// too. A control moved during the ring-out starts the count again. The dsp's figure is loose, so
-/// the node reports later than the ring ends.
+/// The latency is none. The node clears the flute once nothing its bore and jet store can reach
+/// [`Idle::FLOOR`](tutti_nodes_idle::Idle::FLOOR) at the output (the dsp's `tail_now`), and it
+/// reports idle once its inputs are silent and the flute is cleared or exactly at rest.
 ///
 /// Clearing the flute silences its bore and jet; the breath's noise keeps its place, so the next
 /// breath takes it up where the last one left it. The bore still holds a residue under the floor
-/// when it is cleared, so the clear falls at one frame whatever the renderer's blocks are: the
-/// output is the same bits at any block length and whether or not the node is skipped. A NaN or an
-/// infinity in the pressure is passed on and the flute is cleared at the end of that block.
+/// when it is cleared, so the clear falls at a frame of the graph's outputs whatever the
+/// renderer's blocks are: the output is the same bits at any block length and whether or not the
+/// node is skipped. A NaN or an infinity in the pressure is passed on and the flute is cleared at
+/// the end of that block.
 ///
 /// # Example
 ///
@@ -151,11 +149,9 @@ impl<F: Float> Node<F> for Flute<F> {
             reflection,
             noise,
             designed: DesignedValues::new(values),
-            silent: 0,
-            cleared: true,
         };
         bore.flute.retarget(&controls(values));
-        Ok(ports.finish(Runner::new(bore, signal, out)))
+        Ok(ports.finish(Runner::new(bore, signal, out, cx.config())))
     }
 }
 
@@ -175,10 +171,6 @@ struct Bore<F: Float> {
     reflection: Control<ReflectionPole>,
     noise: Control<Normalized>,
     designed: DesignedValues<4>,
-    /// The frames of no pressure since the last breath, or since a control moved after it.
-    silent: usize,
-    /// Whether the flute has been cleared since the last breath, so it is exactly at rest.
-    cleared: bool,
 }
 
 impl<F: Float> Resonator<F> for Bore<F> {
@@ -206,8 +198,6 @@ impl<F: Float> Resonator<F> for Bore<F> {
         };
         if self.designed.update(values) {
             self.flute.retarget(&controls(values));
-            // The dsp's ring-out is that of the controls it has.
-            self.silent = 0;
         }
     }
 
@@ -222,50 +212,30 @@ impl<F: Float> Resonator<F> for Bore<F> {
         block: &mut Block<'_, F>,
     ) -> Result<(), BlockMismatch> {
         in_place(block, |signal| {
-            for x in signal {
-                let pressure = *x;
-                *x = self.flute.tick(pressure);
-                if pressure != F::ZERO {
-                    self.silent = 0;
-                    self.cleared = false;
-                } else if !self.cleared {
-                    self.silent = self.silent.saturating_add(1);
-                    let rung_out = match self.flute.tail(Idle::FLOOR) {
-                        Tail::Finite(tail) => self.silent >= tail.get(),
-                        _ => false,
-                    };
-                    if rung_out || self.flute.is_at_rest() {
-                        self.silence();
-                    }
-                }
+            for x in signal.iter_mut() {
+                *x = self.flute.tick(*x);
             }
+            // The noise keeps its place, which the dsp's own `process` would not leave it.
             if !self.flute.is_finite() {
-                self.silence();
+                self.flute.reset();
             }
         })
     }
 
-    /// Unknown: the node counts the dsp's ring-out itself, frame by frame, so that the frame the
-    /// residue is cleared at does not depend on where the blocks are cut.
     fn tail(&self) -> Tail {
         Tail::Unknown
     }
 
+    fn holds_nothing(&self) -> bool {
+        self.flute.tail_now(floor()) == Tail::None
+    }
+
     fn is_at_rest(&self) -> bool {
-        self.cleared
+        self.flute.is_at_rest()
     }
 
+    /// The breath's noise keeps its place.
     fn reset(&mut self) {
-        self.silence();
-        self.flute.restart();
-    }
-}
-
-impl<F: Float> Bore<F> {
-    /// Silences the bore and the jet. The breath keeps its place in its noise, which frames of no
-    /// pressure do not move.
-    fn silence(&mut self) {
         self.flute.reset();
-        self.cleared = true;
     }
 }

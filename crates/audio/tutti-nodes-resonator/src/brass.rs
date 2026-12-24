@@ -1,6 +1,6 @@
 //! The brass instrument.
 
-use crate::runner::{Resonator, Runner, in_place};
+use crate::runner::{Resonator, Runner, floor, in_place};
 use core::marker::PhantomData;
 use core::ops::Range;
 use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
@@ -104,7 +104,9 @@ pub struct BrassControls {
 /// none at a factor of 1. The node reports idle once its inputs are silent and either the bore is
 /// exactly at rest or its ring-out to [`Idle::FLOOR`](tutti_nodes_idle::Idle::FLOOR), and the
 /// latency after it, have passed, which it clears the bore after. The dsp's figure holds against
-/// any lips, so it is longer than the ring-out of most. A NaN or an infinity in the pressure is
+/// any lips, so it is longer than the ring-out of most. Once the input has stopped, what it stores is
+/// dropped as soon as it cannot reach the floor (the crate's "What a resonator stores"), which
+/// for most inputs is far sooner. A NaN or an infinity in the pressure is
 /// passed on and the bore is cleared after it.
 ///
 /// # Example
@@ -236,7 +238,7 @@ impl<F: Float> Node<F> for Brass<F> {
         };
         bore.brass.retarget(&controls(values));
         ports.set_latency(bore.brass.latency());
-        Ok(ports.finish(Runner::new(bore, signal, out)))
+        Ok(ports.finish(Runner::new(bore, signal, out, cx.config())))
     }
 }
 
@@ -312,6 +314,10 @@ impl<F: Float> Resonator<F> for Bore<F> {
         self.brass
             .tail(Idle::FLOOR)
             .then(Tail::Finite(self.brass.latency().get()))
+    }
+
+    fn holds_nothing(&self) -> bool {
+        self.brass.tail_now(floor()) == Tail::None
     }
 
     fn is_at_rest(&self) -> bool {

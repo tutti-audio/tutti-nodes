@@ -1760,7 +1760,8 @@ heard after a skip, and a node first called past frame 0 shall have its cells.
 `a_pitch_written_to_a_resting_string_has_arrived_when_it_is_next_struck`.
 
 <a id="n84"></a>**N84.** A resonator or a string shall report idle once its signal and control inputs are silent and either its state is exactly at
-rest or its dsp's tail at the idle floor, and after it the node's latency (N109), has passed, which it shall clear after. A pick comb's tail is its delay, which is the comb and
+rest or its dsp's tail at the idle floor, and after it the node's latency (N109), has passed, which it shall clear after.
+A string or a wind instrument is brought to rest sooner by what it stores (N127). A pick comb's tail is its delay, which is the comb and
 not a latency. A bowed string whose velocity is silent under a force above 0 shall take the dsp's tail of a still bow. A clarinet
 whose mouth pressure is silent shall take the dsp's tail, which holds against any reed, and shall report idle as soon as its bore is
 exactly at rest.
@@ -1776,17 +1777,30 @@ exactly at rest.
 
 <a id="n101"></a>**N101.** `Flute` shall give the dsp's flute driven by the mouth pressure on its first input, with controls for the
 frequency (in octaves on its input, up to an eighth of the rate), the jet ratio, the reflection pole and the noise, each in
-the dsp's range. Once the pressure has been 0 for the dsp's tail at the idle floor, or the flute is exactly at rest, it shall
-clear the bore and the jet, at that frame and not at a block's end: the bore still holds a residue under the floor there, so
-a clear at a block's end would leave that residue in the output for a number of frames that depends on the cut. The breath's
-noise keeps its place through the clear, which frames of no pressure do not move. A control moved during the ring-out shall
-start the count again. It shall report idle once it has been cleared and its inputs are silent.
+the dsp's range. It shall clear the bore and the jet by N127 and report idle once they are exactly at rest and its inputs are
+silent; it shall count no tail of frames. The breath's noise keeps its place through the clear, which frames of no pressure
+do not move.
 
 *Test* (`tutti-nodes-resonator`): `a_blown_flute_sounds_its_pitch_to_two_cents`;
 `a_jet_of_half_the_ratio_overblows_the_flute_to_the_octave`; `the_flute_is_the_dsps_flute_at_its_controls`;
 `each_control_input_of_a_flute_adds_to_its_cell`; `a_flute_is_silent_and_skipped_once_the_breath_stops`;
 `a_noisy_breath_after_the_ring_out_takes_its_noise_up_where_it_left_it_at_any_cut`;
-`a_flute_rings_as_the_dsps_for_its_whole_tail_counted_again_from_a_moved_control`.
+`a_flute_rings_as_the_dsps_until_what_it_stores_is_under_the_floor`.
+
+<a id="n127"></a>**N127.** A plucked, waveguide or bowed string, a clarinet, a flute, a brass instrument and a double reed shall drop
+what it stores (its dsp's reset) once its dsp's `tail_now` at the floor answers that nothing can be heard, so that it reports
+idle far sooner than the ring-out after the loudest input has passed. The floor is `Idle::FLOOR` as an absolute amplitude of
+the output, 1e-6 where an output of 1.0 is full scale: never more than N7's floor allows. The node shall ask once its signal
+input has been exact zeros for a step of the control grid, at frames of the graph's outputs that are at least its largest
+block apart, so that it asks at most once a block, each ask reading every stored frame, and the frame the sound is dropped
+at does not depend on the cut. Before that frame the output shall be the dsp's, bit for bit, and from it on the dsp's sound
+would have stayed under the floor.
+
+*Test* (`tutti-nodes-resonator`): `a_plucked_string_reports_idle_from_what_it_stores`;
+`a_waveguide_string_reports_idle_from_what_it_stores`; `a_bowed_string_reports_idle_from_what_it_stores`;
+`a_clarinet_reports_idle_from_what_it_stores`; `a_flute_reports_idle_from_what_it_stores`;
+`a_brass_instrument_reports_idle_from_what_it_stores`; `a_double_reed_reports_idle_from_what_it_stores`;
+`what_a_resonator_stores_is_dropped_at_the_same_frame_at_any_cut`.
 
 <a id="n109"></a>**N109.** `BowedString` shall take its pitch range, its lowest and its highest, when it is built, with no default for either, and clamp its frequency to it
 and to an eighth of the graph's rate. It shall run the dsp's string at the oversampling factor the dsp takes for that range, or at

@@ -15,6 +15,10 @@ Resonator and string nodes for the tutti graph: a signal drives each, and it rin
 | `Brass<F>` | A lip reed on a bore, set by the note and which harmonic of the bore it is, with a bend of the lips; built for a range of notes and oversampled as far as that asks; it declares that latency. | mouth pressure, pitch, lip offset, damping and reflection control inputs, output |
 | `DoubleReed<F>` | A double reed on a conical bore, built for a pitch range. | mouth pressure, frequency, aperture, recovery, apex and loss control inputs, output |
 
+## What a resonator stores
+
+`PluckedString`, `WaveguideString`, `BowedString`, `Clarinet`, `Flute`, `Brass` and `DoubleReed` ask their dsp how long the sound they store can still be heard (`tail_now`), and drop it once it cannot reach the floor, far sooner than the ring-out after the loudest input would have passed. The floor is `Idle::FLOOR` (-120 dB) taken as an absolute amplitude of the output, 1e-6 where an output of 1.0 is full scale. A node asks once its signal input has been exact zeros for a step of the control grid, and at frames of the graph's outputs at least a largest block apart, so a block asks once at most and the output does not depend on where the blocks are cut.
+
 The signal input is mono, but for `ModalResonator` and `FormantFilter`, which run every channel of their map.
 
 ```rust

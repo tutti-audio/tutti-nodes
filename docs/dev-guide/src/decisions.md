@@ -708,3 +708,12 @@ This changes "the voice is mono and the instrument places it" of the entry "the 
   modulation the offset is sent as one.
 - **What the formats leave to the host stays with the app.** The node pauses nothing while a user holds a knob, and does
   not reset a plugin when the song jumps.
+
+## 2026-12-24: the resonators report idle from what they store
+
+- **A resonator drops its stored sound once its dsp's `tail_now` says it cannot be heard** (N127), and its exact rest then
+  reports it idle. The dsp's `tail` stays the fallback: it holds after any input and is often many times the ring.
+- **The floor is absolute**, `Idle::FLOOR` under an output of 1.0, where `tail`'s floor is under the input's peak.
+- **The ask is at frames of the graph's outputs**, not at the end of a block, so the bits do not depend on the cut.
+- **The flute counts no frames of its own.** Its clear was at an exact frame to keep the cut out of the output, which the
+  anchored ask does for every resonator.

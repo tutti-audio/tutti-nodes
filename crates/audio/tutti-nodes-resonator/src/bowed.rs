@@ -1,6 +1,6 @@
 //! The bowed string.
 
-use crate::runner::{GRID, MAX_DECAY, Resonator, Runner, in_place};
+use crate::runner::{GRID, MAX_DECAY, Resonator, Runner, floor, in_place};
 use core::marker::PhantomData;
 use core::ops::Range;
 use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
@@ -65,7 +65,9 @@ pub struct BowedStringControls {
 /// none at a factor of 1. The node reports idle once its inputs are silent and either the string is
 /// exactly at rest or its ring-out to [`Idle::FLOOR`](tutti_nodes_idle::Idle::FLOOR), and the
 /// latency after it, have passed, which it clears the string after. A silent velocity under a force above 0 is a still bow: it
-/// cuts the string in two, and the dsp states a figure of its own for that ring-out. A NaN or an
+/// cuts the string in two, and the dsp states a figure of its own for that ring-out. Once the input has stopped, what it stores is
+/// dropped as soon as it cannot reach the floor (the crate's "What a resonator stores"), which
+/// for most inputs is far sooner. A NaN or an
 /// infinity in the velocity is passed on and the string is cleared after it.
 ///
 /// # Example
@@ -211,7 +213,7 @@ impl<F: Float> Node<F> for BowedString<F> {
         };
         bowed.string.retarget(&controls(values));
         ports.set_latency(bowed.string.latency());
-        Ok(ports.finish(Runner::new(bowed, signal, out)))
+        Ok(ports.finish(Runner::new(bowed, signal, out, cx.config())))
     }
 }
 
@@ -317,6 +319,10 @@ impl<F: Float> Resonator<F> for Bowed<F> {
         self.string
             .tail(Idle::FLOOR)
             .then(Tail::Finite(self.string.latency().get()))
+    }
+
+    fn holds_nothing(&self) -> bool {
+        self.string.tail_now(floor()) == Tail::None
     }
 
     fn is_at_rest(&self) -> bool {

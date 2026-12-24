@@ -179,7 +179,7 @@ impl<F: Float> Node<F> for FormantFilter<F> {
         };
         tract.filter.retarget(&tract.cells.design());
         tract.filter.jump_to_target();
-        Ok(ports.finish(Runner::new(tract, signal, out)))
+        Ok(ports.finish(Runner::new(tract, signal, out, cx.config())))
     }
 }
 

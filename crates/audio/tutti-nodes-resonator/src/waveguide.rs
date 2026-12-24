@@ -1,6 +1,6 @@
 //! The waveguide string.
 
-use crate::runner::{GRID, MAX_DECAY, Resonator, Runner, in_place};
+use crate::runner::{GRID, MAX_DECAY, Resonator, Runner, floor, in_place};
 use core::marker::PhantomData;
 use core::ops::Range;
 use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
@@ -46,7 +46,9 @@ pub struct WaveguideStringControls {
 ///
 /// The latency is none. The node reports idle once its inputs are silent and either the string is
 /// exactly at rest or its ring-out to [`Idle::FLOOR`](tutti_nodes_idle::Idle::FLOOR) has passed,
-/// which it clears the string after. A NaN or an infinity in the input is passed on and the string
+/// which it clears the string after. Once the input has stopped, what it stores is
+/// dropped as soon as it cannot reach the floor (the crate's "What a resonator stores"), which
+/// for most inputs is far sooner. A NaN or an infinity in the input is passed on and the string
 /// is cleared after it.
 ///
 /// # Example
@@ -143,7 +145,7 @@ impl<F: Float> Node<F> for WaveguideString<F> {
             designed: DesignedValues::new(values),
         };
         string.string.retarget(&controls(values));
-        Ok(ports.finish(Runner::new(string, signal, out)))
+        Ok(ports.finish(Runner::new(string, signal, out, cx.config())))
     }
 }
 
@@ -216,6 +218,10 @@ impl<F: Float> Resonator<F> for Waveguide<F> {
 
     fn tail(&self) -> Tail {
         self.string.tail(Idle::FLOOR)
+    }
+
+    fn holds_nothing(&self) -> bool {
+        self.string.tail_now(floor()) == Tail::None
     }
 
     fn is_at_rest(&self) -> bool {

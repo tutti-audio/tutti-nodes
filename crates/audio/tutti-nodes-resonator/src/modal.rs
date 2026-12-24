@@ -138,6 +138,7 @@ impl<F: Float> Node<F> for ModalResonator<F> {
             },
             signal,
             out,
+            cx.config(),
         );
         Ok(ports.finish(processor))
     }

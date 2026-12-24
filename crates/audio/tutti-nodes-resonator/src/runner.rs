@@ -3,16 +3,22 @@
 
 use core::ops::Range;
 use tutti_buffers::{Block, BlockMismatch, Float};
-use tutti_graph_node::{AudioInput, AudioInputs, AudioOutput, Io, Processor};
+use tutti_graph_node::{AudioInput, AudioInputs, AudioOutput, Io, Processor, RenderConfig};
 use tutti_nodes_control::{Grid, run_range};
 use tutti_nodes_idle::Idle;
-use tutti_units::{Samples, Seconds, Tail};
+use tutti_units::{Amplitude, Samples, Seconds, Tail};
 
 /// The frames between two reads of the cells: the step of the control grid.
 pub const GRID: usize = 16;
 
 /// The longest decay time a decay cell reads as, 60 s.
 pub const MAX_DECAY: Seconds = Seconds::new(60.0);
+
+/// The level the stored sound of a resonator is asked against: [`Idle::FLOOR`] as an absolute
+/// amplitude of the output, `1e-6` where an output of 1.0 is full scale.
+pub(crate) fn floor() -> Amplitude {
+    Idle::FLOOR.to_amplitude()
+}
 
 /// Runs `filter` over the one channel of `block` in place: the input is copied to the output
 /// first.
@@ -55,6 +61,13 @@ pub(crate) trait Resonator<F: Float>: Send + 'static {
         false
     }
 
+    /// Whether nothing the resonator stores can reach [`floor`] at the output any more, with
+    /// nothing more put in: its dsp's `tail_now`. It reads the whole state, so the [`Runner`]
+    /// asks it at most once a block.
+    fn holds_nothing(&self) -> bool {
+        false
+    }
+
     /// Returns the state to silence.
     fn reset(&mut self);
 }
@@ -65,15 +78,27 @@ pub(crate) struct Runner<R> {
     idle: Idle,
     signal: AudioInput,
     out: AudioOutput,
+    /// The frames between two asks of [`Resonator::holds_nothing`], on the graph's output frames:
+    /// at least the largest block, so a block has one at most.
+    period: u64,
+    /// The frames of exact zeros the signal input has ended in.
+    zeros: u64,
 }
 
 impl<R> Runner<R> {
-    pub(crate) const fn new(resonator: R, signal: AudioInput, out: AudioOutput) -> Self {
+    pub(crate) fn new(
+        resonator: R,
+        signal: AudioInput,
+        out: AudioOutput,
+        config: &RenderConfig,
+    ) -> Self {
         Self {
             resonator,
             idle: Idle::new(Tail::Unknown),
             signal,
             out,
+            period: config.max_block().get().next_multiple_of(GRID) as u64,
+            zeros: 0,
         }
     }
 }
@@ -91,6 +116,7 @@ impl<F: Float, R: Resonator<F>> Processor<F> for Runner<R> {
         }
         // The frames skipped move the resonator on, before a woken node reads a cell.
         self.resonator.advance(skipped);
+        self.zeros = self.zeros.saturating_add(skipped.get() as u64);
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -98,10 +124,26 @@ impl<F: Float, R: Resonator<F>> Processor<F> for Runner<R> {
             let input = inputs.get(self.signal);
             let mut output = outputs.get_mut(self.out);
             for cell in Grid::new(GRID).cells(first, frames) {
+                // The stored sound is asked and dropped at frames of the graph, so that the output
+                // does not depend on the cut.
+                let at = first.get() + cell.range.start as u64;
+                if at.is_multiple_of(self.period)
+                    && self.zeros >= GRID as u64
+                    && !self.resonator.is_at_rest()
+                    && self.resonator.holds_nothing()
+                {
+                    // At rest from here, which reports idle once the inputs are silent.
+                    self.resonator.reset();
+                }
                 if cell.on_grid {
                     self.resonator.aim(Some((&inputs, cell.range.start)));
                 }
                 let range = cell.range;
+                let driven = &input.plane(0)[range.clone()];
+                self.zeros = match driven.iter().rposition(|&x| x != F::ZERO) {
+                    Some(last) => (driven.len() - 1 - last) as u64,
+                    None => self.zeros.saturating_add(driven.len() as u64),
+                };
                 run_range(&input, &mut output, range.clone(), |block| {
                     self.resonator.process(&inputs, range, block)
                 });
