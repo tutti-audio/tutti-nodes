@@ -55,8 +55,9 @@ pub struct LoudnessReadings {
 ///
 /// [`LoudnessReadings`] holds four [`Readout`]s. The momentary and short-term loudness are written
 /// every block. The integrated loudness and the loudness range are each a pass over a histogram of
-/// 1000 bins, so they are written once per second of output frames, at the first block that ends
-/// in a new second. The histograms are a fixed size, so the pass and the meter's memory do not
+/// 1000 bins, so they are written once per second of output frames, by the block that reaches a new
+/// second, and by the block that takes a reset; before the first of those they are
+/// [`Reading::none`](crate::Reading::none). The histograms are a fixed size, so the pass and the meter's memory do not
 /// grow with the programme, and nothing is left out of a long one.
 ///
 /// # Latency and idle
@@ -141,7 +142,6 @@ impl<F: Float> Node<F> for LoudnessMeter<F> {
             meter,
             reset: self.reset.clone(),
             second: Seconds::new(1.0).to_samples(rate).get().max(1) as u64,
-            refreshed: None,
             writers: self.writers.lend()?,
         };
         Ok((ports, Box::new(processor)))
@@ -154,8 +154,6 @@ struct LoudnessProcessor<F: Float> {
     reset: Reset,
     /// The frames in a second.
     second: u64,
-    /// The second of output frames the slow readings were last written in.
-    refreshed: Option<u64>,
     writers: SlotReceiver<LoudnessWriters>,
 }
 
@@ -178,9 +176,9 @@ impl<F: Float> Processor<F> for LoudnessProcessor<F> {
                 .get()
                 .saturating_add(io.block_frames().get() as u64),
         );
-        if self.reset.take() {
+        let reset = self.reset.take();
+        if reset {
             self.meter.reset();
-            self.refreshed = None;
         }
         let (inputs, _) = io.audio();
         // The signal has the width the meter was built for, so the call only refuses a block it
@@ -192,9 +190,10 @@ impl<F: Float> Processor<F> for LoudnessProcessor<F> {
         writers
             .short_term
             .set(Reading::new(end, self.meter.short_term()));
-        let second = end.get() / self.second;
-        if self.refreshed != Some(second) {
-            self.refreshed = Some(second);
+        // The block that reaches a new second, so the frame the slow readings are stamped with
+        // does not depend on how long the blocks before it were.
+        let start = io.output_frame().get();
+        if reset || start / self.second != end.get() / self.second {
             writers
                 .integrated
                 .set(Reading::new(end, self.meter.integrated()));

@@ -942,11 +942,12 @@ skipped.
 `the_true_peak_meter_passes_the_checks`; `the_stereo_meter_passes_the_checks`.
 
 <a id="n41"></a>**N41.** A reading that takes a pass over a store (the integrated loudness and the loudness range, each over
-a histogram of 1000 bins) shall be written once per second of output frames, at the first block that ends in a new second, and the
+a histogram of 1000 bins) shall be written once per second of output frames, by the block that reaches a new second (and by the block that takes a reset of N42), so that its stamp does not depend on how long the blocks before it were, and the
 pass shall be bounded by what the meter was built with: the histograms are a fixed size, whatever the length of the programme. A
 cheaper reading (the momentary and short-term loudness) is written every block.
 
-*Test* (`tutti-nodes-meter`): `the_slow_readings_are_refreshed_once_per_second`.
+*Test* (`tutti-nodes-meter`): `the_slow_readings_are_refreshed_once_per_second`;
+`the_slow_readings_are_first_written_by_the_block_that_reaches_a_second`.
 
 <a id="n42"></a>**N42.** A measurement that runs from the start of the signal (the true peak's hold, the integrated loudness and the
 loudness range) shall be started again by a `Reset` the app raises from any thread and the node takes once per block; the block that

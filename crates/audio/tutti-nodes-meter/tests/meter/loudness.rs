@@ -3,11 +3,11 @@
 
 use crate::support::{Played, frames, sine, sine_in};
 use tutti_buffers::{ChannelMap, SoundSystem};
-use tutti_nodes_meter::{LoudnessMeter, LoudnessReadings};
+use tutti_nodes_meter::{LoudnessMeter, LoudnessReadings, Reading};
 
 const BLOCK: usize = 480;
 
-fn lufs(reading: tutti_nodes_meter::Reading<tutti_units::Db>) -> f64 {
+fn lufs(reading: Reading<tutti_units::Db>) -> f64 {
     reading.value().expect("a reading").get()
 }
 
@@ -90,7 +90,7 @@ fn the_windows_report_when_they_are_full() {
 }
 
 /// The integrated loudness, the range and the dropped count are written once per second of output
-/// frames, at the first block that ends in a new second; the momentary loudness every block.
+/// frames, by the block that reaches a new second; the momentary loudness every block.
 #[test]
 fn the_slow_readings_are_refreshed_once_per_second() {
     let (mut node, _, readings) = LoudnessMeter::<f64>::new(ChannelMap::MONO).unwrap();
@@ -101,6 +101,26 @@ fn the_slow_readings_are_refreshed_once_per_second() {
     assert_eq!(readings.range.get().frame().get(), 48_000);
     played.play(frames(0.5), BLOCK, &sine(997.0, -20.0), &[], |_| {});
     assert_eq!(readings.integrated.get().frame().get(), 96_000);
+}
+
+/// Before the first second is reached the slow readings are unwritten, whatever the blocks: no
+/// block writes them with a stamp that depends on its length.
+#[test]
+fn the_slow_readings_are_first_written_by_the_block_that_reaches_a_second() {
+    for block in [1, 100, BLOCK] {
+        let (mut node, _, readings) = LoudnessMeter::<f64>::new(ChannelMap::MONO).unwrap();
+        let mut played = Played::new(&mut node);
+        played.play(frames(1.0) - 100, block, &sine(997.0, -20.0), &[], |_| {});
+        assert_eq!(
+            readings.integrated.get(),
+            Reading::none(),
+            "blocks of {block}"
+        );
+        assert_eq!(readings.range.get(), Reading::none(), "blocks of {block}");
+        played.play(100, block, &sine(997.0, -20.0), &[], |_| {});
+        assert_eq!(readings.integrated.get().frame().get(), 48_000);
+        assert_eq!(readings.range.get().frame().get(), 48_000);
+    }
 }
 
 /// Table 4 of BS.1770-5: a surround channel weighs 1.41, the LFE nothing, and the map of a 5.1
