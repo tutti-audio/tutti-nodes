@@ -6,6 +6,7 @@ mod destinations;
 mod mapping;
 #[cfg(feature = "sf3")]
 mod sf3;
+mod sound_controllers;
 mod support;
 mod voice;
 

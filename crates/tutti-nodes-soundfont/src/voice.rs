@@ -7,7 +7,7 @@ use tutti_general_midi::key_based_instrument_control::{Controls, volume_ratio};
 use tutti_general_midi::pan::stereo_position_from_steps;
 use tutti_nodes_instrument::{InstrumentVoice, Modulation, VoiceChannel, VoiceOutputs};
 use tutti_soundfont::{
-    Bank, ChannelInputs, Glide, Mix, Outputs, RegionId, Strike, Voice, VoiceSettings,
+    Bank, ChannelInputs, Glide, Mix, NoteSources, Outputs, RegionId, Strike, Voice, VoiceSettings,
 };
 use tutti_soundfont_file::{SourceController, ValueGenerator};
 use tutti_ump::midi1::channel_voice::NoteNumber;
@@ -19,16 +19,19 @@ use tutti_voice_allocation::{
     self as allocation, ControllerState, NoteControl, NoteStart, NoteVoice,
 };
 
+use crate::sound::{Named, Offsets};
+
 /// The most the LFO amplitude depth takes a note down either side of the middle of its swing, in
 /// decibels: a depth that would take away more has a swing of the sample data's 96 dB.
 const DEEPEST: f64 = 48.0;
 
-/// A channel as a bank's modulators read it: its state, with a routed Modulation Wheel or
-/// Sound Controller at its default.
+/// A channel as a voice's generators read it: its state, with a routed Modulation Wheel or
+/// Sound Controller at its default, and the Sound Controllers' offsets beside its NRPN ones.
 #[derive(Clone, Copy, Debug)]
 struct Unrouted<'a> {
     state: &'a ControllerState,
     routed: Option<ControllerNumber>,
+    offsets: Offsets,
 }
 
 impl ChannelInputs for Unrouted<'_> {
@@ -61,15 +64,17 @@ impl ChannelInputs for Unrouted<'_> {
     }
 
     fn nrpn_offset(&self, generator: ValueGenerator) -> i16 {
-        self.state.nrpn_offset(generator)
+        let sound = self.offsets.of(generator);
+        self.state.nrpn_offset(generator).saturating_add(sound)
     }
 }
 
-/// `channel` as the bank's modulators read it.
-fn unrouted<'a>(channel: &VoiceChannel<'a>) -> Unrouted<'a> {
+/// `channel` as a voice's generators read it, with `offsets`.
+fn unrouted<'a>(channel: &VoiceChannel<'a>, offsets: Offsets) -> Unrouted<'a> {
     Unrouted {
         state: channel.controllers,
         routed: channel.modulation.routed,
+        offsets,
     }
 }
 
@@ -117,7 +122,7 @@ impl Note {
 /// The bank's modulators are the channel's laws (SoundFont 2.04 sections 8.4 and 9.5), and they
 /// read the channel's controllers, pressure, wheel and SoundFont NRPN offsets
 /// ([`ControllerState`]). A controller no modulator
-/// names moves nothing: the voice applies none of
+/// names moves nothing, the Sound Controllers aside (below): the voice applies none of
 /// [`ChannelStrip`](tutti_nodes_instrument::ChannelStrip)'s laws.
 ///
 /// Beside the bank:
@@ -152,13 +157,38 @@ impl Note {
 /// volume are moved by the modulation LFO, which is the one a bank has for them. An amplitude
 /// depth swings the level evenly in decibels, no deeper than 96 dB.
 ///
+/// # Sound Controllers
+///
+/// General MIDI 2 sections 3.3.11 to 3.3.18 move what the sound has, and leave the figures to
+/// the instrument. Here each is an offset of a generator of the region, `x` being -1 at the
+/// value 0, 0 at 64 and 1 at 127:
+///
+/// | CC | Generator | Offset at `x` |
+/// |---|---|---|
+/// | 71 | `initialFilterQ` | `240.8 x` centibels: sixteen times the peak either way |
+/// | 72 | `releaseVolEnv` | `4800 x` timecents: sixteen times either way |
+/// | 73 | `attackVolEnv` | as 72 |
+/// | 74 | `initialFilterFc` | `4800 x` cents |
+/// | 75 | `decayVolEnv` | as 72 |
+/// | 76 | `freqVibLFO` | `1200 x` cents: twice or half the rate |
+/// | 77 | `vibLfoToPitch` | `50 x` cents; a depth taken down stops at none |
+/// | 78 | `delayVibLFO` | `4250 x` timecents |
+///
+/// Each is added where SoundFont's NRPN offsets are, so the two share the generator's NRPN
+/// range and then its own (sections 9.6.3 and 10.5). A time that is instant stays so, and a
+/// cutoff at the top of its range does not rise. CC 78 scales the delay the region has: one with
+/// none, 1 ms by default, stays short of 12 ms.
+///
+/// A controller that a modulator of the note's region reads, as a source or as an amount's, is
+/// the bank's: the region gets no offset for that one. A Rhythm Channel gets none
+/// ([`SoundControllers`](tutti_nodes_instrument::SoundControllers)).
+///
 /// A routed Control Change does what its message says alone (section 4.6.2): the channel no
 /// longer gives it to the controllers the modulators read, so it moves nothing further. What the
 /// wheel or a Sound Controller had moved before ends: the modulators read a routed Modulation
 /// Wheel at 0 and a routed CC 71 to 78 at 64. An unrouted Modulation Wheel moves the vibrato by
 /// the bank's modulators, not by the Modulation Depth Range. Channel Pressure is read by the
-/// bank's modulators whether it is routed or not, and a Sound Controller only where a bank's
-/// modulator names it.
+/// bank's modulators whether it is routed or not.
 ///
 /// # Notes
 ///
@@ -175,6 +205,8 @@ pub struct SoundFontVoice {
     rate: SampleRate,
     note: Note,
     region: Option<RegionId>,
+    /// The Sound Controllers the region's modulators read, known once the note has started.
+    named: Named,
     /// The glide of a note that has been given no span yet: the voice starts with the channel
     /// the first span brings, which the note logic does not have.
     waiting: Option<Option<Glide>>,
@@ -199,6 +231,7 @@ impl SoundFontVoice {
                 damped: false,
             },
             region: None,
+            named: Named::default(),
             waiting: None,
         }
     }
@@ -221,13 +254,47 @@ impl SoundFontVoice {
             offset: self.note.offset(),
             glide,
         };
-        self.voice.start(&self.bank, strike, &unrouted(channel));
+        self.named = Named::by(self.bank.region(region), self.sources());
+        let offsets = self.offsets(channel);
+        self.voice
+            .start(&self.bank, strike, &unrouted(channel, offsets));
         self.voice.set_pressure(self.note.pressure);
         if self.note.damped {
             self.voice.damp();
         } else if self.note.released {
             self.voice.release();
         }
+    }
+}
+
+impl SoundFontVoice {
+    /// What the region's modulators may read of the note.
+    fn sources(&self) -> NoteSources {
+        NoteSources {
+            key: self.note.key,
+            velocity: self.note.velocity,
+            pressure: self.note.pressure,
+        }
+    }
+
+    /// What the Sound Controllers of `channel` add to the region's generators.
+    fn offsets(&self, channel: &VoiceChannel<'_>) -> Offsets {
+        let mut offsets = Offsets::new(channel.modulation.sound, self.named);
+        if offsets.depth < 0 {
+            // A depth that is taken down goes towards none, whichever way the bank's vibrato
+            // goes, and not past it.
+            let last = self
+                .region
+                .and_then(|region| self.bank.region(region).layers().last());
+            let depth = last.map_or(0.0, |layer| {
+                let inputs = unrouted(channel, Offsets::default());
+                layer.value(ValueGenerator::VibLfoToPitch, self.sources(), &inputs)
+            }) + channel.modulation.routed_lfo_pitch.get();
+            let taken = f64::from(-offsets.depth).min(depth.abs());
+            // Within the offset it replaces.
+            offsets.depth = (-taken * depth.signum()).round() as i16;
+        }
+        offsets
     }
 }
 
@@ -348,10 +415,11 @@ impl InstrumentVoice for SoundFontVoice {
 
     fn render<F: Float>(&mut self, channel: &VoiceChannel<'_>, out: VoiceOutputs<'_, F>) {
         self.start_waiting(channel);
+        let offsets = self.offsets(channel);
         let pitch = Cents::new(100.0 * channel.modulation.bend.get());
         self.voice.render(
             &self.bank,
-            &unrouted(channel),
+            &unrouted(channel, offsets),
             pitch,
             mix(channel.key_controls, &channel.modulation),
             Outputs {

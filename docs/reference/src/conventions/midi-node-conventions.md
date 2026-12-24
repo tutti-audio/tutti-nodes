@@ -508,11 +508,27 @@ writing stereo and the reverb and chorus sends the bank's generators and modulat
 `a_released_note_ends_and_frees_its_voice`.
 
 <a id="m81"></a>**M81.** The bank's modulators and SoundFont's NRPN offsets (sections 9.5 and 9.6) shall be the channel's laws: a
-controller no modulator names moves nothing, and the voice applies no General MIDI 2 law for a controller. The pitch is the channel's
+controller no modulator names moves nothing, the Sound Controllers aside (M90), and the voice applies no General MIDI 2
+law for any other. The pitch is the channel's
 pitch and the note's tuning, so the pitch wheel bends once.
 
 *Test*: `a_controller_the_banks_modulators_name_moves_the_sound_and_no_other_does`;
 `an_nrpn_of_soundfont_moves_the_generator_it_names`; `the_wheel_bends_a_note_once`.
+
+<a id="m90"></a>**M90.** The Sound Controllers, CC 71 to 78 (General MIDI 2 sections 3.3.11 to 3.3.18, each recommended),
+shall each be an offset of a generator of the note's region, `x` being -1 at the value 0, 0 at 64 and 1 at 127:
+`initialFilterQ` by `240.8 x` centibels (71), `releaseVolEnv`, `attackVolEnv` and `decayVolEnv` by `4800 x` timecents
+(72, 73, 75), `initialFilterFc` by `4800 x` cents (74), `freqVibLFO` by `1200 x` cents (76), `vibLfoToPitch` by `50 x`
+cents with a depth taken down stopping at none (77), and `delayVibLFO` by `4250 x` timecents (78). A controller that a
+modulator of the region reads shall be left to the bank, and no offset given for it. A routed controller and a Rhythm
+Channel shall give none. The specification says which way each moves the sound and leaves the figures to the instrument.
+
+*Test* (`tutti-nodes-soundfont`): `brightness_is_an_offset_of_the_initial_cutoff`;
+`harmonic_content_is_an_offset_of_the_resonance`; `the_vibrato_rate_control_is_an_offset_of_the_lfos_rate`;
+`the_vibrato_delay_control_scales_the_lfos_delay`; `the_vibrato_depth_control_adds_50_cents_and_takes_down_to_none`;
+`the_attack_time_control_scales_the_attack_by_sixteen`; `the_release_time_control_scales_the_release_by_sixteen`;
+`the_decay_time_control_scales_the_decay_by_sixteen`; `a_controller_the_banks_modulators_read_is_left_to_them`;
+`a_routed_sound_controller_moves_no_generator`.
 
 <a id="m82"></a>**M82.** What Key-Based Instrument Control messages set of a key shall act on its note over the bank: Volume as a
 gain of `value / 64`, Pan as a move from the bank's position, Reverb and Chorus Send as `value / 127` in place of the

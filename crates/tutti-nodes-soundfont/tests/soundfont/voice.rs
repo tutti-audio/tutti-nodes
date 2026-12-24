@@ -115,11 +115,6 @@ fn a_controller_the_banks_modulators_name_moves_the_sound_and_no_other_does() {
     let ratio = level(&named[0]) / level(&plain[0]);
     assert!((0.09..0.11).contains(&ratio), "{ratio}");
     assert_eq!(played(Some(21)), plain, "CC 21 is named by no modulator");
-    assert_eq!(
-        played(Some(71)),
-        plain,
-        "nor is Sound Controller 2 by a default"
-    );
     let volume = level(&played(Some(7))[0]) / level(&plain[0]);
     assert!(volume > 1.5, "a default modulator reads CC 7: {volume}");
 }

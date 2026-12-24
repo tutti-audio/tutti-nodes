@@ -10,6 +10,7 @@ compile_error!(
 
 mod load;
 mod patch;
+mod sound;
 mod voice;
 
 use std::sync::Arc;
