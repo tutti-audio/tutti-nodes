@@ -8,14 +8,16 @@ use tutti_dsp_synthesis::{Envelope, EnvelopeDesign, EnvelopeStage, EnvelopeStage
 use tutti_param::Param;
 use tutti_ump::midi1::channel_voice::NoteNumber;
 use tutti_ump::midi2::Velocity;
-use tutti_units::{Amplitude, Hz, Normalized, Q, SampleRate, Samples, Seconds, Semitones};
+use tutti_units::{
+    Amplitude, Bipolar, Cents, Hz, Normalized, Q, SampleRate, Samples, Seconds, Semitones,
+};
 use tutti_voice_allocation::{
     Glide, NoteControl, NoteStart, NoteVoice, Patch, Role, Strike, VoiceSpec,
 };
 
 use crate::channel::VoiceChannel;
 use crate::instrument::GAIN_RAMP;
-use crate::modulation::Modulation;
+use crate::modulation::{Modulation, SoundControllers};
 use crate::strip::ChannelStrip;
 use crate::voice::{InstrumentVoice, VoiceOutputs};
 
@@ -26,6 +28,20 @@ pub const DAMP_TIME: Seconds = Seconds::new(0.006);
 /// The rate of a [`SynthVoice`]'s LFO, 5 Hz. General MIDI 2 names no rate: the vibrato's is
 /// the sound's own (section 3.3.16 moves it from there).
 pub const LFO_RATE: Hz = Hz::new(5.0);
+
+/// The doublings a full Sound Controller 2, 3, 4 or 6 gives the resonance or an envelope time:
+/// sixteen times at 127, a sixteenth at 0.
+const SHAPE_OCTAVES: f64 = 4.0;
+
+/// How far a full Brightness (CC 74) moves the cutoff either way.
+const BRIGHTNESS_RANGE: Cents = Cents::new(4_800.0);
+
+/// How far a full Vibrato Depth (CC 77) moves the vibrato's depth either way: the initial
+/// Modulation Depth Range.
+const VIBRATO_DEPTH_RANGE: Cents = Cents::new(50.0);
+
+/// The time a full Vibrato Delay (CC 78) adds before the vibrato begins.
+const VIBRATO_DELAY_RANGE: Seconds = Seconds::new(2.0);
 
 /// The cells an app writes to move the [`SynthVoice`]s cloned from one; clones share the cells.
 ///
@@ -76,9 +92,35 @@ struct Settings {
 }
 
 impl Settings {
-    fn design(&self, rate: SampleRate) -> EnvelopeDesign {
-        let stages = EnvelopeStages::new(self.attack, self.decay, self.sustain, self.release);
+    fn design(&self, times: Times, rate: SampleRate) -> EnvelopeDesign {
+        let scaled = |time: Seconds, by: Bipolar| {
+            Seconds::new(time.get() * (SHAPE_OCTAVES * by.get()).exp2())
+        };
+        let stages = EnvelopeStages::new(
+            scaled(self.attack, times.attack),
+            scaled(self.decay, times.decay),
+            self.sustain,
+            scaled(self.release, times.release),
+        );
         EnvelopeDesign::new(&stages, rate)
+    }
+}
+
+/// The Sound Controllers that move the envelope's times.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Times {
+    attack: Bipolar,
+    decay: Bipolar,
+    release: Bipolar,
+}
+
+impl From<SoundControllers> for Times {
+    fn from(sound: SoundControllers) -> Self {
+        Self {
+            attack: sound.attack,
+            decay: sound.decay,
+            release: sound.release,
+        }
     }
 }
 
@@ -110,14 +152,41 @@ impl Settings {
 /// # Vibrato
 ///
 /// An LFO moves the pitch either side by [`Modulation::lfo_pitch`] cents (General MIDI 2 section
-/// 3.3.2, Modulation Depth, and section 3.4.4, its range). It is a sine, one of the two waves the
-/// section allows, so it has no corner; it runs at [`LFO_RATE`] and starts at zero, rising, with
-/// each note. The one wave moves the pitch, the filter and the level. A note moved to another key without a new attack keeps it running. A depth written
+/// 3.3.2, Modulation Depth, and section 3.4.4, its range), moved by Vibrato Depth below. It is a
+/// sine, one of the two waves the section allows, so it has no corner; it runs at [`LFO_RATE`],
+/// moved by Vibrato Rate, and starts at zero, rising, with each note, or after its Vibrato Delay.
+/// The one rate is that of the pitch, the filter and the level; the delay holds back the pitch
+/// alone. A note moved to another key without a new attack keeps it running. A depth written
 /// under a note is reached in a straight line over [`GAIN_RAMP`].
 ///
-/// The voice responds to none of the Sound Controllers, CC 71 to 78 (General MIDI 2 sections
-/// 3.3.11 to 3.3.18): each is recommended and not required, and one that is not implemented has
-/// no mapping to meet (section 1).
+/// # Sound Controllers
+///
+/// The voice responds to CC 71 to 78 ([`Modulation::sound`]), each relative to its own preset,
+/// with `x` from -1 at the value 0 through 0 at 64 to 1 at 127. General MIDI 2 (sections 3.3.11
+/// to 3.3.18, each recommended) says which way each moves the sound and leaves the rest open:
+/// "Exact behavior is left to the manufacturer's discretion". The figures are this voice's.
+///
+/// | CC | Moves | By |
+/// |---|---|---|
+/// | 71 | the resonance | times `16^x` |
+/// | 72 | the release time | times `16^x` |
+/// | 73 | the attack time | times `16^x` |
+/// | 74 | the cutoff | `4800 x` cents |
+/// | 75 | the decay time | times `16^x` |
+/// | 76 | the LFO's rate | times `2^x` |
+/// | 77 | the vibrato's depth | `50 x` cents, the sum with CC 1 no lower than zero |
+/// | 78 | the vibrato's delay | `2 x` seconds, no lower than zero |
+///
+/// - They move a sounding note: the resonance, the cutoff and the depth in a straight line over
+///   [`GAIN_RAMP`], the times as a write to the cells does. MIDI 1.0 (Sound Controllers, p.16)
+///   allows that for envelope phases already started. The delay is the one the channel had when
+///   the note began.
+/// - MIDI 1.0 (p.15) has Harmonic Content "treated as an absolute rather than relative value";
+///   General MIDI 2 section 3.3.11, which RP-021 goes with, has the timbre "recognize it as a
+///   relative change, where the center (null point) is 64", which is followed.
+/// - Vibrato Depth is added to the Modulation Depth, so a full wheel still reaches the
+///   Modulation Depth Range while CC 77 is at 64 (section 3.3.2).
+/// - The voice's preset delay is zero, so CC 78 below 64 changes nothing.
 #[derive(Clone, Debug)]
 pub struct SynthVoice {
     controls: SynthControls,
@@ -138,6 +207,14 @@ pub struct SynthVoice {
     /// Whether the note has been damped, which bounds its release whatever the cell says.
     damped: bool,
     lfo: Lfo,
+    /// The pitch's LFO: `lfo`, after the vibrato's delay.
+    shake: Lfo,
+    /// The LFOs' rate over [`LFO_RATE`], in octaves.
+    quickened: Bipolar,
+    /// The envelope's Sound Controllers, as last read.
+    times: Times,
+    /// The resonance's factor, on its way to what CC 71 says.
+    emphasis: Ramp<f64>,
     /// What the channel says, on the way to it: the vibrato's depth in cents, the cutoff's
     /// offset in cents, the gain, the filter's LFO depth in cents and the amplitude's.
     vibrato: Ramp<f64>,
@@ -183,6 +260,10 @@ impl SynthVoice {
             resonance: Ramp::new(read.resonance.get()),
             damped: false,
             lfo: lfo(rate),
+            shake: lfo(rate),
+            quickened: Bipolar::default(),
+            times: Times::default(),
+            emphasis: Ramp::new(1.0),
             vibrato: Ramp::new(0.0),
             brightness: Ramp::new(0.0),
             swell: Ramp::new(1.0),
@@ -192,7 +273,7 @@ impl SynthVoice {
             fresh: true,
             filter: design_filter(read.cutoff, read.resonance, rate),
             state: SvfState::default(),
-            envelope: Envelope::new(read.design(rate)),
+            envelope: Envelope::new(read.design(Times::default(), rate)),
             strip: ChannelStrip::new(rate),
             controls: controls.clone(),
         };
@@ -224,17 +305,33 @@ impl SynthVoice {
         self.swell = Ramp::new(1.0).with_steps(steps);
         self.sweep = Ramp::new(0.0).with_steps(steps);
         self.tremolo = Ramp::new(0.0).with_steps(steps);
+        self.emphasis = Ramp::new(1.0).with_steps(steps);
+        self.quickened = Bipolar::default();
+        self.times = Times::default();
         self.fresh = true;
     }
 
     /// Aims the modulation at what `modulation` says, or takes it for a note that is new.
     fn follow_modulation(&mut self, modulation: &Modulation) {
+        let sound = modulation.sound;
+        if self.fresh || sound.vibrato_rate != self.quickened {
+            self.quickened = sound.vibrato_rate;
+            let hz = Hz::new(LFO_RATE.get() * self.quickened.get().exp2());
+            self.lfo.retarget(hz, self.rate);
+            self.shake.retarget(hz, self.rate);
+        }
+        if self.fresh {
+            let delay = VIBRATO_DELAY_RANGE.get() * sound.vibrato_delay.get().max(0.0);
+            self.shake = self.lfo.with_delay(Seconds::new(delay));
+        }
+        let depth = VIBRATO_DEPTH_RANGE.get() * sound.vibrato_depth.get();
         let targets = [
-            modulation.lfo_pitch.get(),
-            modulation.filter_cutoff.get(),
+            (modulation.lfo_pitch.get() + depth).max(0.0),
+            modulation.filter_cutoff.get() + BRIGHTNESS_RANGE.get() * sound.brightness.get(),
             modulation.amplitude.get(),
             modulation.lfo_filter.get(),
             modulation.lfo_amplitude.get(),
+            (SHAPE_OCTAVES * sound.resonance.get()).exp2(),
         ];
         let ramps = [
             &mut self.vibrato,
@@ -242,6 +339,7 @@ impl SynthVoice {
             &mut self.swell,
             &mut self.sweep,
             &mut self.tremolo,
+            &mut self.emphasis,
         ];
         for (ramp, target) in ramps.into_iter().zip(targets) {
             ramp.retarget(target);
@@ -258,21 +356,30 @@ impl SynthVoice {
         self.filter = design_filter(Hz::new(cutoff), Q::clamped(resonance), self.rate);
     }
 
-    /// Reads the cells of a note that is sounding and moves it toward them.
-    fn follow_cells(&mut self) {
+    /// Reads the cells of a note that is sounding, and the Sound Controllers of its envelope,
+    /// and moves it toward them. A note that has given no frame starts its envelope on them.
+    fn follow_envelope(&mut self, sound: SoundControllers) {
         let read = self.controls.read();
-        if read == self.read {
+        let times = Times::from(sound);
+        if read == self.read && times == self.times {
             return;
         }
         self.read = read;
+        self.times = times;
         self.cutoff.retarget(read.cutoff.get());
         self.resonance.retarget(read.resonance.get());
-        let design = read.design(self.rate);
-        self.envelope.retarget(if self.damped {
+        let design = read.design(times, self.rate);
+        let design = if self.damped {
             design.with_release_within(DAMP_TIME)
         } else {
             design
-        });
+        };
+        if self.fresh && self.envelope.stage() != EnvelopeStage::Release {
+            // A retarget would not let a stage move faster than the whole scale in 5 ms.
+            self.envelope.start(design);
+        } else {
+            self.envelope.retarget(design);
+        }
     }
 }
 
@@ -299,7 +406,7 @@ impl NoteVoice for SynthVoice {
         self.take_cells();
         self.damped = false;
         self.state = SvfState::default();
-        self.envelope.start(self.read.design(self.rate));
+        self.envelope.start(self.read.design(self.times, self.rate));
         self.strip.restart();
     }
 
@@ -346,10 +453,11 @@ impl InstrumentVoice for SynthVoice {
     fn prepare(&mut self, rate: SampleRate) {
         self.rate = rate;
         self.lfo = lfo(rate);
+        self.shake = lfo(rate);
         self.state = SvfState::default();
         self.take_cells();
         self.damped = false;
-        self.envelope = Envelope::new(self.read.design(rate));
+        self.envelope = Envelope::new(self.read.design(self.times, rate));
         self.strip = ChannelStrip::new(rate);
     }
 
@@ -376,19 +484,20 @@ impl SynthVoice {
             OscillatorStep::<f64>::new(Hz::new(hz), rate)
         };
         if !self.envelope.is_idle() {
-            self.follow_cells();
+            self.follow_envelope(modulation.sound);
             self.follow_modulation(modulation);
         }
         let cutoff = self.cutoff.block(Samples::new(out.len()));
         let resonance = self.resonance.block(Samples::new(out.len()));
         let gliding = self.glide.is_moving();
         let glide = self.glide.block(Samples::new(out.len()));
-        let shaken = self.vibrato.is_moving() || modulation.lfo_pitch.get() != 0.0;
+        let shaken = self.vibrato.is_moving() || self.vibrato.target() != 0.0;
         let vibrato = self.vibrato.block(Samples::new(out.len()));
         let brightness = self.brightness.block(Samples::new(out.len()));
         let swell = self.swell.block(Samples::new(out.len()));
         let sweep = self.sweep.block(Samples::new(out.len()));
         let tremolo = self.tremolo.block(Samples::new(out.len()));
+        let emphasis = self.emphasis.block(Samples::new(out.len()));
         let steady = step(pitch);
         for (frame, sample) in out.iter_mut().enumerate() {
             if self.envelope.is_idle() {
@@ -396,10 +505,12 @@ impl SynthVoice {
                 continue;
             }
             let wave = self.lfo.value().get();
+            let pitched = self.shake.value().get();
             self.lfo.advance(Samples::new(1));
+            self.shake.advance(Samples::new(1));
             let at = if gliding || shaken {
                 let glide = if gliding { glide.value_at(frame) } else { 0.0 };
-                step(pitch + glide + wave * vibrato.value_at(frame) / 100.0)
+                step(pitch + glide + pitched * vibrato.value_at(frame) / 100.0)
             } else {
                 steady
             };
@@ -408,7 +519,7 @@ impl SynthVoice {
             if cents != 0.0 {
                 hz *= (cents / 1200.0).exp2();
             }
-            let q = resonance.value_at(frame);
+            let q = resonance.value_at(frame) * emphasis.value_at(frame);
             if (hz, q) != self.designed {
                 self.design(hz, q);
             }

@@ -2,11 +2,42 @@
 
 use tutti_general_midi::modulation_depth_range::modulation_depth;
 use tutti_ump::midi1::MidiChannel;
-use tutti_units::{Amplitude, Cents, Normalized, RoundFrom, Semitones};
+use tutti_ump::midi1::control_change::ControllerNumber;
+use tutti_units::{Amplitude, Bipolar, Cents, Normalized, RoundFrom, Semitones};
 use tutti_voice_allocation::VoiceAllocator;
 
 /// The Modulation Wheel's controller number.
 const MODULATION_WHEEL: u8 = 1;
+
+/// Where a note's channel has the Sound Controllers, CC 71 to 78 (General MIDI 2 sections
+/// 3.3.11 to 3.3.18, RP-021): each is relative to the sound's preset, 0 at the value 64 for no
+/// change, -1 at 0 and 1 at 127. What each changes, and by how much, is the voice's.
+///
+/// A controller that Controller Destination Setting routes reads 0 here, since it does only what
+/// that message says (section 4.6.2). So does every one on a Rhythm Channel that does not respond
+/// to them.
+///
+/// General MIDI 2 system messages and System Reset return them to 0. Reset All Controllers
+/// leaves them (RP-015: "Do NOT reset Sound Controllers (#70-#79)").
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SoundControllers {
+    /// CC 71, Timbre/Harmonic Intensity: the filter's resonance.
+    pub resonance: Bipolar,
+    /// CC 72, the envelope's release time.
+    pub release: Bipolar,
+    /// CC 73, the envelope's attack time.
+    pub attack: Bipolar,
+    /// CC 74, Brightness: the filter's cutoff frequency.
+    pub brightness: Bipolar,
+    /// CC 75, the envelope's decay time.
+    pub decay: Bipolar,
+    /// CC 76, the vibrato's rate.
+    pub vibrato_rate: Bipolar,
+    /// CC 77, the vibrato's depth.
+    pub vibrato_depth: Bipolar,
+    /// CC 78, the time before the vibrato begins.
+    pub vibrato_delay: Bipolar,
+}
 
 /// What a note's channel has done to its pitch and timbre, which a voice reads from its
 /// [`VoiceChannel`](crate::VoiceChannel). The default does nothing.
@@ -43,6 +74,8 @@ pub struct Modulation {
     /// The LFO Amplitude Depth: the part of the amplitude the LFO takes away at the bottom of
     /// its wave.
     pub lfo_amplitude: Normalized,
+    /// The channel's Sound Controllers.
+    pub sound: SoundControllers,
 }
 
 impl Default for Modulation {
@@ -54,6 +87,7 @@ impl Default for Modulation {
             amplitude: Amplitude::UNITY,
             lfo_filter: Cents::new(0.0),
             lfo_amplitude: Normalized::MIN,
+            sound: SoundControllers::default(),
         }
     }
 }
@@ -78,7 +112,25 @@ impl Modulation {
             lfo_filter += ranges.lfo_filter().get() * at;
             lfo_amplitude += ranges.lfo_amplitude().get() * at;
         }
+        let routed_controller = routed.map(|to| to.controller.get());
+        let sound = |controller: ControllerNumber| {
+            state
+                .sound_controller(controller)
+                .filter(|_| routed_controller != Some(controller.get()))
+                .unwrap_or_default()
+        };
+        let sound = SoundControllers {
+            resonance: sound(ControllerNumber::SOUND_CONTROLLER_2),
+            release: sound(ControllerNumber::SOUND_CONTROLLER_3),
+            attack: sound(ControllerNumber::SOUND_CONTROLLER_4),
+            brightness: sound(ControllerNumber::SOUND_CONTROLLER_5),
+            decay: sound(ControllerNumber::SOUND_CONTROLLER_6),
+            vibrato_rate: sound(ControllerNumber::SOUND_CONTROLLER_7),
+            vibrato_depth: sound(ControllerNumber::SOUND_CONTROLLER_8),
+            vibrato_delay: sound(ControllerNumber::SOUND_CONTROLLER_9),
+        };
         Self {
+            sound,
             bend: allocator.channel_pitch(channel),
             lfo_pitch: Cents::new(lfo_pitch),
             filter_cutoff: Cents::new(cutoff),

@@ -670,3 +670,16 @@ This changes "the voice is mono and the instrument places it" of the entry "the 
   own reads only what messages set.
 - **A note that fades out reads its channel as it last sounded**, so what comes with the message that cuts it does not
   move it.
+
+## 2026-12-24: the synth voice's Sound Controllers
+
+- **`SynthVoice` responds to CC 71 to 78** (General MIDI 2 sections 3.3.11 to 3.3.18, RP-021). The specification leaves
+  the figures to the instrument, so they are this voice's, one law for the resonance and the envelope times and a range
+  in the parameter's own unit for the others.
+- **A voice reads them from `Modulation::sound`**, as positions about the centre and no law, so a controller routed by
+  Controller Destination Setting reads as the centre in the one place that knows the routing, and another voice gives
+  them its own figures.
+- **Vibrato Depth is an offset on the Modulation Depth**, not a factor: the voice has no vibrato of its own for a factor
+  to act on. The offset is nothing at 64, so a full wheel still reaches the Modulation Depth Range (section 3.3.2).
+- **Reset All Controllers leaves them** (RP-015); a General MIDI System On or a System Reset returns them.
+

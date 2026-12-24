@@ -346,6 +346,31 @@ be reached in a straight line over `GAIN_RAMP`.
 `lfo_pitch_depth_adds_to_the_vibrato`; `lfo_filter_depth_sweeps_the_cutoff`; `lfo_amplitude_depth_shakes_the_level`;
 `a_routed_modulation_wheel_moves_no_vibrato`; `a_destination_moves_a_sounding_note_over_the_ramp`.
 
+<a id="m86"></a>**M86.** `SynthVoice` shall respond to the Sound Controllers, CC 71 to 78 (General MIDI 2 sections 3.3.11 to
+3.3.18, each recommended; RP-021), each relative to its preset with `x` from -1 at the value 0 through 0 at 64 to 1 at
+127: the resonance (71) and the release, attack and decay times (72, 73, 75) times `16^x`; the cutoff (74) by `4800 x`
+cents; the LFO's rate (76) times `2^x`; the vibrato's depth (77) by `50 x` cents, the sum with the Modulation Depth no
+lower than zero; the vibrato's delay (78) by `2 x` seconds from a preset of none. The specification says which way each
+moves the sound and leaves the figures to the instrument. A control under a note shall move it, but for the delay, which
+is the one the note began with. A Rhythm Channel shall not respond.
+
+*Test* (`tutti-midi-nodes-synth`): `harmonic_content_scales_the_resonance_by_sixteen_either_way`;
+`the_release_time_control_scales_the_release_by_sixteen_either_way`;
+`the_attack_time_control_scales_the_attack_by_sixteen_either_way`;
+`brightness_moves_the_cutoff_by_4800_cents_either_way`;
+`the_decay_time_control_scales_the_decay_by_sixteen_either_way`;
+`the_vibrato_rate_control_doubles_or_halves_the_lfos_rate`; `the_vibrato_depth_control_adds_50_cents_either_way`;
+`the_vibrato_delay_control_holds_the_pitch_back_up_to_two_seconds`;
+`a_vibrato_delay_sent_under_a_note_leaves_its_vibrato`; `a_sound_controller_moves_a_sounding_note_over_the_ramp`;
+`a_rhythm_channel_does_not_respond_to_the_sound_controllers`.
+
+<a id="m87"></a>**M87.** A General MIDI System On shall return every Sound Controller to 64; Reset All Controllers shall
+leave them (RP-015: "Do NOT reset Sound Controllers (#70-#79)"). A Sound Controller that Controller Destination Setting
+routes shall do only what that message says, whatever it had moved before (General MIDI 2 section 4.6.2).
+
+*Test* (`tutti-midi-nodes-synth`): `a_general_midi_reset_returns_every_sound_controller_to_its_default`;
+`reset_all_controllers_leaves_the_sound_controllers`; `a_routed_sound_controller_does_only_its_destination`.
+
 <a id="m41"></a>**M41.** `MelodicPatch` shall start no voice for a note of a Rhythm Channel.
 
 *Test*: `a_melodic_patch_plays_no_note_of_a_rhythm_channel`.

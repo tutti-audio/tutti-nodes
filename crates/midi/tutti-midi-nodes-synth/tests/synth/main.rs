@@ -10,6 +10,7 @@ mod destinations;
 mod effects;
 mod host;
 mod keys;
+mod sound;
 mod support;
 mod synth;
 mod vibrato;

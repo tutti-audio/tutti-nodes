@@ -13,7 +13,7 @@ mod voice;
 pub use channel::VoiceChannel;
 pub use effects::EffectSettings;
 pub use instrument::{CUT_FADE, GAIN_RAMP, Instrument, InstrumentControls, MAX_LEVEL};
-pub use modulation::Modulation;
+pub use modulation::{Modulation, SoundControllers};
 pub use strip::ChannelStrip;
 pub use synth::{DAMP_TIME, LFO_RATE, MelodicPatch, SynthControls, SynthVoice};
 pub use voice::{InstrumentVoice, VoiceOutputs};

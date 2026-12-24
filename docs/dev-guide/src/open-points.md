@@ -17,8 +17,6 @@ a node; each is a change to the crate named.
 
 - **`SynthVoice`'s release is not caught by the damper**, since the dsp envelope has no way back from release to sustain
   but a new attack.
-- **`SynthVoice` responds to no Sound Controller (CC 71 to 78).** General MIDI 2 recommends them and requires none
-  (sections 3.3.11 to 3.3.18); they would move its resonance, release, attack, cutoff, decay and vibrato.
 - **Master Balance moves nothing.** No specification gives its curve.
 - **A reply to a Universal System Exclusive message is dropped**, since the instrument has no event output.
 - **An instrument plays the SoundFont bank it was made with.** Publishing another to a running one needs `Instrument` to
