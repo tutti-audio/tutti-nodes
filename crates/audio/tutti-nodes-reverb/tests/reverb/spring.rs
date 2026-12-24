@@ -364,7 +364,7 @@ fn the_output_is_the_springs_until_the_ring_out_is_over_and_exact_zero_after_it(
 
 #[test]
 fn a_spring_reports_idle_when_the_dsps_tail_to_the_floor_has_run() {
-    let mut dsp = SpringReverb::<f64>::new(&SpringLayout::DEFAULT, SampleRate::HZ_48000).unwrap();
+    let mut dsp = SpringReverb::<f64>::new(&SpringLayout::DEFAULT, SampleRate::HZ_8000).unwrap();
     dsp.retarget_clamped(&DspControls {
         decay: Some(Seconds::new(0.2)),
         tone: Hz::new(24_000.0),
@@ -372,7 +372,12 @@ fn a_spring_reports_idle_when_the_dsps_tail_to_the_floor_has_run() {
     });
     dsp.jump_to_target();
     let (node, _) = spring::<f64>(0.2, 0.0);
-    assert_reports_at_the_tail(Instance::new(node), SHAPE, dsp.tail(Db::new(-120.0)));
+    assert_reports_at_the_tail(
+        Instance::new(node),
+        SHAPE,
+        SampleRate::HZ_8000,
+        dsp.tail(Db::new(-120.0)),
+    );
 }
 
 #[test]
@@ -399,10 +404,14 @@ fn a_spring_never_reports_idle_while_a_control_input_has_sound() {
         steps.extend(vec![
             Step::new(BLOCK, Source::Silence, Source::Silence)
                 .with_control(input, Source::Noise(0.0001));
-            3_000
+            600
         ]);
-        let rendered =
-            render_honouring_idle(Instance::new(node), SHAPE, RenderConfig::default(), &steps);
+        let rendered = render_honouring_idle(
+            Instance::new(node),
+            SHAPE,
+            config_at(SampleRate::HZ_8000),
+            &steps,
+        );
         assert_eq!(
             (rendered.skipped, rendered.reported),
             (0, 0),
@@ -429,9 +438,9 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
     let sound = |n| vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); n];
     let silence = |n| vec![Step::new(BLOCK, Source::Silence, Source::Silence); n];
     let mut steps = sound(3);
-    steps.extend(silence(3_000));
+    steps.extend(silence(600));
     steps.extend(sound(3));
-    steps.extend(silence(3_000));
+    steps.extend(silence(600));
     for map in [ChannelMap::STEREO, ChannelMap::MONO] {
         let summary = idle_is_honest(
             || {
@@ -441,7 +450,7 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
                 Instance::new(node)
             },
             SHAPE,
-            RenderConfig::default(),
+            config_at(SampleRate::HZ_8000),
             &steps,
         );
         assert!(
@@ -489,13 +498,13 @@ fn a_skip_that_is_not_a_whole_number_of_chunks_gives_the_bits_of_running_the_sil
     let sound = |n| vec![Step::new(17, Source::Noise(0.5), Source::Silence); n];
     let silence = |n| vec![Step::new(17, Source::Silence, Source::Silence); n];
     let mut steps = sound(40);
-    steps.extend(silence(12_000));
+    steps.extend(silence(2_000));
     // The sound returns with the control inputs moving, so that the ramps of the design run.
     steps.extend(vec![
         Step::new(17, Source::Noise(0.5), Source::Noise(0.5));
         200
     ]);
-    steps.extend(silence(12_000));
+    steps.extend(silence(2_000));
     let summary = idle_is_honest(
         || {
             let (node, controls) = Spring::<f64>::new(ChannelMap::STEREO, SpringLayout::DEFAULT);
@@ -503,7 +512,7 @@ fn a_skip_that_is_not_a_whole_number_of_chunks_gives_the_bits_of_running_the_sil
             Instance::new(node)
         },
         SHAPE,
-        RenderConfig::default(),
+        config_at(SampleRate::HZ_8000),
         &steps,
     );
     assert!(

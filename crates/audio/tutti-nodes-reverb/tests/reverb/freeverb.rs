@@ -406,7 +406,7 @@ fn the_output_is_the_reverbs_until_the_ring_out_is_over_and_exact_zero_after_it(
 
 #[test]
 fn a_freeverb_reports_idle_when_the_dsps_tail_to_the_floor_has_run() {
-    let mut dsp = DspFreeverb::<f64>::new(SampleRate::HZ_48000);
+    let mut dsp = DspFreeverb::<f64>::new(SampleRate::HZ_8000);
     let aim = DspControls {
         room: Mix::new(0.2).unwrap(),
         damp: Mix::new(0.5).unwrap(),
@@ -414,7 +414,12 @@ fn a_freeverb_reports_idle_when_the_dsps_tail_to_the_floor_has_run() {
     dsp.retarget(&aim);
     dsp.jump_to_target();
     let (node, _) = reverb::<f64>(0.2, 0.5);
-    assert_reports_at_the_tail(Instance::new(node), SHAPE, dsp.tail(Db::new(-120.0)));
+    assert_reports_at_the_tail(
+        Instance::new(node),
+        SHAPE,
+        SampleRate::HZ_8000,
+        dsp.tail(Db::new(-120.0)),
+    );
 }
 
 #[test]
@@ -438,10 +443,14 @@ fn a_freeverb_never_reports_idle_while_a_control_input_has_sound() {
         steps.extend(vec![
             Step::new(BLOCK, Source::Silence, Source::Silence)
                 .with_control(input, Source::Noise(0.0001));
-            3_500
+            600
         ]);
-        let rendered =
-            render_honouring_idle(Instance::new(node), SHAPE, RenderConfig::default(), &steps);
+        let rendered = render_honouring_idle(
+            Instance::new(node),
+            SHAPE,
+            config_at(SampleRate::HZ_8000),
+            &steps,
+        );
         assert_eq!(
             (rendered.skipped, rendered.reported),
             (0, 0),
@@ -593,7 +602,12 @@ fn a_freeze_written_inside_a_stretch_is_taken_at_the_next_grid_point_and_holds_t
 
 #[test]
 fn a_freeze_written_while_the_freeverb_is_skipped_is_heard_from_the_first_call_after_it() {
-    freeze::a_write_while_skipped_is_heard_from_the_first_call_after_it(freezing::<f32>, SHAPE, 2);
+    freeze::a_write_while_skipped_is_heard_from_the_first_call_after_it(
+        freezing::<f32>,
+        SampleRate::HZ_8000,
+        SHAPE,
+        2,
+    );
 }
 
 #[test]

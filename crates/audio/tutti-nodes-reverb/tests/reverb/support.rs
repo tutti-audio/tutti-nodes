@@ -89,11 +89,16 @@ pub(crate) fn played_with_a_write_in_a_skip<F: Float>(
         .collect()
 }
 
-/// The node of `instance`, at no pre-delay, rung out from an impulse in blocks of one frame, reports
+/// The node of `instance`, at no pre-delay and rendered at `rate`, rung out from an impulse in blocks of one frame, reports
 /// idle in the call that brings the silent frames to `tail`, the dsp's own figure for its reverb, and
 /// the two frames of the pre-delay's read: it is called for that many frames after the impulse and
 /// skipped from the next.
-pub(crate) fn assert_reports_at_the_tail(instance: Instance<f64>, shape: Shape, tail: Tail) {
+pub(crate) fn assert_reports_at_the_tail(
+    instance: Instance<f64>,
+    shape: Shape,
+    rate: SampleRate,
+    tail: Tail,
+) {
     let Tail::Finite(tail) = tail else {
         panic!("the dsp's tail is not finite: {tail:?}");
     };
@@ -101,7 +106,7 @@ pub(crate) fn assert_reports_at_the_tail(instance: Instance<f64>, shape: Shape, 
     let silent = want + 100;
     let mut script = vec![Step::new(1, Source::Impulse(0), Source::Silence)];
     script.extend(vec![Step::new(1, Source::Silence, Source::Silence); silent]);
-    let rendered = render_honouring_idle(instance, shape, RenderConfig::default(), &script);
+    let rendered = render_honouring_idle(instance, shape, config_at(rate), &script);
     assert_eq!(
         silent - rendered.skipped,
         want,
@@ -169,6 +174,7 @@ pub(crate) mod freeze {
     use tutti_nodes_contract::{
         Instance, Shape, Source, Step, idle_is_honest, render_honouring_idle,
     };
+    use tutti_units::SampleRate;
 
     /// The frame the setting is written at: inside the stretch 2592 to 2608 of the grid of 16.
     const WRITE: u64 = 2_596;
@@ -266,28 +272,32 @@ pub(crate) mod freeze {
     /// node is skipped.
     pub(crate) fn a_write_while_skipped_is_heard_from_the_first_call_after_it(
         make: impl Fn(Option<u64>) -> Instance<f32>,
+        rate: SampleRate,
         shape: Shape,
         channels: usize,
     ) {
+        // The stretches of silence in blocks, the same seconds at every rate.
+        let at_rate = |blocks: usize| (blocks as f64 * rate.get() / 48_000.0).ceil() as usize;
+        let config = super::config_at(rate);
         let sound = |n| vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); n];
         let silence = |n| vec![Step::new(BLOCK, Source::Silence, Source::Silence); n];
         let mut script = sound(3);
-        script.extend(silence(10_000));
+        script.extend(silence(at_rate(10_000)));
         script.extend(sound(3));
         script.extend(silence(60));
         // The write is well inside the silence, long after the reverb has rung out and reported.
-        let at = (3 + 6_000) as u64 * BLOCK as u64;
-        let summary = idle_is_honest(|| make(Some(at)), shape, RenderConfig::default(), &script);
+        let at = (3 + at_rate(6_000)) as u64 * BLOCK as u64;
+        let summary = idle_is_honest(|| make(Some(at)), shape, config, &script);
         assert!(
-            summary.skipped > 500,
+            summary.skipped > at_rate(500),
             "skipped in {} blocks",
             summary.skipped
         );
         // The peak of the left channel from the second stretch of sound on.
         let peak = |at| {
-            let rendered = render_honouring_idle(make(at), shape, RenderConfig::default(), &script);
+            let rendered = render_honouring_idle(make(at), shape, config, &script);
             assert!(
-                rendered.skipped > 500,
+                rendered.skipped > at_rate(500),
                 "skipped in {} blocks",
                 rendered.skipped
             );

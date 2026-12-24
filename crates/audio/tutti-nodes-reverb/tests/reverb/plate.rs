@@ -338,10 +338,14 @@ fn a_plate_never_reports_idle_while_a_control_input_has_sound() {
         steps.extend(vec![
             Step::new(BLOCK, Source::Silence, Source::Silence)
                 .with_control(input, Source::Noise(0.0001));
-            5_000
+            900
         ]);
-        let rendered =
-            render_honouring_idle(Instance::new(node), SHAPE, RenderConfig::default(), &steps);
+        let rendered = render_honouring_idle(
+            Instance::new(node),
+            SHAPE,
+            config_at(SampleRate::HZ_8000),
+            &steps,
+        );
         assert_eq!(
             (rendered.skipped, rendered.reported),
             (0, 0),
@@ -371,9 +375,9 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_while_the_lat
     let sound = |n| vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); n];
     let silence = |n| vec![Step::new(BLOCK, Source::Silence, Source::Silence); n];
     let mut steps = sound(3);
-    steps.extend(silence(5_000));
+    steps.extend(silence(900));
     steps.extend(sound(3));
-    steps.extend(silence(5_000));
+    steps.extend(silence(900));
     for (map, depth) in [
         (ChannelMap::STEREO, 1.0),
         (ChannelMap::MONO, 0.3),
@@ -389,7 +393,7 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_while_the_lat
                 Instance::new(node)
             },
             SHAPE,
-            RenderConfig::default(),
+            config_at(SampleRate::HZ_8000),
             &steps,
         );
         assert!(
@@ -447,7 +451,12 @@ fn a_freeze_written_inside_a_stretch_is_taken_at_the_next_grid_point_and_holds_t
 
 #[test]
 fn a_freeze_written_while_the_plate_is_skipped_is_heard_from_the_first_call_after_it() {
-    freeze::a_write_while_skipped_is_heard_from_the_first_call_after_it(freezing::<f32>, SHAPE, 2);
+    freeze::a_write_while_skipped_is_heard_from_the_first_call_after_it(
+        freezing::<f32>,
+        SampleRate::HZ_8000,
+        SHAPE,
+        2,
+    );
 }
 
 #[test]
@@ -456,7 +465,7 @@ fn a_plate_reports_idle_when_the_dsps_tail_to_the_floor_has_run() {
     // to a shallower floor sooner.
     let mut dsp = PlateReverb::<f64>::new(
         &PlateLayout::new(MaxDecay::new(Seconds::new(20.0)).unwrap()),
-        SampleRate::HZ_48000,
+        SampleRate::HZ_8000,
     );
     dsp.retarget_clamped(&DspControls {
         decay: Some(Seconds::new(0.2)),
@@ -466,7 +475,12 @@ fn a_plate_reports_idle_when_the_dsps_tail_to_the_floor_has_run() {
     });
     dsp.jump_to_target();
     let (node, _) = plate::<f64>(0.2);
-    assert_reports_at_the_tail(Instance::new(node), SHAPE, dsp.tail(Db::new(-120.0)));
+    assert_reports_at_the_tail(
+        Instance::new(node),
+        SHAPE,
+        SampleRate::HZ_8000,
+        dsp.tail(Db::new(-120.0)),
+    );
 }
 
 /// A mono plate at 8 kHz with the lattices modulated at the largest depth and rate, of `decay`

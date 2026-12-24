@@ -2,7 +2,8 @@
 //! through the silence does, bit for bit. The decorrelator and the early reflections have no case:
 //! they have no cells.
 //!
-//! The nodes render `f32` at 16 kHz, so that the reverb called through the silence, which is never
+//! The nodes render `f32` at 8 kHz, and the FDN at 12 kHz, whose upper crossover of 4 kHz needs a
+//! rate over 8 kHz, so that the reverb called through the silence, which is never
 //! cleared, has come to exact rest before the write: under flush-to-zero an `f32` ring at these
 //! decays is exactly 0 inside the silence, so the bound is 0. (An `f64` ring takes 4 times as long.) The blocks are 8 frames, half the
 //! grid: a width or level ramp of 16 frames, and the dsp's ramps of 20 ms, are unfinished when the
@@ -22,20 +23,27 @@ use tutti_units::{Db, Hz, Mix, SampleRate, Seconds, StereoWidth};
 
 use crate::support::config_at;
 
-/// The blocks of silence, 5 s: the plate's lattices and the bound on Freeverb's tail make their
-/// rings come to exact rest after 4 s.
-const SILENT: usize = 10_000;
+/// The rate of every node here but the FDN.
+const RATE: SampleRate = SampleRate::HZ_8000;
 
-fn script() -> SkipWrite {
+/// The rate of the FDN.
+fn fdn_rate() -> SampleRate {
+    SampleRate::new(12_000.0).unwrap()
+}
+
+/// The script of a node at `rate`, with 5 s of silence: the plate's lattices and the bound on
+/// Freeverb's tail make their rings come to exact rest after 4 s.
+fn script(rate: SampleRate) -> SkipWrite {
     SkipWrite {
         block: 8,
         // The wet signal comes back a line's length and a pre-delay after the input does.
         after: 200,
-        ..SkipWrite::new(SILENT)
+        ..SkipWrite::new((5.0 * rate.get()) as usize / 8)
     }
 }
 
 fn heard<N: Node<f32> + 'static, W: FnOnce() + 'static>(
+    rate: SampleRate,
     controls: usize,
     mut make: impl FnMut() -> (N, W),
 ) {
@@ -48,8 +56,8 @@ fn heard<N: Node<f32> + 'static, W: FnOnce() + 'static>(
             signals: 1,
             controls,
         },
-        config_at(SampleRate::new(16_000.0).unwrap()),
-        script(),
+        config_at(rate),
+        script(rate),
         0.0,
     );
 }
@@ -57,6 +65,7 @@ fn heard<N: Node<f32> + 'static, W: FnOnce() + 'static>(
 /// Every cell of the node `make` gives, with a write for each, wakes it: `controls` cells with a
 /// control input and `settings` without.
 fn cells<N: Node<f32> + 'static>(
+    rate: SampleRate,
     controls: usize,
     settings: usize,
     mut make: impl FnMut() -> (N, Vec<CellWrite>),
@@ -71,8 +80,8 @@ fn cells<N: Node<f32> + 'static>(
             controls,
         },
         settings,
-        config_at(SampleRate::new(16_000.0).unwrap()),
-        script(),
+        config_at(rate),
+        script(rate),
         0.0,
     );
 }
@@ -125,7 +134,7 @@ fn spring() -> (Spring<f32>, SpringControls) {
 
 #[test]
 fn a_plate_pre_delay_written_while_skipped_is_heard_from_the_first_call_after_it() {
-    heard(9, || {
+    heard(RATE, 9, || {
         let (node, controls) = plate();
         (node, move || controls.pre_delay.store(Seconds::new(0.005)))
     });
@@ -133,7 +142,7 @@ fn a_plate_pre_delay_written_while_skipped_is_heard_from_the_first_call_after_it
 
 #[test]
 fn an_fdn_pre_delay_written_while_skipped_is_heard_from_the_first_call_after_it() {
-    heard(10, || {
+    heard(fdn_rate(), 10, || {
         let (node, controls) = fdn();
         (node, move || controls.pre_delay.store(Seconds::new(0.005)))
     });
@@ -141,7 +150,7 @@ fn an_fdn_pre_delay_written_while_skipped_is_heard_from_the_first_call_after_it(
 
 #[test]
 fn a_freeverb_pre_delay_written_while_skipped_is_heard_from_the_first_call_after_it() {
-    heard(5, || {
+    heard(RATE, 5, || {
         let (node, controls) = freeverb();
         (node, move || controls.pre_delay.store(Seconds::new(0.005)))
     });
@@ -149,7 +158,7 @@ fn a_freeverb_pre_delay_written_while_skipped_is_heard_from_the_first_call_after
 
 #[test]
 fn a_spring_pre_delay_written_while_skipped_is_heard_from_the_first_call_after_it() {
-    heard(5, || {
+    heard(RATE, 5, || {
         let (node, controls) = spring();
         (node, move || controls.pre_delay.store(Seconds::new(0.005)))
     });
@@ -157,7 +166,7 @@ fn a_spring_pre_delay_written_while_skipped_is_heard_from_the_first_call_after_i
 
 #[test]
 fn every_cell_of_the_plate_wakes_it() {
-    cells(9, 1, || {
+    cells(RATE, 9, 1, || {
         let (node, controls) = plate();
         let PlateControls {
             decay,
@@ -189,7 +198,7 @@ fn every_cell_of_the_plate_wakes_it() {
 
 #[test]
 fn every_cell_of_the_fdn_wakes_it() {
-    cells(10, 1, || {
+    cells(fdn_rate(), 10, 1, || {
         let (node, controls) = fdn();
         let FdnControls {
             low,
@@ -223,7 +232,7 @@ fn every_cell_of_the_fdn_wakes_it() {
 
 #[test]
 fn every_cell_of_freeverb_wakes_it() {
-    cells(5, 1, || {
+    cells(RATE, 5, 1, || {
         let (node, controls) = freeverb();
         let FreeverbControls {
             room,
@@ -247,7 +256,7 @@ fn every_cell_of_freeverb_wakes_it() {
 
 #[test]
 fn every_cell_of_the_spring_wakes_it() {
-    cells(5, 0, || {
+    cells(RATE, 5, 0, || {
         let (node, controls) = spring();
         let SpringControls {
             decay,

@@ -339,10 +339,10 @@ fn the_output_is_the_networks_until_the_ring_out_is_over_and_exact_zero_after_it
 #[test]
 fn a_network_reports_idle_when_the_dsps_tail_to_the_floor_has_run() {
     let longest = MaxDecay::new(Seconds::new(20.0)).unwrap();
-    let layout = FdnLayout::tuned(SampleRate::HZ_48000, 8)
+    let layout = FdnLayout::tuned(SampleRate::new(12_000.0).unwrap(), 8)
         .with_width(ChannelCount::STEREO)
         .with_max_decay(longest);
-    let mut dsp = FdnReverb::<f64>::new(&layout, SampleRate::HZ_48000).unwrap();
+    let mut dsp = FdnReverb::<f64>::new(&layout, SampleRate::new(12_000.0).unwrap()).unwrap();
     let mut aim = DspControls::DEFAULT;
     aim.low = Some(Seconds::new(0.5));
     aim.mid = aim.low;
@@ -355,7 +355,12 @@ fn a_network_reports_idle_when_the_dsps_tail_to_the_floor_has_run() {
     controls.diffusion.store(aim.diffusion);
     controls.depth.store(aim.depth);
     controls.rate.store(aim.rate);
-    assert_reports_at_the_tail(Instance::new(node), SHAPE, dsp.tail(Db::new(-120.0)));
+    assert_reports_at_the_tail(
+        Instance::new(node),
+        SHAPE,
+        SampleRate::new(12_000.0).unwrap(),
+        dsp.tail(Db::new(-120.0)),
+    );
 }
 
 #[test]
@@ -379,10 +384,14 @@ fn a_network_never_reports_idle_while_a_control_input_has_sound() {
         steps.extend(vec![
             Step::new(BLOCK, Source::Silence, Source::Silence)
                 .with_control(input, Source::Noise(0.0001));
-            3_000
+            600
         ]);
-        let rendered =
-            render_honouring_idle(Instance::new(node), SHAPE, RenderConfig::default(), &steps);
+        let rendered = render_honouring_idle(
+            Instance::new(node),
+            SHAPE,
+            config_at(SampleRate::new(12_000.0).unwrap()),
+            &steps,
+        );
         assert_eq!(
             (rendered.skipped, rendered.reported),
             (0, 0),
@@ -411,9 +420,9 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_while_the_lin
     let sound = |n| vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); n];
     let silence = |n| vec![Step::new(BLOCK, Source::Silence, Source::Silence); n];
     let mut steps = sound(3);
-    steps.extend(silence(3_000));
+    steps.extend(silence(600));
     steps.extend(sound(3));
-    steps.extend(silence(3_000));
+    steps.extend(silence(600));
     for (map, depth) in [
         (ChannelMap::STEREO, 1.0),
         (ChannelMap::MONO, 0.3),
@@ -431,7 +440,7 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_while_the_lin
                 Instance::new(node)
             },
             SHAPE,
-            RenderConfig::default(),
+            config_at(SampleRate::new(12_000.0).unwrap()),
             &steps,
         );
         assert!(
@@ -526,7 +535,12 @@ fn a_freeze_written_inside_a_stretch_is_taken_at_the_next_grid_point_and_holds_t
 
 #[test]
 fn a_freeze_written_while_the_fdn_is_skipped_is_heard_from_the_first_call_after_it() {
-    freeze::a_write_while_skipped_is_heard_from_the_first_call_after_it(freezing::<f32>, SHAPE, 2);
+    freeze::a_write_while_skipped_is_heard_from_the_first_call_after_it(
+        freezing::<f32>,
+        SampleRate::new(12_000.0).unwrap(),
+        SHAPE,
+        2,
+    );
 }
 
 #[test]
