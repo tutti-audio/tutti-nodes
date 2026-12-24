@@ -271,7 +271,7 @@ fn a_chaos_starts_its_orbit_when_it_is_added() {
         },
         Shape {
             signals: 0,
-            controls: 1,
+            controls: 2,
         },
         RenderConfig::default(),
         1_003,

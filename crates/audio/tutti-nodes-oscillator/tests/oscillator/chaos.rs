@@ -2,17 +2,33 @@
 
 use crate::support::{coefficient, play_shaped, play_unwired, system};
 use tutti_buffers::ChannelMap;
+use tutti_dsp_chaos as dsp;
 use tutti_graph_node::{Node, RenderConfig};
-use tutti_nodes_contract::{Shape, Source, assert_near, bits};
+use tutti_nodes_contract::{Instance, Shape, Source, Step, assert_near, bits, render};
 use tutti_nodes_oscillator::{
-    Chaos, ChaosSystem, Henon, HenonA, HenonB, Logistic, LogisticRate, Lorenz, Rossler, StepSize,
+    Chaos, ChaosCoefficients, ChaosReadings, ChaosSystem, Henon, HenonA, HenonB, Logistic,
+    LogisticRate, Lorenz, Rossler, StepSize,
 };
-use tutti_units::Amplitude;
+use tutti_units::{Amplitude, Losses};
 
+/// The amplitude input of the logistic map and its rate's.
 const SHAPE: Shape = Shape {
     signals: 0,
-    controls: 1,
+    controls: 2,
 };
+
+/// The control inputs of a chaos node of system `which` of the support.
+fn shape(which: usize) -> Shape {
+    let coefficients = match which {
+        6 => 1,
+        7 => 2,
+        _ => 4,
+    };
+    Shape {
+        signals: 0,
+        controls: 1 + coefficients,
+    }
+}
 
 fn chaos(system: ChaosSystem, amplitude: f64) -> Chaos<f64> {
     Chaos::new(system, Amplitude::new(amplitude).unwrap())
@@ -45,7 +61,7 @@ fn the_henon_map_leaves_the_origin_for_the_point_one_zero_and_is_fixed_at_its_fi
             ChaosSystem::henon(HenonA::new(a).unwrap(), HenonB::new(b).unwrap()),
             1.0,
         ),
-        SHAPE,
+        shape(7),
         1,
     );
     assert_near(out[0], 1.0 / 1.5, 1e-12, "the first sample");
@@ -61,7 +77,7 @@ fn the_henon_map_leaves_the_origin_for_the_point_one_zero_and_is_fixed_at_its_fi
             },
             1.0,
         ),
-        SHAPE,
+        shape(7),
         20,
     );
     for (n, y) in out.iter().enumerate() {
@@ -85,7 +101,7 @@ fn the_lorenz_system_started_on_a_fixed_point_stays_on_it_for_two_time_units() {
             },
             1.0,
         ),
-        SHAPE,
+        shape(8),
         200,
     );
     for (n, y) in out.iter().enumerate() {
@@ -108,7 +124,7 @@ fn the_rossler_system_started_on_a_fixed_point_stays_on_it_for_two_time_units() 
             },
             1.0,
         ),
-        SHAPE,
+        shape(9),
         200,
     );
     for (n, y) in out.iter().enumerate() {
@@ -122,19 +138,19 @@ fn the_flows_start_at_one_one_one_where_the_first_step_follows_the_taylor_series
     // x''' = sigma (y'' - x'') = -2843 (y'' = -x z' - y' = 5/3 - 26), so after a step of 0.01
     // x = 1 + 260 h^2 / 2 - 2843 h^3 / 6 = 1.01253.
     let lorenz = ChaosSystem::lorenz(Lorenz::classical(), step());
-    let out = play_unwired(chaos(lorenz, 1.0), SHAPE, 1);
+    let out = play_unwired(chaos(lorenz, 1.0), shape(8), 1);
     assert_near(out[0], 1.01253 / 25.0, 1e-5, "Lorenz");
     // Rossler at (1, 1, 1): x' = -y - z = -2 and x'' = -(x + a y) - (b + z (x - c)) = 3.3, so
     // x = 1 - 2 h + 3.3 h^2 / 2 = 0.98017.
     let rossler = ChaosSystem::rossler(Rossler::classical(), step());
-    let out = play_unwired(chaos(rossler, 1.0), SHAPE, 1);
+    let out = play_unwired(chaos(rossler, 1.0), shape(9), 1);
     assert_near(out[0], 0.98017 / 15.0, 1e-5, "Rossler");
 }
 
 #[test]
 fn every_classical_system_stays_within_the_amplitude_and_keeps_moving() {
     for which in 6..10 {
-        let out = play_unwired(chaos(system(which), 0.5), SHAPE, 100_000);
+        let out = play_unwired(chaos(system(which), 0.5), shape(which), 100_000);
         assert!(out.iter().all(|y| y.abs() <= 0.5), "system {which}");
         let (low, high) = out
             .iter()
@@ -149,8 +165,8 @@ fn every_classical_system_stays_within_the_amplitude_and_keeps_moving() {
 #[test]
 fn the_same_system_gives_the_same_samples_bit_for_bit() {
     for which in 6..10 {
-        let a = play_unwired(chaos(system(which), 0.5), SHAPE, 4_096);
-        let b = play_unwired(chaos(system(which), 0.5), SHAPE, 4_096);
+        let a = play_unwired(chaos(system(which), 0.5), shape(which), 4_096);
+        let b = play_unwired(chaos(system(which), 0.5), shape(which), 4_096);
         assert_eq!(bits(&a), bits(&b), "system {which}");
     }
 }
@@ -191,10 +207,9 @@ fn an_amplitude_input_of_minus_20_db_divides_the_logistic_output_by_ten() {
 
 #[test]
 fn the_orbit_stays_at_its_start_while_the_amplitude_is_zero() {
-    use tutti_graph_node::RenderConfig;
-    use tutti_nodes_contract::{Instance, Step, render_honouring_idle};
+    use tutti_nodes_contract::render_honouring_idle;
     let rate = LogisticRate::new(2.5).unwrap();
-    let (node, controls) =
+    let (node, controls, _) =
         Chaos::<f64>::new(ChaosSystem::logistic(rate), Amplitude::new(0.0).unwrap()).unwrap();
     let instance = Instance::new(node).with_tweak(move |block| {
         if block == 3 {
@@ -213,15 +228,15 @@ fn the_orbit_stays_at_its_start_while_the_amplitude_is_zero() {
 }
 
 #[test]
-fn the_ports_of_a_chaos_node_are_the_amplitude_input_then_the_output() {
-    let mut node = chaos(system(6), 0.5);
+fn the_ports_of_a_chaos_node_are_the_amplitude_input_then_the_coefficient_inputs_then_the_output() {
+    let mut node = chaos(system(8), 0.5);
     let (declaration, _) = Node::<f64>::prepare(&mut node, &RenderConfig::default()).unwrap();
     let inputs: Vec<_> = declaration
         .audio_inputs()
         .iter()
         .map(|(_, map)| *map)
         .collect();
-    assert_eq!(inputs, [ChannelMap::MONO]);
+    assert_eq!(inputs, [ChannelMap::MONO; 5]);
     let outputs: Vec<_> = declaration
         .audio_outputs()
         .iter()
@@ -229,4 +244,142 @@ fn the_ports_of_a_chaos_node_are_the_amplitude_input_then_the_output() {
         .collect();
     assert_eq!(outputs, [ChannelMap::MONO]);
     assert!(declaration.audio_in_places().is_empty());
+}
+
+/// The blocks of the retarget tests, each a grid cell and a half long, so a write does not land on
+/// a grid point.
+const BLOCK: usize = 24;
+
+/// A Lorenz node at the classical values whose coefficients `write` moves before block `at`, and
+/// its output over `blocks` blocks of [`BLOCK`] frames, with its readings.
+fn retargeted(
+    at: usize,
+    blocks: usize,
+    write: fn(&ChaosCoefficients),
+) -> (Vec<f64>, ChaosReadings) {
+    let system = ChaosSystem::lorenz(Lorenz::classical(), step());
+    let (node, controls, readings) =
+        Chaos::<f64>::new(system, Amplitude::new(1.0).unwrap()).unwrap();
+    let instance = Instance::new(node).with_tweak(move |block| {
+        if block == at {
+            write(&controls.coefficients);
+        }
+    });
+    let script = vec![Step::new(BLOCK, Source::Silence, Source::Silence); blocks];
+    let out = render(instance, shape(8), RenderConfig::default(), &script);
+    (out.concat(), readings)
+}
+
+#[test]
+fn a_coefficient_change_goes_on_from_the_state_at_the_next_grid_point() {
+    let (out, readings) = retargeted(5, 20, |coefficients| {
+        let ChaosCoefficients::Lorenz { rho, .. } = coefficients else {
+            panic!("a Lorenz system");
+        };
+        rho.store(coefficient(35.0));
+    });
+    // The write lands before block 5, at frame 120; the next grid point is frame 128. The oracle
+    // is the dsp's orbit given the new coefficient there, from the state it is in.
+    let h = step();
+    let system =
+        |rho| dsp::Lorenz::new(coefficient(10.0), coefficient(rho), coefficient(8.0 / 3.0));
+    let mut orbit = dsp::Integrated::<f64, _, 3>::new(system(28.0), h, [1.0; 3]).unwrap();
+    for (n, y) in out.iter().enumerate() {
+        if n == 128 {
+            orbit.retarget(system(35.0), h).unwrap();
+        }
+        assert_near(*y, orbit.tick(), 1e-12, &format!("frame {n}"));
+    }
+    // No jump at the frame of the change: a step of the flow moves the output by little.
+    assert!(
+        (out[128] - out[127]).abs() < 0.1,
+        "{} {}",
+        out[127],
+        out[128]
+    );
+    assert_eq!(readings.losses.get(), Losses::default());
+}
+
+#[test]
+fn a_change_the_dsp_refuses_is_counted_and_leaves_the_output_as_it_was() {
+    // At 0.5 each the ball is about (0, 0, 1) of radius 1, which leaves the start (1, 1, 1) out.
+    let (out, readings) = retargeted(5, 20, |coefficients| {
+        let ChaosCoefficients::Lorenz {
+            sigma, rho, beta, ..
+        } = coefficients
+        else {
+            panic!("a Lorenz system");
+        };
+        sigma.store(coefficient(0.5));
+        rho.store(coefficient(0.5));
+        beta.store(coefficient(0.5));
+    });
+    let (untouched, _) = retargeted(usize::MAX, 20, |_| {});
+    assert_eq!(bits(&out), bits(&untouched));
+    assert_eq!(readings.losses.get(), Losses::refused(1));
+}
+
+#[test]
+fn an_orbit_put_back_at_its_start_is_counted() {
+    // A ball about (0, 0, 3) of radius 3 holds the start and not the classical orbit, which the
+    // first step under it puts back once; from (1, 1, 1) the orbit then stays inside.
+    let (_, readings) = retargeted(10, 60, |coefficients| {
+        let ChaosCoefficients::Lorenz {
+            sigma, rho, beta, ..
+        } = coefficients
+        else {
+            panic!("a Lorenz system");
+        };
+        sigma.store(coefficient(1.0));
+        rho.store(coefficient(2.0));
+        beta.store(coefficient(1.0));
+    });
+    assert_eq!(readings.losses.get(), Losses::lost(1));
+}
+
+#[test]
+fn a_coefficient_input_adds_to_the_cell_and_stops_at_the_range_of_the_dsp() {
+    // A rate of 2.5 with an input of +10 reads as 4: the first step from 0.3 is `4 * 0.3 * 0.7 =
+    // 0.84`, whose output is 0.68; with an input of +0.5 it is `3 * 0.21 = 0.63`, output 0.26.
+    let rate = LogisticRate::new(2.5).unwrap();
+    for (input, expected) in [(10.0, 0.68), (0.5, 0.26)] {
+        let out = play_shaped(
+            chaos(ChaosSystem::logistic(rate), 1.0),
+            SHAPE,
+            1,
+            4,
+            &[Source::Silence, Source::Constant(input)],
+        );
+        assert_near(out[0], expected, 1e-12, "the first sample");
+    }
+}
+
+#[test]
+fn a_coefficient_written_while_the_amplitude_is_zero_is_taken_at_the_next_grid_point() {
+    // The rate is written at frame 24 and the amplitude raised at frame 72, which is between grid
+    // points: the orbit, still at 0.3, has taken the rate by then, so its first step is
+    // `4 * 0.3 * 0.7 = 0.84`, whose output is 0.68, and not the `2 * 0.525 - 1` of a rate of 2.5.
+    let rate = LogisticRate::new(2.5).unwrap();
+    let (node, controls, _) =
+        Chaos::<f64>::new(ChaosSystem::logistic(rate), Amplitude::new(0.0).unwrap()).unwrap();
+    let instance = Instance::new(node).with_tweak(move |block| {
+        if block == 1 {
+            let ChaosCoefficients::Logistic { rate } = &controls.coefficients else {
+                panic!("a logistic map");
+            };
+            rate.store(LogisticRate::new(4.0).unwrap());
+        }
+        if block == 3 {
+            controls.amplitude.store(Amplitude::new(1.0).unwrap());
+        }
+    });
+    let script = vec![Step::new(BLOCK, Source::Silence, Source::Silence); 4];
+    let out = tutti_nodes_contract::render_honouring_idle(
+        instance,
+        SHAPE,
+        RenderConfig::default(),
+        &script,
+    )
+    .blocks;
+    assert_near(out[3][0], 0.68, 1e-12, "the first sample after the silence");
 }

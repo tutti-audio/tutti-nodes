@@ -1009,7 +1009,7 @@ amplitude it shall never report, whatever its dsp offers.
 `an_oscillator_wakes_for_each_of_its_cells`; `a_minblep_oscillator_wakes_for_each_of_its_cells`;
 `a_pulse_wakes_for_each_of_its_cells`; `a_synced_oscillator_wakes_for_each_of_its_cells`;
 `a_minblep_synced_oscillator_wakes_for_each_of_its_cells`;
-`a_wavetable_oscillator_wakes_for_each_of_its_cells`; `a_noise_wakes_for_its_cell`; `a_chaos_wakes_for_its_cell`;
+`a_wavetable_oscillator_wakes_for_each_of_its_cells`; `a_noise_wakes_for_its_cell`; `a_chaos_wakes_for_each_of_its_cells`;
 `the_orbit_stays_at_its_start_while_the_amplitude_is_zero`.
 
 <a id="n46"></a>**N46.** The band-limited sources shall play the wave of their dsp at a stated figure. A minBLEP saw or square is
@@ -1074,7 +1074,7 @@ system and start give the same samples bit for bit. The figures are the closed f
 2.5 converges to its fixed point `1 - 1/r`, whose output is 0.2, and its first step from 0.3 has the output `2 * 0.525 - 1`; the
 Henon map leaves the origin for (1, 0) and stays at its fixed point; the Lorenz and Rossler systems stay at their fixed points
 for two units of time, and their first step from (1, 1, 1) follows the Taylor series of `x`. A node has no frequency control, the
-system's own parameters fixing how fast it moves.
+system's own coefficients (N100) fixing how fast it moves.
 
 *Test* (`tutti-nodes-oscillator`):
 `the_logistic_map_at_rate_two_and_a_half_converges_to_its_fixed_point_one_minus_one_over_r`;
@@ -1084,6 +1084,18 @@ system's own parameters fixing how fast it moves.
 `the_flows_start_at_one_one_one_where_the_first_step_follows_the_taylor_series_of_x`;
 `every_classical_system_stays_within_the_amplitude_and_keeps_moving`; `the_same_system_gives_the_same_samples_bit_for_bit`;
 `a_start_outside_the_systems_bound_is_refused`; `an_amplitude_input_of_minus_20_db_divides_the_logistic_output_by_ten`.
+
+<a id="n100"></a>**N100.** The coefficients of a chaos node's system, and the step of a flow, shall be controls by N1, each in the range of
+its dsp type, which is the type of its cell, a control input adding to it. The node shall read them on a grid of 16 frames and give them to the dsp's
+`retarget`, so a change goes on from the orbit's state and never restarts it, at an amplitude of zero too. A change the dsp
+refuses (a new bound that leaves the start out) shall keep every coefficient as it was and be counted in the node's reading, as
+`Losses::refused`; an orbit put back at its start is counted there as `Losses::lost`.
+
+*Test* (`tutti-nodes-oscillator`): `a_coefficient_change_goes_on_from_the_state_at_the_next_grid_point`;
+`a_change_the_dsp_refuses_is_counted_and_leaves_the_output_as_it_was`; `an_orbit_put_back_at_its_start_is_counted`;
+`a_coefficient_input_adds_to_the_cell_and_stops_at_the_range_of_the_dsp`;
+`a_coefficient_written_while_the_amplitude_is_zero_is_taken_at_the_next_grid_point`;
+`the_ports_of_a_chaos_node_are_the_amplitude_input_then_the_coefficient_inputs_then_the_output`.
 
 ## 1.14 Taps
 

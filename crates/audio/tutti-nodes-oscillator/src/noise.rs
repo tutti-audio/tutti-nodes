@@ -113,7 +113,7 @@ struct NoiseProcessor<F: Float> {
 impl<F: Float> Processor<F> for NoiseProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let noise = &mut self.noise;
-        scaled_by_amplitude(io, &self.amplitude, self.out, |samples| {
+        scaled_by_amplitude(io, &self.amplitude, self.out, |_, samples| {
             noise.process(samples);
         });
     }

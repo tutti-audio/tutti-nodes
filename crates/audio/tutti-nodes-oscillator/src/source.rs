@@ -2,7 +2,7 @@
 
 use tutti_buffers::Float;
 use tutti_dsp_interpolation::Offset;
-use tutti_graph_node::{AudioOutput, Io};
+use tutti_graph_node::{AudioInputs, AudioOutput, Io};
 use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
 use tutti_units::Amplitude;
@@ -24,7 +24,7 @@ pub(crate) fn amplitude_control(ports: &mut Ports, cell: Param<Amplitude>) -> Co
 
 /// Writes a stream scaled by the amplitude to the mono output `out`.
 ///
-/// `fill` writes the stream's next `len` samples to the plane it is given. With the amplitude at
+/// `fill` writes the stream's next `len` samples to the plane it is given, with the block's inputs. With the amplitude at
 /// exactly zero and its control input silent the plane is `+0.0`, the output is marked silent,
 /// `fill` is not called, so the stream stays where it was, and the node reports idle: a skipped
 /// call would do the same.
@@ -32,7 +32,7 @@ pub(crate) fn scaled_by_amplitude<F: Float>(
     io: &mut Io<'_, '_, F>,
     amplitude: &Control<Amplitude>,
     out: AudioOutput,
-    fill: impl FnOnce(&mut [F]),
+    fill: impl FnOnce(&AudioInputs<'_, '_, F>, &mut [F]),
 ) {
     let off;
     {
@@ -44,7 +44,7 @@ pub(crate) fn scaled_by_amplitude<F: Float>(
         if off {
             samples.fill(F::ZERO);
         } else {
-            fill(samples);
+            fill(&inputs, samples);
             if steady {
                 let gain = F::from_design(amplitude.value());
                 for sample in samples {

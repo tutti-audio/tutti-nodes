@@ -24,6 +24,8 @@ workspace = true
 min-blep-design = ["dep:tutti-dsp-fir", "dep:thiserror", "tutti-dsp-fir/fft"]
 
 [dependencies]
+# The count of refused coefficient changes and of orbits put back, which `ChaosReadings` holds.
+tutti-rt-metrics.workspace = true
 # `Offset`: how a control input moves a control.
 tutti-dsp-interpolation.workspace = true
 # `Control`: the two controls and their control inputs.
@@ -42,8 +44,9 @@ tutti-dsp-oscillator.workspace = true
 tutti-dsp-synthesis = { workspace = true, features = ["fft"] }
 # The seeded noise and its colours; `NoiseColour` is in this crate's public API.
 tutti-dsp-noise.workspace = true
-# The chaos maps and flows and their range-checked parameters, which `ChaosSystem` takes.
-tutti-dsp-chaos.workspace = true
+# The chaos maps and flows and their range-checked parameters, which `ChaosSystem` takes; with
+# `param`, the parameters are the cells of the coefficients.
+tutti-dsp-chaos = { workspace = true, features = ["param"] }
 # The minimum-phase step `design_min_blep_table` designs.
 tutti-dsp-fir = { workspace = true, optional = true }
 # The `Error` derive of `MinBlepDesignError`.
@@ -58,6 +61,8 @@ tutti-dsp-fixtures.workspace = true
 tutti-dsp-fir = { workspace = true, features = ["fft"] }
 # The allocation gate: the test binary installs `AllocDisabler`.
 assert_no_alloc.workspace = true
+# The orbit the retarget tests compare a node with.
+tutti-dsp-chaos.workspace = true
 
 [[test]]
 name = "oscillator"

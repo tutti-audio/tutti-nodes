@@ -7,10 +7,10 @@ use tutti_nodes_contract::{
     CellWrite, Instance, Shape, SkipWrite, every_cell_wakes, write_while_skipped_is_heard,
 };
 use tutti_nodes_oscillator::{
-    Chaos, ChaosControls, ChaosSystem, MinBlepOscillator, MinBlepSynced, MinBlepWave, Noise,
-    NoiseColour, NoiseControls, Oscillator, OscillatorControls, OscillatorWave, PulseControls,
-    PulseOscillator, SyncedControls, SyncedOscillator, Wavetable, WavetableControls,
-    WavetableOscillator,
+    Chaos, ChaosCoefficients, ChaosControls, ChaosSystem, LogisticRate, MinBlepOscillator,
+    MinBlepSynced, MinBlepWave, Noise, NoiseColour, NoiseControls, Oscillator, OscillatorControls,
+    OscillatorWave, PulseControls, PulseOscillator, SyncedControls, SyncedOscillator, Wavetable,
+    WavetableControls, WavetableOscillator,
 };
 use tutti_param::{Param, ParamValue};
 use tutti_units::{Amplitude, Hz, Normalized};
@@ -171,19 +171,26 @@ fn a_noise_wakes_for_its_cell() {
 }
 
 #[test]
-fn a_chaos_wakes_for_its_cell() {
+fn a_chaos_wakes_for_each_of_its_cells() {
     wakes(
-        1,
+        2,
         || {
-            Chaos::<f64>::new(
-                ChaosSystem::logistic(tutti_nodes_oscillator::LogisticRate::new(3.9).unwrap()),
+            let (node, controls, _) = Chaos::<f64>::new(
+                ChaosSystem::logistic(LogisticRate::new(3.9).unwrap()),
                 Amplitude::new(0.0).unwrap(),
             )
-            .unwrap()
+            .unwrap();
+            (node, controls)
         },
         |controls: ChaosControls| controls.amplitude.store(full_amplitude()),
-        |ChaosControls { amplitude }| {
-            vec![cell_write("amplitude", amplitude, full_amplitude()).with_sound()]
+        |controls| {
+            let ChaosCoefficients::Logistic { rate } = controls.coefficients else {
+                panic!("a logistic map has a rate");
+            };
+            vec![
+                cell_write("amplitude", controls.amplitude, full_amplitude()).with_sound(),
+                cell_write("rate", rate, LogisticRate::new(3.5).unwrap()),
+            ]
         },
     );
 }

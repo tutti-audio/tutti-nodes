@@ -672,6 +672,7 @@ name = "tutti-dsp-chaos"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=6dc611334a370dc5cf5a79aff113cb9fd4c255b2#6dc611334a370dc5cf5a79aff113cb9fd4c255b2"
 dependencies = [
+ "tutti-param",
  "tutti-units",
 ]
 
@@ -1530,6 +1531,7 @@ dependencies = [
  "tutti-nodes-contract",
  "tutti-nodes-control",
  "tutti-param",
+ "tutti-rt-metrics",
  "tutti-units",
 ]
 

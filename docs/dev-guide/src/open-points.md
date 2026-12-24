@@ -133,16 +133,6 @@ a node; each is a change to the crate named.
 - **The renderer's debug check of an idle report reads audio alone.** `NodeMetrics::idle_breaches` counts a node that
   reported idle and then wrote sound into an audio output, not one that then gave an event (tutti-graph's to add). The
   contract reads the events itself (N86).
-- **The chaos runners take their parameters once and expose no start that is always inside.** `Iterated` and `Integrated` keep the
-  map or the flow they were built with and have no `retarget`, so a chaos node has no control but its amplitude, and the app
-  chooses the system when it builds the node. Their `new` returns `None` for a start outside the bound, and the bound of
-  `Lorenz` (a ball about `(0, 0, sigma + rho)` of a radius that is private) depends on the coefficients, so the node cannot name
-  a start that is always inside: `ChaosSystem` carries the start, its constructors use the classical one, and `Chaos::new`
-  returns `None` for a start the dsp refuses. A start accessor (`Lorenz::start`) or a `retarget` that keeps the state would let
-  the node offer the coefficients as controls.
-- **`Iterated::resets` and `Integrated::resets` have no reader.** An orbit that leaves the bound is put back at its start and
-  counted in the runner, which the node owns on the audio thread, and a node has no way to publish a count an app can read
-  (the same missing path as any node's loss count), so the count is dropped.
 - **`MinBlepTable::design` is not a node's to call.** It allocates and transforms several hundred thousand points, so the minBLEP
   node takes the table in an `Arc` and the app designs it (tutti-dsp-oscillator's `design` feature, which makes that crate need
   `std`); the node crate takes the feature only as a dev-dependency. A table made once and shared by every voice is what the

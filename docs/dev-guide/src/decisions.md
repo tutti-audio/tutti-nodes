@@ -184,8 +184,11 @@ and the chaos node beside the oscillator.
   corrections, so it is a different runner from `Oscillator`; the two share the processor (`PitchedProcessor`, over a `Tone`) and the
   `OscillatorControls`, and `MinBlepWave` (saw, square) is a construction-time choice as `OscillatorWave` is.
 - **The noise colour and the chaos system are construction-time choices.** The colours differ in the stream only, and the four
-  systems differ in the state they iterate; each has the ports of its crate's node and one control, the amplitude, so one type each
-  (`Noise`, `Chaos` over `ChaosSystem`) with the kind as a value (the style of `OscillatorWave`).
+  systems differ in the state they iterate, so one type each (`Noise`, `Chaos` over `ChaosSystem`) with the kind as a value (the style
+  of `OscillatorWave`).
+- **The coefficients of a chaos node are cells of the dsp's types.** `ChaosSystem` carries the dsp's maps and flows, and the node
+  reads their coefficients back to start the cells, so it states no range and no type of its own. The cells are an enum with a
+  variant for each system (`ChaosCoefficients`), since the systems have different coefficients.
 - **The seed and the start are the node's, not a control.** A noise node starts its stream at its seed in every prepare, and a chaos
   node starts its orbit at the start of its system in every prepare. Neither stream is a function of a cell, so neither seed nor
   start is one.

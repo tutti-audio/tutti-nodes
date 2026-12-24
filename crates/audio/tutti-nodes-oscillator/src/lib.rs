@@ -12,7 +12,7 @@ mod source;
 mod synced;
 mod wavetable;
 
-pub use chaos::{Chaos, ChaosControls, ChaosSystem};
+pub use chaos::{Chaos, ChaosCoefficients, ChaosControls, ChaosReadings, ChaosSystem};
 #[cfg(feature = "min-blep-design")]
 pub use design::{MinBlepDesignError, design_min_blep_table};
 pub use minblep::MinBlepOscillator;

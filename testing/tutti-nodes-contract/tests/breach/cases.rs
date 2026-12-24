@@ -375,7 +375,7 @@ fn oscillators() {
     assert_honest(vec![
         case("chaos", &[], move || {
             let system = ChaosSystem::logistic(LogisticRate::new(3.9).expect("a rate"));
-            let (node, controls) = Chaos::<f32>::new(system, half).expect("a system");
+            let (node, controls, _) = Chaos::<f32>::new(system, half).expect("a system");
             stopped(node, move || controls.amplitude.store(off))
         }),
         case("minblep", &[], move || {
