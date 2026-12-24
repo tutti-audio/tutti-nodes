@@ -5,6 +5,7 @@
 //! The binary installs `AllocDisabler`, so the allocation check aborts on an allocation in `process`.
 
 use assert_no_alloc::AllocDisabler;
+use core::num::NonZeroU32;
 use tutti_buffers::Float;
 use tutti_dsp_synthesis::{Click, ClickKind};
 use tutti_graph_node::testing::NodeRig;
@@ -17,7 +18,7 @@ use tutti_nodes_contract::{
     render_honouring_idle, script, silent_control_equals_cell, writes_every_output_sample,
 };
 use tutti_nodes_metronome::tutti_timeline::{LoopRegion, Playback, Transport};
-use tutti_nodes_metronome::{ClickControls, Metronome, MetronomeControls, Publisher};
+use tutti_nodes_metronome::{ClickControls, CountIn, Metronome, MetronomeControls, Publisher};
 use tutti_tempo::{TempoMap, TempoPoint};
 use tutti_units::{Beat, Bpm, Db, Frame, SampleRate, Samples};
 
@@ -74,12 +75,22 @@ fn stopped_at(beat: f64) -> Transport {
 
 /// The output of `node` over `frames` frames from frame 0 of the graph's outputs, `before` run
 /// before the block at each frame it is given.
-fn render(mut node: Metronome<f64>, frames: u64, mut before: impl FnMut(u64)) -> Vec<f64> {
+fn render(node: Metronome<f64>, frames: u64, before: impl FnMut(u64)) -> Vec<f64> {
+    render_from(node, 0, frames, before)
+}
+
+/// [`render`], the node first called on the frame `from`, to the frame `to`.
+fn render_from(
+    mut node: Metronome<f64>,
+    from: u64,
+    to: u64,
+    mut before: impl FnMut(u64),
+) -> Vec<f64> {
     let mut rig = NodeRig::prepare(&mut node, RenderConfig::default()).unwrap();
     let level = rig.declaration().audio_inputs().iter().next().unwrap().0;
     let out = rig.declaration().audio_outputs().iter().next().unwrap().0;
     let mut samples = Vec::new();
-    for start in (0..frames).step_by(BLOCK) {
+    for start in (from..to).step_by(BLOCK) {
         before(start);
         rig.silence_audio_input(level);
         let output = OutputFrame::new(
@@ -303,6 +314,153 @@ fn a_stopped_metronome_is_skipped_and_a_publication_wakes_it() {
     // Frames 5 000 to 30 000 are stopped, and the click length is 1 440 frames.
     assert!(
         (450..=480).contains(&honoured.skipped),
+        "{} blocks skipped",
+        honoured.skipped
+    );
+}
+
+fn bars(count: u32) -> NonZeroU32 {
+    NonZeroU32::new(count).unwrap()
+}
+
+/// A metronome on `song` with `count_in` published.
+fn counting(song: &Publisher<Transport>, count_in: CountIn) -> Metronome<f64> {
+    let (node, controls) = Metronome::<f64>::new(song);
+    controls.count_in.publish(Some(count_in));
+    node
+}
+
+/// Two bars of 3/4 before the start, each accented, then the song's own clicks.
+#[test]
+fn a_count_in_clicks_whole_bars_up_to_the_play_start() {
+    let meter = MeterMap::new([MeterChange::new(Beat::ZERO, time(3, 4))]).unwrap();
+    // Stopped part way into a bar: the count is still of whole bars.
+    let stopped = constant(meter)
+        .with_playback(Playback::Stopped {
+            beat: Beat::new(1.0),
+        })
+        .unwrap();
+    let length = CountIn::length(&stopped, bars(2)).unwrap();
+    assert_eq!(length, Samples::new(6 * BEAT as usize));
+    // The count begins two beats into the render, with nothing before it.
+    let play_at = 1_000 + 8 * BEAT;
+    let count_in = CountIn {
+        play_at: Frame::new(play_at),
+        bars: bars(2),
+    };
+    let song = Publisher::new(stopped.clone());
+    let out = render(counting(&song, count_in), play_at + 3 * BEAT, |frame| {
+        if frame == play_at {
+            song.publish(play(stopped.clone(), play_at, 1.0));
+        }
+    });
+    // Beat 1 of 3/4 is the second of its bar, and beat 3 the first of the next.
+    let kinds = [A, N, N, A, N, N, N, N, A];
+    let clicks: Vec<_> = (0..)
+        .map(|beat| 1_000 + (2 + beat) * BEAT)
+        .zip(kinds)
+        .collect();
+    assert_clicks(&out, &clicks);
+}
+
+/// The beats of a count are the tempo's and the signature's at the start beat, a fraction of a
+/// frame included.
+#[test]
+fn a_count_in_takes_the_tempo_and_the_beat_of_the_start() {
+    // 7/8 at 88 BPM: an eighth is 16 363.63... frames.
+    let meter = MeterMap::new([MeterChange::new(Beat::ZERO, time(7, 8))]).unwrap();
+    let stopped = transport(TempoMap::constant(bpm(88.0)), meter);
+    let span = 48_000.0 * 30.0 / 88.0;
+    let length = CountIn::length(&stopped, bars(1)).unwrap();
+    assert_eq!(length, Samples::new((7.0 * span) as usize));
+    let play_at = length.get() as u64;
+    let count_in = CountIn {
+        play_at: Frame::new(play_at),
+        bars: bars(1),
+    };
+    let song = Publisher::new(stopped);
+    let out = render(counting(&song, count_in), 130_000, |_| {});
+    let clicks: Vec<_> = (1..=7)
+        .rev()
+        .map(|before| play_at - (f64::from(before) * span) as u64)
+        .zip([A, N, N, N, N, N, N])
+        .collect();
+    assert_eq!(clicks[0].0, 0);
+    // The transport never starts: nothing past the play start.
+    assert_clicks(&out, &clicks);
+}
+
+/// A transport published early with its start ahead counts in the same way, and a count-in
+/// called off gives no more clicks.
+#[test]
+fn a_count_in_runs_up_to_a_start_published_ahead_and_none_calls_it_off() {
+    let count_in = CountIn {
+        play_at: Frame::new(4 * BEAT),
+        bars: bars(1),
+    };
+    let song = Publisher::new(play(constant(MeterMap::default()), 4 * BEAT, 0.0));
+    let out = render(counting(&song, count_in), 6 * BEAT, |_| {});
+    let kinds = [A, N, N, N, A, N];
+    let clicks: Vec<_> = (0..).map(|beat| beat * BEAT).zip(kinds).collect();
+    assert_clicks(&out, &clicks);
+
+    let song = Publisher::new(stopped_at(0.0));
+    let (node, controls) = Metronome::<f64>::new(&song);
+    controls.count_in.publish(Some(count_in));
+    let out = render(node, 6 * BEAT, |frame| {
+        if frame == BEAT + 500 {
+            controls.count_in.publish(None);
+        }
+    });
+    assert_clicks(&out, &[(0, A), (BEAT, N)]);
+}
+
+/// A metronome added part way through a click gives the rest of it, sample for sample, whether
+/// the click is the song's or a count's.
+#[test]
+fn a_metronome_added_part_way_through_a_click_gives_the_rest_of_it() {
+    let song = play(constant(MeterMap::default()), 0, 0.0);
+    let count_in = CountIn {
+        play_at: Frame::new(4 * BEAT),
+        bars: bars(1),
+    };
+    for from in [500, 1_000, BEAT + 1_000, BEAT + 2_000] {
+        let whole = render(metronome(song.clone()), 3 * BEAT, |_| {});
+        let late = render_from(metronome(song.clone()), from, 3 * BEAT, |_| {});
+        assert_eq!(late, whole[from as usize..][..late.len()], "song, {from}");
+
+        let stopped = Publisher::new(stopped_at(0.0));
+        let whole = render(counting(&stopped, count_in), 3 * BEAT, |_| {});
+        let late = render_from(counting(&stopped, count_in), from, 3 * BEAT, |_| {});
+        assert_eq!(late, whole[from as usize..][..late.len()], "count, {from}");
+    }
+    // Part way through the click from frame 0, and not silent.
+    let late = render_from(metronome(song), 500, 1_000, |_| {});
+    assert!(late.iter().any(|&y| y != 0.0));
+}
+
+/// A skipped metronome wakes for a count-in, and is not skipped while one is to come.
+#[test]
+fn a_skipped_metronome_wakes_for_a_count_in() {
+    let make = || {
+        let (node, controls) = Metronome::<f64>::new(&Publisher::new(stopped_at(0.0)));
+        Instance::new(node).with_tweak_at(10_000, move || {
+            controls.count_in.publish(Some(CountIn {
+                play_at: Frame::new(10_000 + 4 * BEAT),
+                bars: bars(1),
+            }));
+        })
+    };
+    let steps: Vec<Step> = script(2_500, 50, Source::Silence, Source::Silence);
+    let config = RenderConfig::default();
+    let honoured = render_honouring_idle(make(), SHAPE, config, &steps);
+    let called = play_blocks(make(), SHAPE, config, &steps);
+    assert_eq!(honoured.blocks, called);
+    // The count's second beat, 24 000 frames after the publication.
+    assert!(called[680].iter().any(|&y| y != 0.0), "no second click");
+    // The 200 blocks before the publication, but the click length, and those past the start.
+    assert!(
+        (170..=200 + 2_500 - 2_120).contains(&honoured.skipped),
         "{} blocks skipped",
         honoured.skipped
     );

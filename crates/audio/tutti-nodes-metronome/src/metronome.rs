@@ -1,6 +1,7 @@
 //! The metronome node.
 
-use crate::beats::beats;
+use crate::beats::clicks;
+use crate::count_in::CountIn;
 use arc_lend::Publisher;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
@@ -24,6 +25,9 @@ pub struct MetronomeControls {
     /// The gain of the clicks, within [`MetronomeControls::MIN`] and [`MetronomeControls::MAX`];
     /// [`Db::FLOOR`] is silence.
     pub level: Param<Db>,
+    /// The count-in before the transport's play start, `None` for none: publishing `None` calls
+    /// one off.
+    pub count_in: Publisher<Option<CountIn>>,
 }
 
 impl MetronomeControls {
@@ -40,8 +44,9 @@ impl MetronomeControls {
 /// The frames of the beats are the transport's (`Transport::next_grid_frame` of the beat length of
 /// the signature in force), asked at the frame each sample comes out at (`Io::output_frame`), so a
 /// change of tempo or of meter, a loop wrap and a seek move the clicks with the song. A stopped
-/// transport gives none; a click that is sounding rings to its end. A node first called past frame
-/// 0 starts with the next beat.
+/// transport gives none but a [`CountIn`]'s; a click that is sounding rings to its end. A node
+/// first called part way through a click, past frame 0, gives the rest of it, as one that had
+/// been running does.
 ///
 /// # Ports
 ///
@@ -53,9 +58,9 @@ impl MetronomeControls {
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is none. The node reports idle once the transport has been stopped, and the level's
-/// input silent, for the length of a click, and a publication wakes it
-/// (`Processor::wakes`). While the transport plays it never reports.
+/// The latency is none. The node reports idle once the transport has been stopped with no count-in to come, and the
+/// level's input silent, for the length of a click, and a publication of the transport or of the
+/// count-in wakes it (`Processor::wakes`). While the transport plays it never reports.
 ///
 /// # Example
 ///
@@ -88,6 +93,7 @@ pub struct Metronome<F> {
     transport: Publisher<Transport>,
     clicks: ClickControls,
     level: Param<Db>,
+    count_in: Publisher<Option<CountIn>>,
     float: PhantomData<fn() -> F>,
 }
 
@@ -98,11 +104,13 @@ impl<F: Float> Metronome<F> {
     pub fn new(transport: &Publisher<Transport>) -> (Self, MetronomeControls) {
         let controls = MetronomeControls {
             level: Param::new(Db::new(0.0)),
+            count_in: Publisher::new(None),
         };
         let node = Self {
             transport: transport.clone(),
             clicks: ClickControls::DEFAULT,
             level: controls.level.clone(),
+            count_in: controls.count_in.clone(),
             float: PhantomData,
         };
         (node, controls)
@@ -145,6 +153,11 @@ impl<F: Float> Node<F> for Metronome<F> {
         let processor = MetronomeProcessor {
             click,
             transport: Published::new(&self.transport, cx),
+            count_in: Published::new(&self.count_in, cx),
+            length: self
+                .clicks
+                .length
+                .to_samples_ceil(cx.config().sample_rate()),
             ramp: Ramp::new(amplitude(designed)),
             designed: DesignedValues::new([designed]),
             idle,
@@ -158,6 +171,9 @@ impl<F: Float> Node<F> for Metronome<F> {
 struct MetronomeProcessor {
     click: Click,
     transport: Published<Transport>,
+    count_in: Published<Option<CountIn>>,
+    /// The frames of a click.
+    length: Samples,
     ramp: Ramp<f64>,
     designed: DesignedValues<1>,
     idle: Idle,
@@ -183,7 +199,10 @@ impl<F: Float> Processor<F> for MetronomeProcessor {
             self.aim(self.level.value());
             self.ramp.jump_to_target();
         }
-        let mut playing = false;
+        // Whether a click may still come.
+        let mut coming = false;
+        let count_in = self.count_in.read(|count_in| *count_in);
+        let length = self.length.get() as u64;
         let (inputs, mut outputs) = io.audio();
         let mut output = outputs.get_mut(self.out);
         let out = &mut output.plane_mut(0)[..frames.get()];
@@ -191,9 +210,28 @@ impl<F: Float> Processor<F> for MetronomeProcessor {
         let mut written = 0;
         let click = &mut self.click;
         self.transport.read(|transport| {
-            playing = matches!(transport.playback(), Playback::Playing { .. });
             let end = Frame::new(first.get() + frames.get() as u64);
-            beats(transport, first, end, |frame, kind| {
+            coming = matches!(transport.playback(), Playback::Playing { .. })
+                || count_in.is_some_and(|count_in| count_in.play_at > first);
+            if adding {
+                // The click still sounding here, if one is: the last to start within its length.
+                let since = Frame::new(first.get().saturating_sub(length));
+                let mut last = None;
+                clicks(transport, count_in, since, first, |frame, kind| {
+                    last = Some((frame, kind));
+                });
+                if let Some((frame, kind)) = last {
+                    click.trigger(kind);
+                    // The frames it has sounded, written here and then over.
+                    let mut past = (first.get() - frame.get()) as usize;
+                    while past > 0 {
+                        let step = past.min(out.len());
+                        click.process(&mut out[..step]);
+                        past -= step;
+                    }
+                }
+            }
+            clicks(transport, count_in, first, end, |frame, kind| {
                 let at = (frame.get() - first.get()) as usize;
                 click.process(&mut out[written..at]);
                 click.trigger(kind);
@@ -210,7 +248,7 @@ impl<F: Float> Processor<F> for MetronomeProcessor {
                 *y *= F::from_design(gain.value_at(frame));
             }
         }
-        let quiet = !playing && self.level.is_silent(&inputs);
+        let quiet = !coming && self.level.is_silent(&inputs);
         let click = &mut self.click;
         if self.idle.rest(quiet, frames, || click.reset()) {
             io.report_idle();
@@ -218,6 +256,6 @@ impl<F: Float> Processor<F> for MetronomeProcessor {
     }
 
     fn wakes(&mut self) -> bool {
-        self.transport.written()
+        self.transport.written() || self.count_in.written()
     }
 }

@@ -4,6 +4,8 @@ use tutti_dsp_synthesis::ClickKind;
 use tutti_timeline::{Playback, Transport};
 use tutti_units::{BeatDuration, Frame};
 
+use crate::count_in::CountIn;
+
 /// How far past a beat line a position is asked for its bar, so that a position a rounding short of
 /// the line is not read as the beat before: far below a frame at any tempo a song has.
 const PAST_THE_LINE: BeatDuration = BeatDuration::new(1e-6);
@@ -45,4 +47,23 @@ pub(crate) fn beats(
             _ => from = jump,
         }
     }
+}
+
+/// Calls `on_beat` for each frame of `first..end` with a click, in order: the beats of `count_in`
+/// on the frames the transport does not move, then the beats of the song.
+pub(crate) fn clicks(
+    transport: &Transport,
+    count_in: Option<CountIn>,
+    first: Frame,
+    end: Frame,
+    mut on_beat: impl FnMut(Frame, ClickKind),
+) {
+    if let Some(count_in) = count_in {
+        let until = match transport.playback() {
+            Playback::Playing { since, .. } => end.min(since),
+            Playback::Stopped { .. } => end,
+        };
+        count_in.beats(transport, first, until, &mut on_beat);
+    }
+    beats(transport, first, end, on_beat);
 }

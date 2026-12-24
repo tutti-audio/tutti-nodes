@@ -1835,10 +1835,11 @@ and a sample that is not finite give none, and what the full ring refused is cou
 <a id="n105"></a>**N105.** `Metronome` shall give the click of `tutti_dsp_synthesis::Click` as mono audio, each click starting on the frame
 on which playback reaches a beat of the meter at the frame the sample comes out at (`Io::output_frame`): the accent on the
 first beat of each bar and the normal click on the others, the beats being the signature's (an eighth in 7/8). The beats shall
-keep to the song through a change of tempo or of meter, a loop wrap and a seek. A stopped transport shall give no click, and
+keep to the song through a change of tempo or of meter, a loop wrap and a seek. A stopped transport shall give no click but a count-in's (N112), and
 a click sounding when it stops shall ring to its end. Its level is a gain in decibels, taken on the grid (N15). It shall report
-idle once the transport has been stopped for the length of a click, and a publication shall wake it. A node first called past
-frame 0 starts with the next beat.
+idle once the transport has been stopped, with no count-in to come, for the length of a click, and a publication of the
+transport or of the count-in shall wake it. A node first called past frame 0, part way through a click, shall give the rest of
+it, as one running since before the click does.
 
 *Test* (`tutti-nodes-metronome`): `each_click_starts_on_the_frame_its_beat_is_reached_under_a_tempo_ramp`;
 `the_accent_is_on_the_first_beat_of_each_bar_through_a_change_of_meter`;
@@ -1846,7 +1847,17 @@ frame 0 starts with the next beat.
 `a_loop_wrap_clicks_on_the_loop_starts_beat_and_a_seek_on_the_beat_it_lands_on`;
 `a_loop_wrap_into_another_meter_takes_the_beats_of_that_meter_from_the_wrap`;
 `a_stopped_transport_gives_no_click_and_a_click_rings_out_at_a_stop`; `the_level_scales_the_clicks_and_the_floor_is_silence`;
-`a_stopped_metronome_is_skipped_and_a_publication_wakes_it`; `the_metronome_passes_the_checks`.
+`a_stopped_metronome_is_skipped_and_a_publication_wakes_it`; `the_metronome_passes_the_checks`;
+`a_metronome_added_part_way_through_a_click_gives_the_rest_of_it`.
+
+<a id="n112"></a>**N112.** `Metronome` shall count in the `CountIn` published to it: a click on each beat of its whole bars before
+the frame the transport is to start on, the bars and beats being the signature's and the tempo's at the start beat, the accent
+on the first beat of each bar, on each frame before that start on which the transport does not move. Publishing none shall
+call the count off.
+
+*Test* (`tutti-nodes-metronome`): `a_count_in_clicks_whole_bars_up_to_the_play_start`;
+`a_count_in_takes_the_tempo_and_the_beat_of_the_start`;
+`a_count_in_runs_up_to_a_start_published_ahead_and_none_calls_it_off`; `a_skipped_metronome_wakes_for_a_count_in`.
 
 ## 1.22 Spectral nodes
 

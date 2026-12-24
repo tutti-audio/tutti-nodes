@@ -4,8 +4,10 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 mod beats;
+mod count_in;
 mod metronome;
 
+pub use count_in::CountIn;
 pub use metronome::{Metronome, MetronomeControls};
 
 /// The cell a metronome reads its transport from.
