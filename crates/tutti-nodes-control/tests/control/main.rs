@@ -8,4 +8,5 @@ mod modulation;
 mod ports;
 mod run;
 mod setting;
+mod song_lock;
 mod transport;

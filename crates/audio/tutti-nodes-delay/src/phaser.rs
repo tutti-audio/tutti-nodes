@@ -256,7 +256,7 @@ impl<F: Float> Node<F> for Phaser<F> {
                 Hz::ZERO..=MAX_RATE,
             )),
             Rate::Beats(transport, division) => {
-                Source::Song(Song::new(transport, division.clone(), cx))
+                Source::Song(Song::new(transport, division.clone(), rate, cx))
             }
         };
         let depth = Control::declare(
@@ -291,6 +291,7 @@ impl<F: Float> Node<F> for Phaser<F> {
         let processor = PhaserProcessor {
             phaser,
             designed: DesignedValues::new(designed),
+            aimed: designed,
             idle: Idle::new(Tail::Unknown),
             signal,
             rate: sweep,
@@ -309,21 +310,10 @@ enum Source {
 }
 
 impl Source {
-    /// The rate with nothing on its input. A synced sweep has none: each frame's place is located.
+    /// The rate with nothing on its input. A synced sweep's is the song's.
     fn value(&self) -> f64 {
         match self {
             Self::Cell(rate) => rate.value(),
-            Self::Song(_) => 0.0,
-        }
-    }
-
-    fn value_at<F: Float>(
-        &self,
-        inputs: &tutti_graph_node::AudioInputs<'_, '_, F>,
-        frame: usize,
-    ) -> f64 {
-        match self {
-            Self::Cell(rate) => rate.value_at(inputs, frame),
             Self::Song(_) => 0.0,
         }
     }
@@ -339,6 +329,8 @@ impl Source {
 struct PhaserProcessor<F: Float> {
     phaser: Design<F>,
     designed: DesignedValues<3>,
+    /// The speed, the depth and the feedback the phaser is aimed at.
+    aimed: [f64; 3],
     idle: Idle,
     signal: AudioInput,
     rate: Source,
@@ -355,13 +347,26 @@ impl<F: Float> Processor<F> for PhaserProcessor<F> {
         if adding {
             let values = [self.rate.value(), self.depth.value(), self.feedback.value()];
             if self.designed.update(values) {
+                self.aimed = values;
                 self.phaser.retarget(&aim(values));
             }
             self.phaser.jump_to_target();
         }
         // The oscillator and the ramps run through the skipped frames before any cell is read, so a
         // woken node runs them on the values it had.
-        self.phaser.advance(self.idle.start_block(first, frames));
+        let starting = self.idle.is_first_call();
+        let skipped = self.idle.start_block(first, frames);
+        self.phaser.advance(skipped);
+        let mut even = true;
+        if let Source::Song(song) = &mut self.rate {
+            song.advance(skipped);
+            even = song.runs_evenly();
+            if starting {
+                // A sweep that starts is where the song is, with no glide to it.
+                self.phaser.locate(song.cycles_at(first));
+                self.phaser.jump_to_target();
+            }
+        }
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -374,25 +379,43 @@ impl<F: Float> Processor<F> for PhaserProcessor<F> {
             for cell in Grid::new(GRID).cells(first, frames) {
                 let start = cell.range.start;
                 if cell.on_grid {
+                    // A synced sweep's speed is the song's, which each frame gives.
+                    let speed = match &self.rate {
+                        Source::Cell(rate) => rate.value_at(&inputs, start),
+                        Source::Song(_) => self.aimed[0],
+                    };
                     let values = [
-                        self.rate.value_at(&inputs, start),
+                        speed,
                         self.depth.value_at(&inputs, start),
                         self.feedback.value_at(&inputs, start),
                     ];
                     if self.designed.update(values) {
+                        self.aimed = values;
                         self.phaser.retarget(&aim(values));
                     }
                 }
-                let phaser = &mut self.phaser;
+                let (phaser, designed, aimed) =
+                    (&mut self.phaser, &mut self.designed, &mut self.aimed);
                 match &mut self.rate {
                     Source::Cell(_) => {
                         run_range(&input, &mut output, cell.range, |block| {
                             phaser.process(block)
                         });
                     }
-                    Source::Song(song) => song.play(first, &cell, |frame, cycles| {
-                        // The sweep is where the song is at every frame.
-                        phaser.locate(cycles);
+                    Source::Song(song) => song.play(first, &cell, |frame, place| {
+                        // The sweep is where the song is at every frame, and glides to a place the
+                        // song jumps to.
+                        let [_, depth, feedback] = *aimed;
+                        let values = [place.speed, depth, feedback];
+                        if designed.update(values) {
+                            *aimed = values;
+                            phaser.retarget(&aim(values));
+                        }
+                        if place.jumped {
+                            phaser.locate(place.cycles);
+                        } else {
+                            phaser.follow(place.cycles);
+                        }
                         run_range(&input, &mut output, frame, |block| phaser.process(block));
                     }),
                 }
@@ -402,12 +425,16 @@ impl<F: Float> Processor<F> for PhaserProcessor<F> {
             self.idle.set_tail(self.phaser.tail(Idle::FLOOR));
             // A block with no point of the grid leaves the aim where the control inputs last took
             // it, which skipped frames would run at: the report waits for the aim at the cells.
-            let cells = [self.rate.value(), self.depth.value(), self.feedback.value()];
+            let speed = match &self.rate {
+                Source::Cell(rate) => rate.value(),
+                Source::Song(_) => self.aimed[0],
+            };
+            let cells = [speed, self.depth.value(), self.feedback.value()];
             self.idle
                 .set_ramping(self.designed != DesignedValues::new(cells));
         }
         if self.idle.rest_runner(
-            quiet,
+            quiet && even,
             frames,
             &mut self.phaser,
             Design::is_at_rest,
@@ -418,9 +445,9 @@ impl<F: Float> Processor<F> for PhaserProcessor<F> {
     }
 
     fn wakes(&mut self) -> bool {
-        match &self.rate {
+        match &mut self.rate {
             Source::Cell(_) => false,
-            Source::Song(song) => song.written(),
+            Source::Song(song) => song.published() || song.written(),
         }
     }
 }

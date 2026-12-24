@@ -687,27 +687,36 @@ sum to 1 at every frame, so that a source in both channels keeps its power acros
 
 <a id="n104"></a>**N104.** A tremolo, an auto-pan, a swept delay, a vibrato or a phaser made `synced` shall read the published transport at the
 frame each sample comes out at and have its wave, at that frame, at the phase of the song position on the transport's grid of its
-length in beats, as N103 states it for an LFO: phase 0 on the frame of each line, the new position's phase after a seek or a loop
-wrap, and a stopped position's while stopped. A channel a spread puts ahead stays that far ahead. It shall have no rate control
+length in beats, as N103 states it for an LFO, so that a cycle starts, at phase 0, on the frame of each line. While it follows the
+song, from the first call on and from a stop into play, it shall put the wave at that phase at every frame with the dsp's `follow`,
+and rest on a stopped position's. Where the position is more than two frames' motion from where the wave, run on at the song's speed,
+would be (a seek, a loop wrap, a meter change that moves the grid, a length or a transport written), it shall put the wave there with
+the dsp's `locate`, which glides: the output does not step. The glide is 10 ms long, 50 ms on a phaser, and on a swept delay or
+a vibrato as much longer as keeps the delay moving, on top of the sweep, at no more than the dsp's `DELAY_SLEW`; the output is
+that of the new position, exactly, once it has run. A channel a spread puts ahead stays that far ahead. It shall have no rate control
 input and no rate cell, and its constructor shall take no rate: the length of a cycle is the only rate of a synced node, and a
 rate that was taken and not read would say otherwise (`SweptDelay::synced` takes a `SyncedSweep`). Its length shall be read on the grid, and a write to it shall wake a skipped node (N8). A synced vibrato's depth shall be the one
 that gives its swing (N24) at the rate `tempo / (60 * length)` hertz of the tempo in force, playing or stopped, taken on the grid;
-a publication shall wake it when skipped, and under a tempo map that changes it shall not be skipped while the transport plays
-(N102). Each free node is unchanged.
+A publication shall wake a synced node when it is skipped, and under a tempo map or a meter that changes, or a loop, it shall
+not be skipped while the transport plays (N102). Each free node is unchanged.
 
 *Test* (`tutti-nodes-control`): `a_playing_transports_place_is_the_frames_and_whole_on_a_lines_frame`;
 `a_stopped_transports_place_is_its_beats_at_every_frame`;
 `the_cycles_of_a_length_pass_at_the_tempo_while_playing_and_stand_while_stopped`;
+`a_wave_is_put_on_the_song_where_it_starts_and_where_the_song_jumps`; `frames_passed_at_once_are_the_frames_followed`;
+`a_wave_is_left_alone_only_where_the_song_runs_at_one_speed`;
 (`tutti-nodes-modulator`): `a_synced_tremolo_has_the_songs_phase_and_phase_zero_on_each_grid_lines_frame`;
 `a_synced_auto_pan_has_the_songs_phase_and_phase_zero_on_each_grid_lines_frame`;
 `a_publication_takes_a_synced_tremolo_to_the_new_position`; `a_synced_square_tremolo_is_the_dsps_at_the_songs_rate_and_place`;
 `a_synced_tremolo_and_auto_pan_pass_the_checks`; `a_synced_tremolo_and_auto_pan_are_skipped_on_silence_and_give_the_same_bits`;
+`a_synced_tremolo_and_auto_pan_under_a_loop_are_not_skipped_while_it_plays`;
 `a_free_tremolo_and_a_free_auto_pan_are_the_dsps_to_the_bit`; (`tutti-nodes-delay`):
 `a_synced_swept_delay_reads_at_the_songs_phase_and_at_the_centre_on_each_grid_lines_frame`;
 `a_synced_swept_delay_takes_a_publication_and_a_length_written`;
 `a_synced_sweep_goes_one_cycle_a_division_at_the_tempo`; `the_synced_chorus_and_flanger_sweeps_are_the_free_ones_without_their_rate`;
 `a_synced_phaser_is_the_dsps_with_each_channel_at_the_songs_place`; `a_synced_swept_delay_and_phaser_pass_the_checks`;
 `a_synced_swept_delay_and_phaser_are_skipped_at_rest_and_give_the_same_bits`;
+`a_synced_swept_delay_and_phaser_under_a_loop_are_not_skipped_while_it_plays`;
 `a_synced_vibrato_reads_at_the_songs_phase_with_the_depth_of_its_swing_at_the_tempo`;
 `a_synced_vibrato_takes_a_new_tempo_and_a_length_written`; `a_synced_vibratos_swing_input_moves_the_depth`;
 `a_synced_vibrato_passes_the_checks`; `a_synced_vibrato_is_skipped_at_rest_and_woken_by_a_publication`;

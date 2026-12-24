@@ -39,6 +39,10 @@ const PHASER: Shape = Shape {
     controls: 2,
 };
 
+/// The frames a sweep is given to glide in after its wave is put elsewhere: the longest glide here
+/// is the phaser's, of 2400 frames.
+const GLIDE: u64 = 3_000;
+
 /// A line of 20 frames swept by 8, with no feedback.
 fn sweep() -> SyncedSweep {
     SyncedSweep {
@@ -139,12 +143,22 @@ fn a_synced_swept_delay_reads_at_the_songs_phase_and_at_the_centre_on_each_grid_
         let (node, _) = swept::<f64>(&session, ChannelMap::MONO, 0.0, 1.0);
         let got = delays(node, song.frames(), |_| {});
         for (n, &delay) in got.iter().enumerate().take(song.frames()).skip(64) {
-            let want = 20.0 + 8.0 * (TAU * song.phase(n as u64)).sin();
-            assert_near(delay, want, 1e-6, &format!("{song:?}: frame {n}"));
+            let frame = n as u64;
+            if song.jumped_within(frame, 1) {
+                // The wave glides: the read does not step to the new position.
+                let step = (delay - got[n - 1]).abs();
+                assert!(step < 0.2, "{song:?}: a step of {step} at frame {n}");
+            }
+            if !song.jumped_within(frame, GLIDE) {
+                let want = 20.0 + 8.0 * (TAU * song.phase(frame)).sin();
+                assert_near(delay, want, 1e-6, &format!("{song:?}: frame {n}"));
+            }
         }
-        for &line in song.line_frames().iter().filter(|&&line| line >= 64) {
-            let got = got[line as usize];
-            assert_near(got, 20.0, 1e-9, &format!("{song:?}: the line at {line}"));
+        for &line in song.line_frames() {
+            if line >= 64 && !song.jumped_within(line, GLIDE) {
+                let got = got[line as usize];
+                assert_near(got, 20.0, 1e-9, &format!("{song:?}: the line at {line}"));
+            }
         }
     }
 }
@@ -158,11 +172,12 @@ fn a_synced_swept_delay_takes_a_publication_and_a_length_written() {
         4_000 => controls.division.store(BeatDuration::new(2.0)),
         _ => {}
     });
-    // A quarter cycle, three quarters, and 0.375 of a cycle of two beats.
+    // A quarter cycle, three quarters, and 0.375 of a cycle of two beats, each reached by a glide.
     assert_near(got[1_999], 28.0, 1e-6, "before");
-    assert_near(got[2_000], 12.0, 1e-6, "published");
+    assert_near(got[2_000], 28.0, 0.05, "published");
+    assert_near(got[3_999], 12.0, 1e-6, "glided");
     let want = 20.0 + 8.0 * (TAU * 0.375).sin();
-    assert_near(got[4_016], want, 1e-6, "written");
+    assert_near(got[5_999], want, 1e-6, "written");
 }
 
 #[test]
@@ -187,6 +202,19 @@ fn a_synced_phaser_is_the_dsps_with_each_channel_at_the_songs_place() {
             .unwrap(),
             &dsp::PhaserControls::DEFAULT,
         );
+        // The rate of a cycle of one beat: the beats a second, and none while stopped. A jump
+        // glides from where the frame before left the wave, run on at it.
+        let speed = match song {
+            Song::Lines => 130.0 / 60.0,
+            Song::Loop | Song::Meter => 2.0,
+            Song::Stopped => 0.0,
+        };
+        dsp.retarget(&dsp::PhaserControls {
+            rate: Hz::new(speed),
+            ..dsp::PhaserControls::DEFAULT
+        });
+        dsp.locate(song.phase(0));
+        dsp.jump_to_target();
         let input: Vec<f64> = (0..2)
             .flat_map(|c| (0..frames as u64).map(move |n| Source::Noise(0.5).sample_at(0, c, n)))
             .collect();
@@ -199,7 +227,11 @@ fn a_synced_phaser_is_the_dsps_with_each_channel_at_the_songs_place() {
             .unwrap();
             for n in 0..frames {
                 // The whole cycles only tell one cycle from the next, which a sine does not.
-                dsp.locate(song.phase(n as u64));
+                if song.jumped_within(n as u64, 1) {
+                    dsp.locate(song.phase(n as u64));
+                } else {
+                    dsp.follow(song.phase(n as u64));
+                }
                 dsp.process(&mut block.slice_mut(n..n + 1)).unwrap();
             }
         }
@@ -357,6 +389,30 @@ fn a_synced_swept_delay_and_phaser_are_skipped_at_rest_and_give_the_same_bits() 
     }
 }
 
+/// Under a loop the song leaves the sweep's own course while the node would be skipped, so it is
+/// called.
+#[test]
+fn a_synced_swept_delay_and_phaser_under_a_loop_are_not_skipped_while_it_plays() {
+    let swept = || {
+        let session = Publisher::new(Song::Loop.transport());
+        Instance::new(swept::<f64>(&session, ChannelMap::MONO, 0.0, 1.0 / 64.0).0)
+    };
+    let phaser = || {
+        let session = Publisher::new(Song::Loop.transport());
+        let (node, controls) = phaser::<f64>(&session, ChannelMap::MONO, 1.0 / 64.0);
+        controls.feedback.store(Feedback::new(0.0).unwrap());
+        Instance::new(node)
+    };
+    let steps = sound_between_silences(50, 100);
+    let config = RenderConfig::default();
+    for summary in [
+        idle_is_honest(swept, SWEPT, config, &steps),
+        idle_is_honest(phaser, PHASER, config, &steps),
+    ] {
+        assert_eq!(summary.skipped, 0, "{summary:?}");
+    }
+}
+
 /// One signal input and the centre and swing control inputs.
 const VIBRATO: Shape = Shape {
     signals: 1,
@@ -394,8 +450,11 @@ fn a_synced_vibrato_reads_at_the_songs_phase_with_the_depth_of_its_swing_at_the_
         let (node, _) = vibrato::<f64>(&session, 1.0);
         let got = delays_driven(node, song.frames(), &[], |_| {});
         for (n, &delay) in got.iter().enumerate().take(song.frames()).skip(1_000) {
-            let want = CENTRE + depth(50.0, rate) * (TAU * song.phase(n as u64)).sin();
-            assert_near(delay, want, 1e-6, &format!("{song:?}: frame {n}"));
+            let frame = n as u64;
+            if !song.jumped_within(frame, GLIDE) {
+                let want = CENTRE + depth(50.0, rate) * (TAU * song.phase(frame)).sin();
+                assert_near(delay, want, 1e-6, &format!("{song:?}: frame {n}"));
+            }
         }
     }
 }

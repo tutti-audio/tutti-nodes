@@ -55,6 +55,9 @@ fn steady(instance: Instance<f64>, frames: usize) -> Vec<f64> {
     )
 }
 
+/// The frames a tremolo or a pan glides for after its wave is put elsewhere.
+const GLIDE: u64 = 480;
+
 /// The gain of a tremolo of full depth at `phase` of its wave.
 fn gain(phase: f64) -> f64 {
     (1.0 + (TAU * phase).sin()) / 2.0
@@ -74,11 +77,21 @@ fn a_synced_tremolo_has_the_songs_phase_and_phase_zero_on_each_grid_lines_frame(
             song.frames(),
         );
         for (n, &y) in out.iter().enumerate().take(song.frames()) {
-            let want = gain(song.phase(n as u64));
-            assert_near(y, want, 1e-8, &format!("{song:?}: frame {n}"));
+            let frame = n as u64;
+            if song.jumped_within(frame, 1) {
+                // The wave glides: it does not step to the new position.
+                let step = (y - out[n - 1]).abs();
+                assert!(step < 0.01, "{song:?}: a step of {step} at frame {n}");
+            }
+            if !song.jumped_within(frame, GLIDE) {
+                let want = gain(song.phase(frame));
+                assert_near(y, want, 1e-8, &format!("{song:?}: frame {n}"));
+            }
         }
         for &line in song.line_frames() {
-            assert_eq!(out[line as usize], 0.5, "{song:?}: the line at {line}");
+            if !song.jumped_within(line, GLIDE) {
+                assert_eq!(out[line as usize], 0.5, "{song:?}: the line at {line}");
+            }
         }
     }
 }
@@ -93,15 +106,24 @@ fn a_synced_auto_pan_has_the_songs_phase_and_phase_zero_on_each_grid_lines_frame
         let sides_out = [0, 1].map(|c| channel(&out, BLOCK, 2, c));
         for (c, side) in sides_out.iter().enumerate() {
             for (n, &y) in side.iter().enumerate().take(song.frames()) {
-                let want = sides(song.phase(n as u64))[c];
+                let frame = n as u64;
                 let what = format!("{song:?}: channel {c} at frame {n}");
-                assert_near(y, want, 1e-8, &what);
+                if song.jumped_within(frame, 1) {
+                    let step = (y - side[n - 1]).abs();
+                    assert!(step < 0.01, "{what}: a step of {step}");
+                }
+                if !song.jumped_within(frame, GLIDE) {
+                    let want = sides(song.phase(frame))[c];
+                    assert_near(y, want, 1e-8, &what);
+                }
             }
         }
         let [left, right] = sides(0.0);
         for &line in song.line_frames() {
-            assert_eq!(sides_out[0][line as usize], left, "{song:?}: {line}");
-            assert_eq!(sides_out[1][line as usize], right, "{song:?}: {line}");
+            if !song.jumped_within(line, GLIDE) {
+                assert_eq!(sides_out[0][line as usize], left, "{song:?}: {line}");
+                assert_eq!(sides_out[1][line as usize], right, "{song:?}: {line}");
+            }
         }
     }
 }
@@ -114,7 +136,10 @@ fn a_publication_takes_a_synced_tremolo_to_the_new_position() {
         .with_tweak_at(5_000, move || publisher.publish(stopped_on(2.75)));
     let out = steady(instance, 10_000);
     assert_near(out[4_999], gain(0.25), 1e-9, "before");
-    assert_near(out[5_000], gain(0.75), 1e-9, "after");
+    // The wave glides from where it was, and is at the new position when the glide has run.
+    assert_near(out[5_000], gain(0.25), 5e-3, "published");
+    assert_near(out[5_000 + 240], 0.5, 1e-2, "half way");
+    assert_near(out[5_000 + GLIDE as usize], gain(0.75), 1e-9, "after");
 }
 
 /// A synced square wave is the dsp's at the song's rate and place: the jumps are band-limited over
@@ -150,7 +175,7 @@ fn a_synced_square_tremolo_is_the_dsps_at_the_songs_rate_and_place() {
                 rate: still,
                 depth: still,
             };
-            dsp.locate((n * 13 / 288_000) as f64 + song.phase(n));
+            dsp.follow((n * 13 / 288_000) as f64 + song.phase(n));
             let mut block = Block::new(Planes::mono(&[1.0]), PlanesMut::mono(&mut y)).unwrap();
             dsp.process(signals, &mut block).unwrap();
             y[0]
@@ -260,6 +285,28 @@ fn a_synced_tremolo_and_auto_pan_are_skipped_on_silence_and_give_the_same_bits()
     ] {
         assert!(summary.skipped > 20, "{summary:?}");
     }
+}
+
+/// Under a loop the song leaves the wave's own course while the node would be skipped, so it is
+/// called.
+#[test]
+fn a_synced_tremolo_and_auto_pan_under_a_loop_are_not_skipped_while_it_plays() {
+    let looped = || Publisher::new(Song::Loop.transport());
+    let steps = sound_between_silences(50, 100);
+    let config = RenderConfig::default();
+    let tremolo = idle_is_honest(
+        || Instance::new(tremolo::<f64>(&looped(), LfoWave::Sine)),
+        SHAPE,
+        config,
+        &steps,
+    );
+    let pan = idle_is_honest(
+        || Instance::new(pan::<f64>(&looped())),
+        SHAPE,
+        config,
+        &steps,
+    );
+    assert_eq!((tremolo.skipped, pan.skipped), (0, 0));
 }
 
 #[test]

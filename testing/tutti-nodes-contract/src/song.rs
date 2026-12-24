@@ -106,6 +106,20 @@ impl Song {
         }
     }
 
+    /// Whether the song's position jumped within the `frames` frames up to and at `frame`: a loop
+    /// wrapped, or a meter change moved the grid.
+    #[must_use]
+    pub const fn jumped_within(self, frame: u64, frames: u64) -> bool {
+        match self {
+            Self::Loop => match frame.checked_sub(36_000) {
+                None => false,
+                Some(after) => after % 30_000 < frames,
+            },
+            Self::Meter => frame >= 180_000 && frame - 180_000 < frames,
+            Self::Lines | Self::Stopped => false,
+        }
+    }
+
     /// The frames a line of the grid of one beat falls on.
     #[must_use]
     pub const fn line_frames(self) -> &'static [u64] {

@@ -322,9 +322,12 @@ impl<F: Float> Node<F> for SweptDelay<F> {
                 Offset::Octaves,
                 Hz::ZERO..=MAX_RATE,
             )),
-            Rate::Beats(transport, division) => {
-                Source::Song(Song::new(transport, division.clone(), cx))
-            }
+            Rate::Beats(transport, division) => Source::Song(Song::new(
+                transport,
+                division.clone(),
+                cx.config().sample_rate(),
+                cx,
+            )),
         };
         let feedback = Control::declare(
             &mut ports,
@@ -352,6 +355,7 @@ impl<F: Float> Node<F> for SweptDelay<F> {
         let processor = SweptDelayProcessor {
             delay,
             designed: DesignedValues::new(designed),
+            aimed: designed,
             idle: Idle::new(Tail::Unknown),
             signal,
             centre,
@@ -371,7 +375,7 @@ enum Source {
 }
 
 impl Source {
-    /// The rate with nothing on its input. A synced sweep has none: each frame's place is located.
+    /// The rate with nothing on its input. A synced sweep's is the song's.
     fn value(&self) -> f64 {
         match self {
             Self::Cell(rate) => rate.value(),
@@ -390,6 +394,8 @@ impl Source {
 struct SweptDelayProcessor<F: Float> {
     delay: ModulatedDelay<F>,
     designed: DesignedValues<4>,
+    /// The centre, the depth, the speed and the feedback the delay is aimed at.
+    aimed: [f64; 4],
     idle: Idle,
     signal: AudioInput,
     centre: Control<Seconds>,
@@ -412,13 +418,26 @@ impl<F: Float> Processor<F> for SweptDelayProcessor<F> {
                 self.feedback.value(),
             ];
             if self.designed.update(values) {
+                self.aimed = values;
                 self.delay.retarget(&aim(values));
             }
             self.delay.jump_to_target();
         }
         // The oscillator and the ramps run through the skipped frames before any cell is read, so a
         // woken node runs them on the values it had.
-        self.delay.advance(self.idle.start_block(first, frames));
+        let starting = self.idle.is_first_call();
+        let skipped = self.idle.start_block(first, frames);
+        self.delay.advance(skipped);
+        let mut even = true;
+        if let Source::Song(song) = &mut self.rate {
+            song.advance(skipped);
+            even = song.runs_evenly();
+            if starting {
+                // A sweep that starts is where the song is, with no glide to it.
+                self.delay.locate(song.cycles_at(first));
+                self.delay.jump_to_target();
+            }
+        }
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -431,18 +450,30 @@ impl<F: Float> Processor<F> for SweptDelayProcessor<F> {
             let mut output = outputs.get_mut(self.out);
             for cell in Grid::new(GRID).cells(first, frames) {
                 if cell.on_grid {
+                    // A synced sweep's speed is the song's, which each frame gives.
+                    let speed = match &self.rate {
+                        Source::Cell(rate) => rate.value(),
+                        Source::Song(_) => self.aimed[2],
+                    };
                     let values = [
                         self.centre.value(),
                         self.depth.value(),
-                        self.rate.value(),
+                        speed,
                         self.feedback.value(),
                     ];
                     if self.designed.update(values) {
+                        self.aimed = values;
                         self.delay.retarget(&aim(values));
                     }
                 }
-                let (delay, centre, depth, feedback) =
-                    (&mut self.delay, &self.centre, &self.depth, &self.feedback);
+                let (delay, designed, aimed, centre, depth, feedback) = (
+                    &mut self.delay,
+                    &mut self.designed,
+                    &mut self.aimed,
+                    &self.centre,
+                    &self.depth,
+                    &self.feedback,
+                );
                 match &mut self.rate {
                     Source::Cell(rate) => {
                         let signals = ModulatedDelaySignals {
@@ -455,9 +486,20 @@ impl<F: Float> Processor<F> for SweptDelayProcessor<F> {
                             delay.process(signals, block)
                         });
                     }
-                    Source::Song(song) => song.play(first, &cell, |frame, cycles| {
-                        // The sweep is where the song is at every frame.
-                        delay.locate(cycles);
+                    Source::Song(song) => song.play(first, &cell, |frame, place| {
+                        // The sweep is where the song is at every frame, and glides to a place the
+                        // song jumps to.
+                        let [a, b, _, c] = *aimed;
+                        let values = [a, b, place.speed, c];
+                        if designed.update(values) {
+                            *aimed = values;
+                            delay.retarget(&aim(values));
+                        }
+                        if place.jumped {
+                            delay.locate(place.cycles);
+                        } else {
+                            delay.follow(place.cycles);
+                        }
                         let signals = ModulatedDelaySignals {
                             centre: centre.modulation(&inputs, frame.clone()),
                             depth: depth.modulation(&inputs, frame.clone()),
@@ -478,7 +520,7 @@ impl<F: Float> Processor<F> for SweptDelayProcessor<F> {
             self.idle.set_tail(self.delay.tail(Idle::FLOOR));
         }
         if self.idle.rest_runner(
-            quiet,
+            quiet && even,
             frames,
             &mut self.delay,
             ModulatedDelay::is_at_rest,
@@ -489,9 +531,9 @@ impl<F: Float> Processor<F> for SweptDelayProcessor<F> {
     }
 
     fn wakes(&mut self) -> bool {
-        match &self.rate {
+        match &mut self.rate {
             Source::Cell(_) => false,
-            Source::Song(song) => song.written(),
+            Source::Song(song) => song.published() || song.written(),
         }
     }
 }

@@ -213,9 +213,12 @@ impl<F: Float> Node<F> for Tremolo<F> {
                 Offset::Octaves,
                 -top..=top,
             )),
-            Rate::Beats(transport, division) => {
-                Source::Song(Song::new(transport, division.clone(), cx))
-            }
+            Rate::Beats(transport, division) => Source::Song(Song::new(
+                transport,
+                division.clone(),
+                config.sample_rate(),
+                cx,
+            )),
         };
         let depth = Control::declare(
             &mut ports,
@@ -297,7 +300,19 @@ impl<F: Float> Processor<F> for TremoloProcessor {
         }
         // The wave and the depth ramp run through the skipped frames before any cell is read, so a
         // woken node runs them on the values it had.
-        self.tremolo.advance(self.idle.start_block(first, frames));
+        let starting = self.idle.is_first_call();
+        let skipped = self.idle.start_block(first, frames);
+        self.tremolo.advance(skipped);
+        let mut even = true;
+        if let Source::Song(song) = &mut self.rate {
+            song.advance(skipped);
+            even = song.runs_evenly();
+            if starting {
+                // A wave that starts is where the song is, with no glide to it.
+                self.tremolo.locate(song.cycles_at(first));
+                self.tremolo.jump_to_target();
+            }
+        }
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -327,13 +342,18 @@ impl<F: Float> Processor<F> for TremoloProcessor {
                         if cell.on_grid {
                             self.depth_now = self.depth.value();
                         }
-                        song.play(first, &cell, |frame, cycles, rate| {
-                            let values = [rate.get(), self.depth_now];
+                        song.play(first, &cell, |frame, place| {
+                            let values = [place.speed.get(), self.depth_now];
                             if self.designed.update(values) {
                                 self.tremolo.retarget(&aim(values));
                             }
-                            // The wave is where the song is at every frame.
-                            self.tremolo.locate(cycles);
+                            // The wave is where the song is at every frame, and glides to a place the
+                            // song jumps to.
+                            if place.jumped {
+                                self.tremolo.locate(place.cycles);
+                            } else {
+                                self.tremolo.follow(place.cycles);
+                            }
                             let signals = dsp::TremoloSignals {
                                 rate: Modulation {
                                     law: Offset::Octaves,
@@ -349,15 +369,15 @@ impl<F: Float> Processor<F> for TremoloProcessor {
                 }
             }
         }
-        if self.idle.rest(quiet, frames, || {}) {
+        if self.idle.rest(quiet && even, frames, || {}) {
             io.report_idle();
         }
     }
 
     fn wakes(&mut self) -> bool {
-        match &self.rate {
+        match &mut self.rate {
             Source::Cell(_) => false,
-            Source::Song(song) => song.written(),
+            Source::Song(song) => song.published() || song.written(),
         }
     }
 }

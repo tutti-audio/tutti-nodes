@@ -115,15 +115,17 @@ pub struct SyncedVibratoControls {
 /// A node made [`synced`](Self::synced) takes no rate: its cycle is
 /// [`division`](SyncedVibratoControls::division) beats of the published transport, as the other
 /// synced nodes of this crate have it. It has no rate cell and no rate control input, so its ports
-/// are the signal, the centre and the swing inputs and the output. The oscillator is where the song
-/// is at every frame ([`Io::output_frame`]): a cycle starts on each line of the transport's grid of
-/// that length, a seek or a loop wrap puts it where the new position has it, and a stopped transport
-/// holds it. The depth is the one that gives the swing at the rate the tempo makes of the length,
+/// are the signal, the centre and the swing inputs and the output. The oscillator follows the song
+/// at the frames its output comes out at ([`Io::output_frame`]): a cycle starts on each line of the
+/// transport's grid of that length, it is at the song's position at every frame (the dsp's
+/// `follow`), and it stands while the transport is stopped. A seek, a loop wrap, a meter change that
+/// moves the grid or a written length puts it on the new position with the dsp's `locate`, which
+/// glides there with no step. The depth is the one that gives the swing at the rate the tempo makes of the length,
 /// `tempo / (60 * division)` hertz: the tempo and the length are taken at the points of the control
 /// grid, and the depth moves to a new one at no more than `DELAY_SLEW`, as a written swing does. A
 /// stopped transport has the depth of the tempo where it stands. A publication wakes a skipped node,
-/// and under a tempo map that changes along the song the node is not skipped while the transport
-/// plays.
+/// and under a tempo map or a meter that changes, or a loop, the node is not skipped while the
+/// transport plays.
 ///
 /// # Latency, tail and idle
 ///
@@ -287,17 +289,18 @@ impl<F: Float> Node<F> for Vibrato<F> {
                 Hz::new(0.0)..=MAX_RATE,
             ),
             Rate::Beats(transport, division) => {
-                let song = Song::new(transport, division.clone(), cx);
+                let song = Song::new(transport, division.clone(), cx.config().sample_rate(), cx);
                 let out = ports.audio_output(self.map);
                 // The first call takes the cells and the tempo at once, so the depth here is of no
                 // rate.
                 let designed = [centre.value(), swing.value(), 0.0];
-                let delay = ModulatedDelay::new(&layout, &at_rest(designed));
+                let delay = ModulatedDelay::new(&layout, &moving(designed, 0.0));
                 ports.set_latency(delay.latency());
                 let processor = SyncedVibratoProcessor {
                     delay,
                     designed: DesignedValues::new(designed),
                     aimed: designed,
+                    speed: 0.0,
                     idle: Idle::new(Tail::Unknown),
                     stale: false,
                     song,
@@ -397,12 +400,13 @@ impl<F: Float> Processor<F> for VibratoProcessor<F> {
     }
 }
 
-/// The sweep of the centre, the swing and the rate, in that order, with its oscillator at rest: a
-/// synced vibrato puts the oscillator where the song is, and the rate sets only the depth.
-fn at_rest(values: [f64; 3]) -> Sweep {
+/// The sweep of the centre, the swing and the rate, in that order, with its oscillator at `speed`
+/// cycles a second: a synced vibrato's oscillator follows the song, and the rate of the tempo sets
+/// only the depth.
+fn moving(values: [f64; 3], speed: f64) -> Sweep {
     let (centre, swing, rate) = controls(values);
     Sweep {
-        rate: Hz::ZERO,
+        rate: Hz::new(speed),
         ..Sweep::vibrato_clamped(centre, swing, rate)
     }
 }
@@ -420,6 +424,8 @@ struct SyncedVibratoProcessor<F: Float> {
     designed: DesignedValues<3>,
     /// The centre, the swing and the rate the delay is aimed at.
     aimed: [f64; 3],
+    /// The cycles a second the delay's oscillator runs at: the song's, 0 while it is stopped.
+    speed: f64,
     idle: Idle,
     /// Whether the node is to be called again though nothing was written or published since.
     stale: bool,
@@ -437,7 +443,7 @@ impl<F: Float> SyncedVibratoProcessor<F> {
         let values = [self.centre.value(), self.swing.value(), rate];
         if self.designed.update(values) {
             self.aimed = values;
-            self.delay.retarget(&at_rest(values));
+            self.delay.retarget(&moving(values, self.speed));
         }
     }
 }
@@ -451,7 +457,15 @@ impl<F: Float> Processor<F> for SyncedVibratoProcessor<F> {
             self.aim(first, true);
             self.delay.jump_to_target();
         }
-        self.delay.advance(self.idle.start_block(first, frames));
+        let starting = self.idle.is_first_call();
+        let skipped = self.idle.start_block(first, frames);
+        self.delay.advance(skipped);
+        self.song.advance(skipped);
+        if starting {
+            // A sweep that starts is where the song is, with no glide to it.
+            self.delay.locate(self.song.cycles_at(first));
+            self.delay.jump_to_target();
+        }
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -468,14 +482,24 @@ impl<F: Float> Processor<F> for SyncedVibratoProcessor<F> {
                     delay,
                     aimed,
                     song,
+                    speed,
                     centre,
                     swing,
                     ..
                 } = self;
-                let [_, swung, rate] = *aimed;
+                let values = *aimed;
+                let [_, swung, rate] = values;
                 let still = [F::ZERO];
-                song.play(first, &cell, |frame, cycles| {
-                    delay.locate(cycles);
+                song.play(first, &cell, |frame, place| {
+                    if place.speed.to_bits() != speed.to_bits() {
+                        *speed = place.speed;
+                        delay.retarget(&moving(values, *speed));
+                    }
+                    if place.jumped {
+                        delay.locate(place.cycles);
+                    } else {
+                        delay.follow(place.cycles);
+                    }
                     // What the swing input of the frame adds to the depth, at the rate the delay is
                     // aimed at.
                     let moved = if swing.is_silent(&inputs) {
@@ -517,7 +541,7 @@ impl<F: Float> Processor<F> for SyncedVibratoProcessor<F> {
             self.swing.value(),
             self.song.rate_at(first, false).get(),
         ];
-        self.stale = self.song.tempo_moves() || self.designed != DesignedValues::new(now);
+        self.stale = !self.song.runs_evenly() || self.designed != DesignedValues::new(now);
         if self.idle.rest_runner(
             quiet,
             frames,

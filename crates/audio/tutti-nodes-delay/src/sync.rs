@@ -3,11 +3,13 @@
 use arc_lend::Publisher;
 use core::ops::Range;
 use tutti_graph_node::PrepareContext;
-use tutti_nodes_control::{GridCell, Published, transport_grid_position};
+use tutti_nodes_control::{
+    GridCell, Published, SongLock, transport_grid_cycles, transport_grid_position,
+    transport_runs_evenly,
+};
 use tutti_param::Param;
-use tutti_timeline::Playback;
 use tutti_timeline::Transport;
-use tutti_units::{BeatDuration, Frame, Hz};
+use tutti_units::{BeatDuration, Frame, Hz, SampleRate, Samples};
 
 /// What the rate of a sweep is given by.
 #[derive(Debug)]
@@ -22,18 +24,34 @@ pub(crate) struct Song {
     division: Param<BeatDuration>,
     /// The beats of a cycle as last read on the grid; `None` before the first call.
     length: Option<BeatDuration>,
+    lock: SongLock,
+    rate: SampleRate,
+}
+
+/// Where the song is at a frame.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Place {
+    /// The cycles that have passed there.
+    pub(crate) cycles: f64,
+    /// The cycles a second the song passes them at: 0 while it is stopped.
+    pub(crate) speed: f64,
+    /// Whether the sweep, run on at the speed of the frame before, is elsewhere.
+    pub(crate) jumped: bool,
 }
 
 impl Song {
     pub(crate) fn new(
         transport: &Publisher<Transport>,
         division: Param<BeatDuration>,
+        rate: SampleRate,
         cx: &mut PrepareContext<'_>,
     ) -> Self {
         Self {
             transport: Published::new(transport, cx),
             division,
             length: None,
+            lock: SongLock::new(),
+            rate,
         }
     }
 
@@ -64,13 +82,21 @@ impl Song {
         self.transport.written()
     }
 
-    /// Whether the tempo can move with no write and no publication: the transport plays under a
-    /// tempo map that is not constant.
-    pub(crate) fn tempo_moves(&mut self) -> bool {
-        self.transport.read(|transport| {
-            matches!(transport.playback(), Playback::Playing { .. })
-                && transport.tempo_map().constant_tempo().is_none()
-        })
+    /// Whether the node may be skipped: see [`transport_runs_evenly`].
+    pub(crate) fn runs_evenly(&mut self) -> bool {
+        self.transport.read(transport_runs_evenly)
+    }
+
+    /// The cycles that have passed at `frame`, for a sweep that starts there.
+    pub(crate) fn cycles_at(&mut self, frame: Frame) -> f64 {
+        let length = self.length(true);
+        self.transport
+            .read(|transport| transport_grid_cycles(transport, length, frame).0)
+    }
+
+    /// The sweep ran `frames` frames without the node being called.
+    pub(crate) fn advance(&mut self, frames: Samples) {
+        self.lock.advance(frames);
     }
 
     /// The beats of a cycle, read from the cell where `on_grid` and at the first call.
@@ -82,29 +108,30 @@ impl Song {
     }
 
     /// Calls `each` for every frame of `cell`, in a call whose first frame is `first`, with the
-    /// frame in the block and the cycles that have passed there.
+    /// frame in the block and the song's place there. The sweep is taken to run each frame.
     pub(crate) fn play(
         &mut self,
         first: Frame,
         cell: &GridCell,
-        mut each: impl FnMut(Range<usize>, f64),
+        mut each: impl FnMut(Range<usize>, Place),
     ) {
         let length = self.length(cell.on_grid);
+        let (lock, rate) = (&mut self.lock, self.rate.get());
         self.transport.read(|transport| {
             for frame in cell.range.clone() {
                 let at = Frame::new(first.get() + frame as u64);
-                each(frame..frame + 1, cycles_at(transport, at, length));
+                let (cycles, speed) = transport_grid_cycles(transport, length, at);
+                let speed = speed.get();
+                let jumped = lock.follow(cycles, speed / rate);
+                each(
+                    frame..frame + 1,
+                    Place {
+                        cycles,
+                        speed,
+                        jumped,
+                    },
+                );
             }
         });
     }
-}
-
-/// The cycles of `length` beats that have passed at `frame`.
-///
-/// A cycle is a span of the transport's grid of `length`: its index is the line in force and the
-/// rest the fraction past it, so the cycles are whole on a line's frame. A length that is not above
-/// zero and finite has no grid, and no cycle.
-fn cycles_at(transport: &Transport, frame: Frame, length: BeatDuration) -> f64 {
-    transport_grid_position(transport, length, frame)
-        .map_or(0.0, |at| at.index as f64 + at.fraction)
 }
