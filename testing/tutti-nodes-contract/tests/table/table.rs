@@ -22,7 +22,7 @@ use tutti_dsp_reverb::{MaxDecay, Tap, VelvetDensity, VelvetLength};
 use tutti_dsp_spatial::{DistanceDesign, SpeakerLayout};
 use tutti_dsp_time_varying_delay::SweepRange;
 use tutti_events::Timed;
-use tutti_midi_nodes_cv::{ControllersToCv, NoteToCv, Signal as CvSignal};
+use tutti_midi_nodes_cv::{ControllersToCv, NoteToCv, PolyToCv, Signal as CvSignal};
 use tutti_midi_nodes_event::tutti_midi_file::clip::Timeline;
 use tutti_midi_nodes_event::{
     Arpeggiator, ClipPlayer, ClipTimeline, ClockOut, MidiDelay, MidiFilter, NoteRepeat, Pass,
@@ -1032,6 +1032,12 @@ fn midi_to_cv() {
         node: NoteToCv,
         spec: no_impulse("note to cv", 0, 0, "events in"),
         make: NoteToCv::legato(note_number(69)),
+        with: |i: tutti_nodes_contract::Instance<F>| i.with_events(0, phrase()),
+    }
+    row! {
+        node: PolyToCv,
+        spec: no_impulse("poly to cv", 0, 0, "events in"),
+        make: PolyToCv::new(NonZeroUsize::new(2).expect("2"), note_number(69)).expect("at most 16"),
         with: |i: tutti_nodes_contract::Instance<F>| i.with_events(0, phrase()),
     }
     row! {

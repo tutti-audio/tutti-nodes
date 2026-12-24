@@ -162,7 +162,7 @@ fn kept(signal: Signal, state: &ControllerState) -> Option<f64> {
     }
 }
 
-fn fraction(value: ControlValue) -> f64 {
+pub(crate) fn fraction(value: ControlValue) -> f64 {
     Normalized::round_from(value).get()
 }
 
@@ -350,7 +350,7 @@ impl<F: Float> Processor<F> for ControllersToCvProcessor {
             self.voice.on_timeout(frame);
             let (voice, outputs, start) = (&mut self.voice, &mut self.outputs, self.channel);
             let mut end = events_at(io, self.events, at, |ump| {
-                let heard = voice.hear(ump, frame, |expression| {
+                let heard = voice.hear(ump, frame, |_, expression| {
                     for output in outputs.iter_mut() {
                         output.express(expression);
                     }

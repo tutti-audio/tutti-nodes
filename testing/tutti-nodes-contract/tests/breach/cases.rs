@@ -12,7 +12,7 @@ use tutti_dsp_recursive_design::{CutAlignment, CutDesign, FilterType, Order};
 use tutti_dsp_reverb::{MaxDecay, Tap, VelvetDensity, VelvetLength};
 use tutti_dsp_spatial::{DistanceDesign, SpeakerLayout};
 use tutti_dsp_time_varying_delay::{Sweep, SweepRange};
-use tutti_midi_nodes_cv::{ControllersToCv, NoteToCv, Signal as CvSignal};
+use tutti_midi_nodes_cv::{ControllersToCv, NoteToCv, PolyToCv, Signal as CvSignal};
 use tutti_midi_nodes_synth::{Instrument, MelodicPatch, SynthVoice};
 use tutti_nodes_contract::midi::{
     control_change, first_address, midi2_ump, note_number, note_off, note_on, pitch_bend, timed,
@@ -693,6 +693,19 @@ fn midi_to_cv() {
             // Idle only until its first note: the velocity of the last note stays at the output.
             name: "note to cv",
             make: Box::new(|| plain(NoteToCv::legato(note_number(69)))),
+            signals: Vec::new(),
+            events: vec![
+                message(20_000, note_on(81, u16::MAX)),
+                message(22_000, note_off(81)),
+            ],
+        },
+        Case {
+            // Idle only until its first note, as a note to cv is.
+            name: "poly to cv",
+            make: Box::new(|| {
+                let two = NonZeroUsize::new(2).expect("2");
+                plain(PolyToCv::new(two, note_number(69)).expect("at most 16"))
+            }),
             signals: Vec::new(),
             events: vec![
                 message(20_000, note_on(81, u16::MAX)),

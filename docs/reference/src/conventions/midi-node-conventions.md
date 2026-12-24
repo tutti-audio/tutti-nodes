@@ -82,9 +82,28 @@ what the note's number was told.
 
 *Test*: `per_note_signals_are_of_the_note_that_plays`.
 
+## 2.2a PolyToCv
+
+<a id="m63"></a>**M63.** A `PolyToCv` shall give each of its voices a gate, a pitch, a velocity and a pressure, at most
+`MAX_VOICES` voices, as M6 to M8 say of a `NoteToCv`'s, and the pressure the Polyphonic Pressure of the voice's note, 0 at a
+new note.
+
+*Test* (`tutti-midi-nodes-cv`): `a_node_has_at_most_sixteen_voices`; `each_note_takes_a_voice_and_its_signals_follow_it_alone`;
+`pressure_is_the_notes_own`; `a_bend_moves_every_voice_of_its_channel`;
+`a_portamento_control_glides_one_voice_with_no_new_attack`; `the_damper_and_all_sound_off_reach_every_voice`;
+`system_messages_reach_every_voice`.
+
+<a id="m64"></a>**M64.** Which voice plays a note shall be the allocator's. A voice that never played shall be taken before a
+released one, and released voices in the order they were released. A new note on a voice whose gate is 1 shall give the gate
+0 for its first frame.
+
+*Test*: `a_new_note_takes_the_voice_that_has_been_free_longest`; `free_voices_are_taken_in_the_order_they_became_free`;
+`a_stolen_voice_drops_its_gate_for_the_frame_of_the_new_note`; `a_node_that_never_steals_drops_the_note`;
+`a_poly_to_cv_sleeps_until_its_first_note_and_never_after`.
+
 ## 2.3 System messages
 
-Both nodes read these from their Group, whatever channel they are given.
+The CV nodes read these from their Group, whatever channel they are given.
 
 <a id="m14"></a>**M14.** A node shall read the Universal System Exclusive messages to its device ID or to all devices, and
 apply them as the allocator does. Master Fine and Coarse Tuning (CA-025) shall move the pitch, and so shall the MIDI

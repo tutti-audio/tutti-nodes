@@ -10,9 +10,9 @@ use tutti_ump::Group;
 use tutti_ump::midi1::MidiChannel;
 use tutti_ump::midi1::channel_voice::NoteNumber;
 use tutti_units::{RoundFrom, Tail, Velocity};
-use tutti_voice_allocation::{DeviceId, Glide, Mode};
+use tutti_voice_allocation::{DeviceId, Mode};
 
-use crate::voice::{Filter, Heard, Voice, events_at};
+use crate::voice::{Filter, Heard, Ramp, Voice, events_at};
 
 /// Plays the notes of an event input as control signals: `tutti-voice-allocation`'s `VoiceAllocator` with
 /// one voice.
@@ -150,25 +150,6 @@ impl<F: Float> Node<F> for NoteToCv {
     }
 }
 
-/// A glide in progress, as an offset from the note's pitch that shrinks to nothing.
-#[derive(Clone, Copy, Debug)]
-struct Ramp {
-    /// Semitones from the note's pitch at the first frame.
-    offset: f64,
-    /// The output frame the glide starts at.
-    start: u64,
-    /// Its length in frames.
-    frames: f64,
-}
-
-impl Ramp {
-    /// The offset at output frame `frame`, `None` once the glide has arrived.
-    fn offset_at(self, frame: u64) -> Option<f64> {
-        let done = (frame - self.start) as f64;
-        (done < self.frames).then(|| self.offset * (1.0 - done / self.frames))
-    }
-}
-
 struct NoteToCvProcessor {
     events: EventInput,
     gate: AudioOutput,
@@ -183,20 +164,14 @@ struct NoteToCvProcessor {
     idle: Idle,
 }
 
-impl NoteToCvProcessor {
-    /// The ramp of `glide`, which starts at output frame `frame` towards the current note.
-    fn ramp(&self, glide: Glide, frame: u64) -> Option<Ramp> {
-        let target = self.voice.current()?.pitch();
-        Some(Ramp {
-            offset: f64::from(glide.from.get()) + glide.from_tune.get() - target,
-            start: frame,
-            frames: glide.time.get() * self.sample_rate,
-        })
-    }
-}
-
 /// Writes `value` to the frames `from..to` of `port`.
-fn fill<F: Float>(io: &mut Io<'_, '_, F>, port: AudioOutput, from: usize, to: usize, value: f64) {
+pub(crate) fn fill<F: Float>(
+    io: &mut Io<'_, '_, F>,
+    port: AudioOutput,
+    from: usize,
+    to: usize,
+    value: f64,
+) {
     io.audio_output(port).plane_mut(0)[from..to].fill(F::from_design(value));
 }
 
@@ -213,7 +188,7 @@ impl<F: Float> Processor<F> for NoteToCvProcessor {
             let frame = first + at as u64;
             self.voice.on_timeout(frame);
             let mut end = events_at(io, self.events, at, |ump| {
-                match self.voice.hear(ump, frame, |_| {}) {
+                match self.voice.hear(ump, frame, |_, _| {}) {
                     Some(Heard::Message {
                         struck: Some(note), ..
                     }) => {
@@ -237,7 +212,11 @@ impl<F: Float> Processor<F> for NoteToCvProcessor {
             }
             if let Some(note) = struck {
                 self.struck_velocity = Velocity::round_from(note.velocity).get();
-                self.glide = note.glide.and_then(|glide| self.ramp(glide, frame));
+                let target = self.voice.current();
+                self.glide = note
+                    .glide
+                    .zip(target)
+                    .map(|(glide, target)| Ramp::new(glide, target, frame, self.sample_rate));
             }
 
             let note = self.voice.current();

@@ -1,7 +1,9 @@
-//! The one voice a node of this crate follows: `tutti-voice-allocation`'s allocator with a polyphony of 1,
-//! behind the Group and channel filter, with the Universal System Exclusive reader and the
-//! Active Sensing time of its input.
+//! The voices a node of this crate follows: `tutti-voice-allocation`'s allocator, behind the
+//! Group and channel filter, with the Universal System Exclusive reader and the Active Sensing
+//! time of its input. What the allocator commands is carried out on a [`Notes`]: the one note of
+//! a monophonic node ([`Voice`]'s default), or the [`Slots`] of a polyphonic one.
 
+use core::num::NonZeroUsize;
 use tutti_buffers::Float;
 use tutti_graph_node::{EventInput, Io};
 use tutti_ump::controller_state::ControllerState;
@@ -13,8 +15,8 @@ use tutti_units::{Amplitude, SampleRate, Samples, Semitones};
 use tutti_universal_sysex::universal;
 use tutti_universal_sysex::{Addressed, Universal};
 use tutti_voice_allocation::{
-    DeviceId, FrameClock, Glide, Input, InputReader, Layout, Mode, NoteControl, Patch, Strike,
-    VoiceAllocator, VoiceCommand, VoiceConfig, VoiceId, VoiceSpec,
+    DeviceId, FrameClock, Glide, Input, InputReader, Layout, Mode, NoteControl, Patch, Steal,
+    Strike, VoiceAllocator, VoiceCommand, VoiceConfig, VoiceId, VoiceSpec,
 };
 
 /// Every note is one voice.
@@ -55,7 +57,7 @@ impl Default for Filter {
     }
 }
 
-/// The note the voice plays, or played last.
+/// The note a voice plays, or played last.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Current {
     id: VoiceId,
@@ -76,7 +78,7 @@ impl Current {
     }
 }
 
-/// What a packet told the voice.
+/// What a packet told the voices.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Heard {
     /// A channel voice message.
@@ -84,10 +86,10 @@ pub(crate) enum Heard {
         channel: MidiChannel,
         /// The message, in its MIDI 2.0 form.
         message: ChannelVoice,
-        /// The note it started or moved the voice to.
+        /// The note it started or moved a voice to.
         struck: Option<Struck>,
     },
-    /// A Universal System Exclusive message, which may have moved the pitch of the note and of
+    /// A Universal System Exclusive message, which may have moved the pitch of notes and of
     /// channels.
     Universal,
     /// A General MIDI System message: notes muted, controllers and tuning in their initial
@@ -97,7 +99,7 @@ pub(crate) enum Heard {
     PowerUp,
 }
 
-/// What a packet did to the per-note controllers of the voice's note.
+/// What a packet did to the per-note controllers of a voice's note.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Expression {
     /// They are all back at their defaults: a new note, or a Per-Note Management reset.
@@ -124,48 +126,400 @@ pub(crate) fn events_at<F: Float>(
     start + range.end
 }
 
-/// A note the voice started or moved to.
+/// A note a voice started or moved to.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Struck {
+    /// The voice, by its place among the node's.
+    pub(crate) voice: usize,
     pub(crate) velocity: Velocity,
     pub(crate) glide: Option<Glide>,
     /// Whether it starts with an attack: a `Start`, not a `Retarget`.
     pub(crate) attack: bool,
 }
 
+/// A glide in progress, as an offset from the note's pitch that shrinks to nothing.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Ramp {
+    /// Semitones from the note's pitch at the first frame.
+    offset: f64,
+    /// The output frame the glide starts at.
+    start: u64,
+    /// Its length in frames.
+    frames: f64,
+}
+
+impl Ramp {
+    /// The ramp of `glide`, which starts at output frame `frame` towards `note`.
+    pub(crate) fn new(glide: Glide, note: &Current, frame: u64, sample_rate: f64) -> Self {
+        Self {
+            offset: f64::from(glide.from.get()) + glide.from_tune.get() - note.pitch(),
+            start: frame,
+            frames: glide.time.get() * sample_rate,
+        }
+    }
+
+    /// The offset at output frame `frame`, `None` once the glide has arrived.
+    pub(crate) fn offset_at(self, frame: u64) -> Option<f64> {
+        let done = (frame - self.start) as f64;
+        (done < self.frames).then(|| self.offset * (1.0 - done / self.frames))
+    }
+}
+
+/// The notes of a node's voices, as the allocator commands them.
+pub(crate) trait Notes {
+    /// What the allocator is told of the voice `id` at output frame `frame`.
+    fn level(&self, id: VoiceId, frame: u64) -> Option<Amplitude>;
+
+    /// Carries out what the allocator said at output frame `frame`, telling `expression` what
+    /// it did to the per-note controllers of each voice, and returns the note it started or
+    /// moved a voice to.
+    fn follow(
+        &mut self,
+        commands: &[VoiceCommand],
+        frame: u64,
+        expression: &mut dyn FnMut(usize, Expression),
+    ) -> Option<Struck>;
+
+    /// Takes the tunings off every note: a General MIDI System message, whose muted notes keep
+    /// their pitch outputs.
+    fn untune(&mut self, expression: &mut dyn FnMut(usize, Expression));
+
+    /// Forgets every note.
+    fn clear(&mut self, expression: &mut dyn FnMut(usize, Expression));
+}
+
+/// A new note, which `command` starts.
+fn started(command: VoiceCommand) -> Option<(Current, Struck)> {
+    let VoiceCommand::Start {
+        id,
+        channel,
+        key,
+        tune,
+        velocity,
+        glide,
+        ..
+    } = command
+    else {
+        return None;
+    };
+    let note = Current {
+        id,
+        channel,
+        key,
+        tune,
+        told: None,
+        released: false,
+    };
+    let struck = Struck {
+        voice: 0,
+        velocity,
+        glide,
+        attack: true,
+    };
+    Some((note, struck))
+}
+
+/// The id `command` names, for a command on a voice that is there.
+fn named(command: VoiceCommand) -> Option<VoiceId> {
+    match command {
+        VoiceCommand::Retarget { id, .. }
+        | VoiceCommand::Release { id, .. }
+        | VoiceCommand::Tune { id, .. }
+        | VoiceCommand::Control { id, .. }
+        | VoiceCommand::Cut(id)
+        | VoiceCommand::Damp(id)
+        | VoiceCommand::Recapture(id)
+        | VoiceCommand::ResetControls(id) => Some(id),
+        // The channel's bend is read from the allocator, and no node of this crate has programs
+        // that a channel's role would change.
+        VoiceCommand::Start { .. } | VoiceCommand::Retune { .. } | VoiceCommand::Role { .. } => {
+            None
+        }
+    }
+}
+
+/// Carries out on `note`, the voice `voice`, a command that names it.
+fn apply(
+    note: &mut Current,
+    voice: usize,
+    command: VoiceCommand,
+    expression: &mut dyn FnMut(usize, Expression),
+) -> Option<Struck> {
+    match command {
+        VoiceCommand::Retarget {
+            key,
+            tune,
+            velocity,
+            glide,
+            ..
+        } => {
+            note.key = key;
+            note.tune = tune;
+            note.told = None;
+            expression(voice, Expression::Clear);
+            return Some(Struck {
+                voice,
+                velocity,
+                glide,
+                attack: false,
+            });
+        }
+        VoiceCommand::Release { .. } | VoiceCommand::Cut(_) | VoiceCommand::Damp(_) => {
+            note.released = true;
+        }
+        VoiceCommand::Recapture(_) => note.released = false,
+        VoiceCommand::Tune { tune, .. } => note.tune = tune,
+        VoiceCommand::Control { control, .. } => {
+            if let NoteControl::Pitch(pitch) = control {
+                note.told = Some(pitch.to_semitones().get());
+            } else {
+                expression(voice, Expression::Set(control));
+            }
+        }
+        VoiceCommand::ResetControls(_) => {
+            note.told = None;
+            expression(voice, Expression::Clear);
+        }
+        VoiceCommand::Start { .. } | VoiceCommand::Retune { .. } | VoiceCommand::Role { .. } => {}
+    }
+    None
+}
+
+impl Current {
+    fn untune(&mut self) {
+        self.tune = Semitones::new(0.0);
+        self.told = None;
+    }
+}
+
+/// The one voice of a monophonic node.
+impl Notes for Option<Current> {
+    fn level(&self, id: VoiceId, _: u64) -> Option<Amplitude> {
+        self.as_ref()
+            .filter(|note| note.id == id)
+            .map(|_| Amplitude::UNITY)
+    }
+
+    fn follow(
+        &mut self,
+        commands: &[VoiceCommand],
+        _: u64,
+        expression: &mut dyn FnMut(usize, Expression),
+    ) -> Option<Struck> {
+        let mut struck = None;
+        for &command in commands {
+            if let Some((note, start)) = started(command) {
+                *self = Some(note);
+                expression(0, Expression::Clear);
+                struck = Some(start);
+            } else if let Some(note) = self.as_mut().filter(|note| named(command) == Some(note.id))
+            {
+                struck = apply(note, 0, command, expression).or(struck);
+            }
+        }
+        struck
+    }
+
+    fn untune(&mut self, expression: &mut dyn FnMut(usize, Expression)) {
+        if let Some(note) = self {
+            note.untune();
+        }
+        expression(0, Expression::Clear);
+    }
+
+    fn clear(&mut self, expression: &mut dyn FnMut(usize, Expression)) {
+        *self = None;
+        expression(0, Expression::Clear);
+    }
+}
+
+/// One voice of a polyphonic node.
+#[derive(Clone, Copy, Debug, Default)]
+struct Slot {
+    note: Option<Current>,
+    /// Whether the allocator still has the note: it has it until another takes the voice, or a
+    /// command cuts it.
+    live: bool,
+    /// The output frame the note was released or cut at.
+    released_at: u64,
+}
+
+/// The voices of a polyphonic node, as many as it was made with.
 #[derive(Debug)]
-pub(crate) struct Voice {
+pub(crate) struct Slots {
+    voices: Vec<Slot>,
+    /// Whether the allocator is told that a released note has ended: under [`Steal::Never`],
+    /// which takes no voice, a released note would otherwise keep its voice for good.
+    release_ends: bool,
+}
+
+impl Slots {
+    pub(crate) fn new(voices: usize, steal: Steal) -> Self {
+        Self {
+            voices: vec![Slot::default(); voices],
+            release_ends: steal == Steal::Never,
+        }
+    }
+
+    pub(crate) fn note(&self, voice: usize) -> Option<&Current> {
+        self.voices.get(voice)?.note.as_ref()
+    }
+
+    fn holder(&self, id: VoiceId) -> Option<usize> {
+        self.voices
+            .iter()
+            .position(|slot| slot.live && slot.note.is_some_and(|note| note.id == id))
+    }
+
+    /// The voice for a note that takes no other's: the first that never played, else the one
+    /// whose note ended longest ago.
+    fn unused(&self) -> usize {
+        self.voices
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, slot)| {
+                let ended = !slot.live || slot.note.is_some_and(|note| note.released);
+                (slot.note.is_some(), !ended, slot.released_at)
+            })
+            .map_or(0, |(voice, _)| voice)
+    }
+}
+
+impl Notes for Slots {
+    /// A sounding voice is at full level and a released one falls with the time since, so a
+    /// steal takes the voice released longest ago before any other, then by its order.
+    fn level(&self, id: VoiceId, frame: u64) -> Option<Amplitude> {
+        let slot = &self.voices[self.holder(id)?];
+        if slot.note.is_some_and(|note| note.released) {
+            if self.release_ends {
+                return None;
+            }
+            let since = frame.saturating_sub(slot.released_at) as f64;
+            Some(Amplitude::clamped(1.0 / (2.0 + since)))
+        } else {
+            Some(Amplitude::UNITY)
+        }
+    }
+
+    fn follow(
+        &mut self,
+        commands: &[VoiceCommand],
+        frame: u64,
+        expression: &mut dyn FnMut(usize, Expression),
+    ) -> Option<Struck> {
+        let mut struck = None;
+        for &command in commands {
+            if let Some((note, start)) = started(command) {
+                let taken = match command {
+                    VoiceCommand::Start { steal, .. } => steal.and_then(|id| self.holder(id)),
+                    _ => None,
+                };
+                let voice = taken.unwrap_or_else(|| self.unused());
+                if let Some(slot) = self.voices.get_mut(voice) {
+                    *slot = Slot {
+                        note: Some(note),
+                        live: true,
+                        released_at: 0,
+                    };
+                    expression(voice, Expression::Clear);
+                    struck = Some(Struck { voice, ..start });
+                }
+                continue;
+            }
+            let Some(voice) = named(command).and_then(|id| self.holder(id)) else {
+                continue;
+            };
+            let slot = &mut self.voices[voice];
+            let Some(note) = &mut slot.note else {
+                continue;
+            };
+            let released = note.released;
+            struck = apply(note, voice, command, expression).or(struck);
+            if note.released && !released {
+                slot.released_at = frame;
+            }
+            if matches!(command, VoiceCommand::Cut(_)) {
+                slot.live = false;
+            }
+        }
+        struck
+    }
+
+    fn untune(&mut self, expression: &mut dyn FnMut(usize, Expression)) {
+        for (voice, slot) in self.voices.iter_mut().enumerate() {
+            if let Some(note) = &mut slot.note {
+                note.untune();
+            }
+            expression(voice, Expression::Clear);
+        }
+    }
+
+    fn clear(&mut self, expression: &mut dyn FnMut(usize, Expression)) {
+        for (voice, slot) in self.voices.iter_mut().enumerate() {
+            *slot = Slot::default();
+            expression(voice, Expression::Clear);
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct Voice<N = Option<Current>> {
     filter: Filter,
     allocator: VoiceAllocator,
     input: InputReader,
     clock: FrameClock,
-    current: Option<Current>,
+    notes: N,
 }
 
 impl Voice {
     /// A voice of `mode` reading what `filter` names, in a graph at `sample_rate`. Allocates
     /// the allocator's tables and the reader's buffer; nothing after this does.
     pub(crate) fn new(mode: Mode, filter: Filter, sample_rate: SampleRate) -> Self {
-        let rules = VoiceConfig::poly(core::num::NonZeroUsize::MIN)
-            .with_mode(mode)
-            .with_device(filter.device);
-        Self {
-            filter,
-            allocator: VoiceAllocator::new(rules),
-            input: InputReader::new(filter.group, filter.device),
-            clock: FrameClock::new(sample_rate),
-            current: None,
-        }
+        let rules = VoiceConfig::poly(NonZeroUsize::MIN).with_mode(mode);
+        Self::with_notes(rules, filter, sample_rate, None)
     }
 
     pub(crate) const fn current(&self) -> Option<&Current> {
-        self.current.as_ref()
+        self.notes.as_ref()
     }
 
     /// The channel's bend and tuning on the current note, in semitones.
     pub(crate) fn bend(&self) -> f64 {
-        self.current
-            .map_or(0.0, |note| self.allocator.channel_pitch(note.channel).get())
+        self.current().map_or(0.0, |note| self.note_bend(note))
+    }
+}
+
+impl Voice<Slots> {
+    /// `voices` voices, of which `steal` says which gives way, as [`Voice::new`] otherwise.
+    pub(crate) fn polyphonic(
+        voices: NonZeroUsize,
+        steal: Steal,
+        filter: Filter,
+        sample_rate: SampleRate,
+    ) -> Self {
+        let rules = VoiceConfig::poly(voices).with_steal(steal);
+        Self::with_notes(rules, filter, sample_rate, Slots::new(voices.get(), steal))
+    }
+
+    pub(crate) fn note(&self, voice: usize) -> Option<&Current> {
+        self.notes.note(voice)
+    }
+}
+
+impl<N: Notes> Voice<N> {
+    fn with_notes(rules: VoiceConfig, filter: Filter, sample_rate: SampleRate, notes: N) -> Self {
+        Self {
+            filter,
+            allocator: VoiceAllocator::new(rules.with_device(filter.device)),
+            input: InputReader::new(filter.group, filter.device),
+            clock: FrameClock::new(sample_rate),
+            notes,
+        }
+    }
+
+    /// The channel's bend and tuning on `note`, in semitones.
+    pub(crate) fn note_bend(&self, note: &Current) -> f64 {
+        self.allocator.channel_pitch(note.channel).get()
     }
 
     /// How far `channel`'s pitch stands from its keys, in semitones: the wheel, the channel
@@ -193,39 +547,38 @@ impl Voice {
         self.allocator.deadline().map(|at| self.clock.frame(at))
     }
 
-    /// Turns the voice off if the input has been silent too long at output frame `frame`.
+    /// Turns the voices off if the input has been silent too long at output frame `frame`.
     pub(crate) fn on_timeout(&mut self, frame: u64) {
         let commands = self.allocator.on_timeout(self.clock.instant(frame));
         // A timeout releases voices and moves no per-note controller.
-        follow(&mut self.current, commands, |_| {});
+        self.notes.follow(commands, frame, &mut |_, _| {});
     }
 
     /// Reads one packet at output frame `frame`, telling `expression` what it did to the
-    /// per-note controllers. `None` for a packet that tells a node nothing.
+    /// per-note controllers of each voice. `None` for a packet that tells a node nothing.
     pub(crate) fn hear(
         &mut self,
         ump: Ump,
         frame: u64,
-        mut expression: impl FnMut(Expression),
+        mut expression: impl FnMut(usize, Expression),
     ) -> Option<Heard> {
         let input = self.input.read(ump)?;
         let now = self.clock.instant(frame);
         // Every message of the Group is one the Active Sensing rule hears, whatever its channel.
         if input == Input::ActiveSensing {
             let commands = self.allocator.receive_active_sensing(now);
-            follow(&mut self.current, commands, expression);
+            self.notes.follow(commands, frame, &mut expression);
             return None;
         }
         let commands = self.allocator.receive_other(now);
-        follow(&mut self.current, commands, &mut expression);
+        self.notes.follow(commands, frame, &mut expression);
         let (channel, message) = match input {
             Input::Universal(&addressed) => {
-                return Some(self.universal(addressed, expression));
+                return Some(self.universal(addressed, frame, &mut expression));
             }
             Input::SystemReset => {
                 self.allocator.reset();
-                self.current = None;
-                expression(Expression::Clear);
+                self.notes.clear(&mut expression);
                 return Some(Heard::PowerUp);
             }
             Input::Midi1(channel, message) if self.filter.reads(channel) => {
@@ -236,7 +589,11 @@ impl Voice {
             Input::Midi2(channel, message) if self.filter.reads(channel) => (channel, message),
             _ => return None,
         };
-        let struck = self.receive(channel, message, expression);
+        let notes = &self.notes;
+        let commands = self
+            .allocator
+            .receive(channel, message, &OneVoice, |id| notes.level(id, frame));
+        let struck = self.notes.follow(commands, frame, &mut expression);
         Some(Heard::Message {
             channel,
             message,
@@ -246,126 +603,23 @@ impl Voice {
 
     /// Applies a Universal System Exclusive message. A reply (a Bulk Tuning Dump) is dropped:
     /// a node of this crate has no event output to send it on.
-    fn universal(&mut self, heard: Addressed, mut expression: impl FnMut(Expression)) -> Heard {
+    fn universal(
+        &mut self,
+        heard: Addressed,
+        frame: u64,
+        expression: &mut dyn FnMut(usize, Expression),
+    ) -> Heard {
         let system_message = matches!(
             heard.message,
             Universal::NonRealTime(universal::NonRealTime::GeneralMidi(_))
         );
         let commands = self.allocator.apply_universal(heard).commands;
-        follow(&mut self.current, commands, &mut expression);
+        self.notes.follow(commands, frame, expression);
         if !system_message {
             return Heard::Universal;
         }
-        // The muted note keeps its pitch output, so take its tuning off too.
-        if let Some(note) = &mut self.current {
-            note.tune = Semitones::new(0.0);
-            note.told = None;
-        }
-        expression(Expression::Clear);
+        // The muted notes keep their pitch outputs, so take their tuning off too.
+        self.notes.untune(expression);
         Heard::SystemMessage
     }
-
-    fn receive(
-        &mut self,
-        channel: MidiChannel,
-        message: ChannelVoice,
-        expression: impl FnMut(Expression),
-    ) -> Option<Struck> {
-        let playing = self.current.map(|note| note.id);
-        let commands = self.allocator.receive(channel, message, &OneVoice, |id| {
-            (Some(id) == playing).then_some(Amplitude::UNITY)
-        });
-        follow(&mut self.current, commands, expression)
-    }
-}
-
-/// Carries out on the one voice what the allocator said, and returns the note it started or
-/// moved the voice to.
-fn follow(
-    current: &mut Option<Current>,
-    commands: &[VoiceCommand],
-    mut expression: impl FnMut(Expression),
-) -> Option<Struck> {
-    let mut struck = None;
-    for &command in commands {
-        match command {
-            VoiceCommand::Start {
-                id,
-                channel,
-                key,
-                tune,
-                velocity,
-                glide,
-                ..
-            } => {
-                *current = Some(Current {
-                    id,
-                    channel,
-                    key,
-                    tune,
-                    told: None,
-                    released: false,
-                });
-                expression(Expression::Clear);
-                struck = Some(Struck {
-                    velocity,
-                    glide,
-                    attack: true,
-                });
-            }
-            VoiceCommand::Retarget {
-                id,
-                key,
-                tune,
-                velocity,
-                glide,
-            } => {
-                if let Some(note) = current.as_mut().filter(|note| note.id == id) {
-                    note.key = key;
-                    note.tune = tune;
-                    note.told = None;
-                    expression(Expression::Clear);
-                    struck = Some(Struck {
-                        velocity,
-                        glide,
-                        attack: false,
-                    });
-                }
-            }
-            VoiceCommand::Release { id, .. } | VoiceCommand::Cut(id) | VoiceCommand::Damp(id) => {
-                if let Some(note) = current.as_mut().filter(|note| note.id == id) {
-                    note.released = true;
-                }
-            }
-            VoiceCommand::Recapture(id) => {
-                if let Some(note) = current.as_mut().filter(|note| note.id == id) {
-                    note.released = false;
-                }
-            }
-            VoiceCommand::Tune { id, tune } => {
-                if let Some(note) = current.as_mut().filter(|note| note.id == id) {
-                    note.tune = tune;
-                }
-            }
-            VoiceCommand::Control { id, control } => {
-                if let Some(note) = current.as_mut().filter(|note| note.id == id) {
-                    if let NoteControl::Pitch(pitch) = control {
-                        note.told = Some(pitch.to_semitones().get());
-                    } else {
-                        expression(Expression::Set(control));
-                    }
-                }
-            }
-            VoiceCommand::ResetControls(id) => {
-                if let Some(note) = current.as_mut().filter(|note| note.id == id) {
-                    note.told = None;
-                    expression(Expression::Clear);
-                }
-            }
-            // The channel's bend is read from the allocator, and neither node has
-            // programs that a channel's role would change.
-            VoiceCommand::Retune { .. } | VoiceCommand::Role { .. } => {}
-        }
-    }
-    struck
 }

@@ -4,7 +4,7 @@ use crate::support::{BLOCK, sent};
 use tutti_buffers::Float;
 use tutti_events::Timed;
 use tutti_graph_node::RenderConfig;
-use tutti_midi_nodes_cv::{ControllersToCv, NoteToCv, Signal};
+use tutti_midi_nodes_cv::{ControllersToCv, NoteToCv, PolyToCv, Signal};
 use tutti_nodes_contract::midi::{
     EVENTS_ONLY, control_change, note_number, note_off, note_on, pitch_bend, timed,
 };
@@ -268,5 +268,53 @@ fn a_message_wakes_a_sleeping_controllers_to_cv_at_its_frame() {
             script,
             0.0,
         );
+    }
+}
+
+/// Two voices for the phrase's notes, and one, which every second note steals.
+fn polys() -> [PolyToCv; 2] {
+    [2, 1].map(|voices| {
+        let voices = core::num::NonZeroUsize::new(voices).expect("a voice");
+        PolyToCv::new(voices, note_number(69)).expect("at most 16")
+    })
+}
+
+fn every_width_of_a_poly<F: Float>() {
+    let config = RenderConfig::default();
+    for node in polys() {
+        let make = || Instance::<F>::new(node).with_events(0, phrase());
+        writes_every_output_sample(make, EVENTS_ONLY, config);
+        output_does_not_depend_on_the_cut(make, EVENTS_ONLY, config);
+        first_call_equals_silence_before(make, EVENTS_ONLY, config, 1_003);
+        process_does_not_allocate(make, EVENTS_ONLY, config);
+    }
+}
+
+#[test]
+fn a_poly_to_cv_writes_cuts_starts_and_allocates_as_the_contract_says() {
+    every_width_of_a_poly::<f32>();
+    every_width_of_a_poly::<f64>();
+    for node in polys() {
+        f32_agrees_with_f64(
+            || Instance::<f32>::new(node).with_events(0, phrase()),
+            || Instance::<f64>::new(node).with_events(0, phrase()),
+            EVENTS_ONLY,
+            RenderConfig::default(),
+            1e-6,
+        );
+    }
+}
+
+#[test]
+fn a_poly_to_cv_sleeps_until_its_first_note_and_never_after() {
+    let script = vec![Step::new(BLOCK, Source::Silence, Source::Silence); 30];
+    for node in polys() {
+        let make = || {
+            Instance::<f64>::new(node)
+                .with_events(0, before_any_note())
+                .with_events(0, [sent(700, note_on(60, 30_000)), sent(750, note_off(60))])
+        };
+        let summary = idle_is_honest(make, EVENTS_ONLY, RenderConfig::default(), &script);
+        assert_eq!(summary.skipped, 9, "{summary:?}");
     }
 }
