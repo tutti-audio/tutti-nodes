@@ -975,8 +975,11 @@ loudness at a frame are the same bits at every block length. A reading of two ch
 shall be taken over stretches anchored to frame 0 of the graph's outputs, a stretch that a block ends inside being kept for the
 next block. A peak reading is the highest level the follower had within the block, so it is the block's.
 
-*Test* (`tutti-nodes-meter`): `the_rms_reading_is_the_same_bits_at_every_cut`; `the_stereo_readings_are_the_same_at_every_cut`;
-`the_momentary_loudness_is_the_same_at_every_cut`; `a_zero_time_follows_the_signal_at_once`.
+A meter has no output, so the contract reads its readings (the checks of a sink): every meter gives the same readings at the
+same frames at every cut, a peak reading compared as the largest over the blocks between two frames that both cuts end a block on.
+
+*Test* (`tutti-nodes-meter`): `the_level_meters_pass_the_checks`; `the_loudness_meter_passes_the_checks`;
+`the_true_peak_meter_passes_the_checks`; `the_stereo_meter_passes_the_checks`; `a_zero_time_follows_the_signal_at_once`.
 
 ## 1.13 Sources
 

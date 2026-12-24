@@ -16,12 +16,6 @@ a node; each is a change to the crate named.
 
 ## The contract
 
-- **The checks are about an output.** A sink has none, so `writes_every_output_sample`, `non_finite_input_does_not_latch`,
-  `output_does_not_depend_on_the_cut`, `f32_agrees_with_f64` and `idle_is_honest` compare nothing for a meter, and
-  `impulse_arrives_at_latency` cannot be asked of it. A check that took a reading closure (read after each block, compared at the
-  same frame across cuts, widths and honoured idle) would give a sink the same checks; the meter tests have their own rig
-  (`Played`) for it.
-
 - **`Control` wants `Quantity` and `Param` wants `ParamValue`.** The dsp's drive types (`ClipperDrive`, `TubeDrive`,
   `HysteresisDrive`) are range-checked wrappers of `Db` that are neither, so the cells are `Param<Db>` with the wrappers'
   `MIN` and `MAX` as the range, and the node builds the wrapper with `clamped` where it aims the runner.

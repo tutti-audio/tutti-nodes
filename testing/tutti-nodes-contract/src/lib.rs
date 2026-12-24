@@ -37,6 +37,18 @@
 //! | [`process_does_not_allocate`] | `process` allocates and frees nothing |
 //! | [`events_stay_within_the_declared_rate`] | no event output goes past its declared rate, and no event is refused |
 //!
+//! A sink (a meter, a tap) has no output for those checks to compare. It is checked by its
+//! readings, which the case reads through a [`Sink`]:
+//!
+//! | Check | Rule |
+//! |---|---|
+//! | [`readings_do_not_depend_on_the_cut`] | the same stream gives the same readings at the same frames in blocks of any length |
+//! | [`idle_reports_keep_the_readings`] | honouring or dropping the idle reports gives the same readings |
+//! | [`f32_readings_agree_with_f64`] | the two widths publish the same readings to within a stated bound |
+//! | [`non_finite_input_leaves_readings_finite`] | a NaN or an infinity in the input leaves no reading that is NaN or `+inf` |
+//!
+//! [`process_does_not_allocate`] applies to a sink as it stands.
+//!
 //! The figures the test binaries of the node crates share are here too ([`script()`], [`played`], [`assert_near`],
 //! [`amplitude`], [`tone`], [`through_runner`] and the rest of the measuring helpers).
 //!
@@ -48,6 +60,7 @@ mod check;
 mod measure;
 pub mod midi;
 mod script;
+mod sink;
 
 pub use check::{
     CellWrite, IdleSummary, Rendered, SkipWrite, event_while_skipped_is_heard,
@@ -65,4 +78,8 @@ pub use measure::{
 pub use script::{
     Instance, MAX_CONTROLS, MAX_SIGNALS, Shape, Source, Step, sound_between_silences,
     standard_script,
+};
+pub use sink::{
+    Combine, Sink, SinkReading, f32_readings_agree_with_f64, idle_reports_keep_the_readings,
+    non_finite_input_leaves_readings_finite, readings_do_not_depend_on_the_cut,
 };

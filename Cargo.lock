@@ -1250,6 +1250,7 @@ dependencies = [
  "tutti-nodes-reverb",
  "tutti-nodes-spatial",
  "tutti-nodes-spectral",
+ "tutti-nodes-tap",
  "tutti-ump",
  "tutti-units",
 ]

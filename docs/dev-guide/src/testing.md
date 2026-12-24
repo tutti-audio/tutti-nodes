@@ -51,6 +51,22 @@ written samples, of non-finite input and of latency read audio alone.
 | `events_stay_within_the_declared_rate` | Over 16384 frames in blocks of 1, 16 and the largest, no push is refused, and no event output holds more events in any window of the largest block than the rate the graph would compute for it were each input's rate the most events the case sends it in one window. The rig alone gives an input the rate of one event a frame, so a node that gives more events per event than it declares would be refused nothing there. | N86 |
 | `process_does_not_allocate` | The script runs inside `assert_no_alloc`, once with the control inputs silent and once with noise on them, and then a script of sound, a long silence and sound again with the idle reports honoured. The test binary installs `assert_no_alloc::AllocDisabler`; with another global allocator the check passes whatever the node does. | N11 |
 
+### The checks of a sink
+
+A sink (a meter, a tap) has no audio and no event output, so the checks above that compare outputs would compare nothing. Its
+checks take `make`, which builds a `Sink`: an `Instance` and a closure that reads what the node has published, called after
+every call of the node. A `SinkReading` names its slot, the graph frame it is stamped with, its value and how it is compared
+across cuts (`Combine`): `Latest`, the value at the frame it is stamped with; `Largest`, the largest over a stretch (a peak of
+a block); `Each`, an item of a stream. Each check refuses a sink that gives no reading and a node with an output.
+`process_does_not_allocate` applies to a sink as it stands.
+
+| Check | Rule | Reference |
+|---|---|---|
+| `readings_do_not_depend_on_the_cut` | Noise is played in stretches of `meet` frames, each cut into blocks of 1, 7, 16, 17, 64 frames and the longest, with inputs of zeros marked silent and not. At the end of each stretch the readings are the same, stamps and values. | N44 |
+| `idle_reports_keep_the_readings` | The script is played with the idle reports honoured and dropped; after every block the readings are the same, so a sink that is skipped while a reader expects its stamp or stream to go on fails. | N40 |
+| `f32_readings_agree_with_f64` | The two widths publish the same stamps after every block, with values within a bound the sink states. | N13 |
+| `non_finite_input_leaves_readings_finite` | A block of NaN, of +infinity and of -infinity on the signals, then on the control inputs, is followed by readings that are neither NaN nor +infinity. | N10 |
+
 Every check runs through `NodeRig` and nothing else: the contract has no driver of its own. `NodeRig` marks an input silent,
 honours an idle report, reads an output the node marked silent and did not write as zeros, and each call runs under
 `flush_denormals::with_no_denormals`, as the renderer does.

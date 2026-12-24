@@ -9,7 +9,6 @@ use assert_no_alloc::AllocDisabler;
 static ALLOC: AllocDisabler = AllocDisabler;
 
 mod contract;
-mod cut;
 mod level;
 mod loudness;
 mod reading;

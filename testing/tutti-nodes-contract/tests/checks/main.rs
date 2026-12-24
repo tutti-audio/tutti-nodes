@@ -9,3 +9,5 @@ mod midi;
 mod passes;
 mod probe;
 mod rest;
+mod sinks;
+mod taps;

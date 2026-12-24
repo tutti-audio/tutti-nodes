@@ -14,10 +14,10 @@ use tutti_units::{Frame, Samples};
 
 /// How the rig is driven for one pass over a script.
 #[derive(Clone, Copy)]
-struct Pass {
+pub(crate) struct Pass {
     /// Whether an input whose block is exact zeros is marked silent, as the renderer marks an
     /// unwired one.
-    flag_silent: bool,
+    pub(crate) flag_silent: bool,
     /// Whether the rig skips the node as the renderer does once it has reported idle.
     honour_idle: bool,
     /// Whether a call is made inside `assert_no_alloc`.
@@ -26,30 +26,30 @@ struct Pass {
 
 impl Pass {
     /// Every block is called and no input is marked.
-    const UNFLAGGED: Self = Self {
+    pub(crate) const UNFLAGGED: Self = Self {
         flag_silent: false,
         honour_idle: false,
         no_alloc: false,
     };
     /// Every block is called, an input of zeros is marked silent.
-    const FLAGGED: Self = Self {
+    pub(crate) const FLAGGED: Self = Self {
         flag_silent: true,
         ..Self::UNFLAGGED
     };
     /// Marked inputs, and the node is skipped while it is idle.
-    const HONOURING: Self = Self {
+    pub(crate) const HONOURING: Self = Self {
         honour_idle: true,
         ..Self::FLAGGED
     };
 }
 
 /// Both ways of presenting an input of zeros: unmarked, and marked silent.
-const BOTH: [Pass; 2] = [Pass::UNFLAGGED, Pass::FLAGGED];
+pub(crate) const BOTH: [Pass; 2] = [Pass::UNFLAGGED, Pass::FLAGGED];
 
 /// The rig over the node of `instance`, and the script played through it; `after` sees the rig after
 /// each block, with the index of the block and its first frame. Returns what the node was given and
 /// how many event outputs it has.
-fn through_rig<F: Float>(
+pub(crate) fn through_rig<F: Float>(
     mut instance: Instance<F>,
     config: RenderConfig,
     shape: Shape,
@@ -136,16 +136,16 @@ fn through_rig<F: Float>(
 }
 
 /// What [`through_rig`] drove.
-struct Driven {
+pub(crate) struct Driven {
     /// The events each event input was given.
-    delivered: Vec<usize>,
+    pub(crate) delivered: Vec<usize>,
     /// The event outputs of the node.
     event_outputs: usize,
 }
 
 /// Panics unless every event input was given an event: a check of a node with event inputs whose
 /// events all fall outside the frames it plays compares nothing of them.
-fn assert_events_reach(delivered: &[usize]) {
+pub(crate) fn assert_events_reach(delivered: &[usize]) {
     if let Some(port) = delivered.iter().position(|&events| events == 0) {
         panic!("event input {port} is given no event in the frames the check plays");
     }
@@ -303,7 +303,7 @@ fn assert_same_bits(a: &[Given], b: &[Given], what: impl Fn(f64, f64) -> String,
     }
 }
 
-fn max_block(config: RenderConfig) -> usize {
+pub(crate) fn max_block(config: RenderConfig) -> usize {
     config.max_block().get()
 }
 
