@@ -19,8 +19,9 @@ pub use modal::{ModalResonator, ModalResonatorControls};
 pub use pick::{PickComb, PickCombControls};
 pub use pluck::{PluckedString, PluckedStringControls};
 pub use runner::{GRID, MAX_DECAY};
+pub use tutti_dsp_fir::OversamplingFactor;
 pub use tutti_dsp_synthesis::{MAX_MODES, Mode, ModeCount, Modes};
 pub use tutti_dsp_waveguide::{
-    DynamicsBandwidth, Inharmonicity, JetRatio, LowestPitch, ReflectionPole,
+    DynamicsBandwidth, HighestPitch, Inharmonicity, JetRatio, LowestPitch, ReflectionPole,
 };
 pub use waveguide::{WaveguideString, WaveguideStringControls};

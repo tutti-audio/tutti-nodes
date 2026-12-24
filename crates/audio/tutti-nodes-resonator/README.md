@@ -9,7 +9,7 @@ Resonator and string nodes for the tutti graph: a signal drives each, and it rin
 | `PickComb<F>` | The comb of a pluck's position, in front of a string. | excitation, frequency and position control inputs, output |
 | `PluckedString<F>` | A Karplus-Strong string. | excitation, frequency, decay and stretch control inputs, output |
 | `WaveguideString<F>` | Two travelling waves between nut and bridge, excited and read at chosen positions. | excitation, frequency, decay, excitation and pickup position control inputs, output |
-| `BowedString<F>` | A waveguide string under a bow. | bow velocity, frequency, decay, bow position, pickup, force and capture control inputs, output |
+| `BowedString<F>` | A waveguide string under a bow, built for the pitch range its constructor takes and oversampled as far as that asks; it declares that latency. | bow velocity, frequency, decay, bow position, pickup, force and capture control inputs, output |
 | `Clarinet<F>` | A reed and a cylindrical bore. | mouth pressure, frequency, closure and reflection control inputs, output |
 | `Flute<F>` | An air jet and an open bore. | mouth pressure, frequency, jet ratio, reflection and noise control inputs, output |
 

@@ -1,6 +1,7 @@
 //! The checks every node passes, the idle report and the writes that wake a skipped node.
 
 use crate::modal::modes;
+use crate::support::bowed_wide;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::{
@@ -79,7 +80,7 @@ fn waveguide<F: Float>() -> (WaveguideString<F>, WaveguideStringControls) {
 }
 
 fn bowed<F: Float>() -> (BowedString<F>, BowedStringControls) {
-    let (node, controls) = BowedString::new(Hz::new(220.0));
+    let (node, controls) = bowed_wide(220.0);
     controls.decay.store(Seconds::new(0.02));
     (node, controls)
 }

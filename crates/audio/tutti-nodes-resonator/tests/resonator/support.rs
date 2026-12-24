@@ -1,7 +1,10 @@
 //! Scripts over one signal input and the measurements of what comes out.
 
 use std::f64::consts::TAU;
+use tutti_buffers::Float;
 use tutti_nodes_contract::{Instance, Shape, Source, Step, played};
+use tutti_nodes_resonator::{BowedString, BowedStringControls, HighestPitch, LowestPitch};
+use tutti_units::Hz;
 
 pub(crate) const RATE: f64 = 48_000.0;
 
@@ -112,4 +115,11 @@ pub(crate) fn partial(signal: &[f64], near: f64) -> (f64, f64) {
 /// The distance of `got` from `want`, in cents.
 pub(crate) fn cents(got: f64, want: f64) -> f64 {
     1_200.0 * (got / want).log2()
+}
+
+/// A bowed string of `frequency` over the widest range: [`LowestPitch::DEFAULT`] up to 6 kHz, an
+/// eighth of [`RATE`], so its loop is oversampled.
+pub(crate) fn bowed_wide<F: Float>(frequency: f64) -> (BowedString<F>, BowedStringControls) {
+    let highest = HighestPitch::new(Hz::new(6_000.0)).expect("a pitch");
+    BowedString::new(Hz::new(frequency), LowestPitch::DEFAULT, highest)
 }

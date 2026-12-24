@@ -1685,7 +1685,7 @@ heard after a skip, and a node first called past frame 0 shall have its cells.
 `a_pitch_written_to_a_resting_string_has_arrived_when_it_is_next_struck`.
 
 <a id="n84"></a>**N84.** A resonator or a string shall report idle once its signal and control inputs are silent and either its state is exactly at
-rest or its dsp's tail at the idle floor has passed, which it shall clear after. A pick comb's tail is its delay, which is the comb and
+rest or its dsp's tail at the idle floor, and after it the node's latency (N109), has passed, which it shall clear after. A pick comb's tail is its delay, which is the comb and
 not a latency. A bowed string whose velocity is silent under a force above 0 shall take the dsp's tail of a still bow. A clarinet
 whose mouth pressure is silent shall take the dsp's tail, which holds against any reed, and shall report idle as soon as its bore is
 exactly at rest.
@@ -1712,6 +1712,14 @@ start the count again. It shall report idle once it has been cleared and its inp
 `each_control_input_of_a_flute_adds_to_its_cell`; `a_flute_is_silent_and_skipped_once_the_breath_stops`;
 `a_noisy_breath_after_the_ring_out_takes_its_noise_up_where_it_left_it_at_any_cut`;
 `a_flute_rings_as_the_dsps_for_its_whole_tail_counted_again_from_a_moved_control`.
+
+<a id="n109"></a>**N109.** `BowedString` shall take its pitch range, its lowest and its highest, when it is built, with no default for either, and clamp its frequency to it
+and to an eighth of the graph's rate. It shall run the dsp's string at the oversampling factor the dsp takes for that range, or at
+the factor set on the node, and declare the dsp's latency (N12): none at a factor of 1.
+
+*Test* (`tutti-nodes-resonator`): `a_bowed_strings_latency_is_the_delay_of_an_impulse`;
+`a_violins_range_sounds_3500_hz_to_3_5_cents`; `a_pitch_above_a_bowed_strings_highest_sounds_the_highest`;
+`an_oversampled_bowed_string_is_idle_only_after_its_latency_too`.
 
 <a id="n85"></a>**N85.** A synthesis node (`Fm`, `Additive`, `Vosim`, `Fof`, `Grains`) has controls and no signal input, and shall never report
 idle: it has no amplitude that rests it in every case, and a voice is shaped by an envelope through a `Vca`. It shall take its cells

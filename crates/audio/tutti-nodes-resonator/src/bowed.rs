@@ -4,9 +4,10 @@ use crate::runner::{GRID, MAX_DECAY, Resonator, Runner, in_place};
 use core::marker::PhantomData;
 use core::ops::Range;
 use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
+use tutti_dsp_fir::OversamplingFactor;
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_waveguide as dsp;
-use tutti_dsp_waveguide::{BowedControls, CaptureVelocity, LowestPitch};
+use tutti_dsp_waveguide::{BowedControls, CaptureVelocity, HighestPitch, LowestPitch};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
 use tutti_nodes_control::{Control, DesignedValues, Ports};
 use tutti_nodes_idle::Idle;
@@ -17,8 +18,8 @@ use tutti_units::{Amplitude, Hz, Normalized, Samples, Seconds, Tail};
 /// the nut (0) to the bridge (1).
 #[derive(Clone, Debug)]
 pub struct BowedStringControls {
-    /// The pitch, clamped to the node's lowest up to an eighth of the sample rate. A control input
-    /// adds octaves to it.
+    /// The pitch, clamped to the node's lowest up to its highest, and to at most an eighth of the
+    /// sample rate. A control input adds octaves to it.
     pub frequency: Param<Hz>,
     /// The time to -60 dB of the string without the bow, clamped to 0 up to
     /// [`MAX_DECAY`]. A control input adds seconds to it.
@@ -48,11 +49,22 @@ pub struct BowedStringControls {
 /// The controls are read on the [`GRID`], and the force's input at every frame; the
 /// pitch glides to a new value over the grid's frames.
 ///
+/// # Range and oversampling
+///
+/// The node is built for a pitch range, [`LowestPitch`] to [`HighestPitch`], and neither end has a
+/// default. A bow goes from
+/// sticking to slipping on a whole frame, so a high note is off its pitch unless the string's loop
+/// runs faster than the graph: the dsp takes the smallest factor of 1, 2 or 4 that keeps the pitch
+/// within 3.5 cents up to the highest (its table is in the dsp's `BowedString`). A highest above an
+/// eighth of the sample rate, the highest the model plays, counts as that.
+/// [`with_oversampling`](Self::with_oversampling) sets the factor whatever the range.
+///
 /// # Latency, tail and idle
 ///
-/// The latency is none. The node reports idle once its inputs are silent and either the string is
-/// exactly at rest or its ring-out to [`Idle::FLOOR`](tutti_nodes_idle::Idle::FLOOR) has passed,
-/// which it clears the string after. A silent velocity under a force above 0 is a still bow: it
+/// The latency is the dsp's: that of the half-bands an oversampled string comes down through, and
+/// none at a factor of 1. The node reports idle once its inputs are silent and either the string is
+/// exactly at rest or its ring-out to [`Idle::FLOOR`](tutti_nodes_idle::Idle::FLOOR), and the
+/// latency after it, have passed, which it clears the string after. A silent velocity under a force above 0 is a still bow: it
 /// cuts the string in two, and the dsp states a figure of its own for that ring-out. A NaN or an
 /// infinity in the velocity is passed on and the string is cleared after it.
 ///
@@ -60,27 +72,48 @@ pub struct BowedStringControls {
 ///
 /// ```
 /// use tutti_graph_node::{Node, RenderConfig};
-/// use tutti_nodes_resonator::BowedString;
+/// use tutti_nodes_resonator::{BowedString, HighestPitch, LowestPitch};
 /// use tutti_units::{Hz, Normalized};
 ///
-/// let (mut cello, controls) = BowedString::<f32>::new(Hz::new(65.4));
+/// let lowest = |hz| LowestPitch::new(Hz::new(hz)).unwrap();
+/// let highest = |hz| HighestPitch::new(Hz::new(hz)).unwrap();
+/// // 48 kHz.
+/// let config = RenderConfig::default();
+///
+/// // A cello's range, up to 1 kHz, is on pitch at the graph's rate: no latency.
+/// let (mut cello, controls) =
+///     BowedString::<f32>::new(Hz::new(130.8), lowest(65.0), highest(1_000.0));
 /// controls.force.store(Normalized::new(0.7).unwrap());
-/// let (declaration, _processor) = cello.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = cello.prepare(&config)?;
 /// assert_eq!(declaration.audio_inputs().len(), 7);
+/// assert_eq!(declaration.latency().get().get(), 0);
+///
+/// // A violin's, up to 3.5 kHz, takes a factor of 2, and the half-bands' latency with it.
+/// let (mut violin, _controls) =
+///     BowedString::<f32>::new(Hz::new(440.0), lowest(196.0), highest(3_500.0));
+/// let (declaration, _processor) = violin.prepare(&config)?;
+/// assert_eq!(declaration.latency().get().get(), 33);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
 #[derive(Debug)]
 pub struct BowedString<F> {
     lowest: LowestPitch,
+    highest: HighestPitch,
+    /// `None`: the factor the range asks for.
+    oversampling: Option<Option<OversamplingFactor>>,
     cells: BowedStringControls,
     float: PhantomData<fn() -> F>,
 }
 
 impl<F: Float> BowedString<F> {
-    /// A string of `frequency`, and the cells that move it: the dsp's default decay, positions and
-    /// capture velocity, a force of 0.5 and [`LowestPitch::DEFAULT`].
+    /// A string of `frequency` built for the pitches from `lowest` to `highest`, and the cells that
+    /// move it: the dsp's default decay, positions and capture velocity, and a force of 0.5.
     #[must_use]
-    pub fn new(frequency: Hz) -> (Self, BowedStringControls) {
+    pub fn new(
+        frequency: Hz,
+        lowest: LowestPitch,
+        highest: HighestPitch,
+    ) -> (Self, BowedStringControls) {
         let defaults = BowedControls::DEFAULT;
         let controls = BowedStringControls {
             frequency: Param::new(frequency),
@@ -91,17 +124,21 @@ impl<F: Float> BowedString<F> {
             capture: Param::new(Amplitude::clamped(defaults.capture.get())),
         };
         let node = Self {
-            lowest: LowestPitch::DEFAULT,
+            lowest,
+            highest,
+            oversampling: None,
             cells: controls.clone(),
             float: PhantomData,
         };
         (node, controls)
     }
 
-    /// The string with room for pitches down to `lowest`.
+    /// The string with its loop at `factor` times the graph's rate whatever its range asks for
+    /// (`None`: at the graph's rate). A factor under the range's own leaves its highest notes
+    /// further from their pitch.
     #[must_use]
-    pub const fn with_lowest(mut self, lowest: LowestPitch) -> Self {
-        self.lowest = lowest;
+    pub const fn with_oversampling(mut self, factor: Option<OversamplingFactor>) -> Self {
+        self.oversampling = Some(factor);
         self
     }
 }
@@ -118,7 +155,14 @@ impl<F: Float> Node<F> for BowedString<F> {
             &mut ports,
             self.cells.frequency.clone(),
             Offset::Octaves,
-            self.lowest.get()..=Hz::new(rate.get() / 8.0),
+            self.lowest.get()
+                ..=Hz::new(
+                    self.highest
+                        .get()
+                        .get()
+                        .min(rate.get() / 8.0)
+                        .max(self.lowest.get().get()),
+                ),
         );
         let decay = Control::declare(
             &mut ports,
@@ -153,13 +197,19 @@ impl<F: Float> Node<F> for BowedString<F> {
         };
         let values = cells.values(None::<(&AudioInputs<'_, '_, F>, usize)>);
         let mut bowed = Bowed {
-            string: dsp::BowedString::new(self.lowest, rate),
+            string: match self.oversampling {
+                None => dsp::BowedString::new(self.lowest, self.highest, rate),
+                Some(factor) => {
+                    dsp::BowedString::with_oversampling(self.lowest, self.highest, rate, factor)
+                }
+            },
             force_cell: force.value(),
             force,
             designed: DesignedValues::new(values),
             cells,
         };
         bowed.string.retarget(&controls(values));
+        ports.set_latency(bowed.string.latency());
         Ok(ports.finish(Runner::new(bowed, signal, out)))
     }
 }
@@ -204,7 +254,7 @@ fn controls([frequency, decay, bow, pickup, capture]: [f64; 5]) -> BowedControls
     }
 }
 
-struct Bowed<F> {
+struct Bowed<F: Float> {
     string: dsp::BowedString<F>,
     cells: Cells,
     force: Control<Normalized>,
@@ -260,8 +310,12 @@ impl<F: Float> Resonator<F> for Bowed<F> {
         })
     }
 
+    /// The dsp's tail and the latency after it: the frames of silence in after which nothing more
+    /// comes out.
     fn tail(&self) -> Tail {
-        self.string.tail(Idle::FLOOR)
+        self.string
+            .tail(Idle::FLOOR)
+            .then(Tail::Finite(self.string.latency().get()))
     }
 
     fn is_at_rest(&self) -> bool {

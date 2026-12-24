@@ -1,14 +1,19 @@
 //! The pick comb, the strings and the clarinet: the frame a pulse comes back at, the level it has
 //! then and the pitch each sounds.
 
-use crate::support::{RATE, assert_frames, assert_pitch, blocks, driven, impulse, ring};
+use crate::support::{
+    RATE, assert_frames, assert_pitch, blocks, bowed_wide, cents, driven, impulse, partial, ring,
+};
 use tutti_dsp_waveguide as dsp;
+use tutti_graph_node::Node;
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, assert_same_bits, render_honouring_idle,
+    Instance, Shape, Source, Step, assert_same_bits, idle_is_honest, impulse_is_centred_on_latency,
+    render_honouring_idle,
 };
 use tutti_nodes_resonator::{
-    BowedString, Clarinet, LowestPitch, PickComb, PluckedString, WaveguideString,
+    BowedString, Clarinet, HighestPitch, LowestPitch, OversamplingFactor, PickComb, PluckedString,
+    WaveguideString,
 };
 use tutti_param::Param;
 use tutti_units::{Amplitude, Bipolar, Hz, Normalized, SampleRate, Samples, Seconds};
@@ -159,7 +164,7 @@ fn a_waveguide_string_sounds_the_pitch_of_its_length() {
 }
 
 fn play_bowed(script: Vec<Step>, force: f64) -> Vec<f64> {
-    let (node, controls) = BowedString::<f64>::new(Hz::new(220.0));
+    let (node, controls) = bowed_wide::<f64>(220.0);
     controls.force.store(unit(force));
     ring(Instance::new(node), 6, &script)
 }
@@ -199,6 +204,113 @@ fn a_bows_force_input_adds_to_its_cell_at_every_frame() {
     assert!(step[..1_000].iter().all(|&y| y == 0.0));
 }
 
+/// The shape of a bowed string: the velocity and six control inputs.
+const BOWED: Shape = Shape {
+    signals: 1,
+    controls: 6,
+};
+
+fn highest(hz: f64) -> HighestPitch {
+    HighestPitch::new(Hz::new(hz)).expect("a pitch")
+}
+
+/// The declared latency of `node` at the default configuration.
+fn latency(mut node: BowedString<f64>) -> usize {
+    let (declaration, _) = node
+        .prepare(&RenderConfig::default())
+        .expect("the node prepares");
+    declaration.latency().get().get()
+}
+
+/// A bow that reads the string where it touches it, at 50 Hz, sticking at any speed: an impulse of
+/// the velocity reaches the pickup at once, and the ends' echoes long after the half-bands have
+/// rung out, so the output's centre is the latency. It is none for a range that takes no
+/// oversampling, and more than none for a range that takes a factor of 2 or 4 and for a factor of
+/// 8 set on the node.
+#[test]
+fn a_bowed_strings_latency_is_the_delay_of_an_impulse() {
+    // The highest pitch, the factor set on the node, and whether it is delayed.
+    let cases = [
+        (1_000.0, None, false),
+        (3_500.0, None, true),
+        (6_000.0, None, true),
+        (6_000.0, Some(None), false),
+        (1_000.0, Some(Some(OversamplingFactor::X8)), true),
+    ];
+    for (top, factor, delayed) in cases {
+        let make = || {
+            let (mut node, controls) =
+                BowedString::<f64>::new(Hz::new(50.0), LowestPitch::DEFAULT, highest(top));
+            if let Some(factor) = factor {
+                node = node.with_oversampling(factor);
+            }
+            controls.bow.store(unit(0.5));
+            controls.pickup.store(unit(0.5));
+            controls.force.store(unit(0.9));
+            controls.capture.store(Amplitude::clamped(1_000.0));
+            (node, controls)
+        };
+        assert_eq!(latency(make().0) > 0, delayed, "{top} Hz, {factor:?}");
+        impulse_is_centred_on_latency(|| Instance::new(make().0), BOWED, RenderConfig::default());
+    }
+}
+
+/// A violin's range, G3 to 3.5 kHz, at its top note: within 3.5 cents, bowed as the dsp's table is
+/// measured.
+#[test]
+fn a_violins_range_sounds_3500_hz_to_3_5_cents() {
+    let lowest = LowestPitch::new(Hz::new(196.0)).expect("a pitch");
+    let (node, controls) = BowedString::<f64>::new(Hz::new(3_500.0), lowest, highest(3_500.0));
+    controls.bow.store(unit(0.9));
+    controls.pickup.store(unit(0.9));
+    controls.force.store(unit(0.9));
+    controls.capture.store(Amplitude::clamped(0.5));
+    let out = ring(
+        Instance::new(node),
+        6,
+        &blocks(32_768, Source::Constant(0.2)),
+    );
+    // 4096 frames: a bin is 12 Hz, wider than the steps of the search.
+    let (got, amplitude) = partial(&out[24_000..28_096], 3_500.0);
+    assert!(amplitude > 0.01, "no tone: {amplitude}");
+    let off = cents(got, 3_500.0);
+    assert!(off.abs() < 3.5, "{got} Hz, {off} cents off");
+}
+
+#[test]
+fn a_pitch_above_a_bowed_strings_highest_sounds_the_highest() {
+    let at = |hz: f64| {
+        let (node, _) =
+            BowedString::<f64>::new(Hz::new(hz), LowestPitch::DEFAULT, highest(1_000.0));
+        ring(
+            Instance::new(node),
+            6,
+            &blocks(4_800, Source::Constant(0.2)),
+        )
+    };
+    assert_same_bits(&at(1_500.0), &at(1_000.0), "1500 Hz and the highest, 1 kHz");
+}
+
+/// A string that barely rings, oversampled: the renderer may skip it only once the latency has
+/// passed after its ring too, so honouring its report changes no bit.
+#[test]
+fn an_oversampled_bowed_string_is_idle_only_after_its_latency_too() {
+    let mut script = blocks(64, Source::Constant(0.2));
+    script.extend((0..64).map(|_| Step::new(8, Source::Silence, Source::Silence)));
+    let report = idle_is_honest(
+        || {
+            let (node, controls) = bowed_wide::<f64>(4_000.0);
+            controls.decay.store(Seconds::ZERO);
+            controls.force.store(unit(0.9));
+            Instance::new(node)
+        },
+        BOWED,
+        RenderConfig::default(),
+        &script,
+    );
+    assert!(report.skipped > 0, "never skipped");
+}
+
 #[test]
 fn a_clarinet_sounds_its_pitch_under_a_steady_breath() {
     let (node, controls) = Clarinet::<f64>::new(Hz::new(147.0));
@@ -236,7 +348,7 @@ fn a_clarinet_is_skipped_once_the_breath_stops_and_its_bore_is_at_rest() {
 fn a_string_under_a_still_bow_is_skipped_by_its_tail() {
     // A velocity of 0 under a force of 0.5. The ring is exactly 0 only after some 900 blocks, so
     // the 200 are skipped by the tail of a still bow.
-    let (node, controls) = BowedString::<f64>::new(Hz::new(220.0));
+    let (node, controls) = bowed_wide::<f64>(220.0);
     controls.decay.store(Seconds::new(0.02));
     let skipped = skipped_after(Instance::new(node), 6, Source::Constant(0.2), 200);
     assert!(skipped > 0, "never skipped");
@@ -254,7 +366,7 @@ fn each_control_input_of_a_plucked_and_a_bowed_string_adds_to_its_cell() {
 
     // Decay, bow, pickup, force and capture, the control inputs 1 to 5.
     let bowed = |values: [f64; 5]| {
-        let (node, controls) = BowedString::<f64>::new(Hz::new(480.0));
+        let (node, controls) = bowed_wide::<f64>(480.0);
         let [decay, bow, pickup, force, capture] = values;
         controls.decay.store(Seconds::new(decay));
         controls.bow.store(unit(bow));
