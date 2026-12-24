@@ -6,11 +6,11 @@ use core::ops::Range;
 
 use tutti_midi1::control_change::ControllerNumber;
 use tutti_midi1::{U7, channel_voice, system};
+use tutti_timeline::{Run, RunCursor, Runs};
 use tutti_ump::midi2::ChannelVoice;
 use tutti_ump::{Address, Group, Message, Ump};
 use tutti_units::{Frame, Normalized};
 
-use crate::jumps::Jumping;
 use crate::keys::{Keys, Strength, Strike};
 use crate::ledger::{Counts, NoteLedger, Unmoved, ends_all_notes};
 use crate::step::{StepClock, StepTiming};
@@ -23,6 +23,11 @@ pub(crate) trait Choose {
     /// Puts in `chosen`, empty here, the notes of the step `index`. `notes` holds the distinct
     /// keys, the first struck first, and `chosen` has room for as many.
     fn choose(&mut self, notes: &[Strike], index: i64, chosen: &mut Vec<Strike>);
+}
+
+/// The frame of the first of `runs` that starts with a jump.
+fn first_jump(mut runs: Runs<'_>) -> Option<u64> {
+    runs.find(Run::jumped).map(|run| run.frames().start.get())
 }
 
 #[derive(Debug)]
@@ -38,7 +43,11 @@ pub(crate) struct Stepper {
     gate_end: Option<u64>,
     /// The frames before it are done.
     cursor: u64,
-    jumps: Jumping,
+    /// Where the transport jumps, span after span.
+    jumps: RunCursor,
+    /// The next jump ahead in the span, and the frame the span ends before.
+    next_jump: Option<u64>,
+    end: u64,
     notes: Vec<Strike>,
     chosen: Vec<Strike>,
 }
@@ -54,7 +63,9 @@ impl Stepper {
             clock: StepClock::new(),
             gate_end: None,
             cursor: 0,
-            jumps: Jumping::default(),
+            jumps: RunCursor::default(),
+            next_jump: None,
+            end: 0,
             notes: Vec::with_capacity(capacity),
             chosen: Vec::with_capacity(capacity),
         }
@@ -77,12 +88,13 @@ impl Stepper {
         self.cursor = start.get();
         self.through.flush(|packet| emit(start, packet));
         self.made.flush(|packet| emit(start, packet));
-        self.jumps.clear();
+        self.next_jump = None;
+        self.end = span.end.get();
         if let StepTiming::Synced { transport, .. } = timing {
             if !timing.is_running() {
                 self.end_step(start.get(), emit);
             }
-            self.jumps.find(transport, span);
+            self.next_jump = first_jump(self.jumps.runs(transport, span));
         }
     }
 
@@ -97,7 +109,7 @@ impl Stepper {
     ) {
         let to = to.get();
         loop {
-            let jump = self.jumps.next().filter(|&at| at < to);
+            let jump = self.next_jump.filter(|&at| at < to);
             let off = self
                 .gate_end
                 .map(|at| at.max(self.cursor))
@@ -119,7 +131,14 @@ impl Stepper {
                 self.cursor = at.max(self.cursor);
                 self.end_step(self.cursor, emit);
                 self.clock.jumped();
-                self.jumps.pop();
+                // A cursor that has read nothing flags no first frame: the jumps after `at`.
+                self.next_jump = match timing {
+                    StepTiming::Synced { transport, .. } => {
+                        let ahead = Frame::new(at)..Frame::new(self.end);
+                        first_jump(RunCursor::default().runs(transport, ahead))
+                    }
+                    StepTiming::Free { .. } => None,
+                };
             } else if let Some(at) = off {
                 self.cursor = at;
                 self.end_step(at, emit);

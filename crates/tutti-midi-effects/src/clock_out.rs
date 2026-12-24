@@ -3,11 +3,9 @@
 use core::ops::Range;
 
 use tutti_midi1::system::{Common, Message as System, RealTime};
-use tutti_timeline::{Playback, Transport};
+use tutti_timeline::{Playback, Run, RunCursor, Transport};
 use tutti_ump::{Group, Message, Ump};
 use tutti_units::{Beat, Frame};
-
-use crate::jumps::Jumping;
 
 /// The Timing Clocks of a quarter note (MIDI 1.0 Detailed Specification 4.2.1, "System Real Time
 /// Messages").
@@ -85,7 +83,8 @@ enum State {
 #[derive(Debug)]
 pub struct ClockOut {
     group: Group,
-    jumps: Jumping,
+    /// Where the transport jumps, span after span.
+    jumps: RunCursor,
     state: State,
     /// The number of the next Clock to send, counted from beat 0.
     next: i64,
@@ -104,7 +103,7 @@ impl ClockOut {
     pub fn new(group: Group) -> Self {
         Self {
             group,
-            jumps: Jumping::default(),
+            jumps: RunCursor::default(),
             state: State::Stopped,
             next: 0,
             earliest: 0,
@@ -145,25 +144,26 @@ impl ClockOut {
             self.stop_due = false;
         }
         if matches!(transport.playback(), Playback::Stopped { .. }) {
-            self.jumps.clear();
             self.stop(start, &mut emit);
             return;
         }
-        self.jumps.find(transport, span);
+        let mut jumps = self
+            .jumps
+            .runs(transport, span)
+            .filter(Run::jumped)
+            .map(|run| run.frames().start.get())
+            .peekable();
         if self.state == State::Stopped {
             // A jump on the first frame is where playback starts from.
-            while self.jumps.next().is_some_and(|at| at <= start) {
-                self.jumps.pop();
-            }
+            while jumps.next_if(|&at| at <= start).is_some() {}
             self.locate(transport, start, &mut emit);
         }
         let mut from = start;
         loop {
-            let jump = self.jumps.next();
+            let jump = jumps.next();
             let to = jump.unwrap_or(end).clamp(from, end);
             self.clocks(transport, from..to, &mut emit);
             let Some(at) = jump else { break };
-            self.jumps.pop();
             self.stop(at, &mut emit);
             if !self.stop_due {
                 self.locate(transport, at, &mut emit);

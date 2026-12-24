@@ -33,7 +33,6 @@ mod clock_out;
 mod delay;
 mod effect;
 mod filter;
-mod jumps;
 mod keys;
 mod ledger;
 mod repeat;

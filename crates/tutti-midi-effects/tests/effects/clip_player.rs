@@ -646,3 +646,22 @@ fn a_system_exclusive_takes_the_steps_of_64_events() {
     assert_eq!(within(&out, at..done), []);
     assert_eq!(receiver(&within(&out, done..done + 1)).get(&7), Some(&20));
 }
+
+#[test]
+fn every_wrap_inside_a_block_plays_the_loop_again() {
+    // A loop of 750 frames with a note at its start, never ended by the clip, and one block of
+    // eight laps: more wraps than one listing of a transport's jumps holds.
+    let transport = looped(rolling(), 0.0, 1.0 / 32.0);
+    let out = play_from(
+        &mut player(),
+        &clip(&[(0.0, on(60))]),
+        &[(0, transport)],
+        0,
+        6_000,
+        6_000,
+    );
+    let ons_at: Vec<_> = (0..8).map(|lap| (750 * lap, 60)).collect();
+    let offs_at: Vec<_> = (1..8).map(|lap| (750 * lap, 60)).collect();
+    assert_eq!(ons(&out), ons_at);
+    assert_eq!(offs(&out), offs_at);
+}

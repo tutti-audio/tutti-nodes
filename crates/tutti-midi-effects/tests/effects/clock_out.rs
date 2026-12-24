@@ -315,3 +315,26 @@ fn a_meter_change_between_two_clocks_leaves_them_on_the_24ths_of_the_song() {
     });
     assert_eq!(frames, [48, 1_000, 2_000, 3_000, 4_000, 5_000]);
 }
+
+#[test]
+fn every_wrap_inside_a_block_locates() {
+    // A loop of 750 frames from beat 0 and one block of eight laps: more wraps than one listing
+    // of a transport's jumps holds. Each lap has its Start and the Clock 1 ms after it.
+    let transport = looped(from_beat(0.0), 0.0, 1.0 / 32.0);
+    let out = render(
+        &mut ClockOut::new(Group::MIN),
+        &[(0, transport)],
+        0,
+        6_000,
+        6_000,
+    );
+    let mut want = vec![(0, Sent::Start), (48, Sent::Clock)];
+    for wrap in (1..8).map(|lap| 750 * lap) {
+        want.extend([
+            (wrap, Sent::Stop),
+            (wrap, Sent::Start),
+            (wrap + 48, Sent::Clock),
+        ]);
+    }
+    assert_eq!(out, want);
+}

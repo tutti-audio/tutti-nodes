@@ -3,13 +3,12 @@
 use core::fmt;
 use core::ops::Range;
 
-use tutti_timeline::{Playback, Transport};
+use tutti_timeline::{Playback, Run, RunCursor, Transport};
 use tutti_ump::{Group, Ump};
 use tutti_units::Frame;
 
 use crate::chase::{Chase, Keep, Moved};
 use crate::clip::ClipTimeline;
-use crate::jumps::Jumping;
 use crate::ledger::{Counts, NoteLedger, Unmoved};
 
 /// Plays a [`ClipTimeline`] under a transport: each event on the frame playback reaches its beat.
@@ -76,7 +75,8 @@ use crate::ledger::{Counts, NoteLedger, Unmoved};
 /// ```
 pub struct ClipPlayer {
     ledger: NoteLedger,
-    jumps: Jumping,
+    /// Where the transport jumps, span after span.
+    jumps: RunCursor,
     chase: Chase,
     /// What the output was given that is off its initial value.
     sent: Moved,
@@ -114,7 +114,7 @@ impl ClipPlayer {
     pub fn new(group: Group, notes: usize) -> Self {
         Self {
             ledger: NoteLedger::new(notes),
-            jumps: Jumping::default(),
+            jumps: RunCursor::default(),
             chase: Chase::new(group),
             sent: Moved::new(),
             cursor: 0,
@@ -179,7 +179,6 @@ impl ClipPlayer {
         self.steps = Self::CHASE_STEPS;
         self.ledger.flush(|packet| emit(start, packet));
         if matches!(transport.playback(), Playback::Stopped { .. }) {
-            self.jumps.clear();
             self.playing = false;
             self.ledger.release_all(|packet| emit(start, packet));
             let refused = self
@@ -189,20 +188,23 @@ impl ClipPlayer {
             return;
         }
         self.midi1 = clip.is_midi1();
-        self.jumps.find(transport, span);
+        let mut jumps = self
+            .jumps
+            .runs(transport, span)
+            .filter(Run::jumped)
+            .map(|run| run.frames().start)
+            .peekable();
         if !self.playing {
             // A jump on the first frame is where playback starts from.
-            while self.jumps.next().is_some_and(|at| at <= start.get()) {
-                self.jumps.pop();
-            }
+            while jumps.next_if(|&at| at <= start).is_some() {}
             self.locate(clip, transport, start, &mut emit);
-        } else if self.chasing && self.jumps.next() != Some(start.get()) {
+        } else if self.chasing && jumps.peek() != Some(&start) {
             self.catch_up(clip, start, &mut emit);
         }
         let mut from = start;
         loop {
-            let jump = self.jumps.next();
-            let to = jump.map_or(end, |at| Frame::new(at.clamp(from.get(), end.get())));
+            let jump = jumps.next();
+            let to = jump.map_or(end, |at| at.clamp(from, end));
             // What a chase has not reached is played once it has.
             if !self.chasing {
                 self.play(clip, transport, from..to, &mut emit);
@@ -210,7 +212,6 @@ impl ClipPlayer {
             if jump.is_none() {
                 break;
             }
-            self.jumps.pop();
             self.locate(clip, transport, to, &mut emit);
             from = to;
         }

@@ -489,3 +489,30 @@ fn a_refused_note_off_is_sent_by_the_next_span() {
     });
     assert_eq!(offs(&out), [(30_000, 60)]);
 }
+
+#[test]
+fn every_wrap_inside_a_block_ends_the_note_at_the_wrap() {
+    // A loop of 750 frames around the line at beat 1/4, a step 375 frames into each lap, and one
+    // block of eight laps: more wraps than one listing of a transport's jumps holds.
+    let (start, end) = (0.25 - 1.0 / 64.0, 0.25 + 1.0 / 64.0);
+    let transport = looped(
+        playing(stopped(tempo(120.0), MeterMap::default()), 0, start),
+        start,
+        end,
+    );
+    let mut arp = arp(ArpSettings {
+        gate: Normalized::MAX,
+        ..ArpSettings::default()
+    });
+    let out = render_in(
+        &mut arp,
+        &Timing::beats(0.25, transport),
+        &[(0, on(60))],
+        6_000,
+        6_000,
+    );
+    let steps: Vec<_> = (0..8).map(|lap| (375 + 750 * lap, 60)).collect();
+    let wraps: Vec<_> = (1..8).map(|lap| (750 * lap, 60)).collect();
+    assert_eq!(ons(&out), steps);
+    assert_eq!(offs(&out), wraps);
+}
