@@ -6,7 +6,7 @@ The crates of this repository depend on crates of `tutti-units` (`tutti-units`, 
 dependencies pinned by revision until they are published, and crates.io refuses a crate with a git
 dependency. The order is fixed: `tutti-units`, `tutti-buffers`, `tutti-graph`, `tutti-dsp`, `tutti-midi-spec` are published first,
 then the crates here, lowest level first (`tutti-nodes-control`, `tutti-nodes-idle` and `tutti-voice-allocation`, then `tutti-nodes-filter`,
-`tutti-nodes-oscillator`, `tutti-nodes-gain` and `tutti-midi-nodes-cv`). `tutti-nodes-contract` is `publish = false` and is never released.
+`tutti-nodes-oscillator`, `tutti-nodes-gain` and `tutti-nodes-cv`). `tutti-nodes-contract` is `publish = false` and is never released.
 
 The crates here have independent versions. Each crate's `version` is in its own manifest, and a
 crate is bumped only when it, or a crate of this repository it depends on, changed; the

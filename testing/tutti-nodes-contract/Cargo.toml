@@ -40,30 +40,30 @@ tutti-tempo.workspace = true
 tutti-music.workspace = true
 
 [dev-dependencies]
-tutti-nodes-convolution = { path = "../../crates/audio/tutti-nodes-convolution" }
-tutti-nodes-delay = { path = "../../crates/audio/tutti-nodes-delay" }
-tutti-nodes-distortion = { path = "../../crates/audio/tutti-nodes-distortion" }
-tutti-nodes-dynamics = { path = "../../crates/audio/tutti-nodes-dynamics" }
-tutti-nodes-envelope = { path = "../../crates/audio/tutti-nodes-envelope" }
-tutti-nodes-filter = { path = "../../crates/audio/tutti-nodes-filter" }
-tutti-nodes-gain = { path = "../../crates/audio/tutti-nodes-gain" }
-tutti-nodes-metronome = { path = "../../crates/audio/tutti-nodes-metronome" }
-tutti-nodes-modulation = { path = "../../crates/audio/tutti-nodes-modulation" }
-tutti-nodes-modulator = { path = "../../crates/audio/tutti-nodes-modulator" }
-tutti-nodes-oscillator = { path = "../../crates/audio/tutti-nodes-oscillator" }
-tutti-nodes-resonator = { path = "../../crates/audio/tutti-nodes-resonator" }
-tutti-nodes-spectral = { path = "../../crates/audio/tutti-nodes-spectral" }
-tutti-nodes-tap = { path = "../../crates/audio/tutti-nodes-tap" }
-tutti-nodes-reverb = { path = "../../crates/audio/tutti-nodes-reverb" }
-tutti-nodes-spatial = { path = "../../crates/audio/tutti-nodes-spatial" }
-tutti-nodes-feedback = { path = "../../crates/audio/tutti-nodes-feedback" }
-tutti-nodes-inlet = { path = "../../crates/audio/tutti-nodes-inlet" }
-tutti-nodes-meter = { path = "../../crates/audio/tutti-nodes-meter" }
-tutti-nodes-synthesis = { path = "../../crates/audio/tutti-nodes-synthesis" }
-tutti-midi-nodes-event = { path = "../../crates/midi/tutti-midi-nodes-event" }
-tutti-midi-nodes-cv = { path = "../../crates/midi/tutti-midi-nodes-cv" }
-tutti-midi-nodes-synth = { path = "../../crates/midi/tutti-midi-nodes-synth" }
-tutti-midi-nodes-soundfont = { path = "../../crates/midi/tutti-midi-nodes-soundfont" }
+tutti-nodes-convolution = { path = "../../crates/tutti-nodes-convolution" }
+tutti-nodes-delay = { path = "../../crates/tutti-nodes-delay" }
+tutti-nodes-distortion = { path = "../../crates/tutti-nodes-distortion" }
+tutti-nodes-dynamics = { path = "../../crates/tutti-nodes-dynamics" }
+tutti-nodes-envelope = { path = "../../crates/tutti-nodes-envelope" }
+tutti-nodes-filter = { path = "../../crates/tutti-nodes-filter" }
+tutti-nodes-gain = { path = "../../crates/tutti-nodes-gain" }
+tutti-nodes-metronome = { path = "../../crates/tutti-nodes-metronome" }
+tutti-nodes-modulation = { path = "../../crates/tutti-nodes-modulation" }
+tutti-nodes-modulator = { path = "../../crates/tutti-nodes-modulator" }
+tutti-nodes-oscillator = { path = "../../crates/tutti-nodes-oscillator" }
+tutti-nodes-resonator = { path = "../../crates/tutti-nodes-resonator" }
+tutti-nodes-spectral = { path = "../../crates/tutti-nodes-spectral" }
+tutti-nodes-tap = { path = "../../crates/tutti-nodes-tap" }
+tutti-nodes-reverb = { path = "../../crates/tutti-nodes-reverb" }
+tutti-nodes-spatial = { path = "../../crates/tutti-nodes-spatial" }
+tutti-nodes-feedback = { path = "../../crates/tutti-nodes-feedback" }
+tutti-nodes-inlet = { path = "../../crates/tutti-nodes-inlet" }
+tutti-nodes-meter = { path = "../../crates/tutti-nodes-meter" }
+tutti-nodes-synthesis = { path = "../../crates/tutti-nodes-synthesis" }
+tutti-nodes-midi = { path = "../../crates/tutti-nodes-midi" }
+tutti-nodes-cv = { path = "../../crates/tutti-nodes-cv" }
+tutti-nodes-instrument = { path = "../../crates/tutti-nodes-instrument" }
+tutti-nodes-soundfont = { path = "../../crates/tutti-nodes-soundfont" }
 # The bank the SoundFont instrument plays, and the builder of its bytes.
 tutti-soundfont-file-testing.workspace = true
 tutti-soundfont.workspace = true

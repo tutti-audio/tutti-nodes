@@ -1,8 +1,8 @@
 //! A note that goes on: the CV outputs keep their levels with no event and no input, called or skipped.
 
 use crate::rig::{BLOCK, Case, plain, render};
-use tutti_midi_nodes_cv::NoteToCv;
 use tutti_nodes_contract::midi::{first_address, midi2_ump, note_number, note_on, timed};
+use tutti_nodes_cv::NoteToCv;
 
 /// The blocks of the render.
 const BLOCKS: usize = 100;

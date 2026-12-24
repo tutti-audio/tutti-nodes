@@ -12,9 +12,6 @@ use tutti_dsp_recursive_design::{CutAlignment, CutDesign, FilterType, Order};
 use tutti_dsp_reverb::{MaxDecay, Tap, VelvetDensity, VelvetLength};
 use tutti_dsp_spatial::{DistanceDesign, SpeakerLayout};
 use tutti_dsp_time_varying_delay::SweepRange;
-use tutti_midi_nodes_cv::{ControllersToCv, NoteToCv, PolyToCv, Signal as CvSignal};
-use tutti_midi_nodes_soundfont::{LoadBank, soundfont_instrument};
-use tutti_midi_nodes_synth::{Instrument, MelodicPatch, SynthVoice};
 use tutti_nodes_contract::midi::{
     control_change, first_address, midi2_ump, note_number, note_off, note_on, pitch_bend, timed,
 };
@@ -22,6 +19,7 @@ use tutti_nodes_contract::song::{self, Song};
 use tutti_nodes_convolution::{
     Convolver, ImpulseResponse, MatrixConvolver, MatrixImpulseResponse, Partitioning, Swap,
 };
+use tutti_nodes_cv::{ControllersToCv, NoteToCv, PolyToCv, Signal as CvSignal};
 use tutti_nodes_delay::{FeedbackDelay, Phaser, Publisher, SweptDelay, SyncedSweep, Vibrato};
 use tutti_nodes_distortion::{
     BitCrusher, DiodeClipper, Hysteresis, OversamplingFactor, Quantizer, TubeStage, Waveshaper,
@@ -38,6 +36,7 @@ use tutti_nodes_filter::{
     SallenKeyMode, SallenKeySaturation, Slew, Svf, Tilt,
 };
 use tutti_nodes_gain::{Crossfade, Fade, FadeLaw, Gain as GainNode, Mix, Vca};
+use tutti_nodes_instrument::{Instrument, MelodicPatch, SynthVoice};
 use tutti_nodes_metronome::Metronome;
 use tutti_nodes_modulation::{Automation, Breakpoint, BreakpointCurve, EnvelopeFollower, Law};
 use tutti_nodes_modulator::{AutoPan, FrequencyShifter, LfoWave, RingModulator, Tremolo};
@@ -54,6 +53,7 @@ use tutti_nodes_resonator::{
 #[cfg(feature = "fft")]
 use tutti_nodes_reverb::ConvolutionReverb;
 use tutti_nodes_reverb::{Decorrelator, EarlyReflections, Fdn, Freeverb, Plate, Spring};
+use tutti_nodes_soundfont::{LoadBank, soundfont_instrument};
 use tutti_nodes_spatial::{
     AmbisonicDecoder, AmbisonicEncoder, AmbisonicRotator, Conversion, Decoding, Distance, Fold,
     MidSide, PanLaw, Panner, Polarity, Vbap, Width,

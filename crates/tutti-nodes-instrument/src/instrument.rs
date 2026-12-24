@@ -1,0 +1,567 @@
+//! The instrument node.
+
+use core::fmt;
+use core::marker::PhantomData;
+use core::ops::Range;
+use tutti_buffers::{ChannelMap, Float};
+use tutti_dsp_interpolation::Offset;
+use tutti_general_midi::master;
+use tutti_graph_node::{
+    AudioOutput, Declaration, EventInput, Io, Node, PrepareContext, PrepareError, Processor,
+};
+use tutti_nodes_control::{Control, Ports};
+use tutti_param::Param;
+use tutti_ump::midi1::MidiChannel;
+use tutti_ump::{Group, Ump};
+use tutti_units::{Amplitude, Samples, Seconds};
+use tutti_voice_allocation::{
+    ControllerState, FrameClock, Input, InputReader, Patch, VoiceConfig, VoiceTable,
+};
+
+use crate::channel::VoiceChannel;
+use crate::effects::{self, EFFECT_OUTPUTS};
+use crate::fade::{Fade, Played};
+use crate::modulation::Modulation;
+use crate::voice::{InstrumentVoice, VoiceOutputs};
+
+/// How long the gains of a sounding note take to reach what a Master Volume message gives, and,
+/// through a [`ChannelStrip`](crate::ChannelStrip), a Volume, Expression, Pan, send or
+/// Key-Based Instrument Control message.
+pub const GAIN_RAMP: Seconds = Seconds::new(0.005);
+
+/// The frames over which a note silenced at once fades out, one a stolen voice played or one
+/// that is cut: 5.3 ms at 48 kHz, 5.8 ms at 44.1 kHz.
+pub const CUT_FADE: Samples = Samples::new(256);
+
+/// The largest level [`InstrumentControls::level`] plays, a linear gain of one million (120 dB):
+/// a larger one reads as this, so the output of an `f32` graph stays finite.
+pub const MAX_LEVEL: f64 = 1.0e6;
+
+const CHANNELS: usize = 16;
+
+/// The planes of the outputs: left and right of the main output, the reverb send and the chorus
+/// send.
+const PLANES: usize = 6;
+
+/// The stereo pairs among them.
+const OUTPUTS: usize = PLANES / 2;
+
+/// The cells an app writes to move an [`Instrument`]; clones share the cells.
+#[derive(Clone, Debug)]
+pub struct InstrumentControls {
+    /// The gain over the whole output, a linear gain. A control input moves it in decibels, at
+    /// every frame.
+    pub level: Param<Amplitude>,
+}
+
+/// A polyphonic instrument: notes in, stereo out, with the stereo sends of a reverb and a chorus
+/// and the control signals that set them.
+///
+/// The notes are `tutti-voice-allocation`'s [`VoiceTable`], so polyphony, stealing, the pedals,
+/// mono and legato, bend, tuning, per-note values and MPE zones are the allocator's and its
+/// receivers' rules, and `P` says which voices a note starts. `V` is the voice that sounds one
+/// ([`InstrumentVoice`]).
+///
+/// # Ports
+///
+/// The declaration is, in this order:
+///
+/// 1. event input: the MIDI packets;
+/// 2. audio input 0: the level control input, mono, an offset in decibels;
+/// 3. audio output 0: stereo, the notes;
+/// 4. audio output 1: stereo, the reverb send;
+/// 5. audio output 2: stereo, the chorus send;
+/// 6. audio output 3: mono, the Reverb Time, an offset in seconds;
+/// 7. audio output 4: mono, the chorus's Mod Rate, an offset in octaves;
+/// 8. audio output 5: mono, the chorus's Mod Depth, an offset in seconds;
+/// 9. audio output 6: mono, the chorus's Feedback, an offset added to the feedback;
+/// 10. audio output 7: mono, the chorus's send to the reverb, a linear gain.
+///
+/// # Events
+///
+/// Each event acts from its own frame: a note starts at exactly that frame. The node reads the
+/// packets of one Group (the first, unless it is told another): the channel voice messages of
+/// every channel, or of one, in MIDI 2.0 or, translated by the allocator's receiver, MIDI 1.0.
+/// Whatever the channel, it reads the Group's Universal System Exclusive messages (to its device
+/// ID or to all devices), Active Sensing (more than 330 ms with no message of the Group then
+/// turns every voice off, at the first frame past that time) and System Reset. A reply (a Bulk
+/// Tuning Dump) is dropped: the node has no event output.
+///
+/// # Stealing and cuts
+///
+/// A note silenced at once falls in a straight line to silence over [`CUT_FADE`] frames from its
+/// message's frame, at the gains its channel had then, so the output does not step:
+///
+/// - the note a new one takes the voice of; the new note starts at its event's frame beside it.
+///   General MIDI 2 asks for 32 voices and says nothing of which gives way or how (section 2.2);
+///   a note heard at its own frame is what every other path of this node does, so the old note
+///   is faded rather than the new one delayed;
+/// - every note of a channel on All Sound Off, whatever its envelope's release is and whatever
+///   pedal keeps it: MIDI 1.0 has the envelopes at zero as soon as possible, and General MIDI 2
+///   has the sound muted as quickly as possible without a click (section 3.5.1);
+/// - a note of a Rhythm Channel that another of its exclusive group mutes, promptly (section
+///   2.8.1);
+/// - every note on GM2 System On or GM1 System On, which mute without a click (section 4.9).
+///
+/// The fading note follows no later message but System Reset, which silences it at once. Its
+/// voice renders the fade with its channel's state and key controls as the note last had them.
+/// A voice silenced before it gave a frame has nothing to fade.
+///
+/// # Level and sends
+///
+/// Each voice is stereo, and writes what it sends to the reverb and the chorus
+/// ([`InstrumentVoice`]). What its channel's controllers do to the sound is the voice's:
+/// [`SynthVoice`](crate::SynthVoice) places its signal by a
+/// [`ChannelStrip`](crate::ChannelStrip), which has General MIDI 2's Volume, Expression, Pan,
+/// send levels and Key-Based Instrument Control. General MIDI 2 has one reverb and one chorus
+/// for the whole device, so each send output is the sum of what the voices send. The effects
+/// are the graph's nodes, wired after the send outputs.
+///
+/// Master Volume is over every voice's three outputs, by General MIDI 2's square law (section
+/// 4.1). A change reaches a sounding note in [`GAIN_RAMP`]; a new note is at it at once. The
+/// level cell is over all three outputs too. Master Balance moves nothing: no specification
+/// gives its curve.
+///
+/// # Effect settings
+///
+/// Global Parameter Control (sections 4.4 and 4.5) sets the Reverb's Type and Time and the
+/// Chorus's Type, Mod Rate, Mod Depth, Feedback and Send to Reverb. The node gives them on
+/// outputs 3 to 7, which are wired to the control inputs of the effect nodes: each is what the
+/// messages have changed from the initial status, by the law of the control input it is for, so
+/// the effect's cell is set to [`EffectSettings::initial`](crate::EffectSettings::initial):
+///
+/// - output 3 to the `low` decay input of an `Fdn` (or the decay input of a `Plate`), whose
+///   longest decay is at least 9 s;
+/// - outputs 4, 5 and 6 to the rate, depth and feedback inputs of a `SweptDelay`, whose centre is
+///   at least 20 ms where every Mod Depth is to be whole (the depth of value 127 is 20 ms either
+///   side);
+/// - output 7 to the gain input of a `Vca` on the chorus's output, which goes to the reverb's
+///   input beside the reverb send: the graph sums them.
+///
+/// A Type is heard as the parameters selecting it sets (the specification's names are examples
+/// of designs, not algorithms: section 4.4.1). A value changes at its message's frame, and
+/// GM2 System On, GM1 System On and System Reset return every output to 0.
+///
+/// # Idle
+///
+/// The node reports idle in a block no voice or fading note sounded in and that it ends with
+/// neither, and names the value each effect setting rests at ([`Io::rest_audio`]). From then on
+/// its sends and its notes read as zeros and its settings as they are, until an event arrives, and
+/// the renderer calls it again for that event. A
+/// write to the level cell wakes nothing: with no voice there is nothing it moves.
+///
+/// ```
+/// use core::num::NonZeroUsize;
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
+/// use tutti_nodes_instrument::{Instrument, MelodicPatch, SynthVoice};
+/// use tutti_voice_allocation::VoiceConfig;
+///
+/// let (voice, _voice_controls) = SynthVoice::new();
+/// let rules = VoiceConfig::poly(NonZeroUsize::new(32).unwrap());
+/// let (mut instrument, _controls) = Instrument::new(rules, MelodicPatch, voice);
+/// let (declaration, _processor) =
+///     prepare_alone::<f32>(&mut instrument, &RenderConfig::default())?;
+/// assert_eq!(declaration.event_inputs().len(), 1);
+/// assert_eq!(declaration.audio_outputs().len(), 8);
+/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// ```
+pub struct Instrument<V, P> {
+    rules: VoiceConfig,
+    patch: P,
+    voice: V,
+    level: Param<Amplitude>,
+    group: Group,
+    channel: Option<MidiChannel>,
+}
+
+impl<V, P> fmt::Debug for Instrument<V, P> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Instrument")
+            .field("rules", &self.rules)
+            .field("group", &self.group)
+            .field("channel", &self.channel)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<V: InstrumentVoice, P: Patch + Clone + Send + 'static> Instrument<V, P> {
+    /// An instrument of `rules.polyphony` voices like `voice`, which start as `patch` says, at a
+    /// level of 1, and the cells that move it. `rules.device` is the Device ID of its Universal
+    /// System Exclusive messages.
+    #[must_use]
+    pub fn new(rules: VoiceConfig, patch: P, voice: V) -> (Self, InstrumentControls) {
+        let controls = InstrumentControls {
+            level: Param::new(Amplitude::UNITY),
+        };
+        let node = Self {
+            rules,
+            patch,
+            voice,
+            level: controls.level.clone(),
+            group: Group::MIN,
+            channel: None,
+        };
+        (node, controls)
+    }
+
+    /// The instrument reading the messages of `group` (the first Group without this).
+    #[must_use]
+    pub const fn with_group(mut self, group: Group) -> Self {
+        self.group = group;
+        self
+    }
+
+    /// The instrument reading the channel voice messages of `channel` alone. Without this it
+    /// plays every channel of its Group.
+    #[must_use]
+    pub const fn with_channel(mut self, channel: MidiChannel) -> Self {
+        self.channel = Some(channel);
+        self
+    }
+}
+
+impl<F: Float, V: InstrumentVoice, P: Patch + Clone + Send + 'static> Node<F> for Instrument<V, P> {
+    fn prepare(
+        &mut self,
+        cx: &mut PrepareContext<'_>,
+    ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
+        let config = cx.config();
+        let rate = config.sample_rate();
+        let mut ports = Ports::new();
+        let events = ports.event_input();
+        let level = Control::declare(
+            &mut ports,
+            self.level.clone(),
+            Offset::Decibels,
+            Amplitude::MIN..=Amplitude::clamped(MAX_LEVEL),
+        );
+        let outs = core::array::from_fn(|_| ports.audio_output(ChannelMap::STEREO));
+        let settings = core::array::from_fn(|_| ports.audio_output(ChannelMap::MONO));
+        let block = config.max_block().get();
+        let mut voice = self.voice.clone();
+        voice.prepare(rate);
+        // `as` saturates, and a rate is positive.
+        let steps = Samples::new((GAIN_RAMP.get() * rate.get()).round() as usize);
+        let table = VoiceTable::new(self.rules, || Played::new(voice.clone(), steps));
+        let heard_as = table.allocator().channels();
+        let span = block.max(CUT_FADE.get());
+        let processor = InstrumentProcessor {
+            events,
+            level,
+            outs,
+            input: InputReader::new(self.group, self.rules.device),
+            clock: FrameClock::new(rate),
+            channel: self.channel,
+            table,
+            patch: self.patch.clone(),
+            note: core::array::from_fn(|_| vec![F::ZERO; span]),
+            heard_as,
+            fade: Fade::new(CUT_FADE),
+            mix: core::array::from_fn(|_| vec![F::ZERO; block]),
+            settings,
+            setting: [F::ZERO; EFFECT_OUTPUTS],
+            controls: core::array::from_fn(|_| vec![F::ZERO; block]),
+            float: PhantomData,
+        };
+        Ok(ports.finish(processor))
+    }
+}
+
+struct InstrumentProcessor<F, V: InstrumentVoice, P> {
+    events: EventInput,
+    level: Control<Amplitude>,
+    outs: [AudioOutput; OUTPUTS],
+    input: InputReader,
+    clock: FrameClock,
+    channel: Option<MidiChannel>,
+    table: VoiceTable<Played<V>>,
+    patch: P,
+    /// One voice's planes: its block, or the frames of one note fading out.
+    note: [Vec<F>; PLANES],
+    /// Each channel's state when it was last read for its notes, which a fade renders with.
+    heard_as: [ControllerState; CHANNELS],
+    /// The notes silenced at once, still fading out.
+    fade: Fade<F, PLANES>,
+    /// The voices summed on each plane of the outputs, before the level.
+    mix: [Vec<F>; PLANES],
+    /// The control outputs of the effect settings.
+    settings: [AudioOutput; EFFECT_OUTPUTS],
+    /// What each gives from the frame reached.
+    setting: [F; EFFECT_OUTPUTS],
+    /// The block of each.
+    controls: [Vec<F>; EFFECT_OUTPUTS],
+    float: PhantomData<fn() -> F>,
+}
+
+impl<F: Float, V: InstrumentVoice, P: Patch> InstrumentProcessor<F, V, P> {
+    /// Aims each note at the Master Volume, and the control outputs at what the effects have,
+    /// and keeps what each channel and key are now for a fade to render with.
+    fn aim(&mut self) {
+        let allocator = self.table.allocator();
+        self.setting = effects::outputs(allocator.reverb(), allocator.chorus()).map(F::from_design);
+        self.heard_as = allocator.channels();
+        self.table.retain(|played, allocator| {
+            played.aim(master::gain(allocator.master()).get());
+            played.key_controls = allocator.key_controls(played.channel, played.key);
+            played.key_pan = allocator.key_pan(played.channel, played.key);
+            true
+        });
+    }
+
+    /// Reads one packet at output frame `frame`.
+    fn read(&mut self, ump: Ump, frame: u64) {
+        let Some(input) = self.input.read(ump) else {
+            return;
+        };
+        let now = self.clock.instant(frame);
+        if input == Input::ActiveSensing {
+            self.table.receive_active_sensing(now, &());
+            return;
+        }
+        self.table.receive_other(now, &());
+        // What each channel's voices are sounding at, which the message may move.
+        let allocator = self.table.allocator();
+        let sounding: [Modulation; CHANNELS] = core::array::from_fn(|index| {
+            MidiChannel::new(index as u8).map_or_else(Modulation::default, |channel| {
+                Modulation::from_channel(allocator, channel)
+            })
+        });
+        let reads = |channel| self.channel.is_none_or(|own| own == channel);
+        let (channel, message) = match input {
+            Input::Universal(&addressed) => {
+                let Self {
+                    table,
+                    note,
+                    heard_as,
+                    fade,
+                    ..
+                } = self;
+                // The node has no event output to send a reply on.
+                let _ = table.apply_universal_silencing(addressed, &(), |played| {
+                    fade_out(fade, note, &sounding, heard_as, played);
+                });
+                return;
+            }
+            Input::SystemReset => {
+                self.table.reset();
+                self.fade.clear();
+                return;
+            }
+            Input::Midi1(channel, message) if reads(channel) => {
+                // `None` is part of a sequence that is not complete.
+                match self.table.translate(channel, message) {
+                    Some(message) => (channel, message),
+                    None => return,
+                }
+            }
+            Input::Midi2(channel, message) if reads(channel) => (channel, message),
+            _ => return,
+        };
+        let Self {
+            table,
+            patch,
+            note,
+            heard_as,
+            fade,
+            ..
+        } = self;
+        table.receive_silencing(channel, message, patch, &(), |played| {
+            fade_out(fade, note, &sounding, heard_as, played);
+        });
+    }
+
+    /// Renders the frames `range` of the block that starts at output frame `first` into the mix,
+    /// with no event inside them, turning the voices off at the frame the input has been silent
+    /// too long. A silence ends at most once between two events.
+    fn render(&mut self, first: u64, range: Range<usize>) {
+        let mut start = range.start;
+        if let Some(deadline) = self.table.allocator().deadline() {
+            let timeout = self.clock.frame(deadline);
+            if timeout < first + range.end as u64 {
+                // Before the range's end, so it fits in `usize`.
+                let at = (timeout.saturating_sub(first) as usize).max(start);
+                self.render_span(start..at);
+                self.table
+                    .on_timeout(self.clock.instant(first + at as u64), &());
+                self.aim();
+                start = at;
+            }
+        }
+        self.render_span(start..range.end);
+    }
+
+    /// Sums the voices over `span`, each at the Master Volume, and frees those that ended.
+    fn render_span(&mut self, span: Range<usize>) {
+        let frames = span.len();
+        let Self {
+            table,
+            note,
+            mix,
+            fade,
+            setting,
+            controls,
+            ..
+        } = self;
+        for (control, &value) in controls.iter_mut().zip(setting.iter()) {
+            control[span.clone()].fill(value);
+        }
+        let mut mix = mix.each_mut().map(|plane| &mut plane[span.clone()]);
+        for plane in &mut mix {
+            plane.fill(F::ZERO);
+        }
+        table.retain(|played, allocator| {
+            played.heard |= frames > 0;
+            let channel = VoiceChannel::new(
+                Modulation::from_channel(allocator, played.channel),
+                allocator.channel(played.channel),
+                allocator,
+                played.channel,
+                played.key,
+            );
+            let planes = render_voice(&mut played.voice, &channel, note, frames);
+            let master = played.master.block(Samples::new(frames));
+            for (mix, plane) in mix.iter_mut().zip(planes) {
+                for (frame, (sum, &sample)) in mix.iter_mut().zip(plane).enumerate() {
+                    *sum += sample * F::from_design(master.value_at(frame));
+                }
+            }
+            !played.voice.is_at_rest()
+        });
+        fade.mix_into(mix);
+    }
+}
+
+/// Renders the next `frames` frames of `voice` into `planes`, which are zeroed first, and
+/// returns them.
+fn render_voice<'a, F: Float, V: InstrumentVoice>(
+    voice: &mut V,
+    channel: &VoiceChannel<'_>,
+    planes: &'a mut [Vec<F>; PLANES],
+    frames: usize,
+) -> [&'a [F]; PLANES] {
+    let mut planes = planes.each_mut().map(|plane| &mut plane[..frames]);
+    for plane in &mut planes {
+        plane.fill(F::ZERO);
+    }
+    let [
+        main_left,
+        main_right,
+        reverb_left,
+        reverb_right,
+        chorus_left,
+        chorus_right,
+    ] = planes.each_mut().map(|plane| &mut **plane);
+    voice.render(
+        channel,
+        VoiceOutputs {
+            main: [main_left, main_right],
+            reverb: [reverb_left, reverb_right],
+            chorus: [chorus_left, chorus_right],
+        },
+    );
+    planes.map(|plane| &*plane)
+}
+
+/// Adds the note `played` sounds to the fades, as its channel had it and at the gain it has,
+/// before its voice is taken from it. A note that gave no frame has nothing to fade.
+fn fade_out<F: Float, V: InstrumentVoice>(
+    fade: &mut Fade<F, PLANES>,
+    note: &mut [Vec<F>; PLANES],
+    sounding: &[Modulation; CHANNELS],
+    heard_as: &[ControllerState; CHANNELS],
+    played: &mut Played<V>,
+) {
+    if !played.heard {
+        return;
+    }
+    let index = played.channel.index();
+    let channel = VoiceChannel {
+        modulation: sounding[index],
+        controllers: &heard_as[index],
+        key_controls: played.key_controls,
+        key_pan: played.key_pan,
+    };
+    let planes = render_voice(&mut played.voice, &channel, note, CUT_FADE.get());
+    // A copy reads the gain from this frame on; the note's own is aimed anew.
+    let mut master = played.master;
+    let master = master.block(CUT_FADE);
+    fade.add(planes, |frame| master.value_at(frame));
+}
+
+impl<F: Float, V: InstrumentVoice, P: Patch + Send> Processor<F> for InstrumentProcessor<F, V, P> {
+    fn process(&mut self, io: &mut Io<'_, '_, F>) {
+        let first = io.output_frame().get();
+        let frames = io.block_frames().get();
+        for (range, events) in io.event_input(self.events).segments() {
+            if !events.is_empty() {
+                let frame = first + range.start as u64;
+                for event in events {
+                    self.read(*event.value, frame);
+                }
+                self.aim();
+            }
+            self.render(first, range);
+        }
+        let mut silent = [false; OUTPUTS];
+        let mut unset = [false; EFFECT_OUTPUTS];
+        {
+            let (inputs, mut outputs) = io.audio();
+            let steady = self.level.is_silent(&inputs);
+            let gain = self.level.value();
+            for ((&output, sides), silent) in self
+                .outs
+                .iter()
+                .zip(self.mix.as_chunks::<2>().0)
+                .zip(&mut silent)
+            {
+                let mut out = outputs.get_mut(output);
+                for (side, mix) in sides.iter().enumerate() {
+                    let plane = out.plane_mut(side);
+                    for (frame, (sample, &mixed)) in
+                        plane.iter_mut().zip(&mix[..frames]).enumerate()
+                    {
+                        let gain = if steady {
+                            gain
+                        } else {
+                            self.level.value_at(&inputs, frame)
+                        };
+                        *sample = mixed * F::from_design(gain);
+                    }
+                }
+                *silent = sides
+                    .iter()
+                    .all(|mix| mix[..frames].iter().all(|&y| y == F::ZERO));
+            }
+            for ((&output, control), unset) in
+                self.settings.iter().zip(&self.controls).zip(&mut unset)
+            {
+                let control = &control[..frames];
+                outputs
+                    .get_mut(output)
+                    .plane_mut(0)
+                    .copy_from_slice(control);
+                *unset = control.iter().all(|&y| y == F::ZERO);
+            }
+        }
+        for (&output, &silent) in self.outs.iter().zip(&silent) {
+            if silent {
+                io.silence_audio_output(output);
+            }
+        }
+        for (&output, &unset) in self.settings.iter().zip(&unset) {
+            if unset {
+                io.silence_audio_output(output);
+            }
+        }
+        if silent == [true; OUTPUTS] && self.table.is_empty() && self.fade.is_empty() {
+            // A setting moves only at an event, so it stands at what the last one left.
+            for (&output, &value) in self.settings.iter().zip(&self.setting) {
+                if value != F::ZERO {
+                    io.rest_audio(output, 0, value);
+                }
+            }
+            io.report_idle();
+        }
+    }
+}

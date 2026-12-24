@@ -1,8 +1,7 @@
 [workspace]
 resolver = "3"
-# `crates/` holds the crates with no node at its top level, the node families driven by signals under
-# `crates/audio/` and those driven by MIDI under `crates/midi/`.
-members = ["crates/tutti-nodes-*", "crates/audio/*", "crates/midi/*", "testing/*"]
+# Every crate under `crates/` is in one flat directory, named after its package; a node crate is `tutti-nodes-<what>`.
+members = ["crates/*", "testing/*"]
 
 [workspace.package]
 version = "0.1.0"
@@ -42,11 +41,11 @@ debug_assert_with_mut_call = "warn"
 # The crates of this repository that another crate depends on, by the level they sit at (see the README).
 tutti-nodes-control = { path = "crates/tutti-nodes-control", version = "0.1.0" }
 tutti-nodes-idle = { path = "crates/tutti-nodes-idle", version = "0.1.0" }
-tutti-nodes-tap = { path = "crates/audio/tutti-nodes-tap", version = "0.1.0" }
-tutti-nodes-convolution = { path = "crates/audio/tutti-nodes-convolution", version = "0.1.0" }
-tutti-voice-allocation = { path = "crates/midi/tutti-voice-allocation", version = "0.1.0" }
-tutti-midi-effects = { path = "crates/midi/tutti-midi-effects", version = "0.1.0" }
-tutti-midi-nodes-synth = { path = "crates/midi/tutti-midi-nodes-synth", version = "0.1.0" }
+tutti-nodes-tap = { path = "crates/tutti-nodes-tap", version = "0.1.0" }
+tutti-nodes-convolution = { path = "crates/tutti-nodes-convolution", version = "0.1.0" }
+tutti-voice-allocation = { path = "crates/tutti-voice-allocation", version = "0.1.0" }
+tutti-midi-effects = { path = "crates/tutti-midi-effects", version = "0.1.0" }
+tutti-nodes-instrument = { path = "crates/tutti-nodes-instrument", version = "0.1.0" }
 #
 # Pinned by full revision of their repositories until they are on crates.io. Every repository of
 # the build takes the same revision of each upstream, or its types do not unify: the revisions of

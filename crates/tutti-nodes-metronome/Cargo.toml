@@ -1,0 +1,59 @@
+[package]
+name = "tutti-nodes-metronome"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "A metronome node for the tutti graph: a click on each beat of a published transport's meter, accented on each bar's first, over tutti-dsp-synthesis"
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["audio", "metronome", "click", "tempo", "node"]
+categories = ["multimedia::audio"]
+exclude.workspace = true
+
+[package.metadata.tutti]
+# `tutti-graph-node` needs std (`PrepareError::Failed` boxes a `std::error::Error`).
+std-only = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# `Click` and `ClickControls`, the click voice; the controls are in this crate's public API.
+tutti-dsp-synthesis.workspace = true
+# `Offset`: how the level's control input moves it; `Ramp`: how the level moves.
+tutti-dsp-interpolation.workspace = true
+# `Control`, `Grid`, `DesignedValues` and `Published`: the controls and the transport.
+tutti-nodes-control.workspace = true
+# `Idle`: when the last click has ended under a stopped transport.
+tutti-nodes-idle.workspace = true
+# `Node`, `Processor`, `Declaration` and `Io`.
+tutti-graph-node.workspace = true
+# `Db`, `Frame`, `Samples` and `Tail`.
+tutti-units.workspace = true
+# The transport the beats come from; `Transport` is in the public API.
+tutti-timeline.workspace = true
+# The cell a transport is published through; `Publisher` is in the public API.
+arc-lend.workspace = true
+# `Param`, the cell of the level.
+tutti-param.workspace = true
+# `ChannelMap` and `Float`: the mono output and the sample format.
+tutti-buffers.workspace = true
+
+[dev-dependencies]
+# The checks every node passes.
+tutti-nodes-contract = { path = "../../testing/tutti-nodes-contract" }
+# The allocation gate: the test binary installs `AllocDisabler`.
+assert_no_alloc.workspace = true
+tutti-graph-node = { workspace = true, features = ["testing"] }
+# The tempo and meter maps the transports of the tests are built from.
+tutti-tempo.workspace = true
+tutti-music.workspace = true
+
+[[test]]
+name = "metronome"
+path = "tests/metronome/main.rs"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

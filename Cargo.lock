@@ -1906,93 +1906,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tutti-midi-nodes-cv"
-version = "0.1.0"
-dependencies = [
- "assert_no_alloc",
- "thiserror",
- "tutti-buffers",
- "tutti-events",
- "tutti-general-midi",
- "tutti-graph-node",
- "tutti-nodes-contract",
- "tutti-nodes-control",
- "tutti-nodes-idle",
- "tutti-ump",
- "tutti-units",
- "tutti-universal-sysex",
- "tutti-voice-allocation",
-]
-
-[[package]]
-name = "tutti-midi-nodes-event"
-version = "0.1.0"
-dependencies = [
- "arc-lend",
- "assert_no_alloc",
- "tutti-buffers",
- "tutti-events",
- "tutti-graph",
- "tutti-graph-node",
- "tutti-midi-effects",
- "tutti-midi1",
- "tutti-nodes-contract",
- "tutti-nodes-control",
- "tutti-nodes-inlet",
- "tutti-nodes-tap",
- "tutti-param",
- "tutti-rt-metrics",
- "tutti-tempo",
- "tutti-timeline",
- "tutti-ump",
- "tutti-units",
-]
-
-[[package]]
-name = "tutti-midi-nodes-soundfont"
-version = "0.1.0"
-dependencies = [
- "assert_no_alloc",
- "thiserror",
- "tutti-buffers",
- "tutti-events",
- "tutti-general-midi",
- "tutti-graph-node",
- "tutti-midi-nodes-synth",
- "tutti-nodes-contract",
- "tutti-soundfont",
- "tutti-soundfont-file",
- "tutti-soundfont-file-testing",
- "tutti-ump",
- "tutti-units",
- "tutti-universal-sysex",
- "tutti-voice-allocation",
-]
-
-[[package]]
-name = "tutti-midi-nodes-synth"
-version = "0.1.0"
-dependencies = [
- "assert_no_alloc",
- "tutti-buffers",
- "tutti-dsp-interpolation",
- "tutti-dsp-oscillator",
- "tutti-dsp-section",
- "tutti-dsp-spatial",
- "tutti-dsp-synthesis",
- "tutti-events",
- "tutti-general-midi",
- "tutti-graph-node",
- "tutti-nodes-contract",
- "tutti-nodes-control",
- "tutti-param",
- "tutti-ump",
- "tutti-units",
- "tutti-universal-sysex",
- "tutti-voice-allocation",
-]
-
-[[package]]
 name = "tutti-midi-set"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=9cfc21ef1b97b3dd6408a40292d140f15d13e877#9cfc21ef1b97b3dd6408a40292d140f15d13e877"
@@ -2051,12 +1964,9 @@ dependencies = [
  "tutti-events",
  "tutti-graph",
  "tutti-graph-node",
- "tutti-midi-nodes-cv",
- "tutti-midi-nodes-event",
- "tutti-midi-nodes-soundfont",
- "tutti-midi-nodes-synth",
  "tutti-music",
  "tutti-nodes-convolution",
+ "tutti-nodes-cv",
  "tutti-nodes-delay",
  "tutti-nodes-distortion",
  "tutti-nodes-dynamics",
@@ -2065,13 +1975,16 @@ dependencies = [
  "tutti-nodes-filter",
  "tutti-nodes-gain",
  "tutti-nodes-inlet",
+ "tutti-nodes-instrument",
  "tutti-nodes-meter",
  "tutti-nodes-metronome",
+ "tutti-nodes-midi",
  "tutti-nodes-modulation",
  "tutti-nodes-modulator",
  "tutti-nodes-oscillator",
  "tutti-nodes-resonator",
  "tutti-nodes-reverb",
+ "tutti-nodes-soundfont",
  "tutti-nodes-spatial",
  "tutti-nodes-spectral",
  "tutti-nodes-synthesis",
@@ -2119,6 +2032,25 @@ dependencies = [
  "tutti-rt-metrics",
  "tutti-rt-seqlock",
  "tutti-units",
+]
+
+[[package]]
+name = "tutti-nodes-cv"
+version = "0.1.0"
+dependencies = [
+ "assert_no_alloc",
+ "thiserror",
+ "tutti-buffers",
+ "tutti-events",
+ "tutti-general-midi",
+ "tutti-graph-node",
+ "tutti-nodes-contract",
+ "tutti-nodes-control",
+ "tutti-nodes-idle",
+ "tutti-ump",
+ "tutti-units",
+ "tutti-universal-sysex",
+ "tutti-voice-allocation",
 ]
 
 [[package]]
@@ -2268,6 +2200,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-nodes-instrument"
+version = "0.1.0"
+dependencies = [
+ "assert_no_alloc",
+ "tutti-buffers",
+ "tutti-dsp-interpolation",
+ "tutti-dsp-oscillator",
+ "tutti-dsp-section",
+ "tutti-dsp-spatial",
+ "tutti-dsp-synthesis",
+ "tutti-events",
+ "tutti-general-midi",
+ "tutti-graph-node",
+ "tutti-nodes-contract",
+ "tutti-nodes-control",
+ "tutti-param",
+ "tutti-ump",
+ "tutti-units",
+ "tutti-universal-sysex",
+ "tutti-voice-allocation",
+]
+
+[[package]]
 name = "tutti-nodes-meter"
 version = "0.1.0"
 dependencies = [
@@ -2305,6 +2260,30 @@ dependencies = [
  "tutti-param",
  "tutti-tempo",
  "tutti-timeline",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-nodes-midi"
+version = "0.1.0"
+dependencies = [
+ "arc-lend",
+ "assert_no_alloc",
+ "tutti-buffers",
+ "tutti-events",
+ "tutti-graph",
+ "tutti-graph-node",
+ "tutti-midi-effects",
+ "tutti-midi1",
+ "tutti-nodes-contract",
+ "tutti-nodes-control",
+ "tutti-nodes-inlet",
+ "tutti-nodes-tap",
+ "tutti-param",
+ "tutti-rt-metrics",
+ "tutti-tempo",
+ "tutti-timeline",
+ "tutti-ump",
  "tutti-units",
 ]
 
@@ -2439,6 +2418,27 @@ dependencies = [
  "tutti-nodes-idle",
  "tutti-param",
  "tutti-units",
+]
+
+[[package]]
+name = "tutti-nodes-soundfont"
+version = "0.1.0"
+dependencies = [
+ "assert_no_alloc",
+ "thiserror",
+ "tutti-buffers",
+ "tutti-events",
+ "tutti-general-midi",
+ "tutti-graph-node",
+ "tutti-nodes-contract",
+ "tutti-nodes-instrument",
+ "tutti-soundfont",
+ "tutti-soundfont-file",
+ "tutti-soundfont-file-testing",
+ "tutti-ump",
+ "tutti-units",
+ "tutti-universal-sysex",
+ "tutti-voice-allocation",
 ]
 
 [[package]]

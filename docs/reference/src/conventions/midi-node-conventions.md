@@ -1,6 +1,7 @@
 # 2. MIDI node conventions
 
-The nodes under `crates/midi/` read MIDI from their event inputs. The [node conventions](node-conventions.md) apply to
+The nodes of `tutti-nodes-cv`, `tutti-nodes-midi`, `tutti-nodes-instrument` and `tutti-nodes-soundfont` read MIDI from their
+event inputs. The [node conventions](node-conventions.md) apply to
 them too (the audio thread, idle, blocks, widths); this chapter states what reading MIDI adds.
 
 <a id="m1"></a>**M1.** A node shall read MIDI as Universal MIDI Packets from an event input, decoded by `tutti-ump`. It
@@ -10,13 +11,13 @@ shall hold no parser and no note logic of its own.
 
 <a id="m2"></a>**M2.** An event shall act from its own frame.
 
-*Test* (`tutti-midi-nodes-cv`): `a_note_raises_the_gate_at_its_frame_and_its_note_off_drops_it`;
+*Test* (`tutti-nodes-cv`): `a_note_raises_the_gate_at_its_frame_and_its_note_off_drops_it`;
 `a_note_wakes_a_sleeping_note_to_cv_at_its_frame`.
 
 <a id="m3"></a>**M3.** A node shall read the messages of one Group, the first unless it is told another, and, when it is
 given a channel, of that channel alone.
 
-*Test* (`tutti-midi-nodes-cv`): `a_node_hears_its_group_alone`; `a_node_of_one_channel_hears_no_other`;
+*Test* (`tutti-nodes-cv`): `a_node_hears_its_group_alone`; `a_node_of_one_channel_hears_no_other`;
 `a_controller_node_hears_its_group_and_channel_alone`.
 
 ## 2.1 NoteToCv
@@ -91,7 +92,7 @@ what the note's number was told.
 `MAX_VOICES` voices, as M6 to M8 say of a `NoteToCv`'s, and the pressure the Polyphonic Pressure of the voice's note, 0 at a
 new note.
 
-*Test* (`tutti-midi-nodes-cv`): `a_node_has_at_most_sixteen_voices`; `each_note_takes_a_voice_and_its_signals_follow_it_alone`;
+*Test* (`tutti-nodes-cv`): `a_node_has_at_most_sixteen_voices`; `each_note_takes_a_voice_and_its_signals_follow_it_alone`;
 `pressure_is_the_notes_own`; `a_bend_moves_every_voice_of_its_channel`;
 `a_portamento_control_glides_one_voice_with_no_new_attack`; `the_damper_and_all_sound_off_reach_every_voice`;
 `system_messages_reach_every_voice`.
@@ -112,7 +113,7 @@ The CV nodes read these from their Group, whatever channel they are given.
 apply them as the allocator does. Master Fine and Coarse Tuning (CA-025) shall move the pitch, and so shall the MIDI
 Tuning Standard: a real-time change moves a sounding note.
 
-*Test* (`tutti-midi-nodes-cv`): `master_coarse_and_fine_tuning_shift_the_pitch`;
+*Test* (`tutti-nodes-cv`): `master_coarse_and_fine_tuning_shift_the_pitch`;
 `a_single_note_tuning_change_moves_that_note`; `a_universal_message_to_another_device_is_not_read`.
 
 <a id="m15"></a>**M15.** A General MIDI System message (General MIDI 2 section 4.9) shall drop the gate and put the
@@ -206,12 +207,12 @@ pass as it is. A MIDI 2.0 Note On at velocity 0 is a Note On (M2-104 section 7.4
 
 *Test* (`tutti-midi-effects`): `a_midi1_note_on_never_becomes_velocity_0`;
 `a_midi1_note_on_at_velocity_0_passes_as_the_note_off_it_is`; `a_midi2_note_on_at_velocity_0_is_a_note_on_the_law_applies_to`;
-`each_law_gives_its_figure_in_the_width_of_the_note_on`; (`tutti-midi-nodes-event`):
+`each_law_gives_its_figure_in_the_width_of_the_note_on`; (`tutti-nodes-midi`):
 `a_velocity_curve_keeps_each_protocol_to_its_meaning_of_zero`.
 
 ## 2.5 Effect nodes
 
-The nodes of `tutti-midi-nodes-event` have one event input and one event output.
+The nodes of `tutti-nodes-midi` have one event input and one event output.
 
 <a id="m29"></a>**M29.** An effect node shall declare one event out for each event in. A node that keeps notes shall add one
 for each note it can keep, since one All Notes Off ends them all. `ToMidi2` shall add one for each of the 256 channels, each
@@ -263,19 +264,19 @@ come) has no Note Off. A `ClipPlayer` shall also lift the damper, Sostenuto and 
 clip left down, which would keep those notes sounding. A node that keeps no note asks for no final call. No node here
 processes an event port in place, so every wire out of one can be released.
 
-*Test* (`tutti-midi-nodes-event`): `a_transpose_releases_the_notes_it_shifted`; `a_filter_releases_the_notes_it_kept`;
+*Test* (`tutti-nodes-midi`): `a_transpose_releases_the_notes_it_shifted`; `a_filter_releases_the_notes_it_kept`;
 `a_channel_map_releases_the_notes_where_it_sent_them`; `an_arpeggiator_releases_its_step_and_what_it_passed_on`;
 `a_note_repeat_releases_the_step_of_every_key`; `a_midi_delay_releases_the_notes_passed_through_and_their_echoes`;
 `a_clip_player_releases_its_notes_and_lifts_the_pedals_its_clip_pressed`; (`tutti-nodes-contract`): `midi_effects`.
 
 ## 2.6 Instruments
 
-`Instrument` (`tutti-midi-nodes-synth`) is `tutti-voice-allocation`'s `VoiceTable` with voices that render a span, so
+`Instrument` (`tutti-nodes-instrument`) is `tutti-voice-allocation`'s `VoiceTable` with voices that render a span, so
 M1, M3 and M17 hold for it too.
 
 <a id="m35"></a>**M35.** An instrument shall start, release and bend a voice at the output frame of its event.
 
-*Test* (`tutti-midi-nodes-synth`): `a_note_starts_and_stops_at_the_frames_of_its_events`;
+*Test* (`tutti-nodes-instrument`): `a_note_starts_and_stops_at_the_frames_of_its_events`;
 `a_bend_reaches_the_voices_of_its_channel_at_its_frame`; `polyphony_and_stealing_follow_the_allocator`.
 
 <a id="m36"></a>**M36.** A `ChannelStrip` shall scale its signal by the square of its channel's Volume and of its Expression
@@ -303,7 +304,7 @@ voice that gives silence keeps the node awake.
 tuning, the channel's pitch and a glide of a straight line of semitones; a per-note pitch shall replace the key and its
 tuning.
 
-*Test* (`tutti-midi-nodes-synth`): `a_note_sounds_at_its_keys_frequency_moved_by_tuning_bend_and_per_note_pitch`;
+*Test* (`tutti-nodes-instrument`): `a_note_sounds_at_its_keys_frequency_moved_by_tuning_bend_and_per_note_pitch`;
 `a_glide_moves_from_its_key_to_the_notes_in_its_time`.
 
 <a id="m40"></a>**M40.** `SynthVoice`'s level shall be its envelope times the square of the velocity, through its two-pole
@@ -319,7 +320,7 @@ shall give what a new one gives.
 a straight line over `GAIN_RAMP`, the envelope where its stage stands, a damped note staying within `DAMP_TIME`. A new
 note shall take the cells at once.
 
-*Test* (`tutti-midi-nodes-synth`): `a_cutoff_written_under_a_note_moves_it_over_the_ramp`;
+*Test* (`tutti-nodes-instrument`): `a_cutoff_written_under_a_note_moves_it_over_the_ramp`;
 `a_resonance_written_under_a_note_moves_it`; `a_sustain_written_under_a_note_is_reached`;
 `a_release_written_under_a_releasing_note_changes_its_fall`; `an_attack_written_under_an_attacking_note_changes_its_rise`;
 `a_decay_written_under_a_decaying_note_changes_its_fall`; `a_write_after_damping_does_not_slow_the_note`;
@@ -330,7 +331,7 @@ the pitch either side by the Modulation Depth (CC 1) over the Modulation Depth R
 in cents (General MIDI 2 sections 3.3.2 and 3.4.4). A depth written under a note shall be reached in a straight line over
 `GAIN_RAMP`. The specification names no rate.
 
-*Test* (`tutti-midi-nodes-synth`): `the_modulation_wheel_swings_the_pitch_by_its_share_of_the_range`;
+*Test* (`tutti-nodes-instrument`): `the_modulation_wheel_swings_the_pitch_by_its_share_of_the_range`;
 `the_modulation_depth_range_sets_what_the_full_wheel_reaches`; `the_vibrato_is_a_sine_that_starts_with_the_note`;
 `the_wheel_moves_a_sounding_note_over_the_ramp`.
 
@@ -341,7 +342,7 @@ linear in its source and the two sources added, nothing routed at first; the LFO
 bottom of the wave. A routed Modulation Wheel shall move no vibrato of its own. A value that changes under a note shall
 be reached in a straight line over `GAIN_RAMP`.
 
-*Test* (`tutti-midi-nodes-synth`): `pitch_control_moves_the_pitch_by_its_range`;
+*Test* (`tutti-nodes-instrument`): `pitch_control_moves_the_pitch_by_its_range`;
 `filter_cutoff_control_moves_the_cutoff_by_its_range`; `amplitude_control_scales_the_note_by_its_range`;
 `lfo_pitch_depth_adds_to_the_vibrato`; `lfo_filter_depth_sweeps_the_cutoff`; `lfo_amplitude_depth_shakes_the_level`;
 `a_routed_modulation_wheel_moves_no_vibrato`; `a_destination_moves_a_sounding_note_over_the_ramp`.
@@ -354,7 +355,7 @@ lower than zero; the vibrato's delay (78) by `2 x` seconds from a preset of none
 moves the sound and leaves the figures to the instrument. A control under a note shall move it, but for the delay, which
 is the one the note began with. A Rhythm Channel shall not respond.
 
-*Test* (`tutti-midi-nodes-synth`): `harmonic_content_scales_the_resonance_by_sixteen_either_way`;
+*Test* (`tutti-nodes-instrument`): `harmonic_content_scales_the_resonance_by_sixteen_either_way`;
 `the_release_time_control_scales_the_release_by_sixteen_either_way`;
 `the_attack_time_control_scales_the_attack_by_sixteen_either_way`;
 `brightness_moves_the_cutoff_by_4800_cents_either_way`;
@@ -368,7 +369,7 @@ is the one the note began with. A Rhythm Channel shall not respond.
 leave them (RP-015: "Do NOT reset Sound Controllers (#70-#79)"). A Sound Controller that Controller Destination Setting
 routes shall do only what that message says, whatever it had moved before (General MIDI 2 section 4.6.2).
 
-*Test* (`tutti-midi-nodes-synth`): `a_general_midi_reset_returns_every_sound_controller_to_its_default`;
+*Test* (`tutti-nodes-instrument`): `a_general_midi_reset_returns_every_sound_controller_to_its_default`;
 `reset_all_controllers_leaves_the_sound_controllers`; `a_routed_sound_controller_does_only_its_destination`.
 
 <a id="m41"></a>**M41.** `MelodicPatch` shall start no voice for a note of a Rhythm Channel.
@@ -378,7 +379,7 @@ routes shall do only what that message says, whatever it had moved before (Gener
 <a id="m59"></a>**M59.** A note that takes a sounding voice shall start at its event's frame, and the note it takes shall fall to
 silence beside it in a straight line over `CUT_FADE` frames, summed with any other fade, until a System Reset.
 
-*Test* (`tutti-midi-nodes-synth`): `a_stolen_note_fades_out_beside_the_note_that_took_its_voice`;
+*Test* (`tutti-nodes-instrument`): `a_stolen_note_fades_out_beside_the_note_that_took_its_voice`;
 `a_voice_taken_again_within_a_fade_keeps_both_fades`; `a_voice_taken_before_it_gave_a_frame_leaves_no_fade`;
 `system_reset_silences_a_fading_note`; `a_stolen_synth_note_does_not_step`; (`tutti-voice-allocation`):
 `a_stolen_voice_is_told_before_it_starts_again`.
@@ -387,7 +388,7 @@ silence beside it in a straight line over `CUT_FADE` frames, summed with any oth
 send. A `ChannelStrip` shall send its signal as the main output has it at its channel's Reverb Send Level (CC 91, 40 at
 first) and Chorus Send Level (CC 93, 0 at first), linear in amplitude (General MIDI 2 sections 3.3.19 and 3.3.20).
 
-*Test* (`tutti-midi-nodes-synth`): `each_channel_sends_to_the_reverb_and_the_chorus_at_its_levels`;
+*Test* (`tutti-nodes-instrument`): `each_channel_sends_to_the_reverb_and_the_chorus_at_its_levels`;
 `a_stolen_note_fades_on_the_sends`.
 
 <a id="m61"></a>**M61.** In a `ChannelStrip`, Key-Based Instrument Control (General MIDI 2 section 4.8) shall act on the sounding and
@@ -405,7 +406,7 @@ control outputs: each the change from the initial status by the law of the effec
 effect whose cells are `EffectSettings::initial` has the specification's value, and the send a linear gain. A value shall
 change on its message's frame. An instrument that reports idle shall name with `Io::rest_audio` each setting that is not zero (N113).
 
-*Test* (`tutti-midi-nodes-synth`): `each_reverb_type_gives_its_tables_reverb_time`; `a_reverb_time_value_gives_its_seconds`;
+*Test* (`tutti-nodes-instrument`): `each_reverb_type_gives_its_tables_reverb_time`; `a_reverb_time_value_gives_its_seconds`;
 `each_chorus_type_gives_its_tables_parameters`; `each_chorus_parameter_gives_its_formulas_value`;
 `a_setting_changes_at_its_messages_frame`; `the_initial_settings_are_the_large_hall_and_chorus_3`;
 `an_instrument_with_an_effect_setting_sleeps_at_it_until_a_reset`; (`tutti-nodes-contract`):
@@ -417,7 +418,7 @@ Rhythm Channel, GM1 or GM2 System On: General MIDI 2 sections 3.5.1, 2.8.1 and 4
 line over `CUT_FADE` frames from the message's frame, whatever its release is and whatever keeps it. A System Reset shall
 silence at once.
 
-*Test* (`tutti-midi-nodes-synth`): `all_sound_off_and_system_on_fade_a_note_out_over_the_cut_fade`;
+*Test* (`tutti-nodes-instrument`): `all_sound_off_and_system_on_fade_a_note_out_over_the_cut_fade`;
 `an_exclusive_group_fades_the_muted_note_out_over_the_cut_fade`; `all_sound_off_does_not_step_a_synth_note`;
 (`tutti-voice-allocation`): `a_cut_voice_is_told_before_it_is_freed`.
 
@@ -425,7 +426,7 @@ silence at once.
 plane of its own that is zero when the voice is given it, and every plane shall reach its output as written. Rendering a
 voice shall allocate nothing.
 
-*Test* (`tutti-midi-nodes-synth`): `a_voice_reads_its_channel_and_writes_every_plane_with_no_law_applied`;
+*Test* (`tutti-nodes-instrument`): `a_voice_reads_its_channel_and_writes_every_plane_with_no_law_applied`;
 `a_voice_that_reads_its_channel_allocates_nothing`.
 
 <a id="m76"></a>**M76.** A voice shall be given with each span its channel's modulation, its whole controller state (every
@@ -447,14 +448,14 @@ were when the note last sounded, whatever came with the message that silenced it
 
 *Test*: `a_fading_note_reads_the_channel_as_it_last_sounded`.
 
-The SoundFont instrument (`tutti-midi-nodes-soundfont`) is this `Instrument` with a patch and a voice over one
+The SoundFont instrument (`tutti-nodes-soundfont`) is this `Instrument` with a patch and a voice over one
 `tutti-soundfont` bank, so the rules above hold for it too. Section numbers without a document are SoundFont 2.04's.
 
 <a id="m79"></a>**M79.** A channel's program shall select a bank's preset by General MIDI 2's rule over `wBank` and `wPreset`:
 a Melody Channel takes the Bank Select LSB, else bank 0; a Rhythm Channel takes bank 128 and the Drum Set number, else
 program 0 of bank 128; anything else is silent.
 
-*Test* (`tutti-midi-nodes-soundfont`): `a_melody_channel_takes_wbank_as_the_bank_lsb_then_bank_0`;
+*Test* (`tutti-nodes-soundfont`): `a_melody_channel_takes_wbank_as_the_bank_lsb_then_bank_0`;
 `a_rhythm_channel_takes_bank_128_and_the_drum_set_then_the_standard_set`.
 
 <a id="m80"></a>**M80.** A note shall start one voice for each region of its preset that sounds for its key and velocity, each
@@ -509,7 +510,7 @@ be read by the bank's modulators at its default, 0 and 64, whatever it had moved
 
 ## 2.7 Effects that play in time
 
-`Arpeggiator`, `NoteRepeat` and `MidiDelay` are `tutti-midi-effects`, with a node each in `tutti-midi-nodes-event`. M1, M18
+`Arpeggiator`, `NoteRepeat` and `MidiDelay` are `tutti-midi-effects`, with a node each in `tutti-nodes-midi`. M1, M18
 to M25 and M29 to M31 hold for them; their nodes declare a rate as their documentation states.
 
 <a id="m42"></a>**M42.** A synced step shall be on the frame `Transport::next_grid_frame` gives, and a free one a period after
@@ -517,12 +518,12 @@ the step before, without drift. Two steps shall be at least `MIN_STEP` frames ap
 
 *Test* (`tutti-midi-effects`): `step_frames_are_the_grid_frames_under_a_tempo_change`;
 `step_frames_are_the_grid_frames_under_a_meter_change`; `a_free_clock_keeps_fractions_of_a_frame`;
-`two_steps_are_at_least_the_smallest_distance_apart`; (`tutti-midi-nodes-event`):
+`two_steps_are_at_least_the_smallest_distance_apart`; (`tutti-nodes-midi`):
 `a_synced_arpeggiator_in_a_graph_steps_on_the_transports_grid`.
 
 <a id="m43"></a>**M43.** A synced node shall read the transport at its output frame.
 
-*Test* (`tutti-midi-nodes-event`): `a_synced_node_reads_the_transport_at_its_output_frame`.
+*Test* (`tutti-nodes-midi`): `a_synced_node_reads_the_transport_at_its_output_frame`.
 
 <a id="m44"></a>**M44.** An arpeggiator shall play the keys that are down, those a pedal keeps among them, in its pattern's order over
 its octaves, each note for the gate's fraction of its step. A latched chord shall stay until another starts. All Notes Off,
@@ -542,7 +543,7 @@ note at its frame, and a stop shall end all notes. Each note made shall have exa
 
 *Test*: `a_synced_arpeggiator_plays_step_k_on_grid_line_k`; `a_loop_wrap_goes_on_from_the_new_position_and_leaves_no_note`;
 `a_seek_ends_the_note_at_its_frame`; `a_wrap_inside_a_block_ends_the_note_at_the_wrap`;
-`a_stop_ends_all_notes_of_the_arpeggiator_and_the_repeat`; (`tutti-midi-nodes-event`):
+`a_stop_ends_all_notes_of_the_arpeggiator_and_the_repeat`; (`tutti-nodes-midi`):
 `a_published_transport_wakes_and_stops_a_synced_node`.
 
 <a id="m47"></a>**M47.** A MIDI delay shall pass its input, and send each note again the stated number of times at the
@@ -561,12 +562,12 @@ Note Off. A stop shall end the echoes, and All Notes Off those of its channel.
 <a id="m49"></a>**M49.** A node that plays in time shall report idle only while nothing sounds and nothing is to come, and a
 published transport or a written cell shall wake it.
 
-*Test* (`tutti-midi-nodes-event`): `every_event_node_sleeps_between_its_events_and_gives_the_same`;
+*Test* (`tutti-nodes-midi`): `every_event_node_sleeps_between_its_events_and_gives_the_same`;
 `a_setting_written_while_a_node_sleeps_is_heard`; (`tutti-midi-effects`): `a_note_still_down_is_not_idle_and_its_echoes_end_after_it`.
 
 ## 2.8 Nodes that send the transport
 
-`ClockOut` is `tutti-midi-effects`' `ClockOut`, with a node in `tutti-midi-nodes-event`. It has no event input.
+`ClockOut` is `tutti-midi-effects`' `ClockOut`, with a node in `tutti-nodes-midi`. It has no event input.
 
 <a id="m50"></a>**M50.** While the transport plays, a Timing Clock shall go out on the frame `Transport::next_frame_at` gives
 for each 24th of a beat (MIDI 1.0, System Real Time Messages), but for the first after a Start or Continue, which shall be
@@ -593,13 +594,13 @@ Stop shall be sent before anything else.
 <a id="m53"></a>**M53.** The node shall read the transport at its output frame, report idle only while the transport is stopped
 and no message is to come, and wake on a publish.
 
-*Test* (`tutti-midi-nodes-event`): `a_clock_out_reads_the_transport_at_its_output_frame`;
+*Test* (`tutti-nodes-midi`): `a_clock_out_reads_the_transport_at_its_output_frame`;
 `a_clock_out_sleeps_while_stopped_and_a_published_play_wakes_it`;
 `a_published_transport_starts_and_stops_the_clocks_in_a_graph`; `a_clock_out_cuts_allocates_and_keeps_its_rate`.
 
 ## 2.9 ClipPlayer
 
-`ClipPlayer` is `tutti-midi-effects`' `ClipPlayer` over a published `ClipTimeline`, with a node in `tutti-midi-nodes-event`. It
+`ClipPlayer` is `tutti-midi-effects`' `ClipPlayer` over a published `ClipTimeline`, with a node in `tutti-nodes-midi`. It
 has no event input.
 
 <a id="m54"></a>**M54.** A clip's event shall go out on the frame `Transport::next_frame_at` gives for its beat, those of one
@@ -635,6 +636,6 @@ Message). A refused return shall be sent again while the transport is stopped.
 a refused Note Off later. It shall read the transport at its output frame, swap a published clip whole, report idle only
 while the transport is stopped and nothing is to be returned, and wake on a publish.
 
-*Test* (`tutti-midi-nodes-event`): `a_clip_player_counts_what_is_past_its_rate_and_sends_the_note_offs_later`;
+*Test* (`tutti-nodes-midi`): `a_clip_player_counts_what_is_past_its_rate_and_sends_the_note_offs_later`;
 `a_clip_player_reads_the_transport_at_its_output_frame`; `a_published_clip_is_swapped_in_a_graph_and_a_stop_ends_its_notes`;
 `a_clip_player_sleeps_while_stopped_and_a_published_play_wakes_it`; `a_clip_player_cuts_allocates_and_keeps_its_rate`.

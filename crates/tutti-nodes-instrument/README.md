@@ -1,0 +1,19 @@
+# tutti-nodes-instrument
+
+Instruments for the tutti graph: an event input's notes on voices, in stereo.
+
+| Node | Event input | Outputs |
+|---|---|---|
+| `Instrument` | MIDI packets of one Group | stereo, reverb send, chorus send, five effect settings |
+
+`Instrument<V, P>` is `tutti-voice-allocation`'s `VoiceTable` with voices of type `V` (an `InstrumentVoice`, which renders a span of frames in stereo, with its sends, from what its channel has been told), started as the patch `P` says. A note starts at its event's frame, and a note whose voice it takes, or one that is cut (All Sound Off, an exclusive percussion group, a GM System On), fades out over `CUT_FADE` frames. `SynthVoice`, the first voice, is a sawtooth through a low-pass filter shaped by an ADSR envelope, and `MelodicPatch` plays it on the Melody Channels. What a channel's controllers do to the sound is the voice's: `SynthVoice` takes General MIDI 2's Volume, Expression, Pan, reverb and chorus sends and Key-Based Instrument Controls through a `ChannelStrip`, which another voice of one signal can use. It responds to General MIDI 2's Sound Controllers, CC 71 to 78, which move its resonance, envelope times, cutoff and vibrato. Master Volume follows General MIDI 2, Global Parameter Control of the reverb and the chorus comes out as control signals for the effect nodes, Active Sensing and System Reset follow MIDI 1.0, and the node is idle while no voice sounds.
+
+Part of [tutti-nodes](https://github.com/tutti-audio/tutti-nodes).
+
+## License
+
+Licensed under either of Apache License, Version 2.0 or MIT license at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion
+in this crate by you, as defined in the Apache-2.0 license, shall be dual licensed as above,
+without any additional terms or conditions.

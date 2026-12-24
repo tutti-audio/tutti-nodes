@@ -17,7 +17,7 @@ searched=${1:-"$root/crates"}
 # directory, and the line without its indentation.
 allowed=(
   # The reader of a meter's own seqlock cell, which is no `arc_lend` publisher.
-  'audio/tutti-nodes-meter/src/reading.rs: cell: cell.reader(),'
+  'tutti-nodes-meter/src/reading.rs: cell: cell.reader(),'
 )
 # `Published` is what builds a node's readers: it may name the call.
 exempt='tutti-nodes-control/src/published.rs'

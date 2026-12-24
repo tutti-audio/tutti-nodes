@@ -1,0 +1,60 @@
+[package]
+name = "tutti-nodes-spatial"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Spatial nodes for the tutti graph: pan, mid/side, width, polarity, distance, VBAP, ambisonic encode, rotate and decode, and the channel fold, each control a cell and a control input"
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["audio", "dsp", "spatial", "ambisonics", "node"]
+categories = ["multimedia::audio"]
+exclude.workspace = true
+
+[package.metadata.tutti]
+# `tutti-graph-node` needs std (`PrepareError::Failed` boxes a `std::error::Error`).
+std-only = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# `Control`, `Grid` and `Aimed`: the controls, where they are read and when the target moves.
+tutti-nodes-control.workspace = true
+# `Idle`: when the node has nothing left to glide or ring and may report idle.
+tutti-nodes-idle.workspace = true
+# `Node`, `Processor`, `Declaration` and `Io`.
+tutti-graph-node.workspace = true
+# `Pan`, `StereoWidth`, `Metres`, `Azimuth`, `Elevation`, `Direction`, `Samples` and `Tail`.
+tutti-units.workspace = true
+# `Param`, the cell of each control.
+tutti-param.workspace = true
+# `ChannelMap`, `Float`, `Block`: the width of each node and the views it processes.
+tutti-buffers.workspace = true
+# `Ramp`, the straight line each panning gain takes to its target.
+tutti-dsp-interpolation.workspace = true
+# The pan laws, mid/side, the widening, polarity, the distance, VBAP, the ambisonic coders and the fold.
+# `param`: `SpreadAngle` is the value of the spread's cell.
+tutti-dsp-spatial = { workspace = true, features = ["param"] }
+
+# `FftFloat`, the float bound of the HRTF renderer's convolver.
+tutti-dsp-fir = { workspace = true, optional = true, features = ["fft"] }
+
+[features]
+# `Hrtf`, the binaural renderer; it runs on a partitioned convolver whose FFT needs std.
+fft = ["dep:tutti-dsp-fir", "tutti-dsp-spatial/fft"]
+
+[dev-dependencies]
+# The checks every node passes.
+tutti-nodes-contract = { path = "../../testing/tutti-nodes-contract" }
+# The allocation gate: the test binary installs `AllocDisabler`.
+assert_no_alloc.workspace = true
+tutti-graph-node = { workspace = true, features = ["testing"] }
+
+[[test]]
+name = "spatial"
+path = "tests/spatial/main.rs"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

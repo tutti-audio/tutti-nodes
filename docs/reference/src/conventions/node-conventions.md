@@ -213,7 +213,7 @@ report idle: it shall name that value for each such channel with `Io::rest_audio
 write, and shall be woken by whatever can move the value: a control cell wakes its node by itself, and a length or a
 publication does through `Processor::wakes`. These
 rest so: an `Automation` and a synced `Lfo` under a stopped transport; a free `Lfo` at a rate of 0; a `Slew` and an
-`EnvelopeFollower` whose state one frame of silence leaves unchanged; the CV nodes of `tutti-midi-nodes-cv` (M9); and an
+`EnvelopeFollower` whose state one frame of silence leaves unchanged; the CV nodes of `tutti-nodes-cv` (M9); and an
 instrument's effect settings (M70).
 
 *Test* (`tutti-nodes-modulation`): `a_stopped_node_at_a_level_is_skipped_at_it`;

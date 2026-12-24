@@ -729,3 +729,11 @@ This changes "the voice is mono and the instrument places it" of the entry "the 
   click-free, and the plucked string takes it the same way.
 - **The hammer's cells are read on the grid**, though only a strike uses them: a cell a node does not read in a call
   keeps waking it.
+
+## 2026-12-25: one flat directory of crates (owner)
+
+Every crate is a directory of `crates/` named after it, and every node crate is `tutti-nodes-<what>`. This changes the
+entries "the MIDI nodes live in this repository", "the voice allocation is a crate here" and "the MIDI effects are a crate
+without the graph" above: there is no `crates/midi/` or `crates/audio/`. The soundfont, instrument, event and control
+signal crates are `tutti-nodes-soundfont`, `tutti-nodes-instrument` (it was the synth crate), `tutti-nodes-midi` and
+`tutti-nodes-cv`. `tutti-midi-effects` and `tutti-voice-allocation` keep their names, as they hold no node.

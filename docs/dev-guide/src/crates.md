@@ -25,22 +25,22 @@
 | 1 | `tutti-nodes-feedback` | none |
 | 1 | `tutti-nodes-spatial` | `-control`, `-idle` |
 | 1 | `tutti-nodes-plugin` | `-control`, `-idle` (`tutti-plugin` from outside) |
-| 1 | `tutti-midi-nodes-cv` | `-control`, `-idle` |
+| 1 | `tutti-nodes-cv` | `-control`, `-idle` |
 | 0 | `tutti-midi-effects` | none (`no_std`; `tutti-timeline` from outside) |
-| 1 | `tutti-midi-nodes-synth` | `-control`, `tutti-voice-allocation` |
-| 2 | `tutti-midi-nodes-soundfont` | `tutti-midi-nodes-synth`, `tutti-voice-allocation` (`tutti-soundfont` from outside) |
-| 1 | `tutti-midi-nodes-event` | `-control`, `tutti-midi-effects` |
+| 1 | `tutti-nodes-instrument` | `-control`, `tutti-voice-allocation` |
+| 2 | `tutti-nodes-soundfont` | `tutti-nodes-instrument`, `tutti-voice-allocation` (`tutti-soundfont` from outside) |
+| 1 | `tutti-nodes-midi` | `-control`, `tutti-midi-effects` |
 | | `tutti-nodes-contract` (`testing/`, never published) | none; dev-dependency of every node crate |
 | | `tutti-nodes-test-plugin` (`testing/`, never published) | none (`tutti-plugin`'s test plugin, as a library the tests of `tutti-nodes-plugin` load) |
 
-`tutti-midi-nodes-soundfont` belongs to the instrument family: it has no node of its own, only the patch and the voice
-that `tutti-midi-nodes-synth`'s `Instrument` plays a SoundFont bank with, so it depends on that crate. It is apart so that
+`tutti-nodes-soundfont` belongs to the instrument family: it has no node of its own, only the patch and the voice
+that `tutti-nodes-instrument`'s `Instrument` plays a SoundFont bank with, so it depends on that crate. It is apart so that
 an instrument without SoundFonts builds no bank code.
 
-A crate's directory says what it is. The top level of `crates/` holds the crates with no node, which the families share
-(`tutti-nodes-control`, `tutti-nodes-idle`). The node families are one crate each: `crates/midi/` holds those whose nodes
-read what a MIDI packet says, and `crates/audio/` every other one, the inlets and taps among them, which carry events
-without reading them. `testing/` holds what is never published. A new crate goes where this rule puts it, and the workspace's `members` globs find it there.
+Every crate is a directory of `crates/` named after it, which the workspace's `members` glob finds, and `testing/` holds
+what is never published. A node family is one crate, `tutti-nodes-<what>`, and so are the two crates with no node that the
+families share (`tutti-nodes-control`, `tutti-nodes-idle`). A crate with no node and nothing of the graph, which a node
+crate adapts, is named for what it does (`tutti-midi-effects`, `tutti-voice-allocation`).
 
 A node crate holds adapters. It owns the cells of its controls, reads its ports through `Io`, calls a runner of tutti-dsp
 and states the runner's latency in its `Declaration`. Nothing a runner computes (a coefficient, a tail, a wave) is
@@ -58,7 +58,7 @@ A MIDI node crate holds adapters too: it turns an event input into what a node d
 Which voice a note takes is `tutti-voice-allocation`'s, here; the note and channel rules are the receivers' and the
 reading of a packet `tutti-ump`'s (of `tutti-midi-spec`); what either lacks is added there, never worked around here.
 
-`tutti-voice-allocation` is under `crates/midi/` and has no node. It depends on nothing of the graph, which CI checks,
+`tutti-voice-allocation` has no node. It depends on nothing of the graph, which CI checks,
 and is `no_std`, so an instrument outside the graph takes it as it is.
 
 `tutti-midi-effects` is the same kind of crate for the MIDI-to-MIDI effects: the algorithms live in it, with nothing of

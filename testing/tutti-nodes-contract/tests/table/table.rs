@@ -25,14 +25,6 @@ use tutti_dsp_reverb::{MaxDecay, Tap, VelvetDensity, VelvetLength};
 use tutti_dsp_spatial::{DistanceDesign, SpeakerLayout};
 use tutti_dsp_time_varying_delay::SweepRange;
 use tutti_events::Timed;
-use tutti_midi_nodes_cv::{ControllersToCv, NoteToCv, PolyToCv, Signal as CvSignal};
-use tutti_midi_nodes_event::tutti_midi_file::clip::Timeline;
-use tutti_midi_nodes_event::{
-    Arpeggiator, ClipPlayer, ClipTimeline, ClockOut, MidiDelay, MidiFilter, NoteRepeat, Pass,
-    Routes, ToMidi1, ToMidi2, Translation, Transpose, VelocityCurve, VelocityLaw,
-};
-use tutti_midi_nodes_soundfont::{LoadBank, SoundFontPatch, SoundFontVoice, soundfont_instrument};
-use tutti_midi_nodes_synth::{Instrument, MelodicPatch, SynthVoice};
 use tutti_nodes_contract::Source;
 use tutti_nodes_contract::midi::{
     control_change, first_address, midi1_ump, midi2_ump, note_number, note_off, note_on,
@@ -42,6 +34,7 @@ use tutti_nodes_contract::song::Song;
 use tutti_nodes_convolution::{
     Convolver, Head, ImpulseResponse, MatrixConvolver, MatrixImpulseResponse, Partitioning, Swap,
 };
+use tutti_nodes_cv::{ControllersToCv, NoteToCv, PolyToCv, Signal as CvSignal};
 use tutti_nodes_delay::{FeedbackDelay, Phaser, Publisher, SweptDelay, Vibrato};
 use tutti_nodes_distortion::{
     BitCrusher, DiodeClipper, Hysteresis, Quantizer, TubeStage, Waveshaper,
@@ -60,8 +53,14 @@ use tutti_nodes_filter::{
 };
 use tutti_nodes_gain::{Crossfade, Fade, FadeLaw, Mix, Vca};
 use tutti_nodes_inlet::{EventInlet, FollowingInlet, Inlet};
+use tutti_nodes_instrument::{Instrument, MelodicPatch, SynthVoice};
 use tutti_nodes_meter::{Level, LevelMeter, LoudnessMeter, StereoMeter, TruePeakMeter};
 use tutti_nodes_metronome::Metronome;
+use tutti_nodes_midi::tutti_midi_file::clip::Timeline;
+use tutti_nodes_midi::{
+    Arpeggiator, ClipPlayer, ClipTimeline, ClockOut, MidiDelay, MidiFilter, NoteRepeat, Pass,
+    Routes, ToMidi1, ToMidi2, Translation, Transpose, VelocityCurve, VelocityLaw,
+};
 use tutti_nodes_modulation::{
     Automation, Breakpoint, BreakpointCurve, EnvelopeFollower, Law, Lfo, LfoWave as ModWave,
 };
@@ -79,6 +78,7 @@ use tutti_nodes_resonator::{
 #[cfg(feature = "fft")]
 use tutti_nodes_reverb::{ConvolutionReverb, PitchShift, Shimmer};
 use tutti_nodes_reverb::{Decorrelator, EarlyReflections, Fdn, Freeverb, Plate, Spring};
+use tutti_nodes_soundfont::{LoadBank, SoundFontPatch, SoundFontVoice, soundfont_instrument};
 use tutti_nodes_spatial::{
     AmbisonicDecoder, AmbisonicEncoder, AmbisonicRotator, Conversion, Decoding, Distance, Fold,
     MidSide, PanLaw, Panner, Polarity, Vbap, Width,
@@ -1217,11 +1217,11 @@ fn midi_effects() {
         }, keys),
     }
     row! {
-        node: tutti_midi_nodes_event::ChannelMap,
+        node: tutti_nodes_midi::ChannelMap,
         spec: no_impulse("channel map", 0, 0, "events in"),
-        make: tutti_midi_nodes_event::ChannelMap::new(Routes::identity()).0,
+        make: tutti_nodes_midi::ChannelMap::new(Routes::identity()).0,
         with: |i: tutti_nodes_contract::Instance<F>| i.with_events(0, phrase()),
-        release: Release::Notes(|| Box::new(tutti_midi_nodes_event::ChannelMap::new(Routes::identity()).0), keys),
+        release: Release::Notes(|| Box::new(tutti_nodes_midi::ChannelMap::new(Routes::identity()).0), keys),
     }
     row! {
         node: MidiDelay,
