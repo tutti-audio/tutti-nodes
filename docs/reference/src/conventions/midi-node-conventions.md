@@ -244,8 +244,7 @@ M1, M3 and M17 hold for it too.
 
 <a id="m36"></a>**M36.** A channel's Volume and Expression and the Master Volume shall each scale its voices by the square
 of the value (General MIDI 2 sections 3.3.4, 3.3.6 and 4.1), and its Pan shall place them at constant power (RP-036). A
-change to a channel that is sounding shall move in a straight line over `GAIN_RAMP`; on a silent channel it shall be
-there at once.
+change shall move a sounding note's gains in a straight line over `GAIN_RAMP`; a new note shall be at them at once.
 
 *Test*: `volume_expression_and_pan_give_their_stated_gains`; `master_volume_is_the_square_of_its_value`;
 `a_sounding_channel_reaches_a_new_volume_over_the_gain_ramp`; `each_channel_has_its_own_level`.
@@ -288,6 +287,22 @@ silence beside it in a straight line over `STEAL_FADE` frames, summed with any o
 `a_voice_taken_again_within_a_fade_keeps_both_fades`; `a_voice_taken_before_it_gave_a_frame_leaves_no_fade`;
 `system_reset_silences_a_fading_note`; `a_stolen_synth_note_does_not_step`; (`tutti-voice-allocation`):
 `a_stolen_voice_is_told_before_it_starts_again`.
+
+<a id="m60"></a>**M60.** An instrument shall give a reverb send and a chorus send beside its output, each note at its channel's
+Reverb Send Level (CC 91, 40 at first) and Chorus Send Level (CC 93, 0 at first), linear in amplitude (General MIDI 2
+sections 3.3.19 and 3.3.20).
+
+*Test* (`tutti-midi-nodes-synth`): `each_channel_sends_to_the_reverb_and_the_chorus_at_its_levels`;
+`a_stolen_note_fades_on_the_sends`.
+
+<a id="m61"></a>**M61.** Key-Based Instrument Control (General MIDI 2 section 4.8) shall act on the sounding and the coming notes
+of its key of a Rhythm Channel: Volume scales by `value / 64`; Pan places the key, its Drum Set's preset until a message
+gives one, and the channel's Pan moves it from there; Reverb Send and Chorus Send are the key's part of the channel's
+level, `value / 127`, the whole of it until a message gives one. A Melody Channel shall not respond.
+
+*Test*: `a_keys_volume_scales_it_by_its_value_over_64`; `a_keys_pan_places_it_and_the_channels_pan_moves_it`;
+`a_keys_reverb_send_is_its_part_of_the_channels`; `a_keys_chorus_send_is_its_part_of_the_channels`;
+`a_key_based_message_moves_the_sounding_note_of_its_key`; `a_melody_channel_does_not_respond_to_key_based_messages`.
 
 ## 2.7 Effects that play in time
 

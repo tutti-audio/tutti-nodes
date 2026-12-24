@@ -9,10 +9,10 @@ use tutti_graph_node::RenderConfig;
 use tutti_midi_nodes_synth::{Instrument, InstrumentVoice};
 use tutti_nodes_contract::midi::{first_address, midi1_ump, midi2_ump, note_number, timed};
 use tutti_nodes_contract::{Instance, Shape, Source, Step, render};
+use tutti_ump::midi1::U7;
 use tutti_ump::midi1::channel_voice::{self, NoteNumber};
 use tutti_ump::midi1::control_change::ControllerNumber;
 use tutti_ump::midi1::system::{self, RealTime};
-use tutti_ump::midi1::{MidiChannel, U7};
 use tutti_ump::midi2::{ChannelVoice, Velocity};
 use tutti_ump::{Group, Message, Ump, sysex7};
 use tutti_units::{SampleRate, Semitones};
@@ -31,7 +31,6 @@ pub(crate) const SHAPE: Shape = Shape {
 /// release, so the output of a centred channel says which keys sound.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Level {
-    channel: Option<MidiChannel>,
     key: u8,
     on: bool,
     /// The frames of silence each note starts with, and those still to come of this one.
@@ -53,7 +52,6 @@ impl NoteVoice for Level {
     type Context = ();
 
     fn start(&mut self, note: &NoteStart, (): &()) {
-        self.channel = Some(note.channel);
         self.key = note.key.get();
         self.on = true;
         self.waiting = self.delay;
@@ -81,10 +79,6 @@ impl NoteVoice for Level {
 impl InstrumentVoice for Level {
     fn prepare(&mut self, _: SampleRate) {
         *self = Self::delayed(self.delay);
-    }
-
-    fn channel(&self) -> MidiChannel {
-        self.channel.unwrap_or(MidiChannel::MIN)
     }
 
     fn render<F: Float>(&mut self, bend: Semitones, out: &mut [F]) {
@@ -171,13 +165,21 @@ pub(crate) fn off(frame: u64, key: u8) -> Timed<Ump> {
 /// The left and right streams of `instance` over `blocks` blocks of [`BLOCK`] frames, with the
 /// level control input silent.
 pub(crate) fn streams<F: Float>(instance: Instance<F>, blocks: usize) -> [Vec<f64>; 2] {
+    let [left, right, ..] = every_stream(instance, blocks);
+    [left, right]
+}
+
+/// The planes of all three outputs, as [`streams`]: left and right of the main output, of the
+/// reverb send and of the chorus send.
+pub(crate) fn every_stream<F: Float>(instance: Instance<F>, blocks: usize) -> [Vec<f64>; 6] {
     let script = vec![Step::new(BLOCK, Source::Silence, Source::Silence); blocks];
     let rendered = render(instance, SHAPE, RenderConfig::default(), &script);
-    let mut sides = [Vec::new(), Vec::new()];
+    let mut sides: [Vec<f64>; 6] = Default::default();
     for planes in rendered {
-        assert_eq!(planes.len(), 2 * BLOCK, "a stereo output");
-        sides[0].extend_from_slice(&planes[..BLOCK]);
-        sides[1].extend_from_slice(&planes[BLOCK..]);
+        assert_eq!(planes.len(), 6 * BLOCK, "three stereo outputs");
+        for (side, plane) in sides.iter_mut().zip(planes.as_chunks::<BLOCK>().0) {
+            side.extend_from_slice(plane);
+        }
     }
     sides
 }

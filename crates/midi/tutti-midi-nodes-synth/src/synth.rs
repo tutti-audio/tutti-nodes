@@ -6,7 +6,6 @@ use tutti_dsp_oscillator::{Oscillator, OscillatorStep, OscillatorWave};
 use tutti_dsp_section::{Svf, SvfCoefficients, SvfState};
 use tutti_dsp_synthesis::{Envelope, EnvelopeDesign, EnvelopeStage, EnvelopeStages};
 use tutti_param::Param;
-use tutti_ump::midi1::MidiChannel;
 use tutti_ump::midi1::channel_voice::NoteNumber;
 use tutti_ump::midi2::Velocity;
 use tutti_units::{Amplitude, Hz, Normalized, Q, SampleRate, Samples, Seconds, Semitones};
@@ -62,7 +61,6 @@ impl SynthControls {
 pub struct SynthVoice {
     controls: SynthControls,
     rate: SampleRate,
-    channel: MidiChannel,
     /// The key and its tuning, in semitones.
     key: f64,
     tune: f64,
@@ -92,7 +90,6 @@ impl SynthVoice {
         let rate = SampleRate::HZ_48000;
         let voice = Self {
             rate,
-            channel: MidiChannel::MIN,
             key: 69.0,
             tune: 0.0,
             told: None,
@@ -130,7 +127,6 @@ impl NoteVoice for SynthVoice {
     type Context = ();
 
     fn start(&mut self, note: &NoteStart, (): &()) {
-        self.channel = note.channel;
         self.key = f64::from(note.key.get());
         self.tune = note.tune.get();
         self.told = None;
@@ -186,10 +182,6 @@ impl InstrumentVoice for SynthVoice {
         self.rate = rate;
         self.state = SvfState::default();
         self.envelope = Envelope::new(self.controls.design(rate));
-    }
-
-    fn channel(&self) -> MidiChannel {
-        self.channel
     }
 
     fn render<F: Float>(&mut self, bend: Semitones, out: &mut [F]) {

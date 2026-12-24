@@ -1,24 +1,45 @@
-//! What a stolen voice needs: whether it has sounded, and the fade of the note it played.
+//! What the instrument keeps with each voice, and the fade of a note a stolen voice played.
 
 use tutti_buffers::Float;
+use tutti_dsp_interpolation::Ramp;
+use tutti_ump::midi1::MidiChannel;
 use tutti_ump::midi1::channel_voice::NoteNumber;
 use tutti_ump::midi2::Velocity;
 use tutti_units::{Amplitude, Samples, Semitones};
 use tutti_voice_allocation::{Glide, NoteControl, NoteStart, NoteVoice};
 
-/// A voice and whether the note it plays has given a frame, which says whether there is anything
-/// to fade when another note takes it.
+/// A voice, the channel and key of its note, and the gains it sounds at.
 #[derive(Clone, Debug)]
 pub(crate) struct Played<V> {
     pub(crate) voice: V,
+    pub(crate) channel: MidiChannel,
+    pub(crate) key: NoteNumber,
+    /// Whether the note has given a frame: until then its gains are taken at once, and there is
+    /// nothing to fade when another note takes the voice.
     pub(crate) heard: bool,
+    /// The left and right gains of the main output, and the reverb and chorus sends from it.
+    pub(crate) gains: [Ramp<f64>; 4],
 }
 
 impl<V> Played<V> {
-    pub(crate) const fn new(voice: V) -> Self {
+    /// An idle `voice`, whose gains move over `ramp` frames.
+    pub(crate) fn new(voice: V, ramp: Samples) -> Self {
         Self {
             voice,
+            channel: MidiChannel::MIN,
+            key: NoteNumber::MIN,
             heard: false,
+            gains: [Ramp::new(0.0).with_steps(ramp); 4],
+        }
+    }
+
+    /// Aims the gains at `targets`: a sounding note moves there, a new one is there at once.
+    pub(crate) fn aim(&mut self, targets: [f64; 4]) {
+        for (ramp, target) in self.gains.iter_mut().zip(targets) {
+            ramp.retarget(target);
+            if !self.heard {
+                ramp.jump_to_target();
+            }
         }
     }
 }
@@ -28,6 +49,8 @@ impl<V: NoteVoice> NoteVoice for Played<V> {
 
     fn start(&mut self, note: &NoteStart, context: &V::Context) {
         self.heard = false;
+        self.channel = note.channel;
+        self.key = note.key;
         self.voice.start(note, context);
     }
 
@@ -38,6 +61,7 @@ impl<V: NoteVoice> NoteVoice for Played<V> {
         velocity: Velocity,
         glide: Option<Glide>,
     ) {
+        self.key = key;
         self.voice.retarget(key, tune, velocity, glide);
     }
 

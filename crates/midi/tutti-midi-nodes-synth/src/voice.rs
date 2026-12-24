@@ -1,7 +1,6 @@
 //! [`InstrumentVoice`], what an [`Instrument`](crate::Instrument) asks of its voices.
 
 use tutti_buffers::Float;
-use tutti_ump::midi1::MidiChannel;
 use tutti_units::{SampleRate, Semitones};
 use tutti_voice_allocation::NoteVoice;
 
@@ -14,10 +13,6 @@ use tutti_voice_allocation::NoteVoice;
 pub trait InstrumentVoice: NoteVoice<Context = ()> + Clone + Send + 'static {
     /// Sets the sample rate the voice renders at, and leaves it at rest.
     fn prepare(&mut self, rate: SampleRate);
-
-    /// The channel of the note the voice was last started for, which places it and sets its
-    /// level.
-    fn channel(&self) -> MidiChannel;
 
     /// Writes the note's next `out.len()` frames to `out`, with `bend`, its channel's pitch, on
     /// it. The frames do not depend on how they are cut into calls. A voice at rest writes
