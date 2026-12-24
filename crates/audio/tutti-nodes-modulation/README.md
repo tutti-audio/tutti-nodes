@@ -25,6 +25,6 @@ assert_eq!(declaration.audio_inputs().len(), 3);
 # Ok::<(), tutti_graph_node::PrepareError>(())
 ```
 
-The LFO never reports idle. An automation reports idle only while its transport is stopped where its curve reads 0. The follower reports idle once its input has been silent for the frames its release takes to fall to -120 dB.
+An LFO reports idle only where its wave stands still (a rate of 0, or a stopped transport for a synced one), and an automation only while its transport is stopped. The follower reports idle once its input has been silent for the frames its release takes to fall to -120 dB.
 
 The crate adapts algorithms to the node interface and holds no algorithm of its own.

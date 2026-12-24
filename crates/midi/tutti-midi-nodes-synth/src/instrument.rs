@@ -161,9 +161,9 @@ pub struct InstrumentControls {
 /// # Idle
 ///
 /// The node reports idle in a block no voice or fading note sounded in and that it ends with
-/// neither, and only while every effect setting is the initial one, since a skipped node's
-/// outputs read as zeros. From then on it gives zeros until an event arrives, and the renderer
-/// calls it again for that event. A
+/// neither, and names the value each effect setting rests at ([`Io::rest_audio`]). From then on
+/// its sends and its notes read as zeros and its settings as they are, until an event arrives, and
+/// the renderer calls it again for that event. A
 /// write to the level cell wakes nothing: with no voice there is nothing it moves.
 ///
 /// ```
@@ -568,11 +568,13 @@ impl<F: Float, V: InstrumentVoice, P: Patch + Send> Processor<F> for InstrumentP
                 io.silence_audio_output(output);
             }
         }
-        if silent == [true; OUTPUTS]
-            && unset == [true; EFFECT_OUTPUTS]
-            && self.table.is_empty()
-            && self.fade.is_empty()
-        {
+        if silent == [true; OUTPUTS] && self.table.is_empty() && self.fade.is_empty() {
+            // A setting moves only at an event, so it stands at what the last one left.
+            for (&output, &value) in self.settings.iter().zip(&self.setting) {
+                if value != F::ZERO {
+                    io.rest_audio(output, 0, value);
+                }
+            }
             io.report_idle();
         }
     }

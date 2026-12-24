@@ -11,7 +11,7 @@ use tutti_graph_node::{
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, Published, transport_grid_cycles};
 use tutti_param::Param;
-use tutti_timeline::Transport;
+use tutti_timeline::{Playback, Transport};
 use tutti_units::{BeatDuration, Frame, Hz, SampleRate, Samples};
 
 /// The cell an app writes to move an [`Lfo`]; clones share it.
@@ -70,7 +70,11 @@ pub struct SyncedLfoControls {
 ///
 /// # Idle
 ///
-/// The node is a generator and never reports idle: the renderer calls it in every block.
+/// The renderer calls the node in every block while its wave moves. At a rate of 0, with the rate
+/// control input silent, it reports idle and names the value the wave stands at
+/// ([`Io::rest_audio`](tutti_graph_node::Io::rest_audio)), and a write of the rate wakes it. A
+/// synced LFO does so while its transport is stopped, and a publication or a write of its length
+/// wakes it.
 ///
 /// # Example
 ///
@@ -235,6 +239,14 @@ impl<F: Float> Processor<F> for LfoProcessor {
                 self.lfo.advance(Samples::new(1));
             }
         }
+        // At a rate of 0 the phase stands, and the wave with it until a rate is written.
+        let stands = self.rate.is_silent(&inputs)
+            && self.rate.value() == 0.0
+            && self.designed == DesignedValues::new([0.0]);
+        if stands {
+            io.rest_audio(self.out, 0, F::from_design(self.lfo.value().get()));
+            io.report_idle();
+        }
     }
 }
 
@@ -279,5 +291,21 @@ impl<F: Float> Processor<F> for SyncedLfoProcessor {
                 }
             }
         });
+        // A stopped transport's place stands, and the wave with it until the transport or the
+        // length is written.
+        let stopped =
+            transport.read(|transport| matches!(transport.playback(), Playback::Stopped { .. }));
+        if stopped {
+            io.rest_audio(*out, 0, F::from_design(lfo.value().get()));
+            io.report_idle();
+        }
+    }
+
+    fn wakes(&mut self) -> bool {
+        let division = self.division.load();
+        self.transport.written()
+            || self
+                .length
+                .is_some_and(|read| read.get().to_bits() != division.get().to_bits())
     }
 }

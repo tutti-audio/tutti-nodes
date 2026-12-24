@@ -56,9 +56,11 @@ pub struct SlewControls {
 /// # Latency and idle
 ///
 /// There is no latency. Every channel starts at 0. A frame that is not finite leaves the output
-/// where it was. The node reports idle once the signal and both control inputs are silent and every
-/// channel has come to exactly 0, which a falling output does when it is negligibly small; an
-/// output that never moves (a time without limit) is never reported.
+/// where it was. The node reports idle once the signal and both control inputs are silent and one
+/// frame of silence leaves every channel as it is: at 0, which a falling output comes to when it is
+/// negligibly small, or, under a time so long that its step is 0, where the sound left it, which the
+/// node then names ([`Io::rest_audio`](tutti_graph_node::Io::rest_audio)). A write of a time wakes
+/// it.
 ///
 /// # Example
 ///
@@ -131,7 +133,9 @@ impl<F: Float> Node<F> for Slew<F> {
         let processor = SlewProcessor {
             follower: follower(designed, rate),
             states: vec![OnePoleState::ZERO; self.map.channels().count()],
+            resting: None,
             designed: DesignedValues::new(designed),
+            aimed: designed,
             idle: Idle::new(Tail::Unknown),
             rate,
             signal,
@@ -148,12 +152,26 @@ struct SlewProcessor<F: Float> {
     /// The output of each channel.
     states: Vec<OnePoleState<F>>,
     designed: DesignedValues<2>,
+    /// The rise and fall the follower is designed for.
+    aimed: [f64; 2],
+    /// The rise and fall it was designed for when a value other than 0 was reported at rest; `None`
+    /// where every channel rests at 0, which no time moves.
+    resting: Option<[f64; 2]>,
     idle: Idle,
     rate: SampleRate,
     signal: AudioInput,
     rise: Control<Seconds>,
     fall: Control<Seconds>,
     out: AudioOutput,
+}
+
+impl<F: Float> SlewProcessor<F> {
+    /// Whether a cell was written since a value other than 0 was reported at rest.
+    fn written(&self) -> bool {
+        self.resting.is_some_and(|cells| {
+            cells.map(f64::to_bits) != [self.rise.value(), self.fall.value()].map(f64::to_bits)
+        })
+    }
 }
 
 impl<F: Float> Processor<F> for SlewProcessor<F> {
@@ -168,6 +186,11 @@ impl<F: Float> Processor<F> for SlewProcessor<F> {
             let cells = [self.rise.value(), self.fall.value()];
             self.follower = follower(cells, self.rate);
             self.designed = DesignedValues::new(cells);
+            self.aimed = cells;
+        }
+        // A cell written under a resting value may move it again.
+        if self.written() {
+            self.idle.end_report();
         }
         let quiet;
         {
@@ -185,6 +208,7 @@ impl<F: Float> Processor<F> for SlewProcessor<F> {
                         self.fall.value_at(&inputs, start),
                     ];
                     if self.designed.update(values) {
+                        self.aimed = values;
                         self.follower = follower(values, self.rate);
                     }
                 }
@@ -198,13 +222,30 @@ impl<F: Float> Processor<F> for SlewProcessor<F> {
                 }
             }
         }
-        let at_rest = |states: &Vec<OnePoleState<F>>| states.iter().all(|s| s.get() == F::ZERO);
+        // A state one frame of silence leaves as it is rests there: at 0, or, under a fall so long
+        // that its step is 0 in `F`, where the sound left it. A step that only rounds away moves the
+        // state later, by what the state's compensation gathers.
+        let follower = &self.follower;
+        let at_rest = |states: &Vec<OnePoleState<F>>| {
+            states.iter().all(|state| {
+                let mut next = *state;
+                let y = follower.step(&mut next, F::ZERO);
+                state.get() == F::ZERO || (y == state.get() && next == *state)
+            })
+        };
         if self
             .idle
             .rest_runner(quiet, frames, &mut self.states, at_rest, |states| {
                 states.fill(OnePoleState::ZERO);
             })
         {
+            self.resting = None;
+            for (c, state) in self.states.iter().enumerate() {
+                if state.get() != F::ZERO {
+                    io.rest_audio(self.out, c, state.get());
+                    self.resting = Some(self.aimed);
+                }
+            }
             io.report_idle();
         }
     }

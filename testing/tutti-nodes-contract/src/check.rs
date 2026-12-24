@@ -1147,10 +1147,13 @@ pub struct IdleSummary {
 /// That agreement is blind to a tail that is too short: a node that reports while it still rings
 /// clears its state in the call that reports, so the call is the same in both passes and the calls
 /// after it are zeros in both. The pass that calls every block is therefore also read against the
-/// idle floor (`Idle::FLOOR` of `tutti-nodes-idle`, -120 dB, with 20 dB of margin for a tail that follows a control moving during the ring-out, an amplitude of 1e-5): the last frame of a call that reports idle, and every frame
-/// of the calls after it while every input stays silent and no event arrives, must be within the floor of the loudest
-/// output so far (and of a full-scale 1.0). A node that reports before its output has died away
-/// ends the call that reports above it.
+/// idle floor (`Idle::FLOOR` of `tutti-nodes-idle`, -120 dB, with 20 dB of margin for a tail that follows a control moving
+/// during the ring-out, an amplitude of 1e-5): every frame of the calls after one that reports idle, while every input stays
+/// silent and no event arrives, must be within the floor, of the loudest output so far (and of a full-scale 1.0), of what
+/// the node rests at. A plane rests at 0 where the last frame of the call that reports is within the floor, and at that
+/// frame where it is not, as a node naming a constant with `rest_audio` does. A node that reports before its output has
+/// died away either moves in the calls after or, its state cleared, falls silent after ending the call that reports above
+/// the floor; and a script that ends on such a call fails too.
 ///
 /// The summary says how many calls the honouring pass skipped, so a test of a node that is meant to
 /// report idle asserts it did.
@@ -1207,6 +1210,11 @@ fn assert_reports_follow_the_ring_out<F: Float>(
 ) {
     let mut loudest: f64 = 1.0;
     let mut reported = false;
+    // What each plane rests at, and the call that reported it above the floor, until a call
+    // after it shows that it stays there.
+    let mut resting: Vec<f64> = Vec::new();
+    let mut confirmed: Vec<f64> = Vec::new();
+    let mut unconfirmed: Option<String> = None;
     let events = instance.events.clone();
     let mut start = 0;
     let steps: Vec<(u64, u64)> = script
@@ -1237,19 +1245,26 @@ fn assert_reports_follow_the_ring_out<F: Float>(
                 .collect();
             let bound = IDLE_FLOOR * loudest;
             let (from, to) = steps[block];
+            resting.resize(planes.len(), 0.0);
+            confirmed.resize(planes.len(), 0.0);
             if reported
                 && is_silent_step(&script[block], shape)
                 && !Instance::<F>::has_events_in(&events, from, to)
             {
-                for (at, plane) in planes.iter().enumerate() {
-                    if let Some(n) = plane.iter().position(|y| y.abs() > bound) {
+                for (at, (plane, &rest)) in planes.iter().zip(&resting).enumerate() {
+                    if let Some(n) = plane.iter().position(|y| (y - rest).abs() > bound) {
+                        if let Some(report) = &unconfirmed {
+                            panic!("{report}: the tail is too short");
+                        }
                         panic!(
-                            "frame {}: plane {at} is {:e} after the node reported idle, above the floor {bound:e}",
+                            "frame {}: plane {at} is {:e} after the node reported idle, where it rests at {rest:e} within the floor {bound:e}",
                             frame0 + n as u64,
                             plane[n],
                         );
                     }
                 }
+                unconfirmed = None;
+                confirmed.clone_from(&resting);
             }
             if reported
                 && is_silent_step(&script[block], shape)
@@ -1259,12 +1274,14 @@ fn assert_reports_follow_the_ring_out<F: Float>(
                 panic!("{event:?} comes after the node reported idle");
             }
             if rig.has_reported_idle() {
-                for (at, plane) in planes.iter().enumerate() {
-                    if let Some(&y) = plane.last().filter(|y| y.abs() > bound) {
-                        panic!(
-                            "the call that ends at frame {} reports idle with plane {at} at {y:e}, above the floor {bound:e}: the tail is too short",
+                for (at, (plane, rest)) in planes.iter().zip(&mut resting).enumerate() {
+                    let last = plane.last().copied().unwrap_or(0.0);
+                    *rest = if last.abs() > bound { last } else { 0.0 };
+                    if *rest != 0.0 && *rest != confirmed[at] {
+                        unconfirmed = Some(format!(
+                            "the call that ends at frame {} reports idle with plane {at} at {last:e}, above the floor {bound:e}",
                             frame0 + plane.len() as u64,
-                        );
+                        ));
                     }
                 }
             }
@@ -1274,6 +1291,9 @@ fn assert_reports_follow_the_ring_out<F: Float>(
             reported = rig.has_reported_idle();
         },
     );
+    if let Some(report) = unconfirmed {
+        panic!("{report}: the tail is too short");
+    }
 }
 
 /// A control input that reads silence moves nothing: the node's output with its control inputs

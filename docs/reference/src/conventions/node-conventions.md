@@ -205,7 +205,24 @@ node from reporting; a runner at exact rest (N35) still reports.
 <a id="n8"></a>**N8.** Honouring a node's idle reports and dropping them shall give the same bits. A node that reports idle
 shall therefore clear its recursive state in the call that reports, so that a skipped call and a call on silence both give
 exact `+0.0` (`tutti_nodes_idle::Idle`: `rest` takes the clearing as an argument, so a report never leaves a state behind).
-The contract checks the honesty with the rig's `honour_idle` on and off. A source reports idle only where N45 says.
+A node whose output rests at another value names it instead (N113). The contract checks the honesty with the rig's
+`honour_idle` on and off. A source reports idle only where N45 says.
+
+<a id="n113"></a>**N113.** A node whose output stands at a value other than 0 while its inputs are silent and no event arrives may
+report idle: it shall name that value for each such channel with `Io::rest_audio`, bit for bit what every later call would
+write, and shall be woken by whatever can move the value: a control cell wakes its node by itself, and a length or a
+publication does through `Processor::wakes`. These
+rest so: an `Automation` and a synced `Lfo` under a stopped transport; a free `Lfo` at a rate of 0; a `Slew` and an
+`EnvelopeFollower` whose state one frame of silence leaves unchanged; the CV nodes of `tutti-midi-nodes-cv` (M9); and an
+instrument's effect settings (M70).
+
+*Test* (`tutti-nodes-modulation`): `a_stopped_node_at_a_level_is_skipped_at_it`;
+`a_synced_lfo_under_a_stopped_transport_is_skipped_at_its_place`; `an_lfo_at_a_rate_of_zero_is_skipped_where_its_wave_stands`;
+`a_rate_written_while_an_lfo_is_skipped_moves_it_on_from_where_it_stood`;
+`a_follower_that_a_step_no_longer_moves_is_skipped_at_its_level`;
+`a_release_written_while_the_follower_rests_at_a_level_wakes_it`; (`tutti-nodes-filter`):
+`a_slew_that_a_step_no_longer_moves_is_skipped_at_its_level`; `a_fall_written_while_the_slew_rests_at_a_level_wakes_it`;
+(`tutti-nodes-contract`): `a_gate_holding_for_a_hundred_blocks_is_that_of_a_node_called_on_every_block`.
 
 **Events.** An event at an event input shall act from its frame on and never before it, the same whether the node was skipped
 or called up to its block: the renderer calls a node in any block that holds an event, and gives the events at their offsets
@@ -326,9 +343,9 @@ moved on by `Idle::start_block` are the same runner, bit for bit. The runner is 
 A node whose tail is not finite (a frozen reverb holds its sound for ever) shall not count the silence it is given towards
 a tail it may have later, so that a thaw is not reported idle at once over the sound it holds.
 
-A report shall come after the ring-out: the last frame of the call that reports idle, and every frame of the calls after it
-while every input is silent, shall be within the idle floor of the loudest output so far (20 dB over `Idle::FLOOR`, for a tail that
-follows a control moving during the ring-out). Honouring and dropping a report give the same bits for a node that reports too early
+A report shall come after the ring-out: every frame of the calls after one that reports idle, while every input is silent,
+shall be within the idle floor, of the loudest output so far (20 dB over `Idle::FLOOR`, for a tail that follows a control
+moving during the ring-out), of what the node rests at: 0, or the value it names (N113). Honouring and dropping a report give the same bits for a node that reports too early
 as well, because the node clears its state in the call that reports; the floor is what catches it.
 
 *Test* (`tutti-nodes-contract`): `idle_is_honest`; `an_idle_report_over_a_kept_state_is_caught`;
@@ -1799,14 +1816,14 @@ latency. `Fof` and `Grains` shall count the grains they drop (`Losses::refused`)
 
 <a id="n87"></a>**N87.** `Lfo` shall give the wave of `tutti_dsp_oscillator::Lfo` as a mono control signal whose phase is 0 at frame
 0 of the graph's outputs, wherever the node was added, with its rate taken on the grid (N15) and the phase kept when the rate
-moves. It shall never report idle. A node first called past frame 0 shall take its rate in that call and run the frames before at it.
+moves. It shall report idle only at a rate of 0 with its rate control input silent (N113). A node first called past frame 0 shall take its rate in that call and run the frames before at it.
 
 *Test* (`tutti-nodes-modulation`): `a_sine_lfo_follows_sin_two_pi_f_n_over_the_rate`;
 `a_triangle_and_a_square_have_their_values_at_the_quarters_of_the_period`; `a_negative_rate_runs_the_wave_backwards`;
 `an_octave_on_the_rate_input_gives_the_output_of_twice_the_rate`;
 `a_rate_written_between_grid_points_is_taken_at_the_next_and_keeps_the_phase`;
 `an_lfo_first_called_mid_stream_plays_its_wave_at_the_graphs_phase`;
-`an_lfo_first_called_mid_stream_takes_the_rate_written_before_that_call`; `an_lfo_never_reports_idle`.
+`an_lfo_first_called_mid_stream_takes_the_rate_written_before_that_call`; `an_lfo_that_moves_never_reports_idle`.
 
 <a id="n88"></a>**N88.** `EnvelopeFollower` shall give the peak level of the loudest channel of its input as a mono control signal,
 smoothed with the attack time on a rise and the release time on a fall, each a time constant taken on the grid. It shall report
@@ -1842,13 +1859,13 @@ that control's cell. A curve published in place of the one playing shall be swap
 `a_stopped_transport_gives_the_value_at_its_beat_in_every_frame`; `a_published_curve_is_played_from_the_next_call`;
 `a_value_past_an_f32_stays_finite_in_an_f32_graph`; `the_automation_passes_the_checks`.
 
-<a id="n107"></a>**N107.** `Automation` shall report idle only while the transport is stopped where its curve reads exactly 0, its
-output then being `+0.0` and marked silent, since a skipped node's output reads as zeros (N8). While the transport plays it
+<a id="n107"></a>**N107.** `Automation` shall report idle only while the transport is stopped: where its curve reads exactly 0
+there its output is `+0.0` and marked silent, and elsewhere it names the value it reads (N113). While the transport plays it
 shall never report, whatever the curve reads, as nothing wakes a node when the song reaches the next point. A publication
 of a transport or of a curve shall wake it.
 
 *Test* (`tutti-nodes-modulation`): `a_stopped_node_at_zero_is_skipped_and_a_publication_wakes_it`;
-`a_node_with_a_level_or_a_playing_transport_is_never_skipped`; `a_negative_zero_is_written_as_the_zero_a_skip_reads`.
+`a_stopped_node_at_a_level_is_skipped_at_it`; `a_node_with_a_playing_transport_is_never_skipped`; `a_negative_zero_is_written_as_the_zero_a_skip_reads`.
 
 <a id="n108"></a>**N108.** `AutomationRecorder` shall record the mono signal of its `AudioTap` (N50) as breakpoints: while the
 transport it is drained with plays, one for each frame that is a multiple of its period, counted from frame 0 of the graph's

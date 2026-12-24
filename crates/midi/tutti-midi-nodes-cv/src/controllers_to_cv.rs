@@ -64,7 +64,9 @@ pub enum SignalError {
 /// Without a channel, a message of any channel of the Group moves its output, and the last one
 /// stands.
 ///
-/// The node reports idle while every output is zero.
+/// The node reports idle while no value moves, naming each output that is not zero
+/// ([`Io::rest_audio`](tutti_graph_node::Io::rest_audio)), and, with such an output, while no time of
+/// Active Sensing runs.
 ///
 /// # System messages
 ///
@@ -373,14 +375,20 @@ impl<F: Float> Processor<F> for ControllersToCvProcessor {
             at = end;
         }
 
-        let mut quiet = true;
+        let mut silent = true;
         for output in &self.outputs {
             if output.zero {
                 io.silence_audio_output(output.port);
             }
-            quiet &= output.zero;
+            silent &= output.zero;
         }
+        // Outputs that hold a value other than zero stay only while no time is waited for: Active
+        // Sensing resets what it turns off at its frame, which a skipped node would not reach.
+        let quiet = silent || self.voice.deadline_frame().is_none();
         if self.idle.rest(quiet, frames, || {}) {
+            for output in &self.outputs {
+                io.rest_audio(output.port, 0, F::from_design(output.value));
+            }
             io.report_idle();
         }
     }

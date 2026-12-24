@@ -56,7 +56,8 @@ pub struct TooManyVoices(pub usize);
 /// another note is struck.
 ///
 /// The node reads the system messages of its Group as [`NoteToCv`](crate::NoteToCv) does, for
-/// every voice. It reports idle only while every output is zero and no glide runs.
+/// every voice. It reports idle while no glide runs, naming each output
+/// that is not zero, and, with such an output, while no time of Active Sensing runs.
 ///
 /// ```
 /// use core::num::NonZeroUsize;
@@ -282,17 +283,38 @@ impl<F: Float> Processor<F> for PolyToCvProcessor {
             at = end;
         }
 
-        let mut quiet = true;
+        let mut silent = true;
+        let mut steady = true;
         for (signals, zero) in voices.iter().zip(zero) {
             for (port, zero) in signals.outputs.into_iter().zip(zero) {
                 if zero {
                     io.silence_audio_output(port);
                 }
-                quiet &= zero;
+                silent &= zero;
             }
-            quiet &= signals.glide.is_none() && !signals.up;
+            silent &= !signals.up;
+            steady &= signals.glide.is_none();
         }
+        // Outputs that hold a value other than zero stay only while no time is waited for: Active
+        // Sensing turns the voices off at its frame, which a skipped node would not reach.
+        let quiet = steady && (silent || voice.deadline_frame().is_none());
         if idle.rest(quiet, frames, || {}) {
+            for (index, signals) in voices.iter().enumerate() {
+                let note = voice.note(index);
+                let pitch = note.map_or(0.0, |note| {
+                    (note.pitch() + voice.note_bend(note) - *reference) / 12.0
+                });
+                // What the loop above writes with no glide, so the same bits.
+                let values = [
+                    f64::from(u8::from(signals.up)),
+                    pitch + 0.0,
+                    signals.velocity,
+                    signals.pressure,
+                ];
+                for (port, value) in signals.outputs.into_iter().zip(values) {
+                    io.rest_audio(port, 0, F::from_design(value));
+                }
+            }
             io.report_idle();
         }
     }

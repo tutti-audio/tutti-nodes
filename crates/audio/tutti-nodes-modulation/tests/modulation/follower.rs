@@ -6,11 +6,11 @@ use tutti_buffers::{ChannelMap, Float, MaxBlock};
 use tutti_graph_node::testing::prepare_alone;
 use tutti_graph_node::{RenderConfig, RenderMode};
 use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, assert_near, assert_same_after, f32_agrees_with_f64,
+    Instance, Shape, SkipWrite, Source, Step, assert_near, assert_same_after, f32_agrees_with_f64,
     first_call_equals_silence_before, idle_is_honest, impulse_arrives_at_latency,
     non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, played,
     process_does_not_allocate, render_honouring_idle, script, silent_control_equals_cell,
-    sound_between_silences, writes_every_output_sample,
+    sound_between_silences, write_while_skipped_is_heard, writes_every_output_sample,
 };
 use tutti_nodes_modulation::{EnvelopeFollower, EnvelopeFollowerControls};
 use tutti_units::{SampleRate, Samples, Seconds};
@@ -131,6 +131,36 @@ fn honouring_the_idle_reports_gives_the_same_bits() {
         &sound_between_silences(64, 400),
     );
     assert!(summary.skipped > 600, "skipped {}", summary.skipped);
+}
+
+/// A release so long that its step is 0 in `f32`: the level stays where the sound left it, and the
+/// node is skipped with its output there.
+#[test]
+fn a_follower_that_a_step_no_longer_moves_is_skipped_at_its_level() {
+    let make = || Instance::new(follower::<f32>(ChannelMap::MONO, 0.0, 1.0e300).0);
+    let mut steps = script(2, 64, Source::Constant(0.5), Source::Silence);
+    steps.extend(script(20, 64, Source::Silence, Source::Silence));
+    let summary = idle_is_honest(make, SHAPE, RenderConfig::default(), &steps);
+    assert!(summary.skipped >= 18, "{summary:?}");
+    let out = played(make(), SHAPE, &steps);
+    assert!(out[out.len() - 1] > 0.4, "{}", out[out.len() - 1]);
+}
+
+#[test]
+fn a_release_written_while_the_follower_rests_at_a_level_wakes_it() {
+    write_while_skipped_is_heard(
+        || {
+            let (node, controls) = follower::<f32>(ChannelMap::MONO, 0.0, 1.0e300);
+            let release = controls.release;
+            (Instance::new(node), move || {
+                release.store(Seconds::new(0.001));
+            })
+        },
+        SHAPE,
+        RenderConfig::default(),
+        SkipWrite::new(400),
+        1e-6,
+    );
 }
 
 /// A follower whose times move before every block.

@@ -222,19 +222,30 @@ fn a_stopped_node_at_zero_is_skipped_and_a_publication_wakes_it() {
             transport.publish(stopped_at(1.5));
         }
     });
-    assert_eq!(skipped, [500, 1000, 3000]);
+    // Every block but the first and those a publication woke it in.
+    assert_eq!(
+        skipped,
+        [500, 1_000, 2_000, 3_000, 4_000, 4_500, 5_000, 5_500]
+    );
     assert!(out[..1500].iter().all(|v| v.to_bits() == 0));
     assert!(out[1500..2500].iter().all(|&v| v == 2.0));
     assert!(out[2500..3500].iter().all(|v| v.to_bits() == 0));
     assert!(out[3500..].iter().all(|&v| v == 0.5));
 }
 
-/// A node at a non-zero value, stopped or on a flat stretch, and a playing one on a flat stretch of
-/// zeros that ends at beat 1: none is skipped, and the last reaches its rise.
+/// A stopped node at a value other than 0 is skipped with its output at it.
 #[test]
-fn a_node_with_a_level_or_a_playing_transport_is_never_skipped() {
+fn a_stopped_node_at_a_level_is_skipped_at_it() {
+    let (out, skipped) = render_skipping(node(stopped_at(1.5), late_rise()), 3_000, |_| {});
+    assert_eq!(skipped, [500, 1_000, 1_500, 2_000, 2_500]);
+    assert!(out.iter().all(|&v| v == 0.5), "{:?}", &out[..4]);
+}
+
+/// A playing node on a flat stretch, of a level or of zeros that end at beat 1, is not skipped, and
+/// the last reaches its rise.
+#[test]
+fn a_node_with_a_playing_transport_is_never_skipped() {
     for (song, points) in [
-        (stopped_at(1.5), late_rise()),
         (play(constant(), 0, 0.0), curve(&[(0.0, 1.0, Law::Linear)])),
         (play(constant(), 0, 0.0), late_rise()),
     ] {

@@ -52,10 +52,13 @@ the one before it.
 `a_portamento_control_glides_one_note_from_its_key_with_the_bend_on_top`;
 `a_note_without_a_glide_ends_the_glide_before_it`.
 
-<a id="m9"></a>**M9.** A node shall report idle only while every output is zero and nothing in it moves, because a skipped
-node's outputs read as zeros. It shall mark an output silent in a block in which it wrote only zeros.
+<a id="m9"></a>**M9.** A node shall report idle only while nothing in it moves, and shall name with `Io::rest_audio` the value
+of each output that is not zero (N113), since a skipped node's other outputs read as zeros. With an output that is not zero it
+shall not report while a time of Active Sensing runs, which a skipped node would not reach. It shall mark an output silent in
+a block in which it wrote only zeros. This holds for each CV node.
 
-*Test*: `a_note_to_cv_sleeps_until_its_first_note_and_never_after`.
+*Test*: `a_note_to_cv_sleeps_until_its_first_note_and_never_after`; `a_note_to_cv_with_a_note_down_sleeps_with_its_gate_up`;
+`a_note_to_cv_with_a_note_down_is_called_while_active_sensing_waits`; `a_controllers_to_cv_sleeps_while_every_signal_is_zero`.
 
 ## 2.2 ControllersToCv
 
@@ -372,13 +375,12 @@ level, `value / 127`, the whole of it until a message gives one. A Melody Channe
 chorus's Type, Mod Rate, Mod Depth, Feedback and Send to Reverb (General MIDI 2 sections 4.4 and 4.5) on five mono
 control outputs: each the change from the initial status by the law of the effect's control input it is for, so that an
 effect whose cells are `EffectSettings::initial` has the specification's value, and the send a linear gain. A value shall
-change on its message's frame. The instrument shall not report idle while an output is not zero, since a skipped node's
-outputs read as zeros (M9).
+change on its message's frame. An instrument that reports idle shall name with `Io::rest_audio` each setting that is not zero (N113).
 
 *Test* (`tutti-midi-nodes-synth`): `each_reverb_type_gives_its_tables_reverb_time`; `a_reverb_time_value_gives_its_seconds`;
 `each_chorus_type_gives_its_tables_parameters`; `each_chorus_parameter_gives_its_formulas_value`;
 `a_setting_changes_at_its_messages_frame`; `the_initial_settings_are_the_large_hall_and_chorus_3`;
-`an_instrument_with_an_effect_setting_stays_awake_until_a_reset`; (`tutti-nodes-contract`):
+`an_instrument_with_an_effect_setting_sleeps_at_it_until_a_reset`; (`tutti-nodes-contract`):
 `a_reverb_time_reaches_the_low_decay_of_an_fdn`; `a_mod_rate_reaches_the_chorus`; `a_mod_depth_reaches_the_chorus`;
 `a_feedback_reaches_the_chorus`; `the_send_to_reverb_reaches_the_vca_on_the_chorus`.
 

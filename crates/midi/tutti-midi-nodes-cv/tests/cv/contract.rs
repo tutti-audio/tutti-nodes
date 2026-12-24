@@ -131,7 +131,7 @@ fn a_note_to_cv_sleeps_until_its_first_note_and_never_after() {
                 .with_events(0, [sent(700, note_on(60, 30_000)), sent(750, note_off(60))])
         };
         let summary = idle_is_honest(make, EVENTS_ONLY, RenderConfig::default(), &script);
-        // Blocks 1 to 9: the note is in block 10, and its pitch and velocity stay.
+        // Blocks 1 to 9: the note is in block 10, and its glide is running to the last.
         assert_eq!(summary.skipped, 9, "{summary:?}");
         let rendered = render_honouring_idle(make(), EVENTS_ONLY, RenderConfig::default(), &script);
         // The one call before the note marks all four outputs silent.
@@ -154,6 +154,44 @@ fn a_note_wakes_a_sleeping_note_to_cv_at_its_frame() {
             RenderConfig::default(),
             script,
             0.0,
+        );
+    }
+}
+
+/// A note that stays down: the gate is 1 and the pitch and velocity stand, and the node is skipped
+/// with its outputs at them.
+#[test]
+fn a_note_to_cv_with_a_note_down_sleeps_with_its_gate_up() {
+    let script = vec![Step::new(BLOCK, Source::Silence, Source::Silence); 30];
+    for node in nodes() {
+        let make = || Instance::<f64>::new(node).with_events(0, [sent(700, note_on(72, 30_000))]);
+        let summary = idle_is_honest(make, EVENTS_ONLY, RenderConfig::default(), &script);
+        // Blocks 1 to 9 before the note, and those after block 10, which holds it.
+        assert_eq!(summary.skipped, 9 + 19, "{summary:?}");
+    }
+}
+
+/// With Active Sensing's time running, the node is called so that it reaches the frame at which
+/// the voices are turned off (330 ms past the last message).
+#[test]
+fn a_note_to_cv_with_a_note_down_is_called_while_active_sensing_waits() {
+    let script = vec![Step::new(BLOCK, Source::Silence, Source::Silence); 300];
+    let sensing = || {
+        let message = system::Message::RealTime(RealTime::ActiveSensing);
+        timed(0, Message::System(Group::MIN, message).into())
+    };
+    for node in nodes() {
+        let make = || {
+            Instance::<f64>::new(node)
+                .with_events(0, [sensing()])
+                .with_events(0, [sent(5, note_on(72, 30_000))])
+        };
+        let summary = idle_is_honest(make, EVENTS_ONLY, RenderConfig::default(), &script);
+        // The time runs out on frame 15 840, in block 30: the node is called until then.
+        let waiting = 15_840 / BLOCK + 1;
+        assert!(
+            summary.skipped > 0 && summary.skipped <= 300 - waiting,
+            "{summary:?}"
         );
     }
 }
@@ -235,17 +273,18 @@ fn a_controllers_to_cv_sleeps_while_every_signal_is_zero() {
         )
     };
     let summary = idle_is_honest(make, EVENTS_ONLY, RenderConfig::default(), &script);
-    // Blocks 1 to 9 before the controller moves in block 10, and 16 to 29 after block 14, in
-    // which it returns to 0; block 15 is the first that is zero throughout.
-    assert_eq!(summary.skipped, 9 + 14, "{summary:?}");
+    // Every block but the first and those the two messages are in: the brightness between them is
+    // named.
+    assert_eq!(summary.skipped, 30 - 3, "{summary:?}");
     let volume = ControllerNumber::CHANNEL_VOLUME;
     let kept = || {
         let node = ControllersToCv::new([Signal::Controller(volume)]).expect("a value");
         Instance::<f64>::new(node).with_events(0, [sent(700, control_change(74, 1))])
     };
-    // General MIDI's volume is not zero.
+    // General MIDI's volume is not zero: the node sleeps with it named. Block 0 reports, and block
+    // 1, which holds the message, is called.
     let summary = idle_is_honest(kept, EVENTS_ONLY, RenderConfig::default(), &script);
-    assert_eq!(summary.skipped, 0, "{summary:?}");
+    assert_eq!(summary.skipped, 28, "{summary:?}");
 }
 
 #[test]

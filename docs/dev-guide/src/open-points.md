@@ -7,9 +7,6 @@ a node; each is a change to the crate named.
 
 - **`Source::Constant(f64::INFINITY)` through `Real::from_design` becomes `f64::MAX`**, which is documented but easy to
   miss when a test feeds a non-finite block (`Float::from_f32` keeps an infinity).
-- **A node cannot rest at a constant that is not zero.** A skipped node's outputs read as zeros, so a control-signal node
-  whose outputs are constant but not zero is called in every block (M9). A way to say "these outputs stay at these values"
-  would let it sleep.
 - **A node is not told that it is bypassed**, so a node that keeps notes sounding goes on sounding them behind a bypass:
   the app ends them with an All Notes Off first.
 - **A node that keeps no note releases none**: what `VelocityCurve`, `ToMidi1`, `ToMidi2` and `EventInlet` passed on ends

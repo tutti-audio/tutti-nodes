@@ -4,14 +4,16 @@ use std::f64::consts::TAU;
 use tutti_buffers::{Float, MaxBlock};
 use tutti_graph_node::testing::prepare_alone;
 use tutti_graph_node::{RenderConfig, RenderMode};
+use tutti_nodes_contract::song::stopped_on;
 use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, assert_near, assert_same_after, assert_same_bits,
-    f32_agrees_with_f64, first_call_equals_silence_before, non_finite_input_does_not_latch,
-    output_does_not_depend_on_the_cut, played, process_does_not_allocate, render_honouring_idle,
-    script, silent_control_equals_cell, writes_every_output_sample,
+    Instance, Shape, SkipWrite, Source, Step, assert_near, assert_same_after, assert_same_bits,
+    f32_agrees_with_f64, first_call_equals_silence_before, idle_is_honest,
+    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, played,
+    process_does_not_allocate, render_honouring_idle, script, silent_control_equals_cell,
+    write_while_skipped_is_heard, writes_every_output_sample,
 };
-use tutti_nodes_modulation::{Lfo, LfoControls, LfoWave};
-use tutti_units::{Hz, SampleRate, Samples};
+use tutti_nodes_modulation::{Lfo, LfoControls, LfoWave, Publisher};
+use tutti_units::{BeatDuration, Hz, SampleRate, Samples};
 
 /// The rate control input and no signal.
 const SHAPE: Shape = Shape {
@@ -110,14 +112,93 @@ fn an_lfo_first_called_mid_stream_plays_its_wave_at_the_graphs_phase() {
 }
 
 #[test]
-fn an_lfo_never_reports_idle() {
+fn an_lfo_that_moves_never_reports_idle() {
     let rendered = render_honouring_idle(
-        Instance::new(lfo::<f32>(LfoWave::Sine, 0.0).0),
+        Instance::new(lfo::<f32>(LfoWave::Sine, RATE_HZ).0),
         SHAPE,
         RenderConfig::default(),
         &script(20, 64, Source::Silence, Source::Silence),
     );
     assert_eq!((rendered.reported, rendered.skipped), (0, 0));
+}
+
+/// A rate written to 0 leaves the wave where it is, here a quarter cycle in: the node is skipped
+/// with its output there, the bits a call would give.
+#[test]
+fn an_lfo_at_a_rate_of_zero_is_skipped_where_its_wave_stands() {
+    let make = || {
+        let (node, controls) = lfo::<f64>(LfoWave::Sine, RATE_HZ);
+        // 120 frames at 100 Hz are a quarter cycle.
+        Instance::new(node).with_tweak_at(120, move || controls.rate.store(Hz::ZERO))
+    };
+    let steps = script(20, 120, Source::Silence, Source::Silence);
+    let summary = idle_is_honest(make, SHAPE, RenderConfig::default(), &steps);
+    assert_eq!(summary.skipped, 18, "{summary:?}");
+    let out = played(make(), SHAPE, &steps);
+    // The rate is read at frame 128, the first point of the grid past the write.
+    assert!(out[128..].iter().all(|&y| y == out[128] && y > 0.99));
+}
+
+#[test]
+fn a_rate_written_while_an_lfo_is_skipped_moves_it_on_from_where_it_stood() {
+    write_while_skipped_is_heard(
+        || {
+            let (node, controls) = lfo::<f64>(LfoWave::Sine, 0.0);
+            let rate = controls.rate;
+            (Instance::new(node), move || rate.store(Hz::new(RATE_HZ)))
+        },
+        SHAPE,
+        RenderConfig::default(),
+        SkipWrite::new(400),
+        1e-12,
+    );
+}
+
+/// A stopped transport's place stands: a synced LFO is skipped with its output there until the
+/// transport or its length is written.
+#[test]
+fn a_synced_lfo_under_a_stopped_transport_is_skipped_at_its_place() {
+    let make = || {
+        let session = Publisher::new(stopped_on(2.25));
+        Instance::new(Lfo::<f64>::synced(LfoWave::Sine, &session, BeatDuration::new(1.0)).0)
+    };
+    let steps = script(20, 64, Source::Silence, Source::Silence);
+    let shape = Shape {
+        signals: 0,
+        controls: 0,
+    };
+    let summary = idle_is_honest(make, shape, RenderConfig::default(), &steps);
+    assert_eq!(summary.skipped, 19, "{summary:?}");
+    let published = || {
+        let session = Publisher::new(stopped_on(2.25));
+        let publisher = session.clone();
+        let node = Lfo::<f64>::synced(LfoWave::Sine, &session, BeatDuration::new(1.0)).0;
+        (Instance::new(node), move || {
+            publisher.publish(stopped_on(2.75));
+        })
+    };
+    write_while_skipped_is_heard(
+        published,
+        shape,
+        RenderConfig::default(),
+        SkipWrite::new(400),
+        1e-12,
+    );
+    let written = || {
+        let session = Publisher::new(stopped_on(2.25));
+        let (node, controls) = Lfo::<f64>::synced(LfoWave::Sine, &session, BeatDuration::new(1.0));
+        let division = controls.division;
+        (Instance::new(node), move || {
+            division.store(BeatDuration::new(2.0));
+        })
+    };
+    write_while_skipped_is_heard(
+        written,
+        shape,
+        RenderConfig::default(),
+        SkipWrite::new(400),
+        1e-12,
+    );
 }
 
 /// An LFO whose rate moves before every block.

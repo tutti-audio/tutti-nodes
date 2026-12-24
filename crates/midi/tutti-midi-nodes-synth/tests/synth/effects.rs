@@ -164,10 +164,10 @@ fn the_initial_settings_are_the_large_hall_and_chorus_3() {
     assert_eq!(after(Vec::new()), [0.0; 5]);
 }
 
-/// A node whose effects are not the initial ones is not skipped, since its outputs would read as
-/// zeros; GM2 System On returns them and it sleeps.
+/// A node with no voice is skipped with its effect settings where its messages left them, the
+/// bits a call would give; GM2 System On returns them to 0 and it sleeps there.
 #[test]
-fn an_instrument_with_an_effect_setting_stays_awake_until_a_reset() {
+fn an_instrument_with_an_effect_setting_sleeps_at_it_until_a_reset() {
     let script = vec![Step::new(BLOCK, Source::Silence, Source::Silence); 8];
     let make = || {
         let mut events = set(3, REVERB, 1, 100);
@@ -178,8 +178,8 @@ fn an_instrument_with_an_effect_setting_stays_awake_until_a_reset() {
         Instance::<f64>::new(instrument(4)).with_events(0, events)
     };
     let summary = idle_is_honest(make, SHAPE, RenderConfig::default(), &script);
-    // Blocks 0 to 3 give the time; block 4 returns it and reports: blocks 5 to 7.
-    assert_eq!(summary.skipped, 3, "{summary:?}");
+    // Block 0 gives the time and reports: blocks 1 to 3. Block 4 returns it: blocks 5 to 7.
+    assert_eq!(summary.skipped, 6, "{summary:?}");
     let [time, ..] = setting_streams(make(), 8);
     assert!(
         time[4 * BLOCK - 1] > 0.0 && time[4 * BLOCK] == 0.0,

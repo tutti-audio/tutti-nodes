@@ -42,11 +42,11 @@ pub struct AutomationControls {
 ///
 /// # Idle
 ///
-/// A skipped node's output reads as zeros, so the node reports idle only when its output is
-/// exactly 0 and stays 0 until a publication: the transport is stopped and the curve's value at
-/// its beat is 0. A publication of a transport or of a curve wakes it. While the transport plays it
-/// never reports, whatever the curve reads: the song reaches the next point with nothing published,
-/// and nothing else would wake the node.
+/// The node reports idle while the transport is stopped: where the curve reads 0 there its output
+/// is marked silent, and elsewhere it names the value it reads
+/// ([`Io::rest_audio`](tutti_graph_node::Io::rest_audio)). A publication of a transport or of a
+/// curve wakes it. While the transport plays it never reports, whatever the curve reads: the song
+/// reaches the next point with nothing published, and nothing else would wake the node.
 ///
 /// # Example
 ///
@@ -133,7 +133,8 @@ impl<F: Float> Processor<F> for AutomationProcessor {
             hint,
             out,
         } = self;
-        let mut at_zero = false;
+        // The value a stopped transport has, which every frame reads until it or the curve is written.
+        let mut stands = None;
         {
             let (_, mut outputs) = io.audio();
             let mut output = outputs.get_mut(*out);
@@ -146,7 +147,7 @@ impl<F: Float> Processor<F> for AutomationProcessor {
                     match transport.playback() {
                         Playback::Stopped { .. } => {
                             let value = value_at(first.get());
-                            at_zero = value == 0.0;
+                            stands = Some(value);
                             samples.fill(F::from_design(value));
                         }
                         Playback::Playing { .. } => {
@@ -158,10 +159,17 @@ impl<F: Float> Processor<F> for AutomationProcessor {
                 });
             });
         }
-        if at_zero {
-            // Also turns a -0 into the +0 a skipped node reads as.
-            io.silence_audio_output(*out);
-            io.report_idle();
+        match stands {
+            Some(0.0) => {
+                // Also turns a -0 into the +0 a skipped node reads as.
+                io.silence_audio_output(*out);
+                io.report_idle();
+            }
+            Some(value) => {
+                io.rest_audio(*out, 0, F::from_design(value));
+                io.report_idle();
+            }
+            None => {}
         }
     }
 

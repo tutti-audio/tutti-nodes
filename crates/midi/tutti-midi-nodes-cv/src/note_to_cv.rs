@@ -35,8 +35,9 @@ use crate::voice::{Filter, Heard, Ramp, Voice, events_at};
 /// Control (CC 84), as the allocator reads them. The pitch leaves the source key at the note's frame and
 /// reaches the note's own after the glide's time, linearly in octaves.
 ///
-/// The node reports idle only while all four outputs are zero and no glide runs, which is until
-/// its first note: after one, the velocity stays.
+/// The node reports idle while no glide runs, naming each output that is not zero
+/// ([`Io::rest_audio`](tutti_graph_node::Io::rest_audio)): after a note the velocity stays. With
+/// such an output it does not report while a time of Active Sensing runs.
 ///
 /// # System messages
 ///
@@ -260,8 +261,21 @@ impl<F: Float> Processor<F> for NoteToCvProcessor {
                 io.silence_audio_output(port);
             }
         }
-        let quiet = zero == [true; 4] && self.glide.is_none();
+        // Outputs that hold a value other than zero stay only while no time is waited for: Active
+        // Sensing turns the voices off at its frame, which a skipped node would not reach.
+        let quiet =
+            self.glide.is_none() && (zero == [true; 4] || self.voice.deadline_frame().is_none());
         if self.idle.rest(quiet, frames, || {}) {
+            let note = self.voice.current();
+            let gate = f64::from(u8::from(note.is_some_and(|note| !note.released)));
+            let pitch = note.map_or(0.0, |note| {
+                (note.pitch() + self.voice.bend() - self.reference) / 12.0
+            });
+            // What the loop above writes with no glide, so the same bits.
+            let values = [gate, 0.0, pitch + 0.0, self.struck_velocity];
+            for (port, value) in outputs.into_iter().zip(values) {
+                io.rest_audio(port, 0, F::from_design(value));
+            }
             io.report_idle();
         }
     }

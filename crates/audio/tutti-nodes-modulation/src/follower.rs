@@ -51,8 +51,9 @@ pub struct EnvelopeFollowerControls {
 ///
 /// The latency is none. The tail is the frames the release takes to bring the level down to
 /// -120 dB of where it was, and one more; the node reports idle once its inputs have been silent for
-/// that long, or once the level is exactly 0, and then writes zeros. A release too long to reach
-/// that floor never reports.
+/// that long, or once the level is exactly 0, and then writes zeros. A release so long that its step
+/// is 0 leaves the level where the sound left it: the node reports idle with that value named
+/// ([`Io::rest_audio`](tutti_graph_node::Io::rest_audio)), and a write of a time wakes it.
 ///
 /// # Example
 ///
@@ -142,6 +143,8 @@ impl<F: Float> Node<F> for EnvelopeFollower<F> {
             detector: PeakDetector::<F>::new(times(designed), sample_rate),
             sample_rate,
             designed: DesignedValues::new(designed),
+            aimed: designed,
+            resting: None,
             tail: release_tail::<F>(times(designed), sample_rate),
             idle: Idle::new(Tail::None),
             signal,
@@ -157,6 +160,11 @@ struct FollowerProcessor<F: Float> {
     detector: PeakDetector<F>,
     sample_rate: SampleRate,
     designed: DesignedValues<2>,
+    /// The attack and release the detector is designed for.
+    aimed: [f64; 2],
+    /// The attack and release it was designed for when a level other than 0 was reported at rest;
+    /// `None` where it rests at 0, which no time moves.
+    resting: Option<[f64; 2]>,
     /// The tail of the release in force.
     tail: Tail,
     idle: Idle,
@@ -167,8 +175,16 @@ struct FollowerProcessor<F: Float> {
 }
 
 impl<F: Float> FollowerProcessor<F> {
+    /// Whether a cell was written since a level other than 0 was reported at rest.
+    fn written(&self) -> bool {
+        self.resting.is_some_and(|times| {
+            times.map(f64::to_bits) != [self.attack.value(), self.release.value()].map(f64::to_bits)
+        })
+    }
+
     fn aim(&mut self, values: [f64; 2]) {
         if self.designed.update(values) {
+            self.aimed = values;
             let times = times(values);
             self.detector.retarget(times, self.sample_rate);
             self.tail = release_tail::<F>(times, self.sample_rate);
@@ -184,6 +200,10 @@ impl<F: Float> Processor<F> for FollowerProcessor<F> {
         let adding = self.idle.is_first_call() && first.get() > 0;
         if adding {
             self.aim([self.attack.value(), self.release.value()]);
+        }
+        // A cell written under a resting level may move it again.
+        if self.written() {
+            self.idle.end_report();
         }
         self.idle.start_block(first, frames);
         let quiet;
@@ -208,13 +228,26 @@ impl<F: Float> Processor<F> for FollowerProcessor<F> {
             }
         }
         self.idle.set_tail(self.tail);
+        // A detector one frame of silence leaves as it is rests there: at 0, or, under a release so
+        // long that its step is 0 in `F`, where the sound left it.
+        let at_rest = |detector: &PeakDetector<F>| {
+            let mut next = *detector;
+            next.step(F::ZERO);
+            detector.level() == F::ZERO || next == *detector
+        };
         if self.idle.rest_runner(
             quiet,
             frames,
             &mut self.detector,
-            |detector| detector.level() == F::ZERO,
+            at_rest,
             PeakDetector::reset,
         ) {
+            let level = self.detector.level();
+            self.resting = None;
+            if level != F::ZERO {
+                io.rest_audio(self.out, 0, level);
+                self.resting = Some(self.aimed);
+            }
             io.report_idle();
         }
     }

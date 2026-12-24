@@ -9,7 +9,7 @@ use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_contract::{
     Instance, Shape, SkipWrite, Source, Step, channel, first_call_equals_silence_before,
-    idle_is_honest, render_honouring_idle, write_while_skipped_is_heard,
+    idle_is_honest, played, render_honouring_idle, write_while_skipped_is_heard,
 };
 use tutti_nodes_filter::{Slew, SlewControls};
 use tutti_units::Seconds;
@@ -178,6 +178,34 @@ fn a_slew_whose_output_has_not_reached_zero_is_never_skipped() {
         &burst(200),
     );
     assert_eq!((rendered.skipped, rendered.reported), (0, 0));
+}
+
+/// A fall so long that its step is 0 in `f32`: the output stays where the sound left it, and the
+/// node is skipped with its output there.
+#[test]
+fn a_slew_that_a_step_no_longer_moves_is_skipped_at_its_level() {
+    let make = || Instance::new(slew::<f32>(ChannelMap::MONO, 4.0, 1.0e300).0);
+    let steps = burst(20);
+    let summary = idle_is_honest(make, SHAPE, RenderConfig::default(), &steps);
+    assert!(summary.skipped >= 18, "{} blocks skipped", summary.skipped);
+    let out = played(make(), SHAPE, &steps);
+    let rest = out[22 * 64 - 1];
+    assert!(rest.abs() > 0.01, "{rest}");
+}
+
+#[test]
+fn a_fall_written_while_the_slew_rests_at_a_level_wakes_it() {
+    write_while_skipped_is_heard(
+        || {
+            let (node, controls) = slew::<f32>(ChannelMap::MONO, 4.0, 1.0e300);
+            let fall = controls.fall;
+            (Instance::new(node), move || fall.store(frames(40.0)))
+        },
+        SHAPE,
+        RenderConfig::default(),
+        SkipWrite::new(400),
+        1e-6,
+    );
 }
 
 #[test]

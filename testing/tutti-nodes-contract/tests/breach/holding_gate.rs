@@ -1,4 +1,4 @@
-//! A note that goes on: the CV outputs keep their levels with no event and no input.
+//! A note that goes on: the CV outputs keep their levels with no event and no input, called or skipped.
 
 use crate::rig::{BLOCK, Case, plain, render};
 use tutti_midi_nodes_cv::NoteToCv;
@@ -25,7 +25,11 @@ fn a_gate_holding_for_a_hundred_blocks_is_that_of_a_node_called_on_every_block()
             .collect()
     };
     assert_eq!(bits(&skipping.planes), bits(&called.planes));
-    assert_eq!(skipping.skipped, 0, "a node holding a level is not skipped");
+    assert_eq!(
+        skipping.skipped,
+        BLOCKS as u64 - 1,
+        "a node at a level sleeps at it"
+    );
     assert_eq!(skipping.breaches, 0);
     let [gate, _trigger, pitch, velocity] = &skipping.planes[..] else {
         panic!("four outputs");
