@@ -276,6 +276,16 @@ shall give what a new one gives.
 `the_filter_attenuates_as_a_two_pole_low_pass_at_its_cutoff`; `a_started_voice_keeps_nothing_of_the_note_before`;
 `an_instrument_starts_the_synth_voice_at_its_events_frame`.
 
+<a id="m62"></a>**M62.** A write to a `SynthVoice`'s cells shall move the notes that are sounding: the cutoff and the resonance in
+a straight line over `GAIN_RAMP`, the envelope where its stage stands, a damped note staying within `DAMP_TIME`. A new
+note shall take the cells at once.
+
+*Test* (`tutti-midi-nodes-synth`): `a_cutoff_written_under_a_note_moves_it_over_the_ramp`;
+`a_resonance_written_under_a_note_moves_it`; `a_sustain_written_under_a_note_is_reached`;
+`a_release_written_under_a_releasing_note_changes_its_fall`; `an_attack_written_under_an_attacking_note_changes_its_rise`;
+`a_decay_written_under_a_decaying_note_changes_its_fall`; `a_write_after_damping_does_not_slow_the_note`;
+`a_new_note_takes_the_cells_at_once`.
+
 <a id="m41"></a>**M41.** `MelodicPatch` shall start no voice for a note of a Rhythm Channel.
 
 *Test*: `a_melodic_patch_plays_no_note_of_a_rhythm_channel`.

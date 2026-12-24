@@ -276,3 +276,156 @@ fn a_started_voice_keeps_nothing_of_the_note_before() {
         rendered(&mut fresh, 0.0, 500)
     );
 }
+
+/// The gain of the two-pole low-pass at `cutoff` and the resting Q, at `hz`.
+fn low_pass(cutoff: f64, hz: f64) -> f64 {
+    let w = (PI * hz / RATE).tan() / (PI * cutoff / RATE).tan();
+    1.0 / f64::hypot(1.0 - w * w, w / std::f64::consts::FRAC_1_SQRT_2)
+}
+
+/// A cutoff written while a note sounds moves that note, over `GAIN_RAMP` and not at once.
+#[test]
+fn a_cutoff_written_under_a_note_moves_it_over_the_ramp() {
+    let play = |write: Option<f64>| {
+        let (mut voice, controls) = voice(3_520.0);
+        voice.start(&note(81, Velocity::MAX, None), &());
+        let mut out = rendered(&mut voice, 0.0, 48_000);
+        if let Some(cutoff) = write {
+            controls.cutoff.store(Hz::new(cutoff));
+        }
+        out.extend(rendered(&mut voice, 0.0, 96_000));
+        out
+    };
+    let (unmoved, moved) = (play(None), play(Some(220.0)));
+    assert_eq!(moved[..48_000], unmoved[..48_000]);
+    // The first of 240 steps has moved the filter by a 240th of the way.
+    let first = (moved[48_000] - unmoved[48_000]).abs();
+    assert!(first < 0.02, "a jump of {first}");
+    let got = component(&moved[96_000..], 880.0) / component(&unmoved[96_000..], 880.0);
+    let want = low_pass(220.0, 880.0) / low_pass(3_520.0, 880.0);
+    assert!((got / want - 1.0).abs() < 1e-3, "got {got}, want {want}");
+}
+
+/// A resonance written while a note sounds moves it: at the cutoff the gain is the Q.
+#[test]
+fn a_resonance_written_under_a_note_moves_it() {
+    let (mut voice, controls) = voice(880.0);
+    voice.start(&note(81, Velocity::MAX, None), &());
+    let before = rendered(&mut voice, 0.0, 96_000);
+    controls.resonance.store(tutti_units::Q::clamped(4.0));
+    let after = rendered(&mut voice, 0.0, 96_000);
+    let got = component(&after[48_000..], 880.0) / component(&before[48_000..], 880.0);
+    let want = 4.0 / std::f64::consts::FRAC_1_SQRT_2;
+    assert!((got / want - 1.0).abs() < 1e-3, "got {got}, want {want}");
+}
+
+/// The level of a voice `frames` after `write` is made to the cells of a note that has sounded
+/// for `before` frames, the note released first if `released`.
+fn level_after(
+    set: impl Fn(&SynthControls),
+    before: usize,
+    released: bool,
+    write: impl Fn(&SynthControls),
+    frames: usize,
+) -> f64 {
+    let (mut voice, controls) = voice(2_000.0);
+    set(&controls);
+    voice.start(&note(69, Velocity::MAX, None), &());
+    let _ = rendered(&mut voice, 0.0, before);
+    if released {
+        voice.release(Velocity::CENTER);
+    }
+    write(&controls);
+    let _ = rendered(&mut voice, 0.0, frames);
+    voice.level().get()
+}
+
+#[test]
+fn a_sustain_written_under_a_note_is_reached() {
+    let level = level_after(
+        |_| {},
+        100,
+        false,
+        |c| c.sustain.store(Normalized::new(0.25).unwrap()),
+        4_800,
+    );
+    assert!((level - 0.25).abs() < 1e-9, "{level}");
+}
+
+/// A release shortened while a note releases ends it in the new time.
+#[test]
+fn a_release_written_under_a_releasing_note_changes_its_fall() {
+    let slow = |c: &SynthControls| c.release.store(Seconds::new(1.0));
+    let unmoved = level_after(slow, 100, true, |_| {}, 960);
+    assert!(unmoved > 0.9, "{unmoved}");
+    let shortened = level_after(
+        slow,
+        100,
+        true,
+        |c| c.release.store(Seconds::new(0.01)),
+        960,
+    );
+    assert_eq!(shortened, 0.0);
+}
+
+/// An attack shortened while a note attacks reaches the top sooner.
+#[test]
+fn an_attack_written_under_an_attacking_note_changes_its_rise() {
+    let slow = |c: &SynthControls| c.attack.store(Seconds::new(1.0));
+    let unmoved = level_after(slow, 480, false, |_| {}, 480);
+    assert!(unmoved < 0.03, "{unmoved}");
+    let shortened = level_after(
+        slow,
+        480,
+        false,
+        |c| c.attack.store(Seconds::new(0.005)),
+        480,
+    );
+    assert!((shortened - 1.0).abs() < 1e-9, "{shortened}");
+}
+
+/// A decay shortened while a note decays reaches the sustain sooner.
+#[test]
+fn a_decay_written_under_a_decaying_note_changes_its_fall() {
+    let slow = |c: &SynthControls| {
+        c.decay.store(Seconds::new(10.0));
+        c.sustain.store(Normalized::new(0.5).unwrap());
+    };
+    let unmoved = level_after(slow, 480, false, |_| {}, 480);
+    assert!(unmoved > 0.99, "{unmoved}");
+    let shortened = level_after(slow, 480, false, |c| c.decay.store(Seconds::new(0.01)), 480);
+    assert!((shortened - 0.5).abs() < 1e-9, "{shortened}");
+}
+
+/// A damped note stays within the damp time whatever is written after.
+#[test]
+fn a_write_after_damping_does_not_slow_the_note() {
+    let (mut voice, controls) = voice(2_000.0);
+    voice.start(&note(69, Velocity::MAX, None), &());
+    let _ = rendered(&mut voice, 0.0, 100);
+    voice.damp();
+    controls.release.store(Seconds::new(5.0));
+    let _ = rendered(
+        &mut voice,
+        0.0,
+        (DAMP_TIME.get() * RATE).round() as usize + 1,
+    );
+    assert!(voice.is_at_rest());
+}
+
+/// A note started after a write has what was written from its first frame.
+#[test]
+fn a_new_note_takes_the_cells_at_once() {
+    let start = note(69, Velocity::MAX, None);
+    let (mut fresh, _) = voice(220.0);
+    fresh.start(&start, &());
+    let (mut used, controls) = voice(3_520.0);
+    used.start(&start, &());
+    let _ = rendered(&mut used, 0.0, 100);
+    controls.cutoff.store(Hz::new(220.0));
+    used.start(&start, &());
+    assert_eq!(
+        rendered(&mut used, 0.0, 500),
+        rendered(&mut fresh, 0.0, 500)
+    );
+}

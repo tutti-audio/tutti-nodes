@@ -13,6 +13,7 @@ use tutti_voice_allocation::{
     Glide, NoteControl, NoteStart, NoteVoice, Patch, Role, Strike, VoiceSpec,
 };
 
+use crate::instrument::GAIN_RAMP;
 use crate::voice::InstrumentVoice;
 
 /// How long a [`SynthVoice`] that is damped (Damper off a key struck again, an exclusive set)
@@ -20,7 +21,13 @@ use crate::voice::InstrumentVoice;
 pub const DAMP_TIME: Seconds = Seconds::new(0.006);
 
 /// The cells an app writes to move the [`SynthVoice`]s cloned from one; clones share the cells.
-/// A voice reads them when a note starts, and the note keeps what it started with.
+///
+/// A write moves the notes that are sounding, from the next span their voices render (at the
+/// latest the next block). The cutoff and the resonance reach what was written in a straight line
+/// over [`GAIN_RAMP`]. The envelope takes its new times and level where its stage stands: a stage
+/// that is running goes on from the level it is at, a new sustain level is reached by a short
+/// glide, and a damped note stays within [`DAMP_TIME`]. A new note takes what the cells say at
+/// once.
 #[derive(Clone, Debug)]
 pub struct SynthControls {
     /// The cutoff of the low-pass filter; 2 kHz at first.
@@ -38,13 +45,32 @@ pub struct SynthControls {
 }
 
 impl SynthControls {
+    fn read(&self) -> Settings {
+        Settings {
+            cutoff: self.cutoff.load(),
+            resonance: self.resonance.load(),
+            attack: self.attack.load(),
+            decay: self.decay.load(),
+            sustain: self.sustain.load(),
+            release: self.release.load(),
+        }
+    }
+}
+
+/// The values of the [`SynthControls`] a voice last read.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Settings {
+    cutoff: Hz,
+    resonance: Q,
+    attack: Seconds,
+    decay: Seconds,
+    sustain: Normalized,
+    release: Seconds,
+}
+
+impl Settings {
     fn design(&self, rate: SampleRate) -> EnvelopeDesign {
-        let stages = EnvelopeStages::new(
-            self.attack.load(),
-            self.decay.load(),
-            self.sustain.load(),
-            self.release.load(),
-        );
+        let stages = EnvelopeStages::new(self.attack, self.decay, self.sustain, self.release);
         EnvelopeDesign::new(&stages, rate)
     }
 }
@@ -70,6 +96,12 @@ pub struct SynthVoice {
     glide: Ramp<f64>,
     gain: f64,
     oscillator: Oscillator,
+    read: Settings,
+    /// The cutoff in hertz and the resonance, on their way to what was last read.
+    cutoff: Ramp<f64>,
+    resonance: Ramp<f64>,
+    /// Whether the note has been damped, which bounds its release whatever the cell says.
+    damped: bool,
     filter: SvfCoefficients<f64>,
     state: SvfState<f64>,
     envelope: Envelope,
@@ -88,6 +120,7 @@ impl SynthVoice {
             release: Param::new(Seconds::new(0.2)),
         };
         let rate = SampleRate::HZ_48000;
+        let read = controls.read();
         let voice = Self {
             rate,
             key: 69.0,
@@ -96,9 +129,13 @@ impl SynthVoice {
             glide: Ramp::new(0.0),
             gain: 0.0,
             oscillator: Oscillator::new(OscillatorWave::Saw),
-            filter: design_filter(&controls, rate),
+            read,
+            cutoff: Ramp::new(read.cutoff.get()),
+            resonance: Ramp::new(read.resonance.get()),
+            damped: false,
+            filter: design_filter(read.cutoff, read.resonance, rate),
             state: SvfState::default(),
-            envelope: Envelope::new(controls.design(rate)),
+            envelope: Envelope::new(read.design(rate)),
             controls: controls.clone(),
         };
         (voice, controls)
@@ -115,12 +152,37 @@ impl SynthVoice {
         self.glide = Ramp::new(from).with_steps(steps);
         self.glide.retarget(0.0);
     }
+
+    /// Takes the cells as they are, with nothing on its way.
+    fn take_cells(&mut self) {
+        self.read = self.controls.read();
+        // `as` saturates, and a rate is positive.
+        let steps = Samples::new((GAIN_RAMP.get() * self.rate.get()).round() as usize);
+        self.cutoff = Ramp::new(self.read.cutoff.get()).with_steps(steps);
+        self.resonance = Ramp::new(self.read.resonance.get()).with_steps(steps);
+        self.filter = design_filter(self.read.cutoff, self.read.resonance, self.rate);
+    }
+
+    /// Reads the cells of a note that is sounding and moves it toward them.
+    fn follow_cells(&mut self) {
+        let read = self.controls.read();
+        if read == self.read {
+            return;
+        }
+        self.read = read;
+        self.cutoff.retarget(read.cutoff.get());
+        self.resonance.retarget(read.resonance.get());
+        let design = read.design(self.rate);
+        self.envelope.retarget(if self.damped {
+            design.with_release_within(DAMP_TIME)
+        } else {
+            design
+        });
+    }
 }
 
-fn design_filter(controls: &SynthControls, rate: SampleRate) -> SvfCoefficients<f64> {
-    let design =
-        Svf::<f64>::lowpass_clamped(controls.cutoff.load(), controls.resonance.load(), rate);
-    SvfCoefficients::from(design)
+fn design_filter(cutoff: Hz, resonance: Q, rate: SampleRate) -> SvfCoefficients<f64> {
+    SvfCoefficients::from(Svf::<f64>::lowpass_clamped(cutoff, resonance, rate))
 }
 
 impl NoteVoice for SynthVoice {
@@ -134,9 +196,10 @@ impl NoteVoice for SynthVoice {
         let velocity = f64::from(note.velocity.get()) / f64::from(u16::MAX);
         self.gain = velocity * velocity;
         self.oscillator.restart();
-        self.filter = design_filter(&self.controls, self.rate);
+        self.take_cells();
+        self.damped = false;
         self.state = SvfState::default();
-        self.envelope.start(self.controls.design(self.rate));
+        self.envelope.start(self.read.design(self.rate));
     }
 
     fn retarget(&mut self, key: NoteNumber, tune: Semitones, _: Velocity, glide: Option<Glide>) {
@@ -158,6 +221,7 @@ impl NoteVoice for SynthVoice {
     }
 
     fn damp(&mut self) {
+        self.damped = true;
         self.envelope.release_within(DAMP_TIME);
         self.envelope.release();
     }
@@ -181,7 +245,9 @@ impl InstrumentVoice for SynthVoice {
     fn prepare(&mut self, rate: SampleRate) {
         self.rate = rate;
         self.state = SvfState::default();
-        self.envelope = Envelope::new(self.controls.design(rate));
+        self.take_cells();
+        self.damped = false;
+        self.envelope = Envelope::new(self.read.design(rate));
     }
 
     fn render<F: Float>(&mut self, bend: Semitones, out: &mut [F]) {
@@ -191,6 +257,12 @@ impl InstrumentVoice for SynthVoice {
             let hz = 440.0 * ((pitch - 69.0) / 12.0).exp2();
             OscillatorStep::<f64>::new(Hz::new(hz), rate)
         };
+        if !self.envelope.is_idle() {
+            self.follow_cells();
+        }
+        let filtering = self.cutoff.is_moving() || self.resonance.is_moving();
+        let cutoff = self.cutoff.block(Samples::new(out.len()));
+        let resonance = self.resonance.block(Samples::new(out.len()));
         let gliding = self.glide.is_moving();
         let glide = self.glide.block(Samples::new(out.len()));
         let steady = step(pitch);
@@ -204,6 +276,10 @@ impl InstrumentVoice for SynthVoice {
             } else {
                 steady
             };
+            if filtering {
+                let (hz, q) = (cutoff.value_at(frame), resonance.value_at(frame));
+                self.filter = design_filter(Hz::new(hz), Q::clamped(q), rate);
+            }
             let raw = self.oscillator.tick(at);
             let filtered = self.filter.tick(&mut self.state, raw);
             let level = self.envelope.level().get() * self.gain;
