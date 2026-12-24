@@ -14,21 +14,15 @@ use tutti_units::{Amplitude, SampleRate, Samples, Semitones};
 use tutti_universal_sysex::universal::{self, Reader, Received};
 use tutti_universal_sysex::{Addressed, Universal};
 use tutti_voice_allocation::{
-    DeviceId, Glide, Instant, Layout, Mode, NoteControl, Patch, VoiceAllocator, VoiceCommand,
-    VoiceConfig, VoiceId, VoiceSpec,
+    DeviceId, Glide, Instant, Layout, Mode, NoteControl, Patch, Strike, VoiceAllocator,
+    VoiceCommand, VoiceConfig, VoiceId, VoiceSpec,
 };
 
 /// Every note is one voice.
 struct OneVoice;
 
 impl Patch for OneVoice {
-    fn voices(
-        &self,
-        _channel: MidiChannel,
-        _key: NoteNumber,
-        _velocity: Velocity,
-        spec: &mut dyn FnMut(VoiceSpec),
-    ) {
+    fn voices(&self, _: Strike, spec: &mut dyn FnMut(VoiceSpec)) {
         spec(VoiceSpec {
             group: None,
             scope: 0,

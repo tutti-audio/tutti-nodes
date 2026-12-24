@@ -16,7 +16,13 @@
 //! - [`VoiceAllocator`]: the note logic. Read it top to bottom; it is one file.
 //! - [`VoiceConfig`]: the declared differences ([`Mode`], [`Retrigger`], [`Steal`],
 //!   the polyphony).
-//! - [`Patch`]: what a note becomes.
+//! - [`Patch`]: what a note becomes, told its [`Strike`]: key, velocity, program, bank and
+//!   role.
+//! - The General MIDI 2 readings an instrument applies itself:
+//!   [`VoiceAllocator::program`], [`reverb`](VoiceAllocator::reverb),
+//!   [`chorus`](VoiceAllocator::chorus),
+//!   [`controller_destinations`](VoiceAllocator::controller_destinations),
+//!   [`key_controls`](VoiceAllocator::key_controls) and [`key_pan`](VoiceAllocator::key_pan).
 //! - [`ControllerState`]: what a channel has been told apart from its notes (the
 //!   continuous controllers at the resolution their messages carried, pressure,
 //!   the wheel and tuning, the Modulation Depth Range), one for each channel, read
@@ -59,17 +65,22 @@ pub use note_id::NoteId;
 pub use phase::Phase;
 pub use table::{NoteStart, NoteVoice, VoiceTable};
 pub use tutti_general_midi::channel::Role;
+pub use tutti_general_midi::controller_destination_setting::{ControlChange, Ranges, Routing};
+pub use tutti_general_midi::key_based_instrument_control::Controls;
 pub use tutti_general_midi::mpe::Scope;
+pub use tutti_general_midi::receiver::Program;
+pub use tutti_general_midi::{chorus, reverb};
 pub use tutti_midi1::Instant;
 pub use tutti_midi1::holds::{Holds, Release};
 pub use tutti_mpe::{Layout, Zones};
 pub use tutti_ump::controller_state::ControllerState;
+pub use tutti_ump::midi2::Bank;
 pub use tutti_ump::per_note::NoteControl;
 pub use tutti_universal_sysex::DeviceId;
 pub use tutti_universal_sysex::device_control::master::Master;
 pub use tutti_universal_sysex::tuning::{Capacity, Count, NoSuchTuning};
 pub use voicing::{
-    Glide, Mode, Order, Patch, Response, Retrigger, Steal, VoiceAllocator, VoiceCommand,
+    Glide, Mode, Order, Patch, Response, Retrigger, Steal, Strike, VoiceAllocator, VoiceCommand,
     VoiceConfig, VoiceId, VoiceSpec,
 };
 

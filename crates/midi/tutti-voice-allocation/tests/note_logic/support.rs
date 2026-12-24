@@ -9,7 +9,7 @@ use tutti_units::Amplitude;
 use tutti_universal_sysex::{
     Addressed, DeviceId, Recipient, Universal, device_control, gm, universal,
 };
-use tutti_voice_allocation::{Patch, VoiceAllocator, VoiceCommand, VoiceSpec};
+use tutti_voice_allocation::{Patch, Strike, VoiceAllocator, VoiceCommand, VoiceSpec};
 
 /// The device's own Device ID, as a recipient.
 pub(crate) const OWN: Recipient = Recipient::Device(DeviceId::DEFAULT);
@@ -58,7 +58,7 @@ pub(crate) fn general_midi(mode: gm::Mode) -> Universal {
 
 pub(crate) struct One;
 impl Patch for One {
-    fn voices(&self, _: MidiChannel, _: NoteNumber, _: Velocity, spec: &mut dyn FnMut(VoiceSpec)) {
+    fn voices(&self, _: Strike, spec: &mut dyn FnMut(VoiceSpec)) {
         spec(VoiceSpec {
             group: None,
             scope: 0,

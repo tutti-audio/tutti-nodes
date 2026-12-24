@@ -11,14 +11,14 @@ use crate::support::{
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::control_change::ControllerNumber;
 use tutti_midi1::{MidiChannel, U7, U14};
-use tutti_ump::midi2::{ChannelVoice, ControlValue, Velocity};
+use tutti_ump::midi2::{ChannelVoice, ControlValue};
 use tutti_units::{Amplitude, Semitones};
 use tutti_universal_sysex::tuning::{
     FrequencyData, KeyChange, KeyChanges, NonRealTime, RealTime, SingleNoteTuningChangeBank,
 };
 use tutti_universal_sysex::{Addressed, Recipient, Universal, general_information, gm, universal};
 use tutti_voice_allocation::{
-    DeviceId, Patch, Role, VoiceAllocator, VoiceCommand, VoiceConfig, VoiceSpec,
+    DeviceId, Patch, Role, Strike, VoiceAllocator, VoiceCommand, VoiceConfig, VoiceSpec,
 };
 
 fn control_change(n: u8, value7: u32) -> ChannelVoice {
@@ -81,7 +81,7 @@ fn reset_returns_the_own_and_all_call_master_levels_to_their_defaults() {
 /// Two layers a strike.
 struct Layered;
 impl Patch for Layered {
-    fn voices(&self, _: MidiChannel, _: NoteNumber, _: Velocity, spec: &mut dyn FnMut(VoiceSpec)) {
+    fn voices(&self, _: Strike, spec: &mut dyn FnMut(VoiceSpec)) {
         for tag in 0..2 {
             spec(VoiceSpec {
                 group: None,

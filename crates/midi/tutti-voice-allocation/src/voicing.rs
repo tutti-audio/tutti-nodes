@@ -99,9 +99,11 @@ use alloc::vec::Vec;
 use core::num::{NonZeroU16, NonZeroUsize};
 
 use tutti_general_midi::channel::Role;
+use tutti_general_midi::controller_destination_setting::Routing;
+use tutti_general_midi::key_based_instrument_control::Controls;
 use tutti_general_midi::mpe::{Event, Receiver, Scope};
-use tutti_general_midi::receiver::{Config, Event as Plain, InitializedMode};
-use tutti_general_midi::{INITIAL_VALUES, portamento_time};
+use tutti_general_midi::receiver::{Config, Event as Plain, InitializedMode, Program};
+use tutti_general_midi::{INITIAL_VALUES, chorus, portamento_time, reverb};
 use tutti_midi_set::Set;
 use tutti_midi1::active_sensing::Monitor;
 use tutti_midi1::channel_voice;
@@ -487,17 +489,30 @@ pub struct Glide {
     pub time: Seconds,
 }
 
+/// What a patch is told of a note when it chooses the voices it starts.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Strike {
+    /// The note's channel.
+    pub channel: MidiChannel,
+    /// Its key.
+    pub key: NoteNumber,
+    /// Its velocity, at least 1.
+    pub velocity: Velocity,
+    /// The bank and program the channel plays (General MIDI 2 sections 3.2 and 3.3.1): on a
+    /// Rhythm Channel the program is a Drum Set ([`VoiceAllocator::program`]).
+    pub program: Program,
+    /// Whether the channel is a Melody or a Rhythm Channel (General MIDI 2 section 2.4).
+    pub role: Role,
+}
+
 /// A patch says which voices a note starts.
 pub trait Patch {
-    /// Calls `spec` once for each voice a strike of `key` at `velocity` on
-    /// `channel` starts. A patch that starts one voice calls it once.
-    fn voices(
-        &self,
-        channel: MidiChannel,
-        key: NoteNumber,
-        velocity: Velocity,
-        spec: &mut dyn FnMut(VoiceSpec),
-    );
+    /// Calls `spec` once for each voice `strike` starts. A patch that starts one voice calls it
+    /// once.
+    ///
+    /// A mono or legato channel asks again when it returns to a key that is down, with the
+    /// program the channel plays then.
+    fn voices(&self, strike: Strike, spec: &mut dyn FnMut(VoiceSpec));
 }
 
 /// What the instrument must do, in order.
@@ -1035,6 +1050,55 @@ impl<L: Layout> VoiceAllocator<L> {
         self.receiver.general_midi().role(channel)
     }
 
+    /// The bank and program `channel` plays (General MIDI 2 sections 3.2 and 3.3.1): program 0
+    /// of the channel's role's bank until a Program Change, which a Bank Select (CC 0, CC 32)
+    /// reaches with it. A Program Change releases no sounding note.
+    #[must_use]
+    pub fn program(&self, channel: MidiChannel) -> Program {
+        self.receiver.general_midi().program(channel)
+    }
+
+    /// The Reverb's type and time, as Global Parameter Control set them (General MIDI 2
+    /// section 4.4). The instrument applies them to its own effect.
+    #[must_use]
+    pub fn reverb(&self) -> reverb::Parameters {
+        self.receiver.general_midi().reverb()
+    }
+
+    /// The Chorus's parameters, as Global Parameter Control set them (General MIDI 2 section
+    /// 4.5). The instrument applies them to its own effect.
+    #[must_use]
+    pub fn chorus(&self) -> chorus::Parameters {
+        self.receiver.general_midi().chorus()
+    }
+
+    /// What Controller Destination Setting routes the Channel Pressure and one Control Change of
+    /// `channel` to, with where that controller is (General MIDI 2 section 4.6): nothing on a
+    /// Rhythm Channel that ignores it. The pitch it adds is already in
+    /// [`channel_pitch`](Self::channel_pitch); the filter, amplitude and LFO ranges are the
+    /// instrument's to apply.
+    #[must_use]
+    pub fn controller_destinations(&self, channel: MidiChannel) -> Routing {
+        self.receiver
+            .general_midi()
+            .controller_destinations(channel)
+    }
+
+    /// What Key-Based Instrument Control set of `key` of `channel` (General MIDI 2 section
+    /// 4.8): [`Controls::PRESET`] where nothing was set, and on a Melody Channel that ignores it.
+    #[must_use]
+    pub fn key_controls(&self, channel: MidiChannel, key: NoteNumber) -> Controls {
+        self.receiver.general_midi().key_controls(channel, key)
+    }
+
+    /// The Pan of `key` of the Rhythm Channel `channel`: what a Key-Based Instrument Control
+    /// gave it, else its Drum Set's preset. `None` on a Melody Channel, and for a key that
+    /// sounds nothing and was given none (General MIDI 2 sections 3.3.5 and 4.8).
+    #[must_use]
+    pub fn key_pan(&self, channel: MidiChannel, key: NoteNumber) -> Option<U7> {
+        self.receiver.general_midi().key_pan(channel, key)
+    }
+
     /// Whether `channel` is a Rhythm Channel that does not respond to `message`
     /// ([`VoiceConfig::recommended_ignores`]). [`receive`](Self::receive) drops these
     /// itself; an instrument that applies a message the core keeps nothing of,
@@ -1401,6 +1465,7 @@ impl<L: Layout> VoiceAllocator<L> {
 
     /// The voices `patch` makes of a strike.
     fn specs<P: Patch + ?Sized>(
+        &self,
         patch: &P,
         channel: MidiChannel,
         key: NoteNumber,
@@ -1412,7 +1477,14 @@ impl<L: Layout> VoiceAllocator<L> {
             tag: 0,
         }; MAX_SPECS];
         let mut count = 0;
-        patch.voices(channel, key, velocity, &mut |s| {
+        let strike = Strike {
+            channel,
+            key,
+            velocity,
+            program: self.program(channel),
+            role: self.role(channel),
+        };
+        patch.voices(strike, &mut |s| {
             if count < MAX_SPECS {
                 specs[count] = s;
                 count += 1;
@@ -1495,7 +1567,7 @@ impl<L: Layout> VoiceAllocator<L> {
         if self.rules.retrigger == Retrigger::Replace {
             self.replace(channel, key);
         }
-        let (specs, count) = Self::specs(patch, channel, key, velocity);
+        let (specs, count) = self.specs(patch, channel, key, velocity);
         for &spec in &specs[..count] {
             self.start_poly(channel, key, velocity, spec, levels, glide_from);
         }
@@ -1698,7 +1770,7 @@ impl<L: Layout> VoiceAllocator<L> {
             moving_from,
             source,
         } = takeover;
-        let (specs, count) = Self::specs(patch, channel, key, velocity);
+        let (specs, count) = self.specs(patch, channel, key, velocity);
         let strike = self.strike;
         for &spec in &specs[..count] {
             self.damp_exclusive(spec, Some((channel, spec.tag)));
@@ -1963,13 +2035,7 @@ mod tests {
     /// One voice per note, no group.
     struct One;
     impl Patch for One {
-        fn voices(
-            &self,
-            _: MidiChannel,
-            _: NoteNumber,
-            _: Velocity,
-            spec: &mut dyn FnMut(VoiceSpec),
-        ) {
+        fn voices(&self, _: Strike, spec: &mut dyn FnMut(VoiceSpec)) {
             spec(VoiceSpec {
                 group: None,
                 scope: 0,
@@ -1985,13 +2051,7 @@ mod tests {
         scope: u32,
     }
     impl Patch for Pair {
-        fn voices(
-            &self,
-            _: MidiChannel,
-            _: NoteNumber,
-            _: Velocity,
-            spec: &mut dyn FnMut(VoiceSpec),
-        ) {
+        fn voices(&self, _: Strike, spec: &mut dyn FnMut(VoiceSpec)) {
             for tag in 0..2 {
                 spec(VoiceSpec {
                     group: NonZeroU16::new(self.group),
@@ -2007,13 +2067,7 @@ mod tests {
         scope: u32,
     }
     impl Patch for Grouped {
-        fn voices(
-            &self,
-            _: MidiChannel,
-            _: NoteNumber,
-            _: Velocity,
-            spec: &mut dyn FnMut(VoiceSpec),
-        ) {
+        fn voices(&self, _: Strike, spec: &mut dyn FnMut(VoiceSpec)) {
             spec(VoiceSpec {
                 group: NonZeroU16::new(7),
                 scope: self.scope,
@@ -2234,13 +2288,7 @@ mod tests {
     /// A patch that starts `.0` voices for every note.
     struct Layers(u32);
     impl Patch for Layers {
-        fn voices(
-            &self,
-            _: MidiChannel,
-            _: NoteNumber,
-            _: Velocity,
-            spec: &mut dyn FnMut(VoiceSpec),
-        ) {
+        fn voices(&self, _: Strike, spec: &mut dyn FnMut(VoiceSpec)) {
             for tag in 0..self.0 {
                 spec(VoiceSpec {
                     group: None,
@@ -2539,13 +2587,8 @@ mod tests {
     fn mono_layers_follow_the_key() {
         struct Lower;
         impl Patch for Lower {
-            fn voices(
-                &self,
-                _: MidiChannel,
-                key: NoteNumber,
-                _: Velocity,
-                spec: &mut dyn FnMut(VoiceSpec),
-            ) {
+            fn voices(&self, strike: Strike, spec: &mut dyn FnMut(VoiceSpec)) {
+                let key = strike.key;
                 spec(VoiceSpec {
                     group: None,
                     scope: 0,
@@ -2585,13 +2628,8 @@ mod tests {
     fn a_layer_is_taken_over_by_its_tag() {
         struct Upper;
         impl Patch for Upper {
-            fn voices(
-                &self,
-                _: MidiChannel,
-                key: NoteNumber,
-                _: Velocity,
-                spec: &mut dyn FnMut(VoiceSpec),
-            ) {
+            fn voices(&self, strike: Strike, spec: &mut dyn FnMut(VoiceSpec)) {
+                let key = strike.key;
                 if key.get() < 61 {
                     spec(VoiceSpec {
                         group: None,
@@ -3117,13 +3155,8 @@ mod tests {
     /// One voice per note, in an exclusive group by the key's parity.
     struct Parity;
     impl Patch for Parity {
-        fn voices(
-            &self,
-            _: MidiChannel,
-            key: NoteNumber,
-            _: Velocity,
-            spec: &mut dyn FnMut(VoiceSpec),
-        ) {
+        fn voices(&self, strike: Strike, spec: &mut dyn FnMut(VoiceSpec)) {
+            let key = strike.key;
             spec(VoiceSpec {
                 group: NonZeroU16::new(u16::from(key.get() % 2) + 1),
                 scope: 0,
@@ -3497,13 +3530,8 @@ mod tests {
     /// Two layers on the keys below 62, one above.
     struct Split;
     impl Patch for Split {
-        fn voices(
-            &self,
-            _: MidiChannel,
-            key: NoteNumber,
-            _: Velocity,
-            spec: &mut dyn FnMut(VoiceSpec),
-        ) {
+        fn voices(&self, strike: Strike, spec: &mut dyn FnMut(VoiceSpec)) {
+            let key = strike.key;
             for tag in 0..if key.get() < 62 { 2 } else { 1 } {
                 spec(VoiceSpec {
                     group: None,
@@ -3579,13 +3607,8 @@ mod tests {
     /// bass drum and snare that only this patch names one.
     struct Kit;
     impl Patch for Kit {
-        fn voices(
-            &self,
-            _: MidiChannel,
-            key: NoteNumber,
-            _: Velocity,
-            spec: &mut dyn FnMut(VoiceSpec),
-        ) {
+        fn voices(&self, strike: Strike, spec: &mut dyn FnMut(VoiceSpec)) {
+            let key = strike.key;
             let group = if matches!(key.get(), 42 | 46) { 1 } else { 2 };
             spec(VoiceSpec {
                 group: NonZeroU16::new(group),

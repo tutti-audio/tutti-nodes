@@ -18,7 +18,7 @@ use tutti_ump::midi2::{
 use tutti_units::{Amplitude, Semitones};
 use tutti_universal_sysex::universal::{Reader, Received};
 use tutti_voice_allocation::{
-    Instant, NoteControl, Patch, Scope, VoiceAllocator, VoiceCommand, VoiceConfig, VoiceId,
+    Instant, NoteControl, Patch, Scope, Strike, VoiceAllocator, VoiceCommand, VoiceConfig, VoiceId,
     VoiceSpec, Zones,
 };
 
@@ -67,7 +67,7 @@ fn zones(members: u8) -> Zones {
 /// One voice in one exclusive group.
 struct Exclusive;
 impl Patch for Exclusive {
-    fn voices(&self, _: MidiChannel, _: NoteNumber, _: Velocity, spec: &mut dyn FnMut(VoiceSpec)) {
+    fn voices(&self, _: Strike, spec: &mut dyn FnMut(VoiceSpec)) {
         spec(VoiceSpec {
             group: NonZeroU16::new(1),
             scope: 0,

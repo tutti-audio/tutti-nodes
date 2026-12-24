@@ -23,8 +23,8 @@ use tutti_universal_sysex::tuning::{
 };
 use tutti_universal_sysex::{Addressed, Universal, device_control, gm, universal};
 use tutti_voice_allocation::{
-    Capacity, Count, Mode, Order, Patch, Steal, VoiceAllocator, VoiceCommand, VoiceConfig, VoiceId,
-    VoiceSpec,
+    Capacity, Count, Mode, Order, Patch, Steal, Strike, VoiceAllocator, VoiceCommand, VoiceConfig,
+    VoiceId, VoiceSpec,
 };
 
 use super::support::{ALL, OWN};
@@ -32,7 +32,7 @@ use super::support::{ALL, OWN};
 /// Two layers, one exclusive class.
 struct Grouped;
 impl Patch for Grouped {
-    fn voices(&self, _: MidiChannel, _: NoteNumber, _: Velocity, spec: &mut dyn FnMut(VoiceSpec)) {
+    fn voices(&self, _: Strike, spec: &mut dyn FnMut(VoiceSpec)) {
         for tag in 0..2 {
             spec(VoiceSpec {
                 group: NonZeroU16::new(7),
