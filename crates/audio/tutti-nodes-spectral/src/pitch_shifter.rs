@@ -55,9 +55,11 @@ pub struct PitchShifterControls {
 ///
 /// The latency is the dsp shifter's: the window and its lead. After the last nonzero input the
 /// output ends within the latency plus the dsp's tail for the shift (the longest of the shifts in
-/// force since that sample). The node then writes zeros and reports idle. The next nonzero input
-/// starts the stream again from silence at its frame, so the output is the same bits whatever the
-/// renderer's blocks and whether or not it skipped.
+/// force since that sample). The node then writes zeros and reports idle. The stream starts at the
+/// first sound, and from a rest after it the dsp's stream
+/// is moved on without its transforms (`PitchShifter::advance`), over the frames the node is called
+/// for and those it is skipped for, so what follows is what running the silence gives, the same bits
+/// whatever the renderer's blocks and whether or not it skipped.
 ///
 /// # Example
 ///
@@ -182,6 +184,8 @@ impl<F: Float + FftFloat> Node<F> for PitchShifter<F> {
             last_sound: 0,
             resting: true,
             started: false,
+            next: 0,
+            fresh: true,
             signal,
             semitones,
             mix,
@@ -210,6 +214,10 @@ struct PitchShifterProcessor<F: Float + FftFloat> {
     /// Whether the output has ended since the last nonzero input, so the stream is not run.
     resting: bool,
     started: bool,
+    /// The frame after the last call's block.
+    next: u64,
+    /// Whether no sound has reached the stream, which then starts at its first.
+    fresh: bool,
     signal: AudioInput,
     semitones: Control<Semitones>,
     mix: Control<Mix>,
@@ -232,10 +240,10 @@ impl<F: Float + FftFloat> PitchShifterProcessor<F> {
     }
 
     /// Starts the stream again from silence, as a new one. The dry lines hold only zeros by then.
-    fn restart(&mut self) {
-        self.shifter.reset();
-        self.resting = false;
-        self.longest_tail = self.tail;
+    /// Moves a resting stream on by `frames` frames of silence.
+    fn pass(&mut self, frames: u64) {
+        self.shifter
+            .advance(Samples::new(usize::try_from(frames).unwrap_or(usize::MAX)));
     }
 
     /// Runs the frames `run` of the block and writes their blend; `cell` is the grid stretch they
@@ -291,7 +299,12 @@ impl<F: Float + FftFloat> Processor<F> for PitchShifterProcessor<F> {
         if !self.started && first.get() > 0 {
             self.aim(self.semitones.value());
         }
+        // The frames the node was skipped for, which only a resting one is.
+        if self.started && self.resting {
+            self.pass(first.get().saturating_sub(self.next));
+        }
         self.started = true;
+        self.next = first.get() + frames.get() as u64;
         let quiet;
         {
             let (inputs, mut outputs) = io.audio();
@@ -325,16 +338,26 @@ impl<F: Float + FftFloat> Processor<F> for PitchShifterProcessor<F> {
                     let frame = first.get() + i as u64;
                     if (0..self.dry.len()).any(|c| input.plane(c)[i] != F::ZERO) {
                         if self.resting {
-                            self.restart();
+                            if core::mem::replace(&mut self.fresh, false) {
+                                self.shifter.reset();
+                            } else {
+                                self.pass((i - from) as u64);
+                            }
+                            self.resting = false;
+                            self.longest_tail = self.tail;
                             from = i;
                         }
+                        self.fresh = false;
                         self.last_sound = frame;
                     } else if !self.resting && frame - self.last_sound > self.ring() {
                         self.play(&input, &mut output, from..i, start, &mix, &offsets);
                         self.resting = true;
+                        from = i;
                     }
                 }
-                if !self.resting {
+                if self.resting {
+                    self.pass((cell.range.end - from) as u64);
+                } else {
                     self.play(
                         &input,
                         &mut output,

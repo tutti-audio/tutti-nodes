@@ -18,6 +18,8 @@ use tutti_nodes_contract::{
 use tutti_nodes_reverb::{
     Fdn, FdnControls, Freeverb, FreeverbControls, Plate, PlateControls, Spring, SpringControls,
 };
+#[cfg(feature = "fft")]
+use tutti_nodes_reverb::{PitchShift, Shimmer, ShimmerControls};
 use tutti_param::{Param, ParamValue};
 use tutti_units::{Db, Hz, Mix, SampleRate, Seconds, StereoWidth};
 
@@ -270,6 +272,48 @@ fn every_cell_of_the_spring_wakes_it() {
             cell_write("tone", tone, Hz::new(500.0)),
             cell_write("dispersion", dispersion, mix(0.3)),
             cell_write("pre_delay", pre_delay, Seconds::new(0.005)),
+            cell_write("wet", wet, Db::new(-12.0)),
+        ];
+        (node, writes)
+    });
+}
+
+#[cfg(feature = "fft")]
+#[test]
+fn every_cell_of_the_shimmer_wakes_it() {
+    cells(fdn_rate(), 11, 1, || {
+        let interval = PitchShift::new(1_200.0).unwrap();
+        let (node, controls) =
+            Shimmer::<f32>::new(ChannelMap::MONO, 8, MaxDecay::DEFAULT, interval);
+        for cell in [&controls.low, &controls.mid, &controls.high] {
+            cell.store(Seconds::new(0.05));
+        }
+        let ShimmerControls {
+            low,
+            mid,
+            high,
+            size,
+            diffusion,
+            depth,
+            rate,
+            amount,
+            frozen,
+            pre_delay,
+            width,
+            wet,
+        } = controls;
+        let writes = vec![
+            cell_write("low", low, Seconds::new(0.04)),
+            cell_write("mid", mid, Seconds::new(0.03)),
+            cell_write("high", high, Seconds::new(0.02)),
+            cell_write("size", size, mix(0.3)),
+            cell_write("diffusion", diffusion, mix(0.3)),
+            cell_write("depth", depth, mix(0.5)),
+            cell_write("rate", rate, Hz::new(3.0)),
+            cell_write("amount", amount, mix(0.9)),
+            freeze_write(frozen),
+            cell_write("pre_delay", pre_delay, Seconds::new(0.005)),
+            cell_write("width", width, StereoWidth::MONO),
             cell_write("wet", wet, Db::new(-12.0)),
         ];
         (node, writes)

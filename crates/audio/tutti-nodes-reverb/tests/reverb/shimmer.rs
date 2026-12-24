@@ -1,6 +1,6 @@
 //! The shimmer: the dsp's reverb as a node, an octave up as energy at twice the frequency, the
 //! latency and the ring-out as the dsp states them, the amount's control input, the checks every
-//! node passes and no idle report.
+//! node passes and the idle report at the dsp's exact rest.
 
 use crate::support::{BLOCK, freeze, played};
 use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, MaxBlock, Planes, PlanesMut};
@@ -176,18 +176,44 @@ fn the_sound_has_rung_out_at_the_dsps_tail() {
     }
 }
 
-#[test]
-fn a_shimmer_never_reports_idle_however_long_the_silence() {
-    let make = || Instance::new(shimmer::<f32>(ChannelMap::MONO, 0.1, 0.5).0);
-    let mut script = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); 3];
+/// Three blocks of noise, `silent` of silence and noise again.
+fn burst(silent: usize) -> Vec<Step> {
+    let noise = Step::new(BLOCK, Source::Noise(0.5), Source::Silence);
+    let mut script = vec![noise; 3];
     script.extend(vec![
         Step::new(BLOCK, Source::Silence, Source::Silence);
-        2_000
+        silent
     ]);
-    let summary = idle_is_honest(make, SHAPE, RenderConfig::default(), &script);
-    assert_eq!(summary.skipped, 0);
-    let rendered = render_honouring_idle(make(), SHAPE, RenderConfig::default(), &script);
-    assert_eq!(rendered.reported, 0);
+    // A silent block that is not a whole number of the shifter's hops.
+    script.push(Step::new(37, Source::Silence, Source::Silence));
+    script.extend(vec![noise; 120]);
+    script
+}
+
+/// The shortest decay comes to exact rest inside the silence: the node is skipped from there, and
+/// what comes after it has the bits of a node called all along, the phases of the modulation, the
+/// chunks and the shifter's frames moved on.
+#[test]
+fn a_shimmer_reports_idle_at_rest_and_plays_on_bit_for_bit() {
+    let make = || {
+        let (node, controls) = shimmer::<f32>(ChannelMap::MONO, 0.05, 0.5);
+        controls.depth.store(Mix::new(0.8).unwrap());
+        Instance::new(node)
+    };
+    let summary = idle_is_honest(make, SHAPE, RenderConfig::default(), &burst(2_001));
+    assert!(summary.skipped > 500, "{summary:?}");
+}
+
+/// A decay of 5 s is far from exact rest after 2 000 blocks of silence.
+#[test]
+fn a_shimmer_that_still_rings_is_not_skipped() {
+    let rendered = render_honouring_idle(
+        Instance::new(shimmer::<f32>(ChannelMap::MONO, 5.0, 0.5).0),
+        SHAPE,
+        RenderConfig::default(),
+        &burst(2_001),
+    );
+    assert_eq!((rendered.reported, rendered.skipped), (0, 0));
 }
 
 #[test]

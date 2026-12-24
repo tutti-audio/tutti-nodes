@@ -577,8 +577,8 @@ is, with no `tutti-midi-nodes-` prefix, since it has no node.
 
 - **The shimmer shares the network's controls and the reverbs' stage.** It is the dsp's `Shimmer` behind the same pre-delay,
   width and wet level as the other reverbs, and `Fdn` and `Shimmer` declare the network's controls through one type.
-- **It never reports idle.** The dsp bounds its ring-out, but a skipped shimmer could not be moved on, so honouring a report
-  would change its bits.
+- **It reports idle at the dsp's exact rest, not after its tail.** A shimmer under a floor still rings, so only
+  `is_at_rest` reports, and `advance` moves a skipped one on.
 
 ## 2026-12-24: the MIDI effects that play in time
 

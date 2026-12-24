@@ -1548,11 +1548,12 @@ themselves after such a block.
 <a id="n99"></a>**N99.** A shimmer node shall be the dsp's `Shimmer`, with the network's controls, a pre-delay, a width and a wet level as N64
 composes them, and the amount of the feedback that goes through the shifter as a control of the dsp's range, 0 to 1. The interval and the
 shifter's window are construction values, because the dsp's gain bound and loop delay follow from them. It declares the dsp's latency, and
-its sound has rung out by the dsp's `tail`. It shall never report idle: the dsp cannot move a shimmer on over frames it was not given and
-states no rest of the whole loop, so a skipped call could not give the bits of a call on silence (N8).
+its sound has rung out by the dsp's `tail`. It shall report idle only once the dsp's `is_at_rest` answers for the whole loop and the
+pre-delay is at rest, and shall move the dsp on by `advance` over the frames it was skipped for (N8).
 
 *Test* (`tutti-nodes-reverb`): `the_node_plays_the_dsps_shimmer_bit_for_bit`; `an_octave_up_puts_energy_at_twice_the_frequency`;
-`the_latency_is_the_dsps`; `the_sound_has_rung_out_at_the_dsps_tail`; `a_shimmer_never_reports_idle_however_long_the_silence`;
+`the_latency_is_the_dsps`; `the_sound_has_rung_out_at_the_dsps_tail`; `a_shimmer_reports_idle_at_rest_and_plays_on_bit_for_bit`; `a_shimmer_that_still_rings_is_not_skipped`;
+`every_cell_of_the_shimmer_wakes_it`;
 `an_amount_input_adds_to_the_cell`; `a_freeze_of_a_shimmer_is_taken_at_the_next_grid_point_and_holds_the_sound`;
 `the_ports_are_the_signal_then_the_eleven_control_inputs_then_the_output`.
 
@@ -1919,12 +1920,13 @@ The shift is taken on the grid (N15), and the mix ramps over it.
 `a_mix_written_while_sound_plays_reaches_its_value_in_one_grid_step`.
 
 <a id="n90"></a>**N90.** `PitchShifter` shall end its output at the latency and the dsp's tail after the last nonzero input, the longest tail of
-the shifts in force since that frame, and then report idle. The next nonzero input shall start the stream as a new one, so that the
-output does not depend on the block cut or on whether the node was skipped.
+the shifts in force since that frame, and then report idle. The stream shall start at the first nonzero input, and from a rest
+after it shall be moved on by the dsp's `advance` over the frames the node is called or skipped for, so that the output is what
+running the silence gives and does not depend on the block cut or on whether the node was skipped.
 
 *Test* (`tutti-nodes-spectral`): `the_node_reports_after_the_latency_and_the_dsps_tail`;
 `the_output_ends_within_the_latency_and_the_tail`; `a_shift_raised_during_the_ring_out_does_not_cut_it_short`;
-`a_stream_that_rested_starts_again_as_a_new_one_whatever_the_blocks_are`; `honouring_the_idle_reports_gives_the_same_bits`.
+`a_stream_that_rested_plays_on_as_the_dsps_shifter_run_through_the_silence`; `honouring_the_idle_reports_gives_the_same_bits`.
 
 <a id="n95"></a>**N95.** `Denoiser` shall scale each bin of each frame by the gain its `GainRule` gives against the noise, as the
 dsp's denoiser does, with one gain for every channel. The noise is a profile the app publishes, taken at the next analysis
@@ -1953,16 +1955,17 @@ dsp's tail after the last nonzero sample of any of its inputs, and then report i
 `a_vocoder_that_rested_starts_again_as_a_new_one_whatever_the_blocks_are`.
 
 <a id="n97"></a>**N97.** `Hpss` shall write the harmonic part of its input to its first output and the percussive part to its second, both
-from one dsp separation of the two parts, with the declared latency the dsp's: the window and the lookahead of the median
-along time. The window of the median along time is fixed at construction, since it sets the latency. The mask rule's kind
-(`MaskKind`) and the window of the median along frequency (`KernelLength`) shall be settings, and the margin of a binary
-mask (`Margin`) and the power of a soft one (`Power`) controls, each the dsp's type. They are read on the
-grid (N15) and apply from the next analysis frame.
+from one dsp separation of the two parts, with the declared latency the dsp's: the window and the lookahead of the longest
+median along time. That longest window is fixed at construction, since it sets the latency. The mask rule's kind (`MaskKind`)
+and the windows of the two medians (`KernelLength`; along time, up to that longest) shall be settings, and the margin of a
+binary mask (`Margin`) and the power of a soft one (`Power`) controls, each the dsp's type. They are read on the grid (N15)
+and apply from the next analysis frame.
 
 *Test* (`tutti-nodes-spectral`): `a_sine_comes_out_harmonic_and_a_click_train_percussive`;
 `each_output_is_the_dsps_part_to_the_bit_through_its_ring_out`;
 `each_control_of_a_separation_moves_a_running_stream_as_the_dsps_setter_does`;
 `each_control_input_of_a_separation_adds_to_its_cell_on_the_grid`; `every_cell_of_the_separation_wakes_it`;
+`the_window_along_time_moves_under_the_longest_ones_latency`;
 `a_separation_skipped_after_its_control_input_ends_takes_its_cells`;
 `the_separation_passes_the_checks_at_both_widths`; (`tutti-nodes-contract`, the separation's entry of the table, N111):
 `spectral`.

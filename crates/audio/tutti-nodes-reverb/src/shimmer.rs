@@ -94,11 +94,10 @@ pub struct ShimmerControls {
 /// # Latency and idle
 ///
 /// The latency is the dsp's, none: the delay of the shifter is in the loop. After the input stops
-/// the sound rings for the dsp's `Shimmer::tail`, but the node **never reports idle**. The dsp
-/// cannot move a shimmer on over frames it was not given (the phases of its modulation, its chunks
-/// and its shifter's frames go on with every frame), and states no exact rest of the lines, the
-/// delayed feedback and the shifter together, so a skipped call could not give the bits of a call
-/// on silence.
+/// the sound rings for the dsp's `Shimmer::tail`. The node reports idle once the dsp says the lines,
+/// the delayed feedback and the shifter are at exact rest (`Shimmer::is_at_rest`) and the pre-delay
+/// is too, which a lossless or frozen loop never is. It moves the dsp on over the skipped frames
+/// (`Shimmer::advance`), so what comes after is what a node called all along gives.
 ///
 /// A node first called past frame 0 of the graph's outputs starts its phases there.
 ///
@@ -266,19 +265,19 @@ impl<F: Float + FftFloat> Engine<F> for ShimmerEngine<F> {
         self.shimmer.process(block)
     }
 
-    // The dsp's tail bounds the sound, but a shimmer that was skipped could not be moved on, so
-    // the node is given no figure it could report by.
+    // The dsp's tail bounds the sound at a floor, and a shimmer under it still rings: the node
+    // reports by the exact rest alone.
     fn tail(&self) -> Tail {
         Tail::Unknown
     }
 
-    // The dsp states no rest of the lines, the delayed feedback and the shifter together.
     fn is_at_rest(&self) -> bool {
-        false
+        self.shimmer.is_at_rest()
     }
 
-    // Never skipped, since it never reports.
-    fn advance(&mut self, _frames: Samples) {}
+    fn advance(&mut self, frames: Samples) {
+        self.shimmer.advance(frames);
+    }
 
     fn reset(&mut self) {
         self.shimmer.reset();

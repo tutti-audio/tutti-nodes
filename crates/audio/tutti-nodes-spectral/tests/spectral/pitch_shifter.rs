@@ -1,7 +1,7 @@
 //! The pitch shifter over a window of 1024 frames and a hop of 256, whose latency is 1050 frames:
 //! the window and the dsp's lead of 26.
 
-use tutti_buffers::{ChannelCount, ChannelMap, Float, MaxBlock};
+use tutti_buffers::{ChannelCount, ChannelMap, Float, MaxBlock, Planes, PlanesMut};
 use tutti_dsp_stft as dsp;
 use tutti_graph_node::testing::prepare_alone;
 use tutti_graph_node::{RenderConfig, RenderMode};
@@ -240,20 +240,29 @@ fn stretch(frames: usize, block: usize, signal: Source) -> Vec<Step> {
 }
 
 #[test]
-fn a_stream_that_rested_starts_again_as_a_new_one_whatever_the_blocks_are() {
+fn a_stream_that_rested_plays_on_as_the_dsps_shifter_run_through_the_silence() {
     // Sound, a silence longer than the ring-out, and sound from frame 9_101, inside a block.
-    let play = |first: Source, block: usize| {
-        let mut steps = stretch(901, block, first);
+    let play = |mix: f64, block: usize, after: usize| {
+        let mut steps = stretch(901, block, Source::Noise(0.5));
         steps.extend(stretch(8_200, block, Source::Silence));
         steps.extend(stretch(3_000, block, Source::Noise(0.5)));
-        played(mono(7.0, 1.0), SHAPE, &steps)
+        steps.extend(stretch(after, block, Source::Silence));
+        played(mono(7.0, mix), SHAPE, &steps)
     };
-    let whole = play(Source::Noise(0.5), 64);
-    for block in [1, 17, 512] {
-        assert_same_bits(&whole, &play(Source::Noise(0.5), block), "the cut");
+    // The dry side is the input, the latency late.
+    let input = play(0.0, 64, LATENCY)[LATENCY..].to_vec();
+    let mut shifter = dsp_shifter(700.0);
+    let mut wet = vec![0.0; input.len()];
+    shifter
+        .process(
+            Planes::new(&input, ChannelCount::MONO).unwrap(),
+            PlanesMut::new(&mut wet, ChannelCount::MONO).unwrap(),
+        )
+        .unwrap();
+    for block in [1, 17, 64, 512] {
+        let node = play(1.0, block, 0);
+        assert_same_bits(&node[9_101..], &wet[9_101..], "after the rest");
     }
-    let fresh = play(Source::Silence, 64);
-    assert_same_bits(&whole[9_101..], &fresh[9_101..], "as a fresh stream");
 }
 
 #[test]

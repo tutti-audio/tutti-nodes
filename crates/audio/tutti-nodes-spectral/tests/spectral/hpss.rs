@@ -6,6 +6,7 @@ use tutti_buffers::{ChannelCount, ChannelMap, Float, Planes, PlanesMut};
 use tutti_dsp_spectral_mask as dsp;
 use tutti_dsp_stft::{ColaGeometry, StftGeometry};
 use tutti_graph_node::RenderConfig;
+use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_contract::{
     CellWrite, Instance, Shape, SkipWrite, Source, Step, assert_near, assert_same_bits,
     every_cell_wakes, f32_agrees_with_f64, first_call_equals_silence_before, idle_is_honest,
@@ -157,6 +158,30 @@ fn each_output_is_the_dsps_part_to_the_bit_through_its_ring_out() {
     }
 }
 
+/// A separation built with a longest window along time of 33 frames has the latency of 33, 16 hops
+/// of 64 past the window, whatever shorter window is in force, and gives the dsp's parts; a window
+/// past the longest reads as the longest.
+#[test]
+fn the_window_along_time_moves_under_the_longest_ones_latency() {
+    let longest = KernelLength::new(33).unwrap();
+    let input = mixture();
+    for (written, in_force) in [(5, 5), (33, 33), (65, 33)] {
+        let (node, controls) = controlled::<f64>(ChannelMap::MONO, 256, HpssConfig::default());
+        let mut node = node.with_longest_time(longest);
+        controls.time.store(KernelLength::new(written).unwrap());
+        let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
+        assert_eq!(declaration.latency().get(), Samples::new(256 + 16 * 64));
+        let out = drive(node, RenderConfig::default(), std::slice::from_ref(&input));
+        let mut want =
+            dsp_separation(HpssConfig::default(), dsp::Part::Harmonic).with_longest_time(longest);
+        want.set_time(KernelLength::new(in_force).unwrap());
+        let mut harmonic = vec![0.0; input.len()];
+        want.process(Planes::mono(&input), PlanesMut::mono(&mut harmonic))
+            .unwrap();
+        assert_same_bits(&out[0], &harmonic, "the dsp's part");
+    }
+}
+
 /// The frame a control moves at, in the middle of the sound.
 const MOVED_AT: usize = 4_096;
 
@@ -227,6 +252,8 @@ fn each_control_of_a_separation_moves_a_running_stream_as_the_dsps_setter_does()
         c.frequency.store(KernelLength::new(3).unwrap());
     });
     assert_moved(&out, soft, |h| h.set_frequency(narrow), "the frequency");
+    let out = written(soft, |c| c.time.store(KernelLength::new(3).unwrap()));
+    assert_moved(&out, soft, |h| h.set_time(narrow), "the time");
 }
 
 #[test]
@@ -263,6 +290,7 @@ fn every_cell_of_the_separation_wakes_it() {
                 margin,
                 power,
                 frequency,
+                time,
             } = controls;
             let writes = vec![
                 CellWrite::new("margin", move || margin.store(Margin::new(3.0).unwrap())),
@@ -271,11 +299,12 @@ fn every_cell_of_the_separation_wakes_it() {
                 CellWrite::new("frequency", move || {
                     frequency.store(KernelLength::ONE);
                 }),
+                CellWrite::new("time", move || time.store(KernelLength::ONE)),
             ];
             (Instance::new(node), writes)
         },
         SHAPE,
-        2,
+        3,
         RenderConfig::default(),
         SkipWrite::new(320),
         0.0,

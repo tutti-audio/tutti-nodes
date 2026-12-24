@@ -27,15 +27,19 @@ pub struct HpssControls {
     pub power: Param<Power>,
     /// The window of the median along frequency, in bins.
     pub frequency: Param<KernelLength>,
+    /// The window of the median along time, in analysis frames, up to the longest the node was
+    /// built with ([`Hpss::with_longest_time`]): a longer one reads as that. It moves no latency.
+    pub time: Param<KernelLength>,
 }
 
 /// The harmonic/percussive separation of a signal over `tutti_dsp_spectral_mask::Hpss`: what is
 /// steady along time on the harmonic output, what is broad along frequency on the percussive one,
 /// both from one analysis and one pass of the medians.
 ///
-/// The node starts at the settings of the dsp's [`HpssConfig`]. The mask rule and the window of the
-/// median along frequency are [controls](HpssControls); the window of the median along time is
-/// fixed when the node is built, because it sets the latency. Under a soft rule, and under a binary
+/// The node starts at the settings of the dsp's [`HpssConfig`]. The mask rule and the windows of
+/// both medians are [controls](HpssControls). The longest window along time sets the latency, so it
+/// is fixed when the node is built: the config's, or a longer one given to
+/// [`with_longest_time`](Self::with_longest_time). Under a soft rule, and under a binary
 /// one with no margin, the two outputs sum to the input late by the latency. Under a binary rule
 /// with a margin above 1, what neither mask takes is on neither output. One mask serves every
 /// channel, so a stereo image stays.
@@ -55,8 +59,8 @@ pub struct HpssControls {
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is the dsp's: the window and the lookahead of the median along time,
-/// `time.half()` hops. After the last nonzero input both outputs end within the latency and the
+/// The latency is the dsp's: the window and the lookahead of the longest median along time,
+/// `longest.half()` hops, whatever window along time is in force. After the last nonzero input both outputs end within the latency and the
 /// dsp's tail (a window less one frame). The node then writes zeros and reports idle. The next
 /// nonzero input starts the stream again from silence at its frame. A sample of the input that is
 /// not finite reads as 0.
@@ -88,7 +92,7 @@ pub struct Hpss<F> {
     map: ChannelMap,
     window: WindowLength,
     hop: HopSize,
-    time: KernelLength,
+    longest: KernelLength,
     cells: HpssControls,
     float: PhantomData<fn() -> F>,
 }
@@ -117,16 +121,25 @@ impl<F: Float + FftFloat> Hpss<F> {
             margin: Param::new(margin),
             power: Param::new(power),
             frequency: Param::new(config.frequency),
+            time: Param::new(config.time),
         };
         let node = Self {
             map,
             window,
             hop,
-            time: config.time,
+            longest: config.time,
             cells: controls.clone(),
             float: PhantomData,
         };
         Ok((node, controls))
+    }
+
+    /// The same separation whose window along time can be moved up to `longest`, with the latency
+    /// of `longest`. A `longest` shorter than the config's window along time is that window.
+    #[must_use]
+    pub fn with_longest_time(mut self, longest: KernelLength) -> Self {
+        self.longest = longest.max(self.longest);
+        self
     }
 }
 
@@ -138,7 +151,8 @@ struct HpssEngine<F: Float + FftFloat> {
     margin: Control<Margin>,
     power: Control<Power>,
     frequency: Setting<KernelLength>,
-    designed: DesignedValues<4>,
+    time: Setting<KernelLength>,
+    designed: DesignedValues<5>,
 }
 
 impl<F: Float + FftFloat> Engine<F> for HpssEngine<F> {
@@ -154,17 +168,20 @@ impl<F: Float + FftFloat> Engine<F> for HpssEngine<F> {
             ),
             None => (self.margin.value(), self.power.value()),
         };
-        let (mask, frequency) = (self.mask.value(), self.frequency.value());
+        let (mask, frequency, time) =
+            (self.mask.value(), self.frequency.value(), self.time.value());
         let values = [
             f64::from(mask.to_step()),
             margin,
             power,
             f64::from(frequency.to_step()),
+            f64::from(time.to_step()),
         ];
         if self.designed.update(values) {
             self.hpss
                 .set_rule(mask.rule(Margin::clamped(margin), Power::clamped(power)));
             self.hpss.set_frequency(frequency);
+            self.hpss.set_time(time);
         }
     }
 
@@ -207,17 +224,24 @@ impl<F: Float + FftFloat> Node<F> for Hpss<F> {
         );
         let mask = ports.setting(self.cells.mask.clone());
         let frequency = ports.setting(self.cells.frequency.clone());
+        let time = ports.setting(self.cells.time.clone());
         let harmonic = ports.audio_output(self.map);
         let percussive = ports.audio_output(self.map);
-        let settings = HpssConfig::new(self.time, frequency.value(), MaskRule::Soft(Power::WIENER));
+        let settings = HpssConfig::new(
+            time.value().min(self.longest),
+            frequency.value(),
+            MaskRule::Soft(Power::WIENER),
+        );
         let mut engine = HpssEngine {
-            hpss: dsp::Hpss::<F>::new(width, geometry, settings, Part::HarmonicAndPercussive),
+            hpss: dsp::Hpss::<F>::new(width, geometry, settings, Part::HarmonicAndPercussive)
+                .with_longest_time(self.longest),
             mask,
             margin,
             power,
             frequency,
             // No cell reads as NaN, so the first `aim` designs.
-            designed: DesignedValues::new([f64::NAN; 4]),
+            time,
+            designed: DesignedValues::new([f64::NAN; 5]),
         };
         engine.aim(None);
         let latency = engine.hpss.latency();
