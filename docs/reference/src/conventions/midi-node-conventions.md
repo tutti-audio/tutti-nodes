@@ -465,7 +465,7 @@ writing stereo and the reverb and chorus sends the bank's generators and modulat
 `a_released_note_ends_and_frees_its_voice`.
 
 <a id="m81"></a>**M81.** The bank's modulators and SoundFont's NRPN offsets (sections 9.5 and 9.6) shall be the channel's laws: a
-controller no modulator names moves nothing, and the voice applies no General MIDI 2 law. The pitch is the channel's
+controller no modulator names moves nothing, and the voice applies no General MIDI 2 law for a controller. The pitch is the channel's
 pitch and the note's tuning, so the pitch wheel bends once.
 
 *Test*: `a_controller_the_banks_modulators_name_moves_the_sound_and_no_other_does`;
@@ -482,15 +482,30 @@ preset, on any channel, which fall their whole range in 6 ms at most; a class is
 
 *Test*: `a_note_of_an_exclusive_class_ends_the_other_note_of_it`; `an_exclusive_class_is_its_presets_own`.
 
-<a id="m84"></a>**M84.** A note moved to another key without a new attack shall sound that key. A releasing voice starts its region
-again.
+<a id="m84"></a>**M84.** A note moved to another key without a new attack shall sound that key. A releasing voice leaves its
+release from the level it is at.
 
 *Test*: `a_legato_note_moves_to_its_new_key`; `a_releasing_note_moved_to_another_key_sounds_on`.
 
-<a id="m85"></a>**M85.** A bank shall be made by a value the app runs off the audio thread, which refuses a bank with a compressed
-sample by name.
+<a id="m85"></a>**M85.** A bank shall be made by a value the app runs off the audio thread. Without the `sf3` feature it
+refuses a bank with a compressed sample by name; with it, the Ogg Vorbis samples of a version 3 bank are decoded there.
 
-*Test*: `a_bank_with_a_compressed_sample_is_refused_by_name`.
+*Test*: `a_bank_with_a_compressed_sample_is_refused_by_name` (without `sf3`);
+`a_compressed_bank_sounds_its_decoded_sample` (with it).
+
+<a id="m88"></a>**M88.** What Controller Destination Setting routes (General MIDI 2 section 4.6) shall be added to the bank's sound
+after its modulators, within each generator's range. The two specifications do not speak of each other, so these
+pairings are readings: Filter Cutoff Control is an offset of `initialFilterFc`; Amplitude Control a gain; LFO Pitch
+Depth an offset of `vibLfoToPitch`, General MIDI 2's LFO being the vibrato's; LFO Filter Depth one of
+`modLfoToFilterFc`; LFO Amplitude Depth one of `modLfoToVolume` with the level lowered by the same, so the note swings
+between its level and `1 - depth` of it, evenly in decibels and no deeper than 96 dB. The LFOs keep the bank's rates,
+delays and triangle. Pitch Control is part of the channel's pitch (M81). A routed Modulation Wheel or Sound Controller shall
+be read by the bank's modulators at its default, 0 and 64, whatever it had moved before.
+
+*Test*: `pitch_control_moves_the_pitch`; `filter_cutoff_control_is_an_offset_of_the_initial_cutoff`;
+`amplitude_control_scales_the_note`; `lfo_pitch_depth_is_an_offset_of_the_vibratos`;
+`lfo_filter_depth_is_an_offset_of_the_modulation_lfos`; `lfo_amplitude_depth_swings_the_level_below_the_note`;
+`a_routed_modulation_wheel_moves_no_vibrato`; `a_routed_sound_controller_leaves_what_it_had_moved`.
 
 ## 2.7 Effects that play in time
 

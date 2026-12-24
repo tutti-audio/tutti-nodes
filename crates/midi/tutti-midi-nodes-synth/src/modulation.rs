@@ -76,6 +76,12 @@ pub struct Modulation {
     pub lfo_amplitude: Normalized,
     /// The channel's Sound Controllers.
     pub sound: SoundControllers,
+    /// The part of [`lfo_pitch`](Self::lfo_pitch) that the destinations give, without the
+    /// Modulation Wheel's vibrato: what a voice adds whose own sound already follows the wheel.
+    pub routed_lfo_pitch: Cents,
+    /// The Control Change that Controller Destination Setting routes: a voice whose own sound
+    /// reads controllers ends by it what that one had moved before (section 4.6.2).
+    pub routed: Option<ControllerNumber>,
 }
 
 impl Default for Modulation {
@@ -88,6 +94,8 @@ impl Default for Modulation {
             lfo_filter: Cents::new(0.0),
             lfo_amplitude: Normalized::MIN,
             sound: SoundControllers::default(),
+            routed_lfo_pitch: Cents::new(0.0),
+            routed: None,
         }
     }
 }
@@ -102,6 +110,7 @@ impl Modulation {
         if routed.is_none_or(|to| to.controller.get() != MODULATION_WHEEL) {
             lfo_pitch = modulation_depth(state.modulation(), state.modulation_range()).get();
         }
+        let wheel = lfo_pitch;
         let (mut cutoff, mut amplitude, mut lfo_filter, mut lfo_amplitude) = (0.0, 1.0, 0.0, 0.0);
         let pressure = (routing.channel_pressure, state.pressure().get());
         let control = routed.map(|to| (to.ranges, Normalized::round_from(to.position).get()));
@@ -137,6 +146,8 @@ impl Modulation {
             amplitude: Amplitude::clamped(amplitude),
             lfo_filter: Cents::new(lfo_filter),
             lfo_amplitude: Normalized::clamped(lfo_amplitude),
+            routed_lfo_pitch: Cents::new(lfo_pitch - wheel),
+            routed: routed_controller.and_then(ControllerNumber::new),
         }
     }
 }

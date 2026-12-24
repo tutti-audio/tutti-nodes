@@ -5,13 +5,73 @@ use std::sync::Arc;
 use tutti_buffers::Float;
 use tutti_general_midi::key_based_instrument_control::{Controls, volume_ratio};
 use tutti_general_midi::pan::stereo_position_from_steps;
-use tutti_midi_nodes_synth::{InstrumentVoice, VoiceChannel, VoiceOutputs};
-use tutti_soundfont::{Bank, Glide, Mix, Outputs, RegionId, Strike, Voice, VoiceSettings};
-use tutti_ump::midi1::U7;
+use tutti_midi_nodes_synth::{InstrumentVoice, Modulation, VoiceChannel, VoiceOutputs};
+use tutti_soundfont::{
+    Bank, ChannelInputs, Glide, Mix, Outputs, RegionId, Strike, Voice, VoiceSettings,
+};
+use tutti_soundfont_file::{SourceController, ValueGenerator};
 use tutti_ump::midi1::channel_voice::NoteNumber;
+use tutti_ump::midi1::control_change::ControllerNumber;
+use tutti_ump::midi1::{U7, U14};
 use tutti_ump::midi2::Velocity;
-use tutti_units::{Amplitude, Bipolar, Cents, Normalized, SampleRate, Semitones};
-use tutti_voice_allocation::{self as allocation, NoteControl, NoteStart, NoteVoice};
+use tutti_units::{Amplitude, Bipolar, Cents, Db, Normalized, SampleRate, Semitones};
+use tutti_voice_allocation::{
+    self as allocation, ControllerState, NoteControl, NoteStart, NoteVoice,
+};
+
+/// The most the LFO amplitude depth takes a note down either side of the middle of its swing, in
+/// decibels: a depth that would take away more has a swing of the sample data's 96 dB.
+const DEEPEST: f64 = 48.0;
+
+/// A channel as a bank's modulators read it: its state, with a routed Modulation Wheel or
+/// Sound Controller at its default.
+#[derive(Clone, Copy, Debug)]
+struct Unrouted<'a> {
+    state: &'a ControllerState,
+    routed: Option<ControllerNumber>,
+}
+
+impl ChannelInputs for Unrouted<'_> {
+    fn control(&self, controller: SourceController) -> U7 {
+        let number = controller.get().get();
+        let default = match number {
+            // The Modulation Wheel rests at 0, a Sound Controller at the middle.
+            1 => Some(0),
+            71..=78 => Some(64),
+            _ => None,
+        };
+        match default {
+            Some(value) if self.routed.is_some_and(|routed| routed.get() == number) => {
+                U7::masked(value)
+            }
+            _ => ChannelInputs::control(self.state, controller),
+        }
+    }
+
+    fn channel_pressure(&self) -> U7 {
+        ChannelInputs::channel_pressure(self.state)
+    }
+
+    fn pitch_wheel(&self) -> U14 {
+        self.state.pitch_wheel()
+    }
+
+    fn pitch_wheel_sensitivity(&self) -> U7 {
+        self.state.pitch_wheel_sensitivity()
+    }
+
+    fn nrpn_offset(&self, generator: ValueGenerator) -> i16 {
+        self.state.nrpn_offset(generator)
+    }
+}
+
+/// `channel` as the bank's modulators read it.
+fn unrouted<'a>(channel: &VoiceChannel<'a>) -> Unrouted<'a> {
+    Unrouted {
+        state: channel.controllers,
+        routed: channel.modulation.routed,
+    }
+}
 
 /// What of the note the voice is told, which its [`Voice`] reads when it starts.
 #[derive(Clone, Copy, Debug)]
@@ -56,16 +116,15 @@ impl Note {
 ///
 /// The bank's modulators are the channel's laws (SoundFont 2.04 sections 8.4 and 9.5), and they
 /// read the channel's controllers, pressure, wheel and SoundFont NRPN offsets
-/// ([`ControllerState`](tutti_voice_allocation::ControllerState)). A controller no modulator
-/// names moves nothing: the voice applies no General MIDI 2 law of its own, and so none of
-/// [`ChannelStrip`](tutti_midi_nodes_synth::ChannelStrip)'s, and nothing of what Controller
-/// Destination Setting routes to the filter, amplitude or LFOs.
+/// ([`ControllerState`]). A controller no modulator
+/// names moves nothing: the voice applies none of
+/// [`ChannelStrip`](tutti_midi_nodes_synth::ChannelStrip)'s laws.
 ///
 /// Beside the bank:
 ///
-/// - The pitch is the channel's ([`Modulation::bend`](tutti_midi_nodes_synth::Modulation): its
-///   wheel, tuning and Pitch Control), the key's tuning or per-note pitch, and a glide. The
-///   bank's tenth default modulator, pitch wheel to pitch, is not read, so the wheel bends once.
+/// - The pitch is the channel's ([`Modulation::bend`]: its wheel, tuning and Pitch Control),
+///   the key's tuning or per-note pitch, and a glide. The bank's tenth default modulator, pitch
+///   wheel to pitch, is not read, so the wheel bends once.
 /// - A key that Key-Based Instrument Control messages have set (General MIDI 2 section 4.8; a
 ///   Rhythm Channel's) has its Volume as a gain of `value / 64` over the bank's, its Pan as a
 ///   move of the bank's position by the distance the value is from the centre, and its Reverb
@@ -73,14 +132,42 @@ impl Note {
 /// - The preset Pan of General MIDI 2's Drum Set ([`VoiceChannel::key_pan`]) is not read: the
 ///   bank's sound has its own.
 ///
+/// # Controller Destination Setting
+///
+/// What General MIDI 2 section 4.6 routes Channel Pressure and one Control Change to is added to
+/// the bank's sound. The two specifications do not speak of each other, so each pairing is this
+/// voice's reading:
+///
+/// | Destination | What it moves |
+/// |---|---|
+/// | Pitch Control | the channel's pitch, as above |
+/// | Filter Cutoff Control | `initialFilterFc`, by its cents |
+/// | Amplitude Control | the gain, by its ratio: an `initialAttenuation` offset that may also be a boost |
+/// | LFO Pitch Depth | `vibLfoToPitch`, by its cents: General MIDI 2's LFO is the vibrato's |
+/// | LFO Filter Depth | `modLfoToFilterFc`, by its cents |
+/// | LFO Amplitude Depth | `modLfoToVolume` and the gain: the note swings between its level and `1 - depth` of it |
+///
+/// Each offset is added after the modulators and kept in its generator's range. The LFOs run at
+/// the bank's rates and delays, as triangles (SoundFont 2.04 section 9.1.6); the filter and the
+/// volume are moved by the modulation LFO, which is the one a bank has for them. An amplitude
+/// depth swings the level evenly in decibels, no deeper than 96 dB.
+///
+/// A routed Control Change does what its message says alone (section 4.6.2): the channel no
+/// longer gives it to the controllers the modulators read, so it moves nothing further. What the
+/// wheel or a Sound Controller had moved before ends: the modulators read a routed Modulation
+/// Wheel at 0 and a routed CC 71 to 78 at 64. An unrouted Modulation Wheel moves the vibrato by
+/// the bank's modulators, not by the Modulation Depth Range. Channel Pressure is read by the
+/// bank's modulators whether it is routed or not, and a Sound Controller only where a bank's
+/// modulator names it.
+///
 /// # Notes
 ///
 /// A damped note, such as one of an exclusive class, falls its whole range in 6 ms at most
 /// ([`Voice::damp`]). The damper catching a release leaves it releasing. A release velocity is
 /// not read.
 ///
-/// A releasing note moved to another key without a new attack (a Portamento Control's) starts
-/// its region again, with the glide: [`Voice`] has no way to leave a release.
+/// A releasing note moved to another key without a new attack (a legato's or a Portamento
+/// Control's) leaves its release from the level it is at ([`Voice::resume`]).
 #[derive(Clone, Debug)]
 pub struct SoundFontVoice {
     bank: Arc<Bank>,
@@ -134,7 +221,7 @@ impl SoundFontVoice {
             offset: self.note.offset(),
             glide,
         };
-        self.voice.start(&self.bank, strike, channel.controllers);
+        self.voice.start(&self.bank, strike, &unrouted(channel));
         self.voice.set_pressure(self.note.pressure);
         if self.note.damped {
             self.voice.damp();
@@ -144,8 +231,8 @@ impl SoundFontVoice {
     }
 }
 
-/// What the messages of the note's key add to what the bank says.
-fn mix(controls: Controls) -> Mix {
+/// What the messages of the note's key and the channel's destinations add to what the bank says.
+fn mix(controls: Controls, modulation: &Modulation) -> Mix {
     let send =
         |value: Option<U7>| value.map(|value| Normalized::clamped(f64::from(value.get()) / 127.0));
     let pan = controls.pan.map_or(Bipolar::NEUTRAL, |value| {
@@ -153,11 +240,22 @@ fn mix(controls: Controls) -> Mix {
         let position = stereo_position_from_steps(f64::from(value.get()) * 128.0);
         Bipolar::clamped(position.get())
     });
+    // The LFO swings the level either side of the middle by half of what it takes away, in
+    // decibels, and the gain is moved down by as much, so the top of the swing is the note.
+    let left = 1.0 - modulation.lfo_amplitude.get();
+    let half = (-10.0 * left.log10()).min(DEEPEST);
+    let gain = volume_ratio(controls.volume).get()
+        * modulation.amplitude.get()
+        * Db::new(-half).to_amplitude().get();
     Mix {
-        gain: volume_ratio(controls.volume),
+        gain: Amplitude::clamped(gain),
         pan,
         reverb: send(controls.reverb_send),
         chorus: send(controls.chorus_send),
+        cutoff: modulation.filter_cutoff,
+        vibrato: modulation.routed_lfo_pitch,
+        filter_sweep: modulation.lfo_filter,
+        tremolo: Db::new(half),
     }
 }
 
@@ -191,15 +289,13 @@ impl NoteVoice for SoundFontVoice {
         self.note.tune = tune.get();
         self.note.told = None;
         self.note.velocity = velocity.to_note_on_u7();
+        self.note.released = false;
         let glide = self.note.glide(glide);
-        if core::mem::replace(&mut self.note.released, false) && !self.note.damped {
-            self.silence();
-            self.waiting = self.region.map(|_| glide);
-        } else if self.waiting.is_some() {
+        if self.waiting.is_some() {
             self.waiting = Some(glide);
         } else {
             self.voice
-                .retarget(key, self.note.velocity, self.note.offset(), glide);
+                .resume(key, self.note.velocity, self.note.offset(), glide);
         }
     }
 
@@ -255,9 +351,9 @@ impl InstrumentVoice for SoundFontVoice {
         let pitch = Cents::new(100.0 * channel.modulation.bend.get());
         self.voice.render(
             &self.bank,
-            channel.controllers,
+            &unrouted(channel),
             pitch,
-            mix(channel.key_controls),
+            mix(channel.key_controls, &channel.modulation),
             Outputs {
                 dry: out.main,
                 reverb: out.reverb,

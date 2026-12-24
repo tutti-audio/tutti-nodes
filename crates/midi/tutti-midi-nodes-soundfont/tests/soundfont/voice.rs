@@ -5,8 +5,9 @@ use tutti_ump::midi2::ChannelVoice;
 use tutti_voice_allocation::VoiceConfig;
 
 use crate::support::{
-    BLOCK, CHORUS, EXCLUSIVE_CLASS, HALF, PAN, QUARTER, RELEASE_VOL, REVERB, SINE, control,
-    control_on, file, keyed, load, node, off, on, on_to, one, preset, rules, sent, streams, zone,
+    ATTACK_VOL, BLOCK, CHORUS, EXCLUSIVE_CLASS, HALF, PAN, QUARTER, RELEASE_VOL, REVERB, SINE,
+    control, control_on, file, keyed, load, node, off, on, on_to, one, preset, rules, sent,
+    streams, zone,
 };
 use tutti_midi_nodes_soundfont::soundfont_instrument;
 use tutti_nodes_contract::midi::pitch_bend;
@@ -167,18 +168,22 @@ fn a_legato_note_moves_to_its_new_key() {
 
 #[test]
 fn a_releasing_note_moved_to_another_key_sounds_on() {
-    // A release of 1 second: 100 dB over it.
-    let bank = one(vec![zone((0, 127), HALF, &[amount(RELEASE_VOL, 0)])]);
+    // An attack of -3986 timecents, 100 ms, and a release of 1 second: 100 dB over it.
+    let generators = [amount(ATTACK_VOL, -3986), amount(RELEASE_VOL, 0)];
+    let bank = one(vec![zone((0, 127), HALF, &generators)]);
     // Portamento Control names key 60, whose voice is releasing, so it moves to key 64.
     let events = [
         on(0, 60, 127),
-        off(640, 60),
-        control(1_280, 84, 60),
-        on(1_281, 64, 127),
+        off(6_400, 60),
+        control(7_040, 84, 60),
+        on(7_041, 64, 127),
     ];
     let [left, ..] = streams(node(bank), events, 1_000);
-    let (before, after) = (left[600], left[60_000]);
+    let (before, after) = (left[6_000], left[60_000]);
     assert_near(after, before, "the moved note keeps its key down");
+    // It rises from where its release is, about 1.3 dB down, rather than from silence.
+    let lowest = left[7_041..12_000].iter().fold(f64::MAX, |a, &y| a.min(y));
+    assert!(lowest > 0.99 * left[7_040], "{lowest} of {}", left[7_040]);
 }
 
 #[test]

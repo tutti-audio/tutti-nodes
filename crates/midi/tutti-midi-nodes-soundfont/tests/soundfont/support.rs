@@ -30,6 +30,7 @@ pub(crate) const SHAPE: Shape = Shape {
     controls: 1,
 };
 
+pub(crate) const ATTACK_VOL: u16 = 34;
 pub(crate) const RELEASE_VOL: u16 = 38;
 pub(crate) const PAN: u16 = 17;
 pub(crate) const CHORUS: u16 = 15;
@@ -180,7 +181,20 @@ pub(crate) fn keyed(frame: u64, channel: u8, key: u8, pairs: &[(u8, u8)]) -> Vec
     let mut bytes = vec![0xF0, 0x7F, 0x7F, 0x0A, 0x01, channel, key];
     bytes.extend(pairs.iter().flat_map(|&(number, value)| [number, value]));
     bytes.push(0xF7);
-    let message = sysex7::Message::try_from(&bytes[..]).expect("a System Exclusive message");
+    system_exclusive(frame, &bytes)
+}
+
+/// A Controller Destination Setting of the first channel (CA-022): Control Change `controller`
+/// routed to `pairs`, at frame 0.
+pub(crate) fn routed(controller: u8, pairs: &[(u8, u8)]) -> Vec<Timed<Ump>> {
+    let mut bytes = vec![0xF0, 0x7F, 0x7F, 0x09, 0x03, 0x00, controller];
+    bytes.extend(pairs.iter().flat_map(|&(pp, rr)| [pp, rr]));
+    bytes.push(0xF7);
+    system_exclusive(0, &bytes)
+}
+
+fn system_exclusive(frame: u64, bytes: &[u8]) -> Vec<Timed<Ump>> {
+    let message = sysex7::Message::try_from(bytes).expect("a System Exclusive message");
     message
         .packets(Group::MIN)
         .map(|packet| timed(frame, packet))

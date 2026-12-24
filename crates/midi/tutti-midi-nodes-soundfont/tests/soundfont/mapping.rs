@@ -2,9 +2,8 @@
 
 use tutti_general_midi::channel::Role;
 use tutti_general_midi::receiver::Program;
-use tutti_midi_nodes_soundfont::{LoadBank, LoadError, preset as selected};
-use tutti_soundfont::{Bank, BankError};
-use tutti_soundfont_file_testing as testing;
+use tutti_midi_nodes_soundfont::preset as selected;
+use tutti_soundfont::Bank;
 use tutti_ump::midi1::U7;
 use tutti_ump::midi2::Bank as MidiBank;
 
@@ -55,8 +54,13 @@ fn a_rhythm_channel_takes_bank_128_and_the_drum_set_then_the_standard_set() {
     assert_eq!(chosen(&melodic, Role::Rhythm, 0, 8), None, "no percussion");
 }
 
+#[cfg(not(feature = "sf3"))]
 #[test]
 fn a_bank_with_a_compressed_sample_is_refused_by_name() {
+    use tutti_midi_nodes_soundfont::{LoadBank, LoadError};
+    use tutti_soundfont::BankError;
+    use tutti_soundfont_file_testing as testing;
+
     let refused = LoadBank::new(testing::Bank::compressed().bytes()).run();
     assert!(
         matches!(

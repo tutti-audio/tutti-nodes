@@ -22,8 +22,11 @@ a node; each is a change to the crate named.
 - **An instrument plays the SoundFont bank it was made with.** Publishing another to a running one needs `Instrument` to
   lend a published value to its patch and voices, which `Patch` and `InstrumentVoice` are given nothing to receive by, and
   to end the notes of the old bank, whose regions the new one does not have.
-- **A releasing SoundFont voice moved without a new attack starts its region again** (M84): `tutti-soundfont`'s `Voice`
-  has no way out of its release. The way out belongs there.
+- **The SoundFont voice does not read the Sound Controllers** (`Modulation::sound`, CC 71 to 78): they move its note
+  only where a bank's modulator names them, and M86 gives `SynthVoice`'s figures alone.
+- **A bank's Channel Pressure modulator still acts on a routed Channel Pressure.** Controller Destination Setting
+  replaces what its source did, and `tutti-soundfont`'s default modulator takes the pressure to the vibrato whether it
+  is routed or not: nothing the voice reads tells a routing of no effect from none.
 
 ## Transport
 

@@ -28,8 +28,8 @@ pub enum LoadError {
     /// The bytes are no SoundFont file.
     #[error("the file is no SoundFont bank: {0}")]
     File(#[from] ParseError),
-    /// The file is one a bank cannot be made of, such as one with a compressed sample
-    /// ([`BankError::CompressedSample`]).
+    /// The file is one a bank cannot be made of, such as one with a compressed sample without
+    /// the `sf3` feature ([`BankError::CompressedSample`]).
     #[error("the bank cannot be made: {0}")]
     Bank(#[from] BankError),
 }

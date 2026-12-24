@@ -2,7 +2,10 @@
 //! the checks of `tutti-nodes-contract`.
 
 mod contract;
+mod destinations;
 mod mapping;
+#[cfg(feature = "sf3")]
+mod sf3;
 mod support;
 mod voice;
 

@@ -64,9 +64,9 @@ tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "5eb
 # `slot`: the pair that hands a tap's writing end to its processor and back.
 tutti-rt-slot = { git = "https://github.com/tutti-audio/tutti-rt", rev = "761d4eda99a6a15ce1bc90d7bb3a81caec7ae237", version = "0.1.0" }
 # The SoundFont bank and the voice that sounds one of its regions, the parser of the file, and the files the tests build.
-tutti-soundfont = { git = "https://github.com/tutti-audio/tutti-soundfont", rev = "01d37f910c7ecf9f954226ac047714f6ef87b1cb", version = "0.1.0" }
-tutti-soundfont-file = { git = "https://github.com/tutti-audio/tutti-soundfont", rev = "01d37f910c7ecf9f954226ac047714f6ef87b1cb", version = "0.1.0" }
-tutti-soundfont-file-testing = { git = "https://github.com/tutti-audio/tutti-soundfont", rev = "01d37f910c7ecf9f954226ac047714f6ef87b1cb", version = "0.0.0" }
+tutti-soundfont = { git = "https://github.com/tutti-audio/tutti-soundfont", rev = "4f4ef036e63fc877153bae3cce1379a02e7abd94", version = "0.1.0" }
+tutti-soundfont-file = { git = "https://github.com/tutti-audio/tutti-soundfont", rev = "4f4ef036e63fc877153bae3cce1379a02e7abd94", version = "0.1.0" }
+tutti-soundfont-file-testing = { git = "https://github.com/tutti-audio/tutti-soundfont", rev = "4f4ef036e63fc877153bae3cce1379a02e7abd94", version = "0.0.0" }
 # The single-producer single-consumer ring between a tap and its app.
 rtrb = { version = "0.4.1" }
 # `Timed`, the event of a block (a tap's tests send them).

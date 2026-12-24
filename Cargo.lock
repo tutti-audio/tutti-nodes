@@ -1892,7 +1892,7 @@ dependencies = [
 [[package]]
 name = "tutti-soundfont"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-soundfont?rev=01d37f910c7ecf9f954226ac047714f6ef87b1cb#01d37f910c7ecf9f954226ac047714f6ef87b1cb"
+source = "git+https://github.com/tutti-audio/tutti-soundfont?rev=4f4ef036e63fc877153bae3cce1379a02e7abd94#4f4ef036e63fc877153bae3cce1379a02e7abd94"
 dependencies = [
  "thiserror",
  "tutti-buffers",
@@ -1906,12 +1906,13 @@ dependencies = [
  "tutti-soundfont-file",
  "tutti-ump",
  "tutti-units",
+ "tutti-vorbis",
 ]
 
 [[package]]
 name = "tutti-soundfont-file"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-soundfont?rev=01d37f910c7ecf9f954226ac047714f6ef87b1cb#01d37f910c7ecf9f954226ac047714f6ef87b1cb"
+source = "git+https://github.com/tutti-audio/tutti-soundfont?rev=4f4ef036e63fc877153bae3cce1379a02e7abd94#4f4ef036e63fc877153bae3cce1379a02e7abd94"
 dependencies = [
  "thiserror",
  "tutti-buffers",
@@ -1922,7 +1923,7 @@ dependencies = [
 [[package]]
 name = "tutti-soundfont-file-testing"
 version = "0.0.0"
-source = "git+https://github.com/tutti-audio/tutti-soundfont?rev=01d37f910c7ecf9f954226ac047714f6ef87b1cb#01d37f910c7ecf9f954226ac047714f6ef87b1cb"
+source = "git+https://github.com/tutti-audio/tutti-soundfont?rev=4f4ef036e63fc877153bae3cce1379a02e7abd94#4f4ef036e63fc877153bae3cce1379a02e7abd94"
 
 [[package]]
 name = "tutti-spectrum"
@@ -2033,6 +2034,17 @@ dependencies = [
  "tutti-ump",
  "tutti-units",
  "tutti-universal-sysex",
+]
+
+[[package]]
+name = "tutti-vorbis"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=85939e8eea2e7a65273e860cf8609c9bae85b405#85939e8eea2e7a65273e860cf8609c9bae85b405"
+dependencies = [
+ "libm",
+ "thiserror",
+ "tutti-buffers",
+ "tutti-units",
 ]
 
 [[package]]
