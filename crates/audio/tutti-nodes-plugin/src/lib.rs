@@ -5,6 +5,12 @@
 // A browser runs no plugins: the crate is empty there.
 #![cfg(not(target_family = "wasm"))]
 
+#[cfg(not(target_has_atomic = "64"))]
+compile_error!(
+    "tutti-nodes-plugin needs native 64-bit atomics: it runs a plugin in a graph and \
+     counts what it loses for other threads. There is no pure form of it."
+);
+
 mod block;
 mod controls;
 mod events_in;

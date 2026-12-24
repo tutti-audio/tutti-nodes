@@ -30,7 +30,7 @@ tutti-ump.workspace = true
 # `Node`, `Processor`, `Declaration` and `Io`.
 tutti-graph-node.workspace = true
 # `Semitones`, `Seconds`, `Hz`, `BeatDuration` and `Losses`.
-tutti-units.workspace = true
+tutti-units = { workspace = true, features = ["metrics"] }
 # `Param`, the cell of a setting that is a number.
 tutti-param.workspace = true
 # `Float`, the sample width a node is prepared at.

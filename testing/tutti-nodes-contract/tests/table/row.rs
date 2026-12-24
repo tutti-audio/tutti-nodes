@@ -1,6 +1,6 @@
 //! What an entry states and the checks it runs.
 
-use tutti_buffers::Float;
+use tutti_buffers::{AtomicSample, Float};
 use tutti_dsp_fir::FftFloat;
 use tutti_graph_node::{Node, RenderConfig};
 #[cfg(feature = "fft")]
@@ -17,9 +17,9 @@ use tutti_nodes_inlet::Resamplable;
 use tutti_ump::Ump;
 
 /// A width every node of the repository is built at.
-pub(crate) trait Width: Float + FftFloat + Resamplable {}
+pub(crate) trait Width: Float + AtomicSample + FftFloat + Resamplable {}
 
-impl<F: Float + FftFloat + Resamplable> Width for F {}
+impl<F: Float + AtomicSample + FftFloat + Resamplable> Width for F {}
 
 /// How the delay of an impulse through a node is read.
 #[derive(Clone, Copy, Debug)]

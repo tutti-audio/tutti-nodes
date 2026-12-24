@@ -2,7 +2,7 @@
 
 use crate::ring::{DelayShorterThanBlock, Half, Ring};
 use std::sync::Arc;
-use tutti_buffers::{ChannelMap, Float};
+use tutti_buffers::{AtomicSample, ChannelMap, Float};
 use tutti_graph_node::{
     AudioInput, Declaration, Io, Node, PrepareContext, PrepareError, Processor, RenderConfig,
 };
@@ -23,12 +23,12 @@ use tutti_units::Losses;
 /// The latency is none: the delay is musical, not processing. The node never reports idle, as
 /// a skipped send leaves the return reading frames nothing wrote.
 #[derive(Debug)]
-pub struct FeedbackSend<F: Float> {
+pub struct FeedbackSend<F: Float + AtomicSample> {
     pub(crate) ring: Arc<Ring<F>>,
     pub(crate) map: ChannelMap,
 }
 
-impl<F: Float> FeedbackSend<F> {
+impl<F: Float + AtomicSample> FeedbackSend<F> {
     /// The count of frames of the blocks in which this half found the return out of step with it; the return
     /// adds to the same count.
     #[must_use]
@@ -37,7 +37,7 @@ impl<F: Float> FeedbackSend<F> {
     }
 }
 
-impl<F: Float> Node<F> for FeedbackSend<F> {
+impl<F: Float + AtomicSample> Node<F> for FeedbackSend<F> {
     fn prepare(
         &mut self,
         cx: &mut PrepareContext<'_>,
@@ -58,7 +58,7 @@ impl<F: Float> Node<F> for FeedbackSend<F> {
 }
 
 /// Refuses a configuration whose largest block is longer than the delay.
-pub(crate) fn refuse_a_short_delay<F: Float>(
+pub(crate) fn refuse_a_short_delay<F: Float + AtomicSample>(
     ring: &Ring<F>,
     config: &RenderConfig,
 ) -> Result<(), PrepareError> {
@@ -72,13 +72,13 @@ pub(crate) fn refuse_a_short_delay<F: Float>(
     Ok(())
 }
 
-struct SendProcessor<F: Float> {
+struct SendProcessor<F: Float + AtomicSample> {
     ring: Arc<Ring<F>>,
     signal: AudioInput,
     position: u64,
 }
 
-impl<F: Float> Processor<F> for SendProcessor<F> {
+impl<F: Float + AtomicSample> Processor<F> for SendProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let frames = io.block_frames().get();
         let (inputs, _) = io.audio();
@@ -94,7 +94,7 @@ impl<F: Float> Processor<F> for SendProcessor<F> {
     }
 }
 
-impl<F: Float> Drop for SendProcessor<F> {
+impl<F: Float + AtomicSample> Drop for SendProcessor<F> {
     fn drop(&mut self) {
         self.ring.release(Half::Send);
     }

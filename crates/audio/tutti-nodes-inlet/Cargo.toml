@@ -22,7 +22,7 @@ workspace = true
 # `Node`, `Processor`, `Declaration` and `Io`.
 tutti-graph-node.workspace = true
 # `Samples`, `SampleRate`, `Hz`, `Losses`, `Latency`, `Frame` and the derive of the range-checked types.
-tutti-units.workspace = true
+tutti-units = { workspace = true, features = ["metrics"] }
 # `ChannelMap`, `Float` and the planar views a block is in; with `audioadapter`, the views are the resampler's buffers.
 tutti-buffers = { workspace = true, features = ["audioadapter"] }
 # `Timed`, the event of the event inlet's block.

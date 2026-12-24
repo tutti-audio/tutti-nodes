@@ -1,7 +1,7 @@
 //! What the tests share: the two halves of a pair in rigs, driven in either order.
 
 use assert_no_alloc::assert_no_alloc;
-use tutti_buffers::{ChannelMap, Float, MaxBlock};
+use tutti_buffers::{AtomicSample, ChannelMap, Float, MaxBlock};
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{
     Alignment, Arrival, AudioInput, AudioOutput, OutputFrame, RenderConfig, RenderMode,
@@ -141,7 +141,7 @@ impl<F: Wide> Rigs<F> {
 }
 
 /// A float read as an `f64`, exactly.
-pub(crate) trait Wide: Float {
+pub(crate) trait Wide: Float + AtomicSample {
     fn to_exact_f64(self) -> f64;
 }
 

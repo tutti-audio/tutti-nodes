@@ -28,7 +28,7 @@ tutti-nodes-idle.workspace = true
 # `Node`, `Processor`, `Declaration`, `Io` and `PrepareError`.
 tutti-graph-node.workspace = true
 # `Drive`, `Db`, `Hz`, `BitDepth`, `HoldFactor`, `SampleRate`, `Samples`, `Latency` and `Tail`.
-tutti-units.workspace = true
+tutti-units = { workspace = true, features = ["metrics"] }
 # `Param`, the cell of each control.
 tutti-param.workspace = true
 # `ChannelMap`, `Float`, `Block` and the plane views: the width of a node and the signal it shapes.

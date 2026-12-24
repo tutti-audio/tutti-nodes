@@ -2,6 +2,13 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
+#[cfg(not(target_has_atomic = "64"))]
+compile_error!(
+    "tutti-nodes-spectral needs native 64-bit atomics: it is a graph node, whose controls \
+     and readings cross threads. There is no pure form of a node: the signal processing \
+     without the graph is in the tutti-dsp crates."
+);
+
 #[cfg(feature = "fft")]
 mod cross_synthesizer;
 #[cfg(feature = "fft")]

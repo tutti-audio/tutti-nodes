@@ -40,7 +40,7 @@ tutti-nodes-control.workspace = true
 # `Node`, `Processor`, `Declaration` and `Io`.
 tutti-graph-node.workspace = true
 # `Semitones`, `Mix`, `Samples`, `Latency` and `Tail`.
-tutti-units.workspace = true
+tutti-units = { workspace = true, features = ["metrics"] }
 # `Param`, the cell of each control.
 tutti-param.workspace = true
 # `Counter`: the refused settings an app reads.

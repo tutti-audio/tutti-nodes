@@ -1,6 +1,13 @@
 #![doc = include_str!("../README.md")]
 #![forbid(unsafe_code)]
 
+#[cfg(not(target_has_atomic = "64"))]
+compile_error!(
+    "tutti-midi-nodes-event needs native 64-bit atomics: it is a graph node, whose \
+     controls and counts cross threads. The pure forms are tutti-midi-effects and the \
+     machines of tutti-midi-spec."
+);
+
 mod arpeggiator;
 mod channel_map;
 mod clip_player;

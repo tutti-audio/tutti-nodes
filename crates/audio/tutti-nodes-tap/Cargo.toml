@@ -22,7 +22,7 @@ workspace = true
 # `Node`, `Processor`, `Declaration` and `Io`.
 tutti-graph-node.workspace = true
 # `Frame`, `Samples` and `Losses`.
-tutti-units.workspace = true
+tutti-units = { workspace = true, features = ["metrics"] }
 # `ChannelMap`, `ChannelCount`, `Float` and `PlanesMut`: the width of the tap and the buffer it fills.
 tutti-buffers.workspace = true
 # `Ump`, the event the event tap copies.

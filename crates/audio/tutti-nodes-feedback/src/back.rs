@@ -3,7 +3,7 @@
 use crate::ring::{Half, Ring};
 use crate::send::refuse_a_short_delay;
 use std::sync::Arc;
-use tutti_buffers::{ChannelMap, Float};
+use tutti_buffers::{AtomicSample, ChannelMap, Float};
 use tutti_graph_node::{
     AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
@@ -25,12 +25,12 @@ use tutti_units::Losses;
 /// The latency is none: the delay is musical, not processing. The node never reports idle, as a
 /// skipped return would let the send write past frames nobody read.
 #[derive(Debug)]
-pub struct FeedbackReturn<F: Float> {
+pub struct FeedbackReturn<F: Float + AtomicSample> {
     pub(crate) ring: Arc<Ring<F>>,
     pub(crate) map: ChannelMap,
 }
 
-impl<F: Float> FeedbackReturn<F> {
+impl<F: Float + AtomicSample> FeedbackReturn<F> {
     /// The count of frames of the blocks in which this half found the send out of step with it; the send adds
     /// to the same count.
     #[must_use]
@@ -39,7 +39,7 @@ impl<F: Float> FeedbackReturn<F> {
     }
 }
 
-impl<F: Float> Node<F> for FeedbackReturn<F> {
+impl<F: Float + AtomicSample> Node<F> for FeedbackReturn<F> {
     fn prepare(
         &mut self,
         cx: &mut PrepareContext<'_>,
@@ -59,13 +59,13 @@ impl<F: Float> Node<F> for FeedbackReturn<F> {
     }
 }
 
-struct ReturnProcessor<F: Float> {
+struct ReturnProcessor<F: Float + AtomicSample> {
     ring: Arc<Ring<F>>,
     out: AudioOutput,
     position: u64,
 }
 
-impl<F: Float> Processor<F> for ReturnProcessor<F> {
+impl<F: Float + AtomicSample> Processor<F> for ReturnProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let frames = io.block_frames().get();
         let (_, mut outputs) = io.audio();
@@ -83,7 +83,7 @@ impl<F: Float> Processor<F> for ReturnProcessor<F> {
     }
 }
 
-impl<F: Float> Drop for ReturnProcessor<F> {
+impl<F: Float + AtomicSample> Drop for ReturnProcessor<F> {
     fn drop(&mut self) {
         self.ring.release(Half::Return);
     }

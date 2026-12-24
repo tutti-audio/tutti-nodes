@@ -1,6 +1,13 @@
 #![doc = include_str!("../README.md")]
 #![forbid(unsafe_code)]
 
+#[cfg(not(target_has_atomic = "64"))]
+compile_error!(
+    "tutti-nodes-inlet needs native 64-bit atomics: it takes audio and events from \
+     another thread. There is no pure form of it: code on one thread passes its \
+     tutti-buffers views straight on."
+);
+
 mod controller;
 mod error;
 mod events;

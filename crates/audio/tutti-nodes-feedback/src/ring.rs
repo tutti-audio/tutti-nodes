@@ -3,7 +3,7 @@
 
 use core::fmt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use tutti_buffers::{AtomicSamples, Float};
+use tutti_buffers::{AtomicSample, AtomicSamples, Float};
 use tutti_rt_metrics::SharedCounter;
 use tutti_units::Losses;
 
@@ -49,7 +49,7 @@ impl core::error::Error for PreviousProcessorAlive {}
 /// `n <= delay` frames the two ranges are `delay` apart and never share an index: either half may
 /// run first, or both at once. The stream positions under `delay` are the silence the ring starts
 /// with.
-pub(crate) struct Ring<F: Float> {
+pub(crate) struct Ring<F: Float + AtomicSample> {
     cells: Box<[F::Atom]>,
     channels: usize,
     /// Frames of one channel: twice the delay.
@@ -64,7 +64,7 @@ pub(crate) struct Ring<F: Float> {
     alive: [AtomicBool; 2],
 }
 
-impl<F: Float> fmt::Debug for Ring<F> {
+impl<F: Float + AtomicSample> fmt::Debug for Ring<F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Ring")
             .field("channels", &self.channels)
@@ -80,7 +80,7 @@ pub(crate) enum Half {
     Return = 1,
 }
 
-impl<F: Float> Ring<F> {
+impl<F: Float + AtomicSample> Ring<F> {
     /// A ring of `channels` channels for a delay of `delay` frames, holding silence.
     pub(crate) fn new(channels: usize, delay: usize) -> Self {
         let capacity = (2 * delay).max(1);

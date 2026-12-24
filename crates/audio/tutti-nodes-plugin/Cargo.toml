@@ -36,7 +36,7 @@ tutti-timeline.workspace = true
 arc-lend.workspace = true
 # `Param`, the value of a parameter with a control input.
 tutti-param.workspace = true
-tutti-units.workspace = true
+tutti-units = { workspace = true, features = ["metrics"] }
 tutti-buffers.workspace = true
 tutti-events.workspace = true
 # `Ump`, the events of the graph, and the assembler of System Exclusive messages.

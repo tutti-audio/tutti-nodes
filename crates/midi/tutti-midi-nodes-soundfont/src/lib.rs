@@ -2,6 +2,12 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
+#[cfg(not(target_has_atomic = "64"))]
+compile_error!(
+    "tutti-midi-nodes-soundfont needs native 64-bit atomics: it is a graph node, whose \
+     controls cross threads. The pure form is tutti-soundfont's voice."
+);
+
 mod load;
 mod patch;
 mod voice;

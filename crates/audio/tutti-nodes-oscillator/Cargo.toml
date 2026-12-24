@@ -33,7 +33,7 @@ tutti-nodes-control.workspace = true
 # `Node`, `Processor`, `Declaration` and `Io`.
 tutti-graph-node.workspace = true
 # `Hz`, `Amplitude` and `Real`.
-tutti-units.workspace = true
+tutti-units = { workspace = true, features = ["metrics"] }
 # `Param`, the cell of each control.
 tutti-param.workspace = true
 # `ChannelMap` and `Float`.
