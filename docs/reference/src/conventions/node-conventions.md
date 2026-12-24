@@ -417,6 +417,20 @@ bound each node states for the contract's `f32_agrees_with_f64` over a stream wh
 (`tutti-nodes-dynamics`): `the_two_widths_play_the_same_stream`;
 (`tutti-nodes-gain`): `the_two_widths_play_the_same_mix`; `the_two_widths_play_the_same_crossfade`; `the_two_widths_play_the_same_fade`; (`tutti-nodes-delay`): `the_two_widths_play_the_same_stream`; `the_two_widths_play_the_same_swept_stream`; `the_two_widths_play_the_same_vibrato_stream`; `the_two_widths_play_the_same_phaser_stream`; (`tutti-nodes-modulator`): `the_two_widths_play_the_same_tremolo_stream`; `the_two_widths_play_the_same_auto_pan_stream`; `the_two_widths_play_the_same_ring_modulator_stream`; `the_two_widths_play_the_same_frequency_shifter_stream`.
 
+<a id="n111"></a>**N111.** Every node type under `crates/` shall have an entry in the table of nodes of
+`tutti-nodes-contract` (`tests/table/table.rs`), which builds it at settings typical of it and states its processing
+latency in frames at 48 kHz, 0 included, as a figure with where it comes from. A musical delay (an echo, a reflection,
+the travel time of a distance) is not latency. An entry's path says whether an impulse is read through the node: where it
+is, the first response, or for a linear-phase or transform response its centre to within half a frame, is that many frames
+after the impulse; where it is not, the entry gives the reason. Each entry also runs, at f32 and at f64, the checks of
+every sample written, of the cut, of the two widths and of no allocation, where the node has what they read; an entry
+that leaves one out states why. `docs/check-nodes.sh` refuses a node type with no entry.
+
+*Test* (`tutti-nodes-contract`): `convolution`; `delays`; `distortion`; `dynamics`; `filters`; `gains`; `modulators`; `reverbs`; `spatial`;
+`spectral`; `modulation`; `oscillators`; `resonators`; `synthesis`; `inlets_taps_meters_and_feedback`; `midi_to_cv`;
+`instruments`; `midi_effects`; `a_centre_read_on_one_output_passes_beside_an_output_that_holds_nothing`;
+`a_late_response_on_the_output_read_is_caught`; `a_centre_read_on_an_output_the_node_lacks_is_refused`.
+
 ## 1.5 The responses
 
 <a id="n14"></a>**N14.** The filter's responses shall have the gains of their analog prototypes at the cutoff, because the
@@ -1610,7 +1624,8 @@ filter). It shall not change with a new response. A cabinet, an equalizer of lin
 canceller are responses of these two nodes, not nodes of their own.
 
 *Test* (`tutti-nodes-convolution`): `the_latency_declared_is_the_partition_or_none_and_the_delay_of_the_taps`;
-`the_default_partitioning_is_512_frames_with_no_latency`; `an_impulse_arrives_at_the_latency`;
+`the_default_partitioning_is_512_frames_with_no_latency`; (`tutti-nodes-contract`, the `convolver` entries of the table,
+N111): `convolution`; (`tutti-nodes-convolution`):
 `a_delayed_delta_puts_the_sound_at_the_latency_and_the_delay`; `a_linear_phase_equalizer_declares_its_centre_and_gains_as_its_taps_do`;
 `a_crosstalk_cancellers_taps_are_the_paths_of_a_matrix`.
 
@@ -1900,7 +1915,8 @@ grid (N15) and apply from the next analysis frame.
 `each_control_of_a_separation_moves_a_running_stream_as_the_dsps_setter_does`;
 `each_control_input_of_a_separation_adds_to_its_cell_on_the_grid`; `every_cell_of_the_separation_wakes_it`;
 `a_separation_skipped_after_its_control_input_ends_takes_its_cells`;
-`the_declared_latency_is_the_window_and_the_medians_lookahead`; `the_separation_passes_the_checks_at_both_widths`.
+`the_separation_passes_the_checks_at_both_widths`; (`tutti-nodes-contract`, the separation's entry of the table, N111):
+`spectral`.
 
 <a id="n98"></a>**N98.** `CrossSynthesizer` shall give each channel of the carrier the spectral envelope of the same channel of the
 modulator, as the dsp's cross-synthesizer does under the node's `Lifter`, with the latency and the tail the dsp's: the

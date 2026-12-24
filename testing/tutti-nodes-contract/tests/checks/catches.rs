@@ -2,13 +2,16 @@
 
 use crate::probe::{Fault, SHAPE, instance, instance_with_cell, scaled};
 use std::sync::atomic::Ordering;
-use tutti_graph_node::RenderConfig;
+use tutti_buffers::ChannelMap;
+use tutti_graph_node::{
+    AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
+};
 use tutti_nodes_contract::{
-    CellWrite, SkipWrite, Source, Step, every_cell_wakes, f32_agrees_with_f64,
+    CellWrite, Instance, SkipWrite, Source, Step, every_cell_wakes, f32_agrees_with_f64,
     first_call_equals_silence_before, idle_is_honest, impulse_arrives_at_latency,
-    impulse_is_centred_on_latency, non_finite_input_does_not_latch,
-    output_does_not_depend_on_the_cut, silent_control_equals_cell, write_while_skipped_gives,
-    write_while_skipped_is_heard, writes_every_output_sample,
+    impulse_is_centred_on_latency, impulse_on_output_is_centred_on_latency,
+    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, silent_control_equals_cell,
+    write_while_skipped_gives, write_while_skipped_is_heard, writes_every_output_sample,
 };
 
 #[test]
@@ -272,5 +275,82 @@ fn a_cell_with_no_write_is_refused() {
         RenderConfig::default(),
         SkipWrite::new(300),
         0.0,
+    );
+}
+
+/// Two mono outputs: output 0 holds nothing and output 1 is the input `late` frames late, with no
+/// latency declared.
+struct SecondOutput {
+    late: usize,
+}
+
+struct SecondOutputProcessor {
+    signal: AudioInput,
+    empty: AudioOutput,
+    out: AudioOutput,
+    line: Vec<f64>,
+}
+
+impl Node<f64> for SecondOutput {
+    fn prepare(
+        &mut self,
+        _: &RenderConfig,
+    ) -> Result<(Declaration, Box<dyn Processor<f64>>), PrepareError> {
+        let mut ports = Declaration::new();
+        let signal = ports.audio_input(ChannelMap::MONO);
+        let _control = ports.audio_input(ChannelMap::MONO);
+        let empty = ports.audio_output(ChannelMap::MONO);
+        let out = ports.audio_output(ChannelMap::MONO);
+        let processor = SecondOutputProcessor {
+            signal,
+            empty,
+            out,
+            line: vec![0.0; self.late],
+        };
+        Ok((ports, Box::new(processor)))
+    }
+}
+
+impl Processor<f64> for SecondOutputProcessor {
+    fn process(&mut self, io: &mut Io<'_, '_, f64>) {
+        io.audio_output(self.empty).silence();
+        let mut block = io.audio_block(self.signal, self.out);
+        let (input, mut output) = block.split();
+        for (y, &x) in output.plane_mut(0).iter_mut().zip(input.plane(0)) {
+            self.line.push(x);
+            *y = self.line.remove(0);
+        }
+    }
+}
+
+#[test]
+fn a_centre_read_on_one_output_passes_beside_an_output_that_holds_nothing() {
+    impulse_on_output_is_centred_on_latency(
+        || Instance::new(SecondOutput { late: 0 }),
+        SHAPE,
+        RenderConfig::default(),
+        1,
+    );
+}
+
+#[test]
+#[should_panic(expected = "the response is centred on frame 39")]
+fn a_late_response_on_the_output_read_is_caught() {
+    impulse_on_output_is_centred_on_latency(
+        || Instance::new(SecondOutput { late: 2 }),
+        SHAPE,
+        RenderConfig::default(),
+        1,
+    );
+}
+
+#[test]
+#[should_panic(expected = "the node has no audio output 2")]
+fn a_centre_read_on_an_output_the_node_lacks_is_refused() {
+    impulse_on_output_is_centred_on_latency(
+        || Instance::new(SecondOutput { late: 0 }),
+        SHAPE,
+        RenderConfig::default(),
+        2,
     );
 }

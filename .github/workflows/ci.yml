@@ -28,6 +28,8 @@ jobs:
         with:
           tool: cargo-nextest
       - run: cargo fmt --all --check
+      # Every node under `crates/` has an entry in the table of nodes.
+      - run: bash docs/check-nodes.sh
       - run: cargo clippy --workspace --all-targets --all-features --locked
       - run: cargo nextest run --workspace --all-features --locked --no-tests=pass
       # The allocation gate of the tests is on in a release build too.

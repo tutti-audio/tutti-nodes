@@ -9,9 +9,8 @@ use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_contract::{
     CellWrite, Instance, Shape, SkipWrite, Source, amplitude, assert_same_bits, every_cell_wakes,
     f32_agrees_with_f64, first_call_equals_silence_before, idle_is_honest,
-    impulse_is_centred_on_latency, non_finite_input_does_not_latch,
-    output_does_not_depend_on_the_cut, process_does_not_allocate, render_honouring_idle, script,
-    sound_between_silences, writes_every_output_sample,
+    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
+    render_honouring_idle, script, sound_between_silences, writes_every_output_sample,
 };
 use tutti_nodes_spectral::{
     CrossSynthesizer, CrossSynthesizerControls, CrossSynthesizerError, FftFloat, HopSize, Lifter,
@@ -207,15 +206,6 @@ fn the_vocoder_passes_the_checks_at_both_widths() {
     every_check::<f32>(ChannelMap::MONO);
     every_check::<f32>(ChannelMap::STEREO);
     every_check::<f64>(ChannelMap::STEREO);
-}
-
-#[test]
-fn an_impulse_on_carrier_and_modulator_is_centred_on_the_latency() {
-    impulse_is_centred_on_latency(
-        || instance::<f64>(ChannelMap::MONO),
-        SHAPE,
-        RenderConfig::default(),
-    );
 }
 
 #[test]

@@ -58,11 +58,17 @@ tutti-nodes-spectral = { path = "../../crates/audio/tutti-nodes-spectral" }
 tutti-nodes-tap = { path = "../../crates/audio/tutti-nodes-tap" }
 tutti-nodes-reverb = { path = "../../crates/audio/tutti-nodes-reverb" }
 tutti-nodes-spatial = { path = "../../crates/audio/tutti-nodes-spatial" }
+tutti-nodes-feedback = { path = "../../crates/audio/tutti-nodes-feedback" }
+tutti-nodes-inlet = { path = "../../crates/audio/tutti-nodes-inlet" }
+tutti-nodes-meter = { path = "../../crates/audio/tutti-nodes-meter" }
+tutti-nodes-synthesis = { path = "../../crates/audio/tutti-nodes-synthesis" }
+tutti-midi-nodes-event = { path = "../../crates/midi/tutti-midi-nodes-event" }
 tutti-midi-nodes-cv = { path = "../../crates/midi/tutti-midi-nodes-cv" }
 tutti-midi-nodes-synth = { path = "../../crates/midi/tutti-midi-nodes-synth" }
 tutti-voice-allocation.workspace = true
 # The types the constructors of those nodes take and do not re-export.
 tutti-dsp-delay-line.workspace = true
+tutti-dsp-fir.workspace = true
 tutti-dsp-nonlinear.workspace = true
 tutti-dsp-recursive-design.workspace = true
 tutti-dsp-reverb.workspace = true
@@ -80,3 +86,7 @@ path = "tests/checks/main.rs"
 [[test]]
 name = "alloc"
 path = "tests/alloc/main.rs"
+
+[[test]]
+name = "table"
+path = "tests/table/main.rs"

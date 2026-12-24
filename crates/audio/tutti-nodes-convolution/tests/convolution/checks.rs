@@ -6,11 +6,10 @@ use tutti_dsp_fir::FftFloat;
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::{
     Instance, Shape, f32_agrees_with_f64, first_call_equals_silence_before, idle_is_honest,
-    impulse_arrives_at_latency, non_finite_input_does_not_latch, output_does_not_depend_on_the_cut,
-    process_does_not_allocate, sound_between_silences, writes_every_output_sample,
+    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
+    sound_between_silences, writes_every_output_sample,
 };
 use tutti_nodes_convolution::{Convolver, Head, MatrixConvolver};
-use tutti_units::Samples;
 
 const SHAPE: Shape = Shape {
     signals: 1,
@@ -105,25 +104,6 @@ fn honouring_the_idle_reports_gives_the_bits_of_dropping_them() {
                 summary.skipped
             );
         }
-    }
-}
-
-/// The taps run directly, so the frames before the response are exactly zero, as the check asks: a
-/// latent convolver writes the transform's rounding there.
-#[test]
-fn an_impulse_arrives_at_the_latency() {
-    for delay in [0, 9] {
-        impulse_arrives_at_latency(
-            || {
-                let taps = crate::support::taps(32, &[(delay, 1.0), (31, 0.5)]);
-                let response = response::<f64>(&[&taps], cut(16, Head::Direct));
-                let response = response.with_delay(Samples::new(delay)).unwrap();
-                let (node, _) = Convolver::new(ChannelMap::STEREO, response, swap(0, 0)).unwrap();
-                Instance::new(node)
-            },
-            SHAPE,
-            RenderConfig::default(),
-        );
     }
 }
 

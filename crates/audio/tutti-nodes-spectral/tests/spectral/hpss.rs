@@ -5,7 +5,7 @@ use crate::drive::{assert_rests_into_a_new_stream, drive, drive_writing, energy,
 use tutti_buffers::{ChannelCount, ChannelMap, Float, Planes, PlanesMut};
 use tutti_dsp_spectral_mask as dsp;
 use tutti_dsp_stft::{ColaGeometry, StftGeometry};
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::{
     CellWrite, Instance, Shape, SkipWrite, Source, Step, assert_near, assert_same_bits,
     every_cell_wakes, f32_agrees_with_f64, first_call_equals_silence_before, idle_is_honest,
@@ -16,7 +16,7 @@ use tutti_nodes_spectral::{
     FftFloat, HopSize, Hpss, HpssConfig, HpssControls, KernelLength, Margin, MaskKind, MaskRule,
     Power, WindowLength,
 };
-use tutti_units::{Latency, SampleRate, Samples};
+use tutti_units::{SampleRate, Samples};
 
 const SHAPE: Shape = Shape {
     signals: 1,
@@ -279,17 +279,6 @@ fn every_cell_of_the_separation_wakes_it() {
         RenderConfig::default(),
         SkipWrite::new(320),
         0.0,
-    );
-}
-
-#[test]
-fn the_declared_latency_is_the_window_and_the_medians_lookahead() {
-    let mut node = separation::<f64>(ChannelMap::STEREO, 256, HpssConfig::default());
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
-    // 256 and 8 hops of 64.
-    assert_eq!(
-        declaration.latency(),
-        Latency::new(Samples::new(768)).unwrap()
     );
 }
 

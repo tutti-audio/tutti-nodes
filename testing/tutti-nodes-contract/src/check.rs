@@ -8,8 +8,8 @@ use tutti_buffers::Float;
 use tutti_events::Timed;
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{
-    Alignment, Arrival, Cells, EventSink, EventSource, Node, OutputFrame, PortIndex, Rate,
-    RenderConfig,
+    Alignment, Arrival, Cells, Declaration, EventSink, EventSource, Node, OutputFrame, PortIndex,
+    Rate, RenderConfig,
 };
 use tutti_ump::Ump;
 use tutti_units::{Frame, Samples};
@@ -411,15 +411,23 @@ pub fn non_finite_input_does_not_latch<F: Float>(
     }
 }
 
-/// The latency, in frames, the node of a fresh instance declares.
-fn latency_of<F: Float>(make: &mut impl FnMut() -> Instance<F>, config: RenderConfig) -> usize {
-    let mut instance = make();
+/// The ports and latency the node of `instance` declares for `config`, for a case that states
+/// them as figures.
+///
+/// # Panics
+///
+/// When the node does not prepare.
+#[must_use]
+pub fn declaration_of<F: Float>(mut instance: Instance<F>, config: RenderConfig) -> Declaration {
     NodeRig::<F>::prepare(&mut instance.node, config)
         .expect("the node prepares")
         .declaration()
-        .latency()
-        .get()
-        .get()
+        .clone()
+}
+
+/// The latency, in frames, the node of a fresh instance declares.
+fn latency_of<F: Float>(make: &mut impl FnMut() -> Instance<F>, config: RenderConfig) -> usize {
+    declaration_of(make(), config).latency().get().get()
 }
 
 /// An impulse at frame `F` of the first signal input appears first at frame `F` plus the declared
@@ -513,9 +521,35 @@ const HALF_A_FRAME: f64 = 0.5 + 1e-3;
 /// When a plane has no energy, or its centroid is further than half a frame from `37 + latency`, or
 /// the node has no signal input.
 pub fn impulse_is_centred_on_latency<F: Float>(
+    make: impl FnMut() -> Instance<F>,
+    shape: Shape,
+    config: RenderConfig,
+) {
+    centred(make, shape, config, None);
+}
+
+/// As [`impulse_is_centred_on_latency`], on the planes of the audio output at `output` (from 0, in
+/// the order the node declares them) alone: for a node that splits its input between outputs, one
+/// of which holds nothing of an impulse.
+///
+/// # Panics
+///
+/// As [`impulse_is_centred_on_latency`], and when the node has no audio output at `output`.
+pub fn impulse_on_output_is_centred_on_latency<F: Float>(
+    make: impl FnMut() -> Instance<F>,
+    shape: Shape,
+    config: RenderConfig,
+    output: usize,
+) {
+    centred(make, shape, config, Some(output));
+}
+
+/// The centre of the response of every plane, or of the planes of the output `only`.
+fn centred<F: Float>(
     mut make: impl FnMut() -> Instance<F>,
     shape: Shape,
     config: RenderConfig,
+    only: Option<usize>,
 ) {
     assert!(
         shape.signals > 0,
@@ -539,10 +573,18 @@ pub fn impulse_is_centred_on_latency<F: Float>(
             pass,
             0,
             |_, frame0, rig, wiring| {
+                if let Some(output) = only {
+                    assert!(
+                        output < wiring.outputs.len(),
+                        "the node has no audio output {output}"
+                    );
+                }
                 let planes = wiring
                     .outputs
                     .iter()
-                    .flat_map(|&port| rig.audio_output(port).iter().collect::<Vec<_>>());
+                    .enumerate()
+                    .filter(|&(position, _)| only.is_none_or(|output| position == output))
+                    .flat_map(|(_, &port)| rig.audio_output(port).iter().collect::<Vec<_>>());
                 for (at, plane) in planes.enumerate() {
                     if moments.len() <= at {
                         moments.push((0.0, 0.0));

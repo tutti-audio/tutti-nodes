@@ -26,6 +26,7 @@
 //! | [`non_finite_input_does_not_latch`] | a NaN or an infinity is passed on and nothing is kept |
 //! | [`impulse_arrives_at_latency`] | the first response is at the declared latency |
 //! | [`impulse_is_centred_on_latency`] | the response of a linear-phase node is centred on the declared latency |
+//! | [`impulse_on_output_is_centred_on_latency`] | the same, on one audio output of a node that splits its input |
 //! | [`idle_is_honest`] | honouring or dropping the idle reports gives the same bits, and a report comes after the ring-out |
 //! | [`write_while_skipped_is_heard`] | a cell written while the node is skipped is heard from the first call after it |
 //! | [`every_cell_wakes`] | a write to any one cell wakes a skipped node, which plays as one called all along |
@@ -50,6 +51,9 @@
 //!
 //! [`process_does_not_allocate`] applies to a sink as it stands.
 //!
+//! The table of every node of the repository, with the latency each states, is the `table` test of
+//! this crate (N111); [`declaration_of`] reads what a node declares for it.
+//!
 //! The figures the test binaries of the node crates share are here too ([`script()`], [`played`], [`assert_near`],
 //! [`amplitude`], [`tone`], [`through_runner`] and the rest of the measuring helpers).
 //!
@@ -68,13 +72,13 @@ mod sink;
 pub mod song;
 
 pub use check::{
-    CellWrite, IdleSummary, Rendered, SkipWrite, event_while_skipped_is_heard,
+    CellWrite, IdleSummary, Rendered, SkipWrite, declaration_of, event_while_skipped_is_heard,
     events_stay_within_the_declared_rate, every_cell_wakes, f32_agrees_with_f64,
     first_call_equals_silence_before, idle_is_honest, impulse_arrives_at_latency,
-    impulse_is_centred_on_latency, names_the_cells_it_reads, non_finite_input_does_not_latch,
-    output_does_not_depend_on_the_cut, process_does_not_allocate, render, render_honouring_idle,
-    silent_control_equals_cell, write_while_skipped_gives, write_while_skipped_is_heard,
-    writes_every_output_sample,
+    impulse_is_centred_on_latency, impulse_on_output_is_centred_on_latency,
+    names_the_cells_it_reads, non_finite_input_does_not_latch, output_does_not_depend_on_the_cut,
+    process_does_not_allocate, render, render_honouring_idle, silent_control_equals_cell,
+    write_while_skipped_gives, write_while_skipped_is_heard, writes_every_output_sample,
 };
 pub use measure::{
     amplitude, assert_near, assert_same_after, assert_same_bits, bits, channel, frames_to_rest,
