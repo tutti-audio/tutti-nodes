@@ -27,6 +27,8 @@ tutti-graph-node.workspace = true
 tutti-units.workspace = true
 # `Param`, the cell of a control.
 tutti-param.workspace = true
+# The reader `Published` wraps, which is in its public API.
+arc-lend.workspace = true
 # `ChannelMap`, `Float`, `Block` and the views a grid cell runs over.
 tutti-buffers.workspace = true
 

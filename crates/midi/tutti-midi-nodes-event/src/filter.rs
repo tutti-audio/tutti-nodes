@@ -7,8 +7,8 @@ use tutti_midi_effects::Pass;
 
 use crate::NOTES;
 use crate::notes::{self, Settings};
-use crate::published::Published;
 use crate::readings::NoteReadings;
+use tutti_nodes_control::Published;
 
 /// Keeps what a [`Pass`] names of its event input and drops the rest:
 /// [`tutti_midi_effects::MidiFilter`].

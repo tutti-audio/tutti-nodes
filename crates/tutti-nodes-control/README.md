@@ -16,6 +16,8 @@ A node whose runner is aimed at a design reads its controls on a `Grid`: the poi
 
 `ports.finish(processor)` gives the processor a `Processor::wakes` that compares every cell made on the ports with the value last read of it, so a write wakes a node that reported idle and no node lists its cells.
 
+A value an app publishes through an `arc_lend::Publisher` (a setting that is no number, or the transport a synced node follows) is read with `Published`: one lend a block, and `written()` is what such a node's `Processor::wakes` answers.
+
 A node declares its controls on the ports and reads them in its processor:
 
 ```rust
@@ -39,4 +41,4 @@ cell.store(Hz::new(2_000.0));
 assert_eq!(cutoff.value(), 2_000.0);
 ```
 
-The crate is std and depends on the node interface (`tutti-graph-node`), `tutti-param`, `tutti-buffers`, `tutti-units` and `tutti-dsp-interpolation`.
+The crate is std and depends on the node interface (`tutti-graph-node`), `tutti-param`, `tutti-buffers`, `tutti-units` `tutti-dsp-interpolation` and `arc-lend`.

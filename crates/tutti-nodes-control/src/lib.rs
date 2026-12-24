@@ -5,10 +5,12 @@ mod control;
 mod designed_values;
 mod grid;
 mod ports;
+mod published;
 mod setting;
 
 pub use control::Control;
 pub use designed_values::DesignedValues;
 pub use grid::{Grid, GridCell, run_range};
 pub use ports::Ports;
+pub use published::Published;
 pub use setting::Setting;

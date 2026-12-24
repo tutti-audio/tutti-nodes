@@ -26,7 +26,7 @@
 | 1 | `tutti-midi-nodes-cv` | `-control`, `-idle` |
 | 0 | `tutti-midi-effects` | none (`no_std`; `tutti-timeline` from outside) |
 | 1 | `tutti-midi-nodes-synth` | `-control`, `tutti-voice-allocation` |
-| 1 | `tutti-midi-nodes-event` | `tutti-midi-effects` |
+| 1 | `tutti-midi-nodes-event` | `-control`, `tutti-midi-effects` |
 | | `tutti-nodes-contract` (`testing/`, never published) | none; dev-dependency of every node crate |
 
 A crate's directory says what it is. The top level of `crates/` holds the crates with no node, which the families share

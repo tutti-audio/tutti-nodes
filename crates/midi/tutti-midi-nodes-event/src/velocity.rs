@@ -11,7 +11,7 @@ use tutti_rt_metrics::SharedCounter;
 use tutti_units::Losses;
 
 use crate::events::each_event;
-use crate::published::Published;
+use tutti_nodes_control::Published;
 
 /// Moves the velocity of every Note On of its event input by a [`VelocityLaw`]: a power, a factor,
 /// an offset or one fixed velocity.

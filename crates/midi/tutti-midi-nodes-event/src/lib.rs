@@ -9,7 +9,6 @@ mod filter;
 mod midi_delay;
 mod note_repeat;
 mod notes;
-mod published;
 mod readings;
 mod stepped;
 mod to_midi1;

@@ -1178,6 +1178,7 @@ dependencies = [
  "tutti-midi-effects",
  "tutti-midi1",
  "tutti-nodes-contract",
+ "tutti-nodes-control",
  "tutti-nodes-inlet",
  "tutti-nodes-tap",
  "tutti-param",
@@ -1293,6 +1294,7 @@ dependencies = [
 name = "tutti-nodes-control"
 version = "0.1.0"
 dependencies = [
+ "arc-lend",
  "tutti-buffers",
  "tutti-dsp-interpolation",
  "tutti-graph-node",

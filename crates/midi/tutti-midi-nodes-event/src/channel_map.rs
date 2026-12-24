@@ -7,8 +7,8 @@ use tutti_midi_effects::Routes;
 
 use crate::NOTES;
 use crate::notes::{self, Settings};
-use crate::published::Published;
 use crate::readings::NoteReadings;
+use tutti_nodes_control::Published;
 
 /// Moves the channel voice messages of its event input from one Group and channel to another:
 /// [`tutti_midi_effects::ChannelMap`].

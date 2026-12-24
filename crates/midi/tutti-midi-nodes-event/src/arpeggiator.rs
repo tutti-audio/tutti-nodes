@@ -13,9 +13,9 @@ use tutti_units::{BeatDuration, Frame, Hz, Normalized};
 
 use crate::KEY_CAPACITY;
 use crate::clock::{Clock, Source, StepControl};
-use crate::published::Published;
 use crate::readings::NoteReadings;
 use crate::stepped::{self, Stepped};
+use tutti_nodes_control::Published;
 
 /// Plays the keys of its event input that are down, one at a time: [`tutti_midi_effects::Arpeggiator`].
 ///

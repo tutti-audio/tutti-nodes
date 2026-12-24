@@ -7,7 +7,7 @@ use tutti_param::Param;
 use tutti_timeline::Transport;
 use tutti_units::{BeatDuration, Hz, SampleRate, Seconds};
 
-use crate::published::Published;
+use tutti_nodes_control::Published;
 
 /// What an [`Arpeggiator`](crate::Arpeggiator) or a [`NoteRepeat`](crate::NoteRepeat) counts its
 /// steps by.
