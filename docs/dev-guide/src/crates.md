@@ -27,8 +27,13 @@
 | 1 | `tutti-midi-nodes-cv` | `-control`, `-idle` |
 | 0 | `tutti-midi-effects` | none (`no_std`; `tutti-timeline` from outside) |
 | 1 | `tutti-midi-nodes-synth` | `-control`, `tutti-voice-allocation` |
+| 2 | `tutti-midi-nodes-soundfont` | `tutti-midi-nodes-synth`, `tutti-voice-allocation` (`tutti-soundfont` from outside) |
 | 1 | `tutti-midi-nodes-event` | `-control`, `tutti-midi-effects` |
 | | `tutti-nodes-contract` (`testing/`, never published) | none; dev-dependency of every node crate |
+
+`tutti-midi-nodes-soundfont` belongs to the instrument family: it has no node of its own, only the patch and the voice
+that `tutti-midi-nodes-synth`'s `Instrument` plays a SoundFont bank with, so it depends on that crate. It is apart so that
+an instrument without SoundFonts builds no bank code.
 
 A crate's directory says what it is. The top level of `crates/` holds the crates with no node, which the families share
 (`tutti-nodes-control`, `tutti-nodes-idle`). The node families are one crate each: `crates/midi/` holds those whose nodes
@@ -59,7 +64,7 @@ the graph, which the same CI step checks, and an effect node is a thin wrapper t
 passes its events through. It is to those nodes what tutti-dsp is to the audio nodes.
 
 Every crate of an upstream repository takes one revision (`tutti-units` with `tutti-param`, `tutti-buffers`,
-`tutti-graph`, `tutti-dsp`, `tutti-midi-spec`, `tutti-rt`, `tutti-timeline`, `flush-denormals`), which is the one the graph and the dsp crates build against. The `package`
+`tutti-graph`, `tutti-dsp`, `tutti-midi-spec`, `tutti-rt`, `tutti-timeline`, `tutti-soundfont`, `flush-denormals`), which is the one the graph and the dsp crates build against. The `package`
 job of CI checks it.
 
 The contract crate depends on `tutti-graph-node` with its `testing` feature, which a shipped build never turns on, so the

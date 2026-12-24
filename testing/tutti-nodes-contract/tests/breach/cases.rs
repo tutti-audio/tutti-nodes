@@ -13,6 +13,7 @@ use tutti_dsp_reverb::{MaxDecay, Tap, VelvetDensity, VelvetLength};
 use tutti_dsp_spatial::{DistanceDesign, SpeakerLayout};
 use tutti_dsp_time_varying_delay::SweepRange;
 use tutti_midi_nodes_cv::{ControllersToCv, NoteToCv, PolyToCv, Signal as CvSignal};
+use tutti_midi_nodes_soundfont::{LoadBank, soundfont_instrument};
 use tutti_midi_nodes_synth::{Instrument, MelodicPatch, SynthVoice};
 use tutti_nodes_contract::midi::{
     control_change, first_address, midi2_ump, note_number, note_off, note_on, pitch_bend, timed,
@@ -756,19 +757,45 @@ fn midi_to_cv() {
 #[test]
 fn instruments() {
     let message = |frame, message| timed(frame, midi2_ump(first_address(), message));
-    assert_honest(vec![Case {
-        // Idle until its first note and again once the release has ended.
-        name: "instrument",
-        make: Box::new(|| {
-            let rules = VoiceConfig::poly(NonZeroUsize::new(8).expect("8"));
-            plain(Instrument::new(rules, MelodicPatch, SynthVoice::new().0).0)
-        }),
-        signals: Vec::new(),
-        events: vec![
-            message(10, note_on(69, u16::MAX)),
-            message(2_000, note_off(69)),
-            message(40_000, note_on(81, u16::MAX)),
-            message(41_000, note_off(81)),
-        ],
-    }]);
+    assert_honest(vec![
+        Case {
+            // Idle until its first note and again once the release has ended.
+            name: "instrument",
+            make: Box::new(|| {
+                let rules = VoiceConfig::poly(NonZeroUsize::new(8).expect("8"));
+                plain(Instrument::new(rules, MelodicPatch, SynthVoice::new().0).0)
+            }),
+            signals: Vec::new(),
+            events: vec![
+                message(10, note_on(69, u16::MAX)),
+                message(2_000, note_off(69)),
+                message(40_000, note_on(81, u16::MAX)),
+                message(41_000, note_off(81)),
+            ],
+        },
+        Case {
+            // Idle until its first note and again once the release has ended.
+            name: "SoundFont instrument",
+            make: Box::new(|| {
+                let rules = VoiceConfig::poly(NonZeroUsize::new(8).expect("8"));
+                plain(soundfont_instrument(rules, soundfont()).0)
+            }),
+            signals: Vec::new(),
+            events: vec![
+                message(10, note_on(69, u16::MAX)),
+                message(2_000, note_off(69)),
+                message(40_000, note_on(81, u16::MAX)),
+                message(41_000, note_off(81)),
+            ],
+        },
+    ]);
+}
+
+/// The testing crate's sound bank, one preset on one sample, looped.
+fn soundfont() -> std::sync::Arc<tutti_soundfont::Bank> {
+    let mut file = tutti_soundfont_file_testing::Bank::default();
+    // sampleModes 1: the sample loops.
+    let looped = tutti_soundfont_file_testing::amount(54, 1);
+    file.instruments[0].zones[0].generators.insert(0, looped);
+    LoadBank::new(file.bytes()).run().expect("a sound bank")
 }

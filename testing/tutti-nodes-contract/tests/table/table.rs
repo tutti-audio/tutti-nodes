@@ -31,6 +31,7 @@ use tutti_midi_nodes_event::{
     Arpeggiator, ClipPlayer, ClipTimeline, ClockOut, MidiDelay, MidiFilter, NoteRepeat, Pass,
     Routes, ToMidi1, ToMidi2, Translation, Transpose, VelocityCurve, VelocityLaw,
 };
+use tutti_midi_nodes_soundfont::{LoadBank, SoundFontPatch, SoundFontVoice, soundfont_instrument};
 use tutti_midi_nodes_synth::{Instrument, MelodicPatch, SynthVoice};
 use tutti_nodes_contract::Source;
 use tutti_nodes_contract::midi::{
@@ -1120,6 +1121,24 @@ fn instruments() {
         },
         with: |i: tutti_nodes_contract::Instance<F>| i.with_events(0, phrase()),
     }
+    row! {
+        node: Instrument<SoundFontVoice, SoundFontPatch>,
+        spec: no_impulse("SoundFont instrument", 0, 0, "events in"),
+        make: {
+            let rules = VoiceConfig::poly(NonZeroUsize::new(8).expect("8"));
+            soundfont_instrument(rules, soundfont()).0
+        },
+        with: |i: tutti_nodes_contract::Instance<F>| i.with_events(0, phrase()),
+    }
+}
+
+/// The testing crate's sound bank, one preset on one sample, looped.
+fn soundfont() -> std::sync::Arc<tutti_soundfont::Bank> {
+    let mut file = tutti_soundfont_file_testing::Bank::default();
+    // sampleModes 1: the sample loops.
+    let looped = tutti_soundfont_file_testing::amount(54, 1);
+    file.instruments[0].zones[0].generators.insert(0, looped);
+    LoadBank::new(file.bytes()).run().expect("a sound bank")
 }
 
 /// A note in the first hundredth of a beat, 222 frames.

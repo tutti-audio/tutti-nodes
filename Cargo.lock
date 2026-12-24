@@ -886,6 +886,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-dsp-sample"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=5ca95f574a570c1d78d6b834eef6c7b79323bb03#5ca95f574a570c1d78d6b834eef6c7b79323bb03"
+dependencies = [
+ "thiserror",
+ "tutti-buffers",
+ "tutti-dsp-interpolation",
+ "tutti-units",
+]
+
+[[package]]
 name = "tutti-dsp-section"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=5ca95f574a570c1d78d6b834eef6c7b79323bb03#5ca95f574a570c1d78d6b834eef6c7b79323bb03"
@@ -1258,6 +1269,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-midi-nodes-soundfont"
+version = "0.1.0"
+dependencies = [
+ "assert_no_alloc",
+ "thiserror",
+ "tutti-buffers",
+ "tutti-events",
+ "tutti-general-midi",
+ "tutti-graph-node",
+ "tutti-midi-nodes-synth",
+ "tutti-nodes-contract",
+ "tutti-soundfont",
+ "tutti-soundfont-file",
+ "tutti-soundfont-file-testing",
+ "tutti-ump",
+ "tutti-units",
+ "tutti-universal-sysex",
+ "tutti-voice-allocation",
+]
+
+[[package]]
 name = "tutti-midi-nodes-synth"
 version = "0.1.0"
 dependencies = [
@@ -1339,6 +1371,7 @@ dependencies = [
  "tutti-graph-node",
  "tutti-midi-nodes-cv",
  "tutti-midi-nodes-event",
+ "tutti-midi-nodes-soundfont",
  "tutti-midi-nodes-synth",
  "tutti-music",
  "tutti-nodes-convolution",
@@ -1361,6 +1394,8 @@ dependencies = [
  "tutti-nodes-spectral",
  "tutti-nodes-synthesis",
  "tutti-nodes-tap",
+ "tutti-soundfont",
+ "tutti-soundfont-file-testing",
  "tutti-tempo",
  "tutti-timeline",
  "tutti-ump",
@@ -1852,6 +1887,41 @@ dependencies = [
  "loom",
  "tutti-rt-scope",
 ]
+
+[[package]]
+name = "tutti-soundfont"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-soundfont?rev=01d37f910c7ecf9f954226ac047714f6ef87b1cb#01d37f910c7ecf9f954226ac047714f6ef87b1cb"
+dependencies = [
+ "thiserror",
+ "tutti-buffers",
+ "tutti-dsp-interpolation",
+ "tutti-dsp-oscillator",
+ "tutti-dsp-sample",
+ "tutti-dsp-section",
+ "tutti-dsp-spatial",
+ "tutti-dsp-synthesis",
+ "tutti-midi1",
+ "tutti-soundfont-file",
+ "tutti-ump",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-soundfont-file"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-soundfont?rev=01d37f910c7ecf9f954226ac047714f6ef87b1cb#01d37f910c7ecf9f954226ac047714f6ef87b1cb"
+dependencies = [
+ "thiserror",
+ "tutti-buffers",
+ "tutti-midi1",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-soundfont-file-testing"
+version = "0.0.0"
+source = "git+https://github.com/tutti-audio/tutti-soundfont?rev=01d37f910c7ecf9f954226ac047714f6ef87b1cb#01d37f910c7ecf9f954226ac047714f6ef87b1cb"
 
 [[package]]
 name = "tutti-spectrum"

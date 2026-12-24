@@ -422,6 +422,51 @@ were when the note last sounded, whatever came with the message that silenced it
 
 *Test*: `a_fading_note_reads_the_channel_as_it_last_sounded`.
 
+The SoundFont instrument (`tutti-midi-nodes-soundfont`) is this `Instrument` with a patch and a voice over one
+`tutti-soundfont` bank, so the rules above hold for it too. Section numbers without a document are SoundFont 2.04's.
+
+<a id="m79"></a>**M79.** A channel's program shall select a bank's preset by General MIDI 2's rule over `wBank` and `wPreset`:
+a Melody Channel takes the Bank Select LSB, else bank 0; a Rhythm Channel takes bank 128 and the Drum Set number, else
+program 0 of bank 128; anything else is silent.
+
+*Test* (`tutti-midi-nodes-soundfont`): `a_melody_channel_takes_wbank_as_the_bank_lsb_then_bank_0`;
+`a_rhythm_channel_takes_bank_128_and_the_drum_set_then_the_standard_set`.
+
+<a id="m80"></a>**M80.** A note shall start one voice for each region of its preset that sounds for its key and velocity, each
+writing stereo and the reverb and chorus sends the bank's generators and modulators give.
+
+*Test*: `a_note_sounds_the_region_of_its_key`; `a_note_sounds_the_region_of_its_velocity`;
+`a_voice_is_stereo_and_writes_the_banks_sends`; `a_note_starts_at_the_frame_of_its_event`;
+`a_released_note_ends_and_frees_its_voice`.
+
+<a id="m81"></a>**M81.** The bank's modulators and SoundFont's NRPN offsets (sections 9.5 and 9.6) shall be the channel's laws: a
+controller no modulator names moves nothing, and the voice applies no General MIDI 2 law. The pitch is the channel's
+pitch and the note's tuning, so the pitch wheel bends once.
+
+*Test*: `a_controller_the_banks_modulators_name_moves_the_sound_and_no_other_does`;
+`an_nrpn_of_soundfont_moves_the_generator_it_names`; `the_wheel_bends_a_note_once`.
+
+<a id="m82"></a>**M82.** What Key-Based Instrument Control messages set of a key shall act on its note over the bank: Volume as a
+gain of `value / 64`, Pan as a move from the bank's position, Reverb and Chorus Send as `value / 127` in place of the
+bank's. The preset Pan of General MIDI 2's Drum Set shall not be read.
+
+*Test*: `a_keys_messages_move_its_note_and_the_drum_sets_pan_does_not`.
+
+<a id="m83"></a>**M83.** A note of an exclusive class (section 8.1.2, generator 57) shall damp the other notes of that class in its
+preset, on any channel, which fall their whole range in 6 ms at most; a class is its preset's own.
+
+*Test*: `a_note_of_an_exclusive_class_ends_the_other_note_of_it`; `an_exclusive_class_is_its_presets_own`.
+
+<a id="m84"></a>**M84.** A note moved to another key without a new attack shall sound that key. A releasing voice starts its region
+again.
+
+*Test*: `a_legato_note_moves_to_its_new_key`; `a_releasing_note_moved_to_another_key_sounds_on`.
+
+<a id="m85"></a>**M85.** A bank shall be made by a value the app runs off the audio thread, which refuses a bank with a compressed
+sample by name.
+
+*Test*: `a_bank_with_a_compressed_sample_is_refused_by_name`.
+
 ## 2.7 Effects that play in time
 
 `Arpeggiator`, `NoteRepeat` and `MidiDelay` are `tutti-midi-effects`, with a node each in `tutti-midi-nodes-event`. M1, M18

@@ -21,6 +21,11 @@ a node; each is a change to the crate named.
   (sections 3.3.11 to 3.3.18); they would move its resonance, release, attack, cutoff, decay and vibrato.
 - **Master Balance moves nothing.** No specification gives its curve.
 - **A reply to a Universal System Exclusive message is dropped**, since the instrument has no event output.
+- **An instrument plays the SoundFont bank it was made with.** Publishing another to a running one needs `Instrument` to
+  lend a published value to its patch and voices, which `Patch` and `InstrumentVoice` are given nothing to receive by, and
+  to end the notes of the old bank, whose regions the new one does not have.
+- **A releasing SoundFont voice moved without a new attack starts its region again** (M84): `tutti-soundfont`'s `Voice`
+  has no way out of its release. The way out belongs there.
 
 ## Transport
 

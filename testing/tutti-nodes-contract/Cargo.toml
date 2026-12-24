@@ -63,6 +63,10 @@ tutti-nodes-synthesis = { path = "../../crates/audio/tutti-nodes-synthesis" }
 tutti-midi-nodes-event = { path = "../../crates/midi/tutti-midi-nodes-event" }
 tutti-midi-nodes-cv = { path = "../../crates/midi/tutti-midi-nodes-cv" }
 tutti-midi-nodes-synth = { path = "../../crates/midi/tutti-midi-nodes-synth" }
+tutti-midi-nodes-soundfont = { path = "../../crates/midi/tutti-midi-nodes-soundfont" }
+# The bank the SoundFont instrument plays, and the builder of its bytes.
+tutti-soundfont-file-testing.workspace = true
+tutti-soundfont.workspace = true
 tutti-voice-allocation.workspace = true
 # The types the constructors of those nodes take and do not re-export.
 tutti-dsp-delay-line.workspace = true

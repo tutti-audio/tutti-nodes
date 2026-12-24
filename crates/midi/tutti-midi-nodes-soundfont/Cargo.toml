@@ -1,0 +1,60 @@
+[package]
+name = "tutti-midi-nodes-soundfont"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "A SoundFont instrument for the tutti graph: an event input's notes played by the regions of a bank"
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["audio", "midi", "soundfont", "sf2", "instrument"]
+categories = ["multimedia::audio"]
+exclude.workspace = true
+
+[package.metadata.tutti]
+# `tutti-graph-node` needs std (`PrepareError::Failed` boxes a `std::error::Error`).
+std-only = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# `Bank`, what a SoundFont sounds, and the `Voice` that plays one region of it.
+tutti-soundfont.workspace = true
+# The parser of the file a bank is made from.
+tutti-soundfont-file.workspace = true
+# `Instrument`, the node, and `InstrumentVoice`, which the voice implements.
+tutti-midi-nodes-synth.workspace = true
+# `Patch`, `NoteVoice` and `VoiceConfig`.
+tutti-voice-allocation.workspace = true
+# The bank and program a channel plays, its Melody or Rhythm role, and the Key-Based Instrument
+# Controls a key is given.
+tutti-general-midi.workspace = true
+# `U7`, `NoteNumber`, `Velocity` and `NoteControl`'s values.
+tutti-ump.workspace = true
+# `Cents`, `SampleRate` and the other quantities.
+tutti-units.workspace = true
+# `Float`.
+tutti-buffers.workspace = true
+# The `Error` derive of the loading error.
+thiserror.workspace = true
+
+[dev-dependencies]
+tutti-graph-node = { workspace = true, features = ["testing"] }
+# The checks every node passes, and what a MIDI node's test adds (`midi`).
+tutti-nodes-contract = { path = "../../../testing/tutti-nodes-contract" }
+# Builds the bytes of a bank.
+tutti-soundfont-file-testing.workspace = true
+# `Timed`, an event at a frame.
+tutti-events.workspace = true
+tutti-universal-sysex.workspace = true
+# The allocation gate: the test binary installs `AllocDisabler`.
+assert_no_alloc.workspace = true
+
+[[test]]
+name = "soundfont"
+path = "tests/soundfont/main.rs"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
