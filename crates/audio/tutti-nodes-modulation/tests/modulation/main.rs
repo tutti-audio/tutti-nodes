@@ -1,5 +1,5 @@
 //! The modulation sources: the checks every node passes, the figures of the LFO's waves, of the
-//! follower's time constants and of the curve an automation plays, the control inputs, idle and the two float widths.
+//! follower's time constants and of the curve an automation plays, the points a recorder takes, the control inputs, idle and the two float widths.
 //!
 //! The binary installs `AllocDisabler`, so the allocation check aborts on an allocation in `process`.
 
@@ -11,4 +11,5 @@ static ALLOC: AllocDisabler = AllocDisabler;
 mod automation;
 mod follower;
 mod lfo;
+mod recorder;
 mod sync;

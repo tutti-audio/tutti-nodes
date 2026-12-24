@@ -4,12 +4,14 @@
 mod automation;
 mod follower;
 mod lfo;
+mod recorder;
 
 /// The cell a synced node reads its transport from.
 pub use arc_lend::Publisher;
 pub use automation::{Automation, AutomationControls};
 pub use follower::{EnvelopeFollower, EnvelopeFollowerControls};
 pub use lfo::{Lfo, LfoControls, SyncedLfoControls};
+pub use recorder::AutomationRecorder;
 pub use tutti_dsp_interpolation::{
     Breakpoint, BreakpointCurve, BreakpointError, Curvature, Exponent, Law,
 };

@@ -38,6 +38,8 @@ arc-lend.workspace = true
 tutti-param.workspace = true
 # `ChannelMap` and `Float`: the width of the follower's input and the sample format.
 tutti-buffers.workspace = true
+# `AudioTap` and its reader, which a recorder is built on; both are in this crate's public API.
+tutti-nodes-tap.workspace = true
 # `Lfo` and `LfoWave`, which is in this crate's public API.
 tutti-dsp-oscillator.workspace = true
 # `PeakDetector`, the follower.

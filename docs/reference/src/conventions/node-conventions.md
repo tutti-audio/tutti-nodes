@@ -1786,6 +1786,17 @@ of a transport or of a curve shall wake it.
 *Test* (`tutti-nodes-modulation`): `a_stopped_node_at_zero_is_skipped_and_a_publication_wakes_it`;
 `a_node_with_a_level_or_a_playing_transport_is_never_skipped`; `a_negative_zero_is_written_as_the_zero_a_skip_reads`.
 
+<a id="n108"></a>**N108.** `AutomationRecorder` shall record the mono signal of its `AudioTap` (N50) as breakpoints: while the
+transport it is drained with plays, one for each frame that is a multiple of its period, counted from frame 0 of the graph's
+outputs, at or after the frame that transport counts from, with the beat the transport reads at the frame, the signal's
+value and `Law::Linear`. The points do not depend on the block cut or on when the ring is drained. A stopped transport
+and a sample that is not finite give none, and what the full ring refused is counted (N51).
+
+*Test* (`tutti-nodes-modulation`): `a_point_is_taken_every_period_while_the_transport_plays`;
+`a_period_of_no_frames_is_one_frame`; `a_stopped_transport_takes_no_point_and_empties_the_ring`;
+`frames_before_the_frame_playback_counts_from_take_no_point`; `the_beats_go_round_the_loop`;
+`a_sample_that_is_not_finite_takes_no_point`; `the_frames_a_full_ring_refuses_are_counted`.
+
 <a id="n105"></a>**N105.** `Metronome` shall give the click of `tutti_dsp_synthesis::Click` as mono audio, each click starting on the frame
 on which playback reaches a beat of the meter at the frame the sample comes out at (`Io::output_frame`): the accent on the
 first beat of each bar and the normal click on the others, the beats being the signature's (an eighth in 7/8). The beats shall

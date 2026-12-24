@@ -1595,6 +1595,7 @@ dependencies = [
  "tutti-nodes-contract",
  "tutti-nodes-control",
  "tutti-nodes-idle",
+ "tutti-nodes-tap",
  "tutti-param",
  "tutti-tempo",
  "tutti-timeline",

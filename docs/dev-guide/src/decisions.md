@@ -651,3 +651,6 @@ is, with no `tutti-midi-nodes-` prefix, since it has no node.
 - **Its values are offsets** in the target control's kind, over the target's cell as the base.
 - **Idle only stopped at 0.** A skipped node reads as zeros, and nothing wakes a playing node when the song reaches the
   next point.
+- **Recording is the audio tap read on the control side.** `AutomationRecorder` turns the frames into points with the
+  transport it is drained with, so the app drains before it publishes another. There are no record modes (touch, latch):
+  how a take replaces a curve is the app's.
