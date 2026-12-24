@@ -53,9 +53,8 @@ Levels are computed from the dependencies a crate always has (a crate is one abo
 | 0 | [`tutti-voice-allocation`](crates/midi/tutti-voice-allocation) | `VoiceAllocator` and `VoiceTable`: what each MIDI message does to an instrument's voices (start, steal, layer, release, cut, bend, retune), over the receivers of tutti-midi-spec. No node and no dependency on the graph; `no_std`. |
 | 0 | [`tutti-midi-effects`](crates/midi/tutti-midi-effects) | MIDI to MIDI: `Transpose`, `ChannelMap`, `MidiFilter` and `VelocityLaw`, and the `NoteLedger` under them, which keeps each Note Off with its Note On and each per-note message with its note. No node and no dependency on the graph; `no_std`. |
 | 1 | [`tutti-midi-nodes-cv`](crates/midi/tutti-midi-nodes-cv) | MIDI to control signals: `NoteToCv`, the notes of an event input as gate, trigger, pitch and velocity; `ControllersToCv`, its controllers, bend, pressure and per-note expression as signals. |
+| 1 | [`tutti-midi-nodes-synth`](crates/midi/tutti-midi-nodes-synth) | Instruments: `Instrument`, the notes of an event input on voices of an `InstrumentVoice` over `tutti-voice-allocation`, in stereo, with General MIDI 2's Volume, Expression, Pan and Master Volume. |
 | 1 | [`tutti-midi-nodes-event`](crates/midi/tutti-midi-nodes-event) | MIDI to MIDI nodes: `Transpose`, `ChannelMap`, `MidiFilter` and `VelocityCurve` over `tutti-midi-effects`, each packet kept in its protocol, and `ToMidi2` and `ToMidi1`, the Default Translations of M2-104 Appendix D. |
-
-Planned, not built: `tutti-midi-nodes-synth` (instruments).
 
 `testing/tutti-nodes-contract` is not published: the checks every node passes (every output sample written, no NaN latched, latency delivered as declared (or a symmetric response centred on it), idle honest and after the ring-out, a silent control input moves nothing, the same bits at every block length, `f32` and `f64` within a bound, no allocation in `process`), built on the node rig of `tutti-graph-node`; its `midi` module holds the packets a test of a MIDI node is written from.
 

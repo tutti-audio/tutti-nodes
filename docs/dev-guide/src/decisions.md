@@ -554,3 +554,14 @@ is, with no `tutti-midi-nodes-` prefix, since it has no node.
 - **No side-chain key for the limiter, the leveller, the transient shaper and the envelope filter** (owner). Each measures
   its own signal.
 - **The multiband has no key filter.** `Multiband::tail` is proven for unfiltered band keys only.
+
+## 2026-12-24: the instrument node
+
+- **The instrument is the note logic with a render.** `Instrument<V, P>` is `VoiceTable` with voices of an
+  `InstrumentVoice`, which adds to `NoteVoice` the rendering of a span and whether the note has ended. The block is split
+  at each event, so a note starts at its frame.
+- **The voice is mono and the instrument places it.** Level and pan are the channel's, by General MIDI 2 and RP-036, and
+  are one gain for each side of each channel, so they cost nothing for each voice. A change ramps over 5 ms on a sounding
+  channel.
+- **The reading of system messages is the allocator crate's.** `InputReader` and `FrameClock` serve the CV nodes and the
+  instrument.

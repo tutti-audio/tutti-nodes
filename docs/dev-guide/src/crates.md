@@ -25,6 +25,7 @@
 | 1 | `tutti-nodes-spatial` | `-control`, `-idle` |
 | 1 | `tutti-midi-nodes-cv` | `-control`, `-idle` |
 | 0 | `tutti-midi-effects` | none (`no_std`) |
+| 1 | `tutti-midi-nodes-synth` | `-control`, `tutti-voice-allocation` |
 | 1 | `tutti-midi-nodes-event` | `tutti-midi-effects` |
 | | `tutti-nodes-contract` (`testing/`, never published) | none; dev-dependency of every node crate |
 

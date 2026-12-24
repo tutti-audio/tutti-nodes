@@ -20,6 +20,15 @@ a node; each is a change to the crate named.
   `HysteresisDrive`) are range-checked wrappers of `Db` that are neither, so the cells are `Param<Db>` with the wrappers'
   `MIN` and `MAX` as the range, and the node builds the wrapper with `clamped` where it aims the runner.
 
+## Instruments
+
+- **A stolen or cut voice stops at once.** `VoiceTable` frees it on the command, so there is no fade and a steal clicks. A
+  fade needs a second set of voices that sound out, or a table that keeps a cut voice until it says it is at rest.
+- **The key-based volume and pan of a Rhythm Channel's keys (General MIDI 2 section 4.7) are not applied**, nor the
+  effect sends. `VoiceTable::allocator` gives them; the instrument has no bus for a send and its voices no key gain.
+- **Master Balance moves nothing.** No specification gives its curve.
+- **A reply to a Universal System Exclusive message is dropped**, since the instrument has no event output.
+
 ## Transport
 
 - **A delay cannot follow a tempo.** `Delay` and its `DelaySync::Synced` take a tempo, and a node has no transport to read

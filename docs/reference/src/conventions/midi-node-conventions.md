@@ -231,3 +231,32 @@ is a Note Off of velocity 64.
 
 *Test*: `a_midi1_stream_comes_back_from_midi2_as_it_was`; `a_scaled_midi2_value_comes_back_from_midi1_as_it_was`;
 `a_note_on_at_velocity_0_comes_back_as_a_note_off_of_velocity_64`.
+
+## 2.6 Instruments
+
+`Instrument` (`tutti-midi-nodes-synth`) is `tutti-voice-allocation`'s `VoiceTable` with voices that render a span, so
+M1, M3 and M17 hold for it too.
+
+<a id="m35"></a>**M35.** An instrument shall start, release and bend a voice at the output frame of its event.
+
+*Test* (`tutti-midi-nodes-synth`): `a_note_starts_and_stops_at_the_frames_of_its_events`;
+`a_bend_reaches_the_voices_of_its_channel_at_its_frame`; `polyphony_and_stealing_follow_the_allocator`.
+
+<a id="m36"></a>**M36.** A channel's Volume and Expression and the Master Volume shall each scale its voices by the square
+of the value (General MIDI 2 sections 3.3.4, 3.3.6 and 4.1), and its Pan shall place them at constant power (RP-036). A
+change to a channel that is sounding shall move in a straight line over `GAIN_RAMP`; on a silent channel it shall be
+there at once.
+
+*Test*: `volume_expression_and_pan_give_their_stated_gains`; `master_volume_is_the_square_of_its_value`;
+`a_sounding_channel_reaches_a_new_volume_over_the_gain_ramp`; `each_channel_has_its_own_level`.
+
+<a id="m37"></a>**M37.** An instrument shall act on System Reset, General MIDI System messages and an Active Sensing timeout
+as M15 to M17 say: each silences its voices or releases them at its own frame.
+
+*Test*: `system_reset_and_general_midi_system_on_silence_the_voices`; `an_active_sensing_timeout_releases_at_its_frame`.
+
+<a id="m38"></a>**M38.** An instrument shall report idle only in a block no voice sounded in and that it ends with no voice. A
+voice that gives silence keeps the node awake.
+
+*Test*: `an_instrument_sleeps_exactly_while_no_voice_sounds`; `an_instrument_with_a_voice_not_yet_heard_stays_awake`;
+`an_event_wakes_a_sleeping_instrument`.

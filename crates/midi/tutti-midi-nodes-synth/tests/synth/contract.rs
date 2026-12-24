@@ -1,0 +1,128 @@
+//! The checks of `tutti-nodes-contract`, with events.
+
+use crate::support::{
+    BLOCK, Level, One, SHAPE, control, instrument, off, on, real_time, rules, streams,
+};
+use tutti_buffers::Float;
+use tutti_events::Timed;
+use tutti_graph_node::RenderConfig;
+use tutti_midi_nodes_synth::Instrument;
+use tutti_nodes_contract::{
+    Instance, SkipWrite, Source, Step, event_while_skipped_is_heard, f32_agrees_with_f64,
+    first_call_equals_silence_before, idle_is_honest, non_finite_input_does_not_latch,
+    output_does_not_depend_on_the_cut, process_does_not_allocate, silent_control_equals_cell,
+    writes_every_output_sample,
+};
+use tutti_ump::Ump;
+use tutti_ump::midi1::system::RealTime;
+
+/// Notes, levels and system messages every 700 frames, past the frames any check reads.
+fn phrase() -> Vec<Timed<Ump>> {
+    let mut events: Vec<_> = (0..30)
+        .flat_map(|k| {
+            let at = k * 700;
+            [
+                real_time(at + 1, RealTime::ActiveSensing),
+                on(at + 5, 60),
+                control(at + 101, 7, 40),
+                on(at + 103, 67),
+                control(at + 205, 10, 3),
+                control(at + 207, 7, 127),
+                off(at + 333, 67),
+                off(at + 455, 60),
+                real_time(at + 600, RealTime::Reset),
+            ]
+        })
+        .collect();
+    events.sort_by_key(|event| event.offset);
+    events
+}
+
+fn played<F: Float>() -> Instance<F> {
+    Instance::new(instrument(4)).with_events(0, phrase())
+}
+
+fn every_width<F: Float>() {
+    let config = RenderConfig::default();
+    let make = played::<F>;
+    writes_every_output_sample(make, SHAPE, config);
+    non_finite_input_does_not_latch(make, SHAPE, config);
+    output_does_not_depend_on_the_cut(make, SHAPE, config);
+    first_call_equals_silence_before(make, SHAPE, config, 1_003);
+    silent_control_equals_cell(make, SHAPE, config);
+    process_does_not_allocate(make, SHAPE, config);
+}
+
+#[test]
+fn an_instrument_writes_cuts_starts_and_allocates_as_the_contract_says_at_f32() {
+    every_width::<f32>();
+}
+
+#[test]
+fn an_instrument_writes_cuts_starts_and_allocates_as_the_contract_says_at_f64() {
+    every_width::<f64>();
+}
+
+#[test]
+fn the_widths_of_an_instrument_agree() {
+    f32_agrees_with_f64(
+        played::<f32>,
+        played::<f64>,
+        SHAPE,
+        RenderConfig::default(),
+        1e-6,
+    );
+}
+
+/// The node sleeps while no voice sounds, a sleeping node is woken by its next note, and
+/// honouring its reports gives the same bits.
+#[test]
+fn an_instrument_sleeps_exactly_while_no_voice_sounds() {
+    let script = vec![Step::new(BLOCK, Source::Silence, Source::Silence); 30];
+    let make = || {
+        Instance::<f64>::new(instrument(4)).with_events(
+            0,
+            [
+                control(3, 7, 90),
+                on(700, 60),
+                off(750, 60),
+                on(1_300, 62),
+                off(1_400, 62),
+            ],
+        )
+    };
+    let summary = idle_is_honest(make, SHAPE, RenderConfig::default(), &script);
+    // Blocks 1 to 9 (the control change is in block 0). The first note starts in block 10 and
+    // ends in block 11, which has sound, so block 12 reports: blocks 13 to 19. The second ends
+    // in block 21, so block 22 reports: blocks 23 to 29.
+    assert_eq!(summary.skipped, 9 + 7 + 7, "{summary:?}");
+}
+
+/// A voice that is silent for its first 200 frames, as one with a delayed onset is, keeps the
+/// node awake, and is heard when its sound starts.
+#[test]
+fn an_instrument_with_a_voice_not_yet_heard_stays_awake() {
+    let script = vec![Step::new(BLOCK, Source::Silence, Source::Silence); 8];
+    let make = || {
+        let node = Instrument::new(rules(4), One, Level::delayed(200)).0;
+        Instance::<f64>::new(node).with_events(0, [on(3, 60)])
+    };
+    let summary = idle_is_honest(make, SHAPE, RenderConfig::default(), &script);
+    assert_eq!(summary.skipped, 0, "{summary:?}");
+    let [left, _] = streams::<f64>(make(), 8);
+    assert!(left[202] == 0.0 && left[203] > 0.0, "{:?}", &left[202..204]);
+}
+
+#[test]
+fn an_event_wakes_a_sleeping_instrument() {
+    let script = SkipWrite::new(110);
+    event_while_skipped_is_heard(
+        || Instance::<f64>::new(instrument(4)),
+        0,
+        on(0, 60).value,
+        SHAPE,
+        RenderConfig::default(),
+        script,
+        0.0,
+    );
+}

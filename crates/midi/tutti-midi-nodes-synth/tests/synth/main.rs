@@ -1,0 +1,10 @@
+//! The instrument node: the figures of its output, and the contract.
+
+use assert_no_alloc::AllocDisabler;
+
+#[global_allocator]
+static ALLOC: AllocDisabler = AllocDisabler;
+
+mod contract;
+mod host;
+mod support;
