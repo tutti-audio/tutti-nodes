@@ -1,0 +1,27 @@
+//! A system with no Audio Units.
+
+use tutti_nodes_plugin::tutti_plugin::in_process::{Plugin, Reply};
+use tutti_nodes_plugin::tutti_plugin::{Format, PluginSource};
+
+pub(crate) const FORMAT: Option<Format> = None;
+
+pub(crate) fn register() {}
+
+pub(crate) fn source() -> PluginSource {
+    unreachable!("this system has no Audio Units")
+}
+
+/// Every plugin here is loaded when the call returns.
+pub(crate) fn answer(reply: &Reply<Plugin>) -> Plugin {
+    reply.try_recv().expect("it loads")
+}
+
+/// The transcript in a state the test plugin saved.
+pub(crate) fn transcript(state: &[u8]) -> Vec<u8> {
+    state.to_vec()
+}
+
+/// A state with `script`, in the form of `_state`.
+pub(crate) fn state_like(_state: &[u8], script: Vec<u8>) -> Vec<u8> {
+    script
+}

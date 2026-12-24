@@ -8,6 +8,12 @@
 
 #[cfg(not(target_family = "wasm"))]
 mod app;
+#[cfg(all(not(target_family = "wasm"), target_os = "macos"))]
+#[path = "au/macos.rs"]
+mod au;
+#[cfg(all(not(target_family = "wasm"), not(target_os = "macos")))]
+#[path = "au/absent.rs"]
+mod au;
 #[cfg(not(target_family = "wasm"))]
 mod cases;
 #[cfg(not(target_family = "wasm"))]

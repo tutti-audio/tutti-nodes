@@ -152,6 +152,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "block2"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cdeb9d870516001442e364c5220d3574d2da8dc765554b4a617230d33fa58ef5"
+dependencies = [
+ "objc2",
+]
+
+[[package]]
 name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -638,6 +647,33 @@ checksum = "d49e936b501e5c5bf01fda3a9452ff86dc3ea98ad5f283e1455153142d97518c"
 dependencies = [
  "bitflags",
  "objc2",
+ "objc2-core-foundation",
+ "objc2-foundation",
+]
+
+[[package]]
+name = "objc2-audio-toolbox"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6948501a91121d6399b79abaa33a8aa4ea7857fe019f341b8c23ad6e81b79b08"
+dependencies = [
+ "bitflags",
+ "block2",
+ "objc2",
+ "objc2-core-audio-types",
+ "objc2-core-foundation",
+ "objc2-core-midi",
+ "objc2-foundation",
+]
+
+[[package]]
+name = "objc2-avf-audio"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "13a380031deed8e99db00065c45937da434ca987c034e13b87e4441f9e4090be"
+dependencies = [
+ "objc2",
+ "objc2-core-audio-types",
  "objc2-foundation",
 ]
 
@@ -651,6 +687,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-core-audio-kit"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2cb1ed90bfaa2ecfa46b66e17d0b343fb10a8d95148437c083ce309a676957ea"
+dependencies = [
+ "block2",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-audio-toolbox",
+ "objc2-core-foundation",
+ "objc2-foundation",
+]
+
+[[package]]
+name = "objc2-core-audio-types"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5a89f2ec274a0cf4a32642b2991e8b351a404d290da87bb6a9a9d8632490bd1c"
+dependencies = [
+ "bitflags",
+ "objc2",
+]
+
+[[package]]
 name = "objc2-core-foundation"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -659,6 +719,17 @@ dependencies = [
  "bitflags",
  "dispatch2",
  "objc2",
+]
+
+[[package]]
+name = "objc2-core-midi"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f171af1a0d1762fb4ca116a58a584cf0238f7b02e9cf7af08a10755424c15950"
+dependencies = [
+ "bitflags",
+ "objc2",
+ "objc2-core-foundation",
 ]
 
 [[package]]
@@ -1139,12 +1210,14 @@ dependencies = [
 [[package]]
 name = "tutti-ara"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=f66ab977cccacb8b3968a6cbe1218315d098dcdf#f66ab977cccacb8b3968a6cbe1218315d098dcdf"
+source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=28845bc7345647289ab67be392f1aaf0b1854c47#28845bc7345647289ab67be392f1aaf0b1854c47"
 dependencies = [
  "bitflags",
+ "libc",
  "loom",
  "rgb",
  "tutti-ara-sys",
+ "tutti-au",
  "tutti-buffers",
  "tutti-clap",
  "tutti-music",
@@ -1163,6 +1236,34 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-ara-sys?rev=90db7c796c09b5d20b1e95f4ff7c8b5d9357d360#90db7c796c09b5d20b1e95f4ff7c8b5d9357d360"
 
 [[package]]
+name = "tutti-au"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=28845bc7345647289ab67be392f1aaf0b1854c47#28845bc7345647289ab67be392f1aaf0b1854c47"
+dependencies = [
+ "bitflags",
+ "block2",
+ "dispatch2",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-audio-toolbox",
+ "objc2-avf-audio",
+ "objc2-core-audio-kit",
+ "objc2-core-audio-types",
+ "objc2-core-foundation",
+ "objc2-core-midi",
+ "objc2-foundation",
+ "raw-window-handle",
+ "tutti-buffers",
+ "tutti-events",
+ "tutti-music",
+ "tutti-rt-lock",
+ "tutti-rt-main-thread",
+ "tutti-rt-scope",
+ "tutti-ump",
+ "tutti-units",
+]
+
+[[package]]
 name = "tutti-buffers"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-buffers?rev=e3444dea79eb4f3964fd3b64b7ca33a6bdfb7774#e3444dea79eb4f3964fd3b64b7ca33a6bdfb7774"
@@ -1178,7 +1279,7 @@ dependencies = [
 [[package]]
 name = "tutti-clap"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=f66ab977cccacb8b3968a6cbe1218315d098dcdf#f66ab977cccacb8b3968a6cbe1218315d098dcdf"
+source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=28845bc7345647289ab67be392f1aaf0b1854c47#28845bc7345647289ab67be392f1aaf0b1854c47"
 dependencies = [
  "bitflags",
  "clap-sys",
@@ -2281,6 +2382,7 @@ dependencies = [
  "arrayvec",
  "assert_no_alloc",
  "libtest-mimic",
+ "objc2-foundation",
  "tempfile",
  "thiserror",
  "tutti-buffers",
@@ -2434,8 +2536,9 @@ dependencies = [
 [[package]]
 name = "tutti-plugin"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin?rev=cfdc88aa24300943b8c9c55ce9c9f2aa25b295b3#cfdc88aa24300943b8c9c55ce9c9f2aa25b295b3"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=7d0e0aa45471f9f14a5729d2c94b821d2677f7cf#7d0e0aa45471f9f14a5729d2c94b821d2677f7cf"
 dependencies = [
+ "tutti-au",
  "tutti-buffers",
  "tutti-clap",
  "tutti-events",
@@ -2457,7 +2560,7 @@ dependencies = [
 [[package]]
 name = "tutti-plugin-child"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin?rev=cfdc88aa24300943b8c9c55ce9c9f2aa25b295b3#cfdc88aa24300943b8c9c55ce9c9f2aa25b295b3"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=7d0e0aa45471f9f14a5729d2c94b821d2677f7cf#7d0e0aa45471f9f14a5729d2c94b821d2677f7cf"
 dependencies = [
  "windows-sys",
 ]
@@ -2465,7 +2568,7 @@ dependencies = [
 [[package]]
 name = "tutti-plugin-client"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin?rev=cfdc88aa24300943b8c9c55ce9c9f2aa25b295b3#cfdc88aa24300943b8c9c55ce9c9f2aa25b295b3"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=7d0e0aa45471f9f14a5729d2c94b821d2677f7cf#7d0e0aa45471f9f14a5729d2c94b821d2677f7cf"
 dependencies = [
  "bytemuck",
  "postcard",
@@ -2494,7 +2597,7 @@ dependencies = [
 [[package]]
 name = "tutti-plugin-db"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin?rev=cfdc88aa24300943b8c9c55ce9c9f2aa25b295b3#cfdc88aa24300943b8c9c55ce9c9f2aa25b295b3"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=7d0e0aa45471f9f14a5729d2c94b821d2677f7cf#7d0e0aa45471f9f14a5729d2c94b821d2677f7cf"
 dependencies = [
  "serde",
 ]
@@ -2502,7 +2605,7 @@ dependencies = [
 [[package]]
 name = "tutti-plugin-host"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin?rev=cfdc88aa24300943b8c9c55ce9c9f2aa25b295b3#cfdc88aa24300943b8c9c55ce9c9f2aa25b295b3"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=7d0e0aa45471f9f14a5729d2c94b821d2677f7cf#7d0e0aa45471f9f14a5729d2c94b821d2677f7cf"
 dependencies = [
  "arrayvec",
  "bitflags",
@@ -2512,6 +2615,7 @@ dependencies = [
  "raw-window-handle",
  "tracing",
  "tutti-ara",
+ "tutti-au",
  "tutti-buffers",
  "tutti-clap",
  "tutti-events",
@@ -2520,6 +2624,7 @@ dependencies = [
  "tutti-param",
  "tutti-plugin-db",
  "tutti-plugin-types",
+ "tutti-plugin-ump",
  "tutti-rt-main-thread",
  "tutti-rt-metrics",
  "tutti-rt-seqlock",
@@ -2531,12 +2636,14 @@ dependencies = [
 [[package]]
 name = "tutti-plugin-scan"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin?rev=cfdc88aa24300943b8c9c55ce9c9f2aa25b295b3#cfdc88aa24300943b8c9c55ce9c9f2aa25b295b3"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=7d0e0aa45471f9f14a5729d2c94b821d2677f7cf#7d0e0aa45471f9f14a5729d2c94b821d2677f7cf"
 dependencies = [
+ "objc2-foundation",
  "postcard",
  "serde",
  "shared_child",
  "tracing",
+ "tutti-au",
  "tutti-clap",
  "tutti-plugin-child",
  "tutti-plugin-db",
@@ -2551,7 +2658,7 @@ dependencies = [
 [[package]]
 name = "tutti-plugin-server"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin?rev=cfdc88aa24300943b8c9c55ce9c9f2aa25b295b3#cfdc88aa24300943b8c9c55ce9c9f2aa25b295b3"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=7d0e0aa45471f9f14a5729d2c94b821d2677f7cf#7d0e0aa45471f9f14a5729d2c94b821d2677f7cf"
 dependencies = [
  "arrayvec",
  "bytemuck",
@@ -2584,7 +2691,7 @@ dependencies = [
 [[package]]
 name = "tutti-plugin-types"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin?rev=cfdc88aa24300943b8c9c55ce9c9f2aa25b295b3#cfdc88aa24300943b8c9c55ce9c9f2aa25b295b3"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=7d0e0aa45471f9f14a5729d2c94b821d2677f7cf#7d0e0aa45471f9f14a5729d2c94b821d2677f7cf"
 dependencies = [
  "bitflags",
  "dpi",
@@ -2603,7 +2710,7 @@ dependencies = [
 [[package]]
 name = "tutti-plugin-ump"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin?rev=cfdc88aa24300943b8c9c55ce9c9f2aa25b295b3#cfdc88aa24300943b8c9c55ce9c9f2aa25b295b3"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=7d0e0aa45471f9f14a5729d2c94b821d2677f7cf#7d0e0aa45471f9f14a5729d2c94b821d2677f7cf"
 dependencies = [
  "tutti-midi1",
  "tutti-plugin-types",
@@ -2614,7 +2721,7 @@ dependencies = [
 [[package]]
 name = "tutti-plugin-wire"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin?rev=cfdc88aa24300943b8c9c55ce9c9f2aa25b295b3#cfdc88aa24300943b8c9c55ce9c9f2aa25b295b3"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=7d0e0aa45471f9f14a5729d2c94b821d2677f7cf#7d0e0aa45471f9f14a5729d2c94b821d2677f7cf"
 dependencies = [
  "bytemuck",
  "postcard",
@@ -2716,11 +2823,19 @@ dependencies = [
 [[package]]
 name = "tutti-shared-plugin"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin?rev=cfdc88aa24300943b8c9c55ce9c9f2aa25b295b3#cfdc88aa24300943b8c9c55ce9c9f2aa25b295b3"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=7d0e0aa45471f9f14a5729d2c94b821d2677f7cf#7d0e0aa45471f9f14a5729d2c94b821d2677f7cf"
 dependencies = [
+ "block2",
  "clap-sys",
  "core-foundation-sys",
  "libc",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-audio-toolbox",
+ "objc2-avf-audio",
+ "objc2-core-audio-types",
+ "objc2-core-midi",
+ "objc2-foundation",
  "raw-window-handle",
  "tutti-vst3-sys",
  "windows-sys",
@@ -2888,7 +3003,7 @@ dependencies = [
 [[package]]
 name = "tutti-vst3"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=f66ab977cccacb8b3968a6cbe1218315d098dcdf#f66ab977cccacb8b3968a6cbe1218315d098dcdf"
+source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=28845bc7345647289ab67be392f1aaf0b1854c47#28845bc7345647289ab67be392f1aaf0b1854c47"
 dependencies = [
  "bitflags",
  "keyboard-types",

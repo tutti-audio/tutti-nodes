@@ -1,6 +1,6 @@
 # tutti-nodes-plugin
 
-A node for the tutti graph that runs a CLAP or VST 3 plugin, loaded with `tutti-plugin`.
+A node for the tutti graph that runs a CLAP or VST 3 plugin or, on macOS, an Audio Unit, loaded with `tutti-plugin`.
 
 `PluginNode::new` takes a plugin that runs inside your app. `PluginNode::in_server` takes one that runs in another process, with a limit on how long the audio thread waits for it. The rest is the same for both: the node has the plugin's audio and event ports, passes on its MIDI in both directions, tells it the transport, and gives any parameter a control input.
 
@@ -16,7 +16,8 @@ use tutti_param::Param;
 fn add(transport: &Publisher<Transport>) -> Result<(), Box<dyn std::error::Error>> {
     let config = RenderConfig::default();
     let main_thread = MainThreadMarker::new().ok_or("not on the main thread")?;
-    let mut plugin = Plugin::load("Filter.clap", &Host::new("my app", "1.0"), main_thread)?;
+    // A CLAP or VST 3 plugin is there at once. An Audio Unit comes later: ask again when your event loop has run.
+    let mut plugin = Plugin::load("Filter.clap", &Host::new("my app", "1.0"), main_thread).try_recv()?;
     let cutoff = plugin.params()?.remove(0)?.id();
     let value = Param::new(plugin.value(cutoff)?);
 

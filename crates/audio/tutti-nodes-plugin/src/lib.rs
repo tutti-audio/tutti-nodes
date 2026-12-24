@@ -1,4 +1,4 @@
-//! A node that runs a CLAP or VST 3 plugin.
+//! A node that runs a CLAP, VST 3 or Audio Unit plugin.
 #![doc = include_str!("../README.md")]
 #![forbid(unsafe_code)]
 #![cfg_attr(docsrs, feature(doc_cfg))]

@@ -84,7 +84,7 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         a_note_off_without_room_is_sent_later,
     ];
     // A CLAP plugin says itself when it is done.
-    let in_vst3 = cases![
+    let with_a_tail_alone = cases![
         a_new_tail_is_taken,
         a_note_down_in_one_of_two_groups_is_down
     ];
@@ -95,9 +95,10 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         a_server_that_ended_is_silence,
     ];
     let mut trials = Vec::new();
-    for hosting in Hosting::ALL {
+    for hosting in Hosting::all() {
         let more = in_a_server.iter().filter(|_| hosting.in_server);
-        let more = more.chain(in_vst3.iter().filter(|_| hosting.format == Format::Vst3));
+        let tail_alone = hosting.format != Format::Clap;
+        let more = more.chain(with_a_tail_alone.iter().filter(|_| tail_alone));
         trials.extend(
             every_hosting
                 .iter()
@@ -315,18 +316,18 @@ fn a_control_that_is_refused_is_an_error(app: &App, hosting: Hosting) {
     for id in [2, 99] {
         let error = refused(&[id]);
         assert!(
-            matches!(error, AddControlError::Refused { id: of, .. } if of.get() == id),
+            matches!(error, AddControlError::Refused { id: of, .. } if of == hosting.param(id)),
             "{error}"
         );
     }
-    // A CLAP parameter can be modulated and not automated; a VST 3 one cannot be modulated.
+    // A CLAP parameter can be modulated and not automated; no other can be modulated.
     let mut manual = case(hosting, word::HALVE | word::MANUAL_GAIN);
     manual.controls = vec![(GAIN, Param::new(Normalized::MIN))];
     let taken = app.try_make::<f32>(&manual).is_ok();
     assert_eq!(taken, hosting.format == Format::Clap);
     let error = refused(&[GAIN, GAIN]);
     assert!(
-        matches!(error, AddControlError::Twice(id) if id.get() == GAIN),
+        matches!(error, AddControlError::Twice(id) if id == hosting.param(GAIN)),
         "{error}"
     );
 }
@@ -506,7 +507,7 @@ fn a_failed_block_is_silent_and_counted(app: &App, hosting: Hosting) {
 fn the_processor_comes_back_when_the_node_is_gone(app: &App, hosting: Hosting) {
     let Made {
         mut node, plugin, ..
-    } = app.make::<f64>(&case(hosting, word::HALVE));
+    } = app.make::<f32>(&case(hosting, word::HALVE));
     let mut player = Player::new(&mut node);
     player.play(&[]);
     assert!(!app.has_processor(plugin), "the node has it");
@@ -518,7 +519,7 @@ fn the_processor_comes_back_when_the_node_is_gone(app: &App, hosting: Hosting) {
     app.finish(plugin);
 
     // A node that never was prepared gives it back too.
-    let Made { node, plugin, .. } = app.make::<f64>(&case(hosting, word::HALVE));
+    let Made { node, plugin, .. } = app.make::<f32>(&case(hosting, word::HALVE));
     assert!(!app.has_processor(plugin));
     drop(node);
     assert!(app.has_processor(plugin));
@@ -547,7 +548,7 @@ fn another_configuration_is_refused(app: &App, hosting: Hosting) {
     NodeRig::prepare(&mut node, RenderConfig::new(rate, shorter, mode)).expect("the node prepares");
 }
 
-/// A node at rest over the test plugin, which a VST 3 plugin is after its tail and a CLAP one when it says so.
+/// A node at rest over the test plugin, which a CLAP plugin is when it says so and any other after its tail.
 fn at_rest(app: &App, hosting: Hosting, case: &Case) -> (Player<f32>, usize) {
     let Made {
         mut node, plugin, ..
@@ -555,7 +556,7 @@ fn at_rest(app: &App, hosting: Hosting, case: &Case) -> (Player<f32>, usize) {
     let mut player = Player::new(&mut node);
     let blocks = match hosting.format {
         Format::Clap => {
-            app.set(plugin, SCRIPT, STATUS_SLEEP);
+            app.set(plugin, hosting.param(SCRIPT), STATUS_SLEEP);
             // The block that has the value answers it.
             1
         }
@@ -579,7 +580,7 @@ fn a_plugin_at_rest_is_woken(app: &App, hosting: Hosting) {
         assert!(player.rest(2 * TAIL / BLOCK).is_some(), "it rests again");
     };
     // `Mode`, which has no control input, and `Gain`, which has.
-    calls_after(&|| app.set(plugin, 1, 1.0));
+    calls_after(&|| app.set(plugin, hosting.param(1), 1.0));
     calls_after(&|| value.store(normalized(0.75)));
     calls_after(&|| app.notice(plugin, Notice::ProcessRequested));
     calls_after(&|| case.transport.publish(Song::Stopped.transport()));

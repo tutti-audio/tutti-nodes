@@ -56,7 +56,7 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         },
     ];
     let mut trials = Vec::new();
-    for hosting in Hosting::ALL {
+    for hosting in Hosting::all() {
         for Entry {
             name,
             word,
@@ -72,6 +72,10 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
                     checks::<f32>(app, hosting, word, latency);
                 },
             ));
+            // An Audio Unit takes `f32` alone.
+            if hosting.format == Format::Au {
+                continue;
+            }
             trials.push(trial(
                 app,
                 hosting,
@@ -150,7 +154,7 @@ fn checks<F: Float>(app: &App, hosting: Hosting, word: u32, latency: usize) {
     let script = sound_between_silences(config.max_block().get(), 20);
     let idle = idle_is_honest(make, shape, config, &script);
     // The test plugin says nothing in CLAP of when it is done.
-    assert_eq!(idle.skipped > 0, hosting.format == Format::Vst3, "{idle:?}");
+    assert_eq!(idle.skipped > 0, hosting.format != Format::Clap, "{idle:?}");
 }
 
 fn widths(app: &App, hosting: Hosting, word: u32) {

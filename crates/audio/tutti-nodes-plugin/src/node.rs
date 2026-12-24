@@ -29,7 +29,7 @@ use crate::hosted::Hosted;
 use crate::param::ParamControl;
 use crate::rest::Rest;
 
-/// A node that runs a CLAP or VST 3 plugin.
+/// A node that runs a CLAP or VST 3 plugin or, on macOS, an Audio Unit.
 ///
 /// `P` is the plugin's processor: [`in_process::Processor`] for a plugin in your app
 /// ([`new`](Self::new)), or [`server::Processor`] for one in another process
@@ -46,6 +46,7 @@ use crate::rest::Rest;
 /// - The plugin is told the position, tempo and loop of the transport at the start of each block.
 /// - The node has the latency the plugin gave when it was activated. When a plugin's latency changes it asks for a
 ///   restart: activate it again and add a new node.
+/// - An Audio Unit takes 32-bit samples only, so it runs in a graph of `f32`.
 /// - A block the plugin fails is silent, and counted in [`PluginReadings::blocks_lost`].
 /// - A plugin that has nothing to do is not called until there is something for it: sound, an event, a value or a notice.
 #[derive(Debug)]

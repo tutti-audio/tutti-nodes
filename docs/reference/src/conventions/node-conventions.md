@@ -2068,14 +2068,14 @@ plugin is reset, and the notes it had sounding are ended on the wires.
 `the_notes_of_a_server_that_ended_are_ended`; `the_notes_of_a_plugin_that_was_dropped_are_ended`.
 
 <a id="n123"></a>**N123.** The node shall report idle only after a block with silence and no event on its inputs and exact zeros on its outputs, and
-where the plugin is done: a CLAP plugin says so with the status of the block; a VST 3 plugin, which says nothing, is done when its tail
+where the plugin is done: a CLAP plugin says so with the status of the block; a VST 3 plugin or an Audio Unit, which says nothing, is done when its tail
 has passed and no note is down, and one without an audio input only while the song is stopped, since it may play by the
 transport, and never when it sends events, since it may have one to send later. An event the node has still to send keeps it from resting. The node shall wake for a value set on the controller or in a cell, for a transport published, and for a plugin
 that asks to be called.
 
-*Test* (`tutti-nodes-plugin`): `a_clap_plugin_rests_when_it_says_so`; `a_vst3_plugin_rests_after_its_tail`;
+*Test* (`tutti-nodes-plugin`): `a_clap_plugin_rests_when_it_says_so`; `a_plugin_that_has_only_a_tail_rests_after_it`;
 `a_plugin_with_sound_or_a_lost_block_does_not_rest`;
-`a_vst3_plugin_that_makes_events_from_events_does_not_rest`; `a_plugin_at_rest_is_woken`; `a_new_tail_is_taken`.
+`a_plugin_that_has_only_a_tail_and_makes_events_from_events_does_not_rest`; `a_plugin_at_rest_is_woken`; `a_new_tail_is_taken`.
 
 <a id="n124"></a>**N124.** The plugin's processor shall come back to the app when the graph has dropped the node, prepared or not
 (`PluginControls::take_back`), so that the app deactivates the plugin on the main thread. A second `prepare` shall be refused. So

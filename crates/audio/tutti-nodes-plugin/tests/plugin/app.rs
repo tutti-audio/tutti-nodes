@@ -15,8 +15,8 @@ use tutti_graph_node::{AudioInput, Declaration, Node, PrepareContext, PrepareErr
 use tutti_nodes_plugin::tutti_plugin::param::ParamId;
 use tutti_nodes_plugin::tutti_plugin::server::Server;
 use tutti_nodes_plugin::tutti_plugin::{
-    Capacity, ChildProgram, Format, Host, Layout, MainThreadMarker, Notice, ProcessMode, Setup,
-    State, StatePurpose, in_process, server,
+    Capacity, ChildProgram, Format, Host, Layout, MainThreadMarker, Notice, PluginSource,
+    ProcessMode, Setup, State, StatePurpose, in_process, server,
 };
 use tutti_nodes_plugin::tutti_timeline::Transport;
 use tutti_nodes_plugin::{AddControlError, PluginControls, PluginNode, PluginReadings, Publisher};
@@ -24,6 +24,8 @@ use tutti_param::Param;
 use tutti_shared_plugin::transcript::{self, Saved};
 use tutti_ump::function_block::GroupsSpanned;
 use tutti_units::Normalized;
+
+use crate::au;
 
 /// Only a hang runs this out.
 pub(crate) const LIMIT: Duration = Duration::from_secs(60);
@@ -48,6 +50,8 @@ pub(crate) struct Main {
 
 /// Runs the cases on threads of their own, and what they ask of the main thread on this one.
 pub(crate) fn run(trials: impl FnOnce(&App) -> Vec<Trial>) {
+    // In a server too, which is this program again.
+    au::register();
     let program = ChildProgram::init().expect("the running program's path");
     let args = Arguments::from_args();
     let (jobs, queue): (_, Receiver<Job>) = channel();
@@ -78,30 +82,29 @@ pub(crate) struct Hosting {
 }
 
 impl Hosting {
-    pub(crate) const ALL: [Self; 4] = [
-        Self {
-            format: Format::Clap,
-            in_server: false,
-        },
-        Self {
-            format: Format::Vst3,
-            in_server: false,
-        },
-        Self {
-            format: Format::Clap,
-            in_server: true,
-        },
-        Self {
-            format: Format::Vst3,
-            in_server: true,
-        },
-    ];
+    /// Every format this system has, in this process and in a server.
+    pub(crate) fn all() -> impl Iterator<Item = Self> {
+        [false, true].into_iter().flat_map(|in_server| {
+            let formats = [Format::Clap, Format::Vst3].into_iter().chain(au::FORMAT);
+            formats.map(move |format| Self { format, in_server })
+        })
+    }
+
+    /// The id of the test plugin's parameter `number`. That of an Audio Unit is made from the parameter's name.
+    pub(crate) fn param(self, number: u32) -> ParamId {
+        const NAMES: [&str; 5] = ["gain", "mode", "meter", "hidden", "script"];
+        match NAMES.get(number as usize) {
+            Some(name) if self.format == Format::Au => ParamId::from_name(name),
+            _ => ParamId::new(number),
+        }
+    }
 }
 
 impl fmt::Display for Hosting {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self.format {
             Format::Clap => "clap",
+            Format::Au => "au",
             _ => "vst3",
         })?;
         f.write_str(if self.in_server {
@@ -180,8 +183,8 @@ impl App {
     }
 
     /// Sets a parameter as a knob of the app does.
-    pub(crate) fn set(&self, plugin: usize, id: u32, value: f64) {
-        self.on_main(move |main| main.plugin(plugin).set(ParamId::new(id), normalized(value)));
+    pub(crate) fn set(&self, plugin: usize, id: ParamId, value: f64) {
+        self.on_main(move |main| main.plugin(plugin).set(id, normalized(value)));
     }
 
     pub(crate) fn notice(&self, plugin: usize, notice: Notice) {
@@ -296,17 +299,18 @@ impl<F: Float> Loaded for Remote<F> {
 }
 
 fn saved(state: &State) -> Saved {
-    transcript::parse(&state.component).expect("the test plugin's state")
+    transcript::parse(&au::transcript(&state.component)).expect("the test plugin's state")
 }
 
 /// The test plugin's state with the script `word`, from the state it has.
 fn scripted(before: &State, word: u32) -> State {
     let mut state = State::default();
-    state.component = transcript::encode(&Saved {
+    let script = transcript::encode(&Saved {
         word,
         values: saved(before).values,
         ..Saved::default()
     });
+    state.component = au::state_like(&before.component, script);
     state
 }
 
@@ -318,20 +322,22 @@ impl Main {
             .as_mut()
     }
 
-    fn file(&self, format: Format) -> PathBuf {
+    /// What to load the test plugin from: an Audio Unit has no file.
+    fn source(&self, format: Format) -> PluginSource {
         let name = match format {
             Format::Clap => "shared.clap",
+            Format::Au => return au::source(),
             _ => "shared.vst3",
         };
         let file = self.folder.path().join(name);
         if !file.exists() {
             install(&file);
         }
-        file
+        file.into()
     }
 
     fn make<F: Float>(&mut self, case: &Case) -> Result<Made<F>, AddControlError> {
-        let file = self.file(case.hosting.format);
+        let source = self.source(case.hosting.format);
         let host = Host::new("tutti-nodes-plugin", "1");
         let config = tutti_graph_node::RenderConfig::default();
         let capacity = Capacity {
@@ -354,7 +360,7 @@ impl Main {
                 self.server.get_or_insert_with(spawn)
             };
             let mut plugin = server
-                .load(&file, &host)
+                .load(source, &host)
                 .recv_timeout(LIMIT)
                 .expect("it loads");
             let before = plugin
@@ -379,7 +385,7 @@ impl Main {
             let added = case
                 .controls
                 .iter()
-                .map(|(id, value)| node.add_control(ParamId::new(*id), value));
+                .map(|(id, value)| node.add_control(case.hosting.param(*id), value));
             let added = added.collect::<Result<_, _>>()?;
             let readings = controls.readings().clone();
             self.plugins.insert(
@@ -398,7 +404,7 @@ impl Main {
                 controls: added,
             })
         } else {
-            let mut plugin = in_process::Plugin::load(&file, &host, self.marker).expect("it loads");
+            let mut plugin = au::answer(&in_process::Plugin::load(source, &host, self.marker));
             let before = plugin.save(StatePurpose::Project).expect("a state");
             plugin
                 .restore(&scripted(&before, case.word), StatePurpose::Project)
@@ -413,7 +419,7 @@ impl Main {
             let added = case
                 .controls
                 .iter()
-                .map(|(id, value)| node.add_control(ParamId::new(*id), value));
+                .map(|(id, value)| node.add_control(case.hosting.param(*id), value));
             let added = added.collect::<Result<_, _>>()?;
             let readings = controls.readings().clone();
             self.plugins.insert(
