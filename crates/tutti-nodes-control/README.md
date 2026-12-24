@@ -16,7 +16,7 @@ A node whose runner is aimed at a design reads its controls on a `Grid`: the poi
 
 `ports.finish(processor)` gives the processor a `Processor::wakes` that compares every cell made on the ports with the value last read of it, so a write wakes a node that reported idle and no node lists its cells.
 
-A value an app publishes through an `arc_lend::Publisher` (a setting that is no number, or the transport a synced node follows) is read with `Published`: one lend a block, and `written()` is what such a node's `Processor::wakes` answers. Where a synced node is on the transport's grid is `transport_grid_position`: the frame's place while playing, and the beat's while stopped.
+A value an app publishes through an `arc_lend::Publisher` (a setting that is no number, or the transport a synced node follows) is read with `Published`: one lend a block, and `written()` is what such a node's `Processor::wakes` answers. Where a synced node is on the transport's grid is `transport_grid_position`: the frame's place while playing, and the beat's while stopped. `transport_grid_cycles` is that place as the cycles passed, with the rate they pass at (0 while stopped).
 
 A node declares its controls on the ports and reads them in its processor:
 

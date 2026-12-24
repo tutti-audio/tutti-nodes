@@ -665,6 +665,7 @@ unchanged.
 
 *Test* (`tutti-nodes-control`): `a_playing_transports_place_is_the_frames_and_whole_on_a_lines_frame`;
 `a_stopped_transports_place_is_its_beats_at_every_frame`;
+`the_cycles_of_a_length_pass_at_the_tempo_while_playing_and_stand_while_stopped`;
 (`tutti-nodes-modulator`): `a_synced_tremolo_has_the_songs_phase_and_phase_zero_on_each_grid_lines_frame`;
 `a_synced_auto_pan_has_the_songs_phase_and_phase_zero_on_each_grid_lines_frame`;
 `a_publication_takes_a_synced_tremolo_to_the_new_position`; `a_synced_square_tremolo_is_the_dsps_at_the_songs_rate_and_place`;

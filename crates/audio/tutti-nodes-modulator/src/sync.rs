@@ -2,9 +2,9 @@
 
 use arc_lend::Publisher;
 use core::ops::Range;
-use tutti_nodes_control::{GridCell, Published, transport_grid_position};
+use tutti_nodes_control::{GridCell, Published, transport_grid_cycles};
 use tutti_param::Param;
-use tutti_timeline::{Playback, Transport};
+use tutti_timeline::Transport;
 use tutti_units::{BeatDuration, Frame, Hz};
 
 /// What the rate of a node is given by.
@@ -54,28 +54,9 @@ impl Song {
         self.transport.read(|transport| {
             for frame in cell.range.clone() {
                 let at = Frame::new(first.get() + frame as u64);
-                let (cycles, rate) = cycles_at(transport, at, length);
+                let (cycles, rate) = transport_grid_cycles(transport, length, at);
                 each(frame..frame + 1, cycles, rate);
             }
         });
     }
-}
-
-/// The cycles of `length` beats that have passed at `frame`, and the rate they pass at there: 0 while
-/// the transport is stopped.
-///
-/// A cycle is a span of the transport's grid of `length`: its index is the line in force and the
-/// rest the fraction past it, so the cycles are whole on a line's frame. A length that is not above
-/// zero and finite has no grid, and no cycle.
-fn cycles_at(transport: &Transport, frame: Frame, length: BeatDuration) -> (f64, Hz) {
-    let playing = matches!(transport.playback(), Playback::Playing { .. });
-    let Some(at) = transport_grid_position(transport, length, frame) else {
-        return (0.0, Hz::ZERO);
-    };
-    let rate = if playing {
-        Hz::new(transport.position_at(frame).tempo.get() / 60.0 / length.get())
-    } else {
-        Hz::ZERO
-    };
-    (at.index as f64 + at.fraction, rate)
 }

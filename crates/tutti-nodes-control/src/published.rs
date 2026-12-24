@@ -1,8 +1,8 @@
-//! [`Published`] and [`transport_grid_position`].
+//! [`Published`], [`transport_grid_position`] and [`transport_grid_cycles`].
 
 use arc_lend::Reader;
 use tutti_timeline::{GridPosition, Playback, Transport};
-use tutti_units::{BeatDuration, Frame};
+use tutti_units::{BeatDuration, Frame, Hz};
 
 /// The reader of a value published through an [`arc_lend::Publisher`], and the publication it read
 /// last: how a processor reads a setting that is no number, or the transport of a synced node, and
@@ -91,4 +91,51 @@ pub fn transport_grid_position(
             transport.grid_position_of(grid, transport.position_at(frame).beat)
         }
     }
+}
+
+/// The cycles of `length` beats that have passed at `frame` on a transport's grid, and the rate they
+/// pass at there: 0 while the transport is stopped.
+///
+/// A cycle is a span of the grid of `length`: its index is the line in force and the rest the
+/// fraction past it, as [`transport_grid_position`] reads them, so the cycles are whole on a line's
+/// frame. A length that is not above zero and finite has no grid, and no cycle: `(0.0, Hz::ZERO)`.
+///
+/// ```
+/// use tutti_music::MeterMap;
+/// use tutti_nodes_control::transport_grid_cycles;
+/// use tutti_tempo::TempoMap;
+/// use tutti_timeline::{Playback, Transport};
+/// use tutti_units::{Beat, BeatDuration, Bpm, Frame, Hz, SampleRate, Samples};
+///
+/// let playing = Transport::new(
+///     TempoMap::constant(Bpm::new(120.0).unwrap()),
+///     MeterMap::default(),
+///     SampleRate::HZ_48000,
+///     Samples::new(512),
+/// )
+/// .with_playback(Playback::Playing {
+///     since: Frame::ZERO,
+///     from: Beat::ZERO,
+///     recording: false,
+/// })
+/// .unwrap();
+/// let (cycles, rate) = transport_grid_cycles(&playing, BeatDuration::new(1.0), Frame::new(36_000));
+/// assert_eq!((cycles, rate), (1.5, Hz::new(2.0)));
+/// ```
+#[must_use]
+pub fn transport_grid_cycles(
+    transport: &Transport,
+    length: BeatDuration,
+    frame: Frame,
+) -> (f64, Hz) {
+    let Some(at) = transport_grid_position(transport, length, frame) else {
+        return (0.0, Hz::ZERO);
+    };
+    let rate = match transport.playback() {
+        Playback::Playing { .. } => {
+            Hz::new(transport.position_at(frame).tempo.get() / 60.0 / length.get())
+        }
+        Playback::Stopped { .. } => Hz::ZERO,
+    };
+    (at.index as f64 + at.fraction, rate)
 }

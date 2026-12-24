@@ -606,7 +606,8 @@ is, with no `tutti-midi-nodes-` prefix, since it has no node.
   the free node's runner and its spread: the runner is located and runs one frame at a time. A vibrato has no synced
   form: its depth is a swing in cents at a rate in hertz.
 - **The place on the grid is one function of `tutti-nodes-control`** (`transport_grid_position`: the frame's while
-  playing, the beat's while stopped), since the families share it and none depends on another.
+  playing, the beat's while stopped), and so is that place as cycles and their rate (`transport_grid_cycles`), since the
+  families share them and none depends on another.
 
 ## 2026-12-24: the clock sender
 

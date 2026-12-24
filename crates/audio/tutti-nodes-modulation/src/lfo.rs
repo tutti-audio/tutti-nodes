@@ -1,14 +1,13 @@
 //! The LFO node, free-running or locked to a transport.
 
 use crate::GRID;
-use crate::phase::cycles_at;
 use arc_lend::Publisher;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_oscillator::{self as dsp, LfoWave};
 use tutti_graph_node::{AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, Published};
+use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, Published, transport_grid_cycles};
 use tutti_param::Param;
 use tutti_timeline::Transport;
 use tutti_units::{BeatDuration, Frame, Hz, SampleRate, Samples};
@@ -269,7 +268,7 @@ impl<F: Float> Processor<F> for SyncedLfoProcessor {
                 {
                     // The phase is the position's at every frame; the rate is the width of the
                     // band-limited jumps.
-                    let (cycles, rate) = cycles_at(transport, Frame::new(frame), beats);
+                    let (cycles, rate) = transport_grid_cycles(transport, beats, Frame::new(frame));
                     lfo.retarget(rate, *sample_rate);
                     lfo.locate(cycles);
                     *y = F::from_design(lfo.value().get());
