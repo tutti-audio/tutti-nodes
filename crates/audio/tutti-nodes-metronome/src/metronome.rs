@@ -6,7 +6,9 @@ use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::{Offset, Ramp};
 use tutti_dsp_synthesis::{Click, ClickControls};
-use tutti_graph_node::{AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{
+    AudioOutput, Cells, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
+};
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, Published};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
@@ -149,6 +151,10 @@ impl<F: Float> Node<F> for Metronome<F> {
             out,
         };
         Ok(ports.finish(processor))
+    }
+
+    fn collect(&self, cells: &mut Cells<'_>) {
+        cells.add(&self.transport);
     }
 }
 

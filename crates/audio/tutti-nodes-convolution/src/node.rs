@@ -6,7 +6,7 @@ use crate::{ImpulseResponse, MatrixImpulseResponse, ResponseError};
 use tutti_buffers::{Block, ChannelMap, Float};
 use tutti_dsp_fir::FftFloat;
 use tutti_graph_node::{
-    AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
+    AudioInput, AudioOutput, Cells, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
 use tutti_nodes_control::Ports;
 use tutti_nodes_idle::Idle;
@@ -92,6 +92,10 @@ impl<F: Float + FftFloat> Node<F> for Convolver<F> {
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         prepare(&mut self.slot, config, self.map, self.map)
     }
+
+    fn collect(&self, cells: &mut Cells<'_>) {
+        self.slot.collect(cells);
+    }
 }
 
 /// A matrix convolver as a node: output channel `o` is the sum over the input channels `i` of input
@@ -171,6 +175,10 @@ impl<F: Float + FftFloat> Node<F> for MatrixConvolver<F> {
         config: &RenderConfig,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         prepare(&mut self.slot, config, self.input, self.output)
+    }
+
+    fn collect(&self, cells: &mut Cells<'_>) {
+        self.slot.collect(cells);
     }
 }
 

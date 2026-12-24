@@ -35,6 +35,7 @@
 //! | [`first_call_equals_silence_before`] | a node first called mid-stream plays as one called from frame 0 through silence |
 //! | [`f32_agrees_with_f64`] | the two widths play the same stream to within a stated bound |
 //! | [`process_does_not_allocate`] | `process` allocates and frees nothing |
+//! | [`names_the_cells_it_reads`] | the node names in `Node::collect` the cells its processor reads |
 //! | [`events_stay_within_the_declared_rate`] | no event output goes past its declared rate, and no event is refused |
 //!
 //! A sink (a meter, a tap) has no output for those checks to compare. It is checked by its
@@ -70,7 +71,7 @@ pub use check::{
     CellWrite, IdleSummary, Rendered, SkipWrite, event_while_skipped_is_heard,
     events_stay_within_the_declared_rate, every_cell_wakes, f32_agrees_with_f64,
     first_call_equals_silence_before, idle_is_honest, impulse_arrives_at_latency,
-    impulse_is_centred_on_latency, non_finite_input_does_not_latch,
+    impulse_is_centred_on_latency, names_the_cells_it_reads, non_finite_input_does_not_latch,
     output_does_not_depend_on_the_cut, process_does_not_allocate, render, render_honouring_idle,
     silent_control_equals_cell, write_while_skipped_gives, write_while_skipped_is_heard,
     writes_every_output_sample,

@@ -11,7 +11,7 @@ use tutti_dsp_time_varying_delay::{
     Phaser as Design, PhaserControls as DesignControls, PhaserLayout, SweepRange,
 };
 use tutti_graph_node::{
-    AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
+    AudioInput, AudioOutput, Cells, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
@@ -297,6 +297,12 @@ impl<F: Float> Node<F> for Phaser<F> {
             out,
         };
         Ok(ports.finish(processor))
+    }
+
+    fn collect(&self, cells: &mut Cells<'_>) {
+        if let Rate::Beats(transport, _) = &self.rate {
+            cells.add(transport);
+        }
     }
 }
 

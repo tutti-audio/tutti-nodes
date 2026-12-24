@@ -9,7 +9,7 @@ use std::fmt;
 use std::sync::Arc;
 use tutti_buffers::{Block, ChannelCount};
 use tutti_dsp_fir::{ConvolveError, ResponseRefused};
-use tutti_graph_node::{PrepareError, RenderConfig};
+use tutti_graph_node::{Cells, PrepareError, RenderConfig};
 use tutti_nodes_idle::Idle;
 use tutti_rt_metrics::{Gauge, GaugeWriter, gauge};
 use tutti_rt_seqlock::Generation;
@@ -190,6 +190,12 @@ impl<R: Response> ResponseSlot<R> {
             swap,
         };
         Ok((slot, handle))
+    }
+
+    /// Names the cell of the response to `cells`: what a node over this slot does in
+    /// [`Node::collect`](tutti_graph_node::Node::collect).
+    pub fn collect(&self, cells: &mut Cells<'_>) {
+        cells.add(&self.publisher);
     }
 
     /// The latency of every response the node takes.

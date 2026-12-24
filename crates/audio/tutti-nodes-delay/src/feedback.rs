@@ -9,7 +9,7 @@ use tutti_dsp_delay_line::{
 };
 use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_graph_node::{
-    AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
+    AudioInput, AudioOutput, Cells, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, Published, run_range};
 use tutti_nodes_idle::Idle;
@@ -342,6 +342,12 @@ impl<F: Float> Node<F> for FeedbackDelay<F> {
             },
         };
         Ok(ports.finish(processor))
+    }
+
+    fn collect(&self, cells: &mut Cells<'_>) {
+        if let Time::Notes(_, transport) = &self.time {
+            cells.add(transport);
+        }
     }
 }
 

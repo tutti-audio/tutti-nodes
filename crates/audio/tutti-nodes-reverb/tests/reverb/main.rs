@@ -11,6 +11,8 @@ use assert_no_alloc::AllocDisabler;
 static ALLOC: AllocDisabler = AllocDisabler;
 
 #[cfg(feature = "fft")]
+mod cells;
+#[cfg(feature = "fft")]
 mod convolution;
 mod decorrelator;
 mod early;

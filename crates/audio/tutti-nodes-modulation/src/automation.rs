@@ -4,7 +4,9 @@ use arc_lend::Publisher;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::BreakpointCurve;
-use tutti_graph_node::{AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{
+    AudioOutput, Cells, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
+};
 use tutti_nodes_control::{Ports, Published};
 use tutti_timeline::{Playback, Transport};
 use tutti_units::Frame;
@@ -109,6 +111,11 @@ impl<F: Float> Node<F> for Automation<F> {
             out,
         };
         Ok(ports.finish(processor))
+    }
+
+    fn collect(&self, cells: &mut Cells<'_>) {
+        cells.add(&self.transport);
+        cells.add(&self.curve);
     }
 }
 

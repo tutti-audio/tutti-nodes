@@ -3,7 +3,7 @@
 use arc_lend::Publisher;
 use tutti_buffers::Float;
 use tutti_graph_node::{
-    Declaration, EventOutput, FixedRate, Io, Node, PrepareError, Processor, RelativeRate,
+    Cells, Declaration, EventOutput, FixedRate, Io, Node, PrepareError, Processor, RelativeRate,
     RenderConfig,
 };
 use tutti_midi_effects::{ClipTimeline, Counts};
@@ -131,6 +131,11 @@ impl<F: Float> Node<F> for ClipPlayer {
             seen: Counts::default(),
         };
         Ok((ports, Box::new(processor)))
+    }
+
+    fn collect(&self, cells: &mut Cells<'_>) {
+        cells.add(&self.transport);
+        cells.add(&self.clip);
     }
 }
 

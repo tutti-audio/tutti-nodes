@@ -2,7 +2,7 @@
 
 use arc_lend::Publisher;
 use tutti_buffers::Float;
-use tutti_graph_node::{Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{Cells, Declaration, Node, PrepareError, Processor, RenderConfig};
 use tutti_midi_effects::Pass;
 
 use crate::NOTES;
@@ -84,6 +84,10 @@ impl<F: Float> Node<F> for MidiFilter {
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let lent = Published::new(self.pass.reader());
         Ok(notes::prepare(self.capacity, lent, self.readings.clone()))
+    }
+
+    fn collect(&self, cells: &mut Cells<'_>) {
+        cells.add(&self.pass);
     }
 }
 

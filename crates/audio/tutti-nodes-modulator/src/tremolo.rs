@@ -9,7 +9,7 @@ use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_dsp_modulator as dsp;
 use tutti_dsp_oscillator::LfoWave;
 use tutti_graph_node::{
-    AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
+    AudioInput, AudioOutput, Cells, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
@@ -241,6 +241,12 @@ impl<F: Float> Node<F> for Tremolo<F> {
             out,
         };
         Ok(ports.finish(processor))
+    }
+
+    fn collect(&self, cells: &mut Cells<'_>) {
+        if let Rate::Beats(transport, _) = &self.rate {
+            cells.add(transport);
+        }
     }
 }
 

@@ -223,6 +223,10 @@ impl<F: Float + FftFloat, R: Response<Float = F>> Node<F> for ConvolutionReverb<
             signal,
         }))
     }
+
+    fn collect(&self, cells: &mut tutti_graph_node::Cells<'_>) {
+        self.slot.collect(cells);
+    }
 }
 
 struct Convolving<F: Float, R: Response<Float = F>> {

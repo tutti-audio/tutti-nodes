@@ -11,6 +11,7 @@ use assert_no_alloc::AllocDisabler;
 static ALLOC: AllocDisabler = AllocDisabler;
 
 mod auto_pan;
+mod cells;
 mod ring;
 mod shifter;
 mod skip_write;

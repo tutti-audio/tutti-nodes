@@ -3,7 +3,7 @@
 use arc_lend::Publisher;
 use tutti_buffers::Float;
 use tutti_graph_node::{
-    Declaration, EventInput, EventOutput, FixedRate, Io, Node, PrepareError, Processor,
+    Cells, Declaration, EventInput, EventOutput, FixedRate, Io, Node, PrepareError, Processor,
     RelativeRate, RenderConfig,
 };
 use tutti_midi_effects::{Counts, DelaySettings, MAX_REPEATS};
@@ -140,6 +140,10 @@ impl<F: Float> Node<F> for MidiDelay {
             seen: Counts::default(),
         };
         Ok((ports, Box::new(processor)))
+    }
+
+    fn collect(&self, cells: &mut Cells<'_>) {
+        self.source.collect(cells);
     }
 }
 

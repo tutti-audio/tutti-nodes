@@ -372,6 +372,24 @@ no offset (N4).
 `a_node_that_reads_its_events_without_allocating_passes`; `a_node_that_allocates_for_an_event_aborts_the_check`;
 (`tutti-nodes-filter`): `every_response_passes_the_checks_at_f32_mono`; (`tutti-nodes-oscillator`): `every_wave_passes_the_checks_at_f64`; (`tutti-nodes-gain`): `the_crossfade_passes_the_checks_at_f32_mono`; (`tutti-nodes-delay`): `the_delay_passes_the_checks_at_f32_mono`; `the_swept_delay_passes_the_checks_at_f32_mono`; `the_vibrato_passes_the_checks_at_f32_mono`; `the_phaser_passes_the_checks_at_f32_mono`; (`tutti-nodes-modulator`): `the_tremolo_passes_the_checks_at_f32_mono`; `the_auto_pan_passes_the_checks_at_f32`; `the_ring_modulator_passes_the_checks_at_f32_mono`; `the_frequency_shifter_passes_the_checks_at_f32_mono`.
 
+<a id="n110"></a>**N110.** A node shall name in `Node::collect` every `arc_lend` cell its `prepare` builds a reader of (a published
+transport, a published setting, a response, a noise profile), and no other, so that `Graph::reclaim` of `tutti-graph` frees
+the old values of each (R17 of the graph's reference). A case of the contract states the number of those cells, which
+nothing lists from outside the node.
+
+*Test* (`tutti-nodes-contract`): `a_node_that_names_the_cell_it_reads_passes`; `a_cell_left_out_is_caught`;
+`a_cell_named_in_place_of_the_one_read_is_caught`; (`tutti-nodes-delay`): `a_synced_feedback_delay_names_its_transport`;
+`a_synced_swept_delay_names_its_transport`; `a_synced_phaser_names_its_transport`; (`tutti-nodes-modulator`):
+`a_synced_tremolo_names_its_transport`; `a_synced_auto_pan_names_its_transport`; (`tutti-nodes-modulation`):
+`a_synced_lfo_names_its_transport`; `automation_names_its_transport_and_its_curve`; (`tutti-nodes-metronome`):
+`a_metronome_names_its_transport`; (`tutti-nodes-convolution`): `a_convolver_names_the_cell_of_its_response`;
+`a_matrix_convolver_names_the_cell_of_its_response`; (`tutti-nodes-reverb`):
+`a_convolution_reverb_names_the_cell_of_its_response`; (`tutti-nodes-spectral`): `a_denoiser_names_the_cell_of_its_profile`;
+(`tutti-midi-nodes-event`): `a_synced_arpeggiator_names_its_transport_and_its_pattern`;
+`a_free_arpeggiator_names_its_pattern`; `a_synced_note_repeat_names_its_transport`;
+`a_synced_midi_delay_names_its_transport`; `a_channel_map_names_its_routes`; `a_midi_filter_names_its_pass`;
+`a_velocity_curve_names_its_law`; `a_clock_out_names_its_transport`; `a_clip_player_names_its_transport_and_its_clip`.
+
 ## 1.4 Latency and width
 
 <a id="n12"></a>**N12.** A node shall declare the runner's latency, and the first response to an impulse shall be at the

@@ -1323,6 +1323,7 @@ dependencies = [
 name = "tutti-nodes-contract"
 version = "0.1.0"
 dependencies = [
+ "arc-lend",
  "assert_no_alloc",
  "flush-denormals",
  "tutti-buffers",

@@ -9,6 +9,7 @@ use assert_no_alloc::AllocDisabler;
 static ALLOC: AllocDisabler = AllocDisabler;
 
 mod automation;
+mod cells;
 mod follower;
 mod lfo;
 mod recorder;

@@ -30,6 +30,8 @@ tutti-ump.workspace = true
 tutti-graph-node = { workspace = true, features = ["testing"] }
 # The renderer runs every node under it, so a check does too.
 flush-denormals.workspace = true
+# The cells a node names, which `names_the_cells_it_reads` collects.
+arc-lend.workspace = true
 # The allocation gate: the test binary of a node installs `AllocDisabler`.
 assert_no_alloc.workspace = true
 # The transports of the songs a synced node is tested under.

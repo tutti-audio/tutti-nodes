@@ -8,6 +8,10 @@ use tutti_units::{BeatDuration, Frame, Hz};
 /// last: how a processor reads a setting that is no number, or the transport of a synced node, and
 /// tells whether it must wake for a new one.
 ///
+/// A node names in `Node::collect` the cell of every reader its `prepare` builds, this one's among
+/// them, so that the graph frees the cell's old values
+/// ([N110](https://github.com/tutti-audio/tutti-nodes/blob/main/docs/reference/src/conventions/node-conventions.md#n110)).
+///
 /// ```
 /// use arc_lend::Publisher;
 /// use tutti_nodes_control::Published;

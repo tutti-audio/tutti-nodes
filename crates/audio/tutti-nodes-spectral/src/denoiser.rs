@@ -10,7 +10,9 @@ use tutti_dsp_spectral_mask::{
     self as dsp, MaskError, MinimumStatistics, NoiseProfile, NoiseSource, SearchWindow,
 };
 use tutti_dsp_stft::{FftFloat, HopSize, StftError, WindowLength};
-use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{
+    AudioInputs, Cells, Declaration, Node, PrepareError, Processor, RenderConfig,
+};
 use tutti_nodes_control::Ports;
 use tutti_spectrum::{Bin, ColumnCount, GridError, Spectrum, SpectrumMut};
 use tutti_units::{SampleRate, Seconds};
@@ -85,6 +87,10 @@ pub trait NoiseSetting<F: Float + FftFloat>: sealed::Sealed + Clone + Send + 'st
     /// A source of `bins` bins whose frames are `frame_period` apart.
     #[doc(hidden)]
     fn source(&self, bins: ColumnCount<Bin>, frame_period: Seconds) -> Self::Source;
+
+    /// Names the cell a source reads, if it reads one.
+    #[doc(hidden)]
+    fn collect(&self, cells: &mut Cells<'_>);
 }
 
 impl<F: Float + FftFloat> NoiseSetting<F> for ProfileCell<F> {
@@ -105,6 +111,10 @@ impl<F: Float + FftFloat> NoiseSetting<F> for ProfileCell<F> {
             seen,
         }
     }
+
+    fn collect(&self, cells: &mut Cells<'_>) {
+        cells.add(&self.publisher);
+    }
 }
 
 impl<F: Float + FftFloat> NoiseSetting<F> for SearchWindow {
@@ -112,6 +122,10 @@ impl<F: Float + FftFloat> NoiseSetting<F> for SearchWindow {
 
     fn source(&self, bins: ColumnCount<Bin>, frame_period: Seconds) -> Self::Source {
         MinimumStatistics::new(bins, *self, frame_period)
+    }
+
+    fn collect(&self, _cells: &mut Cells<'_>) {
+        // The tracker reads the input alone.
     }
 }
 
@@ -363,5 +377,9 @@ where
         )
         .ok_or_else(|| PrepareError::failed("too many channels"))?;
         Ok(ports.finish(processor))
+    }
+
+    fn collect(&self, cells: &mut Cells<'_>) {
+        self.noise.collect(cells);
     }
 }

@@ -2,12 +2,12 @@
 //! transport.
 
 use arc_lend::Publisher;
+use tutti_graph_node::Cells;
 use tutti_midi_effects::{DelayTiming, StepTiming};
+use tutti_nodes_control::Published;
 use tutti_param::Param;
 use tutti_timeline::Transport;
 use tutti_units::{BeatDuration, Hz, SampleRate, Seconds};
-
-use tutti_nodes_control::Published;
 
 /// What an [`Arpeggiator`](crate::Arpeggiator) or a [`NoteRepeat`](crate::NoteRepeat) counts its
 /// steps by.
@@ -33,6 +33,15 @@ pub enum IntervalControl {
 pub(crate) enum Source<T: FreeSetting> {
     Free(Param<T>),
     Synced(Publisher<Transport>, Param<BeatDuration>),
+}
+
+impl<T: FreeSetting> Source<T> {
+    /// Names the cell a [`Clock`] of this source reads.
+    pub(crate) fn collect(&self, cells: &mut Cells<'_>) {
+        if let Self::Synced(transport, _) = self {
+            cells.add(transport);
+        }
+    }
 }
 
 /// The clock as a processor reads it.

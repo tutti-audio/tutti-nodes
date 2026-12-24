@@ -6,7 +6,9 @@ use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_oscillator::{self as dsp, LfoWave};
-use tutti_graph_node::{AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{
+    AudioOutput, Cells, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
+};
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, Published, transport_grid_cycles};
 use tutti_param::Param;
 use tutti_timeline::Transport;
@@ -188,6 +190,12 @@ impl<F: Float> Node<F> for Lfo<F> {
             out,
         };
         Ok(ports.finish(processor))
+    }
+
+    fn collect(&self, cells: &mut Cells<'_>) {
+        if let Rate::Beats(transport, _) = &self.rate {
+            cells.add(transport);
+        }
     }
 }
 
