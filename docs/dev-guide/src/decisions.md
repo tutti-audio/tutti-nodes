@@ -633,3 +633,10 @@ is, with no `tutti-midi-nodes-` prefix, since it has no node.
   left off their initial values and returns those the position does not set.
 - **A stop returns every controller the clip moved**, as MIDI 1.0 asks of a sequencer, volume and pan among them; the next
   play chases them back.
+
+## 2026-12-24: the metronome node
+
+- **Audio out, with the click voice in the dsp** (owner, D5): `tutti-nodes-metronome` over `tutti_dsp_synthesis::Click`.
+- **The beat is the meter's**, the lines of the transport's grid of the signature's beat length, so 7/8 clicks in eighths.
+- **No count-in**: a stopped transport is silent.
+- **A node added inside a click plays none of it**: the click starts with a beat.

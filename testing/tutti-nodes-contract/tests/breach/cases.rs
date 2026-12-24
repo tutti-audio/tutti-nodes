@@ -17,7 +17,7 @@ use tutti_midi_nodes_synth::{Instrument, MelodicPatch, SynthVoice};
 use tutti_nodes_contract::midi::{
     control_change, first_address, midi2_ump, note_number, note_off, note_on, pitch_bend, timed,
 };
-use tutti_nodes_contract::song::Song;
+use tutti_nodes_contract::song::{self, Song};
 use tutti_nodes_convolution::{
     Convolver, ImpulseResponse, MatrixConvolver, MatrixImpulseResponse, Partitioning, Swap,
 };
@@ -37,6 +37,7 @@ use tutti_nodes_filter::{
     SallenKeyMode, SallenKeySaturation, Slew, Svf, Tilt,
 };
 use tutti_nodes_gain::{Crossfade, Fade, FadeLaw, Gain as GainNode, Mix, Vca};
+use tutti_nodes_metronome::Metronome;
 use tutti_nodes_modulation::EnvelopeFollower;
 use tutti_nodes_modulator::{AutoPan, FrequencyShifter, LfoWave, RingModulator, Tremolo};
 use tutti_nodes_oscillator::{
@@ -383,6 +384,15 @@ fn modulators() {
             plain(Tremolo::<f32>::synced(stereo(), LfoWave::Sine, &song, beat, half).0)
         }),
     ]);
+}
+
+#[test]
+fn metronomes() {
+    assert_honest(vec![case("metronome", &[], || {
+        let song = Publisher::new(Song::Lines.transport());
+        let (node, _) = Metronome::<f32>::new(&song);
+        stopped(node, move || song.publish(song::stopped_on(2.25)))
+    })]);
 }
 
 #[test]

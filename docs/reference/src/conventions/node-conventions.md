@@ -1764,6 +1764,22 @@ read on the grid, and it shall have no rate control input. A free `Lfo` (N87) is
 `a_meter_change_off_the_grid_starts_a_cycle`; `a_length_written_is_taken_at_the_next_grid_point`;
 `a_random_wave_takes_the_value_of_its_place_in_the_song`; `a_synced_lfo_passes_the_checks`.
 
+<a id="n105"></a>**N105.** `Metronome` shall give the click of `tutti_dsp_synthesis::Click` as mono audio, each click starting on the frame
+on which playback reaches a beat of the meter at the frame the sample comes out at (`Io::output_frame`): the accent on the
+first beat of each bar and the normal click on the others, the beats being the signature's (an eighth in 7/8). The beats shall
+keep to the song through a change of tempo or of meter, a loop wrap and a seek. A stopped transport shall give no click, and
+a click sounding when it stops shall ring to its end. Its level is a gain in decibels, taken on the grid (N15). It shall report
+idle once the transport has been stopped for the length of a click, and a publication shall wake it. A node first called past
+frame 0 starts with the next beat.
+
+*Test* (`tutti-nodes-metronome`): `each_click_starts_on_the_frame_its_beat_is_reached_under_a_tempo_ramp`;
+`the_accent_is_on_the_first_beat_of_each_bar_through_a_change_of_meter`;
+`a_beat_is_the_meters_and_a_change_off_the_quarter_note_starts_a_bar`;
+`a_loop_wrap_clicks_on_the_loop_starts_beat_and_a_seek_on_the_beat_it_lands_on`;
+`a_loop_wrap_into_another_meter_takes_the_beats_of_that_meter_from_the_wrap`;
+`a_stopped_transport_gives_no_click_and_a_click_rings_out_at_a_stop`; `the_level_scales_the_clicks_and_the_floor_is_silence`;
+`a_stopped_metronome_is_skipped_and_a_publication_wakes_it`; `the_metronome_passes_the_checks`.
+
 ## 1.22 Spectral nodes
 
 <a id="n89"></a>**N89.** `PitchShifter` shall move the pitch of every channel by its shift, within -24 to 24 semitones, at the same

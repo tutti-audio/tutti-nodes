@@ -16,6 +16,7 @@
 | 1 | `tutti-nodes-distortion` | `-control`, `-idle` |
 | 1 | `tutti-nodes-modulator` | `-control` |
 | 1 | `tutti-nodes-modulation` | `-control`, `-idle` |
+| 1 | `tutti-nodes-metronome` | `-control`, `-idle` |
 | 1 | `tutti-nodes-spectral` | `-control` |
 | 1 | `tutti-nodes-convolution` | `-control`, `-idle` |
 | 1 | `tutti-nodes-reverb` | `-control`, `-idle`; `-convolution` behind `fft` |

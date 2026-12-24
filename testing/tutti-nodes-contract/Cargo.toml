@@ -47,6 +47,7 @@ tutti-nodes-dynamics = { path = "../../crates/audio/tutti-nodes-dynamics" }
 tutti-nodes-envelope = { path = "../../crates/audio/tutti-nodes-envelope" }
 tutti-nodes-filter = { path = "../../crates/audio/tutti-nodes-filter" }
 tutti-nodes-gain = { path = "../../crates/audio/tutti-nodes-gain" }
+tutti-nodes-metronome = { path = "../../crates/audio/tutti-nodes-metronome" }
 tutti-nodes-modulation = { path = "../../crates/audio/tutti-nodes-modulation" }
 tutti-nodes-modulator = { path = "../../crates/audio/tutti-nodes-modulator" }
 tutti-nodes-oscillator = { path = "../../crates/audio/tutti-nodes-oscillator" }

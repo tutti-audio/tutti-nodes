@@ -1340,6 +1340,7 @@ dependencies = [
  "tutti-nodes-envelope",
  "tutti-nodes-filter",
  "tutti-nodes-gain",
+ "tutti-nodes-metronome",
  "tutti-nodes-modulation",
  "tutti-nodes-modulator",
  "tutti-nodes-oscillator",
@@ -1551,6 +1552,26 @@ dependencies = [
  "tutti-rt-request-flags",
  "tutti-rt-seqlock",
  "tutti-rt-slot",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-nodes-metronome"
+version = "0.1.0"
+dependencies = [
+ "arc-lend",
+ "assert_no_alloc",
+ "tutti-buffers",
+ "tutti-dsp-interpolation",
+ "tutti-dsp-synthesis",
+ "tutti-graph-node",
+ "tutti-music",
+ "tutti-nodes-contract",
+ "tutti-nodes-control",
+ "tutti-nodes-idle",
+ "tutti-param",
+ "tutti-tempo",
+ "tutti-timeline",
  "tutti-units",
 ]
 
