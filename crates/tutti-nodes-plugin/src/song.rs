@@ -4,14 +4,18 @@ use tutti_plugin::Transport as PluginTransport;
 use tutti_timeline::{PlayState, Transport};
 use tutti_units::{Frame, FrameOffset, LoopRange};
 
-/// What `transport` reads at `frame`.
-pub(crate) fn transport_at(transport: &Transport, frame: Frame) -> PluginTransport {
+/// What `transport` reads at `frame`, and whether the host records, which a transport does not say.
+pub(crate) fn transport_at(
+    transport: &Transport,
+    frame: Frame,
+    recording: bool,
+) -> PluginTransport {
     let position = transport.position_at(frame);
     let seconds = transport.tempo_map().seconds_at(position.beat);
     let samples = (seconds.get() * transport.rate().get()).round();
     PluginTransport {
-        playing: position.state != PlayState::Stopped,
-        recording: position.state == PlayState::Recording,
+        playing: position.state == PlayState::Playing,
+        recording,
         loop_range: transport
             .loop_region()
             .and_then(|region| LoopRange::new(region.start(), region.end())),

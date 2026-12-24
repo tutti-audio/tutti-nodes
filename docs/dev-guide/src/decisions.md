@@ -745,3 +745,12 @@ signal crates are `tutti-nodes-soundfont`, `tutti-nodes-instrument` (it was the 
 
 `Envelope` is in `tutti-nodes-modulation`, beside the LFO, the follower, the automation and the recorder, and there is no
 `tutti-nodes-envelope`. Its stage cells are read on the crate's one `GRID`.
+
+## 2026-12-25: what tells a plugin the host records
+
+A transport says where the song is and whether it plays, not whether anything records it. `PluginNode::with_recording`
+takes a `Param<bool>` the app writes, one for all its plugin nodes, as the transport's `Publisher` is one for all of
+them: one write reaches every plugin, and a plugin added in the middle of a take reads it at once. A switch on each node
+would be as many writes, and one forgotten. The plugin is told the value while stopped too, since VST 3 and CLAP each
+give playing and recording a flag of its own.
+

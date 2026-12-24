@@ -123,6 +123,8 @@ pub(crate) struct Case {
     pub(crate) word: u32,
     pub(crate) controls: Vec<(u32, Param<Normalized>)>,
     pub(crate) transport: Publisher<Transport>,
+    /// Whether the host records, where the case hands the node such a value.
+    pub(crate) recording: Option<Param<bool>>,
     pub(crate) mode: ProcessMode,
     /// How long a block of a server is waited for.
     pub(crate) limit: Duration,
@@ -382,6 +384,9 @@ impl Main {
             let (node, controls) =
                 PluginNode::in_server(processor, &controller, &setup, &case.transport, case.limit);
             let mut node = node.with_groups(case.groups);
+            if let Some(recording) = &case.recording {
+                node = node.with_recording(recording);
+            }
             let added = case
                 .controls
                 .iter()
@@ -416,6 +421,9 @@ impl Main {
                 .expect("it is activated");
             let (node, controls) = PluginNode::new(processor, &controller, &setup, &case.transport);
             let mut node = node.with_groups(case.groups);
+            if let Some(recording) = &case.recording {
+                node = node.with_recording(recording);
+            }
             let added = case
                 .controls
                 .iter()

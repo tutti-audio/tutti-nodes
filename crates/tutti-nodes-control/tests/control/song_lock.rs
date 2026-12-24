@@ -57,7 +57,6 @@ fn a_wave_is_left_alone_only_where_the_song_runs_at_one_speed() {
     let playing = Playback::Playing {
         since: Frame::ZERO,
         from: Beat::ZERO,
-        recording: false,
     };
     let region = LoopRegion::new(Beat::new(0.0), Beat::new(2.0)).unwrap();
     let looped = constant().with_loop(Some(region)).unwrap();

@@ -126,7 +126,6 @@ pub fn transport_grid_position(
 /// .with_playback(Playback::Playing {
 ///     since: Frame::ZERO,
 ///     from: Beat::ZERO,
-///     recording: false,
 /// })
 /// .unwrap();
 /// let (cycles, rate) = transport_grid_cycles(&playing, BeatDuration::new(1.0), Frame::new(36_000));

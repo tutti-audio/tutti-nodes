@@ -25,7 +25,6 @@ fn a_playing_transports_place_is_the_frames_and_whole_on_a_lines_frame() {
     let playing = transport(Playback::Playing {
         since: Frame::ZERO,
         from: Beat::ZERO,
-        recording: false,
     });
     let at = |frame| transport_grid_position(&playing, BEAT, Frame::new(frame)).unwrap();
     let inside = at(11_000);
@@ -65,7 +64,6 @@ fn the_cycles_of_a_length_pass_at_the_tempo_while_playing_and_stand_while_stoppe
     let playing = transport(Playback::Playing {
         since: Frame::ZERO,
         from: Beat::ZERO,
-        recording: false,
     });
     let (cycles, rate) = transport_grid_cycles(&playing, half, Frame::new(33_000));
     assert!((cycles - 33_000.0 * 13.0 / 288_000.0 / 0.5).abs() < 1e-12);

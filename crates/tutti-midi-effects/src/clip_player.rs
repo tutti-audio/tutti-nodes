@@ -57,7 +57,7 @@ use crate::ledger::{Counts, NoteLedger, Unmoved};
 /// use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
 ///
 /// let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
-/// let playing = Playback::Playing { since: Frame::ZERO, from: Beat::ZERO, recording: false };
+/// let playing = Playback::Playing { since: Frame::ZERO, from: Beat::ZERO };
 /// let transport = Transport::new(tempo, Default::default(), SampleRate::HZ_48000, Samples::new(512))
 ///     .with_playback(playing)?;
 /// let on = Ump::masked([0x2090_3C64, 0, 0, 0]);

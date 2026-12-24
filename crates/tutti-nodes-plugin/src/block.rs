@@ -7,7 +7,7 @@ use tutti_buffers::{Float, Planes, PlanesMut};
 use tutti_graph_node::{
     AudioInput, AudioOutput, EventOutput, EventWriter, Io, MAX_PORTS_PER_KIND, Processor,
 };
-use tutti_nodes_control::{Grid, Published};
+use tutti_nodes_control::{Grid, Published, Setting};
 use tutti_plugin::Output;
 use tutti_rt_metrics::SharedCounter;
 use tutti_rt_slot::SlotReceiver;
@@ -34,6 +34,8 @@ pub(crate) struct PluginBlock<P> {
     pub(crate) events_out: EventsOut,
     pub(crate) output: Output,
     pub(crate) transport: Published<Transport>,
+    /// Whether the host records.
+    pub(crate) recording: Setting<bool>,
     pub(crate) notices: Published<Tail>,
     /// Where the next block starts at the earliest. The graph's own frame goes back when its latency falls, and a
     /// plugin's steady time never does.
@@ -85,7 +87,10 @@ impl<F: Float, P: Hosted<F>> Processor<F> for PluginBlock<P> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let frames = io.block_frames();
         let start = io.output_frame();
-        let transport = self.transport.read(|song| transport_at(song, start));
+        let recording = self.recording.value();
+        let transport = self
+            .transport
+            .read(|song| transport_at(song, start, recording));
         let playing = transport.playing;
         self.rest.set_tail(self.notices.read(|&tail| tail));
 

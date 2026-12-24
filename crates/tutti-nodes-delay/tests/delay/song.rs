@@ -581,7 +581,6 @@ fn a_synced_vibrato_under_a_changing_tempo_is_not_skipped_while_it_plays() {
         .with_playback(Playback::Playing {
             since: Frame::ZERO,
             from: Beat::ZERO,
-            recording: false,
         })
         .unwrap()
     };

@@ -2087,8 +2087,13 @@ shall a sample rate, a render mode or a longer block than the plugin was activat
 
 <a id="n125"></a>**N125.** The node shall tell the plugin the transport as it is at the first frame of the block at the graph's output, and a steady time that
 never goes back: a block starts at the output frame, or where the block before it ended when that is later.
+The node shall tell the plugin that the host records while the value the app hands it (`with_recording`) is on, at the
+start of a block, whether the song plays or not, and that it does not when it is handed none; a write of that value shall
+wake the node.
 
-*Test* (`tutti-nodes-plugin`): `the_plugin_is_told_the_transport`; `the_steady_time_never_goes_back`.
+*Test* (`tutti-nodes-plugin`): `the_plugin_is_told_the_transport`; `the_steady_time_never_goes_back`;
+`the_plugin_is_told_that_the_host_records`; `one_recording_value_reaches_every_node`;
+`a_write_of_recording_wakes_a_plugin_at_rest`.
 
 <a id="n126"></a>**N126.** The packets of an event input shall reach the plugin as its format's events, each at its frame, a System Exclusive message
 when its last packet is there. What the plugin sends shall go out as MIDI 2.0 packets on the event output of its port, at its frame, within the

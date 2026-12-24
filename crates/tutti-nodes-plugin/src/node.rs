@@ -43,7 +43,8 @@ use crate::rest::Rest;
 ///
 /// # Details
 ///
-/// - The plugin is told the position, tempo and loop of the transport at the start of each block.
+/// - The plugin is told the position, tempo and loop of the transport at the start of each block, and whether the
+///   host records ([`with_recording`](Self::with_recording)).
 /// - The node has the latency the plugin gave when it was activated. When a plugin's latency changes it asks for a
 ///   restart: activate it again and add a new node.
 /// - An Audio Unit takes 32-bit samples only, so it runs in a graph of `f32`.
@@ -60,6 +61,7 @@ pub struct PluginNode<P> {
     activation: Activation,
     setup: Setup,
     transport: Publisher<Transport>,
+    recording: Param<bool>,
     notices: Publisher<tutti_units::Tail>,
     readings: PluginReadings,
     params: Vec<(ParamId, Param<Normalized>)>,
@@ -180,6 +182,7 @@ impl<P: Send> PluginNode<P> {
             activation,
             setup: setup.clone(),
             transport: transport.clone(),
+            recording: Param::new(false),
             notices,
             readings,
             params: Vec::new(),
@@ -231,6 +234,23 @@ impl<P> PluginNode<P> {
             ports.audio_input(ChannelMap::MONO);
         }
         Ok(ports.audio_input(ChannelMap::MONO))
+    }
+
+    /// Tells the plugin that the host records while `recording` is on. Without this the plugin is told it does not.
+    ///
+    /// Hand the same value to every plugin node, as you hand each the same transport: the node keeps a clone, which
+    /// shares it, so one write reaches every plugin, and a node made while it is on reads on. A write is taken at the
+    /// start of the next block and calls a plugin that rests.
+    ///
+    /// The plugin is told what the value says whether the song plays or not. VST 3 (`ivstprocesscontext.h`) has
+    /// `kPlaying`, "currently playing", and `kRecording`, "currently recording", as two bits of
+    /// `ProcessContext::state`, and CLAP (`events.h`) has `CLAP_TRANSPORT_IS_PLAYING` and
+    /// `CLAP_TRANSPORT_IS_RECORDING` as two of `clap_transport_flags`; neither header makes one depend on the other.
+    /// So turn it off when your take ends, a stop included.
+    #[must_use]
+    pub fn with_recording(mut self, recording: &Param<bool>) -> Self {
+        self.recording = recording.clone();
+        self
     }
 
     /// Takes MIDI from the first `groups` groups of each event input. The default is the first group alone.
@@ -315,6 +335,7 @@ impl<F: Float, P: Hosted<F>> Node<F> for PluginNode<P> {
         }
         ports.set_latency(self.activation.latency());
 
+        let recording = ports.setting(self.recording.clone());
         let has_audio_input = !audio_inputs.is_empty();
         let has_event_output = !event_outputs.is_empty();
         let block = PluginBlock {
@@ -327,6 +348,7 @@ impl<F: Float, P: Hosted<F>> Node<F> for PluginNode<P> {
             events_out: EventsOut::new(event_outputs.into(), capacity),
             output: Output::new(capacity),
             transport: Published::new(&self.transport, cx),
+            recording,
             notices: Published::new(&self.notices, cx),
             steady_time: tutti_units::Frame::ZERO,
             rest: Rest::new(

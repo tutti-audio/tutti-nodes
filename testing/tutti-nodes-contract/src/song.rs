@@ -60,7 +60,6 @@ impl Song {
             .with_playback(Playback::Playing {
                 since: Frame::ZERO,
                 from: Beat::ZERO,
-                recording: false,
             })
             .expect("a finite beat")
     }

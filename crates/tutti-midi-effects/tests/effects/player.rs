@@ -26,7 +26,6 @@ pub(crate) fn playing(transport: Transport, since: u64, from: f64) -> Transport 
         .with_playback(Playback::Playing {
             since: Frame::new(since),
             from: Beat::new(from),
-            recording: false,
         })
         .unwrap()
 }

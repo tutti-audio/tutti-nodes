@@ -51,7 +51,7 @@ const CHUNK: usize = 512;
 ///     SampleRate::HZ_48000,
 ///     Samples::new(512),
 /// )
-/// .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::ZERO, recording: true })?;
+/// .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::ZERO })?;
 ///
 /// let (mut tap, mut recorder) = AutomationRecorder::<f32>::new(Samples::new(4096), Samples::new(512));
 /// let mut rig = NodeRig::prepare(&mut tap, RenderConfig::default())?;

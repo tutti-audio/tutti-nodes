@@ -99,7 +99,6 @@ fn playing() -> Publisher<Transport> {
     .with_playback(Playback::Playing {
         since: Frame::ZERO,
         from: Beat::ZERO,
-        recording: false,
     })
     .unwrap();
     Publisher::new(transport)

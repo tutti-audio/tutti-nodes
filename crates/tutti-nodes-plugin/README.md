@@ -2,7 +2,7 @@
 
 A node for the tutti graph that runs a CLAP or VST 3 plugin or, on macOS, an Audio Unit, loaded with `tutti-plugin`.
 
-`PluginNode::new` takes a plugin that runs inside your app. `PluginNode::in_server` takes one that runs in another process, with a limit on how long the audio thread waits for it. The rest is the same for both: the node has the plugin's audio and event ports, passes on its MIDI in both directions, tells it the transport, and gives any parameter a control input.
+`PluginNode::new` takes a plugin that runs inside your app. `PluginNode::in_server` takes one that runs in another process, with a limit on how long the audio thread waits for it. The rest is the same for both: the node has the plugin's audio and event ports, passes on its MIDI in both directions, tells it the transport and whether your app records, and gives any parameter a control input.
 
 ```rust,no_run
 use tutti_graph_node::testing::prepare_alone;
@@ -13,7 +13,8 @@ use tutti_nodes_plugin::tutti_timeline::Transport;
 use tutti_nodes_plugin::{PluginNode, Publisher};
 use tutti_param::Param;
 
-fn add(transport: &Publisher<Transport>) -> Result<(), Box<dyn std::error::Error>> {
+// `recording` is one value for the whole app: hand it to every plugin node, and write it when a take starts and ends.
+fn add(transport: &Publisher<Transport>, recording: &Param<bool>) -> Result<(), Box<dyn std::error::Error>> {
     let config = RenderConfig::default();
     let main_thread = MainThreadMarker::new().ok_or("not on the main thread")?;
     // A CLAP or VST 3 plugin is there at once. An Audio Unit comes later: ask again when your event loop has run.
@@ -24,7 +25,8 @@ fn add(transport: &Publisher<Transport>) -> Result<(), Box<dyn std::error::Error
     let layout = Layout::default_for(&plugin.ports()?);
     let setup = Setup::new(config.sample_rate(), config.max_block(), layout);
     let (mut controller, processor) = plugin.activate::<f32>(setup.clone())?;
-    let (mut node, mut controls) = PluginNode::new(processor, &controller, &setup, transport);
+    let (node, mut controls) = PluginNode::new(processor, &controller, &setup, transport);
+    let mut node = node.with_recording(recording);
     // Connect an LFO or an automation node to this input to move the cutoff around `value`.
     let _cutoff_input = node.add_control(cutoff, &value)?;
 

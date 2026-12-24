@@ -47,7 +47,6 @@ fn playing(transport: Transport) -> Transport {
         .with_playback(Playback::Playing {
             since: Frame::ZERO,
             from: Beat::ZERO,
-            recording: false,
         })
         .unwrap()
 }

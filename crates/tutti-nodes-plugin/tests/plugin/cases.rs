@@ -75,6 +75,9 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         the_plugins_events_reach_the_graph,
         what_the_plugin_sounds_is_released,
         the_plugin_is_told_the_transport,
+        the_plugin_is_told_that_the_host_records,
+        one_recording_value_reaches_every_node,
+        a_write_of_recording_wakes_a_plugin_at_rest,
         the_steady_time_never_goes_back,
         a_failed_block_is_silent_and_counted,
         the_processor_comes_back_when_the_node_is_gone,
@@ -132,6 +135,7 @@ pub(crate) fn case(hosting: Hosting, word: u32) -> Case {
         word,
         controls: Vec::new(),
         transport: Publisher::new(Song::Stopped.transport()),
+        recording: None,
         mode: ProcessMode::Realtime,
         limit: LIMIT,
         own_server: false,
@@ -436,6 +440,100 @@ fn what_the_plugin_sounds_is_released(app: &App, hosting: Hosting) {
     let released = releases_what_it_sounds(make, &[], 4);
     // Each block starts key 60 and never ends it.
     assert_eq!(released.over_the_wire, 5);
+}
+
+/// Whether the plugin was told the song plays, and whether the host records, in each block it recorded.
+fn told_states(format: Format, saved: &Saved) -> Vec<(bool, bool)> {
+    // The bits of each format's flags: CLAP's `IS_PLAYING` and `IS_RECORDING`, VST 3's `kPlaying` and `kRecording`,
+    // and `AUHostTransportStateFlags`' moving and recording.
+    let (playing, recording) = match format {
+        Format::Clap => (1 << 4, 1 << 5),
+        Format::Au => (1 << 1, 1 << 2),
+        _ => (1 << 1, 1 << 3),
+    };
+    let told = saved
+        .records
+        .iter()
+        .filter(|record| record.kind == Kind::Transport);
+    told.map(|record| (record.id & playing != 0, record.id & recording != 0))
+        .collect()
+}
+
+fn the_plugin_is_told_that_the_host_records(app: &App, hosting: Hosting) {
+    let recording = Param::new(false);
+    let mut playing = case(hosting, word::HALVE);
+    playing.transport = Publisher::new(Song::Loop.transport());
+    playing.recording = Some(recording.clone());
+    let stopped = Case {
+        transport: Publisher::new(Song::Stopped.transport()),
+        ..playing.clone()
+    };
+    // A node that is handed no value.
+    let without = Case {
+        recording: None,
+        ..playing.clone()
+    };
+    for (case, song) in [(playing, true), (stopped, false), (without, true)] {
+        let handed = case.recording.is_some();
+        recording.store(false);
+        let Made {
+            mut node, plugin, ..
+        } = app.make::<f32>(&case);
+        let mut player = Player::new(&mut node);
+        // Sound, so that the plugin is called in each block.
+        player.silent = false;
+        for on in [false, true, false] {
+            recording.store(on);
+            player.play(&[]);
+        }
+        drop(player);
+        let told = told_states(hosting.format, &app.finish(plugin));
+        assert_eq!(told, [(song, false), (song, handed), (song, false)]);
+    }
+}
+
+fn one_recording_value_reaches_every_node(app: &App, hosting: Hosting) {
+    let recording = Param::new(false);
+    let mut case = case(hosting, word::HALVE);
+    case.recording = Some(recording.clone());
+    let mut first = app.make::<f32>(&case);
+    let mut one = Player::new(&mut first.node);
+    one.silent = false;
+    one.play(&[]);
+    recording.store(true);
+    // Made in the middle of a take.
+    let mut second = app.make::<f32>(&case);
+    let mut two = Player::new(&mut second.node);
+    two.silent = false;
+    one.play(&[]);
+    two.play(&[]);
+    recording.store(false);
+    one.play(&[]);
+    two.play(&[]);
+    drop((one, two));
+    let records = |plugin| {
+        let told = told_states(hosting.format, &app.finish(plugin));
+        told.into_iter()
+            .map(|(_, records)| records)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(records(first.plugin), [false, true, false]);
+    assert_eq!(records(second.plugin), [true, false]);
+}
+
+fn a_write_of_recording_wakes_a_plugin_at_rest(app: &App, hosting: Hosting) {
+    let recording = Param::new(false);
+    let mut case = case(hosting, word::HALVE);
+    case.recording = Some(recording.clone());
+    let (mut player, _) = at_rest(app, hosting, &case);
+    for on in [true, false] {
+        player.play(&[]);
+        assert!(player.rig.is_skipped(), "it rests before {on}");
+        recording.store(on);
+        player.play(&[]);
+        assert!(!player.rig.is_skipped(), "it is called for {on}");
+        assert!(player.rest(2 * TAIL / BLOCK).is_some(), "it rests again");
+    }
 }
 
 /// The fields of the last transport the plugin was told.
