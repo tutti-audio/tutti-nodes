@@ -11,7 +11,7 @@ use tutti_nodes_contract::{
     impulse_is_centred_on_latency, non_finite_input_leaves_readings_finite,
     output_does_not_depend_on_the_cut, process_does_not_allocate,
     readings_do_not_depend_on_the_cut, releases_what_it_sounds, sound_between_silences,
-    standard_script, writes_every_output_sample,
+    standard_script, stops_what_it_started, writes_every_output_sample,
 };
 use tutti_nodes_inlet::Resamplable;
 use tutti_ump::Ump;
@@ -220,8 +220,9 @@ pub(crate) enum Release {
     /// A Note Off for each note sounding, as [`releases_what_it_sounds`] has it, for the node this
     /// builds and the input it is fed.
     Notes(fn() -> Box<dyn Node<f32>>, fn() -> Vec<(u64, Ump)>),
-    /// Nothing: the node asks for no final call, for the reason given.
-    Nothing(&'static str),
+    /// A Stop to the receivers told to play, as [`stops_what_it_started`] has it, for the node
+    /// this builds.
+    Stop(fn() -> Box<dyn Node<f32>>),
 }
 
 /// Holds an entry's release against the node's declaration and runs it.
@@ -232,10 +233,9 @@ fn release(spec: &Spec, release: Option<Release>, events: bool, asks: bool) {
             let released = releases_what_it_sounds(make, &input(), 2);
             println!("{}: {released:?}", spec.label);
         }
-        Some(Release::Nothing(reason)) => {
-            println!("no release: {reason}");
-            assert!(events, "{}: a node with no event output", spec.label);
-            assert!(!asks, "{}: the node asks for a final call", spec.label);
+        Some(Release::Stop(make)) => {
+            assert!(asks, "{}: the node asks for no final call", spec.label);
+            stops_what_it_started(make, 2);
         }
         None => assert!(
             !events,

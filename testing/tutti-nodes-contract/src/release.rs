@@ -8,7 +8,8 @@ use tutti_graph_node::{
     Declaration, EventInput, EventOutput, FixedRate, Io, Node, PrepareContext, PrepareError,
     Processor,
 };
-use tutti_ump::{Address, Message, Ump};
+use tutti_ump::midi1::system::{Message as System, RealTime};
+use tutti_ump::{Address, Group, Message, Ump};
 use tutti_units::Samples;
 
 /// The frames of a block of the graph.
@@ -98,6 +99,80 @@ pub fn releases_what_it_sounds(
         at_the_end: at_the_end.len(),
         others: [others_of_the_wire, others_of_the_end],
     }
+}
+
+/// Runs the clock node `make` builds, with its event output wired to two readers, and after
+/// `blocks` blocks removes one wire and then, two blocks on, the node. Asserts that each removal
+/// gives, after the block's own messages, one Stop on the wire that goes, and nothing from then
+/// on, and that the wire that is kept gets what it gets when no wire is removed.
+///
+/// # Panics
+///
+/// When one of those is not so, when the node has not told its receivers to play before either
+/// removal, or when it has not one event output.
+pub fn stops_what_it_started(make: impl Fn() -> Box<dyn Node<f32>>, blocks: usize) {
+    let mut edited = Rig::new(make(), &[]);
+    let mut reference = Rig::new(make(), &[]);
+    let mut heard = Vec::new();
+    for _ in 0..blocks {
+        let [a, b] = edited.render();
+        assert_eq!([&a, &b], reference.render().each_ref(), "before the edits");
+        heard.extend(b);
+    }
+
+    edited.disconnect_first();
+    let [a, b] = edited.render();
+    let [_, kept] = reference.render();
+    assert_eq!(
+        b, kept,
+        "the kept wire in the block the other one was removed"
+    );
+    heard.extend(b);
+    assert!(rolling(&heard), "the receivers are not playing");
+    assert!(
+        a.len() == kept.len() + 1 && a[..kept.len()] == kept[..],
+        "the removed wire gets the block's own messages and one more: {a:?} against {kept:?}"
+    );
+    assert_eq!(a[kept.len()].1, stop(), "the last message of the wire");
+
+    let [a, b] = edited.render();
+    let [_, kept] = reference.render();
+    assert_eq!((a, &b), (Vec::new(), &kept), "a block after the wire went");
+    heard.extend(b);
+
+    assert!(rolling(&heard), "the receivers are not playing at the end");
+    edited.remove_the_node();
+    let [a, b] = edited.render();
+    assert_eq!(a, Vec::new(), "the removed wire at the end");
+    assert_eq!(
+        b.iter().map(|&(_, packet)| packet).collect::<Vec<_>>(),
+        [stop()],
+        "the final call"
+    );
+    assert_eq!(
+        edited.render(),
+        [Vec::new(), Vec::new()],
+        "after the node went"
+    );
+}
+
+fn stop() -> Ump {
+    Message::System(Group::MIN, System::RealTime(RealTime::Stop)).into()
+}
+
+/// Whether the last of the Start, Continue and Stop messages of `events` started the receiver.
+fn rolling(events: &[(u64, Ump)]) -> bool {
+    events
+        .iter()
+        .rev()
+        .find_map(|(_, packet)| match packet.decode() {
+            Ok(Message::System(_, System::RealTime(RealTime::Start | RealTime::Continue))) => {
+                Some(true)
+            }
+            Ok(Message::System(_, System::RealTime(RealTime::Stop))) => Some(false),
+            _ => None,
+        })
+        .unwrap_or(false)
 }
 
 /// A note as a Note Off names it: where it is, its number and the protocol its message is of.

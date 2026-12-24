@@ -3,16 +3,16 @@
 use arc_lend::Publisher;
 use tutti_buffers::Float;
 use tutti_graph_node::{
-    Declaration, EventOutput, FixedRate, Io, Node, PrepareContext, PrepareError, Processor,
-    RelativeRate,
+    Declaration, EventOutput, EventWriter, FixedRate, Io, Node, PrepareContext, PrepareError,
+    Processor, RelativeRate,
 };
 use tutti_midi_effects::{ClockCounts, MIN_STEP};
 use tutti_rt_metrics::SharedCounter;
 use tutti_timeline::Transport;
 use tutti_ump::Group;
-use tutti_units::{Frame, Losses};
+use tutti_units::{Frame, Losses, Samples};
 
-use crate::stepped::write;
+use crate::stepped::{releases, write};
 use tutti_nodes_control::Published;
 
 /// The messages of a jump and of a start, beside the Clocks of a block.
@@ -29,6 +29,10 @@ const BESIDE: u64 = 8;
 /// The output declares one event for each 64 frames of the largest block, and eight more. A
 /// quarter note is 24 Clocks, so that is room for tempos to 1 875 BPM at 48 kHz; a message past it
 /// is refused and counted. The node reports idle while the transport is stopped.
+///
+/// It asks the graph for a final call: while its receivers are told to play, a removed wire out of
+/// it gets a Stop, after the block's own messages, and the node goes on; its own removal gives a
+/// Stop at the first frame of its last block.
 ///
 /// ```
 /// use tutti_nodes_midi::tutti_timeline::Transport;
@@ -99,6 +103,8 @@ impl<F: Float> Node<F> for ClockOut {
             .unwrap_or(FixedRate::MAX);
         let mut ports = Declaration::new();
         let output = ports.event_output(RelativeRate::new(rate));
+        // One Stop, over a removed wire and at the end.
+        ports.set_final_call(releases(1));
         let processor = ClockOutProcessor {
             output,
             effect: tutti_midi_effects::ClockOut::new(self.group),
@@ -144,7 +150,25 @@ impl<F: Float> Processor<F> for ClockOutProcessor {
         }
     }
 
+    fn end(&mut self, io: &mut Io<'_, '_, F>) {
+        let mut out = io.event_output(self.output);
+        stop(&self.effect, &mut out);
+    }
+
+    fn release(&mut self, _: EventOutput, events: &mut EventWriter<'_>) {
+        stop(&self.effect, events);
+    }
+
     fn wakes(&mut self) -> bool {
         self.transport.written()
+    }
+}
+
+/// Writes the Stop the receivers of `effect` need, if they need one, into the output of a removed
+/// node or into a removed wire.
+fn stop(effect: &tutti_midi_effects::ClockOut, out: &mut EventWriter<'_>) {
+    if let Some(stop) = effect.final_stop() {
+        // A final call has room for it.
+        let _ = out.push_at(Samples::ZERO, stop);
     }
 }

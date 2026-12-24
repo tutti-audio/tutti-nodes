@@ -265,7 +265,9 @@ at the block's first frame. When it is removed it shall send one for each such n
 When a wire into a node is removed, the node that sends over it releases over it, and a node that passes notes on passes
 those Note Offs on. It shall start no note in either, and what had yet to go out (an echo to
 come) has no Note Off. A `ClipPlayer` shall also lift the damper, Sostenuto and Hold 2 (controllers 64, 66 and 69) that its
-clip left down, which would keep those notes sounding. A node that passes its packets on
+clip left down, which would keep those notes sounding. A `ClockOut` shall ask for one too: while its
+receivers are told to play, a removed wire out of it shall get a Stop, and no other wire one, and a removed node shall give
+one, at the frames a Note Off has above. A node that passes its packets on
 (`VelocityCurve`, `ToMidi1`, `ToMidi2`, `EventInlet`) changes none of them to keep this: it records what goes out
 (`SentNotes`), and does not send a Note On past its capacity, which it counts. No node here processes an event port in
 place, so every wire out of one can be released.
@@ -280,7 +282,8 @@ place, so every wire out of one can be released.
 (`tutti-midi-effects`): `every_packet_is_offered_as_it_is_and_a_note_off_ends_one_note_on`; `a_note_is_ended_in_the_protocol_of_its_note_on`;
 `what_the_output_did_not_take_is_not_kept`; `a_note_on_past_the_capacity_is_not_offered`;
 `all_notes_off_keeps_the_note_offs_and_gives_up_places_to_new_notes`; `a_system_reset_ends_the_notes_of_its_group`;
-(`tutti-nodes-contract`): `midi_effects`; `inlets_and_the_feedback_return`.
+`a_clock_has_a_final_stop_only_while_its_receivers_are_told_to_play`; (`tutti-nodes-midi`):
+`a_removed_clock_out_stops_its_receivers`; (`tutti-nodes-contract`): `midi_effects`; `inlets_and_the_feedback_return`.
 
 ## 2.6 Instruments
 

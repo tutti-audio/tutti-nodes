@@ -86,7 +86,7 @@ pub use measure::{
     amplitude, assert_near, assert_same_after, assert_same_bits, bits, channel, frames_to_rest,
     played, played_unwired, played_with_config, script, through_runner, tone,
 };
-pub use release::{RELEASE_BLOCK, Released, releases_what_it_sounds};
+pub use release::{RELEASE_BLOCK, Released, releases_what_it_sounds, stops_what_it_started};
 pub use script::{
     Instance, MAX_CONTROLS, MAX_SIGNALS, Shape, Source, Step, sound_between_silences,
     standard_script,

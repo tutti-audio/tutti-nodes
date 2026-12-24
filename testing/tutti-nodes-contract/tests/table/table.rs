@@ -1297,7 +1297,7 @@ fn midi_effects() {
         node: ClockOut,
         spec: no_impulse("clock out", 0, 0, "a generator of events"),
         make: ClockOut::new(&Publisher::new(Song::Lines.transport())).0,
-        release: Release::Nothing("it gives the clock, which holds no note"),
+        release: Release::Stop(|| Box::new(ClockOut::new(&Publisher::new(Song::Lines.transport())).0)),
     }
 }
 

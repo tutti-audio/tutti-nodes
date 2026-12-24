@@ -119,6 +119,19 @@ impl ClockOut {
         self.counts
     }
 
+    /// The Stop that ends what the receivers were told: `Some` while they were told to play, a
+    /// Stop the output refused included. It changes nothing: it is for a receiver that goes away,
+    /// or a sender that does.
+    #[must_use]
+    pub fn final_stop(&self) -> Option<Ump> {
+        (self.state == State::Rolling || self.stop_due).then(|| {
+            Ump::from(Message::System(
+                self.group,
+                System::RealTime(RealTime::Stop),
+            ))
+        })
+    }
+
     /// Whether nothing is to be sent until `transport` changes.
     #[must_use]
     pub fn is_idle(&self, transport: &Transport) -> bool {

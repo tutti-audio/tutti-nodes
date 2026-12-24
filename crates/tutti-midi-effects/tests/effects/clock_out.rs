@@ -338,3 +338,18 @@ fn every_wrap_inside_a_block_locates() {
     }
     assert_eq!(out, want);
 }
+
+#[test]
+fn a_clock_has_a_final_stop_only_while_its_receivers_are_told_to_play() {
+    let stop = Some(Message::System(Group::MIN, System::RealTime(RealTime::Stop)).into());
+    let mut clock = ClockOut::new(Group::MIN);
+    assert_eq!(clock.final_stop(), None);
+    render(&mut clock, &[(0, rolling())], 0, 512, BLOCK);
+    assert_eq!(clock.final_stop(), stop);
+    // A Stop the output refused is still to be told.
+    let halted = stopped(tempo(120.0), MeterMap::default());
+    clock.process(&halted, Frame::new(512)..Frame::new(768), |_, _| false);
+    assert_eq!(clock.final_stop(), stop);
+    render(&mut clock, &[(0, halted)], 768, 1_024, BLOCK);
+    assert_eq!(clock.final_stop(), None);
+}

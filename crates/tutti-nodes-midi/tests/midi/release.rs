@@ -3,13 +3,15 @@
 use tutti_buffers::MaxBlock;
 use tutti_graph::{Graph, NodeKey, Port, Wire};
 use tutti_graph_node::Node;
-use tutti_nodes_contract::{RELEASE_BLOCK, Released, releases_what_it_sounds};
+use tutti_nodes_contract::{
+    RELEASE_BLOCK, Released, releases_what_it_sounds, stops_what_it_started,
+};
 use tutti_nodes_inlet::EventInlet;
 use tutti_nodes_midi::tutti_midi_file::clip::Timeline;
 use tutti_nodes_midi::tutti_timeline::{Playback, Transport};
 use tutti_nodes_midi::{
-    Arpeggiator, ChannelMap, ClipPlayer, ClipTimeline, MidiDelay, MidiFilter, NoteRepeat, Pass,
-    Publisher, Routes, ToMidi1, ToMidi2, Translation, Transpose, VelocityCurve, VelocityLaw,
+    Arpeggiator, ChannelMap, ClipPlayer, ClipTimeline, ClockOut, MidiDelay, MidiFilter, NoteRepeat,
+    Pass, Publisher, Routes, ToMidi1, ToMidi2, Translation, Transpose, VelocityCurve, VelocityLaw,
 };
 use tutti_nodes_tap::{EventTap, Pull};
 use tutti_tempo::TempoMap;
@@ -200,4 +202,9 @@ fn a_note_past_the_capacity_of_a_velocity_curve_is_not_sent_and_is_counted() {
     chain.send(20, on(64, 100));
     assert_eq!(chain.render(1), [(10, on(60, 100))]);
     assert_eq!(controls.losses.get().refused, 1);
+}
+
+#[test]
+fn a_removed_clock_out_stops_its_receivers() {
+    stops_what_it_started(|| Box::new(ClockOut::new(&playing()).0), 2);
 }

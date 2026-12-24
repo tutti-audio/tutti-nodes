@@ -22,7 +22,8 @@ All but the translations keep each packet in its protocol; translation is a node
 A node that sends notes asks the graph for a final call: a removed wire out of it gets a Note Off for each note sounding,
 in the protocol of its Note On, and the wires it keeps get nothing, and a removed node gives the same for each note it has
 sounding. `VelocityCurve`, `ToMidi1` and `ToMidi2` record what they pass on for this (`tutti_midi_effects::SentNotes`), at
-most `NOTES` notes unless made `with_capacity`; a Note On past that is not sent, and counted.
+most `NOTES` notes unless made `with_capacity`; a Note On past that is not sent, and counted. A `ClockOut` whose receivers
+are told to play gives a Stop the same way.
 
 ```rust
 use tutti_nodes_midi::{ToMidi2, Transpose};
