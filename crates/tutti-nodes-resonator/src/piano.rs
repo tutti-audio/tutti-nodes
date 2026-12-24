@@ -9,9 +9,9 @@ use tutti_dsp_fir::OversamplingFactor;
 use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_dsp_waveguide as dsp;
 use tutti_dsp_waveguide::{
-    BridgeCoupling, Felt, FeltExponent, FeltHysteresis, FeltRelaxation, FeltStiffness,
-    HammerControls, HammerMass, HighestPitch, Inharmonicity, LowestPitch, StrikePosition,
-    StrikeSpeed, StringCount, StringImpedance, StruckControls,
+    Bridge, BridgeAdmittance, DecayPoint, Felt, FeltExponent, FeltHysteresis, FeltRelaxation,
+    FeltStiffness, HammerControls, HammerMass, HighestPitch, Inharmonicity, LowestPitch,
+    StrikePosition, StrikeSpeed, StringCount, StringDecay, StringImpedance, StruckControls,
 };
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, DesignedValues, Ports};
@@ -21,6 +21,10 @@ use tutti_units::{Cents, Hz, Samples, Seconds, Tail};
 
 /// The furthest [`PianoNoteControls::detune`] puts a string from the pitch, the dsp's limit.
 const MAX_DETUNE: Cents = Cents::new(50.0);
+
+/// The frequency [`PianoNoteControls::high_decay`] is the time at, unless twice the pitch is
+/// higher: the dsp's for a piano's note.
+const HIGH_DECAY_AT: Hz = Hz::new(4_000.0);
 
 /// The longest relaxation time of a felt, the dsp's.
 const MAX_RELAXATION: Seconds = Seconds::new(0.01);
@@ -37,16 +41,17 @@ pub struct PianoNoteControls {
     pub detune: [Param<Cents>; 3],
     /// The wave impedance of one string. A control input adds to it, in kg/s.
     pub impedance: Param<StringImpedance>,
-    /// The time to -60 dB of the lowest modes, clamped to 0 up to [`MAX_DECAY`]. A control input
-    /// adds seconds to it.
+    /// The time to -60 dB at the fundamental, clamped to 0 up to [`MAX_DECAY`]. A control input
+    /// adds seconds to it. What the bridge takes comes beside it.
     pub decay: Param<Seconds>,
-    /// The time to -60 dB at 4 kHz, clamped to 0 up to [`MAX_DECAY`]. A control input adds
-    /// seconds to it.
+    /// The time to -60 dB at 4 kHz, or at twice the pitch where that is higher, clamped to 0 up
+    /// to [`MAX_DECAY`]. A control input adds seconds to it.
     pub high_decay: Param<Seconds>,
     /// Where the hammer strikes. A control input adds to it.
     pub position: Param<StrikePosition>,
-    /// How much the strings move their bridge. A control input adds to it.
-    pub coupling: Param<BridgeCoupling>,
+    /// The admittance of the bridge the strings stand on, in s/kg: 0 is a rigid one. A control
+    /// input adds to it.
+    pub bridge: Param<BridgeAdmittance>,
     /// The mass of the hammer. The five cells of the hammer are read on the grid, and each has a
     /// control input, added as it is at a strike's frame: here in kg.
     pub mass: Param<HammerMass>,
@@ -73,12 +78,18 @@ pub struct PianoNoteControls {
 ///
 /// 1. audio input 0: the strike, mono;
 /// 2. audio inputs 1 to 14: the control inputs of the pitch (octaves), the three detunes (cents),
-///    the impedance, the decay and high decay (seconds), the strike position, the coupling, and the
+///    the impedance, the decay and high decay (seconds), the strike position, the bridge, and the
 ///    hammer's mass, stiffness, exponent, hysteresis and relaxation (seconds), mono;
 /// 3. audio output 0: the force on the bridge, mono.
 ///
 /// The string's controls are read on the [`GRID`](crate::GRID) and take effect at once, but for
 /// its inharmonicity.
+///
+/// # A piano's decay and bridge
+///
+/// The cells of the two decay times and of the bridge start at a piano's figures for the pitch the
+/// node is built with, the dsp's `StringDecay::piano_at` and `BridgeAdmittance::piano_at`. They are
+/// cells like the others: a pitch written later leaves them as they are.
 ///
 /// # Stiffness
 ///
@@ -149,7 +160,8 @@ pub struct PianoNote<F> {
 
 impl<F: Float> PianoNote<F> {
     /// A note of `pitch` with `strings` strings, built for the pitches from `lowest` to
-    /// `highest`, and the cells that move it: the dsp's default strings, a middle C's, and hammer.
+    /// `highest`, and the cells that move it: the dsp's default strings, a middle C's, with a
+    /// piano's decay times and bridge at `pitch`, and the dsp's default hammer.
     #[must_use]
     pub fn new(
         pitch: Hz,
@@ -159,14 +171,21 @@ impl<F: Float> PianoNote<F> {
     ) -> (Self, PianoNoteControls) {
         let string = StruckControls::DEFAULT;
         let hammer = HammerControls::DEFAULT;
+        // The pitch a note of `pitch` sounds at in this range, whose figures the dsp would take.
+        let sounds = Hz::new(pitch.get().min(highest.get().get()).max(lowest.get().get()));
+        let (decay, high_decay) = match StringDecay::piano_at(sounds) {
+            StringDecay::Times { fundamental, high } => (fundamental, high.time),
+            // `piano_at` returns times.
+            StringDecay::Piano | StringDecay::Unbounded => (MAX_DECAY, MAX_DECAY),
+        };
         let controls = PianoNoteControls {
             pitch: Param::new(pitch),
             detune: string.detune.map(Param::new),
             impedance: Param::new(string.impedance),
-            decay: Param::new(string.decay.unwrap_or(MAX_DECAY)),
-            high_decay: Param::new(string.high_decay.unwrap_or(MAX_DECAY)),
+            decay: Param::new(decay),
+            high_decay: Param::new(high_decay),
             position: Param::new(string.strike),
-            coupling: Param::new(string.coupling),
+            bridge: Param::new(BridgeAdmittance::piano_at(sounds)),
             mass: Param::new(hammer.mass),
             stiffness: Param::new(hammer.felt.stiffness),
             exponent: Param::new(hammer.felt.exponent),
@@ -253,11 +272,11 @@ impl<F: Float> Node<F> for PianoNote<F> {
                 linear,
                 StrikePosition::MIN..=StrikePosition::MAX,
             ),
-            coupling: Control::declare(
+            bridge: Control::declare(
                 &mut ports,
-                cells.coupling.clone(),
+                cells.bridge.clone(),
                 linear,
-                BridgeCoupling::MIN..=BridgeCoupling::MAX,
+                BridgeAdmittance::MIN..=BridgeAdmittance::MAX,
             ),
         };
         let hammer = Hammer {
@@ -330,7 +349,7 @@ struct Strings {
     decay: Control<Seconds>,
     high_decay: Control<Seconds>,
     position: Control<StrikePosition>,
-    coupling: Control<BridgeCoupling>,
+    bridge: Control<BridgeAdmittance>,
 }
 
 impl Strings {
@@ -346,7 +365,7 @@ impl Strings {
                 self.decay.value_at(inputs, frame),
                 self.high_decay.value_at(inputs, frame),
                 self.position.value_at(inputs, frame),
-                self.coupling.value_at(inputs, frame),
+                self.bridge.value_at(inputs, frame),
             ],
             None => [
                 self.pitch.value(),
@@ -357,7 +376,7 @@ impl Strings {
                 self.decay.value(),
                 self.high_decay.value(),
                 self.position.value(),
-                self.coupling.value(),
+                self.bridge.value(),
             ],
         }
     }
@@ -369,7 +388,7 @@ impl Strings {
             && self.decay.is_silent(inputs)
             && self.high_decay.is_silent(inputs)
             && self.position.is_silent(inputs)
-            && self.coupling.is_silent(inputs)
+            && self.bridge.is_silent(inputs)
     }
 }
 
@@ -446,17 +465,22 @@ fn controls(values: [f64; 9], inharmonicity: Inharmonicity) -> StruckControls {
         decay,
         high_decay,
         position,
-        coupling,
+        bridge,
     ] = values;
     StruckControls {
         frequency: Hz::new(pitch),
         inharmonicity,
         detune: [Cents::new(a), Cents::new(b), Cents::new(c)],
         impedance: StringImpedance::clamped(impedance),
-        decay: Some(Seconds::new(decay)),
-        high_decay: Some(Seconds::new(high_decay)),
+        decay: StringDecay::Times {
+            fundamental: Seconds::new(decay),
+            high: DecayPoint {
+                frequency: Hz::new(HIGH_DECAY_AT.get().max(2.0 * pitch)),
+                time: Seconds::new(high_decay),
+            },
+        },
         strike: StrikePosition::clamped(position),
-        coupling: BridgeCoupling::clamped(coupling),
+        bridge: Bridge::Admittance(BridgeAdmittance::clamped(bridge)),
     }
 }
 

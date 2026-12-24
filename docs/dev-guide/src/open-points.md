@@ -28,6 +28,9 @@ a node; each is a change to the crate named.
   replaces what its source did, and `tutti-soundfont`'s default modulator takes the pressure to the vibrato whether it
   is routed or not: nothing the voice reads tells a routing of no effect from none.
 
+- **`PianoNote`'s decay times and bridge do not follow its pitch.** Their cells start at a piano's figures for the pitch
+  the node is built with; a pitch written later leaves them, since a cell cannot say that it was not written.
+
 ## Transport
 
 - **A synced MIDI node's tempo reaches the delay only when a note arrives.** An echo already scheduled keeps its frame

@@ -7,7 +7,7 @@ use tutti_dsp_waveguide::{Felt, HammerControls, StrikeSpeed};
 use tutti_nodes_contract::{Instance, Source, Step, assert_same_bits};
 use tutti_nodes_idle::Idle;
 use tutti_nodes_resonator::{
-    BridgeCoupling, FeltExponent, FeltHysteresis, FeltStiffness, HammerMass, HighestPitch,
+    BridgeAdmittance, FeltExponent, FeltHysteresis, FeltStiffness, HammerMass, HighestPitch,
     Inharmonicity, LowestPitch, PianoNote, PianoNoteControls, StrikePosition, StringCount,
     StringImpedance,
 };
@@ -33,6 +33,15 @@ fn struck(strings: StringCount, controls: &dsp::StruckControls) -> dsp::StruckSt
     let mut note = dsp::StruckString::new(lowest(), highest(1_000.0), strings, rate());
     note.retarget(controls);
     note
+}
+
+/// The T60s of a piano's note at `pitch`: at the fundamental and at the higher point.
+fn times(pitch: f64) -> (Seconds, dsp::DecayPoint) {
+    let dsp::StringDecay::Times { fundamental, high } = dsp::StringDecay::piano_at(Hz::new(pitch))
+    else {
+        panic!("a piano's times");
+    };
+    (fundamental, high)
 }
 
 /// The dsp's note with a hammer of `hammer` thrown at each frame and speed of `strikes`.
@@ -142,6 +151,8 @@ type Moved = fn(&PianoNoteControls, f64);
 
 #[test]
 fn each_control_input_of_a_piano_notes_strings_adds_to_its_cell() {
+    // The cells start at a piano's figures for the pitch the note is built with.
+    let (decay, high) = times(220.0);
     let cases: [(&str, f64, Moved); 9] = [
         ("pitch, in octaves", 1.0, |c, d| {
             c.pitch.store(Hz::new(220.0 * d.exp2()));
@@ -156,15 +167,19 @@ fn each_control_input_of_a_piano_notes_strings_adds_to_its_cell() {
         ("impedance", 1.5, |c, d| {
             c.impedance.store(StringImpedance::new(2.06 + d).unwrap());
         }),
-        ("decay", -7.9, |c, d| c.decay.store(Seconds::new(8.0 + d))),
-        ("high decay", -0.95, |c, d| {
-            c.high_decay.store(Seconds::new(1.0 + d))
+        ("decay", 0.1 - decay.get(), |c, d| {
+            c.decay.store(Seconds::new(times(220.0).0.get() + d));
+        }),
+        ("high decay", 0.05 - high.time.get(), |c, d| {
+            c.high_decay
+                .store(Seconds::new(times(220.0).1.time.get() + d));
         }),
         ("position", 0.25, |c, d| {
             c.position.store(StrikePosition::new(0.12 + d).unwrap());
         }),
-        ("coupling", 0.05, |c, d| {
-            c.coupling.store(BridgeCoupling::new(0.005 + d).unwrap());
+        ("bridge", 0.05, |c, d| {
+            let piano = dsp::BridgeAdmittance::piano_at(Hz::new(220.0)).get();
+            c.bridge.store(BridgeAdmittance::new(piano + d).unwrap());
         }),
     ];
     let script = blocks(4_096, Source::Impulse(0));
@@ -218,8 +233,13 @@ fn a_piano_note_reports_idle_from_what_its_strings_store() {
         StringCount::Three,
         &dsp::StruckControls {
             frequency: Hz::new(220.0),
-            decay: Some(decay),
-            high_decay: Some(high),
+            decay: dsp::StringDecay::Times {
+                fundamental: decay,
+                high: dsp::DecayPoint {
+                    frequency: Hz::new(4_000.0),
+                    time: high,
+                },
+            },
             ..dsp::StruckControls::DEFAULT
         },
     );

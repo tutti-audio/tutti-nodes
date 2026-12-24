@@ -38,6 +38,8 @@ pub(crate) mod word {
     pub(crate) const HALVE: u32 = 5;
     /// Each block writes the test plugin's list of events.
     pub(crate) const EMIT: u32 = 6;
+    /// CLAP: each block writes two notes and their ends as MIDI messages.
+    pub(crate) const MIDI_NOTES: u32 = 7;
     /// A block never returns.
     pub(crate) const HANG: u32 = 8;
     pub(crate) const REFUSE_PROCESS: u32 = 1 << 18;
@@ -88,6 +90,7 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         a_new_tail_is_taken,
         a_note_down_in_one_of_two_groups_is_down
     ];
+    let of_clap_alone = cases![a_note_a_clap_plugin_writes_as_midi_ends];
     let in_a_server = cases![
         a_late_block_is_silent_and_counted,
         a_limit_without_end_waits_for_the_block,
@@ -99,6 +102,7 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         let more = in_a_server.iter().filter(|_| hosting.in_server);
         let tail_alone = hosting.format != Format::Clap;
         let more = more.chain(with_a_tail_alone.iter().filter(|_| tail_alone));
+        let more = more.chain(of_clap_alone.iter().filter(|_| !tail_alone));
         trials.extend(
             every_hosting
                 .iter()
@@ -402,6 +406,28 @@ fn the_plugins_events_reach_the_graph(app: &App, hosting: Hosting) {
             (2, 1, ("off", 61))
         ]
     );
+}
+
+fn a_note_a_clap_plugin_writes_as_midi_ends(app: &App, hosting: Hosting) {
+    let Made {
+        mut node, plugin, ..
+    } = app.make::<f32>(&case(hosting, word::MIDI_NOTES));
+    let mut player = Player::new(&mut node);
+    player.play(&[]);
+    // The test plugin's `Mode::MidiNotes`: key 60 is released by a Note On of velocity 0, key 61 by a Note Off.
+    assert_eq!(
+        player.notes_out(),
+        [
+            (0, 1, ("on", 60)),
+            (1, 1, ("on", 61)),
+            (2, 1, ("off", 60)),
+            (3, 1, ("off", 61))
+        ]
+    );
+    // Neither is left sounding, so a plugin that goes away has no note to be ended for it.
+    app.drop_controller(plugin);
+    player.play(&[]);
+    assert_eq!(player.notes_out(), []);
 }
 
 fn what_the_plugin_sounds_is_released(app: &App, hosting: Hosting) {

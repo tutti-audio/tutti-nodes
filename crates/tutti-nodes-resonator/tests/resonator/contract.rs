@@ -19,7 +19,7 @@ use tutti_nodes_resonator::{
     ReflectionPole, Voice, Vowel, WaveguideString, WaveguideStringControls,
 };
 use tutti_nodes_resonator::{
-    BridgeCoupling, FeltExponent, FeltHysteresis, FeltStiffness, HammerMass, HighestPitch,
+    BridgeAdmittance, FeltExponent, FeltHysteresis, FeltStiffness, HammerMass, HighestPitch,
     Inharmonicity, LowestPitch, PianoNote, PianoNoteControls, StrikePosition, StringCount,
     StringImpedance,
 };
@@ -244,7 +244,7 @@ fn every_cell_of_the_piano_note_wakes_it() {
             decay,
             high_decay,
             position,
-            coupling,
+            bridge,
             mass,
             stiffness,
             exponent,
@@ -265,8 +265,8 @@ fn every_cell_of_the_piano_note_wakes_it() {
             CellWrite::new("position", move || {
                 position.store(StrikePosition::new(0.3).unwrap());
             }),
-            CellWrite::new("coupling", move || {
-                coupling.store(BridgeCoupling::new(0.05).unwrap());
+            CellWrite::new("bridge", move || {
+                bridge.store(BridgeAdmittance::new(0.05).unwrap());
             }),
             CellWrite::new("mass", move || mass.store(HammerMass::new(4e-3).unwrap())),
             CellWrite::new("stiffness", move || {

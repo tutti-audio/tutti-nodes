@@ -39,7 +39,7 @@ pub use tutti_dsp_waveguide::{
     PressureRecovery, RadiationLoss, ReedAperture, ReflectionPole,
 };
 pub use tutti_dsp_waveguide::{
-    BridgeCoupling, FeltExponent, FeltHysteresis, FeltStiffness, HammerMass, StrikePosition,
+    BridgeAdmittance, FeltExponent, FeltHysteresis, FeltStiffness, HammerMass, StrikePosition,
     StringCount, StringImpedance,
 };
 pub use waveguide::{WaveguideString, WaveguideStringControls};

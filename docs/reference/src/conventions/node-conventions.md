@@ -1806,7 +1806,9 @@ would have stayed under the floor.
 its strike input above 0 after one that is not shall throw the hammer at that frame, its value the speed in m/s and 10 at
 most; a NaN keeps the state of the frame before, and a strike input that stays above 0 strikes once. The strings' controls
 shall be cells with control inputs read on the grid (N83); the hammer's five cells shall be read on the grid and what their
-control inputs add at the strike's frame. The stiffness shall be chosen when the node is built. It shall declare the dsp's
+control inputs add at the strike's frame. The cells of the two decay times (at the fundamental, and at 4 kHz or twice the
+pitch where that is higher) and of the bridge's admittance shall start at the dsp's figures of a piano at the pitch the
+node is built with. The stiffness shall be chosen when the node is built. It shall declare the dsp's
 latency, count the dsp's tail after any blow and the latency after it, unknown while the hammer is on its way or on the
 strings, and drop what its strings store by N127, the floor being an amplitude of the force, 1 µN.
 
