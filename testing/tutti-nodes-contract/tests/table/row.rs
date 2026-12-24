@@ -6,8 +6,11 @@ use tutti_graph_node::RenderConfig;
 #[cfg(feature = "fft")]
 use tutti_nodes_contract::impulse_on_output_is_centred_on_latency;
 use tutti_nodes_contract::{
-    Instance, Shape, declaration_of, f32_agrees_with_f64, impulse_arrives_at_latency,
-    impulse_is_centred_on_latency, output_does_not_depend_on_the_cut, process_does_not_allocate,
+    Instance, Shape, Sink, Source, declaration_of, f32_agrees_with_f64, f32_agrees_with_f64_over,
+    f32_readings_agree_with_f64, idle_reports_keep_the_readings, impulse_arrives_at_latency,
+    impulse_is_centred_on_latency, non_finite_input_leaves_readings_finite,
+    output_does_not_depend_on_the_cut, process_does_not_allocate,
+    readings_do_not_depend_on_the_cut, sound_between_silences, standard_script,
     writes_every_output_sample,
 };
 use tutti_nodes_inlet::Resamplable;
@@ -49,8 +52,15 @@ pub(crate) struct Spec {
     /// The processing latency in frames at 48 kHz.
     latency: usize,
     path: Path,
-    /// The furthest apart a sample of the two widths may be, or why they are not compared.
-    widths: Result<f64, &'static str>,
+    /// The furthest apart a sample, or a reading of a sink, of the two widths may be.
+    bound: f64,
+    /// The frames the two widths are compared over, where they part for good after them.
+    horizon: Option<usize>,
+    /// What the signal input reads where the two widths are compared, in place of the noise.
+    sound: Option<Source>,
+    /// The frames a sink's readings are compared over across cuts, and the frames between those
+    /// every cut ends a block on.
+    read: (usize, usize),
     /// Why the output depends on where the stream is cut, if it does.
     uncut: Option<&'static str>,
 }
@@ -65,7 +75,11 @@ const fn spec(label: &'static str, signals: usize, latency: usize, path: Path) -
         signals,
         latency,
         path,
-        widths: Ok(CLOSE),
+        bound: CLOSE,
+        horizon: None,
+        sound: None,
+        // A tenth of a second in stretches of 16 ms.
+        read: (4_800, 768),
         uncut: None,
     }
 }
@@ -109,13 +123,26 @@ pub(crate) const fn no_impulse(
 impl Spec {
     /// The two widths are within `bound` of each other.
     pub(crate) const fn within(mut self, bound: f64) -> Self {
-        self.widths = Ok(bound);
+        self.bound = bound;
         self
     }
 
-    /// The two widths are not compared, for `reason`.
-    pub(crate) const fn widths_differ(mut self, reason: &'static str) -> Self {
-        self.widths = Err(reason);
+    /// The two widths are compared over the first `frames` frames.
+    pub(crate) const fn over(mut self, frames: usize) -> Self {
+        self.horizon = Some(frames);
+        self
+    }
+
+    /// The two widths are compared with `sound` on the signal input.
+    pub(crate) const fn sounding(mut self, sound: Source) -> Self {
+        self.sound = Some(sound);
+        self
+    }
+
+    /// A sink's readings are compared over `frames` frames, every cut ending a block on every
+    /// multiple of `meet`.
+    pub(crate) const fn read_over(mut self, frames: usize, meet: usize) -> Self {
+        self.read = (frames, meet);
         self
     }
 
@@ -171,8 +198,31 @@ fn one_width<F: Width>(spec: &Spec, make: fn() -> Instance<F>) -> Ports {
     ports
 }
 
+/// The reading checks of one width of a sink.
+fn readings<F: Width>(spec: &Spec, make: fn() -> Sink<F>, shape: Shape) {
+    let config = RenderConfig::default();
+    let (frames, meet) = spec.read;
+    readings_do_not_depend_on_the_cut(make, shape, config, frames, meet);
+    non_finite_input_leaves_readings_finite(make, shape, config, frames);
+    let summary =
+        idle_reports_keep_the_readings(make, shape, config, &sound_between_silences(64, 320));
+    assert_eq!(
+        summary.skipped, 0,
+        "{}: a sink never reports idle",
+        spec.label
+    );
+}
+
+/// The two widths of a sink: the node and what reads it.
+pub(crate) type Sinks = (fn() -> Sink<f32>, fn() -> Sink<f64>);
+
 /// Runs the checks of an entry.
-pub(crate) fn check(spec: &Spec, narrow: fn() -> Instance<f32>, wide: fn() -> Instance<f64>) {
+pub(crate) fn check(
+    spec: &Spec,
+    narrow: fn() -> Instance<f32>,
+    wide: fn() -> Instance<f64>,
+    sinks: Option<Sinks>,
+) {
     // The harness prints this for a test that fails, which names the entry.
     println!("entry: {} {spec:?}", spec.label);
     if let Path::NoImpulse(reason) = spec.path {
@@ -180,24 +230,67 @@ pub(crate) fn check(spec: &Spec, narrow: fn() -> Instance<f32>, wide: fn() -> In
     }
     one_width(spec, narrow);
     let ports = one_width(spec, wide);
-    if let Ok(bound) = spec.widths
-        && (ports.audio || ports.events)
-    {
-        f32_agrees_with_f64(narrow, wide, ports.shape, RenderConfig::default(), bound);
+    if ports.audio || ports.events {
+        widths(spec, narrow, wide, ports.shape);
+        assert!(
+            sinks.is_none(),
+            "{}: a node with outputs gives no readings",
+            spec.label,
+        );
+        return;
+    }
+    let Some((narrow, wide)) = sinks else {
+        panic!("{}: the entry of a sink gives its readings", spec.label);
+    };
+    readings(spec, narrow, ports.shape);
+    readings(spec, wide, ports.shape);
+    let config = RenderConfig::default();
+    let script: Vec<_> = std::iter::repeat_n(
+        standard_script(config.max_block().get(), Source::Silence),
+        12,
+    )
+    .flatten()
+    .collect();
+    f32_readings_agree_with_f64(narrow, wide, ports.shape, config, &script, spec.bound);
+}
+
+/// Compares the outputs of the two widths, with the sound and over the horizon the entry states.
+fn widths(spec: &Spec, narrow: fn() -> Instance<f32>, wide: fn() -> Instance<f64>, shape: Shape) {
+    fn sounding<F: Width>(sound: Option<Source>, instance: Instance<F>) -> Instance<F> {
+        match sound {
+            Some(sound) => instance.with_sound(0, sound),
+            None => instance,
+        }
+    }
+    let config = RenderConfig::default();
+    let narrow = || sounding(spec.sound, narrow());
+    let wide = || sounding(spec.sound, wide());
+    match spec.horizon {
+        Some(frames) => {
+            f32_agrees_with_f64_over(narrow, wide, shape, config, frames, spec.bound);
+        }
+        None => f32_agrees_with_f64(narrow, wide, shape, config, spec.bound),
     }
 }
 
 /// One entry of the table: the node's type, its figures and how it is built at the width `F`, with
-/// an optional `with` that gives the instance its events or sounds.
+/// an optional `with` that gives the instance its events or sounds. A sink's entry names its
+/// `sink` as well, what builds it with its readings.
 macro_rules! row {
-    (node: $node:ty, spec: $spec:expr, make: $make:expr $(, with: $with:expr)? $(,)?) => {{
+    (@sinks) => {
+        None
+    };
+    (@sinks $sink:ident) => {
+        Some(($sink::<f32>, $sink::<f64>))
+    };
+    (node: $node:ty, spec: $spec:expr, make: $make:expr $(, with: $with:expr)? $(, sink: $sink:ident)? $(,)?) => {{
         fn make<F: $crate::row::Width>() -> tutti_nodes_contract::Instance<F> {
             let node: $node = $make;
             let instance = tutti_nodes_contract::Instance::new(node);
             $(let instance = ($with)(instance);)?
             instance
         }
-        $crate::row::check(&$spec, make::<f32>, make::<f64>);
+        $crate::row::check(&$spec, make::<f32>, make::<f64>, row!(@sinks $($sink)?));
     }};
 }
 pub(crate) use row;

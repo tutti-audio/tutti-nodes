@@ -99,6 +99,14 @@ impl FollowReadings {
 /// the controller's documentation has the model. The ratio the loop converges at is `1 + d`; read it
 /// from [`FollowReadings::ratio`].
 ///
+/// # Block length
+///
+/// The loop reads the fill once a block, at its start. A producer's pushes arrive between blocks,
+/// so a read at the same place of every block is what keeps the push's sawtooth out of the ratio,
+/// and the output depends on where the stream is cut. At equal rates, with the fill on its target,
+/// the ratio is 1 and every cut gives the same bits; with a drifting producer two cuts read the
+/// stream within a frame of each other.
+///
 /// # Latency and the lead
 ///
 /// The node declares no latency. The resampler delays its input by [`OUTPUT_DELAY`] frames and the

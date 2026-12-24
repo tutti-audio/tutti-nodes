@@ -8,6 +8,9 @@
 #[cfg(feature = "fft")]
 use crate::row::centre_on;
 use crate::row::{centre, no_impulse, onset, row};
+use crate::sinks::{
+    audio_tap, event_tap, feedback_send, level_meter, loudness_meter, stereo_meter, true_peak_meter,
+};
 use core::num::NonZeroUsize;
 use std::sync::Arc;
 use tutti_buffers::{
@@ -29,6 +32,7 @@ use tutti_midi_nodes_event::{
     Routes, ToMidi1, ToMidi2, Translation, Transpose, VelocityCurve, VelocityLaw,
 };
 use tutti_midi_nodes_synth::{Instrument, MelodicPatch, SynthVoice};
+use tutti_nodes_contract::Source;
 use tutti_nodes_contract::midi::{
     control_change, first_address, midi1_ump, midi2_ump, note_number, note_off, note_on,
     pitch_bend, timed,
@@ -238,12 +242,19 @@ fn distortion() {
     // at X2, 72 at X4 and 75 at X8 (`tutti_dsp_fir::OversamplingPlan::latency` at 48 kHz).
     row! {
         node: BitCrusher<F>,
-        spec: onset("bit crusher", 1, 0).widths_differ("a staircase turns a rounding into a step"),
+        // A staircase turns a rounding into a step, so the two widths are compared on samples
+        // away from its steps, of 2^-7 at 8 bits, where they are equal.
+        spec: onset("bit crusher", 1, 0)
+            .within(0.0)
+            .sounding(Source::BetweenSteps { amplitude: 0.5, step: 1.0 / 128.0 }),
         make: BitCrusher::new(STEREO).0,
     }
     row! {
         node: Quantizer<F>,
-        spec: onset("quantizer", 1, 0).widths_differ("a staircase turns a rounding into a step"),
+        // As the bit crusher, on the steps of 2^-15 of a 16-bit sample.
+        spec: onset("quantizer", 1, 0)
+            .within(0.0)
+            .sounding(Source::BetweenSteps { amplitude: 0.5, step: 1.0 / 32_768.0 }),
         make: Quantizer::new(STEREO, None, 0).0,
     }
     row! {
@@ -726,7 +737,10 @@ fn modulation() {
 fn oscillators() {
     row! {
         node: Chaos<F>,
-        spec: no_impulse("chaos", 0, 0, "a generator").widths_differ("an orbit is chaotic"),
+        // The logistic map at 3.9 takes a step a sample and has a Lyapunov exponent of 0.49, so
+        // the widths, a rounding of 6e-8 apart at the first step, are under 4e-5 apart for 12
+        // steps and unrelated by the 40th.
+        spec: no_impulse("chaos", 0, 0, "a generator").within(1e-4).over(12),
         make: {
             let system = ChaosSystem::logistic(LogisticRate::new(3.9).expect("a rate"));
             Chaos::new(system, Amplitude::new(0.5).expect("an amplitude")).expect("a system").0
@@ -913,6 +927,8 @@ fn synthesis() {
 /// The frames of a ring that holds every script of the checks.
 const RING: usize = 16_384;
 
+const EPSILON: f64 = f32::EPSILON as f64;
+
 /// The frames a ring is filled with: more than a script of the checks plays.
 const PREFILL: usize = 12_000;
 
@@ -927,7 +943,7 @@ fn sine<F: crate::row::Width>(map: ChannelMap) -> Vec<F> {
 }
 
 #[test]
-fn inlets_taps_meters_and_feedback() {
+fn inlets_and_the_feedback_return() {
     // A ring's frames are the producer's, which the node plays as it finds them.
     row! {
         node: Inlet<F>,
@@ -945,6 +961,8 @@ fn inlets_taps_meters_and_feedback() {
         node: FollowingInlet<F>,
         spec: no_impulse("following inlet", 0, 0, "it has no input")
             .within(1e-5)
+            // The bound across cuts is the inlet's own test,
+            // `a_drifting_producer_is_read_within_a_frame_at_any_cut`.
             .uncut("its ratio follows the ring's fill once a block"),
         make: {
             let (node, mut writer, _) =
@@ -968,74 +986,71 @@ fn inlets_taps_meters_and_feedback() {
         },
     }
     row! {
-        node: AudioTap<F>,
-        spec: no_impulse("audio tap", 1, 0, "a sink"),
-        make: AudioTap::new(STEREO, Samples::new(40)).0,
-    }
-    row! {
-        node: EventTap<F>,
-        spec: no_impulse("event tap", 0, 0, "a sink"),
-        make: EventTap::new(64).0,
-        with: |i: tutti_nodes_contract::Instance<F>| i.with_events(0, phrase()),
-    }
-    row! {
-        node: LevelMeter<F>,
-        spec: no_impulse("level meter", 1, 0, "a sink"),
-        make: LevelMeter::new(STEREO, Level::Rms).0,
-    }
-    row! {
-        node: LoudnessMeter<F>,
-        spec: no_impulse("loudness meter", 1, 0, "a sink"),
-        make: LoudnessMeter::new(STEREO).expect("a layout").0,
-    }
-    row! {
-        node: StereoMeter<F>,
-        spec: no_impulse("stereo meter", 1, 0, "a sink"),
-        make: StereoMeter::new().0,
-    }
-    row! {
-        node: TruePeakMeter<F>,
-        spec: no_impulse("true peak meter", 1, 0, "a sink"),
-        make: TruePeakMeter::new(STEREO).0,
-    }
-    // The loop's delay is the point of the pair, not a latency.
-    row! {
-        node: FeedbackSend<F>,
-        spec: no_impulse("feedback send", 1, 0, "a sink"),
-        make: feedback(STEREO, Samples::new(8_192)).0,
-    }
-    row! {
         node: FeedbackReturn<F>,
         spec: no_impulse("feedback return", 0, 0, "it has no input"),
         make: feedback(STEREO, Samples::new(8_192)).1,
     }
 }
 
-/// Notes, controllers, pressure and bend every 700 frames, in both protocols.
-fn phrase() -> Vec<Timed<Ump>> {
-    let message = |frame, message| timed(frame, midi2_ump(first_address(), message));
-    let pressure = |value| {
-        tutti_ump::midi2::ChannelVoice::ChannelPressure(tutti_ump::midi2::ControlValue::new(value))
-    };
-    let midi1 = |frame, key: u8, velocity: u8| {
-        let velocity = tutti_ump::midi1::U7::new(velocity).expect("7 bits");
-        let note = tutti_ump::midi1::channel_voice::Message::note_on(note_number(key), velocity);
-        timed(frame, midi1_ump(first_address(), note))
-    };
-    (0..24)
-        .flat_map(|k| {
-            let at = k * 700;
-            [
-                message(at + 5, note_on(60, u16::MAX)),
-                midi1(at + 40, 64, 90),
-                message(at + 101, control_change(74, u32::MAX / 2)),
-                message(at + 150, pitch_bend(u32::MAX)),
-                message(at + 160, pressure(u32::MAX)),
-                midi1(at + 300, 64, 0),
-                message(at + 333, note_off(60)),
-            ]
-        })
-        .collect()
+#[test]
+fn taps_and_the_feedback_send() {
+    row! {
+        node: AudioTap<F>,
+        spec: no_impulse("audio tap", 1, 0, "a sink").within(EPSILON).read_over(2_400, 768),
+        make: AudioTap::new(STEREO, Samples::new(40)).0,
+        sink: audio_tap,
+    }
+    row! {
+        node: EventTap<F>,
+        spec: no_impulse("event tap", 0, 0, "a sink").within(0.0).read_over(2_400, 768),
+        make: EventTap::new(64).0,
+        with: |i: tutti_nodes_contract::Instance<F>| i.with_events(0, phrase()),
+        sink: event_tap,
+    }
+    // The loop's delay is the point of the pair, not a latency.
+    row! {
+        node: FeedbackSend<F>,
+        // Its readings are what the return of its pair plays, and the losses of the two.
+        spec: no_impulse("feedback send", 1, 0, "a sink").within(EPSILON).read_over(2_400, 768),
+        make: feedback(STEREO, Samples::new(8_192)).0,
+        sink: feedback_send,
+    }
+}
+
+#[test]
+fn level_and_stereo_meters() {
+    row! {
+        node: LevelMeter<F>,
+        spec: no_impulse("level meter", 1, 0, "a sink").within(1e-3),
+        make: LevelMeter::new(STEREO, Level::Rms).0,
+        sink: level_meter,
+    }
+    row! {
+        node: StereoMeter<F>,
+        spec: no_impulse("stereo meter", 1, 0, "a sink").within(1e-3),
+        make: StereoMeter::new().0,
+        sink: stereo_meter,
+    }
+    row! {
+        node: TruePeakMeter<F>,
+        spec: no_impulse("true peak meter", 1, 0, "a sink").within(1e-3),
+        make: TruePeakMeter::new(STEREO).0,
+        sink: true_peak_meter,
+    }
+}
+
+#[test]
+fn loudness_meters() {
+    row! {
+        node: LoudnessMeter<F>,
+        // 1.2 s in tenths of a second, so the momentary loudness has a value and the integrated
+        // loudness is written at a whole second.
+        spec: no_impulse("loudness meter", 1, 0, "a sink")
+            .within(1e-3)
+            .read_over(57_600, 4_800),
+        make: LoudnessMeter::new(STEREO).expect("a layout").0,
+        sink: loudness_meter,
+    }
 }
 
 #[test]
@@ -1163,4 +1178,31 @@ fn midi_effects() {
         spec: no_impulse("clock out", 0, 0, "a generator of events"),
         make: ClockOut::new(&Publisher::new(Song::Lines.transport())).0,
     }
+}
+
+/// Notes, controllers, pressure and bend every 700 frames, in both protocols.
+pub(crate) fn phrase() -> Vec<Timed<Ump>> {
+    let message = |frame, message| timed(frame, midi2_ump(first_address(), message));
+    let pressure = |value| {
+        tutti_ump::midi2::ChannelVoice::ChannelPressure(tutti_ump::midi2::ControlValue::new(value))
+    };
+    let midi1 = |frame, key: u8, velocity: u8| {
+        let velocity = tutti_ump::midi1::U7::new(velocity).expect("7 bits");
+        let note = tutti_ump::midi1::channel_voice::Message::note_on(note_number(key), velocity);
+        timed(frame, midi1_ump(first_address(), note))
+    };
+    (0..24)
+        .flat_map(|k| {
+            let at = k * 700;
+            [
+                message(at + 5, note_on(60, u16::MAX)),
+                midi1(at + 40, 64, 90),
+                message(at + 101, control_change(74, u32::MAX / 2)),
+                message(at + 150, pitch_bend(u32::MAX)),
+                message(at + 160, pressure(u32::MAX)),
+                midi1(at + 300, 64, 0),
+                message(at + 333, note_off(60)),
+            ]
+        })
+        .collect()
 }

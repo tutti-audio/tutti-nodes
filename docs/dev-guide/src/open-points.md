@@ -130,7 +130,9 @@ a node; each is a change to the crate named.
 - **A drift of exactly 1000 ppm cannot be corrected inside a band of 1000 ppm.** The loop's ratio overshoots `1 + d` by up
   to 13.5% of `d`, so a producer more than 880 ppm off leaves the loop's model; one past 1000 ppm pins the ratio.
 - **The following inlet's output depends on where the blocks are cut.** The ratio follows the fill once per block, so it is
-  not given `output_does_not_depend_on_the_cut`.
+  not given `output_does_not_depend_on_the_cut`; its own tests give the same bits at equal rates and positions within a
+  frame for a drifting producer. A ratio read on a fixed grid of frames would not depend on the cut, but would read the
+  sawtooth of a producer's pushes within a block as error.
 - **The contract drives no in-place port.** A node with an in-place audio or event port is refused by every check.
 - **The contract reads no latency of an event.** `impulse_arrives_at_latency` and `impulse_is_centred_on_latency` read
   audio alone, so a node that declares latency and gives events has its latency pinned by its own tests.

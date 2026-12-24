@@ -415,11 +415,17 @@ the travel time of a distance) is not latency. An entry's path says whether an i
 is, the first response, or for a linear-phase or transform response its centre to within half a frame, is that many frames
 after the impulse; where it is not, the entry gives the reason. Each entry also runs, at f32 and at f64, the checks of
 every sample written, of the cut, of the two widths and of no allocation, where the node has what they read; an entry
-that leaves one out states why. `docs/check-nodes.sh` refuses a node type with no entry.
+that leaves one out states why. An entry compares the two widths over a stated horizon where they part for good after it,
+and on samples away from the steps where the node is a staircase. The entry of a sink, a node with no output, names what
+reads it and runs the checks of its readings: the same at every cut and with or without the idle reports, the same at both
+widths, and finite after a block of non-finite input. `docs/check-nodes.sh` refuses a node type with no entry.
 
 *Test* (`tutti-nodes-contract`): `convolution`; `delays`; `distortion`; `dynamics`; `filters`; `gains`; `modulators`; `reverbs`; `spatial`;
-`spectral`; `modulation`; `oscillators`; `resonators`; `synthesis`; `inlets_taps_meters_and_feedback`; `midi_to_cv`;
-`instruments`; `midi_effects`; `a_centre_read_on_one_output_passes_beside_an_output_that_holds_nothing`;
+`spectral`; `modulation`; `oscillators`; `resonators`; `synthesis`; `inlets_and_the_feedback_return`;
+`taps_and_the_feedback_send`; `level_and_stereo_meters`; `loudness_meters`; `midi_to_cv`;
+`instruments`; `midi_effects`; `a_sink_read_by_the_call_is_given_the_frames_of_each_call`;
+`noise_between_the_steps_is_exact_at_both_widths`; `widths_that_stray_within_a_horizon_are_caught`;
+`a_centre_read_on_one_output_passes_beside_an_output_that_holds_nothing`;
 `a_late_response_on_the_output_read_is_caught`; `a_centre_read_on_an_output_the_node_lacks_is_refused`.
 
 ## 1.5 The responses
@@ -1579,7 +1585,12 @@ missing frame counted, and a block shall not allocate, the resampler being built
 `the_writer_of_a_following_inlet_refuses_a_push_the_ring_cannot_hold`;
 `a_block_allocates_nothing_while_the_ratio_moves_and_the_ring_runs_dry`; `the_following_inlet_passes_the_checks_at_f32_mono`;
 `the_following_inlet_passes_the_checks_at_f64_stereo`; `the_following_inlet_plays_the_same_stream_at_both_widths`.
-The following inlet is the one node not given `output_does_not_depend_on_the_cut`: its ratio follows the fill once per block.
+The following inlet is the one node not given `output_does_not_depend_on_the_cut`: its ratio follows the fill once per block,
+the same place in every block of a producer's pushes. At equal rates its output shall be the same bit for bit at any cut,
+and with a drifting producer two cuts shall read the stream within a frame of each other.
+
+*Test* (`tutti-nodes-inlet`): `at_equal_rates_the_output_does_not_depend_on_the_cut`;
+`a_drifting_producer_is_read_within_a_frame_at_any_cut`.
 
 <a id="n74"></a>**N74.** A node that holds one end of a ring shall survive the graph preparing it again (a restart with another
 configuration): `prepare` shall take the ring end and the writers of the readings back once the previous processor has been

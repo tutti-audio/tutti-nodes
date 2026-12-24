@@ -102,7 +102,8 @@ A test that only reads what a node declares, or why it refuses a config, prepare
 `tutti_graph_node::testing::prepare_alone`; a test that runs the node takes a `NodeRig`.
 
 Every node also has an entry in the table of nodes (`tests/table/table.rs`, N111): a new node adds one, stating its
-processing latency, or `docs/check-nodes.sh` fails.
+processing latency, or `docs/check-nodes.sh` fails. A sink's entry also names what reads it (`tests/table/sinks.rs`),
+and runs the checks of its readings.
 
 A node driven by MIDI passes the same checks, with its events on the `Instance`. `event_while_skipped_is_heard` is its
 counterpart of the skipped cell write; the checks of cells (`write_while_skipped_is_heard`, `every_cell_wakes`) apply to a

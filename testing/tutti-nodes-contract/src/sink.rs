@@ -39,7 +39,7 @@ pub struct SinkReading {
 }
 
 /// What reads the readings of a sink.
-type Read = Box<dyn FnMut(&mut Vec<SinkReading>)>;
+type Read = Box<dyn FnMut(usize, &mut Vec<SinkReading>)>;
 
 /// A sink under test and what reads it.
 pub struct Sink<F: Float> {
@@ -57,7 +57,21 @@ impl<F: Float> Sink<F> {
     /// The sink of `instance`, whose readings `read` appends to the list it is given: the current
     /// reading of every gauge, or every item of a stream that arrived since the last call.
     #[must_use]
-    pub fn new(instance: Instance<F>, read: impl FnMut(&mut Vec<SinkReading>) + 'static) -> Self {
+    pub fn new(
+        instance: Instance<F>,
+        mut read: impl FnMut(&mut Vec<SinkReading>) + 'static,
+    ) -> Self {
+        Self::by_call(instance, move |_, out| read(out))
+    }
+
+    /// [`new`](Self::new) for a `read` that is given the frames of the call just made: the sink is
+    /// half of a pair, and `read` calls the other half for as many frames and reads what that
+    /// gives.
+    #[must_use]
+    pub fn by_call(
+        instance: Instance<F>,
+        read: impl FnMut(usize, &mut Vec<SinkReading>) + 'static,
+    ) -> Self {
         Self {
             instance,
             read: Box::new(read),
@@ -94,7 +108,7 @@ fn taken<F: Float>(
                 "a node with outputs is no sink: the checks of the output compare it",
             );
             skipped += usize::from(rig.is_skipped());
-            (sink.read)(&mut steps[block]);
+            (sink.read)(script[block].frames, &mut steps[block]);
         },
     );
     assert_events_reach(&driven.delivered);

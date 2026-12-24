@@ -164,6 +164,38 @@ fn sink<F: Float>(fault: Fault) -> Sink<F> {
     })
 }
 
+/// A sink read by the call is given the frames of each call: their sum is the frame the probe
+/// stamps after it, at every cut.
+#[test]
+fn a_sink_read_by_the_call_is_given_the_frames_of_each_call() {
+    let make = || {
+        let cells = Arc::new(Cells {
+            stream: Mutex::new(Vec::with_capacity(1 << 16)),
+            ..Cells::default()
+        });
+        let node = Probe {
+            fault: Fault::None,
+            cells: cells.clone(),
+        };
+        let mut at = 0;
+        Sink::<f64>::by_call(Instance::new(node), move |frames, readings| {
+            at += frames as u64;
+            assert_eq!(
+                at,
+                cells.frame.load(Ordering::Relaxed),
+                "after {frames} frames"
+            );
+            readings.push(SinkReading {
+                slot: 0,
+                frame: at,
+                value: Some(1.0),
+                combine: Combine::Latest,
+            });
+        })
+    };
+    readings_do_not_depend_on_the_cut(make, SHAPE, RenderConfig::default(), FRAMES, MEET);
+}
+
 fn cut(fault: Fault) {
     let config = RenderConfig::default();
     readings_do_not_depend_on_the_cut(|| sink::<f64>(fault), SHAPE, config, FRAMES, MEET);

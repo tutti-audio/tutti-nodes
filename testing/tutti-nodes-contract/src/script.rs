@@ -191,6 +191,16 @@ pub enum Source {
     Levels([f64; 4]),
     /// A 1.0 at this frame of the script on this channel only, and zeros elsewhere.
     ImpulseOn(usize, u64),
+    /// The noise of [`Noise`](Self::Noise) in `-amplitude..amplitude`, moved to a quarter of a
+    /// `step` over the multiple of `step` below it: no sample is within a quarter of a step of a
+    /// point where a staircase of that step, rounded to the nearest or downwards, changes. Both
+    /// widths hold a sample exactly while `amplitude / step` is under `2^21`.
+    BetweenSteps {
+        /// The noise is in `-amplitude..amplitude` before it is moved.
+        amplitude: f64,
+        /// The step of the staircase.
+        step: f64,
+    },
 }
 
 impl Source {
@@ -213,6 +223,10 @@ impl Source {
             Self::Sine(cycles) => (std::f64::consts::TAU * cycles * frame as f64).sin(),
             Self::Levels(levels) => levels.get(channel).copied().unwrap_or(0.0),
             Self::ImpulseOn(on, at) => f64::from(channel == on && frame == at),
+            Self::BetweenSteps { amplitude, step } => {
+                let noise = Self::Noise(amplitude).sample_at(port, channel, frame);
+                ((noise / step).floor() + 0.25) * step
+            }
         }
     }
 }

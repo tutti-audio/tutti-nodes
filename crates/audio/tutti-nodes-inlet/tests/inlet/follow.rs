@@ -405,3 +405,74 @@ fn a_block_allocates_nothing_while_the_ratio_moves_and_the_ring_runs_dry() {
     assert!(readings.losses().lost > 0, "the ring never ran dry");
     assert!(readings.ratio() != ClockRatio::UNITY);
 }
+
+/// The longest block the cuts of [`cut`] are made of.
+const LONGEST: usize = 256;
+
+/// The first `frames` frames a following inlet at 1 Hz plays of `signal`, in blocks of `block`,
+/// for a producer `drift_ppm` fast whose frames do not follow the blocks: at the block that starts
+/// at the graph frame `n` it has written `TARGET + floor(n (1 + d))` of them, and one more after
+/// the first block, which the resampler's first call takes over its length.
+fn cut(drift_ppm: f64, block: usize, frames: usize, signal: &dyn Fn(usize) -> f64) -> Vec<f64> {
+    let (node, mut writer, readings) = FollowingInlet::<f64>::new(
+        ChannelMap::MONO,
+        Samples::new(CAPACITY),
+        RATE,
+        Samples::new(TARGET),
+    );
+    let mut rig = Rig::new(&mut node.with_bandwidth(LoopBandwidth::MAX), LONGEST);
+    let drift = drift_ppm * 1e-6;
+    let mut written = 0;
+    let mut played = Vec::with_capacity(frames + block);
+    while played.len() < frames {
+        let n = played.len();
+        let total = TARGET + (n as f64 * (1.0 + drift)).floor() as usize + usize::from(n > 0);
+        let new: Vec<f64> = (written..total).map(signal).collect();
+        writer.push(mono(&new)).expect("the ring has room");
+        written = total;
+        played.extend(rig.block(block).remove(0));
+    }
+    assert_eq!(readings.losses(), Losses::ZERO, "blocks of {block}");
+    played.truncate(frames);
+    played
+}
+
+/// At equal rates the fill is the target at the start of every block, so the ratio is exactly 1 and
+/// the output is the same, bit for bit, however the stream is cut.
+#[test]
+fn at_equal_rates_the_output_does_not_depend_on_the_cut() {
+    let signal = |n: usize| (TAU * 440.0 * n as f64 / RATE.get()).sin();
+    let whole = cut(0.0, LONGEST, 4_096, &signal);
+    for block in [1, 7, 64] {
+        assert!(
+            cut(0.0, block, 4_096, &signal) == whole,
+            "blocks of {block} against blocks of {LONGEST}"
+        );
+    }
+}
+
+/// With a drifting producer the ratio follows the fill once per block, so two cuts of one stream
+/// read the ring at positions apart: within a frame of each other at every frame, the resolution
+/// of the fill the loop reads (0.14 measured). The signal is a ramp, whose sample is the position
+/// it was read at.
+#[test]
+fn a_drifting_producer_is_read_within_a_frame_at_any_cut() {
+    let ramp = |n: usize| n as f64;
+    // Past 8 / w, 61 000 frames, where the loop has converged.
+    let frames = 1 << 16;
+    for drift_ppm in [50.0, -800.0] {
+        let whole = cut(drift_ppm, LONGEST, frames, &ramp);
+        for block in [16, 64] {
+            let other = cut(drift_ppm, block, frames, &ramp);
+            let apart = whole
+                .iter()
+                .zip(&other)
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0, f64::max);
+            assert!(
+                apart <= 1.0,
+                "{drift_ppm} ppm, blocks of {block}: the positions are {apart} frames apart"
+            );
+        }
+    }
+}

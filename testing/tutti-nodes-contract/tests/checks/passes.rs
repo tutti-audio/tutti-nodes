@@ -4,8 +4,8 @@ use crate::probe::{Fault, SHAPE, instance, instance_with_cell, scaled};
 use tutti_graph_node::{PrepareContext, RenderConfig};
 use tutti_nodes_contract::{
     CellWrite, Instance, Shape, SkipWrite, Source, Step, every_cell_wakes, f32_agrees_with_f64,
-    first_call_equals_silence_before, idle_is_honest, impulse_arrives_at_latency,
-    impulse_is_centred_on_latency, non_finite_input_does_not_latch,
+    f32_agrees_with_f64_over, first_call_equals_silence_before, idle_is_honest,
+    impulse_arrives_at_latency, impulse_is_centred_on_latency, non_finite_input_does_not_latch,
     output_does_not_depend_on_the_cut, render, render_honouring_idle, silent_control_equals_cell,
     write_while_skipped_gives, write_while_skipped_is_heard, writes_every_output_sample,
 };
@@ -37,6 +37,31 @@ fn an_honest_pass_through_differs_across_the_widths_by_the_rounding_of_its_input
         SHAPE,
         RenderConfig::default(),
         1e-7,
+    );
+}
+
+/// Noise a quarter of a step over a step of 2^-7 is the same at both widths, over the whole script
+/// and over a horizon.
+#[test]
+fn noise_between_the_steps_is_exact_at_both_widths() {
+    let between = Source::BetweenSteps {
+        amplitude: 0.5,
+        step: 1.0 / 128.0,
+    };
+    f32_agrees_with_f64(
+        || instance::<f32>(Fault::None).with_sound(0, between),
+        || instance::<f64>(Fault::None).with_sound(0, between),
+        SHAPE,
+        RenderConfig::default(),
+        0.0,
+    );
+    f32_agrees_with_f64_over(
+        || instance::<f32>(Fault::None).with_sound(0, between),
+        || instance::<f64>(Fault::None).with_sound(0, between),
+        SHAPE,
+        RenderConfig::default(),
+        16,
+        0.0,
     );
 }
 

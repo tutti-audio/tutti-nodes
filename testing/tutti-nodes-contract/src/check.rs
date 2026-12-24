@@ -1485,15 +1485,53 @@ pub fn first_call_equals_silence_before<F: Float>(
 ///
 /// When a sample differs by more than `bound`, or a node panics.
 pub fn f32_agrees_with_f64(
-    mut narrow: impl FnMut() -> Instance<f32>,
-    mut wide: impl FnMut() -> Instance<f64>,
+    narrow: impl FnMut() -> Instance<f32>,
+    wide: impl FnMut() -> Instance<f64>,
     shape: Shape,
     config: RenderConfig,
     bound: f64,
 ) {
     let script = standard_script(max_block(config), Source::Silence);
-    let (narrow, _, driven) = bits_of(narrow(), config, shape, &script, Pass::FLAGGED);
-    let (wide, ..) = bits_of(wide(), config, shape, &script, Pass::FLAGGED);
+    widths_agree(narrow, wide, shape, config, &script, bound);
+}
+
+/// The first `frames` frames of a node's output are within `bound` of each other at `f32` and at
+/// `f64`: [`f32_agrees_with_f64`] over a stated horizon, for a node whose two widths part for good,
+/// as the orbits of a chaotic system do by the factor of its Lyapunov exponent each step.
+///
+/// The frames are played in three blocks, of a quarter, another quarter and the rest.
+///
+/// # Panics
+///
+/// As [`f32_agrees_with_f64`], and when `frames` is under 4 or longer than the longest block.
+pub fn f32_agrees_with_f64_over(
+    narrow: impl FnMut() -> Instance<f32>,
+    wide: impl FnMut() -> Instance<f64>,
+    shape: Shape,
+    config: RenderConfig,
+    frames: usize,
+    bound: f64,
+) {
+    assert!(
+        (4..=max_block(config)).contains(&frames),
+        "a horizon of {frames} frames is not from 4 to the longest block"
+    );
+    let script = [frames / 4, frames / 4, frames - 2 * (frames / 4)]
+        .map(|frames| Step::new(frames, Source::Noise(0.5), Source::Silence));
+    widths_agree(narrow, wide, shape, config, &script, bound);
+}
+
+/// Plays `script` at both widths and compares the outputs.
+fn widths_agree(
+    mut narrow: impl FnMut() -> Instance<f32>,
+    mut wide: impl FnMut() -> Instance<f64>,
+    shape: Shape,
+    config: RenderConfig,
+    script: &[Step],
+    bound: f64,
+) {
+    let (narrow, _, driven) = bits_of(narrow(), config, shape, script, Pass::FLAGGED);
+    let (wide, ..) = bits_of(wide(), config, shape, script, Pass::FLAGGED);
     assert_outputs_emit(&event_stream(&wide), driven.event_outputs);
     for (block, (a, b)) in narrow.iter().zip(&wide).enumerate() {
         assert_same_events(

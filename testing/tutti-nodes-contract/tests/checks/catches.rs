@@ -9,11 +9,26 @@ use tutti_graph_node::{
 };
 use tutti_nodes_contract::{
     CellWrite, Instance, SkipWrite, Source, Step, every_cell_wakes, f32_agrees_with_f64,
-    first_call_equals_silence_before, idle_is_honest, impulse_arrives_at_latency,
-    impulse_is_centred_on_latency, impulse_on_output_is_centred_on_latency,
-    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, silent_control_equals_cell,
-    write_while_skipped_gives, write_while_skipped_is_heard, writes_every_output_sample,
+    f32_agrees_with_f64_over, first_call_equals_silence_before, idle_is_honest,
+    impulse_arrives_at_latency, impulse_is_centred_on_latency,
+    impulse_on_output_is_centred_on_latency, non_finite_input_does_not_latch,
+    output_does_not_depend_on_the_cut, silent_control_equals_cell, write_while_skipped_gives,
+    write_while_skipped_is_heard, writes_every_output_sample,
 };
+
+#[test]
+#[should_panic(expected = "f32 gives")]
+fn widths_that_stray_within_a_horizon_are_caught() {
+    // The pass-through's widths differ by the rounding of its input.
+    f32_agrees_with_f64_over(
+        || instance::<f32>(Fault::None),
+        || instance::<f64>(Fault::None),
+        SHAPE,
+        RenderConfig::default(),
+        16,
+        0.0,
+    );
+}
 
 #[test]
 #[should_panic(expected = "left unwritten")]
