@@ -1727,12 +1727,18 @@ output does not depend on the block cut or on whether the node was skipped.
 <a id="n95"></a>**N95.** `Denoiser` shall scale each bin of each frame by the gain its `GainRule` gives against the noise, as the
 dsp's denoiser does, with one gain for every channel. The noise is a profile the app publishes, taken at the next analysis
 frame, or a `MinimumStatistics` tracker whose frame period is the hop at the rate the node is prepared at. A rule or a
-profile of other bins than the window's shall be refused where it is given.
+profile of other bins than the window's shall be refused where it is given. The rule's settings shall be controls in the
+dsp's ranges (the over-subtraction, held in a `Gain` as a plain factor, or the smoothing, and the floor), read on the grid
+(N15), given to the rule in place so that what it keeps of earlier frames stays, and applied from the next analysis frame.
 
 *Test* (`tutti-nodes-spectral`): `the_denoiser_raises_the_snr_of_a_sine_in_noise_by_fifteen_decibels`;
 `the_node_is_the_dsps_stream_to_the_bit_through_its_ring_out`; `a_tracking_denoiser_is_the_dsps_over_a_tracker_of_the_hops_period`;
 `a_published_profile_is_the_noise_from_the_next_frame`; `a_profile_or_a_rule_of_other_bins_is_refused`;
-`the_declared_latency_is_the_window`; `the_denoiser_passes_the_checks_at_both_widths`.
+`the_declared_latency_is_the_window`; `the_denoiser_passes_the_checks_at_both_widths`;
+`each_setting_of_a_subtraction_moves_a_running_denoiser_as_the_dsps_setter_does`;
+`each_setting_of_a_wiener_rule_moves_a_running_denoiser_as_the_dsps_setter_does`;
+`each_setting_of_a_log_spectral_rule_moves_a_running_denoiser_as_the_dsps_setter_does`;
+`every_cell_of_the_denoiser_wakes_it`.
 
 <a id="n96"></a>**N96.** A spectral node over a processor of `tutti-dsp-spectral-mask` shall end its output at the declared latency and the
 dsp's tail after the last nonzero sample of any of its inputs, and then report idle. The next nonzero input shall start the stream as a new one.

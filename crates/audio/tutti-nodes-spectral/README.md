@@ -30,7 +30,7 @@ assert!(declaration.latency().get().get() > 1_024);
 # fn main() {}
 ```
 
-`Denoiser<F, R>` (`fft`) scales each bin of a frame by the gain a rule of `tutti-dsp-spectral-mask` (`SpectralSubtraction`, `Wiener` or `LogSpectralAmplitude`) gives against the noise: a `NoiseProfile` the app captures and can replace while the node plays (`ProfileCell`), or, built with `Denoiser::tracking`, a tracker that follows the noise of the input. The rule's settings are fixed when the node is built. The declared latency is the window.
+`Denoiser<F, R>` (`fft`) scales each bin of a frame by the gain a rule of `tutti-dsp-spectral-mask` (`SpectralSubtraction`, `Wiener` or `LogSpectralAmplitude`) gives against the noise: a `NoiseProfile` the app captures and can replace while the node plays (`ProfileCell`), or, built with `Denoiser::tracking`, a tracker that follows the noise of the input. The rule's settings (over-subtraction or smoothing, and the floor) are controls, with control inputs (`SubtractionControls`, `SmoothedControls`). The declared latency is the window.
 
 `Hpss<F>` (`fft`) separates the harmonic part of a signal from the percussive part by the median filtering of `tutti-dsp-spectral-mask`, on two outputs, from one analysis. It starts at an `HpssConfig`; the mask rule (`MaskKind`, margin and power) and the window of the median along frequency are controls (`HpssControls`), and the window of the median along time is fixed, since it sets latency. The declared latency is the window and the lookahead of the median along time.
 

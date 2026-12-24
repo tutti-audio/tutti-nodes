@@ -514,7 +514,7 @@ fn spectral() {
     assert_honest(vec![one("denoiser", || {
         let window = WindowLength::new(Samples::new(256)).expect("a window");
         let hop = HopSize::new(Samples::new(64)).expect("a hop");
-        let (node, _) = Denoiser::new(
+        let (node, _, _) = Denoiser::new(
             stereo(),
             window,
             hop,

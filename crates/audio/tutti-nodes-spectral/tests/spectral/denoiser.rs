@@ -1,27 +1,29 @@
 //! The denoiser over a window of 1024 frames and a hop of 256 for what it does to a sine in noise,
 //! and over a window of 256 and a hop of 64 for the checks every node passes.
 
-use crate::drive::{assert_rests_into_a_new_stream, drive, energy, late};
+use crate::drive::{assert_rests_into_a_new_stream, drive, drive_writing, energy, late};
 use tutti_buffers::{ChannelCount, ChannelMap, Float, Planes, PlanesMut};
 use tutti_dsp_spectral_mask as dsp;
 use tutti_dsp_stft::{ColaGeometry, StftGeometry};
 use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_contract::{
-    Instance, Shape, Source, assert_same_bits, f32_agrees_with_f64,
-    first_call_equals_silence_before, idle_is_honest, impulse_is_centred_on_latency,
-    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, played,
-    process_does_not_allocate, render_honouring_idle, script, sound_between_silences,
-    writes_every_output_sample,
+    CellWrite, Instance, Shape, SkipWrite, Source, assert_same_bits, every_cell_wakes,
+    f32_agrees_with_f64, first_call_equals_silence_before, idle_is_honest,
+    impulse_is_centred_on_latency, non_finite_input_does_not_latch,
+    output_does_not_depend_on_the_cut, played, process_does_not_allocate, render_honouring_idle,
+    script, sound_between_silences, writes_every_output_sample,
 };
 use tutti_nodes_spectral::{
-    Bin, ColumnCount, Denoiser, DenoiserError, FftFloat, HopSize, NoiseProfile, ProfileCell,
-    SearchWindow, Smoothing, SpectralFloor, SpectralSubtraction, Spectrum, Wiener, WindowLength,
+    Bin, ColumnCount, Denoiser, DenoiserError, FftFloat, HopSize, LogSpectralAmplitude,
+    NoiseProfile, OverSubtraction, ProfileCell, SearchWindow, SmoothedControls, Smoothing,
+    SpectralFloor, SpectralSubtraction, Spectrum, SubtractionControls, TunedRule, Wiener,
+    WindowLength,
 };
-use tutti_units::{Latency, SampleRate, Samples, Seconds, Tail};
+use tutti_units::{Gain, Latency, Normalized, SampleRate, Samples, Seconds, Tail};
 
 const SHAPE: Shape = Shape {
     signals: 1,
-    controls: 0,
+    controls: 2,
 };
 
 /// 64 cycles in 4096 frames: 750 Hz at 48 kHz, bin 16 of a window of 1024.
@@ -57,19 +59,22 @@ fn noise_level(frames: usize, amplitude: f64) -> f64 {
 
 type Fixed<F> = Denoiser<F, SpectralSubtraction>;
 
+fn denoiser<F: Float + FftFloat, R: TunedRule>(
+    map: ChannelMap,
+    frames: usize,
+    rule: R,
+    level: f64,
+) -> (Denoiser<F, R>, R::Cells, ProfileCell<F>) {
+    Denoiser::new(map, window(frames), hop(frames), rule, flat(frames, level)).expect("a denoiser")
+}
+
 fn subtraction<F: Float + FftFloat>(
     map: ChannelMap,
     frames: usize,
     level: f64,
 ) -> (Fixed<F>, ProfileCell<F>) {
-    Denoiser::new(
-        map,
-        window(frames),
-        hop(frames),
-        SpectralSubtraction::default(),
-        flat(frames, level),
-    )
-    .expect("a denoiser")
+    let (node, _, cell) = denoiser(map, frames, SpectralSubtraction::default(), level);
+    (node, cell)
 }
 
 fn geometry(frames: usize) -> ColaGeometry {
@@ -113,7 +118,7 @@ fn the_denoiser_raises_the_snr_of_a_sine_in_noise_by_fifteen_decibels() {
         Smoothing::new(0.98).unwrap(),
         SpectralFloor::new(0.05).unwrap(),
     );
-    let (wiener, _) = Denoiser::new(
+    let (wiener, _, _) = Denoiser::new(
         ChannelMap::MONO,
         window(1_024),
         hop(1_024),
@@ -174,7 +179,7 @@ fn a_tracking_denoiser_is_the_dsps_over_a_tracker_of_the_hops_period() {
         .map(|n| Source::Noise(0.3).sample_at(0, 0, n))
         .collect();
     let search = SearchWindow::new(8, 12).unwrap();
-    let node = Denoiser::<f64, _, _>::tracking(
+    let (node, _) = Denoiser::<f64, _, _>::tracking(
         ChannelMap::MONO,
         window(256),
         hop(256),
@@ -374,7 +379,258 @@ fn a_denoiser_that_rested_tracks_the_noise_anew_whatever_the_blocks_are() {
                 SearchWindow::new(8, 12).unwrap(),
             )
             .unwrap()
+            .0
         },
         1,
     );
+}
+
+/// The frame a control moves at.
+const MOVED_AT: usize = 4_096;
+
+/// A sine in noise, loud enough over the profile for each setting to move the gains.
+fn mixture() -> Vec<f64> {
+    let (sine, noise) = sine_and_noise(8_192);
+    sine.iter().zip(&noise).map(|(a, b)| a + b).collect()
+}
+
+/// The level of the profile the controls are heard against.
+fn level() -> f64 {
+    noise_level(256, 0.1)
+}
+
+/// What the dsp makes of the mixture, `change` made to its rule at [`MOVED_AT`].
+fn dsp_changed<R: TunedRule>(rule: R, change: impl FnOnce(&mut R)) -> Vec<f64> {
+    let input = mixture();
+    let mut denoiser = dsp::Denoiser::new(
+        ChannelCount::MONO,
+        geometry(256),
+        rule,
+        flat::<f64>(256, level()),
+    )
+    .unwrap();
+    let mut out = vec![0.0; input.len()];
+    let (before, after) = out.split_at_mut(MOVED_AT);
+    denoiser
+        .process(Planes::mono(&input[..MOVED_AT]), PlanesMut::mono(before))
+        .unwrap();
+    change(denoiser.rule_mut());
+    denoiser
+        .process(Planes::mono(&input[MOVED_AT..]), PlanesMut::mono(after))
+        .unwrap();
+    out
+}
+
+/// Panics unless the node over `rule`, its cells written by `write` at [`MOVED_AT`], is the dsp's
+/// stream with `change` made there, and not the stream nothing moved.
+fn assert_written<R: TunedRule>(
+    rule: &R,
+    write: impl FnOnce(&R::Cells),
+    change: impl FnOnce(&mut R),
+    what: &str,
+) {
+    let (node, controls, _) = denoiser::<f64, _>(ChannelMap::MONO, 256, rule.clone(), level());
+    let out = drive_writing(
+        node,
+        RenderConfig::default(),
+        &[mixture()],
+        MOVED_AT,
+        move || write(&controls),
+    );
+    let want = dsp_changed(rule.clone(), change);
+    assert_ne!(
+        want,
+        dsp_changed(rule.clone(), |_| {}),
+        "{what}: the move changes nothing"
+    );
+    assert_same_bits(&out[0], &want, what);
+}
+
+/// Panics unless the node over `rule`, `offset` on the control input `index` from [`MOVED_AT`], is
+/// the dsp's stream with `change` made there.
+fn assert_added<R: TunedRule>(
+    rule: &R,
+    index: usize,
+    offset: f64,
+    change: impl FnOnce(&mut R),
+    what: &str,
+) {
+    let (node, _, _) = denoiser::<f64, _>(ChannelMap::MONO, 256, rule.clone(), level());
+    let step = (0..8_192)
+        .map(|n| if n < MOVED_AT { 0.0 } else { offset })
+        .collect();
+    let mut inputs = vec![mixture(), vec![0.0; 8_192], vec![0.0; 8_192]];
+    inputs[1 + index] = step;
+    let out = drive(node, RenderConfig::default(), &inputs);
+    let want = dsp_changed(rule.clone(), change);
+    assert_ne!(
+        want,
+        dsp_changed(rule.clone(), |_| {}),
+        "{what}: the move changes nothing"
+    );
+    assert_same_bits(&out[0], &want, what);
+}
+
+fn wiener_rule() -> Wiener {
+    Wiener::new(
+        bins(256),
+        Smoothing::new(0.5).unwrap(),
+        SpectralFloor::new(0.05).unwrap(),
+    )
+}
+
+fn log_spectral_rule() -> LogSpectralAmplitude {
+    LogSpectralAmplitude::new(
+        bins(256),
+        Smoothing::new(0.5).unwrap(),
+        SpectralFloor::new(0.05).unwrap(),
+    )
+}
+
+fn floor(x: f64) -> SpectralFloor {
+    SpectralFloor::new(x).unwrap()
+}
+
+fn smoothing(x: f64) -> Smoothing {
+    Smoothing::new(x).unwrap()
+}
+
+fn unit(x: f64) -> Normalized {
+    Normalized::new(x).unwrap()
+}
+
+#[test]
+fn each_setting_of_a_subtraction_moves_a_running_denoiser_as_the_dsps_setter_does() {
+    let rule = SpectralSubtraction::default();
+    let factor = OverSubtraction::new(5.0).unwrap();
+    assert_written(
+        &rule,
+        |c| c.over_subtraction.store(Gain::new(5.0)),
+        |r| r.set_over_subtraction(factor),
+        "the over-subtraction",
+    );
+    assert_written(
+        &rule,
+        |c| c.floor.store(unit(0.5)),
+        |r| r.set_floor(floor(0.5)),
+        "the floor",
+    );
+    assert_added(
+        &rule,
+        0,
+        3.0,
+        |r| r.set_over_subtraction(factor),
+        "the over-subtraction input",
+    );
+    assert_added(
+        &rule,
+        1,
+        0.45,
+        |r| r.set_floor(floor(0.5)),
+        "the floor input",
+    );
+}
+
+#[test]
+fn each_setting_of_a_wiener_rule_moves_a_running_denoiser_as_the_dsps_setter_does() {
+    let rule = wiener_rule();
+    assert_written(
+        &rule,
+        |c| c.smoothing.store(unit(0.875)),
+        |r| r.set_smoothing(smoothing(0.875)),
+        "the smoothing",
+    );
+    assert_written(
+        &rule,
+        |c| c.floor.store(unit(0.5)),
+        |r| r.set_floor(floor(0.5)),
+        "the floor",
+    );
+    assert_added(
+        &rule,
+        0,
+        0.375,
+        |r| r.set_smoothing(smoothing(0.875)),
+        "the smoothing input",
+    );
+    assert_added(
+        &rule,
+        1,
+        0.45,
+        |r| r.set_floor(floor(0.5)),
+        "the floor input",
+    );
+}
+
+#[test]
+fn each_setting_of_a_log_spectral_rule_moves_a_running_denoiser_as_the_dsps_setter_does() {
+    let rule = log_spectral_rule();
+    assert_written(
+        &rule,
+        |c| c.smoothing.store(unit(0.875)),
+        |r| r.set_smoothing(smoothing(0.875)),
+        "the smoothing",
+    );
+    assert_written(
+        &rule,
+        |c| c.floor.store(unit(0.5)),
+        |r| r.set_floor(floor(0.5)),
+        "the floor",
+    );
+    assert_added(
+        &rule,
+        0,
+        0.375,
+        |r| r.set_smoothing(smoothing(0.875)),
+        "the smoothing input",
+    );
+    assert_added(
+        &rule,
+        1,
+        0.45,
+        |r| r.set_floor(floor(0.5)),
+        "the floor input",
+    );
+}
+
+#[test]
+fn every_cell_of_the_denoiser_wakes_it() {
+    let shape_wakes = |make: &mut dyn FnMut() -> (Instance<f64>, Vec<CellWrite>)| {
+        every_cell_wakes(
+            make,
+            SHAPE,
+            0,
+            RenderConfig::default(),
+            SkipWrite::new(320),
+            0.0,
+        );
+    };
+    shape_wakes(&mut || {
+        let (node, controls, _) = denoiser::<f64, _>(
+            ChannelMap::MONO,
+            256,
+            SpectralSubtraction::default(),
+            level(),
+        );
+        let SubtractionControls {
+            over_subtraction,
+            floor,
+        } = controls;
+        let writes = vec![
+            CellWrite::new("over-subtraction", move || {
+                over_subtraction.store(Gain::new(5.0));
+            }),
+            CellWrite::new("floor", move || floor.store(unit(0.5))),
+        ];
+        (Instance::new(node), writes)
+    });
+    shape_wakes(&mut || {
+        let (node, controls, _) = denoiser::<f64, _>(ChannelMap::MONO, 256, wiener_rule(), level());
+        let SmoothedControls { smoothing, floor } = controls;
+        let writes = vec![
+            CellWrite::new("smoothing", move || smoothing.store(unit(0.9))),
+            CellWrite::new("floor", move || floor.store(unit(0.5))),
+        ];
+        (Instance::new(node), writes)
+    });
 }

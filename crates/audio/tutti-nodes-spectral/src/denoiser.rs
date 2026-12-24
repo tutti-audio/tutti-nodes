@@ -1,15 +1,17 @@
 //! The spectral denoiser node.
 
 use crate::geometry::cola;
+use crate::rule::TunedRule;
 use crate::stream::{Engine, Streamed, ring};
 use arc_lend::{Publisher, Reader};
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float, Planes, PlanesMut};
 use tutti_dsp_spectral_mask::{
-    self as dsp, GainRule, MaskError, MinimumStatistics, NoiseProfile, NoiseSource, SearchWindow,
+    self as dsp, MaskError, MinimumStatistics, NoiseProfile, NoiseSource, SearchWindow,
 };
 use tutti_dsp_stft::{FftFloat, HopSize, StftError, WindowLength};
-use tutti_graph_node::{Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_nodes_control::Ports;
 use tutti_spectrum::{Bin, ColumnCount, GridError, Spectrum, SpectrumMut};
 use tutti_units::{SampleRate, Seconds};
 
@@ -144,11 +146,13 @@ impl<F: Float + FftFloat> NoiseSource<F> for PublishedProfile<F> {
 }
 
 /// A spectral denoiser over `tutti_dsp_spectral_mask::Denoiser`: every bin of a frame scaled by the
-/// gain a [`GainRule`] gives it against the noise.
+/// gain a [`GainRule`](crate::GainRule) gives it against the noise.
 ///
 /// The rule is a value of the dsp's: [`SpectralSubtraction`](crate::SpectralSubtraction),
-/// [`Wiener`](crate::Wiener) or [`LogSpectralAmplitude`](crate::LogSpectralAmplitude), with the
-/// ranges of their settings, fixed when the node is built. The noise is `N`: a profile the app
+/// [`Wiener`](crate::Wiener) or [`LogSpectralAmplitude`](crate::LogSpectralAmplitude) (a
+/// [`TunedRule`]). Its settings are controls, which the node starts at the rule's and gives in the
+/// ranges of the dsp: [`SubtractionControls`](crate::SubtractionControls) or
+/// [`SmoothedControls`](crate::SmoothedControls). The noise is `N`: a profile the app
 /// captured and can replace while the node plays ([`new`](Self::new)), or a tracker that follows
 /// the noise of the input ([`tracking`](Self::tracking)). One gain serves every channel, from the
 /// mean of their magnitudes, so a stereo image stays.
@@ -156,7 +160,15 @@ impl<F: Float + FftFloat> NoiseSource<F> for PublishedProfile<F> {
 /// # Ports
 ///
 /// 1. audio input 0: the signal, of the [`ChannelMap`] given to the constructor;
-/// 2. audio output 0: the denoised signal, of the same map.
+/// 2. audio input 1: the control input of the rule's first setting (the over-subtraction, or the
+///    smoothing), mono, added to it;
+/// 3. audio input 2: the floor control input, mono, added to the floor;
+/// 4. audio output 0: the denoised signal, of the signal's map.
+///
+/// # Controls
+///
+/// The rule's controls are read at every frame that is a multiple of 16 counted from frame 0 of
+/// the graph's outputs, and apply from the next analysis frame.
 ///
 /// # Latency, tail and idle
 ///
@@ -173,15 +185,16 @@ impl<F: Float + FftFloat> NoiseSource<F> for PublishedProfile<F> {
 /// use tutti_nodes_spectral::{
 ///     Bin, ColumnCount, Denoiser, HopSize, NoiseProfile, SpectralSubtraction, WindowLength,
 /// };
-/// use tutti_units::Samples;
+/// use tutti_units::{Normalized, Samples};
 ///
-/// let (mut denoiser, profile) = Denoiser::new(
+/// let (mut denoiser, controls, profile) = Denoiser::new(
 ///     ChannelMap::MONO,
 ///     WindowLength::new(Samples::new(1_024)).unwrap(),
 ///     HopSize::new(Samples::new(256)).unwrap(),
 ///     SpectralSubtraction::default(),
 ///     NoiseProfile::<f32>::silent(ColumnCount::<Bin>::new(513)),
 /// )?;
+/// controls.floor.store(Normalized::new(0.1).unwrap());
 /// let (declaration, _processor) = denoiser.prepare(&RenderConfig::default()).unwrap();
 /// assert_eq!(declaration.latency().get(), Samples::new(1_024));
 /// // Noise captured later, with a `NoiseAverager`, replaces it.
@@ -189,18 +202,17 @@ impl<F: Float + FftFloat> NoiseSource<F> for PublishedProfile<F> {
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
-pub struct Denoiser<F, R, N = ProfileCell<F>> {
+pub struct Denoiser<F, R: TunedRule, N = ProfileCell<F>> {
     map: ChannelMap,
     window: WindowLength,
     hop: HopSize,
     rule: R,
+    cells: R::Cells,
     noise: N,
     float: PhantomData<fn() -> F>,
 }
 
-impl<F: Float + FftFloat, R: GainRule + Clone + Send + 'static, N: NoiseSetting<F>>
-    Denoiser<F, R, N>
-{
+impl<F: Float + FftFloat, R: TunedRule, N: NoiseSetting<F>> Denoiser<F, R, N> {
     /// The bins of the window's frames, with the geometry and the rule checked against them.
     fn checked(
         window: WindowLength,
@@ -219,21 +231,31 @@ impl<F: Float + FftFloat, R: GainRule + Clone + Send + 'static, N: NoiseSetting<
         Ok(bins)
     }
 
-    fn build(map: ChannelMap, window: WindowLength, hop: HopSize, rule: R, noise: N) -> Self {
-        Self {
+    /// The node, and the cells that move its rule.
+    fn build(
+        map: ChannelMap,
+        window: WindowLength,
+        hop: HopSize,
+        rule: R,
+        noise: N,
+    ) -> (Self, R::Cells) {
+        let cells = rule.cells();
+        let node = Self {
             map,
             window,
             hop,
             rule,
+            cells: cells.clone(),
             noise,
             float: PhantomData,
-        }
+        };
+        (node, cells)
     }
 }
 
-impl<F: Float + FftFloat, R: GainRule + Clone + Send + 'static> Denoiser<F, R> {
+impl<F: Float + FftFloat, R: TunedRule> Denoiser<F, R> {
     /// A denoiser of `map` with a Hann window of `window` frames advanced by `hop`, by `rule`,
-    /// against `profile`, and the cell that replaces the profile.
+    /// against `profile`, the cells that move the rule and the cell that replaces the profile.
     ///
     /// # Errors
     ///
@@ -246,18 +268,19 @@ impl<F: Float + FftFloat, R: GainRule + Clone + Send + 'static> Denoiser<F, R> {
         hop: HopSize,
         rule: R,
         profile: NoiseProfile<F>,
-    ) -> Result<(Self, ProfileCell<F>), DenoiserError> {
+    ) -> Result<(Self, R::Cells, ProfileCell<F>), DenoiserError> {
         let bins = Self::checked(window, hop, &rule)?;
         check_bins(bins, profile.bins())?;
         let cell = ProfileCell {
             bins,
             publisher: Publisher::new(profile),
         };
-        Ok((Self::build(map, window, hop, rule, cell.clone()), cell))
+        let (node, controls) = Self::build(map, window, hop, rule, cell.clone());
+        Ok((node, controls, cell))
     }
 }
 
-impl<F: Float + FftFloat, R: GainRule + Clone + Send + 'static> Denoiser<F, R, SearchWindow> {
+impl<F: Float + FftFloat, R: TunedRule> Denoiser<F, R, SearchWindow> {
     /// A denoiser as [`new`](Self::new) builds one, whose noise is tracked over `search` from the
     /// input itself.
     ///
@@ -270,26 +293,37 @@ impl<F: Float + FftFloat, R: GainRule + Clone + Send + 'static> Denoiser<F, R, S
         hop: HopSize,
         rule: R,
         search: SearchWindow,
-    ) -> Result<Self, DenoiserError> {
+    ) -> Result<(Self, R::Cells), DenoiserError> {
         Self::checked(window, hop, &rule)?;
         Ok(Self::build(map, window, hop, rule, search))
     }
 }
 
-struct DenoiserEngine<F: Float + FftFloat, R: GainRule, S: NoiseSource<F>>(dsp::Denoiser<F, R, S>);
+struct DenoiserEngine<F: Float + FftFloat, R: TunedRule, S: NoiseSource<F>> {
+    denoiser: dsp::Denoiser<F, R, S>,
+    wired: R::Wired,
+}
 
 impl<F, R, S> Engine<F> for DenoiserEngine<F, R, S>
 where
     F: Float + FftFloat,
-    R: GainRule + Send + 'static,
+    R: TunedRule,
     S: NoiseSource<F> + Send + 'static,
 {
     fn reset(&mut self) {
-        self.0.reset();
+        self.denoiser.reset();
+    }
+
+    fn aim(&mut self, at: Option<(&AudioInputs<'_, '_, F>, usize)>) {
+        self.denoiser.rule_mut().aim(&mut self.wired, at);
+    }
+
+    fn is_silent(&self, inputs: &AudioInputs<'_, '_, F>) -> bool {
+        R::is_silent(&self.wired, inputs)
     }
 
     fn process(&mut self, input: Planes<'_, F>, mut output: PlanesMut<'_, F>) {
-        if self.0.process(input, output.reborrow()).is_err() {
+        if self.denoiser.process(input, output.reborrow()).is_err() {
             output.silence();
         }
     }
@@ -298,7 +332,7 @@ where
 impl<F, R, N> Node<F> for Denoiser<F, R, N>
 where
     F: Float + FftFloat,
-    R: GainRule + Clone + Send + 'static,
+    R: TunedRule,
     N: NoiseSetting<F>,
 {
     fn prepare(
@@ -308,8 +342,9 @@ where
         let geometry =
             cola(config.sample_rate(), self.window, self.hop).map_err(PrepareError::failed)?;
         let frame_period = Seconds::new(self.hop.get().get() as f64 / config.sample_rate().get());
-        let mut ports = Declaration::new();
+        let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
+        let wired = R::wire(&self.cells, &mut ports);
         let out = ports.audio_output(self.map);
         let width = self.map.channels();
         let source = self.noise.source(geometry.geometry().bins(), frame_period);
@@ -319,13 +354,13 @@ where
         ports.set_latency(latency);
         let ring = ring(latency, denoiser.tail());
         let processor = Streamed::new(
-            DenoiserEngine(denoiser),
+            DenoiserEngine { denoiser, wired },
             vec![(signal, width.count())],
             vec![(out, width.count())],
             ring,
             config.max_block().get(),
         )
         .ok_or_else(|| PrepareError::failed("too many channels"))?;
-        Ok((ports, Box::new(processor)))
+        Ok(ports.finish(processor))
     }
 }

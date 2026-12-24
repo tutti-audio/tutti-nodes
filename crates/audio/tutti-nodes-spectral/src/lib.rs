@@ -13,6 +13,8 @@ mod hpss;
 #[cfg(feature = "fft")]
 mod pitch_shifter;
 #[cfg(feature = "fft")]
+mod rule;
+#[cfg(feature = "fft")]
 mod stream;
 
 #[cfg(feature = "fft")]
@@ -26,6 +28,8 @@ pub use hpss::{FrequencyKernel, Hpss, HpssControls, MaskKind};
 #[cfg(feature = "fft")]
 pub use pitch_shifter::{PitchShifter, PitchShifterControls};
 #[cfg(feature = "fft")]
+pub use rule::{RuleWiring, SmoothedControls, SubtractionControls, TunedRule};
+#[cfg(feature = "fft")]
 pub use tutti_dsp_spectral_mask::{
     CrossSynthesisError, GainRule, HpssConfig, KernelLength, Lifter, LogSpectralAmplitude, Margin,
     MaskError, MaskRule, NoiseAverager, NoiseProfile, OverSubtraction, Power, SearchWindow,
@@ -33,5 +37,7 @@ pub use tutti_dsp_spectral_mask::{
 };
 #[cfg(feature = "fft")]
 pub use tutti_dsp_stft::{FftFloat, HopSize, StftError, WindowLength};
+#[cfg(feature = "fft")]
+pub use tutti_nodes_control::Ports;
 #[cfg(feature = "fft")]
 pub use tutti_spectrum::{Bin, ColumnCount, Spectrum};
