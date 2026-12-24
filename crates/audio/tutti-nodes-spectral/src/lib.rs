@@ -16,7 +16,9 @@ mod pitch_shifter;
 mod stream;
 
 #[cfg(feature = "fft")]
-pub use cross_synthesizer::{CrossSynthesizer, CrossSynthesizerError};
+pub use cross_synthesizer::{
+    CrossSynthesizer, CrossSynthesizerControls, CrossSynthesizerError, EnvelopeLifter,
+};
 #[cfg(feature = "fft")]
 pub use denoiser::{Denoiser, DenoiserError, NoiseSetting, ProfileCell};
 #[cfg(feature = "fft")]

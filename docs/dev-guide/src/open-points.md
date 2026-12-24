@@ -154,5 +154,3 @@ a node; each is a change to the crate named.
 - **The dsp's `Denoiser` takes its gain rule once.** `rule` is read-only, so the over-subtraction, the floor and the smoothing
   are fixed when the node is built; only the noise profile can be replaced while it plays. A setter on each rule that keeps
   its state would let them be controls.
-- **The dsp's `CrossSynthesizer` states no tail.** The node takes it from an `Stft` of the same geometry, which it builds in
-  `prepare` for that figure.

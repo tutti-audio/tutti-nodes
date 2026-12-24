@@ -1609,6 +1609,7 @@ dependencies = [
  "tutti-nodes-contract",
  "tutti-nodes-control",
  "tutti-param",
+ "tutti-rt-metrics",
  "tutti-spectrum",
  "tutti-units",
 ]

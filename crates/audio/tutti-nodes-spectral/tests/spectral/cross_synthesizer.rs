@@ -1,21 +1,23 @@
 //! The vocoder over a window of 1024 frames and a hop of 256 for where the modulator puts the
 //! carrier's energy, and over a window of 256 and a hop of 64 for the checks every node passes.
 
-use crate::drive::{assert_rests_into_a_new_stream, drive, energy};
+use crate::drive::{assert_rests_into_a_new_stream, drive, drive_writing, energy};
 use tutti_buffers::{ChannelCount, ChannelMap, Float, Planes, PlanesMut};
 use tutti_dsp_spectral_mask as dsp;
 use tutti_dsp_stft::{ColaGeometry, StftGeometry};
 use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_contract::{
-    Instance, Shape, Source, amplitude, assert_same_bits, f32_agrees_with_f64,
-    first_call_equals_silence_before, idle_is_honest, impulse_is_centred_on_latency,
-    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
-    render_honouring_idle, script, sound_between_silences, writes_every_output_sample,
+    CellWrite, Instance, Shape, SkipWrite, Source, amplitude, assert_same_bits, every_cell_wakes,
+    f32_agrees_with_f64, first_call_equals_silence_before, idle_is_honest,
+    impulse_is_centred_on_latency, non_finite_input_does_not_latch,
+    output_does_not_depend_on_the_cut, process_does_not_allocate, render_honouring_idle, script,
+    sound_between_silences, writes_every_output_sample,
 };
 use tutti_nodes_spectral::{
-    CrossSynthesizer, CrossSynthesizerError, FftFloat, HopSize, Lifter, WindowLength,
+    CrossSynthesizer, CrossSynthesizerControls, CrossSynthesizerError, EnvelopeLifter, FftFloat,
+    HopSize, Lifter, WindowLength,
 };
-use tutti_units::{Latency, SampleRate, Samples};
+use tutti_units::{Latency, Losses, SampleRate, Samples};
 
 /// The carrier and the modulator.
 const SHAPE: Shape = Shape {
@@ -36,8 +38,15 @@ fn lifter(cutoff: usize) -> Lifter {
     Lifter::new(cutoff).unwrap()
 }
 
-fn vocoder<F: Float + FftFloat>(map: ChannelMap, frames: usize) -> CrossSynthesizer<F> {
+fn controlled<F: Float + FftFloat>(
+    map: ChannelMap,
+    frames: usize,
+) -> (CrossSynthesizer<F>, CrossSynthesizerControls) {
     CrossSynthesizer::new(map, window(frames), hop(frames), lifter(30)).expect("a vocoder")
+}
+
+fn vocoder<F: Float + FftFloat>(map: ChannelMap, frames: usize) -> CrossSynthesizer<F> {
+    controlled(map, frames).0
 }
 
 fn instance<F: Float + FftFloat>(map: ChannelMap) -> Instance<F> {
@@ -70,7 +79,11 @@ fn noise_under_a_sine_takes_its_energy_at_the_sines_frequency() {
         let node =
             CrossSynthesizer::<f64>::new(ChannelMap::MONO, window(1_024), hop(1_024), lifter(100))
                 .unwrap();
-        let out = drive(node, RenderConfig::default(), &[carrier.clone(), modulator]);
+        let out = drive(
+            node.0,
+            RenderConfig::default(),
+            &[carrier.clone(), modulator],
+        );
         // White noise has as much at the one frequency as at the other; the output has 30 dB more
         // at the modulator's.
         let (at, away) = (band(&out[0], pitch), band(&out[0], other));
@@ -225,5 +238,107 @@ fn the_two_widths_play_the_same_vocoder() {
         SHAPE,
         RenderConfig::default(),
         1e-3,
+    );
+}
+
+/// The frame the lifter moves at, in the middle of the sound.
+const MOVED_AT: usize = 4_096;
+
+fn noise(port: usize) -> Vec<f64> {
+    signal(Source::Noise(0.5), port, 0, 8_192)
+}
+
+/// What the dsp makes of the noise carrier and modulator, the lifter moved to `to` at
+/// [`MOVED_AT`].
+fn dsp_moved(to: Option<usize>) -> Vec<f64> {
+    let geometry = ColaGeometry::try_from(StftGeometry::new(
+        SampleRate::HZ_48000,
+        window(256),
+        hop(256),
+    ))
+    .unwrap();
+    let mut synth = dsp::CrossSynthesizer::<f64>::new(geometry, lifter(30)).unwrap();
+    let (carrier, modulator) = (noise(0), noise(1));
+    let mut out = Vec::new();
+    for range in [0..MOVED_AT, MOVED_AT..8_192] {
+        if range.start == MOVED_AT
+            && let Some(to) = to
+        {
+            synth.set_lifter(lifter(to)).unwrap();
+        }
+        let frames = range.len();
+        let pair: Vec<f64> = carrier[range.clone()]
+            .iter()
+            .chain(&modulator[range])
+            .copied()
+            .collect();
+        let mut both = vec![0.0; 2 * frames];
+        synth
+            .process(
+                Planes::new(&pair, ChannelCount::STEREO).unwrap(),
+                PlanesMut::new(&mut both, ChannelCount::STEREO).unwrap(),
+            )
+            .unwrap();
+        out.extend_from_slice(&both[..frames]);
+    }
+    out
+}
+
+/// The node over the noise, `cutoff` written at [`MOVED_AT`], and its controls.
+fn written(cutoff: usize) -> (Vec<f64>, CrossSynthesizerControls) {
+    let (node, controls) = controlled::<f64>(ChannelMap::MONO, 256);
+    let cells = controls.clone();
+    let mut out = drive_writing(
+        node,
+        RenderConfig::default(),
+        &[noise(0), noise(1)],
+        MOVED_AT,
+        move || cells.lifter.store(EnvelopeLifter(lifter(cutoff))),
+    );
+    (out.remove(0), controls)
+}
+
+#[test]
+fn a_lifter_written_to_a_running_vocoder_moves_it_as_the_dsps_setter_does() {
+    let (out, controls) = written(4);
+    let want = dsp_moved(Some(4));
+    assert_ne!(want, dsp_moved(None), "the move changes nothing");
+    assert_same_bits(&out, &want, "the lifter");
+    assert_eq!(controls.refused.get(), Losses::default());
+}
+
+#[test]
+fn a_lifter_past_half_the_window_is_refused_and_counted() {
+    // Half of a window of 256 is 128, which a cutoff has to be under.
+    let (out, controls) = written(128);
+    assert_same_bits(&out, &dsp_moved(None), "the lifter it had");
+    assert_eq!(controls.refused.get(), Losses::refused(1));
+}
+
+#[test]
+fn a_lifter_refused_before_the_node_is_prepared_is_counted() {
+    let (node, controls) = controlled::<f64>(ChannelMap::MONO, 256);
+    controls.lifter.store(EnvelopeLifter(lifter(1_000)));
+    let out = drive(node, RenderConfig::default(), &[noise(0), noise(1)]);
+    assert_same_bits(&out[0], &dsp_moved(None), "the lifter it was built with");
+    assert_eq!(controls.refused.get(), Losses::refused(1));
+}
+
+#[test]
+fn every_cell_of_the_vocoder_wakes_it() {
+    every_cell_wakes(
+        || {
+            let (node, controls) = controlled::<f64>(ChannelMap::MONO, 256);
+            let CrossSynthesizerControls { lifter, refused: _ } = controls;
+            let write = CellWrite::new("lifter", move || {
+                lifter.store(EnvelopeLifter(Lifter::new(4).unwrap()));
+            });
+            (Instance::new(node), vec![write])
+        },
+        SHAPE,
+        1,
+        RenderConfig::default(),
+        SkipWrite::new(320),
+        0.0,
     );
 }

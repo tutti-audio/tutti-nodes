@@ -27,6 +27,7 @@ fft = [
     "tutti-dsp-spectral-mask/stft",
     "dep:tutti-dsp-stft",
     "tutti-dsp-stft/fft",
+    "dep:tutti-rt-metrics",
     "dep:tutti-spectrum",
 ]
 
@@ -41,6 +42,8 @@ tutti-graph-node.workspace = true
 tutti-units.workspace = true
 # `Param`, the cell of each control.
 tutti-param.workspace = true
+# `Counter`: the refused settings an app reads.
+tutti-rt-metrics = { workspace = true, optional = true }
 # `ChannelMap`, `Planes`, `PlanesMut` and `Float`: the width of the node and the sample format.
 tutti-buffers.workspace = true
 # `PitchShifter`, `ColaGeometry` and `PitchShift`.

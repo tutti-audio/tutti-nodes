@@ -539,7 +539,9 @@ fn spectral() {
             let window = WindowLength::new(Samples::new(256)).expect("a window");
             let hop = HopSize::new(Samples::new(64)).expect("a hop");
             let lifter = Lifter::new(30).expect("a lifter");
-            plain(CrossSynthesizer::<f32>::new(stereo(), window, hop, lifter).expect("a vocoder"))
+            let (node, _) =
+                CrossSynthesizer::<f32>::new(stereo(), window, hop, lifter).expect("a vocoder");
+            plain(node)
         },
     )]);
 }

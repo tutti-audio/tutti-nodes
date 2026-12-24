@@ -1759,11 +1759,17 @@ grid (N15) and apply from the next analysis frame.
 `the_declared_latency_is_the_window_and_the_medians_lookahead`; `the_separation_passes_the_checks_at_both_widths`.
 
 <a id="n98"></a>**N98.** `CrossSynthesizer` shall give each channel of the carrier the spectral envelope of the same channel of the
-modulator, as the dsp's cross-synthesizer does under the node's `Lifter`, with the window as the declared latency.
+modulator, as the dsp's cross-synthesizer does under the node's `Lifter`, with the latency and the tail the dsp's: the
+window, and a window less one frame. The lifter shall be a setting (`EnvelopeLifter`), read on the grid (N15), that applies
+from the next analysis frame. A cutoff that is not under half the window shall be refused: the node keeps the one it has,
+and counts it once (`Losses::refused`).
 
 *Test* (`tutti-nodes-spectral`): `noise_under_a_sine_takes_its_energy_at_the_sines_frequency`;
 `each_channel_is_the_dsps_over_that_channel_of_carrier_and_modulator`; `a_silent_modulator_gives_silence`;
 `the_declared_latency_of_a_vocoder_is_the_window`; `the_vocoders_ports_are_the_carrier_then_the_modulator_then_the_output`;
-`an_odd_window_and_a_lifter_past_half_the_window_are_refused`; `the_vocoder_passes_the_checks_at_both_widths`.
+`an_odd_window_and_a_lifter_past_half_the_window_are_refused`; `the_vocoder_passes_the_checks_at_both_widths`;
+`a_lifter_written_to_a_running_vocoder_moves_it_as_the_dsps_setter_does`;
+`a_lifter_past_half_the_window_is_refused_and_counted`; `a_lifter_refused_before_the_node_is_prepared_is_counted`;
+`every_cell_of_the_vocoder_wakes_it`.
 
 [R13 and R17 of the graph reference]: https://github.com/tutti-audio/tutti-graph/blob/main/docs/reference/src/requirements/nodes-wires.md

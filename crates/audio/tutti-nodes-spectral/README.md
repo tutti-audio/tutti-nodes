@@ -34,6 +34,6 @@ assert!(declaration.latency().get().get() > 1_024);
 
 `Hpss<F>` (`fft`) separates the harmonic part of a signal from the percussive part by the median filtering of `tutti-dsp-spectral-mask`, on two outputs, from one analysis. It starts at an `HpssConfig`; the mask rule (`MaskKind`, margin and power) and the window of the median along frequency are controls (`HpssControls`), and the window of the median along time is fixed, since it sets latency. The declared latency is the window and the lookahead of the median along time.
 
-`CrossSynthesizer<F>` (`fft`) is a vocoder over the cross-synthesis of `tutti-dsp-spectral-mask`: it gives a carrier the spectral envelope of a modulator, on a second input of the same map, smoothed by a `Lifter` fixed when the node is built. The declared latency is the window.
+`CrossSynthesizer<F>` (`fft`) is a vocoder over the cross-synthesis of `tutti-dsp-spectral-mask`: it gives a carrier the spectral envelope of a modulator, on a second input of the same map, smoothed by a `Lifter`, a control (`CrossSynthesizerControls`): a cutoff that does not fit the window is refused and counted. The declared latency is the window.
 
 The crate adapts algorithms to the node interface and holds no algorithm of its own.
