@@ -37,10 +37,10 @@ impl EffectSettings {
     /// to the Reverb then (section 4.5.1).
     #[must_use]
     pub fn initial() -> Self {
-        Self::of(reverb::Parameters::default(), chorus::Parameters::default())
+        Self::from_parameters(reverb::Parameters::default(), chorus::Parameters::default())
     }
 
-    fn of(reverb: reverb::Parameters, chorus: chorus::Parameters) -> Self {
+    fn from_parameters(reverb: reverb::Parameters, chorus: chorus::Parameters) -> Self {
         Self {
             reverb_time: reverb::time(reverb.time),
             chorus_rate: chorus::mod_rate(chorus.mod_rate),
@@ -59,7 +59,7 @@ pub(crate) fn outputs(
     chorus: chorus::Parameters,
 ) -> [f64; EFFECT_OUTPUTS] {
     let initial = EffectSettings::initial();
-    let now = EffectSettings::of(reverb, chorus);
+    let now = EffectSettings::from_parameters(reverb, chorus);
     let rate = (now.chorus_rate.get() / initial.chorus_rate.get()).log2();
     [
         now.reverb_time.get() - initial.reverb_time.get(),
