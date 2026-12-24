@@ -683,7 +683,8 @@ sum to 1 at every frame, so that a source in both channels keeps its power acros
 frame each sample comes out at and have its wave, at that frame, at the phase of the song position on the transport's grid of its
 length in beats, as N103 states it for an LFO: phase 0 on the frame of each line, the new position's phase after a seek or a loop
 wrap, and a stopped position's while stopped. A channel a spread puts ahead stays that far ahead. It shall have no rate control
-input and no rate cell. Its length shall be read on the grid, and a write to it shall wake a skipped node (N8). Each free node is
+input and no rate cell, and its constructor shall take no rate: the length of a cycle is the only rate of a synced node, and a
+rate that was taken and not read would say otherwise (`SweptDelay::synced` takes a `SyncedSweep`). Its length shall be read on the grid, and a write to it shall wake a skipped node (N8). Each free node is
 unchanged.
 
 *Test* (`tutti-nodes-control`): `a_playing_transports_place_is_the_frames_and_whole_on_a_lines_frame`;
@@ -696,6 +697,7 @@ unchanged.
 `a_free_tremolo_and_a_free_auto_pan_are_the_dsps_to_the_bit`; (`tutti-nodes-delay`):
 `a_synced_swept_delay_reads_at_the_songs_phase_and_at_the_centre_on_each_grid_lines_frame`;
 `a_synced_swept_delay_takes_a_publication_and_a_length_written`;
+`a_synced_sweep_goes_one_cycle_a_division_at_the_tempo`; `the_synced_chorus_and_flanger_sweeps_are_the_free_ones_without_their_rate`;
 `a_synced_phaser_is_the_dsps_with_each_channel_at_the_songs_place`; `a_synced_swept_delay_and_phaser_pass_the_checks`;
 `a_synced_swept_delay_and_phaser_are_skipped_at_rest_and_give_the_same_bits`.
 

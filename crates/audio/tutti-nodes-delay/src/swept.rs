@@ -44,6 +44,34 @@ pub struct SweptDelayControls {
     pub feedback: Param<Feedback>,
 }
 
+/// The numbers a [`synced`](SweptDelay::synced) swept delay starts at: a [`Sweep`] without its
+/// rate, which a synced node does not have. The length of its cycle, in beats, is its rate.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SyncedSweep {
+    /// The delay the sweep is centred on.
+    pub centre: Seconds,
+    /// How far the delay moves either side of the centre.
+    pub depth: Seconds,
+    /// How much of the delayed signal recirculates into the line.
+    pub feedback: Feedback,
+}
+
+impl SyncedSweep {
+    /// The centre, the depth and the feedback of the dsp's `Sweep::CHORUS`.
+    pub const CHORUS: Self = Self {
+        centre: Sweep::CHORUS.centre,
+        depth: Sweep::CHORUS.depth,
+        feedback: Sweep::CHORUS.feedback,
+    };
+
+    /// The centre, the depth and the feedback of the dsp's `Sweep::FLANGER`.
+    pub const FLANGER: Self = Self {
+        centre: Sweep::FLANGER.centre,
+        depth: Sweep::FLANGER.depth,
+        feedback: Sweep::FLANGER.feedback,
+    };
+}
+
 /// The cells an app writes to move a [`SweptDelay`] made [`synced`](SweptDelay::synced); clones
 /// share the cells.
 #[derive(Clone, Debug)]
@@ -197,17 +225,19 @@ impl<F: Float> SweptDelay<F> {
     }
 
     /// A swept delay as [`new`](Self::new) builds one, whose oscillator is locked to the song
-    /// position of `transport`, a cycle every `division` beats, and the cells that move it. The
-    /// rate of `sweep` is not read.
+    /// position of `transport`, a cycle every `division` beats, and the cells that move it.
+    ///
+    /// Where a free node takes a rate in hertz, a synced node takes the length of a cycle, and
+    /// that is its only rate: at a tempo of `bpm` the sweep goes `bpm / (60 * division)` cycles a
+    /// second.
     ///
     /// ```
     /// use tutti_buffers::ChannelMap;
     /// use tutti_dsp_delay_line::DelayTime;
-    /// use tutti_dsp_time_varying_delay::Sweep;
     /// use tutti_graph_node::testing::prepare_alone;
     /// use tutti_graph_node::RenderConfig;
     /// use tutti_nodes_delay::tutti_timeline::Transport;
-    /// use tutti_nodes_delay::{Publisher, SweptDelay};
+    /// use tutti_nodes_delay::{Publisher, SweptDelay, SyncedSweep};
     /// use tutti_tempo::TempoMap;
     /// use tutti_units::{BeatDuration, Bpm, Phase, SampleRate, Samples, Seconds};
     ///
@@ -220,7 +250,7 @@ impl<F: Float> SweptDelay<F> {
     /// let (mut chorus, controls) = SweptDelay::<f32>::synced(
     ///     ChannelMap::STEREO,
     ///     DelayTime::new(Seconds::new(0.05)).unwrap(),
-    ///     Sweep::CHORUS,
+    ///     SyncedSweep::CHORUS,
     ///     Phase::new(0.25).unwrap(),
     ///     &transport,
     ///     BeatDuration::new(2.0),
@@ -234,7 +264,7 @@ impl<F: Float> SweptDelay<F> {
     pub fn synced(
         map: ChannelMap,
         longest: DelayTime,
-        sweep: Sweep,
+        sweep: SyncedSweep,
         spread: Phase,
         transport: &Publisher<Transport>,
         division: BeatDuration,

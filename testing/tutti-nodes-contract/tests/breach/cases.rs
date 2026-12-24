@@ -11,7 +11,7 @@ use tutti_dsp_nonlinear::{Curve, Waveshape};
 use tutti_dsp_recursive_design::{CutAlignment, CutDesign, FilterType, Order};
 use tutti_dsp_reverb::{MaxDecay, Tap, VelvetDensity, VelvetLength};
 use tutti_dsp_spatial::{DistanceDesign, SpeakerLayout};
-use tutti_dsp_time_varying_delay::{Sweep, SweepRange};
+use tutti_dsp_time_varying_delay::SweepRange;
 use tutti_midi_nodes_cv::{ControllersToCv, NoteToCv, PolyToCv, Signal as CvSignal};
 use tutti_midi_nodes_synth::{Instrument, MelodicPatch, SynthVoice};
 use tutti_nodes_contract::midi::{
@@ -21,7 +21,7 @@ use tutti_nodes_contract::song::{self, Song};
 use tutti_nodes_convolution::{
     Convolver, ImpulseResponse, MatrixConvolver, MatrixImpulseResponse, Partitioning, Swap,
 };
-use tutti_nodes_delay::{FeedbackDelay, Phaser, Publisher, SweptDelay, Vibrato};
+use tutti_nodes_delay::{FeedbackDelay, Phaser, Publisher, SweptDelay, SyncedSweep, Vibrato};
 use tutti_nodes_distortion::{
     BitCrusher, DiodeClipper, Hysteresis, OversamplingFactor, Quantizer, TubeStage, Waveshaper,
 };
@@ -150,7 +150,7 @@ fn delays() {
             let spread = Phase::new(0.25).expect("a phase");
             let song = Publisher::new(Song::Lines.transport());
             let beat = BeatDuration::new(0.125);
-            let sweep = Sweep::CHORUS;
+            let sweep = SyncedSweep::CHORUS;
             plain(SweptDelay::<f32>::synced(stereo(), longest, sweep, spread, &song, beat).0)
         }),
         one("flanger", || plain(SweptDelay::<f32>::flanger(stereo()).0)),

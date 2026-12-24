@@ -18,7 +18,7 @@ use tutti_nodes_contract::{
     writes_every_output_sample,
 };
 use tutti_nodes_delay::tutti_timeline::Transport;
-use tutti_nodes_delay::{Phaser, Publisher, SweptDelay};
+use tutti_nodes_delay::{Phaser, Publisher, SweptDelay, SyncedSweep};
 use tutti_units::{BeatDuration, Feedback, Frame, Hz, Phase, SampleRate, Samples, Seconds};
 
 /// The frames of a block of the renders here, off the control grid.
@@ -37,11 +37,10 @@ const PHASER: Shape = Shape {
 };
 
 /// A line of 20 frames swept by 8, with no feedback.
-fn sweep() -> Sweep {
-    Sweep {
+fn sweep() -> SyncedSweep {
+    SyncedSweep {
         centre: seconds(20.0),
         depth: seconds(8.0),
-        rate: Hz::new(7.0),
         feedback: Feedback::new(0.0).unwrap(),
     }
 }
@@ -197,6 +196,63 @@ fn a_synced_phaser_is_the_dsps_with_each_channel_at_the_songs_place() {
                 );
             }
         }
+    }
+}
+
+/// The rate of a synced node is its length at the tempo: `bpm / (60 * division)` hertz, here 4 Hz
+/// (half a beat at 120 BPM) and 8 Hz (a quarter of one).
+#[test]
+fn a_synced_sweep_goes_one_cycle_a_division_at_the_tempo() {
+    for (division, rate) in [(0.5, 4.0), (0.25, 8.0)] {
+        let session = Publisher::new(Song::Meter.transport());
+        let (node, _) = swept::<f64>(&session, ChannelMap::MONO, 0.0, division);
+        let got = delays(node, 24_000, |_| {});
+        for (n, &delay) in got.iter().enumerate().skip(64) {
+            let want = 20.0 + 8.0 * (TAU * rate * n as f64 / 48_000.0).sin();
+            assert_near(delay, want, 1e-6, &format!("{division} beats at frame {n}"));
+        }
+
+        // The phaser of that length is the free phaser at that rate.
+        let session = Publisher::new(Song::Meter.transport());
+        let steps = script(48, BLOCK, Source::Noise(0.5), Source::Silence);
+        let synced = phaser::<f64>(&session, ChannelMap::MONO, division).0;
+        let got = played(Instance::new(synced), PHASER, &steps);
+        let (free, controls) = Phaser::<f64>::new(
+            ChannelMap::MONO,
+            NonZeroUsize::new(4).unwrap(),
+            SweepRange::DEFAULT,
+        );
+        controls.rate.store(Hz::new(rate));
+        let free_shape = Shape {
+            signals: 1,
+            controls: 3,
+        };
+        let want = played(Instance::new(free), free_shape, &steps);
+        let got = channel(&got, BLOCK, 1, 0);
+        for (n, (&y, &want)) in got.iter().zip(&channel(&want, BLOCK, 1, 0)).enumerate() {
+            assert_near(
+                y,
+                want,
+                1e-6,
+                &format!("{division} beats: phaser at frame {n}"),
+            );
+        }
+    }
+}
+
+/// The chorus and the flanger synced start at the numbers of the free ones.
+#[test]
+fn the_synced_chorus_and_flanger_sweeps_are_the_free_ones_without_their_rate() {
+    for (synced, free) in [
+        (SyncedSweep::CHORUS, Sweep::CHORUS),
+        (SyncedSweep::FLANGER, Sweep::FLANGER),
+    ] {
+        let want = SyncedSweep {
+            centre: free.centre,
+            depth: free.depth,
+            feedback: free.feedback,
+        };
+        assert_eq!(synced, want);
     }
 }
 
