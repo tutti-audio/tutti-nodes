@@ -8,7 +8,7 @@
 use alloc::vec::Vec;
 
 use tutti_midi1::MidiChannel;
-use tutti_midi1::channel_voice::NoteNumber;
+use tutti_midi1::channel_voice::{self, NoteNumber};
 use tutti_ump::midi2::{ChannelVoice, Velocity};
 use tutti_units::{Amplitude, Semitones};
 use tutti_universal_sysex::Addressed;
@@ -190,6 +190,23 @@ impl<V: NoteVoice, L: Layout> VoiceTable<V, L> {
             .allocator
             .receive(channel, message, patch, |id| level(active, id));
         execute(&mut self.active, &mut self.free, commands, context);
+    }
+
+    /// Reads a MIDI 1.0 Channel Voice message as the MIDI 2.0 one [`receive`](Self::receive)
+    /// takes ([`VoiceAllocator::translate`]).
+    pub fn translate(
+        &mut self,
+        channel: MidiChannel,
+        message: channel_voice::Message,
+    ) -> Option<ChannelVoice> {
+        self.allocator.translate(channel, message)
+    }
+
+    /// Silences every voice at once and returns the allocator to its power-up condition
+    /// ([`VoiceAllocator::reset`]), as a System Reset asks.
+    pub fn reset(&mut self) {
+        self.clear();
+        self.allocator.reset();
     }
 
     /// Hands a Universal System Exclusive message to the allocator and carries

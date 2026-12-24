@@ -42,6 +42,8 @@
 //! - [`VoiceAllocator::on_timeout`]: Active Sensing, over the caller's [`Instant`]s.
 //! - [`VoiceTable`]: the voices an instrument sounds ([`NoteVoice`]), in the slots
 //!   the allocator decides, with its commands carried out in order.
+//! - [`InputReader`] and [`FrameClock`]: the edge of an event input, which tells an instrument
+//!   which packets are its Group's and what each is, and the time of a frame for Active Sensing.
 //! - [`Holds`]: the note gate (key, sustain, sostenuto) of
 //!   [`VoiceAllocator::holds`].
 //! - [`Phase`]: what keeps a voice open.
@@ -56,11 +58,13 @@
 
 extern crate alloc;
 
+mod edge;
 mod note_id;
 mod phase;
 mod table;
 mod voicing;
 
+pub use edge::{FrameClock, Input, InputReader};
 pub use note_id::NoteId;
 pub use phase::Phase;
 pub use table::{NoteStart, NoteVoice, VoiceTable};

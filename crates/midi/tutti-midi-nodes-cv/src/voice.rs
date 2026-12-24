@@ -7,15 +7,14 @@ use tutti_graph_node::{EventInput, Io};
 use tutti_ump::controller_state::ControllerState;
 use tutti_ump::midi1::MidiChannel;
 use tutti_ump::midi1::channel_voice::NoteNumber;
-use tutti_ump::midi1::system::{self, RealTime};
 use tutti_ump::midi2::{ChannelVoice, Velocity};
-use tutti_ump::{Group, Message, Ump};
+use tutti_ump::{Group, Ump};
 use tutti_units::{Amplitude, SampleRate, Samples, Semitones};
-use tutti_universal_sysex::universal::{self, Reader, Received};
+use tutti_universal_sysex::universal;
 use tutti_universal_sysex::{Addressed, Universal};
 use tutti_voice_allocation::{
-    DeviceId, Glide, Instant, Layout, Mode, NoteControl, Patch, Strike, VoiceAllocator,
-    VoiceCommand, VoiceConfig, VoiceId, VoiceSpec,
+    DeviceId, FrameClock, Glide, Input, InputReader, Layout, Mode, NoteControl, Patch, Strike,
+    VoiceAllocator, VoiceCommand, VoiceConfig, VoiceId, VoiceSpec,
 };
 
 /// Every note is one voice.
@@ -38,6 +37,12 @@ pub(crate) struct Filter {
     pub(crate) channel: Option<MidiChannel>,
     /// The device ID whose Universal System Exclusive messages are read, besides All Call.
     pub(crate) device: DeviceId,
+}
+
+impl Filter {
+    fn reads(self, channel: MidiChannel) -> bool {
+        self.channel.is_none_or(|own| own == channel)
+    }
 }
 
 impl Default for Filter {
@@ -128,35 +133,12 @@ pub(crate) struct Struck {
     pub(crate) attack: bool,
 }
 
-/// Output frames as the instants the Active Sensing rule is told: frame 0 at the origin.
-#[derive(Clone, Copy, Debug)]
-struct Clock {
-    sample_rate: f64,
-}
-
-impl Clock {
-    /// The instant of output frame `frame`, to the whole microsecond before it.
-    fn instant(self, frame: u64) -> Instant {
-        Instant::from_micros((frame as f64 * 1e6 / self.sample_rate) as u64)
-    }
-
-    /// The first output frame whose instant is `at` or later.
-    fn frame(self, at: Instant) -> u64 {
-        let mut frame = (at.as_micros() as f64 * self.sample_rate / 1e6).ceil() as u64;
-        // The product above may round to the frame before.
-        while self.instant(frame) < at {
-            frame += 1;
-        }
-        frame
-    }
-}
-
 #[derive(Debug)]
 pub(crate) struct Voice {
     filter: Filter,
     allocator: VoiceAllocator,
-    reader: Reader,
-    clock: Clock,
+    input: InputReader,
+    clock: FrameClock,
     current: Option<Current>,
 }
 
@@ -170,10 +152,8 @@ impl Voice {
         Self {
             filter,
             allocator: VoiceAllocator::new(rules),
-            reader: Reader::new(filter.group, filter.device),
-            clock: Clock {
-                sample_rate: sample_rate.get(),
-            },
+            input: InputReader::new(filter.group, filter.device),
+            clock: FrameClock::new(sample_rate),
             current: None,
         }
     }
@@ -207,10 +187,6 @@ impl Voice {
         self.allocator.channel(channel)
     }
 
-    fn reads(&self, channel: MidiChannel) -> bool {
-        self.filter.channel.is_none_or(|own| own == channel)
-    }
-
     /// The output frame at which the input has been silent too long, if Active Sensing has
     /// arrived.
     pub(crate) fn deadline_frame(&self) -> Option<u64> {
@@ -232,50 +208,37 @@ impl Voice {
         frame: u64,
         mut expression: impl FnMut(Expression),
     ) -> Option<Heard> {
-        if ump.group() != Some(self.filter.group) {
-            return None;
-        }
-        let decoded = ump.decode();
+        let input = self.input.read(ump)?;
         let now = self.clock.instant(frame);
         // Every message of the Group is one the Active Sensing rule hears, whatever its channel.
-        if let Ok(Message::System(_, system::Message::RealTime(RealTime::ActiveSensing))) = decoded
-        {
+        if input == Input::ActiveSensing {
             let commands = self.allocator.receive_active_sensing(now);
             follow(&mut self.current, commands, expression);
             return None;
         }
         let commands = self.allocator.receive_other(now);
         follow(&mut self.current, commands, &mut expression);
-        // The reader takes every packet: a message that is no part of a System Exclusive
-        // message ends an open one (M2-104 section 7.7.1).
-        if let Some(received) = self.reader.push(ump) {
-            return match received {
-                Received::Message(addressed) => Some(self.universal(addressed, expression)),
-                // A Machine Control command in error: neither node is a transport.
-                Received::CommandErrors { .. } => None,
-            };
-        }
-        let (address, message) = match decoded {
-            Ok(Message::System(_, system::Message::RealTime(RealTime::Reset))) => {
+        let (channel, message) = match input {
+            Input::Universal(&addressed) => {
+                return Some(self.universal(addressed, expression));
+            }
+            Input::SystemReset => {
                 self.allocator.reset();
-                self.reader.reset();
                 self.current = None;
                 expression(Expression::Clear);
                 return Some(Heard::PowerUp);
             }
-            Ok(Message::Midi1ChannelVoice(address, message)) if self.reads(address.channel) => {
+            Input::Midi1(channel, message) if self.filter.reads(channel) => {
                 // The MIDI 1.0 message as its MIDI 2.0 one, `None` for part of a sequence that
                 // is not complete: the allocator keeps the parameter each channel selected.
-                (address, self.allocator.translate(address.channel, message)?)
+                (channel, self.allocator.translate(channel, message)?)
             }
-            Ok(Message::Midi2ChannelVoice(address, message)) if self.reads(address.channel) => {
-                (address, message)
-            }
+            Input::Midi2(channel, message) if self.filter.reads(channel) => (channel, message),
             _ => return None,
         };
-        let struck = self.receive(address.channel, message, expression);
+        let struck = self.receive(channel, message, expression);
         Some(Heard::Message {
-            channel: address.channel,
+            channel,
             message,
             struck,
         })
