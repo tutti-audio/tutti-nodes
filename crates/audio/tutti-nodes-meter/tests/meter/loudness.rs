@@ -4,10 +4,8 @@
 use crate::support::{Played, frames, sine, sine_in};
 use tutti_buffers::{ChannelMap, SoundSystem};
 use tutti_nodes_meter::{LoudnessMeter, LoudnessReadings};
-use tutti_units::Seconds;
 
 const BLOCK: usize = 480;
-const HOUR: Seconds = Seconds::new(3_600.0);
 
 fn lufs(reading: tutti_nodes_meter::Reading<tutti_units::Db>) -> f64 {
     reading.value().expect("a reading").get()
@@ -25,7 +23,7 @@ fn read(readings: &LoudnessReadings) -> [f64; 3] {
 /// centre, or right channel input, the indicated loudness will equal -3.01 LKFS."
 #[test]
 fn a_full_scale_997_hz_sine_in_one_channel_reads_minus_3_01_lkfs() {
-    let (mut node, _, readings) = LoudnessMeter::<f64>::new(ChannelMap::MONO, HOUR).unwrap();
+    let (mut node, _, readings) = LoudnessMeter::<f64>::new(ChannelMap::MONO).unwrap();
     let mut played = Played::new(&mut node);
     played.play(frames(5.0), BLOCK, &sine(997.0, 0.0), &[], |_| {});
     for got in read(&readings) {
@@ -39,7 +37,7 @@ fn a_full_scale_997_hz_sine_in_one_channel_reads_minus_3_01_lkfs() {
 /// gain of 0.691 dB at 997 Hz.)
 #[test]
 fn a_stereo_sine_at_minus_23_dbfs_reads_minus_23_lufs() {
-    let (mut node, _, readings) = LoudnessMeter::<f64>::new(ChannelMap::STEREO, HOUR).unwrap();
+    let (mut node, _, readings) = LoudnessMeter::<f64>::new(ChannelMap::STEREO).unwrap();
     let mut played = Played::new(&mut node);
     played.play(frames(20.0), BLOCK, &sine(997.0, -23.0), &[], |_| {});
     for got in read(&readings) {
@@ -52,7 +50,7 @@ fn a_stereo_sine_at_minus_23_dbfs_reads_minus_23_lufs() {
 /// LUFS, while the momentary loudness has followed it down to -53.0.
 #[test]
 fn a_part_30_db_under_the_rest_is_gated_out_of_the_integrated_loudness() {
-    let (mut node, _, readings) = LoudnessMeter::<f64>::new(ChannelMap::STEREO, HOUR).unwrap();
+    let (mut node, _, readings) = LoudnessMeter::<f64>::new(ChannelMap::STEREO).unwrap();
     let mut played = Played::new(&mut node);
     played.play(frames(30.0), BLOCK, &sine(997.0, -23.0), &[], |_| {});
     played.play(frames(10.0), BLOCK, &sine(997.0, -53.0), &[], |_| {});
@@ -66,7 +64,7 @@ fn a_part_30_db_under_the_rest_is_gated_out_of_the_integrated_loudness() {
 /// a loudness range of 10 LU within the standard's 1 LU.
 #[test]
 fn two_tones_10_lu_apart_have_a_range_of_10_lu() {
-    let (mut node, _, readings) = LoudnessMeter::<f64>::new(ChannelMap::STEREO, HOUR).unwrap();
+    let (mut node, _, readings) = LoudnessMeter::<f64>::new(ChannelMap::STEREO).unwrap();
     let mut played = Played::new(&mut node);
     played.play(frames(20.0), BLOCK, &sine(997.0, -20.0), &[], |_| {});
     played.play(frames(20.0), BLOCK, &sine(997.0, -30.0), &[], |_| {});
@@ -79,7 +77,7 @@ fn two_tones_10_lu_apart_have_a_range_of_10_lu() {
 /// absolute gate.
 #[test]
 fn the_windows_report_when_they_are_full() {
-    let (mut node, _, readings) = LoudnessMeter::<f64>::new(ChannelMap::MONO, HOUR).unwrap();
+    let (mut node, _, readings) = LoudnessMeter::<f64>::new(ChannelMap::MONO).unwrap();
     let mut played = Played::new(&mut node);
     assert_eq!(readings.momentary.get().value(), None);
     played.play(frames(0.3), BLOCK, &sine(997.0, -20.0), &[], |_| {});
@@ -95,7 +93,7 @@ fn the_windows_report_when_they_are_full() {
 /// frames, at the first block that ends in a new second; the momentary loudness every block.
 #[test]
 fn the_slow_readings_are_refreshed_once_per_second() {
-    let (mut node, _, readings) = LoudnessMeter::<f64>::new(ChannelMap::MONO, HOUR).unwrap();
+    let (mut node, _, readings) = LoudnessMeter::<f64>::new(ChannelMap::MONO).unwrap();
     let mut played = Played::new(&mut node);
     played.play(frames(1.5), BLOCK, &sine(997.0, -20.0), &[], |_| {});
     assert_eq!(readings.momentary.get().frame().get(), 72_000);
@@ -103,17 +101,6 @@ fn the_slow_readings_are_refreshed_once_per_second() {
     assert_eq!(readings.range.get().frame().get(), 48_000);
     played.play(frames(0.5), BLOCK, &sine(997.0, -20.0), &[], |_| {});
     assert_eq!(readings.integrated.get().frame().get(), 96_000);
-}
-
-/// A history of 1 s keeps 10 gating blocks of 100 ms; 3 s of signal completes 27 (the first at
-/// 400 ms), so 17 are counted as dropped.
-#[test]
-fn the_blocks_past_the_history_are_counted() {
-    let (mut node, _, readings) =
-        LoudnessMeter::<f64>::new(ChannelMap::MONO, Seconds::new(1.0)).unwrap();
-    let mut played = Played::new(&mut node);
-    played.play(frames(3.0), BLOCK, &sine(997.0, -20.0), &[], |_| {});
-    assert_eq!(readings.dropped_blocks.get(), 17);
 }
 
 /// Table 4 of BS.1770-5: a surround channel weighs 1.41, the LFE nothing, and the map of a 5.1
@@ -124,7 +111,7 @@ fn the_channels_of_a_5_1_map_weigh_as_the_table_says() {
     // FL FR FC LFE SL SR
     let map = ChannelMap::from(SoundSystem::Surround51);
     let loudness = |which: &'static [usize]| {
-        let (mut node, _, readings) = LoudnessMeter::<f64>::new(map, HOUR).unwrap();
+        let (mut node, _, readings) = LoudnessMeter::<f64>::new(map).unwrap();
         let mut played = Played::new(&mut node);
         played.play(frames(1.0), BLOCK, &sine_in(which, 997.0, 0.0), &[], |_| {});
         readings.momentary.get().value().unwrap().get()
@@ -138,14 +125,14 @@ fn the_channels_of_a_5_1_map_weigh_as_the_table_says() {
 #[test]
 fn a_discrete_map_is_refused() {
     let map = ChannelMap::Discrete(tutti_buffers::ChannelCount::STEREO);
-    assert!(LoudnessMeter::<f64>::new(map, HOUR).is_err());
+    assert!(LoudnessMeter::<f64>::new(map).is_err());
 }
 
 /// A reset clears the windows and the integrated store: the block after it reads nothing yet, and
 /// the integrated loudness is read again from nothing.
 #[test]
 fn a_reset_starts_the_measurement_again() {
-    let (mut node, controls, readings) = LoudnessMeter::<f64>::new(ChannelMap::MONO, HOUR).unwrap();
+    let (mut node, controls, readings) = LoudnessMeter::<f64>::new(ChannelMap::MONO).unwrap();
     let mut played = Played::new(&mut node);
     played.play(frames(5.0), BLOCK, &sine(997.0, -20.0), &[], |_| {});
     assert!(readings.integrated.get().value().is_some());

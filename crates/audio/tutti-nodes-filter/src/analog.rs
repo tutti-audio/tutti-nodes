@@ -65,8 +65,8 @@ impl<F: Float, C: Circuit<F>> Aim<F, 3> for Voiced<C> {
     type Design = C::Design;
     type Engine = Filter<C::Design>;
 
-    fn engine(&self, initial: C::Design, width: ChannelCount) -> Filter<C::Design> {
-        section_engine(initial, width)
+    fn engine(&self, initial: &C::Design, width: ChannelCount) -> Filter<C::Design> {
+        section_engine(*initial, width)
     }
 
     fn is_silent(&self, inputs: &AudioInputs<'_, '_, F>) -> bool {

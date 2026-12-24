@@ -129,8 +129,8 @@ impl<F: Float> Aim<F, 1> for BlockerAim {
     type Design = FirstOrder<F>;
     type Engine = Filter<FirstOrder<F>>;
 
-    fn engine(&self, initial: FirstOrder<F>, width: ChannelCount) -> Self::Engine {
-        section_engine(initial, width)
+    fn engine(&self, initial: &FirstOrder<F>, width: ChannelCount) -> Self::Engine {
+        section_engine(*initial, width)
     }
 
     fn is_silent(&self, inputs: &AudioInputs<'_, '_, F>) -> bool {

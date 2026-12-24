@@ -4,7 +4,7 @@
 use crate::design::GRID;
 use core::ops::Range;
 use tutti_buffers::{Block, BlockMismatch, ChannelCount, Float};
-use tutti_dsp_section::{Filter, Section};
+use tutti_dsp_section::{Filter, Section, Series, SeriesFilter};
 use tutti_graph_node::{AudioInput, AudioInputs, AudioOutput, Io, Processor};
 use tutti_nodes_control::{DesignedValues, Grid, run_range};
 use tutti_nodes_idle::Idle;
@@ -16,8 +16,8 @@ pub(crate) trait Engine<F: Float>: Send {
     /// What the controls design.
     type Design;
 
-    /// Moves to `design` over [`GRID`] frames, keeping the state.
-    fn retarget(&mut self, design: Self::Design);
+    /// Moves to `design` over [`GRID`] frames, keeping the state. Allocates nothing.
+    fn retarget(&mut self, design: &Self::Design);
 
     /// Arrives at the design being moved to at once.
     fn jump_to_target(&mut self);
@@ -29,8 +29,8 @@ pub(crate) trait Engine<F: Float>: Send {
     fn tail(&self) -> Tail;
 
     /// Whether every state the next frame reads is exactly 0, so silent input gives exactly 0 out
-    /// for ever. An engine with no such check (a `Filter` of a section) is never at rest and reports
-    /// by its tail alone.
+    /// for ever. The engines of a `Filter` and a `SeriesFilter` answer `false` and report by their
+    /// tail alone.
     fn is_at_rest(&self) -> bool {
         false
     }
@@ -58,8 +58,8 @@ pub(crate) trait Engine<F: Float>: Send {
 impl<F: Float, S: Section<Sample = F, State: Send> + Send> Engine<F> for Filter<S> {
     type Design = S;
 
-    fn retarget(&mut self, design: S) {
-        Filter::retarget(self, design);
+    fn retarget(&mut self, design: &S) {
+        Filter::retarget(self, *design);
     }
 
     fn jump_to_target(&mut self) {
@@ -92,6 +92,54 @@ impl<F: Float, S: Section<Sample = F, State: Send> + Send> Engine<F> for Filter<
     }
 }
 
+/// A dsp `SeriesFilter` of a series of sections is an engine.
+impl<F: Float, S: Section<Sample = F, State: Send> + Send> Engine<F> for SeriesFilter<S> {
+    type Design = Series<S>;
+
+    fn retarget(&mut self, design: &Series<S>) {
+        // A node's designs have the room its engine was built with, so none is refused.
+        let made = SeriesFilter::retarget(self, design);
+        debug_assert!(made.is_ok(), "a design has the engine's room");
+    }
+
+    fn jump_to_target(&mut self) {
+        SeriesFilter::jump_to_target(self);
+    }
+
+    fn reset(&mut self) {
+        SeriesFilter::reset(self);
+    }
+
+    fn tail(&self) -> Tail {
+        SeriesFilter::tail(self, Idle::FLOOR)
+    }
+
+    fn latency(&self) -> Latency {
+        SeriesFilter::latency(self)
+    }
+
+    fn advance(&mut self, frames: Samples) {
+        SeriesFilter::advance(self, frames);
+    }
+
+    fn process(
+        &mut self,
+        _inputs: &AudioInputs<'_, '_, F>,
+        _frames: Range<usize>,
+        block: &mut Block<'_, F>,
+    ) -> Result<(), BlockMismatch> {
+        SeriesFilter::process(self, block)
+    }
+}
+
+/// The filter of `width` channels that starts at the series `initial`, with its room.
+pub(crate) fn series_engine<S: Section>(
+    initial: &Series<S>,
+    width: ChannelCount,
+) -> SeriesFilter<S> {
+    SeriesFilter::new(width, initial, Samples::new(GRID))
+}
+
 /// The filter of `width` channels that starts at `initial`.
 pub(crate) fn section_engine<S: Section>(initial: S, width: ChannelCount) -> Filter<S> {
     Filter::new(width, initial, Samples::new(GRID))
@@ -106,7 +154,7 @@ pub(crate) trait Aim<F: Float, const N: usize>: Send + 'static {
     type Engine: Engine<F, Design = Self::Design>;
 
     /// The engine over `width` channels, at the design of the controls' values `initial`.
-    fn engine(&self, initial: Self::Design, width: ChannelCount) -> Self::Engine;
+    fn engine(&self, initial: &Self::Design, width: ChannelCount) -> Self::Engine;
 
     /// Whether every control input is silent in this block.
     fn is_silent(&self, inputs: &AudioInputs<'_, '_, F>) -> bool;
@@ -121,6 +169,12 @@ pub(crate) trait Aim<F: Float, const N: usize>: Send + 'static {
 
     /// The design for `values`, which the dsp's clamped forms move into the ranges it takes.
     fn design(&self, values: [f64; N], rate: SampleRate) -> Self::Design;
+
+    /// Writes [`design`](Self::design) of `values` over `into`, on the audio thread. An aim whose
+    /// design owns memory writes into it here and allocates nothing.
+    fn redesign(&self, values: [f64; N], rate: SampleRate, into: &mut Self::Design) {
+        *into = self.design(values, rate);
+    }
 }
 
 /// The processor of a node that is one signal input, its control inputs and one signal output
@@ -129,6 +183,8 @@ pub(crate) struct Runner<F: Float, A: Aim<F, N>, const N: usize> {
     aim: A,
     rate: SampleRate,
     engine: A::Engine,
+    /// The design the engine was last aimed at, written over at each new aim.
+    design: A::Design,
     designed: DesignedValues<N>,
     idle: Idle,
     signal: AudioInput,
@@ -145,8 +201,10 @@ impl<F: Float, A: Aim<F, N>, const N: usize> Runner<F, A, N> {
         out: AudioOutput,
     ) -> Self {
         let values = aim.values();
+        let design = aim.design(values, rate);
         Self {
-            engine: aim.engine(aim.design(values, rate), width),
+            engine: aim.engine(&design, width),
+            design,
             designed: DesignedValues::new(values),
             idle: Idle::new(Tail::Unknown),
             aim,
@@ -171,7 +229,8 @@ impl<F: Float, A: Aim<F, N>, const N: usize> Processor<F> for Runner<F, A, N> {
         if adding {
             // The cells alone: a control input is read from the next point of the grid on.
             let cells = self.aim.values();
-            self.engine.retarget(self.aim.design(cells, self.rate));
+            self.aim.redesign(cells, self.rate, &mut self.design);
+            self.engine.retarget(&self.design);
             self.engine.jump_to_target();
             self.designed = DesignedValues::new(cells);
         }
@@ -188,7 +247,8 @@ impl<F: Float, A: Aim<F, N>, const N: usize> Processor<F> for Runner<F, A, N> {
                 if cell.on_grid {
                     let values = self.aim.values_at(&inputs, start);
                     if self.designed.update(values) {
-                        self.engine.retarget(self.aim.design(values, self.rate));
+                        self.aim.redesign(values, self.rate, &mut self.design);
+                        self.engine.retarget(&self.design);
                     }
                 }
                 let range = cell.range;

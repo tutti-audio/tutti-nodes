@@ -1,12 +1,12 @@
 //! The tilt equalizer node.
 
-use crate::design::{cutoff_range, series};
-use crate::runner::{Aim, Runner, section_engine};
+use crate::design::{cutoff_range, series, write_series};
+use crate::runner::{Aim, Runner, series_engine};
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_recursive_design::Tilt as Design;
-use tutti_dsp_section::{Filter, MAX_GAIN, Series, SvfCoefficients};
+use tutti_dsp_section::{MAX_GAIN, Series, SeriesFilter, SvfCoefficients};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
 use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
@@ -134,11 +134,11 @@ struct TiltAim {
 }
 
 impl<F: Float> Aim<F, 2> for TiltAim {
-    type Design = Series<SvfCoefficients<F>, 1>;
-    type Engine = Filter<Series<SvfCoefficients<F>, 1>>;
+    type Design = Series<SvfCoefficients<F>>;
+    type Engine = SeriesFilter<SvfCoefficients<F>>;
 
-    fn engine(&self, initial: Self::Design, width: ChannelCount) -> Self::Engine {
-        section_engine(initial, width)
+    fn engine(&self, initial: &Self::Design, width: ChannelCount) -> Self::Engine {
+        series_engine(initial, width)
     }
 
     fn is_silent(&self, inputs: &AudioInputs<'_, '_, F>) -> bool {
@@ -157,6 +157,16 @@ impl<F: Float> Aim<F, 2> for TiltAim {
     }
 
     fn design(&self, values: [f64; 2], rate: SampleRate) -> Self::Design {
-        series(&Design::new(Db::new(values[1])).design_clamped(Hz::new(values[0]), rate))
+        series(
+            &Design::new(Db::new(values[1])).design_clamped(Hz::new(values[0]), rate),
+            1,
+        )
+    }
+
+    fn redesign(&self, values: [f64; 2], rate: SampleRate, into: &mut Self::Design) {
+        write_series(
+            &Design::new(Db::new(values[1])).design_clamped(Hz::new(values[0]), rate),
+            into,
+        );
     }
 }

@@ -37,8 +37,6 @@ tutti-dsp-dynamics.workspace = true
 tutti-dsp-section.workspace = true
 # `stereo_reading`: the correlation, balance, mid and side of a stretch of two channels.
 tutti-dsp-analysis.workspace = true
-# `Gauge` and `GaugeWriter`: where the count of dropped blocks leaves the audio thread.
-tutti-rt-metrics.workspace = true
 # `SeqLockWriter` and `SeqLockReader`: where a reading and its frame leave the audio thread whole.
 tutti-rt-seqlock.workspace = true
 # `slot`: the pair that hands the writers of a meter to its processor and back.

@@ -11,7 +11,6 @@ use tutti_nodes_contract::{
     sound_between_silences, writes_every_output_sample,
 };
 use tutti_nodes_meter::{Level, LevelMeter, LoudnessMeter, StereoMeter, TruePeakMeter};
-use tutti_units::Seconds;
 
 const SIGNAL: Shape = Shape {
     signals: 1,
@@ -49,15 +48,7 @@ fn the_level_meters_pass_the_checks() {
 
 #[test]
 fn the_loudness_meter_passes_the_checks() {
-    let make = |map: ChannelMap| {
-        move || {
-            Instance::new(
-                LoudnessMeter::<f32>::new(map, Seconds::new(60.0))
-                    .unwrap()
-                    .0,
-            )
-        }
-    };
+    let make = |map: ChannelMap| move || Instance::new(LoudnessMeter::<f32>::new(map).unwrap().0);
     every_check::<f32>(make(ChannelMap::MONO), SIGNAL);
     every_check::<f32>(make(ChannelMap::STEREO), SIGNAL);
 }

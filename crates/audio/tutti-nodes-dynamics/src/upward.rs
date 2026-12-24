@@ -6,7 +6,7 @@ use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_dynamics::{
     Dynamics, DynamicsControls, DynamicsSignals, GAIN_RAMP, GainCurve, MAX_MAKEUP, MAX_RANGE,
-    MAX_THRESHOLD, UpwardCompressorCurve, UpwardExpanderCurve, clamped_ballistics,
+    MAX_THRESHOLD, UpwardCompressorCurve, UpwardExpanderCurve,
 };
 use tutti_dsp_interpolation::Offset;
 use tutti_graph_node::{
@@ -15,7 +15,7 @@ use tutti_graph_node::{
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
-use tutti_units::{CompressionRatio, Db, Seconds, Tail};
+use tutti_units::{Ballistics, CompressionRatio, Db, Seconds, Tail};
 
 /// The frames between two reads of the cells and the control inputs of the ratio and the range, at
 /// every frame that is a multiple of it.
@@ -196,7 +196,7 @@ fn aim<C: Lift>(values: [f64; 8], filter: Option<&KeyFilterPorts>) -> DynamicsCo
         Db::new(range),
     );
     let mut controls = DynamicsControls::new(curve);
-    controls.times = clamped_ballistics(Seconds::new(attack), Seconds::new(release));
+    controls.times = Ballistics::clamped(Seconds::new(attack), Seconds::new(release));
     controls.makeup = Db::new(makeup);
     controls.key_filter = key_filter(filter, [cutoff, quality]);
     controls

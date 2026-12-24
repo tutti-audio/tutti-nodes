@@ -5,7 +5,7 @@ use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_dynamics::{
     ChannelWeights, Leveller as Runner, LevellerControls as RunnerControls, LevellerSignals,
-    MAX_THRESHOLD, channel_weights, clamped_ballistics,
+    MAX_THRESHOLD, channel_weights,
 };
 use tutti_dsp_interpolation::Offset;
 use tutti_graph_node::{
@@ -14,7 +14,7 @@ use tutti_graph_node::{
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
-use tutti_units::{Db, Seconds, Tail};
+use tutti_units::{Ballistics, Db, Seconds, Tail};
 
 /// The frames between two reads of the cells, at every frame that is a multiple of it.
 const GRID: usize = 16;
@@ -185,7 +185,7 @@ fn aim(values: [f64; 6]) -> RunnerControls {
         max_boost: Db::new(max_boost),
         max_cut: Db::new(max_cut),
         gate: Db::new(gate),
-        times: clamped_ballistics(Seconds::new(attack), Seconds::new(release)),
+        times: Ballistics::clamped(Seconds::new(attack), Seconds::new(release)),
     }
 }
 

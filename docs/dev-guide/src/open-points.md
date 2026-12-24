@@ -35,17 +35,13 @@ a node; each is a change to the crate named.
 
 ## tutti-dsp
 
-- **`Multiband::retarget`, `Crossover::retarget` and `Sos::svf` return a `Result` for what the node fixes.** The first two
+- **`Multiband::retarget`, `Crossover::retarget`, `Sos::to_svf_into` and `SeriesFilter::retarget` return a `Result` for what
+  the node fixes.** The first two
   refuse a design of another band count than the one they were built with, and the nodes make every design from the splits they
-  were built with, so it never happens; `Sos::svf::<F, N>` refuses a cascade of more than `N` sections, and each node picks `N`
-  for the largest cascade of its design (16 for a cut filter, 31 for the graphic bank, 1 for a bell and a tilt). The multiband
-  node drops the first result and the filter crate reads the second as the empty series when it is refused (`design::series`).
-  Moving the band count into the type was judged worse than the `Result`, and `Sos::svf` waits on a series whose capacity is a
-  value (the item on `Series` below).
-- **`Sos::svf` and `Series` take their section count as a const.** A cut filter of a chosen family and order, whose order is a
-  value of the app, runs as `Series<_, 16>` (the sections of a Linkwitz-Riley filter of order 32), and the graphic equalizer
-  as `Series<_, 31>`; a smaller design pads the series with the identity, which costs nothing past the sections it has.
-  A series whose capacity is a value of the node, without a const, would let one type serve every order.
+  were built with, so it never happens; the last two refuse a series of more sections than there is room for, and each filter
+  node gives its series the room of the largest cascade of its design (16 for a cut filter, 31 for the graphic bank, 1 for a bell
+  and a tilt). The multiband node drops the first result, and the filter crate asserts the last two in debug builds
+  (`design::write_series`, `Runner`'s engine). Moving the band count into the type was judged worse than the `Result`.
 - **`Antialiasing::latency` rounds a half frame up.** The first order at the graph's rate declares 1 frame for 0.5 of a frame
   of delay, and at twice the rate 0 frames for a quarter. The node declares what the dsp says.
 - **The second order of antialiasing loses two digits in `f32`.** It divides a difference of two values the size of the
@@ -156,10 +152,6 @@ a node; each is a change to the crate named.
 - **No source but the oscillator has `advance`.** The minBLEP oscillator, the wavetable oscillator, the noise and the chaos
   runners cannot move on by a count of frames without playing them. It would not change the sources, which report idle only at
   an amplitude of 0, where nothing moves.
-- **`LoudnessMeter::integrated` is a pass over every stored gating block.** The dsp's own doc calls it "a call for a display, not
-  for each audio block" (0.4 ms for an hour, 9.6 ms for a day), so the node writes the integrated loudness and the range once per
-  second of output frames. An integrated loudness kept as the histogram the loudness range already is (a fixed number of bins,
-  the two gates read off it) would cost the same on every block and drop the `history` argument and `dropped_blocks`.
 - **`TruePeakMeter` reads the largest peak of every channel together and since the reset only.** A peak for each channel, or a
   peak of the last block alone, would need the meter to expose its per-channel history; the node has the one reading per channel.
 - **`stereo_reading` is a pure function of a stretch.** It keeps no state, so the node keeps a stretch of 16 frames of each channel
@@ -167,12 +159,6 @@ a node; each is a change to the crate named.
   correlation is the mean of the per-stretch correlations and not the correlation of the mean sums, which differ when the
   levels move; an accumulating form (sums of `l*r`, `l*l` and `r*r` through the follower, the ratio read after) would give the
   second and not need the stretch.
-- **`clamped_ballistics` is in `tutti-dsp-dynamics`**, where its own doc says it lives until `tutti-units` has the clamped form;
-  the level and stereo meters use it for their one time constant.
-
-- **`HrtfSet` states no rate.** A `HrtfSet` is built for one rate and does not say which, so the HRTF node cannot
-  check it against the graph's rate in `prepare`; the app builds the set at the rate it runs the graph at. A set that carries its
-  rate, or a node that builds the set from the measurements in `prepare`, would let the node refuse a mismatch.
 - **The rotator's roll is a `Param<Azimuth>`.** The roll is a wrapped azimuth in degrees; `ArcDegrees` is a
   `ParamValue`, so a `Param<ArcDegrees>` would let the cell say it is an arc.
 - **`VbapGains` and the spread of `SpeakerLayout::mdap_gains` are not controls.** `SpreadAngle` is not a `ParamValue`, so the VBAP

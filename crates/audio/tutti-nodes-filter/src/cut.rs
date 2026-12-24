@@ -1,12 +1,12 @@
 //! The cut filter node: a low-pass or a high-pass of a chosen family and order.
 
-use crate::design::{cutoff_range, series};
-use crate::runner::{Aim, Runner, section_engine};
+use crate::design::{cutoff_range, series, write_series};
+use crate::runner::{Aim, Runner, series_engine};
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_recursive_design::CutDesign;
-use tutti_dsp_section::{Filter, Series, SvfCoefficients};
+use tutti_dsp_section::{Series, SeriesFilter, SvfCoefficients};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
 use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
@@ -62,7 +62,7 @@ pub struct CutControls {
 /// # Latency, tail and idle
 ///
 /// The latency is none. With the signal and the control input silent for the filter's tail to 120
-/// dB down (`Filter::tail`) the node reports idle and clears the filter's state in that call.
+/// dB down (`SeriesFilter::tail`) the node reports idle and clears the filter's state in that call.
 /// A write to a cell wakes a skipped node (`Processor::wakes`), so from that call on it plays as a
 /// node called all along does.
 ///
@@ -141,11 +141,11 @@ struct CutAim {
 }
 
 impl<F: Float> Aim<F, 1> for CutAim {
-    type Design = Series<SvfCoefficients<F>, SECTIONS>;
-    type Engine = Filter<Series<SvfCoefficients<F>, SECTIONS>>;
+    type Design = Series<SvfCoefficients<F>>;
+    type Engine = SeriesFilter<SvfCoefficients<F>>;
 
-    fn engine(&self, initial: Self::Design, width: ChannelCount) -> Self::Engine {
-        section_engine(initial, width)
+    fn engine(&self, initial: &Self::Design, width: ChannelCount) -> Self::Engine {
+        series_engine(initial, width)
     }
 
     fn is_silent(&self, inputs: &AudioInputs<'_, '_, F>) -> bool {
@@ -161,6 +161,13 @@ impl<F: Float> Aim<F, 1> for CutAim {
     }
 
     fn design(&self, values: [f64; 1], rate: SampleRate) -> Self::Design {
-        series(&self.design.design_clamped(Hz::new(values[0]), rate))
+        series(
+            &self.design.design_clamped(Hz::new(values[0]), rate),
+            SECTIONS,
+        )
+    }
+
+    fn redesign(&self, values: [f64; 1], rate: SampleRate, into: &mut Self::Design) {
+        write_series(&self.design.design_clamped(Hz::new(values[0]), rate), into);
     }
 }

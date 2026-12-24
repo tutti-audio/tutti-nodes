@@ -10,7 +10,7 @@ use crate::common::{
 };
 use std::f64::consts::{FRAC_1_SQRT_2, PI};
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
-use tutti_dsp_section::{Filter, Series, SvfCoefficients};
+use tutti_dsp_section::SeriesFilter;
 use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_contract::{Instance, Shape, Source, Step, render_honouring_idle};
 use tutti_nodes_filter::{
@@ -375,8 +375,8 @@ fn a_cutoff_written_in_the_silence_reports_no_idle_while_the_filter_ramps() {
     let design = CutDesign::new(FilterType::LowPass, linkwitz_riley(2))
         .unwrap()
         .design_clamped(Hz::new(5_000.0), SampleRate::HZ_48000);
-    let series: Series<SvfCoefficients<f64>, 16> = design.to_svf().unwrap();
-    let filter = Filter::new(ChannelCount::MONO, series, Samples::new(16));
+    let series = design.to_svf::<f64>();
+    let filter = SeriesFilter::new(ChannelCount::MONO, &series, Samples::new(16));
     let Tail::Finite(tail) = filter.tail(Db::new(-120.0)) else {
         panic!("the 5 kHz filter's tail is not finite");
     };

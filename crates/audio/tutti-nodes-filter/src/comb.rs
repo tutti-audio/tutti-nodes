@@ -181,7 +181,7 @@ impl<F: Float> Aim<F, 2> for CombAim {
     type Design = CombDesign<F>;
     type Engine = CombEngine<F>;
 
-    fn engine(&self, initial: CombDesign<F>, width: ChannelCount) -> CombEngine<F> {
+    fn engine(&self, initial: &CombDesign<F>, width: ChannelCount) -> CombEngine<F> {
         let comb = Dsp::new(
             width,
             self.form,
@@ -235,7 +235,7 @@ struct CombEngine<F: Float> {
 impl<F: Float> Engine<F> for CombEngine<F> {
     type Design = CombDesign<F>;
 
-    fn retarget(&mut self, design: CombDesign<F>) {
+    fn retarget(&mut self, design: &CombDesign<F>) {
         self.comb.retarget(design.gain);
         self.comb.retarget_damping(design.damping);
     }

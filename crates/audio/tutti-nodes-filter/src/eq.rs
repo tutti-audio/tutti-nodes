@@ -1,11 +1,11 @@
 //! What the three-control equalizer bands share: the cells, the ports and the aim.
 
 use crate::design::cutoff_range;
-use crate::runner::{Aim, Runner, section_engine};
+use crate::runner::{Aim, Engine, Runner};
 use core::ops::RangeInclusive;
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
-use tutti_dsp_section::{Filter, Section, Svf};
+use tutti_dsp_section::Svf;
 use tutti_graph_node::{AudioInputs, Declaration, Processor};
 use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
@@ -42,11 +42,23 @@ impl EqControls {
 
 /// A band's design from the three controls.
 pub(crate) trait Band<F: Float>: Send + 'static {
-    /// The section the dsp `Filter` runs.
-    type Design: Section<Sample = F, State: Send> + Send;
+    /// What the engine runs: one section or a series of them.
+    type Design: Send;
+
+    /// The dsp processor.
+    type Engine: Engine<F, Design = Self::Design>;
+
+    /// The engine over `width` channels, at `initial`.
+    fn engine(&self, initial: &Self::Design, width: ChannelCount) -> Self::Engine;
 
     /// The design, with the centre, the quality factor and the gain moved into the dsp's ranges.
     fn design(&self, frequency: Hz, q: Q, gain: Db, rate: SampleRate) -> Self::Design;
+
+    /// Writes [`design`](Self::design) over `into`, on the audio thread. A band whose design
+    /// owns memory writes into it here and allocates nothing.
+    fn redesign(&self, frequency: Hz, q: Q, gain: Db, rate: SampleRate, into: &mut Self::Design) {
+        *into = self.design(frequency, q, gain, rate);
+    }
 }
 
 struct Voiced<B> {
@@ -58,10 +70,10 @@ struct Voiced<B> {
 
 impl<F: Float, B: Band<F>> Aim<F, 3> for Voiced<B> {
     type Design = B::Design;
-    type Engine = Filter<B::Design>;
+    type Engine = B::Engine;
 
-    fn engine(&self, initial: B::Design, width: ChannelCount) -> Filter<B::Design> {
-        section_engine(initial, width)
+    fn engine(&self, initial: &B::Design, width: ChannelCount) -> B::Engine {
+        self.band.engine(initial, width)
     }
 
     fn is_silent(&self, inputs: &AudioInputs<'_, '_, F>) -> bool {
@@ -87,6 +99,16 @@ impl<F: Float, B: Band<F>> Aim<F, 3> for Voiced<B> {
             Db::new(values[2]),
             rate,
         )
+    }
+
+    fn redesign(&self, values: [f64; 3], rate: SampleRate, into: &mut B::Design) {
+        self.band.redesign(
+            Hz::new(values[0]),
+            Q::clamped(values[1]),
+            Db::new(values[2]),
+            rate,
+            into,
+        );
     }
 }
 

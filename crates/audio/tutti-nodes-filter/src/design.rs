@@ -60,9 +60,18 @@ pub(crate) const fn shape(response: Response) -> SvfShape {
     }
 }
 
-/// The state-variable sections of `sos` as a series of room for `N`. Every design of this crate
-/// has at most `N` sections by construction (a cut filter of the largest order is 16, the graphic
-/// bank 31, a bell or a tilt 1), so the series holds all of them.
-pub(crate) fn series<F: Float, const N: usize>(sos: &Sos) -> Series<SvfCoefficients<F>, N> {
-    sos.to_svf().unwrap_or_default()
+/// The state-variable sections of `sos` as a series with room for `room`. Allocates. Every design
+/// of this crate has at most `room` sections by construction (a cut filter of the largest order is
+/// 16, the graphic bank 31, a bell or a tilt 1), so the series holds all of them.
+pub(crate) fn series<F: Float>(sos: &Sos, room: usize) -> Series<SvfCoefficients<F>> {
+    let mut series = Series::with_capacity(room);
+    write_series(sos, &mut series);
+    series
+}
+
+/// Writes the state-variable sections of `sos` over `series`, which has [`series`]' room.
+/// Allocates nothing.
+pub(crate) fn write_series<F: Float>(sos: &Sos, series: &mut Series<SvfCoefficients<F>>) {
+    let made = sos.to_svf_into(series);
+    debug_assert!(made.is_ok(), "a design of this crate has the series' room");
 }

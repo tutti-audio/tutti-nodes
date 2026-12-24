@@ -3,7 +3,7 @@
 use crate::GRID;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
-use tutti_dsp_dynamics::{PeakDetector, clamped_ballistics};
+use tutti_dsp_dynamics::PeakDetector;
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_section::{OnePole, ring};
 use tutti_graph_node::{
@@ -102,7 +102,7 @@ impl<F: Float> EnvelopeFollower<F> {
 
 /// The ballistics of the attack and release times, in that order.
 fn times(values: [f64; 2]) -> Ballistics {
-    clamped_ballistics(Seconds::new(values[0]), Seconds::new(values[1]))
+    Ballistics::clamped(Seconds::new(values[0]), Seconds::new(values[1]))
 }
 
 /// The frames the release pole of `times` takes to reach the idle floor, in the float the detector

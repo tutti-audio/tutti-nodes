@@ -39,4 +39,4 @@ pub use tutti_dsp_spatial::{
     ReferenceDistance, SpeakerLayout,
 };
 #[cfg(feature = "fft")]
-pub use tutti_dsp_spatial::{HrtfError, HrtfMeasurement, HrtfSet};
+pub use tutti_dsp_spatial::{HrtfError, HrtfMeasurement, HrtfRateMismatch, HrtfSet};

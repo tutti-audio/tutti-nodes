@@ -8,11 +8,11 @@ use crate::support::{
 use std::sync::Arc;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_fir::FftFloat;
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::{Node, PrepareError, RenderConfig};
 use tutti_nodes_contract::{
     Instance, Shape, Source, Step, assert_same_bits, f32_agrees_with_f64, idle_is_honest,
 };
-use tutti_nodes_spatial::{Hrtf, HrtfControls, HrtfMeasurement, HrtfSet};
+use tutti_nodes_spatial::{Hrtf, HrtfControls, HrtfMeasurement, HrtfRateMismatch, HrtfSet};
 use tutti_units::{Azimuth, Direction, Elevation, SampleRate, Samples};
 
 /// One signal input and the bearing and height control inputs.
@@ -32,7 +32,11 @@ fn direction(azimuth: f64) -> Direction {
 
 /// A set of two measurements, at 60 and -60 degrees, for the rate of the tests.
 pub(crate) fn measurement_set<F: Float + FftFloat>() -> Arc<HrtfSet<F>> {
-    let rate = SampleRate::HZ_48000;
+    measurement_set_at(SampleRate::HZ_48000)
+}
+
+/// The set of [`measurement_set`] for `rate`.
+fn measurement_set_at<F: Float + FftFloat>(rate: SampleRate) -> Arc<HrtfSet<F>> {
     let measurements = [
         HrtfMeasurement {
             direction: direction(60.0),
@@ -90,7 +94,12 @@ fn long_set_node(taps: usize) -> Hrtf<f64> {
 
 /// A renderer whose bearing cell moves to a new direction before every block.
 fn moving<F: Float + FftFloat>() -> Instance<F> {
-    let (node, controls) = hrtf::<F>(30.0);
+    moving_over(measurement_set::<F>())
+}
+
+/// [`moving`] over `set`.
+fn moving_over<F: Float + FftFloat>(set: Arc<HrtfSet<F>>) -> Instance<F> {
+    let (node, controls) = Hrtf::new(set, direction(30.0));
     Instance::new(node).with_tweak(move |block| {
         controls
             .azimuth
@@ -110,7 +119,9 @@ fn the_renderer_passes_the_checks_at_f64() {
 
 #[test]
 fn the_checks_hold_in_blocks_of_one_frame_and_at_the_largest_block() {
-    checks_at_every_block(moving::<f32>, SHAPE);
+    // The checks run at 44.1 kHz, so the set is for that rate.
+    let at_44100 = || moving_over(measurement_set_at::<f32>(SampleRate::HZ_44100));
+    checks_at_every_block(at_44100, SHAPE);
 }
 
 #[test]
@@ -369,4 +380,22 @@ fn a_nan_in_the_signal_is_passed_on_and_the_convolvers_are_cleared_after_it() {
     let out = played(Instance::new(node), SHAPE, &steps);
     assert!(out[..128].iter().any(|x| x.is_nan()));
     assert!(out[128..].iter().all(|x| x.is_finite()));
+}
+
+/// A set's responses are for one rate: a graph at another is refused by name, with both rates.
+#[test]
+fn a_set_of_another_rate_than_the_graphs_is_refused() {
+    let (mut node, _) = hrtf::<f32>(30.0);
+    let default = RenderConfig::default();
+    let config = RenderConfig::new(SampleRate::HZ_44100, default.max_block(), default.mode());
+    let Err(PrepareError::Failed(cause)) = node.prepare(&config) else {
+        panic!("a 48 kHz set was prepared at 44.1 kHz");
+    };
+    assert_eq!(
+        cause.downcast_ref::<HrtfRateMismatch>(),
+        Some(&HrtfRateMismatch {
+            set: SampleRate::HZ_48000,
+            renderer: SampleRate::HZ_44100,
+        })
+    );
 }

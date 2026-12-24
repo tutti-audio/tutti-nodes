@@ -1,9 +1,10 @@
 //! The parametric equalizer band node.
 
 use crate::eq::{Band, EqControls, declare};
+use crate::runner::section_engine;
 use core::marker::PhantomData;
-use tutti_buffers::{ChannelMap, Float};
-use tutti_dsp_section::{MAX_GAIN, Svf, SvfCoefficients};
+use tutti_buffers::{ChannelCount, ChannelMap, Float};
+use tutti_dsp_section::{Filter, MAX_GAIN, Svf, SvfCoefficients};
 use tutti_graph_node::{Declaration, Node, PrepareError, Processor, RenderConfig};
 use tutti_units::{Db, Hz, Q, SampleRate};
 
@@ -127,6 +128,11 @@ struct Shaped(BandShape);
 
 impl<F: Float> Band<F> for Shaped {
     type Design = SvfCoefficients<F>;
+    type Engine = Filter<SvfCoefficients<F>>;
+
+    fn engine(&self, initial: &SvfCoefficients<F>, width: ChannelCount) -> Self::Engine {
+        section_engine(*initial, width)
+    }
 
     fn design(&self, frequency: Hz, q: Q, gain: Db, rate: SampleRate) -> SvfCoefficients<F> {
         SvfCoefficients::from(match self.0 {

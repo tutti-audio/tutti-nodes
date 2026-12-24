@@ -185,8 +185,8 @@ struct SvfEngine<F: Float> {
 impl<F: Float> Engine<F> for SvfEngine<F> {
     type Design = DspControls;
 
-    fn retarget(&mut self, design: DspControls) {
-        self.filter.retarget(design);
+    fn retarget(&mut self, design: &DspControls) {
+        self.filter.retarget(*design);
     }
 
     fn jump_to_target(&mut self) {
@@ -231,9 +231,9 @@ impl<F: Float> Aim<F, 3> for SvfAim {
     type Design = DspControls;
     type Engine = SvfEngine<F>;
 
-    fn engine(&self, initial: DspControls, width: ChannelCount) -> SvfEngine<F> {
+    fn engine(&self, initial: &DspControls, width: ChannelCount) -> SvfEngine<F> {
         SvfEngine {
-            filter: ModulatedSvf::new(width, initial, self.rate, Samples::new(GRID)),
+            filter: ModulatedSvf::new(width, *initial, self.rate, Samples::new(GRID)),
             cutoff: self.cutoff.clone(),
             resonance: self.resonance.clone(),
         }

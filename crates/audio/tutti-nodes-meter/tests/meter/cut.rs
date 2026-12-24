@@ -3,7 +3,6 @@
 use crate::support::Played;
 use tutti_buffers::ChannelMap;
 use tutti_nodes_meter::{Level, LevelMeter, LoudnessMeter, StereoMeter};
-use tutti_units::Seconds;
 
 /// 14 400 frames: a whole number of blocks of every length below, and of stretches of 16.
 const TOTAL: u64 = 14_400;
@@ -66,8 +65,7 @@ fn the_momentary_loudness_is_the_same_at_every_cut() {
     let readings: Vec<u64> = CUTS
         .iter()
         .map(|&cut| {
-            let (mut node, _, readings) =
-                LoudnessMeter::<f64>::new(ChannelMap::STEREO, Seconds::new(60.0)).unwrap();
+            let (mut node, _, readings) = LoudnessMeter::<f64>::new(ChannelMap::STEREO).unwrap();
             let mut played = Played::new(&mut node);
             played.play(TOTAL * 2, cut, &noise, &[], |_| {});
             readings.momentary.get().value().unwrap().get().to_bits()

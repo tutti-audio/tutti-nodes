@@ -6,7 +6,7 @@ use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_dynamics::{
     BandControls as RunnerBand, CompressorCurve, DynamicsControls, DynamicsSignals, GAIN_RAMP,
     MAX_MAKEUP, MAX_THRESHOLD, Multiband as Runner, MultibandControls as RunnerControls,
-    MultibandSignals, clamped_ballistics,
+    MultibandSignals,
 };
 use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_dsp_recursive_design::{CrossoverDesign, MAX_SPLITS};
@@ -16,7 +16,7 @@ use tutti_graph_node::{
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, Setting, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::{Param, Stepped};
-use tutti_units::{CompressionRatio, Db, Hz, Samples, Seconds, Tail};
+use tutti_units::{Ballistics, CompressionRatio, Db, Hz, Samples, Seconds, Tail};
 
 /// The frames between two reads of the cells and the control inputs of the ratios, and between two
 /// solutions of a moving split.
@@ -300,7 +300,7 @@ fn runner_band(
         Db::UNITY,
     );
     let mut compressor = DynamicsControls::new(curve);
-    compressor.times = clamped_ballistics(Seconds::new(attack), Seconds::new(release));
+    compressor.times = Ballistics::clamped(Seconds::new(attack), Seconds::new(release));
     compressor.makeup = Db::new(makeup);
     RunnerBand {
         compressor,

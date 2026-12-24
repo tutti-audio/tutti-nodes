@@ -35,7 +35,7 @@ tutti-param.workspace = true
 tutti-buffers.workspace = true
 # `Lfo` and `LfoWave`, which is in this crate's public API.
 tutti-dsp-oscillator.workspace = true
-# `PeakDetector`, the follower, and `clamped_ballistics`.
+# `PeakDetector`, the follower.
 tutti-dsp-dynamics.workspace = true
 # `OnePole` and `ring`: the release pole of the follower and the frames it takes to reach the floor.
 tutti-dsp-section.workspace = true

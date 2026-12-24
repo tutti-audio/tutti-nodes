@@ -5,7 +5,7 @@ use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_dynamics::{
     DynamicEq as Runner, DynamicEqControls as RunnerControls, DynamicEqSignals, DynamicMode,
-    MAX_THRESHOLD, clamped_ballistics,
+    MAX_THRESHOLD,
 };
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_section::Svf;
@@ -15,7 +15,7 @@ use tutti_graph_node::{
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
-use tutti_units::{CompressionRatio, Db, Hz, Q, Samples, Seconds, Tail};
+use tutti_units::{Ballistics, CompressionRatio, Db, Hz, Q, Samples, Seconds, Tail};
 
 /// The frames between two reads of the cells and the ratio's control input, and between two designs
 /// of the bell: they are aimed at every frame that is a multiple of it, and the dsp equalizer designs
@@ -163,7 +163,7 @@ fn aim(values: [f64; 7], mode: DynamicMode) -> RunnerControls {
         threshold: Db::new(threshold),
         knee: Db::UNITY,
         ratio: Some(CompressionRatio::clamped(ratio)),
-        times: clamped_ballistics(Seconds::new(attack), Seconds::new(release)),
+        times: Ballistics::clamped(Seconds::new(attack), Seconds::new(release)),
         range: Db::new(range),
     }
 }

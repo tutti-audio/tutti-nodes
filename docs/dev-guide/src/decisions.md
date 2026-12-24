@@ -61,13 +61,15 @@ calls and no builder and no `build`, which the graph checks when it accepts the 
 - **Silence is read through the view.** `AudioInputs::is_silent` on the view `Io::audio` returns removes the flag read before
   the borrow and the second pass that tracked it.
 - **The dsp has no error branch left in a node.** The node designs with `Svf::*_clamped`, `CompressorCurve::clamped`,
-  `clamped_ballistics` and `Dynamics::retarget_clamped`, with the ranges the dsp states (`Svf::cutoff_range`, `MIN_Q`,
-  `MAX_Q`, `MAX_THRESHOLD`, `MAX_MAKEUP`), and the idle tail is the dsp type's own (`Filter::tail`, `Dynamics::tail`).
+  `Ballistics::clamped` and `Dynamics::retarget_clamped`, with the ranges the dsp states (`Svf::cutoff_range`, `MIN_Q`,
+  `MAX_Q`, `MAX_THRESHOLD`, `MAX_MAKEUP`), and the idle tail is the dsp type's own (`Filter::tail`, `SeriesFilter::tail`,
+  `Dynamics::tail`).
 - **The filter crate's cutoff floor is 20 Hz.** `MIN_CUTOFF` narrows the dsp's 1 Hz: a gain at the floor is measurable
   in a test of a few cycles, and every cutoff control of the crate shares the one constant (owner, 2026-12-21).
 - **The filter nodes share a runner.** `Runner` holds the grid, the aim of the design, the idle report and the restart after
   a skip; a node gives it an `Aim` (its controls, their ranges and the design they make) and an `Engine` (the dsp processor:
-  a `Filter` of a section, or the comb). The analog-circuit nodes (`Ladder`, `DiodeLadder`, `SallenKey`) share one set of cells
+  a `Filter` of a section, a `SeriesFilter` of a series, or the comb). A series owns its sections' memory, so the runner
+  keeps one and the aim writes each new design over it. The analog-circuit nodes (`Ladder`, `DiodeLadder`, `SallenKey`) share one set of cells
   (`AnalogControls`) and the equalizer bands (`EqBand`, `Bell`) another (`EqControls`), because their controls are the same
   three values of the same units; the crossover, which has an output for each band, has its own processor.
 - **A node of several kinds of one runner is one type; a node with another set of ports or another state is its own.** `Ladder`
@@ -232,7 +234,7 @@ The owner approved four changes to how nodes publish and take values. Each is re
   few relaxed stores, never a wait) and a `Readout` copies whole (never a mix of two writes: the sequence check discards a copy
   that a write overlapped, and the reader makes it again). `reading.rs`'s quantization is deleted with its tests. A seqlock has no
   `reopen`, so a node keeps its writers and lends them to each processor through `tutti_rt_slot`, as the tap does, and a node
-  prepared again writes the same cells; the count of dropped blocks of the loudness meter stays a `Gauge<u32>`, a plain count.
+  prepared again writes the same cells.
 - **A choice or a switch is a `Setting` (owner).** `tutti_param::Param` takes a `Stepped` value (a `bool`, an enum with
   `#[derive(Stepped)]`) stored as its step, but `Control::declare` needs a continuous `Quantity` and a control input, and an
   offset to a choice means nothing. `tutti_nodes_control::Setting` is the cell without the port: the node reads `value` at the
@@ -276,7 +278,8 @@ The owner approved four changes to how nodes publish and take values. Each is re
   dsp keeps the sweep inside the line, so under about 0.5 Hz a swing of 100 cents is less than it says.
 - **Every direction has gains and weights.** The VBAP and HRTF nodes pan a direction no base contains to the nearest speaker or
   measurement, and a map of the wrong width is the one refusal of `Vbap::new` (a `SpeakerCount`, with no `VbapError`);
-  `Hrtf::new` returns no error.
+  `Hrtf::new` returns no error. A set built for another rate than the graph's is refused by `prepare`, where the set and the rate
+  meet, as `PrepareError::Failed` over an `HrtfRateMismatch`.
 - **The distance node is idle as soon as it has arrived.** `Distance::is_arrived` says whether the glide or the move at the slew
   that the last write asked for has had its frames, so the node no longer waits the longest move the design allows, and the steered
   nodes ask whether they have arrived and not how many frames an aim takes.

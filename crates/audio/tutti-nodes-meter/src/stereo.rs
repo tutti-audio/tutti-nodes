@@ -4,14 +4,14 @@ use crate::reading::{Parked, Reading, Readout, Writer, cell};
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_analysis::stereo_reading;
-use tutti_dsp_dynamics::{Follower, clamped_ballistics};
+use tutti_dsp_dynamics::Follower;
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_section::OnePoleState;
 use tutti_graph_node::{AudioInput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
 use tutti_nodes_control::{Control, DesignedValues, Ports};
 use tutti_param::Param;
 use tutti_rt_slot::SlotReceiver;
-use tutti_units::{Amplitude, Bipolar, Db, Frame, SampleRate, Seconds};
+use tutti_units::{Amplitude, Ballistics, Bipolar, Db, Frame, SampleRate, Seconds};
 
 /// The frames a reading is taken over: a stretch of two channels is read in one pass, and the
 /// readings are smoothed at this step.
@@ -161,7 +161,7 @@ impl<F: Float> Node<F> for StereoMeter<F> {
 
 fn follower(time: f64, step_rate: SampleRate) -> Follower<f64> {
     let time = Seconds::new(time);
-    Follower::new(clamped_ballistics(time, time), step_rate)
+    Follower::new(Ballistics::clamped(time, time), step_rate)
 }
 
 struct StereoProcessor<F: Float> {

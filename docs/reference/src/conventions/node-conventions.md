@@ -941,13 +941,12 @@ skipped.
 *Test* (`tutti-nodes-meter`): `the_level_meters_pass_the_checks`; `the_loudness_meter_passes_the_checks`;
 `the_true_peak_meter_passes_the_checks`; `the_stereo_meter_passes_the_checks`.
 
-<a id="n41"></a>**N41.** A reading that takes a pass over a store (the integrated loudness over its gating blocks, the loudness
-range over its histogram) shall be written once per second of output frames, at the first block that ends in a new second, and the
-pass shall be bounded by what the meter was built with: the integrated loudness by the `history` of the constructor, one block per
-100 ms and at most a day (0.4 ms for an hour, 9.6 ms for a day). A cheaper reading (the momentary and short-term loudness) is
-written every block.
+<a id="n41"></a>**N41.** A reading that takes a pass over a store (the integrated loudness and the loudness range, each over
+a histogram of 1000 bins) shall be written once per second of output frames, at the first block that ends in a new second, and the
+pass shall be bounded by what the meter was built with: the histograms are a fixed size, whatever the length of the programme. A
+cheaper reading (the momentary and short-term loudness) is written every block.
 
-*Test* (`tutti-nodes-meter`): `the_slow_readings_are_refreshed_once_per_second`; `the_blocks_past_the_history_are_counted`.
+*Test* (`tutti-nodes-meter`): `the_slow_readings_are_refreshed_once_per_second`.
 
 <a id="n42"></a>**N42.** A measurement that runs from the start of the signal (the true peak's hold, the integrated loudness and the
 loudness range) shall be started again by a `Reset` the app raises from any thread and the node takes once per block; the block that
@@ -1282,7 +1281,8 @@ and rotator, the HRTF renderer) shall aim them on the grid (N15), reach the aim 
 otherwise. It may report idle during a glide, since it moves the glide on over the skipped frames (N8). A node whose gain for a
 silent input could be a negative zero shall write +0.0, and a node that clears a convolver or a delay line after a block that wrote a NaN or an infinity shall pass the
 non-finite block on and clear it (N10). The responses of the HRTF renderer shall be those of the set it is given: a source on a
-measured direction is that measurement's pair of responses, and one between two is their blend by the tangent law.
+measured direction is that measurement's pair of responses, and one between two is their blend by the tangent law. A graph at
+another rate than the set's shall be refused by `prepare` with both rates.
 
 *Test* (`tutti-nodes-spatial`): `a_new_position_is_reached_in_16_frames_in_a_straight_line_from_the_next_grid_point`;
 `a_new_width_is_reached_in_16_frames_in_a_straight_line_from_the_next_grid_point`;
@@ -1298,7 +1298,8 @@ measured direction is that measurement's pair of responses, and one between two 
 `a_width_first_called_late_plays_as_one_called_from_the_start`;
 `a_source_on_a_measured_direction_is_heard_through_that_measurements_responses`;
 `a_source_between_two_measurements_is_the_blend_of_their_responses_by_the_tangent_law`;
-`a_renderer_reports_idle_once_the_response_has_rung_out_and_not_while_it_sounds`.
+`a_renderer_reports_idle_once_the_response_has_rung_out_and_not_while_it_sounds`;
+`a_set_of_another_rate_than_the_graphs_is_refused`.
 
 ## 1.17 Reverb
 

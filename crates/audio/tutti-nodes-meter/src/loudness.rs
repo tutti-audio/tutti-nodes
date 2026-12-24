@@ -7,7 +7,6 @@ use tutti_dsp_dynamics::{
     ChannelWeightError, ChannelWeights, LoudnessMeter as Dsp, channel_weights,
 };
 use tutti_graph_node::{AudioInput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
-use tutti_rt_metrics::{Gauge, GaugeWriter, gauge};
 use tutti_rt_slot::SlotReceiver;
 use tutti_units::{Db, Frame, Seconds};
 
@@ -35,9 +34,6 @@ pub struct LoudnessReadings {
     /// The loudness range of everything since the start or the last reset (EBU Tech 3342).
     /// Refreshed once per second of output frames.
     pub range: Readout<Db>,
-    /// The gating blocks past the history the meter was built with, which the integrated loudness
-    /// leaves out. Refreshed once per second of output frames.
-    pub dropped_blocks: Gauge<u32>,
 }
 
 /// A loudness meter of a signal: the measurement of ITU-R BS.1770-5 over `tutti-dsp-dynamics`'
@@ -57,13 +53,11 @@ pub struct LoudnessReadings {
 ///
 /// # Readings
 ///
-/// [`LoudnessReadings`] holds four [`Readout`]s and a gauge of dropped blocks. The momentary and short-term loudness are written
-/// every block. The integrated loudness, the loudness range and the count of dropped blocks are a
-/// pass over the stored gating blocks (the integrated) and over a histogram of 1000 bins (the
-/// range), so they are written once per second of output frames, at the first block that ends in
-/// a new second. The pass is bounded by the `history` given to [`new`](Self::new), and the loop is
-/// fixed when the meter is built; a day of history is 9.6 ms for the pass, an hour 0.4 ms, so
-/// `history` is the longest programme the integrated loudness is asked of.
+/// [`LoudnessReadings`] holds four [`Readout`]s. The momentary and short-term loudness are written
+/// every block. The integrated loudness and the loudness range are each a pass over a histogram of
+/// 1000 bins, so they are written once per second of output frames, at the first block that ends
+/// in a new second. The histograms are a fixed size, so the pass and the meter's memory do not
+/// grow with the programme, and nothing is left out of a long one.
 ///
 /// # Latency and idle
 ///
@@ -77,10 +71,8 @@ pub struct LoudnessReadings {
 /// use tutti_buffers::ChannelMap;
 /// use tutti_graph_node::{Node, RenderConfig};
 /// use tutti_nodes_meter::LoudnessMeter;
-/// use tutti_units::Seconds;
 ///
-/// let (mut meter, _controls, readings) =
-///     LoudnessMeter::<f32>::new(ChannelMap::STEREO, Seconds::new(3_600.0))?;
+/// let (mut meter, _controls, readings) = LoudnessMeter::<f32>::new(ChannelMap::STEREO)?;
 /// let (declaration, _processor) = meter.prepare(&RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 1);
 /// assert_eq!(readings.momentary.get().value(), None);
@@ -90,15 +82,13 @@ pub struct LoudnessReadings {
 pub struct LoudnessMeter<F> {
     map: ChannelMap,
     weights: ChannelWeights,
-    history: Seconds,
     reset: Reset,
     writers: Parked<LoudnessWriters>,
     float: PhantomData<fn() -> F>,
 }
 
 impl<F: Float> LoudnessMeter<F> {
-    /// A meter over `map`, keeping the gating blocks of `history` of signal for the integrated
-    /// loudness (at most a day), the request that clears it and the readings it writes. Allocates.
+    /// A meter over `map`, the request that clears it and the readings it writes. Allocates.
     ///
     /// # Errors
     ///
@@ -106,7 +96,6 @@ impl<F: Float> LoudnessMeter<F> {
     /// sound system.
     pub fn new(
         map: ChannelMap,
-        history: Seconds,
     ) -> Result<(Self, LoudnessControls, LoudnessReadings), ChannelWeightError> {
         let weights = channel_weights(&map)?;
         let controls = LoudnessControls {
@@ -116,25 +105,21 @@ impl<F: Float> LoudnessMeter<F> {
         let (short_term_writer, short_term) = cell();
         let (integrated_writer, integrated) = cell();
         let (range_writer, range) = cell();
-        let (dropped_blocks_writer, dropped_blocks) = gauge(0);
         let readings = LoudnessReadings {
             momentary,
             short_term,
             integrated,
             range,
-            dropped_blocks,
         };
         let node = Self {
             map,
             weights,
-            history,
             reset: controls.reset.clone(),
             writers: Parked::new(LoudnessWriters {
                 momentary: momentary_writer,
                 short_term: short_term_writer,
                 integrated: integrated_writer,
                 range: range_writer,
-                dropped_blocks: dropped_blocks_writer,
             }),
             float: PhantomData,
         };
@@ -150,7 +135,7 @@ impl<F: Float> Node<F> for LoudnessMeter<F> {
         let mut ports = Declaration::new();
         let signal = ports.audio_input(self.map);
         let rate = config.sample_rate();
-        let meter = Dsp::new(rate, &self.weights, self.history).map_err(PrepareError::failed)?;
+        let meter = Dsp::new(rate, &self.weights).map_err(PrepareError::failed)?;
         let processor = LoudnessProcessor {
             signal,
             meter,
@@ -174,14 +159,13 @@ struct LoudnessProcessor<F: Float> {
     writers: SlotReceiver<LoudnessWriters>,
 }
 
-/// The writers of the five readings.
+/// The writers of the four readings.
 #[derive(Debug)]
 struct LoudnessWriters {
     momentary: Writer<Db>,
     short_term: Writer<Db>,
     integrated: Writer<Db>,
     range: Writer<Db>,
-    dropped_blocks: GaugeWriter<u32>,
 }
 
 impl<F: Float> Processor<F> for LoudnessProcessor<F> {
@@ -217,9 +201,6 @@ impl<F: Float> Processor<F> for LoudnessProcessor<F> {
             writers
                 .range
                 .set(Reading::new(end, self.meter.loudness_range()));
-            writers
-                .dropped_blocks
-                .set(u32::try_from(self.meter.dropped_blocks()).unwrap_or(u32::MAX));
         }
     }
 }

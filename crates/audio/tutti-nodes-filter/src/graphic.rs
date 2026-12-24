@@ -1,11 +1,11 @@
 //! The graphic equalizer node.
 
-use crate::design::series;
-use crate::runner::{Aim, Runner, section_engine};
+use crate::design::{series, write_series};
+use crate::runner::{Aim, Runner, series_engine};
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
-use tutti_dsp_section::{Filter, MAX_GAIN, Series, SvfCoefficients};
+use tutti_dsp_section::{MAX_GAIN, Series, SeriesFilter, SvfCoefficients};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
 use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
@@ -142,11 +142,11 @@ struct GraphicAim {
 }
 
 impl<F: Float> Aim<F, MAX_BANDS> for GraphicAim {
-    type Design = Series<SvfCoefficients<F>, MAX_BANDS>;
-    type Engine = Filter<Series<SvfCoefficients<F>, MAX_BANDS>>;
+    type Design = Series<SvfCoefficients<F>>;
+    type Engine = SeriesFilter<SvfCoefficients<F>>;
 
-    fn engine(&self, initial: Self::Design, width: ChannelCount) -> Self::Engine {
-        section_engine(initial, width)
+    fn engine(&self, initial: &Self::Design, width: ChannelCount) -> Self::Engine {
+        series_engine(initial, width)
     }
 
     fn is_silent(&self, inputs: &AudioInputs<'_, '_, F>) -> bool {
@@ -175,6 +175,17 @@ impl<F: Float> Aim<F, MAX_BANDS> for GraphicAim {
             &self
                 .bands
                 .design_clamped(&gains[..self.bands.count()], rate),
+            MAX_BANDS,
         )
+    }
+
+    fn redesign(&self, values: [f64; MAX_BANDS], rate: SampleRate, into: &mut Self::Design) {
+        let gains = values.map(Db::new);
+        write_series(
+            &self
+                .bands
+                .design_clamped(&gains[..self.bands.count()], rate),
+            into,
+        );
     }
 }

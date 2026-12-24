@@ -4,7 +4,7 @@ use crate::reading::{Parked, Reading, Readout, Writer, cell};
 use core::marker::PhantomData;
 use core::ops::Range;
 use tutti_buffers::{ChannelMap, Float, Planes};
-use tutti_dsp_dynamics::{Detector, MeanSquare, Measure, Peak, clamped_ballistics};
+use tutti_dsp_dynamics::{Detector, MeanSquare, Measure, Peak};
 use tutti_dsp_interpolation::Offset;
 use tutti_graph_node::{AudioInput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
@@ -196,8 +196,8 @@ impl<F: Float> Node<F> for LevelMeter<F> {
 fn times(level: Level, time: f64) -> Ballistics {
     let time = Seconds::new(time);
     match level {
-        Level::Peak => clamped_ballistics(Seconds::ZERO, time),
-        Level::Rms => clamped_ballistics(time, time),
+        Level::Peak => Ballistics::clamped(Seconds::ZERO, time),
+        Level::Rms => Ballistics::clamped(time, time),
     }
 }
 

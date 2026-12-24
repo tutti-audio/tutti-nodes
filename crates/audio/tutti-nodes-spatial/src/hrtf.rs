@@ -52,8 +52,9 @@ pub struct HrtfControls {
 /// weights (a bearing that is NaN or infinite is the front). A control input that is NaN or
 /// infinite at that frame moves nothing.
 ///
-/// The set must be built (`HrtfSet::new`) for the rate the graph runs at: a set does not state its
-/// rate, so the node cannot check it.
+/// The set (`HrtfSet::new`) is for one rate, and `prepare` refuses a graph at another: a
+/// [`PrepareError::Failed`] whose source is an
+/// [`HrtfRateMismatch`](crate::HrtfRateMismatch).
 ///
 /// # Latency, tail and idle
 ///
@@ -117,7 +118,7 @@ impl<F: Float + FftFloat> Hrtf<F> {
 impl<F: Float + FftFloat> Node<F> for Hrtf<F> {
     fn prepare(
         &mut self,
-        _config: &RenderConfig,
+        config: &RenderConfig,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Ports::new();
         let signal = ports.audio_input(ChannelMap::MONO);
@@ -132,9 +133,11 @@ impl<F: Float + FftFloat> Node<F> for Hrtf<F> {
         let out = ports.audio_output(ChannelMap::STEREO);
         let dsp = HrtfBinaural::new(
             Arc::clone(&self.set),
+            config.sample_rate(),
             direction(azimuth.value(), elevation.value()),
             Samples::new(GRID),
-        );
+        )
+        .map_err(PrepareError::failed)?;
         let steer = HrtfSteer {
             dsp,
             azimuth,

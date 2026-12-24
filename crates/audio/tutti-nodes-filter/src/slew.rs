@@ -2,7 +2,7 @@
 
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
-use tutti_dsp_dynamics::{Follower, clamped_ballistics};
+use tutti_dsp_dynamics::Follower;
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_section::OnePoleState;
 use tutti_graph_node::{
@@ -11,7 +11,7 @@ use tutti_graph_node::{
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
-use tutti_units::{SampleRate, Seconds, Tail};
+use tutti_units::{Ballistics, SampleRate, Seconds, Tail};
 
 use crate::design::GRID;
 
@@ -104,7 +104,7 @@ impl<F: Float> Slew<F> {
 fn follower<F: Float>(values: [f64; 2], rate: SampleRate) -> Follower<F> {
     let [rise, fall] = values;
     Follower::new(
-        clamped_ballistics(Seconds::new(rise), Seconds::new(fall)),
+        Ballistics::clamped(Seconds::new(rise), Seconds::new(fall)),
         rate,
     )
 }

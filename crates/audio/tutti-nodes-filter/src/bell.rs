@@ -1,11 +1,12 @@
 //! The matched bell node.
 
-use crate::design::series;
+use crate::design::{series, write_series};
 use crate::eq::{Band, EqControls, declare};
+use crate::runner::series_engine;
 use core::marker::PhantomData;
-use tutti_buffers::{ChannelMap, Float};
+use tutti_buffers::{ChannelCount, ChannelMap, Float};
 use tutti_dsp_recursive_design::{BellGain, MatchedBell};
-use tutti_dsp_section::{Series, SvfCoefficients};
+use tutti_dsp_section::{Series, SeriesFilter, SvfCoefficients};
 use tutti_graph_node::{Declaration, Node, PrepareError, Processor, RenderConfig};
 use tutti_units::{Db, Hz, Q, SampleRate};
 
@@ -100,10 +101,23 @@ impl<F: Float> Node<F> for Bell<F> {
 struct Matched;
 
 impl<F: Float> Band<F> for Matched {
-    type Design = Series<SvfCoefficients<F>, 1>;
+    type Design = Series<SvfCoefficients<F>>;
+    type Engine = SeriesFilter<SvfCoefficients<F>>;
+
+    fn engine(&self, initial: &Self::Design, width: ChannelCount) -> Self::Engine {
+        series_engine(initial, width)
+    }
 
     fn design(&self, centre: Hz, q: Q, gain: Db, rate: SampleRate) -> Self::Design {
         let gain = BellGain::clamped(gain.get());
-        series(&MatchedBell::new(q, gain).design_clamped(centre, rate))
+        series(&MatchedBell::new(q, gain).design_clamped(centre, rate), 1)
+    }
+
+    fn redesign(&self, centre: Hz, q: Q, gain: Db, rate: SampleRate, into: &mut Self::Design) {
+        let gain = BellGain::clamped(gain.get());
+        write_series(
+            &MatchedBell::new(q, gain).design_clamped(centre, rate),
+            into,
+        );
     }
 }
