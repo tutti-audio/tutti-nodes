@@ -170,3 +170,5 @@ a node; each is a change to the crate named.
   its state would let them be controls.
 - **The dsp's `Hpss` writes one part.** The node runs two of them on the same input for its two outputs, so the analysis and
   both medians are made twice. A processor that writes both parts from one pass would halve the cost.
+- **The dsp's `CrossSynthesizer` states no tail.** The node takes it from an `Stft` of the same geometry, which it builds in
+  `prepare` for that figure.

@@ -3,6 +3,8 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 #[cfg(feature = "fft")]
+mod cross_synthesizer;
+#[cfg(feature = "fft")]
 mod denoiser;
 #[cfg(feature = "fft")]
 mod geometry;
@@ -14,6 +16,8 @@ mod pitch_shifter;
 mod stream;
 
 #[cfg(feature = "fft")]
+pub use cross_synthesizer::{CrossSynthesizer, CrossSynthesizerError};
+#[cfg(feature = "fft")]
 pub use denoiser::{Denoiser, DenoiserError, NoiseSetting, ProfileCell};
 #[cfg(feature = "fft")]
 pub use hpss::Hpss;
@@ -21,9 +25,9 @@ pub use hpss::Hpss;
 pub use pitch_shifter::{PitchShifter, PitchShifterControls};
 #[cfg(feature = "fft")]
 pub use tutti_dsp_spectral_mask::{
-    GainRule, HpssConfig, KernelLength, LogSpectralAmplitude, Margin, MaskError, MaskRule,
-    NoiseAverager, NoiseProfile, OverSubtraction, Power, SearchWindow, SearchWindowError,
-    Smoothing, SpectralFloor, SpectralSubtraction, Wiener,
+    CrossSynthesisError, GainRule, HpssConfig, KernelLength, Lifter, LogSpectralAmplitude, Margin,
+    MaskError, MaskRule, NoiseAverager, NoiseProfile, OverSubtraction, Power, SearchWindow,
+    SearchWindowError, Smoothing, SpectralFloor, SpectralSubtraction, Wiener,
 };
 #[cfg(feature = "fft")]
 pub use tutti_dsp_stft::{FftFloat, HopSize, StftError, WindowLength};

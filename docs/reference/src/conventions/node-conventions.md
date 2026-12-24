@@ -1696,12 +1696,14 @@ profile of other bins than the window's shall be refused where it is given.
 `the_declared_latency_is_the_window`; `the_denoiser_passes_the_checks_at_both_widths`.
 
 <a id="n96"></a>**N96.** A spectral node over a processor of `tutti-dsp-spectral-mask` shall end its output at the declared latency and the
-dsp's tail after the last nonzero input, and then report idle. The next nonzero input shall start the stream as a new one.
+dsp's tail after the last nonzero sample of any of its inputs, and then report idle. The next nonzero input shall start the stream as a new one.
 
 *Test* (`tutti-nodes-spectral`): `the_denoiser_reports_after_the_latency_and_the_dsps_tail`;
 `a_denoiser_that_rested_tracks_the_noise_anew_whatever_the_blocks_are`; `honouring_the_idle_reports_gives_the_same_bits`;
 `the_separation_reports_after_the_latency_and_the_dsps_tail`; `honouring_a_separations_idle_reports_gives_the_same_bits`;
-`a_separation_that_rested_starts_again_as_a_new_one_whatever_the_blocks_are`.
+`a_separation_that_rested_starts_again_as_a_new_one_whatever_the_blocks_are`;
+`the_vocoder_reports_after_the_latency_and_the_dsps_tail`; `honouring_a_vocoders_idle_reports_gives_the_same_bits`;
+`a_vocoder_that_rested_starts_again_as_a_new_one_whatever_the_blocks_are`.
 
 <a id="n97"></a>**N97.** `Hpss` shall write the harmonic part of its input to its first output and the percussive part to its second, each
 the dsp's separation of its part under the node's `HpssConfig`, with the declared latency the dsp's: the window and the
@@ -1710,5 +1712,13 @@ lookahead of the median along time.
 *Test* (`tutti-nodes-spectral`): `a_sine_comes_out_harmonic_and_a_click_train_percussive`;
 `each_output_is_the_dsps_part_to_the_bit_through_its_ring_out`;
 `the_declared_latency_is_the_window_and_the_medians_lookahead`; `the_separation_passes_the_checks_at_both_widths`.
+
+<a id="n98"></a>**N98.** `CrossSynthesizer` shall give each channel of the carrier the spectral envelope of the same channel of the
+modulator, as the dsp's cross-synthesizer does under the node's `Lifter`, with the window as the declared latency.
+
+*Test* (`tutti-nodes-spectral`): `noise_under_a_sine_takes_its_energy_at_the_sines_frequency`;
+`each_channel_is_the_dsps_over_that_channel_of_carrier_and_modulator`; `a_silent_modulator_gives_silence`;
+`the_declared_latency_of_a_vocoder_is_the_window`; `the_vocoders_ports_are_the_carrier_then_the_modulator_then_the_output`;
+`an_odd_window_and_a_lifter_past_half_the_window_are_refused`; `the_vocoder_passes_the_checks_at_both_widths`.
 
 [R13 and R17 of the graph reference]: https://github.com/tutti-audio/tutti-graph/blob/main/docs/reference/src/requirements/nodes-wires.md

@@ -57,8 +57,8 @@ use tutti_nodes_spatial::{
 use tutti_nodes_spatial::{Hrtf, HrtfMeasurement, HrtfSet};
 #[cfg(feature = "fft")]
 use tutti_nodes_spectral::{
-    Bin, ColumnCount, Denoiser, HopSize, Hpss, HpssConfig, NoiseProfile, PitchShifter,
-    SpectralSubtraction, WindowLength,
+    Bin, ColumnCount, CrossSynthesizer, Denoiser, HopSize, Hpss, HpssConfig, Lifter, NoiseProfile,
+    PitchShifter, SpectralSubtraction, WindowLength,
 };
 #[cfg(feature = "fft")]
 use tutti_units::Semitones;
@@ -528,6 +528,16 @@ fn spectral() {
         let hop = HopSize::new(Samples::new(64)).expect("a hop");
         plain(Hpss::<f32>::new(stereo(), window, hop, HpssConfig::default()).expect("a separation"))
     })]);
+    assert_honest(vec![case(
+        "vocoder",
+        &[Signal::Noise(0.5), Signal::Noise(0.5)],
+        || {
+            let window = WindowLength::new(Samples::new(256)).expect("a window");
+            let hop = HopSize::new(Samples::new(64)).expect("a hop");
+            let lifter = Lifter::new(30).expect("a lifter");
+            plain(CrossSynthesizer::<f32>::new(stereo(), window, hop, lifter).expect("a vocoder"))
+        },
+    )]);
 }
 
 /// The direction at `azimuth` degrees on the horizon.
