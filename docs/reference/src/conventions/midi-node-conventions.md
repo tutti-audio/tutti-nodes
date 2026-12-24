@@ -337,3 +337,36 @@ published transport or a written cell shall wake it.
 
 *Test* (`tutti-midi-nodes-event`): `every_event_node_sleeps_between_its_events_and_gives_the_same`;
 `a_setting_written_while_a_node_sleeps_is_heard`; (`tutti-midi-effects`): `a_note_still_down_is_not_idle_and_its_echoes_end_after_it`.
+
+## 2.8 Nodes that send the transport
+
+`ClockOut` is `tutti-midi-effects`' `ClockOut`, with a node in `tutti-midi-nodes-event`. It has no event input.
+
+<a id="m50"></a>**M50.** While the transport plays, a Timing Clock shall go out on the frame `Transport::next_frame_at` gives
+for each 24th of a beat (MIDI 1.0, System Real Time Messages), but for the first after a Start or Continue, which shall be
+at least 1 ms after it. None is sent while the transport is stopped.
+
+*Test* (`tutti-midi-effects`): `clocks_fall_on_the_frames_of_each_24th_under_a_tempo_ramp`;
+`a_meter_change_between_two_clocks_leaves_them_on_the_24ths_of_the_song`.
+
+<a id="m51"></a>**M51.** Playback from a position shall send a Song Position Pointer and a Continue, or a Start alone at beat 0
+or before it. The pointer shall name the first sixteenth at or after the position, and the Clocks shall start when
+playback reaches it. A position past the last pointer shall send nothing and be counted.
+
+*Test*: `a_play_from_a_sixteenth_sends_its_pointer_and_continue`; `a_play_from_beat_0_is_a_start`;
+`a_play_between_sixteenths_points_at_the_next_and_clocks_from_there`;
+`a_play_before_beat_0_starts_at_once_and_clocks_from_beat_0`; `a_position_past_the_last_pointer_is_counted_and_sends_nothing`.
+
+<a id="m52"></a>**M52.** A stop shall send Stop. A seek or a loop wrap shall send Stop and then locate, on its frame. A refused
+Stop shall be sent before anything else.
+
+*Test*: `a_stop_sends_stop_and_no_clock_and_a_play_goes_on`; `a_seek_sends_stop_the_pointer_and_continue_on_its_frame`;
+`a_loop_wrap_sends_stop_and_locates_inside_the_block`; `a_loop_back_to_beat_0_sends_stop_and_start`;
+`a_refused_stop_is_sent_again_before_anything_else`.
+
+<a id="m53"></a>**M53.** The node shall read the transport at its output frame, report idle only while the transport is stopped
+and no message is to come, and wake on a publish.
+
+*Test* (`tutti-midi-nodes-event`): `a_clock_out_reads_the_transport_at_its_output_frame`;
+`a_clock_out_sleeps_while_stopped_and_a_published_play_wakes_it`;
+`a_published_transport_starts_and_stops_the_clocks_in_a_graph`; `a_clock_out_cuts_allocates_and_keeps_its_rate`.

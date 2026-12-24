@@ -119,7 +119,10 @@ impl Chain {
         for (key, node) in (1..).zip(all) {
             let key = NodeKey::new(key);
             let declaration = graph.add(key, node).expect("a node");
-            if let Some((source, output)) = from {
+            // A node with no event input starts its own stream.
+            if let Some((source, output)) = from
+                && declaration.event_inputs().len() == 1
+            {
                 let [input] = declaration.event_inputs().indices().expect("one input");
                 graph
                     .connect(Wire::event(

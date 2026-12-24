@@ -11,7 +11,7 @@ use tutti_units::{Beat, BeatDuration, Bpm, Frame, Hz, SampleRate, Samples, Secon
 use crate::support::{BLOCK, Chain, off, on};
 
 /// 120 BPM at 48 kHz, 24 000 frames a beat, stopped on beat 0, with the loop of half a beat.
-fn stopped() -> Transport {
+pub(crate) fn stopped() -> Transport {
     let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
     let max_block = Samples::new(BLOCK);
     Transport::new(tempo, Default::default(), SampleRate::HZ_48000, max_block)
@@ -20,7 +20,7 @@ fn stopped() -> Transport {
 }
 
 /// [`stopped`], playing from beat 0 on frame 0.
-fn playing() -> Transport {
+pub(crate) fn playing() -> Transport {
     stopped()
         .with_playback(Playback::Playing {
             since: Frame::ZERO,

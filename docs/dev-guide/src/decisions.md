@@ -602,3 +602,16 @@ is, with no `tutti-midi-nodes-` prefix, since it has no node.
   written time does.
 - **A synced LFO's phase is the song position's at every frame**, located in `tutti_dsp_oscillator::Lfo`, on the lines of
   the transport's grid, so it keeps no state across a seek, a loop wrap or a skip.
+
+## 2026-12-24: the clock sender
+
+- **The Song Position Pointer names the next sixteenth.** A pointer counts whole sixteenths, so from between two of them a
+  Continue at once would leave a receiver behind by the fraction for as long as it plays. The Clocks wait for the sixteenth
+  the pointer names.
+- **A jump is a Stop and a locate on its frame.** A pointer is sent only while receivers are stopped (MIDI 1.0, Reception of
+  Song Position and Song Select).
+- **The first Clock is 1 ms after Start or Continue**, as the specification recommends, so on a position that one Clock is
+  late.
+- **No Clock while stopped.** MIDI 1.0 allows it and does not ask for it, and the node sleeps.
+- **The Clocks are the 24ths of the song from beat 0**, not a grid of the transport, which counts from the meter change in
+  force: a MIDI Beat Clock knows no meter.

@@ -4,6 +4,7 @@
 mod arpeggiator;
 mod channel_map;
 mod clock;
+mod clock_out;
 mod events;
 mod filter;
 mod midi_delay;
@@ -26,6 +27,7 @@ pub const KEY_CAPACITY: usize = 32;
 pub use arpeggiator::{Arpeggiator, ArpeggiatorControls};
 pub use channel_map::{ChannelMap, ChannelMapControls};
 pub use clock::{IntervalControl, StepControl};
+pub use clock_out::{ClockOut, ClockOutReadings};
 pub use filter::{MidiFilter, MidiFilterControls};
 pub use midi_delay::{ECHO_EVENTS, MidiDelay, MidiDelayControls};
 pub use note_repeat::{NoteRepeat, NoteRepeatControls};

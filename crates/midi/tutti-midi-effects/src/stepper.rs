@@ -6,20 +6,17 @@ use core::ops::Range;
 
 use tutti_midi1::control_change::ControllerNumber;
 use tutti_midi1::{U7, channel_voice, system};
-use tutti_timeline::{Jumps, Transport};
 use tutti_ump::midi2::ChannelVoice;
 use tutti_ump::{Address, Group, Message, Ump};
 use tutti_units::{Frame, Normalized};
 
+use crate::jumps::Jumping;
 use crate::keys::{Keys, Strength, Strike};
 use crate::ledger::{Counts, NoteLedger, Unmoved, ends_all_notes};
 use crate::step::{StepClock, StepTiming};
 
 /// The notes passing through that are kept at once, those of other Groups.
 const THROUGH: usize = 128;
-
-/// The most jumps of one span: the seek and the wraps a transport lists, and one at its start.
-const JUMPS: usize = tutti_timeline::Jumped::CAPACITY + 1;
 
 /// Which notes of the set a step sounds.
 pub(crate) trait Choose {
@@ -41,10 +38,7 @@ pub(crate) struct Stepper {
     gate_end: Option<u64>,
     /// The frames before it are done.
     cursor: u64,
-    /// The jumps still ahead in the span, the next one first.
-    jumps: [u64; JUMPS],
-    jumps_len: usize,
-    seen_jumps: Option<Jumps>,
+    jumps: Jumping,
     notes: Vec<Strike>,
     chosen: Vec<Strike>,
 }
@@ -60,9 +54,7 @@ impl Stepper {
             clock: StepClock::new(),
             gate_end: None,
             cursor: 0,
-            jumps: [0; JUMPS],
-            jumps_len: 0,
-            seen_jumps: None,
+            jumps: Jumping::default(),
             notes: Vec::with_capacity(capacity),
             chosen: Vec::with_capacity(capacity),
         }
@@ -85,12 +77,12 @@ impl Stepper {
         self.cursor = start.get();
         self.through.flush(|packet| emit(start, packet));
         self.made.flush(|packet| emit(start, packet));
-        self.jumps_len = 0;
+        self.jumps.clear();
         if let StepTiming::Synced { transport, .. } = timing {
             if !timing.is_running() {
                 self.end_step(start.get(), emit);
             }
-            self.find_jumps(transport, span);
+            self.jumps.find(transport, span);
         }
     }
 
@@ -105,7 +97,7 @@ impl Stepper {
     ) {
         let to = to.get();
         loop {
-            let jump = (self.jumps_len > 0 && self.jumps[0] < to).then(|| self.jumps[0]);
+            let jump = self.jumps.next().filter(|&at| at < to);
             let off = self
                 .gate_end
                 .map(|at| at.max(self.cursor))
@@ -127,8 +119,7 @@ impl Stepper {
                 self.cursor = at.max(self.cursor);
                 self.end_step(self.cursor, emit);
                 self.clock.jumped();
-                self.jumps.copy_within(1..self.jumps_len, 0);
-                self.jumps_len -= 1;
+                self.jumps.pop();
             } else if let Some(at) = off {
                 self.cursor = at;
                 self.end_step(at, emit);
@@ -297,30 +288,5 @@ impl Stepper {
             self.made
                 .receive(Ump::from(on), &Unmoved, |packet| emit(at, packet));
         }
-    }
-
-    /// The frames of `span` the position jumps at.
-    fn find_jumps(&mut self, transport: &Transport, span: Range<Frame>) {
-        let (start, end) = (span.start.get(), span.end.get());
-        if end <= start {
-            return;
-        }
-        let jumps_at = |frame: u64| transport.position_at(Frame::new(frame)).jumps;
-        // A snapshot taken into force since the last span counts its seek here.
-        if self.seen_jumps.is_some_and(|seen| seen != jumps_at(start)) {
-            self.jumps[0] = start;
-            self.jumps_len = 1;
-        }
-        for frame in transport
-            .jumps_between(Frame::new(start + 1), span.end)
-            .frames()
-        {
-            let at = frame.get();
-            if jumps_at(at) != jumps_at(at - 1) && self.jumps_len < JUMPS {
-                self.jumps[self.jumps_len] = at;
-                self.jumps_len += 1;
-            }
-        }
-        self.seen_jumps = Some(jumps_at(end - 1));
     }
 }

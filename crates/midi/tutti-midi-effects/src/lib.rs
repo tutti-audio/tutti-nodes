@@ -16,6 +16,7 @@
 //! - [`Arpeggiator`] and [`NoteRepeat`]: the keys that are down played one by one, or all again, at the
 //!   steps of a [`StepClock`], free or on the grid of a [`Transport`](tutti_timeline::Transport).
 //! - [`MidiDelay`]: each note again at an interval, weaker each time.
+//! - [`ClockOut`]: MIDI Beat Clock, Start, Stop, Continue and Song Position Pointer of a transport.
 
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
@@ -24,9 +25,11 @@ extern crate alloc;
 
 mod arpeggiator;
 mod channel_map;
+mod clock_out;
 mod delay;
 mod effect;
 mod filter;
+mod jumps;
 mod keys;
 mod ledger;
 mod repeat;
@@ -38,6 +41,7 @@ mod velocity;
 
 pub use arpeggiator::{ArpSettings, Arpeggiator, MAX_OCTAVES, Pattern};
 pub use channel_map::{ChannelMap, Routes};
+pub use clock_out::{ClockCounts, ClockOut};
 pub use delay::{DelaySettings, DelayTiming, MAX_REPEATS, MidiDelay};
 pub use effect::NoteEffect;
 pub use filter::{Kind, MidiFilter, Pass};
@@ -62,4 +66,5 @@ const _: () = {
     shared_between_threads::<Arpeggiator>();
     shared_between_threads::<NoteRepeat>();
     shared_between_threads::<MidiDelay>();
+    shared_between_threads::<ClockOut>();
 };
