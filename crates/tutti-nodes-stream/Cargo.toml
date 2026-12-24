@@ -1,0 +1,41 @@
+[package]
+name = "tutti-nodes-stream"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Recorded audio for the players of the tutti graph: the ClipSource trait, a source over audio in memory, and the one-time conversion of a source to the session's sample rate"
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["audio", "clip", "streaming", "resampling", "sample-rate"]
+categories = ["multimedia::audio"]
+exclude.workspace = true
+
+[package.metadata.tutti]
+# `rubato` needs std.
+std-only = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# `Frame`, `Samples` and `SampleRate`: a position in a source, a count of frames and a rate.
+tutti-units.workspace = true
+# `SignalSpec`, `AudioBuf` and the interleaved views; with `audioadapter`, the views are the resampler's buffers.
+tutti-buffers = { workspace = true, features = ["audioadapter"] }
+# `Fft`, the synchronous resampler of the conversion.
+rubato = { workspace = true, features = ["fft_resampler"] }
+# The `Error` derive of the error types.
+thiserror.workspace = true
+
+[dev-dependencies]
+# The `Error` derive of the errors the tests' source and sink give.
+thiserror.workspace = true
+
+[[test]]
+name = "stream"
+path = "tests/stream/main.rs"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

@@ -754,3 +754,20 @@ them: one write reaches every plugin, and a plugin added in the middle of a take
 would be as many writes, and one forgotten. The plugin is told the value while stopped too, since VST 3 and CLAP each
 give playing and recording a flag of its own.
 
+
+## 2026-12-25: a source is converted once, to the sink's rate
+
+`tutti-nodes-stream` holds what the clip player reads: `ClipSource`, the memory source and `Conversion`. The design of the
+player states that a source at another rate is converted before it plays, as an inert value the app runs. Where it was
+silent, the plainest option was taken:
+
+- **The sink states the rate.** A `ClipSink` has a `SignalSpec`, as a source does, so the conversion takes no rate of its
+  own, and an `AudioBuf` is the sink in memory. Its channels are the source's, or the conversion is refused.
+- **Progress and giving up are `step`.** A step reads at most a chunk; the app reads `written` against `length` between
+  steps and drops the conversion to stop. `run` is the steps to the end. There is no callback and no flag.
+- **A source that fails is converted up to the failure,** as though it ended there, so what the sink has does not depend on
+  the chunk.
+- **The FFT block is at least 4096 frames at the lower rate,** not the resampler's default of about 256: the conversion is
+  offline, so the delay costs nothing, and the passband is flat to 0.99 of the lower Nyquist frequency.
+- **A ratio that needs a block of more than 2^22 frames is refused,** as is a rate with a part of a hertz: the resampler
+  takes whole rates, and its block grows with the ratio's terms.

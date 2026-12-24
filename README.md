@@ -20,7 +20,8 @@ Every crate is a directory of `crates/` named after it, and `testing/` holds wha
 crate is:
 
 - `tutti-nodes-<what>` is a node family, one crate each, or one of the two crates with no node that the families share
-  (`tutti-nodes-control`, `tutti-nodes-idle`). `tutti-nodes-cv`, `tutti-nodes-midi`, `tutti-nodes-instrument` and
+  (`tutti-nodes-control`, `tutti-nodes-idle`). `tutti-nodes-stream` has no node either: it is the recorded audio the
+  players share. `tutti-nodes-cv`, `tutti-nodes-midi`, `tutti-nodes-instrument` and
   `tutti-nodes-soundfont` are the families whose nodes read what a MIDI packet says.
 - `tutti-midi-effects` and `tutti-voice-allocation` are pure crates, with no node and nothing of the graph: the
   algorithms of the MIDI effects and the voices of a note-driven instrument.
@@ -33,6 +34,7 @@ Levels are computed from the dependencies a crate always has (a crate is one abo
 | 0 | [`tutti-nodes-idle`](crates/tutti-nodes-idle) | `Idle` and `RingOut`: count silent input frames against a `Tail`, say when a node may report idle and clear its state in that call, keep the report through the calls it skips and say how many frames were skipped. `no_std`. |
 | 1 | [`tutti-nodes-plugin`](crates/tutti-nodes-plugin) | `PluginNode`, a CLAP, VST 3 or Audio Unit plugin of `tutti-plugin` as a node, in the app's process or in a server the audio thread waits for up to a limit the app sets: its audio and event ports, its MIDI both ways, the transport it is told, a control input for any of its parameters, and its processor given back when the graph drops the node. std; empty on `wasm32`. |
 | 0 | [`tutti-nodes-inlet`](crates/tutti-nodes-inlet) | `Inlet`, the frames a producer writes into a ring played bit for bit; `FollowingInlet`, the same for a producer whose clock drifts, read through a sinc resampler (`rubato`) that a PI loop on the ring's fill steers within 1000 ppm; `EventInlet`, events placed at their frames. Each returns a writer for the producer; the following inlet also returns its readings (ratio, fill, losses, lead). std. |
+| 0 | [`tutti-nodes-stream`](crates/tutti-nodes-stream) | No node. `ClipSource`, recorded audio read by position, `MemorySource` over audio in memory, and `Conversion`, a source written once to a `ClipSink` at the sink's sample rate (`rubato`'s FFT resampler), run by the app, whole or in bounded steps. std. |
 | 0 | [`tutti-nodes-tap`](crates/tutti-nodes-tap) | `AudioTap`, which is also the recorder, and `EventTap`: nodes with no output that copy their input into a ring the app drains, stamped with the output frame, counting what a full ring refuses. std. |
 | 1 | [`tutti-nodes-filter`](crates/tutti-nodes-filter) | `Svf`, `Ladder`, `DiodeLadder` and `SallenKey` (the state-variable filter and the analog circuits, with a cutoff and a resonance), `Cut` (Butterworth, Chebyshev, elliptic and Linkwitz-Riley low-pass and high-pass of a chosen order), `Bell`, `EqBand`, `Tilt` and `GraphicEq` (the equalizers), `Crossover` (a band for each output), `DcBlocker` and `Comb`. |
 | 1 | [`tutti-nodes-oscillator`](crates/tutti-nodes-oscillator) | `Oscillator`, the band-limited sine, saw, square and triangle of `tutti-dsp-oscillator`, with a frequency and an amplitude control; with `min-blep-design`, the design of a minBLEP table. |
@@ -65,7 +67,7 @@ Levels are computed from the dependencies a crate always has (a crate is one abo
 tutti-nodes is a set of crates in levels. A crate depends only on crates at a lower level, never on one beside it or above it.
 
 - **A level is computed from the dependencies:** a crate with no required dependency on another crate here is level 0, and any other is one above the highest crate it requires.
-- **A level-0 crate is a concept that several families share.** `tutti-nodes-control` is the rule for a control and its input and `tutti-nodes-idle` the rule for an idle report; each is one concept, and neither holds a node.
+- **A level-0 crate is a concept that several families share,** or a family that requires no other crate here. `tutti-nodes-control` is the rule for a control and its input, `tutti-nodes-idle` the rule for an idle report and `tutti-nodes-stream` the sources of recorded audio and their conversion to the session's rate; each is one concept, and none holds a node.
 - **A family crate holds the nodes over one area of tutti-dsp**, and no family depends on another family. `tutti-nodes-soundfont` is of the instrument family: a patch and a voice for `tutti-nodes-instrument`'s `Instrument`.
 - **No crate is a bag.** There is no `core`, `common` or `util` crate, and no crate only re-exports the others.
 - **A node crate holds adapters only.** The figure a design is built from (a coefficient, a tail) is the dsp crate's; the node clamps a control to the range it can play and nothing else.

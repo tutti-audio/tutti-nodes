@@ -903,8 +903,10 @@ checksum = "bea0c5a5abf647b38a9b1965cc00189af6a9988721a04e87a71c1721ea2ebff1"
 dependencies = [
  "audioadapter",
  "audioadapter-buffers",
+ "num-complex",
  "num-integer",
  "num-traits",
+ "realfft",
  "visibility",
  "windowfunctions",
 ]
@@ -2465,6 +2467,16 @@ dependencies = [
  "tutti-param",
  "tutti-rt-metrics",
  "tutti-spectrum",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-nodes-stream"
+version = "0.1.0"
+dependencies = [
+ "rubato",
+ "thiserror",
+ "tutti-buffers",
  "tutti-units",
 ]
 

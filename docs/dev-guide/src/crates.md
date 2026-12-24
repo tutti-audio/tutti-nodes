@@ -19,7 +19,8 @@
 | 1 | `tutti-nodes-spectral` | `-control` |
 | 1 | `tutti-nodes-convolution` | `-control`, `-idle` |
 | 1 | `tutti-nodes-reverb` | `-control`, `-idle`; `-convolution` behind `fft` |
-| 0 | `tutti-nodes-inlet` | none (std; depends on `tutti-graph-node`; the one crate that names `rubato`) |
+| 0 | `tutti-nodes-inlet` | none (std; depends on `tutti-graph-node`; `rubato`'s `Async`) |
+| 0 | `tutti-nodes-stream` | none (std; no node and no dependency on the graph; `rubato`'s `Fft`) |
 | 1 | `tutti-nodes-meter` | `-control` |
 | 1 | `tutti-nodes-feedback` | none |
 | 1 | `tutti-nodes-spatial` | `-control`, `-idle` |
