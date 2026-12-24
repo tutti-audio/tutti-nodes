@@ -679,13 +679,15 @@ sum to 1 at every frame, so that a source in both channels keeps its power acros
 `the_power_of_a_source_in_both_channels_is_one_at_every_frame`;
 `a_sine_on_the_rate_input_and_on_the_depth_input_moves_the_position_frame_by_frame`.
 
-<a id="n104"></a>**N104.** A tremolo, an auto-pan, a swept delay or a phaser made `synced` shall read the published transport at the
+<a id="n104"></a>**N104.** A tremolo, an auto-pan, a swept delay, a vibrato or a phaser made `synced` shall read the published transport at the
 frame each sample comes out at and have its wave, at that frame, at the phase of the song position on the transport's grid of its
 length in beats, as N103 states it for an LFO: phase 0 on the frame of each line, the new position's phase after a seek or a loop
 wrap, and a stopped position's while stopped. A channel a spread puts ahead stays that far ahead. It shall have no rate control
 input and no rate cell, and its constructor shall take no rate: the length of a cycle is the only rate of a synced node, and a
-rate that was taken and not read would say otherwise (`SweptDelay::synced` takes a `SyncedSweep`). Its length shall be read on the grid, and a write to it shall wake a skipped node (N8). Each free node is
-unchanged.
+rate that was taken and not read would say otherwise (`SweptDelay::synced` takes a `SyncedSweep`). Its length shall be read on the grid, and a write to it shall wake a skipped node (N8). A synced vibrato's depth shall be the one
+that gives its swing (N24) at the rate `tempo / (60 * length)` hertz of the tempo in force, playing or stopped, taken on the grid;
+a publication shall wake it when skipped, and under a tempo map that changes it shall not be skipped while the transport plays
+(N102). Each free node is unchanged.
 
 *Test* (`tutti-nodes-control`): `a_playing_transports_place_is_the_frames_and_whole_on_a_lines_frame`;
 `a_stopped_transports_place_is_its_beats_at_every_frame`;
@@ -699,7 +701,11 @@ unchanged.
 `a_synced_swept_delay_takes_a_publication_and_a_length_written`;
 `a_synced_sweep_goes_one_cycle_a_division_at_the_tempo`; `the_synced_chorus_and_flanger_sweeps_are_the_free_ones_without_their_rate`;
 `a_synced_phaser_is_the_dsps_with_each_channel_at_the_songs_place`; `a_synced_swept_delay_and_phaser_pass_the_checks`;
-`a_synced_swept_delay_and_phaser_are_skipped_at_rest_and_give_the_same_bits`.
+`a_synced_swept_delay_and_phaser_are_skipped_at_rest_and_give_the_same_bits`;
+`a_synced_vibrato_reads_at_the_songs_phase_with_the_depth_of_its_swing_at_the_tempo`;
+`a_synced_vibrato_takes_a_new_tempo_and_a_length_written`; `a_synced_vibratos_swing_input_moves_the_depth`;
+`a_synced_vibrato_passes_the_checks`; `a_synced_vibrato_is_skipped_at_rest_and_woken_by_a_publication`;
+`a_synced_vibrato_under_a_changing_tempo_is_not_skipped_while_it_plays`.
 
 <a id="n29"></a>**N29.** A ring modulator shall multiply every channel by one sine carrier that is at phase 0 at frame 0 of the graph's outputs, wherever the node was added (N35). A sine of
 amplitude `a` at `f` through a carrier at `fc` shall give two sines, at `|f - fc|` and at `f + fc`, each of amplitude `a / 2`, and none at `f`

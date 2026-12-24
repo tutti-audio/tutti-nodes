@@ -153,6 +153,12 @@ fn delays() {
             let sweep = SyncedSweep::CHORUS;
             plain(SweptDelay::<f32>::synced(stereo(), longest, sweep, spread, &song, beat).0)
         }),
+        one("synced vibrato", || {
+            let song = Publisher::new(Song::Lines.transport());
+            let (centre, swing) = (Seconds::new(0.002), tutti_units::Cents::new(50.0));
+            let beat = BeatDuration::new(0.125);
+            plain(Vibrato::<f32>::synced(stereo(), centre, swing, &song, beat).0)
+        }),
         one("flanger", || plain(SweptDelay::<f32>::flanger(stereo()).0)),
         one("vibrato", || {
             let (centre, rate) = (Seconds::new(0.002), Hz::new(5.0));

@@ -5,6 +5,7 @@ use core::ops::Range;
 use tutti_graph_node::PrepareContext;
 use tutti_nodes_control::{GridCell, Published, transport_grid_position};
 use tutti_param::Param;
+use tutti_timeline::Playback;
 use tutti_timeline::Transport;
 use tutti_units::{BeatDuration, Frame, Hz};
 
@@ -44,6 +45,42 @@ impl Song {
             .is_some_and(|read| read.get().to_bits() != self.division.load().get().to_bits())
     }
 
+    /// The cycles a second the song passes while it plays at the tempo in force at `frame`: the
+    /// beats a second there over the length of a cycle, which is read again where `on_grid`. A
+    /// stopped transport has the rate of the place it stands on, so that a depth made from a rate
+    /// is the one of that place. A length with no grid has no cycle and a rate of 0.
+    pub(crate) fn rate_at(&mut self, frame: Frame, on_grid: bool) -> Hz {
+        let length = self.length(on_grid);
+        self.transport.read(|transport| {
+            if transport_grid_position(transport, length, frame).is_none() {
+                return Hz::ZERO;
+            }
+            Hz::new(transport.position_at(frame).tempo.get() / 60.0 / length.get())
+        })
+    }
+
+    /// Whether the transport was published since it was last read.
+    pub(crate) fn published(&mut self) -> bool {
+        self.transport.written()
+    }
+
+    /// Whether the tempo can move with no write and no publication: the transport plays under a
+    /// tempo map that is not constant.
+    pub(crate) fn tempo_moves(&mut self) -> bool {
+        self.transport.read(|transport| {
+            matches!(transport.playback(), Playback::Playing { .. })
+                && transport.tempo_map().constant_tempo().is_none()
+        })
+    }
+
+    /// The beats of a cycle, read from the cell where `on_grid` and at the first call.
+    fn length(&mut self, on_grid: bool) -> BeatDuration {
+        match self.length {
+            Some(length) if !on_grid => length,
+            _ => *self.length.insert(self.division.load()),
+        }
+    }
+
     /// Calls `each` for every frame of `cell`, in a call whose first frame is `first`, with the
     /// frame in the block and the cycles that have passed there.
     pub(crate) fn play(
@@ -52,10 +89,7 @@ impl Song {
         cell: &GridCell,
         mut each: impl FnMut(Range<usize>, f64),
     ) {
-        let length = match self.length {
-            Some(length) if !cell.on_grid => length,
-            _ => *self.length.insert(self.division.load()),
-        };
+        let length = self.length(cell.on_grid);
         self.transport.read(|transport| {
             for frame in cell.range.clone() {
                 let at = Frame::new(first.get() + frame as u64);

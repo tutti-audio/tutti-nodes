@@ -218,6 +218,18 @@ fn delays() {
         spec: no_impulse("vibrato", 1, 0, "its only path is the swept delay, which is the effect"),
         make: Vibrato::new(STEREO, Seconds::new(0.002), Cents::new(50.0), Hz::new(5.0)).0,
     }
+    row! {
+        node: Vibrato<F>,
+        spec: no_impulse("synced vibrato", 1, 0, "its only path is the swept delay, which is the effect"),
+        make: Vibrato::synced(
+            STEREO,
+            Seconds::new(0.005),
+            Cents::new(50.0),
+            &Publisher::new(Song::Lines.transport()),
+            BeatDuration::new(0.25),
+        )
+        .0,
+    }
 }
 
 #[test]

@@ -14,4 +14,4 @@ pub use phaser::{Phaser, PhaserControls, SyncedPhaserControls};
 pub use swept::{SweptDelay, SweptDelayControls, SyncedSweep, SyncedSweptDelayControls};
 /// The playback state a synced node reads.
 pub use tutti_timeline;
-pub use vibrato::{Vibrato, VibratoControls};
+pub use vibrato::{SyncedVibratoControls, Vibrato, VibratoControls};

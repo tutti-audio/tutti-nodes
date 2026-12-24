@@ -10,16 +10,19 @@ use tutti_dsp_delay_line::DelayTime;
 use tutti_dsp_time_varying_delay as dsp;
 use tutti_dsp_time_varying_delay::{Sweep, SweepRange};
 use tutti_graph_node::testing::NodeRig;
-use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig};
+use tutti_graph_node::{Alignment, Arrival, Node, OutputFrame, RenderConfig};
 use tutti_nodes_contract::song::{Song, stopped_on};
 use tutti_nodes_contract::{
     Instance, Shape, Source, f32_agrees_with_f64, idle_is_honest,
     output_does_not_depend_on_the_cut, process_does_not_allocate, sound_between_silences,
     writes_every_output_sample,
 };
-use tutti_nodes_delay::tutti_timeline::Transport;
-use tutti_nodes_delay::{Phaser, Publisher, SweptDelay, SyncedSweep};
-use tutti_units::{BeatDuration, Feedback, Frame, Hz, Phase, SampleRate, Samples, Seconds};
+use tutti_nodes_delay::tutti_timeline::{Playback, Transport};
+use tutti_nodes_delay::{Phaser, Publisher, SweptDelay, SyncedSweep, Vibrato};
+use tutti_tempo::{TempoMap, TempoPoint};
+use tutti_units::{
+    Beat, BeatDuration, Bpm, Cents, Feedback, Frame, Hz, Phase, SampleRate, Samples, Seconds,
+};
 
 /// The frames of a block of the renders here, off the control grid.
 const BLOCK: usize = 500;
@@ -78,7 +81,17 @@ fn phaser<F: Float>(
 /// The frames of delay at each frame of the first `frames` frames of the output of `node`, read off
 /// a ramp: what comes out at a frame says which frame it went in at, and a cubic read of a ramp is
 /// exact. `before` runs before the block of each frame it is given.
-fn delays(mut node: SweptDelay<f64>, frames: usize, mut before: impl FnMut(usize)) -> Vec<f64> {
+fn delays(node: SweptDelay<f64>, frames: usize, before: impl FnMut(usize)) -> Vec<f64> {
+    delays_driven(node, frames, &[], before)
+}
+
+/// As [`delays`], with the control inputs of `driven` carrying the constant beside them.
+fn delays_driven(
+    mut node: impl Node<f64>,
+    frames: usize,
+    driven: &[(usize, f64)],
+    mut before: impl FnMut(usize),
+) -> Vec<f64> {
     let mut rig = NodeRig::prepare(&mut node, RenderConfig::default()).unwrap();
     let inputs: Vec<_> = rig
         .declaration()
@@ -94,8 +107,13 @@ fn delays(mut node: SweptDelay<f64>, frames: usize, mut before: impl FnMut(usize
         for (i, x) in input.plane_mut(0)[..BLOCK].iter_mut().enumerate() {
             *x = (start + i) as f64;
         }
-        for &control in &inputs[1..] {
-            rig.silence_audio_input(control);
+        for (at, &control) in inputs.iter().enumerate().skip(1) {
+            match driven.iter().find(|(driven, _)| *driven == at) {
+                Some(&(_, value)) => {
+                    rig.audio_input_mut(control).plane_mut(0)[..BLOCK].fill(value);
+                }
+                None => rig.silence_audio_input(control),
+            }
         }
         rig.run(
             Samples::new(BLOCK),
@@ -337,4 +355,182 @@ fn a_synced_swept_delay_and_phaser_are_skipped_at_rest_and_give_the_same_bits() 
     ] {
         assert!(summary.skipped > 100, "{name}: {summary:?}");
     }
+}
+
+/// One signal input and the centre and swing control inputs.
+const VIBRATO: Shape = Shape {
+    signals: 1,
+    controls: 2,
+};
+
+/// The frames of the centre of the synced vibratos whose delays are read.
+const CENTRE: f64 = 480.0;
+
+fn vibrato<F: Float>(
+    transport: &Publisher<Transport>,
+    division: f64,
+) -> (Vibrato<F>, tutti_nodes_delay::SyncedVibratoControls) {
+    Vibrato::synced(
+        ChannelMap::MONO,
+        seconds(CENTRE),
+        Cents::new(50.0),
+        transport,
+        BeatDuration::new(division),
+    )
+}
+
+/// The frames of depth that give a swing of `cents` at `rate` hertz: `(2^(cents / 1200) - 1) /
+/// (2 pi rate)` seconds.
+fn depth(cents: f64, rate: f64) -> f64 {
+    (2f64.powf(cents / 1200.0) - 1.0) / (TAU * rate) * 48_000.0
+}
+
+#[test]
+fn a_synced_vibrato_reads_at_the_songs_phase_with_the_depth_of_its_swing_at_the_tempo() {
+    for song in Song::ALL {
+        // A cycle of one beat: the rate is the beats a second, stopped or not.
+        let rate = if song == Song::Lines { 130.0 } else { 120.0 } / 60.0;
+        let session = Publisher::new(song.transport());
+        let (node, _) = vibrato::<f64>(&session, 1.0);
+        let got = delays_driven(node, song.frames(), &[], |_| {});
+        for (n, &delay) in got.iter().enumerate().take(song.frames()).skip(1_000) {
+            let want = CENTRE + depth(50.0, rate) * (TAU * song.phase(n as u64)).sin();
+            assert_near(delay, want, 1e-6, &format!("{song:?}: frame {n}"));
+        }
+    }
+}
+
+#[test]
+fn a_synced_vibrato_takes_a_new_tempo_and_a_length_written() {
+    let stopped = |tempo: f64| {
+        Transport::new(
+            TempoMap::constant(Bpm::new(tempo).unwrap()),
+            Default::default(),
+            SampleRate::HZ_48000,
+            Samples::new(4096),
+        )
+        .with_playback(Playback::Stopped {
+            beat: Beat::new(2.25),
+        })
+        .unwrap()
+    };
+    let session = Publisher::new(stopped(120.0));
+    let (node, controls) = vibrato::<f64>(&session, 1.0);
+    let got = delays_driven(node, 12_000, &[], |start| match start {
+        2_000 => session.publish(stopped(60.0)),
+        6_000 => controls.division.store(BeatDuration::new(2.0)),
+        _ => {}
+    });
+    // A quarter of a cycle of a beat at 2 Hz, then at 1 Hz, which doubles the depth; then the
+    // ninth eighth of a cycle of two beats at 0.5 Hz, four times the first depth.
+    assert_near(got[1_999], CENTRE + depth(50.0, 2.0), 1e-6, "before");
+    assert_near(got[5_999], CENTRE + depth(50.0, 1.0), 1e-6, "published");
+    // The depth moves at an eighth of a frame a frame, not at once.
+    assert!(
+        got[2_100] < CENTRE + depth(50.0, 2.0) + 20.0,
+        "{}",
+        got[2_100]
+    );
+    let want = CENTRE + depth(50.0, 0.5) * (TAU * 0.125).sin();
+    assert_near(got[11_999], want, 1e-6, "written");
+}
+
+#[test]
+fn a_synced_vibratos_swing_input_moves_the_depth() {
+    let session = Publisher::new(Song::Lines.transport());
+    let (node, _) = vibrato::<f64>(&session, 1.0);
+    // Input 2 is the swing: 50 cents more on the cell's 50.
+    let got = delays_driven(node, 24_000, &[(2, 50.0)], |_| {});
+    for (n, &delay) in got.iter().enumerate().skip(1_000) {
+        let phase = Song::Lines.phase(n as u64);
+        let want = CENTRE + depth(100.0, 130.0 / 60.0) * (TAU * phase).sin();
+        assert_near(delay, want, 1e-6, &format!("frame {n}"));
+    }
+}
+
+fn moving_vibrato<F: Float>() -> Instance<F> {
+    let session = Publisher::new(Song::Lines.transport());
+    let (node, controls) = vibrato::<F>(&session, 1.0 / 64.0);
+    Instance::new(node).with_tweak(move |block| {
+        controls
+            .division
+            .store(BeatDuration::new((1 + block % 3) as f64 / 64.0));
+    })
+}
+
+#[test]
+fn a_synced_vibrato_passes_the_checks() {
+    checks(moving_vibrato::<f64>, VIBRATO);
+    checks(moving_vibrato::<f32>, VIBRATO);
+    f32_agrees_with_f64(
+        moving_vibrato::<f32>,
+        moving_vibrato::<f64>,
+        VIBRATO,
+        RenderConfig::default(),
+        1e-4,
+    );
+}
+
+/// A slower tempo published while the node is skipped is taken from the publication on, though
+/// no cell was written.
+#[test]
+fn a_synced_vibrato_is_skipped_at_rest_and_woken_by_a_publication() {
+    // Sound comes back for longer than the centre's delay, so that the depth of the frames it is
+    // read at is heard.
+    let mut steps = sound_between_silences(50, 600);
+    steps.extend(script(40, 50, Source::Noise(0.5), Source::Silence));
+    let written = steps.len() as u64 * 50 - 40 * 50 - 300 * 50;
+    let published = || {
+        let session = Publisher::new(Song::Lines.transport());
+        // A cycle of a beat, whose depth is over a hundred frames and doubles at half the tempo.
+        let node = vibrato::<f64>(&session, 1.0).0;
+        Instance::new(node).with_tweak_at(written, move || {
+            let slower = Transport::new(
+                TempoMap::constant(Bpm::new(65.0).unwrap()),
+                Default::default(),
+                SampleRate::HZ_48000,
+                Samples::new(4096),
+            )
+            .with_playback(Playback::Stopped {
+                // A quarter of a cycle, where the depth is all of the sweep.
+                beat: Beat::new(2.25),
+            })
+            .unwrap();
+            session.publish(slower);
+        })
+    };
+    let summary = idle_is_honest(published, VIBRATO, RenderConfig::default(), &steps);
+    assert!(summary.skipped > 100, "{summary:?}");
+}
+
+/// Under a tempo map that changes, the depth moves with no write and no publication, so the node
+/// is called all along.
+#[test]
+fn a_synced_vibrato_under_a_changing_tempo_is_not_skipped_while_it_plays() {
+    let changing = || {
+        let map = TempoMap::new([
+            TempoPoint::step(Beat::ZERO, Bpm::new(240.0).unwrap()),
+            TempoPoint::step(Beat::new(1.0), Bpm::new(60.0).unwrap()),
+        ])
+        .unwrap();
+        Transport::new(
+            map,
+            Default::default(),
+            SampleRate::HZ_48000,
+            Samples::new(4096),
+        )
+        .with_playback(Playback::Playing {
+            since: Frame::ZERO,
+            from: Beat::ZERO,
+            recording: false,
+        })
+        .unwrap()
+    };
+    let steps = sound_between_silences(50, 600);
+    let make = || {
+        let session = Publisher::new(changing());
+        Instance::new(vibrato::<f64>(&session, 1.0 / 8.0).0)
+    };
+    let summary = idle_is_honest(make, VIBRATO, RenderConfig::default(), &steps);
+    assert_eq!(summary.skipped, 0, "{summary:?}");
 }
