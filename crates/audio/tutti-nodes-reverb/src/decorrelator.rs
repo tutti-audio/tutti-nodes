@@ -4,7 +4,7 @@ use crate::fixed::Fixed;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_reverb::{Decorrelator as Dsp, VelvetDensity, VelvetLength};
-use tutti_graph_node::{Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 
 /// A velvet-noise decorrelator as a node: each channel of the signal through its own sparse filter,
 /// so that one signal sent to every channel comes out as that many copies that differ.
@@ -40,7 +40,8 @@ use tutti_graph_node::{Declaration, Node, PrepareError, Processor, RenderConfig}
 /// ```
 /// use tutti_buffers::ChannelMap;
 /// use tutti_dsp_reverb::{VelvetDensity, VelvetLength};
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_reverb::Decorrelator;
 ///
 /// let mut decorrelator = Decorrelator::<f32>::new(
@@ -49,7 +50,7 @@ use tutti_graph_node::{Declaration, Node, PrepareError, Processor, RenderConfig}
 ///     VelvetLength::DEFAULT,
 ///     1,
 /// );
-/// let (declaration, _processor) = decorrelator.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut decorrelator, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_outputs().len(), 1);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -80,14 +81,14 @@ impl<F: Float> Decorrelator<F> {
 impl<F: Float> Node<F> for Decorrelator<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Declaration::new();
         let signal = ports.audio_input(self.map);
         let out = ports.audio_output(self.map);
         let filter = Dsp::new(
             self.map.channels(),
-            config.sample_rate(),
+            cx.config().sample_rate(),
             self.density,
             self.length,
             self.seed,

@@ -372,23 +372,14 @@ no offset (N4).
 `a_node_that_reads_its_events_without_allocating_passes`; `a_node_that_allocates_for_an_event_aborts_the_check`;
 (`tutti-nodes-filter`): `every_response_passes_the_checks_at_f32_mono`; (`tutti-nodes-oscillator`): `every_wave_passes_the_checks_at_f64`; (`tutti-nodes-gain`): `the_crossfade_passes_the_checks_at_f32_mono`; (`tutti-nodes-delay`): `the_delay_passes_the_checks_at_f32_mono`; `the_swept_delay_passes_the_checks_at_f32_mono`; `the_vibrato_passes_the_checks_at_f32_mono`; `the_phaser_passes_the_checks_at_f32_mono`; (`tutti-nodes-modulator`): `the_tremolo_passes_the_checks_at_f32_mono`; `the_auto_pan_passes_the_checks_at_f32`; `the_ring_modulator_passes_the_checks_at_f32_mono`; `the_frequency_shifter_passes_the_checks_at_f32_mono`.
 
-<a id="n110"></a>**N110.** A node shall name in `Node::collect` every `arc_lend` cell its `prepare` builds a reader of (a published
-transport, a published setting, a response, a noise profile), and no other, so that `Graph::reclaim` of `tutti-graph` frees
-the old values of each (R17 of the graph's reference). A case of the contract states the number of those cells, which
-nothing lists from outside the node.
+<a id="n110"></a>**N110.** A node shall build every reader of an `arc_lend` cell (a published transport, a published setting, a
+response, a noise profile) in `Node::prepare`, through `Published::new` of `tutti-nodes-control`, or through
+`PrepareContext::reader` where it needs a bare reader. Each names the reader's cell to the graph, so that `Graph::reclaim` of
+`tutti-graph` frees the old values of each (R17 of the graph's reference). A reader built with `Publisher::reader` names no
+cell: `docs/check-readers.sh` refuses the call in the source of every crate.
 
-*Test* (`tutti-nodes-contract`): `a_node_that_names_the_cell_it_reads_passes`; `a_cell_left_out_is_caught`;
-`a_cell_named_in_place_of_the_one_read_is_caught`; (`tutti-nodes-delay`): `a_synced_feedback_delay_names_its_transport`;
-`a_synced_swept_delay_names_its_transport`; `a_synced_phaser_names_its_transport`; (`tutti-nodes-modulator`):
-`a_synced_tremolo_names_its_transport`; `a_synced_auto_pan_names_its_transport`; (`tutti-nodes-modulation`):
-`a_synced_lfo_names_its_transport`; `automation_names_its_transport_and_its_curve`; (`tutti-nodes-metronome`):
-`a_metronome_names_its_transport`; (`tutti-nodes-convolution`): `a_convolver_names_the_cell_of_its_response`;
-`a_matrix_convolver_names_the_cell_of_its_response`; (`tutti-nodes-reverb`):
-`a_convolution_reverb_names_the_cell_of_its_response`; (`tutti-nodes-spectral`): `a_denoiser_names_the_cell_of_its_profile`;
-(`tutti-midi-nodes-event`): `a_synced_arpeggiator_names_its_transport_and_its_pattern`;
-`a_free_arpeggiator_names_its_pattern`; `a_synced_note_repeat_names_its_transport`;
-`a_synced_midi_delay_names_its_transport`; `a_channel_map_names_its_routes`; `a_midi_filter_names_its_pass`;
-`a_velocity_curve_names_its_law`; `a_clock_out_names_its_transport`; `a_clip_player_names_its_transport_and_its_clip`.
+*Test* (`tutti-nodes-control`): `a_published_value_names_its_cell`; (`tutti-nodes-convolution`):
+`reclaim_frees_the_response_a_block_still_borrowed_when_it_was_dropped`.
 
 ## 1.4 Latency and width
 
@@ -1647,7 +1638,8 @@ be in flight: a second one, before the first is applied, is refused and given ba
 `Generation` the handle's `applied` has reached, once its fade has ended. Where the response in force has rung out (the node
 has had no sound for its tail to `Idle::FLOOR`), the new one is taken at once, from a cleared state, with no sound from
 before. The audio thread shall neither allocate nor free. The handle shall drop the response a fade went from once it has seen
-the fade applied, so that only the response in force stays.
+the fade applied, so that only the response in force stays. A handle keeps at most one earlier response, the one the last
+publish went from, freed by `applied` once it has seen the fade's end, or by the next publish.
 
 *Test* (`tutti-nodes-convolution`): `the_response_a_fade_went_from_is_dropped_once_it_is_seen_applied`;
 `reclaim_frees_the_response_a_block_still_borrowed_when_it_was_dropped`; `a_fade_is_the_linear_mix_of_the_two_responses_and_ends_on_the_new_one`;

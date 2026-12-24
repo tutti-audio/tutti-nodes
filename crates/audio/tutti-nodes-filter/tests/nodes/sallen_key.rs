@@ -9,7 +9,8 @@ use crate::common::{
     idle_reports_are_honest,
 };
 use tutti_buffers::{ChannelMap, Float};
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::RenderConfig;
+use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_contract::{Instance, Shape, Source};
 use tutti_nodes_filter::{AnalogControls, SallenKey, SallenKeyMode, SallenKeySaturation};
 use tutti_units::{Drive, Hz, Normalized, Resonance};
@@ -99,7 +100,7 @@ fn the_ports_are_the_signal_then_the_cutoff_resonance_and_drive_inputs() {
         1_000.0,
         0.5,
     );
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     let inputs: Vec<_> = declaration.audio_inputs().iter().map(|(_, m)| *m).collect();
     assert_eq!(
         inputs,

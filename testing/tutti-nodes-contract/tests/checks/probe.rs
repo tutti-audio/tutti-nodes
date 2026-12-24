@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_node::{
-    AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
+    AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_contract::{Instance, Shape};
 use tutti_units::{Latency, Samples};
@@ -102,7 +102,7 @@ struct ProbeProcessor<F> {
 impl<F: Float> Node<F> for Probe {
     fn prepare(
         &mut self,
-        _config: &RenderConfig,
+        _: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let frames = match self.fault {
             Fault::DeclaresWithoutDelaying => 5,

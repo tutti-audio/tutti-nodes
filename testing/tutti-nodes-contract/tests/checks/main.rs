@@ -2,7 +2,6 @@
 //! breaks none: a check that cannot fail checks nothing.
 
 mod catches;
-mod cells;
 mod emit;
 mod events;
 mod gate;

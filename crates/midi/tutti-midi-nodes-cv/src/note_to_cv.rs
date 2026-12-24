@@ -2,7 +2,7 @@
 
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_node::{
-    AudioOutput, Declaration, EventInput, Io, Node, PrepareError, Processor, RenderConfig,
+    AudioOutput, Declaration, EventInput, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::Ports;
 use tutti_nodes_idle::Idle;
@@ -57,13 +57,14 @@ use crate::voice::{Filter, Heard, Voice, events_at};
 /// - **System Reset** returns the node to what a new one is: every output zero.
 ///
 /// ```
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_midi_nodes_cv::NoteToCv;
 /// use tutti_ump::midi1::{MidiChannel, channel_voice::NoteNumber};
 ///
 /// let a4 = NoteNumber::new(69).unwrap();
 /// let mut node = NoteToCv::legato(a4).with_channel(MidiChannel::MIN);
-/// let (declaration, _processor) = Node::<f32>::prepare(&mut node, &RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone::<f32>(&mut node, &RenderConfig::default())?;
 /// assert_eq!(declaration.event_inputs().len(), 1);
 /// assert_eq!(declaration.audio_outputs().len(), 4);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
@@ -125,8 +126,9 @@ impl NoteToCv {
 impl<F: Float> Node<F> for NoteToCv {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
+        let config = cx.config();
         let mut ports = Ports::new();
         let events = ports.event_input();
         let [gate, trigger, pitch, velocity] =

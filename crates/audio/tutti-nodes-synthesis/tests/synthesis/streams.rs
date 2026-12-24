@@ -2,7 +2,8 @@
 
 use crate::support::{PARTIALS, RATE, additive, fm, fof, grains, pair, play, quiet, shape, vosim};
 use std::f64::consts::{PI, TAU};
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::RenderConfig;
+use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_contract::{Instance, assert_near, tone};
 use tutti_nodes_synthesis::Fm;
 use tutti_units::{Hz, ModulationIndex, Normalized};
@@ -39,7 +40,7 @@ fn an_fm_voice_is_as_late_as_the_latency_it_declares() {
     // One period of 750 Hz is 64 frames.
     let patch = pair(1.0, 1.0);
     let node = || Fm::<f64>::new(patch, Hz::new(750.0)).0;
-    let (declaration, _) = node().prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node(), &RenderConfig::default()).unwrap();
     let latency = declaration.latency().get().get() as f64;
     let out = play(Instance::new(node()), shape(4).controls, &quiet(9_600));
     let (_, phase) = tone(&out, 750.0 / RATE, 4_800, 4_800);

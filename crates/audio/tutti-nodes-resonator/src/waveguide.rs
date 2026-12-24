@@ -7,7 +7,7 @@ use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_waveguide as dsp;
 use tutti_dsp_waveguide::{LowestPitch, WaveguideControls};
-use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, DesignedValues, Ports};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
@@ -52,13 +52,14 @@ pub struct WaveguideStringControls {
 /// # Example
 ///
 /// ```
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_resonator::WaveguideString;
 /// use tutti_units::{Hz, Normalized, Seconds};
 ///
 /// let (mut string, controls) = WaveguideString::<f32>::new(Hz::new(82.4), Seconds::new(4.0));
 /// controls.pickup.store(Normalized::new(0.9).unwrap());
-/// let (declaration, _processor) = string.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut string, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 5);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -99,9 +100,9 @@ impl<F: Float> WaveguideString<F> {
 impl<F: Float> Node<F> for WaveguideString<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let rate = config.sample_rate();
+        let rate = cx.config().sample_rate();
         let mut ports = Ports::new();
         let signal = ports.audio_input(ChannelMap::MONO);
         let frequency = Control::declare(

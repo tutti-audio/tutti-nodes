@@ -3,7 +3,7 @@
 use crate::fixed::Fixed;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_reverb::{EarlyReflections as Dsp, EarlyReflectionsError, Tap};
-use tutti_graph_node::{Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 
 /// A set of delayed, scaled copies of the signal, each sent to an output channel, as a node.
 ///
@@ -40,7 +40,8 @@ use tutti_graph_node::{Declaration, Node, PrepareError, Processor, RenderConfig}
 /// ```
 /// use tutti_buffers::{ChannelIndex, ChannelMap};
 /// use tutti_dsp_reverb::Tap;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_reverb::EarlyReflections;
 /// use tutti_units::{Gain, SampleSpan};
 ///
@@ -50,7 +51,7 @@ use tutti_graph_node::{Declaration, Node, PrepareError, Processor, RenderConfig}
 ///     channel: ChannelIndex::new(0).unwrap(),
 /// };
 /// let mut reflections = EarlyReflections::<f32>::new(ChannelMap::MONO, &[tap])?;
-/// let (declaration, _processor) = reflections.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut reflections, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 1);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
@@ -78,7 +79,7 @@ impl<F: Float> EarlyReflections<F> {
 impl<F: Float> Node<F> for EarlyReflections<F> {
     fn prepare(
         &mut self,
-        _config: &RenderConfig,
+        _: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Declaration::new();
         let signal = ports.audio_input(self.map);

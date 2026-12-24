@@ -53,6 +53,7 @@ tutti-dsp-fir = { workspace = true, optional = true }
 thiserror = { workspace = true, optional = true }
 
 [dev-dependencies]
+tutti-graph-node = { workspace = true, features = ["testing"] }
 # The checks every node passes.
 tutti-nodes-contract = { path = "../../../testing/tutti-nodes-contract" }
 # The spectrum estimate of the noise tests.

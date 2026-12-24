@@ -6,7 +6,8 @@ use crate::support::{
 };
 use std::f64::consts::{FRAC_1_SQRT_2, TAU};
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
-use tutti_graph_node::{Node, RenderConfig, RenderMode};
+use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::{RenderConfig, RenderMode};
 use tutti_nodes_contract::{
     Instance, Shape, Source, Step, f32_agrees_with_f64, first_call_equals_silence_before,
     idle_is_honest, non_finite_input_does_not_latch, output_does_not_depend_on_the_cut,
@@ -277,7 +278,7 @@ fn a_depth_written_under_a_wired_depth_input_still_ramps() {
 #[test]
 fn the_ports_are_the_stereo_signal_then_the_rate_input_then_the_depth_input_then_the_output() {
     let (mut node, _) = AutoPan::<f32>::new(LfoWave::Sine, Hz::new(1.0), depth(1.0));
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     let maps: Vec<_> = declaration
         .audio_inputs()
         .iter()

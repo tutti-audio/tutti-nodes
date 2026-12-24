@@ -4,7 +4,7 @@ use crate::through::{Apply, Through};
 use core::marker::PhantomData;
 use tutti_buffers::{Block, BlockMismatch, ChannelIndex, ChannelMap, Float};
 use tutti_dsp_spatial::Polarity as Dsp;
-use tutti_graph_node::{Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 
 pub use tutti_dsp_spatial::ChannelOutOfRange;
 
@@ -33,11 +33,12 @@ pub use tutti_dsp_spatial::ChannelOutOfRange;
 ///
 /// ```
 /// use tutti_buffers::{ChannelIndex, ChannelMap};
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_spatial::Polarity;
 ///
 /// let mut flip_right = Polarity::<f32>::new(ChannelMap::STEREO, [ChannelIndex::new(1).unwrap()])?;
-/// let (declaration, _processor) = flip_right.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut flip_right, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_outputs().len(), 1);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
@@ -85,7 +86,7 @@ impl<F: Float> Apply<F> for Dsp {
 impl<F: Float> Node<F> for Polarity<F> {
     fn prepare(
         &mut self,
-        _config: &RenderConfig,
+        _: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Declaration::new();
         let signal = ports.audio_input(self.map);

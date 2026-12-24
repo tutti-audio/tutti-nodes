@@ -5,7 +5,7 @@ use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_chaos as dsp;
 use tutti_dsp_interpolation::Offset;
 use tutti_graph_node::{
-    AudioInputs, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
+    AudioInputs, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_param::{Param, ParamValue};
@@ -517,14 +517,15 @@ impl<F: Float> Orbit<F> {
 /// # Example
 ///
 /// ```
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_oscillator::{Chaos, ChaosSystem, LogisticRate};
 /// use tutti_units::Amplitude;
 ///
 /// let system = ChaosSystem::logistic(LogisticRate::new(3.9).unwrap());
 /// let (mut chaos, _controls, readings) =
 ///     Chaos::<f32>::new(system, Amplitude::new(0.5).unwrap()).unwrap();
-/// let (declaration, _processor) = chaos.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut chaos, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 2);
 /// assert_eq!(readings.losses.get(), Default::default());
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
@@ -562,7 +563,7 @@ impl<F: Float> Chaos<F> {
 impl<F: Float> Node<F> for Chaos<F> {
     fn prepare(
         &mut self,
-        _config: &RenderConfig,
+        _: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Ports::new();
         let amplitude = amplitude_control(&mut ports, self.controls.amplitude.clone());

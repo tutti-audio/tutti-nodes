@@ -2,11 +2,12 @@
 //! the free nodes against the dsp's runners.
 
 use std::f64::consts::{FRAC_PI_4, TAU};
+use tutti_graph_node::testing::prepare_alone;
 
 use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, Planes, PlanesMut};
 use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_dsp_modulator as dsp;
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::song::{Song, stopped_on};
 use tutti_nodes_contract::{
     Instance, Shape, Source, assert_near, assert_same_bits, channel, f32_agrees_with_f64,
@@ -212,9 +213,11 @@ fn a_synced_tremolo_and_auto_pan_pass_the_checks() {
         1e-6,
     );
     f32_agrees_with_f64(synced_pan::<f32>, synced_pan::<f64>, SHAPE, config, 1e-6);
-    let (declaration, _) = tremolo::<f64>(&Publisher::new(stopped_on(0.0)), LfoWave::Sine)
-        .prepare(&config)
-        .unwrap();
+    let (declaration, _) = prepare_alone(
+        &mut tremolo::<f64>(&Publisher::new(stopped_on(0.0)), LfoWave::Sine),
+        &config,
+    )
+    .unwrap();
     assert_eq!(declaration.audio_inputs().len(), 2);
 }
 

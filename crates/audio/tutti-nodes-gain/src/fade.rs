@@ -4,7 +4,7 @@ use crate::scale::Scale;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
-use tutti_graph_node::{Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
 use tutti_units::{Normalized, Samples};
@@ -56,7 +56,8 @@ pub struct FadeControls {
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_gain::Fade;
 /// use tutti_units::{Normalized, Samples};
 ///
@@ -68,7 +69,7 @@ pub struct FadeControls {
 /// );
 /// // The app starts the fade in.
 /// controls.level.store(Normalized::new(1.0).unwrap());
-/// let (declaration, _processor) = fade.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut fade, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 2);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -106,7 +107,7 @@ fn amplitude(level: f64) -> f64 {
 impl<F: Float> Node<F> for Fade<F> {
     fn prepare(
         &mut self,
-        _config: &RenderConfig,
+        _: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);

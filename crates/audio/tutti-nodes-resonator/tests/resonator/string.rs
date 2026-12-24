@@ -5,8 +5,8 @@ use crate::support::{
     RATE, assert_frames, assert_pitch, blocks, bowed_wide, cents, driven, impulse, partial, ring,
 };
 use tutti_dsp_waveguide as dsp;
-use tutti_graph_node::Node;
 use tutti_graph_node::RenderConfig;
+use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_contract::{
     Instance, Shape, Source, Step, assert_same_bits, idle_is_honest, impulse_is_centred_on_latency,
     render_honouring_idle,
@@ -216,9 +216,8 @@ fn highest(hz: f64) -> HighestPitch {
 
 /// The declared latency of `node` at the default configuration.
 fn latency(mut node: BowedString<f64>) -> usize {
-    let (declaration, _) = node
-        .prepare(&RenderConfig::default())
-        .expect("the node prepares");
+    let (declaration, _) =
+        prepare_alone(&mut node, &RenderConfig::default()).expect("the node prepares");
     declaration.latency().get().get()
 }
 

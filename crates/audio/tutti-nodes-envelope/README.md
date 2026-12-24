@@ -11,7 +11,8 @@ writes through `EnvelopeControls`, each with a mono control input that adds to i
 the node is built.
 
 ```rust
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::RenderConfig;
 use tutti_nodes_envelope::Envelope;
 use tutti_units::{Normalized, Seconds};
 
@@ -23,7 +24,7 @@ let (mut envelope, controls) = Envelope::<f32>::new(
 );
 controls.release.store(Seconds::new(1.0));
 
-let (declaration, _processor) = envelope.prepare(&RenderConfig::default())?;
+let (declaration, _processor) = prepare_alone(&mut envelope, &RenderConfig::default())?;
 assert_eq!(declaration.audio_inputs().len(), 8);
 # Ok::<(), tutti_graph_node::PrepareError>(())
 ```

@@ -9,7 +9,7 @@ use tutti_dsp_dynamics::{
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_section::Svf;
 use tutti_graph_node::{
-    AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
+    AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
@@ -94,13 +94,14 @@ pub struct EnvelopeFilterControls {
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_dynamics::{EnvelopeFilter, FilterResponse};
 /// use tutti_units::Semitones;
 ///
 /// let (mut wah, controls) = EnvelopeFilter::<f32>::new(ChannelMap::STEREO, FilterResponse::BandPass);
 /// controls.depth.store(Semitones::new(24.0));
-/// let (declaration, _processor) = wah.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut wah, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 6);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -149,9 +150,9 @@ fn aim(values: [f64; 5]) -> RunnerControls {
 impl<F: Float> Node<F> for EnvelopeFilter<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let rate = config.sample_rate();
+        let rate = cx.config().sample_rate();
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
         let cells = &self.cells;

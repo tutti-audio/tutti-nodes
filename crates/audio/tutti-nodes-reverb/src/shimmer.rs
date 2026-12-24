@@ -7,7 +7,7 @@ use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_reverb::{MaxDecay, Shimmer as Dsp};
 use tutti_dsp_stft::{ColaGeometry, FftFloat, HopSize, PitchShift, StftGeometry, WindowLength};
-use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, DesignedValues, Ports};
 use tutti_param::Param;
 use tutti_units::{Db, Hz, Mix, Samples, Seconds, StereoWidth, Tail};
@@ -107,13 +107,14 @@ pub struct ShimmerControls {
 /// ```
 /// use tutti_buffers::ChannelMap;
 /// use tutti_dsp_reverb::MaxDecay;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_reverb::{PitchShift, Shimmer};
 ///
 /// let octave = PitchShift::new(1_200.0).unwrap();
 /// let (mut shimmer, _controls) =
 ///     Shimmer::<f32>::new(ChannelMap::STEREO, 8, MaxDecay::DEFAULT, octave);
-/// let (declaration, _processor) = shimmer.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut shimmer, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 12);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -189,8 +190,9 @@ impl<F: Float + FftFloat> Shimmer<F> {
 impl<F: Float + FftFloat> Node<F> for Shimmer<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
+        let config = cx.config();
         let rate = config.sample_rate();
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);

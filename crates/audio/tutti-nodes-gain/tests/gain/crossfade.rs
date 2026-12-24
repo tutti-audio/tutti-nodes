@@ -5,7 +5,8 @@ use crate::support::{
     assert_near, bits, checks_at_every_block, every_check, idle_script, rendered, samples, script,
 };
 use tutti_buffers::{ChannelMap, Float};
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::RenderConfig;
+use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_contract::{
     Instance, Rendered, Shape, Source, Step, f32_agrees_with_f64, idle_is_honest,
 };
@@ -98,7 +99,7 @@ fn the_two_widths_play_the_same_crossfade() {
 fn the_ports_are_the_two_signals_then_the_position_input_then_the_output() {
     let (mut node, _) =
         Crossfade::<f32>::new(ChannelMap::STEREO, FadeLaw::EqualPower, position(0.5));
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     let inputs: Vec<_> = declaration
         .audio_inputs()
         .iter()

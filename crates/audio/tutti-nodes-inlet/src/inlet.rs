@@ -5,7 +5,9 @@ use crate::ring::{Home, InletWriter, Loan, pop_into, ring};
 use core::marker::PhantomData;
 use rtrb::Consumer;
 use tutti_buffers::{ChannelMap, Float};
-use tutti_graph_node::{AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{
+    AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
+};
 use tutti_rt_metrics::{Counter, CounterWriter, counter};
 use tutti_units::{Losses, SampleRate, Samples};
 
@@ -47,7 +49,8 @@ use tutti_units::{Losses, SampleRate, Samples};
 ///
 /// ```
 /// use tutti_buffers::{ChannelMap, Interleaved};
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_inlet::Inlet;
 /// use tutti_units::{SampleRate, Samples};
 ///
@@ -55,7 +58,7 @@ use tutti_units::{Losses, SampleRate, Samples};
 ///     Inlet::<f32>::new(ChannelMap::MONO, Samples::new(1024), SampleRate::HZ_48000);
 /// writer.push(Interleaved::mono(&[0.25, 0.5])).unwrap();
 ///
-/// let (declaration, _processor) = inlet.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut inlet, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_outputs().len(), 1);
 /// assert_eq!(declaration.audio_inputs().len(), 0);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
@@ -91,8 +94,9 @@ impl<F: Float> Inlet<F> {
 impl<F: Float> Node<F> for Inlet<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
+        let config = cx.config();
         if config.sample_rate() != self.rate {
             return Err(PrepareError::failed(InletError::RateMismatch {
                 inlet: self.rate,

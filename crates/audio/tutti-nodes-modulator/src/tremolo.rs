@@ -9,7 +9,7 @@ use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_dsp_modulator as dsp;
 use tutti_dsp_oscillator::LfoWave;
 use tutti_graph_node::{
-    AudioInput, AudioOutput, Cells, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
+    AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
@@ -87,7 +87,8 @@ pub struct SyncedTremoloControls {
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_modulator::{LfoWave, Tremolo};
 /// use tutti_units::{Bipolar, Hz};
 ///
@@ -98,7 +99,7 @@ pub struct SyncedTremoloControls {
 ///     Bipolar::new(0.5).unwrap(),
 /// );
 /// controls.depth.store(Bipolar::new(1.0).unwrap());
-/// let (declaration, _processor) = tremolo.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut tremolo, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 3);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -140,7 +141,8 @@ impl<F: Float> Tremolo<F> {
     ///
     /// ```
     /// use tutti_buffers::ChannelMap;
-    /// use tutti_graph_node::{Node, RenderConfig};
+    /// use tutti_graph_node::testing::prepare_alone;
+    /// use tutti_graph_node::RenderConfig;
     /// use tutti_nodes_modulator::tutti_timeline::Transport;
     /// use tutti_nodes_modulator::{LfoWave, Publisher, Tremolo};
     /// use tutti_tempo::TempoMap;
@@ -160,7 +162,7 @@ impl<F: Float> Tremolo<F> {
     ///     Bipolar::MAX,
     /// );
     /// controls.division.store(BeatDuration::new(0.5));
-    /// let (declaration, _processor) = tremolo.prepare(&RenderConfig::default())?;
+    /// let (declaration, _processor) = prepare_alone(&mut tremolo, &RenderConfig::default())?;
     /// assert_eq!(declaration.audio_inputs().len(), 2);
     /// # Ok::<(), tutti_graph_node::PrepareError>(())
     /// ```
@@ -198,8 +200,9 @@ fn aim(values: [f64; 2]) -> dsp::TremoloControls {
 impl<F: Float> Node<F> for Tremolo<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
+        let config = cx.config();
         let top = nyquist(config.sample_rate());
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
@@ -211,7 +214,7 @@ impl<F: Float> Node<F> for Tremolo<F> {
                 -top..=top,
             )),
             Rate::Beats(transport, division) => {
-                Source::Song(Song::new(transport, division.clone()))
+                Source::Song(Song::new(transport, division.clone(), cx))
             }
         };
         let depth = Control::declare(
@@ -241,12 +244,6 @@ impl<F: Float> Node<F> for Tremolo<F> {
             out,
         };
         Ok(ports.finish(processor))
-    }
-
-    fn collect(&self, cells: &mut Cells<'_>) {
-        if let Rate::Beats(transport, _) = &self.rate {
-            cells.add(transport);
-        }
     }
 }
 

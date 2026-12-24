@@ -9,7 +9,7 @@ use tutti_dsp_dynamics::{
 };
 use tutti_dsp_interpolation::Offset;
 use tutti_graph_node::{
-    AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
+    AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
@@ -114,13 +114,14 @@ impl core::error::Error for WeightCount {}
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_dynamics::Leveller;
 /// use tutti_units::Db;
 ///
 /// let (mut leveller, controls) = Leveller::<f32>::new(ChannelMap::STEREO);
 /// controls.target.store(Db::new(-16.0));
-/// let (declaration, _processor) = leveller.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut leveller, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 7);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -192,7 +193,7 @@ fn aim(values: [f64; 6]) -> RunnerControls {
 impl<F: Float> Node<F> for Leveller<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let weights = match &self.weights {
             Some(weights) => weights.clone(),
@@ -242,7 +243,7 @@ impl<F: Float> Node<F> for Leveller<F> {
             release.value(),
         ];
         let mut leveller =
-            Runner::new(config.sample_rate(), &weights).map_err(PrepareError::failed)?;
+            Runner::new(cx.config().sample_rate(), &weights).map_err(PrepareError::failed)?;
         leveller.retarget_clamped(&aim(designed));
         ports.set_latency(leveller.latency());
         let processor = LevellerProcessor {

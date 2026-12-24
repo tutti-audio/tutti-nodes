@@ -17,7 +17,8 @@ Spatial nodes for the tutti graph: nodes that place a source, widen a pair, dela
 | `Fold<F>` | A signal converted from one `ChannelMap` to another: the ITU-R BS.775 downmix and its upmix, a speaker layout into another, an ambisonic format into another. | signal, signal |
 
 ```rust
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::RenderConfig;
 use tutti_nodes_spatial::{PanLaw, Panner};
 use tutti_units::Pan;
 
@@ -25,7 +26,7 @@ let (mut panner, controls) = Panner::<f32>::new(PanLaw::Sine, Pan::default());
 // An app moves the position through the cell, from any thread.
 controls.pan.store(Pan::LEFT);
 
-let (declaration, _processor) = panner.prepare(&RenderConfig::default())?;
+let (declaration, _processor) = prepare_alone(&mut panner, &RenderConfig::default())?;
 assert_eq!(declaration.audio_inputs().len(), 2);
 assert_eq!(declaration.audio_outputs().len(), 1);
 # Ok::<(), tutti_graph_node::PrepareError>(())

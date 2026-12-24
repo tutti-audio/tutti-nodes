@@ -7,7 +7,7 @@ use tutti_dsp_delay_line::{DelayTime, InterpolationMode};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_time_varying_delay::{ModulatedDelayLayout, Vibrato as Engine, VibratoSignals};
 use tutti_graph_node::{
-    AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
+    AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
@@ -105,7 +105,8 @@ pub struct VibratoControls {
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_delay::Vibrato;
 /// use tutti_units::{Cents, Hz, Seconds};
 ///
@@ -116,7 +117,7 @@ pub struct VibratoControls {
 ///     Hz::new(5.0),
 /// );
 /// controls.swing.store(Cents::new(30.0));
-/// let (declaration, _processor) = vibrato.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut vibrato, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 4);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -167,7 +168,7 @@ fn controls(values: [f64; 3]) -> (Seconds, Cents, Hz) {
 impl<F: Float> Node<F> for Vibrato<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
@@ -193,7 +194,7 @@ impl<F: Float> Node<F> for Vibrato<F> {
         let designed = [centre.value(), swing.value(), rate.value()];
         let layout = ModulatedDelayLayout::new(
             self.map.channels(),
-            config.sample_rate(),
+            cx.config().sample_rate(),
             LONGEST,
             Samples::new(GRID),
         )

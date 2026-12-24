@@ -7,7 +7,7 @@ use core::marker::PhantomData;
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
 use tutti_dsp_recursive_design::{BellGain, MatchedBell};
 use tutti_dsp_section::{Series, SeriesFilter, SvfCoefficients};
-use tutti_graph_node::{Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_units::{Db, Hz, Q, SampleRate};
 
 /// A peaking bell whose gain at DC, at the centre and at Nyquist matches the analog bell it models
@@ -51,13 +51,14 @@ use tutti_units::{Db, Hz, Q, SampleRate};
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_filter::Bell;
 /// use tutti_units::{Db, Hz, Q};
 ///
 /// let (mut bell, _controls) =
 ///     Bell::<f32>::new(ChannelMap::MONO, Hz::new(8_000.0), Q::BUTTERWORTH, Db::new(12.0));
-/// let (declaration, _processor) = bell.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut bell, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_outputs().len(), 1);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -85,7 +86,7 @@ impl<F: Float> Bell<F> {
 impl<F: Float> Node<F> for Bell<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let gain = Db::from(BellGain::MIN)..=Db::from(BellGain::MAX);
         Ok(declare(
@@ -93,7 +94,7 @@ impl<F: Float> Node<F> for Bell<F> {
             &self.cells,
             gain,
             Matched,
-            config.sample_rate(),
+            cx.config().sample_rate(),
         ))
     }
 }

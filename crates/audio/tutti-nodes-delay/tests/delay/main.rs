@@ -9,7 +9,6 @@ use assert_no_alloc::AllocDisabler;
 #[global_allocator]
 static ALLOC: AllocDisabler = AllocDisabler;
 
-mod cells;
 mod feedback;
 mod phaser;
 mod skip_write;

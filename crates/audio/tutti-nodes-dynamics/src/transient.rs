@@ -8,7 +8,7 @@ use tutti_dsp_dynamics::{
 };
 use tutti_dsp_interpolation::Offset;
 use tutti_graph_node::{
-    AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
+    AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
@@ -77,14 +77,15 @@ pub struct TransientControls {
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_dynamics::{TransientShaper, TransientTimes};
 /// use tutti_units::Db;
 ///
 /// let (mut shaper, controls) =
 ///     TransientShaper::<f32>::new(ChannelMap::STEREO, TransientTimes::default());
 /// controls.attack.store(Db::new(6.0));
-/// let (declaration, _processor) = shaper.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut shaper, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 3);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -129,9 +130,9 @@ fn aim(values: [f64; 2]) -> RunnerControls {
 impl<F: Float> Node<F> for TransientShaper<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let rate = config.sample_rate();
+        let rate = cx.config().sample_rate();
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
         let amount = -RunnerControls::MAX_AMOUNT..=RunnerControls::MAX_AMOUNT;

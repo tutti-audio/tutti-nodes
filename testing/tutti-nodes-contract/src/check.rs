@@ -1,15 +1,14 @@
 //! The checks.
 
 use crate::script::{Instance, Shape, Source, Step, Wiring, fill, standard_script};
-use arc_lend::Collector;
 use assert_no_alloc::assert_no_alloc;
 use std::fmt;
 use tutti_buffers::Float;
 use tutti_events::Timed;
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{
-    Alignment, Arrival, Cells, Declaration, EventSink, EventSource, Node, OutputFrame, PortIndex,
-    Rate, RenderConfig,
+    Alignment, Arrival, Declaration, EventSink, EventSource, OutputFrame, PortIndex, Rate,
+    RenderConfig,
 };
 use tutti_ump::Ump;
 use tutti_units::{Frame, Samples};
@@ -1555,43 +1554,6 @@ pub fn process_does_not_allocate<F: Float>(
         0,
         |_, _, _, _| {},
     );
-}
-
-/// The node `make` builds names in [`Node::collect`] the `cells` cells its processor reads, and no
-/// other (N110).
-///
-/// `cells` counts the distinct `arc_lend` cells the node's `prepare` builds readers of. `make`
-/// returns the node alone and keeps no handle to them (a control, the publisher of a transport), so
-/// that once the node is dropped a cell is alive only while the processor reads it: a named cell
-/// the processor does not read is forgotten by the next tick of the collector.
-///
-/// Nothing lists the readers a processor holds, so the case states their number.
-///
-/// # Panics
-///
-/// When the node does not prepare, names another number of cells than `cells`, or names a cell its
-/// processor does not read.
-pub fn names_the_cells_it_reads<F: Float, N: Node<F>>(make: impl FnOnce() -> N, cells: usize) {
-    let mut node = make();
-    let (_, processor) = node
-        .prepare(&RenderConfig::default())
-        .expect("the node prepares for the config");
-    let mut collector = Collector::new();
-    node.collect(&mut Cells::new(&mut collector));
-    assert_eq!(
-        collector.len(),
-        cells,
-        "the node names another number of cells than its processor reads"
-    );
-    drop(node);
-    // Nothing was retired, so what is kept is not read.
-    let _ = collector.tick();
-    assert_eq!(
-        collector.len(),
-        cells,
-        "a cell the node names is not one its processor reads"
-    );
-    drop(processor);
 }
 
 /// The frames [`events_stay_within_the_declared_rate`] plays.

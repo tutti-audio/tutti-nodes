@@ -2,7 +2,7 @@
 
 use tutti_buffers::MaxBlock;
 use tutti_graph::{
-    Declaration, Graph, Io, Node, NodeKey, Port, PrepareError, Processor, RenderConfig, Renderer,
+    Declaration, Graph, Io, Node, NodeKey, Port, PrepareContext, PrepareError, Processor, Renderer,
     Wire,
 };
 use tutti_graph_node::{EventOutput, FixedRate};
@@ -180,7 +180,7 @@ struct SenderProcessor {
 impl Node<f32> for Sender {
     fn prepare(
         &mut self,
-        _: &RenderConfig,
+        _: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
         let mut ports = Declaration::new();
         let rate = u32::try_from(self.0.len()).ok().and_then(FixedRate::new);

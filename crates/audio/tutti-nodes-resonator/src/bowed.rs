@@ -8,7 +8,7 @@ use tutti_dsp_fir::OversamplingFactor;
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_waveguide as dsp;
 use tutti_dsp_waveguide::{BowedControls, CaptureVelocity, HighestPitch, LowestPitch};
-use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, DesignedValues, Ports};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
@@ -71,7 +71,8 @@ pub struct BowedStringControls {
 /// # Example
 ///
 /// ```
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_resonator::{BowedString, HighestPitch, LowestPitch};
 /// use tutti_units::{Hz, Normalized};
 ///
@@ -84,14 +85,14 @@ pub struct BowedStringControls {
 /// let (mut cello, controls) =
 ///     BowedString::<f32>::new(Hz::new(130.8), lowest(65.0), highest(1_000.0));
 /// controls.force.store(Normalized::new(0.7).unwrap());
-/// let (declaration, _processor) = cello.prepare(&config)?;
+/// let (declaration, _processor) = prepare_alone(&mut cello, &config)?;
 /// assert_eq!(declaration.audio_inputs().len(), 7);
 /// assert_eq!(declaration.latency().get().get(), 0);
 ///
 /// // A violin's, up to 3.5 kHz, takes a factor of 2, and the half-bands' latency with it.
 /// let (mut violin, _controls) =
 ///     BowedString::<f32>::new(Hz::new(440.0), lowest(196.0), highest(3_500.0));
-/// let (declaration, _processor) = violin.prepare(&config)?;
+/// let (declaration, _processor) = prepare_alone(&mut violin, &config)?;
 /// assert_eq!(declaration.latency().get().get(), 33);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -146,9 +147,9 @@ impl<F: Float> BowedString<F> {
 impl<F: Float> Node<F> for BowedString<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let rate = config.sample_rate();
+        let rate = cx.config().sample_rate();
         let mut ports = Ports::new();
         let signal = ports.audio_input(ChannelMap::MONO);
         let frequency = Control::declare(

@@ -6,7 +6,8 @@ use tutti_buffers::ChannelMap;
 use tutti_buffers::{Block, ChannelCount, Planes, PlanesMut};
 use tutti_dsp_section::{Filter, Svf as Design, SvfCoefficients, SvfState};
 use tutti_graph_node::testing::NodeRig;
-use tutti_graph_node::{Alignment, Arrival, Node, OutputFrame, RenderConfig};
+use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig};
 use tutti_nodes_contract::{Instance, Source, Step, idle_is_honest, played};
 use tutti_nodes_contract::{amplitude, assert_near, assert_same_bits};
 use tutti_nodes_filter::{MIN_CUTOFF, Response, Svf};
@@ -456,7 +457,7 @@ fn the_ports_are_the_signal_then_the_cutoff_input_then_the_resonance_input() {
         Hz::new(1_000.0),
         Q::BUTTERWORTH,
     );
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     let maps: Vec<_> = declaration
         .audio_inputs()
         .iter()

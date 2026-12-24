@@ -8,7 +8,7 @@ use tutti_dsp_interpolation::{Offset, Ramp};
 use tutti_dsp_spatial::{PanLaw, pan_gains};
 use tutti_general_midi::{channel_volume, master, pan};
 use tutti_graph_node::{
-    AudioOutput, Declaration, EventInput, Io, Node, PrepareError, Processor, RenderConfig,
+    AudioOutput, Declaration, EventInput, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
@@ -79,7 +79,8 @@ pub struct InstrumentControls {
 ///
 /// ```
 /// use core::num::NonZeroUsize;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_midi_nodes_synth::{Instrument, MelodicPatch, SynthVoice};
 /// use tutti_voice_allocation::VoiceConfig;
 ///
@@ -87,7 +88,7 @@ pub struct InstrumentControls {
 /// let rules = VoiceConfig::poly(NonZeroUsize::new(32).unwrap());
 /// let (mut instrument, _controls) = Instrument::new(rules, MelodicPatch, voice);
 /// let (declaration, _processor) =
-///     Node::<f32>::prepare(&mut instrument, &RenderConfig::default())?;
+///     prepare_alone::<f32>(&mut instrument, &RenderConfig::default())?;
 /// assert_eq!(declaration.event_inputs().len(), 1);
 /// assert_eq!(declaration.audio_outputs().len(), 1);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
@@ -150,8 +151,9 @@ impl<V: InstrumentVoice, P: Patch + Clone + Send + 'static> Instrument<V, P> {
 impl<F: Float, V: InstrumentVoice, P: Patch + Clone + Send + 'static> Node<F> for Instrument<V, P> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
+        let config = cx.config();
         let rate = config.sample_rate();
         let mut ports = Ports::new();
         let events = ports.event_input();

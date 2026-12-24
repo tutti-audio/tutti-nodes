@@ -4,7 +4,8 @@
 use crate::support::{off_the_lines_db, play, play_plain, table};
 use std::sync::Arc;
 use tutti_buffers::ChannelMap;
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::RenderConfig;
+use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_contract::{Source, assert_near};
 use tutti_nodes_oscillator::{MinBlepOscillator, MinBlepTable, MinBlepWave};
 use tutti_units::{Amplitude, Hz};
@@ -158,7 +159,7 @@ fn the_ports_of_a_minblep_oscillator_are_the_frequency_input_then_the_amplitude_
  {
     let mut oscillator_node = node(MinBlepWave::Saw, 440.0, 0.5);
     let (declaration, _) =
-        Node::<f64>::prepare(&mut oscillator_node, &RenderConfig::default()).unwrap();
+        prepare_alone::<f64>(&mut oscillator_node, &RenderConfig::default()).unwrap();
     let inputs: Vec<_> = declaration
         .audio_inputs()
         .iter()

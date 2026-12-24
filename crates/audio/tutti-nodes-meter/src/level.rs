@@ -6,7 +6,9 @@ use core::ops::Range;
 use tutti_buffers::{ChannelMap, Float, Planes};
 use tutti_dsp_dynamics::{Detector, MeanSquare, Measure, Peak};
 use tutti_dsp_interpolation::Offset;
-use tutti_graph_node::{AudioInput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{
+    AudioInput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
+};
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_param::Param;
 use tutti_rt_slot::SlotReceiver;
@@ -113,11 +115,12 @@ impl LevelReadings {
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_meter::{Level, LevelMeter};
 ///
 /// let (mut meter, _controls, readings) = LevelMeter::<f32>::new(ChannelMap::STEREO, Level::Rms);
-/// let (declaration, _processor) = meter.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut meter, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 2);
 /// assert!(declaration.audio_outputs().is_empty());
 /// assert_eq!(readings.channels(), 2);
@@ -159,7 +162,7 @@ impl<F: Float> LevelMeter<F> {
 impl<F: Float> Node<F> for LevelMeter<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
@@ -169,7 +172,7 @@ impl<F: Float> Node<F> for LevelMeter<F> {
             Offset::Linear,
             Seconds::ZERO..=MAX_TIME,
         );
-        let rate = config.sample_rate();
+        let rate = cx.config().sample_rate();
         let width = self.map.channels().count();
         let bank = match self.level {
             Level::Peak => Bank::Peak(detectors(width, times(self.level, time.value()), rate)),

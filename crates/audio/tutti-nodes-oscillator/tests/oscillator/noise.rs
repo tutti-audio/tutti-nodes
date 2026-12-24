@@ -3,7 +3,8 @@
 use crate::support::{play_shaped, play_unwired};
 use tutti_buffers::ChannelMap;
 use tutti_dsp_fixtures::{moments, welch};
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::RenderConfig;
+use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_contract::{Shape, Source, bits};
 use tutti_nodes_oscillator::{Noise, NoiseColour};
 use tutti_units::Amplitude;
@@ -138,7 +139,7 @@ fn an_amplitude_input_of_plus_20_db_multiplies_the_variance_by_one_hundred() {
 #[test]
 fn the_ports_of_a_noise_node_are_the_amplitude_input_then_the_output() {
     let mut node = noise(NoiseColour::Pink, 1, 0.5);
-    let (declaration, _) = Node::<f64>::prepare(&mut node, &RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone::<f64>(&mut node, &RenderConfig::default()).unwrap();
     let inputs: Vec<_> = declaration
         .audio_inputs()
         .iter()

@@ -10,7 +10,8 @@ use tutti_dsp_dynamics::{
 };
 use tutti_dsp_interpolation::Offset;
 use tutti_graph_node::{
-    AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
+    AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
+    RenderConfig,
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
@@ -253,13 +254,14 @@ fn aim<C: Lift>(values: [f64; 8], filter: Option<&KeyFilterPorts>) -> DynamicsCo
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_dynamics::{Key, UpwardCompressor};
 /// use tutti_units::Db;
 ///
 /// let (mut upward, controls) = UpwardCompressor::<f32>::new(ChannelMap::MONO, Key::Own);
 /// controls.range.store(Db::new(18.0));
-/// let (declaration, _processor) = upward.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut upward, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 7);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -298,9 +300,9 @@ impl<F: Float> UpwardCompressor<F> {
 impl<F: Float> Node<F> for UpwardCompressor<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        self.cells.prepare::<F, UpwardCompressorCurve>(config)
+        self.cells.prepare::<F, UpwardCompressorCurve>(cx.config())
     }
 }
 
@@ -317,13 +319,14 @@ impl<F: Float> Node<F> for UpwardCompressor<F> {
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_dynamics::{Key, UpwardExpander};
 /// use tutti_units::Db;
 ///
 /// let (mut upward, controls) = UpwardExpander::<f32>::new(ChannelMap::STEREO, Key::SideChain);
 /// controls.threshold.store(Db::new(-30.0));
-/// let (declaration, _processor) = upward.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut upward, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 8);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -362,9 +365,9 @@ impl<F: Float> UpwardExpander<F> {
 impl<F: Float> Node<F> for UpwardExpander<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        self.cells.prepare::<F, UpwardExpanderCurve>(config)
+        self.cells.prepare::<F, UpwardExpanderCurve>(cx.config())
     }
 }
 

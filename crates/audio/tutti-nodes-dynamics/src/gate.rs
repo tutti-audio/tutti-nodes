@@ -10,7 +10,8 @@ use tutti_dsp_dynamics::{
 };
 use tutti_dsp_interpolation::Offset;
 use tutti_graph_node::{
-    AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
+    AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
+    RenderConfig,
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
@@ -235,13 +236,14 @@ fn aim(values: [f64; 8], expands: bool, filter: Option<&KeyFilterPorts>) -> Runn
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_dynamics::{Gate, Key};
 /// use tutti_units::Db;
 ///
 /// let (mut gate, controls) = Gate::<f32>::new(ChannelMap::MONO, Key::Own);
 /// controls.range.store(Db::new(-60.0));
-/// let (declaration, _processor) = gate.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut gate, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 6);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -294,9 +296,9 @@ impl<F: Float> Gate<F> {
 impl<F: Float> Node<F> for Gate<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        self.cells.prepare(config)
+        self.cells.prepare(cx.config())
     }
 }
 
@@ -317,13 +319,14 @@ impl<F: Float> Node<F> for Gate<F> {
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_dynamics::{Expander, Key};
 /// use tutti_units::CompressionRatio;
 ///
 /// let (mut expander, controls) = Expander::<f32>::new(ChannelMap::STEREO, Key::Own);
 /// controls.ratio.store(CompressionRatio::new(3.0).unwrap());
-/// let (declaration, _processor) = expander.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut expander, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 7);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -377,9 +380,9 @@ impl<F: Float> Expander<F> {
 impl<F: Float> Node<F> for Expander<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        self.cells.prepare(config)
+        self.cells.prepare(cx.config())
     }
 }
 

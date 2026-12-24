@@ -4,7 +4,7 @@ use core::ops::Range;
 
 use arc_lend::Publisher;
 use tutti_buffers::Float;
-use tutti_graph_node::{Cells, Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_midi_effects::{ArpSettings, Counts, Pattern, StepTiming};
 use tutti_param::Param;
 use tutti_timeline::Transport;
@@ -132,9 +132,10 @@ impl Arpeggiator {
 impl<F: Float> Node<F> for Arpeggiator {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let pattern = Published::new(self.pattern.reader());
+        let config = cx.config();
+        let pattern = Published::new(&self.pattern, cx);
         let mut effect = Arp {
             effect: tutti_midi_effects::Arpeggiator::new(self.group, self.keys, self.seed),
             pattern,
@@ -149,14 +150,9 @@ impl<F: Float> Node<F> for Arpeggiator {
             self.keys,
             1,
             effect,
-            Clock::new(&self.source, config.sample_rate()),
+            Clock::new(&self.source, cx),
             self.readings.clone(),
         ))
-    }
-
-    fn collect(&self, cells: &mut Cells<'_>) {
-        cells.add(&self.pattern);
-        self.source.collect(cells);
     }
 }
 

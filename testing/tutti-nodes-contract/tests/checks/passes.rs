@@ -1,7 +1,7 @@
 //! A node that breaks no rule passes every check, at both widths.
 
 use crate::probe::{Fault, SHAPE, instance, instance_with_cell, scaled};
-use tutti_graph_node::RenderConfig;
+use tutti_graph_node::{PrepareContext, RenderConfig};
 use tutti_nodes_contract::{
     CellWrite, Instance, Shape, SkipWrite, Source, Step, every_cell_wakes, f32_agrees_with_f64,
     first_call_equals_silence_before, idle_is_honest, impulse_arrives_at_latency,
@@ -204,7 +204,7 @@ fn a_stereo_pass_through_returns_each_channel_its_own_level() {
     impl Node<f64> for Stereo {
         fn prepare(
             &mut self,
-            _: &RenderConfig,
+            _: &mut PrepareContext<'_>,
         ) -> Result<(Declaration, Box<dyn Processor<f64>>), PrepareError> {
             let mut ports = Declaration::new();
             let signal = ports.audio_input(ChannelMap::STEREO);

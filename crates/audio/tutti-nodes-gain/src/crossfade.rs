@@ -6,7 +6,7 @@ use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_interpolation::{FadeLaw, Ramp};
 use tutti_graph_node::{
-    AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
+    AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_nodes_idle::Idle;
@@ -62,7 +62,8 @@ pub struct CrossfadeControls {
 /// ```
 /// use tutti_buffers::ChannelMap;
 /// use tutti_dsp_interpolation::FadeLaw;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_gain::Crossfade;
 /// use tutti_units::Normalized;
 ///
@@ -72,7 +73,7 @@ pub struct CrossfadeControls {
 ///     Normalized::new(0.0).unwrap(),
 /// );
 /// controls.position.store(Normalized::new(0.5).unwrap());
-/// let (declaration, _processor) = fade.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut fade, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 3);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -104,7 +105,7 @@ impl<F: Float> Crossfade<F> {
 impl<F: Float> Node<F> for Crossfade<F> {
     fn prepare(
         &mut self,
-        _config: &RenderConfig,
+        _: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Ports::new();
         let first = ports.audio_input(self.map);

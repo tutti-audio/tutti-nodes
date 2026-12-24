@@ -3,8 +3,8 @@
 use arc_lend::Publisher;
 use tutti_buffers::Float;
 use tutti_graph_node::{
-    Cells, Declaration, EventOutput, FixedRate, Io, Node, PrepareError, Processor, RelativeRate,
-    RenderConfig,
+    Declaration, EventOutput, FixedRate, Io, Node, PrepareContext, PrepareError, Processor,
+    RelativeRate,
 };
 use tutti_midi_effects::{ClockCounts, MIN_STEP};
 use tutti_rt_metrics::SharedCounter;
@@ -90,9 +90,9 @@ impl ClockOut {
 impl<F: Float> Node<F> for ClockOut {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let events = (config.max_block().get() as u64).div_ceil(MIN_STEP) + BESIDE;
+        let events = (cx.config().max_block().get() as u64).div_ceil(MIN_STEP) + BESIDE;
         let rate = u32::try_from(events)
             .ok()
             .and_then(FixedRate::new)
@@ -102,15 +102,11 @@ impl<F: Float> Node<F> for ClockOut {
         let processor = ClockOutProcessor {
             output,
             effect: tutti_midi_effects::ClockOut::new(self.group),
-            transport: Published::new(self.transport.reader()),
+            transport: Published::new(&self.transport, cx),
             readings: self.readings.clone(),
             seen: ClockCounts::default(),
         };
         Ok((ports, Box::new(processor)))
-    }
-
-    fn collect(&self, cells: &mut Cells<'_>) {
-        cells.add(&self.transport);
     }
 }
 

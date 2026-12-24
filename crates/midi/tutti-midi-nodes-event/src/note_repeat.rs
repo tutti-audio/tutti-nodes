@@ -4,7 +4,7 @@ use core::ops::Range;
 
 use arc_lend::Publisher;
 use tutti_buffers::Float;
-use tutti_graph_node::{Cells, Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_midi_effects::{Counts, RepeatSettings, StepTiming};
 use tutti_param::Param;
 use tutti_timeline::Transport;
@@ -104,8 +104,9 @@ impl NoteRepeat {
 impl<F: Float> Node<F> for NoteRepeat {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
+        let config = cx.config();
         let mut effect = Repeat {
             effect: tutti_midi_effects::NoteRepeat::new(self.group, self.keys),
             gate: self.gate.clone(),
@@ -117,13 +118,9 @@ impl<F: Float> Node<F> for NoteRepeat {
             self.keys,
             self.keys.max(1),
             effect,
-            Clock::new(&self.source, config.sample_rate()),
+            Clock::new(&self.source, cx),
             self.readings.clone(),
         ))
-    }
-
-    fn collect(&self, cells: &mut Cells<'_>) {
-        self.source.collect(cells);
     }
 }
 

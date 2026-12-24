@@ -2,7 +2,8 @@
 
 use crate::support::{RATE, Rig, config, mono, ramp, refusal};
 use tutti_buffers::ChannelMap;
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::RenderConfig;
+use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_inlet::{EventInlet, FollowingInlet, Inlet, InletError};
 use tutti_units::{Frame, SampleRate, Samples};
 
@@ -17,7 +18,7 @@ fn other_rate() -> RenderConfig {
 #[test]
 fn a_graph_at_another_rate_is_refused_by_name_with_both_rates() {
     let (mut plain, _writer) = Inlet::<f32>::new(ChannelMap::MONO, Samples::new(64), RATE);
-    let error = refusal(plain.prepare(&other_rate()));
+    let error = refusal(prepare_alone(&mut plain, &other_rate()));
     assert_eq!(
         error,
         InletError::RateMismatch {
@@ -34,7 +35,7 @@ fn a_graph_at_another_rate_is_refused_by_name_with_both_rates() {
         RATE,
         Samples::new(256),
     );
-    assert_eq!(refusal(following.prepare(&other_rate())), error);
+    assert_eq!(refusal(prepare_alone(&mut following, &other_rate())), error);
 }
 
 /// The ring must hold the target 300, the resampler's delay of 32 and the input of a block of 64
@@ -43,7 +44,8 @@ fn a_graph_at_another_rate_is_refused_by_name_with_both_rates() {
 fn a_ring_too_small_for_the_target_the_delay_and_a_block_is_refused_with_need_and_have() {
     let (mut inlet, _writer, _readings) =
         FollowingInlet::<f32>::new(ChannelMap::MONO, Samples::new(380), RATE, Samples::new(300));
-    let InletError::RingTooSmall { need, have } = refusal(inlet.prepare(&config(64))) else {
+    let InletError::RingTooSmall { need, have } = refusal(prepare_alone(&mut inlet, &config(64)))
+    else {
         panic!("not refused as too small");
     };
     assert_eq!(have, Samples::new(380));
@@ -56,7 +58,7 @@ fn a_ring_too_small_for_the_target_the_delay_and_a_block_is_refused_with_need_an
     // A ring of exactly what was asked is accepted.
     let (mut fits, _writer, _readings) =
         FollowingInlet::<f32>::new(ChannelMap::MONO, need, RATE, Samples::new(300));
-    assert!(fits.prepare(&config(64)).is_ok());
+    assert!(prepare_alone(&mut fits, &config(64)).is_ok());
 }
 
 #[test]
@@ -78,7 +80,7 @@ fn a_node_prepares_again_once_its_processor_is_dropped_and_not_before() {
     let mut rig = Rig::new(&mut inlet, 32);
     assert_eq!(rig.block(32)[0], ramp::<f32>(0, 32));
     assert_eq!(
-        refusal(inlet.prepare(&config(32))),
+        refusal(prepare_alone(&mut inlet, &config(32))),
         InletError::AlreadyPrepared
     );
     drop(rig);
@@ -99,7 +101,7 @@ fn a_following_inlet_prepares_again_with_a_new_block_size() {
     let mut rig = Rig::new(&mut inlet, 64);
     rig.block(64);
     assert_eq!(
-        refusal(inlet.prepare(&config(64))),
+        refusal(prepare_alone(&mut inlet, &config(64))),
         InletError::AlreadyPrepared
     );
     let before = readings.fill();
@@ -117,7 +119,7 @@ fn a_following_inlet_prepares_again_with_a_new_block_size() {
     // A rate that no longer matches is still refused on the second prepare.
     drop(again);
     assert!(matches!(
-        refusal(inlet.prepare(&other_rate())),
+        refusal(prepare_alone(&mut inlet, &other_rate())),
         InletError::RateMismatch { .. }
     ));
 }
@@ -128,9 +130,9 @@ fn an_event_inlet_prepares_again_once_its_processor_is_dropped_and_not_before() 
     writer.push(Frame::new(0), Default::default()).unwrap();
     let first = tutti_graph_node::testing::NodeRig::<f32>::prepare(&mut inlet, config(16)).unwrap();
     assert_eq!(
-        refusal(Node::<f32>::prepare(&mut inlet, &config(16))),
+        refusal(prepare_alone::<f32>(&mut inlet, &config(16))),
         InletError::AlreadyPrepared
     );
     drop(first);
-    assert!(Node::<f32>::prepare(&mut inlet, &config(16)).is_ok());
+    assert!(prepare_alone::<f32>(&mut inlet, &config(16)).is_ok());
 }

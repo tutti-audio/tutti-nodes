@@ -13,6 +13,7 @@ use std::f64::consts::PI;
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
 use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_dsp_recursive_design::{Crossover as Dsp, CrossoverDesign, CrossoverSignals};
+use tutti_graph_node::testing::prepare_alone;
 use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_contract::{
     Instance, Shape, Source, Step, first_call_equals_silence_before, idle_is_honest, played,
@@ -103,7 +104,7 @@ const LAYOUTS: [&[f64]; 3] = [
 fn the_ports_are_the_signal_then_a_control_input_for_each_split_and_an_output_for_each_band() {
     for splits in LAYOUTS {
         let (mut node, _) = crossover::<f32>(ChannelMap::STEREO, splits);
-        let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+        let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
         let inputs: Vec<_> = declaration.audio_inputs().iter().map(|(_, m)| *m).collect();
         assert_eq!(inputs.len(), 1 + splits.len());
         assert_eq!(inputs[0], ChannelMap::STEREO);

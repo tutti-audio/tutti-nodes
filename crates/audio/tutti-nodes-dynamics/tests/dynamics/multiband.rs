@@ -14,6 +14,7 @@ use tutti_dsp_dynamics::{
 };
 use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_dsp_recursive_design::CrossoverDesign;
+use tutti_graph_node::testing::prepare_alone;
 use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_contract::{
     Instance, Shape, Source, Step, assert_same_after, first_call_equals_silence_before,
@@ -249,7 +250,7 @@ fn a_split_past_the_top_is_read_just_under_it() {
 fn a_count_of_splits_the_crossover_cannot_make_is_refused_when_the_node_is_prepared() {
     let refused = |splits: &[Hz]| {
         let (mut node, _) = Multiband::<f32>::new(ChannelMap::MONO, splits);
-        node.prepare(&RenderConfig::default()).is_err()
+        prepare_alone(&mut node, &RenderConfig::default()).is_err()
     };
     assert!(refused(&[]));
     let six: Vec<Hz> = (1..=6).map(|n| Hz::new(1_000.0 * f64::from(n))).collect();
@@ -266,7 +267,7 @@ fn the_ports_are_the_signal_the_splits_the_band_controls_then_the_output() {
     let (mut node, controls) =
         Multiband::<f32>::new(ChannelMap::STEREO, &[Hz::new(200.0), Hz::new(2_000.0)]);
     assert_eq!((controls.splits.len(), controls.bands.len()), (2, 3));
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     let maps: Vec<_> = declaration.audio_inputs().iter().map(|(_, m)| *m).collect();
     let mut want = vec![ChannelMap::MONO; 18];
     want[0] = ChannelMap::STEREO;

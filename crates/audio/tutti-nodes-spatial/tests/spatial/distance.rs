@@ -6,7 +6,8 @@ use crate::support::{
 };
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
 use tutti_dsp_spatial::{Distance as Dsp, DistanceDesign, ReferenceDistance};
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::RenderConfig;
+use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_contract::{
     Instance, Shape, Source, amplitude, f32_agrees_with_f64, idle_is_honest,
     non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
@@ -109,7 +110,7 @@ fn the_two_widths_play_the_same_stream() {
 #[test]
 fn the_ports_are_the_signal_then_the_distance_input_then_the_output() {
     let (mut node, _) = distance::<f32>(ChannelMap::STEREO, design(10.0), 1.0);
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     let inputs: Vec<_> = declaration
         .audio_inputs()
         .iter()
@@ -344,10 +345,10 @@ fn a_design_the_dsp_refuses_is_refused_by_prepare() {
         ..design(10.0)
     };
     let (mut node, _) = distance::<f32>(ChannelMap::MONO, slow, 1.0);
-    assert!(node.prepare(&RenderConfig::default()).is_err());
+    assert!(prepare_alone(&mut node, &RenderConfig::default()).is_err());
     let far = DistanceDesign::new(metres(1.0e9));
     let (mut node, _) = distance::<f32>(ChannelMap::MONO, far, 1.0);
-    assert!(node.prepare(&RenderConfig::default()).is_err());
+    assert!(prepare_alone(&mut node, &RenderConfig::default()).is_err());
 }
 
 /// A distance with air whose cell is written during each stretch of silence of `idle_script`, early

@@ -4,7 +4,8 @@ use crate::support::{
     ATTACK, DECAY, DELAY, HOLD, RELEASE, SHAPE, SUSTAIN, assert_stretch, blocks, envelope, frames,
     gate, level, levels, note,
 };
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::RenderConfig;
+use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_contract::{Instance, Source, Step};
 use tutti_nodes_envelope::EnvelopeCurve;
 use tutti_units::Db;
@@ -12,7 +13,7 @@ use tutti_units::Db;
 #[test]
 fn the_ports_are_the_gate_the_trigger_the_six_stage_inputs_then_the_output() {
     let (mut node, _) = envelope::<f32>(1, 1, 1.0, 1);
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     assert_eq!(
         declaration.audio_inputs().len(),
         SHAPE.signals + SHAPE.controls

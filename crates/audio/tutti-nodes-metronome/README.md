@@ -7,7 +7,8 @@ A metronome node for the tutti graph, over the click voice of `tutti-dsp-synthes
 The node reports idle once the transport has been stopped for the length of a click, and a publication wakes it.
 
 ```rust
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::RenderConfig;
 use tutti_nodes_metronome::tutti_timeline::Transport;
 use tutti_nodes_metronome::{Metronome, Publisher};
 use tutti_tempo::TempoMap;
@@ -21,7 +22,7 @@ let transport = Publisher::new(Transport::new(
 ));
 let (mut metronome, controls) = Metronome::<f32>::new(&transport);
 controls.level.store(Db::new(-6.0));
-let (declaration, _processor) = metronome.prepare(&RenderConfig::default())?;
+let (declaration, _processor) = prepare_alone(&mut metronome, &RenderConfig::default())?;
 assert_eq!(declaration.audio_outputs().len(), 1);
 # Ok::<(), tutti_graph_node::PrepareError>(())
 ```

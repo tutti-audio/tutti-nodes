@@ -8,7 +8,8 @@ use crate::support::{
 use tutti_buffers::{
     AmbisonicFormat, AmbisonicNormalization, AmbisonicOrder, AmbisonicOrdering, ChannelMap, Float,
 };
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::RenderConfig;
+use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_contract::{Instance, Shape, Source, f32_agrees_with_f64, idle_is_honest};
 use tutti_nodes_spatial::{AmbisonicEncoder, AmbisonicEncoderControls};
 use tutti_units::{Azimuth, Direction, Elevation};
@@ -78,7 +79,7 @@ fn the_two_widths_play_the_same_stream() {
 fn the_ports_are_the_source_then_the_two_inputs_then_the_field() {
     let format = AmbisonicFormat::ambix(order(3));
     let (mut node, _) = encoder::<f32>(format, direction(0.0, 0.0));
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     let inputs: Vec<_> = declaration
         .audio_inputs()
         .iter()

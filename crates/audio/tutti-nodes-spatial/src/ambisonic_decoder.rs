@@ -5,7 +5,7 @@ use crate::through::{Apply, Through};
 use core::marker::PhantomData;
 use tutti_buffers::{AmbisonicFormat, Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_spatial::{AmbisonicDecoder as Dsp, SpeakerLayout};
-use tutti_graph_node::{Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 
 /// How the decoding matrix of an [`AmbisonicDecoder`] is made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -59,7 +59,8 @@ impl<F: Float> Apply<F> for Dsp {
 /// ```
 /// use tutti_buffers::{AmbisonicFormat, AmbisonicOrder, ChannelMap};
 /// use tutti_dsp_spatial::SpeakerLayout;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_spatial::{AmbisonicDecoder, Decoding};
 /// use tutti_units::{Azimuth, Direction, Elevation};
 ///
@@ -68,7 +69,7 @@ impl<F: Float> Apply<F> for Dsp {
 /// let format = AmbisonicFormat::ambix(AmbisonicOrder::new(1).unwrap());
 /// let mut decoder =
 ///     AmbisonicDecoder::<f32>::new(format, &layout, ChannelMap::default_for(4.into()), Decoding::Allrad)?;
-/// let (declaration, _processor) = decoder.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut decoder, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_outputs().len(), 1);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
@@ -117,7 +118,7 @@ impl<F: Float> AmbisonicDecoder<F> {
 impl<F: Float> Node<F> for AmbisonicDecoder<F> {
     fn prepare(
         &mut self,
-        _config: &RenderConfig,
+        _: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Declaration::new();
         let signal = ports.audio_input(ChannelMap::Ambisonic(self.format));

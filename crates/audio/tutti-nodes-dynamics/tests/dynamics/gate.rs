@@ -9,6 +9,7 @@ use crate::support::{
     zero_and_nan_inputs_move_nothing,
 };
 use tutti_buffers::{ChannelMap, Float};
+use tutti_graph_node::testing::prepare_alone;
 use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_contract::{Instance, Shape, Source, Step};
 use tutti_nodes_dynamics::{Expander, Gate, GateControls, Key};
@@ -241,14 +242,14 @@ fn a_loud_key_opens_a_quiet_signal_and_a_silent_key_closes_a_loud_one() {
 fn the_ports_are_the_signal_the_key_the_control_inputs_then_the_output() {
     for (key, signals) in [(Key::Own, 1), (Key::SideChain, 2)] {
         let (mut node, _) = Gate::<f32>::new(ChannelMap::STEREO, key);
-        let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+        let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
         let maps: Vec<_> = declaration.audio_inputs().iter().map(|(_, m)| *m).collect();
         let mut want = vec![ChannelMap::MONO; signals + 5];
         want[..signals].fill(ChannelMap::STEREO);
         assert_eq!(maps, want);
         assert_eq!(declaration.audio_outputs().len(), 1);
         let (mut node, _) = Expander::<f32>::new(ChannelMap::STEREO, key);
-        let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+        let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
         assert_eq!(declaration.audio_inputs().len(), signals + 6);
     }
 }

@@ -3,7 +3,9 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tutti_buffers::{ChannelMap, Float};
-use tutti_graph_node::{AudioInput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{
+    AudioInput, Declaration, Io, Node, PrepareContext, PrepareError, Processor, RenderConfig,
+};
 use tutti_nodes_contract::{
     Combine, Instance, Shape, Sink, SinkReading, Source, Step, f32_readings_agree_with_f64,
     idle_reports_keep_the_readings, non_finite_input_leaves_readings_finite,
@@ -64,7 +66,7 @@ struct ProbeProcessor<F> {
 impl<F: Float> Node<F> for Probe {
     fn prepare(
         &mut self,
-        _config: &RenderConfig,
+        _: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Declaration::new();
         let signal = ports.audio_input(ChannelMap::MONO);

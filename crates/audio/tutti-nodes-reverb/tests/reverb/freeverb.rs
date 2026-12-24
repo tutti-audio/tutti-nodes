@@ -8,7 +8,8 @@ use crate::support::{
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
 use tutti_dsp_reverb::{Freeverb as DspFreeverb, FreeverbControls as DspControls};
 use tutti_graph_node::testing::NodeRig;
-use tutti_graph_node::{Node, RenderConfig, RenderMode};
+use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::{RenderConfig, RenderMode};
 use tutti_nodes_contract::{
     Instance, Shape, Source, Step, f32_agrees_with_f64, first_call_equals_silence_before,
     idle_is_honest, non_finite_input_does_not_latch, output_does_not_depend_on_the_cut,
@@ -40,7 +41,7 @@ fn response(node: Freeverb<f64>, frames: usize) -> Vec<Vec<f64>> {
 #[test]
 fn the_ports_are_the_signal_then_the_five_control_inputs_then_the_output() {
     let (mut node, _) = Freeverb::<f32>::new(ChannelMap::STEREO);
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     let maps: Vec<_> = declaration
         .audio_inputs()
         .iter()
@@ -61,7 +62,7 @@ fn the_ports_are_the_signal_then_the_five_control_inputs_then_the_output() {
 #[test]
 fn the_reverb_is_not_latency() {
     let (mut node, _) = reverb::<f32>(0.5, 0.5);
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     assert_eq!(declaration.latency(), tutti_units::Latency::ZERO);
 }
 

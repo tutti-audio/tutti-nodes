@@ -3,7 +3,8 @@
 
 use std::f64::consts::E;
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
-use tutti_graph_node::{Node, RenderConfig, RenderMode};
+use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::{RenderConfig, RenderMode};
 use tutti_nodes_contract::{
     Instance, Shape, Source, Step, assert_near, assert_same_after, f32_agrees_with_f64,
     first_call_equals_silence_before, idle_is_honest, impulse_arrives_at_latency,
@@ -207,7 +208,7 @@ fn a_follower_first_called_mid_stream_matches_one_called_through_silence() {
 #[test]
 fn the_ports_are_the_signal_then_the_attack_then_the_release_then_the_envelope() {
     let (mut node, _) = follower::<f32>(ChannelMap::STEREO, TIME, TIME);
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     let maps: Vec<_> = declaration.audio_inputs().iter().map(|(_, m)| *m).collect();
     assert_eq!(
         maps,

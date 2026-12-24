@@ -2,7 +2,7 @@
 
 use arc_lend::Publisher;
 use tutti_buffers::Float;
-use tutti_graph_node::{Cells, Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_midi_effects::Routes;
 
 use crate::NOTES;
@@ -77,14 +77,10 @@ impl ChannelMap {
 impl<F: Float> Node<F> for ChannelMap {
     fn prepare(
         &mut self,
-        _config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let lent = Published::new(self.routes.reader());
+        let lent = Published::new(&self.routes, cx);
         Ok(notes::prepare(self.capacity, lent, self.readings.clone()))
-    }
-
-    fn collect(&self, cells: &mut Cells<'_>) {
-        cells.add(&self.routes);
     }
 }
 

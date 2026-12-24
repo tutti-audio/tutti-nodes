@@ -9,7 +9,7 @@ use std::fmt;
 use std::sync::Arc;
 use tutti_buffers::{Block, ChannelCount};
 use tutti_dsp_fir::{ConvolveError, ResponseRefused};
-use tutti_graph_node::{Cells, PrepareError, RenderConfig};
+use tutti_graph_node::{PrepareContext, PrepareError};
 use tutti_nodes_idle::Idle;
 use tutti_rt_metrics::{Gauge, GaugeWriter, gauge};
 use tutti_rt_seqlock::Generation;
@@ -74,7 +74,9 @@ pub enum PublishError<R: fmt::Debug> {
 /// before: that is what a node that reported idle, and cleared its state, does.
 ///
 /// The handle drops old responses, never the audio thread. It drops the one a fade went from at the
-/// first [`applied`](Self::applied) that sees the fade's end, or at the next publish.
+/// first [`applied`](Self::applied) that sees the fade's end, or at the next publish. So a handle
+/// keeps at most one earlier response, the one the last publish went from, freed by
+/// [`applied`](Self::applied) or by the next publish.
 pub struct ResponseHandle<R: Response> {
     publisher: Publisher<Published<R>>,
     applied: Gauge<Generation>,
@@ -216,26 +218,26 @@ impl<R: Response> ResponseSlot<R> {
         Ok((slot, handle))
     }
 
-    /// Names the cell of the response to `cells`: what a node over this slot does in
-    /// [`Node::collect`](tutti_graph_node::Node::collect).
-    pub fn collect(&self, cells: &mut Cells<'_>) {
-        cells.add(&self.publisher);
-    }
-
     /// The latency of every response the node takes.
     #[must_use]
     pub fn latency(&self) -> Latency {
         self.limits.latency
     }
 
-    /// A runner on the response published last, for a processor. This allocates.
+    /// A runner on the response published last, for a processor. Its reader is built through `cx`,
+    /// which names the response's cell, so that `Graph::reclaim` of `tutti-graph` frees its old
+    /// values. This allocates.
     ///
     /// # Errors
     ///
     /// [`PrepareError`] for a graph at another rate than the response's
     /// ([`ResponseRefused::Rate`]), and while the processor of an earlier prepare is alive.
-    pub fn prepare(&mut self, config: &RenderConfig) -> Result<ResponseRunner<R>, PrepareError> {
-        let mut reader = self.publisher.reader();
+    pub fn prepare(
+        &mut self,
+        cx: &mut PrepareContext<'_>,
+    ) -> Result<ResponseRunner<R>, PrepareError> {
+        let config = cx.config();
+        let mut reader = cx.reader(&self.publisher);
         let loan = reader.lend();
         let (state, _) = loan
             .current

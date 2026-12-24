@@ -3,7 +3,7 @@
 use crate::through::{Apply, Through};
 use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_spatial::{Fold as Dsp, FoldError, FoldLevels};
-use tutti_graph_node::{Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 
 impl<F: Float> Apply<F> for Dsp<F> {
     fn apply(&self, block: &mut Block<'_, F>) -> Result<(), BlockMismatch> {
@@ -47,11 +47,12 @@ impl<F: Float> Apply<F> for Dsp<F> {
 ///
 /// ```
 /// use tutti_buffers::{ChannelMap, SoundSystem};
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_spatial::Fold;
 ///
 /// let mut fold = Fold::<f32>::new(&ChannelMap::from(SoundSystem::Surround51), &ChannelMap::STEREO)?;
-/// let (declaration, _processor) = fold.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut fold, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 1);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
@@ -93,7 +94,7 @@ impl<F: Float> Fold<F> {
 impl<F: Float> Node<F> for Fold<F> {
     fn prepare(
         &mut self,
-        _config: &RenderConfig,
+        _: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Declaration::new();
         let signal = ports.audio_input(self.inputs);

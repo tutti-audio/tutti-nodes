@@ -6,7 +6,8 @@ use crate::support::{BLOCK, freeze, played};
 use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, MaxBlock, Planes, PlanesMut};
 use tutti_dsp_reverb::{FdnControls as DspControls, FdnLayout, MaxDecay, Shimmer as Dsp};
 use tutti_dsp_stft::{ColaGeometry, StftGeometry};
-use tutti_graph_node::{Node, RenderConfig, RenderMode};
+use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::{RenderConfig, RenderMode};
 use tutti_nodes_contract::{
     Instance, Shape, Source, Step, channel, f32_agrees_with_f64, idle_is_honest,
     non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
@@ -46,7 +47,7 @@ fn shimmer<F: Float + tutti_dsp_stft::FftFloat>(
 #[test]
 fn the_ports_are_the_signal_then_the_eleven_control_inputs_then_the_output() {
     let (mut node, _) = shimmer::<f32>(ChannelMap::STEREO, 1.0, 0.5);
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     let maps: Vec<_> = declaration
         .audio_inputs()
         .iter()
@@ -144,7 +145,7 @@ fn an_octave_up_puts_energy_at_twice_the_frequency() {
 #[test]
 fn the_latency_is_the_dsps() {
     let (mut node, _) = shimmer::<f32>(ChannelMap::MONO, 1.0, 0.5);
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     assert_eq!(dsp_shimmer(1.0, 0.5).latency(), Latency::ZERO);
     assert_eq!(declaration.latency(), dsp_shimmer(1.0, 0.5).latency());
 }

@@ -3,8 +3,8 @@
 use arc_lend::Publisher;
 use tutti_buffers::Float;
 use tutti_graph_node::{
-    Cells, Declaration, EventInput, EventOutput, FixedRate, Io, Node, PrepareError, Processor,
-    RelativeRate, RenderConfig,
+    Declaration, EventInput, EventOutput, FixedRate, Io, Node, PrepareContext, PrepareError,
+    Processor, RelativeRate,
 };
 use tutti_midi_effects::VelocityLaw;
 use tutti_rt_metrics::SharedCounter;
@@ -64,7 +64,7 @@ impl VelocityCurve {
 impl<F: Float> Node<F> for VelocityCurve {
     fn prepare(
         &mut self,
-        _config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Declaration::new();
         let input = ports.event_input();
@@ -72,14 +72,10 @@ impl<F: Float> Node<F> for VelocityCurve {
         let processor = VelocityProcessor {
             input,
             output,
-            law: Published::new(self.law.reader()),
+            law: Published::new(&self.law, cx),
             losses: self.losses.clone(),
         };
         Ok((ports, Box::new(processor)))
-    }
-
-    fn collect(&self, cells: &mut Cells<'_>) {
-        cells.add(&self.law);
     }
 }
 

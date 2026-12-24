@@ -3,8 +3,8 @@
 use arc_lend::Publisher;
 use tutti_buffers::Float;
 use tutti_graph_node::{
-    Cells, Declaration, EventInput, EventOutput, FixedRate, Io, Node, PrepareError, Processor,
-    RelativeRate, RenderConfig,
+    Declaration, EventInput, EventOutput, FixedRate, Io, Node, PrepareContext, PrepareError,
+    Processor, RelativeRate,
 };
 use tutti_midi_effects::{Counts, DelaySettings, MAX_REPEATS};
 use tutti_param::Param;
@@ -115,7 +115,7 @@ impl MidiDelay {
 impl<F: Float> Node<F> for MidiDelay {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let capacity = self.capacity.min(MOST_NOTES);
         // What a window can hold beside the echoes of its own input: the queue, the sounding
@@ -132,7 +132,7 @@ impl<F: Float> Node<F> for MidiDelay {
             input,
             output,
             effect: tutti_midi_effects::MidiDelay::new(NOTES, capacity),
-            clock: Clock::new(&self.source, config.sample_rate()),
+            clock: Clock::new(&self.source, cx),
             repeats: self.repeats.clone(),
             decay: self.decay.clone(),
             settings: DelaySettings::default(),
@@ -140,10 +140,6 @@ impl<F: Float> Node<F> for MidiDelay {
             seen: Counts::default(),
         };
         Ok((ports, Box::new(processor)))
-    }
-
-    fn collect(&self, cells: &mut Cells<'_>) {
-        self.source.collect(cells);
     }
 }
 

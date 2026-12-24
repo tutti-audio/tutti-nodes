@@ -7,7 +7,7 @@ use tutti_buffers::{ChannelMap, Float, PlanesMut};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_synthesis as dsp;
 use tutti_dsp_synthesis::{PulseCount, VosimControls as Design};
-use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, DesignedValues, Ports};
 use tutti_param::Param;
 use tutti_units::{Amplitude, Hz, Normalized};
@@ -46,13 +46,14 @@ pub struct VosimControls {
 /// # Example
 ///
 /// ```
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_synthesis::{PulseCount, Vosim};
 /// use tutti_units::Hz;
 ///
 /// let pulses = PulseCount::new(4).unwrap();
 /// let (mut voice, _controls) = Vosim::<f32>::new(pulses, Hz::new(110.0), Hz::new(700.0));
-/// let (declaration, _processor) = voice.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut voice, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 4);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -86,9 +87,9 @@ impl<F: Float> Vosim<F> {
 impl<F: Float> Node<F> for Vosim<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let rate = config.sample_rate();
+        let rate = cx.config().sample_rate();
         let mut ports = Ports::new();
         let fundamental = Control::declare(
             &mut ports,

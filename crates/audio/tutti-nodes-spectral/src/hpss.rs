@@ -9,7 +9,7 @@ use tutti_dsp_spectral_mask::{
     self as dsp, HpssConfig, KernelLength, Margin, MaskKind, MaskRule, Part, Power,
 };
 use tutti_dsp_stft::{FftFloat, HopSize, StftError, WindowLength};
-use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, DesignedValues, Ports, Setting};
 use tutti_param::{Param, Stepped};
 use tutti_units::SampleRate;
@@ -65,7 +65,8 @@ pub struct HpssControls {
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_spectral::{HopSize, Hpss, HpssConfig, MaskKind, WindowLength};
 /// use tutti_units::Samples;
 ///
@@ -76,7 +77,7 @@ pub struct HpssControls {
 ///     HpssConfig::default(),
 /// )?;
 /// controls.mask.store(MaskKind::Binary);
-/// let (declaration, _processor) = hpss.prepare(&RenderConfig::default()).unwrap();
+/// let (declaration, _processor) = prepare_alone(&mut hpss, &RenderConfig::default()).unwrap();
 /// assert_eq!(declaration.audio_outputs().len(), 2);
 /// // The window and 8 hops of lookahead.
 /// assert_eq!(declaration.latency().get(), Samples::new(1_024 + 8 * 256));
@@ -181,8 +182,9 @@ impl<F: Float + FftFloat> Engine<F> for HpssEngine<F> {
 impl<F: Float + FftFloat> Node<F> for Hpss<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
+        let config = cx.config();
         let geometry =
             cola(config.sample_rate(), self.window, self.hop).map_err(PrepareError::failed)?;
         let width = self.map.channels();

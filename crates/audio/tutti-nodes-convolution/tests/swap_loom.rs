@@ -13,9 +13,10 @@
 //! has no outgoing response for its fade and gives silence.
 #![cfg(loom)]
 
+use arc_lend::Collector;
 use loom::thread;
 use tutti_buffers::{Block, ChannelCount, Planes, PlanesMut};
-use tutti_graph_node::RenderConfig;
+use tutti_graph_node::{PrepareContext, RenderConfig};
 use tutti_nodes_convolution::{
     Head, ImpulseResponse, Partitioning, PublishError, ResponseRunner, ResponseSlot, Swap,
 };
@@ -59,7 +60,12 @@ fn a_publish_is_faded_to_whole_and_the_next_waits_for_it() {
         };
         let (mut slot, mut handle) =
             ResponseSlot::new(ChannelCount::MONO, gain(1.0), swap).unwrap();
-        let mut runner = slot.prepare(&RenderConfig::default()).unwrap();
+        let mut runner = slot
+            .prepare(&mut PrepareContext::new(
+                &RenderConfig::default(),
+                &mut Collector::new(),
+            ))
+            .unwrap();
         let mut out = Vec::new();
         // Sound before any publish, so the publishes fade.
         block(&mut runner, &mut out);

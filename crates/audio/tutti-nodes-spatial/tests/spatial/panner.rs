@@ -6,7 +6,8 @@ use crate::support::{
     script,
 };
 use tutti_buffers::{ChannelMap, Float};
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::RenderConfig;
+use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_contract::{Instance, Shape, Source, f32_agrees_with_f64, idle_is_honest};
 use tutti_nodes_spatial::{PanLaw, Panner, PannerControls};
 use tutti_units::Pan;
@@ -70,7 +71,7 @@ fn the_two_widths_play_the_same_panned_stream() {
 #[test]
 fn the_ports_are_the_mono_source_then_the_position_input_then_the_stereo_output() {
     let (mut node, _) = panner::<f32>(PanLaw::Sine, 0.0);
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     let inputs: Vec<_> = declaration
         .audio_inputs()
         .iter()

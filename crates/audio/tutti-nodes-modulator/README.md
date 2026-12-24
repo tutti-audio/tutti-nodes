@@ -8,7 +8,8 @@ Each control is a cell the app writes (`Param<U>`, through `TremoloControls`, `A
 
 ```rust
 use tutti_buffers::ChannelMap;
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::RenderConfig;
 use tutti_nodes_modulator::{LfoWave, Tremolo};
 use tutti_units::{Bipolar, Hz};
 
@@ -21,7 +22,7 @@ let (mut tremolo, controls) = Tremolo::<f32>::new(
 // An app moves the depth through the cell, from any thread.
 controls.depth.store(Bipolar::new(1.0).unwrap());
 
-let (declaration, _processor) = tremolo.prepare(&RenderConfig::default())?;
+let (declaration, _processor) = prepare_alone(&mut tremolo, &RenderConfig::default())?;
 assert_eq!(declaration.audio_inputs().len(), 3);
 assert_eq!(declaration.audio_outputs().len(), 1);
 # Ok::<(), tutti_graph_node::PrepareError>(())

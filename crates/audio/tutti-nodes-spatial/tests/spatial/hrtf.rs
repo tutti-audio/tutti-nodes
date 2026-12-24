@@ -8,7 +8,8 @@ use crate::support::{
 use std::sync::Arc;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_fir::FftFloat;
-use tutti_graph_node::{Node, PrepareError, RenderConfig};
+use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::{PrepareError, RenderConfig};
 use tutti_nodes_contract::{
     Instance, Shape, Source, Step, assert_same_bits, f32_agrees_with_f64, idle_is_honest,
 };
@@ -138,7 +139,7 @@ fn the_two_widths_play_the_same_stream() {
 #[test]
 fn the_ports_are_the_source_then_the_two_inputs_then_the_stereo_output() {
     let (mut node, _) = hrtf::<f32>(30.0);
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     let inputs: Vec<_> = declaration
         .audio_inputs()
         .iter()
@@ -388,7 +389,7 @@ fn a_set_of_another_rate_than_the_graphs_is_refused() {
     let (mut node, _) = hrtf::<f32>(30.0);
     let default = RenderConfig::default();
     let config = RenderConfig::new(SampleRate::HZ_44100, default.max_block(), default.mode());
-    let Err(PrepareError::Failed(cause)) = node.prepare(&config) else {
+    let Err(PrepareError::Failed(cause)) = prepare_alone(&mut node, &config) else {
         panic!("a 48 kHz set was prepared at 44.1 kHz");
     };
     assert_eq!(

@@ -6,7 +6,7 @@ use core::ops::Range;
 use tutti_buffers::{ChannelMap, Float, PlanesMut};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_synthesis::{GrainSettings, GrainSource, Granular, MaxGrains};
-use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
 use tutti_rt_metrics::{Counter, CounterWriter, counter};
@@ -56,7 +56,8 @@ pub struct GrainControls {
 /// ```
 /// use std::sync::Arc;
 /// use tutti_buffers::{ChannelMap, PlanesBuf};
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_synthesis::{GrainSource, Grains, MaxGrains};
 /// use tutti_units::{Hz, SampleRate, Seconds};
 ///
@@ -70,7 +71,7 @@ pub struct GrainControls {
 ///     Hz::new(20.0),
 ///     Seconds::new(0.08),
 /// );
-/// let (declaration, _processor) = cloud.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut cloud, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 6);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -120,9 +121,9 @@ impl<F: Float> Grains<F> {
 impl<F: Float> Node<F> for Grains<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let rate = config.sample_rate();
+        let rate = cx.config().sample_rate();
         let Some(dropped) = self.cells.dropped.reopen() else {
             return Err(PrepareError::failed(AlreadyPrepared));
         };

@@ -7,7 +7,7 @@ use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::{Offset, Ramp};
 use tutti_dsp_synthesis::{Click, ClickControls};
 use tutti_graph_node::{
-    AudioOutput, Cells, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
+    AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, Published};
 use tutti_nodes_idle::Idle;
@@ -60,7 +60,8 @@ impl MetronomeControls {
 /// # Example
 ///
 /// ```
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_metronome::tutti_timeline::Transport;
 /// use tutti_nodes_metronome::{ClickControls, Metronome, Publisher};
 /// use tutti_tempo::TempoMap;
@@ -78,7 +79,7 @@ impl MetronomeControls {
 /// };
 /// let (metronome, _controls) = Metronome::<f32>::new(&transport);
 /// let mut metronome = metronome.with_clicks(clicks);
-/// let (declaration, _processor) = metronome.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut metronome, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 1);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -127,7 +128,7 @@ fn amplitude(db: f64) -> f64 {
 impl<F: Float> Node<F> for Metronome<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Ports::new();
         let level = Control::declare(
@@ -137,13 +138,13 @@ impl<F: Float> Node<F> for Metronome<F> {
             MetronomeControls::MIN..=MetronomeControls::MAX,
         );
         let out = ports.audio_output(ChannelMap::MONO);
-        let click = Click::new(config.sample_rate(), self.clicks);
+        let click = Click::new(cx.config().sample_rate(), self.clicks);
         let mut idle = Idle::new(Tail::None);
         idle.set_tail(click.tail());
         let designed = level.value();
         let processor = MetronomeProcessor {
             click,
-            transport: Published::new(self.transport.reader()),
+            transport: Published::new(&self.transport, cx),
             ramp: Ramp::new(amplitude(designed)),
             designed: DesignedValues::new([designed]),
             idle,
@@ -151,10 +152,6 @@ impl<F: Float> Node<F> for Metronome<F> {
             out,
         };
         Ok(ports.finish(processor))
-    }
-
-    fn collect(&self, cells: &mut Cells<'_>) {
-        cells.add(&self.transport);
     }
 }
 

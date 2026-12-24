@@ -6,7 +6,7 @@ use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_modulator as dsp;
 use tutti_graph_node::{
-    AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
+    AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
@@ -65,13 +65,14 @@ pub struct RingModulatorControls {
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_modulator::RingModulator;
 /// use tutti_units::Hz;
 ///
 /// let (mut ring, controls) = RingModulator::<f32>::new(ChannelMap::MONO, Hz::new(440.0));
 /// controls.frequency.store(Hz::new(1_000.0));
-/// let (declaration, _processor) = ring.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut ring, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 2);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -108,9 +109,9 @@ fn aim(frequency: f64) -> dsp::RingModulatorControls {
 impl<F: Float> Node<F> for RingModulator<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let rate: SampleRate = config.sample_rate();
+        let rate: SampleRate = cx.config().sample_rate();
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
         let frequency = Control::declare(

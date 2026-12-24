@@ -18,7 +18,8 @@ Each control is a cell the app writes through the node's `*Controls` struct and 
 ```rust
 use tutti_buffers::ChannelMap;
 use tutti_dsp_nonlinear::{Curve, Waveshape};
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::RenderConfig;
 use tutti_nodes_distortion::{OversamplingFactor, Waveshaper};
 use tutti_units::Drive;
 
@@ -30,7 +31,7 @@ let (mut shaper, controls) = Waveshaper::<f32>::new(
 // An app moves the drive through the cell, from any thread.
 controls.drive.store(Drive::new(4.0));
 
-let (declaration, _processor) = shaper.prepare(&RenderConfig::default())?;
+let (declaration, _processor) = prepare_alone(&mut shaper, &RenderConfig::default())?;
 assert_eq!(declaration.audio_inputs().len(), 2);
 assert_eq!(declaration.audio_outputs().len(), 1);
 # Ok::<(), tutti_graph_node::PrepareError>(())

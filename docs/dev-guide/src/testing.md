@@ -98,6 +98,9 @@ the allocation check has a test that a clean node passes under the allocator (`t
 event input are tested with a gate that a note opens (`tests/checks/gate.rs`); the allocation gate aborts the process, so
 the test of a node that allocates for an event runs the check in a child of the test binary and reads how it ended.
 
+A test that only reads what a node declares, or why it refuses a config, prepares it with
+`tutti_graph_node::testing::prepare_alone`; a test that runs the node takes a `NodeRig`.
+
 Every node also has an entry in the table of nodes (`tests/table/table.rs`, N111): a new node adds one, stating its
 processing latency, or `docs/check-nodes.sh` fails.
 
@@ -115,6 +118,7 @@ cargo test --workspace --all-features --doc --locked      # nextest does not run
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 bash docs/check-tests.sh                                  # every test the reference names exists
 bash docs/check-nodes.sh                                  # every node has an entry in the table of nodes (N111)
+bash docs/check-readers.sh                                # no source builds a reader that names no cell (N110)
 mdbook build docs/reference && mdbook build docs/dev-guide
 cargo deny check
 # The loom models, over the shipped code:

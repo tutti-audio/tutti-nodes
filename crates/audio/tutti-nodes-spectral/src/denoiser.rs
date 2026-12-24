@@ -10,9 +10,7 @@ use tutti_dsp_spectral_mask::{
     self as dsp, MaskError, MinimumStatistics, NoiseProfile, NoiseSource, SearchWindow,
 };
 use tutti_dsp_stft::{FftFloat, HopSize, StftError, WindowLength};
-use tutti_graph_node::{
-    AudioInputs, Cells, Declaration, Node, PrepareError, Processor, RenderConfig,
-};
+use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::Ports;
 use tutti_spectrum::{Bin, ColumnCount, GridError, Spectrum, SpectrumMut};
 use tutti_units::{SampleRate, Seconds};
@@ -86,18 +84,24 @@ pub trait NoiseSetting<F: Float + FftFloat>: sealed::Sealed + Clone + Send + 'st
 
     /// A source of `bins` bins whose frames are `frame_period` apart.
     #[doc(hidden)]
-    fn source(&self, bins: ColumnCount<Bin>, frame_period: Seconds) -> Self::Source;
-
-    /// Names the cell a source reads, if it reads one.
-    #[doc(hidden)]
-    fn collect(&self, cells: &mut Cells<'_>);
+    fn source(
+        &self,
+        bins: ColumnCount<Bin>,
+        frame_period: Seconds,
+        cx: &mut PrepareContext<'_>,
+    ) -> Self::Source;
 }
 
 impl<F: Float + FftFloat> NoiseSetting<F> for ProfileCell<F> {
     type Source = PublishedProfile<F>;
 
-    fn source(&self, bins: ColumnCount<Bin>, _frame_period: Seconds) -> Self::Source {
-        let mut reader = self.publisher.reader();
+    fn source(
+        &self,
+        bins: ColumnCount<Bin>,
+        _frame_period: Seconds,
+        cx: &mut PrepareContext<'_>,
+    ) -> Self::Source {
+        let mut reader = cx.reader(&self.publisher);
         let mut current = NoiseProfile::silent(bins);
         let loan = reader.lend();
         // `publish` and the node's constructor take only profiles of these bins.
@@ -111,21 +115,19 @@ impl<F: Float + FftFloat> NoiseSetting<F> for ProfileCell<F> {
             seen,
         }
     }
-
-    fn collect(&self, cells: &mut Cells<'_>) {
-        cells.add(&self.publisher);
-    }
 }
 
 impl<F: Float + FftFloat> NoiseSetting<F> for SearchWindow {
     type Source = MinimumStatistics<F>;
 
-    fn source(&self, bins: ColumnCount<Bin>, frame_period: Seconds) -> Self::Source {
-        MinimumStatistics::new(bins, *self, frame_period)
-    }
-
-    fn collect(&self, _cells: &mut Cells<'_>) {
+    fn source(
+        &self,
+        bins: ColumnCount<Bin>,
+        frame_period: Seconds,
+        _: &mut PrepareContext<'_>,
+    ) -> Self::Source {
         // The tracker reads the input alone.
+        MinimumStatistics::new(bins, *self, frame_period)
     }
 }
 
@@ -195,7 +197,8 @@ impl<F: Float + FftFloat> NoiseSource<F> for PublishedProfile<F> {
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_spectral::{
 ///     Bin, ColumnCount, Denoiser, HopSize, NoiseProfile, SpectralFloor, SpectralSubtraction,
 ///     WindowLength,
@@ -210,7 +213,7 @@ impl<F: Float + FftFloat> NoiseSource<F> for PublishedProfile<F> {
 ///     NoiseProfile::<f32>::silent(ColumnCount::<Bin>::new(513)),
 /// )?;
 /// controls.floor.store(SpectralFloor::new(0.1).unwrap());
-/// let (declaration, _processor) = denoiser.prepare(&RenderConfig::default()).unwrap();
+/// let (declaration, _processor) = prepare_alone(&mut denoiser, &RenderConfig::default()).unwrap();
 /// assert_eq!(declaration.latency().get(), Samples::new(1_024));
 /// // Noise captured later, with a `NoiseAverager`, replaces it.
 /// profile.publish(NoiseProfile::silent(ColumnCount::<Bin>::new(513)))?;
@@ -352,8 +355,9 @@ where
 {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
+        let config = cx.config();
         let geometry =
             cola(config.sample_rate(), self.window, self.hop).map_err(PrepareError::failed)?;
         let frame_period = Seconds::new(self.hop.get().get() as f64 / config.sample_rate().get());
@@ -362,7 +366,9 @@ where
         let wired = R::wire(&self.cells, &mut ports);
         let out = ports.audio_output(self.map);
         let width = self.map.channels();
-        let source = self.noise.source(geometry.geometry().bins(), frame_period);
+        let source = self
+            .noise
+            .source(geometry.geometry().bins(), frame_period, cx);
         let denoiser = dsp::Denoiser::<F, R, _>::new(width, geometry, self.rule.clone(), source)
             .map_err(PrepareError::failed)?;
         let latency = denoiser.latency();
@@ -377,9 +383,5 @@ where
         )
         .ok_or_else(|| PrepareError::failed("too many channels"))?;
         Ok(ports.finish(processor))
-    }
-
-    fn collect(&self, cells: &mut Cells<'_>) {
-        self.noise.collect(cells);
     }
 }

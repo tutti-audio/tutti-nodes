@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 use tutti_buffers::ChannelMap;
 use tutti_graph::{
-    AudioInput, AudioOutput, Declaration, Graph, Io, MaxBlock, Node, NodeKey, Port, PrepareError,
-    Processor, RenderConfig, Renderer, Samples, Wire,
+    AudioInput, AudioOutput, Declaration, Graph, Io, MaxBlock, Node, NodeKey, Port, PrepareContext,
+    PrepareError, Processor, Renderer, Samples, Wire,
 };
 use tutti_nodes_feedback::feedback;
 
@@ -23,7 +23,7 @@ struct SourceProcessor {
 impl Node<f64> for Source {
     fn prepare(
         &mut self,
-        _: &RenderConfig,
+        _: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<f64>>), PrepareError> {
         let mut ports = Declaration::new();
         let out = ports.audio_output(ChannelMap::MONO);
@@ -64,7 +64,7 @@ struct GainProcessor {
 impl Node<f64> for Gain {
     fn prepare(
         &mut self,
-        _: &RenderConfig,
+        _: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<f64>>), PrepareError> {
         let mut ports = Declaration::new();
         let input = ports.audio_input(ChannelMap::MONO);

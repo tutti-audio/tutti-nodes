@@ -2,7 +2,8 @@
 
 use crate::support::{OWN, SIDE_CHAIN, blocks, compressor, samples_unwired};
 use tutti_buffers::ChannelMap;
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::RenderConfig;
+use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_contract::{Source, Step};
 use tutti_nodes_dynamics::{Compressor, Key};
 
@@ -54,7 +55,7 @@ fn a_silent_key_cuts_nothing_whatever_the_signal() {
 fn an_own_key_has_no_second_port_and_a_side_chain_has_one() {
     for (key, shape) in [(Key::Own, OWN), (Key::SideChain, SIDE_CHAIN)] {
         let (mut node, _) = compressor::<f32>(key);
-        let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+        let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
         assert_eq!(
             declaration.audio_inputs().len(),
             shape.signals + shape.controls
@@ -66,7 +67,7 @@ fn an_own_key_has_no_second_port_and_a_side_chain_has_one() {
 #[test]
 fn a_stereo_compressor_declares_a_stereo_key_and_mono_control_inputs() {
     let (mut node, _) = Compressor::<f32>::new(ChannelMap::STEREO, Key::SideChain);
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     let maps: Vec<_> = declaration
         .audio_inputs()
         .iter()
@@ -86,7 +87,7 @@ fn a_stereo_compressor_declares_a_stereo_key_and_mono_control_inputs() {
 #[test]
 fn the_ports_are_the_signal_the_control_inputs_then_the_output_without_a_side_chain() {
     let (mut node, _) = compressor::<f32>(Key::Own);
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     assert_eq!(declaration.audio_inputs().len(), 6);
     assert!(declaration.audio_in_places().is_empty());
 }

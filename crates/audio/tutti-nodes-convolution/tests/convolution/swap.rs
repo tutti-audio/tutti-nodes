@@ -2,10 +2,14 @@
 //! after it, one publish in flight, when it is applied, and the tail and idle across it.
 
 use crate::support::{Rig, cut, direct, matrix, mono, noise, response, swap, taps};
+use arc_lend::Collector;
 use std::sync::{Arc, Mutex};
 use tutti_buffers::{Block, ChannelCount, ChannelMap, MaxBlock, Planes, PlanesMut};
 use tutti_graph::{Graph, NodeKey};
-use tutti_graph_node::{Cells, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::{
+    Declaration, Io, Node, PrepareContext, PrepareError, Processor, RenderConfig,
+};
 use tutti_nodes_contract::assert_near;
 use tutti_nodes_convolution::{
     Head, ImpulseResponse, MatrixConvolver, PublishError, ResponseHandle, ResponseRunner,
@@ -252,9 +256,9 @@ fn a_nan_in_a_fade_clears_the_node_and_leaves_the_new_response() {
 #[test]
 fn a_node_has_one_processor_at_a_time_and_a_new_one_takes_the_last_response() {
     let (mut node, mut handle) = mono(&[1.0], cut(P, Head::Direct), 0, 0);
-    let first = node.prepare(&RenderConfig::default()).unwrap();
+    let first = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     assert!(matches!(
-        node.prepare(&RenderConfig::default()).map(|_| ()),
+        prepare_alone(&mut node, &RenderConfig::default()).map(|_| ()),
         Err(PrepareError::Failed(_))
     ));
     drop(first);
@@ -291,7 +295,12 @@ fn the_tail_of_a_fade_is_the_longer_of_the_two_responses() {
     let delta_at = |at: usize| response(&[&taps(at + 1, &[(at, 1.0)])], cut(P, Head::Direct));
     let (mut slot, mut handle) =
         ResponseSlot::new(ChannelCount::MONO, delta_at(90), swap(91, 100)).unwrap();
-    let mut runner = slot.prepare(&RenderConfig::default()).unwrap();
+    let mut runner = slot
+        .prepare(&mut PrepareContext::new(
+            &RenderConfig::default(),
+            &mut Collector::new(),
+        ))
+        .unwrap();
     let mut tail_after = |handle_frames: usize| {
         runner.process_block(Samples::ZERO, |lent| {
             let input = vec![1.0; handle_frames];
@@ -351,17 +360,13 @@ struct Asking {
 impl Node<f32> for AsksDuringABlock {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
         let processor = Asking {
-            runner: self.slot.prepare(config)?,
+            runner: self.slot.prepare(cx)?,
             handle: Arc::clone(&self.handle),
         };
         Ok((Declaration::new(), Box::new(processor)))
-    }
-
-    fn collect(&self, cells: &mut Cells<'_>) {
-        self.slot.collect(cells);
     }
 }
 

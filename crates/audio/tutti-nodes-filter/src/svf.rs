@@ -9,7 +9,7 @@ use tutti_dsp_interpolation::Offset;
 use tutti_dsp_section::{
     ModulatedSvf, ModulatedSvfSignals, Svf as Design, SvfControls as DspControls,
 };
-use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, Ports, Setting};
 use tutti_nodes_idle::Idle;
 use tutti_param::{Param, Stepped};
@@ -85,7 +85,8 @@ pub struct SvfControls {
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_filter::{Response, Svf};
 /// use tutti_units::{Hz, Q};
 ///
@@ -96,7 +97,7 @@ pub struct SvfControls {
 ///     Q::BUTTERWORTH,
 /// );
 /// controls.cutoff.store(Hz::new(2_000.0));
-/// let (declaration, _processor) = filter.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut filter, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 3);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -138,9 +139,9 @@ impl<F: Float> Svf<F> {
 impl<F: Float> Node<F> for Svf<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let rate = config.sample_rate();
+        let rate = cx.config().sample_rate();
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
         let cutoff = Control::declare(

@@ -6,7 +6,7 @@ use core::marker::PhantomData;
 use tutti_buffers::{AmbisonicFormat, Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_spatial::{AmbisonicEncoder as Dsp, Harmonics, HarmonicsError};
-use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
 use tutti_units::{Azimuth, Direction, Elevation, Samples};
@@ -74,7 +74,8 @@ pub struct AmbisonicEncoderControls {
 ///
 /// ```
 /// use tutti_buffers::{AmbisonicFormat, AmbisonicOrder};
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_spatial::AmbisonicEncoder;
 /// use tutti_units::{Azimuth, Direction, Elevation};
 ///
@@ -82,7 +83,7 @@ pub struct AmbisonicEncoderControls {
 /// let left = Direction::new(Azimuth::new(90.0), Elevation::default());
 /// let (mut encoder, controls) = AmbisonicEncoder::<f32>::new(format, left)?;
 /// controls.azimuth.store(Azimuth::new(0.0));
-/// let (declaration, _processor) = encoder.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut encoder, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_outputs().len(), 1);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
@@ -123,7 +124,7 @@ impl<F: Float> AmbisonicEncoder<F> {
 impl<F: Float> Node<F> for AmbisonicEncoder<F> {
     fn prepare(
         &mut self,
-        _config: &RenderConfig,
+        _: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Ports::new();
         let signal = ports.audio_input(ChannelMap::MONO);

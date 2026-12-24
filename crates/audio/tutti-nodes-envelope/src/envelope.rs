@@ -9,8 +9,8 @@ use tutti_dsp_synthesis::{
     EnvelopeCurve, EnvelopeDesign, EnvelopePace, EnvelopeSignals, EnvelopeStages,
 };
 use tutti_graph_node::{
-    AudioInput, AudioInputs, AudioOutput, Declaration, Io, Node, PrepareError, Processor,
-    RenderConfig,
+    AudioInput, AudioInputs, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError,
+    Processor,
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_nodes_idle::Idle;
@@ -86,7 +86,8 @@ pub struct EnvelopeControls {
 /// # Example
 ///
 /// ```
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_envelope::{Envelope, EnvelopeCurve, EnvelopePace, Law};
 /// use tutti_units::{Db, Normalized, Seconds};
 ///
@@ -101,7 +102,7 @@ pub struct EnvelopeControls {
 ///     .with_release_curve(EnvelopeCurve::db_linear(Db::new(60.0)).unwrap())
 ///     .with_pace(EnvelopePace::Stage);
 /// controls.delay.store(Seconds::new(0.01));
-/// let (declaration, _processor) = envelope.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut envelope, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_outputs().len(), 1);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -293,9 +294,9 @@ impl Stages {
 impl<F: Float> Node<F> for Envelope<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let rate = config.sample_rate();
+        let rate = cx.config().sample_rate();
         let mut ports = Ports::new();
         let gate = ports.audio_input(ChannelMap::MONO);
         let trigger = ports.audio_input(ChannelMap::MONO);

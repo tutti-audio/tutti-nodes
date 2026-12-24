@@ -7,7 +7,7 @@ use std::sync::Arc;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_oscillator as dsp;
-use tutti_graph_node::{Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
 use tutti_units::{Amplitude, Hz};
@@ -62,7 +62,8 @@ impl Tone for dsp::MinBlepOscillator {
 /// use core::num::NonZeroUsize;
 /// use std::sync::Arc;
 /// use tutti_dsp_oscillator::{MinBlepTable, MinBlepWave};
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_oscillator::MinBlepOscillator;
 /// use tutti_units::{Amplitude, Hz};
 ///
@@ -73,7 +74,7 @@ impl Tone for dsp::MinBlepOscillator {
 ///     Hz::new(440.0),
 ///     Amplitude::new(0.5).unwrap(),
 /// );
-/// let (declaration, _processor) = oscillator.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut oscillator, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 2);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -114,7 +115,7 @@ impl<F: Float> MinBlepOscillator<F> {
 impl<F: Float> Node<F> for MinBlepOscillator<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Ports::new();
         let frequency = Control::declare(
@@ -127,7 +128,7 @@ impl<F: Float> Node<F> for MinBlepOscillator<F> {
         let out = ports.audio_output(ChannelMap::MONO);
         let processor = PitchedProcessor {
             wave: dsp::MinBlepOscillator::new(self.wave, Arc::clone(&self.table)),
-            rate: config.sample_rate(),
+            rate: cx.config().sample_rate(),
             frequency,
             amplitude,
             out,

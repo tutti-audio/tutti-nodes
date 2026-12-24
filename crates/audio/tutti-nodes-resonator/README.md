@@ -16,14 +16,15 @@ Resonator and string nodes for the tutti graph: a signal drives each, and it rin
 The signal input is mono, but for `ModalResonator` and `FormantFilter`, which run every channel of their map.
 
 ```rust
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::RenderConfig;
 use tutti_nodes_resonator::PluckedString;
 use tutti_units::{Hz, Seconds};
 
 let (mut string, controls) = PluckedString::<f32>::new(Hz::new(220.0), Seconds::new(2.0));
 controls.frequency.store(Hz::new(330.0));
 
-let (declaration, _processor) = string.prepare(&RenderConfig::default())?;
+let (declaration, _processor) = prepare_alone(&mut string, &RenderConfig::default())?;
 assert_eq!(declaration.audio_inputs().len(), 4);
 # Ok::<(), tutti_graph_node::PrepareError>(())
 ```

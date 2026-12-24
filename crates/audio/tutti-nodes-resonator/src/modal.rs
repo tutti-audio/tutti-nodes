@@ -6,7 +6,7 @@ use core::ops::Range;
 use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_synthesis::{ModalBank, ModalControls, ModalSignals, Modes};
-use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, DesignedValues, Ports};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
@@ -58,7 +58,8 @@ pub struct ModalResonatorControls {
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_resonator::{Mode, ModalResonator, Modes};
 /// use tutti_units::{Gain, Hz, Seconds};
 ///
@@ -72,7 +73,7 @@ pub struct ModalResonatorControls {
 /// .expect("two modes");
 /// let (mut bar, controls) = ModalResonator::<f32>::new(ChannelMap::MONO, modes);
 /// controls.frequency.store(Hz::new(220.0));
-/// let (declaration, _processor) = bar.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut bar, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 3);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -106,9 +107,9 @@ impl<F: Float> ModalResonator<F> {
 impl<F: Float> Node<F> for ModalResonator<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let rate = config.sample_rate();
+        let rate = cx.config().sample_rate();
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
         let frequency = Control::declare(

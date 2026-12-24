@@ -6,7 +6,8 @@ use crate::support::{
     input_is_the_moved_cell, played, skipping_equals_running,
 };
 use tutti_buffers::{ChannelMap, Float};
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::RenderConfig;
+use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_contract::{Instance, Shape, Source, Step};
 use tutti_nodes_dynamics::Brickwall;
 use tutti_units::Db;
@@ -130,7 +131,7 @@ fn a_non_finite_control_input_moves_nothing() {
 #[test]
 fn the_ports_are_the_signal_the_ceiling_input_then_the_output() {
     let (mut node, _) = Brickwall::<f32>::new(ChannelMap::STEREO);
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     let maps: Vec<_> = declaration.audio_inputs().iter().map(|(_, m)| *m).collect();
     assert_eq!(maps, [ChannelMap::STEREO, ChannelMap::MONO]);
     let outputs: Vec<_> = declaration

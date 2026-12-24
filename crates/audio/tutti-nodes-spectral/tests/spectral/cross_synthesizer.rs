@@ -5,7 +5,8 @@ use crate::drive::{assert_rests_into_a_new_stream, drive, drive_writing, energy}
 use tutti_buffers::{ChannelCount, ChannelMap, Float, Planes, PlanesMut};
 use tutti_dsp_spectral_mask as dsp;
 use tutti_dsp_stft::{ColaGeometry, StftGeometry};
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::RenderConfig;
+use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_contract::{
     CellWrite, Instance, Shape, SkipWrite, Source, amplitude, assert_same_bits, every_cell_wakes,
     f32_agrees_with_f64, first_call_equals_silence_before, idle_is_honest,
@@ -138,7 +139,7 @@ fn a_silent_modulator_gives_silence() {
 #[test]
 fn the_declared_latency_of_a_vocoder_is_the_window() {
     let mut node = vocoder::<f64>(ChannelMap::STEREO, 1_024);
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     assert_eq!(
         declaration.latency(),
         Latency::new(Samples::new(1_024)).unwrap()
@@ -148,7 +149,7 @@ fn the_declared_latency_of_a_vocoder_is_the_window() {
 #[test]
 fn the_vocoders_ports_are_the_carrier_then_the_modulator_then_the_output() {
     let mut node = vocoder::<f32>(ChannelMap::STEREO, 256);
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     let inputs: Vec<_> = declaration.audio_inputs().iter().map(|(_, m)| *m).collect();
     assert_eq!(inputs, [ChannelMap::STEREO, ChannelMap::STEREO]);
     assert_eq!(declaration.audio_outputs().len(), 1);

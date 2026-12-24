@@ -5,7 +5,9 @@ use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_oscillator as dsp;
-use tutti_graph_node::{AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{
+    AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
+};
 use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
 use tutti_units::{Amplitude, Hz, SampleRate};
@@ -59,14 +61,15 @@ pub struct OscillatorControls {
 ///
 /// ```
 /// use tutti_dsp_oscillator::OscillatorWave;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_oscillator::Oscillator;
 /// use tutti_units::{Amplitude, Hz};
 ///
 /// let (mut oscillator, controls) =
 ///     Oscillator::<f32>::new(OscillatorWave::Sine, Hz::new(440.0), Amplitude::new(0.5).unwrap());
 /// controls.frequency.store(Hz::new(880.0));
-/// let (declaration, _processor) = oscillator.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut oscillator, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 2);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -103,7 +106,7 @@ impl<F: Float> Oscillator<F> {
 impl<F: Float> Node<F> for Oscillator<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Ports::new();
         let frequency = Control::declare(
@@ -116,7 +119,7 @@ impl<F: Float> Node<F> for Oscillator<F> {
         let out = ports.audio_output(ChannelMap::MONO);
         let processor = PitchedProcessor {
             wave: dsp::Oscillator::new(self.wave),
-            rate: config.sample_rate(),
+            rate: cx.config().sample_rate(),
             frequency,
             amplitude,
             out,

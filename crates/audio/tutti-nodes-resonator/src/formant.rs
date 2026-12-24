@@ -7,7 +7,7 @@ use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_synthesis as dsp;
 use tutti_dsp_synthesis::{FormantControls, Formants};
-use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, DesignedValues, Ports, Setting};
 use tutti_nodes_idle::Idle;
 use tutti_param::{Param, Stepped};
@@ -103,7 +103,8 @@ pub struct FormantFilterControls {
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_resonator::{FormantFilter, Voice, Vowel};
 /// use tutti_units::Mix;
 ///
@@ -111,7 +112,7 @@ pub struct FormantFilterControls {
 ///     FormantFilter::<f32>::new(ChannelMap::STEREO, Voice::Alto, Vowel::A);
 /// controls.toward.store(Vowel::O);
 /// controls.mix.store(Mix::clamped(0.5));
-/// let (declaration, _processor) = choir.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut choir, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 2);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -145,7 +146,7 @@ impl<F: Float> FormantFilter<F> {
 impl<F: Float> Node<F> for FormantFilter<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
@@ -168,7 +169,7 @@ impl<F: Float> Node<F> for FormantFilter<F> {
         let filter = dsp::FormantFilter::new(
             &cells.design().formants,
             self.map.channels(),
-            config.sample_rate(),
+            cx.config().sample_rate(),
         );
         let designed = DesignedValues::new(cells.values());
         let mut tract = Tract {

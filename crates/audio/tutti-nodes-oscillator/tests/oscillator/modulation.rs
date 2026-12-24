@@ -1,6 +1,7 @@
 //! The control inputs: an offset in the control's own unit, read at every frame.
 
 use crate::support::{RATE, oscillator, play, play_plain};
+use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_contract::Source;
 use tutti_nodes_contract::assert_near;
 use tutti_nodes_oscillator::{MAX_AMPLITUDE, OscillatorWave};
@@ -125,9 +126,9 @@ fn an_amplitude_past_the_largest_reads_as_the_largest_and_stays_finite_at_f32() 
 #[test]
 fn the_ports_are_the_frequency_input_then_the_amplitude_input_then_the_output() {
     use tutti_buffers::ChannelMap;
-    use tutti_graph_node::{Node, RenderConfig};
+    use tutti_graph_node::RenderConfig;
     let (mut node, _) = oscillator::<f32>(OscillatorWave::Sine, 440.0, 0.5);
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     let inputs: Vec<_> = declaration
         .audio_inputs()
         .iter()

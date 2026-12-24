@@ -9,7 +9,7 @@ use tutti_dsp_waveguide::{
     DecayStretch, DynamicsBandwidth, Inharmonicity, KarplusStrong, KarplusStrongControls,
     LowestPitch,
 };
-use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, DesignedValues, Ports};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
@@ -53,14 +53,15 @@ pub struct PluckedStringControls {
 /// # Example
 ///
 /// ```
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_resonator::{DynamicsBandwidth, PluckedString};
 /// use tutti_units::{Hz, Seconds};
 ///
 /// let (string, controls) = PluckedString::<f32>::new(Hz::new(196.0), Seconds::new(3.0));
 /// let mut string = string.with_dynamics(DynamicsBandwidth::new(Hz::new(1_000.0)).unwrap());
 /// controls.decay.store(Seconds::new(1.0));
-/// let (declaration, _processor) = string.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut string, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 4);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -118,9 +119,9 @@ impl<F: Float> PluckedString<F> {
 impl<F: Float> Node<F> for PluckedString<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let rate = config.sample_rate();
+        let rate = cx.config().sample_rate();
         let mut ports = Ports::new();
         let signal = ports.audio_input(ChannelMap::MONO);
         let frequency = Control::declare(

@@ -8,7 +8,7 @@ use tutti_dsp_fir::OversamplingFactor;
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_nonlinear::{TubeDrive, TubeStage as Circuit, TubeStageControls as Aim};
 use tutti_graph_node::{
-    AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
+    AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_nodes_idle::Idle;
@@ -77,13 +77,14 @@ pub struct TubeStageControls {
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_distortion::{TubeDrive, TubeStage};
 /// use tutti_units::Db;
 ///
 /// let (mut tube, controls) = TubeStage::<f32>::new(ChannelMap::MONO, None);
 /// controls.drive.store(TubeDrive::new(Db::new(12.0)).unwrap());
-/// let (declaration, _processor) = tube.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut tube, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 2);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -126,8 +127,9 @@ fn aim(drive: f64) -> Aim {
 impl<F: Float> Node<F> for TubeStage<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
+        let config = cx.config();
         let stage = Stage::<F>::new(
             self.oversampling,
             config.sample_rate(),

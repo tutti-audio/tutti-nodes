@@ -5,7 +5,8 @@ use crate::support::{
     assert_near, bits, checks_at_every_block, every_check, idle_script, rendered, samples, script,
 };
 use tutti_buffers::{ChannelMap, Float};
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::RenderConfig;
+use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_contract::{
     Instance, Rendered, Shape, Source, Step, f32_agrees_with_f64, idle_is_honest,
 };
@@ -104,7 +105,7 @@ fn the_two_widths_play_the_same_mix() {
 fn the_ports_are_the_signals_then_a_weight_input_for_each_then_the_output() {
     let (mut node, controls) = Mix::<f32>::new(ChannelMap::STEREO, &weights(&[1.0, 0.5, 0.25]));
     assert_eq!(controls.weights.len(), 3);
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     let inputs: Vec<_> = declaration
         .audio_inputs()
         .iter()

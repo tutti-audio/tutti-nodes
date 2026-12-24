@@ -4,7 +4,9 @@ use crate::source::{amplitude_control, scaled_by_amplitude};
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_noise as dsp;
-use tutti_graph_node::{AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{
+    AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
+};
 use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
 use tutti_units::Amplitude;
@@ -50,13 +52,14 @@ pub struct NoiseControls {
 ///
 /// ```
 /// use tutti_dsp_noise::NoiseColour;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_oscillator::Noise;
 /// use tutti_units::Amplitude;
 ///
 /// let (mut noise, _controls) =
 ///     Noise::<f32>::new(NoiseColour::Pink, 7, Amplitude::new(0.5).unwrap());
-/// let (declaration, _processor) = noise.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut noise, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 1);
 /// assert_eq!(declaration.audio_outputs().len(), 1);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
@@ -90,7 +93,7 @@ impl<F: Float> Noise<F> {
 impl<F: Float> Node<F> for Noise<F> {
     fn prepare(
         &mut self,
-        _config: &RenderConfig,
+        _: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Ports::new();
         let amplitude = amplitude_control(&mut ports, self.amplitude.clone());

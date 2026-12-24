@@ -7,7 +7,7 @@ use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_oscillator::{self as dsp, LfoWave};
 use tutti_graph_node::{
-    AudioOutput, Cells, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
+    AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, Published, transport_grid_cycles};
 use tutti_param::Param;
@@ -75,13 +75,14 @@ pub struct SyncedLfoControls {
 /// # Example
 ///
 /// ```
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_modulation::{Lfo, LfoWave};
 /// use tutti_units::Hz;
 ///
 /// let (mut lfo, controls) = Lfo::<f32>::new(LfoWave::Sine, Hz::new(5.0));
 /// controls.rate.store(Hz::new(2.0));
-/// let (declaration, _processor) = lfo.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut lfo, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 1);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -111,7 +112,8 @@ impl<F: Float> Lfo<F> {
     /// and the cell that moves the length.
     ///
     /// ```
-    /// use tutti_graph_node::{Node, RenderConfig};
+    /// use tutti_graph_node::testing::prepare_alone;
+    /// use tutti_graph_node::RenderConfig;
     /// use tutti_nodes_modulation::tutti_timeline::Transport;
     /// use tutti_nodes_modulation::{Lfo, LfoWave, Publisher};
     /// use tutti_tempo::TempoMap;
@@ -126,7 +128,7 @@ impl<F: Float> Lfo<F> {
     /// let (mut lfo, controls) =
     ///     Lfo::<f32>::synced(LfoWave::Sine, &transport, BeatDuration::new(1.0));
     /// controls.division.store(BeatDuration::new(0.5));
-    /// let (declaration, _processor) = lfo.prepare(&RenderConfig::default())?;
+    /// let (declaration, _processor) = prepare_alone(&mut lfo, &RenderConfig::default())?;
     /// assert!(declaration.audio_inputs().is_empty());
     /// # Ok::<(), tutti_graph_node::PrepareError>(())
     /// ```
@@ -158,9 +160,9 @@ enum Rate {
 impl<F: Float> Node<F> for Lfo<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let sample_rate = config.sample_rate();
+        let sample_rate = cx.config().sample_rate();
         let top = Hz::new(sample_rate.get() / 2.0);
         let mut ports = Ports::new();
         let cell = match &self.rate {
@@ -170,7 +172,7 @@ impl<F: Float> Node<F> for Lfo<F> {
                 let processor = SyncedLfoProcessor {
                     lfo: dsp::Lfo::new(self.wave, Hz::ZERO, sample_rate),
                     sample_rate,
-                    transport: Published::new(transport.reader()),
+                    transport: Published::new(transport, cx),
                     division: division.clone(),
                     length: None,
                     out,
@@ -190,12 +192,6 @@ impl<F: Float> Node<F> for Lfo<F> {
             out,
         };
         Ok(ports.finish(processor))
-    }
-
-    fn collect(&self, cells: &mut Cells<'_>) {
-        if let Rate::Beats(transport, _) = &self.rate {
-            cells.add(transport);
-        }
     }
 }
 

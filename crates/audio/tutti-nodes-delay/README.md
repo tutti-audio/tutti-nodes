@@ -9,7 +9,8 @@ The ports are, in this order: the signal input, the time control input, the feed
 ```rust
 use tutti_buffers::ChannelMap;
 use tutti_dsp_delay_line::DelayTime;
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::RenderConfig;
 use tutti_nodes_delay::FeedbackDelay;
 use tutti_units::{Feedback, Seconds};
 
@@ -22,7 +23,7 @@ let (mut delay, controls) = FeedbackDelay::<f32>::new(
 // An app moves the time through the cell, from any thread.
 controls.time.store(Seconds::new(0.5));
 
-let (declaration, _processor) = delay.prepare(&RenderConfig::default())?;
+let (declaration, _processor) = prepare_alone(&mut delay, &RenderConfig::default())?;
 assert_eq!(declaration.audio_inputs().len(), 3);
 assert_eq!(declaration.audio_outputs().len(), 1);
 # Ok::<(), tutti_graph_node::PrepareError>(())
@@ -38,14 +39,15 @@ The line is allocated in `prepare` for the longest time the time control allows,
 
 ```rust
 use tutti_buffers::ChannelMap;
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::RenderConfig;
 use tutti_nodes_delay::SweptDelay;
 use tutti_units::Hz;
 
 let (mut chorus, controls) = SweptDelay::<f32>::chorus(ChannelMap::STEREO);
 controls.rate.store(Hz::new(0.8));
 
-let (declaration, _processor) = chorus.prepare(&RenderConfig::default())?;
+let (declaration, _processor) = prepare_alone(&mut chorus, &RenderConfig::default())?;
 assert_eq!(declaration.audio_inputs().len(), 5);
 # Ok::<(), tutti_graph_node::PrepareError>(())
 ```

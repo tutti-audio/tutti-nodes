@@ -4,7 +4,8 @@
 use crate::support::blocks;
 use std::f64::consts::PI;
 use tutti_buffers::ChannelMap;
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::RenderConfig;
+use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_contract::{
     Instance, Shape, SkipWrite, Source, Step, f32_agrees_with_f64, idle_is_honest,
     non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, played,
@@ -176,7 +177,7 @@ fn peak_of_sine(frequency: f64) -> f64 {
 #[test]
 fn a_key_filter_adds_the_cutoff_and_quality_inputs_after_the_makeups() {
     let (mut node, _, _) = filtered(KeyFilterKind::HighPass, 100.0, 0.7);
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     assert_eq!(declaration.audio_inputs().len(), 9);
 }
 

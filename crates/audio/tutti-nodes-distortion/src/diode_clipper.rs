@@ -8,7 +8,7 @@ use tutti_dsp_fir::OversamplingFactor;
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_nonlinear::{ClipperDrive, DiodeClipper as Circuit, DiodeClipperControls as Aim};
 use tutti_graph_node::{
-    AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
+    AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_nodes_idle::Idle;
@@ -84,14 +84,15 @@ pub struct DiodeClipperControls {
 /// ```
 /// use tutti_buffers::ChannelMap;
 /// use tutti_dsp_fir::OversamplingFactor;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_distortion::{ClipperDrive, DiodeClipper};
 /// use tutti_units::Db;
 ///
 /// let (mut clipper, controls) =
 ///     DiodeClipper::<f32>::new(ChannelMap::MONO, Some(OversamplingFactor::X2));
 /// controls.drive.store(ClipperDrive::new(Db::new(24.0)).unwrap());
-/// let (declaration, _processor) = clipper.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut clipper, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 3);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -140,8 +141,9 @@ fn aim(values: [f64; 2]) -> Aim {
 impl<F: Float> Node<F> for DiodeClipper<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
+        let config = cx.config();
         let stage = Stage::<F>::new(
             self.oversampling,
             config.sample_rate(),

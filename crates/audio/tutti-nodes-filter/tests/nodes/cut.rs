@@ -11,7 +11,8 @@ use crate::common::{
 use std::f64::consts::{FRAC_1_SQRT_2, PI};
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
 use tutti_dsp_section::SeriesFilter;
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::RenderConfig;
+use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_contract::{Instance, Shape, Source, Step, render_honouring_idle};
 use tutti_nodes_filter::{
     Cut, CutAlignment, CutControls, CutDesign, EllipticTolerances, FilterType, LinkwitzRileyOrder,
@@ -122,7 +123,7 @@ fn the_ports_are_the_signal_then_the_cutoff_input() {
         CutAlignment::Butterworth(order(4)),
         1_000.0,
     );
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     let inputs: Vec<_> = declaration.audio_inputs().iter().map(|(_, m)| *m).collect();
     assert_eq!(inputs, [ChannelMap::STEREO, ChannelMap::MONO]);
     let outputs: Vec<_> = declaration

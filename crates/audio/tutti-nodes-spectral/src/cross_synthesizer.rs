@@ -6,7 +6,7 @@ use core::marker::PhantomData;
 use tutti_buffers::{ChannelCount, ChannelMap, Float, Planes, PlanesMut};
 use tutti_dsp_spectral_mask::{self as dsp, CrossSynthesisError, Lifter};
 use tutti_dsp_stft::{FftFloat, HopSize, StftError, WindowLength};
-use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Ports, Setting};
 use tutti_param::Param;
 use tutti_rt_metrics::{Counter, CounterWriter, counter};
@@ -66,7 +66,8 @@ struct AlreadyPrepared;
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_spectral::{
 ///     CrossSynthesizer, HopSize, Lifter, WindowLength,
 /// };
@@ -79,7 +80,7 @@ struct AlreadyPrepared;
 ///     Lifter::new(30).unwrap(),
 /// )?;
 /// controls.lifter.store(Lifter::new(60).unwrap());
-/// let (declaration, _processor) = vocoder.prepare(&RenderConfig::default()).unwrap();
+/// let (declaration, _processor) = prepare_alone(&mut vocoder, &RenderConfig::default()).unwrap();
 /// assert_eq!(declaration.audio_inputs().len(), 2);
 /// # Ok::<(), tutti_nodes_spectral::CrossSynthesizerError>(())
 /// ```
@@ -189,8 +190,9 @@ impl<F: Float + FftFloat> Engine<F> for CrossEngine<F> {
 impl<F: Float + FftFloat> Node<F> for CrossSynthesizer<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
+        let config = cx.config();
         let geometry =
             cola(config.sample_rate(), self.window, self.hop).map_err(PrepareError::failed)?;
         let Some(refused) = self.cells.refused.reopen() else {

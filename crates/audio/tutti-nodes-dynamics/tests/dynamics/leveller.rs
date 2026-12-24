@@ -9,6 +9,7 @@ use crate::support::{
 };
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
 use tutti_dsp_dynamics::{ChannelWeight, ChannelWeights};
+use tutti_graph_node::testing::prepare_alone;
 use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_contract::{Instance, Shape, Source, Step, first_call_equals_silence_before};
 use tutti_nodes_dynamics::{Leveller, LevellerControls};
@@ -239,23 +240,23 @@ fn a_boost_input_and_a_target_input_move_their_controls_in_db() {
 fn a_discrete_map_has_no_weights_unless_they_are_given() {
     let map = ChannelMap::Discrete(ChannelCount::STEREO);
     let (mut node, _) = Leveller::<f32>::new(map);
-    assert!(node.prepare(&RenderConfig::default()).is_err());
+    assert!(prepare_alone(&mut node, &RenderConfig::default()).is_err());
     let weights = ChannelWeights::new([ChannelWeight::Unity, ChannelWeight::Unity]).unwrap();
     let (mut node, _) = Leveller::<f32>::with_weights(map, weights);
-    assert!(node.prepare(&RenderConfig::default()).is_ok());
+    assert!(prepare_alone(&mut node, &RenderConfig::default()).is_ok());
 }
 
 #[test]
 fn weights_of_another_count_than_the_channels_are_refused() {
     let weights = ChannelWeights::new([ChannelWeight::Unity]).unwrap();
     let (mut node, _) = Leveller::<f32>::with_weights(ChannelMap::STEREO, weights);
-    assert!(node.prepare(&RenderConfig::default()).is_err());
+    assert!(prepare_alone(&mut node, &RenderConfig::default()).is_err());
 }
 
 #[test]
 fn the_ports_are_the_signal_the_control_inputs_then_the_output() {
     let (mut node, _) = Leveller::<f32>::new(ChannelMap::STEREO);
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     let maps: Vec<_> = declaration.audio_inputs().iter().map(|(_, m)| *m).collect();
     let mut want = vec![ChannelMap::MONO; 7];
     want[0] = ChannelMap::STEREO;

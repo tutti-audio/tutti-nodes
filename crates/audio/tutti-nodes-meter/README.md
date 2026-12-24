@@ -22,11 +22,12 @@ returns the node, its controls and its readings, whose clones share the cells.
 
 ```rust
 use tutti_buffers::ChannelMap;
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::RenderConfig;
 use tutti_nodes_meter::{Level, LevelMeter};
 
 let (mut meter, controls, readings) = LevelMeter::<f32>::new(ChannelMap::STEREO, Level::Peak);
-let (declaration, _processor) = meter.prepare(&RenderConfig::default())?;
+let (declaration, _processor) = prepare_alone(&mut meter, &RenderConfig::default())?;
 assert!(declaration.audio_outputs().is_empty());
 // Before the first block there is nothing to read; afterwards `value()` is the level and `frame()` its stamp.
 assert_eq!(readings.channel(0).and_then(|r| r.value()), None);

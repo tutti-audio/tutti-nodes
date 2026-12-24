@@ -5,7 +5,7 @@ use core::marker::PhantomData;
 use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_reverb::{MaxDecay, PlateControls as Aim, PlateLayout, PlateReverb as Dsp};
-use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, DesignedValues, Ports, Setting};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
@@ -117,13 +117,14 @@ pub struct PlateControls {
 /// ```
 /// use tutti_buffers::ChannelMap;
 /// use tutti_dsp_reverb::MaxDecay;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_reverb::Plate;
 /// use tutti_units::Seconds;
 ///
 /// let (mut plate, controls) = Plate::<f32>::new(ChannelMap::MONO, MaxDecay::DEFAULT);
 /// controls.decay.store(Seconds::new(3.0));
-/// let (declaration, _processor) = plate.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut plate, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 10);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -193,8 +194,9 @@ fn aim(values: [f64; 6]) -> Aim {
 impl<F: Float> Node<F> for Plate<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
+        let config = cx.config();
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
         let decay = Control::declare(

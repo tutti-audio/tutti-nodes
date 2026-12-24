@@ -10,7 +10,7 @@ use tutti_buffers::{
 };
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_spatial::{AmbisonicFormatError, AmbisonicRotator as Dsp, Rotation};
-use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
 use tutti_units::{ArcDegrees, Azimuth, Direction, Elevation, Samples};
@@ -79,7 +79,8 @@ pub struct AmbisonicRotatorControls {
 ///
 /// ```
 /// use tutti_buffers::{AmbisonicFormat, AmbisonicOrder};
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_spatial::AmbisonicRotator;
 /// use tutti_units::{ArcDegrees, Azimuth, Direction, Elevation};
 ///
@@ -87,7 +88,7 @@ pub struct AmbisonicRotatorControls {
 /// let front = Direction::new(Azimuth::new(0.0), Elevation::default());
 /// let (mut rotator, controls) = AmbisonicRotator::<f32>::new(format, front, ArcDegrees::new(0.0))?;
 /// controls.azimuth.store(Azimuth::new(90.0));
-/// let (declaration, _processor) = rotator.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut rotator, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 4);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
@@ -143,7 +144,7 @@ impl<F: Float> AmbisonicRotator<F> {
 impl<F: Float> Node<F> for AmbisonicRotator<F> {
     fn prepare(
         &mut self,
-        _config: &RenderConfig,
+        _: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let map = ChannelMap::Ambisonic(self.format);
         let mut ports = Ports::new();

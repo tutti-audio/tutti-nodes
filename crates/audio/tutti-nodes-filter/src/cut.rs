@@ -7,7 +7,7 @@ use tutti_buffers::{ChannelCount, ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_recursive_design::CutDesign;
 use tutti_dsp_section::{Series, SeriesFilter, SvfCoefficients};
-use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
 use tutti_units::{Hz, SampleRate};
@@ -71,7 +71,8 @@ pub struct CutControls {
 /// ```
 /// use tutti_buffers::ChannelMap;
 /// use tutti_dsp_recursive_design::{CutAlignment, CutDesign, FilterType, Order};
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_filter::Cut;
 /// use tutti_units::Hz;
 ///
@@ -81,7 +82,7 @@ pub struct CutControls {
 /// )?;
 /// let (mut filter, controls) = Cut::<f32>::new(ChannelMap::STEREO, design, Hz::new(2_000.0));
 /// controls.cutoff.store(Hz::new(4_000.0));
-/// let (declaration, _processor) = filter.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut filter, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 2);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
@@ -113,9 +114,9 @@ impl<F: Float> Cut<F> {
 impl<F: Float> Node<F> for Cut<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let rate = config.sample_rate();
+        let rate = cx.config().sample_rate();
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
         let cutoff = Control::declare(

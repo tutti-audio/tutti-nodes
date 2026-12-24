@@ -13,12 +13,13 @@ never reports idle.
 
 ```rust
 use tutti_buffers::ChannelMap;
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::RenderConfig;
 use tutti_nodes_tap::AudioTap;
 use tutti_units::Samples;
 
 let (mut tap, reader) = AudioTap::<f32>::new(ChannelMap::STEREO, Samples::new(4096));
-let (declaration, _processor) = tap.prepare(&RenderConfig::default())?;
+let (declaration, _processor) = prepare_alone(&mut tap, &RenderConfig::default())?;
 assert_eq!(declaration.audio_inputs().len(), 1);
 assert_eq!(reader.losses().lost, 0);
 # Ok::<(), tutti_graph_node::PrepareError>(())

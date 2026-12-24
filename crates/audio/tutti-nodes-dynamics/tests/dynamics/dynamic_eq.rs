@@ -10,6 +10,7 @@ use crate::support::{
 use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, MaxBlock, Planes, PlanesMut};
 use tutti_dsp_dynamics::{DynamicEq as Dsp, DynamicEqControls as DspControls, DynamicEqSignals};
 use tutti_dsp_interpolation::{Modulation, Offset};
+use tutti_graph_node::testing::prepare_alone;
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
 use tutti_nodes_contract::{
     Instance, Shape, Source, Step, first_call_equals_silence_before, render_honouring_idle,
@@ -245,7 +246,7 @@ fn a_range_input_of_minus_fifteen_db_cuts_the_range_to_nine() {
 fn the_ports_are_the_signal_the_key_the_control_inputs_then_the_output() {
     for (key, signals) in [(Key::Own, 1), (Key::SideChain, 2)] {
         let (mut node, _) = DynamicEq::<f32>::new(ChannelMap::STEREO, key, DynamicMode::Downward);
-        let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+        let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
         let maps: Vec<_> = declaration.audio_inputs().iter().map(|(_, m)| *m).collect();
         let mut want = vec![ChannelMap::MONO; signals + 7];
         want[..signals].fill(ChannelMap::STEREO);

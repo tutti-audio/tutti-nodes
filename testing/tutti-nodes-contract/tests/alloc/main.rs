@@ -6,7 +6,7 @@ use std::process::Command;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, EventInput, EventOutput, FixedRate, Io, Node,
-    PrepareError, Processor, RelativeRate, RenderConfig,
+    PrepareContext, PrepareError, Processor, RelativeRate, RenderConfig,
 };
 use tutti_nodes_contract::midi::{EVENTS_ONLY, timed};
 use tutti_nodes_contract::{Instance, Shape, process_does_not_allocate};
@@ -31,7 +31,7 @@ struct CopyProcessor {
 impl<F: Float> Node<F> for Copy {
     fn prepare(
         &mut self,
-        _config: &RenderConfig,
+        _: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Declaration::new();
         let signal = ports.audio_input(ChannelMap::MONO);
@@ -78,7 +78,7 @@ struct NotesProcessor {
 impl<F: Float> Node<F> for Notes {
     fn prepare(
         &mut self,
-        _config: &RenderConfig,
+        _: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Declaration::new();
         let signal = ports.audio_input(ChannelMap::MONO);
@@ -170,7 +170,7 @@ struct ThruProcessor {
 impl<F: Float> Node<F> for Thru {
     fn prepare(
         &mut self,
-        _config: &RenderConfig,
+        _: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Declaration::new();
         let notes = ports.event_input();

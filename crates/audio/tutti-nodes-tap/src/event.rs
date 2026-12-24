@@ -5,7 +5,9 @@ use crate::handoff::Handoff;
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::fmt;
 use tutti_buffers::Float;
-use tutti_graph_node::{Declaration, EventInput, Io, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{
+    Declaration, EventInput, Io, Node, PrepareContext, PrepareError, Processor,
+};
 use tutti_rt_metrics::{Counter, CounterWriter, counter};
 use tutti_rt_slot::SlotReceiver;
 use tutti_ump::Ump;
@@ -45,11 +47,12 @@ pub struct TapEvent {
 /// # Example
 ///
 /// ```
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_tap::EventTap;
 ///
 /// let (mut tap, reader) = EventTap::<f32>::new(256);
-/// let (declaration, _processor) = tap.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut tap, &RenderConfig::default())?;
 /// assert_eq!(declaration.event_inputs().len(), 1);
 /// assert_eq!(reader.losses().lost, 0);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
@@ -90,7 +93,7 @@ impl<F: Float> EventTap<F> {
 impl<F: Float> Node<F> for EventTap<F> {
     fn prepare(
         &mut self,
-        _config: &RenderConfig,
+        _: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let slot = self.writer.lend(|_| {})?;
         let mut ports = Declaration::new();

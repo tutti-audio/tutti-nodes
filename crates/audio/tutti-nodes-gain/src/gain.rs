@@ -5,7 +5,7 @@ use crate::weigh::GRID;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
-use tutti_graph_node::{Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
 use tutti_units::{Db, Samples};
@@ -59,13 +59,14 @@ pub struct GainControls {
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_gain::Gain;
 /// use tutti_units::Db;
 ///
 /// let (mut gain, controls) = Gain::<f32>::new(ChannelMap::STEREO, Db::new(-6.0));
 /// controls.gain.store(Db::new(-12.0));
-/// let (declaration, _processor) = gain.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut gain, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 2);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -112,7 +113,7 @@ fn amplitude(db: f64) -> f64 {
 impl<F: Float> Node<F> for Gain<F> {
     fn prepare(
         &mut self,
-        _config: &RenderConfig,
+        _: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);

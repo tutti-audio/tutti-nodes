@@ -5,7 +5,9 @@ use crate::handoff::Handoff;
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::fmt;
 use tutti_buffers::{ChannelCount, ChannelMap, Float, PlanesMut};
-use tutti_graph_node::{AudioInput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{
+    AudioInput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
+};
 use tutti_rt_metrics::{Counter, CounterWriter, counter};
 use tutti_rt_slot::SlotReceiver;
 use tutti_units::{Frame, Losses, Samples};
@@ -58,12 +60,13 @@ struct Mark {
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_tap::AudioTap;
 /// use tutti_units::Samples;
 ///
 /// let (mut tap, reader) = AudioTap::<f32>::new(ChannelMap::STEREO, Samples::new(4096));
-/// let (declaration, _processor) = tap.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut tap, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 1);
 /// assert_eq!(declaration.audio_outputs().len(), 0);
 /// assert_eq!(reader.channels().count(), 2);
@@ -123,7 +126,7 @@ impl<F: Float> AudioTap<F> {
 impl<F: Float> Node<F> for AudioTap<F> {
     fn prepare(
         &mut self,
-        _config: &RenderConfig,
+        _: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let slot = self.writer.lend(|writer| writer.next = None)?;
         let mut ports = Declaration::new();

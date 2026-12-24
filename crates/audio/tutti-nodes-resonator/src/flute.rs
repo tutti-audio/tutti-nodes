@@ -7,7 +7,7 @@ use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_waveguide as dsp;
 use tutti_dsp_waveguide::{JetRatio, LowestPitch, ReflectionPole};
-use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, DesignedValues, Ports};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
@@ -59,13 +59,14 @@ pub struct FluteControls {
 /// # Example
 ///
 /// ```
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_resonator::Flute;
 /// use tutti_units::{Hz, Normalized};
 ///
 /// let (mut flute, controls) = Flute::<f32>::new(Hz::new(440.0));
 /// controls.noise.store(Normalized::new(0.1).unwrap());
-/// let (declaration, _processor) = flute.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut flute, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 5);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -107,9 +108,9 @@ impl<F: Float> Flute<F> {
 impl<F: Float> Node<F> for Flute<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let rate = config.sample_rate();
+        let rate = cx.config().sample_rate();
         let mut ports = Ports::new();
         let signal = ports.audio_input(ChannelMap::MONO);
         let frequency = Control::declare(

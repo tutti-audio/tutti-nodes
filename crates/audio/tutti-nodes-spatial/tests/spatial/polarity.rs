@@ -3,7 +3,8 @@
 
 use crate::support::{checks_at_every_block, every_check, idle_script, played, rendered, script};
 use tutti_buffers::{ChannelIndex, ChannelMap, Float, SoundSystem};
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::RenderConfig;
+use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_contract::{Instance, Shape, Source, f32_agrees_with_f64, idle_is_honest};
 use tutti_nodes_spatial::{ChannelOutOfRange, Polarity};
 
@@ -52,7 +53,7 @@ fn the_two_widths_play_the_same_stream() {
 fn the_ports_are_the_signal_then_the_output_of_the_same_map() {
     let map = ChannelMap::from(SoundSystem::Surround51);
     let mut node = Polarity::<f32>::all(map);
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     let inputs: Vec<_> = declaration
         .audio_inputs()
         .iter()

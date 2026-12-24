@@ -4,7 +4,8 @@
 use crate::support::{CYCLE, off_the_lines_db, play_shaped, play_unwired, waveform, wavetable};
 use std::sync::Arc;
 use tutti_buffers::ChannelMap;
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::RenderConfig;
+use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_contract::{Shape, Source, assert_near};
 use tutti_nodes_oscillator::{Wavetable, WavetableOscillator};
 use tutti_units::{Amplitude, Hz, Normalized};
@@ -179,7 +180,7 @@ fn a_saw_table_at_7007_8125_hz_has_its_aliases_more_than_120_db_under_its_fundam
 fn the_ports_of_a_wavetable_oscillator_are_three_control_inputs_then_the_output() {
     let mut oscillator_node = node(440.0, 0.5, 0.0);
     let (declaration, _) =
-        Node::<f64>::prepare(&mut oscillator_node, &RenderConfig::default()).unwrap();
+        prepare_alone::<f64>(&mut oscillator_node, &RenderConfig::default()).unwrap();
     let inputs: Vec<_> = declaration
         .audio_inputs()
         .iter()

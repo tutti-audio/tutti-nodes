@@ -11,7 +11,8 @@ use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, MaxBlock, Planes, Pl
 use tutti_dsp_time_varying_delay::{
     Phaser as Design, PhaserControls as DesignControls, PhaserLayout, SweepRange,
 };
-use tutti_graph_node::{Node, RenderConfig, RenderMode};
+use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::{RenderConfig, RenderMode};
 use tutti_nodes_contract::{
     Instance, Shape, Source, Step, f32_agrees_with_f64, first_call_equals_silence_before,
     frames_to_rest, idle_is_honest, non_finite_input_does_not_latch,
@@ -348,7 +349,7 @@ fn the_phaser_is_aimed_at_the_frames_that_are_multiples_of_16_at_the_value_of_th
 #[test]
 fn the_ports_are_the_signal_then_the_rate_input_then_the_depth_input_then_the_feedback_input() {
     let (mut node, _) = Phaser::<f32>::new(ChannelMap::STEREO, stages(4), SweepRange::DEFAULT);
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     let maps: Vec<_> = declaration
         .audio_inputs()
         .iter()

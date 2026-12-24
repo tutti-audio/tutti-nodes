@@ -5,7 +5,8 @@ use crate::support::{Kind, amplitude, samples, script};
 use tutti_buffers::ChannelMap;
 use tutti_dsp_fir::OversamplingFactor;
 use tutti_dsp_nonlinear::{Curve, SecondOrderCurve, Waveshape};
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::RenderConfig;
+use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_contract::{Instance, Source};
 use tutti_nodes_distortion::Waveshaper;
 use tutti_units::Drive;
@@ -24,7 +25,7 @@ fn waveshaper_with_kind(
 /// The latency, in frames, a node of `shape` at `factor` declares.
 fn latency(shape: Waveshape, factor: Option<OversamplingFactor>) -> usize {
     let (mut shaper, _) = Waveshaper::<f64>::new(ChannelMap::MONO, shape, factor);
-    let (declaration, _) = shaper.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut shaper, &RenderConfig::default()).unwrap();
     declaration.latency().get().get()
 }
 

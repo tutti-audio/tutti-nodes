@@ -1,13 +1,15 @@
 //! A control reads its cell, moves it by its input and keeps it in its range.
 
+use arc_lend::{Collector, Publisher};
 use std::f64::consts::SQRT_2;
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
 use tutti_dsp_interpolation::Offset;
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{
-    Alignment, Arrival, AudioOutput, Io, OutputFrame, Processor, RenderConfig, RenderMode,
+    Alignment, Arrival, AudioOutput, Io, OutputFrame, PrepareContext, Processor, RenderConfig,
+    RenderMode,
 };
-use tutti_nodes_control::{Control, Ports};
+use tutti_nodes_control::{Control, Ports, Published};
 use tutti_param::Param;
 use tutti_units::{Frame, Hz, SampleRate, Samples};
 
@@ -109,4 +111,14 @@ impl MapBits for Vec<f64> {
     fn map_bits(&self) -> Vec<u64> {
         self.iter().map(|x| x.to_bits()).collect()
     }
+}
+
+#[test]
+fn a_published_value_names_its_cell() {
+    let publisher = Publisher::new(1_u32);
+    let (config, mut collector) = (RenderConfig::default(), Collector::new());
+    let mut cx = PrepareContext::new(&config, &mut collector);
+    let _first = Published::new(&publisher, &mut cx);
+    let _second = Published::new(&publisher.clone(), &mut cx);
+    assert_eq!(collector.len(), 1);
 }

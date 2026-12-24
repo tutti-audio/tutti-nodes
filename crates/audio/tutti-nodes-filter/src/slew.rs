@@ -6,7 +6,7 @@ use tutti_dsp_dynamics::Follower;
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_section::OnePoleState;
 use tutti_graph_node::{
-    AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
+    AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_nodes_idle::Idle;
@@ -64,14 +64,15 @@ pub struct SlewControls {
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_filter::Slew;
 /// use tutti_units::Seconds;
 ///
 /// let (mut slew, controls) =
 ///     Slew::<f32>::new(ChannelMap::MONO, Seconds::new(0.001), Seconds::new(0.05));
 /// controls.fall.store(Seconds::new(0.2));
-/// let (declaration, _processor) = slew.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut slew, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 3);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -112,9 +113,9 @@ fn follower<F: Float>(values: [f64; 2], rate: SampleRate) -> Follower<F> {
 impl<F: Float> Node<F> for Slew<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let rate = config.sample_rate();
+        let rate = cx.config().sample_rate();
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
         let times = Seconds::ZERO..=Seconds::new(f64::MAX);

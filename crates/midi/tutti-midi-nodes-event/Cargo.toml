@@ -43,6 +43,7 @@ arc-lend.workspace = true
 tutti-rt-metrics.workspace = true
 
 [dev-dependencies]
+tutti-graph-node = { workspace = true, features = ["testing"] }
 # The tempo and meter maps the transports of the tests are built from.
 tutti-tempo.workspace = true
 # The checks every node passes, and what a MIDI node's test adds (`midi`).

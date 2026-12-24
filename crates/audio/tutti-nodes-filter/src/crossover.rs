@@ -6,7 +6,9 @@ use core::marker::PhantomData;
 use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, PlanesBuf};
 use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_dsp_recursive_design::{Crossover as Dsp, CrossoverDesign, CrossoverSignals, MAX_SPLITS};
-use tutti_graph_node::{AudioInput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{
+    AudioInput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
+};
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
@@ -102,7 +104,8 @@ impl core::error::Error for SplitCountError {}
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_filter::Crossover;
 /// use tutti_units::Hz;
 ///
@@ -110,7 +113,7 @@ impl core::error::Error for SplitCountError {}
 /// let (mut crossover, controls) =
 ///     Crossover::<f32>::new(ChannelMap::STEREO, &[Hz::new(300.0), Hz::new(3_000.0)])?;
 /// controls.splits[1].store(Hz::new(4_000.0));
-/// let (declaration, _processor) = crossover.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut crossover, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 3);
 /// assert_eq!(declaration.audio_outputs().len(), 3);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
@@ -153,8 +156,9 @@ impl<F: Float> Crossover<F> {
 impl<F: Float> Node<F> for Crossover<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
+        let config = cx.config();
         let rate = config.sample_rate();
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);

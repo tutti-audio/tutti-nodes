@@ -8,7 +8,7 @@ use tutti_dsp_fir::{Oversampling, OversamplingFactor};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_synthesis as dsp;
 use tutti_dsp_synthesis::{FmPatch, FmSignals};
-use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
 use tutti_units::{Amplitude, Hz, Latency, ModulationIndex, Samples};
@@ -49,7 +49,8 @@ pub struct FmControls {
 /// # Example
 ///
 /// ```
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_synthesis::{Algorithm, Fm, FmPatch, OperatorCount};
 /// use tutti_units::{Hz, ModulationIndex};
 ///
@@ -57,7 +58,7 @@ pub struct FmControls {
 /// let patch = FmPatch::new(Algorithm::chain(OperatorCount::new(2).unwrap()));
 /// let (mut voice, controls) = Fm::<f32>::new(patch, Hz::new(220.0));
 /// controls.index.store(ModulationIndex::clamped(2.0));
-/// let (declaration, _processor) = voice.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut voice, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 4);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -101,8 +102,9 @@ impl<F: Float> Fm<F> {
 impl<F: Float> Node<F> for Fm<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
+        let config = cx.config();
         let rate = config.sample_rate();
         let voice = self
             .patch

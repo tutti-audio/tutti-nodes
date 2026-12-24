@@ -4,7 +4,7 @@ use crate::analog::{AnalogControls, Circuit, declare};
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_analog_filter::{LadderCoefficients, LadderControls};
-use tutti_graph_node::{Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_units::{Drive, Hz, Resonance, SampleRate};
 
 pub use tutti_dsp_analog_filter::{LadderSaturation, LadderType};
@@ -54,7 +54,8 @@ pub use tutti_dsp_analog_filter::{LadderSaturation, LadderType};
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_filter::{Ladder, LadderSaturation, LadderType};
 /// use tutti_units::{Drive, Hz, Resonance};
 ///
@@ -67,7 +68,7 @@ pub use tutti_dsp_analog_filter::{LadderSaturation, LadderType};
 ///     Drive::UNITY,
 /// );
 /// controls.cutoff.store(Hz::new(2_000.0));
-/// let (declaration, _processor) = filter.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut filter, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 4);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -107,7 +108,7 @@ impl<F: Float> Ladder<F> {
 impl<F: Float> Node<F> for Ladder<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let circuit = LadderCircuit {
             ladder_type: self.ladder_type,
@@ -117,7 +118,7 @@ impl<F: Float> Node<F> for Ladder<F> {
             self.map,
             &self.cells,
             circuit,
-            config.sample_rate(),
+            cx.config().sample_rate(),
         ))
     }
 }

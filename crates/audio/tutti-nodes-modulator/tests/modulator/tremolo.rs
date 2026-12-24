@@ -6,7 +6,8 @@ use crate::support::{
 };
 use std::f64::consts::TAU;
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
-use tutti_graph_node::{Node, RenderConfig, RenderMode};
+use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::{RenderConfig, RenderMode};
 use tutti_nodes_contract::{
     Instance, Shape, Source, Step, f32_agrees_with_f64, first_call_equals_silence_before,
     idle_is_honest, non_finite_input_does_not_latch, output_does_not_depend_on_the_cut,
@@ -268,7 +269,7 @@ fn a_depth_written_under_a_wired_depth_input_still_ramps() {
 fn the_ports_are_the_signal_then_the_rate_input_then_the_depth_input_then_the_output() {
     let (mut node, _) =
         Tremolo::<f32>::new(ChannelMap::STEREO, LfoWave::Sine, Hz::new(5.0), depth(0.5));
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     let maps: Vec<_> = declaration
         .audio_inputs()
         .iter()

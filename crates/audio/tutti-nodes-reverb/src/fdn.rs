@@ -5,7 +5,7 @@ use core::marker::PhantomData;
 use tutti_buffers::{Block, BlockMismatch, ChannelCount, ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_reverb::{FdnControls as Aim, FdnLayout, FdnReverb as Dsp, MAX_LINES, MaxDecay};
-use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, DesignedValues, Ports, Setting};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
@@ -228,13 +228,14 @@ pub struct FdnControls {
 /// ```
 /// use tutti_buffers::ChannelMap;
 /// use tutti_dsp_reverb::MaxDecay;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_reverb::Fdn;
 /// use tutti_units::Seconds;
 ///
 /// let (mut reverb, controls) = Fdn::<f32>::new(ChannelMap::STEREO, 8, MaxDecay::DEFAULT);
 /// controls.mid.store(Seconds::new(1.5));
-/// let (declaration, _processor) = reverb.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut reverb, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 11);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -299,8 +300,9 @@ pub(crate) fn aim(values: [f64; 8]) -> Aim {
 impl<F: Float> Node<F> for Fdn<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
+        let config = cx.config();
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
         let network = Network::declare(&mut ports, &self.network, self.max_decay);

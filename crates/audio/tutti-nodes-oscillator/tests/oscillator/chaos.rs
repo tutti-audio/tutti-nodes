@@ -3,7 +3,8 @@
 use crate::support::{coefficient, play_shaped, play_unwired, system};
 use tutti_buffers::ChannelMap;
 use tutti_dsp_chaos as dsp;
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::RenderConfig;
+use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_contract::{Instance, Shape, Source, Step, assert_near, bits, render};
 use tutti_nodes_oscillator::{
     Chaos, ChaosCoefficients, ChaosReadings, ChaosSystem, Henon, HenonA, HenonB, Logistic,
@@ -230,7 +231,7 @@ fn the_orbit_stays_at_its_start_while_the_amplitude_is_zero() {
 #[test]
 fn the_ports_of_a_chaos_node_are_the_amplitude_input_then_the_coefficient_inputs_then_the_output() {
     let mut node = chaos(system(8), 0.5);
-    let (declaration, _) = Node::<f64>::prepare(&mut node, &RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone::<f64>(&mut node, &RenderConfig::default()).unwrap();
     let inputs: Vec<_> = declaration
         .audio_inputs()
         .iter()

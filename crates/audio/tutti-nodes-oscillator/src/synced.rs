@@ -6,7 +6,9 @@ use std::sync::Arc;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_oscillator as dsp;
-use tutti_graph_node::{AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{
+    AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor, RenderConfig,
+};
 use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
 use tutti_units::{Amplitude, Hz, SampleRate};
@@ -172,7 +174,8 @@ impl<F: Float, W: Synced> Processor<F> for SyncedProcessor<W> {
 /// # Example
 ///
 /// ```
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_oscillator::{OscillatorWave, SyncedOscillator};
 /// use tutti_units::{Amplitude, Hz};
 ///
@@ -183,7 +186,7 @@ impl<F: Float, W: Synced> Processor<F> for SyncedProcessor<W> {
 ///     Amplitude::new(0.5).unwrap(),
 /// );
 /// controls.slave.store(Hz::new(330.0));
-/// let (declaration, _processor) = synced.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut synced, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 3);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -217,11 +220,11 @@ impl<F: Float> SyncedOscillator<F> {
 impl<F: Float> Node<F> for SyncedOscillator<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         Ok(self
             .controls
-            .prepare(config, dsp::SyncedOscillator::new(self.wave)))
+            .prepare(cx.config(), dsp::SyncedOscillator::new(self.wave)))
     }
 }
 
@@ -240,7 +243,8 @@ impl<F: Float> Node<F> for SyncedOscillator<F> {
 /// ```
 /// use core::num::NonZeroUsize;
 /// use std::sync::Arc;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_oscillator::{MinBlepSynced, MinBlepTable, MinBlepWave};
 /// use tutti_units::{Amplitude, Hz};
 ///
@@ -252,7 +256,7 @@ impl<F: Float> Node<F> for SyncedOscillator<F> {
 ///     Hz::new(275.0),
 ///     Amplitude::new(0.5).unwrap(),
 /// );
-/// let (declaration, _processor) = synced.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut synced, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 3);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -289,9 +293,9 @@ impl<F: Float> MinBlepSynced<F> {
 impl<F: Float> Node<F> for MinBlepSynced<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let wave = dsp::MinBlepSynced::new(self.wave, Arc::clone(&self.table));
-        Ok(self.controls.prepare(config, wave))
+        Ok(self.controls.prepare(cx.config(), wave))
     }
 }

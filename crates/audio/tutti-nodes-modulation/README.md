@@ -8,18 +8,19 @@ Modulation sources for the tutti graph: an LFO, free-running or tempo-synced, an
 
 ```rust
 use tutti_buffers::ChannelMap;
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::RenderConfig;
 use tutti_nodes_modulation::{EnvelopeFollower, Lfo, LfoWave};
 use tutti_units::{Hz, Seconds};
 
 let (mut lfo, rate) = Lfo::<f32>::new(LfoWave::Triangle, Hz::new(0.5));
 rate.rate.store(Hz::new(2.0));
-let (declaration, _processor) = lfo.prepare(&RenderConfig::default())?;
+let (declaration, _processor) = prepare_alone(&mut lfo, &RenderConfig::default())?;
 assert_eq!(declaration.audio_outputs().len(), 1);
 
 let (mut follower, _controls) =
     EnvelopeFollower::<f32>::new(ChannelMap::STEREO, Seconds::new(0.005), Seconds::new(0.2));
-let (declaration, _processor) = follower.prepare(&RenderConfig::default())?;
+let (declaration, _processor) = prepare_alone(&mut follower, &RenderConfig::default())?;
 assert_eq!(declaration.audio_inputs().len(), 3);
 # Ok::<(), tutti_graph_node::PrepareError>(())
 ```

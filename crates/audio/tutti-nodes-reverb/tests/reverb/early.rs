@@ -4,7 +4,8 @@
 use crate::support::{BLOCK, assert_near, channel, played};
 use tutti_buffers::{ChannelIndex, ChannelMap, Float, MaxBlock};
 use tutti_dsp_reverb::Tap;
-use tutti_graph_node::{Node, RenderConfig, RenderMode};
+use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::{RenderConfig, RenderMode};
 use tutti_nodes_contract::{
     Instance, Shape, Source, Step, f32_agrees_with_f64, idle_is_honest,
     non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
@@ -47,7 +48,7 @@ fn response(map: ChannelMap, signal: Source, blocks: usize) -> Vec<Vec<f64>> {
 #[test]
 fn the_ports_are_the_signal_then_the_output_of_the_width_the_taps_feed() {
     let node = EarlyReflections::<f32>::new(ChannelMap::STEREO, &taps());
-    let (declaration, _) = node.unwrap().prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node.unwrap(), &RenderConfig::default()).unwrap();
     let inputs: Vec<_> = declaration
         .audio_inputs()
         .iter()
@@ -61,7 +62,7 @@ fn the_ports_are_the_signal_then_the_output_of_the_width_the_taps_feed() {
         .collect();
     assert_eq!(outputs, [ChannelMap::STEREO]);
     let one = EarlyReflections::<f32>::new(ChannelMap::MONO, &[tap(10.0, 1.0, 0)]).unwrap();
-    let (declaration, _) = { one }.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut { one }, &RenderConfig::default()).unwrap();
     assert_eq!(declaration.audio_outputs().len(), 1);
     let (_, map) = declaration.audio_outputs().iter().next().unwrap();
     assert_eq!(map.channels().count(), 1);
@@ -70,7 +71,7 @@ fn the_ports_are_the_signal_then_the_output_of_the_width_the_taps_feed() {
 #[test]
 fn the_reflections_are_not_latency() {
     let mut node = EarlyReflections::<f32>::new(ChannelMap::MONO, &taps()).unwrap();
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     assert_eq!(declaration.latency(), tutti_units::Latency::ZERO);
 }
 

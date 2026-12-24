@@ -7,7 +7,7 @@ use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_waveguide as dsp;
 use tutti_dsp_waveguide::LowestPitch;
-use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, DesignedValues, Ports};
 use tutti_param::Param;
 use tutti_units::{Hz, Normalized, Tail};
@@ -44,13 +44,14 @@ pub struct PickCombControls {
 /// # Example
 ///
 /// ```
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_resonator::PickComb;
 /// use tutti_units::{Hz, Normalized};
 ///
 /// let (mut pick, controls) = PickComb::<f32>::new(Normalized::new(0.2).unwrap(), Hz::new(110.0));
 /// controls.position.store(Normalized::new(0.5).unwrap());
-/// let (declaration, _processor) = pick.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut pick, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 3);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -89,9 +90,9 @@ impl<F: Float> PickComb<F> {
 impl<F: Float> Node<F> for PickComb<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let rate = config.sample_rate();
+        let rate = cx.config().sample_rate();
         let mut ports = Ports::new();
         let signal = ports.audio_input(ChannelMap::MONO);
         let frequency = Control::declare(

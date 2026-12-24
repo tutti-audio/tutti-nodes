@@ -3,7 +3,7 @@
 use tutti_buffers::{ChannelMap, Float};
 use tutti_general_midi::pan;
 use tutti_graph_node::{
-    AudioOutput, Declaration, EventInput, Io, Node, PrepareError, Processor, RenderConfig,
+    AudioOutput, Declaration, EventInput, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::Ports;
 use tutti_nodes_idle::Idle;
@@ -80,13 +80,14 @@ pub enum SignalError {
 ///   outputs stay. The time is that of the output frames at the graph's sample rate.
 ///
 /// ```
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_midi_nodes_cv::{ControllersToCv, Signal};
 /// use tutti_ump::midi1::control_change::ControllerNumber;
 ///
 /// let brightness = ControllerNumber::new(74).unwrap();
 /// let mut node = ControllersToCv::new([Signal::Controller(brightness), Signal::PitchBend])?;
-/// let (declaration, _processor) = Node::<f32>::prepare(&mut node, &RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone::<f32>(&mut node, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_outputs().len(), 2);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
@@ -297,12 +298,12 @@ impl Output {
 impl<F: Float> Node<F> for ControllersToCv {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Ports::new();
         let events = ports.event_input();
         // The per-note signals follow one note, the latest, which mono and legato agree on.
-        let voice = Voice::new(Mode::Mono, self.filter, config.sample_rate());
+        let voice = Voice::new(Mode::Mono, self.filter, cx.config().sample_rate());
         let channel = self.filter.channel.unwrap_or(MidiChannel::MIN);
         let start = voice.channel(channel);
         let outputs = self

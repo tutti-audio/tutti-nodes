@@ -4,7 +4,8 @@ use crate::probe::{Fault, SHAPE, instance, instance_with_cell, scaled};
 use std::sync::atomic::Ordering;
 use tutti_buffers::ChannelMap;
 use tutti_graph_node::{
-    AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
+    AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
+    RenderConfig,
 };
 use tutti_nodes_contract::{
     CellWrite, Instance, SkipWrite, Source, Step, every_cell_wakes, f32_agrees_with_f64,
@@ -294,7 +295,7 @@ struct SecondOutputProcessor {
 impl Node<f64> for SecondOutput {
     fn prepare(
         &mut self,
-        _: &RenderConfig,
+        _: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<f64>>), PrepareError> {
         let mut ports = Declaration::new();
         let signal = ports.audio_input(ChannelMap::MONO);

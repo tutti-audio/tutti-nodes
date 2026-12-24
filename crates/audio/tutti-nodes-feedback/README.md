@@ -24,14 +24,15 @@ The delay is musical, not processing: the latency is none. Neither node reports 
 
 ```rust
 use tutti_buffers::ChannelMap;
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::RenderConfig;
 use tutti_nodes_feedback::feedback;
 use tutti_units::Samples;
 
 let (mut send, mut back) = feedback::<f32>(ChannelMap::STEREO, Samples::new(512));
 let config = RenderConfig::default();
-let (send_ports, _processor) = send.prepare(&config)?;
-let (back_ports, _processor) = back.prepare(&config)?;
+let (send_ports, _processor) = prepare_alone(&mut send, &config)?;
+let (back_ports, _processor) = prepare_alone(&mut back, &config)?;
 assert_eq!(send_ports.audio_outputs().len(), 0);
 assert_eq!(back_ports.audio_inputs().len(), 0);
 # Ok::<(), tutti_graph_node::PrepareError>(())

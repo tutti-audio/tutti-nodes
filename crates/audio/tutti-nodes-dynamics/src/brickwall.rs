@@ -7,7 +7,7 @@ use tutti_dsp_dynamics::{
 };
 use tutti_dsp_interpolation::Offset;
 use tutti_graph_node::{
-    AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
+    AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
@@ -64,13 +64,14 @@ pub struct BrickwallControls {
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_dynamics::Brickwall;
 /// use tutti_units::Db;
 ///
 /// let (mut wall, controls) = Brickwall::<f32>::new(ChannelMap::STEREO);
 /// controls.ceiling.store(Db::new(-6.0));
-/// let (declaration, _processor) = wall.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut wall, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 2);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -107,7 +108,7 @@ fn aim([ceiling]: [f64; 1]) -> RunnerControls {
 impl<F: Float> Node<F> for Brickwall<F> {
     fn prepare(
         &mut self,
-        _: &RenderConfig,
+        _: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);

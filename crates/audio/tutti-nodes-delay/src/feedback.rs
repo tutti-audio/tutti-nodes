@@ -9,7 +9,7 @@ use tutti_dsp_delay_line::{
 };
 use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_graph_node::{
-    AudioInput, AudioOutput, Cells, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
+    AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, Published, run_range};
 use tutti_nodes_idle::Idle;
@@ -119,7 +119,8 @@ pub struct SyncedFeedbackDelayControls {
 /// ```
 /// use tutti_buffers::ChannelMap;
 /// use tutti_dsp_delay_line::DelayTime;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_delay::FeedbackDelay;
 /// use tutti_units::{Feedback, Seconds};
 ///
@@ -130,7 +131,7 @@ pub struct SyncedFeedbackDelayControls {
 ///     Feedback::new(0.5).unwrap(),
 /// );
 /// controls.time.store(Seconds::new(0.5));
-/// let (declaration, _processor) = delay.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut delay, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 3);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -173,7 +174,8 @@ impl<F: Float> FeedbackDelay<F> {
     /// ```
     /// use tutti_buffers::ChannelMap;
     /// use tutti_dsp_delay_line::{DelayTime, NoteTimes};
-    /// use tutti_graph_node::{Node, RenderConfig};
+    /// use tutti_graph_node::testing::prepare_alone;
+    /// use tutti_graph_node::RenderConfig;
     /// use tutti_nodes_delay::tutti_timeline::Transport;
     /// use tutti_nodes_delay::{FeedbackDelay, Publisher};
     /// use tutti_tempo::TempoMap;
@@ -194,7 +196,7 @@ impl<F: Float> FeedbackDelay<F> {
     ///     Feedback::new(0.5).unwrap(),
     /// )?;
     /// controls.feedback.store(Feedback::new(0.7).unwrap());
-    /// let (declaration, _processor) = delay.prepare(&RenderConfig::default())?;
+    /// let (declaration, _processor) = prepare_alone(&mut delay, &RenderConfig::default())?;
     /// assert_eq!(declaration.audio_inputs().len(), 2);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
@@ -291,7 +293,7 @@ fn aim<F: Float>(delay: &mut Delay<F>, time: TimeNow<'_>, values: [f64; 2]) {
 impl<F: Float> Node<F> for FeedbackDelay<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
@@ -305,7 +307,7 @@ impl<F: Float> Node<F> for FeedbackDelay<F> {
             )),
             Time::Notes(notes, transport) => {
                 layout = layout.with_notes(**notes).map_err(PrepareError::failed)?;
-                TimeRead::Tempo(Published::new(transport.reader()))
+                TimeRead::Tempo(Published::new(transport, cx))
             }
         };
         let feedback = Control::declare(
@@ -315,7 +317,7 @@ impl<F: Float> Node<F> for FeedbackDelay<F> {
             Feedback::NEUTRAL..=Feedback::MAX_STABLE,
         );
         let out = ports.audio_output(self.map);
-        let mut delay = Delay::new(&layout, config.sample_rate(), Samples::new(GRID));
+        let mut delay = Delay::new(&layout, cx.config().sample_rate(), Samples::new(GRID));
         let mut start = |time: TimeNow<'_>| {
             let values = cells(time, &feedback, Frame::ZERO);
             aim(&mut delay, time, values);
@@ -342,12 +344,6 @@ impl<F: Float> Node<F> for FeedbackDelay<F> {
             },
         };
         Ok(ports.finish(processor))
-    }
-
-    fn collect(&self, cells: &mut Cells<'_>) {
-        if let Time::Notes(_, transport) = &self.time {
-            cells.add(transport);
-        }
     }
 }
 

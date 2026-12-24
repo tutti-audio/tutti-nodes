@@ -7,7 +7,7 @@ use tutti_buffers::{ChannelMap, Float, PlanesMut};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_synthesis as dsp;
 use tutti_dsp_synthesis::Partials;
-use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, DesignedValues, Ports};
 use tutti_param::Param;
 use tutti_units::{Amplitude, Hz, Samples};
@@ -41,13 +41,14 @@ pub struct AdditiveControls {
 /// # Example
 ///
 /// ```
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_synthesis::{Additive, HarmonicSeries, PartialCount, Partials};
 /// use tutti_units::Hz;
 ///
 /// let square = Partials::harmonics(HarmonicSeries::Square, PartialCount::new(8).unwrap());
 /// let (mut organ, _controls) = Additive::<f32>::new(square, Hz::new(220.0));
-/// let (declaration, _processor) = organ.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut organ, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 2);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -78,9 +79,9 @@ impl<F: Float> Additive<F> {
 impl<F: Float> Node<F> for Additive<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let rate = config.sample_rate();
+        let rate = cx.config().sample_rate();
         let mut ports = Ports::new();
         let frequency = Control::declare(
             &mut ports,

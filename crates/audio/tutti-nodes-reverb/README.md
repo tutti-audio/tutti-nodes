@@ -8,7 +8,8 @@ The output of each is the wet signal alone: the blend with the dry input is the 
 
 ```rust
 use tutti_buffers::ChannelMap;
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::RenderConfig;
 use tutti_nodes_reverb::Freeverb;
 use tutti_units::{Mix, Seconds};
 
@@ -17,7 +18,7 @@ let (mut reverb, controls) = Freeverb::<f32>::new(ChannelMap::STEREO);
 controls.room.store(Mix::new(0.8).unwrap());
 controls.pre_delay.store(Seconds::new(0.02));
 
-let (declaration, _processor) = reverb.prepare(&RenderConfig::default())?;
+let (declaration, _processor) = prepare_alone(&mut reverb, &RenderConfig::default())?;
 assert_eq!(declaration.audio_inputs().len(), 6);
 assert_eq!(declaration.audio_outputs().len(), 1);
 # Ok::<(), tutti_graph_node::PrepareError>(())

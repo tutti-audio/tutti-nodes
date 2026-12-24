@@ -9,6 +9,7 @@ use crate::support::{
     zero_and_nan_inputs_move_nothing,
 };
 use tutti_buffers::{ChannelMap, Float};
+use tutti_graph_node::testing::prepare_alone;
 use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_contract::{Instance, Shape, Source, Step};
 use tutti_nodes_dynamics::{Key, UpwardCompressor, UpwardControls, UpwardExpander};
@@ -193,7 +194,7 @@ fn a_loud_key_lifts_a_quiet_signal_in_an_upward_expander() {
 fn the_ports_are_the_signal_the_key_the_control_inputs_then_the_output() {
     for (key, signals) in [(Key::Own, 1), (Key::SideChain, 2)] {
         let (mut node, _) = UpwardCompressor::<f32>::new(ChannelMap::STEREO, key);
-        let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+        let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
         let maps: Vec<_> = declaration.audio_inputs().iter().map(|(_, m)| *m).collect();
         let mut want = vec![ChannelMap::MONO; signals + 6];
         want[..signals].fill(ChannelMap::STEREO);

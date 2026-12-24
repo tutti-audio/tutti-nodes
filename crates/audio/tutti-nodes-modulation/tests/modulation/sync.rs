@@ -1,10 +1,11 @@
 //! The synced LFO: the phase of the song position under constructed transports.
 
 use std::f64::consts::TAU;
+use tutti_graph_node::testing::prepare_alone;
 
 use tutti_buffers::Float;
 use tutti_graph_node::testing::NodeRig;
-use tutti_graph_node::{Alignment, Arrival, Node, OutputFrame, RenderConfig};
+use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig};
 use tutti_music::{MeterChange, MeterMap, TimeSignature};
 use tutti_nodes_contract::{
     Instance, Shape, assert_near, f32_agrees_with_f64, output_does_not_depend_on_the_cut,
@@ -266,8 +267,10 @@ fn a_synced_lfo_passes_the_checks() {
     output_does_not_depend_on_the_cut(make::<f32>, SHAPE, config);
     f32_agrees_with_f64(make::<f32>, make::<f64>, SHAPE, config, 1e-6);
     process_does_not_allocate(make::<f64>, SHAPE, config);
-    let (declaration, _) = sine::<f64>(&Publisher::new(playing(120.0)), 1.0)
-        .prepare(&config)
-        .unwrap();
+    let (declaration, _) = prepare_alone(
+        &mut sine::<f64>(&Publisher::new(playing(120.0)), 1.0),
+        &config,
+    )
+    .unwrap();
     assert!(declaration.audio_inputs().is_empty());
 }

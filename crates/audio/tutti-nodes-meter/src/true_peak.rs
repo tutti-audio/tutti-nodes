@@ -4,7 +4,9 @@ use crate::reading::{Parked, Reading, Readout, Reset, Writer, cell, cells};
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelIndex, ChannelMap, Float};
 use tutti_dsp_dynamics::TruePeakMeter as Dsp;
-use tutti_graph_node::{AudioInput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{
+    AudioInput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
+};
 use tutti_rt_slot::SlotReceiver;
 use tutti_units::{Db, Frame};
 
@@ -77,11 +79,12 @@ struct TruePeakWriters {
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_meter::TruePeakMeter;
 ///
 /// let (mut meter, controls, readings) = TruePeakMeter::<f32>::new(ChannelMap::STEREO);
-/// let (declaration, _processor) = meter.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut meter, &RenderConfig::default())?;
 /// assert!(declaration.audio_outputs().is_empty());
 /// controls.reset.request();
 /// assert_eq!(readings.peak.get().value(), None);
@@ -121,7 +124,7 @@ impl<F: Float> TruePeakMeter<F> {
 impl<F: Float> Node<F> for TruePeakMeter<F> {
     fn prepare(
         &mut self,
-        _config: &RenderConfig,
+        _: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Declaration::new();
         let signal = ports.audio_input(self.map);

@@ -9,7 +9,8 @@ use tutti_buffers::{
     ChannelMap, Float, SoundSystem,
 };
 use tutti_dsp_spatial::{FoldError, FoldLevels};
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::RenderConfig;
+use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_contract::{Instance, Shape, Source, f32_agrees_with_f64, idle_is_honest};
 use tutti_nodes_spatial::Fold;
 use tutti_units::Amplitude;
@@ -59,7 +60,7 @@ fn the_two_widths_play_the_same_stream() {
 #[test]
 fn the_ports_are_the_source_map_then_the_destination_map() {
     let mut fold = Fold::<f32>::new(&surround(), &ChannelMap::STEREO).unwrap();
-    let (declaration, _) = fold.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut fold, &RenderConfig::default()).unwrap();
     let inputs: Vec<_> = declaration
         .audio_inputs()
         .iter()

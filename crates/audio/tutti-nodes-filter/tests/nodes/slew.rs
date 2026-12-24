@@ -5,7 +5,8 @@ use crate::common::{
     Checks, RATE, assert_near, assert_widths_agree, every_check_at_both_widths, samples,
 };
 use tutti_buffers::{ChannelMap, Float};
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::RenderConfig;
+use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_contract::{
     Instance, Shape, SkipWrite, Source, Step, channel, first_call_equals_silence_before,
     idle_is_honest, render_honouring_idle, write_while_skipped_is_heard,
@@ -42,7 +43,7 @@ fn up_and_down() -> Vec<Step> {
 #[test]
 fn the_ports_are_the_signal_then_the_rise_and_fall_inputs() {
     let (mut node, _) = slew::<f32>(ChannelMap::STEREO, 10.0, 10.0);
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     let inputs: Vec<_> = declaration.audio_inputs().iter().map(|(_, m)| *m).collect();
     assert_eq!(
         inputs,

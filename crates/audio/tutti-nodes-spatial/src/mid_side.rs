@@ -4,7 +4,7 @@ use crate::through::{Apply, Through};
 use core::marker::PhantomData;
 use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_spatial::MidSide as Dsp;
-use tutti_graph_node::{Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 
 /// Which way a [`MidSide`] converts: the algorithm of `tutti_dsp_spatial::MidSide`.
 ///
@@ -38,11 +38,12 @@ pub use tutti_dsp_spatial::MidSide as Conversion;
 /// # Example
 ///
 /// ```
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_spatial::{Conversion, MidSide};
 ///
 /// let mut encoder = MidSide::<f32>::new(Conversion::Encode);
-/// let (declaration, _processor) = encoder.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut encoder, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 1);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -72,7 +73,7 @@ impl<F: Float> Apply<F> for Dsp {
 impl<F: Float> Node<F> for MidSide<F> {
     fn prepare(
         &mut self,
-        _config: &RenderConfig,
+        _: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Declaration::new();
         let signal = ports.audio_input(ChannelMap::STEREO);

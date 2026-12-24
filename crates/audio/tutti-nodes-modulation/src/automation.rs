@@ -5,7 +5,7 @@ use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::BreakpointCurve;
 use tutti_graph_node::{
-    AudioOutput, Cells, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
+    AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{Ports, Published};
 use tutti_timeline::{Playback, Transport};
@@ -51,7 +51,8 @@ pub struct AutomationControls {
 /// # Example
 ///
 /// ```
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_modulation::tutti_timeline::Transport;
 /// use tutti_nodes_modulation::{Automation, Breakpoint, BreakpointCurve, Law, Publisher};
 /// use tutti_tempo::TempoMap;
@@ -66,7 +67,7 @@ pub struct AutomationControls {
 /// let point = |at, value| Breakpoint { at: Beat::new(at), value, to_next: Law::Linear };
 /// let rise = BreakpointCurve::try_from(vec![point(0.0, 0.0), point(4.0, 1.0)])?;
 /// let (mut automation, controls) = Automation::<f32>::new(&transport, rise);
-/// let (declaration, _processor) = automation.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut automation, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_outputs().len(), 1);
 /// controls.curve.publish(BreakpointCurve::default());
 /// # Ok::<(), Box<dyn std::error::Error>>(())
@@ -100,22 +101,17 @@ impl<F: Float> Automation<F> {
 impl<F: Float> Node<F> for Automation<F> {
     fn prepare(
         &mut self,
-        _config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Ports::new();
         let out = ports.audio_output(ChannelMap::MONO);
         let processor = AutomationProcessor {
-            transport: Published::new(self.transport.reader()),
-            curve: Published::new(self.curve.reader()),
+            transport: Published::new(&self.transport, cx),
+            curve: Published::new(&self.curve, cx),
             hint: 0,
             out,
         };
         Ok(ports.finish(processor))
-    }
-
-    fn collect(&self, cells: &mut Cells<'_>) {
-        cells.add(&self.transport);
-        cells.add(&self.curve);
     }
 }
 

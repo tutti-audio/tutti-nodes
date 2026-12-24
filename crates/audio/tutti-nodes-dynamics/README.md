@@ -33,14 +33,15 @@ of the controls, the latency and when the node reports idle.
 
 ```rust
 use tutti_buffers::ChannelMap;
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::RenderConfig;
 use tutti_nodes_dynamics::{Gate, Key};
 use tutti_units::Db;
 
 let (mut gate, controls) = Gate::<f32>::new(ChannelMap::STEREO, Key::SideChain);
 controls.threshold.store(Db::new(-35.0));
 
-let (declaration, _processor) = gate.prepare(&RenderConfig::default())?;
+let (declaration, _processor) = prepare_alone(&mut gate, &RenderConfig::default())?;
 assert_eq!(declaration.audio_inputs().len(), 7);
 # Ok::<(), tutti_graph_node::PrepareError>(())
 ```

@@ -8,7 +8,8 @@ use assert_no_alloc::AllocDisabler;
 use tutti_buffers::Float;
 use tutti_dsp_synthesis::{Click, ClickKind};
 use tutti_graph_node::testing::NodeRig;
-use tutti_graph_node::{Alignment, Arrival, Node, OutputFrame, RenderConfig};
+use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig};
 use tutti_music::{MeterChange, MeterMap, TimeSignature};
 use tutti_nodes_contract::{
     Instance, Shape, Source, Step, f32_agrees_with_f64, non_finite_input_does_not_latch,
@@ -19,8 +20,6 @@ use tutti_nodes_metronome::tutti_timeline::{LoopRegion, Playback, Transport};
 use tutti_nodes_metronome::{ClickControls, Metronome, MetronomeControls, Publisher};
 use tutti_tempo::{TempoMap, TempoPoint};
 use tutti_units::{Beat, Bpm, Db, Frame, SampleRate, Samples};
-
-mod cells;
 
 #[global_allocator]
 static ALLOC: AllocDisabler = AllocDisabler;
@@ -276,7 +275,7 @@ fn the_metronome_passes_the_checks() {
     output_does_not_depend_on_the_cut(fast::<f32>, SHAPE, config);
     f32_agrees_with_f64(fast::<f32>, fast::<f64>, SHAPE, config, 1e-6);
     process_does_not_allocate(fast::<f64>, SHAPE, config);
-    let (declaration, _) = metronome(stopped_at(0.0)).prepare(&config).unwrap();
+    let (declaration, _) = prepare_alone(&mut metronome(stopped_at(0.0)), &config).unwrap();
     assert_eq!(declaration.audio_outputs().len(), 1);
 }
 

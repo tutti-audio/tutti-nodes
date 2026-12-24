@@ -10,7 +10,7 @@ use tutti_dsp_nonlinear::{
     Hysteresis as Circuit, HysteresisControls as Aim, HysteresisDrive, HysteresisMaterial,
 };
 use tutti_graph_node::{
-    AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
+    AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_nodes_idle::Idle;
@@ -74,14 +74,15 @@ pub struct HysteresisControls {
 /// ```
 /// use tutti_buffers::ChannelMap;
 /// use tutti_dsp_nonlinear::HysteresisMaterial;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_distortion::{Hysteresis, HysteresisDrive};
 /// use tutti_units::Db;
 ///
 /// let (mut tape, controls) =
 ///     Hysteresis::<f32>::new(ChannelMap::MONO, HysteresisMaterial::default(), None);
 /// controls.drive.store(HysteresisDrive::new(Db::new(6.0)).unwrap());
-/// let (declaration, _processor) = tape.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut tape, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 2);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -128,8 +129,9 @@ fn aim(drive: f64) -> Aim {
 impl<F: Float> Node<F> for Hysteresis<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
+        let config = cx.config();
         let stage = Stage::<F>::new(
             self.oversampling,
             config.sample_rate(),

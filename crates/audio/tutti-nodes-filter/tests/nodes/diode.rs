@@ -10,7 +10,8 @@ use crate::common::{
     idle_reports_are_honest_after,
 };
 use tutti_buffers::{ChannelMap, Float};
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::RenderConfig;
+use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_contract::{Instance, Shape, Source};
 use tutti_nodes_filter::{AnalogControls, DiodeLadder, DiodeSaturation};
 use tutti_units::{Drive, Hz, Resonance};
@@ -72,7 +73,7 @@ fn moving_every<F: Float>(
 #[test]
 fn the_ports_are_the_signal_then_the_cutoff_resonance_and_drive_inputs() {
     let (mut node, _) = diode::<f32>(ChannelMap::STEREO, DiodeSaturation::Tanh, 1_000.0, 0.5);
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     let inputs: Vec<_> = declaration.audio_inputs().iter().map(|(_, m)| *m).collect();
     assert_eq!(
         inputs,

@@ -1,6 +1,7 @@
 //! [`Published`], [`transport_grid_position`] and [`transport_grid_cycles`].
 
-use arc_lend::Reader;
+use arc_lend::{Publisher, Reader};
+use tutti_graph_node::PrepareContext;
 use tutti_timeline::{GridPosition, Playback, Transport};
 use tutti_units::{BeatDuration, Frame, Hz};
 
@@ -8,16 +9,20 @@ use tutti_units::{BeatDuration, Frame, Hz};
 /// last: how a processor reads a setting that is no number, or the transport of a synced node, and
 /// tells whether it must wake for a new one.
 ///
-/// A node names in `Node::collect` the cell of every reader its `prepare` builds, this one's among
-/// them, so that the graph frees the cell's old values
+/// A node builds it in `Node::prepare`, with [`Published::new`], which names the reader's cell
+/// through [`PrepareContext::reader`], so that the graph frees the cell's old values
 /// ([N110](https://github.com/tutti-audio/tutti-nodes/blob/main/docs/reference/src/conventions/node-conventions.md#n110)).
 ///
 /// ```
-/// use arc_lend::Publisher;
+/// use arc_lend::{Collector, Publisher};
+/// use tutti_graph_node::{PrepareContext, RenderConfig};
 /// use tutti_nodes_control::Published;
 ///
 /// let publisher = Publisher::new(1_u32);
-/// let mut published = Published::new(publisher.reader());
+/// let (config, mut collector) = (RenderConfig::default(), Collector::new());
+/// let mut cx = PrepareContext::new(&config, &mut collector);
+/// let mut published = Published::new(&publisher, &mut cx);
+/// assert_eq!(collector.len(), 1);
 /// publisher.publish(2);
 /// assert!(published.written());
 /// assert_eq!(published.read(|value| *value), 2);
@@ -37,10 +42,11 @@ impl<T> core::fmt::Debug for Published<T> {
 }
 
 impl<T: Send + Sync + 'static> Published<T> {
-    /// Reads through `reader`, which is built on the control side. The value in force now counts
-    /// as read.
+    /// Reads the cell of `publisher` through a reader `cx` builds, which names the cell. The value
+    /// in force now counts as read. It may allocate, so it is called from `prepare`.
     #[must_use]
-    pub fn new(mut reader: Reader<T>) -> Self {
+    pub fn new(publisher: &Publisher<T>, cx: &mut PrepareContext<'_>) -> Self {
+        let mut reader = cx.reader(publisher);
         let seen = reader.lend().seq();
         Self { reader, seen }
     }

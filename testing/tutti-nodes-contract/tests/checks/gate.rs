@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use tutti_buffers::{ChannelMap, Float};
 use tutti_events::Timed;
 use tutti_graph_node::{
-    AudioInput, AudioOutput, Declaration, EventInput, Io, Node, PrepareError, Processor,
-    RenderConfig,
+    AudioInput, AudioOutput, Declaration, EventInput, Io, Node, PrepareContext, PrepareError,
+    Processor,
 };
 use tutti_nodes_contract::{Instance, Shape};
 use tutti_ump::Ump;
@@ -93,7 +93,7 @@ struct GateProcessor<F> {
 impl<F: Float> Node<F> for Gate {
     fn prepare(
         &mut self,
-        _config: &RenderConfig,
+        _: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Declaration::new();
         let signal = ports.audio_input(ChannelMap::MONO);

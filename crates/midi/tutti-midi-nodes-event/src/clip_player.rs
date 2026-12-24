@@ -3,8 +3,8 @@
 use arc_lend::Publisher;
 use tutti_buffers::Float;
 use tutti_graph_node::{
-    Cells, Declaration, EventOutput, FixedRate, Io, Node, PrepareError, Processor, RelativeRate,
-    RenderConfig,
+    Declaration, EventOutput, FixedRate, Io, Node, PrepareContext, PrepareError, Processor,
+    RelativeRate,
 };
 use tutti_midi_effects::{ClipTimeline, Counts};
 use tutti_timeline::Transport;
@@ -117,7 +117,7 @@ impl ClipPlayer {
 impl<F: Float> Node<F> for ClipPlayer {
     fn prepare(
         &mut self,
-        _config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let rate = FixedRate::new(self.events).unwrap_or(FixedRate::MAX);
         let mut ports = Declaration::new();
@@ -125,17 +125,12 @@ impl<F: Float> Node<F> for ClipPlayer {
         let processor = ClipPlayerProcessor {
             output,
             effect: tutti_midi_effects::ClipPlayer::new(self.group, self.notes),
-            transport: Published::new(self.transport.reader()),
-            clip: Published::new(self.clip.reader()),
+            transport: Published::new(&self.transport, cx),
+            clip: Published::new(&self.clip, cx),
             readings: self.readings.clone(),
             seen: Counts::default(),
         };
         Ok((ports, Box::new(processor)))
-    }
-
-    fn collect(&self, cells: &mut Cells<'_>) {
-        cells.add(&self.transport);
-        cells.add(&self.clip);
     }
 }
 

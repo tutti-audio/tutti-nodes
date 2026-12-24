@@ -4,7 +4,7 @@ use core::marker::PhantomData;
 use tutti_buffers::{ChannelCount, ChannelMap, Float, Interleaved, InterleavedMut, Sample};
 use tutti_dsp_quantization as dsp;
 use tutti_graph_node::{
-    AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
+    AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_idle::Idle;
 use tutti_rt_metrics::SharedCounter;
@@ -59,14 +59,15 @@ pub struct QuantizerReadings {
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_distortion::{DitherShape, NoiseShaping, Quantizer};
 /// use tutti_units::SampleRate;
 ///
 /// let (quantizer, readings) =
 ///     Quantizer::<f32, i16>::new(ChannelMap::STEREO, Some(DitherShape::Triangular), 1);
 /// let mut shaped = quantizer.with_noise_shaping(NoiseShaping::psychoacoustic(SampleRate::HZ_48000));
-/// let (declaration, _processor) = shaped.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut shaped, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 1);
 /// assert_eq!(readings.clipped.get(), Default::default());
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
@@ -114,7 +115,7 @@ impl<F: Float, I: Sample + Send + 'static> Quantizer<F, I> {
 impl<F: Float, I: Sample + Send + 'static> Node<F> for Quantizer<F, I> {
     fn prepare(
         &mut self,
-        _config: &RenderConfig,
+        _: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Declaration::new();
         let signal = ports.audio_input(self.map);

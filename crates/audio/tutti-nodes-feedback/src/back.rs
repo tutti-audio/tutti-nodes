@@ -4,7 +4,9 @@ use crate::ring::{Half, Ring};
 use crate::send::refuse_a_short_delay;
 use std::sync::Arc;
 use tutti_buffers::{ChannelMap, Float};
-use tutti_graph_node::{AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{
+    AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
+};
 use tutti_rt_metrics::SharedCounter;
 use tutti_units::Losses;
 
@@ -40,9 +42,9 @@ impl<F: Float> FeedbackReturn<F> {
 impl<F: Float> Node<F> for FeedbackReturn<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        refuse_a_short_delay(&self.ring, config)?;
+        refuse_a_short_delay(&self.ring, cx.config())?;
         self.ring
             .restart(Half::Return)
             .map_err(PrepareError::failed)?;

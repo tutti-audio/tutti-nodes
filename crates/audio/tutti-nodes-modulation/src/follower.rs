@@ -7,7 +7,7 @@ use tutti_dsp_dynamics::PeakDetector;
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_section::{OnePole, ring};
 use tutti_graph_node::{
-    AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
+    AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_nodes_idle::Idle;
@@ -58,14 +58,15 @@ pub struct EnvelopeFollowerControls {
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_modulation::EnvelopeFollower;
 /// use tutti_units::Seconds;
 ///
 /// let (mut follower, controls) =
 ///     EnvelopeFollower::<f32>::new(ChannelMap::MONO, Seconds::new(0.01), Seconds::new(0.1));
 /// controls.release.store(Seconds::new(0.5));
-/// let (declaration, _processor) = follower.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut follower, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 3);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -122,9 +123,9 @@ fn release_tail<F: Float>(times: Ballistics, rate: SampleRate) -> Tail {
 impl<F: Float> Node<F> for EnvelopeFollower<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let sample_rate = config.sample_rate();
+        let sample_rate = cx.config().sample_rate();
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
         let longest = Seconds::ZERO..=Seconds::new(f64::MAX);

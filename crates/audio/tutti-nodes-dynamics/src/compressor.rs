@@ -10,7 +10,7 @@ use tutti_dsp_dynamics::{
 };
 use tutti_dsp_interpolation::Offset;
 use tutti_graph_node::{
-    AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
+    AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
@@ -107,13 +107,14 @@ pub struct CompressorControls {
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_dynamics::{Compressor, Key};
 /// use tutti_units::Db;
 ///
 /// let (mut compressor, controls) = Compressor::<f32>::new(ChannelMap::STEREO, Key::SideChain);
 /// controls.threshold.store(Db::new(-24.0));
-/// let (declaration, _processor) = compressor.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut compressor, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 7);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -186,9 +187,9 @@ fn aim(values: [f64; 7], filter: Option<&KeyFilterPorts>) -> DynamicsControls<Co
 impl<F: Float> Node<F> for Compressor<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let rate = config.sample_rate();
+        let rate = cx.config().sample_rate();
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
         let key = (self.key == Key::SideChain).then(|| ports.audio_input(self.map));

@@ -5,7 +5,7 @@ use core::marker::PhantomData;
 use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_spatial::{Distance as Dsp, DistanceDesign};
-use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, Ports};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
@@ -65,7 +65,8 @@ pub struct DistanceControls {
 /// ```
 /// use tutti_buffers::ChannelMap;
 /// use tutti_dsp_spatial::DistanceDesign;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_spatial::Distance;
 /// use tutti_units::Metres;
 ///
@@ -73,7 +74,7 @@ pub struct DistanceControls {
 /// let (mut distance, controls) =
 ///     Distance::<f32>::new(ChannelMap::MONO, design, Metres::new(3.43).unwrap());
 /// controls.distance.store(Metres::new(10.0).unwrap());
-/// let (declaration, _processor) = distance.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut distance, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 2);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -112,9 +113,9 @@ impl<F: Float> Distance<F> {
 impl<F: Float> Node<F> for Distance<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let rate = config.sample_rate();
+        let rate = cx.config().sample_rate();
         let mut dsp = Dsp::<F>::new(self.map.channels(), rate, &self.design)
             .map_err(|error| PrepareError::Failed(Box::new(error)))?;
         let mut ports = Ports::new();

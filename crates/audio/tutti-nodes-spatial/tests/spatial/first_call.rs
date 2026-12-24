@@ -5,7 +5,7 @@
 use crate::hrtf::long_measurement_set;
 use tutti_buffers::{AmbisonicFormat, AmbisonicOrder, ChannelMap};
 use tutti_dsp_spatial::DistanceDesign;
-use tutti_graph_node::{Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor, RenderConfig};
 use tutti_nodes_contract::{Instance, Shape, first_call_equals_silence_before};
 use tutti_nodes_spatial::{
     AmbisonicEncoder, AmbisonicRotator, Distance, PanLaw, Panner, SpeakerLayout, Vbap, Width,
@@ -22,9 +22,9 @@ struct Written<N, W> {
 impl<N: Node<f64>, W: FnOnce() + Send> Node<f64> for Written<N, W> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<f64>>), PrepareError> {
-        let prepared = self.node.prepare(config)?;
+        let prepared = self.node.prepare(cx)?;
         if let Some(write) = self.write.take() {
             write();
         }

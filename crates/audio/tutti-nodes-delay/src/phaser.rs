@@ -11,7 +11,7 @@ use tutti_dsp_time_varying_delay::{
     Phaser as Design, PhaserControls as DesignControls, PhaserLayout, SweepRange,
 };
 use tutti_graph_node::{
-    AudioInput, AudioOutput, Cells, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
+    AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
@@ -110,7 +110,8 @@ pub struct SyncedPhaserControls {
 /// use core::num::NonZeroUsize;
 /// use tutti_buffers::ChannelMap;
 /// use tutti_dsp_time_varying_delay::SweepRange;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_delay::Phaser;
 /// use tutti_units::{Feedback, Hz};
 ///
@@ -121,7 +122,7 @@ pub struct SyncedPhaserControls {
 /// );
 /// controls.rate.store(Hz::new(0.5));
 /// controls.feedback.store(Feedback::new(0.7).unwrap());
-/// let (declaration, _processor) = phaser.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut phaser, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 4);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -169,7 +170,8 @@ impl<F: Float> Phaser<F> {
     /// use core::num::NonZeroUsize;
     /// use tutti_buffers::ChannelMap;
     /// use tutti_dsp_time_varying_delay::SweepRange;
-    /// use tutti_graph_node::{Node, RenderConfig};
+    /// use tutti_graph_node::testing::prepare_alone;
+    /// use tutti_graph_node::RenderConfig;
     /// use tutti_nodes_delay::tutti_timeline::Transport;
     /// use tutti_nodes_delay::{Phaser, Publisher};
     /// use tutti_tempo::TempoMap;
@@ -189,7 +191,7 @@ impl<F: Float> Phaser<F> {
     ///     BeatDuration::new(4.0),
     /// );
     /// controls.division.store(BeatDuration::new(8.0));
-    /// let (declaration, _processor) = phaser.prepare(&RenderConfig::default())?;
+    /// let (declaration, _processor) = prepare_alone(&mut phaser, &RenderConfig::default())?;
     /// assert_eq!(declaration.audio_inputs().len(), 3);
     /// # Ok::<(), tutti_graph_node::PrepareError>(())
     /// ```
@@ -241,9 +243,9 @@ fn aim(values: [f64; 3]) -> DesignControls {
 impl<F: Float> Node<F> for Phaser<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let rate = config.sample_rate();
+        let rate = cx.config().sample_rate();
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
         let sweep = match &self.rate {
@@ -254,7 +256,7 @@ impl<F: Float> Node<F> for Phaser<F> {
                 Hz::ZERO..=MAX_RATE,
             )),
             Rate::Beats(transport, division) => {
-                Source::Song(Song::new(transport, division.clone()))
+                Source::Song(Song::new(transport, division.clone(), cx))
             }
         };
         let depth = Control::declare(
@@ -297,12 +299,6 @@ impl<F: Float> Node<F> for Phaser<F> {
             out,
         };
         Ok(ports.finish(processor))
-    }
-
-    fn collect(&self, cells: &mut Cells<'_>) {
-        if let Rate::Beats(transport, _) = &self.rate {
-            cells.add(transport);
-        }
     }
 }
 

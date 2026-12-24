@@ -12,7 +12,8 @@ use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_dsp_time_varying_delay::{
     ModulatedDelay, ModulatedDelayLayout, ModulatedDelaySignals, Sweep,
 };
-use tutti_graph_node::{Node, RenderConfig, RenderMode};
+use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::{RenderConfig, RenderMode};
 use tutti_nodes_contract::{
     Instance, Shape, Source, Step, f32_agrees_with_f64, first_call_equals_silence_before,
     frames_to_rest, idle_is_honest, non_finite_input_does_not_latch,
@@ -496,7 +497,7 @@ fn a_feedback_that_an_input_drove_past_0_8_reports_idle_only_once_the_line_is_at
 #[test]
 fn the_ports_are_the_signal_then_the_four_control_inputs_then_the_output() {
     let (mut node, _) = SweptDelay::<f32>::chorus(ChannelMap::STEREO);
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     let maps: Vec<_> = declaration
         .audio_inputs()
         .iter()

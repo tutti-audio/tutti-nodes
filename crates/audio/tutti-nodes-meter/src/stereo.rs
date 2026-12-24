@@ -7,7 +7,9 @@ use tutti_dsp_analysis::StereoSums;
 use tutti_dsp_dynamics::Follower;
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_section::OnePoleState;
-use tutti_graph_node::{AudioInput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{
+    AudioInput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
+};
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_param::Param;
 use tutti_rt_slot::SlotReceiver;
@@ -82,11 +84,12 @@ pub struct StereoReadings {
 /// # Example
 ///
 /// ```
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_meter::StereoMeter;
 ///
 /// let (mut meter, _controls, readings) = StereoMeter::<f32>::new();
-/// let (declaration, _processor) = meter.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut meter, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 2);
 /// assert_eq!(readings.correlation.get().value(), None);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
@@ -132,7 +135,7 @@ impl<F: Float> StereoMeter<F> {
 impl<F: Float> Node<F> for StereoMeter<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Ports::new();
         let signal = ports.audio_input(ChannelMap::STEREO);
@@ -142,7 +145,7 @@ impl<F: Float> Node<F> for StereoMeter<F> {
             Offset::Linear,
             Seconds::ZERO..=crate::MAX_TIME,
         );
-        let rate = config.sample_rate();
+        let rate = cx.config().sample_rate();
         let processor = StereoProcessor {
             signal,
             designed: DesignedValues::new([time.value()]),

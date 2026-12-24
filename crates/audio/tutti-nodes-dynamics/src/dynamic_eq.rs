@@ -10,7 +10,7 @@ use tutti_dsp_dynamics::{
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_section::Svf;
 use tutti_graph_node::{
-    AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
+    AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
@@ -107,14 +107,15 @@ pub struct DynamicEqControls {
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_dynamics::{DynamicEq, DynamicMode, Key};
 /// use tutti_units::Hz;
 ///
 /// let (mut eq, controls) =
 ///     DynamicEq::<f32>::new(ChannelMap::MONO, Key::SideChain, DynamicMode::Downward);
 /// controls.centre.store(Hz::new(6_000.0));
-/// let (declaration, _processor) = eq.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut eq, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 9);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -171,9 +172,9 @@ fn aim(values: [f64; 7], mode: DynamicMode) -> RunnerControls {
 impl<F: Float> Node<F> for DynamicEq<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let rate = config.sample_rate();
+        let rate = cx.config().sample_rate();
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
         let key = (self.key == Key::SideChain).then(|| ports.audio_input(self.map));

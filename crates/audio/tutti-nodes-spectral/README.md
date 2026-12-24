@@ -8,7 +8,8 @@ Spectral nodes for the tutti graph, over the short-time Fourier transform of `tu
 # #[cfg(feature = "fft")]
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 use tutti_buffers::ChannelMap;
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::RenderConfig;
 use tutti_nodes_spectral::{HopSize, PitchShifter, WindowLength};
 use tutti_units::{Mix, Samples, Semitones};
 
@@ -21,7 +22,7 @@ let (mut shifter, controls) = PitchShifter::<f32>::new(
 )?;
 controls.semitones.store(Semitones::new(12.0));
 
-let (declaration, _processor) = shifter.prepare(&RenderConfig::default())?;
+let (declaration, _processor) = prepare_alone(&mut shifter, &RenderConfig::default())?;
 assert_eq!(declaration.audio_inputs().len(), 3);
 assert!(declaration.latency().get().get() > 1_024);
 # Ok(())

@@ -7,7 +7,7 @@ use tutti_dsp_fir::OversamplingFactor;
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_nonlinear::{Waveshape, Waveshaper as Shaper, WaveshaperControls as Aim};
 use tutti_graph_node::{
-    AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
+    AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{Control, Ports};
 use tutti_nodes_idle::Idle;
@@ -69,14 +69,15 @@ pub struct WaveshaperControls {
 /// ```
 /// use tutti_buffers::ChannelMap;
 /// use tutti_dsp_nonlinear::{Curve, Waveshape};
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_distortion::Waveshaper;
 /// use tutti_units::Drive;
 ///
 /// let (mut shaper, controls) =
 ///     Waveshaper::<f32>::new(ChannelMap::STEREO, Waveshape::new(Curve::Tanh), None);
 /// controls.drive.store(Drive::new(3.0));
-/// let (declaration, _processor) = shaper.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut shaper, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 2);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -115,8 +116,9 @@ impl<F: Float> Waveshaper<F> {
 impl<F: Float> Node<F> for Waveshaper<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
+        let config = cx.config();
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
         let drive = Control::declare(

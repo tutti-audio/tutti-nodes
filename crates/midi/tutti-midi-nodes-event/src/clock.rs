@@ -2,7 +2,7 @@
 //! transport.
 
 use arc_lend::Publisher;
-use tutti_graph_node::Cells;
+use tutti_graph_node::PrepareContext;
 use tutti_midi_effects::{DelayTiming, StepTiming};
 use tutti_nodes_control::Published;
 use tutti_param::Param;
@@ -35,14 +35,7 @@ pub(crate) enum Source<T: FreeSetting> {
     Synced(Publisher<Transport>, Param<BeatDuration>),
 }
 
-impl<T: FreeSetting> Source<T> {
-    /// Names the cell a [`Clock`] of this source reads.
-    pub(crate) fn collect(&self, cells: &mut Cells<'_>) {
-        if let Self::Synced(transport, _) = self {
-            cells.add(transport);
-        }
-    }
-}
+impl<T: FreeSetting> Source<T> {}
 
 /// The clock as a processor reads it.
 pub(crate) enum Clock<T: FreeSetting> {
@@ -78,7 +71,8 @@ impl FreeSetting for Seconds {
 
 impl<T: FreeSetting> Clock<T> {
     /// The reader of `source`, built on the control side.
-    pub(crate) fn new(source: &Source<T>, sample_rate: SampleRate) -> Self {
+    pub(crate) fn new(source: &Source<T>, cx: &mut PrepareContext<'_>) -> Self {
+        let sample_rate = cx.config().sample_rate();
         match source {
             Source::Free(setting) => Self::Free {
                 last: setting.load().number(),
@@ -86,7 +80,7 @@ impl<T: FreeSetting> Clock<T> {
                 sample_rate,
             },
             Source::Synced(transport, division) => Self::Synced {
-                transport: Published::new(transport.reader()),
+                transport: Published::new(transport, cx),
                 last: division.load().get(),
                 division: division.clone(),
             },

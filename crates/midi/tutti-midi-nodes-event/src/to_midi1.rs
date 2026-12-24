@@ -2,8 +2,8 @@
 
 use tutti_buffers::Float;
 use tutti_graph_node::{
-    Declaration, EventInput, EventOutput, FixedRate, Io, Node, PrepareError, Processor,
-    RelativeRate, RenderConfig,
+    Declaration, EventInput, EventOutput, FixedRate, Io, Node, PrepareContext, PrepareError,
+    Processor, RelativeRate,
 };
 use tutti_rt_metrics::SharedCounter;
 use tutti_ump::translation::Translation;
@@ -78,7 +78,7 @@ impl ToMidi1 {
 impl<F: Float> Node<F> for ToMidi1 {
     fn prepare(
         &mut self,
-        _config: &RenderConfig,
+        _: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Declaration::new();
         let input = ports.event_input();

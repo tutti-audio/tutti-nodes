@@ -8,7 +8,8 @@ use crate::support::{
     to_decibels, zero_and_nan_inputs_move_nothing,
 };
 use tutti_buffers::{ChannelMap, Float};
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::RenderConfig;
+use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_contract::{Instance, Shape, Source, Step};
 use tutti_nodes_dynamics::{Detection, Limiter, LimiterControls, Lookahead};
 use tutti_units::{Db, Seconds};
@@ -135,7 +136,7 @@ fn a_level_under_the_threshold_is_moved_by_the_drive() {
 #[test]
 fn the_declared_latency_is_the_lookahead_and_the_signal_arrives_that_late() {
     let (mut node, _) = limiter::<f64>(ChannelMap::MONO, Detection::SamplePeak);
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     assert_eq!(declaration.latency().get().get(), 48);
     let script = blocks(2, Step::new(480, Source::Constant(0.1), Source::Silence));
     let out = played(
@@ -150,7 +151,7 @@ fn the_declared_latency_is_the_lookahead_and_the_signal_arrives_that_late() {
 #[test]
 fn a_true_peak_limiter_declares_at_least_the_lookahead() {
     let (mut node, _) = limiter::<f64>(ChannelMap::MONO, Detection::TruePeak);
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     let latency = declaration.latency().get().get();
     assert!(latency >= 48, "{latency} frames");
     let script = blocks(2, Step::new(480, Source::Constant(0.1), Source::Silence));
@@ -305,7 +306,7 @@ fn a_release_under_a_millisecond_reads_as_a_millisecond() {
 #[test]
 fn the_ports_are_the_signal_the_control_inputs_then_the_output() {
     let (mut node, _) = limiter::<f32>(ChannelMap::STEREO, Detection::SamplePeak);
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     let maps: Vec<_> = declaration.audio_inputs().iter().map(|(_, m)| *m).collect();
     assert_eq!(
         maps,

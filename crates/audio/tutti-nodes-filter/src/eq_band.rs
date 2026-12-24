@@ -5,7 +5,7 @@ use crate::runner::section_engine;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
 use tutti_dsp_section::{Filter, MAX_GAIN, Svf, SvfCoefficients};
-use tutti_graph_node::{Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_units::{Db, Hz, Q, SampleRate};
 
 /// What an [`EqBand`] does to the signal around its frequency.
@@ -63,7 +63,8 @@ pub enum BandShape {
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_filter::{BandShape, EqBand};
 /// use tutti_units::{Db, Hz, Q};
 ///
@@ -75,7 +76,7 @@ pub enum BandShape {
 ///     Db::new(6.0),
 /// );
 /// controls.gain.store(Db::new(-3.0));
-/// let (declaration, _processor) = band.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut band, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 4);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -111,7 +112,7 @@ impl<F: Float> EqBand<F> {
 impl<F: Float> Node<F> for EqBand<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let gain = Db::new(-MAX_GAIN.get())..=MAX_GAIN;
         Ok(declare(
@@ -119,7 +120,7 @@ impl<F: Float> Node<F> for EqBand<F> {
             &self.cells,
             gain,
             Shaped(self.shape),
-            config.sample_rate(),
+            cx.config().sample_rate(),
         ))
     }
 }

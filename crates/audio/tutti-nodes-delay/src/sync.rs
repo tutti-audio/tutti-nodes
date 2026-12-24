@@ -2,6 +2,7 @@
 
 use arc_lend::Publisher;
 use core::ops::Range;
+use tutti_graph_node::PrepareContext;
 use tutti_nodes_control::{GridCell, Published, transport_grid_position};
 use tutti_param::Param;
 use tutti_timeline::Transport;
@@ -23,9 +24,13 @@ pub(crate) struct Song {
 }
 
 impl Song {
-    pub(crate) fn new(transport: &Publisher<Transport>, division: Param<BeatDuration>) -> Self {
+    pub(crate) fn new(
+        transport: &Publisher<Transport>,
+        division: Param<BeatDuration>,
+        cx: &mut PrepareContext<'_>,
+    ) -> Self {
         Self {
-            transport: Published::new(transport.reader()),
+            transport: Published::new(transport, cx),
             division,
             length: None,
         }

@@ -1030,7 +1030,7 @@ dependencies = [
 [[package]]
 name = "tutti-graph"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-graph?rev=65e830897e78925c1903018dd49883264252e1c8#65e830897e78925c1903018dd49883264252e1c8"
+source = "git+https://github.com/tutti-audio/tutti-graph?rev=cb753e3de247f1014f9e6de7e0cb67d670557f3b#cb753e3de247f1014f9e6de7e0cb67d670557f3b"
 dependencies = [
  "arc-lend",
  "thiserror",
@@ -1053,7 +1053,7 @@ dependencies = [
 [[package]]
 name = "tutti-graph-memory"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-graph?rev=65e830897e78925c1903018dd49883264252e1c8#65e830897e78925c1903018dd49883264252e1c8"
+source = "git+https://github.com/tutti-audio/tutti-graph?rev=cb753e3de247f1014f9e6de7e0cb67d670557f3b#cb753e3de247f1014f9e6de7e0cb67d670557f3b"
 dependencies = [
  "bytemuck",
  "loom",
@@ -1064,7 +1064,7 @@ dependencies = [
 [[package]]
 name = "tutti-graph-node"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-graph?rev=65e830897e78925c1903018dd49883264252e1c8#65e830897e78925c1903018dd49883264252e1c8"
+source = "git+https://github.com/tutti-audio/tutti-graph?rev=cb753e3de247f1014f9e6de7e0cb67d670557f3b#cb753e3de247f1014f9e6de7e0cb67d670557f3b"
 dependencies = [
  "arc-lend",
  "arrayvec",
@@ -1079,7 +1079,7 @@ dependencies = [
 [[package]]
 name = "tutti-graph-plan"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-graph?rev=65e830897e78925c1903018dd49883264252e1c8#65e830897e78925c1903018dd49883264252e1c8"
+source = "git+https://github.com/tutti-audio/tutti-graph?rev=cb753e3de247f1014f9e6de7e0cb67d670557f3b#cb753e3de247f1014f9e6de7e0cb67d670557f3b"
 dependencies = [
  "thiserror",
  "tutti-buffers",
@@ -1091,7 +1091,7 @@ dependencies = [
 [[package]]
 name = "tutti-graph-pool"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-graph?rev=65e830897e78925c1903018dd49883264252e1c8#65e830897e78925c1903018dd49883264252e1c8"
+source = "git+https://github.com/tutti-audio/tutti-graph?rev=cb753e3de247f1014f9e6de7e0cb67d670557f3b#cb753e3de247f1014f9e6de7e0cb67d670557f3b"
 dependencies = [
  "loom",
  "thiserror",
@@ -1101,7 +1101,7 @@ dependencies = [
 [[package]]
 name = "tutti-graph-render"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-graph?rev=65e830897e78925c1903018dd49883264252e1c8#65e830897e78925c1903018dd49883264252e1c8"
+source = "git+https://github.com/tutti-audio/tutti-graph?rev=cb753e3de247f1014f9e6de7e0cb67d670557f3b#cb753e3de247f1014f9e6de7e0cb67d670557f3b"
 dependencies = [
  "arrayvec",
  "atomic_refcell",
@@ -1128,7 +1128,7 @@ dependencies = [
 [[package]]
 name = "tutti-graph-spec"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-graph?rev=65e830897e78925c1903018dd49883264252e1c8#65e830897e78925c1903018dd49883264252e1c8"
+source = "git+https://github.com/tutti-audio/tutti-graph?rev=cb753e3de247f1014f9e6de7e0cb67d670557f3b#cb753e3de247f1014f9e6de7e0cb67d670557f3b"
 dependencies = [
  "thiserror",
  "tutti-buffers",
@@ -1323,7 +1323,6 @@ dependencies = [
 name = "tutti-nodes-contract"
 version = "0.1.0"
 dependencies = [
- "arc-lend",
  "assert_no_alloc",
  "flush-denormals",
  "tutti-buffers",

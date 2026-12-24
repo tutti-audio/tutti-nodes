@@ -3,8 +3,8 @@
 use tutti_buffers::{ChannelMap, MaxBlock};
 use tutti_events::Timed;
 use tutti_graph::{
-    AudioInput, AudioOutput, Declaration, Graph, Io, Node, NodeKey, Port, PrepareError, Processor,
-    RenderConfig, Wire,
+    AudioInput, AudioOutput, Declaration, Graph, Io, Node, NodeKey, Port, PrepareContext,
+    PrepareError, Processor, Wire,
 };
 use tutti_graph_node::{EventOutput, FixedRate};
 use tutti_ump::Ump;
@@ -96,9 +96,9 @@ struct WokenProcessor {
 impl Node<f32> for Woken {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
-        let (declaration, processor) = self.node.prepare(config)?;
+        let (declaration, processor) = self.node.prepare(cx)?;
         let always = self.always;
         Ok((declaration, Box::new(WokenProcessor { processor, always })))
     }
@@ -128,7 +128,7 @@ struct SourceProcessor {
 impl Node<f32> for Source {
     fn prepare(
         &mut self,
-        _: &RenderConfig,
+        _: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
         let mut ports = Declaration::new();
         let out = ports.audio_output(self.map);
@@ -176,7 +176,7 @@ struct SenderProcessor {
 impl Node<f32> for Sender {
     fn prepare(
         &mut self,
-        _: &RenderConfig,
+        _: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
         let mut ports = Declaration::new();
         let rate = FixedRate::new(256).ok_or_else(|| PrepareError::failed("no rate"))?;
@@ -339,7 +339,7 @@ struct LiarProcessor(AudioOutput);
 impl Node<f32> for Liar {
     fn prepare(
         &mut self,
-        _: &RenderConfig,
+        _: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
         let mut ports = Declaration::new();
         let out = ports.audio_output(ChannelMap::MONO);

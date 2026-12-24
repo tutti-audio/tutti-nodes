@@ -6,7 +6,7 @@ use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_quantization::{BitCrusher as Crusher, BitCrusherControls as Aim};
 use tutti_graph_node::{
-    AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
+    AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
@@ -73,13 +73,14 @@ pub struct BitCrusherControls {
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_distortion::BitCrusher;
 /// use tutti_units::BitDepth;
 ///
 /// let (mut crusher, controls) = BitCrusher::<f32>::new(ChannelMap::STEREO);
 /// controls.bits.store(BitDepth::new(4.0).unwrap());
-/// let (declaration, _processor) = crusher.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut crusher, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 3);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -122,7 +123,7 @@ fn aim(values: [f64; 2]) -> Aim {
 impl<F: Float> Node<F> for BitCrusher<F> {
     fn prepare(
         &mut self,
-        _config: &RenderConfig,
+        _: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);

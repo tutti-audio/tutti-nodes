@@ -2,7 +2,7 @@
 
 use crate::support::{STEREO, audio_input, fill, rig, run, sample};
 use tutti_buffers::{ChannelCount, Float, PlanesBuf};
-use tutti_graph_node::Node;
+use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_tap::{AudioTap, AudioTapReader, MARKS, Pull, Span};
 use tutti_units::{Frame, Losses, Samples};
 
@@ -249,9 +249,8 @@ fn a_read_answers_starved_until_the_tap_is_gone_and_ended_after() {
 fn a_tap_prepared_again_while_its_processor_is_alive_is_refused_by_name() {
     let (mut tap, _reader) = AudioTap::<f32>::new(STEREO, Samples::new(16));
     let config = crate::support::config();
-    let first = tap.prepare(&config).expect("the first prepare");
-    let refused = tap
-        .prepare(&config)
+    let first = prepare_alone(&mut tap, &config).expect("the first prepare");
+    let refused = prepare_alone(&mut tap, &config)
         .err()
         .expect("the second prepare is refused");
     assert!(
@@ -259,7 +258,10 @@ fn a_tap_prepared_again_while_its_processor_is_alive_is_refused_by_name() {
         "{refused}"
     );
     drop(first);
-    assert!(tap.prepare(&config).is_ok(), "the processor dropped");
+    assert!(
+        prepare_alone(&mut tap, &config).is_ok(),
+        "the processor dropped"
+    );
 }
 
 #[test]

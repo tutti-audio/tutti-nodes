@@ -1,7 +1,7 @@
 //! [`Transpose`].
 
 use tutti_buffers::Float;
-use tutti_graph_node::{Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_midi_effects::Transposition;
 use tutti_param::Param;
 use tutti_units::Semitones;
@@ -29,13 +29,14 @@ use crate::readings::NoteReadings;
 /// The node reports idle unless a Note Off the output refused is still to be sent.
 ///
 /// ```
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_midi_nodes_event::Transpose;
 /// use tutti_units::Semitones;
 ///
 /// let (mut node, controls) = Transpose::new(Semitones::new(12.0));
 /// controls.semitones.store(Semitones::new(-12.0));
-/// let (declaration, _processor) = Node::<f32>::prepare(&mut node, &RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone::<f32>(&mut node, &RenderConfig::default())?;
 /// assert_eq!(declaration.event_outputs().len(), 1);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -83,7 +84,7 @@ impl Transpose {
 impl<F: Float> Node<F> for Transpose {
     fn prepare(
         &mut self,
-        _config: &RenderConfig,
+        _: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let shift = Shift {
             last: self.semitones.load().get(),

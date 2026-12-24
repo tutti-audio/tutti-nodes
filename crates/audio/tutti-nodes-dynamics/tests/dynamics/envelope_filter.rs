@@ -10,6 +10,7 @@ use tutti_dsp_dynamics::{
     EnvelopeFilter as Dsp, EnvelopeFilterControls as DspControls, EnvelopeFilterSignals,
 };
 use tutti_dsp_interpolation::{Modulation, Offset};
+use tutti_graph_node::testing::prepare_alone;
 use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_contract::{Instance, Shape, Source, Step, first_call_equals_silence_before};
 use tutti_nodes_dynamics::{EnvelopeFilter, EnvelopeFilterControls, FilterResponse};
@@ -210,7 +211,7 @@ fn a_depth_past_the_largest_reads_as_the_largest() {
 #[test]
 fn the_ports_are_the_signal_the_control_inputs_then_the_output() {
     let (mut node, _) = EnvelopeFilter::<f32>::new(ChannelMap::STEREO, FilterResponse::LowPass);
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     let maps: Vec<_> = declaration.audio_inputs().iter().map(|(_, m)| *m).collect();
     let mut want = vec![ChannelMap::MONO; 6];
     want[0] = ChannelMap::STEREO;

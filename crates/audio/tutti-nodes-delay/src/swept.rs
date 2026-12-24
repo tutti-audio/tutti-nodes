@@ -11,7 +11,7 @@ use tutti_dsp_time_varying_delay::{
     ModulatedDelay, ModulatedDelayLayout, ModulatedDelaySignals, Sweep,
 };
 use tutti_graph_node::{
-    AudioInput, AudioOutput, Cells, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
+    AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
@@ -124,14 +124,15 @@ pub struct SyncedSweptDelayControls {
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_delay::SweptDelay;
 /// use tutti_units::{Hz, Seconds};
 ///
 /// let (mut chorus, controls) = SweptDelay::<f32>::chorus(ChannelMap::STEREO);
 /// controls.rate.store(Hz::new(0.8));
 /// controls.depth.store(Seconds::new(0.003));
-/// let (declaration, _processor) = chorus.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut chorus, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 5);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -203,7 +204,8 @@ impl<F: Float> SweptDelay<F> {
     /// use tutti_buffers::ChannelMap;
     /// use tutti_dsp_delay_line::DelayTime;
     /// use tutti_dsp_time_varying_delay::Sweep;
-    /// use tutti_graph_node::{Node, RenderConfig};
+    /// use tutti_graph_node::testing::prepare_alone;
+    /// use tutti_graph_node::RenderConfig;
     /// use tutti_nodes_delay::tutti_timeline::Transport;
     /// use tutti_nodes_delay::{Publisher, SweptDelay};
     /// use tutti_tempo::TempoMap;
@@ -224,7 +226,7 @@ impl<F: Float> SweptDelay<F> {
     ///     BeatDuration::new(2.0),
     /// );
     /// controls.division.store(BeatDuration::new(4.0));
-    /// let (declaration, _processor) = chorus.prepare(&RenderConfig::default())?;
+    /// let (declaration, _processor) = prepare_alone(&mut chorus, &RenderConfig::default())?;
     /// assert_eq!(declaration.audio_inputs().len(), 4);
     /// # Ok::<(), tutti_graph_node::PrepareError>(())
     /// ```
@@ -271,7 +273,7 @@ fn aim(values: [f64; 4]) -> Sweep {
 impl<F: Float> Node<F> for SweptDelay<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
@@ -291,7 +293,7 @@ impl<F: Float> Node<F> for SweptDelay<F> {
                 Hz::ZERO..=MAX_RATE,
             )),
             Rate::Beats(transport, division) => {
-                Source::Song(Song::new(transport, division.clone()))
+                Source::Song(Song::new(transport, division.clone(), cx))
             }
         };
         let feedback = Control::declare(
@@ -309,7 +311,7 @@ impl<F: Float> Node<F> for SweptDelay<F> {
         ];
         let layout = ModulatedDelayLayout::new(
             self.map.channels(),
-            config.sample_rate(),
+            cx.config().sample_rate(),
             self.longest,
             Samples::new(GRID),
         )
@@ -329,12 +331,6 @@ impl<F: Float> Node<F> for SweptDelay<F> {
             out,
         };
         Ok(ports.finish(processor))
-    }
-
-    fn collect(&self, cells: &mut Cells<'_>) {
-        if let Rate::Beats(transport, _) = &self.rate {
-            cells.add(transport);
-        }
     }
 }
 

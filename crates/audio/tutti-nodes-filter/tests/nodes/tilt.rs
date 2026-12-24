@@ -7,7 +7,8 @@ use crate::common::{
 };
 use std::f64::consts::PI;
 use tutti_buffers::{ChannelMap, Float};
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::RenderConfig;
+use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_contract::{Instance, Shape, Source, Step};
 use tutti_nodes_filter::{Tilt, TiltControls};
 use tutti_units::{Db, Hz};
@@ -47,7 +48,7 @@ fn moved_every<F: Float>(map: ChannelMap, every: usize) -> Instance<F> {
 #[test]
 fn the_ports_are_the_signal_then_the_centre_and_gain_inputs() {
     let (mut node, _) = tilt::<f32>(ChannelMap::STEREO, 6.0);
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     let inputs: Vec<_> = declaration.audio_inputs().iter().map(|(_, m)| *m).collect();
     assert_eq!(
         inputs,

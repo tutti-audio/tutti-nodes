@@ -7,7 +7,7 @@ use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_fir::FftFloat;
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_spatial::{HrtfBinaural, HrtfSet};
-use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
 use tutti_units::{Azimuth, Direction, Elevation, Samples, Tail};
@@ -72,7 +72,8 @@ pub struct HrtfControls {
 ///
 /// ```
 /// use std::sync::Arc;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_spatial::{Hrtf, HrtfMeasurement, HrtfSet};
 /// use tutti_units::{Azimuth, Direction, Elevation, SampleRate, Samples};
 ///
@@ -87,7 +88,7 @@ pub struct HrtfControls {
 /// let set = Arc::new(HrtfSet::<f32>::new(&measurements, rate, rate, Samples::new(8))?);
 /// let (mut hrtf, controls) = Hrtf::new(set, at(30.0));
 /// controls.azimuth.store(Azimuth::new(-30.0));
-/// let (declaration, _processor) = hrtf.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut hrtf, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 3);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
@@ -118,7 +119,7 @@ impl<F: Float + FftFloat> Hrtf<F> {
 impl<F: Float + FftFloat> Node<F> for Hrtf<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Ports::new();
         let signal = ports.audio_input(ChannelMap::MONO);
@@ -133,7 +134,7 @@ impl<F: Float + FftFloat> Node<F> for Hrtf<F> {
         let out = ports.audio_output(ChannelMap::STEREO);
         let dsp = HrtfBinaural::new(
             Arc::clone(&self.set),
-            config.sample_rate(),
+            cx.config().sample_rate(),
             direction(azimuth.value(), elevation.value()),
             Samples::new(GRID),
         )

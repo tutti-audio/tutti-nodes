@@ -4,7 +4,7 @@ use crate::analog::{AnalogControls, Circuit, declare};
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_analog_filter::{SallenKeyCoefficients, SallenKeyControls};
-use tutti_graph_node::{Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_units::{Drive, Hz, Resonance, SampleRate};
 
 pub use tutti_dsp_analog_filter::{SallenKeyMode, SallenKeySaturation};
@@ -45,7 +45,8 @@ pub use tutti_dsp_analog_filter::{SallenKeyMode, SallenKeySaturation};
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_filter::{SallenKey, SallenKeyMode, SallenKeySaturation};
 /// use tutti_units::{Drive, Hz, Resonance};
 ///
@@ -57,7 +58,7 @@ pub use tutti_dsp_analog_filter::{SallenKeyMode, SallenKeySaturation};
 ///     Resonance::new(0.5).unwrap(),
 ///     Drive::UNITY,
 /// );
-/// let (declaration, _processor) = filter.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut filter, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 4);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -97,7 +98,7 @@ impl<F: Float> SallenKey<F> {
 impl<F: Float> Node<F> for SallenKey<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let circuit = SallenKeyCircuit {
             mode: self.mode,
@@ -107,7 +108,7 @@ impl<F: Float> Node<F> for SallenKey<F> {
             self.map,
             &self.cells,
             circuit,
-            config.sample_rate(),
+            cx.config().sample_rate(),
         ))
     }
 }

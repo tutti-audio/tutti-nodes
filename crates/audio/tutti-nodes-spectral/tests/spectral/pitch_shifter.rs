@@ -3,7 +3,8 @@
 
 use tutti_buffers::{ChannelCount, ChannelMap, Float, MaxBlock};
 use tutti_dsp_stft as dsp;
-use tutti_graph_node::{Node, RenderConfig, RenderMode};
+use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::{RenderConfig, RenderMode};
 use tutti_nodes_contract::{
     CellWrite, Instance, Shape, SkipWrite, Source, Step, amplitude, assert_near, assert_same_bits,
     every_cell_wakes, f32_agrees_with_f64, first_call_equals_silence_before, idle_is_honest,
@@ -86,7 +87,7 @@ fn at(out: &[f64], cycles: f64) -> f64 {
 #[test]
 fn the_declared_latency_is_the_dsp_shifters() {
     let (mut node, _) = shifter::<f64>(ChannelMap::MONO, 0.0, 1.0);
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     assert_eq!(declaration.latency(), dsp_shifter(0.0).latency());
     assert_eq!(
         declaration.latency(),
@@ -397,7 +398,7 @@ fn a_window_and_hop_that_do_not_overlap_add_are_refused() {
 #[test]
 fn the_ports_are_the_signal_then_the_semitones_then_the_mix_then_the_output() {
     let (mut node, _) = shifter::<f32>(ChannelMap::STEREO, 0.0, 1.0);
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     let maps: Vec<_> = declaration.audio_inputs().iter().map(|(_, m)| *m).collect();
     assert_eq!(
         maps,

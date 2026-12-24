@@ -8,7 +8,7 @@ use tutti_dsp_delay_line::DelayLine;
 use tutti_dsp_interpolation::{Modulation, Offset, Ramp};
 use tutti_dsp_stft::{self as dsp, FftFloat, HopSize, PitchShift, StftError, WindowLength};
 use tutti_graph_node::{
-    AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
+    AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_param::Param;
@@ -63,7 +63,8 @@ pub struct PitchShifterControls {
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_spectral::{HopSize, PitchShifter, WindowLength};
 /// use tutti_units::{Mix, Samples, Semitones};
 ///
@@ -74,7 +75,7 @@ pub struct PitchShifterControls {
 ///     Semitones::new(-12.0),
 ///     Mix::WET,
 /// )?;
-/// let (declaration, _processor) = shifter.prepare(&RenderConfig::default()).unwrap();
+/// let (declaration, _processor) = prepare_alone(&mut shifter, &RenderConfig::default()).unwrap();
 /// assert_eq!(declaration.audio_outputs().len(), 1);
 /// # Ok::<(), tutti_nodes_spectral::StftError>(())
 /// ```
@@ -136,8 +137,9 @@ fn frames_of(tail: Tail) -> u64 {
 impl<F: Float + FftFloat> Node<F> for PitchShifter<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
+        let config = cx.config();
         let geometry =
             cola(config.sample_rate(), self.window, self.hop).map_err(PrepareError::failed)?;
         let mut ports = Ports::new();

@@ -5,7 +5,8 @@ use crate::support::{RATE, Rig, cut, direct, matrix, mono, noise, response, swap
 use tutti_buffers::{ChannelCount, ChannelMap, Planes};
 use tutti_dsp_fir::{FirDesign, FirResponse};
 use tutti_dsp_spatial::{CrosstalkDesign, CrosstalkFilters, HrtfMeasurement};
-use tutti_graph_node::{Node, PrepareError, RenderConfig, RenderMode};
+use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::{PrepareError, RenderConfig, RenderMode};
 use tutti_nodes_contract::assert_near;
 use tutti_nodes_convolution::{
     Convolver, Head, ImpulseResponse, MatrixConvolver, MatrixImpulseResponse,
@@ -110,7 +111,7 @@ fn the_latency_declared_is_the_partition_or_none_and_the_delay_of_the_taps() {
         let response: ImpulseResponse<f64> = response(&[&[1.0]], cut(P, head));
         let response = response.with_delay(Samples::new(delay)).unwrap();
         let (mut node, _) = Convolver::new(ChannelMap::MONO, response, swap(0, 0)).unwrap();
-        let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+        let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
         assert_eq!(
             declaration.latency().get(),
             Samples::new(want),
@@ -267,7 +268,7 @@ fn a_graph_at_another_rate_is_refused_by_name() {
         tutti_buffers::MaxBlock::new(Samples::new(512)).unwrap(),
         RenderMode::Realtime,
     );
-    let Err(PrepareError::Failed(cause)) = node.prepare(&config).map(|_| ()) else {
+    let Err(PrepareError::Failed(cause)) = prepare_alone(&mut node, &config).map(|_| ()) else {
         panic!("a graph at 44.1 kHz took a response made at 48 kHz");
     };
     assert_eq!(

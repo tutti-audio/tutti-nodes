@@ -6,7 +6,7 @@ use crate::{ImpulseResponse, MatrixImpulseResponse, ResponseError};
 use tutti_buffers::{Block, ChannelMap, Float};
 use tutti_dsp_fir::FftFloat;
 use tutti_graph_node::{
-    AudioInput, AudioOutput, Cells, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
+    AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::Ports;
 use tutti_nodes_idle::Idle;
@@ -46,7 +46,8 @@ use tutti_units::Tail;
 ///
 /// ```
 /// use tutti_buffers::{ChannelMap, Planes};
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_convolution::{Convolver, ImpulseResponse, Partitioning, Swap};
 /// use tutti_units::SampleRate;
 ///
@@ -55,7 +56,7 @@ use tutti_units::Tail;
 /// };
 /// let (mut node, mut handle) =
 ///     Convolver::<f32>::new(ChannelMap::STEREO, response(&[1.0, 0.5])?, Swap::default())?;
-/// let (declaration, _processor) = node.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut node, &RenderConfig::default())?;
 /// assert!(declaration.latency().is_zero());
 /// let published = handle.publish(response(&[0.5])?)?;
 /// // Applied once the node has been called and the fade has ended.
@@ -88,13 +89,9 @@ impl<F: Float + FftFloat> Convolver<F> {
 impl<F: Float + FftFloat> Node<F> for Convolver<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        prepare(&mut self.slot, config, self.map, self.map)
-    }
-
-    fn collect(&self, cells: &mut Cells<'_>) {
-        self.slot.collect(cells);
+        prepare(&mut self.slot, cx, self.map, self.map)
     }
 }
 
@@ -172,24 +169,20 @@ impl<F: Float + FftFloat> MatrixConvolver<F> {
 impl<F: Float + FftFloat> Node<F> for MatrixConvolver<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        prepare(&mut self.slot, config, self.input, self.output)
-    }
-
-    fn collect(&self, cells: &mut Cells<'_>) {
-        self.slot.collect(cells);
+        prepare(&mut self.slot, cx, self.input, self.output)
     }
 }
 
 /// The declaration and the processor of a node over `slot`.
 fn prepare<R: Response>(
     slot: &mut ResponseSlot<R>,
-    config: &RenderConfig,
+    cx: &mut PrepareContext<'_>,
     input: ChannelMap,
     output: ChannelMap,
 ) -> Result<(Declaration, Box<dyn Processor<R::Float>>), PrepareError> {
-    let runner = slot.prepare(config)?;
+    let runner = slot.prepare(cx)?;
     let mut ports = Ports::new();
     let signal = ports.audio_input(input);
     let out = ports.audio_output(output);

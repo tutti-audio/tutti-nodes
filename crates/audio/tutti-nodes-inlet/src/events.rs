@@ -6,7 +6,7 @@ use rtrb::{Consumer, Producer, RingBuffer};
 use std::sync::mpsc::TrySendError;
 use tutti_buffers::Float;
 use tutti_graph_node::{
-    Declaration, EventOutput, FixedRate, Io, Node, PrepareError, Processor, RenderConfig,
+    Declaration, EventOutput, FixedRate, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_rt_metrics::{Counter, CounterWriter, counter};
 use tutti_ump::Ump;
@@ -96,7 +96,8 @@ impl EventInletWriter {
 /// # Example
 ///
 /// ```
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_inlet::EventInlet;
 /// use tutti_ump::Ump;
 /// use tutti_units::Frame;
@@ -104,7 +105,7 @@ impl EventInletWriter {
 /// let (mut inlet, mut writer) = EventInlet::new(64);
 /// writer.push(Frame::new(10), Ump::default()).unwrap();
 ///
-/// let (declaration, _processor) = Node::<f32>::prepare(&mut inlet, &RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone::<f32>(&mut inlet, &RenderConfig::default())?;
 /// assert_eq!(declaration.event_outputs().len(), 1);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -138,7 +139,7 @@ impl EventInlet {
 impl<F: Float> Node<F> for EventInlet {
     fn prepare(
         &mut self,
-        _config: &RenderConfig,
+        _: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let (Some(consumer), Some(losses)) = (self.consumer.lend(), self.losses.reopen()) else {
             return Err(PrepareError::failed(InletError::AlreadyPrepared));

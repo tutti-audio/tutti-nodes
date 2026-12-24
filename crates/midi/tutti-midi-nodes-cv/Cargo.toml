@@ -41,6 +41,7 @@ tutti-buffers.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+tutti-graph-node = { workspace = true, features = ["testing"] }
 # The checks every node passes, and what a MIDI node's test adds (`midi`).
 tutti-nodes-contract = { path = "../../../testing/tutti-nodes-contract" }
 # `Timed`, an event at a frame.

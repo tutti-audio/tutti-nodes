@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use tutti_buffers::{ChannelMap, Float};
 use tutti_events::Timed;
 use tutti_graph_node::{
-    AudioInput, Declaration, EventInput, EventOutput, FixedRate, Io, Node, PrepareError, Processor,
-    RelativeRate, RenderConfig,
+    AudioInput, Declaration, EventInput, EventOutput, FixedRate, Io, Node, PrepareContext,
+    PrepareError, Processor, RelativeRate, RenderConfig,
 };
 use tutti_nodes_contract::midi::{EVENTS_ONLY, timed};
 use tutti_nodes_contract::{
@@ -81,7 +81,7 @@ struct EchoProcessor {
 impl<F: Float> Node<F> for Echo {
     fn prepare(
         &mut self,
-        _config: &RenderConfig,
+        _: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Declaration::new();
         let control =

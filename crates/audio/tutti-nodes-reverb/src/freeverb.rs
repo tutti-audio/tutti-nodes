@@ -5,7 +5,7 @@ use core::marker::PhantomData;
 use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_reverb::{Freeverb as Dsp, FreeverbControls as Aim};
-use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, DesignedValues, Ports, Setting};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
@@ -91,13 +91,14 @@ pub struct FreeverbControls {
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_reverb::Freeverb;
 /// use tutti_units::Mix;
 ///
 /// let (mut reverb, controls) = Freeverb::<f32>::new(ChannelMap::STEREO);
 /// controls.room.store(Mix::new(0.8).unwrap());
-/// let (declaration, _processor) = reverb.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut reverb, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 6);
 /// assert_eq!(declaration.audio_outputs().len(), 1);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
@@ -148,8 +149,9 @@ fn aim(values: [f64; 2]) -> Aim {
 impl<F: Float> Node<F> for Freeverb<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
+        let config = cx.config();
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
         let room = Control::declare(

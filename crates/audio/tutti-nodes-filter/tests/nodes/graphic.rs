@@ -5,7 +5,8 @@ use crate::common::{
     idle_reports_are_honest_at,
 };
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
-use tutti_graph_node::{Node, RenderConfig, RenderMode};
+use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::{RenderConfig, RenderMode};
 use tutti_nodes_contract::{Instance, Shape, Source};
 use tutti_nodes_filter::{GraphicBands, GraphicControls, GraphicEq};
 use tutti_units::{Db, SampleRate, Samples};
@@ -46,7 +47,7 @@ fn moving_every<F: Float>(map: ChannelMap, bands: GraphicBands, blocks: usize) -
 fn the_ports_are_the_signal_then_one_gain_input_for_each_band() {
     for bands in BANKS {
         let (mut node, _) = graphic_eq::<f32>(ChannelMap::STEREO, bands);
-        let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+        let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
         let inputs: Vec<_> = declaration.audio_inputs().iter().map(|(_, m)| *m).collect();
         assert_eq!(inputs.len(), 1 + bands.count());
         assert_eq!(inputs[0], ChannelMap::STEREO);

@@ -6,7 +6,8 @@ Inlet nodes for the tutti graph: audio and events that a producer outside the gr
 
 ```rust
 use tutti_buffers::{ChannelMap, Interleaved};
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::RenderConfig;
 use tutti_nodes_inlet::Inlet;
 use tutti_units::{SampleRate, Samples};
 
@@ -14,7 +15,7 @@ let (mut inlet, mut writer) =
     Inlet::<f32>::new(ChannelMap::STEREO, Samples::new(4096), SampleRate::HZ_48000);
 writer.push(Interleaved::new(&[0.1, -0.1, 0.2, -0.2], ChannelMap::STEREO.channels()).unwrap()).unwrap();
 
-let (declaration, _processor) = inlet.prepare(&RenderConfig::default())?;
+let (declaration, _processor) = prepare_alone(&mut inlet, &RenderConfig::default())?;
 assert_eq!(declaration.audio_outputs().len(), 1);
 # Ok::<(), tutti_graph_node::PrepareError>(())
 ```

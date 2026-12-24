@@ -3,7 +3,9 @@
 use crate::stage::{Cells, GRID, Reading, Stage, WET_MAX, WET_MIN, amplitude, read};
 use tutti_buffers::{ChannelCount, ChannelMap, Float, Planes, PlanesMut};
 use tutti_dsp_interpolation::{Offset, Ramp};
-use tutti_graph_node::{AudioInput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{
+    AudioInput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
+};
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_nodes_convolution::{
     FftFloat, ImpulseResponse, MatrixImpulseResponse, Response, ResponseError, ResponseHandle,
@@ -71,7 +73,8 @@ pub struct ConvolutionReverbControls {
 ///
 /// ```
 /// use tutti_buffers::{ChannelMap, Planes};
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_convolution::{ImpulseResponse, Partitioning, Swap};
 /// use tutti_nodes_reverb::ConvolutionReverb;
 /// use tutti_units::{Db, SampleRate, Seconds};
@@ -84,7 +87,7 @@ pub struct ConvolutionReverbControls {
 /// controls.pre_delay.store(Seconds::new(0.02));
 /// controls.dry.store(Db::new(0.0));
 /// controls.wet.store(Db::new(-9.0));
-/// let (declaration, _processor) = reverb.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut reverb, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 5);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
@@ -200,9 +203,10 @@ impl<F: Float + FftFloat, R: Response<Float = F>> ConvolutionReverb<F, R> {
 impl<F: Float + FftFloat, R: Response<Float = F>> Node<F> for ConvolutionReverb<F, R> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let runner = self.slot.prepare(config)?;
+        let config = cx.config();
+        let runner = self.slot.prepare(cx)?;
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.input);
         let stage = Stage::declare(&mut ports, &self.cells, self.input, self.output, config);
@@ -222,10 +226,6 @@ impl<F: Float + FftFloat, R: Response<Float = F>> Node<F> for ConvolutionReverb<
             idle: Idle::new(Tail::Unknown),
             signal,
         }))
-    }
-
-    fn collect(&self, cells: &mut tutti_graph_node::Cells<'_>) {
-        self.slot.collect(cells);
     }
 }
 

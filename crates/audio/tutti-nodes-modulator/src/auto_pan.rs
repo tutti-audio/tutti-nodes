@@ -9,7 +9,7 @@ use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_dsp_modulator as dsp;
 use tutti_dsp_oscillator::LfoWave;
 use tutti_graph_node::{
-    AudioInput, AudioOutput, Cells, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
+    AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
@@ -82,13 +82,14 @@ pub struct SyncedAutoPanControls {
 /// # Example
 ///
 /// ```
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_modulator::{AutoPan, LfoWave};
 /// use tutti_units::{Bipolar, Hz};
 ///
 /// let (mut pan, controls) = AutoPan::<f32>::new(LfoWave::Sine, Hz::new(1.0), Bipolar::MAX);
 /// controls.rate.store(Hz::new(0.25));
-/// let (declaration, _processor) = pan.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut pan, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 3);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -122,7 +123,8 @@ impl<F: Float> AutoPan<F> {
     /// `division` beats, at `depth`, and the cells that move them.
     ///
     /// ```
-    /// use tutti_graph_node::{Node, RenderConfig};
+    /// use tutti_graph_node::testing::prepare_alone;
+    /// use tutti_graph_node::RenderConfig;
     /// use tutti_nodes_modulator::tutti_timeline::Transport;
     /// use tutti_nodes_modulator::{AutoPan, LfoWave, Publisher};
     /// use tutti_tempo::TempoMap;
@@ -137,7 +139,7 @@ impl<F: Float> AutoPan<F> {
     /// let (mut pan, controls) =
     ///     AutoPan::<f32>::synced(LfoWave::Sine, &transport, BeatDuration::new(4.0), Bipolar::MAX);
     /// controls.division.store(BeatDuration::new(2.0));
-    /// let (declaration, _processor) = pan.prepare(&RenderConfig::default())?;
+    /// let (declaration, _processor) = prepare_alone(&mut pan, &RenderConfig::default())?;
     /// assert_eq!(declaration.audio_inputs().len(), 2);
     /// # Ok::<(), tutti_graph_node::PrepareError>(())
     /// ```
@@ -173,8 +175,9 @@ fn aim(values: [f64; 2]) -> dsp::AutoPanControls {
 impl<F: Float> Node<F> for AutoPan<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
+        let config = cx.config();
         let top = nyquist(config.sample_rate());
         let mut ports = Ports::new();
         let signal = ports.audio_input(ChannelMap::STEREO);
@@ -186,7 +189,7 @@ impl<F: Float> Node<F> for AutoPan<F> {
                 -top..=top,
             )),
             Rate::Beats(transport, division) => {
-                Source::Song(Song::new(transport, division.clone()))
+                Source::Song(Song::new(transport, division.clone(), cx))
             }
         };
         let depth = Control::declare(
@@ -215,12 +218,6 @@ impl<F: Float> Node<F> for AutoPan<F> {
             out,
         };
         Ok(ports.finish(processor))
-    }
-
-    fn collect(&self, cells: &mut Cells<'_>) {
-        if let Rate::Beats(transport, _) = &self.rate {
-            cells.add(transport);
-        }
     }
 }
 

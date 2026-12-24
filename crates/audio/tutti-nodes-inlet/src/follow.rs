@@ -9,7 +9,9 @@ use rubato::{
     SincInterpolationType, WindowFunction,
 };
 use tutti_buffers::{ChannelMap, Float, PlanesBuf};
-use tutti_graph_node::{AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{
+    AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
+};
 use tutti_rt_metrics::{Counter, CounterWriter, Gauge, GaugeWriter, counter, gauge};
 use tutti_units::{Losses, SampleRate, Samples};
 
@@ -133,7 +135,8 @@ impl FollowReadings {
 ///
 /// ```
 /// use tutti_buffers::{ChannelMap, Interleaved};
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_inlet::{ClockRatio, FollowingInlet};
 /// use tutti_units::{SampleRate, Samples};
 ///
@@ -147,7 +150,7 @@ impl FollowReadings {
 /// assert_eq!(readings.ratio(), ClockRatio::UNITY);
 /// assert_eq!(readings.lead(), Samples::new(512 + 31));
 ///
-/// let (declaration, _processor) = inlet.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut inlet, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_outputs().len(), 1);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -219,8 +222,9 @@ fn sinc() -> SincInterpolationParameters {
 impl<F: Resamplable> Node<F> for FollowingInlet<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
+        let config = cx.config();
         if config.sample_rate() != self.rate {
             return Err(PrepareError::failed(InletError::RateMismatch {
                 inlet: self.rate,

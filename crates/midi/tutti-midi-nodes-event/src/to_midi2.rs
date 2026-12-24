@@ -2,8 +2,8 @@
 
 use tutti_buffers::Float;
 use tutti_graph_node::{
-    Declaration, EventInput, EventOutput, EventWriter, FixedRate, Io, Node, PrepareError,
-    Processor, RelativeRate, RenderConfig,
+    Declaration, EventInput, EventOutput, EventWriter, FixedRate, Io, Node, PrepareContext,
+    PrepareError, Processor, RelativeRate,
 };
 use tutti_rt_metrics::SharedCounter;
 use tutti_ump::midi1::channel_voice;
@@ -67,7 +67,7 @@ impl ToMidi2 {
 impl<F: Float> Node<F> for ToMidi2 {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Declaration::new();
         let input = ports.event_input();
@@ -75,7 +75,7 @@ impl<F: Float> Node<F> for ToMidi2 {
             FixedRate::new(CHANNELS).ok_or_else(|| PrepareError::failed("no rate for 256"))?;
         let output = ports.event_output(RelativeRate::new(kept).with_term(input, 1));
         // The cast saturates, and takes a NaN to 0.
-        let timeout = (self.timeout.get() * config.sample_rate().get()).round() as u64;
+        let timeout = (self.timeout.get() * cx.config().sample_rate().get()).round() as u64;
         let processor = ToMidi2Processor {
             input,
             output,

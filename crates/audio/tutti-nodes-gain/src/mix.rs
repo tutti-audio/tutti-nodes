@@ -6,7 +6,7 @@ use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_interpolation::Ramp;
 use tutti_graph_node::{
-    AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
+    AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_nodes_idle::Idle;
@@ -68,13 +68,14 @@ impl MixControls {
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_gain::Mix;
 /// use tutti_units::Gain;
 ///
 /// let (mut mix, controls) = Mix::<f32>::new(ChannelMap::STEREO, &[Gain::UNITY, Gain::new(0.5)]);
 /// controls.weights[1].store(Gain::new(0.25));
-/// let (declaration, _processor) = mix.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut mix, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 4);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -105,7 +106,7 @@ impl<F: Float> Mix<F> {
 impl<F: Float> Node<F> for Mix<F> {
     fn prepare(
         &mut self,
-        _config: &RenderConfig,
+        _: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Ports::new();
         let signals: Vec<AudioInput> = self

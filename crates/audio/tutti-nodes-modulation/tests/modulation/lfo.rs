@@ -2,7 +2,8 @@
 
 use std::f64::consts::TAU;
 use tutti_buffers::{Float, MaxBlock};
-use tutti_graph_node::{Node, RenderConfig, RenderMode};
+use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::{RenderConfig, RenderMode};
 use tutti_nodes_contract::{
     Instance, Shape, Source, Step, assert_near, assert_same_after, assert_same_bits,
     f32_agrees_with_f64, first_call_equals_silence_before, non_finite_input_does_not_latch,
@@ -185,7 +186,7 @@ fn moving_free() -> Instance<f64> {
 #[test]
 fn the_ports_are_the_rate_input_then_the_output() {
     let (mut node, _) = lfo::<f32>(LfoWave::Sine, 1.0);
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     assert_eq!(declaration.audio_inputs().len(), 1);
     assert_eq!(declaration.audio_outputs().len(), 1);
     assert_eq!(declaration.latency(), tutti_units::Latency::ZERO);

@@ -6,7 +6,8 @@ use crate::support::{
     script,
 };
 use tutti_buffers::{ChannelMap, Float};
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::RenderConfig;
+use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_contract::{Instance, Shape, Source, f32_agrees_with_f64, idle_is_honest};
 use tutti_nodes_spatial::{Width, WidthControls};
 use tutti_units::StereoWidth;
@@ -61,7 +62,7 @@ fn the_two_widths_play_the_same_stream() {
 #[test]
 fn the_ports_are_the_pair_then_the_width_input_then_the_pair() {
     let (mut node, _) = width::<f32>(1.0);
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     let inputs: Vec<_> = declaration
         .audio_inputs()
         .iter()

@@ -11,7 +11,8 @@ use crate::common::{
 };
 use core::num::NonZeroUsize;
 use tutti_buffers::{ChannelMap, Float};
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::RenderConfig;
+use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_contract::{Instance, Shape, Source, Step};
 use tutti_nodes_filter::{Comb, CombControls, CombForm};
 use tutti_units::{Bipolar, Normalized};
@@ -77,7 +78,7 @@ fn impulse_response(node: Comb<f64>, form: CombForm, frames: usize) -> Vec<f64> 
 fn the_ports_are_the_signal_the_gain_input_and_for_a_feedback_comb_the_damping_input() {
     for form in FORMS {
         let (mut node, controls) = comb::<f32>(ChannelMap::STEREO, form, DELAY, 0.5);
-        let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+        let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
         let inputs: Vec<_> = declaration.audio_inputs().iter().map(|(_, m)| *m).collect();
         let mut want = vec![ChannelMap::STEREO, ChannelMap::MONO];
         if form == CombForm::Feedback {

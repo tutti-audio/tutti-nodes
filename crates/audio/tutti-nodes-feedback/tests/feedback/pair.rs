@@ -4,8 +4,9 @@
 use crate::support::{Order, Rigs, Wide, bits, config, input_sample, output_frame};
 use std::sync::Barrier;
 use tutti_buffers::ChannelMap;
+use tutti_graph_node::PrepareError;
 use tutti_graph_node::testing::NodeRig;
-use tutti_graph_node::{Node, PrepareError};
+use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_feedback::{DelayShorterThanBlock, PreviousProcessorAlive, feedback};
 use tutti_units::{Losses, Samples};
 
@@ -126,22 +127,28 @@ fn a_delay_shorter_than_the_largest_block_is_refused_by_name_by_each_half() {
         delay: 63,
         max_block: 64,
     };
-    assert_eq!(refusal(send.prepare(&config(64)).err().unwrap()), want);
-    assert_eq!(refusal(back.prepare(&config(64)).err().unwrap()), want);
+    assert_eq!(
+        refusal(prepare_alone(&mut send, &config(64)).err().unwrap()),
+        want
+    );
+    assert_eq!(
+        refusal(prepare_alone(&mut back, &config(64)).err().unwrap()),
+        want
+    );
 }
 
 #[test]
 fn a_delay_of_exactly_the_largest_block_is_accepted() {
     let (mut send, mut back) = feedback::<f32>(ChannelMap::MONO, Samples::new(64));
-    assert!(send.prepare(&config(64)).is_ok());
-    assert!(back.prepare(&config(64)).is_ok());
+    assert!(prepare_alone(&mut send, &config(64)).is_ok());
+    assert!(prepare_alone(&mut back, &config(64)).is_ok());
 }
 
 #[test]
 fn a_delay_of_no_frames_is_refused() {
     let (mut send, _back) = feedback::<f32>(ChannelMap::MONO, Samples::ZERO);
     assert_eq!(
-        refusal(send.prepare(&config(1)).err().unwrap()),
+        refusal(prepare_alone(&mut send, &config(1)).err().unwrap()),
         DelayShorterThanBlock {
             delay: 0,
             max_block: 1
@@ -152,11 +159,11 @@ fn a_delay_of_no_frames_is_refused() {
 #[test]
 fn the_send_has_one_input_and_no_output_and_the_return_one_output_and_no_input() {
     let (mut send, mut back) = feedback::<f32>(ChannelMap::STEREO, Samples::new(64));
-    let (ports, _) = send.prepare(&config(64)).unwrap();
+    let (ports, _) = prepare_alone(&mut send, &config(64)).unwrap();
     let inputs: Vec<_> = ports.audio_inputs().iter().map(|(_, map)| *map).collect();
     assert_eq!(inputs, [ChannelMap::STEREO]);
     assert!(ports.audio_outputs().is_empty());
-    let (ports, _) = back.prepare(&config(64)).unwrap();
+    let (ports, _) = prepare_alone(&mut back, &config(64)).unwrap();
     let outputs: Vec<_> = ports.audio_outputs().iter().map(|(_, map)| *map).collect();
     assert_eq!(outputs, [ChannelMap::STEREO]);
     assert!(ports.audio_inputs().is_empty());
@@ -165,8 +172,8 @@ fn the_send_has_one_input_and_no_output_and_the_return_one_output_and_no_input()
 #[test]
 fn the_delay_is_not_latency() {
     let (mut send, mut back) = feedback::<f32>(ChannelMap::MONO, Samples::new(64));
-    let (send_ports, _) = send.prepare(&config(64)).unwrap();
-    let (back_ports, _) = back.prepare(&config(64)).unwrap();
+    let (send_ports, _) = prepare_alone(&mut send, &config(64)).unwrap();
+    let (back_ports, _) = prepare_alone(&mut back, &config(64)).unwrap();
     assert_eq!(send_ports.latency().get(), Samples::ZERO);
     assert_eq!(back_ports.latency().get(), Samples::ZERO);
 }
@@ -335,12 +342,12 @@ fn a_pair_prepared_again_after_both_processors_are_dropped_holds_the_delay_bit_f
 fn a_second_prepare_with_the_first_processor_alive_is_refused_by_name() {
     let (mut send, mut back) = feedback::<f32>(ChannelMap::MONO, Samples::new(64));
     let first = (
-        send.prepare(&config(64)).unwrap(),
-        back.prepare(&config(64)).unwrap(),
+        prepare_alone(&mut send, &config(64)).unwrap(),
+        prepare_alone(&mut back, &config(64)).unwrap(),
     );
     for refused in [
-        send.prepare(&config(64)).err(),
-        back.prepare(&config(64)).err(),
+        prepare_alone(&mut send, &config(64)).err(),
+        prepare_alone(&mut back, &config(64)).err(),
     ] {
         match refused.expect("refused") {
             PrepareError::Failed(cause) => {
@@ -350,16 +357,16 @@ fn a_second_prepare_with_the_first_processor_alive_is_refused_by_name() {
         }
     }
     drop(first);
-    assert!(send.prepare(&config(64)).is_ok());
-    assert!(back.prepare(&config(64)).is_ok());
+    assert!(prepare_alone(&mut send, &config(64)).is_ok());
+    assert!(prepare_alone(&mut back, &config(64)).is_ok());
 }
 
 #[test]
 fn a_restart_with_a_largest_block_over_the_delay_is_refused_by_name() {
     let (mut send, _back) = feedback::<f32>(ChannelMap::MONO, Samples::new(64));
-    drop(send.prepare(&config(64)).unwrap());
+    drop(prepare_alone(&mut send, &config(64)).unwrap());
     assert_eq!(
-        refusal(send.prepare(&config(65)).err().unwrap()),
+        refusal(prepare_alone(&mut send, &config(65)).err().unwrap()),
         DelayShorterThanBlock {
             delay: 64,
             max_block: 65

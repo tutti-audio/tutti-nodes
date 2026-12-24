@@ -5,7 +5,8 @@ use crate::support::{
     RATE, assert_near, assert_same_after, assert_same_bits, played, played_unwired, script, seconds,
 };
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
-use tutti_graph_node::{Node, RenderConfig, RenderMode};
+use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::{RenderConfig, RenderMode};
 use tutti_nodes_contract::{
     Instance, Shape, Source, Step, f32_agrees_with_f64, first_call_equals_silence_before,
     idle_is_honest, non_finite_input_does_not_latch, output_does_not_depend_on_the_cut,
@@ -294,7 +295,7 @@ fn the_ports_are_the_signal_then_the_three_control_inputs_then_the_output() {
         Cents::new(50.0),
         Hz::new(5.0),
     );
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     let maps: Vec<_> = declaration
         .audio_inputs()
         .iter()

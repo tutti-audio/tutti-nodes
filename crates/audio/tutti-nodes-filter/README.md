@@ -24,7 +24,8 @@ The ports of a node are, in this order, the signal input, the control inputs in 
 
 ```rust
 use tutti_buffers::ChannelMap;
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::RenderConfig;
 use tutti_nodes_filter::{Response, Svf};
 use tutti_units::{Hz, Q};
 
@@ -37,7 +38,7 @@ let (mut filter, controls) = Svf::<f32>::new(
 // An app moves the cutoff through the cell, from any thread.
 controls.cutoff.store(Hz::new(2_000.0));
 
-let (declaration, _processor) = filter.prepare(&RenderConfig::default())?;
+let (declaration, _processor) = prepare_alone(&mut filter, &RenderConfig::default())?;
 assert_eq!(declaration.audio_inputs().len(), 3);
 assert_eq!(declaration.audio_outputs().len(), 1);
 # Ok::<(), tutti_graph_node::PrepareError>(())

@@ -7,7 +7,9 @@ use tutti_dsp_dynamics::{
     ChannelWeightError, ChannelWeights, LoudnessMeter as Dsp, TruePeakMeter as TruePeakDsp,
     channel_weights,
 };
-use tutti_graph_node::{AudioInput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{
+    AudioInput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
+};
 use tutti_rt_slot::SlotReceiver;
 use tutti_units::{Db, Frame, Seconds};
 
@@ -91,11 +93,12 @@ impl LoudnessReadings {
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_meter::LoudnessMeter;
 ///
 /// let (mut meter, _controls, readings) = LoudnessMeter::<f32>::new(ChannelMap::STEREO)?;
-/// let (declaration, _processor) = meter.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut meter, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 1);
 /// assert_eq!(readings.momentary.get().value(), None);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
@@ -155,11 +158,11 @@ impl<F: Float> LoudnessMeter<F> {
 impl<F: Float> Node<F> for LoudnessMeter<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Declaration::new();
         let signal = ports.audio_input(self.map);
-        let rate = config.sample_rate();
+        let rate = cx.config().sample_rate();
         let meter = Dsp::new(rate, &self.weights).map_err(PrepareError::failed)?;
         let processor = LoudnessProcessor {
             signal,

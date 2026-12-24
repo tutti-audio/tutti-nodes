@@ -8,7 +8,7 @@ use core::marker::PhantomData;
 use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_spatial::{SpeakerLayout, SpreadAngle, VbapGains};
-use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
 use tutti_units::{Azimuth, Direction, Elevation, Samples};
@@ -82,7 +82,8 @@ pub struct VbapControls {
 /// ```
 /// use tutti_buffers::ChannelMap;
 /// use tutti_dsp_spatial::{SpeakerLayout, SpreadAngle, VbapGains};
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_spatial::Vbap;
 /// use tutti_units::{Azimuth, Direction, Elevation};
 ///
@@ -90,7 +91,7 @@ pub struct VbapControls {
 /// let layout = SpeakerLayout::new(&[at(30.0), at(-30.0)])?;
 /// let (mut vbap, controls) = Vbap::<f32>::new(layout, ChannelMap::STEREO, at(10.0))?;
 /// controls.azimuth.store(Azimuth::new(-10.0));
-/// let (declaration, _processor) = vbap.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut vbap, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 4);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
@@ -142,7 +143,7 @@ impl<F: Float> Vbap<F> {
 impl<F: Float> Node<F> for Vbap<F> {
     fn prepare(
         &mut self,
-        _config: &RenderConfig,
+        _: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Ports::new();
         let signal = ports.audio_input(ChannelMap::MONO);

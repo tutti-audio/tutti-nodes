@@ -5,7 +5,9 @@ use std::sync::Arc;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_synthesis as dsp;
-use tutti_graph_node::{AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{
+    AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
+};
 use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
 use tutti_units::{Amplitude, Hz, Normalized, SampleRate};
@@ -70,7 +72,8 @@ pub struct WavetableControls {
 ///
 /// ```
 /// use std::sync::Arc;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_oscillator::{Wavetable, WavetableOscillator};
 /// use tutti_units::{Amplitude, Hz, Normalized};
 ///
@@ -84,7 +87,7 @@ pub struct WavetableControls {
 ///     Amplitude::new(0.5).unwrap(),
 ///     Normalized::MIN,
 /// );
-/// let (declaration, _processor) = oscillator.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut oscillator, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 3);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -124,7 +127,7 @@ impl<F: Float> WavetableOscillator<F> {
 impl<F: Float> Node<F> for WavetableOscillator<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Ports::new();
         let frequency = Control::declare(
@@ -144,7 +147,7 @@ impl<F: Float> Node<F> for WavetableOscillator<F> {
         let processor = WavetableProcessor {
             oscillator: dsp::WavetableOscillator::new(Arc::clone(&self.table)),
             table: Arc::clone(&self.table),
-            rate: config.sample_rate(),
+            rate: cx.config().sample_rate(),
             frequency,
             amplitude,
             position,

@@ -23,7 +23,8 @@ the table's controls and then the one mono output. A choice that is not a contro
 system and its start) is made when the node is built.
 
 ```rust
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::RenderConfig;
 use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
 use tutti_units::{Amplitude, Hz};
 
@@ -35,7 +36,7 @@ let (mut osc, controls) = Oscillator::<f32>::new(
 // An app moves the frequency through the cell, from any thread.
 controls.frequency.store(Hz::new(880.0));
 
-let (declaration, _processor) = osc.prepare(&RenderConfig::default())?;
+let (declaration, _processor) = prepare_alone(&mut osc, &RenderConfig::default())?;
 assert_eq!(declaration.audio_inputs().len(), 2);
 assert_eq!(declaration.audio_outputs().len(), 1);
 # Ok::<(), tutti_graph_node::PrepareError>(())

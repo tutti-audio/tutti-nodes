@@ -5,7 +5,8 @@ use crate::drive::{assert_rests_into_a_new_stream, drive, drive_writing, energy,
 use tutti_buffers::{ChannelCount, ChannelMap, Float, Planes, PlanesMut};
 use tutti_dsp_spectral_mask as dsp;
 use tutti_dsp_stft::{ColaGeometry, StftGeometry};
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::RenderConfig;
+use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_contract::{
     CellWrite, Instance, Shape, SkipWrite, Source, assert_same_bits, every_cell_wakes,
     f32_agrees_with_f64, first_call_equals_silence_before, idle_is_honest,
@@ -264,7 +265,7 @@ fn a_window_and_hop_that_do_not_overlap_add_are_refused() {
 #[test]
 fn the_declared_latency_is_the_window() {
     let (mut node, _) = subtraction::<f64>(ChannelMap::STEREO, 1_024, 0.0);
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     assert_eq!(
         declaration.latency(),
         Latency::new(Samples::new(1_024)).unwrap()

@@ -4,7 +4,8 @@
 use crate::support::{BLOCK, channel, correlation, first_nonzero, played};
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
 use tutti_dsp_reverb::{VelvetDensity, VelvetLength};
-use tutti_graph_node::{Node, RenderConfig, RenderMode};
+use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::{RenderConfig, RenderMode};
 use tutti_nodes_contract::{
     Instance, Shape, Source, Step, f32_agrees_with_f64, idle_is_honest,
     non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
@@ -40,7 +41,7 @@ fn responses(map: ChannelMap, seed: u64, frames: usize) -> Vec<Vec<f64>> {
 #[test]
 fn the_ports_are_the_signal_then_the_output_of_the_same_map() {
     let mut node = decorrelator::<f32>(ChannelMap::STEREO, 1);
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     let inputs: Vec<_> = declaration
         .audio_inputs()
         .iter()
@@ -102,7 +103,7 @@ fn a_density_above_the_rate_is_refused_when_the_node_is_prepared() {
         MaxBlock::new(Samples::new(64)).unwrap(),
         RenderMode::Realtime,
     );
-    assert!(node.prepare(&config).is_err());
+    assert!(prepare_alone(&mut node, &config).is_err());
 }
 
 fn every_check<F: Float>(map: ChannelMap) {

@@ -5,7 +5,8 @@ use crate::support::{
     assert_near, checks_at_every_block, every_check, idle_script, played, rendered, script,
 };
 use tutti_buffers::{ChannelMap, Float};
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::RenderConfig;
+use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_contract::{Instance, Shape, Source, f32_agrees_with_f64, idle_is_honest};
 use tutti_nodes_spatial::{Conversion, MidSide};
 
@@ -54,7 +55,7 @@ fn the_two_widths_play_the_same_stream() {
 #[test]
 fn the_ports_are_the_stereo_pair_then_the_stereo_pair() {
     let mut node = MidSide::<f32>::new(Conversion::Encode);
-    let (declaration, _) = node.prepare(&RenderConfig::default()).unwrap();
+    let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     let inputs: Vec<_> = declaration
         .audio_inputs()
         .iter()

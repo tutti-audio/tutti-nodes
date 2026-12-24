@@ -9,7 +9,7 @@ use tutti_buffers::{Block, BlockMismatch, ChannelCount, ChannelMap, Float};
 use tutti_dsp_delay_line::Comb as Dsp;
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_section::OnePole;
-use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
+use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
 use tutti_units::{Bipolar, Latency, Normalized, SampleRate, Samples, Tail};
@@ -79,7 +79,8 @@ pub struct CombControls {
 /// ```
 /// use core::num::NonZeroUsize;
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::{Node, RenderConfig};
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_filter::{Comb, CombForm};
 /// use tutti_units::Bipolar;
 ///
@@ -90,7 +91,7 @@ pub struct CombControls {
 ///     Bipolar::new(0.5).unwrap(),
 /// );
 /// controls.gain.store(Bipolar::new(0.25).unwrap());
-/// let (declaration, _processor) = comb.prepare(&RenderConfig::default())?;
+/// let (declaration, _processor) = prepare_alone(&mut comb, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 3);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
@@ -131,9 +132,9 @@ impl<F: Float> Comb<F> {
 impl<F: Float> Node<F> for Comb<F> {
     fn prepare(
         &mut self,
-        config: &RenderConfig,
+        cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let rate = config.sample_rate();
+        let rate = cx.config().sample_rate();
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
         let gain = Control::declare(

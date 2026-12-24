@@ -3,7 +3,8 @@
 
 use crate::support::{Played, frames};
 use tutti_buffers::ChannelMap;
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::RenderConfig;
+use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_meter::{Level, LevelMeter, StereoMeter};
 use tutti_units::Seconds;
 
@@ -51,8 +52,10 @@ fn a_frame_past_48_bits_is_stamped_whole() {
 #[test]
 fn a_meter_prepared_again_writes_the_readings_it_wrote_before() {
     let (mut node, _, readings) = LevelMeter::<f64>::new(ChannelMap::MONO, Level::Peak);
-    let (_, first) = node.prepare(&RenderConfig::default()).unwrap();
-    let refused = node.prepare(&RenderConfig::default()).err().unwrap();
+    let (_, first) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
+    let refused = prepare_alone(&mut node, &RenderConfig::default())
+        .err()
+        .unwrap();
     assert!(
         refused.to_string().contains("one processor at a time"),
         "{refused}"
