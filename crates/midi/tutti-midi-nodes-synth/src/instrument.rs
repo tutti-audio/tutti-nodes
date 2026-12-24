@@ -14,14 +14,18 @@ use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
 use tutti_ump::midi1::MidiChannel;
 use tutti_ump::{Group, Ump};
-use tutti_units::{Amplitude, Samples, Seconds};
+use tutti_units::{Amplitude, Samples, Seconds, Semitones};
 use tutti_voice_allocation::{FrameClock, Input, InputReader, Patch, VoiceConfig, VoiceTable};
 
+use crate::fade::{Fade, Played};
 use crate::voice::InstrumentVoice;
 
 /// How long a channel's gain takes to reach the level a Volume, Expression, Pan or Master
 /// Volume message gives, for a channel that has a voice sounding.
 pub const GAIN_RAMP: Seconds = Seconds::new(0.005);
+
+/// The frames over which the note a stolen voice played fades out: 5.3 ms at 48 kHz.
+pub const STEAL_FADE: Samples = Samples::new(256);
 
 /// The largest level [`InstrumentControls::level`] plays, a linear gain of one million (120 dB):
 /// a larger one reads as this, so the output of an `f32` graph stays finite.
@@ -62,6 +66,16 @@ pub struct InstrumentControls {
 /// turns every voice off, at the first frame past that time) and System Reset. A reply (a Bulk
 /// Tuning Dump) is dropped: the node has no event output.
 ///
+/// # Stealing
+///
+/// A new note that takes a sounding voice starts at its event's frame, and the note it takes
+/// fades out beside it in a straight line to silence over [`STEAL_FADE`] frames, at the gains its
+/// channel had then, so the output does not step. General MIDI 2 asks for 32 voices and says
+/// nothing of which gives way or how (section 2.2); a note heard at its own frame is what every
+/// other path of this node does, so the old note is faded rather than the new one delayed. The
+/// fading note follows no later message but System Reset, which silences it too. A voice taken
+/// before it gave a frame has nothing to fade.
+///
 /// # Level
 ///
 /// Each voice is mono and placed by its channel: Volume (CC 7), Expression (CC 11) and Master
@@ -73,7 +87,8 @@ pub struct InstrumentControls {
 ///
 /// # Idle
 ///
-/// The node reports idle in a block no voice sounded in and that it ends with no voice, so from
+/// The node reports idle in a block no voice or fading note sounded in and that it ends with
+/// neither, so from
 /// then on it gives zeros until an event arrives, and the renderer calls it again for that event. A
 /// write to the level cell wakes nothing: with no voice there is nothing it moves.
 ///
@@ -167,7 +182,7 @@ impl<F: Float, V: InstrumentVoice, P: Patch + Clone + Send + 'static> Node<F> fo
         let block = config.max_block().get();
         let mut voice = self.voice.clone();
         voice.prepare(rate);
-        let table = VoiceTable::new(self.rules, || voice.clone());
+        let table = VoiceTable::new(self.rules, || Played::new(voice.clone()));
         // `as` saturates, and a rate is positive.
         let steps = Samples::new((GAIN_RAMP.get() * rate.get()).round() as usize);
         let processor = InstrumentProcessor {
@@ -180,7 +195,8 @@ impl<F: Float, V: InstrumentVoice, P: Patch + Clone + Send + 'static> Node<F> fo
             table,
             patch: self.patch.clone(),
             gains: [[Ramp::new(0.0).with_steps(steps); 2]; CHANNELS],
-            mono: vec![F::ZERO; block],
+            mono: vec![F::ZERO; block.max(STEAL_FADE.get())],
+            fade: Fade::new(STEAL_FADE),
             mix: [vec![F::ZERO; block], vec![F::ZERO; block]],
             float: PhantomData,
         };
@@ -195,12 +211,14 @@ struct InstrumentProcessor<F, V: InstrumentVoice, P> {
     input: InputReader,
     clock: FrameClock,
     channel: Option<MidiChannel>,
-    table: VoiceTable<V>,
+    table: VoiceTable<Played<V>>,
     patch: P,
     /// Each channel's left and right gain.
     gains: [[Ramp<f64>; 2]; CHANNELS],
-    /// One voice's block.
+    /// One voice's block, or the frames of one note fading out.
     mono: Vec<F>,
+    /// The notes stolen voices played, still fading out.
+    fade: Fade<F, 2>,
     /// The voices summed, left and right, before the level.
     mix: [Vec<F>; 2],
     float: PhantomData<fn() -> F>,
@@ -211,7 +229,7 @@ impl<F: Float, V: InstrumentVoice, P: Patch> InstrumentProcessor<F, V, P> {
     fn sounding(&self) -> u16 {
         self.table
             .iter()
-            .fold(0, |bits, voice| bits | 1 << voice.channel().get())
+            .fold(0, |bits, played| bits | 1 << played.voice.channel().get())
     }
 
     /// Aims each channel's gains at what it has been told. A channel of `ramping` moves there in
@@ -254,6 +272,7 @@ impl<F: Float, V: InstrumentVoice, P: Patch> InstrumentProcessor<F, V, P> {
             }
             Input::SystemReset => {
                 self.table.reset();
+                self.fade.clear();
                 return;
             }
             Input::Midi1(channel, message) if reads(channel) => {
@@ -266,7 +285,32 @@ impl<F: Float, V: InstrumentVoice, P: Patch> InstrumentProcessor<F, V, P> {
             Input::Midi2(channel, message) if reads(channel) => (channel, message),
             _ => return,
         };
-        self.table.receive(channel, message, &self.patch, &());
+        // What each channel's voices are sounding at, which the message may move.
+        let allocator = self.table.allocator();
+        let bends: [Semitones; CHANNELS] = core::array::from_fn(|index| {
+            MidiChannel::new(index as u8)
+                .map_or(Semitones::new(0.0), |of| allocator.channel_pitch(of))
+        });
+        let Self {
+            table,
+            patch,
+            gains,
+            mono,
+            fade,
+            ..
+        } = self;
+        table.receive_stealing(channel, message, patch, &(), |played| {
+            if !played.heard {
+                return;
+            }
+            let channel = played.voice.channel();
+            let mono = &mut mono[..STEAL_FADE.get()];
+            played.voice.render(bends[channel.index()], mono);
+            // A copy reads the gains from this frame on; the channel's own move as before.
+            let [mut left, mut right] = gains[channel.index()];
+            let (left, right) = (left.block(STEAL_FADE), right.block(STEAL_FADE));
+            fade.add(mono, |frame| [left.value_at(frame), right.value_at(frame)]);
+        });
     }
 
     /// Renders the frames `range` of the block that starts at output frame `first` into the mix,
@@ -298,13 +342,16 @@ impl<F: Float, V: InstrumentVoice, P: Patch> InstrumentProcessor<F, V, P> {
             gains,
             mono,
             mix: [left, right],
+            fade,
             ..
         } = self;
         let (left, right) = (&mut left[span.clone()], &mut right[span]);
         left.fill(F::ZERO);
         right.fill(F::ZERO);
         let mono = &mut mono[..frames];
-        table.retain(|voice, allocator| {
+        table.retain(|played, allocator| {
+            played.heard |= frames > 0;
+            let voice = &mut played.voice;
             let channel = voice.channel();
             voice.render(allocator.channel_pitch(channel), mono);
             // A copy reads the gains of the span; the channel's own move on once, below.
@@ -319,6 +366,7 @@ impl<F: Float, V: InstrumentVoice, P: Patch> InstrumentProcessor<F, V, P> {
             }
             !voice.is_at_rest()
         });
+        fade.mix_into([left, right]);
         for ramp in gains.iter_mut().flatten() {
             ramp.advance(Samples::new(frames));
         }
@@ -364,7 +412,7 @@ impl<F: Float, V: InstrumentVoice, P: Patch + Send> Processor<F> for InstrumentP
         }
         if silent {
             io.silence_audio_output(self.out);
-            if self.table.is_empty() {
+            if self.table.is_empty() && self.fade.is_empty() {
                 io.report_idle();
             }
         }

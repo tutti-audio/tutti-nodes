@@ -215,3 +215,25 @@ fn zones_and_a_timeout_reach_the_voices() {
     assert!(table.iter().all(|v| v.released));
     assert_eq!(keys(&table), [64]);
 }
+
+/// The table tells of a voice a new note takes, while it still plays the old note, and of no
+/// other.
+#[test]
+fn a_stolen_voice_is_told_before_it_starts_again() {
+    let mut table = table(2, Steal::By(Order::Oldest));
+    let mut told = Vec::new();
+    let mut send = |table: &mut VoiceTable<Probe>, message| {
+        let channel = MidiChannel::new(0).unwrap();
+        table.receive_stealing(channel, message, &One, &(), |voice| {
+            told.push((voice.key, voice.starts));
+        });
+    };
+    send(&mut table, note_on(60));
+    send(&mut table, note_on(64));
+    send(&mut table, note_off(64));
+    send(&mut table, note_on(67));
+    table.retain(|_, _| false);
+    send(&mut table, note_on(69));
+    // The released voice of 64 gave way to 67; 69 found a free slot.
+    assert_eq!(told, [(64, 1)]);
+}

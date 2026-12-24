@@ -281,6 +281,14 @@ shall give what a new one gives.
 
 *Test*: `a_melodic_patch_plays_no_note_of_a_rhythm_channel`.
 
+<a id="m59"></a>**M59.** A note that takes a sounding voice shall start at its event's frame, and the note it takes shall fall to
+silence beside it in a straight line over `STEAL_FADE` frames, summed with any other fade, until a System Reset.
+
+*Test* (`tutti-midi-nodes-synth`): `a_stolen_note_fades_out_beside_the_note_that_took_its_voice`;
+`a_voice_taken_again_within_a_fade_keeps_both_fades`; `a_voice_taken_before_it_gave_a_frame_leaves_no_fade`;
+`system_reset_silences_a_fading_note`; `a_stolen_synth_note_does_not_step`; (`tutti-voice-allocation`):
+`a_stolen_voice_is_told_before_it_starts_again`.
+
 ## 2.7 Effects that play in time
 
 `Arpeggiator`, `NoteRepeat` and `MidiDelay` are `tutti-midi-effects`, with a node each in `tutti-midi-nodes-event`. M1, M18

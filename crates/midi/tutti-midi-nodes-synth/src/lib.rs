@@ -1,10 +1,11 @@
 #![doc = include_str!("../README.md")]
 #![forbid(unsafe_code)]
 
+mod fade;
 mod instrument;
 mod synth;
 mod voice;
 
-pub use instrument::{GAIN_RAMP, Instrument, InstrumentControls, MAX_LEVEL};
+pub use instrument::{GAIN_RAMP, Instrument, InstrumentControls, MAX_LEVEL, STEAL_FADE};
 pub use synth::{DAMP_TIME, MelodicPatch, SynthControls, SynthVoice};
 pub use voice::InstrumentVoice;

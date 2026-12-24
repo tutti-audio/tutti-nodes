@@ -47,7 +47,14 @@ fn played_synth<F: Float>() -> Instance<F> {
     Instance::new(node).with_events(0, phrase())
 }
 
+/// The same phrase on one voice, so that every second note steals it.
+fn played_stealing<F: Float>() -> Instance<F> {
+    let node = Instrument::new(rules(1), MelodicPatch, SynthVoice::new().0).0;
+    Instance::new(node).with_events(0, phrase())
+}
+
 fn every_width<F: Float>() {
+    checks(played_stealing::<F>);
     checks(played::<F>);
     checks(played_synth::<F>);
 }

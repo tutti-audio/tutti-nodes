@@ -185,11 +185,26 @@ impl<V: NoteVoice, L: Layout> VoiceTable<V, L> {
         patch: &P,
         context: &V::Context,
     ) {
+        self.receive_stealing(channel, message, patch, context, |_| {});
+    }
+
+    /// [`receive`](Self::receive), telling `stolen` of each sounding voice a new note takes,
+    /// before that voice's [`start`](NoteVoice::start): the last moment the note it played can
+    /// still be rendered, to fade it out. A voice that ended, or one taken off by another
+    /// command, is not told.
+    pub fn receive_stealing<P: Patch + ?Sized>(
+        &mut self,
+        channel: MidiChannel,
+        message: ChannelVoice,
+        patch: &P,
+        context: &V::Context,
+        stolen: impl FnMut(&mut V),
+    ) {
         let active = &self.active;
         let commands = self
             .allocator
             .receive(channel, message, patch, |id| level(active, id));
-        execute(&mut self.active, &mut self.free, commands, context);
+        execute_stealing(&mut self.active, &mut self.free, commands, context, stolen);
     }
 
     /// Reads a MIDI 1.0 Channel Voice message as the MIDI 2.0 one [`receive`](Self::receive)
@@ -321,6 +336,17 @@ fn execute<V: NoteVoice>(
     commands: &[VoiceCommand],
     context: &V::Context,
 ) {
+    execute_stealing(active, free, commands, context, |_| {});
+}
+
+/// [`execute`], telling `stolen` of each voice a start takes from another note.
+fn execute_stealing<V: NoteVoice>(
+    active: &mut Vec<Slot<V>>,
+    free: &mut Vec<V>,
+    commands: &[VoiceCommand],
+    context: &V::Context,
+    mut stolen: impl FnMut(&mut V),
+) {
     for command in commands {
         match *command {
             VoiceCommand::Start {
@@ -333,7 +359,13 @@ fn execute<V: NoteVoice>(
                 steal,
                 glide,
             } => {
-                let voice = steal.and_then(|v| take(active, v)).or_else(|| free.pop());
+                let voice = steal
+                    .and_then(|v| take(active, v))
+                    .map(|mut voice| {
+                        stolen(&mut voice);
+                        voice
+                    })
+                    .or_else(|| free.pop());
                 let Some(mut voice) = voice else { continue };
                 voice.start(
                     &NoteStart {

@@ -7,7 +7,7 @@ use crate::support::{
     streams, sysex,
 };
 use tutti_events::Timed;
-use tutti_midi_nodes_synth::{GAIN_RAMP, Instrument};
+use tutti_midi_nodes_synth::{GAIN_RAMP, Instrument, STEAL_FADE, SynthVoice};
 use tutti_nodes_contract::midi::{midi2_ump, pitch_bend, timed};
 use tutti_nodes_contract::{Instance, Source, Step, render};
 use tutti_ump::midi1::MidiChannel;
@@ -146,6 +146,114 @@ fn a_bend_reaches_the_voices_of_its_channel_at_its_frame() {
     assert_stream(&left, want, 1e-6, "bend");
 }
 
+/// The part a note stolen at frame `at` still gives at frame `n`: a straight fall over
+/// [`STEAL_FADE`] frames.
+fn fading(n: usize, at: usize) -> f64 {
+    let length = STEAL_FADE.get();
+    match n.checked_sub(at) {
+        Some(along) if along < length => (length - along) as f64 / length as f64,
+        _ => 0.0,
+    }
+}
+
+/// The largest difference between two frames that follow each other.
+fn largest_step(stream: &[f64]) -> f64 {
+    stream
+        .windows(2)
+        .map(|pair| (pair[1] - pair[0]).abs())
+        .fold(0.0, f64::max)
+}
+
+fn mono_voice(events: impl IntoIterator<Item = Timed<Ump>>, blocks: usize) -> [Vec<f64>; 2] {
+    let node = instrument(1);
+    streams::<f64>(Instance::new(node).with_events(0, events), blocks)
+}
+
+/// The note that takes a voice starts at its event's frame, and the note it took falls to
+/// silence beside it over [`STEAL_FADE`] frames.
+#[test]
+fn a_stolen_note_fades_out_beside_the_note_that_took_its_voice() {
+    assert_eq!(STEAL_FADE.get(), 256);
+    let [left, right] = mono_voice([on(0, 100), on(100, 64)], 8);
+    let want = |n: usize| {
+        if n < 100 {
+            centred(&[100])
+        } else {
+            centred(&[64]) + centred(&[100]) * fading(n, 100)
+        }
+    };
+    assert_stream(&left, want, 1e-9, "left");
+    assert_stream(&right, want, 1e-9, "right");
+
+    // Key 0 is silent in this voice, so what is left is the stolen note alone: no frame of it
+    // is further from the one before than a 256th of the note's level.
+    let [left, _] = mono_voice([on(0, 100), on(100, 0)], 8);
+    let bound = centred(&[100]) / 256.0 + 1e-12;
+    let step = largest_step(&left[1..]);
+    assert!(step <= bound, "a step of {step} over {bound}");
+    assert_eq!(left[356..], [0.0; 156]);
+}
+
+/// Fades that overlap are summed: a voice taken again within [`STEAL_FADE`] frames cuts no
+/// note that is fading.
+#[test]
+fn a_voice_taken_again_within_a_fade_keeps_both_fades() {
+    let [left, _] = mono_voice([on(0, 100), on(20, 90), on(40, 0)], 8);
+    let want = |n: usize| match n {
+        0..20 => centred(&[100]),
+        20..40 => centred(&[90]) + centred(&[100]) * fading(n, 20),
+        _ => centred(&[100]) * fading(n, 20) + centred(&[90]) * fading(n, 40),
+    };
+    assert_stream(&left, want, 1e-9, "two fades");
+}
+
+/// A voice taken at the frame it was started has given nothing, so nothing of that note fades:
+/// the fade heard is the one of the note before it.
+#[test]
+fn a_voice_taken_before_it_gave_a_frame_leaves_no_fade() {
+    let [left, _] = mono_voice([on(0, 50), on(10, 100), on(10, 0)], 8);
+    let want = |n: usize| match n {
+        0..10 => centred(&[50]),
+        _ => centred(&[50]) * fading(n, 10),
+    };
+    assert_stream(&left, want, 1e-9, "the first note's fade alone");
+}
+
+/// A System Reset silences a fading note with the rest.
+#[test]
+fn system_reset_silences_a_fading_note() {
+    let [left, _] = mono_voice([on(0, 100), on(20, 0), real_time(30, RealTime::Reset)], 6);
+    assert!(left[29] > 0.0);
+    assert_eq!(left[30..], [0.0; 6 * BLOCK - 30]);
+}
+
+/// The synth voice stolen at the peak of its wave steps no further than its two notes' waves
+/// and the fall of the fade do.
+#[test]
+fn a_stolen_synth_note_does_not_step() {
+    let play = |events: Vec<Timed<Ump>>| {
+        let (voice, controls) = SynthVoice::new();
+        controls.cutoff.store(tutti_units::Hz::new(300.0));
+        let (node, _) = Instrument::new(rules(1), One, voice);
+        let [left, _] = streams::<f64>(Instance::new(node).with_events(0, events), 40);
+        left
+    };
+    let alone = play(vec![on(0, 45)]);
+    let peak = (1_200..1_800)
+        .max_by(|&a, &b| alone[a].abs().total_cmp(&alone[b].abs()))
+        .unwrap();
+    let new = play(vec![on(peak as u64, 33)]);
+    let stolen = play(vec![on(0, 45), on(peak as u64, 33)]);
+    let level = alone[peak].abs();
+    let bound = largest_step(&alone) + largest_step(&new) + level / 256.0;
+    assert!(
+        level > 4.0 * bound,
+        "the cut would be heard: {level} {bound}"
+    );
+    let step = largest_step(&stolen);
+    assert!(step <= bound, "a step of {step} over {bound}");
+}
+
 /// The allocator's polyphony and steal rule hold: the oldest gives way, or with
 /// [`Steal::Never`] the new note is dropped.
 #[test]
@@ -156,7 +264,7 @@ fn polyphony_and_stealing_follow_the_allocator() {
     let want = |n| match n {
         0..10 => centred(&[60]),
         10..20 => centred(&[60, 62]),
-        _ => centred(&[62, 64]),
+        _ => centred(&[62, 64]) + centred(&[60]) * fading(n, 20),
     };
     assert_stream(&left, want, 1e-9, "oldest");
 
@@ -181,7 +289,7 @@ fn polyphony_and_stealing_follow_the_allocator() {
     let want = |n| match n {
         0..10 => centred(&[60]),
         10..20 => centred(&[60, 62]),
-        _ => centred(&[60, 64]),
+        _ => centred(&[60, 64]) + centred(&[62]) * fading(n, 20),
     };
     assert_stream(&left, want, 1e-9, "newest");
 }
