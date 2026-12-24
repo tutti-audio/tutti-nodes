@@ -188,7 +188,8 @@ impl Note {
 /// wheel or a Sound Controller had moved before ends: the modulators read a routed Modulation
 /// Wheel at 0 and a routed CC 71 to 78 at 64. An unrouted Modulation Wheel moves the vibrato by
 /// the bank's modulators, not by the Modulation Depth Range. Channel Pressure is read by the
-/// bank's modulators whether it is routed or not.
+/// bank's modulators whether it is routed or not, and what it is routed to adds to them (General
+/// MIDI 2 section 3.7).
 ///
 /// # Notes
 ///

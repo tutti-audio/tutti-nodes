@@ -20,9 +20,6 @@ a node; each is a change to the crate named.
   to end the notes of the old bank, whose regions the new one does not have.
 - **Vibrato Delay (CC 78) can only scale a region's delay** (M90): a region with none, 1 ms by default, stays short of
   12 ms. A delay in seconds beside the region's needs a field of `tutti-soundfont`'s `Mix`.
-- **A bank's Channel Pressure modulator still acts on a routed Channel Pressure.** Controller Destination Setting
-  replaces what its source did, and `tutti-soundfont`'s default modulator takes the pressure to the vibrato whether it
-  is routed or not: nothing the voice reads tells a routing of no effect from none.
 
 - **`PianoNote`'s decay times and bridge do not follow its pitch.** Their cells start at a piano's figures for the pitch
   the node is built with; a pitch written later leaves them, since a cell cannot say that it was not written.

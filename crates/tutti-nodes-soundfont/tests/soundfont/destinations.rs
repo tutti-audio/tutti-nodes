@@ -8,7 +8,9 @@ use tutti_events::Timed;
 use tutti_soundfont_file_testing::{Generator, amount, modulator};
 use tutti_ump::Ump;
 
-use crate::support::{HALF, SINE, control, node, on, one, routed, streams, zone};
+use crate::support::{
+    HALF, SINE, control, node, on, one, pressure, pressure_routed, routed, streams, zone,
+};
 
 const PITCH: u8 = 0;
 const CUTOFF: u8 = 1;
@@ -122,6 +124,20 @@ fn lfo_filter_depth_is_an_offset_of_the_modulation_lfos() {
     let stated = [cutoff, amount(MOD_LFO_TO_CUTOFF, 2_400)];
     let plain = played(SINE, &[cutoff], Vec::new());
     assert_as(&got, &played(SINE, &stated, Vec::new()), &plain);
+}
+
+#[test]
+fn a_routed_channel_pressure_adds_to_the_banks_own() {
+    // The bank's default modulator takes a full pressure to 50 cents of vibrato, and the setting
+    // routes it to 600 more.
+    let stated = [amount(VIB_LFO_TO_PITCH, 600)];
+    let mut events = pressure_routed(&[(LFO_PITCH, 127)]);
+    events.push(pressure(0, 127));
+    assert_as(
+        &played(SINE, &[], events),
+        &played(SINE, &stated, vec![pressure(0, 127)]),
+        &played(SINE, &stated, Vec::new()),
+    );
 }
 
 /// The most and the least of `got` over `plain`, once the note is steady.

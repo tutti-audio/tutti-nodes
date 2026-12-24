@@ -560,11 +560,16 @@ Depth an offset of `vibLfoToPitch`, General MIDI 2's LFO being the vibrato's; LF
 between its level and `1 - depth` of it, evenly in decibels and no deeper than 96 dB. The LFOs keep the bank's rates,
 delays and triangle. Pitch Control is part of the channel's pitch (M81). A routed Modulation Wheel or Sound Controller shall
 be read by the bank's modulators at its default, 0 and 64, whatever it had moved before.
+The bank's modulators of Channel Pressure shall stay when the pressure is routed: General MIDI 2 section 3.7, which is
+required, makes the change the sum of the Controller Destination Setting's value and the timbre's default. Section 4.6.1's
+"it will now only control what the most recent Controller Destination Setting message specifies" is read as replacing
+what an earlier setting routed it to.
 
 *Test*: `pitch_control_moves_the_pitch`; `filter_cutoff_control_is_an_offset_of_the_initial_cutoff`;
 `amplitude_control_scales_the_note`; `lfo_pitch_depth_is_an_offset_of_the_vibratos`;
 `lfo_filter_depth_is_an_offset_of_the_modulation_lfos`; `lfo_amplitude_depth_swings_the_level_below_the_note`;
-`a_routed_modulation_wheel_moves_no_vibrato`; `a_routed_sound_controller_leaves_what_it_had_moved`.
+`a_routed_modulation_wheel_moves_no_vibrato`; `a_routed_sound_controller_leaves_what_it_had_moved`;
+`a_routed_channel_pressure_adds_to_the_banks_own`.
 
 ## 2.7 Effects that play in time
 
