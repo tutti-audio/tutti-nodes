@@ -10,7 +10,7 @@ Synthesis source nodes for the tutti graph: each makes a stream from its control
 | `Fof<F>` | Formant-wave-function synthesis: a damped sine each period. | fundamental, formant, bandwidth, rise, duration and amplitude control inputs, output |
 | `Grains<F>` | Grains of a recording under Hann windows. | density, length, position, pitch, position jitter and timing jitter control inputs, output |
 
-None has a signal input or reports idle: a voice is shaped by an `Envelope` of `tutti-nodes-envelope` through a `Vca` of
+None has a signal input or reports idle: a voice is shaped by an `Envelope` of `tutti-nodes-modulation` through a `Vca` of
 `tutti-nodes-gain`. Every output is mono but `Grains`, which has the map it is given. `Fof` and `Grains` count the grains they
 drop.
 

@@ -1,13 +1,13 @@
 //! The level at each frame, worked out by hand from the stage times.
 
-use crate::support::{
+use super::support::{
     ATTACK, DECAY, DELAY, HOLD, RELEASE, SHAPE, SUSTAIN, assert_stretch, blocks, envelope, frames,
     gate, level, levels, note,
 };
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_contract::{Instance, Source, Step};
-use tutti_nodes_envelope::EnvelopeCurve;
+use tutti_nodes_modulation::EnvelopeCurve;
 use tutti_units::Db;
 
 #[test]

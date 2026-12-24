@@ -44,7 +44,6 @@ use tutti_nodes_dynamics::{
     FilterResponse, Gate, Key, Leveller, Limiter, Lookahead, Multiband, TransientShaper,
     TransientTimes, UpwardCompressor, UpwardExpander,
 };
-use tutti_nodes_envelope::Envelope;
 use tutti_nodes_feedback::{FeedbackReturn, FeedbackSend, feedback};
 use tutti_nodes_filter::{
     BandShape, Bell, Comb, CombForm, Crossover, Cut, DcBlocker, DiodeLadder, DiodeSaturation,
@@ -62,7 +61,8 @@ use tutti_nodes_midi::{
     Routes, ToMidi1, ToMidi2, Translation, Transpose, VelocityCurve, VelocityLaw,
 };
 use tutti_nodes_modulation::{
-    Automation, Breakpoint, BreakpointCurve, EnvelopeFollower, Law, Lfo, LfoWave as ModWave,
+    Automation, Breakpoint, BreakpointCurve, Envelope, EnvelopeFollower, Law, Lfo,
+    LfoWave as ModWave,
 };
 use tutti_nodes_modulator::{AutoPan, FrequencyShifter, LfoWave, RingModulator, Tremolo};
 use tutti_nodes_oscillator::{

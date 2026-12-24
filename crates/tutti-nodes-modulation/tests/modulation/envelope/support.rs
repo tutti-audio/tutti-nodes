@@ -2,7 +2,7 @@
 
 use tutti_buffers::Float;
 use tutti_nodes_contract::{Instance, Shape, Source, Step, played};
-use tutti_nodes_envelope::{Envelope, EnvelopeControls};
+use tutti_nodes_modulation::{Envelope, EnvelopeControls};
 use tutti_units::{Normalized, Seconds};
 
 /// The gate and the trigger, then the six control inputs.

@@ -737,3 +737,8 @@ entries "the MIDI nodes live in this repository", "the voice allocation is a cra
 without the graph" above: there is no `crates/midi/` or `crates/audio/`. The soundfont, instrument, event and control
 signal crates are `tutti-nodes-soundfont`, `tutti-nodes-instrument` (it was the synth crate), `tutti-nodes-midi` and
 `tutti-nodes-cv`. `tutti-midi-effects` and `tutti-voice-allocation` keep their names, as they hold no node.
+
+## 2026-12-25: the envelope is a modulation source (owner)
+
+`Envelope` is in `tutti-nodes-modulation`, beside the LFO, the follower, the automation and the recorder, and there is no
+`tutti-nodes-envelope`. Its stage cells are read on the crate's one `GRID`.

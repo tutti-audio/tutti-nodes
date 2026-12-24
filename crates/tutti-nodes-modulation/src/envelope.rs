@@ -1,5 +1,6 @@
 //! The envelope node.
 
+use crate::GRID;
 use core::marker::PhantomData;
 use core::ops::Range;
 use tutti_buffers::{ChannelMap, Float};
@@ -16,9 +17,6 @@ use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Normalized, SampleRate, Seconds, Tail};
-
-/// The frames between two reads of the stage cells: the step of the control grid.
-pub const GRID: usize = 16;
 
 /// The longest time a stage cell reads as, 60 s.
 pub const MAX_STAGE_TIME: Seconds = Seconds::new(60.0);
@@ -88,7 +86,7 @@ pub struct EnvelopeControls {
 /// ```
 /// use tutti_graph_node::testing::prepare_alone;
 /// use tutti_graph_node::RenderConfig;
-/// use tutti_nodes_envelope::{Envelope, EnvelopeCurve, EnvelopePace, Law};
+/// use tutti_nodes_modulation::{Envelope, EnvelopeCurve, EnvelopePace, Law};
 /// use tutti_units::{Db, Normalized, Seconds};
 ///
 /// let (envelope, controls) = Envelope::<f32>::new(

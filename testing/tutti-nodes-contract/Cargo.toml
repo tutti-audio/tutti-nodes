@@ -44,7 +44,6 @@ tutti-nodes-convolution = { path = "../../crates/tutti-nodes-convolution" }
 tutti-nodes-delay = { path = "../../crates/tutti-nodes-delay" }
 tutti-nodes-distortion = { path = "../../crates/tutti-nodes-distortion" }
 tutti-nodes-dynamics = { path = "../../crates/tutti-nodes-dynamics" }
-tutti-nodes-envelope = { path = "../../crates/tutti-nodes-envelope" }
 tutti-nodes-filter = { path = "../../crates/tutti-nodes-filter" }
 tutti-nodes-gain = { path = "../../crates/tutti-nodes-gain" }
 tutti-nodes-metronome = { path = "../../crates/tutti-nodes-metronome" }

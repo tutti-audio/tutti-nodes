@@ -1,6 +1,6 @@
 //! The checks every node passes, the idle report and the writes that wake a skipped envelope.
 
-use crate::support::{SHAPE, envelope, frames, level, note};
+use super::support::{SHAPE, envelope, frames, level, note};
 use tutti_buffers::Float;
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::{
@@ -9,7 +9,7 @@ use tutti_nodes_contract::{
     output_does_not_depend_on_the_cut, process_does_not_allocate, render_honouring_idle,
     write_while_skipped_is_heard, writes_every_output_sample,
 };
-use tutti_nodes_envelope::{EnvelopeControls, MAX_STAGE_TIME};
+use tutti_nodes_modulation::{EnvelopeControls, MAX_STAGE_TIME};
 
 /// A gate and a trigger of sines: they rise and fall many times wherever a check plays sound. No
 /// frame of either is at the threshold, where the two widths round apart.
@@ -111,7 +111,7 @@ fn a_stage_time_past_the_longest_reads_as_the_longest() {
     let attack = |seconds| {
         let (node, controls) = envelope::<f64>(48, 0, 1.0, 48);
         controls.attack.store(seconds);
-        crate::support::levels(Instance::new(node), &note(128, 0))
+        super::support::levels(Instance::new(node), &note(128, 0))
     };
     let longest = attack(MAX_STAGE_TIME);
     assert_eq!(attack(tutti_units::Seconds::new(1e9)), longest);

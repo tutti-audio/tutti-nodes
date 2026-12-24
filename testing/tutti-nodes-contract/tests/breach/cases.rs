@@ -29,7 +29,6 @@ use tutti_nodes_dynamics::{
     FilterResponse, Gate, Key, KeyFilterKind, Leveller, Limiter, Lookahead, Multiband,
     TransientShaper, TransientTimes, UpwardCompressor, UpwardExpander,
 };
-use tutti_nodes_envelope::Envelope;
 use tutti_nodes_filter::{
     BandShape, Bell, Comb, CombForm, Crossover, Cut, DcBlocker, DiodeLadder, DiodeSaturation,
     EqBand, GraphicBands, GraphicEq, Ladder, LadderSaturation, LadderType, Response, SallenKey,
@@ -38,7 +37,9 @@ use tutti_nodes_filter::{
 use tutti_nodes_gain::{Crossfade, Fade, FadeLaw, Gain as GainNode, Mix, Vca};
 use tutti_nodes_instrument::{Instrument, MelodicPatch, SynthVoice};
 use tutti_nodes_metronome::Metronome;
-use tutti_nodes_modulation::{Automation, Breakpoint, BreakpointCurve, EnvelopeFollower, Law};
+use tutti_nodes_modulation::{
+    Automation, Breakpoint, BreakpointCurve, Envelope, EnvelopeFollower, Law,
+};
 use tutti_nodes_modulator::{AutoPan, FrequencyShifter, LfoWave, RingModulator, Tremolo};
 use tutti_nodes_oscillator::{
     Chaos, ChaosSystem, LogisticRate, MinBlepOscillator, MinBlepSynced, MinBlepTable, MinBlepWave,

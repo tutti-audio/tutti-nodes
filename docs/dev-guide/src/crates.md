@@ -10,7 +10,6 @@
 | 1 | `tutti-nodes-gain` | `-control`, `-idle` |
 | 1 | `tutti-nodes-dynamics` | `-control`, `-idle` |
 | 1 | `tutti-nodes-delay` | `-control`, `-idle` |
-| 1 | `tutti-nodes-envelope` | `-control`, `-idle` |
 | 1 | `tutti-nodes-resonator` | `-control`, `-idle` |
 | 1 | `tutti-nodes-synthesis` | `-control` |
 | 1 | `tutti-nodes-distortion` | `-control`, `-idle` |

@@ -3,7 +3,7 @@ name = "tutti-nodes-modulation"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Modulation sources for the tutti graph: an LFO, free-running or tempo-synced, an envelope follower and the automation of a curve over beats, each a control signal"
+description = "Modulation sources for the tutti graph: an LFO, free-running or tempo-synced, an envelope follower, a delay, attack, hold, decay, sustain and release envelope and the automation of a curve over beats, each a control signal"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -19,8 +19,8 @@ std-only = true
 workspace = true
 
 [dependencies]
-# `Offset`: how a control input moves a control; `BreakpointCurve`, what an automation plays, which
-# is in this crate's public API.
+# `Offset`: how a control input moves a control; `BreakpointCurve`, what an automation plays, and `Law`,
+# the shape of a segment or an attack, which are in this crate's public API.
 tutti-dsp-interpolation.workspace = true
 # `Control`, `Grid` and `DesignedValues`: the controls and where they are read.
 tutti-nodes-control.workspace = true
@@ -42,6 +42,8 @@ tutti-buffers.workspace = true
 tutti-nodes-tap.workspace = true
 # `Lfo` and `LfoWave`, which is in this crate's public API.
 tutti-dsp-oscillator.workspace = true
+# The envelope; its curve and pace types are in this crate's public API.
+tutti-dsp-synthesis.workspace = true
 # `PeakDetector`, the follower.
 tutti-dsp-dynamics.workspace = true
 # `OnePole` and `ring`: the release pole of the follower and the frames it takes to reach the floor.

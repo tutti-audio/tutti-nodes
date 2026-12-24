@@ -9,6 +9,7 @@ compile_error!(
 );
 
 mod automation;
+mod envelope;
 mod follower;
 mod lfo;
 mod recorder;
@@ -16,6 +17,7 @@ mod recorder;
 /// The cell a synced node reads its transport from.
 pub use arc_lend::Publisher;
 pub use automation::{Automation, AutomationControls};
+pub use envelope::{Envelope, EnvelopeControls, MAX_STAGE_TIME};
 pub use follower::{EnvelopeFollower, EnvelopeFollowerControls};
 pub use lfo::{Lfo, LfoControls, SyncedLfoControls};
 pub use recorder::AutomationRecorder;
@@ -23,6 +25,7 @@ pub use tutti_dsp_interpolation::{
     Breakpoint, BreakpointCurve, BreakpointError, Curvature, Exponent, Law,
 };
 pub use tutti_dsp_oscillator::LfoWave;
+pub use tutti_dsp_synthesis::{EnvelopeCurve, EnvelopePace};
 /// The playback state a synced node reads.
 pub use tutti_timeline;
 
