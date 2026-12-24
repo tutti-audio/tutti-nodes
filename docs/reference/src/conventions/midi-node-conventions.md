@@ -314,6 +314,18 @@ in cents (General MIDI 2 sections 3.3.2 and 3.4.4). A depth written under a note
 `the_modulation_depth_range_sets_what_the_full_wheel_reaches`; `the_vibrato_is_a_sine_that_starts_with_the_note`;
 `the_wheel_moves_a_sounding_note_over_the_ramp`.
 
+<a id="m73"></a>**M73.** `SynthVoice` shall apply what Controller Destination Setting routes a Channel's Channel Pressure and
+one Control Change to (General MIDI 2 section 4.6): pitch, -24 to +24 semitones; filter cutoff, -9600 to +9450 cents;
+amplitude, 0 to 127/64; LFO pitch, filter and amplitude depths, up to 600 cents, 2400 cents and 100 %. Each shall be
+linear in its source and the two sources added, nothing routed at first; the LFO amplitude depth is taken away at the
+bottom of the wave. A routed Modulation Wheel shall move no vibrato of its own. A value that changes under a note shall
+be reached in a straight line over `GAIN_RAMP`.
+
+*Test* (`tutti-midi-nodes-synth`): `pitch_control_moves_the_pitch_by_its_range`;
+`filter_cutoff_control_moves_the_cutoff_by_its_range`; `amplitude_control_scales_the_note_by_its_range`;
+`lfo_pitch_depth_adds_to_the_vibrato`; `lfo_filter_depth_sweeps_the_cutoff`; `lfo_amplitude_depth_shakes_the_level`;
+`a_routed_modulation_wheel_moves_no_vibrato`; `a_destination_moves_a_sounding_note_over_the_ramp`.
+
 <a id="m41"></a>**M41.** `MelodicPatch` shall start no voice for a note of a Rhythm Channel.
 
 *Test*: `a_melodic_patch_plays_no_note_of_a_rhythm_channel`.

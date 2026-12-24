@@ -11,7 +11,7 @@ use tutti_units::{Hz, Normalized, Seconds};
 const RATE: f64 = 48_000.0;
 
 /// The frames of a cycle of the LFO.
-const CYCLE: usize = 9_600;
+pub(crate) const CYCLE: usize = 9_600;
 
 /// The left stream of a `SynthVoice` instrument given `events`: an open filter and a flat
 /// envelope, so the wave's rising crossings of zero are its oscillator's.
@@ -28,7 +28,7 @@ fn saw(events: Vec<Timed<Ump>>, blocks: usize) -> Vec<f64> {
 
 /// The frame each cycle of `stream` is at the middle of, and how far its pitch is from A4 in
 /// cents.
-fn pitches(stream: &[f64]) -> Vec<(f64, f64)> {
+pub(crate) fn pitches(stream: &[f64]) -> Vec<(f64, f64)> {
     let crossings: Vec<f64> = stream
         .windows(2)
         .enumerate()
@@ -53,7 +53,7 @@ fn swing(stream: &[f64], from: usize) -> (f64, f64) {
         })
 }
 
-fn assert_swing(stream: &[f64], from: usize, peak: f64, what: &str) {
+pub(crate) fn assert_swing(stream: &[f64], from: usize, peak: f64, what: &str) {
     let (low, high) = swing(stream, from);
     let bound = 1.0 + peak / 100.0;
     assert!(

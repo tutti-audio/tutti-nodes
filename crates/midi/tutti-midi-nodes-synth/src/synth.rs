@@ -89,12 +89,22 @@ impl Settings {
 /// attack keeps the level of the velocity it was struck with. The damper catching a release
 /// leaves it releasing.
 ///
+/// # Destinations
+///
+/// Beside the pitch, the voice renders the rest of its channel's [`Modulation`] (General MIDI 2
+/// section 4.6): the cutoff is the cell's moved by [`filter_cutoff`](Modulation::filter_cutoff)
+/// and, either side, by the LFO's [`lfo_filter`](Modulation::lfo_filter); the note's level is
+/// times [`amplitude`](Modulation::amplitude), and the LFO takes
+/// [`lfo_amplitude`](Modulation::lfo_amplitude) of it away at the bottom of its wave and nothing
+/// at the top. A value that changes under a note is reached in a straight line over
+/// [`GAIN_RAMP`].
+///
 /// # Vibrato
 ///
 /// An LFO moves the pitch either side by [`Modulation::lfo_pitch`] cents (General MIDI 2 section
 /// 3.3.2, Modulation Depth, and section 3.4.4, its range). It is a sine, one of the two waves the
 /// section allows, so it has no corner; it runs at [`LFO_RATE`] and starts at zero, rising, with
-/// each note. A note moved to another key without a new attack keeps it running. A depth written
+/// each note. The one wave moves the pitch, the filter and the level. A note moved to another key without a new attack keeps it running. A depth written
 /// under a note is reached in a straight line over [`GAIN_RAMP`].
 ///
 /// The voice responds to none of the Sound Controllers, CC 71 to 78 (General MIDI 2 sections
@@ -120,8 +130,15 @@ pub struct SynthVoice {
     /// Whether the note has been damped, which bounds its release whatever the cell says.
     damped: bool,
     lfo: Lfo,
-    /// The vibrato's depth in cents, on its way to what the channel says.
+    /// What the channel says, on the way to it: the vibrato's depth in cents, the cutoff's
+    /// offset in cents, the gain, the filter's LFO depth in cents and the amplitude's.
     vibrato: Ramp<f64>,
+    brightness: Ramp<f64>,
+    swell: Ramp<f64>,
+    sweep: Ramp<f64>,
+    tremolo: Ramp<f64>,
+    /// The cutoff and resonance `filter` is designed for.
+    designed: (f64, f64),
     /// Whether the note has given no frame: it takes its channel's modulation at once.
     fresh: bool,
     filter: SvfCoefficients<f64>,
@@ -157,6 +174,11 @@ impl SynthVoice {
             damped: false,
             lfo: lfo(rate),
             vibrato: Ramp::new(0.0),
+            brightness: Ramp::new(0.0),
+            swell: Ramp::new(1.0),
+            sweep: Ramp::new(0.0),
+            tremolo: Ramp::new(0.0),
+            designed: (read.cutoff.get(), read.resonance.get()),
             fresh: true,
             filter: design_filter(read.cutoff, read.resonance, rate),
             state: SvfState::default(),
@@ -185,18 +207,44 @@ impl SynthVoice {
         let steps = Samples::new((GAIN_RAMP.get() * self.rate.get()).round() as usize);
         self.cutoff = Ramp::new(self.read.cutoff.get()).with_steps(steps);
         self.resonance = Ramp::new(self.read.resonance.get()).with_steps(steps);
-        self.filter = design_filter(self.read.cutoff, self.read.resonance, self.rate);
+        self.design(self.read.cutoff.get(), self.read.resonance.get());
         self.vibrato = Ramp::new(0.0).with_steps(steps);
+        self.brightness = Ramp::new(0.0).with_steps(steps);
+        self.swell = Ramp::new(1.0).with_steps(steps);
+        self.sweep = Ramp::new(0.0).with_steps(steps);
+        self.tremolo = Ramp::new(0.0).with_steps(steps);
         self.fresh = true;
     }
 
     /// Aims the modulation at what `modulation` says, or takes it for a note that is new.
     fn follow_modulation(&mut self, modulation: &Modulation) {
-        self.vibrato.retarget(modulation.lfo_pitch.get());
-        if self.fresh {
-            self.fresh = false;
-            self.vibrato.jump_to_target();
+        let targets = [
+            modulation.lfo_pitch.get(),
+            modulation.filter_cutoff.get(),
+            modulation.amplitude.get(),
+            modulation.lfo_filter.get(),
+            modulation.lfo_amplitude.get(),
+        ];
+        let ramps = [
+            &mut self.vibrato,
+            &mut self.brightness,
+            &mut self.swell,
+            &mut self.sweep,
+            &mut self.tremolo,
+        ];
+        for (ramp, target) in ramps.into_iter().zip(targets) {
+            ramp.retarget(target);
+            if self.fresh {
+                ramp.jump_to_target();
+            }
         }
+        self.fresh = false;
+    }
+
+    /// Designs the filter for `cutoff` hertz and `resonance`.
+    fn design(&mut self, cutoff: f64, resonance: f64) {
+        self.designed = (cutoff, resonance);
+        self.filter = design_filter(Hz::new(cutoff), Q::clamped(resonance), self.rate);
     }
 
     /// Reads the cells of a note that is sounding and moves it toward them.
@@ -303,13 +351,16 @@ impl InstrumentVoice for SynthVoice {
             self.follow_cells();
             self.follow_modulation(modulation);
         }
-        let filtering = self.cutoff.is_moving() || self.resonance.is_moving();
         let cutoff = self.cutoff.block(Samples::new(out.len()));
         let resonance = self.resonance.block(Samples::new(out.len()));
         let gliding = self.glide.is_moving();
         let glide = self.glide.block(Samples::new(out.len()));
         let shaken = self.vibrato.is_moving() || modulation.lfo_pitch.get() != 0.0;
         let vibrato = self.vibrato.block(Samples::new(out.len()));
+        let brightness = self.brightness.block(Samples::new(out.len()));
+        let swell = self.swell.block(Samples::new(out.len()));
+        let sweep = self.sweep.block(Samples::new(out.len()));
+        let tremolo = self.tremolo.block(Samples::new(out.len()));
         let steady = step(pitch);
         for (frame, sample) in out.iter_mut().enumerate() {
             if self.envelope.is_idle() {
@@ -324,13 +375,20 @@ impl InstrumentVoice for SynthVoice {
             } else {
                 steady
             };
-            if filtering {
-                let (hz, q) = (cutoff.value_at(frame), resonance.value_at(frame));
-                self.filter = design_filter(Hz::new(hz), Q::clamped(q), rate);
+            let cents = brightness.value_at(frame) + wave * sweep.value_at(frame);
+            let mut hz = cutoff.value_at(frame);
+            if cents != 0.0 {
+                hz *= (cents / 1200.0).exp2();
+            }
+            let q = resonance.value_at(frame);
+            if (hz, q) != self.designed {
+                self.design(hz, q);
             }
             let raw = self.oscillator.tick(at);
             let filtered = self.filter.tick(&mut self.state, raw);
-            let level = self.envelope.level().get() * self.gain;
+            // Whole at the top of the wave, and less the depth at its bottom.
+            let shaking = 1.0 - tremolo.value_at(frame) * (1.0 - wave) / 2.0;
+            let level = self.envelope.level().get() * self.gain * swell.value_at(frame) * shaking;
             self.envelope.advance(Samples::new(1));
             *sample = F::from_design(filtered * level);
         }

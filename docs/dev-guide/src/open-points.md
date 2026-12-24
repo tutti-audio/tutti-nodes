@@ -18,8 +18,9 @@ a node; each is a change to the crate named.
 
 - **`SynthVoice`'s release is not caught by the damper**, since the dsp envelope has no way back from release to sustain
   but a new attack.
-- **`SynthVoice` applies no filter cutoff, amplitude or LFO range of Controller Destination Setting** (General MIDI 2
-  section 4.6). The allocator adds its Pitch Control.
+- **A Control Change routed by Controller Destination Setting keeps its own function too**, but for Modulation Depth:
+  Volume, Pan, Expression, a send or a pedal routed elsewhere still does what it did. General MIDI 2 section 4.6.2 has it
+  do only what the message says, which the allocator would have to see to.
 - **`SynthVoice` responds to no Sound Controller (CC 71 to 78).** General MIDI 2 recommends them and requires none
   (sections 3.3.11 to 3.3.18); they would move its resonance, release, attack, cutoff, decay and vibrato.
 - **Master Balance moves nothing.** No specification gives its curve.
