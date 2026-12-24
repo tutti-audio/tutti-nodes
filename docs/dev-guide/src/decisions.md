@@ -641,3 +641,13 @@ is, with no `tutti-midi-nodes-` prefix, since it has no node.
 - **The beat is the meter's**, the lines of the transport's grid of the signature's beat length, so 7/8 clicks in eighths.
 - **No count-in**: a stopped transport is silent.
 - **A node added inside a click plays none of it**: the click starts with a beat.
+
+## 2026-12-24: the automation node
+
+- **`Automation` is a modulation source** (`tutti-nodes-modulation`) over the dsp's `BreakpointCurve`, the curve swapped
+  whole through a `Publisher`, as the clip player's clip is.
+- **It reads the transport at every frame** and lets the curve's hint find the segment: the curve checks the hint, so a
+  seek or a loop wrap needs no `Jumps` count.
+- **Its values are offsets** in the target control's kind, over the target's cell as the base.
+- **Idle only stopped at 0.** A skipped node reads as zeros, and nothing wakes a playing node when the song reaches the
+  next point.

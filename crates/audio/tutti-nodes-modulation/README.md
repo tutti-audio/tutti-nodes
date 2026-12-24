@@ -1,8 +1,10 @@
 # tutti-nodes-modulation
 
-Modulation sources for the tutti graph: an LFO, free-running or tempo-synced, and an envelope follower. Each gives a control signal, a mono audio output to be wired into a control input, scaled by a gain node where its depth is set.
+Modulation sources for the tutti graph: an LFO, free-running or tempo-synced, an envelope follower and an automation. Each gives a control signal, a mono audio output to be wired into a control input, scaled by a gain node where its depth is set.
 
 `Lfo<F>` plays a wave of `tutti-dsp-oscillator`'s `LfoWave` (sine, triangle, square, saws, sample-and-hold, smooth random) in `-1..=1` at a rate in hertz. The wave is chosen when it is built and the rate is a cell (`LfoControls`) with a control input. `Lfo::synced` locks the wave to the song position of a published transport (`tutti_timeline::Transport`) instead: a cycle of a length in beats (`SyncedLfoControls`) starts on each line of the transport's grid, a loop wrap or a seek takes the phase with it, and a stopped transport holds it. A synced node has no control input. `EnvelopeFollower<F>` follows the peak level of its input, the loudest channel, with an attack and a release time (`EnvelopeFollowerControls`), over the peak detector of `tutti-dsp-dynamics`.
+
+`Automation<F>` plays a `BreakpointCurve` (breakpoints on the beat timeline with a `Law` from each to the next) against the song position of a published transport, at every frame: the automation of a control. Its values are offsets in the kind of the control input they are wired into, over the value of the control's cell. A curve published through `AutomationControls` is swapped whole.
 
 ```rust
 use tutti_buffers::ChannelMap;
@@ -22,6 +24,6 @@ assert_eq!(declaration.audio_inputs().len(), 3);
 # Ok::<(), tutti_graph_node::PrepareError>(())
 ```
 
-The LFO never reports idle. The follower reports idle once its input has been silent for the frames its release takes to fall to -120 dB.
+The LFO never reports idle. An automation reports idle only while its transport is stopped where its curve reads 0. The follower reports idle once its input has been silent for the frames its release takes to fall to -120 dB.
 
 The crate adapts algorithms to the node interface and holds no algorithm of its own.

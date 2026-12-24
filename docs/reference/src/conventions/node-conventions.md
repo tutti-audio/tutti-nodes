@@ -1767,6 +1767,25 @@ read on the grid, and it shall have no rate control input. A free `Lfo` (N87) is
 `a_meter_change_off_the_grid_starts_a_cycle`; `a_length_written_is_taken_at_the_next_grid_point`;
 `a_random_wave_takes_the_value_of_its_place_in_the_song`; `a_synced_lfo_passes_the_checks`.
 
+<a id="n106"></a>**N106.** `Automation` shall give, as a mono control signal, the value of its
+`tutti_dsp_interpolation::BreakpointCurve` at the beat the published transport reads at the frame each sample comes out at
+(`Io::output_frame`), at every frame: through a change of tempo, a loop wrap and a seek, and at the beat a stopped
+transport stands on. The values are offsets in the kind of the control input they are wired into (N1), over the value of
+that control's cell. A curve published in place of the one playing shall be swapped whole at the start of the next call.
+
+*Test* (`tutti-nodes-modulation`): `each_frame_reads_the_curve_at_its_beat_under_a_tempo_ramp`;
+`a_loop_wrap_puts_the_value_back_at_the_loop_starts`; `a_published_transport_takes_the_value_to_its_position`;
+`a_stopped_transport_gives_the_value_at_its_beat_in_every_frame`; `a_published_curve_is_played_from_the_next_call`;
+`a_value_past_an_f32_stays_finite_in_an_f32_graph`; `the_automation_passes_the_checks`.
+
+<a id="n107"></a>**N107.** `Automation` shall report idle only while the transport is stopped where its curve reads exactly 0, its
+output then being `+0.0` and marked silent, since a skipped node's output reads as zeros (N8). While the transport plays it
+shall never report, whatever the curve reads, as nothing wakes a node when the song reaches the next point. A publication
+of a transport or of a curve shall wake it.
+
+*Test* (`tutti-nodes-modulation`): `a_stopped_node_at_zero_is_skipped_and_a_publication_wakes_it`;
+`a_node_with_a_level_or_a_playing_transport_is_never_skipped`; `a_negative_zero_is_written_as_the_zero_a_skip_reads`.
+
 <a id="n105"></a>**N105.** `Metronome` shall give the click of `tutti_dsp_synthesis::Click` as mono audio, each click starting on the frame
 on which playback reaches a beat of the meter at the frame the sample comes out at (`Io::output_frame`): the accent on the
 first beat of each bar and the normal click on the others, the beats being the signature's (an eighth in 7/8). The beats shall

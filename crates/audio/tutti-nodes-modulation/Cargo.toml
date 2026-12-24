@@ -3,11 +3,11 @@ name = "tutti-nodes-modulation"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Modulation sources for the tutti graph: an LFO, free-running or tempo-synced, and an envelope follower, each a control signal, over tutti-dsp-oscillator and tutti-dsp-dynamics"
+description = "Modulation sources for the tutti graph: an LFO, free-running or tempo-synced, an envelope follower and the automation of a curve over beats, each a control signal"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
-keywords = ["audio", "dsp", "lfo", "envelope", "node"]
+keywords = ["audio", "lfo", "envelope", "automation", "node"]
 categories = ["multimedia::audio"]
 exclude.workspace = true
 
@@ -19,7 +19,8 @@ std-only = true
 workspace = true
 
 [dependencies]
-# `Offset`: how a control input moves a control.
+# `Offset`: how a control input moves a control; `BreakpointCurve`, what an automation plays, which
+# is in this crate's public API.
 tutti-dsp-interpolation.workspace = true
 # `Control`, `Grid` and `DesignedValues`: the controls and where they are read.
 tutti-nodes-control.workspace = true
@@ -29,7 +30,7 @@ tutti-nodes-idle.workspace = true
 tutti-graph-node.workspace = true
 # `Hz`, `Seconds`, `Samples` and `Tail`.
 tutti-units.workspace = true
-# The transport a synced LFO reads; `Transport` is in the public API.
+# The transport a synced LFO and an automation read; `Transport` is in the public API.
 tutti-timeline.workspace = true
 # The cell a transport is published through; `Publisher` is in the public API.
 arc-lend.workspace = true

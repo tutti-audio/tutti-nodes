@@ -38,7 +38,7 @@ use tutti_nodes_filter::{
 };
 use tutti_nodes_gain::{Crossfade, Fade, FadeLaw, Gain as GainNode, Mix, Vca};
 use tutti_nodes_metronome::Metronome;
-use tutti_nodes_modulation::EnvelopeFollower;
+use tutti_nodes_modulation::{Automation, Breakpoint, BreakpointCurve, EnvelopeFollower, Law};
 use tutti_nodes_modulator::{AutoPan, FrequencyShifter, LfoWave, RingModulator, Tremolo};
 use tutti_nodes_oscillator::{
     Chaos, ChaosSystem, LogisticRate, MinBlepOscillator, MinBlepSynced, MinBlepTable, MinBlepWave,
@@ -66,7 +66,7 @@ use tutti_nodes_spectral::{
 #[cfg(feature = "fft")]
 use tutti_units::Semitones;
 use tutti_units::{
-    Amplitude, ArcDegrees, Azimuth, BeatDuration, Bipolar, Db, Direction, Drive, Elevation,
+    Amplitude, ArcDegrees, Azimuth, Beat, BeatDuration, Bipolar, Db, Direction, Drive, Elevation,
     Feedback, Gain, Hz, Metres, Normalized, Pan, Phase, Q, Resonance, SampleRate, SampleSpan,
     Samples, Seconds, StereoWidth,
 };
@@ -397,10 +397,25 @@ fn metronomes() {
 
 #[test]
 fn modulation() {
-    assert_honest(vec![one("envelope follower", || {
-        let (attack, release) = (Seconds::new(0.001), Seconds::new(0.05));
-        plain(EnvelopeFollower::<f32>::new(stereo(), attack, release).0)
-    })]);
+    assert_honest(vec![
+        one("envelope follower", || {
+            let (attack, release) = (Seconds::new(0.001), Seconds::new(0.05));
+            plain(EnvelopeFollower::<f32>::new(stereo(), attack, release).0)
+        }),
+        case("automation", &[], || {
+            // 0.5 at beat 0 and 0 from beat 2 on, so the song stopped on 2.25 reads 0.
+            let point = |at, value| Breakpoint {
+                at: Beat::new(at),
+                value,
+                to_next: Law::Linear,
+            };
+            let fall = BreakpointCurve::try_from(vec![point(0.0, 0.5), point(2.0, 0.0)])
+                .expect("points in order");
+            let song = Publisher::new(Song::Lines.transport());
+            let (node, _) = Automation::<f32>::new(&song, fall);
+            stopped(node, move || song.publish(song::stopped_on(2.25)))
+        }),
+    ]);
 }
 
 #[test]

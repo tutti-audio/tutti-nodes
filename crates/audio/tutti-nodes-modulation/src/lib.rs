@@ -1,13 +1,18 @@
 #![doc = include_str!("../README.md")]
 #![forbid(unsafe_code)]
 
+mod automation;
 mod follower;
 mod lfo;
 
 /// The cell a synced node reads its transport from.
 pub use arc_lend::Publisher;
+pub use automation::{Automation, AutomationControls};
 pub use follower::{EnvelopeFollower, EnvelopeFollowerControls};
 pub use lfo::{Lfo, LfoControls, SyncedLfoControls};
+pub use tutti_dsp_interpolation::{
+    Breakpoint, BreakpointCurve, BreakpointError, Curvature, Exponent, Law,
+};
 pub use tutti_dsp_oscillator::LfoWave;
 /// The playback state a synced node reads.
 pub use tutti_timeline;
