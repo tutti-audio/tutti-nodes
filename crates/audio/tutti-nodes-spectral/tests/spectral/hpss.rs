@@ -1,25 +1,26 @@
 //! The separation over a window of 1024 frames and a hop of 256 for what it does to a click train
 //! and a sine, and over a window of 256 and a hop of 64 for the checks every node passes.
 
-use crate::drive::{assert_rests_into_a_new_stream, drive, energy, late};
+use crate::drive::{assert_rests_into_a_new_stream, drive, drive_writing, energy, late};
 use tutti_buffers::{ChannelCount, ChannelMap, Float, Planes, PlanesMut};
 use tutti_dsp_spectral_mask as dsp;
 use tutti_dsp_stft::{ColaGeometry, StftGeometry};
 use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_contract::{
-    Instance, Shape, Source, assert_near, assert_same_bits, f32_agrees_with_f64,
-    first_call_equals_silence_before, idle_is_honest, non_finite_input_does_not_latch,
-    output_does_not_depend_on_the_cut, process_does_not_allocate, render_honouring_idle, script,
-    sound_between_silences, writes_every_output_sample,
+    CellWrite, Instance, Shape, SkipWrite, Source, Step, assert_near, assert_same_bits,
+    every_cell_wakes, f32_agrees_with_f64, first_call_equals_silence_before, idle_is_honest,
+    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
+    render_honouring_idle, script, sound_between_silences, writes_every_output_sample,
 };
 use tutti_nodes_spectral::{
-    FftFloat, HopSize, Hpss, HpssConfig, KernelLength, Margin, MaskRule, WindowLength,
+    FftFloat, FrequencyKernel, HopSize, Hpss, HpssConfig, HpssControls, KernelLength, Margin,
+    MaskKind, MaskRule, Power, WindowLength,
 };
-use tutti_units::{Latency, SampleRate, Samples};
+use tutti_units::{Gain, Latency, SampleRate, Samples};
 
 const SHAPE: Shape = Shape {
     signals: 1,
-    controls: 0,
+    controls: 2,
 };
 
 /// 64 cycles in 4096 frames: 750 Hz at 48 kHz.
@@ -34,8 +35,16 @@ fn hop(window: usize) -> HopSize {
     HopSize::new(Samples::new(window / 4)).unwrap()
 }
 
-fn separation<F: Float + FftFloat>(map: ChannelMap, frames: usize, config: HpssConfig) -> Hpss<F> {
+fn controlled<F: Float + FftFloat>(
+    map: ChannelMap,
+    frames: usize,
+    config: HpssConfig,
+) -> (Hpss<F>, HpssControls) {
     Hpss::new(map, window(frames), hop(frames), config).expect("a separation")
+}
+
+fn separation<F: Float + FftFloat>(map: ChannelMap, frames: usize, config: HpssConfig) -> Hpss<F> {
+    controlled(map, frames, config).0
 }
 
 fn instance<F: Float + FftFloat>(map: ChannelMap) -> Instance<F> {
@@ -84,24 +93,43 @@ fn a_sine_comes_out_harmonic_and_a_click_train_percussive() {
     assert!(percussive_error < 1e-2, "{percussive_error}");
 }
 
-/// The part of `input` a dsp separation writes, fed in one call.
-fn dsp_part(config: HpssConfig, part: dsp::Part, input: &[f64]) -> Vec<f64> {
+fn dsp_separation(config: HpssConfig, part: dsp::Part) -> dsp::Hpss<f64> {
     let geometry = ColaGeometry::try_from(StftGeometry::new(
         SampleRate::HZ_48000,
         window(256),
         hop(256),
     ))
     .unwrap();
-    let mut hpss = dsp::Hpss::new(ChannelCount::MONO, geometry, config, part);
+    dsp::Hpss::new(ChannelCount::MONO, geometry, config, part)
+}
+
+/// The part of `input` a dsp separation writes, `change` made to it before frame `at`.
+fn dsp_changed(
+    config: HpssConfig,
+    part: dsp::Part,
+    input: &[f64],
+    at: usize,
+    change: impl FnOnce(&mut dsp::Hpss<f64>),
+) -> Vec<f64> {
+    let mut hpss = dsp_separation(config, part);
     let mut out = vec![0.0; input.len()];
-    hpss.process(Planes::mono(input), PlanesMut::mono(&mut out))
+    let (before, after) = out.split_at_mut(at);
+    hpss.process(Planes::mono(&input[..at]), PlanesMut::mono(before))
+        .unwrap();
+    change(&mut hpss);
+    hpss.process(Planes::mono(&input[at..]), PlanesMut::mono(after))
         .unwrap();
     out
 }
 
+/// The part of `input` a dsp separation writes, fed in one call.
+fn dsp_part(config: HpssConfig, part: dsp::Part, input: &[f64]) -> Vec<f64> {
+    dsp_changed(config, part, input, 0, |_| {})
+}
+
 #[test]
 fn each_output_is_the_dsps_part_to_the_bit_through_its_ring_out() {
-    let config = HpssConfig::new(
+    let other = HpssConfig::new(
         KernelLength::new(9).unwrap(),
         KernelLength::new(31).unwrap(),
         MaskRule::Binary(Margin::new(2.0).unwrap()),
@@ -112,19 +140,147 @@ fn each_output_is_the_dsps_part_to_the_bit_through_its_ring_out() {
             _ => 0.0,
         })
         .collect();
-    let out = drive(
-        separation::<f64>(ChannelMap::MONO, 256, config),
-        RenderConfig::default(),
-        std::slice::from_ref(&input),
-    );
+    for config in [HpssConfig::default(), other] {
+        let out = drive(
+            separation::<f64>(ChannelMap::MONO, 256, config),
+            RenderConfig::default(),
+            std::slice::from_ref(&input),
+        );
+        for (port, part) in [dsp::Part::Harmonic, dsp::Part::Percussive]
+            .into_iter()
+            .enumerate()
+        {
+            let want = dsp_part(config, part, &input);
+            assert!(want.iter().any(|&y| y != 0.0), "{part:?}");
+            assert_same_bits(&out[port], &want, "the dsp's part");
+        }
+    }
+}
+
+/// The frame a control moves at, in the middle of the sound.
+const MOVED_AT: usize = 4_096;
+
+/// A sine and noise, so each mask rule and window has something to tell apart.
+fn mixture() -> Vec<f64> {
+    (0..8_192)
+        .map(|n| {
+            0.3 * Source::Sine(PITCH).sample_at(0, 0, n) + Source::Noise(0.3).sample_at(0, 0, n)
+        })
+        .collect()
+}
+
+/// Panics unless the outputs `out` are the two parts of a dsp separation of `config` that
+/// `change` moved at [`MOVED_AT`], and not those of one nothing moved.
+fn assert_moved(
+    out: &[Vec<f64>],
+    config: HpssConfig,
+    change: impl Fn(&mut dsp::Hpss<f64>),
+    what: &str,
+) {
+    let input = mixture();
+    let mut heard = false;
     for (port, part) in [dsp::Part::Harmonic, dsp::Part::Percussive]
         .into_iter()
         .enumerate()
     {
-        let want = dsp_part(config, part, &input);
-        assert!(want.iter().any(|&y| y != 0.0), "{part:?}");
-        assert_same_bits(&out[port], &want, "the dsp's part");
+        let want = dsp_changed(config, part, &input, MOVED_AT, &change);
+        assert_same_bits(&out[port], &want, what);
+        heard |= want != dsp_part(config, part, &input);
     }
+    assert!(heard, "{what}: the move changes nothing");
+}
+
+/// The default windows under a binary mask with no margin.
+fn binary() -> HpssConfig {
+    let default = HpssConfig::default();
+    HpssConfig::new(
+        default.time,
+        default.frequency,
+        MaskRule::Binary(Margin::NONE),
+    )
+}
+
+#[test]
+fn each_control_of_a_separation_moves_a_running_stream_as_the_dsps_setter_does() {
+    let soft = HpssConfig::default();
+    let written = |config, write: fn(&HpssControls)| {
+        let (node, controls) = controlled::<f64>(ChannelMap::MONO, 256, config);
+        drive_writing(
+            node,
+            RenderConfig::default(),
+            &[mixture()],
+            MOVED_AT,
+            move || write(&controls),
+        )
+    };
+    let out = written(soft, |c| c.mask.store(MaskKind::Binary));
+    let change = |h: &mut dsp::Hpss<f64>| h.set_rule(MaskRule::Binary(Margin::NONE));
+    assert_moved(&out, soft, change, "the mask");
+    let out = written(binary(), |c| c.margin.store(Gain::new(3.0)));
+    let margin = MaskRule::Binary(Margin::new(3.0).unwrap());
+    assert_moved(&out, binary(), |h| h.set_rule(margin), "the margin");
+    let out = written(soft, |c| c.power.store(Gain::new(8.0)));
+    let power = MaskRule::Soft(Power::new(8.0).unwrap());
+    assert_moved(&out, soft, |h| h.set_rule(power), "the power");
+    let narrow = KernelLength::new(3).unwrap();
+    let out = written(soft, |c| {
+        c.frequency
+            .store(FrequencyKernel(KernelLength::new(3).unwrap()));
+    });
+    assert_moved(&out, soft, |h| h.set_frequency(narrow), "the frequency");
+}
+
+#[test]
+fn each_control_input_of_a_separation_adds_to_its_cell_on_the_grid() {
+    let offset = |by: f64| -> Vec<f64> {
+        (0..8_192)
+            .map(|n| if n < MOVED_AT { 0.0 } else { by })
+            .collect()
+    };
+    let silent = vec![0.0; 8_192];
+    let played = |config, inputs: [Vec<f64>; 3]| {
+        drive(
+            separation::<f64>(ChannelMap::MONO, 256, config),
+            RenderConfig::default(),
+            &inputs,
+        )
+    };
+    let out = played(binary(), [mixture(), offset(2.0), silent.clone()]);
+    let margin = MaskRule::Binary(Margin::new(3.0).unwrap());
+    assert_moved(&out, binary(), |h| h.set_rule(margin), "the margin input");
+    let soft = HpssConfig::default();
+    let out = played(soft, [mixture(), silent, offset(6.0)]);
+    let power = MaskRule::Soft(Power::new(8.0).unwrap());
+    assert_moved(&out, soft, |h| h.set_rule(power), "the power input");
+}
+
+#[test]
+fn every_cell_of_the_separation_wakes_it() {
+    every_cell_wakes(
+        || {
+            let (node, controls) = controlled::<f64>(ChannelMap::MONO, 256, binary());
+            let HpssControls {
+                mask,
+                margin,
+                power,
+                frequency,
+            } = controls;
+            let writes = vec![
+                CellWrite::new("margin", move || margin.store(Gain::new(3.0))),
+                CellWrite::new("power", move || power.store(Gain::new(8.0))),
+                CellWrite::new("mask", move || mask.store(MaskKind::Soft)),
+                CellWrite::new("frequency", move || {
+                    frequency.store(FrequencyKernel(KernelLength::ONE));
+                }),
+            ];
+            (Instance::new(node), writes)
+        },
+        SHAPE,
+        2,
+        RenderConfig::default(),
+        SkipWrite::new(320),
+        0.0,
+    );
 }
 
 #[test]
@@ -161,6 +317,38 @@ fn honouring_a_separations_idle_reports_gives_the_same_bits() {
         &sound_between_silences(64, 200),
     );
     assert!(summary.skipped > 100, "skipped {}", summary.skipped);
+}
+
+#[test]
+fn a_separation_skipped_after_its_control_input_ends_takes_its_cells() {
+    // No lookahead and a hop of 4 frames, so analysis frames fall between a call that starts off
+    // the grid and its first grid point.
+    let config = HpssConfig::new(
+        KernelLength::ONE,
+        KernelLength::new(9).unwrap(),
+        MaskRule::Binary(Margin::NONE),
+    );
+    let driven = |frames, signal| {
+        Step::new(frames, signal, Source::Silence).with_control(0, Source::Constant(9.0))
+    };
+    let silent = |frames| Step::new(frames, Source::Silence, Source::Silence);
+    // The margin input stays on while the signal ends, and ends in a call of 3 frames, which holds
+    // no grid point: the call reports idle with no grid point to read the cell at.
+    let mut steps = vec![driven(64, Source::Noise(0.5)); 4];
+    steps.extend(vec![driven(64, Source::Silence); 10]);
+    steps.push(driven(1, Source::Silence));
+    steps.push(silent(3));
+    // The sound comes back 4 frames into a cell of the grid.
+    steps.push(silent(64));
+    steps.push(Step::new(64, Source::Noise(0.5), Source::Silence));
+    steps.extend(vec![silent(64); 8]);
+    let summary = idle_is_honest(
+        || Instance::new(separation::<f64>(ChannelMap::MONO, 16, config)),
+        SHAPE,
+        RenderConfig::default(),
+        &steps,
+    );
+    assert!(summary.skipped > 0, "never skipped");
 }
 
 #[test]

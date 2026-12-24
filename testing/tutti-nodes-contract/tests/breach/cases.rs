@@ -528,7 +528,9 @@ fn spectral() {
         // A latency of 768: the window and 8 hops of the median's lookahead.
         let window = WindowLength::new(Samples::new(256)).expect("a window");
         let hop = HopSize::new(Samples::new(64)).expect("a hop");
-        plain(Hpss::<f32>::new(stereo(), window, hop, HpssConfig::default()).expect("a separation"))
+        let (node, _) =
+            Hpss::<f32>::new(stereo(), window, hop, HpssConfig::default()).expect("a separation");
+        plain(node)
     })]);
     assert_honest(vec![case(
         "vocoder",

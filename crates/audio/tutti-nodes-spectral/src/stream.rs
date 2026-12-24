@@ -1,14 +1,29 @@
 //! The processor of a node over a streaming spectral processor of `tutti-dsp`: the block, the
-//! non-finite input, the ring-out and the idle report.
+//! controls, the non-finite input, the ring-out and the idle report.
 
 use tutti_buffers::{ChannelCount, Float, Planes, PlanesMut};
-use tutti_graph_node::{AudioInput, AudioOutput, Io, Processor};
+use tutti_graph_node::{AudioInput, AudioInputs, AudioOutput, Io, Processor};
+use tutti_nodes_control::Grid;
+
+/// The step of the control grid, in frames: the controls are read at every frame that is a
+/// multiple of it, counted from frame 0 of the graph's outputs.
+pub(crate) const GRID: usize = 16;
 
 /// A spectral processor that gives `n` frames out for `n` frames in, its latency ahead of the
 /// stream.
 pub(crate) trait Engine<F: Float>: Send + 'static {
     /// Starts the stream again from silence.
     fn reset(&mut self);
+
+    /// Reads the controls, at `at` (the inputs and a frame of the block) or, with `None`, from the
+    /// cells alone, and moves the dsp to them if they changed. The dsp takes a change at its next
+    /// analysis frame.
+    fn aim(&mut self, _at: Option<(&AudioInputs<'_, '_, F>, usize)>) {}
+
+    /// Whether every control input is silent in this block.
+    fn is_silent(&self, _inputs: &AudioInputs<'_, '_, F>) -> bool {
+        true
+    }
 
     /// Fills `output` from as many frames of `input`. The channels of each are those of the node's
     /// ports, one port after the other.
@@ -36,6 +51,8 @@ pub(crate) struct Streamed<F: Float, E> {
     last_sound: u64,
     /// Whether the output has ended since the last nonzero input, so the engine is not run.
     resting: bool,
+    /// Whether the node has been called.
+    started: bool,
 }
 
 impl<F: Float, E: Engine<F>> Streamed<F, E> {
@@ -63,6 +80,7 @@ impl<F: Float, E: Engine<F>> Streamed<F, E> {
             ring,
             last_sound: 0,
             resting: true,
+            started: false,
         })
     }
 
@@ -88,10 +106,17 @@ impl<F: Float, E: Engine<F>> Streamed<F, E> {
 
 impl<F: Float, E: Engine<F>> Processor<F> for Streamed<F, E> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
-        let (first, frames) = (io.output_frame().get(), io.block_frames().get());
-        let mut quiet = true;
+        let (first, block) = (io.output_frame(), io.block_frames());
+        let frames = block.get();
+        // A node first called past frame 0 takes its cells before its first grid point.
+        if !self.started && first.get() > 0 {
+            self.engine.aim(None);
+        }
+        self.started = true;
+        let mut quiet;
         {
             let (inputs, _) = io.audio();
+            quiet = self.engine.is_silent(&inputs);
             let mut at = 0;
             for &(port, channels) in &self.inputs {
                 quiet &= inputs.is_silent(port);
@@ -103,25 +128,30 @@ impl<F: Float, E: Engine<F>> Processor<F> for Streamed<F, E> {
                     at += frames;
                 }
             }
-        }
-        self.wet[..self.out_width.count() * frames].fill(F::ZERO);
-        let mut from = 0;
-        for i in 0..frames {
-            let frame = first + i as u64;
-            if (0..self.in_width.count()).any(|c| self.clean[c * frames + i] != F::ZERO) {
-                if self.resting {
-                    self.engine.reset();
-                    self.resting = false;
-                    from = i;
+            self.wet[..self.out_width.count() * frames].fill(F::ZERO);
+            for cell in Grid::new(GRID).cells(first, block) {
+                if cell.on_grid {
+                    self.engine.aim(Some((&inputs, cell.range.start)));
                 }
-                self.last_sound = frame;
-            } else if !self.resting && frame - self.last_sound > self.ring {
-                self.play(frames, from..i);
-                self.resting = true;
+                let mut from = cell.range.start;
+                for i in cell.range.clone() {
+                    let frame = first.get() + i as u64;
+                    if (0..self.in_width.count()).any(|c| self.clean[c * frames + i] != F::ZERO) {
+                        if self.resting {
+                            self.engine.reset();
+                            self.resting = false;
+                            from = i;
+                        }
+                        self.last_sound = frame;
+                    } else if !self.resting && frame - self.last_sound > self.ring {
+                        self.play(frames, from..i);
+                        self.resting = true;
+                    }
+                }
+                if !self.resting {
+                    self.play(frames, from..cell.range.end);
+                }
             }
-        }
-        if !self.resting {
-            self.play(frames, from..frames);
         }
         {
             let (_, mut outputs) = io.audio();
@@ -137,6 +167,9 @@ impl<F: Float, E: Engine<F>> Processor<F> for Streamed<F, E> {
             }
         }
         if quiet && self.resting {
+            // A node that is skipped holds the design of its cells, not of an input that has gone
+            // silent.
+            self.engine.aim(None);
             io.report_idle();
         }
     }

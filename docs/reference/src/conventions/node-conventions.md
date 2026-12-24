@@ -1744,12 +1744,18 @@ dsp's tail after the last nonzero sample of any of its inputs, and then report i
 `the_vocoder_reports_after_the_latency_and_the_dsps_tail`; `honouring_a_vocoders_idle_reports_gives_the_same_bits`;
 `a_vocoder_that_rested_starts_again_as_a_new_one_whatever_the_blocks_are`.
 
-<a id="n97"></a>**N97.** `Hpss` shall write the harmonic part of its input to its first output and the percussive part to its second, each
-the dsp's separation of its part under the node's `HpssConfig`, with the declared latency the dsp's: the window and the
-lookahead of the median along time.
+<a id="n97"></a>**N97.** `Hpss` shall write the harmonic part of its input to its first output and the percussive part to its second, both
+from one dsp separation of the two parts, with the declared latency the dsp's: the window and the lookahead of the median
+along time. The window of the median along time is fixed at construction, since it sets the latency. The mask rule's kind
+(`MaskKind`) and the window of the median along frequency (`FrequencyKernel`) shall be settings, and the margin of a binary
+mask and the power of a soft one controls in the dsp's ranges, each held in a `Gain` as a plain number. They are read on the
+grid (N15) and apply from the next analysis frame.
 
 *Test* (`tutti-nodes-spectral`): `a_sine_comes_out_harmonic_and_a_click_train_percussive`;
 `each_output_is_the_dsps_part_to_the_bit_through_its_ring_out`;
+`each_control_of_a_separation_moves_a_running_stream_as_the_dsps_setter_does`;
+`each_control_input_of_a_separation_adds_to_its_cell_on_the_grid`; `every_cell_of_the_separation_wakes_it`;
+`a_separation_skipped_after_its_control_input_ends_takes_its_cells`;
 `the_declared_latency_is_the_window_and_the_medians_lookahead`; `the_separation_passes_the_checks_at_both_widths`.
 
 <a id="n98"></a>**N98.** `CrossSynthesizer` shall give each channel of the carrier the spectral envelope of the same channel of the

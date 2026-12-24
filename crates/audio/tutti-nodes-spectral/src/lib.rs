@@ -20,7 +20,7 @@ pub use cross_synthesizer::{CrossSynthesizer, CrossSynthesizerError};
 #[cfg(feature = "fft")]
 pub use denoiser::{Denoiser, DenoiserError, NoiseSetting, ProfileCell};
 #[cfg(feature = "fft")]
-pub use hpss::Hpss;
+pub use hpss::{FrequencyKernel, Hpss, HpssControls, MaskKind};
 #[cfg(feature = "fft")]
 pub use pitch_shifter::{PitchShifter, PitchShifterControls};
 #[cfg(feature = "fft")]

@@ -21,10 +21,41 @@ pub(crate) fn drive<F: Float>(
 
 /// As [`drive`], in calls of `block` frames or less.
 pub(crate) fn drive_in<F: Float>(
+    node: impl Node<F>,
+    config: RenderConfig,
+    block: usize,
+    inputs: &[Vec<f64>],
+) -> Vec<Vec<f64>> {
+    run(node, config, block, inputs, |_| {})
+}
+
+/// As [`drive`], with `write` called before the call that starts at frame `at`, a multiple of 64.
+pub(crate) fn drive_writing<F: Float>(
+    node: impl Node<F>,
+    config: RenderConfig,
+    inputs: &[Vec<f64>],
+    at: usize,
+    write: impl FnOnce(),
+) -> Vec<Vec<f64>> {
+    assert!(at.is_multiple_of(BLOCK), "the write is between two calls");
+    let mut write = Some(write);
+    run(node, config, BLOCK, inputs, |start| {
+        if start == at
+            && let Some(write) = write.take()
+        {
+            write();
+        }
+    })
+}
+
+/// Runs `node` in calls of `block` frames or less, `before` each called with its first frame. An
+/// input channel with no signal in `inputs`, the control inputs after the signals, reads silence.
+fn run<F: Float>(
     mut node: impl Node<F>,
     config: RenderConfig,
     block: usize,
     inputs: &[Vec<f64>],
+    mut before: impl FnMut(usize),
 ) -> Vec<Vec<f64>> {
     let mut rig = NodeRig::<F>::prepare(&mut node, config).expect("the node prepares");
     let ins: Vec<_> = rig
@@ -46,11 +77,14 @@ pub(crate) fn drive_in<F: Float>(
         .collect();
     for start in (0..frames).step_by(block) {
         let length = block.min(frames - start);
+        before(start);
         let mut signal = inputs.iter();
         for &(port, channels) in &ins {
             let mut planes = rig.audio_input_mut(port);
             for c in 0..channels {
-                let from = signal.next().expect("a signal for each channel");
+                let Some(from) = signal.next() else {
+                    continue;
+                };
                 for (to, &x) in planes.plane_mut(c).iter_mut().zip(&from[start..][..length]) {
                     *to = F::from_design(x);
                 }
