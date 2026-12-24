@@ -1326,16 +1326,20 @@ dependencies = [
 name = "tutti-nodes-delay"
 version = "0.1.0"
 dependencies = [
+ "arc-lend",
  "assert_no_alloc",
  "tutti-buffers",
  "tutti-dsp-delay-line",
  "tutti-dsp-interpolation",
  "tutti-dsp-time-varying-delay",
  "tutti-graph-node",
+ "tutti-music",
  "tutti-nodes-contract",
  "tutti-nodes-control",
  "tutti-nodes-idle",
  "tutti-param",
+ "tutti-tempo",
+ "tutti-timeline",
  "tutti-units",
 ]
 

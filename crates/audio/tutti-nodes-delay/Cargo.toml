@@ -27,6 +27,10 @@ tutti-nodes-idle.workspace = true
 tutti-graph-node.workspace = true
 # `Seconds`, `Feedback`, `Hz`, `Normalized`, `Phase`, `Samples` and `Tail`.
 tutti-units.workspace = true
+# The transport a synced delay reads; `Transport` is in the public API.
+tutti-timeline.workspace = true
+# The cell a transport is published through; `Publisher` is in the public API.
+arc-lend.workspace = true
 # `Param`, the cell of each control.
 tutti-param.workspace = true
 # `ChannelMap` and `Float`: the width of the node and the sample format it delays.
@@ -44,6 +48,9 @@ tutti-nodes-contract = { path = "../../../testing/tutti-nodes-contract" }
 # The allocation gate: the test binary installs `AllocDisabler`.
 assert_no_alloc.workspace = true
 tutti-graph-node = { workspace = true, features = ["testing"] }
+# The tempo maps the transports of the tests are built from, and the note values of a synced delay.
+tutti-tempo.workspace = true
+tutti-music.workspace = true
 
 [[test]]
 name = "delay"

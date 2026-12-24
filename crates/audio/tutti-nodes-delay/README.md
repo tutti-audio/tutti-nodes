@@ -4,7 +4,7 @@ Delay nodes for the tutti graph: a feedback delay, a chorus, a flanger, a vibrat
 
 `FeedbackDelay<F>` is the feedback delay of `tutti-dsp-delay-line` as a node, of a width (a `ChannelMap`) and a longest delay chosen when it is built. It has two controls, the time (`Param<Seconds>`) and the feedback (`Param<Feedback>`), each a cell the app writes through `FeedbackDelayControls` and a mono control input that the node always declares; the value on the input is added to the cell (seconds for the time, linear for the feedback), frame by frame and with no ramp, so a time input at audio rate moves the read at audio rate, while a written cell still glides; an unwired input adds nothing.
 
-The ports are, in this order: the signal input, the time control input, the feedback control input, and the signal output. The output is the delayed signal alone; the blend with the dry input is the graph's mix.
+The ports are, in this order: the signal input, the time control input, the feedback control input, and the signal output (a synced delay has no time control input). The output is the delayed signal alone; the blend with the dry input is the graph's mix.
 
 ```rust
 use tutti_buffers::ChannelMap;
@@ -28,7 +28,9 @@ assert_eq!(declaration.audio_outputs().len(), 1);
 # Ok::<(), tutti_graph_node::PrepareError>(())
 ```
 
-The line is allocated in `prepare` for the longest time the time control allows, the `max_delay` of the constructor (at most 10 s). The time is in seconds: a time that follows a tempo needs the transport, which a node does not read yet.
+The line is allocated in `prepare` for the longest time the time control allows, the `max_delay` of the constructor (at most 10 s).
+
+`FeedbackDelay::synced` makes the time a note value (the dsp's `NoteTimes`) at the tempo of a published transport (`tutti_timeline::Transport`) read at the frame the node's output comes out at. A tempo change glides the time as a written time does. Its one cell is the feedback (`SyncedFeedbackDelayControls`).
 
 `SweptDelay<F>` is `tutti-dsp-time-varying-delay`'s `ModulatedDelay` as a node: a delay line read at a delay an oscillator sweeps, built as a `chorus` (a 50 ms line swept around 10 ms), a `flanger` (a 10 ms line swept around 1 ms) or from any `Sweep`. Its controls are the centre, the depth, the rate and the feedback. `Vibrato<F>` is the same line with no feedback and a swing in cents in place of the depth, so that its pitch swings by that much: its controls are the centre, the swing and the rate. A control input of either is added to its cell frame by frame and with no ramp, so a source at audio rate moves the read at audio rate. Their ports are the signal input, the control inputs in the order named, and the signal output. `Phaser<F>` is the chain of swept all-pass sections of the same dsp crate, of a number of stages and a `SweepRange` chosen when it is built, with a rate, a depth and a feedback control; its notches sit where the chain's phase passes an odd multiple of a half turn. All three report idle once the signal and the control inputs have been silent for the dsp's tail (a phaser, which has no proven tail, once it is exactly at rest): the oscillator's phase runs with the frames, so a node moves it on by the frames that were skipped (the dsp's `advance`, from `Idle::start_block`) and honouring a report gives the same bits as dropping it.
 

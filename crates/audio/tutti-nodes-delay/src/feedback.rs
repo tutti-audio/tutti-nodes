@@ -1,16 +1,21 @@
 //! The feedback delay node.
 
+use arc_lend::Publisher;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
-use tutti_dsp_delay_line::{Delay, DelayControls, DelayLayout, DelaySignals, DelaySync, DelayTime};
-use tutti_dsp_interpolation::Offset;
+use tutti_dsp_delay_line::{
+    Delay, DelayControls, DelayLayout, DelayLayoutError, DelaySignals, DelaySync, DelayTime,
+    NoteTimes,
+};
+use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
+use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, Published, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
-use tutti_units::{Feedback, Samples, Seconds, Tail};
+use tutti_timeline::{Playback, Transport};
+use tutti_units::{Bpm, Feedback, Frame, Samples, Seconds, Tail};
 
 /// The frames between two reads of the controls: the length of the dsp's feedback ramps and
 /// the step of the control grid.
@@ -30,13 +35,21 @@ pub struct FeedbackDelayControls {
     pub feedback: Param<Feedback>,
 }
 
+/// The cells an app writes to move a [`FeedbackDelay`] made [`synced`](FeedbackDelay::synced);
+/// clones share the cells. Its time is its note at the transport's tempo and has no cell.
+#[derive(Clone, Debug)]
+pub struct SyncedFeedbackDelayControls {
+    /// As [`FeedbackDelayControls::feedback`].
+    pub feedback: Param<Feedback>,
+}
+
 /// A feedback delay over tutti-dsp-delay-line, of a width and a longest delay chosen when it is
 /// built.
 ///
 /// Each channel is its own line: channel `c` of the input feeds channel `c` of the output, and no
 /// channel feeds another. The output is the delayed signal alone, the wet signal: the blend with
-/// the dry input is the graph's mix. A time that follows a tempo is not offered, because a node
-/// has no transport to read yet; the time is in seconds.
+/// the dry input is the graph's mix. The time is either seconds in a cell ([`new`](Self::new)) or a
+/// note value at the tempo of a published transport ([`synced`](Self::synced)).
 ///
 /// An impulse that enters at frame `n` leaves at frame `n + d` with the time `d` in frames, and
 /// its echo `k` (counting the first as 0) leaves at `n + (k + 1) d` with amplitude `feedback^k`.
@@ -50,7 +63,23 @@ pub struct FeedbackDelayControls {
 /// 3. audio input 2: the feedback control input, mono, an offset added to the feedback;
 /// 4. audio output 0: the delayed signal, of the signal's map.
 ///
-/// A control input left unwired reads silence, which moves nothing.
+/// A control input left unwired reads silence, which moves nothing. A synced delay has no time
+/// control input: its ports are the signal, the feedback control input and the delayed signal.
+///
+/// # Tempo sync
+///
+/// A delay made [`synced`](Self::synced) is as long as its note ([`NoteTimes`], one for every
+/// channel or one each) at the tempo of the transport at the frame it comes out at
+/// ([`Io::output_frame`]): the dsp's `DelaySync::Synced`. A note longer than `max_delay` reads the
+/// longest delay. The tempo is read at the points of the control grid, playing or stopped, and a
+/// new one moves the time as a written time does: it glides at `DELAY_SLEW`, so a tempo change
+/// bends the pitch of what is read and does not click. A node's first call takes the tempo at
+/// once. The transport must count its frames at the graph's rate.
+///
+/// The tail of a synced delay is that of the longest delay its line holds (`Delay::tail`), so a
+/// `max_delay` near the notes used reports idle sooner. A publication wakes a skipped node. A tempo map
+/// that changes along the song moves the time with no publication, so under such a map a synced
+/// delay is never skipped while the transport plays (`Processor::wakes` answers `true`).
 ///
 /// # Controls
 ///
@@ -109,7 +138,7 @@ pub struct FeedbackDelayControls {
 pub struct FeedbackDelay<F> {
     map: ChannelMap,
     max_delay: DelayTime,
-    time: Param<Seconds>,
+    time: Time,
     feedback: Param<Feedback>,
     float: PhantomData<fn() -> F>,
 }
@@ -131,28 +160,132 @@ impl<F: Float> FeedbackDelay<F> {
         let node = Self {
             map,
             max_delay,
-            time: controls.time.clone(),
+            time: Time::Seconds(controls.time.clone()),
             feedback: controls.feedback.clone(),
             float: PhantomData,
         };
         (node, controls)
     }
+
+    /// A feedback delay over `map` that holds up to `max_delay`, as long as `notes` at the tempo of
+    /// `transport`, at `feedback`, and the cell that moves the feedback.
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_dsp_delay_line::{DelayTime, NoteTimes};
+    /// use tutti_graph_node::{Node, RenderConfig};
+    /// use tutti_nodes_delay::tutti_timeline::Transport;
+    /// use tutti_nodes_delay::{FeedbackDelay, Publisher};
+    /// use tutti_tempo::TempoMap;
+    /// use tutti_music::NoteDuration;
+    /// use tutti_units::{Bpm, Feedback, SampleRate, Samples, Seconds};
+    ///
+    /// let transport = Publisher::new(Transport::new(
+    ///     TempoMap::constant(Bpm::new(120.0).unwrap()),
+    ///     Default::default(),
+    ///     SampleRate::HZ_48000,
+    ///     Samples::new(512),
+    /// ));
+    /// let (mut delay, controls) = FeedbackDelay::<f32>::synced(
+    ///     ChannelMap::STEREO,
+    ///     DelayTime::new(Seconds::new(2.0)).unwrap(),
+    ///     &transport,
+    ///     NoteTimes::linked(NoteDuration::QUARTER),
+    ///     Feedback::new(0.5).unwrap(),
+    /// )?;
+    /// controls.feedback.store(Feedback::new(0.7).unwrap());
+    /// let (declaration, _processor) = delay.prepare(&RenderConfig::default())?;
+    /// assert_eq!(declaration.audio_inputs().len(), 2);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`DelayLayoutError`] when `notes` holds a note for each channel and their number is not the
+    /// width of `map`.
+    pub fn synced(
+        map: ChannelMap,
+        max_delay: DelayTime,
+        transport: &Publisher<Transport>,
+        notes: NoteTimes,
+        feedback: Feedback,
+    ) -> Result<(Self, SyncedFeedbackDelayControls), DelayLayoutError> {
+        DelayLayout::new(map.channels(), max_delay).with_notes(notes)?;
+        let controls = SyncedFeedbackDelayControls {
+            feedback: Param::new(feedback),
+        };
+        let node = Self {
+            map,
+            max_delay,
+            time: Time::Notes(Box::new(notes), transport.clone()),
+            feedback: controls.feedback.clone(),
+            float: PhantomData,
+        };
+        Ok((node, controls))
+    }
 }
 
-/// The two cells inside their ranges: what the delay's ramps go to, without the control inputs.
-fn cells(time: &Control<Seconds>, feedback: &Control<Feedback>) -> [f64; 2] {
-    [time.value(), feedback.value()]
+/// What the time of a node is given by.
+#[derive(Debug)]
+enum Time {
+    Seconds(Param<Seconds>),
+    /// The notes are boxed: they hold one for every channel there can be.
+    Notes(Box<NoteTimes>, Publisher<Transport>),
 }
 
-/// The dsp controls for the time in seconds and the feedback, in that order. The dsp delay clamps
-/// the time into its line.
-fn aim(values: [f64; 2]) -> DelayControls {
-    DelayControls {
-        sync: DelaySync::Free,
-        time: Seconds::new(values[0]),
+/// What the time of a processor is read from.
+enum TimeRead {
+    Seconds(Control<Seconds>),
+    Tempo(Published<Transport>),
+}
+
+/// [`TimeRead`] for the length of one call.
+#[derive(Clone, Copy)]
+enum TimeNow<'a> {
+    Seconds(&'a Control<Seconds>),
+    Tempo(&'a Transport),
+}
+
+impl TimeNow<'_> {
+    /// The seconds in the cell, or the beats a minute at `frame`.
+    fn value(self, frame: Frame) -> f64 {
+        match self {
+            Self::Seconds(time) => time.value(),
+            Self::Tempo(transport) => transport.position_at(frame).tempo.get(),
+        }
+    }
+
+    /// Whether the value can move with no write and no publication.
+    fn moves_by_itself(self) -> bool {
+        match self {
+            Self::Seconds(_) => false,
+            Self::Tempo(transport) => {
+                matches!(transport.playback(), Playback::Playing { .. })
+                    && transport.tempo_map().constant_tempo().is_none()
+            }
+        }
+    }
+}
+
+/// What the delay's ramps go to at `frame`, without the control inputs: [`TimeNow::value`] and the
+/// feedback inside its range.
+fn cells(time: TimeNow<'_>, feedback: &Control<Feedback>, frame: Frame) -> [f64; 2] {
+    [time.value(frame), feedback.value()]
+}
+
+/// Aims `delay` at the values of [`cells`]. The dsp delay clamps the time into its line.
+fn aim<F: Float>(delay: &mut Delay<F>, time: TimeNow<'_>, values: [f64; 2]) {
+    let (sync, seconds, tempo) = match time {
+        TimeNow::Seconds(_) => (DelaySync::Free, Seconds::new(values[0]), None),
+        TimeNow::Tempo(_) => (DelaySync::Synced, Seconds::ZERO, Bpm::new(values[0])),
+    };
+    let controls = DelayControls {
+        sync,
+        time: seconds,
         feedback: Feedback::clamped(values[1]),
         cross_feedback: Feedback::NEUTRAL,
-    }
+    };
+    delay.retarget(&controls, tempo);
 }
 
 impl<F: Float> Node<F> for FeedbackDelay<F> {
@@ -162,12 +295,19 @@ impl<F: Float> Node<F> for FeedbackDelay<F> {
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
-        let time = Control::declare(
-            &mut ports,
-            self.time.clone(),
-            Offset::Linear,
-            Seconds::ZERO..=self.max_delay.get(),
-        );
+        let mut layout = DelayLayout::new(self.map.channels(), self.max_delay);
+        let mut time = match &self.time {
+            Time::Seconds(cell) => TimeRead::Seconds(Control::declare(
+                &mut ports,
+                cell.clone(),
+                Offset::Linear,
+                Seconds::ZERO..=self.max_delay.get(),
+            )),
+            Time::Notes(notes, transport) => {
+                layout = layout.with_notes(**notes).map_err(PrepareError::failed)?;
+                TimeRead::Tempo(Published::new(transport.reader()))
+            }
+        };
         let feedback = Control::declare(
             &mut ports,
             self.feedback.clone(),
@@ -175,44 +315,83 @@ impl<F: Float> Node<F> for FeedbackDelay<F> {
             Feedback::NEUTRAL..=Feedback::MAX_STABLE,
         );
         let out = ports.audio_output(self.map);
-        let designed = cells(&time, &feedback);
-        let layout = DelayLayout::new(self.map.channels(), self.max_delay);
         let mut delay = Delay::new(&layout, config.sample_rate(), Samples::new(GRID));
-        delay.retarget(&aim(designed), None);
+        let mut start = |time: TimeNow<'_>| {
+            let values = cells(time, &feedback, Frame::ZERO);
+            aim(&mut delay, time, values);
+            values
+        };
+        let designed = match &mut time {
+            TimeRead::Seconds(control) => start(TimeNow::Seconds(control)),
+            TimeRead::Tempo(published) => {
+                published.read(|transport| start(TimeNow::Tempo(transport)))
+            }
+        };
         delay.jump_to_target();
         ports.set_latency(delay.latency());
         let processor = FeedbackDelayProcessor {
-            delay,
-            designed: DesignedValues::new(designed),
-            idle: Idle::new(Tail::Unknown),
-            signal,
             time,
-            feedback,
-            out,
+            core: Core {
+                delay,
+                designed: DesignedValues::new(designed),
+                idle: Idle::new(Tail::Unknown),
+                stale: false,
+                signal,
+                feedback,
+                out,
+            },
         };
         Ok(ports.finish(processor))
     }
 }
 
 struct FeedbackDelayProcessor<F: Float> {
+    time: TimeRead,
+    core: Core<F>,
+}
+
+/// What a processor holds beside what its time is read from.
+struct Core<F: Float> {
     delay: Delay<F>,
     designed: DesignedValues<2>,
     idle: Idle,
+    /// Whether a synced delay is to be called again though nothing was published since.
+    stale: bool,
     signal: AudioInput,
-    time: Control<Seconds>,
     feedback: Control<Feedback>,
     out: AudioOutput,
 }
 
 impl<F: Float> Processor<F> for FeedbackDelayProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
+        match &mut self.time {
+            TimeRead::Seconds(time) => self.core.process(io, TimeNow::Seconds(time)),
+            TimeRead::Tempo(published) => {
+                published.read(|transport| self.core.process(io, TimeNow::Tempo(transport)));
+            }
+        }
+    }
+
+    fn wakes(&mut self) -> bool {
+        match &mut self.time {
+            TimeRead::Seconds(_) => false,
+            TimeRead::Tempo(published) => published.written() || self.core.stale,
+        }
+    }
+}
+
+impl<F: Float> Core<F> {
+    fn process(&mut self, io: &mut Io<'_, '_, F>, time: TimeNow<'_>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
-        // A node first called past frame 0 takes its cells at once: the frames before it run on them.
-        let adding = self.idle.is_first_call() && first.get() > 0;
+        // A node first called past frame 0 takes its cells at once: the frames before it run on
+        // them. A synced one does at any first frame, since the transport may have been published
+        // again since `prepare`.
+        let adding =
+            self.idle.is_first_call() && (first.get() > 0 || matches!(time, TimeNow::Tempo(_)));
         if adding {
-            let values = cells(&self.time, &self.feedback);
+            let values = cells(time, &self.feedback, first);
             if self.designed.update(values) {
-                self.delay.retarget(&aim(values), None);
+                aim(&mut self.delay, time, values);
             }
             self.delay.jump_to_target();
         }
@@ -223,19 +402,33 @@ impl<F: Float> Processor<F> for FeedbackDelayProcessor<F> {
         {
             let (inputs, mut outputs) = io.audio();
             quiet = inputs.is_silent(self.signal)
-                && self.time.is_silent(&inputs)
+                && match time {
+                    TimeNow::Seconds(control) => control.is_silent(&inputs),
+                    TimeNow::Tempo(_) => true,
+                }
                 && self.feedback.is_silent(&inputs);
             let input = inputs.get(self.signal);
             let mut output = outputs.get_mut(self.out);
+            // The time signal of a synced delay, which has no time control input.
+            let still = [F::ZERO; GRID];
             for cell in Grid::new(GRID).cells(first, frames) {
                 if cell.on_grid {
-                    let values = cells(&self.time, &self.feedback);
+                    let at = Frame::new(first.get() + cell.range.start as u64);
+                    let values = cells(time, &self.feedback, at);
                     if self.designed.update(values) {
-                        self.delay.retarget(&aim(values), None);
+                        aim(&mut self.delay, time, values);
                     }
                 }
                 let signals = DelaySignals {
-                    time: self.time.modulation(&inputs, cell.range.clone()),
+                    time: match time {
+                        TimeNow::Seconds(control) => {
+                            control.modulation(&inputs, cell.range.clone())
+                        }
+                        TimeNow::Tempo(_) => Modulation {
+                            law: Offset::Linear,
+                            frames: &still[..cell.range.len()],
+                        },
+                    },
                     feedback: self.feedback.modulation(&inputs, cell.range.clone()),
                 };
                 run_range(&input, &mut output, cell.range, |block| {
@@ -245,6 +438,16 @@ impl<F: Float> Processor<F> for FeedbackDelayProcessor<F> {
         }
         if quiet {
             self.idle.set_tail(self.delay.tail(Idle::FLOOR));
+        }
+        if let TimeNow::Tempo(transport) = time {
+            // A block with no point of the grid leaves the aim at the tempo of an earlier
+            // publication, which skipped frames would run at, and a tempo that moves along the
+            // song moves the time with no publication: either way the node is to be called again.
+            let now = [
+                transport.position_at(first).tempo.get(),
+                self.feedback.value(),
+            ];
+            self.stale = time.moves_by_itself() || self.designed != DesignedValues::new(now);
         }
         if self.idle.rest_runner(
             quiet,

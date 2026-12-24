@@ -35,15 +35,14 @@ a node; each is a change to the crate named.
 
 ## Transport
 
-- **A delay cannot follow a tempo.** `Delay` and its `DelaySync::Synced` take a tempo, and a node has no transport to read
-  at `output_frame` yet (where the snapshot type lives is undecided). `FeedbackDelay` offers the time in seconds
-  only and leaves `DelaySync::Synced` and `NoteTimes` out until the transport exists.
 - **An LFO cannot follow a tempo.** `Lfo` runs free at a rate in hertz, for the same reason; a rate in beats waits for the transport.
 - **A synced MIDI node's tempo reaches the delay only when a note arrives.** An echo already scheduled keeps its frame
   through a tempo change.
 - **`Transport::next_grid_frame` and `jumps_between` are asked at the node's output frame**, which latency compensation
   puts ahead of the render block: a snapshot taken into force at a block's start is read for frames past it.
 - **The transport of a synced node must count frames at the graph's rate**; a node does not check it.
+- **A synced delay under a tempo map that changes along the song is never skipped while the transport plays**: the time
+  moves with no publication, so nothing would wake it.
 
 ## tutti-dsp
 

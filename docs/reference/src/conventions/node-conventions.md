@@ -565,6 +565,20 @@ The figure is that of the cells: what a control input added while the signal sou
 *Test* (`tutti-nodes-delay`): `the_output_is_the_echo_train_until_the_ring_out_is_over_and_exact_zero_after_it`;
 `a_ring_out_longer_than_the_silence_is_never_reported_as_idle`.
 
+<a id="n102"></a>**N102.** A feedback delay made `synced` shall be as long as its note (`NoteTimes`, one for every channel or one each) at
+the tempo of the published transport at the frame it comes out at (`Io::output_frame`), read on the grid, playing or stopped. A
+new tempo, from a publication or from the tempo map along the song, shall move the time as a written time does (N22), at
+`DELAY_SLEW`; a node's first call takes the tempo at once. The node has no time control input. A publication shall wake it, and
+under a tempo map that changes it shall not be skipped while the transport plays. A delay in seconds is unchanged.
+
+*Test* (`tutti-nodes-delay`): `a_synced_delay_is_its_note_at_the_tempo_and_glides_to_a_new_one`;
+`a_synced_delay_follows_a_tempo_change_along_the_song_at_its_output_frame`; `a_stopped_transport_gives_the_tempo_where_it_stands`;
+`a_publication_between_prepare_and_the_first_call_is_taken_at_once`;
+`a_time_cell_written_before_the_first_call_still_glides_from_the_built_time`; `each_channel_of_a_synced_delay_has_its_note`;
+`a_publication_wakes_a_silent_synced_delay`; `a_moving_tempo_map_published_to_a_silent_synced_delay_keeps_it_called`;
+`a_tempo_that_changes_along_the_song_reaches_a_silent_synced_delay`; `a_synced_delay_reports_idle_once_it_has_rung_out`;
+`a_synced_delay_passes_the_checks`.
+
 <a id="n24"></a>**N24.** A swept delay shall read at the delay `centre + depth * sin(2 pi (rate n / fs + c * spread))` frames on
 channel `c` at frame `n` of the graph's outputs, with the oscillator at phase 0 at frame 0 (wherever the node was added, N35), so that an impulse that enters at
 `m - d(m)` leaves at frame `m`. The vibrato's depth shall be the one that gives its swing, `(2^(swing / 1200) - 1) / (2 pi rate)`

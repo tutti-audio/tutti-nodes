@@ -14,4 +14,5 @@ mod phaser;
 mod skip_write;
 mod support;
 mod swept;
+mod sync;
 mod vibrato;
