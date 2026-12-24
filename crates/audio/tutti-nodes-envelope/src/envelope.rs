@@ -198,7 +198,8 @@ fn design(values: [f64; 6], curves: Curves, rate: SampleRate) -> EnvelopeDesign 
     .with_attack_curve(curves.attack)
     .with_decay_curve(curves.decay)
     .with_release_curve(curves.release)
-    .with_pace(curves.pace);
+    .with_decay_pace(curves.pace)
+    .with_release_pace(curves.pace);
     EnvelopeDesign::new(&stages, rate)
 }
 

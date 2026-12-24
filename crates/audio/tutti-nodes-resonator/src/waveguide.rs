@@ -6,7 +6,7 @@ use core::ops::Range;
 use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_waveguide as dsp;
-use tutti_dsp_waveguide::{LowestPitch, WaveguideControls};
+use tutti_dsp_waveguide::{Inharmonicity, LowestPitch, StringLoss, WaveguideControls};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, DesignedValues, Ports};
 use tutti_nodes_idle::Idle;
@@ -153,6 +153,8 @@ fn controls([frequency, decay, excitation, pickup]: [f64; 4]) -> WaveguideContro
         decay: Some(Seconds::new(decay)),
         excitation: Normalized::clamped(excitation),
         pickup: Normalized::clamped(pickup),
+        inharmonicity: Inharmonicity::NONE,
+        loss: StringLoss::Average,
     }
 }
 
