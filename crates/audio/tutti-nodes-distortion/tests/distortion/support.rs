@@ -6,7 +6,10 @@ use tutti_dsp_nonlinear::{HysteresisMaterial, Waveshape};
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::{Instance, Shape, Step, played, render_honouring_idle};
 pub(crate) use tutti_nodes_contract::{amplitude, script};
-use tutti_nodes_distortion::{BitCrusher, DiodeClipper, Hysteresis, TubeStage, Waveshaper};
+use tutti_nodes_distortion::{
+    BitCrusher, ClipperDrive, DiodeClipper, Hysteresis, HysteresisDrive, TubeDrive, TubeStage,
+    Waveshaper,
+};
 use tutti_units::{BitDepth, Db, HoldFactor, Hz};
 
 /// What a test builds: the node and the shape of its audio inputs.
@@ -68,7 +71,7 @@ pub(crate) fn node_moved_every<F: Float>(
                     .store(Hz::new(1_000.0 * (1 + block % 7) as f64));
                 controls
                     .drive
-                    .store(Db::new(-12.0 + 6.0 * (block % 5) as f64));
+                    .store(ClipperDrive::new(Db::new(-12.0 + 6.0 * (block % 5) as f64)).unwrap());
             })
         }
         Kind::Tube => {
@@ -76,16 +79,16 @@ pub(crate) fn node_moved_every<F: Float>(
             tweaked(node, every, move |block| {
                 controls
                     .drive
-                    .store(Db::new(-12.0 + 6.0 * (block % 5) as f64));
+                    .store(TubeDrive::new(Db::new(-12.0 + 6.0 * (block % 5) as f64)).unwrap());
             })
         }
         Kind::Hysteresis => {
             let (node, controls) =
                 Hysteresis::<F>::new(map, HysteresisMaterial::default(), oversampling);
             tweaked(node, every, move |block| {
-                controls
-                    .drive
-                    .store(Db::new(-12.0 + 6.0 * (block % 5) as f64));
+                controls.drive.store(
+                    HysteresisDrive::new(Db::new(-12.0 + 6.0 * (block % 5) as f64)).unwrap(),
+                );
             })
         }
         Kind::Crusher => {

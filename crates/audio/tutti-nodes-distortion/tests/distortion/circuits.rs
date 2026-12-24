@@ -4,20 +4,26 @@ use crate::support::{Kind, amplitude, samples, samples_unwired, script};
 use tutti_buffers::ChannelMap;
 use tutti_dsp_nonlinear::HysteresisMaterial;
 use tutti_nodes_contract::{Instance, Source, Step};
-use tutti_nodes_distortion::{DiodeClipper, Hysteresis, TubeStage};
+use tutti_nodes_distortion::{
+    ClipperDrive, DiodeClipper, Hysteresis, HysteresisDrive, TubeDrive, TubeStage,
+};
 use tutti_units::{Db, Hz, Normalized};
 
 /// The corner a clipper of `cutoff` and `drive` is built at, as an f64 mono instance.
 fn clipper(cutoff: f64, drive: f64) -> Instance<f64> {
     let (node, controls) = DiodeClipper::<f64>::new(ChannelMap::MONO, None);
     controls.cutoff.store(Hz::new(cutoff));
-    controls.drive.store(Db::new(drive));
+    controls
+        .drive
+        .store(ClipperDrive::new(Db::new(drive)).unwrap());
     Instance::new(node)
 }
 
 fn tube_stage(drive: f64) -> Instance<f64> {
     let (node, controls) = TubeStage::<f64>::new(ChannelMap::MONO, None);
-    controls.drive.store(Db::new(drive));
+    controls
+        .drive
+        .store(TubeDrive::new(Db::new(drive)).unwrap());
     Instance::new(node)
 }
 
@@ -27,7 +33,9 @@ fn hysteresis(saturation: f64, drive: f64) -> Instance<f64> {
         ..HysteresisMaterial::default()
     };
     let (node, controls) = Hysteresis::<f64>::new(ChannelMap::MONO, material, None);
-    controls.drive.store(Db::new(drive));
+    controls
+        .drive
+        .store(HysteresisDrive::new(Db::new(drive)).unwrap());
     Instance::new(node)
 }
 
@@ -82,7 +90,9 @@ fn a_control_input_of_one_octave_doubles_the_clippers_cutoff() {
     // at 1 kHz is 0.707020 either way.
     let (node, controls) = DiodeClipper::<f64>::new(ChannelMap::MONO, None);
     controls.cutoff.store(Hz::new(500.0));
-    controls.drive.store(Db::new(-60.0));
+    controls
+        .drive
+        .store(ClipperDrive::new(Db::new(-60.0)).unwrap());
     let steps = [Step::new(480, Source::Sine(1.0 / 48.0), Source::Silence)
         .with_control(0, Source::Constant(1.0))
         .with_control(1, Source::Silence); 48];
@@ -125,7 +135,9 @@ fn a_tube_stage_at_rest_outputs_exactly_zero_in_both_floats() {
         let out = samples_unwired(tube_stage(drive), Kind::Tube, &silence);
         assert!(out.iter().all(|&y| y.to_bits() == 0), "{drive} dB: {out:?}");
         let (node, controls) = TubeStage::<f32>::new(ChannelMap::MONO, None);
-        controls.drive.store(Db::new(drive));
+        controls
+            .drive
+            .store(TubeDrive::new(Db::new(drive)).unwrap());
         let out =
             tutti_nodes_contract::played_unwired(Instance::new(node), Kind::Tube.shape(), &silence);
         assert!(

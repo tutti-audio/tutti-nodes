@@ -183,9 +183,10 @@ impl<F: Float + FftFloat> NoiseSource<F> for PublishedProfile<F> {
 /// use tutti_buffers::ChannelMap;
 /// use tutti_graph_node::{Node, RenderConfig};
 /// use tutti_nodes_spectral::{
-///     Bin, ColumnCount, Denoiser, HopSize, NoiseProfile, SpectralSubtraction, WindowLength,
+///     Bin, ColumnCount, Denoiser, HopSize, NoiseProfile, SpectralFloor, SpectralSubtraction,
+///     WindowLength,
 /// };
-/// use tutti_units::{Normalized, Samples};
+/// use tutti_units::Samples;
 ///
 /// let (mut denoiser, controls, profile) = Denoiser::new(
 ///     ChannelMap::MONO,
@@ -194,7 +195,7 @@ impl<F: Float + FftFloat> NoiseSource<F> for PublishedProfile<F> {
 ///     SpectralSubtraction::default(),
 ///     NoiseProfile::<f32>::silent(ColumnCount::<Bin>::new(513)),
 /// )?;
-/// controls.floor.store(Normalized::new(0.1).unwrap());
+/// controls.floor.store(SpectralFloor::new(0.1).unwrap());
 /// let (declaration, _processor) = denoiser.prepare(&RenderConfig::default()).unwrap();
 /// assert_eq!(declaration.latency().get(), Samples::new(1_024));
 /// // Noise captured later, with a `NoiseAverager`, replaces it.

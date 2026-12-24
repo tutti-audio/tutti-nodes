@@ -10,8 +10,8 @@ use tutti_nodes_contract::{
     write_while_skipped_is_heard,
 };
 use tutti_nodes_distortion::{
-    BitCrusher, BitCrusherControls, DiodeClipper, DiodeClipperControls, Hysteresis, TubeStage,
-    TubeStageControls, Waveshaper, WaveshaperControls,
+    BitCrusher, BitCrusherControls, ClipperDrive, DiodeClipper, DiodeClipperControls, Hysteresis,
+    HysteresisDrive, TubeDrive, TubeStage, TubeStageControls, Waveshaper, WaveshaperControls,
 };
 use tutti_param::{Param, ParamValue};
 use tutti_units::{BitDepth, Db, Drive, HoldFactor, Hz};
@@ -111,7 +111,11 @@ fn a_crusher_hold_written_while_skipped_counts_the_skip_at_the_old_hold() {
 fn a_diode_clipper_drive_written_while_skipped_is_heard_from_the_first_call_after_it() {
     heard(SILENT, 0.0, 2, || {
         let (node, controls) = DiodeClipper::new(ChannelMap::MONO, None);
-        (node, move || controls.drive.store(Db::new(-12.0)))
+        (node, move || {
+            controls
+                .drive
+                .store(ClipperDrive::new(Db::new(-12.0)).unwrap())
+        })
     });
 }
 
@@ -119,7 +123,9 @@ fn a_diode_clipper_drive_written_while_skipped_is_heard_from_the_first_call_afte
 fn a_tube_stage_drive_written_while_skipped_is_heard_from_the_first_call_after_it() {
     heard(TUBE_SILENT, TUBE_LEFT, 1, || {
         let (node, controls) = TubeStage::new(ChannelMap::MONO, None);
-        (node, move || controls.drive.store(Db::new(12.0)))
+        (node, move || {
+            controls.drive.store(TubeDrive::new(Db::new(12.0)).unwrap())
+        })
     });
 }
 
@@ -151,7 +157,7 @@ fn every_cell_of_the_diode_clipper_wakes_it() {
         let DiodeClipperControls { cutoff, drive } = controls;
         let writes = vec![
             cell_write("cutoff", cutoff, Hz::new(500.0)),
-            cell_write("drive", drive, Db::new(-12.0)),
+            cell_write("drive", drive, ClipperDrive::new(Db::new(-12.0)).unwrap()),
         ];
         (node, writes)
     });
@@ -162,7 +168,14 @@ fn every_cell_of_the_tube_stage_wakes_it() {
     cells(TUBE_SILENT, TUBE_LEFT, 1, || {
         let (node, controls) = TubeStage::new(ChannelMap::MONO, None);
         let TubeStageControls { drive } = controls;
-        (node, vec![cell_write("drive", drive, Db::new(12.0))])
+        (
+            node,
+            vec![cell_write(
+                "drive",
+                drive,
+                TubeDrive::new(Db::new(12.0)).unwrap(),
+            )],
+        )
     });
 }
 
@@ -204,15 +217,25 @@ fn a_distortion_node_first_called_late_takes_its_cells_at_once() {
     });
     first_called_late(2, || {
         let (node, controls) = DiodeClipper::new(ChannelMap::MONO, None);
-        (node, move || controls.drive.store(Db::new(-12.0)))
+        (node, move || {
+            controls
+                .drive
+                .store(ClipperDrive::new(Db::new(-12.0)).unwrap())
+        })
     });
     first_called_late(1, || {
         let (node, controls) = TubeStage::new(ChannelMap::MONO, None);
-        (node, move || controls.drive.store(Db::new(12.0)))
+        (node, move || {
+            controls.drive.store(TubeDrive::new(Db::new(12.0)).unwrap())
+        })
     });
     first_called_late(1, || {
         let (node, controls) =
             Hysteresis::new(ChannelMap::MONO, HysteresisMaterial::default(), None);
-        (node, move || controls.drive.store(Db::new(0.0)))
+        (node, move || {
+            controls
+                .drive
+                .store(HysteresisDrive::new(Db::new(0.0)).unwrap())
+        })
     });
 }

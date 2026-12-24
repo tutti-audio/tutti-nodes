@@ -14,8 +14,8 @@ use tutti_nodes_contract::{
     sound_between_silences, writes_every_output_sample,
 };
 use tutti_nodes_spectral::{
-    CrossSynthesizer, CrossSynthesizerControls, CrossSynthesizerError, EnvelopeLifter, FftFloat,
-    HopSize, Lifter, WindowLength,
+    CrossSynthesizer, CrossSynthesizerControls, CrossSynthesizerError, FftFloat, HopSize, Lifter,
+    WindowLength,
 };
 use tutti_units::{Latency, Losses, SampleRate, Samples};
 
@@ -293,7 +293,7 @@ fn written(cutoff: usize) -> (Vec<f64>, CrossSynthesizerControls) {
         RenderConfig::default(),
         &[noise(0), noise(1)],
         MOVED_AT,
-        move || cells.lifter.store(EnvelopeLifter(lifter(cutoff))),
+        move || cells.lifter.store(lifter(cutoff)),
     );
     (out.remove(0), controls)
 }
@@ -318,7 +318,7 @@ fn a_lifter_past_half_the_window_is_refused_and_counted() {
 #[test]
 fn a_lifter_refused_before_the_node_is_prepared_is_counted() {
     let (node, controls) = controlled::<f64>(ChannelMap::MONO, 256);
-    controls.lifter.store(EnvelopeLifter(lifter(1_000)));
+    controls.lifter.store(lifter(1_000));
     let out = drive(node, RenderConfig::default(), &[noise(0), noise(1)]);
     assert_same_bits(&out[0], &dsp_moved(None), "the lifter it was built with");
     assert_eq!(controls.refused.get(), Losses::refused(1));
@@ -331,7 +331,7 @@ fn every_cell_of_the_vocoder_wakes_it() {
             let (node, controls) = controlled::<f64>(ChannelMap::MONO, 256);
             let CrossSynthesizerControls { lifter, refused: _ } = controls;
             let write = CellWrite::new("lifter", move || {
-                lifter.store(EnvelopeLifter(Lifter::new(4).unwrap()));
+                lifter.store(Lifter::new(4).unwrap());
             });
             (Instance::new(node), vec![write])
         },

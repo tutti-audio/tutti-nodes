@@ -15,6 +15,7 @@ pub use hysteresis::{Hysteresis, HysteresisControls};
 pub use quantizer::{Quantizer, QuantizerReadings};
 pub use tube_stage::{TubeStage, TubeStageControls};
 pub use tutti_dsp_fir::OversamplingFactor;
+pub use tutti_dsp_nonlinear::{ClipperDrive, HysteresisDrive, TubeDrive};
 pub use tutti_dsp_quantization::{DitherShape, NoiseShaping, NoiseShapingError, SigmaDeltaOrder};
 pub use waveshaper::{Waveshaper, WaveshaperControls};
 

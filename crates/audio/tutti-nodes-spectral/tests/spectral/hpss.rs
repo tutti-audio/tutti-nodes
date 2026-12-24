@@ -13,10 +13,10 @@ use tutti_nodes_contract::{
     render_honouring_idle, script, sound_between_silences, writes_every_output_sample,
 };
 use tutti_nodes_spectral::{
-    FftFloat, FrequencyKernel, HopSize, Hpss, HpssConfig, HpssControls, KernelLength, Margin,
-    MaskKind, MaskRule, Power, WindowLength,
+    FftFloat, HopSize, Hpss, HpssConfig, HpssControls, KernelLength, Margin, MaskKind, MaskRule,
+    Power, WindowLength,
 };
-use tutti_units::{Gain, Latency, SampleRate, Samples};
+use tutti_units::{Latency, SampleRate, Samples};
 
 const SHAPE: Shape = Shape {
     signals: 1,
@@ -216,16 +216,15 @@ fn each_control_of_a_separation_moves_a_running_stream_as_the_dsps_setter_does()
     let out = written(soft, |c| c.mask.store(MaskKind::Binary));
     let change = |h: &mut dsp::Hpss<f64>| h.set_rule(MaskRule::Binary(Margin::NONE));
     assert_moved(&out, soft, change, "the mask");
-    let out = written(binary(), |c| c.margin.store(Gain::new(3.0)));
+    let out = written(binary(), |c| c.margin.store(Margin::new(3.0).unwrap()));
     let margin = MaskRule::Binary(Margin::new(3.0).unwrap());
     assert_moved(&out, binary(), |h| h.set_rule(margin), "the margin");
-    let out = written(soft, |c| c.power.store(Gain::new(8.0)));
+    let out = written(soft, |c| c.power.store(Power::new(8.0).unwrap()));
     let power = MaskRule::Soft(Power::new(8.0).unwrap());
     assert_moved(&out, soft, |h| h.set_rule(power), "the power");
     let narrow = KernelLength::new(3).unwrap();
     let out = written(soft, |c| {
-        c.frequency
-            .store(FrequencyKernel(KernelLength::new(3).unwrap()));
+        c.frequency.store(KernelLength::new(3).unwrap());
     });
     assert_moved(&out, soft, |h| h.set_frequency(narrow), "the frequency");
 }
@@ -266,11 +265,11 @@ fn every_cell_of_the_separation_wakes_it() {
                 frequency,
             } = controls;
             let writes = vec![
-                CellWrite::new("margin", move || margin.store(Gain::new(3.0))),
-                CellWrite::new("power", move || power.store(Gain::new(8.0))),
+                CellWrite::new("margin", move || margin.store(Margin::new(3.0).unwrap())),
+                CellWrite::new("power", move || power.store(Power::new(8.0).unwrap())),
                 CellWrite::new("mask", move || mask.store(MaskKind::Soft)),
                 CellWrite::new("frequency", move || {
-                    frequency.store(FrequencyKernel(KernelLength::ONE));
+                    frequency.store(KernelLength::ONE);
                 }),
             ];
             (Instance::new(node), writes)

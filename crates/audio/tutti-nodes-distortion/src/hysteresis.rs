@@ -15,18 +15,17 @@ use tutti_graph_node::{
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
-use tutti_units::{Db, Samples};
+use tutti_units::{Samples, Unit};
 
 /// The cell an app writes to move a [`Hysteresis`]; clones share it.
 ///
-/// The drive is kept from `HysteresisDrive::MIN` (-24 dB) up to `HysteresisDrive::MAX` (+18 dB)
-/// where the node reads it, after the control input has moved it; the cell keeps what was
-/// written.
+/// The cell holds a [`HysteresisDrive`], -24 dB to +18 dB, and what a control input adds stops at
+/// those ends.
 #[derive(Clone, Debug)]
 pub struct HysteresisControls {
     /// The field into the material in decibels over one unit of the model's field scale per unit
     /// of signal. A control input adds decibels.
-    pub drive: Param<Db>,
+    pub drive: Param<HysteresisDrive>,
 }
 
 /// The Jiles-Atherton model of magnetic hysteresis over tutti-dsp-nonlinear's `Hysteresis`, of a
@@ -76,12 +75,12 @@ pub struct HysteresisControls {
 /// use tutti_buffers::ChannelMap;
 /// use tutti_dsp_nonlinear::HysteresisMaterial;
 /// use tutti_graph_node::{Node, RenderConfig};
-/// use tutti_nodes_distortion::Hysteresis;
+/// use tutti_nodes_distortion::{Hysteresis, HysteresisDrive};
 /// use tutti_units::Db;
 ///
 /// let (mut tape, controls) =
 ///     Hysteresis::<f32>::new(ChannelMap::MONO, HysteresisMaterial::default(), None);
-/// controls.drive.store(Db::new(6.0));
+/// controls.drive.store(HysteresisDrive::new(Db::new(6.0)).unwrap());
 /// let (declaration, _processor) = tape.prepare(&RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 2);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
@@ -91,7 +90,7 @@ pub struct Hysteresis<F> {
     map: ChannelMap,
     material: HysteresisMaterial,
     oversampling: Option<OversamplingFactor>,
-    drive: Param<Db>,
+    drive: Param<HysteresisDrive>,
     float: PhantomData<fn() -> F>,
 }
 
@@ -106,7 +105,7 @@ impl<F: Float> Hysteresis<F> {
         oversampling: Option<OversamplingFactor>,
     ) -> (Self, HysteresisControls) {
         let controls = HysteresisControls {
-            drive: Param::new(Aim::DEFAULT.drive.get()),
+            drive: Param::new(Aim::DEFAULT.drive),
         };
         let node = Self {
             map,
@@ -122,7 +121,7 @@ impl<F: Float> Hysteresis<F> {
 /// The dsp controls for the drive, already kept in its range.
 fn aim(drive: f64) -> Aim {
     Aim {
-        drive: HysteresisDrive::clamped(Db::new(drive)),
+        drive: HysteresisDrive::from_raw(drive),
     }
 }
 
@@ -143,7 +142,7 @@ impl<F: Float> Node<F> for Hysteresis<F> {
             &mut ports,
             self.drive.clone(),
             Offset::Linear,
-            HysteresisDrive::MIN.get()..=HysteresisDrive::MAX.get(),
+            HysteresisDrive::MIN..=HysteresisDrive::MAX,
         );
         let out = ports.audio_output(self.map);
         let designed = drive.value();
@@ -175,7 +174,7 @@ struct HysteresisProcessor<F: Float> {
     designed: DesignedValues<1>,
     idle: Idle,
     signal: AudioInput,
-    drive: Control<Db>,
+    drive: Control<HysteresisDrive>,
     out: AudioOutput,
 }
 

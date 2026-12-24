@@ -19,7 +19,7 @@ use tutti_nodes_spectral::{
     SpectralFloor, SpectralSubtraction, Spectrum, SubtractionControls, TunedRule, Wiener,
     WindowLength,
 };
-use tutti_units::{Gain, Latency, Normalized, SampleRate, Samples, Seconds, Tail};
+use tutti_units::{Latency, SampleRate, Samples, Seconds, Tail};
 
 const SHAPE: Shape = Shape {
     signals: 1,
@@ -495,23 +495,19 @@ fn smoothing(x: f64) -> Smoothing {
     Smoothing::new(x).unwrap()
 }
 
-fn unit(x: f64) -> Normalized {
-    Normalized::new(x).unwrap()
-}
-
 #[test]
 fn each_setting_of_a_subtraction_moves_a_running_denoiser_as_the_dsps_setter_does() {
     let rule = SpectralSubtraction::default();
     let factor = OverSubtraction::new(5.0).unwrap();
     assert_written(
         &rule,
-        |c| c.over_subtraction.store(Gain::new(5.0)),
+        |c| c.over_subtraction.store(OverSubtraction::new(5.0).unwrap()),
         |r| r.set_over_subtraction(factor),
         "the over-subtraction",
     );
     assert_written(
         &rule,
-        |c| c.floor.store(unit(0.5)),
+        |c| c.floor.store(SpectralFloor::new(0.5).unwrap()),
         |r| r.set_floor(floor(0.5)),
         "the floor",
     );
@@ -536,13 +532,13 @@ fn each_setting_of_a_wiener_rule_moves_a_running_denoiser_as_the_dsps_setter_doe
     let rule = wiener_rule();
     assert_written(
         &rule,
-        |c| c.smoothing.store(unit(0.875)),
+        |c| c.smoothing.store(Smoothing::new(0.875).unwrap()),
         |r| r.set_smoothing(smoothing(0.875)),
         "the smoothing",
     );
     assert_written(
         &rule,
-        |c| c.floor.store(unit(0.5)),
+        |c| c.floor.store(SpectralFloor::new(0.5).unwrap()),
         |r| r.set_floor(floor(0.5)),
         "the floor",
     );
@@ -567,13 +563,13 @@ fn each_setting_of_a_log_spectral_rule_moves_a_running_denoiser_as_the_dsps_sett
     let rule = log_spectral_rule();
     assert_written(
         &rule,
-        |c| c.smoothing.store(unit(0.875)),
+        |c| c.smoothing.store(Smoothing::new(0.875).unwrap()),
         |r| r.set_smoothing(smoothing(0.875)),
         "the smoothing",
     );
     assert_written(
         &rule,
-        |c| c.floor.store(unit(0.5)),
+        |c| c.floor.store(SpectralFloor::new(0.5).unwrap()),
         |r| r.set_floor(floor(0.5)),
         "the floor",
     );
@@ -618,9 +614,11 @@ fn every_cell_of_the_denoiser_wakes_it() {
         } = controls;
         let writes = vec![
             CellWrite::new("over-subtraction", move || {
-                over_subtraction.store(Gain::new(5.0));
+                over_subtraction.store(OverSubtraction::new(5.0).unwrap());
             }),
-            CellWrite::new("floor", move || floor.store(unit(0.5))),
+            CellWrite::new("floor", move || {
+                floor.store(SpectralFloor::new(0.5).unwrap())
+            }),
         ];
         (Instance::new(node), writes)
     });
@@ -628,8 +626,12 @@ fn every_cell_of_the_denoiser_wakes_it() {
         let (node, controls, _) = denoiser::<f64, _>(ChannelMap::MONO, 256, wiener_rule(), level());
         let SmoothedControls { smoothing, floor } = controls;
         let writes = vec![
-            CellWrite::new("smoothing", move || smoothing.store(unit(0.9))),
-            CellWrite::new("floor", move || floor.store(unit(0.5))),
+            CellWrite::new("smoothing", move || {
+                smoothing.store(Smoothing::new(0.9).unwrap())
+            }),
+            CellWrite::new("floor", move || {
+                floor.store(SpectralFloor::new(0.5).unwrap())
+            }),
         ];
         (Instance::new(node), writes)
     });

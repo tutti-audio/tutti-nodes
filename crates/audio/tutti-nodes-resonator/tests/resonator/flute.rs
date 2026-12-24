@@ -8,8 +8,8 @@ use tutti_nodes_contract::{
     Instance, Shape, Source, Step, assert_same_bits, render_honouring_idle,
 };
 use tutti_nodes_idle::Idle;
-use tutti_nodes_resonator::{Flute, FluteControls, LowestPitch};
-use tutti_units::{Bipolar, Hz, Normalized, SampleRate, Tail};
+use tutti_nodes_resonator::{Flute, FluteControls, JetRatio, LowestPitch, ReflectionPole};
+use tutti_units::{Hz, Normalized, SampleRate, Tail};
 
 /// The signal is the mouth pressure; then the frequency, jet, reflection and noise inputs.
 const CONTROLS: usize = 4;
@@ -48,7 +48,7 @@ fn a_jet_of_half_the_ratio_overblows_the_flute_to_the_octave() {
     for hz in [220.0, 440.0] {
         let played = |jet: f64| {
             let (node, controls) = flute(hz);
-            controls.jet.store(unit(jet));
+            controls.jet.store(JetRatio::new(jet).unwrap());
             steady(Instance::new(node), breath())
         };
         let low = played(0.5);
@@ -67,8 +67,10 @@ fn a_jet_of_half_the_ratio_overblows_the_flute_to_the_octave() {
 #[test]
 fn the_flute_is_the_dsps_flute_at_its_controls() {
     let (node, controls) = flute(330.0);
-    controls.jet.store(unit(0.45));
-    controls.reflection.store(Bipolar::clamped(-0.7));
+    controls.jet.store(JetRatio::new(0.45).unwrap());
+    controls
+        .reflection
+        .store(ReflectionPole::new(-0.7).unwrap());
     controls.noise.store(unit(0.2));
     let script = blocks(8_192, Source::Noise(0.8));
     let out = ring(Instance::new(node), CONTROLS, &script);
@@ -92,8 +94,10 @@ fn each_control_input_of_a_flute_adds_to_its_cell() {
     let played = |values: [f64; 4], input: Option<(usize, f64)>| {
         let [hz, jet, reflection, noise] = values;
         let (node, controls) = flute(hz);
-        controls.jet.store(unit(jet));
-        controls.reflection.store(Bipolar::clamped(reflection));
+        controls.jet.store(JetRatio::new(jet).unwrap());
+        controls
+            .reflection
+            .store(ReflectionPole::new(reflection).unwrap());
         controls.noise.store(unit(noise));
         let mut script = blocks(4_096, Source::Constant(0.7));
         if let Some((index, offset)) = input {
@@ -186,7 +190,9 @@ fn a_flute_rings_as_the_dsps_for_its_whole_tail_counted_again_from_a_moved_contr
         let mut instance = Instance::new(node);
         if let Some(reflection) = moved {
             instance = instance.with_tweak_at(moved_at as u64, move || {
-                cells.reflection.store(Bipolar::clamped(reflection));
+                cells
+                    .reflection
+                    .store(ReflectionPole::new(reflection).unwrap());
             });
         }
         let mut script = blocks(blown, Source::Constant(0.7));
@@ -209,13 +215,11 @@ fn a_flute_rings_as_the_dsps_for_its_whole_tail_counted_again_from_a_moved_contr
 }
 
 #[test]
-fn a_noisy_breath_after_the_ring_out_is_a_first_breath_wherever_the_blocks_are_cut() {
-    // At 2 kHz the ring-out is under the 24 000 frames of silence, so the flute is cleared, and its
-    // noise started again, inside them.
+fn a_noisy_breath_after_the_ring_out_takes_its_noise_up_where_it_left_it_at_any_cut() {
+    // At 2 kHz the ring-out is under the 24 000 frames of silence, so the flute is cleared inside
+    // them, with a residue under the floor still in its bore.
     let (breath, silence) = (4_800, 24_000);
-    let played = |frames: usize| {
-        let (node, controls) = flute(2_000.0);
-        controls.noise.store(unit(0.5));
+    let script = |frames: usize| {
         let mut script = Vec::new();
         for (length, signal) in [
             (breath, Source::Constant(0.7)),
@@ -228,13 +232,40 @@ fn a_noisy_breath_after_the_ring_out_is_a_first_breath_wherever_the_blocks_are_c
                     .map(|at| Step::new(frames.min(length - at), signal, Source::Silence)),
             );
         }
-        ring(Instance::new(node), CONTROLS, &script)
+        script
     };
-    let whole = played(64);
+    let noisy = || {
+        let (node, controls) = flute(2_000.0);
+        controls.noise.store(unit(0.5));
+        Instance::new(node)
+    };
+    let whole = ring(noisy(), CONTROLS, &script(64));
+    // The dsp's flute, silenced between the breaths: its noise runs on from the first breath.
+    let mut dsp = dsp::Flute::<f64>::new(LowestPitch::DEFAULT, SampleRate::HZ_48000);
+    dsp.retarget(&dsp::FluteControls {
+        frequency: Hz::new(2_000.0),
+        noise: unit(0.5),
+        ..dsp::FluteControls::DEFAULT
+    });
+    dsp.process(&mut vec![0.7; breath]);
+    dsp.reset();
+    let mut second = vec![0.7; breath];
+    dsp.process(&mut second);
     let again = &whole[breath + silence..];
     assert!(again.iter().any(|y| y.abs() > 0.05), "no second tone");
-    assert_same_bits(again, &whole[..breath], "as a first breath");
+    assert!(again != &whole[..breath], "the noise started again");
+    assert_same_bits(again, &second, "the noise's place");
     for frames in [1, 17, 512] {
-        assert_same_bits(&played(frames), &whole, "the cut");
+        let cut = ring(noisy(), CONTROLS, &script(frames));
+        assert_same_bits(&cut, &whole, &format!("blocks of {frames}"));
+        let shape = Shape {
+            signals: 1,
+            controls: CONTROLS,
+        };
+        let report =
+            render_honouring_idle(noisy(), shape, RenderConfig::default(), &script(frames));
+        assert!(report.skipped > 0, "never skipped in blocks of {frames}");
+        let skipped: Vec<f64> = report.blocks.into_iter().flatten().collect();
+        assert_same_bits(&skipped, &whole, &format!("skipped in blocks of {frames}"));
     }
 }

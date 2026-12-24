@@ -13,17 +13,17 @@ use tutti_graph_node::{
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
-use tutti_units::{Db, Samples, Tail};
+use tutti_units::{Samples, Tail, Unit};
 
 /// The cell an app writes to move a [`TubeStage`]; clones share it.
 ///
-/// The drive is kept from `TubeDrive::MIN` (-60 dB) up to `TubeDrive::MAX` (+30 dB) where the node
-/// reads it, after the control input has moved it; the cell keeps what was written.
+/// The cell holds a [`TubeDrive`], -60 dB to +30 dB, and what a control input adds stops at those
+/// ends.
 #[derive(Clone, Debug)]
 pub struct TubeStageControls {
     /// The gain into the tube in decibels over 1 V a unit of signal. A control input adds
     /// decibels.
-    pub drive: Param<Db>,
+    pub drive: Param<TubeDrive>,
 }
 
 /// A 12AX7 gain stage over tutti-dsp-nonlinear's `TubeStage` (after Koren 1996), with its output
@@ -78,11 +78,11 @@ pub struct TubeStageControls {
 /// ```
 /// use tutti_buffers::ChannelMap;
 /// use tutti_graph_node::{Node, RenderConfig};
-/// use tutti_nodes_distortion::TubeStage;
+/// use tutti_nodes_distortion::{TubeDrive, TubeStage};
 /// use tutti_units::Db;
 ///
 /// let (mut tube, controls) = TubeStage::<f32>::new(ChannelMap::MONO, None);
-/// controls.drive.store(Db::new(12.0));
+/// controls.drive.store(TubeDrive::new(Db::new(12.0)).unwrap());
 /// let (declaration, _processor) = tube.prepare(&RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 2);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
@@ -91,7 +91,7 @@ pub struct TubeStageControls {
 pub struct TubeStage<F> {
     map: ChannelMap,
     oversampling: Option<OversamplingFactor>,
-    drive: Param<Db>,
+    drive: Param<TubeDrive>,
     float: PhantomData<fn() -> F>,
 }
 
@@ -104,7 +104,7 @@ impl<F: Float> TubeStage<F> {
         oversampling: Option<OversamplingFactor>,
     ) -> (Self, TubeStageControls) {
         let controls = TubeStageControls {
-            drive: Param::new(Aim::DEFAULT.drive.get()),
+            drive: Param::new(Aim::DEFAULT.drive),
         };
         let node = Self {
             map,
@@ -119,7 +119,7 @@ impl<F: Float> TubeStage<F> {
 /// The dsp controls for the drive, already kept in its range.
 fn aim(drive: f64) -> Aim {
     Aim {
-        drive: TubeDrive::clamped(Db::new(drive)),
+        drive: TubeDrive::from_raw(drive),
     }
 }
 
@@ -140,7 +140,7 @@ impl<F: Float> Node<F> for TubeStage<F> {
             &mut ports,
             self.drive.clone(),
             Offset::Linear,
-            TubeDrive::MIN.get()..=TubeDrive::MAX.get(),
+            TubeDrive::MIN..=TubeDrive::MAX,
         );
         let out = ports.audio_output(self.map);
         let designed = drive.value();
@@ -171,7 +171,7 @@ struct TubeStageProcessor<F: Float> {
     designed: DesignedValues<1>,
     idle: Idle,
     signal: AudioInput,
-    drive: Control<Db>,
+    drive: Control<TubeDrive>,
     out: AudioOutput,
 }
 

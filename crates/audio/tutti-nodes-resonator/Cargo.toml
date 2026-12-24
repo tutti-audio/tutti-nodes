@@ -34,7 +34,7 @@ tutti-buffers.workspace = true
 # The modal bank and the formant filter; their mode types are in this crate's public API.
 tutti-dsp-synthesis.workspace = true
 # The strings, the pick comb, the clarinet and the flute; their option types are in this crate's public API.
-tutti-dsp-waveguide.workspace = true
+tutti-dsp-waveguide = { workspace = true, features = ["param"] }
 # `Offset`, how a control input moves a control.
 tutti-dsp-interpolation.workspace = true
 

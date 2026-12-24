@@ -34,7 +34,7 @@ tutti-param.workspace = true
 # `ChannelMap`, `Float`, `Block` and the plane views: the width of a node and the signal it shapes.
 tutti-buffers.workspace = true
 # `Waveshaper`, `DiodeClipper`, `TubeStage` and `Hysteresis`, and what they are built from.
-tutti-dsp-nonlinear.workspace = true
+tutti-dsp-nonlinear = { workspace = true, features = ["param"] }
 # `BitCrusher` and `Quantizer`.
 tutti-dsp-quantization.workspace = true
 # `SharedCounter`, the count of clipped samples.

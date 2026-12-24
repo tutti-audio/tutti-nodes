@@ -10,27 +10,27 @@ use tutti_dsp_spectral_mask::{
 use tutti_graph_node::AudioInputs;
 use tutti_nodes_control::{Control, DesignedValues, Ports};
 use tutti_param::{Param, ParamValue};
-use tutti_units::{Gain, Normalized, Quantity};
+use tutti_units::Quantity;
 
 /// The cells an app writes to move a [`SpectralSubtraction`]; clones share the cells.
 #[derive(Clone, Debug)]
 pub struct SubtractionControls {
-    /// The over-subtraction factor, clamped to [`OverSubtraction::MIN`] up to
-    /// [`OverSubtraction::MAX`]. A control input adds to it.
-    pub over_subtraction: Param<Gain>,
+    /// The over-subtraction factor. A control input adds to it, and the sum stops at
+    /// [`OverSubtraction::MIN`] and [`OverSubtraction::MAX`].
+    pub over_subtraction: Param<OverSubtraction>,
     /// The spectral floor, the least gain a bin gets. A control input adds to it.
-    pub floor: Param<Normalized>,
+    pub floor: Param<SpectralFloor>,
 }
 
 /// The cells an app writes to move a [`Wiener`] or a [`LogSpectralAmplitude`]; clones share the
 /// cells.
 #[derive(Clone, Debug)]
 pub struct SmoothedControls {
-    /// The weight of the decision-directed estimate, clamped to [`Smoothing::MIN`] up to
-    /// [`Smoothing::MAX`]. A control input adds to it.
-    pub smoothing: Param<Normalized>,
+    /// The weight of the decision-directed estimate. A control input adds to it, and the sum
+    /// stops at [`Smoothing::MIN`] and [`Smoothing::MAX`].
+    pub smoothing: Param<Smoothing>,
     /// The spectral floor, the least gain a bin gets. A control input adds to it.
-    pub floor: Param<Normalized>,
+    pub floor: Param<SpectralFloor>,
 }
 
 /// A [`GainRule`] a [`Denoiser`](crate::Denoiser) takes, with its settings as controls: the three
@@ -65,7 +65,7 @@ pub trait TunedRule: GainRule + Clone + Send + 'static {
 #[derive(Debug)]
 pub struct RuleWiring<U: ParamValue> {
     first: Control<U>,
-    floor: Control<Normalized>,
+    floor: Control<SpectralFloor>,
     designed: DesignedValues<2>,
 }
 
@@ -74,7 +74,7 @@ impl<U: ParamValue + Quantity + Send + Sync + 'static> RuleWiring<U> {
         ports: &mut Ports,
         first: &Param<U>,
         range: RangeInclusive<U>,
-        floor: &Param<Normalized>,
+        floor: &Param<SpectralFloor>,
     ) -> Self {
         Self {
             first: Control::declare(ports, first.clone(), Offset::Linear, range),
@@ -82,8 +82,7 @@ impl<U: ParamValue + Quantity + Send + Sync + 'static> RuleWiring<U> {
                 ports,
                 floor.clone(),
                 Offset::Linear,
-                Normalized::clamped(SpectralFloor::MIN.get())
-                    ..=Normalized::clamped(SpectralFloor::MAX.get()),
+                SpectralFloor::MIN..=SpectralFloor::MAX,
             ),
             // No cell reads as NaN, so the first read is taken as a move.
             designed: DesignedValues::new([f64::NAN; 2]),
@@ -112,31 +111,34 @@ impl<U: ParamValue + Quantity + Send + Sync + 'static> RuleWiring<U> {
 
 impl TunedRule for SpectralSubtraction {
     type Cells = SubtractionControls;
-    type Wired = RuleWiring<Gain>;
+    type Wired = RuleWiring<OverSubtraction>;
 
     fn cells(&self) -> SubtractionControls {
         SubtractionControls {
-            over_subtraction: Param::new(Gain::new(self.over_subtraction().get())),
-            floor: Param::new(Normalized::clamped(self.floor().get())),
+            over_subtraction: Param::new(self.over_subtraction()),
+            floor: Param::new(self.floor()),
         }
     }
 
-    fn wire(cells: &SubtractionControls, ports: &mut Ports) -> RuleWiring<Gain> {
+    fn wire(cells: &SubtractionControls, ports: &mut Ports) -> RuleWiring<OverSubtraction> {
         RuleWiring::new(
             ports,
             &cells.over_subtraction,
-            Gain::new(OverSubtraction::MIN.get())..=Gain::new(OverSubtraction::MAX.get()),
+            OverSubtraction::MIN..=OverSubtraction::MAX,
             &cells.floor,
         )
     }
 
-    fn is_silent<F: Float>(wired: &RuleWiring<Gain>, inputs: &AudioInputs<'_, '_, F>) -> bool {
+    fn is_silent<F: Float>(
+        wired: &RuleWiring<OverSubtraction>,
+        inputs: &AudioInputs<'_, '_, F>,
+    ) -> bool {
         wired.is_silent(inputs)
     }
 
     fn aim<F: Float>(
         &mut self,
-        wired: &mut RuleWiring<Gain>,
+        wired: &mut RuleWiring<OverSubtraction>,
         at: Option<(&AudioInputs<'_, '_, F>, usize)>,
     ) {
         if let Some([over_subtraction, floor]) = wired.moved(at) {
@@ -151,27 +153,26 @@ macro_rules! smoothed_rule {
     ($rule:ty) => {
         impl TunedRule for $rule {
             type Cells = SmoothedControls;
-            type Wired = RuleWiring<Normalized>;
+            type Wired = RuleWiring<Smoothing>;
 
             fn cells(&self) -> SmoothedControls {
                 SmoothedControls {
-                    smoothing: Param::new(Normalized::clamped(self.smoothing().get())),
-                    floor: Param::new(Normalized::clamped(self.floor().get())),
+                    smoothing: Param::new(self.smoothing()),
+                    floor: Param::new(self.floor()),
                 }
             }
 
-            fn wire(cells: &SmoothedControls, ports: &mut Ports) -> RuleWiring<Normalized> {
+            fn wire(cells: &SmoothedControls, ports: &mut Ports) -> RuleWiring<Smoothing> {
                 RuleWiring::new(
                     ports,
                     &cells.smoothing,
-                    Normalized::clamped(Smoothing::MIN.get())
-                        ..=Normalized::clamped(Smoothing::MAX.get()),
+                    Smoothing::MIN..=Smoothing::MAX,
                     &cells.floor,
                 )
             }
 
             fn is_silent<F: Float>(
-                wired: &RuleWiring<Normalized>,
+                wired: &RuleWiring<Smoothing>,
                 inputs: &AudioInputs<'_, '_, F>,
             ) -> bool {
                 wired.is_silent(inputs)
@@ -179,7 +180,7 @@ macro_rules! smoothed_rule {
 
             fn aim<F: Float>(
                 &mut self,
-                wired: &mut RuleWiring<Normalized>,
+                wired: &mut RuleWiring<Smoothing>,
                 at: Option<(&AudioInputs<'_, '_, F>, usize)>,
             ) {
                 if let Some([smoothing, floor]) = wired.moved(at) {

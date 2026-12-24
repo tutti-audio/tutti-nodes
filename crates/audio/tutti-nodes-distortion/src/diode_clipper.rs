@@ -13,14 +13,14 @@ use tutti_graph_node::{
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
-use tutti_units::{Db, Hz, Samples, Tail};
+use tutti_units::{Hz, Samples, Tail, Unit};
 
 /// The cells an app writes to move a [`DiodeClipper`]; clones share the cells.
 ///
 /// The cutoff is kept from the dsp's `DiodeClipperControls::MIN_CUTOFF` (20 Hz) up to its
-/// `MAX_CUTOFF_FRACTION` of the rate the circuit runs at, and the drive from `ClipperDrive::MIN` (-60 dB) up to
-/// `ClipperDrive::MAX` (+60 dB), where the node reads them, after the control input has moved them;
-/// a cell keeps what was written.
+/// `MAX_CUTOFF_FRACTION` of the rate the circuit runs at where the node reads it, after the control
+/// input has moved it; its cell keeps what was written. The drive's cell holds a [`ClipperDrive`],
+/// -60 dB to +60 dB, and what a control input adds stops at those ends.
 #[derive(Clone, Debug)]
 pub struct DiodeClipperControls {
     /// The corner of the resistor and the capacitor, which a signal too small to switch the diodes
@@ -28,7 +28,7 @@ pub struct DiodeClipperControls {
     pub cutoff: Param<Hz>,
     /// The gain into the circuit in decibels over 1 V a unit of signal. A control input adds
     /// decibels.
-    pub drive: Param<Db>,
+    pub drive: Param<ClipperDrive>,
 }
 
 /// A resistor, a capacitor and an antiparallel pair of diodes over tutti-dsp-nonlinear's
@@ -85,12 +85,12 @@ pub struct DiodeClipperControls {
 /// use tutti_buffers::ChannelMap;
 /// use tutti_dsp_fir::OversamplingFactor;
 /// use tutti_graph_node::{Node, RenderConfig};
-/// use tutti_nodes_distortion::DiodeClipper;
+/// use tutti_nodes_distortion::{ClipperDrive, DiodeClipper};
 /// use tutti_units::Db;
 ///
 /// let (mut clipper, controls) =
 ///     DiodeClipper::<f32>::new(ChannelMap::MONO, Some(OversamplingFactor::X2));
-/// controls.drive.store(Db::new(24.0));
+/// controls.drive.store(ClipperDrive::new(Db::new(24.0)).unwrap());
 /// let (declaration, _processor) = clipper.prepare(&RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 3);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
@@ -100,7 +100,7 @@ pub struct DiodeClipper<F> {
     map: ChannelMap,
     oversampling: Option<OversamplingFactor>,
     cutoff: Param<Hz>,
-    drive: Param<Db>,
+    drive: Param<ClipperDrive>,
     float: PhantomData<fn() -> F>,
 }
 
@@ -116,7 +116,7 @@ impl<F: Float> DiodeClipper<F> {
         let aim = Aim::DEFAULT;
         let controls = DiodeClipperControls {
             cutoff: Param::new(aim.cutoff),
-            drive: Param::new(aim.drive.get()),
+            drive: Param::new(aim.drive),
         };
         let node = Self {
             map,
@@ -133,7 +133,7 @@ impl<F: Float> DiodeClipper<F> {
 fn aim(values: [f64; 2]) -> Aim {
     Aim {
         cutoff: Hz::new(values[0]),
-        drive: ClipperDrive::clamped(Db::new(values[1])),
+        drive: ClipperDrive::from_raw(values[1]),
     }
 }
 
@@ -160,7 +160,7 @@ impl<F: Float> Node<F> for DiodeClipper<F> {
             &mut ports,
             self.drive.clone(),
             Offset::Linear,
-            ClipperDrive::MIN.get()..=ClipperDrive::MAX.get(),
+            ClipperDrive::MIN..=ClipperDrive::MAX,
         );
         let out = ports.audio_output(self.map);
         let designed = [cutoff.value(), drive.value()];
@@ -193,7 +193,7 @@ struct DiodeClipperProcessor<F: Float> {
     idle: Idle,
     signal: AudioInput,
     cutoff: Control<Hz>,
-    drive: Control<Db>,
+    drive: Control<ClipperDrive>,
     out: AudioOutput,
 }
 

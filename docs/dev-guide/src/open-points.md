@@ -14,12 +14,6 @@ a node; each is a change to the crate named.
   notes sounding (`tutti-midi-nodes-event`) has no call to send their Note Offs in: the app ends them with an All Notes Off
   through the node first. A last call on removal, with the node's outputs still wired, would let it.
 
-## The contract
-
-- **`Control` wants `Quantity` and `Param` wants `ParamValue`.** The dsp's drive types (`ClipperDrive`, `TubeDrive`,
-  `HysteresisDrive`) are range-checked wrappers of `Db` that are neither, so the cells are `Param<Db>` with the wrappers'
-  `MIN` and `MAX` as the range, and the node builds the wrapper with `clamped` where it aims the runner.
-
 ## Instruments
 
 - **A stolen or cut voice stops at once.** `VoiceTable` frees it on the command, so there is no fade and a steal clicks. A

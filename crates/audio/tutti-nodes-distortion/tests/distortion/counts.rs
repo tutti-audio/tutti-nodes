@@ -13,7 +13,9 @@ use tutti_graph_node::{RenderConfig, RenderMode};
 use tutti_nodes_contract::{
     Instance, Source, Step, first_call_equals_silence_before, idle_is_honest, render_honouring_idle,
 };
-use tutti_nodes_distortion::{BitCrusher, DiodeClipper, Hysteresis, TubeStage};
+use tutti_nodes_distortion::{
+    BitCrusher, ClipperDrive, DiodeClipper, Hysteresis, HysteresisDrive, TubeDrive, TubeStage,
+};
 use tutti_units::{BitDepth, Db, HoldFactor, Hz, SampleRate, Samples};
 
 fn block_config(frames: usize) -> RenderConfig {
@@ -49,17 +51,25 @@ fn circuit_written_at(kind: Kind, factor: Option<OversamplingFactor>, write: u64
             let (node, controls) = DiodeClipper::<f64>::new(ChannelMap::MONO, factor);
             Instance::new(node).with_tweak_at(write, move || {
                 controls.cutoff.store(Hz::new(500.0));
-                controls.drive.store(Db::new(30.0));
+                controls
+                    .drive
+                    .store(ClipperDrive::new(Db::new(30.0)).unwrap());
             })
         }
         Kind::Tube => {
             let (node, controls) = TubeStage::<f64>::new(ChannelMap::MONO, factor);
-            Instance::new(node).with_tweak_at(write, move || controls.drive.store(Db::new(24.0)))
+            Instance::new(node).with_tweak_at(write, move || {
+                controls.drive.store(TubeDrive::new(Db::new(24.0)).unwrap())
+            })
         }
         Kind::Hysteresis => {
             let (node, controls) =
                 Hysteresis::<f64>::new(ChannelMap::MONO, HysteresisMaterial::default(), factor);
-            Instance::new(node).with_tweak_at(write, move || controls.drive.store(Db::new(0.0)))
+            Instance::new(node).with_tweak_at(write, move || {
+                controls
+                    .drive
+                    .store(HysteresisDrive::new(Db::new(0.0)).unwrap())
+            })
         }
         Kind::Shaper(_) | Kind::Crusher => unreachable!("{kind:?} is not a circuit"),
     }

@@ -6,54 +6,27 @@ use core::marker::PhantomData;
 use tutti_buffers::{ChannelCount, ChannelMap, Float, Planes, PlanesMut};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_spectral_mask::{
-    self as dsp, HpssConfig, KernelLength, Margin, MaskRule, Part, Power,
+    self as dsp, HpssConfig, KernelLength, Margin, MaskKind, MaskRule, Part, Power,
 };
 use tutti_dsp_stft::{FftFloat, HopSize, StftError, WindowLength};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
 use tutti_nodes_control::{Control, DesignedValues, Ports, Setting};
 use tutti_param::{Param, Stepped};
-use tutti_units::{Gain, SampleRate};
-
-/// Which [`MaskRule`] an [`Hpss`] makes its masks by.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Stepped)]
-pub enum MaskKind {
-    /// [`MaskRule::Soft`], with the power of [`HpssControls::power`].
-    Soft,
-    /// [`MaskRule::Binary`], with the margin of [`HpssControls::margin`].
-    Binary,
-}
-
-/// The window of an [`Hpss`]'s median along frequency, as a stepped value of a cell: the step is
-/// the values either side of the middle one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct FrequencyKernel(pub KernelLength);
-
-impl Stepped for FrequencyKernel {
-    const COUNT: u32 = 1 << 20;
-
-    fn to_step(self) -> u32 {
-        u32::try_from(self.0.half()).map_or(Self::COUNT - 1, |half| half.min(Self::COUNT - 1))
-    }
-
-    fn from_step(index: u32) -> Self {
-        let length = 2 * index.min(Self::COUNT - 1) as usize + 1;
-        Self(KernelLength::new(length).unwrap_or(KernelLength::ONE))
-    }
-}
+use tutti_units::SampleRate;
 
 /// The cells an app writes to move an [`Hpss`]; clones share the cells.
 #[derive(Clone, Debug)]
 pub struct HpssControls {
     /// The kind of mask rule.
     pub mask: Param<MaskKind>,
-    /// The margin of a binary mask, a factor, clamped to [`Margin::MIN`] up to [`Margin::MAX`]. A
-    /// control input adds to it.
-    pub margin: Param<Gain>,
-    /// The power of a soft mask, an exponent held as a plain number, clamped to [`Power::MIN`] up to
-    /// [`Power::MAX`]. A control input adds to it.
-    pub power: Param<Gain>,
+    /// The margin of a binary mask, a factor. A control input adds to it, and the sum stops at
+    /// [`Margin::MIN`] and [`Margin::MAX`].
+    pub margin: Param<Margin>,
+    /// The power of a soft mask, an exponent. A control input adds to it, and the sum stops at
+    /// [`Power::MIN`] and [`Power::MAX`].
+    pub power: Param<Power>,
     /// The window of the median along frequency, in bins.
-    pub frequency: Param<FrequencyKernel>,
+    pub frequency: Param<KernelLength>,
 }
 
 /// The harmonic/percussive separation of a signal over `tutti_dsp_spectral_mask::Hpss`: what is
@@ -140,9 +113,9 @@ impl<F: Float + FftFloat> Hpss<F> {
         };
         let controls = HpssControls {
             mask: Param::new(mask),
-            margin: Param::new(Gain::new(margin.get())),
-            power: Param::new(Gain::new(power.get())),
-            frequency: Param::new(FrequencyKernel(config.frequency)),
+            margin: Param::new(margin),
+            power: Param::new(power),
+            frequency: Param::new(config.frequency),
         };
         let node = Self {
             map,
@@ -161,9 +134,9 @@ impl<F: Float + FftFloat> Hpss<F> {
 struct HpssEngine<F: Float + FftFloat> {
     hpss: dsp::Hpss<F>,
     mask: Setting<MaskKind>,
-    margin: Control<Gain>,
-    power: Control<Gain>,
-    frequency: Setting<FrequencyKernel>,
+    margin: Control<Margin>,
+    power: Control<Power>,
+    frequency: Setting<KernelLength>,
     designed: DesignedValues<4>,
 }
 
@@ -188,11 +161,9 @@ impl<F: Float + FftFloat> Engine<F> for HpssEngine<F> {
             f64::from(frequency.to_step()),
         ];
         if self.designed.update(values) {
-            self.hpss.set_rule(match mask {
-                MaskKind::Binary => MaskRule::Binary(Margin::clamped(margin)),
-                MaskKind::Soft => MaskRule::Soft(Power::clamped(power)),
-            });
-            self.hpss.set_frequency(frequency.0);
+            self.hpss
+                .set_rule(mask.rule(Margin::clamped(margin), Power::clamped(power)));
+            self.hpss.set_frequency(frequency);
         }
     }
 
@@ -224,23 +195,19 @@ impl<F: Float + FftFloat> Node<F> for Hpss<F> {
             &mut ports,
             self.cells.margin.clone(),
             Offset::Linear,
-            Gain::new(Margin::MIN.get())..=Gain::new(Margin::MAX.get()),
+            Margin::MIN..=Margin::MAX,
         );
         let power = Control::declare(
             &mut ports,
             self.cells.power.clone(),
             Offset::Linear,
-            Gain::new(Power::MIN.get())..=Gain::new(Power::MAX.get()),
+            Power::MIN..=Power::MAX,
         );
         let mask = ports.setting(self.cells.mask.clone());
         let frequency = ports.setting(self.cells.frequency.clone());
         let harmonic = ports.audio_output(self.map);
         let percussive = ports.audio_output(self.map);
-        let settings = HpssConfig::new(
-            self.time,
-            frequency.value().0,
-            MaskRule::Soft(Power::WIENER),
-        );
+        let settings = HpssConfig::new(self.time, frequency.value(), MaskRule::Soft(Power::WIENER));
         let mut engine = HpssEngine {
             hpss: dsp::Hpss::<F>::new(width, geometry, settings, Part::HarmonicAndPercussive),
             mask,

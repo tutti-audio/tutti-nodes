@@ -127,7 +127,9 @@ at the sample rate it is prepared for (0.499 of the rate) and its resonance
 up to `MAX_THRESHOLD`; the oscillator's amplitude is at most 1 000 000. The clamp is applied after the offset, except where the
 runner takes the input itself (N5): it then bounds the sum by its own domain, which for the state-variable filter's cutoff
 reaches down to 1 Hz, under the 20 Hz floor of the cell. A cell
-keeps what was written. A value above the top shall play at the top, not at the last value that worked. A dsp design the
+keeps what was written. A cell of a range-checked type (the drives of the circuits, `ClipperDrive`, `TubeDrive` and
+`HysteresisDrive`; the settings of the spectral nodes; the flute's jet ratio and reflection pole) holds only values in its
+range, so nothing outside it can be written, and what a control input adds stops at the ends. A value above the top shall play at the top, not at the last value that worked. A dsp design the
 node makes from values in range shall be a clamped constructor (`Svf::lowpass_clamped`, `CompressorCurve::clamped`,
 `Dynamics::retarget_clamped`, `EnvelopeFilter::retarget_clamped`, `DiodeClipper::retarget_clamped`, the reverbs' `retarget_clamped`, `Sweep::vibrato_clamped`), so that the node has no error branch to carry and no previous design to keep. Where the dsp's range is the whole of a quantity the control reaches it (the vibrato's swing and rate, from 0, which is a plain delay). A control whose range depends on another control
 (the crossover's splits, each above the one before it) shall be moved into its range as well: the filter crossover reads a split at
@@ -1680,14 +1682,15 @@ exactly at rest.
 <a id="n101"></a>**N101.** `Flute` shall give the dsp's flute driven by the mouth pressure on its first input, with controls for the
 frequency (in octaves on its input, up to an eighth of the rate), the jet ratio, the reflection pole and the noise, each in
 the dsp's range. Once the pressure has been 0 for the dsp's tail at the idle floor, or the flute is exactly at rest, it shall
-clear the flute, at that frame and not at a block's end, so that the breath's noise starts again at a frame that does not
-depend on the cut or on whether the node was skipped. A control moved during the ring-out shall start the count again. It
-shall report idle once it has been cleared and its inputs are silent.
+clear the bore and the jet, at that frame and not at a block's end: the bore still holds a residue under the floor there, so
+a clear at a block's end would leave that residue in the output for a number of frames that depends on the cut. The breath's
+noise keeps its place through the clear, which frames of no pressure do not move. A control moved during the ring-out shall
+start the count again. It shall report idle once it has been cleared and its inputs are silent.
 
 *Test* (`tutti-nodes-resonator`): `a_blown_flute_sounds_its_pitch_to_two_cents`;
 `a_jet_of_half_the_ratio_overblows_the_flute_to_the_octave`; `the_flute_is_the_dsps_flute_at_its_controls`;
 `each_control_input_of_a_flute_adds_to_its_cell`; `a_flute_is_silent_and_skipped_once_the_breath_stops`;
-`a_noisy_breath_after_the_ring_out_is_a_first_breath_wherever_the_blocks_are_cut`;
+`a_noisy_breath_after_the_ring_out_takes_its_noise_up_where_it_left_it_at_any_cut`;
 `a_flute_rings_as_the_dsps_for_its_whole_tail_counted_again_from_a_moved_control`.
 
 <a id="n85"></a>**N85.** A synthesis node (`Fm`, `Additive`, `Vosim`, `Fof`, `Grains`) has controls and no signal input, and shall never report
@@ -1768,8 +1771,8 @@ output does not depend on the block cut or on whether the node was skipped.
 <a id="n95"></a>**N95.** `Denoiser` shall scale each bin of each frame by the gain its `GainRule` gives against the noise, as the
 dsp's denoiser does, with one gain for every channel. The noise is a profile the app publishes, taken at the next analysis
 frame, or a `MinimumStatistics` tracker whose frame period is the hop at the rate the node is prepared at. A rule or a
-profile of other bins than the window's shall be refused where it is given. The rule's settings shall be controls in the
-dsp's ranges (the over-subtraction, held in a `Gain` as a plain factor, or the smoothing, and the floor), read on the grid
+profile of other bins than the window's shall be refused where it is given. The rule's settings shall be controls of the
+dsp's types (the over-subtraction or the smoothing, and the floor), read on the grid
 (N15), given to the rule in place so that what it keeps of earlier frames stays, and applied from the next analysis frame.
 
 *Test* (`tutti-nodes-spectral`): `the_denoiser_raises_the_snr_of_a_sine_in_noise_by_fifteen_decibels`;
@@ -1794,8 +1797,8 @@ dsp's tail after the last nonzero sample of any of its inputs, and then report i
 <a id="n97"></a>**N97.** `Hpss` shall write the harmonic part of its input to its first output and the percussive part to its second, both
 from one dsp separation of the two parts, with the declared latency the dsp's: the window and the lookahead of the median
 along time. The window of the median along time is fixed at construction, since it sets the latency. The mask rule's kind
-(`MaskKind`) and the window of the median along frequency (`FrequencyKernel`) shall be settings, and the margin of a binary
-mask and the power of a soft one controls in the dsp's ranges, each held in a `Gain` as a plain number. They are read on the
+(`MaskKind`) and the window of the median along frequency (`KernelLength`) shall be settings, and the margin of a binary
+mask (`Margin`) and the power of a soft one (`Power`) controls, each the dsp's type. They are read on the
 grid (N15) and apply from the next analysis frame.
 
 *Test* (`tutti-nodes-spectral`): `a_sine_comes_out_harmonic_and_a_click_train_percussive`;
@@ -1807,7 +1810,7 @@ grid (N15) and apply from the next analysis frame.
 
 <a id="n98"></a>**N98.** `CrossSynthesizer` shall give each channel of the carrier the spectral envelope of the same channel of the
 modulator, as the dsp's cross-synthesizer does under the node's `Lifter`, with the latency and the tail the dsp's: the
-window, and a window less one frame. The lifter shall be a setting (`EnvelopeLifter`), read on the grid (N15), that applies
+window, and a window less one frame. The lifter shall be a setting (the dsp's `Lifter`), read on the grid (N15), that applies
 from the next analysis frame. A cutoff that is not under half the window shall be refused: the node keeps the one it has,
 and counts it once (`Losses::refused`).
 

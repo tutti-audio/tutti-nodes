@@ -7,7 +7,7 @@ use tutti_dsp_fir::OversamplingFactor;
 use tutti_dsp_nonlinear::{Curve, TubeStage, Waveshape};
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::{Instance, Source, Step, idle_is_honest, render, render_honouring_idle};
-use tutti_nodes_distortion::{BitCrusher, DiodeClipper, Waveshaper};
+use tutti_nodes_distortion::{BitCrusher, ClipperDrive, DiodeClipper, Waveshaper};
 use tutti_units::{Db, HoldFactor, Hz, SampleRate, Samples, Tail};
 
 const BLOCK: usize = 64;
@@ -83,7 +83,9 @@ fn a_clipper_reports_idle_when_its_ring_is_120_db_down_and_not_before() {
     let make = || {
         let (node, controls) = DiodeClipper::<f64>::new(ChannelMap::MONO, None);
         controls.cutoff.store(Hz::new(100.0));
-        controls.drive.store(Db::new(12.0));
+        controls
+            .drive
+            .store(ClipperDrive::new(Db::new(12.0)).unwrap());
         Instance::new(node)
     };
     let steps = vec![

@@ -25,6 +25,7 @@ fft = [
     "dep:thiserror",
     "dep:tutti-dsp-spectral-mask",
     "tutti-dsp-spectral-mask/stft",
+    "tutti-dsp-spectral-mask/param",
     "dep:tutti-dsp-stft",
     "tutti-dsp-stft/fft",
     "dep:tutti-rt-metrics",

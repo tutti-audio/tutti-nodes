@@ -11,7 +11,7 @@ use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, 
 use tutti_nodes_control::{Control, DesignedValues, Ports};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
-use tutti_units::{Bipolar, Hz, Normalized, Samples, Tail};
+use tutti_units::{Hz, Normalized, Samples, Tail};
 
 /// The cells an app writes to move a [`Flute`]; clones share the cells.
 #[derive(Clone, Debug)]
@@ -19,12 +19,12 @@ pub struct FluteControls {
     /// The pitch, clamped to the node's lowest up to an eighth of the sample rate. A control input
     /// adds octaves to it.
     pub frequency: Param<Hz>,
-    /// The jet's delay as a fraction of the period, the dsp's [`JetRatio`], clamped to 0.05 up to
-    /// 1: 0.5 sounds the tuned pitch and 0.25 overblows to the octave. A control input adds to it.
-    pub jet: Param<Normalized>,
-    /// The pole of the bore's reflection filter, the dsp's [`ReflectionPole`], clamped to -0.99 up
-    /// to 0: nearer -0.99 is darker, and at 0 nothing is radiated. A control input adds to it.
-    pub reflection: Param<Bipolar>,
+    /// The jet's delay as a fraction of the period, 0.05 to 1: 0.5 sounds the tuned pitch and
+    /// 0.25 overblows to the octave. A control input adds to it, and the sum stops at the ends.
+    pub jet: Param<JetRatio>,
+    /// The pole of the bore's reflection filter, -0.99 to 0: nearer -0.99 is darker, and at 0
+    /// nothing is radiated. A control input adds to it, and the sum stops at the ends.
+    pub reflection: Param<ReflectionPole>,
     /// The turbulence of the breath, seeded white noise as a fraction of the pressure. A control
     /// input adds to it.
     pub noise: Param<Normalized>,
@@ -50,10 +50,11 @@ pub struct FluteControls {
 /// too. A control moved during the ring-out starts the count again. The dsp's figure is loose, so
 /// the node reports later than the ring ends.
 ///
-/// Clearing the flute starts its breath's noise again, so a breath after a clear has the noise of a
-/// first breath. The clear falls at one frame whatever the renderer's blocks are and whether or not
-/// it skips the node. A NaN or an infinity in the pressure is passed on and the flute is cleared at
-/// the end of that block.
+/// Clearing the flute silences its bore and jet; the breath's noise keeps its place, so the next
+/// breath takes it up where the last one left it. The bore still holds a residue under the floor
+/// when it is cleared, so the clear falls at one frame whatever the renderer's blocks are: the
+/// output is the same bits at any block length and whether or not the node is skipped. A NaN or an
+/// infinity in the pressure is passed on and the flute is cleared at the end of that block.
 ///
 /// # Example
 ///
@@ -83,8 +84,8 @@ impl<F: Float> Flute<F> {
         let defaults = dsp::FluteControls::DEFAULT;
         let controls = FluteControls {
             frequency: Param::new(frequency),
-            jet: Param::new(Normalized::clamped(defaults.jet.get())),
-            reflection: Param::new(Bipolar::clamped(defaults.reflection.get())),
+            jet: Param::new(defaults.jet),
+            reflection: Param::new(defaults.reflection),
             noise: Param::new(defaults.noise),
         };
         let node = Self {
@@ -121,14 +122,13 @@ impl<F: Float> Node<F> for Flute<F> {
             &mut ports,
             self.cells.jet.clone(),
             Offset::Linear,
-            Normalized::clamped(JetRatio::MIN.get())..=Normalized::clamped(JetRatio::MAX.get()),
+            JetRatio::MIN..=JetRatio::MAX,
         );
         let reflection = Control::declare(
             &mut ports,
             self.cells.reflection.clone(),
             Offset::Linear,
-            Bipolar::clamped(ReflectionPole::MIN.get())
-                ..=Bipolar::clamped(ReflectionPole::MAX.get()),
+            ReflectionPole::MIN..=ReflectionPole::MAX,
         );
         let noise = Control::declare(
             &mut ports,
@@ -170,8 +170,8 @@ fn controls([frequency, jet, reflection, noise]: [f64; 4]) -> dsp::FluteControls
 struct Bore<F: Float> {
     flute: dsp::Flute<F>,
     frequency: Control<Hz>,
-    jet: Control<Normalized>,
-    reflection: Control<Bipolar>,
+    jet: Control<JetRatio>,
+    reflection: Control<ReflectionPole>,
     noise: Control<Normalized>,
     designed: DesignedValues<4>,
     /// The frames of no pressure since the last breath, or since a control moved after it.
@@ -234,18 +234,18 @@ impl<F: Float> Resonator<F> for Bore<F> {
                         _ => false,
                     };
                     if rung_out || self.flute.is_at_rest() {
-                        self.clear();
+                        self.silence();
                     }
                 }
             }
             if !self.flute.is_finite() {
-                self.clear();
+                self.silence();
             }
         })
     }
 
-    /// Unknown: the node counts the dsp's ring-out itself, frame by frame, so that the clear does
-    /// not depend on where the blocks are cut.
+    /// Unknown: the node counts the dsp's ring-out itself, frame by frame, so that the frame the
+    /// residue is cleared at does not depend on where the blocks are cut.
     fn tail(&self) -> Tail {
         Tail::Unknown
     }
@@ -255,15 +255,16 @@ impl<F: Float> Resonator<F> for Bore<F> {
     }
 
     fn reset(&mut self) {
-        self.clear();
+        self.silence();
+        self.flute.restart();
     }
 }
 
 impl<F: Float> Bore<F> {
-    /// Silences the flute and starts its breath's noise again: it is then as a new one.
-    fn clear(&mut self) {
+    /// Silences the bore and the jet. The breath keeps its place in its noise, which frames of no
+    /// pressure do not move.
+    fn silence(&mut self) {
         self.flute.reset();
-        self.flute.restart();
         self.cleared = true;
     }
 }

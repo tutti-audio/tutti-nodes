@@ -8,27 +8,9 @@ use tutti_dsp_spectral_mask::{self as dsp, CrossSynthesisError, Lifter};
 use tutti_dsp_stft::{FftFloat, HopSize, StftError, WindowLength};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, RenderConfig};
 use tutti_nodes_control::{Ports, Setting};
-use tutti_param::{Param, Stepped};
+use tutti_param::Param;
 use tutti_rt_metrics::{Counter, CounterWriter, counter};
 use tutti_units::{Losses, SampleRate};
-
-/// The [`Lifter`] of a [`CrossSynthesizer`], as a stepped value of a cell: the step is the cutoff
-/// less one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct EnvelopeLifter(pub Lifter);
-
-impl Stepped for EnvelopeLifter {
-    const COUNT: u32 = 1 << 20;
-
-    fn to_step(self) -> u32 {
-        u32::try_from(self.0.get() - 1).map_or(Self::COUNT - 1, |step| step.min(Self::COUNT - 1))
-    }
-
-    fn from_step(index: u32) -> Self {
-        let cutoff = index.min(Self::COUNT - 1) as usize + 1;
-        Self(Lifter::new(cutoff).expect("a cutoff of at least 1"))
-    }
-}
 
 /// The cells an app writes to move a [`CrossSynthesizer`], and what the node refused of them;
 /// clones share both.
@@ -36,7 +18,7 @@ impl Stepped for EnvelopeLifter {
 pub struct CrossSynthesizerControls {
     /// The envelope's cepstral cutoff. It has to be under half the window: a cutoff that is not is
     /// refused, the node keeps the one it has, and [`refused`](Self::refused) counts it.
-    pub lifter: Param<EnvelopeLifter>,
+    pub lifter: Param<Lifter>,
     /// The cutoffs refused ([`Losses::refused`]), since the node was built.
     pub refused: Counter<Losses>,
 }
@@ -86,7 +68,7 @@ struct AlreadyPrepared;
 /// use tutti_buffers::ChannelMap;
 /// use tutti_graph_node::{Node, RenderConfig};
 /// use tutti_nodes_spectral::{
-///     CrossSynthesizer, EnvelopeLifter, HopSize, Lifter, WindowLength,
+///     CrossSynthesizer, HopSize, Lifter, WindowLength,
 /// };
 /// use tutti_units::Samples;
 ///
@@ -96,7 +78,7 @@ struct AlreadyPrepared;
 ///     HopSize::new(Samples::new(256)).unwrap(),
 ///     Lifter::new(30).unwrap(),
 /// )?;
-/// controls.lifter.store(EnvelopeLifter(Lifter::new(60).unwrap()));
+/// controls.lifter.store(Lifter::new(60).unwrap());
 /// let (declaration, _processor) = vocoder.prepare(&RenderConfig::default()).unwrap();
 /// assert_eq!(declaration.audio_inputs().len(), 2);
 /// # Ok::<(), tutti_nodes_spectral::CrossSynthesizerError>(())
@@ -129,7 +111,7 @@ impl<F: Float + FftFloat> CrossSynthesizer<F> {
         dsp::CrossSynthesizer::<F>::new(cola(SampleRate::HZ_48000, window, hop)?, lifter)?;
         let (_, refused) = counter::<Losses>();
         let controls = CrossSynthesizerControls {
-            lifter: Param::new(EnvelopeLifter(lifter)),
+            lifter: Param::new(lifter),
             refused,
         };
         let node = Self {
@@ -152,7 +134,7 @@ struct CrossEngine<F: Float + FftFloat> {
     pair: Vec<F>,
     /// The synthesizer's two output planes.
     out: Vec<F>,
-    lifter: Setting<EnvelopeLifter>,
+    lifter: Setting<Lifter>,
     /// The cutoff last given to the synthesizers, taken or refused.
     designed: Lifter,
     refused: CounterWriter<Losses>,
@@ -166,7 +148,7 @@ impl<F: Float + FftFloat> Engine<F> for CrossEngine<F> {
     }
 
     fn aim(&mut self, _at: Option<(&AudioInputs<'_, '_, F>, usize)>) {
-        let lifter = self.lifter.value().0;
+        let lifter = self.lifter.value();
         if lifter == self.designed {
             return;
         }

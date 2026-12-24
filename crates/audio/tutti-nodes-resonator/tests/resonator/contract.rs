@@ -11,9 +11,9 @@ use tutti_nodes_contract::{
 };
 use tutti_nodes_resonator::{
     BowedString, BowedStringControls, Clarinet, ClarinetControls, Flute, FluteControls,
-    FormantFilter, FormantFilterControls, ModalResonator, ModalResonatorControls, PickComb,
-    PickCombControls, PluckedString, PluckedStringControls, Voice, Vowel, WaveguideString,
-    WaveguideStringControls,
+    FormantFilter, FormantFilterControls, JetRatio, ModalResonator, ModalResonatorControls,
+    PickComb, PickCombControls, PluckedString, PluckedStringControls, ReflectionPole, Voice, Vowel,
+    WaveguideString, WaveguideStringControls,
 };
 use tutti_units::{Amplitude, Bipolar, Hz, Mix, Normalized, Seconds};
 
@@ -283,9 +283,9 @@ fn every_cell_of_the_flute_wakes_it() {
         } = controls;
         let writes = vec![
             frequency_write("frequency", frequency, 600.0),
-            level("jet", jet, 0.25),
+            CellWrite::new("jet", move || jet.store(JetRatio::new(0.25).unwrap())),
             CellWrite::new("reflection", move || {
-                reflection.store(Bipolar::clamped(-0.3));
+                reflection.store(ReflectionPole::new(-0.3).unwrap());
             }),
             level("noise", noise, 0.2),
         ];
