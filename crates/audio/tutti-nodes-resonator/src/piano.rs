@@ -79,7 +79,7 @@ pub struct PianoNoteControls {
 ///
 /// A strike is a frame of the strike input above 0 after one that is not, and its value is the
 /// speed of the hammer in m/s, up to 10: a signal, as what a pluck is, whose height says how hard.
-/// A gate held high strikes once, and a NaN keeps the state of the frame before. The hammer meets
+/// A gate that stays high strikes once, and a NaN keeps the state of the frame before. The hammer meets
 /// the string whether it rings or not, with the hammer of its five cells, read on the grid, and what
 /// their control inputs add at that frame. The dsp's `Hammer` states how a blow becomes brighter
 /// with its speed.

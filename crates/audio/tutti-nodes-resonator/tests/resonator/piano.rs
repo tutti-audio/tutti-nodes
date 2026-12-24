@@ -54,7 +54,7 @@ fn dsp_played(
 
 #[test]
 fn a_piano_note_is_the_dsps_struck_string_and_a_strike_is_an_onset() {
-    // A gate held for three blocks strikes once, at its speed; a soft one of 0.3 m/s, under the
+    // A gate kept high for three blocks strikes once, at its speed; a soft one of 0.3 m/s, under the
     // level a gate is high at, strikes the ringing strings.
     let mut script = blocks(192, Source::Constant(2.5));
     script.extend(blocks(448, Source::Silence));
