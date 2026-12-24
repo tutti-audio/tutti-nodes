@@ -10,6 +10,7 @@ Resonator and string nodes for the tutti graph: a signal drives each, and it rin
 | `PluckedString<F>` | A Karplus-Strong string. | excitation, frequency, decay and stretch control inputs, output |
 | `WaveguideString<F>` | Two travelling waves between nut and bridge, excited and read at chosen positions. | excitation, frequency, decay, excitation and pickup position control inputs, output |
 | `BowedString<F>` | A waveguide string under a bow, built for the pitch range its constructor takes and oversampled as far as that asks; it declares that latency. | bow velocity, frequency, decay, bow position, pickup, force and capture control inputs, output |
+| `PianoNote<F>` | One note of a piano: one to three stiff strings on a bridge, struck by a felt hammer, built for a pitch range and oversampled as far as that asks; it declares that latency. A frame above 0 after one that is not is a strike, at that speed in m/s; the output is the bridge force in newtons. | strike, pitch, three detune, impedance, decay, high decay, position, coupling, mass, stiffness, exponent, hysteresis and relaxation control inputs, output |
 | `Clarinet<F>` | A reed and a cylindrical bore. | mouth pressure, frequency, closure and reflection control inputs, output |
 | `Flute<F>` | An air jet and an open bore. | mouth pressure, frequency, jet ratio, reflection and noise control inputs, output |
 | `Brass<F>` | A lip reed on a bore, set by the note and which harmonic of the bore it is, with a bend of the lips; built for a range of notes and oversampled as far as that asks; it declares that latency. | mouth pressure, pitch, lip offset, damping and reflection control inputs, output |
@@ -17,7 +18,7 @@ Resonator and string nodes for the tutti graph: a signal drives each, and it rin
 
 ## What a resonator stores
 
-`PluckedString`, `WaveguideString`, `BowedString`, `Clarinet`, `Flute`, `Brass` and `DoubleReed` ask their dsp how long the sound they store can still be heard (`tail_now`), and drop it once it cannot reach the floor, far sooner than the ring-out after the loudest input would have passed. The floor is `Idle::FLOOR` (-120 dB) taken as an absolute amplitude of the output, 1e-6 where an output of 1.0 is full scale. A node asks once its signal input has been exact zeros for a step of the control grid, and at frames of the graph's outputs at least a largest block apart, so a block asks once at most and the output does not depend on where the blocks are cut.
+`PluckedString`, `WaveguideString`, `BowedString`, `Clarinet`, `Flute`, `Brass`, `DoubleReed` and `PianoNote` ask their dsp how long the sound they store can still be heard (`tail_now`), and drop it once it cannot reach the floor, far sooner than the ring-out after the loudest input would have passed. The floor is `Idle::FLOOR` (-120 dB) taken as an absolute amplitude of the output, 1e-6 where an output of 1.0 is full scale (a force of 1 µN for the piano, whose output is in newtons). A node asks once its signal input has been exact zeros for a step of the control grid, and at frames of the graph's outputs at least a largest block apart, so a block asks once at most and the output does not depend on where the blocks are cut.
 
 The signal input is mono, but for `ModalResonator` and `FormantFilter`, which run every channel of their map.
 

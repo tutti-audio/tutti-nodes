@@ -85,6 +85,8 @@ a node; each is a change to the crate named.
 - **The graph has no per-block tail.** The split `tutti-graph` has no `Io::report_tail`, so a node can only report idle
   (`Io::report_idle`): the figure `tail_now` answers is used as yes or no, and nothing downstream learns how long a
   ring-out has left.
+- **A string's stiffness is not a cell.** `tutti-dsp-waveguide`'s `Inharmonicity` needs a `tutti_param::ParamValue` impl
+  before it can be a `Param`, so `PianoNote` takes it from a builder, as `PluckedString` does.
 - **A string on a glide has no proven tail.** `KarplusStrong`, `WaveguideString` and `BowedString` answer `Tail::Unknown` until the
   glide has reached its target, because the loop changes in time and the lemma for a fixed loop does not cover it.
 - **The damped comb has no tail where its Chernoff ladder fails.** `Comb::tail` and `CombFilter::tail_at_gain` answer

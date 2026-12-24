@@ -1787,7 +1787,7 @@ do not move.
 `a_noisy_breath_after_the_ring_out_takes_its_noise_up_where_it_left_it_at_any_cut`;
 `a_flute_rings_as_the_dsps_until_what_it_stores_is_under_the_floor`.
 
-<a id="n127"></a>**N127.** A plucked, waveguide or bowed string, a clarinet, a flute, a brass instrument and a double reed shall drop
+<a id="n127"></a>**N127.** A plucked, waveguide or bowed string, a clarinet, a flute, a brass instrument, a double reed and a piano note shall drop
 what it stores (its dsp's reset) once its dsp's `tail_now` at the floor answers that nothing can be heard, so that it reports
 idle far sooner than the ring-out after the loudest input has passed. The floor is `Idle::FLOOR` as an absolute amplitude of
 the output, 1e-6 where an output of 1.0 is full scale: never more than N7's floor allows. The node shall ask once its signal
@@ -1800,7 +1800,20 @@ would have stayed under the floor.
 `a_waveguide_string_reports_idle_from_what_it_stores`; `a_bowed_string_reports_idle_from_what_it_stores`;
 `a_clarinet_reports_idle_from_what_it_stores`; `a_flute_reports_idle_from_what_it_stores`;
 `a_brass_instrument_reports_idle_from_what_it_stores`; `a_double_reed_reports_idle_from_what_it_stores`;
-`what_a_resonator_stores_is_dropped_at_the_same_frame_at_any_cut`.
+`a_piano_note_reports_idle_from_what_its_strings_store`; `what_a_resonator_stores_is_dropped_at_the_same_frame_at_any_cut`.
+
+<a id="n128"></a>**N128.** `PianoNote` shall give the dsp's struck string, with the force on the bridge in newtons as its output. A frame of
+its strike input above 0 after one that is not shall throw the hammer at that frame, its value the speed in m/s and 10 at
+most; a NaN keeps the state of the frame before, and a strike input that stays above 0 strikes once. The strings' controls
+shall be cells with control inputs read on the grid (N83); the hammer's five cells shall be read on the grid and what their
+control inputs add at the strike's frame. The stiffness shall be chosen when the node is built. It shall declare the dsp's
+latency, count the dsp's tail after any blow and the latency after it, unknown while the hammer is on its way or on the
+strings, and drop what its strings store by N127, the floor being an amplitude of the force, 1 µN.
+
+*Test* (`tutti-nodes-resonator`): `a_piano_note_is_the_dsps_struck_string_and_a_strike_is_an_onset`;
+`the_hammers_cells_and_inputs_are_what_strikes`; `each_control_input_of_a_piano_notes_strings_adds_to_its_cell`;
+`a_piano_note_sounds_its_pitch_and_its_stiffness`; `a_piano_note_reports_idle_from_what_its_strings_store`;
+`the_piano_note_passes_the_checks`; `every_cell_of_the_piano_note_wakes_it`.
 
 <a id="n109"></a>**N109.** `BowedString` shall take its pitch range, its lowest and its highest, when it is built, with no default for either, and clamp its frequency to it
 and to an eighth of the graph's rate. It shall run the dsp's string at the oversampling factor the dsp takes for that range, or at

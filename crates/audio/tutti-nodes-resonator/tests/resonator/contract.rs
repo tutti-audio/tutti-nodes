@@ -18,6 +18,10 @@ use tutti_nodes_resonator::{
     PluckedString, PluckedStringControls, PressureRecovery, RadiationLoss, ReedAperture,
     ReflectionPole, Voice, Vowel, WaveguideString, WaveguideStringControls,
 };
+use tutti_nodes_resonator::{
+    BridgeCoupling, FeltExponent, FeltHysteresis, FeltStiffness, HammerMass, HighestPitch,
+    LowestPitch, PianoNote, PianoNoteControls, StrikePosition, StringCount, StringImpedance,
+};
 use tutti_units::{Amplitude, Bipolar, Cents, Hz, Mix, Normalized, Seconds};
 
 const fn shape(controls: usize) -> Shape {
@@ -204,6 +208,76 @@ fn the_double_reed_passes_the_checks() {
     );
     rests_within(BORE_SILENT, shape(5), || {
         Instance::new(reed::<f64>(880.0).0)
+    });
+}
+
+/// A note whose strings ring for a few hundredths of a second.
+fn piano<F: Float>() -> (PianoNote<F>, PianoNoteControls) {
+    let lowest = LowestPitch::new(Hz::new(55.0)).unwrap();
+    let highest = HighestPitch::new(Hz::new(1_000.0)).unwrap();
+    let (node, controls) = PianoNote::new(Hz::new(220.0), lowest, highest, StringCount::Three);
+    controls.decay.store(Seconds::new(0.02));
+    controls.high_decay.store(Seconds::new(0.02));
+    (node, controls)
+}
+
+#[test]
+fn the_piano_note_passes_the_checks() {
+    passes(
+        shape(14),
+        || Instance::new(piano::<f32>().0),
+        || Instance::new(piano::<f64>().0),
+    );
+    rests(shape(14), || Instance::new(piano::<f64>().0));
+}
+
+#[test]
+fn every_cell_of_the_piano_note_wakes_it() {
+    wakes(shape(14), 0, || {
+        let (node, controls) = piano::<f64>();
+        let PianoNoteControls {
+            pitch,
+            detune: [first, second, third],
+            impedance,
+            decay,
+            high_decay,
+            position,
+            coupling,
+            mass,
+            stiffness,
+            exponent,
+            hysteresis,
+            relaxation,
+        } = controls;
+        let writes = vec![
+            frequency_write("pitch", pitch, 330.0),
+            CellWrite::new("first detune", move || first.store(Cents::new(9.0))),
+            CellWrite::new("second detune", move || second.store(Cents::new(-9.0))),
+            CellWrite::new("third detune", move || third.store(Cents::new(5.0))),
+            CellWrite::new("impedance", move || {
+                impedance.store(StringImpedance::new(4.0).unwrap());
+            }),
+            CellWrite::new("decay", move || decay.store(Seconds::new(0.01))),
+            CellWrite::new("high decay", move || high_decay.store(Seconds::new(0.005))),
+            CellWrite::new("position", move || {
+                position.store(StrikePosition::new(0.3).unwrap());
+            }),
+            CellWrite::new("coupling", move || {
+                coupling.store(BridgeCoupling::new(0.05).unwrap());
+            }),
+            CellWrite::new("mass", move || mass.store(HammerMass::new(4e-3).unwrap())),
+            CellWrite::new("stiffness", move || {
+                stiffness.store(FeltStiffness::new(3e9).unwrap());
+            }),
+            CellWrite::new("exponent", move || {
+                exponent.store(FeltExponent::new(3.0).unwrap());
+            }),
+            CellWrite::new("hysteresis", move || {
+                hysteresis.store(FeltHysteresis::new(0.4).unwrap());
+            }),
+            CellWrite::new("relaxation", move || relaxation.store(Seconds::new(3e-4))),
+        ];
+        (Instance::new(node), writes)
     });
 }
 

@@ -12,6 +12,7 @@ mod contract;
 mod flute;
 mod formant;
 mod modal;
+mod piano;
 mod string;
 mod support;
 mod tail;

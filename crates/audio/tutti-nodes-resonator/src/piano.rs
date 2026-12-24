@@ -1,0 +1,535 @@
+//! The piano note.
+
+use crate::runner::{MAX_DECAY, Resonator, Runner, floor, in_place};
+use core::array;
+use core::marker::PhantomData;
+use core::ops::Range;
+use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
+use tutti_dsp_fir::OversamplingFactor;
+use tutti_dsp_interpolation::{Modulation, Offset};
+use tutti_dsp_waveguide as dsp;
+use tutti_dsp_waveguide::{
+    BridgeCoupling, Felt, FeltExponent, FeltHysteresis, FeltRelaxation, FeltStiffness,
+    HammerControls, HammerMass, HighestPitch, Inharmonicity, LowestPitch, StrikePosition,
+    StrikeSpeed, StringCount, StringImpedance, StruckControls,
+};
+use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
+use tutti_nodes_control::{Control, DesignedValues, Ports};
+use tutti_nodes_idle::Idle;
+use tutti_param::Param;
+use tutti_units::{Cents, Hz, Samples, Seconds, Tail};
+
+/// The furthest [`PianoNoteControls::detune`] puts a string from the pitch, the dsp's limit.
+const MAX_DETUNE: Cents = Cents::new(50.0);
+
+/// The longest relaxation time of a felt, the dsp's.
+const MAX_RELAXATION: Seconds = Seconds::new(0.01);
+
+/// The cells an app writes to move a [`PianoNote`]; clones share the cells.
+#[derive(Clone, Debug)]
+pub struct PianoNoteControls {
+    /// The pitch of the note, clamped to the node's lowest up to its highest, and to at most an
+    /// eighth of the sample rate. A control input adds octaves to it. A change while the note
+    /// rings is heard at once and may click: a piano's note does not bend.
+    pub pitch: Param<Hz>,
+    /// How far each string is from the pitch, up to 50 cents either way; a note of fewer than
+    /// three strings takes the first ones. A control input adds cents to each.
+    pub detune: [Param<Cents>; 3],
+    /// The wave impedance of one string. A control input adds to it, in kg/s.
+    pub impedance: Param<StringImpedance>,
+    /// The time to -60 dB of the lowest modes, clamped to 0 up to [`MAX_DECAY`]. A control input
+    /// adds seconds to it.
+    pub decay: Param<Seconds>,
+    /// The time to -60 dB at 4 kHz, clamped to 0 up to [`MAX_DECAY`]. A control input adds
+    /// seconds to it.
+    pub high_decay: Param<Seconds>,
+    /// Where the hammer strikes. A control input adds to it.
+    pub position: Param<StrikePosition>,
+    /// How much the strings move their bridge. A control input adds to it.
+    pub coupling: Param<BridgeCoupling>,
+    /// The mass of the hammer. The five cells of the hammer are read on the grid, and each has a
+    /// control input, added as it is at a strike's frame: here in kg.
+    pub mass: Param<HammerMass>,
+    /// The stiffness of the felt. A control input adds to it.
+    pub stiffness: Param<FeltStiffness>,
+    /// The exponent of the felt's force law. A control input adds to it.
+    pub exponent: Param<FeltExponent>,
+    /// The part of the felt's force that relaxes away. A control input adds to it.
+    pub hysteresis: Param<FeltHysteresis>,
+    /// The time the felt takes to relax, clamped to 0 up to 10 ms. A control input adds seconds
+    /// to it.
+    pub relaxation: Param<Seconds>,
+}
+
+/// One note of a piano, over tutti-dsp-waveguide's `StruckString`: one to three stiff strings on a
+/// bridge, struck by a felt hammer. What comes out is the force on the bridge in newtons (an output
+/// of 1.0 is 1 N), far above full scale for a hard blow, for a soundboard or a gain to take.
+///
+/// # Ports
+///
+/// 1. audio input 0: the strike, mono;
+/// 2. audio inputs 1 to 14: the control inputs of the pitch (octaves), the three detunes (cents),
+///    the impedance, the decay and high decay (seconds), the strike position, the coupling, and the
+///    hammer's mass, stiffness, exponent, hysteresis and relaxation (seconds), mono;
+/// 3. audio output 0: the force on the bridge, mono.
+///
+/// The string's controls are read on the [`GRID`](crate::GRID) and take effect at once.
+///
+/// # Strikes
+///
+/// A strike is a frame of the strike input above 0 after one that is not, and its value is the
+/// speed of the hammer in m/s, up to 10: a signal, as what a pluck is, whose height says how hard.
+/// A gate held high strikes once, and a NaN keeps the state of the frame before. The hammer meets
+/// the string whether it rings or not, with the hammer of its five cells, read on the grid, and what
+/// their control inputs add at that frame. The dsp's `Hammer` states how a blow becomes brighter
+/// with its speed.
+///
+/// # Range and oversampling
+///
+/// The node is built for the pitches [`LowestPitch`] to [`HighestPitch`] and a number of strings.
+/// A strike near the nut needs a loop with frames on both sides, so the dsp takes the smallest
+/// factor of 1, 2, 4 or 8 that gives the highest pitch 48 frames a period (its table is in the
+/// dsp's `StruckString`); [`with_oversampling`](Self::with_oversampling) sets the factor whatever
+/// the range. The stiffness is chosen when the node is built, with
+/// [`with_inharmonicity`](Self::with_inharmonicity): a change of it while the note rings is not
+/// click-free.
+///
+/// # Latency, tail and idle
+///
+/// The latency is the dsp's: that of the half-bands an oversampled note comes down through, and
+/// none at a factor of 1. The node reports idle once its inputs are silent and either the strings
+/// are exactly at rest or their ring-out to [`Idle::FLOOR`](tutti_nodes_idle::Idle::FLOOR) after
+/// any blow, and the latency after it, have passed, which it clears the note after. Once the
+/// strike input has stopped, what the strings store is dropped as soon as it cannot reach the
+/// floor under 1 N (the crate's "What a resonator stores"), which is far sooner. While the hammer
+/// is on its way or on the strings neither happens. A NaN or an infinity in the strings is passed
+/// on and the note is cleared after it.
+///
+/// # Example
+///
+/// ```
+/// use tutti_graph_node::testing::prepare_alone;
+/// use tutti_graph_node::RenderConfig;
+/// use tutti_nodes_resonator::{HighestPitch, LowestPitch, PianoNote, StringCount};
+/// use tutti_units::Hz;
+///
+/// let lowest = LowestPitch::new(Hz::new(55.0)).unwrap();
+/// let highest = HighestPitch::new(Hz::new(1_000.0)).unwrap();
+/// // A middle C of three strings.
+/// let (mut note, controls) =
+///     PianoNote::<f32>::new(Hz::new(261.63), lowest, highest, StringCount::Three);
+/// assert_eq!(controls.mass.load().get(), 8.9e-3);
+/// let (declaration, _processor) = prepare_alone(&mut note, &RenderConfig::default())?;
+/// assert_eq!(declaration.audio_inputs().len(), 15);
+/// assert_eq!(declaration.latency().get().get(), 0);
+/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// ```
+#[derive(Debug)]
+pub struct PianoNote<F> {
+    lowest: LowestPitch,
+    highest: HighestPitch,
+    strings: StringCount,
+    inharmonicity: Inharmonicity,
+    /// `None`: the factor the range asks for.
+    oversampling: Option<Option<OversamplingFactor>>,
+    cells: PianoNoteControls,
+    float: PhantomData<fn() -> F>,
+}
+
+impl<F: Float> PianoNote<F> {
+    /// A note of `pitch` with `strings` strings, built for the pitches from `lowest` to
+    /// `highest`, and the cells that move it: the dsp's default strings, a middle C's, and hammer.
+    #[must_use]
+    pub fn new(
+        pitch: Hz,
+        lowest: LowestPitch,
+        highest: HighestPitch,
+        strings: StringCount,
+    ) -> (Self, PianoNoteControls) {
+        let string = StruckControls::DEFAULT;
+        let hammer = HammerControls::DEFAULT;
+        let controls = PianoNoteControls {
+            pitch: Param::new(pitch),
+            detune: string.detune.map(Param::new),
+            impedance: Param::new(string.impedance),
+            decay: Param::new(string.decay.unwrap_or(MAX_DECAY)),
+            high_decay: Param::new(string.high_decay.unwrap_or(MAX_DECAY)),
+            position: Param::new(string.strike),
+            coupling: Param::new(string.coupling),
+            mass: Param::new(hammer.mass),
+            stiffness: Param::new(hammer.felt.stiffness),
+            exponent: Param::new(hammer.felt.exponent),
+            hysteresis: Param::new(hammer.felt.hysteresis),
+            relaxation: Param::new(hammer.felt.relaxation.get()),
+        };
+        let node = Self {
+            lowest,
+            highest,
+            strings,
+            inharmonicity: string.inharmonicity,
+            oversampling: None,
+            cells: controls.clone(),
+            float: PhantomData,
+        };
+        (node, controls)
+    }
+
+    /// The note with strings of `inharmonicity` in place of a middle C's.
+    #[must_use]
+    pub const fn with_inharmonicity(mut self, inharmonicity: Inharmonicity) -> Self {
+        self.inharmonicity = inharmonicity;
+        self
+    }
+
+    /// The note with its loop at `factor` times the graph's rate whatever its range asks for
+    /// (`None`: at the graph's rate). A factor under the range's own leaves its highest notes with
+    /// a strike further from the nut.
+    #[must_use]
+    pub const fn with_oversampling(mut self, factor: Option<OversamplingFactor>) -> Self {
+        self.oversampling = Some(factor);
+        self
+    }
+}
+
+impl<F: Float> Node<F> for PianoNote<F> {
+    fn prepare(
+        &mut self,
+        cx: &mut PrepareContext<'_>,
+    ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
+        let rate = cx.config().sample_rate();
+        let top = Hz::new(
+            self.highest
+                .get()
+                .get()
+                .min(rate.get() / 8.0)
+                .max(self.lowest.get().get()),
+        );
+        let cells = &self.cells;
+        let mut ports = Ports::new();
+        let signal = ports.audio_input(ChannelMap::MONO);
+        let linear = Offset::Linear;
+        let pitch = Control::declare(
+            &mut ports,
+            cells.pitch.clone(),
+            Offset::Octaves,
+            self.lowest.get()..=top,
+        );
+        let detune = array::from_fn(|i| {
+            Control::declare(
+                &mut ports,
+                cells.detune[i].clone(),
+                linear,
+                -MAX_DETUNE..=MAX_DETUNE,
+            )
+        });
+        let strings = Strings {
+            pitch,
+            detune,
+            impedance: Control::declare(
+                &mut ports,
+                cells.impedance.clone(),
+                linear,
+                StringImpedance::MIN..=StringImpedance::MAX,
+            ),
+            decay: Control::declare(
+                &mut ports,
+                cells.decay.clone(),
+                linear,
+                Seconds::ZERO..=MAX_DECAY,
+            ),
+            high_decay: Control::declare(
+                &mut ports,
+                cells.high_decay.clone(),
+                linear,
+                Seconds::ZERO..=MAX_DECAY,
+            ),
+            position: Control::declare(
+                &mut ports,
+                cells.position.clone(),
+                linear,
+                StrikePosition::MIN..=StrikePosition::MAX,
+            ),
+            coupling: Control::declare(
+                &mut ports,
+                cells.coupling.clone(),
+                linear,
+                BridgeCoupling::MIN..=BridgeCoupling::MAX,
+            ),
+        };
+        let hammer = Hammer {
+            mass: Control::declare(
+                &mut ports,
+                cells.mass.clone(),
+                linear,
+                HammerMass::MIN..=HammerMass::MAX,
+            ),
+            stiffness: Control::declare(
+                &mut ports,
+                cells.stiffness.clone(),
+                linear,
+                FeltStiffness::MIN..=FeltStiffness::MAX,
+            ),
+            exponent: Control::declare(
+                &mut ports,
+                cells.exponent.clone(),
+                linear,
+                FeltExponent::MIN..=FeltExponent::MAX,
+            ),
+            hysteresis: Control::declare(
+                &mut ports,
+                cells.hysteresis.clone(),
+                linear,
+                FeltHysteresis::MIN..=FeltHysteresis::MAX,
+            ),
+            relaxation: Control::declare(
+                &mut ports,
+                cells.relaxation.clone(),
+                linear,
+                Seconds::ZERO..=MAX_RELAXATION,
+            ),
+        };
+        let out = ports.audio_output(ChannelMap::MONO);
+        let values = strings.values(None::<(&AudioInputs<'_, '_, F>, usize)>);
+        let mut note = Note {
+            string: match self.oversampling {
+                None => dsp::StruckString::new(self.lowest, self.highest, self.strings, rate),
+                Some(factor) => dsp::StruckString::with_oversampling(
+                    self.lowest,
+                    self.highest,
+                    self.strings,
+                    rate,
+                    factor,
+                ),
+            },
+            strings,
+            hammer_cells: hammer.cells(),
+            hammer,
+            inharmonicity: self.inharmonicity,
+            designed: DesignedValues::new(values),
+            high: false,
+        };
+        note.string.retarget(&controls(values, self.inharmonicity));
+        ports.set_latency(note.string.latency());
+        Ok(ports.finish(Runner::new(note, signal, out, cx.config())))
+    }
+}
+
+/// The controls of the strings.
+struct Strings {
+    pitch: Control<Hz>,
+    detune: [Control<Cents>; 3],
+    impedance: Control<StringImpedance>,
+    decay: Control<Seconds>,
+    high_decay: Control<Seconds>,
+    position: Control<StrikePosition>,
+    coupling: Control<BridgeCoupling>,
+}
+
+impl Strings {
+    fn values<F: Float>(&self, at: Option<(&AudioInputs<'_, '_, F>, usize)>) -> [f64; 9] {
+        let [a, b, c] = &self.detune;
+        match at {
+            Some((inputs, frame)) => [
+                self.pitch.value_at(inputs, frame),
+                a.value_at(inputs, frame),
+                b.value_at(inputs, frame),
+                c.value_at(inputs, frame),
+                self.impedance.value_at(inputs, frame),
+                self.decay.value_at(inputs, frame),
+                self.high_decay.value_at(inputs, frame),
+                self.position.value_at(inputs, frame),
+                self.coupling.value_at(inputs, frame),
+            ],
+            None => [
+                self.pitch.value(),
+                a.value(),
+                b.value(),
+                c.value(),
+                self.impedance.value(),
+                self.decay.value(),
+                self.high_decay.value(),
+                self.position.value(),
+                self.coupling.value(),
+            ],
+        }
+    }
+
+    fn is_silent<F: Float>(&self, inputs: &AudioInputs<'_, '_, F>) -> bool {
+        self.pitch.is_silent(inputs)
+            && self.detune.iter().all(|d| d.is_silent(inputs))
+            && self.impedance.is_silent(inputs)
+            && self.decay.is_silent(inputs)
+            && self.high_decay.is_silent(inputs)
+            && self.position.is_silent(inputs)
+            && self.coupling.is_silent(inputs)
+    }
+}
+
+/// The controls of the hammer: the cells read on the grid, the inputs at a strike.
+struct Hammer {
+    mass: Control<HammerMass>,
+    stiffness: Control<FeltStiffness>,
+    exponent: Control<FeltExponent>,
+    hysteresis: Control<FeltHysteresis>,
+    relaxation: Control<Seconds>,
+}
+
+impl Hammer {
+    /// The five cells, in the order of the controls' fields.
+    fn cells(&self) -> [f64; 5] {
+        [
+            self.mass.value(),
+            self.stiffness.value(),
+            self.exponent.value(),
+            self.hysteresis.value(),
+            self.relaxation.value(),
+        ]
+    }
+
+    /// What the five control inputs add over the frames `range` of the call.
+    fn modulations<'b, F: Float>(
+        &self,
+        inputs: &AudioInputs<'_, 'b, F>,
+        range: Range<usize>,
+    ) -> [Modulation<'b, F>; 5] {
+        [
+            self.mass.modulation(inputs, range.clone()),
+            self.stiffness.modulation(inputs, range.clone()),
+            self.exponent.modulation(inputs, range.clone()),
+            self.hysteresis.modulation(inputs, range.clone()),
+            self.relaxation.modulation(inputs, range),
+        ]
+    }
+
+    fn is_silent<F: Float>(&self, inputs: &AudioInputs<'_, '_, F>) -> bool {
+        self.mass.is_silent(inputs)
+            && self.stiffness.is_silent(inputs)
+            && self.exponent.is_silent(inputs)
+            && self.hysteresis.is_silent(inputs)
+            && self.relaxation.is_silent(inputs)
+    }
+}
+
+/// The hammer of the `cells` and what `added` puts on them at frame `i` of its range.
+fn hammer<F: Float>(cells: [f64; 5], added: &[Modulation<'_, F>; 5], i: usize) -> HammerControls {
+    let [mass, stiffness, exponent, hysteresis, relaxation] =
+        array::from_fn(|k| added[k].law.apply(cells[k], added[k].offset(i)));
+    HammerControls {
+        mass: HammerMass::clamped(mass),
+        felt: Felt {
+            stiffness: FeltStiffness::clamped(stiffness),
+            exponent: FeltExponent::clamped(exponent),
+            hysteresis: FeltHysteresis::clamped(hysteresis),
+            relaxation: FeltRelaxation::new(Seconds::new(
+                relaxation.clamp(0.0, MAX_RELAXATION.get()),
+            ))
+            .unwrap_or(HammerControls::DEFAULT.felt.relaxation),
+        },
+    }
+}
+
+fn controls(values: [f64; 9], inharmonicity: Inharmonicity) -> StruckControls {
+    let [
+        pitch,
+        a,
+        b,
+        c,
+        impedance,
+        decay,
+        high_decay,
+        position,
+        coupling,
+    ] = values;
+    StruckControls {
+        frequency: Hz::new(pitch),
+        inharmonicity,
+        detune: [Cents::new(a), Cents::new(b), Cents::new(c)],
+        impedance: StringImpedance::clamped(impedance),
+        decay: Some(Seconds::new(decay)),
+        high_decay: Some(Seconds::new(high_decay)),
+        strike: StrikePosition::clamped(position),
+        coupling: BridgeCoupling::clamped(coupling),
+    }
+}
+
+struct Note<F: Float> {
+    string: dsp::StruckString<F>,
+    strings: Strings,
+    hammer: Hammer,
+    /// The hammer's cells as of the last point of the grid.
+    hammer_cells: [f64; 5],
+    inharmonicity: Inharmonicity,
+    designed: DesignedValues<9>,
+    /// Whether the last frame of the strike input that was a number was above 0.
+    high: bool,
+}
+
+impl<F: Float> Resonator<F> for Note<F> {
+    fn is_silent(&self, inputs: &AudioInputs<'_, '_, F>) -> bool {
+        self.strings.is_silent(inputs) && self.hammer.is_silent(inputs)
+    }
+
+    fn aim(&mut self, at: Option<(&AudioInputs<'_, '_, F>, usize)>) {
+        self.hammer_cells = self.hammer.cells();
+        let values = self.strings.values(at);
+        if self.designed.update(values) {
+            self.string.retarget(&controls(values, self.inharmonicity));
+        }
+    }
+
+    fn advance(&mut self, frames: Samples) {
+        // The frames the node is not called for have a silent strike input.
+        if frames > Samples::ZERO {
+            self.high = false;
+        }
+    }
+
+    fn process(
+        &mut self,
+        inputs: &AudioInputs<'_, '_, F>,
+        range: Range<usize>,
+        block: &mut Block<'_, F>,
+    ) -> Result<(), BlockMismatch> {
+        let added = self.hammer.modulations(inputs, range);
+        let (string, cells, high) = (&mut self.string, self.hammer_cells, &mut self.high);
+        in_place(block, |signal| {
+            for (i, sample) in signal.iter_mut().enumerate() {
+                let speed: f64 = (*sample).into();
+                if !speed.is_nan() {
+                    if speed > 0.0 && !*high {
+                        // A speed above 0 and at most the largest is in range.
+                        if let Some(speed) = StrikeSpeed::new(speed.min(StrikeSpeed::MAX.get())) {
+                            string.strike(&hammer(cells, &added, i), speed);
+                        }
+                    }
+                    *high = speed > 0.0;
+                }
+                *sample = string.tick();
+            }
+            if !string.is_finite() {
+                string.reset();
+            }
+        })
+    }
+
+    /// The dsp's tail after any blow and the latency after it, unknown while the hammer is on its
+    /// way or on the strings.
+    fn tail(&self) -> Tail {
+        self.string
+            .tail(Idle::FLOOR)
+            .then(Tail::Finite(self.string.latency().get()))
+    }
+
+    fn holds_nothing(&self) -> bool {
+        self.string.tail_now(floor()) == Tail::None
+    }
+
+    fn is_at_rest(&self) -> bool {
+        self.string.is_at_rest()
+    }
+
+    fn reset(&mut self) {
+        self.string.reset();
+        self.high = false;
+    }
+}

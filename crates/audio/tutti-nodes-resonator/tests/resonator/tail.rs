@@ -17,7 +17,7 @@ use tutti_units::{Cents, Hz, Normalized, SampleRate, Seconds, Tail};
 /// The most frames of silence a case renders.
 const MOST: usize = 960_000;
 
-fn rate() -> SampleRate {
+pub(crate) fn rate() -> SampleRate {
     SampleRate::new(RATE).expect("a rate")
 }
 
@@ -33,7 +33,7 @@ fn frames_of(tail: Tail) -> usize {
 /// instrument a frame and `ceiling` is what the node counted before it asked the stored sound: the
 /// instrument's longest ring over every input. The node reports idle within `1 / share` of it, is
 /// the instrument bit for bit until then, and the instrument stays under the floor from then on.
-fn assert_idle_from_storage<S>(
+pub(crate) fn assert_idle_from_storage<S>(
     what: &str,
     instance: Instance<f64>,
     controls: usize,

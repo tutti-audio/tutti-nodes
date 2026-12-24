@@ -73,7 +73,8 @@ use tutti_nodes_oscillator::{
 };
 use tutti_nodes_resonator::{
     BowedString, Brass, Clarinet, DoubleReed, Flute, FormantFilter, HighestPitch, LowestPitch,
-    ModalResonator, Mode, Modes, PickComb, PluckedString, Voice, Vowel, WaveguideString,
+    ModalResonator, Mode, Modes, PianoNote, PickComb, PluckedString, StringCount, Voice, Vowel,
+    WaveguideString,
 };
 #[cfg(feature = "fft")]
 use tutti_nodes_reverb::{ConvolutionReverb, PitchShift, Shimmer};
@@ -869,10 +870,31 @@ fn resonators() {
         make: PluckedString::new(Hz::new(220.0), Seconds::new(0.5)).0,
     }
     row! {
+        node: PianoNote<F>,
+        spec: no_impulse("piano note", 1, 0, "its input is a strike, whose blow reaches the bridge along the strings"),
+        make: piano(1_000.0),
+    }
+    row! {
+        node: PianoNote<F>,
+        spec: no_impulse("piano note, a range to 4186 Hz", 1, 38, "its input is a strike, whose blow reaches the bridge along the strings"),
+        make: piano(4_186.0),
+    }
+    row! {
         node: WaveguideString<F>,
         spec: no_impulse("waveguide string", 1, 0, "the wave reaches the pickup along the string, which is musical"),
         make: WaveguideString::new(Hz::new(220.0), Seconds::new(0.5)).0,
     }
+}
+
+fn piano<F: crate::row::Width>(highest: f64) -> PianoNote<F> {
+    let highest = HighestPitch::new(Hz::new(highest)).expect("a pitch");
+    PianoNote::new(
+        Hz::new(261.63),
+        LowestPitch::DEFAULT,
+        highest,
+        StringCount::Three,
+    )
+    .0
 }
 
 fn brass<F: crate::row::Width>(highest: f64) -> Brass<F> {

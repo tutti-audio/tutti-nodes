@@ -717,3 +717,15 @@ This changes "the voice is mono and the instrument places it" of the entry "the 
 - **The ask is at frames of the graph's outputs**, not at the end of a block, so the bits do not depend on the cut.
 - **The flute counts no frames of its own.** Its clear was at an exact frame to keep the cut out of the output, which the
   anchored ask does for every resonator.
+
+## 2026-12-24: the piano note
+
+- **A strike is a signal**, a frame above 0 after one that is not, whose value is the hammer's speed in m/s. A pluck is
+  a signal too, its height how hard; a trigger high at 0.5 and above (N81) could not say a soft blow, and a second input
+  for the speed would be one more wire for nothing.
+- **The output is the dsp's force in newtons**, far above full scale for a hard blow. A node that scaled it would choose a
+  level for the soundboard, which is the app's.
+- **The stiffness is a builder, not a cell.** `Inharmonicity` is no `ParamValue`, a change of it while the note rings is not
+  click-free, and the plucked string takes it the same way.
+- **The hammer's cells are read on the grid**, though only a strike uses them: a cell a node does not read in a call
+  keeps waking it.
