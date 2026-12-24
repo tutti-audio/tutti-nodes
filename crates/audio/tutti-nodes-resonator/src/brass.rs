@@ -9,22 +9,56 @@ use tutti_dsp_interpolation::Offset;
 use tutti_dsp_waveguide as dsp;
 use tutti_dsp_waveguide::{HighestPitch, LipDamping, LowestPitch, ReflectionPole};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
-use tutti_nodes_control::{Control, DesignedValues, Ports};
+use tutti_nodes_control::{Control, DesignedValues, Ports, Setting};
 use tutti_nodes_idle::Idle;
-use tutti_param::Param;
-use tutti_units::{Hz, Samples, Tail};
+use tutti_param::{Param, Stepped};
+use tutti_units::{Cents, Hz, Samples, Tail, Unit};
+
+/// Which partial of the bore's harmonic series the lips sound: 1, the bore's fundamental, to 8.
+///
+/// Eight is the highest harmonic of the dsp's pitch bound (see its `Brass`, "Pitch and
+/// register"). [`new`](Self::new) refuses anything else and never clamps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Unit)]
+#[unit(range(min = 1, max = 8))]
+pub struct Harmonic(u8);
+
+impl Default for Harmonic {
+    /// The fourth harmonic.
+    fn default() -> Self {
+        Self(4)
+    }
+}
+
+impl Stepped for Harmonic {
+    const COUNT: u32 = (Harmonic::MAX.0 - Harmonic::MIN.0) as u32 + 1;
+
+    fn to_step(self) -> u32 {
+        u32::from(self.0 - Self::MIN.0)
+    }
+
+    fn from_step(index: u32) -> Self {
+        // Under `COUNT`, so it fits in `u8`.
+        Self(Self::MIN.0 + index.min(Self::COUNT - 1) as u8)
+    }
+}
+
+/// The furthest [`BrassControls::lip_offset`] moves the lips either way, an octave.
+const MAX_LIP_OFFSET: Cents = Cents::new(1_200.0);
 
 /// The cells an app writes to move a [`Brass`]; clones share the cells.
 #[derive(Clone, Debug)]
 pub struct BrassControls {
-    /// The bore's length, as the fundamental of its harmonic series, clamped to the node's lowest
-    /// up to its highest, and to at most an eighth of the sample rate. A control input adds octaves
-    /// to it.
-    pub frequency: Param<Hz>,
-    /// The resonance of the lips, which picks the harmonic of the series that sounds
-    /// (`tutti_dsp_waveguide::BrassControls::lip_for` gives it for a note), clamped as the
-    /// frequency is. A control input adds octaves to it.
-    pub lip: Param<Hz>,
+    /// The note that sounds, clamped to the node's lowest up to its highest, and to at most an
+    /// eighth of the sample rate. A control input adds octaves to it.
+    pub pitch: Param<Hz>,
+    /// Which partial of the bore's series that note is: the bore is as long as makes
+    /// `pitch / harmonic` its fundamental.
+    pub harmonic: Param<Harmonic>,
+    /// How far the lips are bent from where they sound the note
+    /// (`tutti_dsp_waveguide::BrassControls::lip_for`), up to 1200 cents either way. It is an
+    /// interval of the lips' resonance, not of the note, which follows it by less, and further up
+    /// than down. A control input adds cents to it.
+    pub lip_offset: Param<Cents>,
     /// The damping of the lips. A control input adds to it.
     pub damping: Param<LipDamping>,
     /// The pole of the bell's reflection filter: the nearer -0.99 the darker. A control input adds
@@ -38,18 +72,28 @@ pub struct BrassControls {
 /// # Ports
 ///
 /// 1. audio input 0: the mouth pressure, mono;
-/// 2. audio inputs 1 to 4: the control inputs of the frequency (octaves), the lips' resonance
-///    (octaves), the damping and the reflection pole, mono;
+/// 2. audio inputs 1 to 4: the control inputs of the pitch (octaves), the lip offset (cents), the
+///    damping and the reflection pole, mono;
 /// 3. audio output 0: what the bell radiates, mono.
 ///
-/// The controls are read on the [`GRID`](crate::GRID), and take effect at once. The note is a
-/// harmonic of the frequency, the one the lips are set for, and the dsp's `Brass` states how near
-/// to it the model sounds.
+/// The controls are read on the [`GRID`](crate::GRID), and take effect at once. The harmonic is a
+/// choice, with no control input.
+///
+/// # Pitch
+///
+/// A player sets the note, [`pitch`](BrassControls::pitch), and which partial of the bore it is,
+/// [`harmonic`](BrassControls::harmonic). The node gives the dsp a bore of `pitch / harmonic` and
+/// lips of `lip_for(pitch)` moved by [`lip_offset`](BrassControls::lip_offset), which bends the
+/// note: lips a little off it sound it sharp or flat, and far off it they lock to another harmonic.
+/// The dsp's `Brass` states how near the note sounds: within 3.5 cents for a bore
+/// (`pitch / harmonic`) from 55 to 466 Hz with the default damping, a bell pole from -0.8 to 0 and
+/// a mouth pressure from 0.2 to 4.
 ///
 /// # Range and oversampling
 ///
-/// The node is built for a pitch range, [`LowestPitch`] to [`HighestPitch`], and neither end has a
-/// default. The dsp takes the smallest factor of 1, 2 or 4 that lets every note up to the highest
+/// The node is built for the notes [`LowestPitch`] to [`HighestPitch`], and neither end has a
+/// default. Its bore holds the eighth harmonic's of the lowest note (as far as 1 Hz), so no choice
+/// of harmonic moves a note of the range. The dsp takes the smallest factor of 1, 2 or 4 that lets every note up to the highest
 /// speak (its table is in the dsp's `Brass`). A highest above an eighth of the sample rate, the
 /// highest the model plays, counts as that. [`with_oversampling`](Self::with_oversampling) sets the
 /// factor whatever the range.
@@ -71,10 +115,11 @@ pub struct BrassControls {
 /// use tutti_nodes_resonator::{Brass, HighestPitch, LowestPitch};
 /// use tutti_units::Hz;
 ///
-/// // A B-flat bore with the lips set for its fourth harmonic, at 48 kHz.
+/// // A B-flat, the fourth harmonic of a bore on 116.5 Hz, at 48 kHz.
 /// let lowest = LowestPitch::new(Hz::new(55.0)).unwrap();
 /// let highest = HighestPitch::new(Hz::new(1_200.0)).unwrap();
-/// let (mut horn, _controls) = Brass::<f32>::new(Hz::new(116.5), lowest, highest);
+/// let (mut horn, controls) = Brass::<f32>::new(Hz::new(466.0), lowest, highest);
+/// assert_eq!(controls.harmonic.load().get(), 4);
 /// let (declaration, _processor) = prepare_alone(&mut horn, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 5);
 /// assert_eq!(declaration.latency().get().get(), 0);
@@ -91,15 +136,16 @@ pub struct Brass<F> {
 }
 
 impl<F: Float> Brass<F> {
-    /// A bore of fundamental `frequency` built for the pitches from `lowest` to `highest`, and the
-    /// cells that move it: the lips set for its fourth harmonic, and the dsp's default damping and
-    /// bell.
+    /// An instrument sounding `pitch` as the fourth harmonic of its bore, built for the notes from
+    /// `lowest` to `highest`, and the cells that move it: the lips unbent, and the dsp's default
+    /// damping and bell.
     #[must_use]
-    pub fn new(frequency: Hz, lowest: LowestPitch, highest: HighestPitch) -> (Self, BrassControls) {
+    pub fn new(pitch: Hz, lowest: LowestPitch, highest: HighestPitch) -> (Self, BrassControls) {
         let defaults = dsp::BrassControls::DEFAULT;
         let controls = BrassControls {
-            frequency: Param::new(frequency),
-            lip: Param::new(dsp::BrassControls::lip_for(Hz::new(4.0 * frequency.get()))),
+            pitch: Param::new(pitch),
+            harmonic: Param::new(Harmonic::default()),
+            lip_offset: Param::new(Cents::new(0.0)),
             damping: Param::new(defaults.damping),
             reflection: Param::new(defaults.reflection),
         };
@@ -138,16 +184,19 @@ impl<F: Float> Node<F> for Brass<F> {
         );
         let mut ports = Ports::new();
         let signal = ports.audio_input(ChannelMap::MONO);
-        let mut pitch = |cell: &Param<Hz>| {
-            Control::declare(
-                &mut ports,
-                cell.clone(),
-                Offset::Octaves,
-                self.lowest.get()..=top,
-            )
-        };
-        let frequency = pitch(&self.cells.frequency);
-        let lip = pitch(&self.cells.lip);
+        let pitch = Control::declare(
+            &mut ports,
+            self.cells.pitch.clone(),
+            Offset::Octaves,
+            self.lowest.get()..=top,
+        );
+        let harmonic = ports.setting(self.cells.harmonic.clone());
+        let lip_offset = Control::declare(
+            &mut ports,
+            self.cells.lip_offset.clone(),
+            Offset::Linear,
+            -MAX_LIP_OFFSET..=MAX_LIP_OFFSET,
+        );
         let damping = Control::declare(
             &mut ports,
             self.cells.damping.clone(),
@@ -162,20 +211,25 @@ impl<F: Float> Node<F> for Brass<F> {
         );
         let out = ports.audio_output(ChannelMap::MONO);
         let values = [
-            frequency.value(),
-            lip.value(),
+            pitch.value(),
+            lip_offset.value(),
             damping.value(),
             reflection.value(),
+            harmonic.step(),
         ];
+        // The dsp's lowest pitch is its longest bore: the highest harmonic of the lowest note.
+        let longest = self.lowest.get().get() / f64::from(Harmonic::MAX.get());
+        let bore_lowest = LowestPitch::new(Hz::new(longest.max(1.0))).unwrap_or(self.lowest);
         let mut bore = Bore {
             brass: match self.oversampling {
-                None => dsp::Brass::new(self.lowest, self.highest, rate),
+                None => dsp::Brass::new(bore_lowest, self.highest, rate),
                 Some(factor) => {
-                    dsp::Brass::with_oversampling(self.lowest, self.highest, rate, factor)
+                    dsp::Brass::with_oversampling(bore_lowest, self.highest, rate, factor)
                 }
             },
-            frequency,
-            lip,
+            pitch,
+            harmonic,
+            lip_offset,
             damping,
             reflection,
             designed: DesignedValues::new(values),
@@ -186,10 +240,14 @@ impl<F: Float> Node<F> for Brass<F> {
     }
 }
 
-fn controls([frequency, lip, damping, reflection]: [f64; 4]) -> dsp::BrassControls {
+/// The dsp's controls for the values of the cells, the harmonic as its step.
+fn controls([pitch, lip_offset, damping, reflection, step]: [f64; 5]) -> dsp::BrassControls {
+    // `as` saturates, and a step is a small whole number.
+    let harmonic = f64::from(Harmonic::from_step(step as u32).get());
+    let lip = dsp::BrassControls::lip_for(Hz::new(pitch));
     dsp::BrassControls {
-        frequency: Hz::new(frequency),
-        lip: Hz::new(lip),
+        frequency: Hz::new(pitch / harmonic),
+        lip: Hz::new(lip.get() * Cents::new(lip_offset).to_pitch_ratio()),
         damping: LipDamping::clamped(damping),
         reflection: ReflectionPole::clamped(reflection),
     }
@@ -197,17 +255,18 @@ fn controls([frequency, lip, damping, reflection]: [f64; 4]) -> dsp::BrassContro
 
 struct Bore<F: Float> {
     brass: dsp::Brass<F>,
-    frequency: Control<Hz>,
-    lip: Control<Hz>,
+    pitch: Control<Hz>,
+    harmonic: Setting<Harmonic>,
+    lip_offset: Control<Cents>,
     damping: Control<LipDamping>,
     reflection: Control<ReflectionPole>,
-    designed: DesignedValues<4>,
+    designed: DesignedValues<5>,
 }
 
 impl<F: Float> Resonator<F> for Bore<F> {
     fn is_silent(&self, inputs: &AudioInputs<'_, '_, F>) -> bool {
-        self.frequency.is_silent(inputs)
-            && self.lip.is_silent(inputs)
+        self.pitch.is_silent(inputs)
+            && self.lip_offset.is_silent(inputs)
             && self.damping.is_silent(inputs)
             && self.reflection.is_silent(inputs)
     }
@@ -215,16 +274,18 @@ impl<F: Float> Resonator<F> for Bore<F> {
     fn aim(&mut self, at: Option<(&AudioInputs<'_, '_, F>, usize)>) {
         let values = match at {
             Some((inputs, frame)) => [
-                self.frequency.value_at(inputs, frame),
-                self.lip.value_at(inputs, frame),
+                self.pitch.value_at(inputs, frame),
+                self.lip_offset.value_at(inputs, frame),
                 self.damping.value_at(inputs, frame),
                 self.reflection.value_at(inputs, frame),
+                self.harmonic.step(),
             ],
             None => [
-                self.frequency.value(),
-                self.lip.value(),
+                self.pitch.value(),
+                self.lip_offset.value(),
                 self.damping.value(),
                 self.reflection.value(),
+                self.harmonic.step(),
             ],
         };
         if self.designed.update(values) {

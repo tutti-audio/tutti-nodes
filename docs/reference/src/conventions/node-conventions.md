@@ -1795,14 +1795,19 @@ the factor set on the node, and declare the dsp's latency (N12): none at a facto
 `a_violins_range_sounds_3500_hz_to_3_5_cents`; `a_pitch_above_a_bowed_strings_highest_sounds_the_highest`;
 `an_oversampled_bowed_string_is_idle_only_after_its_latency_too`.
 
-<a id="n114"></a>**N114.** `Brass` shall give the dsp's brass instrument driven by the mouth pressure on its first input, with controls for
-the frequency and the lips' resonance (both in octaves on their inputs), the lip damping and the bell's reflection pole. It
-shall take its pitch range when it is built as `BowedString` does (N109), clamp the frequency and the lips' resonance to it and
-to an eighth of the graph's rate, run the dsp's bore at the oversampling factor the dsp takes for that range, or at the factor
-set on the node, and declare the dsp's latency (N12). It shall report idle by N84, with the latency after the dsp's tail.
+<a id="n114"></a>**N114.** `Brass` shall give the dsp's brass instrument driven by the mouth pressure on its first input, set by the note
+that sounds (`pitch`, in octaves on its input), the harmonic of the bore that note is (`Harmonic`, 1 to 8, 4 unless set), a
+bend of the lips (`lip_offset`, 0 unless set, in cents on its input), the lip damping and the bell's reflection pole. The
+dsp's bore shall be `pitch / harmonic` and its lips `lip_for(pitch)` moved by the offset. It shall take its range of notes
+when it is built as `BowedString` takes its pitch range (N109), clamp the pitch to it and to an eighth of the graph's rate,
+hold a bore as long as the eighth harmonic of the lowest note needs, run the dsp's bore at the oversampling factor the dsp
+takes for that range, or at the factor set on the node, and declare the dsp's latency (N12). It shall report idle by N84,
+with the latency after the dsp's tail.
 
-*Test* (`tutti-nodes-resonator`): `a_brass_instrument_sounds_the_harmonic_its_lips_are_set_for_to_3_5_cents`;
-`the_brass_is_the_dsps_brass_at_its_controls`; `each_control_input_of_a_brass_instrument_adds_to_its_cell`;
+*Test* (`tutti-nodes-resonator`): `a_brass_instrument_sounds_its_pitch_to_3_5_cents_on_each_harmonic`;
+`a_write_to_the_pitch_alone_moves_a_brass_instruments_note`; `a_lip_offset_bends_a_brass_instruments_note`;
+`the_brass_is_the_dsps_brass_at_its_controls`; `a_low_note_keeps_its_bore_on_every_harmonic`;
+`a_harmonic_is_a_number_from_1_to_8`; `each_control_input_of_a_brass_instrument_adds_to_its_cell`;
 `a_brass_instrument_declares_the_dsps_latency`; `a_brass_instrument_rings_as_the_dsps_for_its_tail_and_latency_and_then_rests`;
 `the_brass_instrument_passes_the_checks`; `every_cell_of_the_brass_instrument_wakes_it`.
 

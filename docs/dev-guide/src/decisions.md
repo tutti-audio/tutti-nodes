@@ -683,3 +683,13 @@ This changes "the voice is mono and the instrument places it" of the entry "the 
   to act on. The offset is nothing at 64, so a full wheel still reaches the Modulation Depth Range (section 3.3.2).
 - **Reset All Controllers leaves them** (RP-015); a General MIDI System On or a System Reset returns them.
 
+## 2026-12-24: the brass node is set by its note
+
+- **`Brass` takes `pitch`, `harmonic` and `lip_offset`** in place of the dsp's bore and lips, since a player sets the
+  note. The bore is `pitch / harmonic` and the lips are the dsp's `lip_for(pitch)`, so the node holds no mapping of its
+  own. The harmonic is a choice with no control input, and is at most 8, the dsp's pitch bound.
+- **The lip offset is an interval of the lips**, not of the note, which follows it by less and further up than down;
+  the dsp gives no mapping from a note's bend to the lips.
+- **The range is of notes.** The dsp's line is as long as the eighth harmonic of the lowest note needs, so no harmonic
+  moves a note of the range.
+

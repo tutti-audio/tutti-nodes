@@ -1,7 +1,7 @@
 //! The brass instrument and the double reed: the pitch each sounds, its stream against the dsp's,
 //! its control inputs, its latency and its silence once the breath stops.
 
-use crate::support::{blocks, cents, driven, partial, ring};
+use crate::support::{RATE, blocks, cents, driven, partial, ring};
 use tutti_buffers::Float;
 use tutti_dsp_waveguide as dsp;
 use tutti_graph_node::RenderConfig;
@@ -11,12 +11,14 @@ use tutti_nodes_contract::{
 };
 use tutti_nodes_idle::Idle;
 use tutti_nodes_resonator::{
-    ApexRatio, Brass, BrassControls, DoubleReed, DoubleReedControls, HighestPitch, LipDamping,
-    LowestPitch, OversamplingFactor, PressureRecovery, RadiationLoss, ReedAperture, ReflectionPole,
+    ApexRatio, Brass, BrassControls, DoubleReed, DoubleReedControls, Harmonic, HighestPitch,
+    LipDamping, LowestPitch, OversamplingFactor, PressureRecovery, RadiationLoss, ReedAperture,
+    ReflectionPole,
 };
-use tutti_units::{Hz, SampleRate, Tail};
+use tutti_test_support::range_contract::{RangeContract, check_range_contract};
+use tutti_units::{Cents, Hz, SampleRate, Tail};
 
-/// The signal is the mouth pressure; then the frequency, lip, damping and reflection inputs.
+/// The signal is the mouth pressure; then the pitch, lip offset, damping and reflection inputs.
 const BRASS: usize = 4;
 
 /// The signal is the mouth pressure; then the frequency, aperture, recovery, apex and loss inputs.
@@ -32,6 +34,33 @@ fn highest(hz: f64) -> HighestPitch {
 
 pub(crate) fn brass<F: Float>(hz: f64, top: f64) -> (Brass<F>, BrassControls) {
     Brass::new(Hz::new(hz), lowest(55.0), highest(top))
+}
+
+/// The dsp's bore as the node builds it for notes from 55 Hz: its longest is the lowest note's
+/// eighth harmonic's.
+fn played_brass(top: f64, factor: Option<Option<OversamplingFactor>>) -> dsp::Brass<f64> {
+    let (lowest, highest) = (lowest(55.0 / 8.0), highest(top));
+    match factor {
+        None => dsp::Brass::new(lowest, highest, SampleRate::HZ_48000),
+        Some(factor) => {
+            dsp::Brass::with_oversampling(lowest, highest, SampleRate::HZ_48000, factor)
+        }
+    }
+}
+
+fn harmonic(n: u8) -> Harmonic {
+    Harmonic::new(n).expect("a harmonic")
+}
+
+/// The pitch `brass` sounds over the last 16 384 frames of `seconds` of a steady pressure, near
+/// `near` Hz.
+fn sounded(node: Brass<f64>, near: f64, seconds: f64, pressure: f64) -> f64 {
+    let frames = (seconds * RATE) as usize;
+    let script = blocks(frames, Source::Constant(pressure));
+    let out = ring(Instance::new(node), BRASS, &script)[frames - 16_384..].to_vec();
+    let (got, level) = partial(&out, near);
+    assert!(level > 1e-3, "{near} Hz: level {level}");
+    got
 }
 
 pub(crate) fn reed<F: Float>(hz: f64) -> (DoubleReed<F>, DoubleReedControls) {
@@ -51,26 +80,97 @@ fn steady(instance: Instance<f64>, controls: usize, pressure: f64) -> Vec<f64> {
 }
 
 #[test]
-fn a_brass_instrument_sounds_the_harmonic_its_lips_are_set_for_to_3_5_cents() {
-    // The dsp's bound: harmonics 1 to 8 of a bore from 55 to 466 Hz, lips set by `lip_for`, at
-    // pressures from 0.2 to 4, at the factor the range takes.
-    for (bore, n, pressure, top) in [
-        (116.5, 4.0, 0.5, 1_200.0),
-        (233.0, 2.0, 1.5, 1_200.0),
-        (116.5, 6.0, 0.8, 1_200.0),
-        (466.0, 5.0, 1.0, 6_000.0),
+fn a_brass_instrument_sounds_its_pitch_to_3_5_cents_on_each_harmonic() {
+    // The dsp's bound: harmonics 1 to 8 of a bore from 55 to 466 Hz, at pressures from 0.2 to 4,
+    // at the factor the range takes. A bore under 116.5 Hz takes two seconds to speak.
+    for (note, n, pressure, top, seconds) in [
+        (55.0, 1, 0.8, 1_200.0, 3.0),
+        (233.0, 1, 0.5, 1_200.0, 1.0),
+        (466.0, 4, 0.5, 1_200.0, 1.0),
+        (440.0, 8, 0.5, 1_200.0, 3.0),
+        (699.0, 6, 0.8, 1_200.0, 1.0),
+        (932.0, 2, 1.5, 1_200.0, 1.0),
+        (2_330.0, 5, 1.0, 6_000.0, 1.0),
     ] {
-        let (node, controls) = brass::<f64>(bore, top);
-        controls
-            .lip
-            .store(dsp::BrassControls::lip_for(Hz::new(n * bore)));
-        let out = steady(Instance::new(node), BRASS, pressure);
-        let note = n * bore;
-        let (got, level) = partial(&out, note);
+        let (node, controls) = brass::<f64>(note, top);
+        controls.harmonic.store(harmonic(n));
+        let got = sounded(node, note, seconds, pressure);
+        let off = cents(got, note);
+        assert!(
+            off.abs() < 3.5,
+            "{note} Hz on harmonic {n}: {got} Hz, {off} cents off"
+        );
+    }
+}
+
+#[test]
+fn a_harmonic_is_a_number_from_1_to_8() {
+    check_range_contract(&RangeContract {
+        new: Harmonic::new,
+        get: u8::from,
+        valid: &[1, 4, 8],
+        invalid: &[0, 9, u8::MAX],
+    });
+    assert_eq!(Harmonic::default().get(), 4);
+    // Every harmonic is a step of the cell, and reads back.
+    for n in 1..=8 {
+        let cell = tutti_param::Param::new(harmonic(n));
+        assert_eq!(cell.load().get(), n);
+    }
+}
+
+#[test]
+fn a_low_note_keeps_its_bore_on_every_harmonic() {
+    // 110 Hz on the eighth harmonic is a bore of 13.75 Hz, under the lowest note of 55 Hz.
+    let (node, controls) = brass::<f64>(110.0, 1_200.0);
+    controls.harmonic.store(harmonic(8));
+    let script = blocks(8_192, Source::Noise(0.8));
+    let out = ring(Instance::new(node), BRASS, &script);
+    let mut played = played_brass(1_200.0, None);
+    played.retarget(&dsp::BrassControls {
+        frequency: Hz::new(13.75),
+        lip: dsp::BrassControls::lip_for(Hz::new(110.0)),
+        ..dsp::BrassControls::DEFAULT
+    });
+    let mut want: Vec<f64> = (0..8_192)
+        .map(|n| Source::Noise(0.8).sample_at(0, 0, n))
+        .collect();
+    played.process(&mut want);
+    assert!(want.iter().any(|&y| y != 0.0), "no sound");
+    assert_same_bits(&out, &want, "a bore under the lowest note");
+}
+
+#[test]
+fn a_write_to_the_pitch_alone_moves_a_brass_instruments_note() {
+    let (node, controls) = brass::<f64>(466.0, 1_200.0);
+    let cell = controls.pitch.clone();
+    let instance = Instance::new(node).with_tweak_at(48_000, move || cell.store(Hz::new(587.0)));
+    let out = ring(instance, BRASS, &blocks(96_000, Source::Constant(0.5)));
+    // The last 16 384 frames before the write, and of the stream.
+    for (end, note) in [(48_000, 466.0), (96_000, 587.0)] {
+        let (got, level) = partial(&out[end - 16_384..end], note);
         assert!(level > 1e-3, "{note} Hz: level {level}");
         let off = cents(got, note);
         assert!(off.abs() < 3.5, "{note} Hz: {got} Hz, {off} cents off");
     }
+}
+
+#[test]
+fn a_lip_offset_bends_a_brass_instruments_note() {
+    let bent = |offset: f64| {
+        let (node, controls) = brass::<f64>(466.0, 1_200.0);
+        controls.lip_offset.store(Cents::new(offset));
+        cents(sounded(node, 466.0, 1.0, 0.5), 466.0)
+    };
+    let (down, unbent, up) = (bent(-100.0), bent(0.0), bent(100.0));
+    assert!(unbent.abs() < 3.5, "unbent: {unbent}");
+    // The model bends further up than down.
+    assert!(
+        down < unbent - 0.75 && up > unbent + 8.0,
+        "bent {down}, {unbent}, {up} cents"
+    );
+    // Lips bent a little stay on the harmonic.
+    assert!(down > -100.0 && up < 100.0, "{down}, {up}");
 }
 
 #[test]
@@ -92,31 +192,25 @@ fn the_brass_is_the_dsps_brass_at_its_controls() {
     for (top, factor) in [
         (1_200.0, None),
         (6_000.0, None),
-        (1_200.0, Some(OversamplingFactor::X2)),
+        (1_200.0, Some(Some(OversamplingFactor::X2))),
     ] {
-        let (mut node, controls) = brass::<f64>(116.5, top);
-        if let Some(factor) = factor {
+        let (mut node, controls) = brass::<f64>(349.5, top);
+        if let Some(Some(factor)) = factor {
             node = node.with_oversampling(Some(factor));
         }
-        controls
-            .lip
-            .store(dsp::BrassControls::lip_for(Hz::new(349.5)));
+        controls.harmonic.store(harmonic(3));
+        controls.lip_offset.store(Cents::new(-30.0));
         controls.damping.store(LipDamping::new(0.08).unwrap());
         controls
             .reflection
             .store(ReflectionPole::new(-0.6).unwrap());
         let script = blocks(8_192, Source::Noise(0.8));
         let out = ring(Instance::new(node), BRASS, &script);
-        let rate = SampleRate::HZ_48000;
-        let mut played = match factor {
-            None => dsp::Brass::<f64>::new(lowest(55.0), highest(top), rate),
-            Some(factor) => {
-                dsp::Brass::with_oversampling(lowest(55.0), highest(top), rate, Some(factor))
-            }
-        };
+        let mut played = played_brass(top, factor);
+        let lip = dsp::BrassControls::lip_for(Hz::new(349.5)).get();
         played.retarget(&dsp::BrassControls {
             frequency: Hz::new(116.5),
-            lip: dsp::BrassControls::lip_for(Hz::new(349.5)),
+            lip: Hz::new(lip * (-30.0_f64 / 1_200.0).exp2()),
             damping: LipDamping::new(0.08).unwrap(),
             reflection: ReflectionPole::new(-0.6).unwrap(),
         });
@@ -187,18 +281,18 @@ fn with_input(input: Option<(usize, f64)>) -> Vec<Step> {
 
 #[test]
 fn each_control_input_of_a_brass_instrument_adds_to_its_cell() {
-    // An octave on the frequency's and the lips' inputs; the others are added.
+    // An octave on the pitch's input; the others are added.
     inputs_add(
-        &[116.5, 214.0, 0.0625, -0.5],
+        &[233.0, 25.0, 0.0625, -0.5],
         &[
-            (0, 1.0, 233.0),
-            (1, 1.0, 428.0),
+            (0, 1.0, 466.0),
+            (1, 50.0, 75.0),
             (2, 0.0625, 0.125),
             (3, 0.25, -0.25),
         ],
         &|values, input| {
             let (node, controls) = brass::<f64>(values[0], 1_200.0);
-            controls.lip.store(Hz::new(values[1]));
+            controls.lip_offset.store(Cents::new(values[1]));
             controls.damping.store(LipDamping::new(values[2]).unwrap());
             controls
                 .reflection
@@ -245,15 +339,11 @@ fn a_brass_instrument_declares_the_dsps_latency() {
         (6_000.0, Some(None), false),
         (1_200.0, Some(Some(OversamplingFactor::X8)), true),
     ] {
-        let (mut node, _) = brass::<f64>(116.5, top);
-        let (rate, lowest, highest) = (SampleRate::HZ_48000, lowest(55.0), highest(top));
-        let played = match factor {
-            None => dsp::Brass::<f64>::new(lowest, highest, rate),
-            Some(factor) => {
-                node = node.with_oversampling(factor);
-                dsp::Brass::with_oversampling(lowest, highest, rate, factor)
-            }
-        };
+        let (mut node, _) = brass::<f64>(466.0, top);
+        if let Some(factor) = factor {
+            node = node.with_oversampling(factor);
+        }
+        let played = played_brass(top, factor);
         let latency = brass_latency(node);
         assert_eq!(
             latency,
@@ -310,10 +400,9 @@ fn a_brass_instrument_rings_as_the_dsps_for_its_tail_and_latency_and_then_rests(
     // At a factor of 1 and at the factor of 4, whose half-bands delay the ring.
     for top in [1_200.0, 6_000.0] {
         let make = || {
-            let mut played =
-                dsp::Brass::<f64>::new(lowest(55.0), highest(top), SampleRate::HZ_48000);
+            let mut played = played_brass(top, None);
             played.retarget(&dsp::BrassControls {
-                frequency: Hz::new(466.0),
+                frequency: Hz::new(233.0),
                 lip: dsp::BrassControls::lip_for(Hz::new(932.0)),
                 ..dsp::BrassControls::DEFAULT
             });
@@ -323,10 +412,8 @@ fn a_brass_instrument_rings_as_the_dsps_for_its_tail_and_latency_and_then_rests(
         probe.process(&mut vec![0.625; blown]);
         probe.tick(0.0);
         let ring = finite(probe.tail(Idle::FLOOR)) + probe.latency().get().get();
-        let (node, controls) = brass::<f64>(466.0, top);
-        controls
-            .lip
-            .store(dsp::BrassControls::lip_for(Hz::new(932.0)));
+        let (node, controls) = brass::<f64>(932.0, top);
+        controls.harmonic.store(harmonic(4));
         let mut played = make();
         rests_after(Instance::new(node), BRASS, blown, ring, |block| {
             played.process(block);

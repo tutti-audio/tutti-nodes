@@ -41,6 +41,8 @@ tutti-dsp-fir.workspace = true
 tutti-dsp-interpolation.workspace = true
 
 [dev-dependencies]
+# The contract of a range-checked type.
+tutti-test-support.workspace = true
 # The checks every node passes.
 tutti-nodes-contract = { path = "../../../testing/tutti-nodes-contract" }
 # The allocation gate: the test binary installs `AllocDisabler`.

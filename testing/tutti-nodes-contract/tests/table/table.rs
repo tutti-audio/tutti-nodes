@@ -877,7 +877,7 @@ fn resonators() {
 
 fn brass<F: crate::row::Width>(highest: f64) -> Brass<F> {
     let highest = HighestPitch::new(Hz::new(highest)).expect("a pitch");
-    Brass::new(Hz::new(116.5), LowestPitch::DEFAULT, highest).0
+    Brass::new(Hz::new(466.0), LowestPitch::DEFAULT, highest).0
 }
 
 /// A bow that reads the string where it touches it, at 50 Hz, sticking at any speed: an impulse of

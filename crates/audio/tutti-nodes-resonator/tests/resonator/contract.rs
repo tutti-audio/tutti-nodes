@@ -13,12 +13,12 @@ use tutti_nodes_contract::{
 };
 use tutti_nodes_resonator::{
     ApexRatio, BowedString, BowedStringControls, BrassControls, Clarinet, ClarinetControls,
-    DoubleReedControls, Flute, FluteControls, FormantFilter, FormantFilterControls, JetRatio,
-    LipDamping, ModalResonator, ModalResonatorControls, PickComb, PickCombControls, PluckedString,
-    PluckedStringControls, PressureRecovery, RadiationLoss, ReedAperture, ReflectionPole, Voice,
-    Vowel, WaveguideString, WaveguideStringControls,
+    DoubleReedControls, Flute, FluteControls, FormantFilter, FormantFilterControls, Harmonic,
+    JetRatio, LipDamping, ModalResonator, ModalResonatorControls, PickComb, PickCombControls,
+    PluckedString, PluckedStringControls, PressureRecovery, RadiationLoss, ReedAperture,
+    ReflectionPole, Voice, Vowel, WaveguideString, WaveguideStringControls,
 };
-use tutti_units::{Amplitude, Bipolar, Hz, Mix, Normalized, Seconds};
+use tutti_units::{Amplitude, Bipolar, Cents, Hz, Mix, Normalized, Seconds};
 
 const fn shape(controls: usize) -> Shape {
     Shape {
@@ -189,8 +189,9 @@ fn the_brass_instrument_passes_the_checks() {
         || Instance::new(brass::<f32>(466.0, 1_200.0).0),
         || Instance::new(brass::<f64>(466.0, 1_200.0).0),
     );
+    // A bore on 233 Hz, which rings out within the silence.
     rests_within(BORE_SILENT, shape(4), || {
-        Instance::new(brass::<f64>(466.0, 1_200.0).0)
+        Instance::new(brass::<f64>(932.0, 1_200.0).0)
     });
 }
 
@@ -322,17 +323,24 @@ fn every_cell_of_the_flute_wakes_it() {
 
 #[test]
 fn every_cell_of_the_brass_instrument_wakes_it() {
-    wakes_after(BORE_SILENT, shape(4), 0, || {
-        let (node, controls) = brass::<f64>(466.0, 1_200.0);
+    wakes_after(BORE_SILENT, shape(4), 1, || {
+        // A bore on 233 Hz, which rings out within the silence.
+        let (node, controls) = brass::<f64>(932.0, 1_200.0);
         let BrassControls {
-            frequency,
-            lip,
+            pitch,
+            harmonic,
+            lip_offset,
             damping,
             reflection,
         } = controls;
         let writes = vec![
-            frequency_write("frequency", frequency, 349.5),
-            frequency_write("lip", lip, 857.0),
+            frequency_write("pitch", pitch, 587.0),
+            CellWrite::new("harmonic", move || {
+                harmonic.store(Harmonic::new(3).unwrap());
+            }),
+            CellWrite::new("lip offset", move || {
+                lip_offset.store(Cents::new(40.0));
+            }),
             CellWrite::new("damping", move || {
                 damping.store(LipDamping::new(0.1).unwrap());
             }),
@@ -482,7 +490,7 @@ fn a_node_of_this_crate_first_called_late_takes_its_cells_at_once() {
     takes_at_once(shape(4), || {
         let (node, controls) = brass::<f64>(466.0, 1_200.0);
         (Instance::new(node), move || {
-            controls.frequency.store(Hz::new(349.5));
+            controls.pitch.store(Hz::new(349.5));
         })
     });
     takes_at_once(shape(5), || {

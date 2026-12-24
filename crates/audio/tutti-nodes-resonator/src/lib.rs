@@ -14,7 +14,7 @@ mod runner;
 mod waveguide;
 
 pub use bowed::{BowedString, BowedStringControls};
-pub use brass::{Brass, BrassControls};
+pub use brass::{Brass, BrassControls, Harmonic};
 pub use clarinet::{Clarinet, ClarinetControls};
 pub use double_reed::{DoubleReed, DoubleReedControls};
 pub use flute::{Flute, FluteControls};
