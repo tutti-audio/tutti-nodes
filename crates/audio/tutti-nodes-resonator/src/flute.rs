@@ -234,14 +234,12 @@ impl<F: Float> Resonator<F> for Bore<F> {
                         _ => false,
                     };
                     if rung_out || self.flute.is_at_rest() {
-                        self.flute.reset();
-                        self.cleared = true;
+                        self.clear();
                     }
                 }
             }
             if !self.flute.is_finite() {
-                self.flute.reset();
-                self.cleared = true;
+                self.clear();
             }
         })
     }
@@ -257,7 +255,15 @@ impl<F: Float> Resonator<F> for Bore<F> {
     }
 
     fn reset(&mut self) {
+        self.clear();
+    }
+}
+
+impl<F: Float> Bore<F> {
+    /// Silences the flute and starts its breath's noise again: it is then as a new one.
+    fn clear(&mut self) {
         self.flute.reset();
+        self.flute.restart();
         self.cleared = true;
     }
 }
