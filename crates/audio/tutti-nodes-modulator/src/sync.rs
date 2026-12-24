@@ -2,7 +2,7 @@
 
 use arc_lend::Publisher;
 use core::ops::Range;
-use tutti_nodes_control::{GridCell, Published};
+use tutti_nodes_control::{GridCell, Published, transport_grid_position};
 use tutti_param::Param;
 use tutti_timeline::{Playback, Transport};
 use tutti_units::{BeatDuration, Frame, Hz};
@@ -69,12 +69,7 @@ impl Song {
 /// zero and finite has no grid, and no cycle.
 fn cycles_at(transport: &Transport, frame: Frame, length: BeatDuration) -> (f64, Hz) {
     let playing = matches!(transport.playback(), Playback::Playing { .. });
-    let at = if playing {
-        transport.grid_position_at(length, frame)
-    } else {
-        transport.grid_position_of(length, transport.position_at(frame).beat)
-    };
-    let Some(at) = at else {
+    let Some(at) = transport_grid_position(transport, length, frame) else {
         return (0.0, Hz::ZERO);
     };
     let rate = if playing {

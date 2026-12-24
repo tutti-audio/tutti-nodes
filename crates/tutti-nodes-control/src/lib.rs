@@ -12,5 +12,5 @@ pub use control::Control;
 pub use designed_values::DesignedValues;
 pub use grid::{Grid, GridCell, run_range};
 pub use ports::Ports;
-pub use published::Published;
+pub use published::{Published, transport_grid_position};
 pub use setting::Setting;

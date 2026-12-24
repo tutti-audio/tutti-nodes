@@ -27,6 +27,8 @@ tutti-graph-node.workspace = true
 tutti-units.workspace = true
 # `Param`, the cell of a control.
 tutti-param.workspace = true
+# `Transport` and `GridPosition`, which `transport_grid_position` has in its public API.
+tutti-timeline.workspace = true
 # The reader `Published` wraps, which is in its public API.
 arc-lend.workspace = true
 # `ChannelMap`, `Float`, `Block` and the views a grid cell runs over.
@@ -34,6 +36,9 @@ tutti-buffers.workspace = true
 
 [dev-dependencies]
 tutti-graph-node = { workspace = true, features = ["testing"] }
+# The tempo and meter maps the transports of the tests are built from.
+tutti-tempo.workspace = true
+tutti-music.workspace = true
 
 [[test]]
 name = "control"

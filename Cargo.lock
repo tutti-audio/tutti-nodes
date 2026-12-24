@@ -1364,7 +1364,10 @@ dependencies = [
  "tutti-buffers",
  "tutti-dsp-interpolation",
  "tutti-graph-node",
+ "tutti-music",
  "tutti-param",
+ "tutti-tempo",
+ "tutti-timeline",
  "tutti-units",
 ]
 

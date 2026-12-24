@@ -1,5 +1,6 @@
 //! The phase a song position gives a wave.
 
+use tutti_nodes_control::transport_grid_position;
 use tutti_timeline::{Playback, Transport};
 use tutti_units::{BeatDuration, Frame, Hz};
 
@@ -11,14 +12,7 @@ use tutti_units::{BeatDuration, Frame, Hz};
 /// zero and finite has no grid, and no cycle.
 pub(crate) fn cycles_at(transport: &Transport, frame: Frame, length: BeatDuration) -> (f64, Hz) {
     let playing = matches!(transport.playback(), Playback::Playing { .. });
-    // While playing the reading is the frame's, which is whole on the frames lines fall on; a
-    // stopped transport stays on its beat.
-    let at = if playing {
-        transport.grid_position_at(length, frame)
-    } else {
-        transport.grid_position_of(length, transport.position_at(frame).beat)
-    };
-    let Some(at) = at else {
+    let Some(at) = transport_grid_position(transport, length, frame) else {
         return (0.0, Hz::ZERO);
     };
     let rate = if playing {

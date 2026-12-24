@@ -663,7 +663,9 @@ wrap, and a stopped position's while stopped. A channel a spread puts ahead stay
 input and no rate cell. Its length shall be read on the grid, and a write to it shall wake a skipped node (N8). Each free node is
 unchanged.
 
-*Test* (`tutti-nodes-modulator`): `a_synced_tremolo_has_the_songs_phase_and_phase_zero_on_each_grid_lines_frame`;
+*Test* (`tutti-nodes-control`): `a_playing_transports_place_is_the_frames_and_whole_on_a_lines_frame`;
+`a_stopped_transports_place_is_its_beats_at_every_frame`;
+(`tutti-nodes-modulator`): `a_synced_tremolo_has_the_songs_phase_and_phase_zero_on_each_grid_lines_frame`;
 `a_synced_auto_pan_has_the_songs_phase_and_phase_zero_on_each_grid_lines_frame`;
 `a_publication_takes_a_synced_tremolo_to_the_new_position`; `a_synced_square_tremolo_is_the_dsps_at_the_songs_rate_and_place`;
 `a_synced_tremolo_and_auto_pan_pass_the_checks`; `a_synced_tremolo_and_auto_pan_are_skipped_on_silence_and_give_the_same_bits`;

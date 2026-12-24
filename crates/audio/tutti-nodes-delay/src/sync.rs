@@ -2,9 +2,9 @@
 
 use arc_lend::Publisher;
 use core::ops::Range;
-use tutti_nodes_control::{GridCell, Published};
+use tutti_nodes_control::{GridCell, Published, transport_grid_position};
 use tutti_param::Param;
-use tutti_timeline::{Playback, Transport};
+use tutti_timeline::Transport;
 use tutti_units::{BeatDuration, Frame, Hz};
 
 /// What the rate of a sweep is given by.
@@ -66,13 +66,6 @@ impl Song {
 /// rest the fraction past it, so the cycles are whole on a line's frame. A length that is not above
 /// zero and finite has no grid, and no cycle.
 fn cycles_at(transport: &Transport, frame: Frame, length: BeatDuration) -> f64 {
-    // While playing the reading is the frame's, which is whole on the frames lines fall on; a
-    // stopped transport stays on its beat.
-    let at = match transport.playback() {
-        Playback::Playing { .. } => transport.grid_position_at(length, frame),
-        Playback::Stopped { .. } => {
-            transport.grid_position_of(length, transport.position_at(frame).beat)
-        }
-    };
-    at.map_or(0.0, |at| at.index as f64 + at.fraction)
+    transport_grid_position(transport, length, frame)
+        .map_or(0.0, |at| at.index as f64 + at.fraction)
 }
