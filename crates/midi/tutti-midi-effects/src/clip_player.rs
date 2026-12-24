@@ -1,0 +1,239 @@
+//! [`ClipPlayer`].
+
+use core::fmt;
+use core::ops::Range;
+
+use tutti_timeline::{Playback, Transport};
+use tutti_ump::{Group, Ump};
+use tutti_units::Frame;
+
+use crate::chase::{Chase, Moved};
+use crate::clip::ClipTimeline;
+use crate::jumps::Jumping;
+use crate::ledger::{Counts, NoteLedger, Unmoved};
+
+/// Plays a [`ClipTimeline`] under a transport: each event on the frame playback reaches its beat.
+///
+/// A DAW's practice, as no specification says how a clip is played; the messages are those of
+/// MIDI 1.0 and M2-104.
+///
+/// - **An event** goes out on the frame [`Transport::next_frame_at`] gives for its beat, as it
+///   is. A transport that loops plays the loop's events again each lap.
+/// - **A seek, a loop wrap, or a clip in place of another** ends every sounding note with its
+///   Note Off on that frame, lifts the pedals, and chases the controllers: what the clip's events
+///   before the new position tell a receiver is sent, as if the clip had been played to there.
+///   Notes begun before the position are not struck again, and their Note Offs are not sent. A
+///   play from the middle of a clip chases the same way.
+/// - **The chase** is the General MIDI 2 receiver's
+///   ([`chase`](tutti_general_midi::receiver::Receiver::chase)) for one Group: each Channel's
+///   controllers, pressure, bend, mode, pedals and registered parameters, and the device's
+///   effects and routings. The last Program Change of every Group and Channel goes with it, with
+///   the MIDI 1.0 Bank Selects in force for it. A clip of MIDI 1.0 messages is chased in MIDI
+///   1.0. A controller the clip had moved and has not moved by the new position returns to its
+///   initial value in General MIDI 2.
+/// - **Stop** ends every sounding note, and returns the pedals, the bend, the pressure and every
+///   controller the clip moved (MIDI 1.0 Detailed Specification, "Stop Message").
+///
+/// What the output refuses is counted; a refused Note Off is kept and sent again, and so is a
+/// refused return of a controller while the transport is stopped.
+///
+/// [`process`](Self::process) takes a number of steps of the order of the clip's events at the
+/// most: those of the span, and after a seek those before the new position.
+///
+/// ```
+/// use tutti_midi_effects::{ClipPlayer, ClipTimeline};
+/// use tutti_midi_effects::tutti_midi_file::clip::Timeline;
+/// use tutti_midi_effects::tutti_timeline::{Playback, Transport};
+/// use tutti_tempo::TempoMap;
+/// use tutti_ump::{Group, Ump};
+/// use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
+///
+/// let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
+/// let playing = Playback::Playing { since: Frame::ZERO, from: Beat::ZERO, recording: false };
+/// let transport = Transport::new(tempo, Default::default(), SampleRate::HZ_48000, Samples::new(512))
+///     .with_playback(playing)?;
+/// let on = Ump::masked([0x2090_3C64, 0, 0, 0]);
+/// let mut timeline = Timeline::default();
+/// timeline.packets = vec![(Beat::new(0.5), on)];
+/// let clip = ClipTimeline::try_from(&timeline)?;
+/// let mut player = ClipPlayer::new(Group::MIN, 128);
+/// let mut out = Vec::new();
+/// player.process(&clip, &transport, Frame::ZERO..Frame::new(12_001), |at, packet| {
+///     out.push((at.get(), packet));
+///     true
+/// });
+/// assert_eq!(out, [(12_000, on)]);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub struct ClipPlayer {
+    ledger: NoteLedger,
+    jumps: Jumping,
+    chase: Chase,
+    /// What the output was given that is off its initial value.
+    sent: Moved,
+    /// The next event of the clip.
+    cursor: usize,
+    /// Whether the cursor is at the transport's position.
+    playing: bool,
+    /// Whether what was last played is of the MIDI 1.0 Protocol.
+    midi1: bool,
+    refused: u64,
+}
+
+impl fmt::Debug for ClipPlayer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ClipPlayer")
+            .field("cursor", &self.cursor)
+            .field("playing", &self.playing)
+            .field("counts", &self.counts())
+            .finish_non_exhaustive()
+    }
+}
+
+impl ClipPlayer {
+    /// A player that chases the controllers of `group` and keeps at most `notes` notes sounding.
+    /// It plays the events of every Group.
+    #[must_use]
+    pub fn new(group: Group, notes: usize) -> Self {
+        Self {
+            ledger: NoteLedger::new(notes),
+            jumps: Jumping::default(),
+            chase: Chase::new(group),
+            sent: Moved::new(),
+            cursor: 0,
+            playing: false,
+            midi1: false,
+            refused: 0,
+        }
+    }
+
+    /// What was refused or dropped so far: the ledger's counts, with the refused messages of a
+    /// chase among `refused_messages`. A Note Off of a note a seek ended is among
+    /// `unmatched_note_offs`.
+    #[must_use]
+    pub fn counts(&self) -> Counts {
+        let mut counts = self.ledger.counts();
+        counts.refused_messages = counts.refused_messages.saturating_add(self.refused);
+        counts
+    }
+
+    /// Says that the clip is another one from the next [`process`](Self::process) on, which ends
+    /// the notes of the one before and chases the new one.
+    pub fn clip_replaced(&mut self) {
+        self.chase.forget();
+        self.playing = false;
+    }
+
+    /// Whether nothing is to be sent until `transport` changes.
+    #[must_use]
+    pub fn is_idle(&self, transport: &Transport) -> bool {
+        matches!(transport.playback(), Playback::Stopped { .. })
+            && !self.playing
+            && self.ledger.pending_offs() == 0
+            && self.sent.is_clear()
+    }
+
+    /// Gives `emit` what `clip` plays in the frames of `span` under `transport`, in the order of
+    /// their frames; `emit` answers whether it took the packet.
+    pub fn process(
+        &mut self,
+        clip: &ClipTimeline,
+        transport: &Transport,
+        span: Range<Frame>,
+        mut emit: impl FnMut(Frame, Ump) -> bool,
+    ) {
+        let (start, end) = (span.start, span.end);
+        self.ledger.flush(|packet| emit(start, packet));
+        if matches!(transport.playback(), Playback::Stopped { .. }) {
+            self.jumps.clear();
+            self.playing = false;
+            self.ledger.release_all(|packet| emit(start, packet));
+            let refused = self
+                .sent
+                .give_back(self.midi1, None, &mut |packet| emit(start, packet));
+            self.refused = self.refused.saturating_add(refused);
+            return;
+        }
+        self.midi1 = clip.is_midi1();
+        self.jumps.find(transport, span);
+        if !self.playing {
+            // A jump on the first frame is where playback starts from.
+            while self.jumps.next().is_some_and(|at| at <= start.get()) {
+                self.jumps.pop();
+            }
+            self.locate(clip, transport, start, &mut emit);
+        }
+        let mut from = start;
+        loop {
+            let jump = self.jumps.next();
+            let to = jump.map_or(end, |at| Frame::new(at.clamp(from.get(), end.get())));
+            self.play(clip, transport, from..to, &mut emit);
+            if jump.is_none() {
+                break;
+            }
+            self.jumps.pop();
+            self.locate(clip, transport, to, &mut emit);
+            from = to;
+        }
+    }
+
+    /// Goes on from where the transport is at `at`: ends the notes, and tells the output the
+    /// status of the controllers there.
+    fn locate(
+        &mut self,
+        clip: &ClipTimeline,
+        transport: &Transport,
+        at: Frame,
+        emit: &mut dyn FnMut(Frame, Ump) -> bool,
+    ) {
+        self.ledger.release_all(|packet| emit(at, packet));
+        let beat = transport.position_at(at).beat.get();
+        // An event less than a frame behind the position is on this frame.
+        let frame = transport
+            .frames_per_beat_at(at)
+            .map_or(0.0, |fpb| 1.0 / fpb.get());
+        let after = beat - frame * (1.0 - 1e-6);
+        self.cursor = clip.packets().partition_point(|e| e.0.get() <= after);
+        self.chase.read_to(clip.packets(), self.cursor);
+        let mut send = |packet| emit(at, packet);
+        let returned = self
+            .sent
+            .give_back(self.midi1, Some(self.chase.moved()), &mut send);
+        let told = self.chase.tell(self.midi1, &mut self.sent, &mut send);
+        self.refused = self.refused.saturating_add(returned.saturating_add(told));
+        self.playing = true;
+    }
+
+    /// The events whose beats playback reaches in `span`.
+    fn play(
+        &mut self,
+        clip: &ClipTimeline,
+        transport: &Transport,
+        span: Range<Frame>,
+        emit: &mut dyn FnMut(Frame, Ump) -> bool,
+    ) {
+        if span.is_empty() {
+            return;
+        }
+        let position = transport.position_at(span.start).beat;
+        while let Some(&(beat, packet)) = clip.packets().get(self.cursor) {
+            let at = if beat <= position {
+                Some(span.start)
+            } else {
+                transport.next_frame_at(beat, span.start)
+            };
+            let Some(at) = at.filter(|&at| at < span.end) else {
+                break;
+            };
+            self.cursor += 1;
+            let sent = &mut self.sent;
+            self.ledger.receive(packet, &Unmoved, |packet| {
+                let taken = emit(at, packet);
+                if taken {
+                    sent.sent(packet);
+                }
+                taken
+            });
+        }
+    }
+}

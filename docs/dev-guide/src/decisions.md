@@ -615,3 +615,16 @@ is, with no `tutti-midi-nodes-` prefix, since it has no node.
 - **No Clock while stopped.** MIDI 1.0 allows it and does not ask for it, and the node sleeps.
 - **The Clocks are the 24ths of the song from beat 0**, not a grid of the transport, which counts from the meter change in
   force: a MIDI Beat Clock knows no meter.
+
+
+## 2026-12-24: the clip player
+
+- **A clip is a `tutti-midi-file` timeline**, of a Clip File or of a Standard MIDI File. It is published as a
+  `ClipTimeline`, checked and in order, since a timeline's packets are a public `Vec`. `deny.toml` allows BSD-3-Clause for
+  `encoding_rs`, which comes with `tutti-midi-file`; the crate has no features to turn off.
+- **The chase is the General MIDI 2 receiver's**, fed the clip's events before the position. A loop wraps to one position
+  each lap, so it reads nothing after the first; a seek back reads the clip from its start.
+- **The chase tells a fresh receiver, and the one downstream is not**, so the player also follows which controllers it has
+  left off their initial values and returns those the position does not set.
+- **A stop returns every controller the clip moved**, as MIDI 1.0 asks of a sequencer, volume and pan among them; the next
+  play chases them back.

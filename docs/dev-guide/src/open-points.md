@@ -48,6 +48,13 @@ a node; each is a change to the crate named.
 - **The transport of a synced node must count frames at the graph's rate**; a node does not check it.
 - **A synced delay under a tempo map that changes along the song is never skipped while the transport plays**: the time
   moves with no publication, so nothing would wake it.
+- **`ClipPlayer` chases one Group.** The General MIDI 2 receiver is a Group's; the other Groups of a clip get their
+  programs, the lifted pedals and the returns, and no chase.
+- **The chase carries no registered or assignable controller past RPN 0 to 5**, and what a System Exclusive message of
+  the clip set after the new position is not returned.
+- **A seek back reads up to 65 536 events on the audio thread** (`ClipTimeline::CAPACITY`).
+- **`ClockOut`'s grid is the meter's.** `next_grid_frame` counts its lines from the meter change in force, so under a
+  signature with 64ths or finer, whose changes fall between two Clocks, the Clocks leave the 24ths of beat 0.
 
 ## tutti-dsp
 

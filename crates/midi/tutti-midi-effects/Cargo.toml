@@ -3,7 +3,7 @@ name = "tutti-midi-effects"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "MIDI effects over Universal MIDI Packets (transpose, channel map, filter, arpeggiator, note repeat, delay), with no audio graph and no allocation after construction"
+description = "MIDI effects over Universal MIDI Packets (transpose, channel map, filter, arpeggiator, note repeat, delay, clock, clip player), with no audio graph and no allocation after construction"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -20,6 +20,11 @@ tutti-ump = { workspace = true }
 tutti-midi1 = { workspace = true, features = ["receiver"] }
 tutti-midi-set = { workspace = true }
 tutti-units = { workspace = true }
+# The General MIDI 2 receiver whose chase the clip player sends, and the Universal messages it reads.
+# The timelines of the clips the clip player plays.
+tutti-midi-file = { workspace = true }
+tutti-general-midi = { workspace = true, features = ["receiver"] }
+tutti-universal-sysex = { workspace = true }
 # The transport a step clock and a delay read: plain values, with no graph and no clock of its own.
 tutti-timeline = { workspace = true }
 

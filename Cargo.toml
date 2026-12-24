@@ -100,6 +100,7 @@ tutti-midi1 = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "6
 tutti-midi-set = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "6022cbcc093a49b5795f350a804b3dbadcb91cd6", version = "0.1.0" }
 tutti-universal-sysex = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "6022cbcc093a49b5795f350a804b3dbadcb91cd6", version = "0.1.0" }
 tutti-mpe = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "6022cbcc093a49b5795f350a804b3dbadcb91cd6", version = "0.1.0", default-features = false }
+tutti-midi-file = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "6022cbcc093a49b5795f350a804b3dbadcb91cd6", version = "0.1.0" }
 tutti-general-midi = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "6022cbcc093a49b5795f350a804b3dbadcb91cd6", version = "0.1.0" }
 # The MPE Profile's zone layout, which the tests of the voice allocation give it.
 tutti-midi-ci-profiles = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "6022cbcc093a49b5795f350a804b3dbadcb91cd6", version = "0.1.0", default-features = false }

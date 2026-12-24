@@ -370,3 +370,45 @@ and no message is to come, and wake on a publish.
 *Test* (`tutti-midi-nodes-event`): `a_clock_out_reads_the_transport_at_its_output_frame`;
 `a_clock_out_sleeps_while_stopped_and_a_published_play_wakes_it`;
 `a_published_transport_starts_and_stops_the_clocks_in_a_graph`; `a_clock_out_cuts_allocates_and_keeps_its_rate`.
+
+## 2.9 ClipPlayer
+
+`ClipPlayer` is `tutti-midi-effects`' `ClipPlayer` over a published `ClipTimeline`, with a node in `tutti-midi-nodes-event`. It
+has no event input.
+
+<a id="m54"></a>**M54.** A clip's event shall go out on the frame `Transport::next_frame_at` gives for its beat, those of one
+beat in the order the timeline had them, and again on each lap of a loop. A clip shall be made from a `tutti-midi-file`
+timeline of a Clip File or of a Standard MIDI File, and shall refuse a beat that is not finite, and
+more than `ClipTimeline::CAPACITY` events.
+
+*Test* (`tutti-midi-effects`): `events_go_out_on_the_frames_of_their_beats_under_a_tempo_change`;
+`an_event_on_the_loop_start_plays_on_the_frame_of_each_wrap`; `a_clip_is_in_the_order_of_its_beats_and_refuses_what_is_no_beat`;
+`a_clip_file_and_a_standard_midi_file_give_the_same_clip`.
+
+<a id="m55"></a>**M55.** A seek, a loop wrap or another clip shall end every sounding note on its frame, and a stop shall end all
+notes. A Note Off of a note ended so shall not be sent again.
+
+*Test*: `a_seek_ends_every_sounding_note_and_goes_on_from_the_new_position`;
+`a_loop_wrap_ends_the_note_it_cuts_and_plays_the_loop_again`; `a_stop_ends_all_notes_and_returns_the_controllers`;
+`another_clip_ends_the_notes_of_the_one_before_and_is_chased`.
+
+<a id="m56"></a>**M56.** At a new position the player shall send the General MIDI 2 chase of the clip's events before it for its
+Group, and the last Program Change of every Channel, in the clip's protocol. A controller it had moved that has its initial
+value there shall be returned, and a pedal that is down shall be lifted first.
+
+*Test*: `a_seek_chases_the_controllers_of_the_new_position`; `a_play_from_the_middle_chases_and_plays_from_there`;
+`a_loop_wrap_lifts_the_pedal_and_presses_it_again_where_the_loop_starts_with_it`; `a_midi2_clip_is_chased_in_midi2`;
+`the_chase_carries_a_system_exclusive`.
+
+<a id="m57"></a>**M57.** A stop shall return the pedals, the bend, the pressure and every controller the clip moved (MIDI 1.0, Stop
+Message). A refused return shall be sent again while the transport is stopped.
+
+*Test*: `a_stop_ends_all_notes_and_returns_the_controllers`; `a_return_refused_on_a_stop_is_sent_again`.
+
+<a id="m58"></a>**M58.** The node shall declare a fixed number of events for each largest block, count what is past it and send
+a refused Note Off later. It shall read the transport at its output frame, swap a published clip whole, report idle only
+while the transport is stopped and nothing is to be returned, and wake on a publish.
+
+*Test* (`tutti-midi-nodes-event`): `a_clip_player_counts_what_is_past_its_rate_and_sends_the_note_offs_later`;
+`a_clip_player_reads_the_transport_at_its_output_frame`; `a_published_clip_is_swapped_in_a_graph_and_a_stop_ends_its_notes`;
+`a_clip_player_sleeps_while_stopped_and_a_published_play_wakes_it`; `a_clip_player_cuts_allocates_and_keeps_its_rate`.

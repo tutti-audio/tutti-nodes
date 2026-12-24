@@ -3,6 +3,7 @@
 
 mod arpeggiator;
 mod channel_map;
+mod clip_player;
 mod clock;
 mod clock_out;
 mod events;
@@ -24,8 +25,13 @@ pub const NOTES: usize = 128;
 /// capacity.
 pub const KEY_CAPACITY: usize = 32;
 
+/// The events a [`ClipPlayer`] declares for each largest block unless it is made with another
+/// number.
+pub const CLIP_EVENTS: u32 = 1024;
+
 pub use arpeggiator::{Arpeggiator, ArpeggiatorControls};
 pub use channel_map::{ChannelMap, ChannelMapControls};
+pub use clip_player::{ClipPlayer, ClipPlayerControls};
 pub use clock::{IntervalControl, StepControl};
 pub use clock_out::{ClockOut, ClockOutReadings};
 pub use filter::{MidiFilter, MidiFilterControls};
@@ -39,12 +45,13 @@ pub use velocity::{VelocityCurve, VelocityCurveControls};
 
 /// The cell a setting that is no number is published through.
 pub use arc_lend::Publisher;
+/// The playback state the synced nodes read, which the app publishes.
+pub use tutti_midi_effects::tutti_midi_file;
 /// The settings of the nodes, from the effects they adapt.
 pub use tutti_midi_effects::{
-    ArpSettings, Exponent, Kind, MAX_OCTAVES, MAX_REPEATS, MIN_STEP, Pass, Pattern, Routes, Set,
-    VelocityLaw,
+    ArpSettings, ClipTimeline, ClipTimelineError, Exponent, Kind, MAX_OCTAVES, MAX_REPEATS,
+    MIN_STEP, Pass, Pattern, Routes, Set, VelocityLaw,
 };
-/// The playback state the synced nodes read, which the app publishes.
 pub use tutti_timeline;
 /// How [`ToMidi1`] writes the smallest and the largest values.
 pub use tutti_ump::translation::Translation;

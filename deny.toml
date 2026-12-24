@@ -20,6 +20,8 @@ allow = [
     "BSD-1-Clause",
 ]
 confidence-threshold = 0.9
+# The tables of encoding_rs, which comes with tutti-midi-file, are the WHATWG Encoding Standard's, under BSD-3-Clause.
+exceptions = [{ allow = ["BSD-3-Clause"], crate = "encoding_rs" }]
 
 [bans]
 multiple-versions = "warn"

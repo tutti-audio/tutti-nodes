@@ -17,6 +17,7 @@
 //!   steps of a [`StepClock`], free or on the grid of a [`Transport`](tutti_timeline::Transport).
 //! - [`MidiDelay`]: each note again at an interval, weaker each time.
 //! - [`ClockOut`]: MIDI Beat Clock, Start, Stop, Continue and Song Position Pointer of a transport.
+//! - [`ClipPlayer`]: the events of a [`ClipTimeline`], placed in beats, played under a transport.
 
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
@@ -25,6 +26,9 @@ extern crate alloc;
 
 mod arpeggiator;
 mod channel_map;
+mod chase;
+mod clip;
+mod clip_player;
 mod clock_out;
 mod delay;
 mod effect;
@@ -41,6 +45,8 @@ mod velocity;
 
 pub use arpeggiator::{ArpSettings, Arpeggiator, MAX_OCTAVES, Pattern};
 pub use channel_map::{ChannelMap, Routes};
+pub use clip::{ClipTimeline, ClipTimelineError};
+pub use clip_player::ClipPlayer;
 pub use clock_out::{ClockCounts, ClockOut};
 pub use delay::{DelaySettings, DelayTiming, MAX_REPEATS, MidiDelay};
 pub use effect::NoteEffect;
@@ -51,6 +57,7 @@ pub use schedule::{Scheduler, SchedulerFull};
 pub use step::{MIN_STEP, Step, StepClock, StepTiming};
 pub use transpose::{Transpose, Transposition};
 /// The set of Groups, channels or kinds a [`Pass`] names.
+pub use tutti_midi_file;
 pub use tutti_midi_set::Set;
 /// The playback state a synced effect reads.
 pub use tutti_timeline;
@@ -67,4 +74,6 @@ const _: () = {
     shared_between_threads::<NoteRepeat>();
     shared_between_threads::<MidiDelay>();
     shared_between_threads::<ClockOut>();
+    shared_between_threads::<ClipTimeline>();
+    shared_between_threads::<ClipPlayer>();
 };
