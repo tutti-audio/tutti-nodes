@@ -41,7 +41,11 @@ a node; each is a change to the crate named.
   programs, the lifted pedals and the returns, and no chase.
 - **The chase carries no registered or assignable controller past RPN 0 to 5**, and what a System Exclusive message of
   the clip set after the new position is not returned.
-- **A seek back reads up to 65 536 events on the audio thread** (`ClipTimeline::CAPACITY`).
+- **A long chase is late.** A call reads `ClipPlayer::CHASE_STEPS` (1024) steps of a clip for a chase, so a seek past
+  more events that are not a note's than that sends its chase, and the notes from the new position, some calls after the
+  jump: 64 calls for a clip of 65 536 Control Changes, more for System Exclusive messages. Sending it on the jump's
+  frame takes copies of the chase made with the clip and restored without allocating, which the General MIDI 2 receiver
+  of `tutti-general-midi` cannot do: its `Clone` allocates, and it has no `clone_from` that keeps its room.
 - **`ClockOut`'s grid is the meter's.** `next_grid_frame` counts its lines from the meter change in force, so under a
   signature with 64ths or finer, whose changes fall between two Clocks, the Clocks leave the 24ths of beat 0.
 

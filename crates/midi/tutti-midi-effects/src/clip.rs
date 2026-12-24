@@ -5,6 +5,8 @@ use core::error::Error;
 use core::fmt;
 
 use tutti_midi_file::{clip, smf};
+use tutti_midi1::channel_voice;
+use tutti_ump::midi2::ChannelVoice;
 use tutti_ump::{Message, Ump};
 use tutti_units::Beat;
 
@@ -37,19 +39,27 @@ use tutti_units::Beat;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ClipTimeline {
     packets: Box<[(Beat, Ump)]>,
+    /// The places in `packets` of those a chase reads, all but the notes' own: a seek finds
+    /// where to read to by a search of these.
+    chased: Box<[u32]>,
     /// Whether its Channel Voice messages are of the MIDI 1.0 Protocol, none of 2.0.
     midi1: bool,
 }
 
 impl ClipTimeline {
     /// The most packets of one clip. A seek reads the packets before the new position on the
-    /// audio thread, so this bounds it.
+    /// audio thread, [`ClipPlayer::CHASE_STEPS`](crate::ClipPlayer::CHASE_STEPS) steps of it a
+    /// call, so this bounds the calls a seek takes.
     pub const CAPACITY: usize = 1 << 16;
 
     /// The packets, in the order they are played.
     #[must_use]
     pub fn packets(&self) -> &[(Beat, Ump)] {
         &self.packets
+    }
+
+    pub(crate) fn chased(&self) -> &[u32] {
+        &self.chased
     }
 
     pub(crate) fn is_midi1(&self) -> bool {
@@ -74,7 +84,34 @@ impl ClipTimeline {
         };
         let midi1 = packets.iter().any(|e| protocol(&e.1) == Some(true))
             && !packets.iter().any(|e| protocol(&e.1) == Some(false));
-        Ok(Self { packets, midi1 })
+        let chased = (0..)
+            .zip(&packets)
+            .filter(|(_, e)| !is_of_a_note(&e.1))
+            .map(|(place, _)| place)
+            .collect();
+        Ok(Self {
+            packets,
+            chased,
+            midi1,
+        })
+    }
+}
+
+/// Whether `packet` is a message that tells a receiver nothing of its status: a Note On, a Note
+/// Off or a MIDI 1.0 Polyphonic Key Pressure.
+fn is_of_a_note(packet: &Ump) -> bool {
+    match packet.decode() {
+        Ok(Message::Midi1ChannelVoice(_, voice)) => matches!(
+            voice,
+            channel_voice::Message::NoteOn { .. }
+                | channel_voice::Message::NoteOff { .. }
+                | channel_voice::Message::PolyphonicKeyPressure { .. }
+        ),
+        Ok(Message::Midi2ChannelVoice(_, voice)) => matches!(
+            voice,
+            ChannelVoice::NoteOn { .. } | ChannelVoice::NoteOff { .. }
+        ),
+        _ => false,
     }
 }
 

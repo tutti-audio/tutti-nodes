@@ -7,7 +7,7 @@ use tutti_timeline::{Playback, Transport};
 use tutti_ump::{Group, Ump};
 use tutti_units::Frame;
 
-use crate::chase::{Chase, Moved};
+use crate::chase::{Chase, Keep, Moved};
 use crate::clip::ClipTimeline;
 use crate::jumps::Jumping;
 use crate::ledger::{Counts, NoteLedger, Unmoved};
@@ -31,14 +31,23 @@ use crate::ledger::{Counts, NoteLedger, Unmoved};
 ///   the MIDI 1.0 Bank Selects in force for it. A clip of MIDI 1.0 messages is chased in MIDI
 ///   1.0. A controller the clip had moved and has not moved by the new position returns to its
 ///   initial value in General MIDI 2.
+/// - **A long chase** takes more than one call: each reads
+///   [`CHASE_STEPS`](ClipPlayer::CHASE_STEPS) steps of the clip's events at the most, and goes
+///   on where the last one ended. An event of a note takes no step, a packet that completes a
+///   System Exclusive message 64, any other one. The notes end and the pedals lift on
+///   the frame of the jump. The returns and the chase go out on the first frame of the call that
+///   reads the last event, followed on that frame by what the clip has from the new position to
+///   there, late. A jump before then starts over at its own position, and reads again only when
+///   that is before what is read. A play forward from the clip's start needs no chase, and a
+///   loop reads to its start once.
 /// - **Stop** ends every sounding note, and returns the pedals, the bend, the pressure and every
 ///   controller the clip moved (MIDI 1.0 Detailed Specification, "Stop Message").
 ///
 /// What the output refuses is counted; a refused Note Off is kept and sent again, and so is a
 /// refused return of a controller while the transport is stopped.
 ///
-/// [`process`](Self::process) takes a number of steps of the order of the clip's events at the
-/// most: those of the span, and after a seek those before the new position.
+/// [`process`](Self::process) takes a number of steps of the order of the clip's events in the
+/// span, and of [`CHASE_STEPS`](Self::CHASE_STEPS) at the most for a chase.
 ///
 /// ```
 /// use tutti_midi_effects::{ClipPlayer, ClipTimeline};
@@ -75,6 +84,10 @@ pub struct ClipPlayer {
     cursor: usize,
     /// Whether the cursor is at the transport's position.
     playing: bool,
+    /// Whether the chase of the position is not yet read and sent.
+    chasing: bool,
+    /// The steps a chase may still take in this call.
+    steps: usize,
     /// Whether what was last played is of the MIDI 1.0 Protocol.
     midi1: bool,
     refused: u64,
@@ -91,6 +104,10 @@ impl fmt::Debug for ClipPlayer {
 }
 
 impl ClipPlayer {
+    /// The most steps one [`process`](Self::process) reads for a chase: one for each event of
+    /// the clip that is not a note's, 64 for one that completes a System Exclusive message.
+    pub const CHASE_STEPS: usize = 1024;
+
     /// A player that chases the controllers of `group` and keeps at most `notes` notes sounding.
     /// It plays the events of every Group.
     #[must_use]
@@ -102,6 +119,8 @@ impl ClipPlayer {
             sent: Moved::new(),
             cursor: 0,
             playing: false,
+            chasing: false,
+            steps: 0,
             midi1: false,
             refused: 0,
         }
@@ -157,6 +176,7 @@ impl ClipPlayer {
         mut emit: impl FnMut(Frame, Ump) -> bool,
     ) {
         let (start, end) = (span.start, span.end);
+        self.steps = Self::CHASE_STEPS;
         self.ledger.flush(|packet| emit(start, packet));
         if matches!(transport.playback(), Playback::Stopped { .. }) {
             self.jumps.clear();
@@ -164,7 +184,7 @@ impl ClipPlayer {
             self.ledger.release_all(|packet| emit(start, packet));
             let refused = self
                 .sent
-                .give_back(self.midi1, None, &mut |packet| emit(start, packet));
+                .give_back(self.midi1, Keep::Nothing, &mut |packet| emit(start, packet));
             self.refused = self.refused.saturating_add(refused);
             return;
         }
@@ -176,12 +196,17 @@ impl ClipPlayer {
                 self.jumps.pop();
             }
             self.locate(clip, transport, start, &mut emit);
+        } else if self.chasing && self.jumps.next() != Some(start.get()) {
+            self.catch_up(clip, start, &mut emit);
         }
         let mut from = start;
         loop {
             let jump = self.jumps.next();
             let to = jump.map_or(end, |at| Frame::new(at.clamp(from.get(), end.get())));
-            self.play(clip, transport, from..to, &mut emit);
+            // What a chase has not reached is played once it has.
+            if !self.chasing {
+                self.play(clip, transport, from..to, &mut emit);
+            }
             if jump.is_none() {
                 break;
             }
@@ -208,14 +233,36 @@ impl ClipPlayer {
             .map_or(0.0, |fpb| 1.0 / fpb.get());
         let after = beat - frame * (1.0 - 1e-6);
         self.cursor = clip.packets().partition_point(|e| e.0.get() <= after);
-        self.chase.read_to(clip.packets(), self.cursor);
+        self.playing = true;
+        self.chasing = true;
+        self.catch_up(clip, at, emit);
+        if self.chasing {
+            // A pedal down would keep the notes just ended sounding.
+            let lifted = self
+                .sent
+                .give_back(self.midi1, Keep::Continuous, &mut |packet| emit(at, packet));
+            self.refused = self.refused.saturating_add(lifted);
+        }
+    }
+
+    /// Reads on towards the cursor, and once there sends what tells the output the status at it,
+    /// on frame `at`.
+    fn catch_up(
+        &mut self,
+        clip: &ClipTimeline,
+        at: Frame,
+        emit: &mut dyn FnMut(Frame, Ump) -> bool,
+    ) {
+        if !self.chase.read_to(clip, self.cursor, &mut self.steps) {
+            return;
+        }
         let mut send = |packet| emit(at, packet);
-        let returned = self
-            .sent
-            .give_back(self.midi1, Some(self.chase.moved()), &mut send);
+        let returned =
+            self.sent
+                .give_back(self.midi1, Keep::MovedIn(self.chase.moved()), &mut send);
         let told = self.chase.tell(self.midi1, &mut self.sent, &mut send);
         self.refused = self.refused.saturating_add(returned.saturating_add(told));
-        self.playing = true;
+        self.chasing = false;
     }
 
     /// The events whose beats playback reaches in `span`.

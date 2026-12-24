@@ -12,12 +12,19 @@ use tutti_midi1::{MidiChannel, U7, U14, channel_voice};
 use tutti_ump::midi2::{BendValue, ChannelVoice, ControlValue};
 use tutti_ump::translation::Translation;
 use tutti_ump::{Address, Group, Message, Ump, byte_stream};
-use tutti_units::{Beat, Semitones};
+use tutti_units::Semitones;
 use tutti_universal_sysex::tuning::{Capacity, Count};
 use tutti_universal_sysex::{DeviceId, universal};
 
+use crate::clip::ClipTimeline;
+
 const GROUPS: usize = 16;
 const CHANNELS: usize = 16;
+
+/// The steps of a chase that a packet takes which completes a System Exclusive message; any
+/// other takes one. Such a message can reset or retune every Channel of the receiver, tens of
+/// times the work of a Control Change.
+const MESSAGE_STEPS: usize = 64;
 
 /// The controllers whose values are followed, each with its value in a receiver that was told
 /// nothing: the pedals and switches first, then the continuous ones (General MIDI 2 section 3).
@@ -60,6 +67,16 @@ const RESET_BY_121: u32 =
 
 /// The MIDI 1.0 Pitch Bend of no bend.
 const CENTER_BEND: U14 = U14::new(0x2000).unwrap();
+
+/// The controllers that [`Moved::give_back`] leaves where they are.
+#[derive(Clone, Copy)]
+pub(crate) enum Keep<'a> {
+    Nothing,
+    /// Those moved here too, which the caller sets itself.
+    MovedIn(&'a Moved),
+    /// All but the pedals and switches.
+    Continuous,
+}
 
 /// The controllers a receiver has off their initial values, for each Group and Channel.
 pub(crate) struct Moved {
@@ -118,18 +135,21 @@ impl Moved {
         }
     }
 
-    /// Sends what returns the moved controllers to their initial values, but those `keeps` has
-    /// moved too, which the caller sets itself; a pedal or a switch is lifted whatever it says.
-    /// Each one `emit` takes is moved no longer. Returns how many it refused.
+    /// Sends what returns the moved controllers to their initial values, but those `keep`
+    /// names; a pedal or a switch is lifted whatever it says. Each one `emit` takes is moved no longer. Returns how many it refused.
     pub(crate) fn give_back(
         &mut self,
         midi1: bool,
-        keeps: Option<&Moved>,
+        keep: Keep<'_>,
         emit: &mut dyn FnMut(Ump) -> bool,
     ) -> u64 {
         let mut refused = 0;
         for (position, bits) in self.bits.iter_mut().enumerate() {
-            let kept = keeps.map_or(0, |keeps| keeps.bits[position]);
+            let kept = match keep {
+                Keep::Nothing => 0,
+                Keep::MovedIn(other) => other.bits[position],
+                Keep::Continuous => u32::MAX,
+            };
             let back = *bits & !(kept & !SWITCHES);
             if back == 0 {
                 continue;
@@ -263,7 +283,7 @@ pub(crate) struct Chase {
     selected: Box<[Selected]>,
     /// The controllers that are off their initial values at the position.
     moved: Moved,
-    /// The events read so far.
+    /// How many of the clip's [`chased`](ClipTimeline::chased) events are read.
     read: usize,
 }
 
@@ -298,31 +318,30 @@ impl Chase {
         &self.moved
     }
 
-    /// Reads to the event `to` of `events`: on from the last position, or from the start for one
-    /// before it. A loop wraps to one position every lap, and reads nothing.
-    pub(crate) fn read_to(&mut self, events: &[(Beat, Ump)], to: usize) {
-        if to < self.read {
+    /// Reads on towards the event `to` of `clip` while `steps` lasts, which it takes from: on from the last position, or from the start for one before it. Returns
+    /// whether all before `to` are read. A loop wraps to one position every lap, and once there
+    /// reads nothing.
+    pub(crate) fn read_to(&mut self, clip: &ClipTimeline, to: usize, steps: &mut usize) -> bool {
+        let chased = clip.chased();
+        let end = chased.partition_point(|&place| (place as usize) < to);
+        if end < self.read {
             self.forget();
         }
-        for &(_, packet) in &events[self.read..to] {
-            self.read_one(packet);
+        while self.read < end && *steps > 0 {
+            let taken = self.read_one(clip.packets()[chased[self.read] as usize].1);
+            *steps = steps.saturating_sub(taken);
+            self.read += 1;
         }
-        self.read = to;
+        self.read == end
     }
 
-    fn read_one(&mut self, packet: Ump) {
+    /// Returns the steps `packet` took.
+    fn read_one(&mut self, packet: Ump) -> usize {
         self.moved.sent(packet);
         match packet.decode() {
             Ok(Message::Midi1ChannelVoice(address, voice)) => {
                 self.select(address, packet, voice);
-                let of_a_note = matches!(
-                    voice,
-                    channel_voice::Message::NoteOn { .. }
-                        | channel_voice::Message::NoteOff { .. }
-                        | channel_voice::Message::PolyphonicKeyPressure { .. }
-                );
                 if address.group == self.group
-                    && !of_a_note
                     && let Some(voice) = self.receiver.translate(address.channel, voice)
                 {
                     self.receiver.receive(address.channel, voice, 0, |_| None);
@@ -335,20 +354,18 @@ impl Chase {
                         ..Selected::default()
                     };
                 }
-                let of_a_note = matches!(
-                    voice,
-                    ChannelVoice::NoteOn { .. } | ChannelVoice::NoteOff { .. }
-                );
-                if address.group == self.group && !of_a_note {
+                if address.group == self.group {
                     self.receiver.receive(address.channel, voice, 0, |_| None);
                 }
             }
             _ => {
                 if let Some(universal::Received::Message(heard)) = self.reader.push(packet) {
                     self.receiver.receive_universal(heard);
+                    return MESSAGE_STEPS;
                 }
             }
         }
+        1
     }
 
     /// Keeps a MIDI 1.0 Bank Select or Program Change.

@@ -469,3 +469,180 @@ fn a_clip_file_and_a_standard_midi_file_give_the_same_clip() {
     assert_eq!(from_clip, clip(&[(0.5, on(60)), (1.0, off(60))]));
     assert_eq!(from_smf, from_clip);
 }
+
+/// The most steps a call reads for a chase.
+const STEPS: usize = ClipPlayer::CHASE_STEPS;
+
+/// The damper down, then two and a half calls' worth of volumes, one each thousandth of a beat
+/// from beat 0, so the `i`th is at beat `i / 1000` with value `i % 100`; an expression at beat 3;
+/// more notes than a call reads events at beat 3.5; and on beat 5 a note, with a modulation a
+/// thousandth of a beat on.
+fn dense() -> ClipTimeline {
+    let mut packets = vec![(0.0, control(64, 127))];
+    packets.extend((0..STEPS * 5 / 2).map(|i| (i as f64 / 1_000.0, control(7, (i % 100) as u8))));
+    packets.push((3.0, control(11, 20)));
+    for _ in 0..STEPS {
+        packets.extend([(3.5, on(62)), (3.5, off(62))]);
+    }
+    packets.extend([(5.0, on(67)), (5.001, control(1, 33)), (5.5, off(67))]);
+    clip(&packets)
+}
+
+/// What `out` has on the frames of `frames`.
+fn within(out: &Out, frames: std::ops::Range<u64>) -> Out {
+    out.iter()
+        .copied()
+        .filter(|sent| frames.contains(&sent.0))
+        .collect()
+}
+
+/// `from` with a seek to `to` on frame `at`.
+fn sought(from: &Transport, since: u64, at: u64, to: f64) -> Transport {
+    let mut machine = Machine::new(from.clone());
+    let seek = Command::Seek {
+        to: Beat::new(to),
+        at: Frame::new(at).into(),
+    };
+    machine.command(seek, Frame::new(since)).unwrap();
+    machine.advance(Frame::new(at)).unwrap().clone()
+}
+
+#[test]
+fn a_long_chase_is_read_over_calls_and_sent_with_what_it_had_to_wait_for() {
+    // Beat 1.28: the seek is on the first frame of a block.
+    let at = 120 * BLOCK;
+    let clip = dense();
+    let mut player = player();
+    let out = play(&mut player, &clip, &seek(at, 5.0), at + 20_000);
+    // The notes are no part of it: 2 562 events are read, in three calls.
+    let done = at + 2 * BLOCK;
+    assert_eq!(within(&out, at..done), [(at, control(64, 0))]);
+    let told = at_frame(&out, done);
+    let state = receiver(&within(&out, done..done + 1));
+    assert_eq!(state.get(&64), Some(&127));
+    assert_eq!(
+        state.get(&7),
+        Some(&59),
+        "the last of the volumes, {told:?}"
+    );
+    assert_eq!(state.get(&11), Some(&20));
+    // The note of the new position and the modulation after it, late.
+    assert_eq!(told[told.len() - 2..], [on(67), control(1, 33)]);
+    assert_eq!(ons(&within(&out, at..at + 20_000)), [(done, 67)]);
+    // Its Note Off is on its own frame.
+    assert_eq!(offs(&within(&out, at..at + 20_000)), [(at + 12_000, 67)]);
+}
+
+#[test]
+fn a_seek_back_reads_from_the_start_and_a_seek_on_reads_the_rest() {
+    let clip = dense();
+    let mut player = player();
+    let first = 120 * BLOCK;
+    let [_, (_, ahead)] = seek(first, 5.0);
+    play(&mut player, &clip, &seek(first, 5.0), first + 4 * BLOCK);
+    // Back to beat 2: 2 001 events from the start, in two calls.
+    let back_at = first + 4 * BLOCK;
+    let back = sought(&ahead, first, back_at, 2.0);
+    let out = play_from(
+        &mut player,
+        &clip,
+        &[(back_at, back.clone())],
+        back_at,
+        back_at + 4 * BLOCK,
+        BLOCK,
+    );
+    let done = back_at + BLOCK;
+    assert!(
+        within(&out, back_at..done)
+            .iter()
+            .all(|s| s.1 != control(7, 99))
+    );
+    let told = at_frame(&out, done);
+    assert_eq!(receiver(&within(&out, done..done + 1)).get(&11), Some(&127));
+    // The status at beat 2, then the volumes of the frames waited for.
+    let volumes: Vec<Ump> = std::iter::once(99)
+        .chain(0..=10)
+        .map(|value| control(7, value))
+        .collect();
+    let told: Vec<Ump> = told
+        .into_iter()
+        .filter(|&p| (0..100).any(|value| p == control(7, value)))
+        .collect();
+    assert_eq!(told, volumes);
+    // On to beat 5 again: 561 more, in the call of the seek.
+    let on_at = back_at + 4 * BLOCK;
+    let onward = sought(&back, back_at, on_at, 5.0);
+    let out = play_from(
+        &mut player,
+        &clip,
+        &[(on_at, onward)],
+        on_at,
+        on_at + BLOCK,
+        BLOCK,
+    );
+    let state = receiver(&out);
+    assert_eq!(state.get(&7), Some(&59), "{out:?}");
+    assert_eq!(state.get(&11), Some(&20));
+    assert_eq!(ons(&out), [(on_at, 67)]);
+}
+
+#[test]
+fn the_loop_wraps_of_one_call_share_what_it_reads() {
+    let mut packets: Vec<(f64, Ump)> = (0..STEPS * 5 / 2)
+        .map(|i| (i as f64 / 4_000.0, control(7, (i % 100) as u8)))
+        .collect();
+    packets.extend([(1.01, on(60)), (1.02, off(60))]);
+    let clip = clip(&packets);
+    // A lap of 750 frames, so blocks of 2 048 wrap two or three times each.
+    let transport = looped(
+        playing(stopped(tempo(120.0), MeterMap::default()), 0, 1.0),
+        1.0,
+        1.03125,
+    );
+    let out = play_from(&mut player(), &clip, &[(0, transport)], 0, 8_192, 2_048);
+    // Read in the calls at 0, 2 048 and 4 096, whatever the wraps between.
+    assert_eq!(out[0], (4_096, control(7, 59)), "{out:?}");
+    // The note of the lap under way, late, then each lap on its frames.
+    assert_eq!(ons(&out)[..2], [(4_096, 60), (4_740, 60)]);
+    no_stuck_note(&within(&out, 0..7_500));
+}
+
+#[test]
+fn a_stop_during_a_chase_ends_it() {
+    let at = 120 * BLOCK;
+    let clip = dense();
+    let mut player = player();
+    play(&mut player, &clip, &seek(at, 5.0), at + BLOCK);
+    let halted = stopped(tempo(120.0), MeterMap::default());
+    let out = play_from(
+        &mut player,
+        &clip,
+        &[(at + BLOCK, halted.clone())],
+        at + BLOCK,
+        at + 8 * BLOCK,
+        BLOCK,
+    );
+    // The volume the clip had moved returns, and nothing of the chase follows.
+    assert_eq!(out, [(at + BLOCK, control(7, 100))]);
+    assert!(player.is_idle(&halted));
+}
+
+#[test]
+fn a_system_exclusive_takes_the_steps_of_64_events() {
+    // General MIDI 2 System On, to all devices: one packet, 16 of which are a call's steps.
+    let system_on: Vec<Ump> = sysex7::Packets::from_payload(
+        Group::MIN,
+        sysex7::Payload::try_from([0x7E, 0x7F, 0x09, 0x03].as_slice()).unwrap(),
+    )
+    .collect();
+    let mut packets: Vec<(f64, Ump)> = (0..STEPS / 64 * 5 / 2)
+        .map(|i| (i as f64 / 1_000.0, system_on[0]))
+        .collect();
+    packets.push((3.0, control(7, 20)));
+    let clip = clip(&packets);
+    let at = 120 * BLOCK;
+    let out = play(&mut player(), &clip, &seek(at, 5.0), at + 4 * BLOCK);
+    let done = at + 2 * BLOCK;
+    assert_eq!(within(&out, at..done), []);
+    assert_eq!(receiver(&within(&out, done..done + 1)).get(&7), Some(&20));
+}
