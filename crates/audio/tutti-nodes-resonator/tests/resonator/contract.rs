@@ -20,7 +20,8 @@ use tutti_nodes_resonator::{
 };
 use tutti_nodes_resonator::{
     BridgeCoupling, FeltExponent, FeltHysteresis, FeltStiffness, HammerMass, HighestPitch,
-    LowestPitch, PianoNote, PianoNoteControls, StrikePosition, StringCount, StringImpedance,
+    Inharmonicity, LowestPitch, PianoNote, PianoNoteControls, StrikePosition, StringCount,
+    StringImpedance,
 };
 use tutti_units::{Amplitude, Bipolar, Cents, Hz, Mix, Normalized, Seconds};
 
@@ -233,7 +234,8 @@ fn the_piano_note_passes_the_checks() {
 
 #[test]
 fn every_cell_of_the_piano_note_wakes_it() {
-    wakes(shape(14), 0, || {
+    // The inharmonicity has no control input.
+    wakes(shape(14), 1, || {
         let (node, controls) = piano::<f64>();
         let PianoNoteControls {
             pitch,
@@ -248,6 +250,7 @@ fn every_cell_of_the_piano_note_wakes_it() {
             exponent,
             hysteresis,
             relaxation,
+            inharmonicity,
         } = controls;
         let writes = vec![
             frequency_write("pitch", pitch, 330.0),
@@ -276,6 +279,9 @@ fn every_cell_of_the_piano_note_wakes_it() {
                 hysteresis.store(FeltHysteresis::new(0.4).unwrap());
             }),
             CellWrite::new("relaxation", move || relaxation.store(Seconds::new(3e-4))),
+            CellWrite::new("inharmonicity", move || {
+                inharmonicity.store(Inharmonicity::new(0.02).unwrap());
+            }),
         ];
         (Instance::new(node), writes)
     });

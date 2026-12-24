@@ -4,7 +4,7 @@ use crate::support::{blocks, cents, driven, partial, ring};
 use crate::tail::{assert_idle_from_storage, rate};
 use tutti_dsp_waveguide as dsp;
 use tutti_dsp_waveguide::{Felt, HammerControls, StrikeSpeed};
-use tutti_nodes_contract::{Instance, Source, assert_same_bits};
+use tutti_nodes_contract::{Instance, Source, Step, assert_same_bits};
 use tutti_nodes_idle::Idle;
 use tutti_nodes_resonator::{
     BridgeCoupling, FeltExponent, FeltHysteresis, FeltStiffness, HammerMass, HighestPitch,
@@ -187,8 +187,8 @@ fn each_control_input_of_a_piano_notes_strings_adds_to_its_cell() {
 #[test]
 fn a_piano_note_sounds_its_pitch_and_its_stiffness() {
     let (pitch, b) = (220.0, 1e-3);
-    let (node, _controls) = piano(pitch, StringCount::One);
-    let node = node.with_inharmonicity(Inharmonicity::new(b).unwrap());
+    let (node, controls) = piano(pitch, StringCount::One);
+    controls.inharmonicity.store(Inharmonicity::new(b).unwrap());
     let out = ring(
         Instance::new(node),
         CONTROLS,
@@ -241,4 +241,65 @@ fn a_piano_note_reports_idle_from_what_its_strings_store() {
         |(string, _)| string.tail(Idle::FLOOR),
         1.5,
     );
+}
+
+/// A note of one string at 220 Hz that rings for `decay` seconds, `b` in its stiffness cell, and
+/// its cells.
+fn stiff(b: f64, decay: f64) -> (Instance<f64>, PianoNoteControls) {
+    let (node, controls) = piano(220.0, StringCount::One);
+    controls.inharmonicity.store(Inharmonicity::new(b).unwrap());
+    controls.decay.store(Seconds::new(decay));
+    controls.high_decay.store(Seconds::new(decay));
+    (Instance::new(node), controls)
+}
+
+/// `instance` with `b` written to its stiffness cell before frame `at`.
+fn written(
+    instance: Instance<f64>,
+    controls: &PianoNoteControls,
+    at: u64,
+    b: f64,
+) -> Instance<f64> {
+    let cell = controls.inharmonicity.clone();
+    let b = Inharmonicity::new(b).unwrap();
+    instance.with_tweak_at(at, move || cell.store(b))
+}
+
+/// `frames` frames with a strike at frame 0 and one at frame `second`, in blocks of 64.
+fn twice(frames: usize, second: u64) -> Vec<Step> {
+    let mut script = blocks(frames, Source::Impulse(second));
+    script[0] = script[0].with_signal(0, Source::Impulse(0));
+    script
+}
+
+#[test]
+fn a_stiffness_written_while_a_note_rings_leaves_it_as_it_is() {
+    // Struck again at frame 8 192, still ringing: the note keeps its stiffness through that too.
+    let script = twice(24_000, 8_192);
+    let (plain, _controls) = stiff(1e-4, 1.0);
+    let want = ring(plain, CONTROLS, &script);
+    let (node, controls) = stiff(1e-4, 1.0);
+    let got = ring(written(node, &controls, 4_096, 1e-2), CONTROLS, &script);
+    assert_same_bits(&got, &want, "written while ringing");
+}
+
+#[test]
+fn a_stiffness_written_is_in_force_at_the_next_note_from_rest() {
+    // The first note is at rest long before the second, struck off the grid.
+    let second = 96_007;
+    let script = twice(96_007 + 16_384, second);
+    let (node, controls) = stiff(1e-4, 0.3);
+    let got = ring(written(node, &controls, 4_096, 4e-3), CONTROLS, &script);
+    let second = second as usize;
+    assert!(got[second - 4_096..second].iter().all(|&y| y == 0.0));
+    let new: f64 = 4e-3;
+    for n in [1.0, 4.0] {
+        // A stiff string's `n`th partial, with its fundamental at the pitch: 3 % over the old
+        // stiffness's at the fourth.
+        let want = n * 220.0 * ((1.0 + new * n * n) / (1.0 + new)).sqrt();
+        let (at, amplitude) = partial(&got[second + 256..], want);
+        assert!(amplitude > 1e-3, "partial {n}: {amplitude}");
+        let off = cents(at, want);
+        assert!(off.abs() <= 8.0, "partial {n}: {at} Hz, {off} cents off");
+    }
 }

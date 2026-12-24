@@ -59,6 +59,10 @@ pub struct PianoNoteControls {
     /// The time the felt takes to relax, clamped to 0 up to 10 ms. A control input adds seconds
     /// to it.
     pub relaxation: Param<Seconds>,
+    /// The inharmonicity `B` of the strings, which spreads their partials. A value written takes
+    /// effect at the next strike that finds the note at rest (the node's "Stiffness"). It has no
+    /// control input.
+    pub inharmonicity: Param<Inharmonicity>,
 }
 
 /// One note of a piano, over tutti-dsp-waveguide's `StruckString`: one to three stiff strings on a
@@ -73,7 +77,17 @@ pub struct PianoNoteControls {
 ///    hammer's mass, stiffness, exponent, hysteresis and relaxation (seconds), mono;
 /// 3. audio output 0: the force on the bridge, mono.
 ///
-/// The string's controls are read on the [`GRID`](crate::GRID) and take effect at once.
+/// The string's controls are read on the [`GRID`](crate::GRID) and take effect at once, but for
+/// its inharmonicity.
+///
+/// # Stiffness
+///
+/// A string that sounds cannot take another inharmonicity without a click: its dispersion
+/// all-passes and the length of its rails would change in one frame. So the node reads
+/// [`PianoNoteControls::inharmonicity`] at a strike, and takes the value only when the note is
+/// then at rest, with no sound stored and no hammer on its way. A note that rings keeps the one
+/// it has, through any number of strikes; the value written is in force from the next strike
+/// that finds it at rest, as the node leaves it once it has reported idle.
 ///
 /// # Strikes
 ///
@@ -90,9 +104,7 @@ pub struct PianoNoteControls {
 /// A strike near the nut needs a loop with frames on both sides, so the dsp takes the smallest
 /// factor of 1, 2, 4 or 8 that gives the highest pitch 48 frames a period (its table is in the
 /// dsp's `StruckString`); [`with_oversampling`](Self::with_oversampling) sets the factor whatever
-/// the range. The stiffness is chosen when the node is built, with
-/// [`with_inharmonicity`](Self::with_inharmonicity): a change of it while the note rings is not
-/// click-free.
+/// the range.
 ///
 /// # Latency, tail and idle
 ///
@@ -129,7 +141,6 @@ pub struct PianoNote<F> {
     lowest: LowestPitch,
     highest: HighestPitch,
     strings: StringCount,
-    inharmonicity: Inharmonicity,
     /// `None`: the factor the range asks for.
     oversampling: Option<Option<OversamplingFactor>>,
     cells: PianoNoteControls,
@@ -161,24 +172,17 @@ impl<F: Float> PianoNote<F> {
             exponent: Param::new(hammer.felt.exponent),
             hysteresis: Param::new(hammer.felt.hysteresis),
             relaxation: Param::new(hammer.felt.relaxation.get()),
+            inharmonicity: Param::new(string.inharmonicity),
         };
         let node = Self {
             lowest,
             highest,
             strings,
-            inharmonicity: string.inharmonicity,
             oversampling: None,
             cells: controls.clone(),
             float: PhantomData,
         };
         (node, controls)
-    }
-
-    /// The note with strings of `inharmonicity` in place of a middle C's.
-    #[must_use]
-    pub const fn with_inharmonicity(mut self, inharmonicity: Inharmonicity) -> Self {
-        self.inharmonicity = inharmonicity;
-        self
     }
 
     /// The note with its loop at `factor` times the graph's rate whatever its range asks for
@@ -290,6 +294,7 @@ impl<F: Float> Node<F> for PianoNote<F> {
         };
         let out = ports.audio_output(ChannelMap::MONO);
         let values = strings.values(None::<(&AudioInputs<'_, '_, F>, usize)>);
+        let inharmonicity = cells.inharmonicity.load();
         let mut note = Note {
             string: match self.oversampling {
                 None => dsp::StruckString::new(self.lowest, self.highest, self.strings, rate),
@@ -304,11 +309,14 @@ impl<F: Float> Node<F> for PianoNote<F> {
             strings,
             hammer_cells: hammer.cells(),
             hammer,
-            inharmonicity: self.inharmonicity,
+            stiffness_cell: cells.inharmonicity.clone(),
+            inharmonicity,
+            last_read: inharmonicity,
+            values,
             designed: DesignedValues::new(values),
             high: false,
         };
-        note.string.retarget(&controls(values, self.inharmonicity));
+        note.string.retarget(&controls(values, inharmonicity));
         ports.set_latency(note.string.latency());
         Ok(ports.finish(Runner::new(note, signal, out, cx.config())))
     }
@@ -458,7 +466,13 @@ struct Note<F: Float> {
     hammer: Hammer,
     /// The hammer's cells as of the last point of the grid.
     hammer_cells: [f64; 5],
+    stiffness_cell: Param<Inharmonicity>,
+    /// The inharmonicity the strings have: the cell's as of the last strike from rest.
     inharmonicity: Inharmonicity,
+    /// The cell's value as last read, at a point of the grid or at a strike.
+    last_read: Inharmonicity,
+    /// The values of the strings' controls the strings have.
+    values: [f64; 9],
     designed: DesignedValues<9>,
     /// Whether the last frame of the strike input that was a number was above 0.
     high: bool,
@@ -471,8 +485,11 @@ impl<F: Float> Resonator<F> for Note<F> {
 
     fn aim(&mut self, at: Option<(&AudioInputs<'_, '_, F>, usize)>) {
         self.hammer_cells = self.hammer.cells();
+        // Taken at a strike; read here too, so a write wakes the node once.
+        self.last_read = self.stiffness_cell.load();
         let values = self.strings.values(at);
         if self.designed.update(values) {
+            self.values = values;
             self.string.retarget(&controls(values, self.inharmonicity));
         }
     }
@@ -492,6 +509,9 @@ impl<F: Float> Resonator<F> for Note<F> {
     ) -> Result<(), BlockMismatch> {
         let added = self.hammer.modulations(inputs, range);
         let (string, cells, high) = (&mut self.string, self.hammer_cells, &mut self.high);
+        let (cell, inharmonicity) = (&self.stiffness_cell, &mut self.inharmonicity);
+        let last_read = &mut self.last_read;
+        let values = self.values;
         in_place(block, |signal| {
             for (i, sample) in signal.iter_mut().enumerate() {
                 let speed: f64 = (*sample).into();
@@ -499,6 +519,15 @@ impl<F: Float> Resonator<F> for Note<F> {
                     if speed > 0.0 && !*high {
                         // A speed above 0 and at most the largest is in range.
                         if let Some(speed) = StrikeSpeed::new(speed.min(StrikeSpeed::MAX.get())) {
+                            // At rest the strings take another stiffness with no click.
+                            if string.is_at_rest() {
+                                let wanted = cell.load();
+                                *last_read = wanted;
+                                if wanted != *inharmonicity {
+                                    *inharmonicity = wanted;
+                                    string.retarget(&controls(values, wanted));
+                                }
+                            }
                             string.strike(&hammer(cells, &added, i), speed);
                         }
                     }
@@ -531,5 +560,9 @@ impl<F: Float> Resonator<F> for Note<F> {
     fn reset(&mut self) {
         self.string.reset();
         self.high = false;
+    }
+
+    fn wakes(&self) -> bool {
+        self.stiffness_cell.load() != self.last_read
     }
 }

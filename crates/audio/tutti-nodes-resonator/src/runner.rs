@@ -70,6 +70,11 @@ pub(crate) trait Resonator<F: Float>: Send + 'static {
 
     /// Returns the state to silence.
     fn reset(&mut self);
+
+    /// Whether a cell the resonator reads beside its controls has changed since it was read.
+    fn wakes(&self) -> bool {
+        false
+    }
 }
 
 /// The processor of a node that is one signal input, its control inputs and one signal output.
@@ -104,6 +109,10 @@ impl<R> Runner<R> {
 }
 
 impl<F: Float, R: Resonator<F>> Processor<F> for Runner<R> {
+    fn wakes(&mut self) -> bool {
+        self.resonator.wakes()
+    }
+
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let (first, frames) = (io.output_frame(), io.block_frames());
         // A node first called past frame 0 takes its cells before the frames it was not there for
