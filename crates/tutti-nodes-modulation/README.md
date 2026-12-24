@@ -1,6 +1,8 @@
 # tutti-nodes-modulation
 
-Modulation sources for the tutti graph: an LFO, free-running or tempo-synced, an envelope follower, a gated envelope and an automation. Each gives a control signal, a mono audio output to be wired into a control input, scaled by a gain node where its depth is set.
+Modulation sources for the tutti graph: nodes that make control signals. A node that changes a signal by modulating it (a tremolo, a ring modulator) is in `tutti-nodes-modulator`.
+
+The sources are an LFO, free-running or tempo-synced, an envelope follower, a gated envelope and an automation. Each gives a mono audio output to be wired into a control input, scaled by a gain node where its depth is set.
 
 `Lfo<F>` plays a wave of `tutti-dsp-oscillator`'s `LfoWave` (sine, triangle, square, saws, sample-and-hold, smooth random) in `-1..=1` at a rate in hertz. The wave is chosen when it is built and the rate is a cell (`LfoControls`) with a control input. `Lfo::synced` locks the wave to the song position of a published transport (`tutti_timeline::Transport`) instead: a cycle of a length in beats (`SyncedLfoControls`) starts on each line of the transport's grid, a loop wrap or a seek takes the phase with it, and a stopped transport holds it. A synced node has no control input. `EnvelopeFollower<F>` follows the peak level of its input, the loudest channel, with an attack and a release time (`EnvelopeFollowerControls`), over the peak detector of `tutti-dsp-dynamics`.
 

@@ -1,6 +1,8 @@
 # tutti-nodes-modulator
 
-Modulator nodes for the tutti graph: a tremolo, an auto-pan, a ring modulator and a frequency shifter, over `tutti-dsp-modulator`.
+Modulation effects for the tutti graph: nodes that change a signal by modulating it, over `tutti-dsp-modulator`. A node that makes a control signal (an LFO, an envelope) is in `tutti-nodes-modulation`.
+
+The effects are a tremolo, an auto-pan, a ring modulator and a frequency shifter.
 
 `Tremolo<F>` scales every channel by a gain that an LFO swings between 1 and `1 - depth`; `AutoPan<F>` places a stereo pair between left and right by an LFO under the equal-power law; `RingModulator<F>` multiplies the signal by a sine carrier; `FrequencyShifter<F>` moves every frequency of the signal by a shift in hertz, by single-sideband modulation. The tremolo and the auto-pan take their LFO wave when they are built, and every node but the auto-pan (which is stereo) takes its width, a `ChannelMap`.
 
