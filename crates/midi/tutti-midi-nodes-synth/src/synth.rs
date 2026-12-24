@@ -83,6 +83,10 @@ impl Settings {
 /// the envelope times the square of the velocity, and a note moved to another key without a new
 /// attack keeps the level of the velocity it was struck with. The damper catching a release
 /// leaves it releasing.
+///
+/// The voice responds to none of the Sound Controllers, CC 71 to 78 (General MIDI 2 sections
+/// 3.3.11 to 3.3.18): each is recommended and not required, and one that is not implemented has
+/// no mapping to meet (section 1). It has no vibrato.
 #[derive(Clone, Debug)]
 pub struct SynthVoice {
     controls: SynthControls,

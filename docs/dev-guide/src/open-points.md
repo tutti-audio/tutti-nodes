@@ -18,6 +18,12 @@ a node; each is a change to the crate named.
 
 - **`SynthVoice`'s release is not caught by the damper**, since the dsp envelope has no way back from release to sustain
   but a new attack.
+- **`SynthVoice` has no vibrato, so Modulation Depth (CC 1) and the Modulation Depth Range (RPN 5) are not heard.**
+  General MIDI 2 requires both (sections 3.3.2 and 3.4.4): an LFO, triangle or sine, linear in cents. The allocator keeps
+  the values. The LFO and filter ranges of Controller Destination Setting (section 4.6) are not applied either.
+- **`SynthVoice` responds to no Sound Controller (CC 71 to 78).** General MIDI 2 recommends them and requires none
+  (sections 3.3.11 to 3.3.18); 71 to 75 would move its resonance, release, attack, cutoff and decay, and 76 to 78 wait
+  on a vibrato.
 - **Master Balance moves nothing.** No specification gives its curve.
 - **A reply to a Universal System Exclusive message is dropped**, since the instrument has no event output.
 
