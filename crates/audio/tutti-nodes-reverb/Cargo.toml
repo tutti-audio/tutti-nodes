@@ -3,7 +3,7 @@ name = "tutti-nodes-reverb"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Reverb nodes for the tutti graph: Freeverb, a feedback delay network, a plate, a spring, early reflections and a decorrelator over tutti-dsp-reverb, with a pre-delay, a width and a wet level, each control a cell and a control input"
+description = "Reverb nodes for the tutti graph: Freeverb, a feedback delay network, a shimmer, a plate, a spring, early reflections and a decorrelator over tutti-dsp-reverb, with a pre-delay, a width and a wet level, each control a cell and a control input"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -19,8 +19,14 @@ std-only = true
 workspace = true
 
 [features]
-# `ConvolutionReverb`, over the convolver of `tutti-nodes-convolution` and its FFT.
-fft = ["dep:tutti-nodes-convolution"]
+# `ConvolutionReverb`, over the convolver of `tutti-nodes-convolution` and its FFT, and `Shimmer`,
+# over the pitch shifter of `tutti-dsp-stft` in the feedback of `tutti-dsp-reverb`'s network.
+fft = [
+    "dep:tutti-nodes-convolution",
+    "dep:tutti-dsp-stft",
+    "tutti-dsp-reverb/fft",
+    "tutti-dsp-stft/fft",
+]
 
 [dependencies]
 # `ResponseSlot` and its runner: the convolver of the convolution reverb and the swap of its response.
@@ -39,6 +45,8 @@ tutti-param.workspace = true
 tutti-buffers.workspace = true
 # The reverbs, the early reflections and the decorrelator.
 tutti-dsp-reverb.workspace = true
+# `PitchShift`, `WindowLength` and `HopSize`: the interval and the window of the shimmer's shifter.
+tutti-dsp-stft = { workspace = true, optional = true }
 # `Delay`: the pre-delay.
 tutti-dsp-delay-line.workspace = true
 # `Ramp`: the width and the wet level.

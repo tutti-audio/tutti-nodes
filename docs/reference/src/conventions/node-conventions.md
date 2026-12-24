@@ -1433,6 +1433,17 @@ themselves after such a block.
 `the_decorrelator_passes_the_checks_at_f64_stereo`;
 `the_reflections_pass_the_checks_at_f64_stereo`; `the_plate_passes_the_checks_at_f64_stereo`.
 
+<a id="n99"></a>**N99.** A shimmer node shall be the dsp's `Shimmer`, with the network's controls, a pre-delay, a width and a wet level as N64
+composes them, and the amount of the feedback that goes through the shifter as a control of the dsp's range, 0 to 1. The interval and the
+shifter's window are construction values, because the dsp's gain bound and loop delay follow from them. It declares the dsp's latency, and
+its sound has rung out by the dsp's `tail`. It shall never report idle: the dsp cannot move a shimmer on over frames it was not given and
+states no rest of the whole loop, so a skipped call could not give the bits of a call on silence (N8).
+
+*Test* (`tutti-nodes-reverb`): `the_node_plays_the_dsps_shimmer_bit_for_bit`; `an_octave_up_puts_energy_at_twice_the_frequency`;
+`the_latency_is_the_dsps`; `the_sound_has_rung_out_at_the_dsps_tail`; `a_shimmer_never_reports_idle_however_long_the_silence`;
+`an_amount_input_adds_to_the_cell`; `a_freeze_of_a_shimmer_is_taken_at_the_next_grid_point_and_holds_the_sound`;
+`the_ports_are_the_signal_then_the_eleven_control_inputs_then_the_output`.
+
 ## 1.18 Inlets
 
 An *inlet* is a node with no input that plays what a producer outside the graph writes into a ring: the producer holds the

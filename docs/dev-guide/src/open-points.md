@@ -64,11 +64,9 @@ a node; each is a change to the crate named.
 - **`FdnReverb::new` takes a table of at most 16 line lengths in `FdnLayout::tuned`, and the layout is for a rate.** The
   node takes a count of lines and builds the layout in `prepare`, so a layout of its own lengths (`FdnLayout::new`) is not
   offered, and neither is a Hadamard matrix.
-- **There is no shimmer.** `tutti-dsp-reverb` has no shimmer type: `FdnReverb::process_with` and `set_loop_delay` give a caller the
-  feedback and the loop's delay, and a shimmer is the loop around them, a `PitchShifter` of `tutti-dsp-stft` (which needs
-  `fft`) fed the feedback in chunks of 32 frames, its latency counted into the loop delay. That is an algorithm (the
-  chunking, the gains that keep the loop under 1 and the clearing of the shifter), and a node crate holds none, so it
-  belongs in the dsp first.
+- **A shimmer cannot be skipped.** `Shimmer` has no `advance` and states no exact rest of its lines, delayed feedback and
+  shifter together, so the shimmer node never reports idle. Both, with the shifted part's phases moved on as `FdnReverb::advance`
+  moves the lines', would let the node rest by the dsp's `tail`.
 - **The plate's tail is loose for a short decay.** A short plate states about 1.8x its measured ring-out at -120 dB and 2.4x at -60 dB,
   the least a bound that multiplies the factors reaches; closer needs a signed response at design time.
 - **A multiband with a band key filter is not proven.** `Multiband::tail` follows each band's compressor, and no bound is proven

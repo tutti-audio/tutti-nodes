@@ -17,6 +17,8 @@ mod early;
 mod fdn;
 mod freeverb;
 mod plate;
+#[cfg(feature = "fft")]
+mod shimmer;
 mod skip_write;
 mod spring;
 mod support;

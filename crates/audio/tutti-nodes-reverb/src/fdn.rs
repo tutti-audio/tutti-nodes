@@ -9,7 +9,7 @@ use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareError, Processor, 
 use tutti_nodes_control::{Control, DesignedValues, Ports, Setting};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
-use tutti_units::{Db, Hz, Mix, Samples, Seconds, StereoWidth, Tail};
+use tutti_units::{Db, Hz, Mix, SampleRate, Samples, Seconds, StereoWidth, Tail};
 
 /// The most lines a network of the node has: the dsp's table of line lengths holds sixteen.
 pub const MAX_FDN_LINES: usize = 16;
@@ -19,6 +19,113 @@ const RATE_MIN: Hz = Hz::new(0.05);
 
 /// The fastest rate of the modulation, 5 Hz.
 const RATE_MAX: Hz = Hz::new(5.0);
+
+/// `lines` kept from 1 to the most a network of a node has.
+pub(crate) fn line_count(lines: usize) -> usize {
+    lines.clamp(1, MAX_FDN_LINES.min(MAX_LINES))
+}
+
+/// The stereo layout of `lines` lines tuned for `rate`, whose decays stop at `max_decay`.
+pub(crate) fn layout(rate: SampleRate, lines: usize, max_decay: MaxDecay) -> FdnLayout {
+    FdnLayout::tuned(rate, lines)
+        .with_width(ChannelCount::STEREO)
+        .with_max_decay(max_decay)
+}
+
+/// The cells of a network's own controls; clones share the cells.
+#[derive(Clone, Debug)]
+pub(crate) struct NetworkCells {
+    /// The low, mid and high decay.
+    pub(crate) decays: [Param<Seconds>; 3],
+    pub(crate) size: Param<Mix>,
+    pub(crate) diffusion: Param<Mix>,
+    pub(crate) depth: Param<Mix>,
+    pub(crate) rate: Param<Hz>,
+    pub(crate) frozen: Param<bool>,
+}
+
+impl NetworkCells {
+    /// The dsp's default controls, thawed; a decay the dsp states as endless is `max_decay`.
+    pub(crate) fn new(max_decay: MaxDecay) -> Self {
+        let start = Aim::DEFAULT;
+        let seconds = |decay: Option<Seconds>| Param::new(decay.unwrap_or(max_decay.get()));
+        Self {
+            decays: [seconds(start.low), seconds(start.mid), seconds(start.high)],
+            size: Param::new(start.size),
+            diffusion: Param::new(start.diffusion),
+            depth: Param::new(start.depth),
+            rate: Param::new(start.rate),
+            frozen: Param::new(false),
+        }
+    }
+}
+
+/// The controls of a network in a node being prepared.
+pub(crate) struct Network {
+    decays: [Control<Seconds>; 3],
+    size: Control<Mix>,
+    diffusion: Control<Mix>,
+    depth: Control<Mix>,
+    rate: Control<Hz>,
+    pub(crate) frozen: Setting<bool>,
+}
+
+impl Network {
+    /// Adds the control inputs of the three decays, the size, the diffusion, the depth and the
+    /// rate to `ports`, in that order.
+    pub(crate) fn declare(ports: &mut Ports, cells: &NetworkCells, max_decay: MaxDecay) -> Self {
+        let decay_range = MaxDecay::MIN..=max_decay.get();
+        let decays = cells
+            .decays
+            .clone()
+            .map(|cell| Control::declare(ports, cell, Offset::Linear, decay_range.clone()));
+        let mut unit = |cell: &Param<Mix>| {
+            Control::declare(ports, cell.clone(), Offset::Linear, Mix::DRY..=Mix::WET)
+        };
+        let (size, diffusion, depth) = (
+            unit(&cells.size),
+            unit(&cells.diffusion),
+            unit(&cells.depth),
+        );
+        let rate = Control::declare(
+            ports,
+            cells.rate.clone(),
+            Offset::Octaves,
+            RATE_MIN..=RATE_MAX,
+        );
+        Self {
+            decays,
+            size,
+            diffusion,
+            depth,
+            rate,
+            frozen: ports.setting(cells.frozen.clone()),
+        }
+    }
+
+    /// The controls where `reading` says, in the order of [`aim`], and the step of the freeze.
+    pub(crate) fn values<F: Float>(&self, reading: Reading<'_, '_, '_, F>) -> [f64; 8] {
+        [
+            read(&self.decays[0], reading),
+            read(&self.decays[1], reading),
+            read(&self.decays[2], reading),
+            read(&self.size, reading),
+            read(&self.diffusion, reading),
+            read(&self.depth, reading),
+            read(&self.rate, reading),
+            self.frozen.step(),
+        ]
+    }
+
+    /// Whether every control input of the network is silent in this block.
+    pub(crate) fn is_silent<F: Float>(&self, inputs: &AudioInputs<'_, '_, F>) -> bool {
+        self.decays.iter().all(|d| d.is_silent(inputs))
+            && self.size.is_silent(inputs)
+            && self.diffusion.is_silent(inputs)
+            && self.depth.is_silent(inputs)
+            && self.rate.is_silent(inputs)
+    }
+}
 
 /// The cells an app writes to move an [`Fdn`]; clones share the cells.
 ///
@@ -137,12 +244,7 @@ pub struct Fdn<F> {
     lines: usize,
     max_decay: MaxDecay,
     cells: Cells,
-    decays: [Param<Seconds>; 3],
-    size: Param<Mix>,
-    diffusion: Param<Mix>,
-    depth: Param<Mix>,
-    rate: Param<Hz>,
-    frozen: Param<bool>,
+    network: NetworkCells,
     float: PhantomData<fn() -> F>,
 }
 
@@ -152,35 +254,26 @@ impl<F: Float> Fdn<F> {
     #[must_use]
     pub fn new(map: ChannelMap, lines: usize, max_decay: MaxDecay) -> (Self, FdnControls) {
         let cells = Cells::new(true);
-        let start = Aim::DEFAULT;
-        let seconds = |decay: Option<Seconds>| Param::new(decay.unwrap_or(max_decay.get()));
+        let network = NetworkCells::new(max_decay);
+        let [low, mid, high] = network.decays.clone();
         let controls = FdnControls {
-            low: seconds(start.low),
-            mid: seconds(start.mid),
-            high: seconds(start.high),
-            size: Param::new(start.size),
-            diffusion: Param::new(start.diffusion),
-            depth: Param::new(start.depth),
-            rate: Param::new(start.rate),
-            frozen: Param::new(false),
+            low,
+            mid,
+            high,
+            size: network.size.clone(),
+            diffusion: network.diffusion.clone(),
+            depth: network.depth.clone(),
+            rate: network.rate.clone(),
+            frozen: network.frozen.clone(),
             pre_delay: cells.pre_delay.clone(),
             width: cells.width.clone(),
             wet: cells.wet.clone(),
         };
         let node = Self {
             map,
-            lines: lines.clamp(1, MAX_FDN_LINES.min(MAX_LINES)),
+            lines: line_count(lines),
             max_decay,
-            decays: [
-                controls.low.clone(),
-                controls.mid.clone(),
-                controls.high.clone(),
-            ],
-            size: controls.size.clone(),
-            diffusion: controls.diffusion.clone(),
-            depth: controls.depth.clone(),
-            rate: controls.rate.clone(),
-            frozen: controls.frozen.clone(),
+            network,
             cells,
             float: PhantomData,
         };
@@ -189,9 +282,9 @@ impl<F: Float> Fdn<F> {
 }
 
 /// The dsp controls for the low, mid and high decay in seconds, the size, the diffusion, the depth
-/// and the rate, in that order. The dsp puts a band that is longer than the one below it at that
-/// band's time.
-fn aim(values: [f64; 7]) -> Aim {
+/// and the rate, in that order (the last value, the freeze, is not among the dsp's controls). The
+/// dsp puts a band that is longer than the one below it at that band's time.
+pub(crate) fn aim(values: [f64; 8]) -> Aim {
     Aim {
         low: Some(Seconds::new(values[0])),
         mid: Some(Seconds::new(values[1])),
@@ -210,26 +303,7 @@ impl<F: Float> Node<F> for Fdn<F> {
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
-        let decay_range = MaxDecay::MIN..=self.max_decay.get();
-        let decays = self
-            .decays
-            .clone()
-            .map(|cell| Control::declare(&mut ports, cell, Offset::Linear, decay_range.clone()));
-        let mut unit = |cell: &Param<Mix>| {
-            Control::declare(
-                &mut ports,
-                cell.clone(),
-                Offset::Linear,
-                Mix::DRY..=Mix::WET,
-            )
-        };
-        let (size, diffusion, depth) = (unit(&self.size), unit(&self.diffusion), unit(&self.depth));
-        let rate = Control::declare(
-            &mut ports,
-            self.rate.clone(),
-            Offset::Octaves,
-            RATE_MIN..=RATE_MAX,
-        );
+        let network = Network::declare(&mut ports, &self.network, self.max_decay);
         let stage = Stage::declare(
             &mut ports,
             &self.cells,
@@ -237,33 +311,16 @@ impl<F: Float> Node<F> for Fdn<F> {
             ChannelMap::STEREO,
             config,
         );
-        let layout = FdnLayout::tuned(config.sample_rate(), self.lines)
-            .with_width(ChannelCount::STEREO)
-            .with_max_decay(self.max_decay);
+        let layout = layout(config.sample_rate(), self.lines, self.max_decay);
         let mut reverb = Dsp::new(&layout, config.sample_rate()).map_err(PrepareError::failed)?;
-        let frozen = ports.setting(self.frozen.clone());
-        let designed = [
-            decays[0].value(),
-            decays[1].value(),
-            decays[2].value(),
-            size.value(),
-            diffusion.value(),
-            depth.value(),
-            rate.value(),
-            frozen.step(),
-        ];
-        reverb.retarget_clamped(&aim(core::array::from_fn(|n| designed[n])));
-        reverb.set_frozen(frozen.value());
+        let designed = network.values::<F>(None);
+        reverb.retarget_clamped(&aim(designed));
+        reverb.set_frozen(network.frozen.value());
         reverb.jump_to_target();
         let engine = FdnEngine {
             reverb,
             designed: DesignedValues::new(designed),
-            decays,
-            size,
-            diffusion,
-            depth,
-            rate,
-            frozen,
+            network,
         };
         Ok(ports.finish(Reverb::new(engine, stage, signal)))
     }
@@ -272,30 +329,15 @@ impl<F: Float> Node<F> for Fdn<F> {
 struct FdnEngine<F: Float> {
     reverb: Dsp<F>,
     designed: DesignedValues<8>,
-    decays: [Control<Seconds>; 3],
-    size: Control<Mix>,
-    diffusion: Control<Mix>,
-    depth: Control<Mix>,
-    rate: Control<Hz>,
-    frozen: Setting<bool>,
+    network: Network,
 }
 
 impl<F: Float> Engine<F> for FdnEngine<F> {
     fn aim(&mut self, reading: Reading<'_, '_, '_, F>) {
-        let values = [
-            read(&self.decays[0], reading),
-            read(&self.decays[1], reading),
-            read(&self.decays[2], reading),
-            read(&self.size, reading),
-            read(&self.diffusion, reading),
-            read(&self.depth, reading),
-            read(&self.rate, reading),
-            self.frozen.step(),
-        ];
+        let values = self.network.values(reading);
         if self.designed.update(values) {
-            self.reverb
-                .retarget_clamped(&aim(core::array::from_fn(|n| values[n])));
-            self.reverb.set_frozen(self.frozen.value());
+            self.reverb.retarget_clamped(&aim(values));
+            self.reverb.set_frozen(self.network.frozen.value());
         }
     }
 
@@ -304,11 +346,7 @@ impl<F: Float> Engine<F> for FdnEngine<F> {
     }
 
     fn is_silent(&self, inputs: &AudioInputs<'_, '_, F>) -> bool {
-        self.decays.iter().all(|d| d.is_silent(inputs))
-            && self.size.is_silent(inputs)
-            && self.diffusion.is_silent(inputs)
-            && self.depth.is_silent(inputs)
-            && self.rate.is_silent(inputs)
+        self.network.is_silent(inputs)
     }
 
     fn run(&mut self, block: &mut Block<'_, F>) -> Result<(), BlockMismatch> {

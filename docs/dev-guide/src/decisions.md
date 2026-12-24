@@ -569,3 +569,10 @@ is, with no `tutti-midi-nodes-` prefix, since it has no node.
 - **`MelodicPatch` plays nothing on a Rhythm Channel**, whose keys are percussion sounds the voice does not have.
 - **The reading of system messages is the allocator crate's.** `InputReader` and `FrameClock` serve the CV nodes and the
   instrument.
+
+## 2026-12-24: the shimmer node
+
+- **The shimmer shares the network's controls and the reverbs' stage.** It is the dsp's `Shimmer` behind the same pre-delay,
+  width and wet level as the other reverbs, and `Fdn` and `Shimmer` declare the network's controls through one type.
+- **It never reports idle.** The dsp bounds its ring-out, but a skipped shimmer could not be moved on, so honouring a report
+  would change its bits.
