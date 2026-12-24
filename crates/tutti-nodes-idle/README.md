@@ -40,4 +40,4 @@ assert!(cleared && idle.take_resumed());
 
 A node that reported is also called when a cell it reads was written (`Processor::wakes`). It moves its runner on by the frames `start_block` answers, on the values it had, and only then reads its cells, so it does what a node called all along does; it takes its cells at once only in a first call past frame 0 (`is_first_call`). The report stands through that call unless the node says `end_report()`, for a value the silence may now act on: `rest_runner` then asks `at_rest` again, with no clear, and reports once it answers `true`. `set_ramping(true)` before a rest keeps that call from clearing and reporting while a clear would cut a ramp short; the silent frames still count.
 
-The crate is `no_std` and depends on `tutti-units` only.
+The crate is `no_std` and depends on `tutti-units` only. It builds for `thumbv7em-none-eabihf`, a target with no 64-bit atomics and no std.

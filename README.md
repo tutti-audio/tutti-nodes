@@ -79,7 +79,7 @@ A control of a node is a `tutti_param::Param<U>` cell that the node owns and an 
 
 Every dependency is declared once, in the root `[workspace.dependencies]`. `tutti-units`, `tutti-buffers`, `tutti-graph-node` (and `tutti-graph`, a dev-dependency of the feedback tests), `tutti-rt-metrics`, the `tutti-dsp` crates, the `tutti-midi-spec` crates (`tutti-ump`, and the receivers of the voice allocation) and `flush-denormals` are git dependencies pinned by full revision until they are on crates.io, and crates.io refuses a crate with a git dependency, so these crates are published after them (release-plz publishes in dependency order). Every repository of the build takes the same revision of each upstream, the one tutti-graph and tutti-dsp build against, or the types of the node interface do not unify.
 
-`tutti-nodes-idle` and `tutti-voice-allocation` are `no_std` and build for `x86_64-unknown-none`. `tutti-nodes-control` and the node crates need `std`, because the node interface does (`PrepareError::Failed` boxes a `std::error::Error`). Every crate builds for `wasm32-unknown-unknown`. CI checks both targets.
+`tutti-nodes-idle`, `tutti-voice-allocation` and `tutti-midi-effects` are `no_std` and build for `x86_64-unknown-none` and for `thumbv7em-none-eabihf`, a target with no 64-bit atomics. `tutti-nodes-control` and the node crates need `std`, because the node interface does (`PrepareError::Failed` boxes a `std::error::Error`). Every crate builds for `wasm32-unknown-unknown`. CI checks the three targets.
 
 ## Minimum Rust version
 

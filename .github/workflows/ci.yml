@@ -78,6 +78,11 @@ jobs:
           for crate in $(cargo metadata --no-deps --format-version 1 --locked | jq -r '.packages[] | select(.publish != []) | select(.metadata.tutti["std-only"] != true) | .name'); do
             cargo build -p "$crate" --target x86_64-unknown-none --locked
           done
+      # A target with no 64-bit atomics and no std: the same crates build for it, each alone.
+      - run: |
+          for crate in $(cargo metadata --no-deps --format-version 1 --locked | jq -r '.packages[] | select(.publish != []) | select(.metadata.tutti["std-only"] != true) | .name'); do
+            cargo build -p "$crate" --target thumbv7em-none-eabihf --locked
+          done
 
   # Each dependency's declared lower bound is a version that builds: resolve every direct
   # dependency to its minimum and check all targets.

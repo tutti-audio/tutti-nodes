@@ -2,4 +2,4 @@
 channel = "1.100.0"
 components = ["clippy", "rustfmt"]
 profile = "minimal"
-targets = ["wasm32-unknown-unknown", "x86_64-unknown-none"]
+targets = ["wasm32-unknown-unknown", "x86_64-unknown-none", "thumbv7em-none-eabihf"]

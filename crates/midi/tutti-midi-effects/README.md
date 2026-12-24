@@ -12,7 +12,7 @@ Three effects play in time. `Arpeggiator` plays the keys that are down one by on
 
 `ClockOut` sends such a transport as MIDI Beat Clock, Start, Stop, Continue and Song Position Pointer. `ClipPlayer` plays a `ClipTimeline`, made from a `tutti-midi-file` timeline, under one: a seek or a loop wrap ends the sounding notes and chases the controllers of the new position with the General MIDI 2 receiver, and a stop ends all notes.
 
-An effect reads one packet at a time and gives its output to a closure, which answers whether it took the packet, so a refusal is known at once: a refused Note Off is kept and sent later, and everything refused or dropped is counted. After construction nothing allocates. It is `no_std` with `alloc`, makes no sound and starts no thread.
+An effect reads one packet at a time and gives its output to a closure, which answers whether it took the packet, so a refusal is known at once: a refused Note Off is kept and sent later, and everything refused or dropped is counted. After construction nothing allocates. It is `no_std` with `alloc`, makes no sound and starts no thread. It builds for `thumbv7em-none-eabihf`, a target with no 64-bit atomics and no std.
 
 ```rust
 use tutti_midi_effects::{Transpose, Transposition};
