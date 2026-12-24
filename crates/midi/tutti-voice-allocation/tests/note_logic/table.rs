@@ -10,11 +10,12 @@ use tutti_midi1::control_change::ControllerNumber;
 use tutti_mpe::zone::{Configuration, Kind, MemberCount};
 use tutti_ump::midi2::{Attribute, ChannelVoice, ControlValue, Velocity};
 use tutti_units::{Amplitude, Semitones};
+use tutti_universal_sysex::{Addressed, gm};
 use tutti_voice_allocation::{
     Glide, Instant, NoteStart, NoteVoice, Order, Steal, VoiceConfig, VoiceTable, Zones,
 };
 
-use super::support::{One, note_on};
+use super::support::{ALL, One, general_midi, note_on};
 
 /// A voice that records what the table told it; its level is its key's
 /// fraction of 127, so the quietest voice is the lowest key.
@@ -224,7 +225,7 @@ fn a_stolen_voice_is_told_before_it_starts_again() {
     let mut told = Vec::new();
     let mut send = |table: &mut VoiceTable<Probe>, message| {
         let channel = MidiChannel::new(0).unwrap();
-        table.receive_stealing(channel, message, &One, &(), |voice| {
+        table.receive_silencing(channel, message, &One, &(), |voice| {
             told.push((voice.key, voice.starts));
         });
     };
@@ -236,4 +237,32 @@ fn a_stolen_voice_is_told_before_it_starts_again() {
     send(&mut table, note_on(69));
     // The released voice of 64 gave way to 67; 69 found a free slot.
     assert_eq!(told, [(64, 1)]);
+}
+
+/// The table tells of each voice All Sound Off and a GM2 System On cut, while it still plays
+/// its note (General MIDI 2 sections 3.5.1 and 4.9.1).
+#[test]
+fn a_cut_voice_is_told_before_it_is_freed() {
+    let channel = MidiChannel::new(0).unwrap();
+    let mut table = table(4, Steal::By(Order::Oldest));
+    table.receive(channel, note_on(60), &One, &());
+    table.receive(channel, note_on(64), &One, &());
+    let mut told = Vec::new();
+    let off = ChannelVoice::ControlChange {
+        controller: ControllerNumber::ALL_SOUND_OFF,
+        value: ControlValue::MIN,
+    };
+    table.receive_silencing(channel, off, &One, &(), |voice| told.push(voice.key));
+    assert_eq!(told, [60, 64]);
+    assert_eq!(table.len(), 0);
+
+    table.receive(channel, note_on(67), &One, &());
+    told.clear();
+    let on = Addressed {
+        device_id: ALL,
+        message: general_midi(gm::Mode::Level2SystemOn),
+    };
+    table.apply_universal_silencing(on, &(), |voice| told.push(voice.key));
+    assert_eq!(told, [67]);
+    assert_eq!(table.len(), 0);
 }

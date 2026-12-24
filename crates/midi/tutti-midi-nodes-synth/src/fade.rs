@@ -1,4 +1,4 @@
-//! What the instrument keeps with each voice, and the fade of a note a stolen voice played.
+//! What the instrument keeps with each voice, and the fade of a note silenced at once.
 
 use tutti_buffers::Float;
 use tutti_dsp_interpolation::Ramp;
@@ -94,7 +94,7 @@ impl<V: NoteVoice> NoteVoice for Played<V> {
     }
 }
 
-/// The frames still to come of the notes stolen voices played, on `N` outputs: a ring as long
+/// The frames still to come of the notes silenced at once, on `N` outputs: a ring as long
 /// as one fade, in which fades that overlap are summed.
 #[derive(Debug)]
 pub(crate) struct Fade<F, const N: usize> {

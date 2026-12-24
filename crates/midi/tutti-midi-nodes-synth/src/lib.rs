@@ -8,6 +8,6 @@ mod synth;
 mod voice;
 
 pub use effects::EffectSettings;
-pub use instrument::{GAIN_RAMP, Instrument, InstrumentControls, MAX_LEVEL, STEAL_FADE};
+pub use instrument::{CUT_FADE, GAIN_RAMP, Instrument, InstrumentControls, MAX_LEVEL};
 pub use synth::{DAMP_TIME, MelodicPatch, SynthControls, SynthVoice};
 pub use voice::InstrumentVoice;

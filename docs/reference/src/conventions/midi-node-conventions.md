@@ -310,7 +310,7 @@ note shall take the cells at once.
 *Test*: `a_melodic_patch_plays_no_note_of_a_rhythm_channel`.
 
 <a id="m59"></a>**M59.** A note that takes a sounding voice shall start at its event's frame, and the note it takes shall fall to
-silence beside it in a straight line over `STEAL_FADE` frames, summed with any other fade, until a System Reset.
+silence beside it in a straight line over `CUT_FADE` frames, summed with any other fade, until a System Reset.
 
 *Test* (`tutti-midi-nodes-synth`): `a_stolen_note_fades_out_beside_the_note_that_took_its_voice`;
 `a_voice_taken_again_within_a_fade_keeps_both_fades`; `a_voice_taken_before_it_gave_a_frame_leaves_no_fade`;
@@ -346,6 +346,15 @@ outputs read as zeros (M9).
 `an_instrument_with_an_effect_setting_stays_awake_until_a_reset`; (`tutti-nodes-contract`):
 `a_reverb_time_reaches_the_low_decay_of_an_fdn`; `a_mod_rate_reaches_the_chorus`; `a_mod_depth_reaches_the_chorus`;
 `a_feedback_reaches_the_chorus`; `the_send_to_reverb_reaches_the_vca_on_the_chorus`.
+
+<a id="m71"></a>**M71.** A note an instrument's allocator cuts (All Sound Off, a note of its exclusive percussion group on a
+Rhythm Channel, GM1 or GM2 System On: General MIDI 2 sections 3.5.1, 2.8.1 and 4.9) shall fall to silence in a straight
+line over `CUT_FADE` frames from the message's frame, whatever its release is and whatever keeps it. A System Reset shall
+silence at once.
+
+*Test* (`tutti-midi-nodes-synth`): `all_sound_off_and_system_on_fade_a_note_out_over_the_cut_fade`;
+`an_exclusive_group_fades_the_muted_note_out_over_the_cut_fade`; `all_sound_off_does_not_step_a_synth_note`;
+(`tutti-voice-allocation`): `a_cut_voice_is_told_before_it_is_freed`.
 
 ## 2.7 Effects that play in time
 

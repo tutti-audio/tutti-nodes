@@ -16,8 +16,6 @@ a node; each is a change to the crate named.
 
 ## Instruments
 
-- **A stolen or cut voice stops at once.** `VoiceTable` frees it on the command, so there is no fade and a steal clicks. A
-  fade needs a second set of voices that sound out, or a table that keeps a cut voice until it says it is at rest.
 - **`SynthVoice`'s release is not caught by the damper**, since the dsp envelope has no way back from release to sustain
   but a new attack.
 - **Master Balance moves nothing.** No specification gives its curve.

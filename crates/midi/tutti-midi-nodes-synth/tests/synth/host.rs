@@ -7,7 +7,7 @@ use crate::support::{
     streams, sysex,
 };
 use tutti_events::Timed;
-use tutti_midi_nodes_synth::{GAIN_RAMP, Instrument, STEAL_FADE, SynthVoice};
+use tutti_midi_nodes_synth::{CUT_FADE, GAIN_RAMP, Instrument, SynthVoice};
 use tutti_nodes_contract::midi::{midi2_ump, pitch_bend, timed};
 use tutti_nodes_contract::{Instance, Source, Step, render};
 use tutti_ump::midi1::MidiChannel;
@@ -147,9 +147,9 @@ fn a_bend_reaches_the_voices_of_its_channel_at_its_frame() {
 }
 
 /// The part a note stolen at frame `at` still gives at frame `n`: a straight fall over
-/// [`STEAL_FADE`] frames.
+/// [`CUT_FADE`] frames.
 fn fading(n: usize, at: usize) -> f64 {
-    let length = STEAL_FADE.get();
+    let length = CUT_FADE.get();
     match n.checked_sub(at) {
         Some(along) if along < length => (length - along) as f64 / length as f64,
         _ => 0.0,
@@ -170,10 +170,10 @@ fn mono_voice(events: impl IntoIterator<Item = Timed<Ump>>, blocks: usize) -> [V
 }
 
 /// The note that takes a voice starts at its event's frame, and the note it took falls to
-/// silence beside it over [`STEAL_FADE`] frames.
+/// silence beside it over [`CUT_FADE`] frames.
 #[test]
 fn a_stolen_note_fades_out_beside_the_note_that_took_its_voice() {
-    assert_eq!(STEAL_FADE.get(), 256);
+    assert_eq!(CUT_FADE.get(), 256);
     let [left, right] = mono_voice([on(0, 100), on(100, 64)], 8);
     let want = |n: usize| {
         if n < 100 {
@@ -194,7 +194,7 @@ fn a_stolen_note_fades_out_beside_the_note_that_took_its_voice() {
     assert_eq!(left[356..], [0.0; 156]);
 }
 
-/// Fades that overlap are summed: a voice taken again within [`STEAL_FADE`] frames cuts no
+/// Fades that overlap are summed: a voice taken again within [`CUT_FADE`] frames cuts no
 /// note that is fading.
 #[test]
 fn a_voice_taken_again_within_a_fade_keeps_both_fades() {
@@ -252,6 +252,86 @@ fn a_stolen_synth_note_does_not_step() {
     );
     let step = largest_step(&stolen);
     assert!(step <= bound, "a step of {step} over {bound}");
+}
+
+/// GM2 section 3.5.1 and MIDI 1.0: All Sound Off mutes a channel's notes, a held one too,
+/// within [`CUT_FADE`] frames of its own, with no step; so does a GM2 System On (section 4.9.1).
+#[test]
+fn all_sound_off_and_system_on_fade_a_note_out_over_the_cut_fade() {
+    let system_on = |frame| sysex(frame, &[0xF0, 0x7E, 0x7F, 0x09, 0x03, 0xF7]);
+    for (what, cut) in [
+        ("All Sound Off", vec![control(100, 120, 0)]),
+        ("GM2 System On", system_on(100)),
+    ] {
+        let mut events = vec![control(0, 64, 127), on(0, 100), off(50, 100)];
+        events.extend(cut);
+        let [left, right] = played(events, 8);
+        let want = |n: usize| match n {
+            0..100 => centred(&[100]),
+            _ => centred(&[100]) * fading(n, 100),
+        };
+        assert_stream(&left, want, 1e-9, what);
+        assert_stream(&right, want, 1e-9, what);
+        assert_eq!(left[100 + CUT_FADE.get()..], [0.0; 156], "{what}");
+    }
+}
+
+/// GM2 section 2.8.1: a Closed Hi-Hat mutes the sounding Open Hi-Hat of its Rhythm Channel at
+/// once, which falls over [`CUT_FADE`] frames beside the new note.
+#[test]
+fn an_exclusive_group_fades_the_muted_note_out_over_the_cut_fade() {
+    let drums = Address {
+        group: Group::MIN,
+        channel: MidiChannel::new(9).unwrap(),
+    };
+    let hit = |frame, key| {
+        let message = tutti_nodes_contract::midi::note_on(key, 0x8000);
+        timed(frame, midi2_ump(drums, message))
+    };
+    let play = |hits: Vec<Timed<Ump>>| {
+        // GM2 System On makes Channel 10 a Rhythm Channel.
+        let mut events = sysex(0, &[0xF0, 0x7E, 0x7F, 0x09, 0x03, 0xF7]);
+        events.extend(hits);
+        played(events, 8)[0].clone()
+    };
+    let open = play(vec![hit(0, 46)])[0];
+    let closed = play(vec![hit(0, 42)])[0];
+    assert!(open > 0.0 && closed > 0.0);
+    let both = play(vec![hit(0, 46), hit(100, 42)]);
+    let want = |n: usize| match n {
+        0..100 => open,
+        _ => closed + open * fading(n, 100),
+    };
+    assert_stream(&both, want, 1e-9, "hi-hats");
+}
+
+/// The synth voice cut by All Sound Off at the peak of its wave steps no further than its wave
+/// and the fall of the fade do, and is silent after [`CUT_FADE`] frames.
+#[test]
+fn all_sound_off_does_not_step_a_synth_note() {
+    let play = |events: Vec<Timed<Ump>>| {
+        let (voice, controls) = SynthVoice::new();
+        controls.cutoff.store(tutti_units::Hz::new(300.0));
+        let (node, _) = Instrument::new(rules(1), One, voice);
+        let [left, _] = streams::<f64>(Instance::new(node).with_events(0, events), 40);
+        left
+    };
+    let alone = play(vec![on(0, 45)]);
+    let peak = (1_200..1_800)
+        .max_by(|&a, &b| alone[a].abs().total_cmp(&alone[b].abs()))
+        .unwrap();
+    let cut = play(vec![on(0, 45), control(peak as u64, 120, 0)]);
+    let level = alone[peak].abs();
+    let bound = largest_step(&alone) + level / 256.0;
+    assert!(
+        level > 4.0 * bound,
+        "the cut would be heard: {level} {bound}"
+    );
+    let step = largest_step(&cut);
+    assert!(step <= bound, "a step of {step} over {bound}");
+    let end = peak + CUT_FADE.get();
+    assert!(cut[end..].iter().all(|&y| y == 0.0));
+    assert!(cut[peak..end].iter().any(|&y| y != 0.0), "it fades");
 }
 
 /// The allocator's polyphony and steal rule hold: the oldest gives way, or with
@@ -325,8 +405,9 @@ fn an_active_sensing_timeout_releases_at_its_frame() {
     );
 }
 
-/// MIDI 1.0 p.33 and GM2 section 4.9: System Reset and a GM System On silence every voice at
-/// their frame, and System Reset returns the levels to their initial values.
+/// MIDI 1.0 p.33 and GM2 section 4.9: System Reset silences every voice at its frame and returns
+/// the levels to their initial values, and a GM System On mutes without a click, over
+/// [`CUT_FADE`] frames from its own.
 #[test]
 fn system_reset_and_general_midi_system_on_silence_the_voices() {
     let mut events = vec![control(0, 7, 127), on(0, 60)];
@@ -338,7 +419,10 @@ fn system_reset_and_general_midi_system_on_silence_the_voices() {
     let full = 60.0 / 1000.0 * (127.0 * 128.0 / 16383.0_f64).powi(2) * FRAC_PI_4.cos();
     let want = |n| match n {
         0..70 => full,
-        100..130 => centred(&[62]),
+        100.. => {
+            let kept = if n < 130 { 1.0 } else { fading(n, 130) };
+            centred(&[62]) * kept
+        }
         _ => 0.0,
     };
     assert_stream(&left, want, 1e-6, "reset");

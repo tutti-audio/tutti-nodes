@@ -185,26 +185,33 @@ impl<V: NoteVoice, L: Layout> VoiceTable<V, L> {
         patch: &P,
         context: &V::Context,
     ) {
-        self.receive_stealing(channel, message, patch, context, |_| {});
+        self.receive_silencing(channel, message, patch, context, |_| {});
     }
 
-    /// [`receive`](Self::receive), telling `stolen` of each sounding voice a new note takes,
-    /// before that voice's [`start`](NoteVoice::start): the last moment the note it played can
-    /// still be rendered, to fade it out. A voice that ended, or one taken off by another
-    /// command, is not told.
-    pub fn receive_stealing<P: Patch + ?Sized>(
+    /// [`receive`](Self::receive), telling `silenced` of each sounding voice taken from its note
+    /// at once: by a new note that steals it, before that voice's [`start`](NoteVoice::start),
+    /// or by a [`VoiceCommand::Cut`] (All Sound Off, a note of its exclusive percussion group, a
+    /// General MIDI System message). It is the last moment the note can still be rendered, to
+    /// fade it out. A voice that ended before is not told.
+    pub fn receive_silencing<P: Patch + ?Sized>(
         &mut self,
         channel: MidiChannel,
         message: ChannelVoice,
         patch: &P,
         context: &V::Context,
-        stolen: impl FnMut(&mut V),
+        silenced: impl FnMut(&mut V),
     ) {
         let active = &self.active;
         let commands = self
             .allocator
             .receive(channel, message, patch, |id| level(active, id));
-        execute_stealing(&mut self.active, &mut self.free, commands, context, stolen);
+        execute_silencing(
+            &mut self.active,
+            &mut self.free,
+            commands,
+            context,
+            silenced,
+        );
     }
 
     /// Reads a MIDI 1.0 Channel Voice message as the MIDI 2.0 one [`receive`](Self::receive)
@@ -228,8 +235,26 @@ impl<V: NoteVoice, L: Layout> VoiceTable<V, L> {
     /// out what it says. Returns the message for the caller to send back
     /// ([`Response::reply`](crate::Response::reply)).
     pub fn apply_universal(&mut self, heard: Addressed, context: &V::Context) -> Option<Addressed> {
+        self.apply_universal_silencing(heard, context, |_| {})
+    }
+
+    /// [`apply_universal`](Self::apply_universal), telling `silenced` of each voice the message
+    /// cuts, as [`receive_silencing`](Self::receive_silencing) does: a General MIDI System
+    /// message mutes every note (General MIDI 2 section 4.9).
+    pub fn apply_universal_silencing(
+        &mut self,
+        heard: Addressed,
+        context: &V::Context,
+        silenced: impl FnMut(&mut V),
+    ) -> Option<Addressed> {
         let response = self.allocator.apply_universal(heard);
-        execute(&mut self.active, &mut self.free, response.commands, context);
+        execute_silencing(
+            &mut self.active,
+            &mut self.free,
+            response.commands,
+            context,
+            silenced,
+        );
         response.reply
     }
 
@@ -336,16 +361,17 @@ fn execute<V: NoteVoice>(
     commands: &[VoiceCommand],
     context: &V::Context,
 ) {
-    execute_stealing(active, free, commands, context, |_| {});
+    execute_silencing(active, free, commands, context, |_| {});
 }
 
-/// [`execute`], telling `stolen` of each voice a start takes from another note.
-fn execute_stealing<V: NoteVoice>(
+/// [`execute`], telling `silenced` of each voice a start takes from another note or a cut takes
+/// from its own.
+fn execute_silencing<V: NoteVoice>(
     active: &mut Vec<Slot<V>>,
     free: &mut Vec<V>,
     commands: &[VoiceCommand],
     context: &V::Context,
-    mut stolen: impl FnMut(&mut V),
+    mut silenced: impl FnMut(&mut V),
 ) {
     for command in commands {
         match *command {
@@ -362,7 +388,7 @@ fn execute_stealing<V: NoteVoice>(
                 let voice = steal
                     .and_then(|v| take(active, v))
                     .map(|mut voice| {
-                        stolen(&mut voice);
+                        silenced(&mut voice);
                         voice
                     })
                     .or_else(|| free.pop());
@@ -412,7 +438,8 @@ fn execute_stealing<V: NoteVoice>(
                 }
             }
             VoiceCommand::Cut(id) => {
-                if let Some(voice) = take(active, id) {
+                if let Some(mut voice) = take(active, id) {
+                    silenced(&mut voice);
                     free.push(voice);
                 }
             }
