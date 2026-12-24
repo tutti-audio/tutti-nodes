@@ -73,8 +73,8 @@ pub enum PublishError<R: fmt::Debug> {
 /// before the node's first sound) the new one is taken at once, with no fade and with no sound from
 /// before: that is what a node that reported idle, and cleared its state, does.
 ///
-/// The handle drops old responses, never the audio thread. The one a fade went from stays alive
-/// until the next publish.
+/// The handle drops old responses, never the audio thread. It drops the one a fade went from at the
+/// first [`applied`](Self::applied) that sees the fade's end, or at the next publish.
 pub struct ResponseHandle<R: Response> {
     publisher: Publisher<Published<R>>,
     applied: Gauge<Generation>,
@@ -121,9 +121,33 @@ impl<R: Response> ResponseHandle<R> {
     /// The generation of the last response the node has applied: a publish is applied once this
     /// [has reached](Generation::has_reached) the generation it answered. A node that is not
     /// prepared has applied none since its handle was made.
+    ///
+    /// Once the response published last is applied, this drops the one before it, which may
+    /// allocate and free; call it off the audio thread. A block running meanwhile may still
+    /// borrow that response, which then stays until `Graph::reclaim` of `tutti-graph` or the next
+    /// publish.
     #[must_use]
     pub fn applied(&self) -> Generation {
-        self.applied.get()
+        let applied = self.applied.get();
+        if applied.has_reached(self.issued) {
+            self.release_previous();
+        }
+        applied
+    }
+
+    /// Publishes the response in force as its own predecessor, under its generation, so that the
+    /// cell stops keeping the one before. The caller has seen it applied: no fade reads the
+    /// predecessor any more. The generation is the same, so no processor wakes for it.
+    fn release_previous(&self) {
+        let published = self.publisher.current();
+        if Arc::ptr_eq(&published.previous, &published.current) {
+            return;
+        }
+        self.publisher.publish(Published {
+            previous: Arc::clone(&published.current),
+            current: Arc::clone(&published.current),
+            generation: published.generation,
+        });
     }
 
     /// The last response published, applied or not.

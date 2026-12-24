@@ -2,10 +2,15 @@
 //! after it, one publish in flight, when it is applied, and the tail and idle across it.
 
 use crate::support::{Rig, cut, direct, matrix, mono, noise, response, swap, taps};
-use tutti_buffers::{Block, ChannelCount, ChannelMap, Planes, PlanesMut};
-use tutti_graph_node::{Node, PrepareError, RenderConfig};
+use std::sync::{Arc, Mutex};
+use tutti_buffers::{Block, ChannelCount, ChannelMap, MaxBlock, Planes, PlanesMut};
+use tutti_graph::{Graph, NodeKey};
+use tutti_graph_node::{Cells, Declaration, Io, Node, PrepareError, Processor, RenderConfig};
 use tutti_nodes_contract::assert_near;
-use tutti_nodes_convolution::{Head, MatrixConvolver, PublishError, ResponseSlot};
+use tutti_nodes_convolution::{
+    Head, ImpulseResponse, MatrixConvolver, PublishError, ResponseHandle, ResponseRunner,
+    ResponseSlot,
+};
 use tutti_nodes_idle::Idle;
 use tutti_units::{Samples, Tail};
 
@@ -300,4 +305,99 @@ fn the_tail_of_a_fade_is_the_longer_of_the_two_responses() {
     handle.publish(delta_at(30)).unwrap();
     assert_eq!(tail_after(64), Tail::Finite(Samples::new(90)), "fading");
     assert_eq!(tail_after(64), Tail::Finite(Samples::new(30)), "faded");
+}
+
+#[test]
+fn the_response_a_fade_went_from_is_dropped_once_it_is_seen_applied() {
+    let (mut node, mut handle) = mono(&[1.0], cut(P, Head::Direct), 0, 100);
+    let first = Arc::downgrade(&handle.current());
+    let mut rig = Rig::new(&mut node);
+    rig.run(64, |_, _| 1.0);
+    let published = handle
+        .publish(response(&[&[0.5]], cut(P, Head::Direct)))
+        .unwrap();
+    rig.run(64, |_, _| 1.0);
+    assert!(!handle.applied().has_reached(published));
+    assert!(first.upgrade().is_some(), "the fade still reads it");
+    rig.run(64, |_, _| 1.0);
+    assert!(first.upgrade().is_some(), "the handle has not looked yet");
+    assert!(handle.applied().has_reached(published));
+    assert!(first.upgrade().is_none(), "nothing reads it any more");
+    // What is left is the response in force: the node plays it, and takes the next.
+    let out = rig.run(64, |_, _| 1.0);
+    assert_near(out[0][63], 0.5, 1e-12, "the second response");
+    let next = handle
+        .publish(response(&[&[0.25]], cut(P, Head::Direct)))
+        .unwrap();
+    let out = rig.stream(3, 64, |_, _| 1.0);
+    assert_near(out[191], 0.25, 1e-12, "the third response");
+    assert!(handle.applied().has_reached(next));
+}
+
+type Handle = Arc<Mutex<ResponseHandle<ImpulseResponse<f32>>>>;
+
+/// A node over a [`ResponseSlot`] that asks its handle for [`ResponseHandle::applied`] while it
+/// borrows the response, as an app on another thread may.
+struct AsksDuringABlock {
+    slot: ResponseSlot<ImpulseResponse<f32>>,
+    handle: Handle,
+}
+
+struct Asking {
+    runner: ResponseRunner<ImpulseResponse<f32>>,
+    handle: Handle,
+}
+
+impl Node<f32> for AsksDuringABlock {
+    fn prepare(
+        &mut self,
+        config: &RenderConfig,
+    ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
+        let processor = Asking {
+            runner: self.slot.prepare(config)?,
+            handle: Arc::clone(&self.handle),
+        };
+        Ok((Declaration::new(), Box::new(processor)))
+    }
+
+    fn collect(&self, cells: &mut Cells<'_>) {
+        self.slot.collect(cells);
+    }
+}
+
+impl Processor<f32> for Asking {
+    fn process(&mut self, _io: &mut Io<'_, '_, f32>) {
+        let handle = &self.handle;
+        self.runner.process_block(Samples::ZERO, |_| {
+            let _ = handle.lock().unwrap().applied();
+        });
+    }
+}
+
+#[test]
+fn reclaim_frees_the_response_a_block_still_borrowed_when_it_was_dropped() {
+    let h = |gain: f64| response::<f32>(&[&[gain]], cut(P, Head::Direct));
+    let (slot, handle) = ResponseSlot::new(ChannelCount::MONO, h(1.0), swap(0, 0)).unwrap();
+    let first = Arc::downgrade(&handle.current());
+    let handle = Arc::new(Mutex::new(handle));
+    let parts = Graph::<f32>::builder()
+        .max_block(MaxBlock::new(Samples::new(64)).unwrap())
+        .workers(0)
+        .build()
+        .unwrap();
+    let (mut graph, mut renderer) = (parts.graph, parts.renderer);
+    let node = AsksDuringABlock {
+        slot,
+        handle: Arc::clone(&handle),
+    };
+    graph.add(NodeKey::new(1), node).unwrap();
+    graph.commit().unwrap();
+    let published = handle.lock().unwrap().publish(h(0.5)).unwrap();
+    // The first block applies the response, the second sees it applied while it borrows the cell.
+    renderer.render(Samples::new(64), |_, _, _| {});
+    renderer.render(Samples::new(64), |_, _, _| {});
+    assert!(handle.lock().unwrap().applied().has_reached(published));
+    assert!(first.upgrade().is_some(), "retired under the block's loan");
+    graph.reclaim();
+    assert!(first.upgrade().is_none());
 }

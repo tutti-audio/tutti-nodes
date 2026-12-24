@@ -1631,9 +1631,11 @@ the fade length: the output in the fade is the two responses' outputs mixed, and
 be in flight: a second one, before the first is applied, is refused and given back. A publish is applied, a
 `Generation` the handle's `applied` has reached, once its fade has ended. Where the response in force has rung out (the node
 has had no sound for its tail to `Idle::FLOOR`), the new one is taken at once, from a cleared state, with no sound from
-before. The audio thread shall neither allocate nor free.
+before. The audio thread shall neither allocate nor free. The handle shall drop the response a fade went from once it has seen
+the fade applied, so that only the response in force stays.
 
-*Test* (`tutti-nodes-convolution`): `a_fade_is_the_linear_mix_of_the_two_responses_and_ends_on_the_new_one`;
+*Test* (`tutti-nodes-convolution`): `the_response_a_fade_went_from_is_dropped_once_it_is_seen_applied`;
+`reclaim_frees_the_response_a_block_still_borrowed_when_it_was_dropped`; `a_fade_is_the_linear_mix_of_the_two_responses_and_ends_on_the_new_one`;
 `a_matrix_fades_to_its_new_response_alike`; `a_second_publish_before_the_first_is_applied_is_refused_and_given_back`;
 `a_publish_is_applied_when_the_fade_has_ended`; `a_publish_is_faded_to_whole_and_the_next_waits_for_it`;
 `a_node_that_has_rung_out_takes_the_new_response_at_once`; `a_node_that_has_had_no_sound_takes_the_new_response_at_once`;

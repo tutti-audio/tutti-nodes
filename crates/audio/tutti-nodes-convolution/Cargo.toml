@@ -51,6 +51,10 @@ tutti-dsp-spatial = { workspace = true, features = ["fft"] }
 # The linear-phase design of an equalizer.
 tutti-dsp-fir = { workspace = true, features = ["fft"] }
 
+# The graph whose `reclaim` frees the old response a block still borrowed. No loom model runs it.
+[target.'cfg(not(loom))'.dev-dependencies]
+tutti-graph.workspace = true
+
 # The model of the swap of a response, under `--cfg loom`.
 [target.'cfg(loom)'.dev-dependencies]
 loom = "0.7.3"
