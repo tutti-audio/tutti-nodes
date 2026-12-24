@@ -593,3 +593,12 @@ is, with no `tutti-midi-nodes-` prefix, since it has no node.
   scheduled; a stop ends them. Echoes of one key that overlap end together, the ledger's rule.
 - **The arpeggiator and the note repeat read the pedals and do not send them on**, since a pedal downstream would keep
   every note a step makes.
+
+## 2026-12-24: the audio nodes that follow a transport
+
+- **A synced node is made by its own constructor** (`FeedbackDelay::synced`, `Lfo::synced`) and has no control input for
+  what the transport gives: a synced delay has no time input, a synced LFO no rate input.
+- **A synced delay reads the tempo on the control grid and moves by the dsp's ramp**, so a tempo change sounds as a
+  written time does.
+- **A synced LFO's phase is the song position's at every frame**, located in `tutti_dsp_oscillator::Lfo`, on the lines of
+  the transport's grid, so it keeps no state across a seek, a loop wrap or a skip.

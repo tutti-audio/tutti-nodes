@@ -10,3 +10,4 @@ static ALLOC: AllocDisabler = AllocDisabler;
 
 mod follower;
 mod lfo;
+mod sync;

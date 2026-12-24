@@ -1731,6 +1731,19 @@ idle once its inputs have been silent for the frames its release takes to reach 
 `a_follower_first_called_mid_stream_takes_the_cells_written_before_that_call`;
 `the_follower_reports_after_the_release_reaches_the_floor`; `honouring_the_idle_reports_gives_the_same_bits`.
 
+<a id="n103"></a>**N103.** An `Lfo` made `synced` shall read the published transport at the frame each sample comes out at
+(`Io::output_frame`) and give the wave at the phase of the song position: a cycle of its length in beats starts, at phase 0, on
+each line of the transport's grid of that length (`Transport::next_grid_frame`). It shall keep the lock through a change of
+tempo, take the new position's phase at a seek or a loop wrap, and hold the phase of a stopped position. Its length shall be
+read on the grid, and it shall have no rate control input. A free `Lfo` (N87) is unchanged.
+
+*Test* (`tutti-nodes-modulation`): `the_phase_is_zero_on_each_grid_lines_frame`;
+`between_frames_each_cycle_starts_on_the_first_frame_past_its_line`;
+`the_cycles_keep_to_the_lines_through_a_tempo_change`; `a_loop_wrap_puts_the_phase_back_at_the_loop_starts`;
+`a_stopped_transport_holds_the_phase_of_its_position`; `a_publication_takes_the_phase_to_the_new_position`;
+`a_meter_change_off_the_grid_starts_a_cycle`; `a_length_written_is_taken_at_the_next_grid_point`;
+`a_random_wave_takes_the_value_of_its_place_in_the_song`; `a_synced_lfo_passes_the_checks`.
+
 ## 1.22 Spectral nodes
 
 <a id="n89"></a>**N89.** `PitchShifter` shall move the pitch of every channel by its shift, within -24 to 24 semitones, at the same

@@ -35,7 +35,12 @@ a node; each is a change to the crate named.
 
 ## Transport
 
-- **An LFO cannot follow a tempo.** `Lfo` runs free at a rate in hertz, for the same reason; a rate in beats waits for the transport.
+- **A tremolo, an auto-pan, a swept delay and a phaser cannot follow a tempo.** A synced phase follows the song
+  position, and the dsp's `Tremolo`, `AutoPan`, `ModulatedDelay` and `Phaser` keep their oscillators to themselves:
+  each needs a `locate(cycles)` as `tutti_dsp_oscillator::Lfo` has, keeping the spread of its channels. Only `Lfo`
+  syncs.
+- **The synced LFO counts grid lines from the meter map itself** (`tutti-nodes-modulation`'s `cycles_at`):
+  `tutti-timeline` gives the frame of the next line (`next_grid_frame`) but not the place on the grid at a frame.
 - **A synced MIDI node's tempo reaches the delay only when a note arrives.** An echo already scheduled keeps its frame
   through a tempo change.
 - **`Transport::next_grid_frame` and `jumps_between` are asked at the node's output frame**, which latency compensation
