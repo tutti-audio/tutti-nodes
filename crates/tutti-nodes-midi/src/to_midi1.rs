@@ -2,15 +2,18 @@
 
 use tutti_buffers::Float;
 use tutti_graph_node::{
-    Declaration, EventInput, EventOutput, FixedRate, Io, Node, PrepareContext, PrepareError,
-    Processor, RelativeRate,
+    Declaration, EventInput, EventOutput, EventWriter, FixedRate, Io, Node, PrepareContext,
+    PrepareError, Processor, RelativeRate,
 };
+use tutti_midi_effects::SentNotes;
 use tutti_rt_metrics::SharedCounter;
 use tutti_ump::translation::Translation;
 use tutti_ump::{Message, Ump, byte_stream};
 use tutti_units::Losses;
 
+use crate::NOTES;
 use crate::events::each_event;
+use crate::sent::{keep_for, note_offs};
 
 /// The most MIDI 1.0 messages one MIDI 2.0 message becomes: the four Control Changes of a
 /// Registered or Assignable Controller (M2-104 Appendix D.2.3).
@@ -33,8 +36,15 @@ const MOST_MESSAGES: u32 = 4;
 /// Every other packet passes as it is: a MIDI 1.0 message is already one, and a Universal MIDI
 /// Packet of any other type belongs to neither protocol.
 ///
-/// The output declares four events for each event of the input. The node keeps nothing between
-/// events, so it reports idle in every call.
+/// The output declares four events for each event of the input. The node reports idle in every
+/// call.
+///
+/// It keeps the notes it sent, [`NOTES`] of them unless made
+/// [`with_capacity`](Self::with_capacity), and asks the graph for a final call: a removed wire
+/// out of it, and its own removal, give a MIDI 1.0 Note Off for each note sent in MIDI 1.0, and
+/// a MIDI 2.0 one for a MIDI 2.0 Note On that passed
+/// ([`SentNotes`] has the rules). A Note On past the capacity is
+/// not sent, and counted with what the output refused.
 ///
 /// ```
 /// use tutti_nodes_midi::{ToMidi1, Translation};
@@ -45,6 +55,7 @@ const MOST_MESSAGES: u32 = 4;
 #[derive(Debug)]
 pub struct ToMidi1 {
     extremes: Translation,
+    capacity: usize,
     readings: ToMidi1Readings,
 }
 
@@ -54,7 +65,7 @@ pub struct ToMidi1 {
 pub struct ToMidi1Readings {
     /// The messages that have no MIDI 1.0 form, and were not sent (`refused`).
     pub untranslatable: SharedCounter<Losses>,
-    /// The packets the output refused.
+    /// The packets the output refused, and the Note Ons past the node's capacity.
     pub losses: SharedCounter<Losses>,
 }
 
@@ -69,9 +80,17 @@ impl ToMidi1 {
         };
         let node = Self {
             extremes,
+            capacity: NOTES,
             readings: readings.clone(),
         };
         (node, readings)
+    }
+
+    /// The node keeping `notes` notes it sent ([`NOTES`] without this).
+    #[must_use]
+    pub fn with_capacity(mut self, notes: usize) -> Self {
+        self.capacity = notes;
+        self
     }
 }
 
@@ -84,10 +103,12 @@ impl<F: Float> Node<F> for ToMidi1 {
         let input = ports.event_input();
         let rate = RelativeRate::new(FixedRate::ZERO).with_term(input, MOST_MESSAGES);
         let output = ports.event_output(rate);
+        let sent = keep_for(&mut ports, self.capacity);
         let processor = ToMidi1Processor {
             input,
             output,
             extremes: self.extremes,
+            sent,
             readings: self.readings.clone(),
         };
         Ok((ports, Box::new(processor)))
@@ -98,6 +119,7 @@ struct ToMidi1Processor {
     input: EventInput,
     output: EventOutput,
     extremes: Translation,
+    sent: SentNotes,
     readings: ToMidi1Readings,
 }
 
@@ -105,8 +127,12 @@ impl<F: Float> Processor<F> for ToMidi1Processor {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let extremes = self.extremes;
         let (mut untranslatable, mut refused) = (0, 0);
+        let sent = &mut self.sent;
         each_event(io, self.input, self.output, |at, packet, out| {
-            let mut send = |packet| refused += u64::from(out.push_at(at, packet).is_err());
+            let mut send = |packet| {
+                let taken = sent.send(packet, |packet| out.push_at(at, packet).is_ok());
+                refused += u64::from(!taken);
+            };
             match packet.decode() {
                 Ok(message @ Message::Midi2ChannelVoice(address, _)) => {
                     match message.to_midi1(extremes) {
@@ -131,5 +157,13 @@ impl<F: Float> Processor<F> for ToMidi1Processor {
             self.readings.losses.add(Losses::refused(refused));
         }
         io.report_idle();
+    }
+
+    fn end(&mut self, io: &mut Io<'_, '_, F>) {
+        note_offs(&self.sent, &mut io.event_output(self.output));
+    }
+
+    fn release(&mut self, _: EventOutput, events: &mut EventWriter<'_>) {
+        note_offs(&self.sent, events);
     }
 }

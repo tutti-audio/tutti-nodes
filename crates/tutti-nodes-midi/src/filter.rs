@@ -20,9 +20,10 @@ use tutti_nodes_control::Published;
 ///
 /// The pass is read at the start of each call. The output declares one event for each event of the
 /// input and one for each note the node keeps ([`with_capacity`](Self::with_capacity)); a note
-/// that is dropped takes a place among them until its Note Off. A node removed from the graph, or
-/// bypassed, sends nothing more: the graph tells a node neither, so what sounds past it is ended by
-/// an All Notes Off sent through it beforehand.
+/// that is dropped takes a place among them until its Note Off. A removed wire
+/// out of the node, and the node's removal, give a Note Off for each note sounding. A bypass the
+/// graph does not tell a node of: what sounds past a bypassed node is ended by an All Notes Off
+/// sent through it beforehand.
 ///
 /// The node reports idle unless a Note Off the output refused is still to be sent.
 ///

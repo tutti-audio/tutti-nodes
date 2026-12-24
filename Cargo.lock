@@ -2177,6 +2177,7 @@ dependencies = [
  "tutti-buffers",
  "tutti-events",
  "tutti-graph-node",
+ "tutti-midi-effects",
  "tutti-nodes-contract",
  "tutti-rt-metrics",
  "tutti-test-support",

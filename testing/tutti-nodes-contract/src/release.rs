@@ -100,8 +100,21 @@ pub fn releases_what_it_sounds(
     }
 }
 
-/// A note as a Note Off names it: where it is and its number.
-type Note = (Address, u8);
+/// A note as a Note Off names it: where it is, its number and the protocol its message is of.
+type Note = (Address, u8, Protocol);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Protocol {
+    Midi1,
+    Midi2,
+}
+
+fn protocol(message: &Message) -> Protocol {
+    match message {
+        Message::Midi1ChannelVoice(..) => Protocol::Midi1,
+        _ => Protocol::Midi2,
+    }
+}
 
 /// The notes sounding after `events`, one for each Note On with no Note Off, in order.
 fn sounding(events: &[(u64, Ump)]) -> Vec<Note> {
@@ -111,14 +124,17 @@ fn sounding(events: &[(u64, Ump)]) -> Vec<Note> {
             continue;
         };
         if let Some((address, note)) = message.ended_note() {
-            if let Some(index) = notes.iter().position(|&on| on == (address, note.get())) {
+            if let Some(index) = notes
+                .iter()
+                .position(|&(at, on, _)| (at, on) == (address, note.get()))
+            {
                 notes.remove(index);
             }
         } else if let Some((address, note)) = message.started_note() {
-            notes.push((address, note.get()));
+            notes.push((address, note.get(), protocol(&message)));
         }
     }
-    notes.sort_unstable_by_key(|&(address, note)| (order(address), note));
+    notes.sort_unstable_by_key(|&(address, note, sent)| (order(address), note, sent));
     notes
 }
 
@@ -132,8 +148,10 @@ fn split(released: &[(u64, Ump)]) -> (Vec<Note>, Vec<Ump>) {
     let mut others = Vec::new();
     for &(_, packet) in released {
         let message: Option<Message> = packet.decode().ok();
-        if let Some((address, note)) = message.as_ref().and_then(Message::ended_note) {
-            offs.push((address, note.get()));
+        if let Some(message) = message.as_ref()
+            && let Some((address, note)) = message.ended_note()
+        {
+            offs.push((address, note.get(), protocol(message)));
             continue;
         }
         assert!(
@@ -142,7 +160,7 @@ fn split(released: &[(u64, Ump)]) -> (Vec<Note>, Vec<Ump>) {
         );
         others.push(packet);
     }
-    offs.sort_unstable_by_key(|&(address, note)| (order(address), note));
+    offs.sort_unstable_by_key(|&(address, note, sent)| (order(address), note, sent));
     (offs, others)
 }
 

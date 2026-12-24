@@ -6,6 +6,7 @@ use assert_no_alloc::assert_no_alloc;
 use std::sync::mpsc::TrySendError;
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Alignment, Arrival, OutputFrame};
+use tutti_nodes_contract::releases_what_it_sounds;
 use tutti_nodes_inlet::EventInlet;
 use tutti_ump::Ump;
 use tutti_units::{Frame, Losses, Samples};
@@ -144,4 +145,37 @@ fn process_allocates_nothing_while_it_plays_events() {
     for start in (0..256).step_by(64) {
         assert_no_alloc(|| rig.run(Samples::new(64), output(start)).unwrap());
     }
+}
+
+#[test]
+fn an_event_inlet_releases_the_notes_it_played() {
+    let got = releases_what_it_sounds(
+        || {
+            let (inlet, mut writer) = EventInlet::new(16);
+            for (frame, note) in [(10, 60), (20, 64), (30, 67)] {
+                writer.push(Frame::new(frame), note_on(note)).unwrap();
+            }
+            writer
+                .push(
+                    Frame::new(40),
+                    Ump::from_words(&[0x2080_0040 | (67 << 8)]).unwrap(),
+                )
+                .unwrap();
+            Box::new(inlet)
+        },
+        &[],
+        2,
+    );
+    assert_eq!((got.over_the_wire, got.at_the_end), (2, 2));
+}
+
+#[test]
+fn a_note_past_the_note_capacity_is_not_played_and_counts_as_refused() {
+    let (inlet, mut writer) = EventInlet::new(16);
+    let mut inlet = inlet.with_note_capacity(1);
+    let mut rig = NodeRig::<f32>::prepare(&mut inlet, config(64)).unwrap();
+    writer.push(Frame::new(3), note_on(60)).unwrap();
+    writer.push(Frame::new(9), note_on(64)).unwrap();
+    assert_eq!(play(&mut rig, 0, 64), [(3, note_on(60))]);
+    assert_eq!(writer.losses(), Losses::refused(1));
 }

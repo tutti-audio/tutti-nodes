@@ -19,6 +19,7 @@ mod midi_delay;
 mod note_repeat;
 mod notes;
 mod readings;
+mod sent;
 mod stepped;
 mod to_midi1;
 mod to_midi2;

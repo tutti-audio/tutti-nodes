@@ -1,17 +1,21 @@
 //! What each node that keeps notes gives over a removed wire and when it is removed.
 
+use tutti_buffers::MaxBlock;
+use tutti_graph::{Graph, NodeKey, Port, Wire};
 use tutti_graph_node::Node;
 use tutti_nodes_contract::{RELEASE_BLOCK, Released, releases_what_it_sounds};
+use tutti_nodes_inlet::EventInlet;
 use tutti_nodes_midi::tutti_midi_file::clip::Timeline;
 use tutti_nodes_midi::tutti_timeline::{Playback, Transport};
 use tutti_nodes_midi::{
     Arpeggiator, ChannelMap, ClipPlayer, ClipTimeline, MidiDelay, MidiFilter, NoteRepeat, Pass,
-    Publisher, Routes, Transpose,
+    Publisher, Routes, ToMidi1, ToMidi2, Translation, Transpose, VelocityCurve, VelocityLaw,
 };
+use tutti_nodes_tap::{EventTap, Pull};
 use tutti_tempo::TempoMap;
 use tutti_units::{Beat, Bpm, Frame, Hz, Normalized, SampleRate, Samples, Seconds, Semitones};
 
-use crate::support::{cc, channel, off, on};
+use crate::support::{cc, channel, off, on, on2};
 
 /// Two keys pressed and never let go, and a third pressed and let go.
 fn keys() -> Vec<(u64, tutti_ump::Ump)> {
@@ -89,6 +93,69 @@ fn a_midi_delay_releases_the_notes_passed_through_and_their_echoes() {
     assert_eq!(got.others, [Vec::new(), Vec::new()]);
 }
 
+#[test]
+fn a_velocity_curve_releases_the_notes_it_passed_on() {
+    let got = released(|| Box::new(VelocityCurve::new(VelocityLaw::default()).0));
+    assert_eq!(got, two_notes());
+}
+
+#[test]
+fn a_translation_to_midi1_releases_in_midi1_what_came_in_midi2() {
+    let input = [(10, on2(60, 40_000)), (20, on2(64, 40_000))];
+    let got = releases_what_it_sounds(|| Box::new(ToMidi1::new(Translation::Default).0), &input, 2);
+    // The contract holds each Note Off to the protocol of its Note On on the wire.
+    assert_eq!(got, two_notes());
+}
+
+#[test]
+fn a_translation_to_midi2_releases_in_midi2_what_came_in_midi1() {
+    let got = released(|| Box::new(ToMidi2::new(Seconds::new(0.004)).0));
+    assert_eq!(got, two_notes());
+}
+
+/// The wire into a node that passes notes on is removed: its source releases over it, and the
+/// node passes the Note Offs on.
+#[test]
+fn a_removed_wire_into_a_velocity_curve_is_released_by_its_source() {
+    let parts = Graph::<f32>::builder()
+        .max_block(MaxBlock::new(Samples::new(RELEASE_BLOCK)).unwrap())
+        .workers(0)
+        .build()
+        .unwrap();
+    let (mut graph, mut renderer) = (parts.graph, parts.renderer);
+    let (inlet, mut writer) = EventInlet::new(8);
+    let (curve, _) = VelocityCurve::new(VelocityLaw::default());
+    let (tap, mut reader) = EventTap::<f32>::new(64);
+    let keys = [NodeKey::new(1), NodeKey::new(2), NodeKey::new(3)];
+    let inlet = graph.add(keys[0], Box::new(inlet)).unwrap();
+    let curve = graph.add(keys[1], Box::new(curve)).unwrap();
+    let tap = graph.add(keys[2], Box::new(tap)).unwrap();
+    let [from] = inlet.event_outputs().indices().unwrap();
+    let [into] = curve.event_inputs().indices().unwrap();
+    let [out] = curve.event_outputs().indices().unwrap();
+    let [to] = tap.event_inputs().indices().unwrap();
+    let first = Wire::event(Port::new(keys[0], from), Port::new(keys[1], into));
+    graph.connect(first).unwrap();
+    graph
+        .connect(Wire::event(Port::new(keys[1], out), Port::new(keys[2], to)))
+        .unwrap();
+    graph.commit().unwrap();
+    writer.push(Frame::new(10), on(60, 100)).unwrap();
+    let mut render = || {
+        renderer.render(Samples::new(RELEASE_BLOCK), |_, _, _| {});
+        let mut heard = Vec::new();
+        while let Pull::Ready(event) = reader.pull() {
+            heard.push((event.frame.get(), event.event));
+        }
+        heard
+    };
+    assert_eq!(render(), [(10, on(60, 100))]);
+    assert!(graph.disconnect(first).unwrap());
+    graph.commit().unwrap();
+    assert_eq!(render(), [(RELEASE_BLOCK as u64, off(60))]);
+    assert_eq!(render(), []);
+}
+
 fn playing() -> Publisher<Transport> {
     let transport = Transport::new(
         TempoMap::constant(Bpm::new(120.0).unwrap()),
@@ -123,4 +190,14 @@ fn a_clip_player_releases_its_notes_and_lifts_the_pedals_its_clip_pressed() {
     assert_eq!((got.over_the_wire, got.at_the_end), (2, 2));
     // The pedal is lifted; the volume keeps no note sounding and stays.
     assert_eq!(got.others, [vec![cc(64, 0)], vec![cc(64, 0)]]);
+}
+
+#[test]
+fn a_note_past_the_capacity_of_a_velocity_curve_is_not_sent_and_is_counted() {
+    let (node, controls) = VelocityCurve::new(VelocityLaw::default());
+    let mut chain = crate::support::Chain::new(vec![Box::new(node.with_capacity(1))], 8);
+    chain.send(10, on(60, 100));
+    chain.send(20, on(64, 100));
+    assert_eq!(chain.render(1), [(10, on(60, 100))]);
+    assert_eq!(controls.losses.get().refused, 1);
 }

@@ -12,6 +12,7 @@
 //! - [`NoteLedger`] and [`NoteMap`]: what every effect that moves notes is built on. The map says
 //!   where a channel and a note go; the ledger remembers where each sounding note went.
 //! - [`Counts`]: what an effect refused, dropped or had to send late.
+//! - [`SentNotes`]: the notes a stream passed on as it is has sounding, to end them by.
 //! - [`Scheduler`]: events to come, by frame, for an effect that sends them later.
 //! - [`Arpeggiator`] and [`NoteRepeat`]: the keys that are down played one by one, or all again, at the
 //!   steps of a [`StepClock`], free or on the grid of a [`Transport`](tutti_timeline::Transport).
@@ -37,6 +38,7 @@ mod keys;
 mod ledger;
 mod repeat;
 mod schedule;
+mod sent;
 mod step;
 mod stepper;
 mod transpose;
@@ -53,6 +55,7 @@ pub use filter::{Kind, MidiFilter, Pass};
 pub use ledger::{Counts, NoteLedger, NoteMap};
 pub use repeat::{NoteRepeat, RepeatSettings};
 pub use schedule::{Scheduler, SchedulerFull};
+pub use sent::SentNotes;
 pub use step::{MIN_STEP, Step, StepClock, StepTiming};
 pub use transpose::{Transpose, Transposition};
 /// The set of Groups, channels or kinds a [`Pass`] names.

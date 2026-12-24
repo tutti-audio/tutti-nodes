@@ -214,8 +214,8 @@ pass as it is. A MIDI 2.0 Note On at velocity 0 is a Note On (M2-104 section 7.4
 
 The nodes of `tutti-nodes-midi` have one event input and one event output.
 
-<a id="m29"></a>**M29.** An effect node shall declare one event out for each event in. A node that keeps notes shall add one
-for each note it can keep, since one All Notes Off ends them all. `ToMidi2` shall add one for each of the 256 channels, each
+<a id="m29"></a>**M29.** An effect node shall declare one event out for each event in. A node that moves or makes notes, and
+ends them itself on an All Notes Off, shall add one for each note it can keep, since one All Notes Off ends them all. `ToMidi2` shall add one for each of the 256 channels, each
 of which can keep a Data Entry back, and `ToMidi1` shall declare four for one (M2-104 Appendix D.2.3).
 
 *Test*: `every_event_node_cuts_starts_allocates_and_keeps_its_rate_at_f32`;
@@ -255,19 +255,32 @@ is a Note Off of velocity 64.
 *Test*: `a_midi1_stream_comes_back_from_midi2_as_it_was`; `a_scaled_midi2_value_comes_back_from_midi1_as_it_was`;
 `a_note_on_at_velocity_0_comes_back_as_a_note_off_of_velocity_64`.
 
-<a id="m74"></a>**M74.** A node that keeps the notes it sounded (`Transpose`, `MidiFilter`, `ChannelMap`, `Arpeggiator`,
-`NoteRepeat`, `MidiDelay`, `ClipPlayer`) shall ask the graph for a final call with room for the most it can have sounding:
+<a id="m74"></a>**M74.** A node that sends notes (`Transpose`, `MidiFilter`, `ChannelMap`, `Arpeggiator`,
+`NoteRepeat`, `MidiDelay`, `ClipPlayer`, `VelocityCurve`, `ToMidi1`, `ToMidi2` and the `EventInlet` of
+`tutti-nodes-inlet`) shall ask the graph for a final call with room for the most it can have sounding:
 the notes its ledgers keep, and for a `ClipPlayer` also three pedals for each Channel of each Group. When a wire out of it
-is removed it shall send over that wire, and over no other, one Note Off for each note sounding, and go on as it was; when it
-is removed it shall send one for each such note. It shall start no note in either, and what had yet to go out (an echo to
+is removed it shall send over that wire, and over no other, one Note Off for each note sounding, in the protocol of its Note
+On, and go on as it was; on that wire they come after the block's own events, at the frame of the last of them or, with none,
+at the block's first frame. When it is removed it shall send one for each such note at the first frame of its last block.
+When a wire into a node is removed, the node that sends over it releases over it, and a node that passes notes on passes
+those Note Offs on. It shall start no note in either, and what had yet to go out (an echo to
 come) has no Note Off. A `ClipPlayer` shall also lift the damper, Sostenuto and Hold 2 (controllers 64, 66 and 69) that its
-clip left down, which would keep those notes sounding. A node that keeps no note asks for no final call. No node here
-processes an event port in place, so every wire out of one can be released.
+clip left down, which would keep those notes sounding. A node that passes its packets on
+(`VelocityCurve`, `ToMidi1`, `ToMidi2`, `EventInlet`) changes none of them to keep this: it records what goes out
+(`SentNotes`), and does not send a Note On past its capacity, which it counts. No node here processes an event port in
+place, so every wire out of one can be released.
 
 *Test* (`tutti-nodes-midi`): `a_transpose_releases_the_notes_it_shifted`; `a_filter_releases_the_notes_it_kept`;
 `a_channel_map_releases_the_notes_where_it_sent_them`; `an_arpeggiator_releases_its_step_and_what_it_passed_on`;
 `a_note_repeat_releases_the_step_of_every_key`; `a_midi_delay_releases_the_notes_passed_through_and_their_echoes`;
-`a_clip_player_releases_its_notes_and_lifts_the_pedals_its_clip_pressed`; (`tutti-nodes-contract`): `midi_effects`.
+`a_clip_player_releases_its_notes_and_lifts_the_pedals_its_clip_pressed`; `a_velocity_curve_releases_the_notes_it_passed_on`;
+`a_translation_to_midi1_releases_in_midi1_what_came_in_midi2`; `a_translation_to_midi2_releases_in_midi2_what_came_in_midi1`;
+`a_removed_wire_into_a_velocity_curve_is_released_by_its_source`; `a_note_past_the_capacity_of_a_velocity_curve_is_not_sent_and_is_counted`;
+(`tutti-nodes-inlet`): `an_event_inlet_releases_the_notes_it_played`; `a_note_past_the_note_capacity_is_not_played_and_counts_as_refused`;
+(`tutti-midi-effects`): `every_packet_is_offered_as_it_is_and_a_note_off_ends_one_note_on`; `a_note_is_ended_in_the_protocol_of_its_note_on`;
+`what_the_output_did_not_take_is_not_kept`; `a_note_on_past_the_capacity_is_not_offered`;
+`all_notes_off_keeps_the_note_offs_and_gives_up_places_to_new_notes`; `a_system_reset_ends_the_notes_of_its_group`;
+(`tutti-nodes-contract`): `midi_effects`; `inlets_and_the_feedback_return`.
 
 ## 2.6 Instruments
 

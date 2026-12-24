@@ -305,7 +305,7 @@ impl NoteLedger {
         let sent = match mapped(map, input) {
             None => None,
             Some(key) => rewrite(message, key.address, Some((input.note, key.note))).map(|on| {
-                let off = note_off_for(message, key);
+                let off = note_off_for(message, key.address, key.note);
                 (on, Sent { key, off })
             }),
         };
@@ -558,19 +558,16 @@ pub(crate) fn ends_all_notes(message: &Message) -> bool {
     matches!(controller.get(), 120 | 123..=127)
 }
 
-/// The Note Off of `on`'s protocol for `key`, for a note that is ended with none of its input's:
+/// The Note Off of `on`'s protocol for `note` of `address`, for a note that is ended with none of its input's:
 /// velocity 64, the figure MIDI 1.0 gives a sender that senses none, or its MIDI 2.0 centre. It
 /// carries no attribute.
-fn note_off_for(on: &Message, key: Key) -> Ump {
+pub(crate) fn note_off_for(on: &Message, address: Address, note: NoteNumber) -> Ump {
     Ump::from(match on {
         Message::Midi1ChannelVoice(..) => Message::midi1(
-            key.address,
-            channel_voice::Message::note_off(key.note, U7::new(64).unwrap_or(U7::MIN)),
+            address,
+            channel_voice::Message::note_off(note, U7::new(64).unwrap_or(U7::MIN)),
         ),
-        _ => Message::midi2(
-            key.address,
-            ChannelVoice::note_off(key.note, Velocity::CENTER),
-        ),
+        _ => Message::midi2(address, ChannelVoice::note_off(note, Velocity::CENTER)),
     })
 }
 

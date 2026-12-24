@@ -5,6 +5,7 @@ use tutti_graph_node::{
     Declaration, EventInput, EventOutput, EventWriter, FixedRate, Io, Node, PrepareContext,
     PrepareError, Processor, RelativeRate,
 };
+use tutti_midi_effects::SentNotes;
 use tutti_rt_metrics::SharedCounter;
 use tutti_ump::midi1::channel_voice;
 use tutti_ump::midi1::control_change::ControllerNumber;
@@ -12,7 +13,9 @@ use tutti_ump::translation::Translator;
 use tutti_ump::{Address, Group, Message, Ump};
 use tutti_units::{Losses, Samples, Seconds};
 
+use crate::NOTES;
 use crate::events::each_event;
+use crate::sent::{keep_for, note_offs};
 
 /// The Groups, and the channels of each.
 const SIXTEEN: usize = 16;
@@ -37,6 +40,14 @@ const CHANNELS: u32 = 256;
 /// which may each have a Data Entry kept from before. The node reports idle unless a timeout is
 /// running.
 ///
+/// It keeps the notes it sent, [`NOTES`] of them unless made
+/// [`with_capacity`](Self::with_capacity), and asks the graph for a final call: a removed wire
+/// out of it, and its own removal, give a MIDI 2.0 Note Off for each note sent in MIDI 2.0, and
+/// a MIDI 1.0 one for a MIDI 1.0 Note On that passed
+/// ([`SentNotes`] has the rules). A Note On past the capacity is
+/// not sent, and counted with what the output refused. A Data Entry kept back is not sent by the
+/// final call.
+///
 /// ```
 /// use tutti_nodes_midi::ToMidi2;
 /// use tutti_units::Seconds;
@@ -47,20 +58,30 @@ const CHANNELS: u32 = 256;
 #[derive(Debug)]
 pub struct ToMidi2 {
     timeout: Seconds,
+    capacity: usize,
     losses: SharedCounter<Losses>,
 }
 
 impl ToMidi2 {
     /// A node that sends a Data Entry MSB with no LSB after `timeout`, and its count of what was
-    /// lost: a Data Entry a Reset All Controllers discarded, and the packets the output refused.
+    /// lost: a Data Entry a Reset All Controllers discarded, and the packets the output refused,
+    /// with the Note Ons past the node's capacity.
     #[must_use]
     pub fn new(timeout: Seconds) -> (Self, SharedCounter<Losses>) {
         let losses = SharedCounter::new();
         let node = Self {
             timeout,
+            capacity: NOTES,
             losses: losses.clone(),
         };
         (node, losses)
+    }
+
+    /// The node keeping `notes` notes it sent ([`NOTES`] without this).
+    #[must_use]
+    pub fn with_capacity(mut self, notes: usize) -> Self {
+        self.capacity = notes;
+        self
     }
 }
 
@@ -74,6 +95,7 @@ impl<F: Float> Node<F> for ToMidi2 {
         let kept =
             FixedRate::new(CHANNELS).ok_or_else(|| PrepareError::failed("no rate for 256"))?;
         let output = ports.event_output(RelativeRate::new(kept).with_term(input, 1));
+        let sent = keep_for(&mut ports, self.capacity);
         // The cast saturates, and takes a NaN to 0.
         let timeout = (self.timeout.get() * cx.config().sample_rate().get()).round() as u64;
         let processor = ToMidi2Processor {
@@ -85,6 +107,7 @@ impl<F: Float> Node<F> for ToMidi2 {
                 earliest: None,
                 timeout: timeout.max(1),
             },
+            sent,
             losses: self.losses.clone(),
             seen: Losses::ZERO,
         };
@@ -160,6 +183,7 @@ struct ToMidi2Processor {
     output: EventOutput,
     translator: Box<Translator>,
     pending: Pending,
+    sent: SentNotes,
     losses: SharedCounter<Losses>,
     /// The translator's count as the handle has it.
     seen: Losses,
@@ -192,6 +216,7 @@ impl<F: Float> Processor<F> for ToMidi2Processor {
         let Self {
             translator,
             pending,
+            sent,
             ..
         } = self;
         let mut refused = 0;
@@ -200,7 +225,8 @@ impl<F: Float> Processor<F> for ToMidi2Processor {
             refused += flush_due(translator, pending, start, frame, out);
             pending.follow(packet, frame);
             if let Some(packet) = translator.push(packet) {
-                refused += u64::from(out.push_at(at, packet).is_err());
+                let taken = sent.send(packet, |packet| out.push_at(at, packet).is_ok());
+                refused += u64::from(!taken);
             }
         });
         refused += flush_due(
@@ -219,5 +245,13 @@ impl<F: Float> Processor<F> for ToMidi2Processor {
         if self.pending.earliest.is_none() {
             io.report_idle();
         }
+    }
+
+    fn end(&mut self, io: &mut Io<'_, '_, F>) {
+        note_offs(&self.sent, &mut io.event_output(self.output));
+    }
+
+    fn release(&mut self, _: EventOutput, events: &mut EventWriter<'_>) {
+        note_offs(&self.sent, events);
     }
 }

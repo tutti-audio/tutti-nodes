@@ -31,6 +31,8 @@ tutti-events.workspace = true
 tutti-ump.workspace = true
 # `Gauge`, `Counter` and their writers: the readings of the following inlet.
 tutti-rt-metrics.workspace = true
+# `SentNotes`, the notes the event inlet has sounding.
+tutti-midi-effects.workspace = true
 # The ring between the producer and the node.
 rtrb.workspace = true
 # `Async`, the sinc resampler of the following inlet. This crate is the only one that names it.

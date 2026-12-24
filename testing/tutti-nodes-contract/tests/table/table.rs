@@ -1031,7 +1031,7 @@ fn inlets_and_the_feedback_return() {
             }
             node
         },
-        release: Release::Nothing("it keeps no note: what it passes on is the app's"),
+        release: Release::Notes(keys_in_an_inlet, Vec::new),
     }
     row! {
         node: FeedbackReturn<F>,
@@ -1179,6 +1179,14 @@ fn clip() -> ClipTimeline {
 }
 
 /// Two keys that stay down.
+fn keys_in_an_inlet() -> Box<dyn tutti_graph_node::Node<f32>> {
+    let (node, mut writer) = EventInlet::new(64);
+    for (frame, packet) in keys() {
+        writer.push(Frame::new(frame), packet).expect("room");
+    }
+    Box::new(node)
+}
+
 fn keys() -> Vec<(u64, Ump)> {
     let note = |note| midi2_ump(first_address(), note);
     vec![
@@ -1253,14 +1261,14 @@ fn midi_effects() {
         spec: no_impulse("to midi 1", 0, 0, "events in"),
         make: ToMidi1::new(Translation::Default).0,
         with: |i: tutti_nodes_contract::Instance<F>| i.with_events(0, phrase()),
-        release: Release::Nothing("it keeps no note: what it passes on is its source's"),
+        release: Release::Notes(|| Box::new(ToMidi1::new(Translation::Default).0), keys),
     }
     row! {
         node: ToMidi2,
         spec: no_impulse("to midi 2", 0, 0, "events in"),
         make: ToMidi2::new(Seconds::new(0.004)).0,
         with: |i: tutti_nodes_contract::Instance<F>| i.with_events(0, phrase()),
-        release: Release::Nothing("it keeps no note: what it passes on is its source's"),
+        release: Release::Notes(|| Box::new(ToMidi2::new(Seconds::new(0.004)).0), keys),
     }
     row! {
         node: Transpose,
@@ -1274,7 +1282,7 @@ fn midi_effects() {
         spec: no_impulse("velocity curve", 0, 0, "events in"),
         make: VelocityCurve::new(VelocityLaw::default()).0,
         with: |i: tutti_nodes_contract::Instance<F>| i.with_events(0, phrase()),
-        release: Release::Nothing("it keeps no note: what it passes on is its source's"),
+        release: Release::Notes(|| Box::new(VelocityCurve::new(VelocityLaw::default()).0), keys),
     }
     row! {
         node: ClipPlayer,
