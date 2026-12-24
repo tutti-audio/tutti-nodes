@@ -415,7 +415,8 @@ the travel time of a distance) is not latency. An entry's path says whether an i
 is, the first response, or for a linear-phase or transform response its centre to within half a frame, is that many frames
 after the impulse; where it is not, the entry gives the reason. Each entry also runs, at f32 and at f64, the checks of
 every sample written, of the cut, of the two widths and of no allocation, where the node has what they read; an entry
-that leaves one out states why. An entry compares the two widths over a stated horizon where they part for good after it,
+that leaves one out states why. The entry of a node with an event output says what it releases (M74): the check runs the
+node in a graph whose wire and node are then removed, or gives the reason it asks for no final call. An entry compares the two widths over a stated horizon where they part for good after it,
 and on samples away from the steps where the node is a staircase. The entry of a sink, a node with no output, names what
 reads it and runs the checks of its readings: the same at every cut and with or without the idle reports, the same at both
 widths, and finite after a block of non-finite input. `docs/check-nodes.sh` refuses a node type with no entry.

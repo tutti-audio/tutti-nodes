@@ -3,16 +3,16 @@
 use arc_lend::Publisher;
 use tutti_buffers::Float;
 use tutti_graph_node::{
-    Declaration, EventOutput, FixedRate, Io, Node, PrepareContext, PrepareError, Processor,
-    RelativeRate,
+    Declaration, EventOutput, EventWriter, FixedRate, Io, Node, PrepareContext, PrepareError,
+    Processor, RelativeRate,
 };
 use tutti_midi_effects::{ClipTimeline, Counts};
 use tutti_timeline::Transport;
 use tutti_ump::Group;
-use tutti_units::Frame;
+use tutti_units::{Frame, Samples};
 
 use crate::readings::NoteReadings;
-use crate::stepped::write;
+use crate::stepped::{releases, write};
 use crate::{CLIP_EVENTS, NOTES};
 use tutti_nodes_control::Published;
 
@@ -122,9 +122,11 @@ impl<F: Float> Node<F> for ClipPlayer {
         let rate = FixedRate::new(self.events).unwrap_or(FixedRate::MAX);
         let mut ports = Declaration::new();
         let output = ports.event_output(RelativeRate::new(rate));
+        let effect = tutti_midi_effects::ClipPlayer::new(self.group, self.notes);
+        ports.set_final_call(releases(effect.max_releases()));
         let processor = ClipPlayerProcessor {
             output,
-            effect: tutti_midi_effects::ClipPlayer::new(self.group, self.notes),
+            effect,
             transport: Published::new(&self.transport, cx),
             clip: Published::new(&self.clip, cx),
             readings: self.readings.clone(),
@@ -168,6 +170,17 @@ impl<F: Float> Processor<F> for ClipPlayerProcessor {
         if idle {
             io.report_idle();
         }
+    }
+
+    fn end(&mut self, io: &mut Io<'_, '_, F>) {
+        let mut out = io.event_output(self.output);
+        self.effect
+            .releases(|packet| out.push_at(Samples::ZERO, packet).is_ok());
+    }
+
+    fn release(&mut self, _: EventOutput, events: &mut EventWriter<'_>) {
+        self.effect
+            .releases(|packet| events.push_at(Samples::ZERO, packet).is_ok());
     }
 
     fn wakes(&mut self) -> bool {

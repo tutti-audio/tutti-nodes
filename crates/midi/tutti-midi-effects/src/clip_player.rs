@@ -117,6 +117,20 @@ impl ClipPlayer {
         counts
     }
 
+    /// Gives `emit` what ends every note sounding: a Note Off for each, and what lifts the pedals
+    /// the clip pressed that keep notes sounding (controllers 64, 66 and 69). It changes nothing:
+    /// a receiver that goes away, or a node that does, is told what to end.
+    pub fn releases(&self, mut emit: impl FnMut(Ump) -> bool) {
+        self.ledger.note_offs(&mut emit);
+        self.sent.lift(self.midi1, &mut emit);
+    }
+
+    /// The most messages [`releases`](Self::releases) gives.
+    #[must_use]
+    pub fn max_releases(&self) -> usize {
+        self.ledger.capacity() + Moved::MOST_LIFTS
+    }
+
     /// Says that the clip is another one from the next [`process`](Self::process) on, which ends
     /// the notes of the one before and chases the new one.
     pub fn clip_replaced(&mut self) {

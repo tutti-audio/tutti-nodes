@@ -38,6 +38,10 @@ pub(crate) trait Stepped: Send + 'static {
     fn receive(&mut self, at: Frame, packet: Ump, emit: &mut dyn FnMut(Frame, Ump) -> bool);
     fn is_idle(&self, timing: StepTiming<'_>) -> bool;
     fn counts(&self) -> Counts;
+    /// The Note Offs of what sounds, leaving it as it is.
+    fn note_offs(&self, emit: &mut dyn FnMut(Ump) -> bool);
+    /// The most notes [`note_offs`](Self::note_offs) gives.
+    fn max_sounding(&self) -> usize;
 }
 
 /// The ports and the processor of a node that plays in steps, keeping `keys` keys and
@@ -67,6 +71,7 @@ pub(crate) fn prepare<F: Float, E: Stepped>(
     let mut ports = Declaration::new();
     let input = ports.event_input();
     let output = ports.event_output(RelativeRate::new(rate).with_term(input, 1));
+    ports.set_final_call(releases(effect.max_sounding()));
     let processor = Steps {
         input,
         output,
@@ -85,6 +90,14 @@ struct Steps<E> {
     clock: Clock<Hz>,
     readings: NoteReadings,
     seen: Counts,
+}
+
+/// The room of a final call that releases at most `most` messages.
+pub(crate) fn releases(most: usize) -> FixedRate {
+    u32::try_from(most.min(MOST_NOTES))
+        .ok()
+        .and_then(FixedRate::new)
+        .unwrap_or(FixedRate::ZERO)
 }
 
 /// Writes a packet at the frame `at` of a block that starts at `start`.
@@ -128,6 +141,17 @@ impl<F: Float, E: Stepped> Processor<F> for Steps<E> {
         if idle {
             io.report_idle();
         }
+    }
+
+    fn end(&mut self, io: &mut Io<'_, '_, F>) {
+        let mut out = io.event_output(self.output);
+        self.effect
+            .note_offs(&mut |packet| out.push_at(Samples::ZERO, packet).is_ok());
+    }
+
+    fn release(&mut self, _: EventOutput, events: &mut EventWriter<'_>) {
+        self.effect
+            .note_offs(&mut |packet| events.push_at(Samples::ZERO, packet).is_ok());
     }
 
     fn wakes(&mut self) -> bool {

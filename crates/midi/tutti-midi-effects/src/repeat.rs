@@ -95,6 +95,18 @@ impl NoteRepeat {
         self.stepper.is_idle(timing)
     }
 
+    /// Gives `emit` a Note Off for each note sounding, those made and those passed through, and
+    /// changes nothing: see [`NoteLedger::note_offs`](crate::NoteLedger::note_offs).
+    pub fn note_offs(&self, mut emit: impl FnMut(Ump) -> bool) {
+        self.stepper.note_offs(&mut emit);
+    }
+
+    /// The most notes [`note_offs`](Self::note_offs) gives.
+    #[must_use]
+    pub fn max_sounding(&self) -> usize {
+        self.stepper.max_sounding()
+    }
+
     /// What was refused, dropped or sent late so far.
     #[must_use]
     pub fn counts(&self) -> Counts {

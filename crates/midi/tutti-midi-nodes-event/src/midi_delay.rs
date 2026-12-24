@@ -3,20 +3,20 @@
 use arc_lend::Publisher;
 use tutti_buffers::Float;
 use tutti_graph_node::{
-    Declaration, EventInput, EventOutput, FixedRate, Io, Node, PrepareContext, PrepareError,
-    Processor, RelativeRate,
+    Declaration, EventInput, EventOutput, EventWriter, FixedRate, Io, Node, PrepareContext,
+    PrepareError, Processor, RelativeRate,
 };
 use tutti_midi_effects::{Counts, DelaySettings, MAX_REPEATS};
 use tutti_param::Param;
 use tutti_timeline::Transport;
-use tutti_units::{BeatDuration, Frame, Normalized, Seconds};
+use tutti_units::{BeatDuration, Frame, Normalized, Samples, Seconds};
 
 use crate::NOTES;
 use crate::clock::{Clock, IntervalControl, Source};
 use crate::events::each_event;
 use crate::notes::MOST_NOTES;
 use crate::readings::NoteReadings;
-use crate::stepped::write;
+use crate::stepped::{releases, write};
 
 /// The events of echoes to come a [`MidiDelay`] keeps unless it is made with another capacity.
 pub const ECHO_EVENTS: usize = 512;
@@ -128,10 +128,12 @@ impl<F: Float> Node<F> for MidiDelay {
         let input = ports.event_input();
         let factor = 1 + u32::from(MAX_REPEATS);
         let output = ports.event_output(RelativeRate::new(kept).with_term(input, factor));
+        let effect = tutti_midi_effects::MidiDelay::new(NOTES, capacity);
+        ports.set_final_call(releases(effect.max_sounding()));
         let processor = Delay {
             input,
             output,
-            effect: tutti_midi_effects::MidiDelay::new(NOTES, capacity),
+            effect,
             clock: Clock::new(&self.source, cx),
             repeats: self.repeats.clone(),
             decay: self.decay.clone(),
@@ -187,6 +189,17 @@ impl<F: Float> Processor<F> for Delay {
         if self.effect.is_idle() {
             io.report_idle();
         }
+    }
+
+    fn end(&mut self, io: &mut Io<'_, '_, F>) {
+        let mut out = io.event_output(self.output);
+        self.effect
+            .note_offs(|packet| out.push_at(Samples::ZERO, packet).is_ok());
+    }
+
+    fn release(&mut self, _: EventOutput, events: &mut EventWriter<'_>) {
+        self.effect
+            .note_offs(|packet| events.push_at(Samples::ZERO, packet).is_ok());
     }
 
     fn wakes(&mut self) -> bool {

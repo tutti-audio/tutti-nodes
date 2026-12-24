@@ -30,6 +30,8 @@ tutti-ump.workspace = true
 tutti-graph-node = { workspace = true, features = ["testing"] }
 # The renderer runs every node under it, so a check does too.
 flush-denormals.workspace = true
+# The graph the release checks edit.
+tutti-graph.workspace = true
 # The allocation gate: the test binary of a node installs `AllocDisabler`.
 assert_no_alloc.workspace = true
 # The transports of the songs a synced node is tested under.
@@ -38,8 +40,6 @@ tutti-tempo.workspace = true
 tutti-music.workspace = true
 
 [dev-dependencies]
-# The graph the reports of every idle node are checked in.
-tutti-graph.workspace = true
 tutti-nodes-convolution = { path = "../../crates/audio/tutti-nodes-convolution" }
 tutti-nodes-delay = { path = "../../crates/audio/tutti-nodes-delay" }
 tutti-nodes-distortion = { path = "../../crates/audio/tutti-nodes-distortion" }

@@ -251,6 +251,20 @@ is a Note Off of velocity 64.
 *Test*: `a_midi1_stream_comes_back_from_midi2_as_it_was`; `a_scaled_midi2_value_comes_back_from_midi1_as_it_was`;
 `a_note_on_at_velocity_0_comes_back_as_a_note_off_of_velocity_64`.
 
+<a id="m74"></a>**M74.** A node that keeps the notes it sounded (`Transpose`, `MidiFilter`, `ChannelMap`, `Arpeggiator`,
+`NoteRepeat`, `MidiDelay`, `ClipPlayer`) shall ask the graph for a final call with room for the most it can have sounding:
+the notes its ledgers keep, and for a `ClipPlayer` also three pedals for each Channel of each Group. When a wire out of it
+is removed it shall send over that wire, and over no other, one Note Off for each note sounding, and go on as it was; when it
+is removed it shall send one for each such note. It shall start no note in either, and what had yet to go out (an echo to
+come) has no Note Off. A `ClipPlayer` shall also lift the damper, Sostenuto and Hold 2 (controllers 64, 66 and 69) that its
+clip left down, which would keep those notes sounding. A node that keeps no note asks for no final call. No node here
+processes an event port in place, so every wire out of one can be released.
+
+*Test* (`tutti-midi-nodes-event`): `a_transpose_releases_the_notes_it_shifted`; `a_filter_releases_the_notes_it_kept`;
+`a_channel_map_releases_the_notes_where_it_sent_them`; `an_arpeggiator_releases_its_step_and_what_it_passed_on`;
+`a_note_repeat_releases_the_step_of_every_key`; `a_midi_delay_releases_the_notes_passed_through_and_their_echoes`;
+`a_clip_player_releases_its_notes_and_lifts_the_pedals_its_clip_pressed`; (`tutti-nodes-contract`): `midi_effects`.
+
 ## 2.6 Instruments
 
 `Instrument` (`tutti-midi-nodes-synth`) is `tutti-voice-allocation`'s `VoiceTable` with voices that render a span, so

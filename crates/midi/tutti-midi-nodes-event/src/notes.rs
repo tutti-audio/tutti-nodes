@@ -2,7 +2,7 @@
 
 use tutti_buffers::Float;
 use tutti_graph_node::{
-    Declaration, EventInput, EventOutput, FixedRate, Io, Processor, RelativeRate,
+    Declaration, EventInput, EventOutput, EventWriter, FixedRate, Io, Processor, RelativeRate,
 };
 use tutti_midi_effects::{Counts, NoteLedger, NoteMap};
 use tutti_units::Samples;
@@ -29,6 +29,8 @@ pub(crate) trait Settings: Send + 'static {
 ///
 /// The output's rate is one event for each event of the input, and on top of that one for each
 /// note the ledger keeps: one All Notes Off ends them all, a Note Off for each from the one event.
+/// The node asks for a final call with room for as many Note Offs, which it gives over a removed
+/// wire and when it is removed.
 pub(crate) fn prepare<F: Float, S: Settings>(
     capacity: usize,
     settings: S,
@@ -42,6 +44,7 @@ pub(crate) fn prepare<F: Float, S: Settings>(
     let mut ports = Declaration::new();
     let input = ports.event_input();
     let output = ports.event_output(RelativeRate::new(kept).with_term(input, 1));
+    ports.set_final_call(kept);
     let processor = Notes {
         input,
         output,
@@ -83,6 +86,17 @@ impl<F: Float, S: Settings> Processor<F> for Notes<S> {
         if self.ledger.pending_offs() == 0 {
             io.report_idle();
         }
+    }
+
+    fn end(&mut self, io: &mut Io<'_, '_, F>) {
+        let mut out = io.event_output(self.output);
+        self.ledger
+            .note_offs(|packet| out.push_at(Samples::ZERO, packet).is_ok());
+    }
+
+    fn release(&mut self, _: EventOutput, events: &mut EventWriter<'_>) {
+        self.ledger
+            .note_offs(|packet| events.push_at(Samples::ZERO, packet).is_ok());
     }
 
     fn wakes(&mut self) -> bool {

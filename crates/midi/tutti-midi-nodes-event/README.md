@@ -19,6 +19,9 @@ MIDI to MIDI for the tutti graph: nodes with one event input and one event outpu
 All but the translations keep each packet in its protocol; translation is a node of its own. Settings are cells the app writes
 (a `Param`, or a `Publisher` for one that is no number), read at the start of each call; no node has a control input.
 
+A node that keeps the notes it sounded asks the graph for a final call: a removed wire out of it gets a Note Off for each
+note sounding and the wires it keeps get nothing, and a removed node gives the same for each note it has sounding.
+
 ```rust
 use tutti_midi_nodes_event::{ToMidi2, Transpose};
 use tutti_units::{Seconds, Semitones};

@@ -10,9 +10,11 @@ a node; each is a change to the crate named.
 - **A node cannot rest at a constant that is not zero.** A skipped node's outputs read as zeros, so a control-signal node
   whose outputs are constant but not zero is called in every block (M9). A way to say "these outputs stay at these values"
   would let it sleep.
-- **A node is not told that it is removed or bypassed.** `Processor` has `process` and `wakes` alone, so a node that keeps
-  notes sounding (`tutti-midi-nodes-event`) has no call to send their Note Offs in: the app ends them with an All Notes Off
-  through the node first. A last call on removal, with the node's outputs still wired, would let it.
+- **A node is not told that it is bypassed**, so a node that keeps notes sounding goes on sounding them behind a bypass:
+  the app ends them with an All Notes Off first.
+- **A node that keeps no note releases none**: what `VelocityCurve`, `ToMidi1`, `ToMidi2` and `EventInlet` passed on ends
+  only when their source says so, so a wire removed after one of them leaves its receiver with those notes sounding.
+  `ClockOut` sends a Start and no Stop when it is removed.
 
 ## Instruments
 

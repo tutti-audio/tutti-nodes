@@ -176,10 +176,25 @@ impl NoteLedger {
         }
     }
 
+    /// The most notes the ledger keeps.
+    pub(crate) fn capacity(&self) -> usize {
+        self.capacity
+    }
+
     /// What was refused, dropped or sent late so far.
     #[must_use]
     pub fn counts(&self) -> Counts {
         self.counts
+    }
+
+    /// Gives `emit` a Note Off for each note the output was given a Note On of and no Note Off,
+    /// those still to be sent included, and leaves the ledger as it is: a receiver that goes away,
+    /// or a node that does, is told what to end. There are at most as many as the ledger's
+    /// capacity. What `emit` does not take is not counted.
+    pub fn note_offs(&self, mut emit: impl FnMut(Ump) -> bool) {
+        for sent in self.entries.iter().filter_map(|e| e.sent) {
+            emit(sent.off);
+        }
     }
 
     /// The Note Offs that a [`flush`](Self::flush) would send. A node with some is not idle.

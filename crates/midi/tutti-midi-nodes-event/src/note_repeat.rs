@@ -169,6 +169,14 @@ impl Stepped for Repeat {
         self.effect.is_idle(timing)
     }
 
+    fn note_offs(&self, emit: &mut dyn FnMut(Ump) -> bool) {
+        self.effect.note_offs(emit);
+    }
+
+    fn max_sounding(&self) -> usize {
+        self.effect.max_sounding()
+    }
+
     fn counts(&self) -> Counts {
         self.effect.counts()
     }

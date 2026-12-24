@@ -10,6 +10,7 @@ mod clock_out;
 mod contract;
 mod graph;
 mod rate;
+mod release;
 mod support;
 mod time;
 mod translation;

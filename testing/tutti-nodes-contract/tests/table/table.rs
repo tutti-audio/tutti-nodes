@@ -7,7 +7,7 @@
 
 #[cfg(feature = "fft")]
 use crate::row::centre_on;
-use crate::row::{centre, no_impulse, onset, row};
+use crate::row::{Release, centre, no_impulse, onset, row};
 use crate::sinks::{
     audio_tap, event_tap, feedback_send, level_meter, loudness_meter, stereo_meter, true_peak_meter,
 };
@@ -984,6 +984,7 @@ fn inlets_and_the_feedback_return() {
             }
             node
         },
+        release: Release::Nothing("it keeps no note: what it passes on is the app's"),
     }
     row! {
         node: FeedbackReturn<F>,
@@ -1112,6 +1113,31 @@ fn clip() -> ClipTimeline {
     ClipTimeline::try_from(&timeline).expect("a clip")
 }
 
+/// Two keys that stay down.
+fn keys() -> Vec<(u64, Ump)> {
+    let note = |note| midi2_ump(first_address(), note);
+    vec![
+        (10, note(note_on(60, u16::MAX))),
+        (20, note(note_on(64, u16::MAX))),
+    ]
+}
+
+/// Two notes a hundred beats long.
+fn long_notes() -> ClipTimeline {
+    let note = |note| midi2_ump(first_address(), note);
+    let mut timeline = Timeline::default();
+    timeline.packets = [
+        (0.0, note(note_on(60, u16::MAX))),
+        (0.0, note(note_on(64, u16::MAX))),
+        (100.0, note(note_off(60))),
+        (100.0, note(note_off(64))),
+    ]
+    .into_iter()
+    .map(|(beat, packet)| (Beat::new(beat), packet))
+    .collect();
+    ClipTimeline::try_from(&timeline).expect("a clip")
+}
+
 #[test]
 fn midi_effects() {
     row! {
@@ -1119,64 +1145,86 @@ fn midi_effects() {
         spec: no_impulse("arpeggiator", 0, 0, "events in"),
         make: Arpeggiator::free(Hz::new(200.0), 7).0,
         with: |i: tutti_nodes_contract::Instance<F>| i.with_events(0, phrase()),
+        release: Release::Notes(|| {
+            let (node, controls) = Arpeggiator::free(Hz::new(200.0), 7);
+            controls.gate.store(unit(1.0));
+            Box::new(node)
+        }, keys),
     }
     row! {
         node: tutti_midi_nodes_event::ChannelMap,
         spec: no_impulse("channel map", 0, 0, "events in"),
         make: tutti_midi_nodes_event::ChannelMap::new(Routes::identity()).0,
         with: |i: tutti_nodes_contract::Instance<F>| i.with_events(0, phrase()),
+        release: Release::Notes(|| Box::new(tutti_midi_nodes_event::ChannelMap::new(Routes::identity()).0), keys),
     }
     row! {
         node: MidiDelay,
         spec: no_impulse("midi delay", 0, 0, "events in"),
         make: MidiDelay::free(Seconds::new(0.002)).0,
         with: |i: tutti_nodes_contract::Instance<F>| i.with_events(0, phrase()),
+        release: Release::Notes(|| Box::new(MidiDelay::free(Seconds::new(0.002)).0), keys),
     }
     row! {
         node: MidiFilter,
         spec: no_impulse("midi filter", 0, 0, "events in"),
         make: MidiFilter::new(Pass::default()).0,
         with: |i: tutti_nodes_contract::Instance<F>| i.with_events(0, phrase()),
+        release: Release::Notes(|| Box::new(MidiFilter::new(Pass::default()).0), keys),
     }
     row! {
         node: NoteRepeat,
         spec: no_impulse("note repeat", 0, 0, "events in"),
         make: NoteRepeat::free(Hz::new(200.0)).0,
         with: |i: tutti_nodes_contract::Instance<F>| i.with_events(0, phrase()),
+        release: Release::Notes(|| {
+            let (node, controls) = NoteRepeat::free(Hz::new(200.0));
+            controls.gate.store(unit(1.0));
+            Box::new(node)
+        }, keys),
     }
     row! {
         node: ToMidi1,
         spec: no_impulse("to midi 1", 0, 0, "events in"),
         make: ToMidi1::new(Translation::Default).0,
         with: |i: tutti_nodes_contract::Instance<F>| i.with_events(0, phrase()),
+        release: Release::Nothing("it keeps no note: what it passes on is its source's"),
     }
     row! {
         node: ToMidi2,
         spec: no_impulse("to midi 2", 0, 0, "events in"),
         make: ToMidi2::new(Seconds::new(0.004)).0,
         with: |i: tutti_nodes_contract::Instance<F>| i.with_events(0, phrase()),
+        release: Release::Nothing("it keeps no note: what it passes on is its source's"),
     }
     row! {
         node: Transpose,
         spec: no_impulse("transpose", 0, 0, "events in"),
         make: Transpose::new(Semis::new(3.0)).0,
         with: |i: tutti_nodes_contract::Instance<F>| i.with_events(0, phrase()),
+        release: Release::Notes(|| Box::new(Transpose::new(Semis::new(3.0)).0), keys),
     }
     row! {
         node: VelocityCurve,
         spec: no_impulse("velocity curve", 0, 0, "events in"),
         make: VelocityCurve::new(VelocityLaw::default()).0,
         with: |i: tutti_nodes_contract::Instance<F>| i.with_events(0, phrase()),
+        release: Release::Nothing("it keeps no note: what it passes on is its source's"),
     }
     row! {
         node: ClipPlayer,
         spec: no_impulse("clip player", 0, 0, "a generator of events"),
         make: ClipPlayer::new(&Publisher::new(Song::Lines.transport()), clip()).0,
+        release: Release::Notes(|| {
+            let transport = Publisher::new(Song::Lines.transport());
+            Box::new(ClipPlayer::new(&transport, long_notes()).0)
+        }, Vec::new),
     }
     row! {
         node: ClockOut,
         spec: no_impulse("clock out", 0, 0, "a generator of events"),
         make: ClockOut::new(&Publisher::new(Song::Lines.transport())).0,
+        release: Release::Nothing("it gives the clock, which holds no note"),
     }
 }
 

@@ -165,6 +165,17 @@ impl Stepper {
             && (self.keys.active().is_empty() || !timing.is_running())
     }
 
+    /// The Note Offs of everything sounding: the notes made and the notes passed through.
+    pub(crate) fn note_offs(&self, emit: &mut dyn FnMut(Ump) -> bool) {
+        self.made.note_offs(&mut *emit);
+        self.through.note_offs(emit);
+    }
+
+    /// The most notes [`note_offs`](Self::note_offs) gives.
+    pub(crate) fn max_sounding(&self) -> usize {
+        self.made.capacity() + self.through.capacity()
+    }
+
     pub(crate) fn counts(&self) -> Counts {
         let mut counts = self.through.counts().plus(self.made.counts());
         counts.refused_notes = counts.refused_notes.saturating_add(self.keys.evicted());

@@ -2,7 +2,7 @@
 
 use tutti_buffers::Float;
 use tutti_dsp_fir::FftFloat;
-use tutti_graph_node::RenderConfig;
+use tutti_graph_node::{Node, RenderConfig};
 #[cfg(feature = "fft")]
 use tutti_nodes_contract::impulse_on_output_is_centred_on_latency;
 use tutti_nodes_contract::{
@@ -10,10 +10,11 @@ use tutti_nodes_contract::{
     f32_readings_agree_with_f64, idle_reports_keep_the_readings, impulse_arrives_at_latency,
     impulse_is_centred_on_latency, non_finite_input_leaves_readings_finite,
     output_does_not_depend_on_the_cut, process_does_not_allocate,
-    readings_do_not_depend_on_the_cut, sound_between_silences, standard_script,
-    writes_every_output_sample,
+    readings_do_not_depend_on_the_cut, releases_what_it_sounds, sound_between_silences,
+    standard_script, writes_every_output_sample,
 };
 use tutti_nodes_inlet::Resamplable;
+use tutti_ump::Ump;
 
 /// A width every node of the repository is built at.
 pub(crate) trait Width: Float + FftFloat + Resamplable {}
@@ -213,6 +214,37 @@ fn readings<F: Width>(spec: &Spec, make: fn() -> Sink<F>, shape: Shape) {
     );
 }
 
+/// What a node with an event output gives when a wire out of it is removed and when it is.
+#[derive(Clone, Copy)]
+pub(crate) enum Release {
+    /// A Note Off for each note sounding, as [`releases_what_it_sounds`] has it, for the node this
+    /// builds and the input it is fed.
+    Notes(fn() -> Box<dyn Node<f32>>, fn() -> Vec<(u64, Ump)>),
+    /// Nothing: the node asks for no final call, for the reason given.
+    Nothing(&'static str),
+}
+
+/// Holds an entry's release against the node's declaration and runs it.
+fn release(spec: &Spec, release: Option<Release>, events: bool, asks: bool) {
+    match release {
+        Some(Release::Notes(make, input)) => {
+            assert!(asks, "{}: the node asks for no final call", spec.label);
+            let released = releases_what_it_sounds(make, &input(), 2);
+            println!("{}: {released:?}", spec.label);
+        }
+        Some(Release::Nothing(reason)) => {
+            println!("no release: {reason}");
+            assert!(events, "{}: a node with no event output", spec.label);
+            assert!(!asks, "{}: the node asks for a final call", spec.label);
+        }
+        None => assert!(
+            !events,
+            "{}: the entry of a node with an event output says what it releases",
+            spec.label,
+        ),
+    }
+}
+
 /// The two widths of a sink: the node and what reads it.
 pub(crate) type Sinks = (fn() -> Sink<f32>, fn() -> Sink<f64>);
 
@@ -222,6 +254,7 @@ pub(crate) fn check(
     narrow: fn() -> Instance<f32>,
     wide: fn() -> Instance<f64>,
     sinks: Option<Sinks>,
+    released: Option<Release>,
 ) {
     // The harness prints this for a test that fails, which names the entry.
     println!("entry: {} {spec:?}", spec.label);
@@ -230,6 +263,10 @@ pub(crate) fn check(
     }
     one_width(spec, narrow);
     let ports = one_width(spec, wide);
+    let asks = declaration_of(wide(), RenderConfig::default())
+        .final_call()
+        .is_some();
+    release(spec, released, ports.events, asks);
     if ports.audio || ports.events {
         widths(spec, narrow, wide, ports.shape);
         assert!(
@@ -277,20 +314,32 @@ fn widths(spec: &Spec, narrow: fn() -> Instance<f32>, wide: fn() -> Instance<f64
 /// an optional `with` that gives the instance its events or sounds. A sink's entry names its
 /// `sink` as well, what builds it with its readings.
 macro_rules! row {
+    (@release) => {
+        None
+    };
+    (@release $release:expr) => {
+        Some($release)
+    };
     (@sinks) => {
         None
     };
     (@sinks $sink:ident) => {
         Some(($sink::<f32>, $sink::<f64>))
     };
-    (node: $node:ty, spec: $spec:expr, make: $make:expr $(, with: $with:expr)? $(, sink: $sink:ident)? $(,)?) => {{
+    (node: $node:ty, spec: $spec:expr, make: $make:expr $(, with: $with:expr)? $(, sink: $sink:ident)? $(, release: $release:expr)? $(,)?) => {{
         fn make<F: $crate::row::Width>() -> tutti_nodes_contract::Instance<F> {
             let node: $node = $make;
             let instance = tutti_nodes_contract::Instance::new(node);
             $(let instance = ($with)(instance);)?
             instance
         }
-        $crate::row::check(&$spec, make::<f32>, make::<f64>, row!(@sinks $($sink)?));
+        $crate::row::check(
+            &$spec,
+            make::<f32>,
+            make::<f64>,
+            row!(@sinks $($sink)?),
+            row!(@release $($release)?),
+        );
     }};
 }
 pub(crate) use row;

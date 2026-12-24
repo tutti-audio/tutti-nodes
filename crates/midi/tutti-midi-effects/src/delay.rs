@@ -231,6 +231,20 @@ impl MidiDelay {
             && self.echoes.pending_offs() == 0
     }
 
+    /// Gives `emit` a Note Off for each note sounding, those passed through and the echoes, and
+    /// changes nothing: see [`NoteLedger::note_offs`](crate::NoteLedger::note_offs). An echo still
+    /// to come was not sent and has none.
+    pub fn note_offs(&self, mut emit: impl FnMut(Ump) -> bool) {
+        self.through.note_offs(&mut emit);
+        self.echoes.note_offs(emit);
+    }
+
+    /// The most notes [`note_offs`](Self::note_offs) gives.
+    #[must_use]
+    pub fn max_sounding(&self) -> usize {
+        self.through.capacity() + self.echoes.capacity()
+    }
+
     /// What was refused, dropped or sent late so far. A refused echo is a refused note.
     #[must_use]
     pub fn counts(&self) -> Counts {
