@@ -86,6 +86,10 @@ tutti-dsp-waveguide = { git = "https://github.com/tutti-audio/tutti-dsp", rev = 
 tutti-dsp-synthesis = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "5af2bdabb15a881aab04e456623c0f33c28135fd", version = "0.1.0" }
 # The pitch shifter of the spectral nodes, behind their `fft` feature.
 tutti-dsp-stft = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "5af2bdabb15a881aab04e456623c0f33c28135fd", version = "0.1.0" }
+# The denoiser, the harmonic/percussive separation and the cross-synthesis of the spectral nodes.
+tutti-dsp-spectral-mask = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "5af2bdabb15a881aab04e456623c0f33c28135fd", version = "0.1.0" }
+# The typed spectrum views and bin counts the settings of the spectral nodes are given in.
+tutti-spectrum = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "6b6103b60c386cda41a25a20eab3824edba67e45", version = "0.1.0", default-features = false }
 # The receivers the voice allocation is built on, which keep what each channel and note was told.
 tutti-midi1 = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "6022cbcc093a49b5795f350a804b3dbadcb91cd6", version = "0.1.0", default-features = false }
 tutti-midi-set = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "6022cbcc093a49b5795f350a804b3dbadcb91cd6", version = "0.1.0" }

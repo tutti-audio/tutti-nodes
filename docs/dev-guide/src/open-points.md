@@ -165,3 +165,6 @@ a node; each is a change to the crate named.
   node has no spread control and pans a point source; a `Normalized` (0 to 1) converts to no `SpreadAngle`.
 - **`Fold` has no per-channel gain control.** It is a matrix built once; a fold that follows a cell (a downmix level an app moves)
   would be a new node over `FoldLevels`, built again at a control's value.
+- **The dsp's `Denoiser` takes its gain rule once.** `rule` is read-only, so the over-subtraction, the floor and the smoothing
+  are fixed when the node is built; only the noise profile can be replaced while it plays. A setter on each rule that keeps
+  its state would let them be controls.

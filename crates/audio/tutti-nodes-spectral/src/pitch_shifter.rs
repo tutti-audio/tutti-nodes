@@ -1,13 +1,12 @@
 //! The pitch shifter node.
 
+use crate::geometry::cola;
 use core::marker::PhantomData;
 use core::ops::Range;
 use tutti_buffers::{ChannelMap, Float, Planes, PlanesMut};
 use tutti_dsp_delay_line::DelayLine;
 use tutti_dsp_interpolation::{Modulation, Offset, Ramp};
-use tutti_dsp_stft::{
-    self as dsp, ColaGeometry, FftFloat, HopSize, PitchShift, StftError, StftGeometry, WindowLength,
-};
+use tutti_dsp_stft::{self as dsp, FftFloat, HopSize, PitchShift, StftError, WindowLength};
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareError, Processor, RenderConfig,
 };
@@ -89,15 +88,6 @@ pub struct PitchShifter<F> {
     float: PhantomData<fn() -> F>,
 }
 
-/// The geometry of a window and a hop at `rate`, if a synthesis over it returns its input.
-fn geometry(
-    rate: SampleRate,
-    window: WindowLength,
-    hop: HopSize,
-) -> Result<ColaGeometry, StftError> {
-    ColaGeometry::try_from(StftGeometry::new(rate, window, hop))
-}
-
 impl<F: Float + FftFloat> PitchShifter<F> {
     /// A shifter of `map` with a Hann window of `window` frames advanced by `hop`, at `semitones`
     /// and `mix`, and the cells that move them.
@@ -113,7 +103,7 @@ impl<F: Float + FftFloat> PitchShifter<F> {
         semitones: Semitones,
         mix: Mix,
     ) -> Result<(Self, PitchShifterControls), StftError> {
-        geometry(SampleRate::HZ_48000, window, hop)?;
+        cola(SampleRate::HZ_48000, window, hop)?;
         let controls = PitchShifterControls {
             semitones: Param::new(semitones),
             mix: Param::new(mix),
@@ -149,7 +139,7 @@ impl<F: Float + FftFloat> Node<F> for PitchShifter<F> {
         config: &RenderConfig,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let geometry =
-            geometry(config.sample_rate(), self.window, self.hop).map_err(PrepareError::failed)?;
+            cola(config.sample_rate(), self.window, self.hop).map_err(PrepareError::failed)?;
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
         let range = |shift: PitchShift| Semitones::new(shift.get() / 100.0);

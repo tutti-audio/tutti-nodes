@@ -56,7 +56,10 @@ use tutti_nodes_spatial::{
 #[cfg(feature = "fft")]
 use tutti_nodes_spatial::{Hrtf, HrtfMeasurement, HrtfSet};
 #[cfg(feature = "fft")]
-use tutti_nodes_spectral::{HopSize, PitchShifter, WindowLength};
+use tutti_nodes_spectral::{
+    Bin, ColumnCount, Denoiser, HopSize, NoiseProfile, PitchShifter, SpectralSubtraction,
+    WindowLength,
+};
 #[cfg(feature = "fft")]
 use tutti_units::Semitones;
 use tutti_units::{
@@ -504,6 +507,19 @@ fn spectral() {
             tutti_units::Mix::new(0.5).expect("a mix"),
         )
         .expect("a geometry");
+        plain(node)
+    })]);
+    assert_honest(vec![one("denoiser", || {
+        let window = WindowLength::new(Samples::new(256)).expect("a window");
+        let hop = HopSize::new(Samples::new(64)).expect("a hop");
+        let (node, _) = Denoiser::new(
+            stereo(),
+            window,
+            hop,
+            SpectralSubtraction::default(),
+            NoiseProfile::<f32>::silent(ColumnCount::<Bin>::new(129)),
+        )
+        .expect("a denoiser");
         plain(node)
     })]);
 }

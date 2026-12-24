@@ -30,4 +30,6 @@ assert!(declaration.latency().get().get() > 1_024);
 # fn main() {}
 ```
 
+`Denoiser<F, R>` (`fft`) scales each bin of a frame by the gain a rule of `tutti-dsp-spectral-mask` (`SpectralSubtraction`, `Wiener` or `LogSpectralAmplitude`) gives against the noise: a `NoiseProfile` the app captures and can replace while the node plays (`ProfileCell`), or, built with `Denoiser::tracking`, a tracker that follows the noise of the input. The rule's settings are fixed when the node is built. The declared latency is the window.
+
 The crate adapts algorithms to the node interface and holds no algorithm of its own.

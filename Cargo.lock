@@ -875,6 +875,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-dsp-spectral-mask"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=5af2bdabb15a881aab04e456623c0f33c28135fd#5af2bdabb15a881aab04e456623c0f33c28135fd"
+dependencies = [
+ "realfft",
+ "thiserror",
+ "tutti-buffers",
+ "tutti-dsp-analysis",
+ "tutti-dsp-stft",
+ "tutti-spectrum",
+ "tutti-units",
+]
+
+[[package]]
 name = "tutti-dsp-stft"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=5af2bdabb15a881aab04e456623c0f33c28135fd#5af2bdabb15a881aab04e456623c0f33c28135fd"
@@ -1546,15 +1560,19 @@ dependencies = [
 name = "tutti-nodes-spectral"
 version = "0.1.0"
 dependencies = [
+ "arc-lend",
  "assert_no_alloc",
+ "thiserror",
  "tutti-buffers",
  "tutti-dsp-delay-line",
  "tutti-dsp-interpolation",
+ "tutti-dsp-spectral-mask",
  "tutti-dsp-stft",
  "tutti-graph-node",
  "tutti-nodes-contract",
  "tutti-nodes-control",
  "tutti-param",
+ "tutti-spectrum",
  "tutti-units",
 ]
 

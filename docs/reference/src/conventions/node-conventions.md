@@ -1685,4 +1685,20 @@ output does not depend on the block cut or on whether the node was skipped.
 `the_output_ends_within_the_latency_and_the_tail`; `a_shift_raised_during_the_ring_out_does_not_cut_it_short`;
 `a_stream_that_rested_starts_again_as_a_new_one_whatever_the_blocks_are`; `honouring_the_idle_reports_gives_the_same_bits`.
 
+<a id="n95"></a>**N95.** `Denoiser` shall scale each bin of each frame by the gain its `GainRule` gives against the noise, as the
+dsp's denoiser does, with one gain for every channel. The noise is a profile the app publishes, taken at the next analysis
+frame, or a `MinimumStatistics` tracker whose frame period is the hop at the rate the node is prepared at. A rule or a
+profile of other bins than the window's shall be refused where it is given.
+
+*Test* (`tutti-nodes-spectral`): `the_denoiser_raises_the_snr_of_a_sine_in_noise_by_fifteen_decibels`;
+`the_node_is_the_dsps_stream_to_the_bit_through_its_ring_out`; `a_tracking_denoiser_is_the_dsps_over_a_tracker_of_the_hops_period`;
+`a_published_profile_is_the_noise_from_the_next_frame`; `a_profile_or_a_rule_of_other_bins_is_refused`;
+`the_declared_latency_is_the_window`; `the_denoiser_passes_the_checks_at_both_widths`.
+
+<a id="n96"></a>**N96.** A spectral node over a processor of `tutti-dsp-spectral-mask` shall end its output at the declared latency and the
+dsp's tail after the last nonzero input, and then report idle. The next nonzero input shall start the stream as a new one.
+
+*Test* (`tutti-nodes-spectral`): `the_denoiser_reports_after_the_latency_and_the_dsps_tail`;
+`a_denoiser_that_rested_tracks_the_noise_anew_whatever_the_blocks_are`; `honouring_the_idle_reports_gives_the_same_bits`.
+
 [R13 and R17 of the graph reference]: https://github.com/tutti-audio/tutti-graph/blob/main/docs/reference/src/requirements/nodes-wires.md

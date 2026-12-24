@@ -3,7 +3,7 @@ name = "tutti-nodes-spectral"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Spectral nodes for the tutti graph: a pitch shifter with a semitone and a mix control over tutti-dsp-stft"
+description = "Spectral nodes for the tutti graph: a pitch shifter and a denoiser over the short-time Fourier transform of tutti-dsp"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -19,8 +19,16 @@ std-only = true
 workspace = true
 
 [features]
-# `PitchShifter`, over the phase vocoder of `tutti-dsp-stft` and its FFT.
-fft = ["dep:tutti-dsp-stft", "tutti-dsp-stft/fft"]
+# The nodes, over the spectral processors of `tutti-dsp` and their FFT.
+fft = [
+    "dep:arc-lend",
+    "dep:thiserror",
+    "dep:tutti-dsp-spectral-mask",
+    "tutti-dsp-spectral-mask/stft",
+    "dep:tutti-dsp-stft",
+    "tutti-dsp-stft/fft",
+    "dep:tutti-spectrum",
+]
 
 [dependencies]
 # `Offset`: how a control input moves a control; `Ramp`: the mix.
@@ -37,6 +45,14 @@ tutti-param.workspace = true
 tutti-buffers.workspace = true
 # `PitchShifter`, `ColaGeometry` and `PitchShift`.
 tutti-dsp-stft = { workspace = true, optional = true }
+# `Denoiser`, the gain rules and the noise sources.
+tutti-dsp-spectral-mask = { workspace = true, optional = true }
+# `ColumnCount`, `Bin` and `Spectrum`: the bins a noise profile and a gain rule are given over.
+tutti-spectrum = { workspace = true, optional = true }
+# The cell a new noise profile reaches the audio thread through.
+arc-lend = { workspace = true, optional = true }
+# The `Error` derive of the constructors' errors.
+thiserror = { workspace = true, optional = true }
 # `DelayLine`: the dry signal, late by the shifter's latency.
 tutti-dsp-delay-line.workspace = true
 
@@ -46,8 +62,9 @@ tutti-nodes-contract = { path = "../../../testing/tutti-nodes-contract" }
 # The allocation gate: the test binary installs `AllocDisabler`.
 assert_no_alloc.workspace = true
 tutti-graph-node = { workspace = true, features = ["testing"] }
-# The dsp shifter, the oracle of the node's latency and tail.
+# The dsp processors, the oracles of the nodes' output, latency and tail.
 tutti-dsp-stft = { workspace = true, features = ["fft"] }
+tutti-dsp-spectral-mask = { workspace = true, features = ["stft"] }
 
 [[test]]
 name = "spectral"
