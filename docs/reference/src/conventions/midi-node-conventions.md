@@ -569,6 +569,19 @@ interval, the velocity multiplied by the decay at each, with the note's own gate
 `a_midi1_echo_never_becomes_velocity_0`; `a_note_off_keeps_the_interval_its_note_on_had`;
 `a_synced_echo_is_the_beats_later_by_the_tempo_map`.
 
+<a id="m75"></a>**M75.** A synced MIDI delay shall keep each echo, its Note Off included, as the beats still to pass until it
+sounds, and the tempo map shall give the frame: a tempo changed on the map or published shall move every echo to come. The
+beats passed shall not be the song position: a seek or a loop wrap shall move no echo. While the position does not move (the
+transport stopped, or before the frame playback counts from), beats shall pass at the tempo of that position. A gate shall
+be at least one frame. A delay set in seconds shall keep its echoes at their frames.
+
+*Test* (`tutti-midi-effects`): `a_tempo_published_while_an_echo_waits_moves_it`;
+`a_note_off_after_the_tempo_changed_keeps_the_beats_of_the_gate`;
+`a_tempo_changed_on_the_frame_of_an_echo_keeps_it_and_moves_the_next`; `a_synced_echo_follows_a_tempo_ramp`;
+`a_loop_wrap_while_echoes_wait_neither_loses_nor_bunches_them`; `a_synced_delay_sees_every_wrap_inside_a_block`; `a_seek_while_echoes_wait_leaves_them_their_beats`;
+`a_synced_delay_gives_the_same_frames_at_every_block_length`;
+`a_note_played_while_stopped_is_echoed_at_the_tempo_of_the_position`.
+
 <a id="m48"></a>**M48.** An echo past the queue's capacity shall be refused and counted, and one taken shall have room for its
 Note Off. A stop shall end the echoes, and All Notes Off those of its channel.
 

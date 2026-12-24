@@ -26,8 +26,9 @@ pub const ECHO_EVENTS: usize = 512;
 ///
 /// The ports are one event input and one event output. A node made [`free`](Self::free) spaces
 /// the echoes by a time; one made [`synced`](Self::synced) by beats of the published transport's
-/// tempo, which it reads at its output frame, and a stop of that transport ends the echoes. A
-/// musical delay is not latency: the node declares none.
+/// tempo, which it reads at its output frame. A synced echo waits for its beats to pass, so a
+/// change of tempo moves it and a seek or a loop wrap does not, and a stop of that transport ends
+/// the echoes. A musical delay is not latency: the node declares none.
 ///
 /// The cells are read at the start of each call. The node reports idle when no echo is to come or
 /// sounding.
@@ -179,11 +180,11 @@ impl<F: Float> Processor<F> for Delay {
             effect.begin(start..end, timing, write(&mut out, start));
             each_event(io, *input, *output, |offset, packet, out| {
                 let at = Frame::new(start.get().saturating_add(offset.get() as u64));
-                effect.advance(at, write(out, start));
+                effect.advance(at, timing, write(out, start));
                 effect.receive(at, packet, timing, write(out, start));
             });
             let mut out = io.event_output(*output);
-            effect.advance(end, write(&mut out, start));
+            effect.advance(end, timing, write(&mut out, start));
         });
         self.readings.add(self.effect.counts(), &mut self.seen);
         if self.effect.is_idle() {

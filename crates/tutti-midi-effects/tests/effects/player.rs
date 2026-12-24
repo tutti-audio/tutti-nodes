@@ -147,10 +147,10 @@ impl Played for MidiDelay {
         let timing = timing.delay(start);
         self.begin(Frame::new(start)..Frame::new(end), timing, emit(out));
         for &(at, packet) in events {
-            self.advance(Frame::new(at), emit(out));
+            self.advance(Frame::new(at), timing, emit(out));
             self.receive(Frame::new(at), packet, timing, emit(out));
         }
-        self.advance(Frame::new(end), emit(out));
+        self.advance(Frame::new(end), timing, emit(out));
     }
 }
 

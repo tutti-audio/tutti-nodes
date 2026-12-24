@@ -26,7 +26,7 @@ pub(crate) trait Choose {
 }
 
 /// The frame of the first of `runs` that starts with a jump.
-fn first_jump(mut runs: Runs<'_>) -> Option<u64> {
+pub(crate) fn first_jump(mut runs: Runs<'_>) -> Option<u64> {
     runs.find(Run::jumped).map(|run| run.frames().start.get())
 }
 

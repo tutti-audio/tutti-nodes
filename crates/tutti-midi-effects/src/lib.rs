@@ -32,6 +32,7 @@ mod clip;
 mod clip_player;
 mod clock_out;
 mod delay;
+mod delay_clock;
 mod effect;
 mod filter;
 mod keys;
