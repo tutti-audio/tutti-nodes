@@ -18,12 +18,8 @@ a node; each is a change to the crate named.
 
 - **A stolen or cut voice stops at once.** `VoiceTable` frees it on the command, so there is no fade and a steal clicks. A
   fade needs a second set of voices that sound out, or a table that keeps a cut voice until it says it is at rest.
-- **The key-based volume and pan of a Rhythm Channel's keys (General MIDI 2 section 4.7) are not applied**, nor the
-  effect sends. `VoiceTable::allocator` gives them; the instrument has no bus for a send and its voices no key gain.
 - **`SynthVoice`'s release is not caught by the damper**, since the dsp envelope has no way back from release to sustain
   but a new attack.
-- **`SynthVoice` reads its cells at note start only.** A cutoff or a sustain moved under a held note needs the filter and
-  the envelope aimed on a grid.
 - **Master Balance moves nothing.** No specification gives its curve.
 - **A reply to a Universal System Exclusive message is dropped**, since the instrument has no event output.
 

@@ -21,6 +21,9 @@ use tutti_voice_allocation::{Glide, NoteStart, NoteVoice, Patch, Strike, VoiceCo
 /// The frames of each block the streams are read in.
 pub(crate) const BLOCK: usize = 64;
 
+/// Three stereo outputs and five mono ones.
+const PLANES: usize = 11;
+
 /// The level control input and no signal.
 pub(crate) const SHAPE: Shape = Shape {
     signals: 0,
@@ -172,11 +175,35 @@ pub(crate) fn streams<F: Float>(instance: Instance<F>, blocks: usize) -> [Vec<f6
 /// The planes of all three outputs, as [`streams`]: left and right of the main output, of the
 /// reverb send and of the chorus send.
 pub(crate) fn every_stream<F: Float>(instance: Instance<F>, blocks: usize) -> [Vec<f64>; 6] {
+    let mut planes = planes(instance, blocks).into_iter();
+    core::array::from_fn(|_| {
+        planes
+            .next()
+            .expect("the planes of the three stereo outputs")
+    })
+}
+
+/// The five control outputs of the effect settings, as [`streams`].
+pub(crate) fn setting_streams<F: Float>(instance: Instance<F>, blocks: usize) -> [Vec<f64>; 5] {
+    let mut planes = planes(instance, blocks).into_iter().skip(6);
+    core::array::from_fn(|_| {
+        planes
+            .next()
+            .expect("the planes of the five control outputs")
+    })
+}
+
+/// Every plane of the outputs.
+fn planes<F: Float>(instance: Instance<F>, blocks: usize) -> Vec<Vec<f64>> {
     let script = vec![Step::new(BLOCK, Source::Silence, Source::Silence); blocks];
     let rendered = render(instance, SHAPE, RenderConfig::default(), &script);
-    let mut sides: [Vec<f64>; 6] = Default::default();
+    let mut sides = vec![Vec::new(); PLANES];
     for planes in rendered {
-        assert_eq!(planes.len(), 6 * BLOCK, "three stereo outputs");
+        assert_eq!(
+            planes.len(),
+            PLANES * BLOCK,
+            "three stereo and five mono outputs"
+        );
         for (side, plane) in sides.iter_mut().zip(planes.as_chunks::<BLOCK>().0) {
             side.extend_from_slice(plane);
         }

@@ -6,6 +6,7 @@ use assert_no_alloc::AllocDisabler;
 static ALLOC: AllocDisabler = AllocDisabler;
 
 mod contract;
+mod effects;
 mod host;
 mod keys;
 mod support;

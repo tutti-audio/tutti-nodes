@@ -20,6 +20,7 @@ use tutti_voice_allocation::{
     FrameClock, Input, InputReader, Patch, VoiceAllocator, VoiceConfig, VoiceTable,
 };
 
+use crate::effects::{self, EFFECT_OUTPUTS};
 use crate::fade::{Fade, Played};
 use crate::voice::InstrumentVoice;
 
@@ -51,7 +52,8 @@ pub struct InstrumentControls {
     pub level: Param<Amplitude>,
 }
 
-/// A polyphonic instrument: notes in, stereo out, with the stereo sends of a reverb and a chorus.
+/// A polyphonic instrument: notes in, stereo out, with the stereo sends of a reverb and a chorus
+/// and the control signals that set them.
 ///
 /// The notes are `tutti-voice-allocation`'s [`VoiceTable`], so polyphony, stealing, the pedals,
 /// mono and legato, bend, tuning, per-note values and MPE zones are the allocator's and its
@@ -66,7 +68,12 @@ pub struct InstrumentControls {
 /// 2. audio input 0: the level control input, mono, an offset in decibels;
 /// 3. audio output 0: stereo, the notes;
 /// 4. audio output 1: stereo, the reverb send;
-/// 5. audio output 2: stereo, the chorus send.
+/// 5. audio output 2: stereo, the chorus send;
+/// 6. audio output 3: mono, the Reverb Time, an offset in seconds;
+/// 7. audio output 4: mono, the chorus's Mod Rate, an offset in octaves;
+/// 8. audio output 5: mono, the chorus's Mod Depth, an offset in seconds;
+/// 9. audio output 6: mono, the chorus's Feedback, an offset added to the feedback;
+/// 10. audio output 7: mono, the chorus's send to the reverb, a linear gain.
 ///
 /// # Events
 ///
@@ -102,8 +109,27 @@ pub struct InstrumentControls {
 /// them: Reverb Send Level (CC 91, section 3.3.19, 40 at first) and Chorus Send Level (CC 93,
 /// section 3.3.20, 0 at first), each linear in amplitude. A send output is every note as the main
 /// output has it, times its channel's level. The effects are the graph's nodes, wired after the
-/// send outputs; this node does not tell them the Global Parameter Control settings (sections 4.4
-/// and 4.5), the chorus's send to the reverb among them.
+/// send outputs.
+///
+/// # Effect settings
+///
+/// Global Parameter Control (sections 4.4 and 4.5) sets the Reverb's Type and Time and the
+/// Chorus's Type, Mod Rate, Mod Depth, Feedback and Send to Reverb. The node gives them on
+/// outputs 3 to 7, which are wired to the control inputs of the effect nodes: each is what the
+/// messages have changed from the initial status, by the law of the control input it is for, so
+/// the effect's cell is set to [`EffectSettings::initial`](crate::EffectSettings::initial):
+///
+/// - output 3 to the `low` decay input of an `Fdn` (or the decay input of a `Plate`), whose
+///   longest decay is at least 9 s;
+/// - outputs 4, 5 and 6 to the rate, depth and feedback inputs of a `SweptDelay`, whose centre is
+///   at least 20 ms where every Mod Depth is to be whole (the depth of value 127 is 20 ms either
+///   side);
+/// - output 7 to the gain input of a `Vca` on the chorus's output, which goes to the reverb's
+///   input beside the reverb send: the graph sums them.
+///
+/// A Type is heard as the parameters selecting it sets (the specification's names are examples
+/// of designs, not algorithms: section 4.4.1). A value changes at its message's frame, and
+/// GM2 System On, GM1 System On and System Reset return every output to 0.
 ///
 /// # Keys of a Rhythm Channel
 ///
@@ -124,8 +150,9 @@ pub struct InstrumentControls {
 /// # Idle
 ///
 /// The node reports idle in a block no voice or fading note sounded in and that it ends with
-/// neither, so from
-/// then on it gives zeros until an event arrives, and the renderer calls it again for that event. A
+/// neither, and only while every effect setting is the initial one, since a skipped node's
+/// outputs read as zeros. From then on it gives zeros until an event arrives, and the renderer
+/// calls it again for that event. A
 /// write to the level cell wakes nothing: with no voice there is nothing it moves.
 ///
 /// ```
@@ -141,7 +168,7 @@ pub struct InstrumentControls {
 /// let (declaration, _processor) =
 ///     prepare_alone::<f32>(&mut instrument, &RenderConfig::default())?;
 /// assert_eq!(declaration.event_inputs().len(), 1);
-/// assert_eq!(declaration.audio_outputs().len(), 3);
+/// assert_eq!(declaration.audio_outputs().len(), 8);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
 pub struct Instrument<V, P> {
@@ -215,6 +242,7 @@ impl<F: Float, V: InstrumentVoice, P: Patch + Clone + Send + 'static> Node<F> fo
             Amplitude::MIN..=Amplitude::clamped(MAX_LEVEL),
         );
         let outs = core::array::from_fn(|_| ports.audio_output(ChannelMap::STEREO));
+        let settings = core::array::from_fn(|_| ports.audio_output(ChannelMap::MONO));
         let block = config.max_block().get();
         let mut voice = self.voice.clone();
         voice.prepare(rate);
@@ -233,6 +261,9 @@ impl<F: Float, V: InstrumentVoice, P: Patch + Clone + Send + 'static> Node<F> fo
             mono: vec![F::ZERO; block.max(STEAL_FADE.get())],
             fade: Fade::new(STEAL_FADE),
             mix: core::array::from_fn(|_| vec![F::ZERO; block]),
+            settings,
+            setting: [F::ZERO; EFFECT_OUTPUTS],
+            controls: core::array::from_fn(|_| vec![F::ZERO; block]),
             float: PhantomData,
         };
         Ok(ports.finish(processor))
@@ -254,12 +285,21 @@ struct InstrumentProcessor<F, V: InstrumentVoice, P> {
     fade: Fade<F, PLANES>,
     /// The voices summed on each plane of the outputs, before the level.
     mix: [Vec<F>; PLANES],
+    /// The control outputs of the effect settings.
+    settings: [AudioOutput; EFFECT_OUTPUTS],
+    /// What each gives from the frame reached.
+    setting: [F; EFFECT_OUTPUTS],
+    /// The block of each.
+    controls: [Vec<F>; EFFECT_OUTPUTS],
     float: PhantomData<fn() -> F>,
 }
 
 impl<F: Float, V: InstrumentVoice, P: Patch> InstrumentProcessor<F, V, P> {
-    /// Aims each voice's gains at what its channel and key have been told.
+    /// Aims each voice's gains at what its channel and key have been told, and the control
+    /// outputs at what the effects have.
     fn aim(&mut self) {
+        let allocator = self.table.allocator();
+        self.setting = effects::outputs(allocator.reverb(), allocator.chorus()).map(F::from_design);
         self.table.retain(|played, allocator| {
             played.aim(gains(allocator, played.channel, played.key));
             true
@@ -364,8 +404,13 @@ impl<F: Float, V: InstrumentVoice, P: Patch> InstrumentProcessor<F, V, P> {
             mono,
             mix,
             fade,
+            setting,
+            controls,
             ..
         } = self;
+        for (control, &value) in controls.iter_mut().zip(setting.iter()) {
+            control[span.clone()].fill(value);
+        }
         let mut mix = mix.each_mut().map(|plane| &mut plane[span.clone()]);
         for plane in &mut mix {
             plane.fill(F::ZERO);
@@ -445,6 +490,7 @@ impl<F: Float, V: InstrumentVoice, P: Patch + Send> Processor<F> for InstrumentP
             self.render(first, range);
         }
         let mut silent = [false; OUTPUTS];
+        let mut unset = [false; EFFECT_OUTPUTS];
         {
             let (inputs, mut outputs) = io.audio();
             let steady = self.level.is_silent(&inputs);
@@ -473,13 +519,32 @@ impl<F: Float, V: InstrumentVoice, P: Patch + Send> Processor<F> for InstrumentP
                     .iter()
                     .all(|mix| mix[..frames].iter().all(|&y| y == F::ZERO));
             }
+            for ((&output, control), unset) in
+                self.settings.iter().zip(&self.controls).zip(&mut unset)
+            {
+                let control = &control[..frames];
+                outputs
+                    .get_mut(output)
+                    .plane_mut(0)
+                    .copy_from_slice(control);
+                *unset = control.iter().all(|&y| y == F::ZERO);
+            }
         }
         for (&output, &silent) in self.outs.iter().zip(&silent) {
             if silent {
                 io.silence_audio_output(output);
             }
         }
-        if silent == [true; OUTPUTS] && self.table.is_empty() && self.fade.is_empty() {
+        for (&output, &unset) in self.settings.iter().zip(&unset) {
+            if unset {
+                io.silence_audio_output(output);
+            }
+        }
+        if silent == [true; OUTPUTS]
+            && unset == [true; EFFECT_OUTPUTS]
+            && self.table.is_empty()
+            && self.fade.is_empty()
+        {
             io.report_idle();
         }
     }

@@ -88,3 +88,7 @@ path = "tests/alloc/main.rs"
 [[test]]
 name = "table"
 path = "tests/table/main.rs"
+
+[[test]]
+name = "wiring"
+path = "tests/wiring/main.rs"
