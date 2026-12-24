@@ -44,8 +44,8 @@ use tutti_nodes_oscillator::{
     WavetableOscillator,
 };
 use tutti_nodes_resonator::{
-    BowedString, Clarinet, FormantFilter, ModalResonator, Mode, Modes, PickComb, PluckedString,
-    Voice, Vowel, WaveguideString,
+    BowedString, Clarinet, Flute, FormantFilter, ModalResonator, Mode, Modes, PickComb,
+    PluckedString, Voice, Vowel, WaveguideString,
 };
 #[cfg(feature = "fft")]
 use tutti_nodes_reverb::ConvolutionReverb;
@@ -430,6 +430,9 @@ fn resonators() {
         }),
         case("clarinet", &[Signal::Level(0.6)], move || {
             plain(Clarinet::<f32>::new(pitch).0)
+        }),
+        case("flute", &[Signal::Level(0.6)], move || {
+            plain(Flute::<f32>::new(pitch).0)
         }),
         one("formant filter", || {
             plain(FormantFilter::<f32>::new(stereo(), Voice::Alto, Vowel::A).0)

@@ -1656,11 +1656,25 @@ exactly at rest.
 
 *Test* (`tutti-nodes-resonator`): `the_modal_resonator_passes_the_checks`; `the_formant_filter_passes_the_checks`;
 `the_pick_comb_passes_the_checks`; `the_plucked_string_passes_the_checks`; `the_waveguide_string_passes_the_checks`;
-`the_bowed_string_passes_the_checks`; `the_clarinet_passes_the_checks`; `a_driven_control_input_keeps_a_silent_resonator_awake`;
+`the_bowed_string_passes_the_checks`; `the_clarinet_passes_the_checks`; `the_flute_passes_the_checks`; `every_cell_of_the_flute_wakes_it`;
+`a_driven_control_input_keeps_a_silent_resonator_awake`;
 `a_pick_combs_delayed_pulse_is_heard_before_it_reports_idle`; `a_clarinet_sounds_its_pitch_under_a_steady_breath`;
 `a_clarinet_is_skipped_once_the_breath_stops_and_its_bore_is_at_rest`; `a_string_under_a_still_bow_is_skipped_by_its_tail`;
 `every_cell_of_the_modal_and_formant_resonators_wakes_them`; `every_cell_of_the_clarinet_wakes_it`;
 `every_cell_of_the_pick_comb_and_the_strings_wakes_them`.
+
+<a id="n101"></a>**N101.** `Flute` shall give the dsp's flute driven by the mouth pressure on its first input, with controls for the
+frequency (in octaves on its input, up to an eighth of the rate), the jet ratio, the reflection pole and the noise, each in
+the dsp's range. Once the pressure has been 0 for the dsp's tail at the idle floor, or the flute is exactly at rest, it shall
+clear the flute, at that frame and not at a block's end, so that the breath's noise starts again at a frame that does not
+depend on the cut or on whether the node was skipped. A control moved during the ring-out shall start the count again. It
+shall report idle once it has been cleared and its inputs are silent.
+
+*Test* (`tutti-nodes-resonator`): `a_blown_flute_sounds_its_pitch_to_two_cents`;
+`a_jet_of_half_the_ratio_overblows_the_flute_to_the_octave`; `the_flute_is_the_dsps_flute_at_its_controls`;
+`each_control_input_of_a_flute_adds_to_its_cell`; `a_flute_is_silent_and_skipped_once_the_breath_stops`;
+`a_noisy_breath_after_the_ring_out_is_a_first_breath_wherever_the_blocks_are_cut`;
+`a_flute_rings_as_the_dsps_for_its_whole_tail_counted_again_from_a_moved_control`.
 
 <a id="n85"></a>**N85.** A synthesis node (`Fm`, `Additive`, `Vosim`, `Fof`, `Grains`) has controls and no signal input, and shall never report
 idle: it has no amplitude that rests it in every case, and a voice is shaped by an envelope through a `Vca`. It shall take its cells

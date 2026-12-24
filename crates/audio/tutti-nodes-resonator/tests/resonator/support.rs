@@ -82,3 +82,34 @@ pub(crate) fn assert_frames(got: &[f64], bound: f64, what: &str, want: impl Fn(u
         );
     }
 }
+
+/// The frequency of the largest correlation with `signal` within 3 percent of `near` Hz, to 0.01
+/// cent, and the amplitude of the sine of that frequency in `signal`.
+pub(crate) fn partial(signal: &[f64], near: f64) -> (f64, f64) {
+    let amplitude = |hz: f64| {
+        let (mut s, mut c) = (0.0, 0.0);
+        for (n, y) in signal.iter().enumerate() {
+            // A Hann window, so a partial elsewhere leaks next to nothing here.
+            let w = 1.0 - (TAU * n as f64 / signal.len() as f64).cos();
+            let phase = TAU * hz * n as f64 / RATE;
+            s += w * y * phase.sin();
+            c += w * y * phase.cos();
+        }
+        2.0 * s.hypot(c) / signal.len() as f64
+    };
+    // Narrows about the best of a few points until the step is under a hundredth of a cent.
+    let (mut best, mut step) = (near, 0.005 * near);
+    while step > 5e-6 * near {
+        best = (-6..=6)
+            .map(|k| best + f64::from(k) * step)
+            .max_by(|&a, &b| amplitude(a).total_cmp(&amplitude(b)))
+            .expect("a frequency");
+        step /= 5.0;
+    }
+    (best, amplitude(best))
+}
+
+/// The distance of `got` from `want`, in cents.
+pub(crate) fn cents(got: f64, want: f64) -> f64 {
+    1_200.0 * (got / want).log2()
+}

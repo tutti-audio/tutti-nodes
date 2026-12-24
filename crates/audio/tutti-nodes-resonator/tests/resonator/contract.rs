@@ -10,9 +10,10 @@ use tutti_nodes_contract::{
     sound_between_silences, write_while_skipped_is_heard, writes_every_output_sample,
 };
 use tutti_nodes_resonator::{
-    BowedString, BowedStringControls, Clarinet, ClarinetControls, FormantFilter,
-    FormantFilterControls, ModalResonator, ModalResonatorControls, PickComb, PickCombControls,
-    PluckedString, PluckedStringControls, Voice, Vowel, WaveguideString, WaveguideStringControls,
+    BowedString, BowedStringControls, Clarinet, ClarinetControls, Flute, FluteControls,
+    FormantFilter, FormantFilterControls, ModalResonator, ModalResonatorControls, PickComb,
+    PickCombControls, PluckedString, PluckedStringControls, Voice, Vowel, WaveguideString,
+    WaveguideStringControls,
 };
 use tutti_units::{Amplitude, Bipolar, Hz, Mix, Normalized, Seconds};
 
@@ -85,6 +86,10 @@ fn bowed<F: Float>() -> (BowedString<F>, BowedStringControls) {
 
 fn clarinet<F: Float>() -> (Clarinet<F>, ClarinetControls) {
     Clarinet::new(Hz::new(220.0))
+}
+
+fn flute<F: Float>() -> (Flute<F>, FluteControls) {
+    Flute::new(Hz::new(880.0))
 }
 
 #[test]
@@ -162,6 +167,16 @@ fn the_clarinet_passes_the_checks() {
         || Instance::new(clarinet::<f64>().0),
     );
     rests_within(BORE_SILENT, shape(3), || Instance::new(clarinet::<f64>().0));
+}
+
+#[test]
+fn the_flute_passes_the_checks() {
+    passes(
+        shape(4),
+        || Instance::new(flute::<f32>().0),
+        || Instance::new(flute::<f64>().0),
+    );
+    rests_within(BORE_SILENT, shape(4), || Instance::new(flute::<f64>().0));
 }
 
 /// The silent blocks of the skip-write scripts, far past every ring here.
@@ -251,6 +266,28 @@ fn every_cell_of_the_clarinet_wakes_it() {
             frequency_write("frequency", frequency, 300.0),
             pole("closure", closure, 0.2),
             pole("reflection", reflection, -0.3),
+        ];
+        (Instance::new(node), writes)
+    });
+}
+
+#[test]
+fn every_cell_of_the_flute_wakes_it() {
+    wakes_after(BORE_SILENT, shape(4), 0, || {
+        let (node, controls) = flute::<f64>();
+        let FluteControls {
+            frequency,
+            jet,
+            reflection,
+            noise,
+        } = controls;
+        let writes = vec![
+            frequency_write("frequency", frequency, 600.0),
+            level("jet", jet, 0.25),
+            CellWrite::new("reflection", move || {
+                reflection.store(Bipolar::clamped(-0.3));
+            }),
+            level("noise", noise, 0.2),
         ];
         (Instance::new(node), writes)
     });
@@ -353,6 +390,12 @@ fn a_node_of_this_crate_first_called_late_takes_its_cells_at_once() {
     });
     takes_at_once(shape(3), || {
         let (node, controls) = pluck::<f64>();
+        (Instance::new(node), move || {
+            controls.frequency.store(Hz::new(523.0));
+        })
+    });
+    takes_at_once(shape(4), || {
+        let (node, controls) = flute::<f64>();
         (Instance::new(node), move || {
             controls.frequency.store(Hz::new(523.0));
         })

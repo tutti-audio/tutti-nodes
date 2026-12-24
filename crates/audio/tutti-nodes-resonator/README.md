@@ -11,6 +11,7 @@ Resonator and string nodes for the tutti graph: a signal drives each, and it rin
 | `WaveguideString<F>` | Two travelling waves between nut and bridge, excited and read at chosen positions. | excitation, frequency, decay, excitation and pickup position control inputs, output |
 | `BowedString<F>` | A waveguide string under a bow. | bow velocity, frequency, decay, bow position, pickup, force and capture control inputs, output |
 | `Clarinet<F>` | A reed and a cylindrical bore. | mouth pressure, frequency, closure and reflection control inputs, output |
+| `Flute<F>` | An air jet and an open bore. | mouth pressure, frequency, jet ratio, reflection and noise control inputs, output |
 
 The signal input is mono, but for `ModalResonator` and `FormantFilter`, which run every channel of their map.
 
