@@ -47,6 +47,13 @@ a node; each is a change to the crate named.
 
 ## tutti-dsp
 
+- **The brass lips bend the pitch up and barely down.** `Brass` models the lips as one outward-striking valve, which sounds
+  only above the bore's impedance peak, so lips set below the note flatten it by under 5 cents while players lip down about
+  a tone and up about half a semitone (Boutin, Smith and Wolfe, JASA 147, 4133, 2020). The two-mode lips of Adachi and Sato
+  (JASA 99, 1200, 1996), with their published figures, do not speak above about 500 Hz on this bore and play flat of the
+  peak, so they do not replace it. The bore is one harmonic loop with no mouthpiece, which may be what the two-mode lips
+  lack; a bore with a mouthpiece, or lips fitted to measured lip motion (Cullen, Gilbert and Campbell, Acustica 86, 704,
+  2000), are the ways on.
 - **`Multiband::retarget`, `Crossover::retarget`, `Sos::to_svf_into` and `SeriesFilter::retarget` return a `Result` for what
   the node fixes.** The first two
   refuse a design of another band count than the one they were built with, and the nodes make every design from the splits they
