@@ -1332,6 +1332,7 @@ dependencies = [
  "tutti-graph-node",
  "tutti-midi-nodes-cv",
  "tutti-midi-nodes-synth",
+ "tutti-music",
  "tutti-nodes-convolution",
  "tutti-nodes-delay",
  "tutti-nodes-distortion",
@@ -1347,6 +1348,8 @@ dependencies = [
  "tutti-nodes-spatial",
  "tutti-nodes-spectral",
  "tutti-nodes-tap",
+ "tutti-tempo",
+ "tutti-timeline",
  "tutti-ump",
  "tutti-units",
  "tutti-voice-allocation",
@@ -1577,16 +1580,20 @@ dependencies = [
 name = "tutti-nodes-modulator"
 version = "0.1.0"
 dependencies = [
+ "arc-lend",
  "assert_no_alloc",
  "tutti-buffers",
  "tutti-dsp-interpolation",
  "tutti-dsp-modulator",
  "tutti-dsp-oscillator",
  "tutti-graph-node",
+ "tutti-music",
  "tutti-nodes-contract",
  "tutti-nodes-control",
  "tutti-nodes-idle",
  "tutti-param",
+ "tutti-tempo",
+ "tutti-timeline",
  "tutti-units",
 ]
 

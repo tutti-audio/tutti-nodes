@@ -52,6 +52,9 @@
 //! The figures the test binaries of the node crates share are here too ([`script()`], [`played`], [`assert_near`],
 //! [`amplitude`], [`tone`], [`through_runner`] and the rest of the measuring helpers).
 //!
+//! What a test of a node that follows a transport is given (constructed songs and the place each has at
+//! every frame) is [`song`].
+//!
 //! What a test of a node driven by MIDI adds (the packets it is given, its outputs as streams) is
 //! [`midi`].
 #![forbid(unsafe_code)]
@@ -61,6 +64,7 @@ mod measure;
 pub mod midi;
 mod script;
 mod sink;
+pub mod song;
 
 pub use check::{
     CellWrite, IdleSummary, Rendered, SkipWrite, event_while_skipped_is_heard,

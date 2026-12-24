@@ -11,16 +11,17 @@ use tutti_dsp_nonlinear::{Curve, Waveshape};
 use tutti_dsp_recursive_design::{CutAlignment, CutDesign, FilterType, Order};
 use tutti_dsp_reverb::{MaxDecay, Tap, VelvetDensity, VelvetLength};
 use tutti_dsp_spatial::{DistanceDesign, SpeakerLayout};
-use tutti_dsp_time_varying_delay::SweepRange;
+use tutti_dsp_time_varying_delay::{Sweep, SweepRange};
 use tutti_midi_nodes_cv::{ControllersToCv, NoteToCv, Signal as CvSignal};
 use tutti_midi_nodes_synth::{Instrument, MelodicPatch, SynthVoice};
 use tutti_nodes_contract::midi::{
     control_change, first_address, midi2_ump, note_number, note_off, note_on, pitch_bend, timed,
 };
+use tutti_nodes_contract::song::Song;
 use tutti_nodes_convolution::{
     Convolver, ImpulseResponse, MatrixConvolver, MatrixImpulseResponse, Partitioning, Swap,
 };
-use tutti_nodes_delay::{FeedbackDelay, Phaser, SweptDelay, Vibrato};
+use tutti_nodes_delay::{FeedbackDelay, Phaser, Publisher, SweptDelay, Vibrato};
 use tutti_nodes_distortion::{
     BitCrusher, DiodeClipper, Hysteresis, OversamplingFactor, Quantizer, TubeStage, Waveshaper,
 };
@@ -64,8 +65,9 @@ use tutti_nodes_spectral::{
 #[cfg(feature = "fft")]
 use tutti_units::Semitones;
 use tutti_units::{
-    Amplitude, ArcDegrees, Azimuth, Bipolar, Db, Direction, Drive, Elevation, Feedback, Gain, Hz,
-    Metres, Normalized, Pan, Q, Resonance, SampleRate, SampleSpan, Samples, Seconds, StereoWidth,
+    Amplitude, ArcDegrees, Azimuth, BeatDuration, Bipolar, Db, Direction, Drive, Elevation,
+    Feedback, Gain, Hz, Metres, Normalized, Pan, Phase, Q, Resonance, SampleRate, SampleSpan,
+    Samples, Seconds, StereoWidth,
 };
 use tutti_voice_allocation::VoiceConfig;
 
@@ -136,6 +138,20 @@ fn delays() {
             plain(Phaser::<f32>::new(stereo(), stages, SweepRange::DEFAULT).0)
         }),
         one("chorus", || plain(SweptDelay::<f32>::chorus(stereo()).0)),
+        one("synced phaser", || {
+            let stages = NonZeroUsize::new(4).expect("four");
+            let song = Publisher::new(Song::Lines.transport());
+            let beat = BeatDuration::new(0.125);
+            plain(Phaser::<f32>::synced(stereo(), stages, SweepRange::DEFAULT, &song, beat).0)
+        }),
+        one("synced swept delay", || {
+            let longest = DelayTime::new(Seconds::new(0.05)).expect("a delay");
+            let spread = Phase::new(0.25).expect("a phase");
+            let song = Publisher::new(Song::Lines.transport());
+            let beat = BeatDuration::new(0.125);
+            let sweep = Sweep::CHORUS;
+            plain(SweptDelay::<f32>::synced(stereo(), longest, sweep, spread, &song, beat).0)
+        }),
         one("flanger", || plain(SweptDelay::<f32>::flanger(stereo()).0)),
         one("vibrato", || {
             let (centre, rate) = (Seconds::new(0.002), Hz::new(5.0));
@@ -355,6 +371,16 @@ fn modulators() {
         }),
         one("tremolo", move || {
             plain(Tremolo::<f32>::new(stereo(), LfoWave::Sine, Hz::new(5.0), half).0)
+        }),
+        one("synced auto-pan", move || {
+            let song = Publisher::new(Song::Lines.transport());
+            let beat = BeatDuration::new(0.125);
+            plain(AutoPan::<f32>::synced(LfoWave::Sine, &song, beat, half).0)
+        }),
+        one("synced tremolo", move || {
+            let song = Publisher::new(Song::Lines.transport());
+            let beat = BeatDuration::new(0.125);
+            plain(Tremolo::<f32>::synced(stereo(), LfoWave::Sine, &song, beat, half).0)
         }),
     ]);
 }

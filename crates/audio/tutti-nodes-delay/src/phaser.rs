@@ -1,6 +1,8 @@
 //! The phaser: a chain of all-pass sections whose break frequency an oscillator sweeps.
 
 use crate::GRID;
+use crate::sync::{Rate, Song};
+use arc_lend::Publisher;
 use core::marker::PhantomData;
 use core::num::NonZeroUsize;
 use tutti_buffers::{ChannelMap, Float};
@@ -14,7 +16,8 @@ use tutti_graph_node::{
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
-use tutti_units::{Feedback, Hz, Normalized, Phase, Samples, Tail};
+use tutti_timeline::Transport;
+use tutti_units::{BeatDuration, Feedback, Hz, Normalized, Phase, Samples, Tail};
 
 /// The fastest sweep the rate control allows.
 const MAX_RATE: Hz = Hz::new(20.0);
@@ -32,6 +35,19 @@ pub struct PhaserControls {
     pub depth: Param<Normalized>,
     /// How much of the chain's output recirculates into its input, which deepens and sharpens the
     /// notches. A control input adds to it.
+    pub feedback: Param<Feedback>,
+}
+
+/// The cells an app writes to move a [`Phaser`] made [`synced`](Phaser::synced); clones share the
+/// cells.
+#[derive(Clone, Debug)]
+pub struct SyncedPhaserControls {
+    /// The beats of one cycle of the sweep: 1 is a quarter note. A length that is not above zero
+    /// and finite holds the sweep at the start of its first cycle.
+    pub division: Param<BeatDuration>,
+    /// As [`PhaserControls::depth`].
+    pub depth: Param<Normalized>,
+    /// As [`PhaserControls::feedback`].
     pub feedback: Param<Feedback>,
 }
 
@@ -115,7 +131,7 @@ pub struct Phaser<F> {
     stages: NonZeroUsize,
     range: SweepRange,
     spread: Phase,
-    rate: Param<Hz>,
+    rate: Rate,
     depth: Param<Normalized>,
     feedback: Param<Feedback>,
     float: PhantomData<fn() -> F>,
@@ -138,7 +154,65 @@ impl<F: Float> Phaser<F> {
             stages,
             range,
             spread: Phase::START,
-            rate: controls.rate.clone(),
+            rate: Rate::Hertz(controls.rate.clone()),
+            depth: controls.depth.clone(),
+            feedback: controls.feedback.clone(),
+            float: PhantomData,
+        };
+        (node, controls)
+    }
+
+    /// A phaser as [`new`](Self::new) builds one, whose oscillators are locked to the song position
+    /// of `transport`, a cycle every `division` beats, and the cells that move it.
+    ///
+    /// ```
+    /// use core::num::NonZeroUsize;
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_dsp_time_varying_delay::SweepRange;
+    /// use tutti_graph_node::{Node, RenderConfig};
+    /// use tutti_nodes_delay::tutti_timeline::Transport;
+    /// use tutti_nodes_delay::{Phaser, Publisher};
+    /// use tutti_tempo::TempoMap;
+    /// use tutti_units::{BeatDuration, Bpm, SampleRate, Samples};
+    ///
+    /// let transport = Publisher::new(Transport::new(
+    ///     TempoMap::constant(Bpm::new(120.0).unwrap()),
+    ///     Default::default(),
+    ///     SampleRate::HZ_48000,
+    ///     Samples::new(512),
+    /// ));
+    /// let (mut phaser, controls) = Phaser::<f32>::synced(
+    ///     ChannelMap::STEREO,
+    ///     NonZeroUsize::new(4).unwrap(),
+    ///     SweepRange::DEFAULT,
+    ///     &transport,
+    ///     BeatDuration::new(4.0),
+    /// );
+    /// controls.division.store(BeatDuration::new(8.0));
+    /// let (declaration, _processor) = phaser.prepare(&RenderConfig::default())?;
+    /// assert_eq!(declaration.audio_inputs().len(), 3);
+    /// # Ok::<(), tutti_graph_node::PrepareError>(())
+    /// ```
+    #[must_use]
+    pub fn synced(
+        map: ChannelMap,
+        stages: NonZeroUsize,
+        range: SweepRange,
+        transport: &Publisher<Transport>,
+        division: BeatDuration,
+    ) -> (Self, SyncedPhaserControls) {
+        let start = DesignControls::DEFAULT;
+        let controls = SyncedPhaserControls {
+            division: Param::new(division),
+            depth: Param::new(start.depth),
+            feedback: Param::new(start.feedback),
+        };
+        let node = Self {
+            map,
+            stages,
+            range,
+            spread: Phase::START,
+            rate: Rate::Beats(transport.clone(), controls.division.clone()),
             depth: controls.depth.clone(),
             feedback: controls.feedback.clone(),
             float: PhantomData,
@@ -172,12 +246,17 @@ impl<F: Float> Node<F> for Phaser<F> {
         let rate = config.sample_rate();
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
-        let sweep = Control::declare(
-            &mut ports,
-            self.rate.clone(),
-            Offset::Octaves,
-            Hz::ZERO..=MAX_RATE,
-        );
+        let sweep = match &self.rate {
+            Rate::Hertz(cell) => Source::Cell(Control::declare(
+                &mut ports,
+                cell.clone(),
+                Offset::Octaves,
+                Hz::ZERO..=MAX_RATE,
+            )),
+            Rate::Beats(transport, division) => {
+                Source::Song(Song::new(transport, division.clone()))
+            }
+        };
         let depth = Control::declare(
             &mut ports,
             self.depth.clone(),
@@ -221,12 +300,46 @@ impl<F: Float> Node<F> for Phaser<F> {
     }
 }
 
+/// What the processor's sweep rate comes from.
+enum Source {
+    Cell(Control<Hz>),
+    Song(Song),
+}
+
+impl Source {
+    /// The rate with nothing on its input. A synced sweep has none: each frame's place is located.
+    fn value(&self) -> f64 {
+        match self {
+            Self::Cell(rate) => rate.value(),
+            Self::Song(_) => 0.0,
+        }
+    }
+
+    fn value_at<F: Float>(
+        &self,
+        inputs: &tutti_graph_node::AudioInputs<'_, '_, F>,
+        frame: usize,
+    ) -> f64 {
+        match self {
+            Self::Cell(rate) => rate.value_at(inputs, frame),
+            Self::Song(_) => 0.0,
+        }
+    }
+
+    fn is_silent<F: Float>(&self, inputs: &tutti_graph_node::AudioInputs<'_, '_, F>) -> bool {
+        match self {
+            Self::Cell(rate) => rate.is_silent(inputs),
+            Self::Song(_) => true,
+        }
+    }
+}
+
 struct PhaserProcessor<F: Float> {
     phaser: Design<F>,
     designed: DesignedValues<3>,
     idle: Idle,
     signal: AudioInput,
-    rate: Control<Hz>,
+    rate: Source,
     depth: Control<Normalized>,
     feedback: Control<Feedback>,
     out: AudioOutput,
@@ -268,9 +381,19 @@ impl<F: Float> Processor<F> for PhaserProcessor<F> {
                         self.phaser.retarget(&aim(values));
                     }
                 }
-                run_range(&input, &mut output, cell.range, |block| {
-                    self.phaser.process(block)
-                });
+                let phaser = &mut self.phaser;
+                match &mut self.rate {
+                    Source::Cell(_) => {
+                        run_range(&input, &mut output, cell.range, |block| {
+                            phaser.process(block)
+                        });
+                    }
+                    Source::Song(song) => song.play(first, &cell, |frame, cycles| {
+                        // The sweep is where the song is at every frame.
+                        phaser.locate(cycles);
+                        run_range(&input, &mut output, frame, |block| phaser.process(block));
+                    }),
+                }
             }
         }
         if quiet {
@@ -289,6 +412,13 @@ impl<F: Float> Processor<F> for PhaserProcessor<F> {
             Design::reset,
         ) {
             io.report_idle();
+        }
+    }
+
+    fn wakes(&mut self) -> bool {
+        match &self.rate {
+            Source::Cell(_) => false,
+            Source::Song(song) => song.written(),
         }
     }
 }

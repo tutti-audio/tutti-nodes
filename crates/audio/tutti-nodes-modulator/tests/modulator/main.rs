@@ -15,4 +15,5 @@ mod ring;
 mod shifter;
 mod skip_write;
 mod support;
+mod sync;
 mod tremolo;

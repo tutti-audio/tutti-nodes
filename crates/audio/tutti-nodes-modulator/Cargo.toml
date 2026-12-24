@@ -3,7 +3,7 @@ name = "tutti-nodes-modulator"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Modulator nodes for the tutti graph: a tremolo, an auto-pan, a ring modulator and a frequency shifter over tutti-dsp-modulator, each control a cell and a control input"
+description = "Modulator nodes for the tutti graph: a tremolo, an auto-pan, free-running or tempo-synced, a ring modulator and a frequency shifter over tutti-dsp-modulator, each control a cell and a control input"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -31,6 +31,10 @@ tutti-graph-node.workspace = true
 tutti-units.workspace = true
 # `Param`, the cell of each control.
 tutti-param.workspace = true
+# The transport a synced tremolo or auto-pan reads; `Transport` is in the public API.
+tutti-timeline.workspace = true
+# The cell a transport is published through; `Publisher` is in the public API.
+arc-lend.workspace = true
 # `ChannelMap` and `Float`: the width of the node and the sample format it modulates.
 tutti-buffers.workspace = true
 # `Tremolo`, `AutoPan`, `RingModulator` and `FrequencyShifter`, and their controls.
@@ -44,6 +48,9 @@ tutti-nodes-contract = { path = "../../../testing/tutti-nodes-contract" }
 # The allocation gate: the test binary installs `AllocDisabler`.
 assert_no_alloc.workspace = true
 tutti-graph-node = { workspace = true, features = ["testing"] }
+# The tempo and meter maps the transports of the tests are built from.
+tutti-tempo.workspace = true
+tutti-music.workspace = true
 
 [[test]]
 name = "modulator"

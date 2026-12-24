@@ -1,10 +1,12 @@
 //! The chorus and the flanger: a delay line read at a delay an oscillator sweeps.
 
 use crate::GRID;
+use crate::sync::{Rate, Song};
+use arc_lend::Publisher;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_delay_line::{DelayTime, InterpolationMode};
-use tutti_dsp_interpolation::Offset;
+use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_dsp_time_varying_delay::{
     ModulatedDelay, ModulatedDelayLayout, ModulatedDelaySignals, Sweep,
 };
@@ -14,7 +16,8 @@ use tutti_graph_node::{
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
-use tutti_units::{Feedback, Hz, Phase, Samples, Seconds, Tail};
+use tutti_timeline::Transport;
+use tutti_units::{BeatDuration, Feedback, Hz, Phase, Samples, Seconds, Tail};
 
 /// The fastest sweep the rate control allows. The dsp holds the oscillator's step under half a
 /// cycle a frame; a sweep is slow, and this is a node's limit and not the dsp's.
@@ -38,6 +41,21 @@ pub struct SweptDelayControls {
     pub rate: Param<Hz>,
     /// How much of the delayed signal recirculates into the line. A control input adds to it, frame
     /// by frame.
+    pub feedback: Param<Feedback>,
+}
+
+/// The cells an app writes to move a [`SweptDelay`] made [`synced`](SweptDelay::synced); clones
+/// share the cells.
+#[derive(Clone, Debug)]
+pub struct SyncedSweptDelayControls {
+    /// As [`SweptDelayControls::centre`].
+    pub centre: Param<Seconds>,
+    /// As [`SweptDelayControls::depth`].
+    pub depth: Param<Seconds>,
+    /// The beats of one cycle of the sweep: 1 is a quarter note. A length that is not above zero
+    /// and finite holds the sweep at the start of its first cycle.
+    pub division: Param<BeatDuration>,
+    /// As [`SweptDelayControls::feedback`].
     pub feedback: Param<Feedback>,
 }
 
@@ -124,7 +142,7 @@ pub struct SweptDelay<F> {
     spread: Phase,
     centre: Param<Seconds>,
     depth: Param<Seconds>,
-    rate: Param<Hz>,
+    rate: Rate,
     feedback: Param<Feedback>,
     float: PhantomData<fn() -> F>,
 }
@@ -152,7 +170,7 @@ impl<F: Float> SweptDelay<F> {
             spread,
             centre: controls.centre.clone(),
             depth: controls.depth.clone(),
-            rate: controls.rate.clone(),
+            rate: Rate::Hertz(controls.rate.clone()),
             feedback: controls.feedback.clone(),
             float: PhantomData,
         };
@@ -175,6 +193,67 @@ impl<F: Float> SweptDelay<F> {
         const LONGEST: DelayTime = DelayTime::new(Seconds::new(0.01)).unwrap();
         const SPREAD: Phase = Phase::new(0.5).unwrap();
         Self::new(map, LONGEST, Sweep::FLANGER, SPREAD)
+    }
+
+    /// A swept delay as [`new`](Self::new) builds one, whose oscillator is locked to the song
+    /// position of `transport`, a cycle every `division` beats, and the cells that move it. The
+    /// rate of `sweep` is not read.
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_dsp_delay_line::DelayTime;
+    /// use tutti_dsp_time_varying_delay::Sweep;
+    /// use tutti_graph_node::{Node, RenderConfig};
+    /// use tutti_nodes_delay::tutti_timeline::Transport;
+    /// use tutti_nodes_delay::{Publisher, SweptDelay};
+    /// use tutti_tempo::TempoMap;
+    /// use tutti_units::{BeatDuration, Bpm, Phase, SampleRate, Samples, Seconds};
+    ///
+    /// let transport = Publisher::new(Transport::new(
+    ///     TempoMap::constant(Bpm::new(120.0).unwrap()),
+    ///     Default::default(),
+    ///     SampleRate::HZ_48000,
+    ///     Samples::new(512),
+    /// ));
+    /// let (mut chorus, controls) = SweptDelay::<f32>::synced(
+    ///     ChannelMap::STEREO,
+    ///     DelayTime::new(Seconds::new(0.05)).unwrap(),
+    ///     Sweep::CHORUS,
+    ///     Phase::new(0.25).unwrap(),
+    ///     &transport,
+    ///     BeatDuration::new(2.0),
+    /// );
+    /// controls.division.store(BeatDuration::new(4.0));
+    /// let (declaration, _processor) = chorus.prepare(&RenderConfig::default())?;
+    /// assert_eq!(declaration.audio_inputs().len(), 4);
+    /// # Ok::<(), tutti_graph_node::PrepareError>(())
+    /// ```
+    #[must_use]
+    pub fn synced(
+        map: ChannelMap,
+        longest: DelayTime,
+        sweep: Sweep,
+        spread: Phase,
+        transport: &Publisher<Transport>,
+        division: BeatDuration,
+    ) -> (Self, SyncedSweptDelayControls) {
+        let controls = SyncedSweptDelayControls {
+            centre: Param::new(sweep.centre),
+            depth: Param::new(sweep.depth),
+            division: Param::new(division),
+            feedback: Param::new(sweep.feedback),
+        };
+        let node = Self {
+            map,
+            longest,
+            spread,
+            centre: controls.centre.clone(),
+            depth: controls.depth.clone(),
+            rate: Rate::Beats(transport.clone(), controls.division.clone()),
+            feedback: controls.feedback.clone(),
+            float: PhantomData,
+        };
+        (node, controls)
     }
 }
 
@@ -204,12 +283,17 @@ impl<F: Float> Node<F> for SweptDelay<F> {
             line.clone(),
         );
         let depth = Control::declare(&mut ports, self.depth.clone(), Offset::Linear, line);
-        let rate = Control::declare(
-            &mut ports,
-            self.rate.clone(),
-            Offset::Octaves,
-            Hz::ZERO..=MAX_RATE,
-        );
+        let rate = match &self.rate {
+            Rate::Hertz(cell) => Source::Cell(Control::declare(
+                &mut ports,
+                cell.clone(),
+                Offset::Octaves,
+                Hz::ZERO..=MAX_RATE,
+            )),
+            Rate::Beats(transport, division) => {
+                Source::Song(Song::new(transport, division.clone()))
+            }
+        };
         let feedback = Control::declare(
             &mut ports,
             self.feedback.clone(),
@@ -248,6 +332,29 @@ impl<F: Float> Node<F> for SweptDelay<F> {
     }
 }
 
+/// What the processor's sweep rate comes from.
+enum Source {
+    Cell(Control<Hz>),
+    Song(Song),
+}
+
+impl Source {
+    /// The rate with nothing on its input. A synced sweep has none: each frame's place is located.
+    fn value(&self) -> f64 {
+        match self {
+            Self::Cell(rate) => rate.value(),
+            Self::Song(_) => 0.0,
+        }
+    }
+
+    fn is_silent<F: Float>(&self, inputs: &tutti_graph_node::AudioInputs<'_, '_, F>) -> bool {
+        match self {
+            Self::Cell(rate) => rate.is_silent(inputs),
+            Self::Song(_) => true,
+        }
+    }
+}
+
 struct SweptDelayProcessor<F: Float> {
     delay: ModulatedDelay<F>,
     designed: DesignedValues<4>,
@@ -255,7 +362,7 @@ struct SweptDelayProcessor<F: Float> {
     signal: AudioInput,
     centre: Control<Seconds>,
     depth: Control<Seconds>,
-    rate: Control<Hz>,
+    rate: Source,
     feedback: Control<Feedback>,
     out: AudioOutput,
 }
@@ -302,15 +409,37 @@ impl<F: Float> Processor<F> for SweptDelayProcessor<F> {
                         self.delay.retarget(&aim(values));
                     }
                 }
-                let signals = ModulatedDelaySignals {
-                    centre: self.centre.modulation(&inputs, cell.range.clone()),
-                    depth: self.depth.modulation(&inputs, cell.range.clone()),
-                    rate: self.rate.modulation(&inputs, cell.range.clone()),
-                    feedback: self.feedback.modulation(&inputs, cell.range.clone()),
-                };
-                run_range(&input, &mut output, cell.range, |block| {
-                    self.delay.process(signals, block)
-                });
+                let (delay, centre, depth, feedback) =
+                    (&mut self.delay, &self.centre, &self.depth, &self.feedback);
+                match &mut self.rate {
+                    Source::Cell(rate) => {
+                        let signals = ModulatedDelaySignals {
+                            centre: centre.modulation(&inputs, cell.range.clone()),
+                            depth: depth.modulation(&inputs, cell.range.clone()),
+                            rate: rate.modulation(&inputs, cell.range.clone()),
+                            feedback: feedback.modulation(&inputs, cell.range.clone()),
+                        };
+                        run_range(&input, &mut output, cell.range, |block| {
+                            delay.process(signals, block)
+                        });
+                    }
+                    Source::Song(song) => song.play(first, &cell, |frame, cycles| {
+                        // The sweep is where the song is at every frame.
+                        delay.locate(cycles);
+                        let signals = ModulatedDelaySignals {
+                            centre: centre.modulation(&inputs, frame.clone()),
+                            depth: depth.modulation(&inputs, frame.clone()),
+                            rate: Modulation {
+                                law: Offset::Octaves,
+                                frames: &[F::ZERO],
+                            },
+                            feedback: feedback.modulation(&inputs, frame.clone()),
+                        };
+                        run_range(&input, &mut output, frame, |block| {
+                            delay.process(signals, block)
+                        });
+                    }),
+                }
             }
         }
         if quiet {
@@ -324,6 +453,13 @@ impl<F: Float> Processor<F> for SweptDelayProcessor<F> {
             ModulatedDelay::reset,
         ) {
             io.report_idle();
+        }
+    }
+
+    fn wakes(&mut self) -> bool {
+        match &self.rate {
+            Source::Cell(_) => false,
+            Source::Song(song) => song.written(),
         }
     }
 }

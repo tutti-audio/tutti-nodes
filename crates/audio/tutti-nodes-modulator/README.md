@@ -31,4 +31,6 @@ The cells are aimed every 16 frames (`GRID`), counted from frame 0 of the graph'
 
 Each of the four reports idle like any other node: the tremolo, the auto-pan and the ring modulator in the first call whose inputs are all silent, the frequency shifter once its phase networks have rung out. The phase of the LFO or of the carrier runs with the frames, so a node moves it on by the frames that were skipped (the dsp's `advance`, from `Idle::start_block`) and honouring a report gives the same bits as dropping it. A write to a cell wakes a skipped node (`Processor::wakes`), which makes that move on the values it had before it reads the cell, so from the write's block on it plays as a node called all along does. The latency of each is none.
 
+`Tremolo::synced` and `AutoPan::synced` lock the wave to the song position of a published transport (`tutti_timeline::Transport`) instead: a cycle of a length in beats (`division`, in `SyncedTremoloControls` and `SyncedAutoPanControls`) starts on each line of the transport's grid, a loop wrap or a seek takes the phase with it, and a stopped transport holds it. A synced node has no rate cell and no rate input.
+
 The crate adapts algorithms to the node interface and holds no algorithm of its own.

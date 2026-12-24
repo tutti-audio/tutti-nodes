@@ -1,9 +1,11 @@
 //! The tremolo node.
 
+use crate::sync::{Rate, Song};
 use crate::{GRID, nyquist};
+use arc_lend::Publisher;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
-use tutti_dsp_interpolation::Offset;
+use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_dsp_modulator as dsp;
 use tutti_dsp_oscillator::LfoWave;
 use tutti_graph_node::{
@@ -12,7 +14,8 @@ use tutti_graph_node::{
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
-use tutti_units::{Bipolar, Hz, Samples, Tail};
+use tutti_timeline::Transport;
+use tutti_units::{BeatDuration, Bipolar, Hz, Samples, Tail};
 
 /// The cells an app writes to move a [`Tremolo`]; clones share the cells.
 ///
@@ -26,6 +29,17 @@ pub struct TremoloControls {
     pub rate: Param<Hz>,
     /// How far the gain falls below unity: 0 none, 1 down to silence at the trough of the wave, and
     /// a negative depth swings the other way. A control input adds to it.
+    pub depth: Param<Bipolar>,
+}
+
+/// The cells an app writes to move an [`Tremolo`] made [`synced`](Tremolo::synced); clones share the
+/// cells.
+#[derive(Clone, Debug)]
+pub struct SyncedTremoloControls {
+    /// The beats of one cycle: 1 is a quarter note. A length that is not above zero and finite
+    /// holds the wave at the start of its first cycle.
+    pub division: Param<BeatDuration>,
+    /// As [`TremoloControls::depth`].
     pub depth: Param<Bipolar>,
 }
 
@@ -92,7 +106,7 @@ pub struct TremoloControls {
 pub struct Tremolo<F> {
     map: ChannelMap,
     wave: LfoWave,
-    rate: Param<Hz>,
+    rate: Rate,
     depth: Param<Bipolar>,
     float: PhantomData<fn() -> F>,
 }
@@ -114,7 +128,58 @@ impl<F: Float> Tremolo<F> {
         let node = Self {
             map,
             wave,
-            rate: controls.rate.clone(),
+            rate: Rate::Hertz(controls.rate.clone()),
+            depth: controls.depth.clone(),
+            float: PhantomData,
+        };
+        (node, controls)
+    }
+
+    /// A tremolo over `map` whose wave is locked to the song position of `transport`, a cycle every
+    /// `division` beats, at `depth`, and the cells that move them.
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_graph_node::{Node, RenderConfig};
+    /// use tutti_nodes_modulator::tutti_timeline::Transport;
+    /// use tutti_nodes_modulator::{LfoWave, Publisher, Tremolo};
+    /// use tutti_tempo::TempoMap;
+    /// use tutti_units::{BeatDuration, Bipolar, Bpm, SampleRate, Samples};
+    ///
+    /// let transport = Publisher::new(Transport::new(
+    ///     TempoMap::constant(Bpm::new(120.0).unwrap()),
+    ///     Default::default(),
+    ///     SampleRate::HZ_48000,
+    ///     Samples::new(512),
+    /// ));
+    /// let (mut tremolo, controls) = Tremolo::<f32>::synced(
+    ///     ChannelMap::STEREO,
+    ///     LfoWave::Sine,
+    ///     &transport,
+    ///     BeatDuration::new(1.0),
+    ///     Bipolar::MAX,
+    /// );
+    /// controls.division.store(BeatDuration::new(0.5));
+    /// let (declaration, _processor) = tremolo.prepare(&RenderConfig::default())?;
+    /// assert_eq!(declaration.audio_inputs().len(), 2);
+    /// # Ok::<(), tutti_graph_node::PrepareError>(())
+    /// ```
+    #[must_use]
+    pub fn synced(
+        map: ChannelMap,
+        wave: LfoWave,
+        transport: &Publisher<Transport>,
+        division: BeatDuration,
+        depth: Bipolar,
+    ) -> (Self, SyncedTremoloControls) {
+        let controls = SyncedTremoloControls {
+            division: Param::new(division),
+            depth: Param::new(depth),
+        };
+        let node = Self {
+            map,
+            wave,
+            rate: Rate::Beats(transport.clone(), controls.division.clone()),
             depth: controls.depth.clone(),
             float: PhantomData,
         };
@@ -138,7 +203,17 @@ impl<F: Float> Node<F> for Tremolo<F> {
         let top = nyquist(config.sample_rate());
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
-        let rate = Control::declare(&mut ports, self.rate.clone(), Offset::Octaves, -top..=top);
+        let rate = match &self.rate {
+            Rate::Hertz(cell) => Source::Cell(Control::declare(
+                &mut ports,
+                cell.clone(),
+                Offset::Octaves,
+                -top..=top,
+            )),
+            Rate::Beats(transport, division) => {
+                Source::Song(Song::new(transport, division.clone()))
+            }
+        };
         let depth = Control::declare(
             &mut ports,
             self.depth.clone(),
@@ -158,6 +233,7 @@ impl<F: Float> Node<F> for Tremolo<F> {
         let processor = TremoloProcessor {
             tremolo,
             designed: DesignedValues::new(designed),
+            depth_now: designed[1],
             idle: Idle::new(Tail::None),
             signal,
             rate,
@@ -168,12 +244,37 @@ impl<F: Float> Node<F> for Tremolo<F> {
     }
 }
 
+/// What the processor's rate comes from.
+enum Source {
+    Cell(Control<Hz>),
+    Song(Song),
+}
+
+impl Source {
+    /// The rate with nothing on its input: a synced node's is the song's, which each frame gives.
+    fn value(&self) -> f64 {
+        match self {
+            Self::Cell(rate) => rate.value(),
+            Self::Song(_) => 0.0,
+        }
+    }
+
+    fn is_silent<F: Float>(&self, inputs: &tutti_graph_node::AudioInputs<'_, '_, F>) -> bool {
+        match self {
+            Self::Cell(rate) => rate.is_silent(inputs),
+            Self::Song(_) => true,
+        }
+    }
+}
+
 struct TremoloProcessor {
     tremolo: dsp::Tremolo,
     designed: DesignedValues<2>,
+    /// The depth as last read on the grid.
+    depth_now: f64,
     idle: Idle,
     signal: AudioInput,
-    rate: Control<Hz>,
+    rate: Source,
     depth: Control<Bipolar>,
     out: AudioOutput,
 }
@@ -185,6 +286,7 @@ impl<F: Float> Processor<F> for TremoloProcessor {
         let adding = self.idle.is_first_call() && first.get() > 0;
         if adding {
             let values = [self.rate.value(), self.depth.value()];
+            self.depth_now = values[1];
             if self.designed.update(values) {
                 self.tremolo.retarget(&aim(values));
             }
@@ -202,23 +304,57 @@ impl<F: Float> Processor<F> for TremoloProcessor {
             let input = inputs.get(self.signal);
             let mut output = outputs.get_mut(self.out);
             for cell in Grid::new(GRID).cells(first, frames) {
-                if cell.on_grid {
-                    let values = [self.rate.value(), self.depth.value()];
-                    if self.designed.update(values) {
-                        self.tremolo.retarget(&aim(values));
+                match &mut self.rate {
+                    Source::Cell(rate) => {
+                        if cell.on_grid {
+                            let values = [rate.value(), self.depth.value()];
+                            if self.designed.update(values) {
+                                self.tremolo.retarget(&aim(values));
+                            }
+                        }
+                        let signals = dsp::TremoloSignals {
+                            rate: rate.modulation(&inputs, cell.range.clone()),
+                            depth: self.depth.modulation(&inputs, cell.range.clone()),
+                        };
+                        run_range(&input, &mut output, cell.range, |block| {
+                            self.tremolo.process(signals, block)
+                        });
+                    }
+                    Source::Song(song) => {
+                        if cell.on_grid {
+                            self.depth_now = self.depth.value();
+                        }
+                        song.play(first, &cell, |frame, cycles, rate| {
+                            let values = [rate.get(), self.depth_now];
+                            if self.designed.update(values) {
+                                self.tremolo.retarget(&aim(values));
+                            }
+                            // The wave is where the song is at every frame.
+                            self.tremolo.locate(cycles);
+                            let signals = dsp::TremoloSignals {
+                                rate: Modulation {
+                                    law: Offset::Octaves,
+                                    frames: &[F::ZERO],
+                                },
+                                depth: self.depth.modulation(&inputs, frame.clone()),
+                            };
+                            run_range(&input, &mut output, frame, |block| {
+                                self.tremolo.process(signals, block)
+                            });
+                        });
                     }
                 }
-                let signals = dsp::TremoloSignals {
-                    rate: self.rate.modulation(&inputs, cell.range.clone()),
-                    depth: self.depth.modulation(&inputs, cell.range.clone()),
-                };
-                run_range(&input, &mut output, cell.range, |block| {
-                    self.tremolo.process(signals, block)
-                });
             }
         }
         if self.idle.rest(quiet, frames, || {}) {
             io.report_idle();
+        }
+    }
+
+    fn wakes(&mut self) -> bool {
+        match &self.rate {
+            Source::Cell(_) => false,
+            Source::Song(song) => song.written(),
         }
     }
 }

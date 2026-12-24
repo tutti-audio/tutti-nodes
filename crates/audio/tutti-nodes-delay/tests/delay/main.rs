@@ -12,6 +12,7 @@ static ALLOC: AllocDisabler = AllocDisabler;
 mod feedback;
 mod phaser;
 mod skip_write;
+mod song;
 mod support;
 mod swept;
 mod sync;

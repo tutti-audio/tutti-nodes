@@ -120,7 +120,6 @@ fn between_frames_each_cycle_starts_on_the_first_frame_past_its_line() {
         10 * BEAT,
         |_| {},
     );
-    let step = at(130.0 / 60.0 / 48_000.0);
     let mut from = Frame::new(1);
     for _ in 0..8 {
         let frame = session
@@ -128,11 +127,8 @@ fn between_frames_each_cycle_starts_on_the_first_frame_past_its_line() {
             .unwrap()
             .get() as usize;
         assert!(wave[frame - 1] < 0.0, "before the line at frame {frame}");
-        assert!(
-            (-1e-9..step).contains(&wave[frame]),
-            "{} at frame {frame}",
-            wave[frame]
-        );
+        // Exactly the start of the cycle, and not the little way past the line the frame is.
+        assert_eq!(wave[frame], 0.0, "at frame {frame}");
         from = Frame::new(frame as u64 + 1);
     }
 }
