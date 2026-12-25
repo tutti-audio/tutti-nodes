@@ -71,6 +71,11 @@ path = "tests/clip/main.rs"
 name = "clips"
 harness = false
 
+# One node a clip against one reader a track.
+[[bench]]
+name = "tracks"
+harness = false
+
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
