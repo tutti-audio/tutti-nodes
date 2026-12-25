@@ -40,6 +40,11 @@ tracks -- <design> <workers>` measures 1 000 streamed stereo clips, 20 of them s
 track, at blocks of 64 frames on one 32-core machine and one thread: 111 µs a block against 39 µs, and 2.4 ms to add a
 clip and commit against 0.04 ms.
 
+So an app with many thousands of clips keeps the list itself and puts in the graph only those near the playhead: a
+sleeping clip costs about 0.07 µs a block, and a commit grows with the graph, about 2.4 ms with 1 000 streamed stereo
+clips in it, 13 ms with 3 000 and 93 ms with 10 000 (`--bench tracks -- clips 0 <clips>`, the same machine).
+[`examples/many_clips.rs`](examples/many_clips.rs) is that app, over a loop, a queued seek and a far one.
+
 `Player<F>` previews a `PlayerValue`, audio and its layout, off the transport: a trigger input starts it on the frame it rises, a release input lets go of a loop until release, and its speed is its `PlayerHandle`'s cell moved by a control input in octaves. It integrates its position, so the speed can be modulated at audio rate. A retrigger, a `set` and the end of the region crossfade over 64 frames, `PlayerHandle::is_playing` says whether a sound is playing, and it idles once it has ended. It renders no frames ahead of its inputs.
 
 ```rust

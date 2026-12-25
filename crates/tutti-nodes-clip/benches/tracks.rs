@@ -7,7 +7,8 @@
 //! no gain of a region, so its figures are the least such a reader could cost.
 //!
 //! Run one design a process, so that the resident memory is its own:
-//! `cargo bench -p tutti-nodes-clip --bench tracks -- <design> <workers>`, where the design is
+//! `cargo bench -p tutti-nodes-clip --bench tracks -- <design> <workers> [clips]`, where `clips`
+//! is how many there are in all, 1 000 unless given, and the design is
 //! `clips`, `tracks`, `starting` (only the clips that start while it renders, 220 of them, which
 //! with `clips` separates what an idle node costs from what a sounding one does) or `stopped`
 //! (the 1 000 clips on a stopped transport, each skipped after it is asked whether it wakes).
@@ -239,9 +240,14 @@ fn main() {
         .skip(1)
         .filter(|arg| !arg.starts_with("--"))
         .collect();
-    let [design, workers] = args.as_slice() else {
+    let (design, workers, clips_a_track) = match args.as_slice() {
+        [design, workers] => (design, workers, CLIPS_A_TRACK),
+        [design, workers, clips] => {
+            let clips: usize = clips.parse().expect("a number of clips");
+            (design, workers, clips / TRACKS)
+        }
         // Without a design there is nothing to measure, as when a build runs every bench.
-        return;
+        _ => return,
     };
     let workers: usize = workers.parse().expect("a number of workers");
     let cores = std::thread::available_parallelism().map_or(0, usize::from);
@@ -251,7 +257,7 @@ fn main() {
     );
 
     let short = stereo(CLIP);
-    let long = stereo(CLIPS_A_TRACK * CLIP);
+    let long = stereo(clips_a_track * CLIP);
     let before = resident();
     let mut session = Session::new(workers, design != "stopped");
     let mut key = 1;
@@ -261,7 +267,7 @@ fn main() {
             "tracks" => (1, &long),
             // The clips that start before the last block that is rendered.
             "starting" => (PLAYED * RATE / CLIP + 1, &short),
-            "clips" | "stopped" => (CLIPS_A_TRACK, &short),
+            "clips" | "stopped" => (clips_a_track, &short),
             other => panic!("no design {other}"),
         };
         for clip in 0..clips {
@@ -324,12 +330,14 @@ fn main() {
     println!("resident {:.1} MiB more", resident() - before);
 
     // A node added and taken away, with the rest in place.
-    let (mut added, mut removed) = (Vec::new(), Vec::new());
+    let (mut added, mut committed, mut removed) = (Vec::new(), Vec::new(), Vec::new());
     for n in 0..50 {
-        let key = NodeKey::new(10_000 + n);
+        let key = NodeKey::new(1_000_000 + n);
         let start = Instant::now();
-        let player = session.add(key, &short, 1_000.0);
+        let player = session.add(key, &short, 100_000.0);
+        let commit = Instant::now();
         session.graph.commit().expect("a commit");
+        committed.push(commit.elapsed().as_nanos() as u64);
         added.push(start.elapsed().as_nanos() as u64);
         for _ in 0..4 {
             session.render(64);
@@ -346,6 +354,7 @@ fn main() {
         drop(player);
     }
     println!("add a clip and commit: {}", spread(&mut added));
+    println!("  of which the commit: {}", spread(&mut committed));
     println!("remove it and commit: {}", spread(&mut removed));
     println!("load {}", load());
 }
