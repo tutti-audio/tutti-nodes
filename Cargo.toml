@@ -82,9 +82,9 @@ rtrb = { version = "0.4.1" }
 tutti-events = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "5ba5af1729552df9b686dbcba6433aa4e1d9e856", version = "0.1.0", default-features = false }
 tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "5ba5af1729552df9b686dbcba6433aa4e1d9e856", version = "0.1.0", default-features = false }
 # The node interface: `Node`, `Processor`, `Declaration`, `Io`, and with `testing` the `NodeRig`.
-tutti-graph-node = { git = "https://github.com/tutti-audio/tutti-graph", rev = "61d50d20257fd50f57aa5e58c651ae70fcf404b8", version = "0.1.0" }
+tutti-graph-node = { git = "https://github.com/tutti-audio/tutti-graph", rev = "4465d6ff930e9f204fa31038df01397bafe47df5", version = "0.1.0" }
 # The graph the tests of a node that needs one build and render (a dev-dependency).
-tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "61d50d20257fd50f57aa5e58c651ae70fcf404b8", version = "0.1.0" }
+tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "4465d6ff930e9f204fa31038df01397bafe47df5", version = "0.1.0" }
 # The algorithms the nodes adapt.
 tutti-dsp-section = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "626356ce0209eb01f5d4990bffe869b0281b09df", version = "0.1.0" }
 tutti-dsp-analog-filter = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "626356ce0209eb01f5d4990bffe869b0281b09df", version = "0.1.0" }
@@ -148,9 +148,9 @@ assert_no_alloc = { version = "1.1.2", default-features = false }
 
 # The plugins the plugin node runs. Its default features are the app's choice: it turns them on by depending on
 # `tutti-plugin` itself.
-tutti-plugin = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "ce6848fc5540f8b50a923c554b2e9e0d6470ac13", version = "0.1.0", default-features = false, features = ["clap", "vst3", "au"] }
+tutti-plugin = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "6f39fb8dac60ade6c5cdf6b39dfa5ab03b2863ab", version = "0.1.0", default-features = false, features = ["clap", "vst3", "au"] }
 # The plugin the tests of the plugin node load; a dev-dependency only.
-tutti-shared-plugin = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "ce6848fc5540f8b50a923c554b2e9e0d6470ac13", version = "0.1.0" }
+tutti-shared-plugin = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "6f39fb8dac60ade6c5cdf6b39dfa5ab03b2863ab", version = "0.1.0" }
 libtest-mimic = { version = "0.8.1" }
 tempfile = { version = "3.10" }
 # A list of a fixed room, for the ports of a block.
