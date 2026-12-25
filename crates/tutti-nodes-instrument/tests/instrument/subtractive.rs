@@ -1,18 +1,26 @@
 //! The subtractive voice: the spectra of its waves, each term of its cutoff, its filter's
-//! responses and its envelopes, all through the instrument that plays it.
+//! responses and its envelopes, its noise, its LFO and its notes' own controllers, all through the
+//! instrument that plays it.
 
 use std::f64::consts::{FRAC_1_SQRT_2, PI};
 
+use crate::keys::address;
 use crate::support::{control, frequency, off, on, rules, sent, streams};
 use crate::synth::component;
 use tutti_events::Timed;
 use tutti_nodes_contract::Instance;
-use tutti_nodes_contract::midi::pitch_bend;
+use tutti_nodes_contract::midi::{midi1_ump, note_number, pitch_bend, timed};
 use tutti_nodes_instrument::{
-    Instrument, MelodicPatch, SubtractiveControls, SubtractiveVoice, SvfFilter, SvfResponse, Wave,
+    Instrument, LadderFilter, LadderSaturation, LadderType, LfoShape, MelodicPatch, NoiseColour,
+    SubtractiveControls, SubtractiveVoice, SvfFilter, SvfResponse, VoiceFilter, Wave,
 };
 use tutti_ump::Ump;
-use tutti_units::{Cents, Hz, Normalized, Q, Seconds};
+use tutti_ump::midi1::U7;
+use tutti_ump::midi1::channel_voice;
+use tutti_ump::midi1::control_change::ControllerNumber;
+use tutti_ump::midi2::{ChannelVoice, ControlValue, RegisteredPerNoteController};
+use tutti_ump::reserved::MaybeReserved;
+use tutti_units::{Cents, Drive, Hz, Normalized, Q, Resonance, Seconds};
 
 const RATE: f64 = 48_000.0;
 
@@ -32,24 +40,34 @@ fn low_pass(cutoff: f64) -> f64 {
 }
 
 /// A flat amplitude envelope, a sine, and the cutoff at `cutoff`.
-fn sine(cutoff: f64) -> impl Fn(&SubtractiveControls<SvfFilter>) {
+fn sine<F: VoiceFilter>(cutoff: f64) -> impl Fn(&SubtractiveControls<F>) {
     move |controls| {
         controls.wave.store(Wave::Sine);
         controls.cutoff.store(Hz::new(cutoff));
     }
 }
 
-/// The voice with `set` made to its cells, over a flat amplitude envelope, playing `events`.
+/// `voice` with `set` made to its cells, over a flat amplitude envelope, playing `events` on as
+/// many voices as `polyphony`.
+fn built<F: VoiceFilter>(
+    (voice, controls): (SubtractiveVoice<F>, SubtractiveControls<F>),
+    polyphony: usize,
+    set: impl FnOnce(&SubtractiveControls<F>),
+    events: Vec<Timed<Ump>>,
+) -> (Instance<f64>, SubtractiveControls<F>) {
+    controls.amplitude_envelope.attack.store(Seconds::new(0.0));
+    controls.amplitude_envelope.sustain.store(Normalized::MAX);
+    set(&controls);
+    let (node, _) = Instrument::new(rules(polyphony), MelodicPatch, voice);
+    (Instance::new(node).with_events(0, events), controls)
+}
+
+/// [`built`] with the state variable filter.
 fn made(
     set: impl FnOnce(&SubtractiveControls<SvfFilter>),
     events: Vec<Timed<Ump>>,
 ) -> (Instance<f64>, SubtractiveControls<SvfFilter>) {
-    let (voice, controls) = SubtractiveVoice::new(SvfFilter);
-    controls.amplitude_envelope.attack.store(Seconds::new(0.0));
-    controls.amplitude_envelope.sustain.store(Normalized::MAX);
-    set(&controls);
-    let (node, _) = Instrument::new(rules(4), MelodicPatch, voice);
-    (Instance::new(node).with_events(0, events), controls)
+    built(SubtractiveVoice::new(SvfFilter), 4, set, events)
 }
 
 /// The left stream of `seconds` of `instance`.
@@ -337,4 +355,302 @@ fn a_wave_written_reaches_the_next_note() {
 fn a_voice_is_under_four_kilobytes() {
     let size = size_of::<SubtractiveVoice<SvfFilter>>();
     assert!(size < 4_096, "{size} bytes");
+}
+
+/// The ladder of `ladder_type` and `saturation`.
+fn ladder(
+    ladder_type: LadderType,
+    saturation: LadderSaturation,
+) -> (
+    SubtractiveVoice<LadderFilter>,
+    SubtractiveControls<LadderFilter>,
+) {
+    SubtractiveVoice::new(LadderFilter {
+        ladder_type,
+        saturation,
+    })
+}
+
+/// The steady amplitude of `key` through a linear ladder of `ladder_type`, its cells set by
+/// `set`, after `events`.
+fn through_ladder(
+    ladder_type: LadderType,
+    key: u8,
+    set: impl FnOnce(&SubtractiveControls<LadderFilter>),
+    mut events: Vec<Timed<Ump>>,
+) -> f64 {
+    events.push(on(0, key));
+    let voice = ladder(ladder_type, LadderSaturation::Linear);
+    let stream = left(built(voice, 4, set, events).0, 2.0);
+    steady(&stream, 440.0 * ((f64::from(key) - 69.0) / 12.0).exp2())
+}
+
+/// The four taps of the ladder, 12 and 24 dB an octave, low and high: with `w` the frequency
+/// over the cutoff, `1 / (1 + w^2)` and its square, and the same times `w^2` and `w^4`.
+#[test]
+fn the_taps_of_the_ladder_fall_12_and_24_db_an_octave() {
+    let open = through_ladder(LadderType::LP24, KEY, sine(1.0e9), vec![]);
+    let (w, _) = section(220.0, 1.0);
+    let part = 1.0 / (1.0 + w * w);
+    for (ladder_type, want) in [
+        (LadderType::LP12, part),
+        (LadderType::LP24, part * part),
+        (LadderType::HP12, w * w * part),
+        (LadderType::HP24, w.powi(4) * part * part),
+    ] {
+        let got = through_ladder(ladder_type, KEY, sine(220.0), vec![]) / open;
+        assert_ratio(got, want, 5e-3, "the tap");
+    }
+}
+
+/// At the cutoff the ladder's gain is `1 / (4 (1 - r))`, and below it `1 / (1 + 4 r)`. CC 71
+/// moves `r` toward 1 by `x` above the centre and toward 0 below it.
+#[test]
+fn the_resonance_of_the_ladder_is_its_feedback() {
+    let at = |resonance: f64, events: Vec<Timed<Ump>>| {
+        let set = move |controls: &SubtractiveControls<LadderFilter>| {
+            sine(880.0)(controls);
+            let resonance = Resonance::new(resonance).unwrap();
+            controls.filter.resonance.store(resonance);
+        };
+        through_ladder(LadderType::LP24, KEY, set, events)
+    };
+    let gain = |r: f64| 1.0 / (4.0 * (1.0 - r));
+    let none = at(0.0, vec![]);
+    assert_ratio(at(0.5, vec![]) / none, gain(0.5) / gain(0.0), 3e-3, "r 0.5");
+    // At 0.6, so the room above and the resonance itself differ.
+    let raised = 0.6 + 32.0 / 63.0 * 0.4;
+    let above = at(0.6, vec![control(0, 71, 96)]) / none;
+    assert_ratio(above, gain(raised) / gain(0.0), 0.02, "CC 71 at 96");
+    let below = at(0.6, vec![control(0, 71, 32)]) / none;
+    assert_ratio(below, gain(0.3) / gain(0.0), 3e-3, "CC 71 at 32");
+
+    let low = |resonance: f64| {
+        let set = move |controls: &SubtractiveControls<LadderFilter>| {
+            sine(2_000.0)(controls);
+            let resonance = Resonance::new(resonance).unwrap();
+            controls.filter.resonance.store(resonance);
+        };
+        through_ladder(LadderType::LP24, 33, set, vec![])
+    };
+    assert_ratio(low(0.5) / low(0.0), 1.0 / 3.0, 5e-3, "below the cutoff");
+}
+
+/// The drive is the gain into the ladder's loop, and the saturators bound a loud one: one at the
+/// input bounds it once, one at every stage more.
+#[test]
+fn a_driven_ladder_saturates_where_it_says() {
+    let peak_of = |saturation: LadderSaturation, drive: f64| {
+        let set = move |controls: &SubtractiveControls<LadderFilter>| {
+            sine(1.0e9)(controls);
+            controls.filter.drive.store(Drive::new(drive));
+        };
+        let voice = ladder(LadderType::LP24, saturation);
+        peak(&left(built(voice, 4, set, vec![on(0, 45)]).0, 1.0)[24_000..])
+    };
+    let quiet = peak_of(LadderSaturation::Linear, 1.0);
+    let loud = peak_of(LadderSaturation::Linear, 100.0);
+    assert_ratio(loud / quiet, 100.0, 1e-3, "a linear drive");
+    let unset = peak_of(LadderSaturation::Linear, f64::NAN);
+    assert_ratio(unset / quiet, 1.0, 1e-3, "a drive that is not a number");
+    let input = peak_of(LadderSaturation::Input, 100.0);
+    assert!(
+        input < 1.2 * quiet,
+        "bounded at the input: {input}, {quiet}"
+    );
+    let staged = peak_of(LadderSaturation::PerStage, 100.0);
+    assert!(
+        staged < 0.85 * input,
+        "bounded at each stage: {staged}, {input}"
+    );
+}
+
+/// A drive written under a note is reached in a straight line over 5 ms.
+#[test]
+fn a_drive_written_under_a_note_moves_in_a_straight_line() {
+    let voice = ladder(LadderType::LP24, LadderSaturation::Linear);
+    let (instance, controls) = built(voice, 4, sine(1.0e9), vec![on(0, KEY)]);
+    let instance = instance.with_tweak_at(48_000, move || {
+        controls.filter.drive.store(Drive::new(3.0));
+    });
+    let stream = left(instance, 2.0);
+    let before = component(&stream[46_900..48_000], 880.0);
+    let half = component(&stream[48_109..48_164], 880.0) / before;
+    assert_ratio(half, 2.0, 0.08, "half way");
+    let there = component(&stream[72_000..96_000], 880.0) / before;
+    assert_ratio(there, 3.0, 5e-3, "there");
+}
+
+/// The mean square of `stream`.
+fn power(stream: &[f64]) -> f64 {
+    stream.iter().map(|y| y * y).sum::<f64>() / stream.len() as f64
+}
+
+/// The mean square of the steps of `stream` over its own: 2 for white noise, far less for pink.
+fn roughness(stream: &[f64]) -> f64 {
+    let steps: Vec<f64> = stream.windows(2).map(|pair| pair[1] - pair[0]).collect();
+    power(&steps) / power(stream)
+}
+
+/// A second of the noise alone through an open filter, of `colour`.
+fn noise(colour: NoiseColour) -> Vec<f64> {
+    let (voice, controls) = SubtractiveVoice::new(SvfFilter);
+    let set = |controls: &SubtractiveControls<SvfFilter>| {
+        controls.cutoff.store(Hz::new(1.0e9));
+        controls.level_1.store(Normalized::MIN);
+        controls.noise.store(Normalized::MAX);
+    };
+    let voice = (voice.with_noise_colour(colour), controls);
+    left(built(voice, 4, set, vec![on(0, 45)]).0, 2.0).split_off(48_000)
+}
+
+/// White noise is uniform from -1 to 1, a mean square of a third where a sine has a half, and
+/// flat; pink noise falls with frequency.
+#[test]
+fn the_noise_is_white_or_pink() {
+    let sine = played(sine(1.0e9), vec![on(0, 45)], 2.0);
+    let white = noise(NoiseColour::White);
+    let got = power(&white) / power(&sine[48_000..96_000]);
+    assert_ratio(got, 2.0 / 3.0, 0.03, "white over a sine");
+    assert_ratio(roughness(&white), 2.0, 0.03, "white");
+    let pink = noise(NoiseColour::Pink);
+    assert!(roughness(&pink) < 1.0, "pink: {}", roughness(&pink));
+}
+
+/// Each note of a voice has a stream of noise of its own.
+#[test]
+fn a_second_note_has_noise_of_its_own() {
+    let set = |controls: &SubtractiveControls<SvfFilter>| {
+        controls.cutoff.store(Hz::new(1.0e9));
+        controls.level_1.store(Normalized::MIN);
+        controls.noise.store(Normalized::MAX);
+        controls
+            .amplitude_envelope
+            .release
+            .store(Seconds::new(0.01));
+    };
+    let events = vec![on(0, 45), off(9_600, 45), on(19_200, 45)];
+    let voice = SubtractiveVoice::new(SvfFilter);
+    let stream = left(built(voice, 1, set, events).0, 1.0);
+    let (first, second) = (&stream[..9_600], &stream[19_200..28_800]);
+    let shared = first.iter().zip(second).map(|(a, b)| a * b).sum::<f64>() / 9_600.0;
+    let alike = shared / f64::sqrt(power(first) * power(second));
+    assert!(alike.abs() < 0.1, "two notes alike: {alike}");
+}
+
+/// The mixer's level of the oscillator is a gain into the filter.
+#[test]
+fn the_mix_scales_the_oscillator() {
+    let half = |controls: &SubtractiveControls<SvfFilter>| {
+        sine(2_000.0)(controls);
+        controls.level_1.store(Normalized::new(0.5).unwrap());
+    };
+    let got = level(half, vec![]) / level(sine(2_000.0), vec![]);
+    assert_ratio(got, 0.5, 1e-3, "half the level");
+}
+
+fn per_note(controller: RegisteredPerNoteController, value: u32) -> Timed<Ump> {
+    let message = ChannelVoice::RegisteredPerNoteController {
+        note: note_number(KEY),
+        controller: MaybeReserved::Value(controller),
+        value: ControlValue::new(value),
+    };
+    sent(0, message)
+}
+
+/// Each of a note's own controllers: its pressure moves the cutoff by `pressure_amount`, its
+/// Sound Controller 5 by 4800 cents either side of the centre, and its Volume the level by the
+/// square law. Each is sent after the Note On.
+#[test]
+fn a_notes_own_controllers_move_its_cutoff_and_level() {
+    let pressed = |controls: &SubtractiveControls<SvfFilter>| {
+        sine(220.0)(controls);
+        controls.pressure_amount.store(Cents::new(2_400.0));
+    };
+    let resting = level(sine(220.0), vec![]);
+    let after = |message: Timed<Ump>, set: &dyn Fn(&SubtractiveControls<SvfFilter>)| {
+        steady(&played(set, vec![on(0, KEY), message], 2.0), 880.0)
+    };
+    let pressure = ChannelVoice::PolyPressure {
+        note: note_number(KEY),
+        value: ControlValue::new(u32::MAX),
+    };
+    let got = after(sent(0, pressure), &pressed) / resting;
+    assert_ratio(got, low_pass(880.0) / low_pass(220.0), 3e-3, "pressure");
+    for (value, cents) in [(u32::MAX, 4_800.0_f64), (1 << 30, -2_400.0)] {
+        let timbre = per_note(RegisteredPerNoteController::SoundController5, value);
+        let got = after(timbre, &sine(220.0)) / resting;
+        let want = low_pass(220.0 * (cents / 1_200.0).exp2()) / low_pass(220.0);
+        assert_ratio(got, want, 3e-3, "timbre");
+    }
+    let volume = per_note(RegisteredPerNoteController::Volume, 1 << 31);
+    let got = after(volume, &sine(220.0)) / resting;
+    assert_ratio(got, 0.25, 1e-3, "volume at a half");
+}
+
+/// In an MPE zone a Member Channel's CC 74 moves its note's cutoff once: 127 is 4800 cents up.
+#[test]
+fn a_member_channels_brightness_moves_the_cutoff_once() {
+    let member =
+        |frame: u64, message: channel_voice::Message| timed(frame, midi1_ump(address(1), message));
+    let play = |brightness: u8| {
+        // The MPE Configuration Message: RPN 6 on channel 1 opens a zone of one Member.
+        let mut events = vec![control(0, 101, 0), control(0, 100, 6), control(0, 6, 1)];
+        events.push(member(
+            0,
+            channel_voice::Message::ControlChange {
+                controller: ControllerNumber::new(74).unwrap(),
+                value: U7::new(brightness).unwrap(),
+            },
+        ));
+        events.push(member(
+            0,
+            channel_voice::Message::NoteOn {
+                note: note_number(KEY),
+                velocity: U7::new(64).unwrap(),
+            },
+        ));
+        steady(&played(sine(55.0), events, 2.0), 880.0)
+    };
+    let got = play(127) / play(64);
+    assert_ratio(got, low_pass(880.0) / low_pass(55.0), 3e-3, "CC 74 at 127");
+}
+
+/// The LFO of the cells has their rate and wave: at an eighth of a triangle's second it is half
+/// way up, so a depth of 2400 cents is one octave, and at the half second it is back.
+#[test]
+fn the_lfo_sweeps_the_cutoff_by_its_rate_wave_and_depth() {
+    let set = |controls: &SubtractiveControls<SvfFilter>| {
+        sine(440.0)(controls);
+        controls.lfo_rate.store(Hz::new(1.0));
+        controls.lfo_wave.store(LfoShape::Triangle);
+        controls.lfo_cutoff.store(Cents::new(2_400.0));
+    };
+    let stream = played(set, vec![on(0, KEY)], 1.0);
+    let around = |frame: usize| peak(&stream[frame - 30..frame + 30]);
+    let got = around(6_016) / around(24_016);
+    assert_ratio(got, low_pass(880.0) / low_pass(440.0), 0.02, "an eighth in");
+}
+
+/// The LFO moves the pulse's width either side: at its top a width of a half is three quarters,
+/// whose second harmonic is `1 / sqrt(2)` of its first, and at its middle there is none.
+#[test]
+fn the_lfo_sweeps_the_pulse_width() {
+    let set = |controls: &SubtractiveControls<SvfFilter>| {
+        controls.wave.store(Wave::Pulse);
+        controls.cutoff.store(Hz::new(1.0e9));
+        controls.lfo_rate.store(Hz::new(1.0));
+        controls
+            .lfo_pulse_width
+            .store(Normalized::new(0.25).unwrap());
+    };
+    let stream = played(set, vec![on(0, KEY)], 1.0);
+    let second = |centre: usize| {
+        let window = &stream[centre - 1_200..centre + 1_200];
+        component(window, 1_760.0) / component(window, 880.0)
+    };
+    let top = second(12_000);
+    assert_ratio(top, std::f64::consts::FRAC_1_SQRT_2, 0.02, "at the top");
+    let middle = second(24_000);
+    assert!(middle < 0.05, "in the middle: {middle}");
 }

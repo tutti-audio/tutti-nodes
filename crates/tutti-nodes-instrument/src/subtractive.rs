@@ -6,28 +6,34 @@ mod oscillator;
 
 use tutti_buffers::Float;
 use tutti_dsp_interpolation::{Lerp, Ramp};
-use tutti_dsp_oscillator::OscillatorStep;
+use tutti_dsp_noise::Noise;
+use tutti_dsp_oscillator::{LfoWave, OscillatorStep};
 use tutti_dsp_section::Section;
-use tutti_param::Param;
+use tutti_param::{Param, Stepped};
 use tutti_ump::midi1::channel_voice::NoteNumber;
-use tutti_ump::midi2::Velocity;
+use tutti_ump::midi2::{ControlValue, RegisteredPerNoteController, Velocity};
 use tutti_units::{Amplitude, Cents, Hz, Normalized, SampleRate, Samples, Seconds, Semitones};
 use tutti_voice_allocation::{Glide, NoteControl, NoteStart, NoteVoice};
 
 use crate::channel::VoiceChannel;
-use crate::channel_ramps::ChannelRamps;
+use crate::channel_ramps::{BRIGHTNESS_RANGE, ChannelRamps};
 use crate::envelope::{NoteEnvelope, Stages, Times};
 use crate::instrument::GAIN_RAMP;
 use crate::level::{tremolo_gain, velocity_gain};
 use crate::modulation::Modulation;
 use crate::pitch::{NotePitch, hertz};
 use crate::strip::ChannelStrip;
+use crate::synth::LFO_RATE;
 use crate::vibrato::Vibrato;
 use crate::voice::{InstrumentVoice, VoiceOutputs};
 
-pub use filter::{SvfCells, SvfFilter, SvfResponse, VoiceFilter};
+pub use filter::{
+    LadderCells, LadderFilter, LadderSaturation, LadderType, SvfCells, SvfFilter, SvfResponse,
+    VoiceFilter,
+};
 use oscillator::VoiceOscillator;
 pub use oscillator::Wave;
+pub use tutti_dsp_noise::NoiseColour;
 
 /// The frames between two reads of the filter's envelope, the pitch and the modulation, counted
 /// from the note's start.
@@ -42,6 +48,20 @@ const MOST_HERTZ: f64 = 1.0e9;
 
 /// The most cents an amount cell is read as, either way, for the same reason.
 const MOST_CENTS: f64 = 1.0e6;
+
+/// The fastest rate the LFO's cell is read as.
+const MOST_LFO_HERTZ: f64 = 1_000.0;
+
+/// The wave of a [`SubtractiveVoice`]'s LFO, one of the two General MIDI 2 allows for vibrato.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Stepped)]
+#[non_exhaustive]
+pub enum LfoShape {
+    /// A sine.
+    #[default]
+    Sine,
+    /// A triangle.
+    Triangle,
+}
 
 /// The cells of one envelope.
 #[derive(Clone, Debug)]
@@ -84,7 +104,8 @@ impl EnvelopeControls {
 /// span its voice renders: the pulse width, the cutoff, the filter's cells, the key tracking
 /// and the two amounts reach what was written in a straight line over [`GAIN_RAMP`], and the
 /// envelopes take their new times and levels where their stages stand. A value that is not
-/// finite, of the cutoff or an amount, is not taken: the one before it stays.
+/// finite, of the cutoff, an amount or the LFO's rate, is not taken: the one before it stays.
+/// The mix and the LFO's depths are reached as the amounts are.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct SubtractiveControls<F: VoiceFilter> {
@@ -105,6 +126,24 @@ pub struct SubtractiveControls<F: VoiceFilter> {
     /// How far the softest velocity moves the cutoff from where the hardest leaves it: the
     /// cutoff moves by this times `velocity - 1`, the velocity from 0 to 1; 0 at first.
     pub velocity_amount: Param<Cents>,
+    /// How far the note's pressure (Polyphonic Key Pressure, or a Member Channel's Channel
+    /// Pressure) moves the cutoff at its full value; 0 at first.
+    pub pressure_amount: Param<Cents>,
+    /// The oscillator's level into the filter; 1 at first.
+    pub level_1: Param<Normalized>,
+    /// The noise's level into the filter; 0 at first. Its colour is the voice's
+    /// ([`SubtractiveVoice::with_noise_colour`]).
+    pub noise: Param<Normalized>,
+    /// The rate of the LFO; [`LFO_RATE`] at first, from 0 to 1 kHz. CC 76
+    /// moves it from there. A write moves a sounding note's LFO from where it stands.
+    pub lfo_rate: Param<Hz>,
+    /// The LFO's wave; a sine at first. A write reaches the notes that start after it.
+    pub lfo_wave: Param<LfoShape>,
+    /// How far the LFO moves the cutoff either side; 0 at first. A destination's
+    /// [`lfo_filter`](Modulation::lfo_filter) adds to it.
+    pub lfo_cutoff: Param<Cents>,
+    /// How far the LFO moves the pulse's width either side; 0 at first.
+    pub lfo_pulse_width: Param<Normalized>,
     /// The envelope of the level: 5 ms, 100 ms, 0.8 and 200 ms at first.
     pub amplitude_envelope: EnvelopeControls,
     /// The envelope of the cutoff: 5 ms, 200 ms, 0 and 200 ms at first.
@@ -121,6 +160,12 @@ struct Settings<S> {
     key_track: f64,
     envelope_amount: f64,
     velocity_amount: f64,
+    pressure_amount: f64,
+    level_1: f64,
+    noise: f64,
+    lfo_rate: f64,
+    lfo_cutoff: f64,
+    lfo_pulse_width: f64,
     amplitude: Stages,
     contour: Stages,
 }
@@ -154,6 +199,17 @@ impl<F: VoiceFilter> SubtractiveControls<F> {
                 MOST_CENTS,
                 before.velocity_amount,
             ),
+            pressure_amount: finite_or(
+                self.pressure_amount.load().get(),
+                MOST_CENTS,
+                before.pressure_amount,
+            ),
+            level_1: self.level_1.load().get(),
+            noise: self.noise.load().get(),
+            lfo_rate: finite_or(self.lfo_rate.load().get(), MOST_LFO_HERTZ, before.lfo_rate)
+                .max(0.0),
+            lfo_cutoff: finite_or(self.lfo_cutoff.load().get(), MOST_CENTS, before.lfo_cutoff),
+            lfo_pulse_width: self.lfo_pulse_width.load().get(),
             amplitude: self.amplitude_envelope.read(),
             contour: self.filter_envelope.read(),
         }
@@ -169,6 +225,11 @@ struct CellRamps {
     key_track: Ramp<f64>,
     envelope_amount: Ramp<f64>,
     velocity_amount: Ramp<f64>,
+    pressure_amount: Ramp<f64>,
+    level_1: Ramp<f64>,
+    noise: Ramp<f64>,
+    lfo_cutoff: Ramp<f64>,
+    lfo_pulse_width: Ramp<f64>,
 }
 
 impl CellRamps {
@@ -182,6 +243,11 @@ impl CellRamps {
             key_track: at(read.key_track),
             envelope_amount: at(read.envelope_amount),
             velocity_amount: at(read.velocity_amount),
+            pressure_amount: at(read.pressure_amount),
+            level_1: at(read.level_1),
+            noise: at(read.noise),
+            lfo_cutoff: at(read.lfo_cutoff),
+            lfo_pulse_width: at(read.lfo_pulse_width),
         }
     }
 
@@ -192,7 +258,69 @@ impl CellRamps {
         self.key_track.retarget(read.key_track);
         self.envelope_amount.retarget(read.envelope_amount);
         self.velocity_amount.retarget(read.velocity_amount);
+        self.pressure_amount.retarget(read.pressure_amount);
+        self.level_1.retarget(read.level_1);
+        self.noise.retarget(read.noise);
+        self.lfo_cutoff.retarget(read.lfo_cutoff);
+        self.lfo_pulse_width.retarget(read.lfo_pulse_width);
     }
+}
+
+/// What a note's own controllers say, each value on its way there in a straight line.
+#[derive(Clone, Debug)]
+struct NoteRamps {
+    /// The note's pressure, from 0 to 1.
+    pressure: Ramp<f64>,
+    /// Its Sound Controller 5, from -1 to 1.
+    timbre: Ramp<f64>,
+    /// The gain of its Per-Note Volume.
+    volume: Ramp<f64>,
+}
+
+impl NoteRamps {
+    /// The values of a note that has been told nothing.
+    fn new(steps: Samples) -> Self {
+        let at = |value| Ramp::new(value).with_steps(steps);
+        Self {
+            pressure: at(0.0),
+            timbre: at(0.0),
+            volume: at(1.0),
+        }
+    }
+
+    /// Takes the targets as they are, for a note that has given no frame.
+    fn jump(&mut self) {
+        self.pressure.jump_to_target();
+        self.timbre.jump_to_target();
+        self.volume.jump_to_target();
+    }
+}
+
+/// A controller's value from 0 to 1.
+fn part(value: ControlValue) -> f64 {
+    f64::from(value.get()) / f64::from(u32::MAX)
+}
+
+/// A controller's value from -1 at 0 through 0 at its centre to 1.
+fn about_centre(value: ControlValue) -> f64 {
+    const CENTRE: u32 = 1 << 31;
+    let value = value.get();
+    if value >= CENTRE {
+        f64::from(value - CENTRE) / f64::from(u32::MAX - CENTRE)
+    } else {
+        -f64::from(CENTRE - value) / f64::from(CENTRE)
+    }
+}
+
+/// The noise's seed for the `count`th note of a voice, of `key` on `channel`: SplitMix64 of the
+/// three, so that two notes do not share a stream.
+fn seed(channel: u8, key: u8, count: u64) -> u64 {
+    let mut z = (u64::from(channel) << 56 | u64::from(key) << 48)
+        .wrapping_add(count)
+        .wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
 }
 
 /// What a voice reads on its grid and moves between in a straight line.
@@ -211,10 +339,11 @@ fn between(from: f64, to: f64, frame: usize) -> f64 {
     from + (to - from) * (frame as f64 / GRID as f64)
 }
 
-/// A subtractive voice: a band-limited oscillator through a filter whose cutoff an envelope, the
-/// keyboard, the velocity and the channel move, and an envelope for its level.
+/// A subtractive voice: a band-limited oscillator and noise through a filter whose cutoff an
+/// envelope, the keyboard, the velocity, the channel and the note's own controllers move, and an
+/// envelope for its level.
 ///
-/// The filter is a type, [`SvfFilter`], given to [`new`](Self::new); its cells are in
+/// The filter is a type, [`SvfFilter`] or [`LadderFilter`], given to [`new`](Self::new); its cells are in
 /// [`SubtractiveControls::filter`]. [`SynthVoice`](crate::SynthVoice) is the small example of a
 /// voice; this one is an instrument's.
 ///
@@ -234,8 +363,19 @@ fn between(from: f64, to: f64, frame: usize) -> f64 {
 /// The pitch is that of a [`SynthVoice`](crate::SynthVoice): equal temperament with A4 at
 /// 440 Hz, moved by the key's tuning, the channel's pitch, a glide and the vibrato, or the
 /// note's per-note pitch. The level is the amplitude envelope times the square of the velocity,
-/// the channel's [`amplitude`](Modulation::amplitude) and the LFO's
-/// [`lfo_amplitude`](Modulation::lfo_amplitude).
+/// the channel's [`amplitude`](Modulation::amplitude), the LFO's
+/// [`lfo_amplitude`](Modulation::lfo_amplitude) and the note's Per-Note Volume.
+///
+/// # Per-note controllers
+///
+/// | Controller | Moves | By |
+/// |---|---|---|
+/// | Polyphonic Key Pressure | the cutoff | `pressure_amount` times the value from 0 to 1 |
+/// | Sound Controller 5 (74) | the cutoff | 4800 cents times the value from -1 through 0 at the centre to 1 |
+/// | Volume (7) | the level | the square of the value from 0 to 1; 1 until one is sent |
+///
+/// Each reaches a sounding note in a straight line over [`GAIN_RAMP`]. In an MPE zone a Member
+/// Channel's CC 74 is its notes' Sound Controller 5 alone, so it moves the cutoff once.
 ///
 /// # The cutoff
 ///
@@ -247,13 +387,16 @@ fn between(from: f64, to: f64, frame: usize) -> f64 {
 ///            + envelope_amount * filter_envelope
 ///            + velocity_amount * (velocity - 1)
 ///            + 4800 * cc74
+///            + 4800 * timbre
+///            + pressure_amount * pressure
 ///            + filter_cutoff
-///            + lfo * lfo_filter) / 1200)
+///            + lfo * (lfo_cutoff + lfo_filter)) / 1200)
 /// ```
 ///
 /// `pitch` is the note's in semitones without its vibrato; `cc74` is
 /// [`SoundControllers::brightness`](crate::SoundControllers::brightness), from -1 to 1;
-/// `filter_cutoff` and `lfo_filter` are the [`Modulation`]'s.
+/// `timbre` and `pressure` are the note's own; `filter_cutoff` and `lfo_filter` are the
+/// [`Modulation`]'s.
 ///
 /// # The grid
 ///
@@ -266,12 +409,17 @@ fn between(from: f64, to: f64, frame: usize) -> f64 {
 ///
 /// As a [`SynthVoice`](crate::SynthVoice) does, with two differences: the times of CC 72, 73 and
 /// 75 move both envelopes, and CC 71 moves the resonance by the filter's own law (see the filter
-/// type). The LFO is a sine at [`LFO_RATE`](crate::LFO_RATE), moved by CC 76 to 78.
+/// type). The LFO has the rate and wave of its cells, moved by CC 76 to 78.
 ///
 /// # Level, pan and sends
 ///
 /// The voice is one signal that a [`ChannelStrip`] places, as a
 /// [`SynthVoice`](crate::SynthVoice)'s is.
+///
+/// # Noise
+///
+/// Each note has a stream of its own, seeded by its Channel, key and count of the voice's notes
+/// since `prepare`, so the same events from `prepare` give the same bits.
 #[derive(Clone, Debug)]
 pub struct SubtractiveVoice<F: VoiceFilter> {
     controls: SubtractiveControls<F>,
@@ -293,6 +441,11 @@ pub struct SubtractiveVoice<F: VoiceFilter> {
     channel: ChannelRamps,
     amplitude: NoteEnvelope,
     contour: NoteEnvelope,
+    note: NoteRamps,
+    noise_colour: NoiseColour,
+    noise: Noise<f64>,
+    /// The notes started since `prepare`.
+    notes: u64,
     /// The frames since the last grid point.
     since: usize,
     /// The values at the last two grid points; `None` before the note's first.
@@ -310,6 +463,13 @@ impl<F: VoiceFilter> SubtractiveVoice<F> {
         let controls = SubtractiveControls {
             wave: Param::new(Wave::Saw),
             pulse_width: Param::new(Normalized::clamped(0.5)),
+            pressure_amount: Param::new(Cents::new(0.0)),
+            level_1: Param::new(Normalized::MAX),
+            noise: Param::new(Normalized::MIN),
+            lfo_rate: Param::new(LFO_RATE),
+            lfo_wave: Param::new(LfoShape::Sine),
+            lfo_cutoff: Param::new(Cents::new(0.0)),
+            lfo_pulse_width: Param::new(Normalized::MIN),
             cutoff: Param::new(Hz::new(2_000.0)),
             filter: F::cells(),
             key_track: Param::new(Normalized::MIN),
@@ -328,6 +488,12 @@ impl<F: VoiceFilter> SubtractiveVoice<F> {
             key_track: 0.0,
             envelope_amount: 0.0,
             velocity_amount: 0.0,
+            pressure_amount: 0.0,
+            level_1: 1.0,
+            noise: 0.0,
+            lfo_rate: LFO_RATE.get(),
+            lfo_cutoff: 0.0,
+            lfo_pulse_width: 0.0,
             amplitude: controls.amplitude_envelope.read(),
             contour: controls.filter_envelope.read(),
         });
@@ -348,6 +514,10 @@ impl<F: VoiceFilter> SubtractiveVoice<F> {
             channel: ChannelRamps::new(Samples::new(0)),
             amplitude: NoteEnvelope::new(design),
             contour: NoteEnvelope::new(read.contour.design(Times::default(), rate)),
+            note: NoteRamps::new(Samples::new(0)),
+            noise_colour: NoiseColour::White,
+            noise: Noise::new(NoiseColour::White, 0),
+            notes: 0,
             since: 0,
             points: None,
             fresh: true,
@@ -356,6 +526,13 @@ impl<F: VoiceFilter> SubtractiveVoice<F> {
             controls: controls.clone(),
         };
         (voice, controls)
+    }
+
+    /// The voice with noise of `colour`; white unless said otherwise.
+    #[must_use]
+    pub fn with_noise_colour(mut self, colour: NoiseColour) -> Self {
+        self.noise_colour = colour;
+        self
     }
 
     /// The frames of [`GAIN_RAMP`].
@@ -385,6 +562,10 @@ impl<F: VoiceFilter> SubtractiveVoice<F> {
         let sound = modulation.sound;
         let read = self.controls.read(&self.read);
         let times = Times::from(sound);
+        self.vibrato.set_base(Hz::new(read.lfo_rate), self.rate);
+        if self.fresh {
+            self.note.jump();
+        }
         if read != self.read || times != self.times {
             self.read = read;
             self.times = times;
@@ -430,6 +611,14 @@ impl<F: VoiceFilter> SubtractiveVoice<F> {
         let resonance = self.cells.resonance.block(frames);
         let key_track = self.cells.key_track.block(frames);
         let envelope_amount = self.cells.envelope_amount.block(frames);
+        let pressure_amount = self.cells.pressure_amount.block(frames);
+        let level_1 = self.cells.level_1.block(frames);
+        let noise = self.cells.noise.block(frames);
+        let lfo_cutoff = self.cells.lfo_cutoff.block(frames);
+        let lfo_pulse_width = self.cells.lfo_pulse_width.block(frames);
+        let pressure = self.note.pressure.block(frames);
+        let timbre = self.note.timbre.block(frames);
+        let volume = self.note.volume.block(frames);
         let velocity_amount = self.cells.velocity_amount.block(frames);
         if self.since == 0 && !self.reshaped.is_moving() && self.shapes.1 != self.read.shape {
             self.shapes = (self.shapes.1, self.read.shape);
@@ -452,7 +641,9 @@ impl<F: VoiceFilter> SubtractiveVoice<F> {
                 + envelope_amount.value_at(0) * self.contour.level().get()
                 + velocity_amount.value_at(0) * (self.velocity - 1.0)
                 + brightness.value_at(0)
-                + wave * sweep.value_at(0);
+                + BRIGHTNESS_RANGE.get() * timbre.value_at(0)
+                + pressure_amount.value_at(0) * pressure.value_at(0)
+                + wave * (lfo_cutoff.value_at(0) + sweep.value_at(0));
             let hz = Hz::new(cutoff.value_at(0) * (cents / 1200.0).exp2());
             let design = |shape| {
                 let (resonance, emphasis) = (resonance.value_at(0), emphasis.value_at(0));
@@ -468,7 +659,8 @@ impl<F: VoiceFilter> SubtractiveVoice<F> {
             }
             let next = Point {
                 hertz: hertz(pitch + shaken),
-                pulse_width: pulse_width.value_at(0),
+                pulse_width: (pulse_width.value_at(0) + wave * lfo_pulse_width.value_at(0))
+                    .clamp(0.0, 1.0),
                 wave,
                 filter,
             };
@@ -507,11 +699,14 @@ impl<F: VoiceFilter> SubtractiveVoice<F> {
             } else {
                 from.filter.lerp(&to.filter, at as u32, GRID as u32)
             };
-            let filtered = filter.tick(&mut self.state, f64::from(raw));
+            let mixed = f64::from(raw) * level_1.value_at(frame)
+                + self.noise.tick() * noise.value_at(frame);
+            let filtered = filter.tick(&mut self.state, mixed);
             let wave = between(from.wave, to.wave, at);
             let level = self.amplitude.level().get()
                 * self.gain
                 * swell.value_at(frame)
+                * volume.value_at(frame)
                 * tremolo_gain(tremolo.value_at(frame), wave);
             self.amplitude.advance(Samples::new(1));
             *sample = S::from_design(filtered * level);
@@ -539,8 +734,16 @@ impl<F: VoiceFilter> NoteVoice for SubtractiveVoice<F> {
         self.pitch.note(note.key, note.tune, note.glide, self.rate);
         self.velocity = f64::from(note.velocity.get()) / f64::from(u16::MAX);
         self.gain = velocity_gain(note.velocity);
-        self.vibrato.restart();
         self.take_cells();
+        let wave = match self.controls.lfo_wave.load() {
+            LfoShape::Sine => LfoWave::Sine,
+            LfoShape::Triangle => LfoWave::Triangle,
+        };
+        self.vibrato = Vibrato::with(wave, Hz::new(self.read.lfo_rate), self.rate);
+        self.note = NoteRamps::new(self.ramp_frames());
+        self.notes = self.notes.wrapping_add(1);
+        let seed = seed(note.channel.get(), note.key.get(), self.notes);
+        self.noise = Noise::new(self.noise_colour, seed);
         self.amplitude
             .start(self.read.amplitude.design(self.times, self.rate));
         self.contour
@@ -574,17 +777,29 @@ impl<F: VoiceFilter> NoteVoice for SubtractiveVoice<F> {
     }
 
     fn control(&mut self, control: NoteControl) {
-        if let NoteControl::Pitch(pitch) = control {
-            self.pitch.tell(pitch.to_semitones());
+        match control {
+            NoteControl::Pitch(pitch) => self.pitch.tell(pitch.to_semitones()),
+            NoteControl::Pressure(value) => self.note.pressure.retarget(part(value)),
+            NoteControl::Registered(RegisteredPerNoteController::SoundController5, value) => {
+                self.note.timbre.retarget(about_centre(value));
+            }
+            NoteControl::Registered(RegisteredPerNoteController::Volume, value) => {
+                self.note.volume.retarget(part(value) * part(value));
+            }
+            _ => {}
         }
     }
 
     fn reset_controls(&mut self) {
         self.pitch.forget();
+        self.note.pressure.retarget(0.0);
+        self.note.timbre.retarget(0.0);
+        self.note.volume.retarget(1.0);
     }
 
     fn level(&self) -> Amplitude {
-        Amplitude::clamped(self.amplitude.level().get() * self.gain)
+        let volume = self.note.volume.target();
+        Amplitude::clamped(self.amplitude.level().get() * self.gain * volume)
     }
 }
 
@@ -593,6 +808,8 @@ impl<F: VoiceFilter> InstrumentVoice for SubtractiveVoice<F> {
         self.rate = rate;
         self.vibrato = Vibrato::new(rate);
         self.take_cells();
+        self.note = NoteRamps::new(self.ramp_frames());
+        self.notes = 0;
         self.amplitude = NoteEnvelope::new(self.read.amplitude.design(self.times, rate));
         self.contour = NoteEnvelope::new(self.read.contour.design(self.times, rate));
         self.strip = ChannelStrip::new(rate);

@@ -38,7 +38,9 @@ tutti-nodes-cut.workspace = true
 tutti-dsp-interpolation.workspace = true
 # The constant-power law of RP-036, which places a channel's voices.
 tutti-dsp-spatial.workspace = true
-# The first voice's band-limited sawtooth, low-pass filter and envelope.
+# The voices' band-limited waves, filters, noise and envelopes.
+tutti-dsp-analog-filter.workspace = true
+tutti-dsp-noise.workspace = true
 tutti-dsp-oscillator.workspace = true
 tutti-dsp-section.workspace = true
 tutti-dsp-synthesis.workspace = true

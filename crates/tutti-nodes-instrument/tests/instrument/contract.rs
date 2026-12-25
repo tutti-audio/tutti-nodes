@@ -13,10 +13,12 @@ use tutti_nodes_contract::{
     output_does_not_depend_on_the_cut, process_does_not_allocate, silent_control_equals_cell,
     writes_every_output_sample,
 };
-use tutti_nodes_instrument::{Instrument, MelodicPatch, SubtractiveVoice, SvfFilter, SynthVoice};
+use tutti_nodes_instrument::{
+    Instrument, LadderFilter, MelodicPatch, SubtractiveVoice, SvfFilter, SynthVoice, Wave,
+};
 use tutti_ump::Ump;
 use tutti_ump::midi1::system::RealTime;
-use tutti_units::{Cents, Normalized};
+use tutti_units::{Cents, Normalized, Resonance};
 use tutti_universal_sysex::tuning::KeyTable;
 
 /// A Bulk Tuning Dump Request of program 0 to all devices.
@@ -58,7 +60,6 @@ fn played_synth<F: Float>() -> Instance<F> {
     Instance::new(node).with_events(0, phrase())
 }
 
-/// The same phrase on one voice, so that every second note steals it.
 /// A subtractive voice with every term of its cutoff in play.
 fn played_subtractive<F: Float>() -> Instance<F> {
     let (voice, controls) = SubtractiveVoice::new(SvfFilter);
@@ -69,12 +70,31 @@ fn played_subtractive<F: Float>() -> Instance<F> {
         .filter_envelope
         .sustain
         .store(Normalized::new(0.3).unwrap());
+    controls.noise.store(Normalized::new(0.25).unwrap());
+    controls.lfo_cutoff.store(Cents::new(600.0));
+    controls
+        .lfo_pulse_width
+        .store(Normalized::new(0.2).unwrap());
+    controls.wave.store(Wave::Pulse);
     let node = Instrument::new(rules(4), MelodicPatch, voice)
         .0
         .with_tuning(KeyTable::equal_temperament());
     Instance::new(node).with_events(0, phrase())
 }
 
+/// A subtractive voice with the ladder and noise.
+fn played_ladder<F: Float>() -> Instance<F> {
+    let (voice, controls) = SubtractiveVoice::new(LadderFilter::default());
+    controls
+        .filter
+        .resonance
+        .store(Resonance::new(0.7).unwrap());
+    controls.noise.store(Normalized::new(0.25).unwrap());
+    let node = Instrument::new(rules(4), MelodicPatch, voice).0;
+    Instance::new(node).with_events(0, phrase())
+}
+
+/// The same phrase on one voice, so that every second note steals it.
 fn played_stealing<F: Float>() -> Instance<F> {
     let node = Instrument::new(rules(1), MelodicPatch, SynthVoice::new().0).0;
     Instance::new(node).with_events(0, phrase())
@@ -92,6 +112,7 @@ fn every_width<F: Float>() {
     checks(played::<F>);
     checks(played_synth::<F>);
     checks(played_subtractive::<F>);
+    checks(played_ladder::<F>);
 }
 
 fn checks<F: Float>(make: fn() -> Instance<F>) {
@@ -133,6 +154,13 @@ fn the_widths_of_an_instrument_agree() {
     f32_agrees_with_f64(
         played_subtractive::<f32>,
         played_subtractive::<f64>,
+        SHAPE,
+        RenderConfig::default(),
+        1e-6,
+    );
+    f32_agrees_with_f64(
+        played_ladder::<f32>,
+        played_ladder::<f64>,
         SHAPE,
         RenderConfig::default(),
         1e-6,

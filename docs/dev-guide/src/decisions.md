@@ -903,3 +903,17 @@ for the next block replaced the one in force too early for one node and too late
 - **A message that returns program 0 to equal temperament replaces the table,** a clip player's return at a jump among
   them: a receiver cannot tell it from a dump.
 - **The SoundFont instrument takes the builder of `Instrument`** and needs none of its own.
+
+## 2026-12-26: the subtractive voice
+
+- **It stands beside `SynthVoice`,** which stays the small example of a voice, and shares its pitch, envelope, LFO,
+  channel values and level.
+- **A filter is a type,** sealed: the ladder and the state variable filter have other state and other controls
+  (`Resonance` against `Q`), so the wrong cell cannot be written, and the kind is fixed for a voice.
+- **One cutoff sum in cents,** so each source adds by its own figure and the range is applied once.
+- **A grid of 16 frames from the note's start** carries the cutoff, pitch and LFO: what is rendered does not depend on
+  block cuts.
+- **Filters compute in `f64`,** being recursive.
+- **Per-Note Volume takes the square law** of the channel's Volume. The specification gives no law for it.
+- **The ladder's per-stage saturation is offered,** with one saturator at the input the default.
+

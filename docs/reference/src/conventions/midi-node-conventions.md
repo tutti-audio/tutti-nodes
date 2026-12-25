@@ -371,8 +371,9 @@ every channel playing it. A General MIDI System message leaves every channel in 
 
 <a id="m103"></a>**M103.** `SubtractiveVoice` shall move its filter's cutoff by one sum in cents, moved into the filter's
 range once: the key tracking times the note's distance from key 60, the filter envelope times its amount, the velocity
-less one times its amount, 4800 cents times Sound Controller 5, the routed filter cutoff, and the LFO times the routed
-LFO filter depth.
+less one times its amount, 4800 cents times the channel's Sound Controller 5, 4800 cents times the note's own, the note's
+pressure times its amount, the routed filter cutoff, and the LFO times the sum of its cell's depth and the routed LFO
+filter depth.
 
 *Test* (`tutti-nodes-instrument`): `each_term_moves_the_cutoff_by_its_cents`; `a_routed_lfo_depth_sweeps_the_cutoff`.
 
@@ -398,6 +399,28 @@ filter state that is no longer finite shall be cleared, and a voice shall be und
 
 *Test* (`tutti-nodes-instrument`): `an_instrument_writes_cuts_starts_and_allocates_as_the_contract_says_at_f32`; `an_instrument_writes_cuts_starts_and_allocates_as_the_contract_says_at_f64`;
 `a_state_that_is_no_longer_finite_is_cleared`; `a_voice_is_under_four_kilobytes`.
+
+<a id="m107"></a>**M107.** A note's own controllers shall move its `SubtractiveVoice` in a straight line over `GAIN_RAMP`:
+Sound Controller 5 the cutoff by 4800 cents either side of its centre, the pressure by its amount, and Volume the level
+by the square of its value. A Member Channel's CC 74 shall move the cutoff once.
+
+*Test* (`tutti-nodes-instrument`): `a_notes_own_controllers_move_its_cutoff_and_level`;
+`a_member_channels_brightness_moves_the_cutoff_once`.
+
+<a id="m108"></a>**M108.** A `LadderFilter` shall take the tap and saturators it is made with, its resonance as the
+loop's feedback, Sound Controller 2 moving it toward 1 above the centre and toward 0 below, and its drive as the gain
+into the loop.
+
+*Test* (`tutti-nodes-instrument`): `the_taps_of_the_ladder_fall_12_and_24_db_an_octave`;
+`the_resonance_of_the_ladder_is_its_feedback`; `a_driven_ladder_saturates_where_it_says`;
+`a_drive_written_under_a_note_moves_in_a_straight_line`.
+
+<a id="m109"></a>**M109.** A `SubtractiveVoice` shall mix its oscillator and its noise, white or pink, at the levels of its
+cells, each note with a noise stream of its own, and its LFO shall sweep the cutoff and the pulse width at the rate,
+wave and depths of its cells.
+
+*Test* (`tutti-nodes-instrument`): `the_noise_is_white_or_pink`; `a_second_note_has_noise_of_its_own`;
+`the_mix_scales_the_oscillator`; `the_lfo_sweeps_the_cutoff_by_its_rate_wave_and_depth`; `the_lfo_sweeps_the_pulse_width`.
 
 <a id="m38"></a>**M38.** An instrument shall report idle only in a block no voice sounded in and that it ends with no voice. A
 voice that gives silence keeps the node awake.

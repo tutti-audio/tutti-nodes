@@ -20,19 +20,41 @@ pub(crate) struct Vibrato {
     pub(crate) lfo: Lfo,
     /// The pitch's LFO: `lfo`, after the vibrato's delay.
     pub(crate) shake: Lfo,
-    /// The LFOs' rate over [`LFO_RATE`], in octaves.
+    /// The LFOs' rate before Vibrato Rate.
+    base: Hz,
+    /// The LFOs' rate over `base`, in octaves.
     quickened: Bipolar,
 }
 
 impl Vibrato {
     /// Sines at [`LFO_RATE`], at their start.
     pub(crate) fn new(rate: SampleRate) -> Self {
-        let lfo = Lfo::new(LfoWave::Sine, LFO_RATE, rate);
+        Self::with(LfoWave::Sine, LFO_RATE, rate)
+    }
+
+    /// LFOs of `wave` at `base`, at their start.
+    pub(crate) fn with(wave: LfoWave, base: Hz, rate: SampleRate) -> Self {
+        let lfo = Lfo::new(wave, base, rate);
         Self {
             lfo,
             shake: lfo,
+            base,
             quickened: Bipolar::default(),
         }
+    }
+
+    /// Moves the LFOs to `base`, from where they stand.
+    pub(crate) fn set_base(&mut self, base: Hz, rate: SampleRate) {
+        if base != self.base {
+            self.base = base;
+            self.retarget(rate);
+        }
+    }
+
+    fn retarget(&mut self, rate: SampleRate) {
+        let hz = Hz::new(self.base.get() * self.quickened.get().exp2());
+        self.lfo.retarget(hz, rate);
+        self.shake.retarget(hz, rate);
     }
 
     /// Starts the LFO of a new note again. The pitch's follows at the next
@@ -46,9 +68,7 @@ impl Vibrato {
     pub(crate) fn follow(&mut self, sound: SoundControllers, fresh: bool, rate: SampleRate) {
         if fresh || sound.vibrato_rate != self.quickened {
             self.quickened = sound.vibrato_rate;
-            let hz = Hz::new(LFO_RATE.get() * self.quickened.get().exp2());
-            self.lfo.retarget(hz, rate);
-            self.shake.retarget(hz, rate);
+            self.retarget(rate);
         }
         if fresh {
             let delay = VIBRATO_DELAY_RANGE.get() * sound.vibrato_delay.get().max(0.0);

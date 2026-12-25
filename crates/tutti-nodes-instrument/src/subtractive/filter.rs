@@ -1,15 +1,18 @@
 //! The filters of a [`SubtractiveVoice`](crate::SubtractiveVoice): a kind of filter is a type,
 //! with its own cells and state.
 
+use tutti_dsp_analog_filter::{LadderCoefficients, LadderControls, clamp_drive};
 use tutti_dsp_section::{Section, Svf, SvfCoefficients};
 use tutti_param::{Param, Stepped};
-use tutti_units::{Bipolar, Hz, Q, SampleRate};
+use tutti_units::{Bipolar, Drive, Hz, Q, Resonance, SampleRate};
+
+pub use tutti_dsp_analog_filter::{LadderSaturation, LadderType};
 
 use crate::channel_ramps::q_factor;
 
 /// The filter of a [`SubtractiveVoice`](crate::SubtractiveVoice), fixed for the voice: a change
 /// of kind is another voice, since the two differ in their state and their controls. This trait
-/// is sealed; [`SvfFilter`] implements it.
+/// is sealed; [`SvfFilter`] and [`LadderFilter`] implement it.
 pub trait VoiceFilter: sealed::Filter {}
 
 pub(crate) mod sealed {
@@ -120,3 +123,90 @@ impl sealed::Filter for SvfFilter {
 }
 
 impl VoiceFilter for SvfFilter {}
+
+/// The four-stage ladder with zero-delay feedback, its tap and its saturators fixed for the voice.
+///
+/// CC 71 moves the resonance `r` toward its ends: to `r + x (1 - r)` for `x` above 0 and
+/// `r (1 + x)` below, `x` from -1 at the value 0 through 0 at 64 to 1 at 127.
+///
+/// [`LadderSaturation::PerStage`] costs about an order of magnitude more a frame than
+/// [`LadderSaturation::Input`], the default.
+#[derive(Clone, Copy, Debug)]
+pub struct LadderFilter {
+    /// The response and its slope: low-pass or high-pass, 12 or 24 dB an octave.
+    pub ladder_type: LadderType,
+    /// Where the `tanh` saturators sit.
+    pub saturation: LadderSaturation,
+}
+
+impl Default for LadderFilter {
+    /// The 24 dB low-pass with one saturator, on its input.
+    fn default() -> Self {
+        Self {
+            ladder_type: LadderType::LP24,
+            saturation: LadderSaturation::Input,
+        }
+    }
+}
+
+/// The cells of a [`LadderFilter`].
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct LadderCells {
+    /// The feedback as a part of what makes the ladder oscillate by itself; 0 at first. It
+    /// reaches what was written in a straight line over [`GAIN_RAMP`](crate::GAIN_RAMP).
+    pub resonance: Param<Resonance>,
+    /// The gain into the loop; 1 at first. It reaches what was written in a straight line over
+    /// [`GAIN_RAMP`](crate::GAIN_RAMP); a value out of the filter's range is moved into it, and
+    /// one that is not a number is 1.
+    pub drive: Param<Drive>,
+}
+
+impl sealed::Filter for LadderFilter {
+    type Cells = LadderCells;
+    type Shape = Drive;
+    type Coefficients = LadderCoefficients<f64>;
+
+    fn cells() -> LadderCells {
+        LadderCells {
+            resonance: Param::new(Resonance::clamped(0.0)),
+            drive: Param::new(Drive::UNITY),
+        }
+    }
+
+    fn read(cells: &LadderCells) -> (f64, Drive) {
+        (
+            cells.resonance.load().get(),
+            clamp_drive(cells.drive.load()),
+        )
+    }
+
+    fn emphasis(sound: Bipolar) -> f64 {
+        sound.get()
+    }
+
+    fn design(
+        &self,
+        cutoff: Hz,
+        resonance: f64,
+        emphasis: f64,
+        drive: Drive,
+        rate: SampleRate,
+    ) -> LadderCoefficients<f64> {
+        let room = if emphasis > 0.0 {
+            1.0 - resonance
+        } else {
+            resonance
+        };
+        let controls = LadderControls {
+            ladder_type: self.ladder_type,
+            cutoff,
+            resonance: Resonance::clamped(resonance + emphasis * room),
+            drive,
+            saturation: self.saturation,
+        };
+        LadderCoefficients::new_clamped(&controls, rate)
+    }
+}
+
+impl VoiceFilter for LadderFilter {}
