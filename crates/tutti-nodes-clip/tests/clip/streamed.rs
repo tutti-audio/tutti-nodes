@@ -824,3 +824,35 @@ fn a_lookahead_is_checked_and_bounded() {
     // 8 192 pieces of a loop one second long, where the whole lookahead is 89 478 seconds.
     assert!((1_000.0..10_000.0).contains(&within.get()), "{within:?}");
 }
+
+/// A map of many short segments, each reading its own place of the source, is planned segment by
+/// segment: one plan loads all of them.
+#[test]
+fn every_segment_of_a_long_map_is_loaded() {
+    let segments: Vec<Segment<Seconds>> = (0..60)
+        .map(|n| Segment {
+            start: Seconds::new(n as f64 * 0.0015),
+            source: Seconds::new(0.05 + n as f64 * 0.05),
+            slope: SecondsPerSecond::new(1.0).unwrap(),
+        })
+        .collect();
+    // Room for a page a segment.
+    let capacity = StreamCapacity {
+        lookahead: Seconds::new(1.0),
+        ..short_sighted()
+    };
+    let source = MemorySource::new(ramps(LONG, 1));
+    let mut streamed = streaming_with(ChannelMap::MONO, source, capacity, playing(0, 0.0));
+    let layout = SampleLayout::new(Samples::new(LONG)).unwrap();
+    let value = ClipValue::streamed(layout, Beat::new(0.0));
+    streamed
+        .handle
+        .set(value.with_map(TimeMap::new(segments).unwrap()))
+        .unwrap();
+    load(&mut streamed.feeder);
+    let mut out = Rendering::over(&mut streamed.node);
+    for _ in 0..80 {
+        out.block(64);
+    }
+    assert_eq!(streamed.handle.missing().lost, 0);
+}

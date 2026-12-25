@@ -291,14 +291,17 @@ pub(crate) fn next_cut<F: Float, A>(
         .length
         .map(|length| frame_of(view.seconds_at(clip.start + length)));
     let elapsed = (after - opens) as f64 * seconds_per_frame;
+    // The first segment to start after `at`: rounding can leave the segment in force on the
+    // frame its successor starts, one behind.
     let turns = match &clip.map {
         None => None,
         Some(ClipMap::Seconds(map)) => {
-            let segments = map.segments();
             let index = map.segment_at(Seconds::new(elapsed), &mut 0);
-            segments
-                .get(index + 1)
+            map.segments()
+                .iter()
+                .skip(index + 1)
                 .map(|next| opens + (next.start.get() * rate - ON_FRAME).ceil() as i64)
+                .find(|frame| *frame > after)
         }
         Some(ClipMap::Beats(map)) => {
             let origin =
@@ -306,8 +309,10 @@ pub(crate) fn next_cut<F: Float, A>(
             let beats = (run.beat_at(Frame::new(at)) - origin).get().max(0.0);
             let index = map.segment_at(BeatDuration::new(beats), &mut 0);
             map.segments()
-                .get(index + 1)
+                .iter()
+                .skip(index + 1)
                 .map(|next| frame_of(view.seconds_at(origin + next.start)))
+                .find(|frame| *frame > after)
         }
     };
     [closes, turns]
