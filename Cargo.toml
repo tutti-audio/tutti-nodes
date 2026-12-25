@@ -74,8 +74,8 @@ tutti-soundfont = { git = "https://github.com/tutti-audio/tutti-soundfont", rev 
 tutti-soundfont-file = { git = "https://github.com/tutti-audio/tutti-soundfont", rev = "e63b8c604aabef9f7f52e35db6dcbf8ccc56e074", version = "0.1.0" }
 tutti-soundfont-file-testing = { git = "https://github.com/tutti-audio/tutti-soundfont", rev = "e63b8c604aabef9f7f52e35db6dcbf8ccc56e074", version = "0.0.0" }
 # The SFZ bank, the selection over it and the voice that sounds one of its regions, and the parser of the text.
-tutti-sfz = { git = "https://github.com/tutti-audio/tutti-sfz", rev = "d502bf589e131aa6b7938ab31ab4b4c160dc182a", version = "0.1.0" }
-tutti-sfz-file = { git = "https://github.com/tutti-audio/tutti-sfz", rev = "d502bf589e131aa6b7938ab31ab4b4c160dc182a", version = "0.1.0" }
+tutti-sfz = { git = "https://github.com/tutti-audio/tutti-sfz", rev = "7a08f1a01a518f31431431bcceeb0174af3d8cd8", version = "0.1.0" }
+tutti-sfz-file = { git = "https://github.com/tutti-audio/tutti-sfz", rev = "7a08f1a01a518f31431431bcceeb0174af3d8cd8", version = "0.1.0" }
 # The single-producer single-consumer ring between a tap and its app.
 rtrb = { version = "0.4.1" }
 # `Timed`, the event of a block (a tap's tests send them).

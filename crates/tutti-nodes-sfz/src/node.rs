@@ -58,9 +58,8 @@ impl Default for Outputs {
 #[derive(Debug)]
 pub(crate) struct Own {
     pub(crate) number: SourceNumber,
+    /// Starts at what the file sets.
     pub(crate) cell: Param<Normalized>,
-    /// What the file sets.
-    pub(crate) initial: Normalized,
 }
 
 /// The instrument's own controllers of `loaded`, by number.
@@ -77,7 +76,6 @@ fn own<F>(loaded: &LoadedSfz<F>) -> Arc<[Own]> {
             Own {
                 number,
                 cell: Param::new(initial),
-                initial,
             }
         })
         .collect()

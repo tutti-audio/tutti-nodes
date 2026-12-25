@@ -15,10 +15,8 @@ use tutti_midi1::{MidiChannel, U7, U14, reset_all_controllers};
 use tutti_nodes_control::{Control, SyncedTransport};
 use tutti_nodes_cut::CutFade;
 use tutti_rt_metrics::GaugeWriter;
-use tutti_sfz::{
-    ChannelInputs, Inputs, Note, NoteRecord, Orders, Selector, Strike, Transport, VoiceSettings,
-};
-use tutti_sfz_file::{RegionIndex, SourceNumber};
+use tutti_sfz::{ChannelInputs, Inputs, Note, NoteRecord, Selector, Transport, VoiceSettings};
+use tutti_sfz_file::SourceNumber;
 use tutti_timeline::PlayState;
 use tutti_ump::Ump;
 use tutti_ump::midi2::ChannelVoice;
@@ -145,9 +143,6 @@ pub(crate) struct SfzProcessor<F: Float> {
     own: Arc<[Own]>,
     /// The value of each of `own` the selector has.
     applied: Box<[Normalized]>,
-    /// A selector that hears no message and keeps what the app has set, for the node's own to
-    /// take back after a reset. One is made where the instrument has controllers of its own.
-    kept: Option<Selector>,
     /// Master Volume and Balance, and the gain they give each side.
     master: Master,
     sides: [Ramp<f64>; 2],
@@ -238,19 +233,6 @@ impl<F: Float + SamplePoint<F>> Voices<F> {
     }
 }
 
-/// Selection's orders where nothing is to sound or end by them: a value given back to it.
-struct Quiet;
-
-impl Orders for Quiet {
-    fn start(&mut self, _: Strike) {}
-
-    fn release(&mut self, _: NoteRecord, _: RegionIndex) {}
-
-    fn stop(&mut self, _: RegionIndex) {}
-
-    fn choke(&mut self, _: i32) {}
-}
-
 impl<F: Float + SamplePoint<F>> SfzProcessor<F> {
     pub(crate) fn new(parts: Parts<F>) -> Self {
         let Parts {
@@ -272,8 +254,8 @@ impl<F: Float + SamplePoint<F>> SfzProcessor<F> {
         let channel = Channel::initial(&loaded.bank);
         // `as` saturates, and a rate is positive.
         let ramp = Samples::new((GAIN_RAMP.get() * rate.get()).round() as usize);
-        let applied = own.iter().map(|own| own.initial).collect();
-        let kept = (!own.is_empty()).then(|| Selector::new(&loaded.bank, config.seed));
+        // What the app set before the node was prepared, in a graph or a fork of one.
+        let applied = own.iter().map(|own| own.cell.load()).collect();
         let mut processor = Self {
             selector: Selector::new(&loaded.bank, config.seed),
             loaded,
@@ -282,7 +264,6 @@ impl<F: Float + SamplePoint<F>> SfzProcessor<F> {
             outputs,
             own,
             applied,
-            kept,
             master: Master::new(),
             sides: core::array::from_fn(|_| Ramp::new(1.0).with_steps(ramp)),
             input: InputReader::new(config.group, config.device),
@@ -306,44 +287,18 @@ impl<F: Float + SamplePoint<F>> SfzProcessor<F> {
             sounding,
             readings,
         };
-        // What the app set before the node was prepared, in a graph or a fork of one.
-        for index in 0..processor.own.len() {
-            let value = processor.own[index].cell.load();
-            if value != processor.applied[index] {
-                processor.keep(index, value);
-            }
-        }
-        processor.carry();
+        processor.restore();
         processor
     }
 
-    /// Notes that the app has set `value` for the controller at `index`, in the selector that
-    /// hears nothing else.
-    fn keep(&mut self, index: usize, value: Normalized) {
-        self.applied[index] = value;
-        let Some(kept) = &mut self.kept else {
-            return;
-        };
-        let world = Surroundings {
-            channels: &self.channels,
-            now: Seconds::new(0.0),
-            transport: None,
-            sounding: &[],
-        };
-        // The number is the bank's own, and the bank the selector's.
-        let _ = kept.set_instrument_controller(
-            &self.loaded.bank,
-            self.own[index].number,
-            value,
-            &world,
-            &mut Quiet,
-        );
-    }
-
-    /// Gives the selector what the app has set, with nothing starting or ending by it.
-    fn carry(&mut self) {
-        if let Some(kept) = &self.kept {
-            self.selector.carry_controllers(kept);
+    /// Gives the selector the value the app has set of each of the instrument's own
+    /// controllers, as no message: nothing starts or stops by it.
+    fn restore(&mut self) {
+        for (own, &value) in self.own.iter().zip(&self.applied) {
+            // The number is the bank's own, and the bank the selector's.
+            let _ =
+                self.selector
+                    .restore_instrument_controller(&self.loaded.bank, own.number, value);
         }
     }
 
@@ -355,7 +310,7 @@ impl<F: Float + SamplePoint<F>> SfzProcessor<F> {
             if value == self.applied[index] {
                 continue;
             }
-            self.keep(index, value);
+            self.applied[index] = value;
             let number = self.own[index].number;
             self.strikes.clear();
             self.select(frame, |selector, loaded, world, carry| {
@@ -595,7 +550,7 @@ impl<F: Float + SamplePoint<F>> SfzProcessor<F> {
         self.cut_voices(frame, None);
         self.selector.reset();
         // The selector has the file's values again; what the app set is not a message's to undo.
-        self.carry();
+        self.restore();
         master::reset_to_initial_status(&mut self.master);
         self.aim();
         *self.channels = [Channel::initial(&self.loaded.bank); 16];
