@@ -725,8 +725,10 @@ This changes "the voice is mono and the instrument places it" of the entry "the 
   for the speed would be one more wire for nothing.
 - **The output is the dsp's force in newtons**, far above full scale for a hard blow. A node that scaled it would choose a
   level for the soundboard, which is the app's.
-- **The stiffness is a builder, not a cell.** `Inharmonicity` is no `ParamValue`, a change of it while the note rings is not
-  click-free, and the plucked string takes it the same way.
+- **The stiffness is a cell that is taken at a strike from rest.** A change of it while the note rings is not click-free:
+  the dispersion all-passes and the length of the rails change in one frame. So a value written is in force from the next
+  strike that finds the strings at rest, and the cell has no control input. The plucked string takes its stiffness when
+  it is built.
 - **The hammer's cells are read on the grid**, though only a strike uses them: a cell a node does not read in a call
   keeps waking it.
 - **The cells of the decay times and the bridge are ratios to a piano's figures at the pitch** (2026-12-25). The dsp's
