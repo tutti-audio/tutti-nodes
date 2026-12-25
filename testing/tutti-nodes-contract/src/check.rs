@@ -2,6 +2,7 @@
 
 use crate::script::{Instance, Port, Shape, Source, Step, Wiring, fill, standard_script};
 use assert_no_alloc::assert_no_alloc;
+use std::f64::consts::{PI, TAU};
 use std::fmt;
 use tutti_buffers::Float;
 use tutti_events::Timed;
@@ -498,12 +499,136 @@ pub fn impulse_arrives_at_latency<F: Float>(
     }
 }
 
+/// The tones [`fundamental_group_delay_is_latency`] reads, in hertz: the two ends of the band the
+/// delay is read across, and one near the lower end that says which turn of the phase the upper one
+/// is in.
+const TONES: [f64; 3] = [200.0, 300.0, 2_000.0];
+
+/// The peaks those tones are played at.
+const LEVELS: [f64; 3] = [0.01, 0.1, 1.0];
+
+/// How far the group delay may be from the declared latency, in frames. A hysteresis run at eight
+/// times the graph's rate reads within 0.0015 frames at these tones: its loop is not quite closed
+/// after a tenth of a second. Its readings at the two widths are within 0.000003 frames of each
+/// other, because the phase is that of a sum over 4800 samples, so rounding at `f32` (6e-8 of a
+/// sample) all but averages out, and one bound serves both.
+const GROUP_DELAY_WITHIN: f64 = 0.01;
+
+/// The group delay of the fundamental of a tone, from 200 Hz to 2 kHz, is the declared latency to
+/// within a hundredth of a frame, at peaks of 0.01, 0.1 and 1.0.
+///
+/// This is the measure for an oversampled node over a rate-independent medium, such as magnetic
+/// hysteresis, which no impulse reads: the medium keeps a remanence, a constant that never decays,
+/// so the centroid [`impulse_is_centred_on_latency`] takes moves with the level and with how long
+/// it reads. Under a sine such a medium answers with a fundamental whose gain and phase lag depend
+/// on the peak and not on the frequency. The lag cancels in the difference of two phases, and what
+/// is left, `-dphase / dfrequency`, is the delay of the filters around the medium. A node that
+/// runs such a medium at the graph's own rate is off by what its coarse steps add, and is read by
+/// [`impulse_arrives_at_latency`] in its place.
+///
+/// Each tone is fed to the first signal input for a fifth of a second; the phase is read over the
+/// second tenth, a whole number of cycles of each. Every plane of every output is checked. The
+/// phase at 300 Hz places the delay to within 240 frames of the declared one, which fixes the turn
+/// of the phase at 2 kHz.
+///
+/// # Panics
+///
+/// When a plane has no fundamental, or its group delay is further than a hundredth of a frame from
+/// the declared latency, or the node has no signal input.
+pub fn fundamental_group_delay_is_latency<F: Float>(
+    mut make: impl FnMut() -> Instance<F>,
+    shape: Shape,
+    config: RenderConfig,
+) {
+    assert!(
+        shape.signals > 0,
+        "the node has no signal input to feed a tone to"
+    );
+    let latency = latency_of(&mut make, config);
+    let rate = config.sample_rate().get();
+    let window = (rate / 10.0) as u64;
+    let block = max_block(config);
+    let blocks = (2 * window as usize).div_ceil(block);
+    for level in LEVELS {
+        // The phase of the fundamental of every plane at each tone, with the lag of the declared
+        // latency taken out.
+        let phases = TONES.map(|hertz| {
+            let cycles = hertz / rate;
+            let omega = TAU * cycles;
+            let tone = Source::Tone {
+                amplitude: level,
+                cycles,
+            };
+            let script = vec![Step::new(block, tone, Source::Silence); blocks];
+            // The fundamental of every plane, against the sine and the cosine of the tone.
+            let mut sums: Vec<(f64, f64)> = Vec::new();
+            through_rig(
+                make(),
+                config,
+                shape,
+                &script,
+                Pass::UNFLAGGED,
+                0,
+                |_, frame0, rig, wiring| {
+                    for (at, plane) in wiring.all_planes(rig).iter().enumerate() {
+                        if sums.len() <= at {
+                            sums.push((0.0, 0.0));
+                        }
+                        for (n, &y) in plane.iter().enumerate() {
+                            let frame = frame0 + n as u64;
+                            if (window..2 * window).contains(&frame) {
+                                let (sin, cos) = (omega * frame as f64).sin_cos();
+                                sums[at].0 += Into::<f64>::into(y) * sin;
+                                sums[at].1 += Into::<f64>::into(y) * cos;
+                            }
+                        }
+                    }
+                },
+            );
+            let phases: Vec<f64> = sums
+                .into_iter()
+                .enumerate()
+                .map(|(plane, (sin, cos))| {
+                    let peak = 2.0 * sin.hypot(cos) / window as f64;
+                    assert!(
+                        peak > level * 1e-3,
+                        "the tone of {hertz} Hz at {level} never reached plane {plane} of the outputs"
+                    );
+                    cos.atan2(sin) + omega * latency as f64
+                })
+                .collect();
+            (omega, phases)
+        });
+        let [(low, at_low), (near, at_near), (high, at_high)] = phases;
+        for (plane, ((at_low, at_near), at_high)) in
+            at_low.into_iter().zip(at_near).zip(at_high).enumerate()
+        {
+            let turned = |phase: f64| (phase + PI).rem_euclid(TAU) - PI;
+            // The frames the delay is past the latency: roughly from the near tone, then across
+            // the band.
+            let rough = -turned(at_near - at_low) / (near - low);
+            let past = rough - turned(at_high - at_low + (high - low) * rough) / (high - low);
+            let delay = latency as f64 + past;
+            assert!(
+                past.abs() <= GROUP_DELAY_WITHIN,
+                "plane {plane}, peak {level}: a group delay of {delay:.3} frames, and the node declares {latency}",
+            );
+        }
+    }
+}
+
 /// How far the centre of a symmetric response may be from the declared latency: half a frame, and a
 /// thousandth for the energy of the response beyond the frames that are read.
 const HALF_A_FRAME: f64 = 0.5 + 1e-3;
 
 /// The response to an impulse at frame `F` of the first signal input is centred on `F` plus the
 /// declared latency, to within half a frame.
+///
+/// It reads a response that is symmetric about the latency and decays inside the frames read: that
+/// of a linear-phase filter, or a pointwise curve of one. A circuit with a state of its own, such as
+/// a capacitor, adds its own delay to the centre, and passes only while that is under half a frame.
+/// It does not read a node whose output keeps what the impulse left, such as a hysteresis, whose
+/// remanence never decays: [`fundamental_group_delay_is_latency`] does.
 ///
 /// [`impulse_arrives_at_latency`] holds for a causal response, whose first frame is the latency. A
 /// linear-phase filter (a half-band oversampler, an interpolator) answers before its centre, and the

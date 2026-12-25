@@ -7,7 +7,7 @@
 
 #[cfg(feature = "fft")]
 use crate::row::centre_on;
-use crate::row::{Release, centre, no_impulse, onset, row};
+use crate::row::{Release, centre, group_delay, no_impulse, onset, row};
 use crate::sinks::{
     audio_tap, event_tap, feedback_send, level_meter, loudness_meter, stereo_meter, true_peak_meter,
 };
@@ -316,7 +316,7 @@ fn distortion() {
     }
     row! {
         node: Hysteresis<F>,
-        spec: centre("hysteresis, X8", 1, 75).within(1e-3),
+        spec: group_delay("hysteresis, X8", 1, 75).within(1e-3),
         make: Hysteresis::new(STEREO, Default::default(), Some(OversamplingFactor::X8)).0,
     }
 }

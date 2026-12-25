@@ -8,8 +8,9 @@ use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_contract::impulse_on_output_is_centred_on_latency;
 use tutti_nodes_contract::{
     Instance, Shape, Sink, Source, declaration_of, f32_agrees_with_f64, f32_agrees_with_f64_over,
-    f32_readings_agree_with_f64, idle_reports_keep_the_readings, impulse_arrives_at_latency,
-    impulse_is_centred_on_latency, naks_the_time_it_sent, non_finite_input_leaves_readings_finite,
+    f32_readings_agree_with_f64, fundamental_group_delay_is_latency,
+    idle_reports_keep_the_readings, impulse_arrives_at_latency, impulse_is_centred_on_latency,
+    naks_the_time_it_sent, non_finite_input_leaves_readings_finite,
     output_does_not_depend_on_the_cut, process_does_not_allocate,
     readings_do_not_depend_on_the_cut, releases_what_it_sounds, sound_between_silences,
     standard_script, stops_what_it_started, writes_every_output_sample,
@@ -43,6 +44,9 @@ pub(crate) enum Measure {
 pub(crate) enum Path {
     /// Audio in and audio out: the measured delay of an impulse is the latency.
     Impulse(Measure),
+    /// Audio in and audio out, over a rate-independent medium, run oversampled: the group delay of
+    /// a tone's fundamental is the latency. No impulse is read, for the medium keeps a remanence.
+    GroupDelay,
     /// There is no delay to read, for the reason given; the declared latency is still checked.
     NoImpulse(&'static str),
 }
@@ -114,6 +118,12 @@ pub(crate) const fn centre_on(
     )
 }
 
+/// An oversampled node over a rate-independent medium, such as a hysteresis, whose filters delay by
+/// the latency.
+pub(crate) const fn group_delay(label: &'static str, signals: usize, latency: usize) -> Spec {
+    spec(label, signals, latency, Path::GroupDelay)
+}
+
 /// A node no impulse is read through.
 pub(crate) const fn no_impulse(
     label: &'static str,
@@ -182,15 +192,15 @@ fn one_width<F: Width>(spec: &Spec, make: fn() -> Instance<F>) -> Ports {
         audio: !declared.audio_outputs().is_empty(),
         events: !declared.event_outputs().is_empty(),
     };
-    if let Path::Impulse(measure) = spec.path {
-        match measure {
-            Measure::Onset => impulse_arrives_at_latency(make, ports.shape, config),
-            Measure::Centre => impulse_is_centred_on_latency(make, ports.shape, config),
-            #[cfg(feature = "fft")]
-            Measure::CentreOn(output) => {
-                impulse_on_output_is_centred_on_latency(make, ports.shape, config, output);
-            }
+    match spec.path {
+        Path::Impulse(Measure::Onset) => impulse_arrives_at_latency(make, ports.shape, config),
+        Path::Impulse(Measure::Centre) => impulse_is_centred_on_latency(make, ports.shape, config),
+        #[cfg(feature = "fft")]
+        Path::Impulse(Measure::CentreOn(output)) => {
+            impulse_on_output_is_centred_on_latency(make, ports.shape, config, output);
         }
+        Path::GroupDelay => fundamental_group_delay_is_latency(make, ports.shape, config),
+        Path::NoImpulse(_) => {}
     }
     if ports.audio {
         writes_every_output_sample(make, ports.shape, config);

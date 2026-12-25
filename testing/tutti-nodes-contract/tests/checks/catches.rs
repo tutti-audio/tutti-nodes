@@ -9,12 +9,13 @@ use tutti_graph_node::{
 };
 use tutti_nodes_contract::{
     CellWrite, Instance, SkipWrite, Source, Step, every_cell_wakes, f32_agrees_with_f64,
-    f32_agrees_with_f64_over, first_call_equals_silence_before, idle_is_honest,
-    impulse_arrives_at_latency, impulse_is_centred_on_latency,
+    f32_agrees_with_f64_over, first_call_equals_silence_before, fundamental_group_delay_is_latency,
+    idle_is_honest, impulse_arrives_at_latency, impulse_is_centred_on_latency,
     impulse_on_output_is_centred_on_latency, non_finite_input_does_not_latch,
     output_does_not_depend_on_the_cut, silent_control_equals_cell, write_while_skipped_gives,
     write_while_skipped_is_heard, writes_every_output_sample,
 };
+use tutti_units::{Latency, Samples};
 
 #[test]
 #[should_panic(expected = "f32 gives")]
@@ -337,6 +338,90 @@ impl Processor<f64> for SecondOutputProcessor {
             *y = self.line.remove(0);
         }
     }
+}
+
+/// A delay of `whole` frames and `part` of one more, by linear interpolation, under the latency
+/// `declared`.
+struct Late {
+    whole: usize,
+    part: f64,
+    declared: usize,
+}
+
+struct LateProcessor {
+    signal: AudioInput,
+    out: AudioOutput,
+    part: f64,
+    line: Vec<f64>,
+}
+
+impl Node<f64> for Late {
+    fn prepare(
+        &mut self,
+        _: &mut PrepareContext<'_>,
+    ) -> Result<(Declaration, Box<dyn Processor<f64>>), PrepareError> {
+        let mut ports = Declaration::new();
+        let signal = ports.audio_input(ChannelMap::MONO);
+        let _control = ports.audio_input(ChannelMap::MONO);
+        let out = ports.audio_output(ChannelMap::MONO);
+        ports.set_latency(Latency::new(Samples::new(self.declared)).expect("a latency"));
+        let processor = LateProcessor {
+            signal,
+            out,
+            part: self.part,
+            line: vec![0.0; self.whole + 1],
+        };
+        Ok((ports, Box::new(processor)))
+    }
+}
+
+impl Processor<f64> for LateProcessor {
+    fn process(&mut self, io: &mut Io<'_, '_, f64>) {
+        let mut block = io.audio_block(self.signal, self.out);
+        let (input, mut output) = block.split();
+        for (y, &x) in output.plane_mut(0).iter_mut().zip(input.plane(0)) {
+            self.line.push(x);
+            let earlier = self.line.remove(0);
+            *y = (1.0 - self.part) * self.line[0] + self.part * earlier;
+        }
+    }
+}
+
+fn group_delay_of(whole: usize, part: f64, declared: usize) {
+    fundamental_group_delay_is_latency(
+        || {
+            Instance::new(Late {
+                whole,
+                part,
+                declared,
+            })
+        },
+        SHAPE,
+        RenderConfig::default(),
+    );
+}
+
+#[test]
+fn a_group_delay_that_is_declared_passes() {
+    group_delay_of(75, 0.0, 75);
+}
+
+#[test]
+#[should_panic(expected = "a group delay of 75.000 frames, and the node declares 76")]
+fn a_group_delay_a_frame_short_of_the_declared_latency_is_caught() {
+    group_delay_of(75, 0.0, 76);
+}
+
+#[test]
+#[should_panic(expected = "a group delay of 75.000 frames, and the node declares 74")]
+fn a_group_delay_a_frame_past_the_declared_latency_is_caught() {
+    group_delay_of(75, 0.0, 74);
+}
+
+#[test]
+#[should_panic(expected = "a group delay of 75.099 frames, and the node declares 75")]
+fn a_group_delay_a_tenth_of_a_frame_past_the_declared_latency_is_caught() {
+    group_delay_of(75, 0.1, 75);
 }
 
 #[test]

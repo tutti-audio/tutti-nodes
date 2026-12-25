@@ -212,6 +212,13 @@ pub enum Source {
     Step(u64),
     /// A sine of amplitude 1 and this many cycles per frame, from the first frame of the script.
     Sine(f64),
+    /// A sine of this amplitude and this many cycles per frame, from the first frame of the script.
+    Tone {
+        /// The peak of the sine.
+        amplitude: f64,
+        /// The cycles it makes in a frame.
+        cycles: f64,
+    },
     /// One constant for each channel: channel `c` reads `levels[c]`, and a channel past the fourth
     /// reads 0.
     Levels([f64; 4]),
@@ -247,6 +254,9 @@ impl Source {
             Self::Impulse(at) => f64::from(frame == at),
             Self::Step(at) => f64::from(frame >= at),
             Self::Sine(cycles) => (std::f64::consts::TAU * cycles * frame as f64).sin(),
+            Self::Tone { amplitude, cycles } => {
+                amplitude * Self::Sine(cycles).sample_at(port, channel, frame)
+            }
             Self::Levels(levels) => levels.get(channel).copied().unwrap_or(0.0),
             Self::ImpulseOn(on, at) => f64::from(channel == on && frame == at),
             Self::BetweenSteps { amplitude, step } => {

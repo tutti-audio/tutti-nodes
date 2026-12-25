@@ -30,6 +30,7 @@
 //! | [`impulse_arrives_at_latency`] | the first response is at the declared latency |
 //! | [`impulse_is_centred_on_latency`] | the response of a linear-phase node is centred on the declared latency |
 //! | [`impulse_on_output_is_centred_on_latency`] | the same, on one audio output of a node that splits its input |
+//! | [`fundamental_group_delay_is_latency`] | the group delay of the fundamental of an oversampled rate-independent medium is the declared latency |
 //! | [`event_arrives_at_latency`] | the first event an event gives is at the declared latency |
 //! | [`events_are_centred_on_latency`] | the events an event gives are centred on the declared latency |
 //! | [`idle_is_honest`] | honouring or dropping the idle reports gives the same bits, and a report comes after the ring-out |
@@ -82,8 +83,8 @@ pub use check::{
     CellWrite, IdleSummary, Rendered, SkipWrite, declaration_of, event_arrives_at_latency,
     event_while_skipped_is_heard, events_are_centred_on_latency,
     events_stay_within_the_declared_rate, every_cell_wakes, f32_agrees_with_f64,
-    f32_agrees_with_f64_over, first_call_equals_silence_before, idle_is_honest,
-    impulse_arrives_at_latency, impulse_is_centred_on_latency,
+    f32_agrees_with_f64_over, first_call_equals_silence_before, fundamental_group_delay_is_latency,
+    idle_is_honest, impulse_arrives_at_latency, impulse_is_centred_on_latency,
     impulse_on_output_is_centred_on_latency, non_finite_input_does_not_latch,
     output_does_not_depend_on_the_cut, process_does_not_allocate, render, render_honouring_idle,
     silent_control_equals_cell, write_while_skipped_gives, write_while_skipped_is_heard,
