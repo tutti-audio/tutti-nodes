@@ -7,7 +7,10 @@
 //! same blocks: it reports the blocks from a lookahead before that beat, which hold the
 //! primings, the blocks about the beat,
 //! those from a second after it, and the resident memory a clip adds.
-//! `plain` in place of the offsets renders as many [`StreamedClip`]s, to compare.
+//! `plain` in place of the offsets renders as many [`StreamedClip`]s, to compare. `seek` after
+//! the count goes on to move the rolling transport 200 times, half a second apart, and reports
+//! the blocks that hear of a move, each of which primes every clip. `memory` after `seek` renders
+//! [`StretchedClip`]s of the take in memory, which have their audio wherever they are moved to.
 
 use std::hint::black_box;
 use std::sync::Arc;
@@ -19,8 +22,8 @@ use tutti_graph_node::RenderConfig;
 use tutti_nodes_clip::tutti_dsp_stft::HopOffset;
 use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
 use tutti_nodes_clip::{
-    ClipFeeder, ClipValue, Filled, Publisher, StreamCapacity, StreamedClip, StretchedClipValue,
-    StretchedStreamedClip, VocoderSettings,
+    ClipAudio, ClipFeeder, ClipValue, Filled, Publisher, StreamCapacity, StreamedClip,
+    StretchedClip, StretchedClipValue, StretchedStreamedClip, VocoderSettings,
 };
 use tutti_tempo::TempoMap;
 use tutti_timeline::{Playback, SecondsPerSecond, Segment, TimeMap, Transport};
@@ -91,7 +94,7 @@ fn main() {
         .collect();
     let (speed, offsets, clips) = match args.as_slice() {
         [speed, offsets] => (speed, offsets.as_str(), 32),
-        [speed, offsets, clips] => (
+        [speed, offsets, clips, ..] => (
             speed,
             offsets.as_str(),
             clips.parse().expect("a number of clips"),
@@ -99,6 +102,8 @@ fn main() {
         // Without a speed there is nothing to measure, as when a build runs every bench.
         _ => return,
     };
+    let seeks = args.get(3).is_some_and(|arg| arg == "seek");
+    let memory = args.get(4).is_some_and(|arg| arg == "memory");
     let speed: f64 = speed.parse().expect("a speed");
     let plain = offsets == "plain";
 
@@ -123,6 +128,7 @@ fn main() {
         from: Beat::ZERO,
     })
     .expect("a beat");
+    let tempo = transport.clone();
     let transport = Publisher::new(transport);
     let map = TimeMap::<Seconds>::new([Segment {
         start: Seconds::new(0.0),
@@ -145,7 +151,20 @@ fn main() {
     for index in 0..clips {
         let key = NodeKey::new(1 + u64::from(index));
         let source = MemorySource::new(Arc::clone(&take));
-        let declaration = if plain {
+        let declaration = if memory {
+            let offset = if offsets == "equal" { 0 } else { index };
+            let (node, mut handle) = StretchedClip::<f32>::new(
+                &config,
+                ChannelMap::STEREO,
+                &transport,
+                VocoderSettings::new(HopOffset::spread(offset)),
+            );
+            let audio = ClipAudio::Float(Arc::clone(&take));
+            let value = StretchedClipValue::new(audio, layout, start).with_map(map.clone());
+            handle.set(value).expect("a value");
+            handles.push(Box::new(move || (0, handle.late_primings().lost)));
+            graph.add(key, node).map_err(|error| error.to_string())
+        } else if plain {
             let (node, mut handle, feeder) =
                 StreamedClip::<f32>::new(&config, ChannelMap::STEREO, &transport, source, capacity)
                     .expect("a clip");
@@ -204,10 +223,55 @@ fn main() {
             steady.push(taken);
         }
     }
+    // The blocks that hear of a move, and the 100 after each, about 130 ms.
+    let (mut seeked, mut after) = (Vec::new(), Vec::new());
+    let mut since = usize::MAX;
+    if seeks {
+        let mut seed = 7u32;
+        for block in 8 * RATE / BLOCK..8 * RATE / BLOCK + 200 * RATE / 2 / BLOCK {
+            if block % 8 == 0 {
+                for feeder in &mut feeders {
+                    while matches!(feeder.fill().expect("a fill"), Filled::Read { .. }) {}
+                }
+            }
+            let moved = block % (RATE / 2 / BLOCK) == 0;
+            if moved {
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                // Half a second to four and a half into the clips.
+                let into = 1.0 + 8.0 * f64::from(seed) / f64::from(u32::MAX);
+                transport.publish(
+                    tempo
+                        .clone()
+                        .with_playback(Playback::Playing {
+                            since: Frame::new((block * BLOCK) as u64),
+                            from: Beat::new(start.get() + into),
+                        })
+                        .expect("a beat"),
+                );
+            }
+            let now = Instant::now();
+            renderer.render(Samples::new(BLOCK), |_, _, planes| {
+                black_box(planes.plane(0)[0]);
+            });
+            let taken = now.elapsed().as_nanos() as u64;
+            since = if moved { 0 } else { since.saturating_add(1) };
+            if moved {
+                seeked.push(taken);
+            } else if since <= 100 {
+                after.push(taken);
+            }
+        }
+    }
     println!("speed {speed}, {offsets}, {clips} clips");
     println!("  priming: {}", spread(&mut priming));
     println!("  about the start: {}", spread(&mut starting));
     println!("  steady: {}", spread(&mut steady));
+    if seeks {
+        println!("  a seek while rolling: {}", spread(&mut seeked));
+        println!("  the blocks after a seek: {}", spread(&mut after));
+    }
     println!(
         "  resident {:.0} KiB a clip, {} page buffers",
         (resident() - before) / f64::from(clips),
