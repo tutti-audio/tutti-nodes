@@ -21,7 +21,7 @@ use tutti_ump::per_note::{NoteControl, NoteEvent};
 use tutti_ump::receiver as channel_voices;
 use tutti_units::{Cents, Semitones};
 use tutti_universal_sysex::receiver::{Config, Event, Receiver};
-use tutti_universal_sysex::tuning::Capacity;
+use tutti_universal_sysex::tuning::{Capacity, KeyTable};
 use tutti_universal_sysex::{Addressed, DeviceId};
 
 use crate::room::Room;
@@ -85,6 +85,8 @@ pub(crate) struct Tuner {
     zones: tutti_mpe::receiver::Receiver<u32, Zones>,
     /// The zones the node was built with.
     configured: Option<Zones>,
+    /// The tuning the node was built with, its program 0 of bank 0.
+    built_in: Option<KeyTable>,
     /// The notes the message being read stops at once.
     stopped: Room<u32>,
 }
@@ -199,6 +201,7 @@ impl Tuner {
         Self {
             zones,
             configured,
+            built_in: None,
             stopped: Room::new(places.get()),
             receiver: Receiver::new(
                 group,
@@ -207,6 +210,23 @@ impl Tuner {
             notes: notes_kept,
             moved: Room::new(notes.get()),
             latest: Box::new([[0; 128]; 16]),
+        }
+    }
+
+    /// The tuner built with `table`, stored, as what program 0 of bank 0 holds at first.
+    pub(crate) fn with_built_in(mut self, table: Option<KeyTable>) -> Self {
+        self.built_in = table;
+        self.store_built_in();
+        self
+    }
+
+    /// Puts the tuning the node was built with, if any, in program 0 of bank 0, which every
+    /// channel then plays: what a System Reset returns to.
+    pub(crate) fn store_built_in(&mut self) {
+        if let Some(table) = self.built_in {
+            // Every capacity has program 0 of bank 0.
+            let stored = self.receiver.set_table(U7::MIN, U7::MIN, table);
+            debug_assert!(stored.is_ok(), "no tuning program 0 of bank 0");
         }
     }
 

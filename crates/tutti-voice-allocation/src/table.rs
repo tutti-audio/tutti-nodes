@@ -7,11 +7,12 @@
 
 use alloc::vec::Vec;
 
-use tutti_midi1::MidiChannel;
 use tutti_midi1::channel_voice::{self, NoteNumber};
+use tutti_midi1::{MidiChannel, U7};
 use tutti_ump::midi2::{ChannelVoice, Velocity};
 use tutti_units::{Amplitude, Semitones};
 use tutti_universal_sysex::Addressed;
+use tutti_universal_sysex::tuning::{KeyTable, NoSuchTuning};
 
 use crate::{
     Glide, Instant, Layout, NoteControl, Patch, VoiceAllocator, VoiceCommand, VoiceConfig, VoiceId,
@@ -256,6 +257,22 @@ impl<V: NoteVoice, L: Layout> VoiceTable<V, L> {
             silenced,
         );
         response.reply
+    }
+
+    /// Stores `table` as tuning program `program` of `bank`, without changing a sounding
+    /// note: the tunings an instrument is built with
+    /// ([`VoiceAllocator::store_tuning`]).
+    ///
+    /// # Errors
+    ///
+    /// [`NoSuchTuning`] when the core has no such bank or program.
+    pub fn store_tuning(
+        &mut self,
+        bank: U7,
+        program: U7,
+        table: KeyTable,
+    ) -> Result<(), NoSuchTuning> {
+        self.allocator.store_tuning(bank, program, table)
     }
 
     /// Takes `layout` as the zones and carries out what the allocator says

@@ -3,15 +3,20 @@
 //! region's `pitch_keytrack`.
 
 use tutti_events::Timed;
+use tutti_graph_node::RenderConfig;
+use tutti_graph_node::testing::prepare_alone;
 use tutti_midi1::U14;
 use tutti_midi1::channel_voice::{self, NoteNumber};
 use tutti_midi1::system::{self, RealTime};
+use tutti_nodes_sfz::SfzNode;
 use tutti_ump::midi2::{
     Attribute, BendValue, ChannelVoice, ControlValue, PerNoteManagement, Pitch,
     RegisteredPerNoteController, Velocity,
 };
 use tutti_ump::reserved::MaybeReserved;
 use tutti_ump::{Group, Message, Ump};
+use tutti_units::Semitones;
+use tutti_universal_sysex::tuning::KeyTable;
 
 use crate::support::*;
 
@@ -303,4 +308,47 @@ fn a_new_files_records_are_not_an_old_notes() {
         }
         is(cents(&mut rig, &[control(0, 20, 127)]), 0.0);
     }
+}
+
+/// [`keyed`], built with a tuning under which key 60 sounds as note 62.
+fn built_with_a_tuning() -> Rig {
+    let text = "<region> sample=ramp.wav lokey=0 hikey=127 pitch_keycenter=60 amp_veltrack=0";
+    let table = KeyTable::from_pitches(|key| (key.get() == 60).then(|| Semitones::new(62.0)));
+    let (node, handle) = SfzNode::new(loaded::<f64>(text), config(8));
+    let mut node = node.with_tuning(table.unwrap());
+    // A first processor, gone before the one that plays.
+    drop(prepare_alone::<f64>(&mut node, &RenderConfig::default()).expect("the node prepares"));
+    Rig::of(node, handle)
+}
+
+#[test]
+fn a_node_built_with_a_tuning_reads_its_file_at_it() {
+    is(cents(&mut built_with_a_tuning(), &[on(0, 60)]), 200.0);
+    // A real-time change is over it.
+    let mut events = retune(60, 64);
+    events.push(on(0, 60));
+    is(cents(&mut built_with_a_tuning(), &events), 400.0);
+}
+
+#[test]
+fn a_system_reset_brings_back_the_tuning_built_in() {
+    let mut events = retune(60, 64);
+    events.push(tutti_nodes_contract::midi::timed(
+        0,
+        Message::System(Group::MIN, system::Message::RealTime(RealTime::Reset)).into(),
+    ));
+    events.push(on(0, 60));
+    is(cents(&mut built_with_a_tuning(), &events), 200.0);
+}
+
+#[test]
+fn a_general_midi_system_on_is_equal_temperament_until_the_tuning_is_selected() {
+    let system_on = || sysex(0, &[0xF0, 0x7E, 0x7F, 0x09, 0x03, 0xF7]);
+    let mut events = system_on();
+    events.push(on(0, 60));
+    is(cents(&mut built_with_a_tuning(), &events), 0.0);
+    let mut events = system_on();
+    events.extend(rpn(3, 0));
+    events.push(on(0, 60));
+    is(cents(&mut built_with_a_tuning(), &events), 200.0);
 }

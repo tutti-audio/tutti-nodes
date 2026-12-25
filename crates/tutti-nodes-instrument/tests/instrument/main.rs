@@ -15,5 +15,6 @@ mod replies;
 mod sound;
 mod support;
 mod synth;
+mod tuning;
 mod vibrato;
 mod voice;

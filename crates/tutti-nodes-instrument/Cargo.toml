@@ -42,6 +42,8 @@ tutti-dsp-spatial.workspace = true
 tutti-dsp-oscillator.workspace = true
 tutti-dsp-section.workspace = true
 tutti-dsp-synthesis.workspace = true
+# `KeyTable`, the tuning an instrument is built with, which is in the public API.
+tutti-universal-sysex.workspace = true
 # `Param`, the cell of each control.
 tutti-param.workspace = true
 # `Amplitude`, `Seconds`, `Semitones`, `SampleRate` and `Losses`.
@@ -57,7 +59,8 @@ tutti-graph-node = { workspace = true, features = ["testing"] }
 tutti-nodes-contract = { path = "../../testing/tutti-nodes-contract" }
 # `Timed`, an event at a frame.
 tutti-events.workspace = true
-tutti-universal-sysex.workspace = true
+# The scale of the tuning example.
+tutti-music.workspace = true
 # The allocation gate: the test binary installs `AllocDisabler`.
 assert_no_alloc.workspace = true
 

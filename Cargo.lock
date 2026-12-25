@@ -2646,6 +2646,7 @@ dependencies = [
  "tutti-events",
  "tutti-general-midi",
  "tutti-graph-node",
+ "tutti-music",
  "tutti-nodes-contract",
  "tutti-nodes-control",
  "tutti-nodes-cut",

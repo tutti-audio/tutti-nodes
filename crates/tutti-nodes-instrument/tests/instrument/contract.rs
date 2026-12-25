@@ -15,6 +15,7 @@ use tutti_nodes_contract::{
 use tutti_nodes_instrument::{Instrument, MelodicPatch, SynthVoice};
 use tutti_ump::Ump;
 use tutti_ump::midi1::system::RealTime;
+use tutti_universal_sysex::tuning::KeyTable;
 
 /// A Bulk Tuning Dump Request of program 0 to all devices.
 const REQUEST: [u8; 7] = [0xF0, 0x7E, 0x7F, 0x08, 0x00, 0x00, 0xF7];
@@ -48,7 +49,10 @@ fn played<F: Float>() -> Instance<F> {
 }
 
 fn played_synth<F: Float>() -> Instance<F> {
-    let node = Instrument::new(rules(4), MelodicPatch, SynthVoice::new().0).0;
+    // Built with a tuning, so that each System Reset of the phrase stores it again.
+    let node = Instrument::new(rules(4), MelodicPatch, SynthVoice::new().0)
+        .0
+        .with_tuning(KeyTable::equal_temperament());
     Instance::new(node).with_events(0, phrase())
 }
 

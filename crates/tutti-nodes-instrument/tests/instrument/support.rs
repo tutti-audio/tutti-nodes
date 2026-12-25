@@ -232,3 +232,16 @@ pub(crate) fn assert_stream(stream: &[f64], want: impl Fn(usize) -> f64, bound: 
         );
     }
 }
+
+/// The frequency of `stream` in hertz, from the frames between its first and last rising zero
+/// crossings, each placed between its two samples by a straight line.
+pub(crate) fn frequency(stream: &[f64]) -> f64 {
+    let crossings: Vec<f64> = stream
+        .windows(2)
+        .enumerate()
+        .filter(|(_, pair)| pair[0] < 0.0 && pair[1] >= 0.0)
+        .map(|(n, pair)| n as f64 + pair[0] / (pair[0] - pair[1]))
+        .collect();
+    let (first, last) = (crossings[0], crossings[crossings.len() - 1]);
+    (crossings.len() - 1) as f64 / (last - first) * f64::from(RenderConfig::default().sample_rate())
+}

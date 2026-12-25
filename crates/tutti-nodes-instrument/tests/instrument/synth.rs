@@ -2,7 +2,7 @@
 
 use std::f64::consts::PI;
 
-use crate::support::{SHAPE, off, on, rules, sent, streams};
+use crate::support::{SHAPE, frequency, off, on, rules, sent, streams};
 use tutti_nodes_contract::Instance;
 use tutti_nodes_contract::midi::{note_number, pitch_bend};
 use tutti_nodes_instrument::{
@@ -48,19 +48,6 @@ fn rendered(voice: &mut SynthVoice, bend: f64, frames: usize) -> Vec<f64> {
     };
     voice.render_mono(&modulation, &mut out);
     out
-}
-
-/// The frequency of `stream` in hertz, from the frames between its first and last rising zero
-/// crossings, each placed between its two samples by a straight line.
-fn frequency(stream: &[f64]) -> f64 {
-    let crossings: Vec<f64> = stream
-        .windows(2)
-        .enumerate()
-        .filter(|(_, pair)| pair[0] < 0.0 && pair[1] >= 0.0)
-        .map(|(n, pair)| n as f64 + pair[0] / (pair[0] - pair[1]))
-        .collect();
-    let (first, last) = (crossings[0], crossings[crossings.len() - 1]);
-    (crossings.len() - 1) as f64 / (last - first) * RATE
 }
 
 /// The frequency of equal temperament with key 69 at 440 Hz.

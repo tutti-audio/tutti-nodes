@@ -15,11 +15,13 @@ use tutti_nodes_control::{Control, Ports};
 use tutti_nodes_cut::CutFade;
 use tutti_param::Param;
 use tutti_rt_metrics::SharedCounter;
-use tutti_ump::midi1::MidiChannel;
+use tutti_ump::midi1::{MidiChannel, U7};
 use tutti_ump::{Form, Group, Ump, sysex7};
 use tutti_units::{Amplitude, Frame, Losses, Samples, Seconds};
+use tutti_universal_sysex::tuning::KeyTable;
 use tutti_voice_allocation::{
-    Addressed, ControllerState, FrameClock, Input, InputReader, Patch, VoiceConfig, VoiceTable,
+    Addressed, ControllerState, FrameClock, Input, InputReader, NoteVoice, Patch, VoiceConfig,
+    VoiceTable,
 };
 
 use crate::channel::VoiceChannel;
@@ -101,6 +103,28 @@ pub struct InstrumentReadings {
 /// 9. audio output 6: mono, the chorus's Feedback, an offset added to the feedback;
 /// 10. audio output 7: mono, the chorus's send to the reverb, a linear gain;
 /// 11. event output: the replies, as SysEx7 packets on the node's Group.
+///
+/// # Tuning
+///
+/// An instrument starts in equal temperament with A4 (key 69) at 440 Hz (RP-020), or in the
+/// table [`with_tuning`](Self::with_tuning) gives it. The MIDI Tuning Standard's messages on the
+/// event input change it while it plays: a dump stores for the notes to come, and a real-time
+/// change moves the sounding ones too. Rhythm Channels take no key tuning, and Master Tuning
+/// adds on top.
+///
+/// The given table is tuning program 0 of bank 0, which every channel plays until it selects
+/// another. It is part of how the instrument is built, so every `prepare` stores it anew, and
+/// what messages stored before is gone.
+///
+/// - A System Reset returns the instrument to how it was built: program 0 of bank 0 holds the
+///   table again and every channel plays it. Other programs stay as messages left them.
+/// - A General MIDI System On or Off puts every channel in equal temperament, as General MIDI 2
+///   asks of its initial status, and keeps the programs. A channel plays the table again once it
+///   selects it (Tuning Program Select, RPN 00/03, value 0), or once a message stores into
+///   program 0.
+/// - A message that stores into program 0 of bank 0 replaces the table like any other, also one
+///   that returns it to equal temperament, as a clip player does at a jump for a program its
+///   clip stored into.
 ///
 /// # Events
 ///
@@ -213,6 +237,7 @@ pub struct Instrument<V, P> {
     level: Param<Amplitude>,
     group: Group,
     channel: Option<MidiChannel>,
+    tuning: Option<KeyTable>,
     unsent_replies: SharedCounter<Losses>,
 }
 
@@ -245,6 +270,7 @@ impl<V: InstrumentVoice, P: InstrumentPatch<V>> Instrument<V, P> {
             level: controls.level.clone(),
             group: Group::MIN,
             channel: None,
+            tuning: None,
             unsent_replies: controls.readings.unsent_replies.clone(),
         };
         (node, controls)
@@ -254,6 +280,43 @@ impl<V: InstrumentVoice, P: InstrumentPatch<V>> Instrument<V, P> {
     #[must_use]
     pub const fn with_group(mut self, group: Group) -> Self {
         self.group = group;
+        self
+    }
+
+    /// The instrument starting in the tuning `table`: a key's note sounds at the pitch its word
+    /// names, and a key whose word is "no change" at equal temperament with A4 at 440 Hz.
+    /// [Tuning](Self#tuning) says what keeps it and what replaces it.
+    ///
+    /// A table is built from pitches by [`KeyTable::from_pitches`], which refuses a pitch no
+    /// word names. Twelve equal steps with A4 at 432 Hz put key 0 below note 0, so such a key
+    /// is given `None` and left at "no change":
+    ///
+    /// ```
+    /// use core::num::NonZeroUsize;
+    /// use tutti_music::{KeyMapping, Temperament};
+    /// use tutti_nodes_instrument::{Instrument, MelodicPatch, SynthVoice};
+    /// use tutti_universal_sysex::tuning::{FrequencyData, KeyTable};
+    /// use tutti_units::{Cents, PositiveHz};
+    /// use tutti_voice_allocation::VoiceConfig;
+    ///
+    /// // A scale, and which key plays which degree: degree 0 on middle C, A4 at 432 Hz.
+    /// let scale = Temperament::equal(12, Cents::new(1200.0))?;
+    /// let keys = KeyMapping::linear(60, 69, PositiveHz::new(432.0).unwrap())?;
+    /// let table = KeyTable::from_pitches(|key| {
+    ///     keys.pitch(&scale, key.get())
+    ///         .filter(|&pitch| FrequencyData::checked_nearest(pitch).is_some())
+    /// })?;
+    ///
+    /// let (voice, _controls) = SynthVoice::new();
+    /// let rules = VoiceConfig::poly(NonZeroUsize::new(32).unwrap());
+    /// let (instrument, _level) = Instrument::new(rules, MelodicPatch, voice);
+    /// let instrument = instrument.with_tuning(table);
+    /// # let _ = instrument;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub const fn with_tuning(mut self, table: KeyTable) -> Self {
+        self.tuning = Some(table);
         self
     }
 
@@ -290,7 +353,8 @@ impl<F: Float, V: InstrumentVoice, P: InstrumentPatch<V>> Node<F> for Instrument
         voice.prepare(rate);
         // `as` saturates, and a rate is positive.
         let steps = Samples::new((GAIN_RAMP.get() * rate.get()).round() as usize);
-        let table = VoiceTable::new(self.rules, || Played::new(voice.clone(), steps));
+        let mut table = VoiceTable::new(self.rules, || Played::new(voice.clone(), steps));
+        store_tuning(&mut table, self.tuning);
         let heard_as = table.allocator().channels();
         let span = block.max(CUT_FADE.get());
         let patch = self.patch.reader(cx, self.rules.polyphony)?;
@@ -302,6 +366,7 @@ impl<F: Float, V: InstrumentVoice, P: InstrumentPatch<V>> Node<F> for Instrument
             clock: FrameClock::new(rate),
             channel: self.channel,
             table,
+            tuning: self.tuning,
             note: core::array::from_fn(|_| vec![F::ZERO; span]),
             heard_as,
             fade: CutFade::new(CUT_FADE),
@@ -335,6 +400,8 @@ struct Core<F, V: InstrumentVoice> {
     clock: FrameClock,
     channel: Option<MidiChannel>,
     table: VoiceTable<Played<V>>,
+    /// The tuning the instrument was built with, stored again at a System Reset.
+    tuning: Option<KeyTable>,
     /// One voice's planes: its block, or the frames of one note fading out.
     note: [Vec<F>; PLANES],
     /// Each channel's state when it was last read for its notes, which a fade renders with.
@@ -427,6 +494,7 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
             }
             Input::SystemReset => {
                 self.table.reset();
+                store_tuning(&mut self.table, self.tuning);
                 self.fade.clear();
                 return None;
             }
@@ -520,6 +588,16 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
             !played.voice.is_at_rest()
         });
         fade.mix_into(mix);
+    }
+}
+
+/// Puts the tuning an instrument was built with, if any, in program 0 of bank 0 of `table`,
+/// which every channel then plays.
+fn store_tuning<V: NoteVoice>(table: &mut VoiceTable<V>, tuning: Option<KeyTable>) {
+    if let Some(tuning) = tuning {
+        // Every capacity has program 0 of bank 0.
+        let stored = table.store_tuning(U7::MIN, U7::MIN, tuning);
+        debug_assert!(stored.is_ok(), "no tuning program 0 of bank 0");
     }
 }
 
