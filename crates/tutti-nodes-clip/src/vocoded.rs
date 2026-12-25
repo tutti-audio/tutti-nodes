@@ -177,7 +177,7 @@ pub(crate) struct Vocoded<F: Float + FftFloat> {
     scout: Option<Scout>,
     /// The frames ahead of what is composed that a jump is looked for.
     ahead: u64,
-    /// The next frame takes the path where it now is: the clip's place moved under it.
+    /// A change took the path where the vocoder's frames cannot follow: they are bridged to it.
     moved: bool,
     hop: usize,
     /// The frames from a hop edge of the node to its own.
@@ -302,6 +302,9 @@ struct Head<F: Float + FftFloat> {
     jumps_at: Option<i64>,
     /// The position stated for the last frame.
     stated: Option<i64>,
+    /// The source frames changes have moved the path under the clip by, past what the frames
+    /// placed so far have taken: the next frame's step is that much longer, or shorter.
+    drift: f64,
     /// The source frame the detector has read up to, the one a priming reads it to, and a place
     /// ahead of the frames with the position there.
     scanned: i64,
@@ -346,6 +349,7 @@ impl<F: Float + FftFloat> Head<F> {
             line: Line::default(),
             jumps_at: None,
             stated: None,
+            drift: 0.0,
             scanned: 0,
             need: 0,
             ahead: (0, 0),
@@ -401,7 +405,7 @@ impl<F: Float + FftFloat> Head<F> {
         (self.first, self.first_position) = (index, state.position);
         (self.low, self.high) = (index, index);
         (self.walked, self.state, self.line) = (index, state, Line::of(index, &state));
-        (self.stated, self.jumps_at) = (None, None);
+        (self.stated, self.jumps_at, self.drift) = (None, None, 0.0);
         self.vocoder.start(index);
         self.look(looks && detects(path.clip));
         // The detector reads to what the last frame of the priming asks for before any runs.
@@ -510,6 +514,17 @@ impl<F: Float + FftFloat> Head<F> {
         index
     }
 
+    /// Takes a change that moved the path under the clip by `moved` source frames, at a speed of
+    /// `step` since. Whether the frames can still follow it: whether the next one's step, with all
+    /// that has moved since the last was placed, is at most a window and a frame forward, and
+    /// goes back no further than a hop, which is waited out.
+    fn moves(&mut self, moved: f64, step: f64) -> bool {
+        self.drift += moved;
+        let next = self.drift + step * self.hop as f64;
+        // A frame of room for the rounding of both positions.
+        next <= (self.length + 2) as f64 && next >= -(self.hop as f64)
+    }
+
     /// Walks the path to `centre`. A jump on the way is not taken: from there the line runs on,
     /// which is the old side of it, and `jumps_at` says where.
     fn walk<A>(&mut self, path: Path<'_, F, A>, centre: i64) {
@@ -544,18 +559,13 @@ impl<F: Float + FftFloat> Head<F> {
             return;
         };
         self.walk(source.path, centre);
-        let mut position = self.line.at(centre).round() as i64;
-        if let Some(last) = self.stated {
-            // A step past a window and a frame, of a tempo far faster, is not one a frame is
-            // placed by.
-            if position - last > self.length as i64 + 1 {
-                self.vocoder.relocate();
-                self.restart_detector(position - (self.length + self.hop) as i64);
-            } else {
-                // A tempo change can put the path behind what was stated: it waits there.
-                position = position.max(last);
-            }
-        }
+        let path = self.line.at(centre).round() as i64;
+        // A path behind what was stated is waited for. One more than a window and a frame past
+        // it cannot be stated: a change that takes it there is bridged before a frame is placed.
+        let position = self
+            .stated
+            .map_or(path, |last| path.clamp(last, last + self.length as i64 + 1));
+        self.drift = (path - position) as f64;
         self.stated = Some(position);
         if self.stage == Stage::Primed && self.transients {
             let need = self.needs(source.path, centre);
@@ -564,8 +574,8 @@ impl<F: Float + FftFloat> Head<F> {
         let Some(frame) = self.vocoder.next_frame() else {
             return;
         };
-        // Not refused: a position behind the last one or over a window and a frame past it
-        // relocated above or was raised to the last one.
+        // Not refused: the position is at or past the last one, and no more than a window and a
+        // frame past it.
         let Ok(placed) = frame.at(position) else {
             return;
         };
@@ -1057,9 +1067,11 @@ where
         for head in &mut self.heads {
             head.jumps_at = None;
         }
-        let hop = (self.hop as u128) << 32;
-        if then.sounds && now.sounds && (then.position - now.position).unsigned_abs() > hop {
-            self.moved = true;
+        if then.sounds && now.sounds {
+            let moved = (now.position - then.position) as f64 / COUNTS;
+            if !self.head().moves(moved, now.step / COUNTS) {
+                self.moved = true;
+            }
         }
     }
 

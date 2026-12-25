@@ -502,41 +502,63 @@ fn dragged(map: impl Into<ClipMap>) -> Stretched {
     rig
 }
 
-/// A tempo dragged, new at every block, that moves what is read by less than a hop a block and
-/// keeps the path's advance over a hop within a window: the vocoder follows it, forward and back,
-/// slow and fast, with nothing bridged.
+/// A tempo dragged, new at every block, whose moves leave the path's advance over a hop between
+/// none and a window: the vocoder follows it, forward and back, slow and fast, with nothing
+/// bridged, and what is heard is where the path is.
 #[test]
 fn a_tempo_drag_is_followed_without_a_bridge() {
     // The speed of the clip, and the source frames a block's change moves what is read by.
-    for (rate, moved) in [(0.5, 16.0), (0.5, 200.0), (2.0, 16.0), (2.0, 100.0)] {
-        let mut rig = dragged(speed(rate));
-        let late = rig.handle.late_primings();
-        let mut bpm = 120.0;
-        for block in 0..400 {
-            // Down the tempo for half of the drag, which reads further on, and up again.
-            let moved = if block < 200 { moved } else { -moved };
-            let now = Frame::new(rig.frame() as u64);
-            let beat = rig.transport.current().position_at(now).beat.get();
-            // The clip is in seconds: what is read is its speed times the seconds to the beat.
-            let source = rate * beat * 2_880_000.0 / bpm;
-            bpm = rate * beat * 2_880_000.0 / (source + moved);
-            rig.command(tempo(bpm));
-            rig.block(64);
-        }
-        assert_eq!(rig.handle.late_primings(), late, "{rate} {moved}");
-        keeps_the_tone(rig.mono_out(), 20_000);
+    for (rate, moved) in [(0.5, 16.0), (0.5, 30.0), (2.0, 16.0), (2.0, 100.0)] {
+        let bridges = heard_through_a_drag(rate, moved, 1500.0);
+        assert_eq!(bridges, 0, "{rate} {moved}");
     }
 }
 
-/// A tempo dragged that moves what is read by more than a hop at every block is bridged: the
-/// source is heard at its own pitch and level, no further from the path than a bridge's length
+/// A tempo dragged past what a vocoder follows, a path that runs backwards among them, is bridged:
+/// the source is heard at its own pitch and level, no further from the path than a bridge's length
 /// covers at its speed, and it is stretched again within two bridges' lengths of the drag's end.
 #[test]
 fn a_drag_past_what_a_vocoder_follows_is_heard_as_the_source_on_its_path() {
-    for (rate, moved) in [(0.5, 300.0), (1.0, 300.0), (2.0, 300.0)] {
+    for (rate, moved) in [(0.5, 200.0), (1.0, 300.0), (2.0, 300.0), (4.0, 100.0)] {
         let ceiling = BRIDGE as f64 * f64::max(rate, 1.0);
         let bridges = heard_through_a_drag(rate, moved, ceiling + 1500.0);
         assert!(bridges > 0, "{rate} {moved}");
+    }
+}
+
+/// At speeds where a hop of the path is nearly a window, any drag forward takes the vocoder
+/// past one, and is bridged: tones that no hop is a whole number of periods of keep their level
+/// and their periods.
+#[test]
+fn a_drag_of_a_fast_clip_keeps_level_and_pitch() {
+    for period in [100.0, 77.0] {
+        for (rate, moved) in [(3.0, 100.0), (4.0, 16.0), (4.0, 100.0)] {
+            let tone = move |n: usize| 0.5 * (n as f64 * std::f64::consts::TAU / period).sin();
+            let audio = ClipAudio::Float(audio(4_000_000, 1, |n, _| tone(n) as f32));
+            let layout = SampleLayout::new(audio.frames()).unwrap();
+            let value = StretchedClipValue::new(audio, layout, Beat::new(0.0));
+            let mut rig = rig(playing(0, 32.0), value.with_map(speed(rate)));
+            rig.to(20_000);
+            let mut bpm = 120.0;
+            for _ in 0..300 {
+                drag(&mut rig, rate, &mut bpm, moved);
+                rig.block(64);
+            }
+            let out = &rig.mono_out()[20_000..];
+            let periods = out
+                .windows(2)
+                .filter(|pair| pair[0] < 0.0 && pair[1] >= 0.0)
+                .count();
+            let expected = out.len() as f64 / period;
+            assert!(
+                (periods as f64 / expected - 1.0).abs() < 0.06,
+                "{period} {rate} {moved}: {periods} periods for {expected}"
+            );
+            for (at, part) in out.as_chunks::<128>().0.iter().enumerate() {
+                let peak = part.iter().fold(0.0f64, |peak, x| peak.max(x.abs()));
+                assert!(peak > 0.45, "{period} {rate} {moved}: {peak} at {at}");
+            }
+        }
     }
 }
 
