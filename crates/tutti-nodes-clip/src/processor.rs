@@ -29,8 +29,9 @@ pub(crate) trait Engine<F: Float, M: Material<F>>: Send + 'static {
     /// vocoder's is, where a source read at a position is not.
     const BOUND_TO_A_ROLL: bool;
 
-    /// The next frame to emit was composed as `then` and is now `now`.
-    fn changed(&mut self, _then: &State, _now: &State) {}
+    /// The next frame to emit, at the output frame `from`, was composed as `then` and is `now`
+    /// under `transport`.
+    fn changed(&mut self, _transport: &Transport, _from: Frame, _then: &State, _now: &State) {}
 
     /// The output frames of a sounding clip no longer go on from those composed: a seek of a
     /// rolling transport, or a change of the graph's latency.
@@ -57,6 +58,12 @@ pub(crate) trait Engine<F: Float, M: Material<F>>: Send + 'static {
 
     /// Forgets everything, as before the first block.
     fn clear(&mut self) {}
+
+    /// The frames before a queued seek applies that [`advance`](Self::advance) wants to be
+    /// called from, to get ready for it.
+    fn notice(&self) -> u64 {
+        0
+    }
 }
 
 /// Which roll of a transport an output frame is of. Its output frames count from the frame it
@@ -167,8 +174,8 @@ pub(crate) struct Voice<F: Float> {
     ready: Box<[F]>,
     ready_states: [State; AHEAD],
     ready_len: usize,
-    /// What the next frame to emit was composed for: the frame its transport rolled from, and
-    /// its output frame.
+    /// What the next frame to emit was composed for: the roll of its transport, and its output
+    /// frame.
     composed_for: (Option<Roll>, Frame),
     /// The last frame composed.
     prior: State,
@@ -284,7 +291,7 @@ impl<F: Float> Voice<F> {
         if let Some(clip) = clip {
             material.mark(clip, &mut self.states[..len]);
         }
-        engine.changed(&self.ready_states[0], &self.states[0]);
+        engine.changed(transport, from, &self.ready_states[0], &self.states[0]);
         let elsewhere = E::BOUND_TO_A_ROLL && self.composed_for != (Roll::of(transport), from);
         if elsewhere && self.ready_states[0].sounds {
             engine.broken();
@@ -602,20 +609,31 @@ impl Sleep {
 
     /// How long a node may sleep, rolling under `transport`, after a block of `frames` frames at
     /// `from` with silence composed ahead of it: `None` where the clip is, or is about to be,
-    /// where it may sound.
+    /// where it may sound, or a queued seek is about to be `notice` frames off.
     fn rolling<F: Float, A>(
         transport: &Transport,
         clip: Option<&Prepared<F, A>>,
         lead: u64,
+        notice: u64,
         from: Frame,
         frames: Samples,
     ) -> Option<Self> {
         let next = from + frames;
         // The frames before this one are composed, and silent.
         let composed = next + Samples::new(AHEAD);
-        let until = match clip.and_then(|clip| next_sound(transport, clip, composed)) {
-            Some(sounds) => {
-                let until = Frame::new(sounds.get().saturating_sub(lead));
+        let sounds = clip
+            .and_then(|clip| next_sound(transport, clip, composed))
+            .map(|sounds| sounds.get().saturating_sub(lead));
+        // One already past was got ready for, or will not be.
+        let seek = transport
+            .pending_jump()
+            .filter(|jump| notice > 0 && clip.is_some() && jump.rolls)
+            .and_then(|jump| jump.frame)
+            .filter(|&frame| frame.get() > next.get().saturating_add(notice))
+            .map(|frame| frame.get() - notice);
+        let until = match sounds.into_iter().chain(seek).min() {
+            Some(until) => {
+                let until = Frame::new(until);
                 (until >= next).then_some(Some(until))?
             }
             None => None,
@@ -736,7 +754,8 @@ impl<F: Float, M: Material<F>, E: Engine<F, M>> Processor<F> for ClipProcessor<F
             let sleep = if stopped {
                 Some(Sleep::UNTIL_NEWS)
             } else {
-                Sleep::rolling(&transport, clip, self.material.lead(), from, frames)
+                let (lead, notice) = (self.material.lead(), self.engine.notice());
+                Sleep::rolling(&transport, clip, lead, notice, from, frames)
             };
             if let Some(sleep) = sleep {
                 self.sleep = sleep;

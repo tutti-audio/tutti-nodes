@@ -10,8 +10,11 @@
 //! `plain` in place of the offsets renders as many [`StreamedClip`]s, to compare. `seek` after
 //! the count goes on to seek the rolling transport 200 times, half a second apart, by a
 //! [`Machine`]'s commands as an app does, and reports the blocks that hear of a seek and the 100
-//! after each. `memory` after `seek` renders
-//! [`StretchedClip`]s of the take in memory, which have their audio wherever they are moved to.
+//! after each. `queued` in its place queues each seek 8 192 frames ahead, and `loop` loops two
+//! beats of the clips for as many wraps: each reports the blocks before a jump, which hold the
+//! priming for it, the blocks of the jumps and the 100 after each. `memory` after any of the three
+//! renders [`StretchedClip`]s of the take in memory, which have their audio wherever they are
+//! moved to.
 
 use std::hint::black_box;
 use std::sync::Arc;
@@ -28,7 +31,7 @@ use tutti_nodes_clip::{
 };
 use tutti_tempo::TempoMap;
 use tutti_timeline::{
-    At, Command, Machine, Playback, SecondsPerSecond, Segment, TimeMap, Transport,
+    At, Command, LoopRegion, Machine, Playback, SecondsPerSecond, Segment, TimeMap, Transport,
 };
 use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples, Seconds};
 
@@ -105,7 +108,13 @@ fn main() {
         // Without a speed there is nothing to measure, as when a build runs every bench.
         _ => return,
     };
-    let seeks = args.get(3).is_some_and(|arg| arg == "seek");
+    let jumps = args.get(3).map(String::as_str);
+    let seeks = matches!(jumps, Some("seek" | "queued" | "loop"));
+    // The blocks a jump is known ahead of it.
+    let notice = match jumps {
+        Some("seek") => 0,
+        _ => 8_192 / BLOCK,
+    };
     let memory = args.get(4).is_some_and(|arg| arg == "memory");
     let speed: f64 = speed.parse().expect("a speed");
     let plain = offsets == "plain";
@@ -226,46 +235,84 @@ fn main() {
             steady.push(taken);
         }
     }
-    // The blocks that hear of a seek, and the 100 after each, about 130 ms.
-    let (mut seeked, mut after) = (Vec::new(), Vec::new());
-    let mut since = usize::MAX;
+    // The blocks before a jump, the block of one, and the 100 after it, about 130 ms.
+    let (mut before_one, mut seeked, mut after) = (Vec::new(), Vec::new(), Vec::new());
+    let mut last = None;
     if seeks {
         let mut seed = 7u32;
-        for block in 8 * RATE / BLOCK..8 * RATE / BLOCK + 200 * RATE / 2 / BLOCK {
+        let first = 8 * RATE / BLOCK;
+        // Two beats, a second, at 120 BPM.
+        let period = RATE / BLOCK;
+        let every = if jumps == Some("loop") {
+            period
+        } else {
+            RATE / 2 / BLOCK
+        };
+        if jumps == Some("loop") {
+            let now = Frame::new((first * BLOCK) as u64);
+            // Where playback is, so that it wraps from two beats on.
+            let from = machine.transport().position_at(now).beat.get();
+            let region = LoopRegion::new(Beat::new(from), Beat::new(from + 2.0)).expect("a region");
+            let looped = Command::Loop {
+                region: Some(region),
+                at: At::NextBlock,
+            };
+            machine.command(looped, now).expect("a loop");
+            if let Some(applied) = machine.advance(now) {
+                transport.publish(applied.clone());
+            }
+        }
+        for block in first..first + 200 * every {
             if block % 8 == 0 {
                 for feeder in &mut feeders {
                     while matches!(feeder.fill().expect("a fill"), Filled::Read { .. }) {}
                 }
             }
-            let moved = block % (RATE / 2 / BLOCK) == 0;
-            if moved {
+            let now = Frame::new((block * BLOCK) as u64);
+            if jumps != Some("loop") && block % every == 0 {
                 seed ^= seed << 13;
                 seed ^= seed >> 17;
                 seed ^= seed << 5;
                 // Half a second to four and a half into the clips.
                 let into = 1.0 + 8.0 * f64::from(seed) / f64::from(u32::MAX);
+                let due = ((block + notice) * BLOCK) as u64;
                 let seek = Command::Seek {
                     to: Beat::new(start.get() + into),
-                    at: At::NextBlock,
+                    at: if notice == 0 {
+                        At::NextBlock
+                    } else {
+                        At::Frame(Frame::new(due))
+                    },
                 };
-                let now = Frame::new((block * BLOCK) as u64);
                 if let Some(queued) = machine.command(seek, now).expect("a seek") {
                     transport.publish(queued.clone());
                 }
-                if let Some(applied) = machine.advance(now) {
-                    transport.publish(applied.clone());
-                }
             }
-            let now = Instant::now();
+            if let Some(applied) = machine.advance(now) {
+                transport.publish(applied.clone());
+            }
+            // The blocks from the one that holds a jump.
+            let since = if jumps == Some("loop") {
+                let at = machine
+                    .transport()
+                    .jumps_between(now, now + Samples::new(BLOCK));
+                if at.total() > 0 {
+                    last = Some(block);
+                }
+                last.map(|last| block - last)
+            } else {
+                (block % every).checked_sub(notice)
+            };
+            let time = Instant::now();
             renderer.render(Samples::new(BLOCK), |_, _, planes| {
                 black_box(planes.plane(0)[0]);
             });
-            let taken = now.elapsed().as_nanos() as u64;
-            since = if moved { 0 } else { since.saturating_add(1) };
-            if moved {
-                seeked.push(taken);
-            } else if since <= 100 {
-                after.push(taken);
+            let taken = time.elapsed().as_nanos() as u64;
+            match since {
+                Some(0) => seeked.push(taken),
+                Some(1..=100) => after.push(taken),
+                _ if notice > 0 => before_one.push(taken),
+                _ => {}
             }
         }
     }
@@ -274,8 +321,11 @@ fn main() {
     println!("  about the start: {}", spread(&mut starting));
     println!("  steady: {}", spread(&mut steady));
     if seeks {
-        println!("  a seek while rolling: {}", spread(&mut seeked));
-        println!("  the blocks after a seek: {}", spread(&mut after));
+        if notice > 0 {
+            println!("  before a jump: {}", spread(&mut before_one));
+        }
+        println!("  the block of a jump: {}", spread(&mut seeked));
+        println!("  the blocks after a jump: {}", spread(&mut after));
     }
     println!(
         "  resident {:.0} KiB a clip, {} page buffers",

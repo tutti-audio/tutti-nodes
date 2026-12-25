@@ -153,21 +153,50 @@ fn series<H>(rig: &mut Rig<f32, H>, seed: u64, set: impl Fn(&mut H, Place)) -> (
                 "seek and stop"
             }
             10 => {
-                // A seek queued for a frame ahead, and at times a loop change before it lands.
-                let due = Frame::new(at as u64 + 64 + random.below(2_000));
+                // A seek queued far enough ahead to be primed for, or not, on a frame or on a
+                // beat; before it lands it is left to come, overtaken, moved by a new tempo or
+                // cancelled by a stop, or a loop changes under it.
+                let ahead = 64 + random.below(12_000);
+                let beat = rig
+                    .transport
+                    .current()
+                    .position_at(Frame::new(at as u64))
+                    .beat;
+                let due = match random.below(4) {
+                    0 => At::Beat(Beat::new(beat.get() + ahead as f64 / BEAT as f64)),
+                    _ => At::Frame(Frame::new(at as u64 + ahead)),
+                };
                 rig.command(Command::Seek {
                     to: Beat::new(beat_of(&mut random)),
-                    at: At::Frame(due),
+                    at: due,
                 });
-                if random.below(3) == 0 {
-                    rig.to(rig.frame() + random.below(500) as usize);
-                    looping = !looping;
-                    let from = 0.05 + random.below(1_000) as f64 / 1_000.0;
-                    rig.command(Command::Loop {
-                        region: looping.then(|| region(from, from + 0.3)),
-                        at: At::NextBlock,
-                    });
+                rig.to(rig.frame() + random.below(ahead) as usize);
+                match random.below(6) {
+                    0 => {
+                        looping = !looping;
+                        let from = 0.05 + random.below(1_000) as f64 / 1_000.0;
+                        rig.command(Command::Loop {
+                            region: looping.then(|| region(from, from + 0.3)),
+                            at: At::NextBlock,
+                        });
+                    }
+                    1 => rig.seek(beat_of(&mut random)),
+                    2 => {
+                        let bpm = 100.0 + random.below(41) as f64;
+                        rig.command(tempo(bpm));
+                    }
+                    3 => {
+                        rig.command(Command::Stop {
+                            mode: StopMode::Pause,
+                            at: At::NextBlock,
+                        });
+                        rig.to(rig.frame() + random.below(3_000) as usize);
+                        since = rig.output_frame();
+                        rig.play();
+                    }
+                    _ => {}
                 }
+                rig.to(rig.frame() + random.below(ahead + 3_000) as usize);
                 "queued seek"
             }
             _ => {

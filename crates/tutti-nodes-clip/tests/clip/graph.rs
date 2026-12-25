@@ -173,6 +173,8 @@ mod stretched {
     use tutti_nodes_clip::tutti_dsp_stft::HopOffset;
     use tutti_nodes_clip::{StretchedClipValue, VocoderSettings};
     use tutti_nodes_spectral::{HopSize, PitchShifter, WindowLength};
+    use tutti_timeline::{At, Command, Machine};
+    use tutti_units::{Beat, Frame};
     use tutti_units::{Mix, Semitones};
 
     /// The frame the clip starts on: beat 0.25.
@@ -233,7 +235,7 @@ mod stretched {
     /// it, so what comes out of the chain is on the frames of the clip's map.
     #[test]
     fn a_stretched_clip_into_a_pitch_shifter_is_on_time() {
-        let (mut playing, handle) = stretched(rough);
+        let (mut playing, _handle) = stretched(rough);
         // A block, silent before the clip starts, to take the first commit.
         playing.render(1);
         let (shifter, _controls) = PitchShifter::<f32>::new(
@@ -270,7 +272,40 @@ mod stretched {
         playing.render(40);
         // Past the shifter's own start-up on a tone that begins.
         is_on_time(rough, &playing.out, START + 2_048..40 * BLOCK);
-        assert_eq!(handle.unprimed_jumps().lost, 0);
+    }
+
+    /// A clip that is silent reports no idle while it primes for a queued seek into it: the
+    /// graph goes on calling it, and it takes the seek with no bridge.
+    #[test]
+    fn a_silent_stretched_clip_primes_for_a_queued_seek() {
+        let transport = Publisher::new(playing(0, 0.0));
+        let (node, mut handle) = StretchedClip::<f32>::new(
+            &RenderConfig::default(),
+            ChannelMap::MONO,
+            &transport,
+            VocoderSettings::new(HopOffset::spread(1)),
+        );
+        let audio = tutti_nodes_clip::ClipAudio::Float(audio(60_000, 1, |n, _| rough(n) as f32));
+        let layout = tutti_dsp_sample::SampleLayout::new(audio.frames()).unwrap();
+        handle
+            .set(StretchedClipValue::new(audio, layout, Beat::new(10.0)))
+            .unwrap();
+        let mut graph = Playing::over(node);
+        graph.render(4);
+        let at = 40 * BLOCK;
+        let mut machine = Machine::new((*transport.current()).clone());
+        let seek = Command::Seek {
+            to: Beat::new(10.0),
+            at: At::Frame(Frame::new(at as u64)),
+        };
+        give(&mut machine, &transport, seek, Frame::new(4 * BLOCK as u64));
+        graph.render(36);
+        apply_due(&mut machine, &transport, Frame::new(at as u64));
+        graph.render(8);
+        assert_eq!(handle.late_primings().lost, 0);
+        for (k, &got) in graph.out[at + 64..at + 8 * BLOCK].iter().enumerate() {
+            assert!((got - rough(64 + k)).abs() < 2e-3, "frame {}", at + 64 + k);
+        }
     }
 
     /// A change of the graph's latency moves the output frames under a playing clip: it is

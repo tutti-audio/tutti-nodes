@@ -297,13 +297,27 @@ impl<F: Float, H> Rig<F, H> {
         self.skipped += frames;
     }
 
-    /// The next block, of `frames` frames.
+    /// The next block, of `frames` frames. It is cut on the frame of a queued command, which the
+    /// machine is advanced on: that is where a command takes effect.
     pub(crate) fn block(&mut self, frames: usize) {
-        let at = Frame::new(self.output_frame() as u64);
+        let mut rest = frames;
+        while rest > 0 {
+            let at = Frame::new(self.output_frame() as u64);
+            apply_due(&mut self.machine, &self.transport, at);
+            let cut = self
+                .machine
+                .deadline()
+                .and_then(|due| usize::try_from(due.get().checked_sub(at.get())?).ok())
+                .filter(|&ahead| ahead > 0)
+                .map_or(rest, |ahead| ahead.min(rest));
+            self.render(at, cut);
+            rest -= cut;
+        }
+    }
+
+    fn render(&mut self, at: Frame, frames: usize) {
         let follows = self.next;
         self.next = Some(at + Samples::new(frames));
-        let last = at + Samples::new(frames - 1);
-        apply_due(&mut self.machine, &self.transport, last);
         let output = OutputFrame::new(at, Alignment::ZERO, Arrival::ZERO).following(follows);
         let node = &mut self.node;
         assert_no_alloc(|| node.run(Samples::new(frames), output)).unwrap();

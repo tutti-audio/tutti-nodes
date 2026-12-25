@@ -50,10 +50,11 @@ it reads its audio through the phase vocoder of `tutti-dsp-stft`, which keeps tr
 It plays a `StretchedClipValue` and is otherwise as `Clip`. Its `VocoderSettings` take a required `HopOffset`, which
 says where in each hop the vocoder works: number the clips and spread them, or they all work in one block. Before it
 first sounds it primes, a step a hop: put it in the graph `VocoderSettings::lead` frames ahead, about 4 000 at the
-default window of 1 024. One that comes later sounds the same and costs one block more. A locate then a roll loses
-nothing; a jump of the position while the clip sounds (a wrap inside it, a jump of the map) is taken without priming,
-smeared over about a window and counted in `StretchedClipHandle::unprimed_jumps`. Transpose with a pitch shifter after
-the node. `StretchedStreamedClip<F>` is the same over a source read a page at a time, with a `StreamedClip`'s feeder,
+default window of 1 024. One that comes later is bridged: the source plays at its own pitch, attacks whole, until the
+vocoder has primed, and `StretchedClipHandle::late_primings` counts it. A locate then a roll loses nothing. A clip has
+a second vocoder for the jumps of the position known that far ahead, a queued seek, a loop's wrap and a jump of the
+map, which are spliced with nothing lost; a seek for the next block, or a loop shorter than the lead, is bridged.
+Transpose with a pitch shifter after the node. `StretchedStreamedClip<F>` is the same over a source read a page at a time, with a `StreamedClip`'s feeder,
 cues and `missing`: it keeps the pages its vocoder reads about the path, plans at least a priming ahead whatever the
 lookahead, and with its pages in renders what a `StretchedClip` of the same audio renders, bit for bit.
 

@@ -198,6 +198,33 @@ pub(crate) fn place<F: Float, A>(
     states: &mut [State],
     hint: &mut usize,
 ) {
+    place_by(transport, clip, from, states, hint, None);
+}
+
+/// [`place`] as it will be once the queued seek of `transport` has applied, on a frame not after
+/// `from`.
+#[cfg(feature = "fft")]
+pub(crate) fn place_after<F: Float, A>(
+    transport: &Transport,
+    clip: &Prepared<F, A>,
+    from: Frame,
+    states: &mut [State],
+    hint: &mut usize,
+) {
+    // Nothing is queued once it has applied, and then nothing is placed.
+    states.fill(State::default());
+    place_by(transport, Some(clip), from, states, hint, Some(from));
+}
+
+/// [`place`], by the runs after the queued seek where `after` is the first frame asked for.
+fn place_by<F: Float, A>(
+    transport: &Transport,
+    clip: Option<&Prepared<F, A>>,
+    from: Frame,
+    states: &mut [State],
+    hint: &mut usize,
+    after: Option<Frame>,
+) {
     let mut view = transport.tempo_map().view(transport.rate());
     let grid = transport.roll_frame().map_or(0, Frame::get);
     let first = from.get();
@@ -210,7 +237,12 @@ pub(crate) fn place<F: Float, A>(
         } else {
             grid - (grid - frame - 1) / CELL * CELL
         };
-        for run in transport.runs(Frame::new(next.saturating_sub(CELL))..Frame::new(next)) {
+        let cell = Frame::new(next.saturating_sub(CELL));
+        let runs = match after {
+            None => Some(transport.runs(cell..Frame::new(next))),
+            Some(first) => transport.runs_after_jump(cell.max(first)..Frame::new(next)),
+        };
+        for run in runs.into_iter().flatten() {
             let frames = run.frames();
             let begin = frames.start.get().max(frame);
             let stop = frames.end.get().min(end);

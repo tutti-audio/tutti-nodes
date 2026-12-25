@@ -130,8 +130,9 @@ fn with_its_pages_in_it_is_the_memory_clip() {
             whole.to(30_000);
             assert_eq!(streamed.rig.handle.missing().lost, 0, "speed {rate}");
             assert_eq!(
-                streamed.rig.handle.unprimed_jumps(),
-                whole.handle.unprimed_jumps()
+                streamed.rig.handle.late_primings(),
+                whole.handle.late_primings(),
+                "speed {rate}"
             );
             same(&streamed.rig.out, &whole.out);
         }

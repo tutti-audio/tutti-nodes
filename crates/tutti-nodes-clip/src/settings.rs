@@ -90,9 +90,9 @@ impl VocoderSettings {
     /// `max_block` frames at most. It is what the geometry gives at any speed, with transients
     /// kept: about 4 000 frames at the default.
     ///
-    /// A clip that comes later sounds the same: what is left of its priming is done in the block
-    /// that needs it, which for one stereo clip is some 150 µs at speed 1 and 330 µs at speed 4,
-    /// and is counted as a late priming. A locate then a roll needs no lead:
+    /// A clip that comes later is [bridged](crate::StretchedClip#bridged-starts) and counted as a
+    /// late priming. It is the notice a queued seek needs as well. A locate then a roll needs no
+    /// lead:
     /// [`prepared`](crate::StretchedClipHandle::prepared) says when it is primed.
     #[must_use]
     pub fn lead(&self, max_block: Samples) -> Samples {
