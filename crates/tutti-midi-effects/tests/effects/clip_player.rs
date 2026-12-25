@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 
 use assert_no_alloc::assert_no_alloc;
+use tutti_general_midi::channel::Role;
 use tutti_general_midi::receiver::{Config, Piece, Receiver};
 use tutti_general_midi::{chorus, reverb, slot_path};
 use tutti_midi_effects::tutti_midi_file::clip::{ConfigurationHeader, SequenceData, Timeline};
@@ -664,6 +665,11 @@ fn told(packets: impl IntoIterator<Item = Ump>) -> Box<Receiver<u32>> {
             Ok(Message::Midi2ChannelVoice(address, voice)) => {
                 receiver.receive(address.channel, voice, 0, |_| None);
             }
+            Ok(Message::Midi1ChannelVoice(address, voice)) => {
+                if let Some(voice) = receiver.translate(address.channel, voice) {
+                    receiver.receive(address.channel, voice, 0, |_| None);
+                }
+            }
             _ => {
                 if let Some(universal::Received::Message(heard)) = reader.push(packet) {
                     receiver.receive_universal(heard);
@@ -1165,4 +1171,190 @@ fn a_chase_of_every_setting_there_is_has_room_for_its_pieces() {
     }
     assert_eq!(out.len(), 16 + want.len(), "of {settings} in the settings");
     assert!(out[16..] == want[..]);
+}
+
+/// A MIDI 1.0 clip that on beat 1 sets the pitch bend range and two controllers of Channels 1
+/// and 10, and selects no parameter after.
+fn ranged() -> Vec<(f64, Ump)> {
+    let mut packets = Vec::new();
+    for channel in [0, 9] {
+        let address = Address {
+            group: Group::MIN,
+            channel: MidiChannel::new(channel).unwrap(),
+        };
+        for (controller, value) in [(1, 40), (11, 90), (101, 0), (100, 0), (6, 7)]
+            .into_iter()
+            .chain([(101, 127), (100, 127)])
+        {
+            let change = channel_voice::Message::ControlChange {
+                controller: ControllerNumber::new(controller).unwrap(),
+                value: U7::new(value).unwrap(),
+            };
+            packets.push((1.0, Ump::from(Message::midi1(address, change))));
+        }
+    }
+    packets
+}
+
+/// The parameter a MIDI 1.0 receiver of `out` has selected on `channel`: the last Control
+/// Changes 101 and 100 it was sent, or none selected when there is none.
+fn selected(out: &[Ump], channel: u8) -> (u8, u8) {
+    let mut selected = (127, 127);
+    for &packet in out {
+        if let Ok(Message::Midi1ChannelVoice(
+            address,
+            channel_voice::Message::ControlChange { controller, value },
+        )) = packet.decode()
+            && address.channel.get() == channel
+        {
+            match controller.get() {
+                101 => selected.0 = value.get(),
+                100 => selected.1 = value.get(),
+                _ => {}
+            }
+        }
+    }
+    selected
+}
+
+/// Whether a Bank Select of `out` on `channel` has no Program Change after it: a MIDI 1.0
+/// receiver keeps it for the next one.
+fn bank_waits(out: &[Ump], channel: u8) -> bool {
+    let mut waits = false;
+    for &packet in out {
+        if let Ok(Message::Midi1ChannelVoice(address, voice)) = packet.decode()
+            && address.channel.get() == channel
+        {
+            match voice {
+                channel_voice::Message::ControlChange { controller, .. }
+                    if controller.get() == 0 || controller.get() == 32 =>
+                {
+                    waits = true;
+                }
+                channel_voice::Message::ProgramChange(_) => waits = false,
+                _ => {}
+            }
+        }
+    }
+    waits
+}
+
+/// Plays `clip` from beat 2 into an output that takes `room` packets of the first block, stops on
+/// the second, when the output takes nothing for `refusing` blocks, and takes all after. Returns
+/// what was sent up to the Stop and in all.
+fn stopped_part_way(clip: &ClipTimeline, room: usize, refusing: u64) -> (Vec<Ump>, Vec<Ump>) {
+    let rolling = playing(stopped(tempo(120.0), MeterMap::default()), 0, 2.0);
+    let mut machine = Machine::new(rolling.clone());
+    let stop = Command::Stop {
+        mode: StopMode::Pause,
+        at: Frame::new(BLOCK).into(),
+    };
+    machine.command(stop, Frame::ZERO).unwrap();
+    let after = machine.advance(Frame::new(BLOCK)).unwrap().clone();
+    let mut player = player();
+    let (mut out, mut before) = (Vec::new(), 0);
+    for n in 0..refusing + 4 {
+        let transport = if n == 0 { &rolling } else { &after };
+        let mut room = match n {
+            0 => room,
+            n if n <= refusing => 0,
+            _ => usize::MAX,
+        };
+        player.process(
+            clip,
+            transport,
+            Frame::new(n * BLOCK)..Frame::new((n + 1) * BLOCK),
+            |_, packet| {
+                let taken = room > 0;
+                if taken {
+                    room -= 1;
+                    out.push(packet);
+                }
+                taken
+            },
+        );
+        if n == 0 {
+            before = out.len();
+        }
+    }
+    assert!(player.is_idle(&after));
+    (out[..before].to_vec(), out)
+}
+
+#[test]
+fn a_stop_part_way_through_a_chase_leaves_a_rhythm_channel_a_rhythm_channel() {
+    let clip = clip(&wide_settings());
+    let drums = MidiChannel::new(9).unwrap();
+    let mut melodic = 0;
+    for refusing in [0, 3] {
+        for room in 0..60 {
+            let (before, all) = stopped_part_way(&clip, room, refusing);
+            melodic += usize::from(told(before).role(drums) == Role::Melody);
+            assert_eq!(told(all).role(drums), Role::Rhythm, "room {room}");
+        }
+    }
+    assert!(melodic > 0, "no Stop found Channel 10 a Melody Channel");
+}
+
+#[test]
+fn a_stop_part_way_through_a_chase_leaves_no_parameter_the_clip_had_not_selected() {
+    let clip = clip(&ranged());
+    let drums = MidiChannel::new(9).unwrap();
+    let mut left = 0;
+    for refusing in [0, 3] {
+        for room in 0..40 {
+            let (before, all) = stopped_part_way(&clip, room, refusing);
+            for channel in [0, 9] {
+                left += usize::from(selected(&before, channel) != (127, 127));
+                assert_eq!(selected(&all, channel), (127, 127), "room {room}");
+            }
+            assert!(!bank_waits(&all, 9), "room {room}");
+            assert_eq!(told(all).role(drums), Role::Rhythm, "room {room}");
+        }
+    }
+    assert!(left > 0, "no Stop found a parameter selected");
+}
+
+#[test]
+fn a_program_change_refused_at_a_stop_is_sent_by_a_later_call_and_the_player_is_not_idle() {
+    let clip = clip(&wide_settings());
+    let rolling = playing(stopped(tempo(120.0), MeterMap::default()), 0, 2.0);
+    let mut machine = Machine::new(rolling.clone());
+    let stop = Command::Stop {
+        mode: StopMode::Pause,
+        at: Frame::new(BLOCK).into(),
+    };
+    machine.command(stop, Frame::ZERO).unwrap();
+    let after = machine.advance(Frame::new(BLOCK)).unwrap().clone();
+    let mut player = player();
+    let mut out = Vec::new();
+    // The first block is taken up to its 30th packet, which leaves Channel 10 a Melody Channel;
+    // for three blocks after, no Program Change is taken.
+    for n in 0..5 {
+        let transport = if n == 0 { &rolling } else { &after };
+        let mut room = if n == 0 { 30 } else { usize::MAX };
+        player.process(
+            &clip,
+            transport,
+            Frame::new(n * BLOCK)..Frame::new((n + 1) * BLOCK),
+            |_, packet| {
+                let program = matches!(
+                    packet.decode(),
+                    Ok(Message::Midi2ChannelVoice(
+                        _,
+                        ChannelVoice::ProgramChange { .. }
+                    ))
+                );
+                let taken = room > 0 && !(program && (1..4).contains(&n));
+                if taken {
+                    room -= 1;
+                    out.push(packet);
+                }
+                taken
+            },
+        );
+        assert_eq!(player.is_idle(transport), n == 4, "block {n}");
+    }
+    let drums = MidiChannel::new(9).unwrap();
+    assert_eq!(told(out).role(drums), Role::Rhythm);
 }

@@ -66,7 +66,11 @@ use crate::ledger::{Counts, NoteLedger, Unmoved};
 ///   what was, and a loop that wraps to the same position goes on where it was.
 /// - **Stop** drops what is yet to be sent of a chase, ends every sounding note, and returns the
 ///   pedals, the bend, the pressure and every controller the clip moved (MIDI 1.0 Detailed
-///   Specification, "Stop Message").
+///   Specification, "Stop Message"). What a cut chase had changed only on its way goes back
+///   too: a Rhythm Channel it had made a Melody Channel is sent the Program Change that was still
+///   to come, and in the MIDI 1.0 Protocol the clip's parameter, or none, is selected again. A
+///   message part way sent is finished first. What the output refuses then is sent by later
+///   calls while the transport is stopped, and a play before that chases anew, which returns it.
 ///
 /// What the output refuses is counted; a refused Note Off is kept and sent again, and so is a
 /// refused return of a controller while the transport is stopped.
@@ -216,6 +220,7 @@ impl ClipPlayer {
             && self.ledger.pending_offs() == 0
             && self.sent.is_clear()
             && self.chase.progress() == Progress::Done
+            && !self.chase.has_way_back()
     }
 
     /// Gives `emit` what `clip` plays in the frames of `span` under `transport`, in the order of
@@ -234,12 +239,11 @@ impl ClipPlayer {
             self.playing = false;
             // What is part way sent is finished: nothing may cut a System Exclusive message.
             let ledger = &mut self.ledger;
-            if !self.chase.finish_message(self.midi1, &mut |packet| {
+            if !self.chase.stop(clip, self.midi1, &mut |packet| {
                 past_the_ledger(ledger, packet, |packet| emit(start, packet))
             }) {
                 return;
             }
-            self.chase.cancel();
             if !self.sent.is_clear() {
                 self.chase.returned();
             }
@@ -251,6 +255,10 @@ impl ClipPlayer {
                     past_the_ledger(ledger, packet, |packet| emit(start, packet))
                 });
             self.refused = self.refused.saturating_add(refused);
+            let ledger = &mut self.ledger;
+            self.chase.send_back(self.midi1, &mut |packet| {
+                past_the_ledger(ledger, packet, |packet| emit(start, packet))
+            });
             return;
         }
         // Nothing may cut a System Exclusive message, so the rest of one goes first.

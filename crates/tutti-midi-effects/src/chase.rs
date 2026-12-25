@@ -368,6 +368,9 @@ pub(crate) struct Chase {
     before: Option<Writer>,
     tail: Tail,
     outbox: Outbox,
+    /// The outbox holds what a stop sends to undo what the chase it cut had changed only on its
+    /// way.
+    stopped: bool,
 }
 
 /// The room of the outbox, which holds one piece of a chase or of its returns, the program
@@ -425,6 +428,7 @@ impl Chase {
             writer: None,
             before: None,
             tail: Tail::default(),
+            stopped: false,
             outbox: Outbox {
                 packets: Vec::with_capacity(capacity()),
                 at: 0,
@@ -456,10 +460,83 @@ impl Chase {
         self.writer = None;
         self.before = None;
         self.tail = Tail::default();
+        self.stopped = false;
         self.outbox.packets.clear();
         self.outbox.at = 0;
         self.outbox.part = 0;
         self.outbox.open = false;
+    }
+
+    /// Cuts the chase at a stop, once what may not be cut has gone: a System Exclusive message,
+    /// and the messages a packet is sent as. What the chase changed on its way and had not yet
+    /// changed back is left for [`send_back`](Self::send_back). Returns whether it is cut.
+    ///
+    /// A chase makes a Rhythm Channel a Melody Channel while it sets its controllers, and in the
+    /// MIDI 1.0 Protocol selects each parameter it sets: what goes back is the Program Change
+    /// still to come of a Channel that was sent one, and the clip's selection of a parameter, or
+    /// none.
+    pub(crate) fn stop(
+        &mut self,
+        clip: &ClipTimeline,
+        midi1: bool,
+        send: &mut dyn FnMut(Ump) -> bool,
+    ) -> bool {
+        if self.stopped {
+            return true;
+        }
+        while self.outbox.open || self.outbox.part > 0 {
+            if !self.send_one(midi1, send) {
+                return false;
+            }
+        }
+        let (gone, rest) = self.outbox.packets.split_at(self.outbox.at);
+        let mut sent = 0_u16;
+        for (channel, _) in gone.iter().filter_map(|&packet| program_change(packet)) {
+            sent |= 1 << channel.index();
+        }
+        let mut back = [None; CHANNELS];
+        for &packet in rest {
+            if let Some((channel, packet)) = program_change(packet)
+                && sent & (1 << channel.index()) != 0
+            {
+                back[channel.index()] = Some(packet);
+            }
+        }
+        let parameters = self.writer.as_ref().and_then(|writer| {
+            let group = u8::try_from(writer.group).ok().and_then(Group::new)?;
+            let uses = clip.index().groups & (1 << writer.group) != 0;
+            Some((group, uses, writer.parameters))
+        });
+        self.cancel();
+        let capacity = self.outbox.packets.capacity();
+        for packet in back.into_iter().flatten() {
+            push_within(&mut self.outbox.packets, capacity, packet);
+        }
+        if midi1 && let Some((group, uses, parameters)) = parameters {
+            reselect(
+                &mut self.outbox.packets,
+                &self.reading,
+                uses,
+                parameters,
+                group,
+            );
+        }
+        self.stopped = true;
+        true
+    }
+
+    /// Sends what a [`stop`](Self::stop) left to undo, as far as `send` takes it.
+    pub(crate) fn send_back(&mut self, midi1: bool, send: &mut dyn FnMut(Ump) -> bool) {
+        while self.has_way_back() {
+            if !self.send_one(midi1, send) {
+                return;
+            }
+        }
+    }
+
+    /// Whether what a stop undoes is yet to be sent.
+    pub(crate) fn has_way_back(&self) -> bool {
+        self.stopped && self.outbox.at < self.outbox.packets.len()
     }
 
     /// The output's controllers were returned: it has the settings of no position.
@@ -850,6 +927,16 @@ impl Chase {
             writer.later |= !kept && written > 0;
             budget.writes = budget.writes.saturating_sub(written.max(1));
         }
+    }
+}
+
+/// The Channel of `packet`, when it is a Program Change of a chase, and the packet.
+fn program_change(packet: Ump) -> Option<(MidiChannel, Ump)> {
+    match packet.decode() {
+        Ok(Message::Midi2ChannelVoice(address, ChannelVoice::ProgramChange { .. })) => {
+            Some((address.channel, packet))
+        }
+        _ => None,
     }
 }
 
