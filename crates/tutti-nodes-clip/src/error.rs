@@ -105,6 +105,12 @@ pub enum ClipError {
         /// The frames of the clip's source.
         expected: Samples,
     },
+    /// A streamed clip's margin is not finite and zero or longer.
+    #[error("a streamed clip cannot keep {margin:?} of a target loaded")]
+    Margin {
+        /// The margin given.
+        margin: Seconds,
+    },
     /// The source cannot be paged.
     #[error("the source cannot be paged: {0}")]
     Pages(#[from] ShapeError),

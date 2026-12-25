@@ -1,0 +1,190 @@
+//! The pages a feeder keeps for the places a transport can jump to.
+
+use crate::rig::*;
+use crate::starved::*;
+use crate::streamed::*;
+use tutti_buffers::ChannelMap;
+use tutti_graph_node::RenderConfig;
+use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
+use tutti_nodes_clip::{ClipError, Pin, Publisher, StreamCapacity, StreamedClip, Target};
+use tutti_timeline::{At, Command, Machine, Transport};
+use tutti_units::{Beat, Frame, Seconds};
+
+/// A transport that has played since frame `since` on `beat` in a loop back to beat 0 from
+/// frame 72 000 of the song, which is mid-page.
+fn armed(since: usize, beat: f64) -> Transport {
+    looped(playing(since, beat), 0.0, 3.0)
+}
+
+/// Pages of 1024 frames, a lookahead of 50 ms and a margin of 100 ms.
+fn pinning(margin: f64) -> StreamCapacity {
+    StreamCapacity {
+        margin: Seconds::new(margin),
+        ..short_sighted()
+    }
+}
+
+/// Stops filling well before the wrap, with the end of the loop loaded and its start far out of
+/// the lookahead's reach, and renders over the wrap. Returns the frames left silent.
+fn over_the_wrap(margin: f64) -> (u64, Vec<f32>) {
+    let source = MemorySource::new(ramps(LONG, 1));
+    let start = armed(0, 2.0);
+    let mut streamed = streaming_with(ChannelMap::MONO, source, pinning(margin), start);
+    streamed.handle.set(whole(LONG)).unwrap();
+    let mut out = Rendering::over(&mut streamed.node);
+    // The wrap is on output frame 24 000, and source frame 72 000 is in the page to 72 704.
+    run(&mut out, &mut streamed, 21_184, true);
+    run(&mut out, &mut streamed, 28_800, false);
+    (streamed.handle.missing().lost, out.out.swap_remove(0))
+}
+
+/// The start of an armed loop is kept loaded, so a wrap onto it misses nothing though the feeder
+/// did not run near it, for the margin and longer.
+#[test]
+fn a_wrap_onto_a_loop_start_far_behind_misses_nothing() {
+    let (missing, out) = over_the_wrap(0.1);
+    assert_eq!(missing, 0);
+    on_time(&out, 24_064..28_800, 24_000);
+    // With a margin of nothing, only the page the start is in is kept.
+    let (missing, _) = over_the_wrap(0.0);
+    assert!(missing > 3_000, "{missing}");
+}
+
+/// Many wraps, filling all along, miss nothing.
+#[test]
+fn every_wrap_misses_nothing() {
+    let source = MemorySource::new(ramps(LONG, 1));
+    let start = looped(playing(0, 0.0), 0.0, 1.0);
+    let mut streamed = streaming_with(ChannelMap::MONO, source, pinning(0.1), start);
+    streamed.handle.set(whole(LONG)).unwrap();
+    let mut out = Rendering::over(&mut streamed.node);
+    run(&mut out, &mut streamed, 240_000, true);
+    assert_eq!(streamed.handle.missing().lost, 0);
+    assert_eq!(streamed.feeder.targets(), [(Target::LoopStart, Pin::Kept)]);
+}
+
+/// A queued seek's target is kept from the moment it is published, however far off its frame.
+#[test]
+fn a_queued_jump_is_kept_before_it_is_near() {
+    let mut machine = Machine::new(playing(0, 0.0));
+    let at = Frame::new(48_000);
+    let seek = Command::Seek {
+        to: Beat::new(4.0),
+        at: At::Frame(at),
+    };
+    let queued = machine.command(seek, Frame::ZERO).unwrap().unwrap().clone();
+    let source = MemorySource::new(ramps(LONG, 1));
+    let mut streamed = streaming_with(ChannelMap::MONO, source, pinning(0.1), queued);
+    streamed.handle.set(whole(LONG)).unwrap();
+    let mut out = Rendering::over(&mut streamed.node);
+    run(&mut out, &mut streamed, 4_096, true);
+    assert_eq!(streamed.feeder.targets(), [(Target::Jump, Pin::Kept)]);
+    // Up to the frame with no more filling: the target's pages are in, though the way there is
+    // not.
+    run(&mut out, &mut streamed, 48_000, false);
+    let missed = streamed.handle.missing().lost;
+    let applied = machine.advance(at).unwrap().clone();
+    streamed.transport.publish(applied);
+    run(&mut out, &mut streamed, 52_800, false);
+    on_time(
+        &out.out[0],
+        48_064..52_800,
+        48_000_usize.wrapping_sub(96_000),
+    );
+    assert_eq!(streamed.handle.missing().lost, missed);
+    assert_eq!(streamed.feeder.targets(), [(Target::Jump, Pin::Kept)]);
+}
+
+/// A target's pages go when it does, and a clip that sounds at none and is far from the playhead
+/// holds no buffers.
+#[test]
+fn a_moved_loop_releases_its_pages() {
+    let source = MemorySource::new(ramps(LONG, 1));
+    let start = looped(stopped(0.0), 4.0, 6.0);
+    let mut streamed = streaming_with(ChannelMap::MONO, source, pinning(0.1), start);
+    // The clip starts on beat 8, past where the lookahead reads and where the loop is.
+    let value = tutti_nodes_clip::ClipValue::streamed(
+        tutti_dsp_sample::SampleLayout::new(tutti_units::Samples::new(LONG)).unwrap(),
+        Beat::new(8.0),
+    );
+    streamed.handle.set(value).unwrap();
+    let mut out = Rendering::over(&mut streamed.node);
+    let play = |out: &mut Rendering, streamed: &mut Streaming| {
+        for _ in 0..64 {
+            load(&mut streamed.feeder);
+            out.block(64);
+        }
+    };
+    play(&mut out, &mut streamed);
+    assert_eq!(
+        streamed.feeder.targets(),
+        [(Target::LoopStart, Pin::Silent)]
+    );
+    assert_eq!(streamed.feeder.buffers(), 0);
+    streamed.transport.publish(looped(stopped(0.0), 9.0, 10.0));
+    play(&mut out, &mut streamed);
+    assert_eq!(streamed.feeder.targets(), [(Target::LoopStart, Pin::Kept)]);
+    // 4 992 frames from frame 24 000 of the source: pages 23 to 28.
+    assert_eq!(streamed.feeder.buffers(), 6);
+    streamed.transport.publish(stopped(0.0));
+    play(&mut out, &mut streamed);
+    assert_eq!(streamed.feeder.targets(), []);
+    assert_eq!(streamed.feeder.buffers(), 0);
+}
+
+/// A target whose margin reads more places than there are slots for is refused by name, and the
+/// read-ahead keeps its slots.
+#[test]
+fn a_target_that_does_not_fit_is_refused_and_the_rest_plays() {
+    let source = MemorySource::new(ramps(LONG, 1));
+    let start = looped(playing(0, 1.0), 0.0, 4.0);
+    let mut streamed = streaming_with(ChannelMap::MONO, source, pinning(0.1), start);
+    // Sixty places of the source in the loop start's margin, far apart.
+    let segments: Vec<_> = (0..60)
+        .map(|n| scattered(n, 0.0015, |n| 0.05 + n as f64 * 0.05))
+        .chain([scattered(60, 0.0015, |_| 0.5)])
+        .collect();
+    let map = tutti_timeline::TimeMap::new(segments).unwrap();
+    streamed.handle.set(whole(LONG).with_map(map)).unwrap();
+    let mut out = Rendering::over(&mut streamed.node);
+    run(&mut out, &mut streamed, 4_096, true);
+    let targets = streamed.feeder.targets();
+    assert!(
+        matches!(targets, [(Target::LoopStart, Pin::Refused(_))]),
+        "{targets:?}"
+    );
+    assert_eq!(streamed.handle.missing().lost, 0);
+}
+
+/// Segment `n` of a map whose segments last `lasts` seconds, each from its own place of the source.
+fn scattered(
+    n: usize,
+    lasts: f64,
+    source: impl Fn(usize) -> f64,
+) -> tutti_timeline::Segment<Seconds> {
+    tutti_timeline::Segment {
+        start: Seconds::new(n as f64 * lasts),
+        source: Seconds::new(source(n)),
+        slope: tutti_timeline::SecondsPerSecond::new(1.0).unwrap(),
+    }
+}
+
+/// A margin is finite and zero or longer.
+#[test]
+fn a_margin_is_checked() {
+    for margin in [f64::NAN, f64::INFINITY, -1.0] {
+        let transport = Publisher::new(playing(0, 0.0));
+        let refused = StreamedClip::<f32>::new(
+            &RenderConfig::default(),
+            ChannelMap::MONO,
+            &transport,
+            MemorySource::new(ramps(4_000, 1)),
+            pinning(margin),
+        )
+        .err();
+        assert!(
+            matches!(refused, Some(ClipError::Margin { .. })),
+            "{margin}: {refused:?}"
+        );
+    }
+}

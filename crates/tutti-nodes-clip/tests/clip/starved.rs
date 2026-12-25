@@ -24,7 +24,7 @@ use tutti_units::{Beat, Frame, Samples, Seconds};
 const STEP: f32 = 3.1 / 64.0 + 0.001;
 
 /// A whole layout of `frames` frames from beat 0.
-fn whole(frames: usize) -> ClipValue<f32, tutti_nodes_clip::Streamed> {
+pub(crate) fn whole(frames: usize) -> ClipValue<f32, tutti_nodes_clip::Streamed> {
     let layout = SampleLayout::new(Samples::new(frames)).unwrap();
     ClipValue::streamed(layout, Beat::new(0.0))
 }
@@ -38,7 +38,7 @@ fn clip_of_ramp(at: Transport) -> Streaming {
 }
 
 /// Renders blocks of 64 frames up to `until`, the feeder run before each where `fed`.
-fn run<S: ClipSource<f32>>(
+pub(crate) fn run<S: ClipSource<f32>>(
     out: &mut Rendering,
     streamed: &mut Streaming<S>,
     until: usize,
@@ -66,7 +66,7 @@ fn no_step(out: &[f32]) {
 
 /// Checks that each of `frames` is the ramp's frame `n - back`.
 #[track_caller]
-fn on_time(out: &[f32], frames: std::ops::Range<usize>, back: usize) {
+pub(crate) fn on_time(out: &[f32], frames: std::ops::Range<usize>, back: usize) {
     for n in frames {
         assert_eq!(out[n], ramp(n.wrapping_sub(back), 0) as f32, "frame {n}");
     }
@@ -176,40 +176,46 @@ fn stopped_it_wakes_for_a_seek_and_for_its_pages() {
     assert_eq!(streamed.handle.missing().lost, 0);
 }
 
-/// Two values set before the node has rendered: the second wants a slot that still holds an
-/// unanswered swap, so the feeder waits for a block and is then ready.
+/// Values set before the node has rendered, each reading somewhere else: the slots and buffers
+/// run out with their swaps unanswered, so the feeder waits for a block and is then ready.
 #[test]
-fn two_sets_before_the_first_block_wait_for_it() {
+fn sets_before_the_first_block_wait_for_it() {
     let source = MemorySource::new(ramps(LONG, 1));
     let capacity = StreamCapacity {
         lookahead: Seconds::new(0.0),
+        margin: Seconds::new(0.0),
         ..capacity(1_024)
     };
     let mut streamed = streaming_with(ChannelMap::MONO, source, capacity, playing(0, 0.0));
-    streamed.handle.set(whole(LONG)).unwrap();
-    load(&mut streamed.feeder);
-    let region = Samples::new(5_000)..Samples::new(LONG);
-    let layout = SampleLayout::new(Samples::new(LONG))
-        .unwrap()
-        .with_region(region)
-        .unwrap();
-    let second = streamed
-        .handle
-        .set(ClipValue::streamed(layout, Beat::new(0.0)))
-        .unwrap();
-    let mut answer = streamed.feeder.fill().unwrap();
-    while matches!(answer, Filled::Read { .. }) {
-        answer = streamed.feeder.fill().unwrap();
+    let ready_or_waiting = |streamed: &mut Streaming| {
+        let mut answer = streamed.feeder.fill().unwrap();
+        for _ in 0..64 {
+            if matches!(answer, Filled::Read { .. }) {
+                answer = streamed.feeder.fill().unwrap();
+            }
+        }
+        answer
+    };
+    let mut answer = None;
+    let mut sets = 0;
+    let mut last = None;
+    while !matches!(answer, Some(Filled::Waiting { .. })) {
+        assert!(sets < 16, "{answer:?} after {sets} values");
+        let region = Samples::new(sets * 5_000)..Samples::new(LONG);
+        let layout = SampleLayout::new(Samples::new(LONG))
+            .unwrap()
+            .with_region(region)
+            .unwrap();
+        let value = ClipValue::streamed(layout, Beat::new(0.0));
+        last = Some(streamed.handle.set(value).unwrap());
+        answer = Some(ready_or_waiting(&mut streamed));
+        sets += 1;
     }
-    assert!(matches!(answer, Filled::Waiting { .. }), "{answer:?}");
     let mut out = Rendering::over(&mut streamed.node);
     out.block(64);
-    let mut answer = streamed.feeder.fill().unwrap();
-    while matches!(answer, Filled::Read { .. }) {
-        answer = streamed.feeder.fill().unwrap();
-    }
+    let answer = ready_or_waiting(&mut streamed);
     assert!(
-        matches!(answer, Filled::Ready { sent, .. } if sent == second),
+        matches!(answer, Filled::Ready { sent, .. } if Some(sent) == last),
         "{answer:?}"
     );
 }

@@ -534,6 +534,7 @@ pub(crate) const LONG: usize = 200_000;
 pub(crate) fn short_sighted() -> StreamCapacity {
     StreamCapacity {
         lookahead: Seconds::new(0.05),
+        margin: Seconds::new(0.0),
         ..capacity(1_024)
     }
 }
@@ -742,7 +743,7 @@ fn a_fill_says_what_it_planned_for_and_how_long_it_lasts() {
     // Seeks before the node has answered: each page it replaces stays the node's until then, so
     // the buffers run out.
     let mut answer = ready;
-    for beat in [4.0, 6.0, 7.0, 2.0] {
+    for beat in [4.0, 6.0, 7.0, 2.0, 5.0, 3.0, 1.0, 4.0, 6.0, 7.0, 2.0, 5.0] {
         streamed.transport.publish(playing(0, beat));
         for _ in 0..64 {
             answer = streamed.feeder.fill().unwrap();

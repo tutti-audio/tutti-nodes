@@ -31,6 +31,31 @@ use tutti_units::{Frame, Losses, SampleRate, Samples, Seconds};
 /// runs on past a jump, and one more such piece.
 const BEYOND: u64 = 3 * AHEAD as u64;
 
+/// The places a transport can jump to: the start of its loop, and a queued start or seek.
+const TARGETS: usize = 2;
+
+/// A place playback can jump to, whose pages a [`ClipFeeder`] keeps loaded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Target {
+    /// The start of the transport's loop.
+    LoopStart,
+    /// The beat of a queued start or seek.
+    Jump,
+}
+
+/// Whether a [`Target`]'s pages are kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pin {
+    /// Every page its margin reads is wanted and has a slot.
+    Kept,
+    /// Its margin reads more pages than there are slots left for targets, as under a time map
+    /// with jumps within the margin, so none of them is kept for it.
+    Refused(Refused),
+    /// The clip does not sound within the margin from there.
+    Silent,
+}
+
 /// The room a streamed clip is built with, fixed for as long as it lives.
 ///
 /// The default holds pages of 8192 frames, reads one second ahead and plays up to twice the
@@ -44,6 +69,9 @@ pub struct StreamCapacity {
     /// How far ahead of the playhead the source is read: finite, and zero or longer. One longer
     /// than the source needs keeps no more than the source's pages.
     pub lookahead: Seconds,
+    /// How much is kept loaded from each [`Target`] on, so that playback can jump there without
+    /// waiting and the feeder has that long to read what follows: finite, and zero or longer.
+    pub margin: Seconds,
     /// The fastest the clip is read, in source frames an output frame: a value that reads faster
     /// is refused.
     pub max_speed: ReadRate,
@@ -54,6 +82,7 @@ impl Default for StreamCapacity {
         Self {
             page: NonZeroUsize::new(8192).unwrap_or(NonZeroUsize::MIN),
             lookahead: Seconds::new(1.0),
+            margin: Seconds::new(0.5),
             max_speed: ReadRate::clamped(2.0),
         }
     }
@@ -65,6 +94,23 @@ impl StreamCapacity {
     fn window(&self, rate: f64) -> u64 {
         let ahead = self.lookahead.get() * rate;
         (ahead.min(f64::from(u32::MAX)).ceil() as u64).saturating_add(BEYOND)
+    }
+
+    /// The output frames kept loaded from a target on: the margin, and the frames a node
+    /// composes past the jump there and runs on past its block.
+    fn kept(&self, rate: f64) -> u64 {
+        let margin = self.margin.get() * rate;
+        (margin.min(f64::from(u32::MAX)).ceil() as u64).saturating_add(BEYOND)
+    }
+
+    /// The slots kept for the targets: each has the pages its margin reads at the fastest speed,
+    /// and one at each end for where it starts and what an interpolation reaches.
+    fn pinned(&self, rate: f64) -> usize {
+        let frames = (self.kept(rate) as f64 * self.max_speed.get()).ceil() as usize;
+        frames
+            .div_ceil(self.page.get())
+            .saturating_add(2)
+            .saturating_mul(TARGETS)
     }
 
     /// The slots of the pages about to sound, at `rate` output frames a second.
@@ -198,9 +244,14 @@ impl<F: Float> StreamedClip<F> {
         if !(lookahead.get().is_finite() && lookahead.get() >= 0.0) {
             return Err(ClipError::Lookahead { lookahead });
         }
+        let margin = capacity.margin;
+        if !(margin.get().is_finite() && margin.get() >= 0.0) {
+            return Err(ClipError::Margin { margin });
+        }
         let frames = source.frames();
         let slots = capacity.slots(session.get());
-        let (feeder, pages) = Feeder::new(source, capacity.page, slots, 0)?;
+        let pinned = capacity.pinned(session.get());
+        let (feeder, pages) = Feeder::new(source, capacity.page, slots, pinned)?;
         let (shared, handle) = ClipHandle::pair(config, channels, transport);
         // Each processor reopens the writer.
         let (_, at) = gauge(0);
@@ -215,6 +266,9 @@ impl<F: Float> StreamedClip<F> {
             rate: session,
             spans: Vec::new(),
             window_of_spans: (None, 0),
+            kept: capacity.kept(session.get()),
+            targets: Vec::new(),
+            pins: Vec::new(),
             planned: None,
             covered: None,
             notify: notify.clone(),
@@ -298,6 +352,11 @@ pub enum Filled {
 /// is, so it needs no word of a seek or a `set`. It keeps its plan while the transport, the value
 /// and the frames it covers are what they were, so the calls between two blocks plan once.
 ///
+/// A wrap of the transport's loop cannot wait for a page, so the margin from the loop's start is
+/// kept loaded while the loop is armed, and so is the margin from the beat of a queued start or
+/// seek: the [`Target`]s, which [`targets`](Self::targets) reports. They have slots of their
+/// own, taken from nothing the read-ahead uses.
+///
 /// An offline render fills until [`Filled::Ready`] before each block, and has succeeded only if no
 /// feeder faulted and [`StreamedClipHandle::missing`] did not rise.
 pub struct ClipFeeder<F: Float, T: ClipSource<F>> {
@@ -314,6 +373,12 @@ pub struct ClipFeeder<F: Float, T: ClipSource<F>> {
     /// The frame that plan starts at, where its spans depend on it, and how far it got from
     /// there.
     window_of_spans: (Option<u64>, u64),
+    /// The output frames kept from a target on.
+    kept: u64,
+    /// The source frames each target of the transport reads.
+    targets: Vec<(Target, Vec<Range<Samples>>)>,
+    /// What the last [`fill`](Self::fill) found of each.
+    pins: Vec<(Target, Pin)>,
     /// The transport and the value planned from last.
     planned: Option<(Arc<Transport>, Generation)>,
     /// The output frame up to which everything wanted has been sent, under `planned`.
@@ -329,6 +394,31 @@ impl<F: Float, T: ClipSource<F>> fmt::Debug for ClipFeeder<F, T> {
 }
 
 impl<F: Float, T: ClipSource<F>> ClipFeeder<F, T> {
+    /// Lists the targets of `transport` and the source frames `clip` reads from each.
+    fn aim(&mut self, transport: &Transport, clip: Option<&Prepared<F, Streamed>>) {
+        self.targets.clear();
+        let Some(clip) = clip.filter(|_| transport.rate() == self.rate) else {
+            return;
+        };
+        let loop_start = transport
+            .loop_region()
+            .map(|region| (Target::LoopStart, region.start()));
+        let jump = transport
+            .pending_jump()
+            .map(|jump| (Target::Jump, jump.beat));
+        for (target, beat) in [loop_start, jump].into_iter().flatten() {
+            // What plays from there, as a transport that had just come to it. The beats of a
+            // loop and of a queued jump are finite.
+            let since = Frame::ZERO;
+            let playing = Playback::Playing { since, from: beat };
+            let mut spans = Vec::new();
+            if let Ok(there) = transport.clone().with_playback(playing) {
+                wanted(&there, clip, 0..self.kept, &mut spans);
+            }
+            self.targets.push((target, spans));
+        }
+    }
+
     /// Fills `self.spans` with what the node reads from the output frame `from` on, and returns
     /// the frame the plan got to.
     fn plan(
@@ -396,6 +486,7 @@ impl<F: Float, T: ClipSource<F>> ClipFeeder<F, T> {
         });
         if !same {
             self.covered = None;
+            self.aim(&transport, value.clip.as_ref());
         }
         // While the transport rolls the node says where it is.
         let node = self.at.get().saturating_sub(1);
@@ -415,8 +506,23 @@ impl<F: Float, T: ClipSource<F>> ClipFeeder<F, T> {
         let to = from.saturating_add(self.window_of_spans.1);
         self.planned = Some((transport, value.generation));
         let mut spans = Wanted::new(&self.spans);
-        let sent = self.feeder.fill(&mut spans, &mut [])?;
+        let mut targets: Vec<_> = self
+            .targets
+            .iter()
+            .map(|(_, spans)| Wanted::new(spans))
+            .collect();
+        let sent = self.feeder.fill(&mut spans, &mut targets)?;
         let refused = spans.refused;
+        self.pins.clear();
+        self.pins
+            .extend(self.targets.iter().zip(&targets).map(|((target, _), got)| {
+                let pin = match got.refused {
+                    _ if got.spans.is_empty() => Pin::Silent,
+                    Some(refused) => Pin::Refused(refused),
+                    None => Pin::Kept,
+                };
+                (*target, pin)
+            }));
         if sent == Sent::Ready && refused.is_none() {
             // The last of the window is what a node is past its block by.
             self.covered = Some(to.saturating_sub(BEYOND));
@@ -457,6 +563,16 @@ impl<F: Float, T: ClipSource<F>> ClipFeeder<F, T> {
     /// [`SourcePanicked`] after a panic, which stands for good.
     pub fn retry(&mut self) -> Result<(), SourcePanicked> {
         self.feeder.retry()
+    }
+
+    /// Each target of the transport planned for, and whether its pages are kept, as of the last
+    /// [`fill`](Self::fill).
+    ///
+    /// A target's pages are loaded from the fill that first sees it, ahead of nothing: they are
+    /// there when [`Filled::Ready`] has been answered and a block has rendered.
+    #[must_use]
+    pub fn targets(&self) -> &[(Target, Pin)] {
+        &self.pins
     }
 
     /// The page buffers alive now, as [`Feeder::buffers`] counts them: none for a clip further

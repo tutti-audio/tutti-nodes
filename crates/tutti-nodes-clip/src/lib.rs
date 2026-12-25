@@ -28,7 +28,7 @@ pub use handle::{ClipHandle, StreamedClipHandle};
 pub use level::ClipFade;
 pub use node::Clip;
 pub use player::{Player, PlayerHandle, PlayerValue};
-pub use streamed::{ClipFeeder, Filled, StreamCapacity, StreamedClip};
+pub use streamed::{ClipFeeder, Filled, Pin, StreamCapacity, StreamedClip, Target};
 pub use tutti_nodes_stream::{Fault, FeedError, SourcePanicked};
 pub use value::{ClipAudio, ClipInterpolation, ClipMap, ClipValue, Streamed};
 
