@@ -47,7 +47,8 @@ pub struct GraphicControls {
 /// Each band is a cookbook bell of the quality factor [`GraphicBands::q`] at its nominal centre;
 /// a bank whose gains are all 0 dB is the identity, and a band whose centre is not below Nyquist
 /// is the identity. At its centre a band whose neighbours are at 0 dB has nearly its gain: the
-/// neighbours' skirts add to it.
+/// neighbours' skirts add to it. The bands' gains multiply, so bands at or near `MAX_GAIN`
+/// together can pass `f32`'s range, and an `f32` equalizer's output is then not finite.
 ///
 /// # Controls
 ///
