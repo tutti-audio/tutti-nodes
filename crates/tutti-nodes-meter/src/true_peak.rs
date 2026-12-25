@@ -1,6 +1,6 @@
 //! The true-peak meter of ITU-R BS.1770.
 
-use crate::reading::{Parked, Reading, Readout, Reset, Writer, cell, cells};
+use crate::reading::{Cells, Parked, Reading, Readout, Reset, Writer, cell, cells};
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelIndex, ChannelMap, Float};
 use tutti_dsp_dynamics::TruePeakMeter as Dsp;
@@ -106,7 +106,10 @@ impl<F: Float> TruePeakMeter<F> {
             reset: Reset::new(),
         };
         let (peak_writer, peak) = cell();
-        let (channel_writers, channels) = cells(map.channels().count());
+        let Cells {
+            writers: channel_writers,
+            readouts: channels,
+        } = cells(map.channels().count());
         let readings = TruePeakReadings { peak, channels };
         let node = Self {
             map,

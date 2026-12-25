@@ -175,13 +175,16 @@ impl<F: Float + FftFloat> Node<F> for MatrixConvolver<F> {
     }
 }
 
+/// What preparing a node gives: its declaration and its processor.
+type Prepared<F> = (Declaration, Box<dyn Processor<F>>);
+
 /// The declaration and the processor of a node over `slot`.
 fn prepare<R: Response>(
     slot: &mut ResponseSlot<R>,
     cx: &mut PrepareContext<'_>,
     input: ChannelMap,
     output: ChannelMap,
-) -> Result<(Declaration, Box<dyn Processor<R::Float>>), PrepareError> {
+) -> Result<Prepared<R::Float>, PrepareError> {
     let runner = slot.prepare(cx)?;
     let mut ports = Ports::new();
     let signal = ports.audio_input(input);

@@ -57,11 +57,30 @@ const ALL: [Which; 12] = [
     Which::SyncedMidiDelay,
 ];
 
+/// A node, and what writes its setting, if it has one that changes what it gives.
+struct Made<F: Float> {
+    instance: Instance<F>,
+    write: Option<Box<dyn FnOnce()>>,
+}
+
+impl<F: Float> Made<F> {
+    fn written(instance: Instance<F>, write: impl FnOnce() + 'static) -> Self {
+        Self {
+            instance,
+            write: Some(Box::new(write)),
+        }
+    }
+
+    fn fixed(instance: Instance<F>) -> Self {
+        Self {
+            instance,
+            write: None,
+        }
+    }
+}
+
 /// The node of `which` with `events`, and a write to its setting that changes what it gives.
-fn node<F: Float>(
-    which: Which,
-    events: Vec<Timed<Ump>>,
-) -> (Instance<F>, Option<Box<dyn FnOnce()>>) {
+fn node<F: Float>(which: Which, events: Vec<Timed<Ump>>) -> Made<F> {
     fn with<F: Float>(
         node: impl tutti_graph_node::Node<F> + 'static,
         events: Vec<Timed<Ump>>,
@@ -72,7 +91,7 @@ fn node<F: Float>(
         Which::Transpose => {
             let (node, controls) = Transpose::new(Semitones::new(3.0));
             let write = move || controls.semitones.store(Semitones::new(-3.0));
-            (with(node, events), Some(Box::new(write)))
+            Made::written(with(node, events), write)
         }
         Which::ChannelMap => {
             let (node, controls) = ChannelMap::new(Routes::identity());
@@ -81,7 +100,7 @@ fn node<F: Float>(
                     .routes
                     .publish(Routes::identity().with(channel(0), channel(5)));
             };
-            (with(node, events), Some(Box::new(write)))
+            Made::written(with(node, events), write)
         }
         Which::MidiFilter => {
             let (node, controls) = MidiFilter::new(Pass::default());
@@ -91,46 +110,46 @@ fn node<F: Float>(
                     ..Pass::default()
                 });
             };
-            (with(node, events), Some(Box::new(write)))
+            Made::written(with(node, events), write)
         }
         Which::VelocityCurve => {
             let (node, controls) = VelocityCurve::new(VelocityLaw::default());
             let write = move || controls.law.publish(VelocityLaw::Scale(Gain::new(0.5)));
-            (with(node, events), Some(Box::new(write)))
+            Made::written(with(node, events), write)
         }
-        Which::ToMidi1 => (with(ToMidi1::new(Translation::Default).0, events), None),
-        Which::ToMidi2 => (with(ToMidi2::new(Seconds::new(0.004)).0, events), None),
+        Which::ToMidi1 => Made::fixed(with(ToMidi1::new(Translation::Default).0, events)),
+        Which::ToMidi2 => Made::fixed(with(ToMidi2::new(Seconds::new(0.004)).0, events)),
         Which::Arpeggiator => {
             let (node, controls) = Arpeggiator::free(Hz::new(200.0), 7);
             let write = move || controls.gate.store(Normalized::clamped(0.25));
-            (with(node, events), Some(Box::new(write)))
+            Made::written(with(node, events), write)
         }
         Which::NoteRepeat => {
             let (node, controls) = NoteRepeat::free(Hz::new(200.0));
             let write = move || controls.gate.store(Normalized::clamped(0.25));
-            (with(node, events), Some(Box::new(write)))
+            Made::written(with(node, events), write)
         }
         Which::MidiDelay => {
             let (node, controls) = MidiDelay::free(Seconds::new(0.002));
             let write = move || controls.repeats.store(1);
-            (with(node, events), Some(Box::new(write)))
+            Made::written(with(node, events), write)
         }
         // A two-hundredth of a beat is 120 frames, and the loop of half a beat 12 000.
         Which::SyncedArpeggiator => {
             let (node, controls) = Arpeggiator::synced(&session(), BeatDuration::new(0.005), 7);
             let write = move || controls.gate.store(Normalized::clamped(0.25));
-            (with(node, events), Some(Box::new(write)))
+            Made::written(with(node, events), write)
         }
         Which::SyncedNoteRepeat => {
             let (node, controls) = NoteRepeat::synced(&session(), BeatDuration::new(0.005));
             let write = move || controls.gate.store(Normalized::clamped(0.25));
-            (with(node, events), Some(Box::new(write)))
+            Made::written(with(node, events), write)
         }
         Which::SyncedMidiDelay => {
             let (node, controls) = MidiDelay::synced(&session(), BeatDuration::new(0.004));
             assert!(matches!(controls.interval, IntervalControl::Division(_)));
             let write = move || controls.repeats.store(1);
-            (with(node, events), Some(Box::new(write)))
+            Made::written(with(node, events), write)
         }
     }
 }
@@ -189,7 +208,7 @@ fn phrase(which: Which) -> Vec<Timed<Ump>> {
 }
 
 fn played<F: Float>(which: Which) -> Instance<F> {
-    node(which, phrase(which)).0
+    node(which, phrase(which)).instance
 }
 
 fn every_width<F: Float>() {
@@ -233,7 +252,7 @@ fn every_event_node_sleeps_between_its_events_and_gives_the_same() {
     let script = vec![Step::new(64, Source::Silence, Source::Silence); 60];
     for which in ALL {
         let events: Vec<Timed<Ump>> = [message(which, 0), message(which, 3)].concat();
-        let make = || node::<f64>(which, events.clone()).0;
+        let make = || node::<f64>(which, events.clone()).instance;
         let summary = idle_is_honest(make, EVENTS_ONLY, RenderConfig::default(), &script);
         assert!(summary.skipped >= 20, "{which:?}: {summary:?}");
     }
@@ -250,7 +269,7 @@ fn an_event_wakes_every_sleeping_event_node_at_its_frame() {
             _ => on(61, 90),
         };
         event_while_skipped_is_heard(
-            || node::<f64>(which, before.clone()).0,
+            || node::<f64>(which, before.clone()).instance,
             0,
             event,
             EVENTS_ONLY,
@@ -270,12 +289,12 @@ fn a_setting_written_while_a_node_sleeps_is_heard() {
             timed(100, off(60)),
             timed(script.resume_frame(), on(62, 100)),
         ];
-        if node::<f64>(which, Vec::new()).1.is_none() {
+        if node::<f64>(which, Vec::new()).write.is_none() {
             continue;
         }
         write_while_skipped_is_heard(
             || {
-                let (instance, write) = node::<f64>(which, events.clone());
+                let Made { instance, write } = node::<f64>(which, events.clone());
                 (instance, write.expect("a setting"))
             },
             EVENTS_ONLY,

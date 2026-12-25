@@ -1,6 +1,6 @@
 //! The loudness meter of ITU-R BS.1770.
 
-use crate::reading::{Parked, Reading, Readout, Reset, Writer, cell, cells};
+use crate::reading::{Cells, Parked, Reading, Readout, Reset, Writer, cell, cells};
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelIndex, ChannelMap, Float};
 use tutti_dsp_dynamics::{
@@ -130,7 +130,10 @@ impl<F: Float> LoudnessMeter<F> {
         let (short_term_writer, short_term) = cell();
         let (integrated_writer, integrated) = cell();
         let (range_writer, range) = cell();
-        let (peak_writers, true_peaks) = cells(map.channels().count());
+        let Cells {
+            writers: peak_writers,
+            readouts: true_peaks,
+        } = cells(map.channels().count());
         let readings = LoudnessReadings {
             momentary,
             short_term,

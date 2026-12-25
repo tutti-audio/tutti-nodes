@@ -29,20 +29,42 @@ fn frames_of(tail: Tail) -> usize {
     }
 }
 
-/// Drives the node and the dsp's instrument with `excite` and then silence. `tick` steps the
-/// instrument a frame and `ceiling` is what the node counted before it asked the stored sound: the
-/// instrument's longest ring over every input. The node reports idle within `1 / share` of it, is
-/// the instrument bit for bit until then, and the instrument stays under the floor from then on.
-pub(crate) fn assert_idle_from_storage<S>(
+/// The dsp's instrument that a node is read against.
+pub(crate) struct Reference<S, T, C> {
+    instrument: S,
+    /// Steps the instrument a frame.
+    tick: T,
+    /// What the node counted before it asked the stored sound: the instrument's longest ring
+    /// over every input.
+    ceiling: C,
+}
+
+impl<S, T: Fn(&mut S, f64) -> f64, C: Fn(&S) -> Tail> Reference<S, T, C> {
+    pub(crate) fn new(instrument: S, tick: T, ceiling: C) -> Self {
+        Self {
+            instrument,
+            tick,
+            ceiling,
+        }
+    }
+}
+
+/// Drives the node and its `reference` with `excite` and then silence. The node reports idle
+/// within `1 / share` of the reference's ceiling, is the instrument bit for bit until then, and
+/// the instrument stays under the floor from then on.
+pub(crate) fn assert_idle_from_storage<S, T: Fn(&mut S, f64) -> f64, C: Fn(&S) -> Tail>(
     what: &str,
     instance: Instance<f64>,
     controls: usize,
     excite: Vec<Step>,
-    mut string: S,
-    tick: impl Fn(&mut S, f64) -> f64,
-    ceiling: impl Fn(&S) -> Tail,
+    reference: Reference<S, T, C>,
     share: f64,
 ) {
+    let Reference {
+        instrument: mut string,
+        tick,
+        ceiling,
+    } = reference;
     // One silent block, so that the instrument is no longer driven when its ceiling is asked.
     let mut excite = excite;
     excite.extend(blocks(64, Source::Silence));
@@ -121,9 +143,7 @@ fn a_plucked_string_reports_idle_from_what_it_stores() {
         Instance::new(node),
         3,
         burst(256, Source::Noise(0.5)),
-        string,
-        |s, x| s.tick(x),
-        |s| s.tail(Idle::FLOOR),
+        Reference::new(string, |s, x| s.tick(x), |s| s.tail(Idle::FLOOR)),
         1.5,
     );
 }
@@ -142,9 +162,7 @@ fn a_waveguide_string_reports_idle_from_what_it_stores() {
         Instance::new(node),
         4,
         burst(256, Source::Noise(0.5)),
-        string,
-        |s, x| s.tick(x),
-        |s| s.tail(Idle::FLOOR),
+        Reference::new(string, |s, x| s.tick(x), |s| s.tail(Idle::FLOOR)),
         1.5,
     );
 }
@@ -162,9 +180,11 @@ fn a_bowed_string_reports_idle_from_what_it_stores() {
         Instance::new(node),
         6,
         burst(9_600, Source::Constant(0.2)),
-        string,
-        |s, x| s.tick(x, Normalized::clamped(0.5)),
-        |s| s.tail(Idle::FLOOR),
+        Reference::new(
+            string,
+            |s, x| s.tick(x, Normalized::clamped(0.5)),
+            |s| s.tail(Idle::FLOOR),
+        ),
         3.0,
     );
 }
@@ -182,9 +202,7 @@ fn a_clarinet_reports_idle_from_what_it_stores() {
         Instance::new(node),
         3,
         burst(9_600, Source::Constant(0.6)),
-        clarinet,
-        |s, x| s.tick(x),
-        |s| s.tail(Idle::FLOOR),
+        Reference::new(clarinet, |s, x| s.tick(x), |s| s.tail(Idle::FLOOR)),
         100.0,
     );
 }
@@ -199,9 +217,7 @@ fn a_flute_reports_idle_from_what_it_stores() {
         Instance::new(node),
         4,
         burst(9_600, Source::Constant(0.7)),
-        flute,
-        |s, x| s.tick(x),
-        |s| s.tail(Idle::FLOOR),
+        Reference::new(flute, |s, x| s.tick(x), |s| s.tail(Idle::FLOOR)),
         1.15,
     );
 }
@@ -223,9 +239,7 @@ fn a_brass_instrument_reports_idle_from_what_it_stores() {
         Instance::new(node),
         4,
         burst(9_600, Source::Constant(0.55)),
-        brass,
-        |s, x| s.tick(x),
-        |s| s.tail(Idle::FLOOR),
+        Reference::new(brass, |s, x| s.tick(x), |s| s.tail(Idle::FLOOR)),
         2.0,
     );
 }
@@ -240,9 +254,7 @@ fn a_double_reed_reports_idle_from_what_it_stores() {
         Instance::new(node),
         5,
         burst(9_600, Source::Constant(0.6)),
-        reed,
-        |s, x| s.tick(x),
-        |s| s.tail(Idle::FLOOR),
+        Reference::new(reed, |s, x| s.tick(x), |s| s.tail(Idle::FLOOR)),
         2.0,
     );
 }

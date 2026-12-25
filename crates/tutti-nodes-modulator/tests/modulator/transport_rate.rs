@@ -39,8 +39,10 @@ fn pan(transport: &Publisher<Transport>) -> Made {
     (Box::new(node), controls.other_rate)
 }
 
-const NODES: [(&str, fn(&Publisher<Transport>) -> Made); 2] =
-    [("tremolo", tremolo), ("auto pan", pan)];
+/// Makes a node that reads `transport`.
+type Make = fn(&Publisher<Transport>) -> Made;
+
+const NODES: [(&str, Make); 2] = [("tremolo", tremolo), ("auto pan", pan)];
 
 #[test]
 fn a_transport_of_another_rate_than_the_graphs_is_refused() {

@@ -51,7 +51,10 @@ fn clock_out(transport: &Publisher<Transport>) -> Made {
     (Box::new(node), readings.other_rate)
 }
 
-const NODES: [(&str, fn(&Publisher<Transport>) -> Made); 5] = [
+/// Makes a node that reads `transport`.
+type Make = fn(&Publisher<Transport>) -> Made;
+
+const NODES: [(&str, Make); 5] = [
     ("arpeggiator", arpeggiator),
     ("note repeat", note_repeat),
     ("midi delay", midi_delay),

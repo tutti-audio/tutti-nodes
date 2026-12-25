@@ -10,11 +10,18 @@ use tutti_graph_node::{
 use tutti_ump::Ump;
 use tutti_units::Samples;
 
+/// A hook that runs once, before the call that starts at its frame of the script.
+pub(crate) struct TweakAt {
+    frame: u64,
+    /// `None` once it has run.
+    tweak: Option<Box<dyn FnOnce()>>,
+}
+
 /// A node under test, with the hook that moves its controls between blocks.
 pub struct Instance<F: Float> {
     pub(crate) node: Box<dyn Node<F>>,
     pub(crate) tweak: Box<dyn FnMut(usize)>,
-    pub(crate) tweaks_at: Vec<(u64, Option<Box<dyn FnOnce()>>)>,
+    pub(crate) tweaks_at: Vec<TweakAt>,
     /// The events of each event input, by the position of the port, each list sorted by the frame
     /// of the script its offset counts.
     pub(crate) events: Vec<Vec<Timed<Ump>>>,
@@ -148,7 +155,10 @@ impl<F: Float> Instance<F> {
     /// way gives the same bits, and a check of the cut calls it.
     #[must_use]
     pub fn with_tweak_at(mut self, frame: u64, tweak: impl FnOnce() + 'static) -> Self {
-        self.tweaks_at.push((frame, Some(Box::new(tweak))));
+        self.tweaks_at.push(TweakAt {
+            frame,
+            tweak: Some(Box::new(tweak)),
+        });
         self
     }
 
@@ -156,16 +166,16 @@ impl<F: Float> Instance<F> {
     pub(crate) fn next_tweak_frame(&self, start: u64, end: u64) -> Option<u64> {
         self.tweaks_at
             .iter()
-            .filter(|(at, tweak)| tweak.is_some() && *at > start && *at < end)
-            .map(|&(at, _)| at)
+            .filter(|due| due.tweak.is_some() && due.frame > start && due.frame < end)
+            .map(|due| due.frame)
             .min()
     }
 
     /// Runs the tweaks due at or before `frame`, in the order they were added.
     pub(crate) fn run_tweaks_due(&mut self, frame: u64) {
-        for (at, tweak) in &mut self.tweaks_at {
-            if *at <= frame
-                && let Some(tweak) = tweak.take()
+        for due in &mut self.tweaks_at {
+            if due.frame <= frame
+                && let Some(tweak) = due.tweak.take()
             {
                 tweak();
             }

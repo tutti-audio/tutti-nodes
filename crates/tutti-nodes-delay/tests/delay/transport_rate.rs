@@ -75,7 +75,10 @@ fn feedback(transport: &Publisher<Transport>) -> Made {
     (Box::new(node), controls.other_rate)
 }
 
-const NODES: [(&str, fn(&Publisher<Transport>) -> Made); 4] = [
+/// Makes a node that reads `transport`.
+type Make = fn(&Publisher<Transport>) -> Made;
+
+const NODES: [(&str, Make); 4] = [
     ("swept", swept),
     ("vibrato", vibrato),
     ("phaser", phaser),

@@ -214,19 +214,47 @@ fn noise(seed: u64, frame: u64) -> f64 {
     (x % 2001) as f64 / 1000.0 - 1.0
 }
 
+/// What one of [`add_loops`]'s loops is made of.
+struct Shape {
+    delay: usize,
+    gain: f64,
+    signal: fn(u64) -> f64,
+}
+
 /// Four loops of different delays and gains, each fed its own noise, summed into one output and
 /// each also heard alone.
 fn add_loops(graph: &mut Graph<f64>) {
-    let shapes: [(usize, f64, fn(u64) -> f64); 4] = [
-        (64, 0.7, |t| noise(1, t)),
-        (100, -0.45, |t| noise(2, t)),
-        (BLOCK + 1, 0.9, |t| noise(3, t)),
-        (256, 0.33, |t| noise(4, t)),
+    let shapes = [
+        Shape {
+            delay: 64,
+            gain: 0.7,
+            signal: |t| noise(1, t),
+        },
+        Shape {
+            delay: 100,
+            gain: -0.45,
+            signal: |t| noise(2, t),
+        },
+        Shape {
+            delay: BLOCK + 1,
+            gain: 0.9,
+            signal: |t| noise(3, t),
+        },
+        Shape {
+            delay: 256,
+            gain: 0.33,
+            signal: |t| noise(4, t),
+        },
     ];
     let mix = graph
         .add_output(NodeKey::new(900), ChannelMap::MONO)
         .unwrap();
-    for (n, (delay, gain, signal)) in shapes.into_iter().enumerate() {
+    for (n, shape) in shapes.into_iter().enumerate() {
+        let Shape {
+            delay,
+            gain,
+            signal,
+        } = shape;
         let looped = add_loop(graph, 10 * (n as u64 + 1), delay, gain, signal);
         graph.connect(Wire::audio(looped.returned, mix)).unwrap();
         let alone = graph

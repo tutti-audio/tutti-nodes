@@ -225,10 +225,21 @@ impl<W: Send> core::fmt::Debug for Parked<W> {
     }
 }
 
+/// The two ends of the cells of a row of readings, in one order.
+pub(crate) struct Cells<Q: ReadingValue> {
+    /// What the processor writes.
+    pub(crate) writers: Box<[Writer<Q>]>,
+    /// What the app reads.
+    pub(crate) readouts: Box<[Readout<Q>]>,
+}
+
 /// One cell for each of `count` readings. Allocates; call it on the control side.
-pub(crate) fn cells<Q: ReadingValue>(count: usize) -> (Box<[Writer<Q>]>, Box<[Readout<Q>]>) {
+pub(crate) fn cells<Q: ReadingValue>(count: usize) -> Cells<Q> {
     let (writers, readouts): (Vec<_>, Vec<_>) = (0..count).map(|_| cell()).unzip();
-    (writers.into(), readouts.into())
+    Cells {
+        writers: writers.into(),
+        readouts: readouts.into(),
+    }
 }
 
 /// The request flag a [`Reset`] raises.

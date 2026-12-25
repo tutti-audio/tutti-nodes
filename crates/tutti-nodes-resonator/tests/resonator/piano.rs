@@ -1,7 +1,7 @@
 //! The piano note: the dsp's struck string, its ports, its pitch and its idle.
 
 use crate::support::{blocks, cents, driven, partial, ring};
-use crate::tail::{assert_idle_from_storage, rate};
+use crate::tail::{Reference, assert_idle_from_storage, rate};
 use tutti_dsp_waveguide as dsp;
 use tutti_dsp_waveguide::{Felt, HammerControls, StrikeSpeed};
 use tutti_nodes_contract::{Instance, Source, Step, assert_same_bits};
@@ -253,15 +253,17 @@ fn a_piano_note_reports_idle_from_what_its_strings_store() {
         Instance::new(node),
         CONTROLS,
         script,
-        (string, false),
-        |(string, high), x| {
-            if x > 0.0 && !*high {
-                string.strike(&HammerControls::DEFAULT, StrikeSpeed::new(x).unwrap());
-            }
-            *high = x > 0.0;
-            string.tick()
-        },
-        |(string, _)| string.tail(Idle::FLOOR),
+        Reference::new(
+            (string, false),
+            |(string, high), x| {
+                if x > 0.0 && !*high {
+                    string.strike(&HammerControls::DEFAULT, StrikeSpeed::new(x).unwrap());
+                }
+                *high = x > 0.0;
+                string.tick()
+            },
+            |(string, _)| string.tail(Idle::FLOOR),
+        ),
         1.5,
     );
 }

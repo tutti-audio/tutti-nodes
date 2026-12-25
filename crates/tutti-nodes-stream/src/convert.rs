@@ -108,6 +108,14 @@ enum Stop<S, K> {
     Sink(K),
 }
 
+/// What one read of the source gave.
+struct Pulled<S, K> {
+    /// The frames that arrived.
+    frames: usize,
+    /// Why they are fewer than the source states, if the source failed or ended.
+    stop: Option<Stop<S, K>>,
+}
+
 /// The blocks a conversion between two different rates uses, in frames.
 struct Blocks {
     input: usize,
@@ -332,7 +340,7 @@ where
         let mut budget = self.chunk.get();
         while budget > 0 && self.read < frames {
             let want = budget.min(block - self.filled).min(frames - self.read);
-            let (got, stop) = self.pull(want);
+            let Pulled { frames: got, stop } = self.pull(want);
             self.filled += got;
             self.read += got;
             budget -= got;
@@ -352,24 +360,32 @@ where
         Ok(())
     }
 
-    /// Reads `want` frames into the block, after those in it. Returns how many arrived, and why
-    /// there are fewer than the source states, if the source failed or ended.
-    fn pull(&mut self, want: usize) -> (usize, Option<Stop<S::Error, K::Error>>) {
+    /// Reads `want` frames into the block, after those in it.
+    fn pull(&mut self, want: usize) -> Pulled<S::Error, K::Error> {
         let width = self.channels.count();
         let room = &mut self.input[self.filled * width..(self.filled + want) * width];
         let room = InterleavedMut::new(room, self.channels)
             .expect("the block is whole frames of the source's width");
         let before = self.source.position();
         match self.source.read(room) {
-            Ok(got) if got.get() == 0 => (0, Some(Stop::EndedEarly)),
-            Ok(got) => (got.get().min(want), None),
+            Ok(got) if got.get() == 0 => Pulled {
+                frames: 0,
+                stop: Some(Stop::EndedEarly),
+            },
+            Ok(got) => Pulled {
+                frames: got.get().min(want),
+                stop: None,
+            },
             Err(error) => {
                 let got = self
                     .source
                     .position()
                     .checked_samples_since(before)
                     .map_or(0, Samples::get);
-                (got.min(want), Some(Stop::Source(error)))
+                Pulled {
+                    frames: got.min(want),
+                    stop: Some(Stop::Source(error)),
+                }
             }
         }
     }
