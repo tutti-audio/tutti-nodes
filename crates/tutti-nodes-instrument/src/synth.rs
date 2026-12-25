@@ -13,7 +13,7 @@ use tutti_voice_allocation::{
 };
 
 use crate::channel::VoiceChannel;
-use crate::channel_ramps::ChannelRamps;
+use crate::channel_ramps::{ChannelRamps, q_factor};
 use crate::envelope::{NoteEnvelope, Stages, Times};
 use crate::instrument::GAIN_RAMP;
 use crate::level::{tremolo_gain, velocity_gain};
@@ -222,7 +222,8 @@ impl SynthVoice {
     /// Aims the modulation at what `modulation` says, or takes it for a note that is new.
     fn follow_modulation(&mut self, modulation: &Modulation) {
         self.vibrato.follow(modulation.sound, self.fresh, self.rate);
-        self.channel.follow(modulation, self.fresh);
+        let emphasis = q_factor(modulation.sound.resonance);
+        self.channel.follow(modulation, self.fresh, emphasis);
         self.fresh = false;
     }
 

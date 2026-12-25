@@ -197,7 +197,7 @@ fn a_retargeted_voice_leaves_its_release() {
 }
 
 /// The amplitude of the `hz` component of `stream`, which holds a whole number of its cycles.
-fn component(stream: &[f64], hz: f64) -> f64 {
+pub(crate) fn component(stream: &[f64], hz: f64) -> f64 {
     let (re, im) = stream
         .iter()
         .enumerate()

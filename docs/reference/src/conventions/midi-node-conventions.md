@@ -369,6 +369,36 @@ every channel playing it. A General MIDI System message leaves every channel in 
 `a_general_midi_system_on_is_equal_temperament_until_the_tuning_is_selected`; (`tutti-nodes-sfz`):
 `a_node_built_with_a_tuning_reads_its_file_at_it`; `a_fork_keeps_the_tuning`; `a_new_instrument_keeps_the_tuning`.
 
+<a id="m103"></a>**M103.** `SubtractiveVoice` shall move its filter's cutoff by one sum in cents, moved into the filter's
+range once: the key tracking times the note's distance from key 60, the filter envelope times its amount, the velocity
+less one times its amount, 4800 cents times Sound Controller 5, the routed filter cutoff, and the LFO times the routed
+LFO filter depth.
+
+*Test* (`tutti-nodes-instrument`): `each_term_moves_the_cutoff_by_its_cents`; `a_routed_lfo_depth_sweeps_the_cutoff`.
+
+<a id="m104"></a>**M104.** A `SubtractiveVoice`'s waves shall have the harmonics of their Fourier series, a pulse with no
+mean, and its filter's responses the gains of the two-pole section at the cutoff and quality of its cells, Sound
+Controller 2 multiplying the quality by `16^x`.
+
+*Test* (`tutti-nodes-instrument`): `the_waves_have_the_harmonics_of_their_series`;
+`a_note_sounds_at_its_keys_frequency_moved_by_the_bend`; `the_responses_of_the_filter_are_those_of_its_section`;
+`harmonic_intensity_multiplies_the_quality`.
+
+<a id="m105"></a>**M105.** A write to a `SubtractiveVoice`'s cells shall move a sounding note in a straight line over
+`GAIN_RAMP`, a change of response with the filter's state kept and a second one after the first; a wave shall reach the
+notes that start after the write, and a value that is not finite shall not be taken. Sound Controllers 3, 4 and 6 shall
+move both envelopes.
+
+*Test* (`tutti-nodes-instrument`): `a_cutoff_written_under_a_note_moves_in_a_straight_line`;
+`a_response_written_under_a_note_moves_over_the_ramp`; `a_wave_written_reaches_the_next_note`;
+`a_cutoff_that_is_not_finite_is_not_taken`; `an_attack_time_moves_the_filters_envelope_too`.
+
+<a id="m106"></a>**M106.** What a `SubtractiveVoice` renders shall not depend on how its frames are cut into calls, a
+filter state that is no longer finite shall be cleared, and a voice shall be under 4 KiB.
+
+*Test* (`tutti-nodes-instrument`): `an_instrument_writes_cuts_starts_and_allocates_as_the_contract_says_at_f32`; `an_instrument_writes_cuts_starts_and_allocates_as_the_contract_says_at_f64`;
+`a_state_that_is_no_longer_finite_is_cleared`; `a_voice_is_under_four_kilobytes`.
+
 <a id="m38"></a>**M38.** An instrument shall report idle only in a block no voice sounded in and that it ends with no voice. A
 voice that gives silence keeps the node awake.
 

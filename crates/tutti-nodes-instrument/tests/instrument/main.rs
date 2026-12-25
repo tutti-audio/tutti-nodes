@@ -14,6 +14,7 @@ mod lfo;
 mod replies;
 mod sound;
 mod strip;
+mod subtractive;
 mod support;
 mod synth;
 mod tuning;

@@ -19,6 +19,7 @@ mod patch;
 mod pitch;
 mod played;
 mod strip;
+mod subtractive;
 mod synth;
 mod vibrato;
 mod voice;
@@ -32,5 +33,9 @@ pub use instrument::{
 pub use modulation::{Modulation, SoundControllers};
 pub use patch::{InstrumentPatch, PatchReader};
 pub use strip::ChannelStrip;
+pub use subtractive::{
+    EnvelopeControls, SubtractiveControls, SubtractiveVoice, SvfCells, SvfFilter, SvfResponse,
+    VoiceFilter, Wave,
+};
 pub use synth::{DAMP_TIME, LFO_RATE, MelodicPatch, SynthControls, SynthVoice};
 pub use voice::{InstrumentVoice, VoiceOutputs};

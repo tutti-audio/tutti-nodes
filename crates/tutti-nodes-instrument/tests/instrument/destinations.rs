@@ -20,11 +20,11 @@ const PITCH: u8 = 0;
 const CUTOFF_CONTROL: u8 = 1;
 const AMPLITUDE: u8 = 2;
 const LFO_PITCH: u8 = 3;
-const LFO_FILTER: u8 = 4;
+pub(crate) const LFO_FILTER: u8 = 4;
 const LFO_AMPLITUDE: u8 = 5;
 
 /// Channel Pressure routed to `pairs` on the first Channel, at frame 0.
-fn pressure_to(pairs: &[(u8, u8)]) -> Vec<Timed<Ump>> {
+pub(crate) fn pressure_to(pairs: &[(u8, u8)]) -> Vec<Timed<Ump>> {
     destinations(&[0x01, 0x00], pairs)
 }
 
@@ -41,7 +41,7 @@ fn destinations(source: &[u8], pairs: &[(u8, u8)]) -> Vec<Timed<Ump>> {
     sysex(0, &bytes)
 }
 
-fn pressure(frame: u64, value: u8) -> Timed<Ump> {
+pub(crate) fn pressure(frame: u64, value: u8) -> Timed<Ump> {
     let message = channel_voice::Message::ChannelPressure(U7::new(value).unwrap());
     timed(frame, midi1_ump(first_address(), message))
 }

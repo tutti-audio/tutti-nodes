@@ -13,9 +13,10 @@ use tutti_nodes_contract::{
     output_does_not_depend_on_the_cut, process_does_not_allocate, silent_control_equals_cell,
     writes_every_output_sample,
 };
-use tutti_nodes_instrument::{Instrument, MelodicPatch, SynthVoice};
+use tutti_nodes_instrument::{Instrument, MelodicPatch, SubtractiveVoice, SvfFilter, SynthVoice};
 use tutti_ump::Ump;
 use tutti_ump::midi1::system::RealTime;
+use tutti_units::{Cents, Normalized};
 use tutti_universal_sysex::tuning::KeyTable;
 
 /// A Bulk Tuning Dump Request of program 0 to all devices.
@@ -58,6 +59,22 @@ fn played_synth<F: Float>() -> Instance<F> {
 }
 
 /// The same phrase on one voice, so that every second note steals it.
+/// A subtractive voice with every term of its cutoff in play.
+fn played_subtractive<F: Float>() -> Instance<F> {
+    let (voice, controls) = SubtractiveVoice::new(SvfFilter);
+    controls.key_track.store(Normalized::MAX);
+    controls.envelope_amount.store(Cents::new(2_400.0));
+    controls.velocity_amount.store(Cents::new(1_200.0));
+    controls
+        .filter_envelope
+        .sustain
+        .store(Normalized::new(0.3).unwrap());
+    let node = Instrument::new(rules(4), MelodicPatch, voice)
+        .0
+        .with_tuning(KeyTable::equal_temperament());
+    Instance::new(node).with_events(0, phrase())
+}
+
 fn played_stealing<F: Float>() -> Instance<F> {
     let node = Instrument::new(rules(1), MelodicPatch, SynthVoice::new().0).0;
     Instance::new(node).with_events(0, phrase())
@@ -74,6 +91,7 @@ fn every_width<F: Float>() {
     checks(played_stealing::<F>);
     checks(played::<F>);
     checks(played_synth::<F>);
+    checks(played_subtractive::<F>);
 }
 
 fn checks<F: Float>(make: fn() -> Instance<F>) {
@@ -108,6 +126,13 @@ fn the_widths_of_an_instrument_agree() {
     f32_agrees_with_f64(
         played_synth::<f32>,
         played_synth::<f64>,
+        SHAPE,
+        RenderConfig::default(),
+        1e-6,
+    );
+    f32_agrees_with_f64(
+        played_subtractive::<f32>,
+        played_subtractive::<f64>,
         SHAPE,
         RenderConfig::default(),
         1e-6,
