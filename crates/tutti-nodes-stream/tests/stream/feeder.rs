@@ -5,6 +5,8 @@ use std::cell::Cell;
 use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use assert_no_alloc::assert_no_alloc;
 use tutti_buffers::{AudioBuf, ChannelCount, InterleavedMut, Planes, SignalSpec};
@@ -282,9 +284,13 @@ fn a_source_that_panics_is_not_read_again() {
 #[test]
 fn a_reader_on_another_thread_finds_only_the_sources_samples() {
     let (mut feeder, mut pages, _) = pair(3, 0);
+    let done = Arc::new(AtomicBool::new(false));
+    let told = done.clone();
     let reader = std::thread::spawn(move || {
         let mut found = 0;
         loop {
+            // Read before the drain: the drain that follows has all the feeder sent.
+            let last = told.load(Ordering::Acquire);
             drain(&mut pages);
             for n in 0..FRAMES {
                 if let Some(sample) = pages.slots().get(1, n) {
@@ -292,8 +298,9 @@ fn a_reader_on_another_thread_finds_only_the_sources_samples() {
                     found += 1;
                 }
             }
-            // The last span asked for.
-            if pages.slots().get(0, FRAMES - 1).is_some() {
+            // The reading side stays until the feeder is done with it.
+            if last {
+                assert!(pages.slots().get(0, FRAMES - 1).is_some(), "the last span");
                 return found;
             }
             std::thread::yield_now();
@@ -311,6 +318,7 @@ fn a_reader_on_another_thread_finds_only_the_sources_samples() {
         assert!(turns < 10_000_000, "the reader's answers never arrive");
         std::thread::yield_now();
     }
+    done.store(true, Ordering::Release);
     assert!(reader.join().unwrap() > 0);
 }
 
