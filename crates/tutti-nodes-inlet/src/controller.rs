@@ -69,9 +69,7 @@ impl Default for LoopBandwidth {
 /// Per output frame the fill `f` gains what the producer writes and loses what the
 /// resampler reads, `r` input frames, so with `e = f - target` and a producer that writes
 /// `1 + d` frames per output frame, `e' = (1 + d) - r` per frame. The controller reads
-/// `r = 1 + u`, with
-///
-/// with `e` against the set point, the fill the loop keeps, and
+/// `r = 1 + u`, with `e` measured from the set point, the fill the loop keeps, and
 ///
 /// ```text
 /// v = e through two one-pole low-passes, each with its corner at 10 w
@@ -91,8 +89,8 @@ impl Default for LoopBandwidth {
 /// observes (`rate` of them, to the end of the block that completes them) it answers `1` plus
 /// what it has learned, without closing the loop, and then keeps the mean of the fills it saw,
 /// each weighted by its block, to the nearest frame: the fill is in whole frames, and a loop
-/// asked for a fraction of one would move the read to and fro to make it. The loop closes on an error of nothing and an empty low-pass, so
-/// the ratio does not jump. A reader that starts on a full ring is at the top of the sawtooth of
+/// asked for a fraction of one would move the read to and fro to make it. The loop closes on an
+/// error of nothing and an empty low-pass, so the ratio does not jump. A reader that starts on a full ring is at the top of the sawtooth of
 /// its producer's pushes, and a set point there would raise the whole sawtooth at the end of the
 /// band for as long as that takes; the mean is where the fill already is.
 ///
