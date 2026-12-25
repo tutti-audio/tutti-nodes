@@ -99,7 +99,9 @@ impl Default for SfzConfig {
 ///
 /// A region sounds into the output its `output` opcode names, and past the last one the numbers
 /// go round (`output=2` of two outputs is the first), as [`tutti_sfz::Voice`] does. It adds
-/// what `effect1` to `effect4` give of it to the sends; a send nothing feeds is silent.
+/// what `effect1` to `effect4` give of it to the sends; a send nothing feeds is silent. What
+/// the file asks to be done with the sends and the first output is
+/// [`LoadedSfz::effects`]'s.
 ///
 /// # Level, Master Volume and Balance
 ///

@@ -79,10 +79,23 @@ assert_no_alloc.workspace = true
 tutti-tempo.workspace = true
 tutti-music.workspace = true
 criterion.workspace = true
+# The graph and the nodes the example of the effects is built from.
+tutti-graph.workspace = true
+tutti-dsp-delay-line.workspace = true
+tutti-nodes-cv = { path = "../tutti-nodes-cv" }
+tutti-nodes-delay = { path = "../tutti-nodes-delay" }
+tutti-nodes-gain = { path = "../tutti-nodes-gain" }
+tutti-nodes-inlet = { path = "../tutti-nodes-inlet" }
+tutti-nodes-reverb = { path = "../tutti-nodes-reverb" }
 
 [[test]]
 name = "sfz"
 path = "tests/sfz/main.rs"
+required-features = ["decode-wav"]
+
+[[example]]
+name = "effects"
+test = true
 required-features = ["decode-wav"]
 
 [[bench]]

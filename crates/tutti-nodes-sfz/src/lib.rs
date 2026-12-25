@@ -10,6 +10,7 @@ compile_error!(
 
 mod bus;
 mod channel;
+mod effects;
 mod load;
 mod node;
 mod pool;
@@ -17,6 +18,7 @@ mod processor;
 mod room;
 mod version;
 
+pub use effects::{EffectBus, EffectPlan};
 pub use load::{LoadError, LoadSfz, LoadedSfz};
 pub use node::{Outputs, SfzConfig, SfzHandle, SfzNode};
 pub use processor::{CUT_FADE, GAIN_RAMP, MAX_LEVEL};

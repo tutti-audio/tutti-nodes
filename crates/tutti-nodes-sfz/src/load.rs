@@ -8,6 +8,8 @@ use tutti_buffers::Float;
 use tutti_sfz::{BandLimitError, Bank, BankError, SampleSource, SincTables};
 use tutti_sfz_file::Sfz;
 
+use crate::effects::EffectPlan;
+
 /// An instrument's text and where its samples come from, to be made a [`LoadedSfz`] by
 /// [`run`](Self::run). Nothing is read until then: the app runs this where it may block and
 /// allocate, which is never the audio thread.
@@ -80,7 +82,12 @@ impl<F: Float, S: SampleSource> LoadSfz<F, S> {
     pub fn run(mut self) -> Result<Arc<LoadedSfz<F>>, LoadError> {
         let bank = Bank::new(&self.sfz, &mut self.samples)?;
         let sinc = SincTables::new(&bank)?;
-        Ok(Arc::new(LoadedSfz { bank, sinc }))
+        let effects = EffectPlan::of(&self.sfz);
+        Ok(Arc::new(LoadedSfz {
+            bank,
+            sinc,
+            effects,
+        }))
     }
 }
 
@@ -89,6 +96,7 @@ impl<F: Float, S: SampleSource> LoadSfz<F, S> {
 pub struct LoadedSfz<F> {
     pub(crate) bank: Bank,
     pub(crate) sinc: SincTables<F>,
+    effects: EffectPlan,
 }
 
 impl<F> LoadedSfz<F> {
@@ -96,6 +104,11 @@ impl<F> LoadedSfz<F> {
     /// outputs it uses ([`Bank::outputs`]).
     pub fn bank(&self) -> &Bank {
         &self.bank
+    }
+
+    /// The effects the file asks for after the node, and their routing.
+    pub fn effects(&self) -> &EffectPlan {
+        &self.effects
     }
 }
 

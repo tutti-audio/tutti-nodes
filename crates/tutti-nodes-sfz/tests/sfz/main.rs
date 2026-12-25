@@ -8,6 +8,7 @@ static ALLOC: AllocDisabler = AllocDisabler;
 
 mod contract;
 mod controllers;
+mod effects;
 mod events;
 mod files;
 mod jumps;

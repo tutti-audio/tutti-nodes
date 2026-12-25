@@ -13,6 +13,7 @@ An SFZ instrument for the tutti graph: the notes of an event input played by the
 | `SfzHandle` | What the app keeps of a node: its level, the instrument's own controllers, what it plays and what it has done. |
 | `ControllerError` | Why a controller could not be set or read. |
 | `LoadSfz`, `LoadedSfz` | An instrument's text and its samples, made ready when the app runs it. |
+| `EffectPlan`, `EffectBus` | The effects the file asks for after the node, by bus, and the gains between them and the output. |
 
 Which regions a note starts, releases and turns off, and how a region sounds, are
 `tutti-sfz`'s, whose documentation states how the format is read. The node keeps each channel's
@@ -35,6 +36,17 @@ note-offs, pedals and controllers and takes no note-on. One file before is kept:
 the voices of the first. Call `SfzHandle::collect` where the app calls `Graph::reclaim`; it
 gives back each instrument no voice sounds any more. A bounce takes its own node from
 `SfzHandle::fork`.
+
+## Effects
+
+The node makes no effects. `LoadedSfz::effects` says what the file asks for after it: the
+effects of the `main` bus and of `fx1` to `fx4`, the settings each states, and `directtomain`,
+`fxNtomain` and `fxNtomix`. The app wires them from other nodes, after the specification's
+routing graph: the first output through the main bus, each send through its bus, and every bus
+to the output at its gain. The other outputs pass all of it: the specification has one set of
+buses, where `sfizz` has one for each output. What a controller makes of a setting is
+`Bank::effect_value`. The `effects` example does this with a delay and a reverb, and moves the
+delay's feedback with a controller.
 
 ## Loading
 
