@@ -13,7 +13,9 @@ use tutti_dsp_recursive_design::{CrossoverDesign, MAX_SPLITS};
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
-use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, Setting, run_range};
+use tutti_nodes_control::{
+    Control, ControlInputs, DesignedValues, Grid, Ports, Setting, run_range,
+};
 use tutti_nodes_idle::Idle;
 use tutti_param::{Param, Stepped};
 use tutti_units::{Ballistics, CompressionRatio, Db, Hz, Samples, Seconds, Tail};
@@ -97,7 +99,9 @@ pub struct MultibandControls {
 /// built at (frame 0 of the graph's outputs, for a node that was skipped or added late), so a split's
 /// input acts from the next of those. The cells, bypasses and solos, and the control inputs of the
 /// ratios, are read at every frame that is a multiple of 16 counted from frame 0 of the graph's
-/// outputs, so the output does not depend on where the blocks were cut; a moved split cell ramps its
+/// outputs, so the output does not depend on where the blocks were cut. With every control input silent
+/// they are read once a block, at its first such frame, so a write made while a block renders is
+/// heard from the next one on. A moved split cell ramps its
 /// coefficients over 16 frames, a makeup cell over 5 ms, and a bypass or a solo over the dsp's gain
 /// ramp. The design is made again only when a value moved.
 /// A control input is never ramped: it is added to the control by the dsp runner, which keeps the sum
@@ -438,7 +442,14 @@ impl<F: Float> Processor<F> for MultibandProcessor<F> {
             let signal = inputs.get(self.signal);
             let mut output = outputs.get_mut(self.out);
             let count = self.splits.len();
-            for cell in Grid::new(GRID).cells(first, frames) {
+            let controls = if self.splits.iter().all(|split| split.is_silent(&inputs))
+                && self.bands.iter().all(|band| band.is_silent(&inputs))
+            {
+                ControlInputs::Silent
+            } else {
+                ControlInputs::Driven
+            };
+            for cell in Grid::new(GRID).reads(first, frames, controls) {
                 let start = cell.range.start;
                 if adding && start == 0 {
                     // The control inputs may move it from there: the cells first, and at once.
@@ -462,8 +473,8 @@ impl<F: Float> Processor<F> for MultibandProcessor<F> {
                 }
                 let range = cell.range;
                 // A band the multiband was not built with is not read: the first band's signals
-                // stand in for it. A split it has not takes a signal of zeros, which is not read.
-                // A grid cell is at most `GRID` frames long.
+                // stand in for it. A split it has not takes a signal of zeros, which is not read and so
+                // may be shorter than the stretch.
                 let zeros = [F::ZERO; GRID];
                 let mut splits = [Modulation {
                     law: Offset::Linear,
