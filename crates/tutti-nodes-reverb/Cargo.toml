@@ -49,8 +49,10 @@ tutti-dsp-reverb.workspace = true
 tutti-dsp-stft = { workspace = true, optional = true }
 # `Delay`: the pre-delay.
 tutti-dsp-delay-line.workspace = true
-# `Ramp`: the width and the wet level.
+# `Ramp`: the wet level.
 tutti-dsp-interpolation.workspace = true
+# `StereoWidening`: the width of a stereo reverb.
+tutti-dsp-spatial.workspace = true
 
 [dev-dependencies]
 # The checks every node passes.

@@ -2878,6 +2878,7 @@ dependencies = [
  "tutti-dsp-delay-line",
  "tutti-dsp-interpolation",
  "tutti-dsp-reverb",
+ "tutti-dsp-spatial",
  "tutti-dsp-stft",
  "tutti-graph-node",
  "tutti-nodes-contract",

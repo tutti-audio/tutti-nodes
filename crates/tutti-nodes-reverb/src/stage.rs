@@ -7,6 +7,7 @@ use tutti_dsp_delay_line::{
     DELAY_SLEW, Delay, DelayControls, DelayLayout, DelaySignals, DelayTime,
 };
 use tutti_dsp_interpolation::{Modulation, Offset, Ramp};
+use tutti_dsp_spatial::StereoWidening;
 use tutti_graph_node::{AudioInput, AudioInputs, AudioOutput, Io, Processor, RenderConfig};
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_nodes_idle::Idle;
@@ -103,14 +104,56 @@ pub(crate) trait Engine<F: Float>: Send {
     fn reset(&mut self);
 }
 
+/// The width of a stereo output: its control, the widening, and the two planes the runner writes
+/// for the widening to read.
+struct Width<F: Float> {
+    control: Control<StereoWidth>,
+    widening: StereoWidening<F>,
+    reverb: [F; 2 * GRID],
+}
+
+impl<F: Float> Width<F> {
+    fn new(control: Control<StereoWidth>) -> Self {
+        let mut widening = StereoWidening::new(Samples::new(GRID));
+        widening.retarget(StereoWidth::clamped(control.value()));
+        widening.jump_to_target();
+        Self {
+            control,
+            widening,
+            reverb: [F::ZERO; 2 * GRID],
+        }
+    }
+
+    /// Writes into `cell` what `render` gives, at the width in force; whether `render` and the
+    /// widening took it. The width's ramp moves on by the frames of `cell` either way.
+    fn run(
+        &mut self,
+        render: impl FnOnce(&mut PlanesMut<'_, F>) -> bool,
+        cell: &mut PlanesMut<'_, F>,
+    ) -> bool {
+        let frames = cell.frames();
+        let used = 2 * frames.get();
+        let rendered = PlanesMut::new(&mut self.reverb[..used], ChannelCount::STEREO)
+            .is_ok_and(|mut reverb| render(&mut reverb));
+        if rendered
+            && let Ok(reverb) = Planes::new(&self.reverb[..used], ChannelCount::STEREO)
+            && let Ok(mut block) = Block::new(reverb, cell.reborrow())
+            && self.widening.process(&mut block).is_ok()
+        {
+            return true;
+        }
+        self.widening.advance(frames);
+        false
+    }
+}
+
 /// The pre-delay in front of a runner, and the width and the wet level behind it.
 pub(crate) struct Stage<F: Float> {
     pre: Delay<F>,
     pre_delay: Control<Seconds>,
-    width: Option<Control<StereoWidth>>,
+    width: Option<Width<F>>,
     wet: Control<Db>,
     designed: DesignedValues<3>,
-    width_ramp: Ramp<f64>,
     wet_ramp: Ramp<f64>,
     /// The longest the pre-delay's present delay can be, in seconds: the aim, or the last reach
     /// less the slew of the frames since.
@@ -158,12 +201,12 @@ impl<F: Float> Stage<F> {
         );
         let (time, gain) = (pre_delay.value(), wet.value());
         let width_now = width.as_ref().map_or(1.0, Control::value);
+        let width = width.map(Width::new);
         pre.retarget(&Self::pre_controls(time), None);
         pre.jump_to_target();
         Self {
             pre,
             designed: DesignedValues::new([time, width_now, gain]),
-            width_ramp: Ramp::new(width_now),
             wet_ramp: Ramp::new(amplitude(gain)),
             reach: time,
             target: time,
@@ -189,7 +232,9 @@ impl<F: Float> Stage<F> {
     /// level, and the reach of the pre-delay, are where those frames would leave them.
     pub(crate) fn advance(&mut self, frames: Samples) {
         self.pre.advance(frames);
-        self.width_ramp.advance(frames);
+        if let Some(width) = &mut self.width {
+            width.widening.advance(frames);
+        }
         self.wet_ramp.advance(frames);
         self.reach_after(frames.get());
     }
@@ -207,18 +252,26 @@ impl<F: Float> Stage<F> {
     /// Whether every control input of the stage is silent in this block.
     pub(crate) fn is_silent(&self, inputs: &AudioInputs<'_, '_, F>) -> bool {
         self.pre_delay.is_silent(inputs)
-            && self.width.as_ref().is_none_or(|w| w.is_silent(inputs))
+            && self
+                .width
+                .as_ref()
+                .is_none_or(|w| w.control.is_silent(inputs))
             && self.wet.is_silent(inputs)
     }
 
     /// Aims the pre-delay, the width and the wet level at the controls where `reading` says.
     pub(crate) fn aim(&mut self, reading: Reading<'_, '_, '_, F>) {
         let time = read(&self.pre_delay, reading);
-        let width = self.width.as_ref().map_or(1.0, |w| read(w, reading));
+        let width = self
+            .width
+            .as_ref()
+            .map_or(1.0, |w| read(&w.control, reading));
         let gain = read(&self.wet, reading);
         if self.designed.update([time, width, gain]) {
             self.pre.retarget(&Self::pre_controls(time), None);
-            self.width_ramp.retarget_in(width, Samples::new(GRID));
+            if let Some(w) = &mut self.width {
+                w.widening.retarget(StereoWidth::clamped(width));
+            }
             self.wet_ramp
                 .retarget_in(amplitude(gain), Samples::new(GRID));
             self.target = time;
@@ -229,7 +282,9 @@ impl<F: Float> Stage<F> {
     /// Takes the pre-delay, the width and the wet level to their aims at once.
     pub(crate) fn jump(&mut self) {
         self.pre.jump_to_target();
-        self.width_ramp.jump_to_target();
+        if let Some(width) = &mut self.width {
+            width.widening.jump_to_target();
+        }
         self.wet_ramp.jump_to_target();
         self.reach = self.target;
     }
@@ -245,45 +300,42 @@ impl<F: Float> Stage<F> {
     ) {
         let frames = range.len();
         let gain = self.wet_ramp.block(Samples::new(frames));
-        let width = self.width_ramp.block(Samples::new(frames));
         self.reach_after(frames);
         let mut cell = output.slice_mut(range.clone());
         let input = input.slice(range);
-        if !self.render(runner, input, &mut cell) {
+        let (pre, delayed, channels) = (&mut self.pre, &mut self.scratch, self.channels);
+        let render =
+            |out: &mut PlanesMut<'_, F>| Self::render(pre, delayed, channels, runner, input, out);
+        let rendered = match &mut self.width {
+            Some(width) => width.run(render, &mut cell),
+            None => render(&mut cell),
+        };
+        if !rendered {
             cell.silence();
             return;
         }
-        if self.width.is_some() {
-            let (mut left, mut right) = cell.split_channels_mut(1);
-            let (l, r) = (left.plane_mut(0), right.plane_mut(0));
-            for (n, (l, r)) in l.iter_mut().zip(r.iter_mut()).enumerate() {
-                let (a, b): (f64, f64) = ((*l).into(), (*r).into());
-                let (mid, side) = (0.5 * (a + b), 0.5 * (a - b) * width.value_at(n));
-                let g = gain.value_at(n);
-                *l = F::from_design(g * (mid + side));
-                *r = F::from_design(g * (mid - side));
-            }
-        } else {
-            for c in 0..cell.channels().count() {
-                for (n, y) in cell.plane_mut(c).iter_mut().enumerate() {
-                    *y = F::from_design(gain.value_at(n) * Into::<f64>::into(*y));
-                }
+        for c in 0..cell.channels().count() {
+            for (n, y) in cell.plane_mut(c).iter_mut().enumerate() {
+                *y = F::from_design(gain.value_at(n) * Into::<f64>::into(*y));
             }
         }
     }
 
-    /// The pre-delay and the runner over one cell; whether both took it.
+    /// The pre-delay `pre`, whose output the planes of `scratch` take, and the runner over one
+    /// cell; whether both took it.
     fn render(
-        &mut self,
+        pre: &mut Delay<F>,
+        scratch: &mut [F],
+        channels: ChannelCount,
         runner: impl FnOnce(&mut Block<'_, F>) -> bool,
         input: Planes<'_, F>,
         cell: &mut PlanesMut<'_, F>,
     ) -> bool {
-        let used = self.channels.count() * input.frames().get();
-        let Ok(scratch) = PlanesMut::new(&mut self.scratch[..used], self.channels) else {
+        let used = channels.count() * input.frames().get();
+        let Ok(delayed) = PlanesMut::new(&mut scratch[..used], channels) else {
             return false;
         };
-        let Ok(mut block) = Block::new(input, scratch) else {
+        let Ok(mut block) = Block::new(input, delayed) else {
             return false;
         };
         // The pre-delay is driven by its cell and ramps alone: a signal of zeros moves nothing.
@@ -297,10 +349,10 @@ impl<F: Float> Stage<F> {
             time: still,
             feedback: still,
         };
-        if self.pre.process(signals, &mut block).is_err() {
+        if pre.process(signals, &mut block).is_err() {
             return false;
         }
-        let Ok(delayed) = Planes::new(&self.scratch[..used], self.channels) else {
+        let Ok(delayed) = Planes::new(&scratch[..used], channels) else {
             return false;
         };
         let Ok(mut block) = Block::new(delayed, cell.reborrow()) else {
