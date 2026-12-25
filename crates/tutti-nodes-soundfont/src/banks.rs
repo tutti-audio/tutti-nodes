@@ -97,9 +97,11 @@ impl Banks {
     }
 
     /// Installs the waiting bank, if the node has taken the last table, and lets go of the banks
-    /// no note sounds. It allocates and frees; call it off the audio thread.
-    pub fn collect(&mut self) {
-        self.places.collect();
+    /// no note sounds. Hands back each bank let go since the last call
+    /// ([`Replacer::collect`]); one may stay alive until the next `Graph::reclaim`. It allocates
+    /// and frees; call it off the audio thread.
+    pub fn collect(&mut self) -> Vec<Arc<Bank>> {
+        self.places.collect()
     }
 }
 

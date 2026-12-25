@@ -142,6 +142,7 @@ impl<T: Send + Sync + 'static> PlaceSource<T> {
         let replacer = Replacer {
             shared: Arc::clone(&shared),
             waiting: None,
+            gone: Vec::new(),
         };
         (Self(shared), replacer)
     }
@@ -200,13 +201,15 @@ pub struct ReaderInUse;
 ///
 /// The node takes one table at a time, so a value published before it has run since the last
 /// publish **waits**, and only [`collect`](Self::collect) or another [`publish`](Self::publish)
-/// installs it. `collect` is also what lets go of a value no note sounds any more. At most
-/// voices + 2 values are kept for the node, and one waiting. A value let go may stay alive until
-/// the next `Graph::reclaim`.
+/// installs it. Either also lets go of the values no note sounds any more, which `collect` hands
+/// back. At most voices + 2 values are kept for the node, and one waiting. A value let go may
+/// stay alive until the next `Graph::reclaim`.
 pub struct Replacer<T> {
     shared: Arc<Shared<T>>,
     /// The value published that the node cannot yet be given.
     waiting: Option<Arc<T>>,
+    /// The values let go and not yet handed back.
+    gone: Vec<Arc<T>>,
 }
 
 impl<T> fmt::Debug for Replacer<T> {
@@ -223,15 +226,35 @@ impl<T: Send + Sync + 'static> Replacer<T> {
     /// place of, which the node never gets. It allocates; call it off the audio thread.
     pub fn publish(&mut self, value: Arc<T>) -> Option<Arc<T>> {
         let replaced = self.waiting.replace(value);
-        self.collect();
+        self.install();
         replaced
     }
 
     /// Installs the waiting value, if the node has taken the last table, and lets go of the
-    /// values no note sounds. It allocates and frees; call it off the audio thread.
-    pub fn collect(&mut self) {
-        let mut state = self.shared.state();
-        let tables = &self.shared.tables;
+    /// values no note sounds. Hands back each value let go since the last call, those
+    /// [`publish`](Self::publish) let go among them: one is no longer kept for the node, though
+    /// it may stay alive until the next `Graph::reclaim`. A value published twice and still
+    /// kept in one place is not among them. It allocates and frees; call it off the audio
+    /// thread.
+    pub fn collect(&mut self) -> Vec<Arc<T>> {
+        self.install();
+        core::mem::take(&mut self.gone)
+    }
+
+    /// Notes which values of `before` are in no place of `after`.
+    fn let_go(&mut self, before: &[Option<Arc<T>>], after: &[Option<Arc<T>>]) {
+        for value in before.iter().flatten() {
+            let same = |other: &Arc<T>| Arc::ptr_eq(other, value);
+            if !after.iter().flatten().any(same) && !self.gone.iter().any(same) {
+                self.gone.push(Arc::clone(value));
+            }
+        }
+    }
+
+    fn install(&mut self) {
+        let shared = Arc::clone(&self.shared);
+        let mut state = shared.state();
+        let tables = &shared.tables;
         let Some(reports) = state.live() else {
             // No processor reads a table, so no note sounds any value.
             let published = tables.current();
@@ -242,7 +265,9 @@ impl<T: Send + Sync + 'static> Replacer<T> {
             }
             let value = waiting.or_else(|| published.get(published.current).cloned());
             let number = state.next();
-            tables.publish(PlaceTable::of(number, value, 1));
+            let table = PlaceTable::of(number, value, 1);
+            self.let_go(&published.places, &table.places);
+            tables.publish(table);
             return;
         };
         // The number first, then the counts: see the module's handshake.
@@ -278,6 +303,7 @@ impl<T: Send + Sync + 'static> Replacer<T> {
             current = place;
         }
         let number = state.next();
+        self.let_go(&published.places, &places);
         tables.publish(PlaceTable {
             number,
             current,
@@ -344,3 +370,6 @@ impl<T: Send + Sync + 'static> PlaceReader<T> {
 
 #[cfg(all(test, loom))]
 mod model;
+
+#[cfg(all(test, not(loom)))]
+mod tests;
