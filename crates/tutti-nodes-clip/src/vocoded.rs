@@ -2,8 +2,13 @@
 //!
 //! The vocoder's output index 0 is the frame the transport rolled from, so its hop grid, and what
 //! it renders, depend on neither the block length nor how long before the roll it was primed.
-//! Priming is a cost that is spread, never a difference in what is heard: what was not done in
-//! time is done in the block that needs it, with the same frames.
+//! Priming is a cost that is spread, a step a hop or two, and never made up in one block. Where
+//! the clip has to sound and the vocoder is not primed for it (a seek, a change of latency or
+//! audio, a clip that came late), the source itself is played at unit step from where the path
+//! is, which keeps its pitch and its attacks, while the vocoder primes for a frame a few hops
+//! on; there the two are crossfaded onto the path. This is ours, not a published method: it is
+//! what the transient detector does about an attack, its frames read at unit step, done with no
+//! frames.
 
 use crate::handle::Prepared;
 use crate::material::Material;
@@ -64,6 +69,34 @@ enum Anchor {
     Rolled(u64),
 }
 
+/// The frames a priming under a bridge takes each hop: more than the one of a priming ahead,
+/// since what is skipped or heard twice grows with the bridge.
+const BRIDGE_STEPS: usize = 2;
+
+/// The source played at unit step while the vocoder primes. A source is at the session's rate, so
+/// a unit step is a source frame a frame, at the source's own pitch.
+#[derive(Clone, Copy)]
+struct Bridge {
+    anchor: Anchor,
+    /// An index of it and the source frame there, from which it goes on a frame a frame.
+    from: i64,
+    position: i64,
+    /// The index after the last it was composed for, and the path's position there.
+    next: (i64, i128),
+    /// The index the vocoder is primed for, where it takes over: none where the clip does not
+    /// sound there.
+    join: Option<i64>,
+    /// The place the source was read from before it was moved to the path's, and the index of the
+    /// move: the two are crossfaded over [`AHEAD`] frames from there.
+    left: Option<(i64, i64, i64)>,
+}
+
+/// The gain of the side a crossfade goes to, at `at` of one that starts at `from`: linear, the
+/// two gains summing to 1, as the splices of the clip are.
+fn faded(at: i64, from: i64) -> f64 {
+    ((at - from) as f64 / AHEAD as f64).clamp(0.0, 1.0)
+}
+
 /// The place of one frame of the path, as the clip and the transport give it.
 struct Path<'a, F: Float, A> {
     transport: &'a Transport,
@@ -103,10 +136,15 @@ pub(crate) struct Vocoded<F: Float + FftFloat> {
     hop: usize,
     /// The frames from a hop edge of the node to its own.
     offset: u64,
-    /// The most turns the loop of a render, and that of a priming done at once, take: what the
-    /// geometry gives. A loop that stops there leaves silence for the frames it did not make.
+    /// The most turns the loop of a render takes: what the geometry gives. A loop that stops
+    /// there leaves silence for the frames it did not make.
     render_turns: usize,
-    priming_turns: usize,
+    /// The frames from a bridge's start to where the vocoder takes over.
+    bridge_frames: i64,
+    bridge: Option<Bridge>,
+    /// The positions a bridge reads, and the frames of the place it was moved from.
+    bridged: Box<[PlaybackPosition]>,
+    left: Box<[F]>,
     anchor: Anchor,
     stage: Stage,
     /// The vocoder's output, planar at a stride of `capacity`: the frames `low..high` by index.
@@ -198,11 +236,12 @@ impl<F: Float + FftFloat> Vocoded<F> {
         let width = channels.count();
         let zeros = |frames: usize| vec![F::ZERO; width * frames].into_boxed_slice();
         // A render is at most a margin past what is made and [`AHEAD`] long, and the frames that
-        // lie over its first output, which finish none of it, are a window of hops. A priming is a
-        // step a hop of what the detector reads, then the frames over a window and `AHEAD`.
+        // lie over its first output, which finish none of it, are a window of hops.
         let margin = length + 2 * hop;
         let render_turns = (margin + AHEAD + length) / hop + 2;
-        let priming_turns = detector_span(length, hop, FASTEST) / hop + (length + AHEAD) / hop + 4;
+        // The frames over the first output composed ahead, `BRIDGE_STEPS` a hop.
+        let over = (length + AHEAD - 2) / hop + 1;
+        let bridge_frames = (over.div_ceil(BRIDGE_STEPS) * hop) as i64;
         Self {
             channels,
             vocoder: PlacedVocoder::new(channels, geometry, settings.offset()),
@@ -210,7 +249,10 @@ impl<F: Float + FftFloat> Vocoded<F> {
             length,
             hop,
             render_turns,
-            priming_turns,
+            bridge_frames,
+            bridge: None,
+            bridged: vec![PlaybackPosition::default(); AHEAD + 1].into_boxed_slice(),
+            left: vec![F::ZERO; AHEAD * channels.count()].into_boxed_slice(),
             offset: settings.offset().frames(Samples::new(hop)).get() as u64,
             anchor: Anchor::Rolled(0),
             stage: Stage::Idle,
@@ -259,8 +301,9 @@ impl<F: Float + FftFloat> Vocoded<F> {
         }
     }
 
-    /// Starts a priming whose first output is at `index`. Whether the clip sounds there.
-    fn aim<A>(&mut self, path: Path<'_, F, A>, index: i64) -> bool {
+    /// Starts a priming whose first output is at `index`, looking for transients if `looks`.
+    /// Whether the clip sounds there.
+    fn aim<A>(&mut self, path: Path<'_, F, A>, index: i64, looks: bool) -> bool {
         let mut state = [State::default()];
         path.place(index, &mut state, &mut self.hint);
         let [state] = state;
@@ -275,12 +318,7 @@ impl<F: Float + FftFloat> Vocoded<F> {
         (self.walked, self.state, self.line) = (index, state, Line::of(index, &state));
         (self.stated, self.jump) = (None, false);
         self.vocoder.start(index);
-        self.transients = detects(path.clip);
-        self.vocoder.set_transients(if self.transients {
-            Transients::Preserve
-        } else {
-            Transients::Off
-        });
+        self.look(looks && detects(path.clip));
         // The detector reads to what the last frame of the priming asks for before any runs.
         let length = self.length as i64;
         let from = self.line.at(index - length) - (self.length + self.hop) as f64;
@@ -291,6 +329,33 @@ impl<F: Float + FftFloat> Vocoded<F> {
         let furthest = self.scanned + detector_span(self.length, self.hop, FASTEST) as i64;
         self.need = self.needs(path, last).min(furthest);
         true
+    }
+
+    /// Has the vocoder keep transients, or not.
+    fn look(&mut self, transients: bool) {
+        self.transients = transients;
+        self.vocoder.set_transients(if transients {
+            Transients::Preserve
+        } else {
+            Transients::Off
+        });
+    }
+
+    /// Bridges from `index`, where the path reads source frame `position`, and primes for where
+    /// the vocoder takes over.
+    fn start_bridge<A>(&mut self, path: Path<'_, F, A>, index: i64, position: i128) {
+        let join = index + self.bridge_frames;
+        let primes = self.aim(path, join, false);
+        self.anchor = path.anchor;
+        self.bridge = Some(Bridge {
+            anchor: path.anchor,
+            from: index,
+            position: (position >> 32) as i64,
+            next: (index, position),
+            join: primes.then_some(join),
+            left: None,
+        });
+        self.late.add(Losses::lost(1));
     }
 
     fn restart_detector(&mut self, from: i64) {
@@ -496,17 +561,6 @@ impl<F: Float + FftFloat> Vocoded<F> {
         }
     }
 
-    fn finish<M: Material<F>>(&mut self, source: &mut Source<'_, '_, F, M>) {
-        // Each step reads a hop on or runs a frame, so these are all a priming has.
-        for _ in 0..self.priming_turns {
-            self.step(source);
-        }
-        // Not reached with a step left: were it, the frames not made would be silent.
-        if self.stage == Stage::Priming {
-            self.stage = Stage::Primed;
-        }
-    }
-
     /// Whether the output from `index` on, of the path at `position` there, is what the vocoder
     /// has or goes on to.
     fn goes_on(&self, anchor: Anchor, index: i64, position: i128) -> bool {
@@ -528,6 +582,54 @@ impl<F: Float + FftFloat> Vocoded<F> {
         transport
             .roll_frame()
             .map(|roll| (Anchor::Rolled(roll.get()), roll.get()))
+    }
+
+    /// Writes to `out` the source read at unit step from `from`, an index and the source frame
+    /// there, over the indices of `side`.
+    fn read<M: Material<F>>(
+        &mut self,
+        source: &mut Source<'_, '_, F, M>,
+        side: &Side<'_, F, M::Audio>,
+        index: i64,
+        from: (i64, i64),
+        out: &mut [F],
+        missing: &mut [bool],
+    ) {
+        let len = out.len() / self.channels.count();
+        for (i, position) in self.bridged[..=len].iter_mut().enumerate() {
+            let frame = from.1 + (index - from.0) + i as i64;
+            *position = PlaybackPosition::new(i128::from(frame) << 32);
+        }
+        let clip = source.path.clip;
+        let reader = if side.run_on {
+            &clip.run_on
+        } else {
+            &clip.reader
+        };
+        let read = PlanesMut::new(out, self.channels).is_ok_and(|mut planes| {
+            source.material.read_along(
+                &clip.audio,
+                reader,
+                Interpolation::CubicHermite,
+                &self.bridged[..=len],
+                &mut planes,
+                &mut missing[..len],
+            )
+        });
+        if !read {
+            out.fill(F::ZERO);
+        }
+    }
+
+    /// Runs frames until what is made reaches `end`.
+    fn make<M: Material<F>>(&mut self, source: &mut Source<'_, '_, F, M>, end: i64) {
+        // Each turn finishes a hop, but for the first few after a start.
+        for _ in 0..self.render_turns {
+            if self.high >= end {
+                break;
+            }
+            self.frame(source);
+        }
     }
 
     /// The next index the clip sounds at from a transport that is not rolling yet or from
@@ -568,8 +670,10 @@ where
 {
     const BOUND_TO_A_ROLL: bool = true;
 
-    fn jumps(prior: &State, next: &State, _: Option<&ClipMap>) -> bool {
-        prior.sounds != next.sounds
+    fn jumps(&self, prior: &State, next: &State, map: Option<&ClipMap>) -> bool {
+        // The vocoder takes a jump in its stride, its frames lying over it; the source read
+        // under a bridge does not.
+        prior.sounds != next.sounds || self.bridge.is_some() && prior.jumps_to(next, map)
     }
 
     fn changed(&mut self, then: &State, now: &State) {
@@ -578,7 +682,13 @@ where
         }
     }
 
+    fn broken(&mut self) {
+        self.stage = Stage::Idle;
+        self.bridge = None;
+    }
+
     fn replaced(&mut self) {
+        self.bridge = None;
         self.stage = Stage::Idle;
         self.aimed = false;
     }
@@ -607,25 +717,119 @@ where
             },
         };
         let position = side.positions[0].get();
-        if self.stage == Stage::Idle || !self.goes_on(anchor, index, position) {
-            // A run on is of frames the vocoder has made: without them it is silent.
-            if side.run_on || !self.aim(source.path, index) {
-                return silence(out);
+        // A bridge in hand goes on for its roll. Past where the vocoder took over, and past what
+        // may be composed again, it is done.
+        let done = |join: i64| index >= join + 3 * AHEAD as i64;
+        self.bridge = self
+            .bridge
+            .filter(|bridge| bridge.anchor == anchor && !bridge.join.is_some_and(done));
+        if let Some(mut bridge) = self.bridge.filter(|_| !side.run_on) {
+            // Composed where it did not leave off, or with the path moved there (a wrap, a jump
+            // of the map, a change composed again): it goes on from the path's place.
+            let (next, expected) = bridge.next;
+            if index != next || (position - expected).unsigned_abs() > 1u128 << 32 {
+                (bridge.from, bridge.position) = (index, (position >> 32) as i64);
+                self.bridge = Some(bridge);
+                // Where the path moved what it primes for, it primes anew.
+                let moved = bridge.join.is_some_and(|join| {
+                    let (there, _) = self.probe(source.path, join);
+                    (there - self.first_position as f64 / COUNTS).abs() > 1.0
+                });
+                if moved {
+                    self.start_bridge(source.path, index, position);
+                }
             }
         }
-        self.anchor = anchor;
-        if self.stage == Stage::Priming {
-            self.late.add(Losses::lost(1));
-            self.finish(&mut source);
+        let follows = self.stage == Stage::Primed && self.goes_on(anchor, index, position);
+        if self.bridge.is_none() {
+            if follows {
+                self.anchor = anchor;
+            } else if side.run_on {
+                // A run on is of frames the vocoder has made: without them it is silent.
+                return silence(out);
+            } else {
+                self.start_bridge(source.path, index, position);
+            }
         }
         self.aimed = false;
-        // Each turn finishes a hop, but for the first few after a start.
-        for _ in 0..self.render_turns {
-            if self.high >= index + len as i64 {
-                break;
+        let end = index + len as i64;
+        if let Some(mut bridge) = self.bridge {
+            // The priming goes on by the hops of what is composed, once its pages are in.
+            let rate = self.line.step.abs();
+            if self.stage == Stage::Priming
+                && source
+                    .material
+                    .has(source.path.clip, self.first_position, rate)
+            {
+                let steps = BRIDGE_STEPS as u64 * self.edges(side.first, Samples::new(len));
+                for _ in 0..steps {
+                    self.step(&mut source);
+                }
             }
-            self.frame(&mut source);
+            // Not ready where it was to take over, as with pages late: it is primed for a frame
+            // further on, so that no block makes up what is left. The source read meanwhile is
+            // moved to the path's place, which the pages of a source follow.
+            if let Some(join) = bridge.join
+                && self.stage != Stage::Primed
+                && end > join
+            {
+                let further = index + self.bridge_frames;
+                bridge.join = self.aim(source.path, further, false).then_some(further);
+                bridge.left = Some((bridge.from, bridge.position, index));
+                (bridge.from, bridge.position) = (index, (position >> 32) as i64);
+                self.anchor = anchor;
+                self.bridge = Some(bridge);
+            }
+            let takes_over = bridge
+                .join
+                .filter(|&join| self.stage == Stage::Primed && end > join);
+            if let Some(join) = takes_over {
+                // From here the vocoder looks for transients again.
+                if !self.transients && detects(source.path.clip) {
+                    self.look(true);
+                    let at = self.stated.unwrap_or(bridge.position + join - bridge.from);
+                    self.restart_detector(at - (self.length + self.hop) as i64);
+                }
+                self.make(&mut source, end);
+            }
+            if !side.run_on {
+                bridge.next = (end, side.positions[len].get());
+                self.bridge = Some(bridge);
+            }
+            let out = &mut out[..width * len];
+            let from = (bridge.from, bridge.position);
+            self.read(&mut source, &side, index, from, out, missing);
+            if let Some((from, position, moved)) = bridge.left
+                && index < moved + AHEAD as i64
+            {
+                let mut left = core::mem::take(&mut self.left);
+                let old = &mut left[..width * len];
+                self.read(&mut source, &side, index, (from, position), old, missing);
+                for (old, new) in old.chunks_exact(len).zip(out.chunks_exact_mut(len)) {
+                    for (k, (old, new)) in old.iter().zip(new).enumerate() {
+                        let gain = faded(index + k as i64, moved);
+                        *new = *old + (*new - *old) * F::from_design(gain);
+                    }
+                }
+                self.left = left;
+            }
+            if let Some(join) = takes_over {
+                let stride = self.capacity;
+                for c in 0..width {
+                    let ring = &self.raw[c * stride..(c + 1) * stride];
+                    for (k, sample) in out[c * len..(c + 1) * len].iter_mut().enumerate() {
+                        let at = index + k as i64;
+                        if at >= join && (self.low..self.high).contains(&at) {
+                            let gain = faded(at, join);
+                            let new = ring[at.rem_euclid(stride as i64) as usize];
+                            *sample += (new - *sample) * F::from_design(gain);
+                        }
+                    }
+                }
+            }
+            return;
         }
+        self.make(&mut source, end);
         let stride = self.capacity;
         for c in 0..width {
             let ring = &self.raw[c * stride..(c + 1) * stride];
@@ -645,6 +849,12 @@ where
             self.stage = Stage::Idle;
             return true;
         };
+        if self.bridge.is_some() {
+            if !block.free {
+                return self.stage == Stage::Primed;
+            }
+            self.bridge = None;
+        }
         if block.published {
             self.aimed = false;
             self.check_ahead(block.transport, clip);
@@ -688,12 +898,12 @@ where
                         clip,
                         anchor,
                     };
-                    self.aim(path, index);
+                    self.aim(path, index, true);
                 }
             }
         }
         let rate = self.line.step.abs();
-        // A paced priming waits for its pages; one that is due goes on without them.
+        // A priming ahead waits for its pages.
         if self.stage == Stage::Priming && material.has(clip, self.first_position, rate) {
             let anchor = self.anchor;
             let mut source = Source {
@@ -712,6 +922,7 @@ where
     }
 
     fn clear(&mut self) {
+        self.bridge = None;
         self.stage = Stage::Idle;
         self.aimed = false;
     }

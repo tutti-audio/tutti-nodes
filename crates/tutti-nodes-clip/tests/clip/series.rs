@@ -57,18 +57,24 @@ fn series<H>(rig: &mut Rig<f32, H>, seed: u64, set: impl Fn(&mut H, Place)) -> (
     let (mut bpm, mut beat) = (120.0, 0.25);
     set(&mut rig.handle, place);
     let mut worst = (0.0, String::new());
-    let rolling =
-        |bpm: f64, since: usize, beat: f64| -> Transport { transport(bpm, rolls(since, beat)) };
-    rig.publish(rolling(bpm, 0, beat));
+    // The loop, while one is on.
+    let mut round: Option<(f64, f64)> = None;
+    let rolling = |bpm: f64, since: usize, beat: f64, round: Option<(f64, f64)>| -> Transport {
+        let playing = transport(bpm, rolls(since, beat));
+        round.map_or(playing.clone(), |(from, to)| {
+            looped(playing.clone(), from, to)
+        })
+    };
+    rig.publish(rolling(bpm, 0, beat, round));
     rig.to(3_000);
     let mut since = 0;
-    for event in 0..60 {
+    for event in 0..80 {
         let from = rig.frame();
         let at = rig.output_frame();
-        let what = match random.below(6) {
+        let what = match random.below(8) {
             0 => {
                 (since, beat) = (at, 0.05 + random.below(2_000) as f64 / 1_000.0);
-                rig.publish(rolling(bpm, since, beat));
+                rig.publish(rolling(bpm, since, beat, round));
                 "locate"
             }
             1 => {
@@ -81,13 +87,13 @@ fn series<H>(rig: &mut Rig<f32, H>, seed: u64, set: impl Fn(&mut H, Place)) -> (
                 ));
                 rig.to(from + 1 + random.below(3_000) as usize);
                 since = rig.output_frame();
-                rig.publish(rolling(bpm, since, beat));
+                rig.publish(rolling(bpm, since, beat, round));
                 "stop and roll"
             }
             2 => {
                 // The playhead's beat moves with the tempo, and the clip's seconds with it.
                 bpm = 100.0 + random.below(41) as f64;
-                rig.publish(rolling(bpm, since, beat));
+                rig.publish(rolling(bpm, since, beat, round));
                 "tempo"
             }
             3 => {
@@ -100,6 +106,27 @@ fn series<H>(rig: &mut Rig<f32, H>, seed: u64, set: impl Fn(&mut H, Place)) -> (
                 set(&mut rig.handle, place);
                 "gain"
             }
+            5 => {
+                // A loop on, down to little more than a block, or off again.
+                let from = 0.05 + random.below(1_000) as f64 / 1_000.0;
+                round = match round {
+                    None => Some((from, from + 0.03 + random.below(500) as f64 / 1_000.0)),
+                    Some(_) => None,
+                };
+                (since, beat) = (at, from);
+                rig.publish(rolling(bpm, since, beat, round));
+                "loop"
+            }
+            6 => {
+                // The playhead dragged: seeks some milliseconds apart.
+                for _ in 0..10 {
+                    since = rig.output_frame();
+                    beat = 0.05 + random.below(2_000) as f64 / 1_000.0;
+                    rig.publish(rolling(bpm, since, beat, round));
+                    rig.to(rig.frame() + 64 + random.below(400) as usize);
+                }
+                "drag"
+            }
             _ => {
                 let back = (rig.output_frame() - since).min(5_000) as u64;
                 let by = random.below(5_000 + back + 1) as i64 - back as i64;
@@ -107,8 +134,8 @@ fn series<H>(rig: &mut Rig<f32, H>, seed: u64, set: impl Fn(&mut H, Place)) -> (
                 "latency"
             }
         };
-        // Some before the last one's fade is done.
-        let gap = if random.below(4) == 0 { 63 } else { 3_000 };
+        // Some before the last one's fade is done, and some before a bridge is.
+        let gap = [63, 900, 3_000, 3_000][random.below(4) as usize];
         rig.to(rig.frame() + 1 + random.below(gap) as usize);
         let out = rig.mono_out();
         for n in from.max(1)..out.len() {

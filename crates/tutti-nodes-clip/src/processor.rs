@@ -22,7 +22,7 @@ pub(crate) const AHEAD: usize = crate::CLIP_FADE.get();
 /// ([`Direct`]), or a vocoder over it.
 pub(crate) trait Engine<F: Float, M: Material<F>>: Send + 'static {
     /// Whether `next`, the frame after `prior`, is another side.
-    fn jumps(prior: &State, next: &State, map: Option<&ClipMap>) -> bool;
+    fn jumps(&self, prior: &State, next: &State, map: Option<&ClipMap>) -> bool;
 
     /// Whether the frames composed ahead are of one signal with those that follow only while
     /// both are of the same output frames of the same roll: a signal made over time, as a
@@ -31,6 +31,10 @@ pub(crate) trait Engine<F: Float, M: Material<F>>: Send + 'static {
 
     /// The next frame to emit was composed as `then` and is now `now`.
     fn changed(&mut self, _then: &State, _now: &State) {}
+
+    /// The output frames of a sounding clip no longer go on from those composed: a seek of a
+    /// rolling transport, or a change of the graph's latency.
+    fn broken(&mut self) {}
 
     /// The audio, its layout or its reading is not what it was.
     fn replaced(&mut self) {}
@@ -94,7 +98,7 @@ pub(crate) struct Direct;
 impl<F: Float, M: Material<F>> Engine<F, M> for Direct {
     const BOUND_TO_A_ROLL: bool = false;
 
-    fn jumps(prior: &State, next: &State, map: Option<&ClipMap>) -> bool {
+    fn jumps(&self, prior: &State, next: &State, map: Option<&ClipMap>) -> bool {
         prior.jumps_to(next, map)
     }
 
@@ -260,8 +264,11 @@ impl<F: Float> Voice<F> {
             material.mark(clip, &mut self.states[..len]);
         }
         engine.changed(&self.ready_states[0], &self.states[0]);
-        let broken =
-            replaced || E::BOUND_TO_A_ROLL && self.composed_for != (transport.roll_frame(), from);
+        let elsewhere = E::BOUND_TO_A_ROLL && self.composed_for != (transport.roll_frame(), from);
+        if elsewhere && self.ready_states[0].sounds {
+            engine.broken();
+        }
+        let broken = replaced || elsewhere;
         let same = !broken
             && self.states[..len]
                 .iter()
@@ -337,7 +344,7 @@ impl<F: Float> Voice<F> {
         for at in 0..frames {
             let state = self.states[at];
             let joined = std::mem::take(&mut self.joined);
-            if !joined && E::jumps(&self.prior, &state, map) {
+            if !joined && engine.jumps(&self.prior, &state, map) {
                 self.stretch(
                     material,
                     engine,
@@ -361,7 +368,7 @@ impl<F: Float> Voice<F> {
             self.states[at].missed = state.absent && self.tail == 0;
             self.tail = self.tail.saturating_sub(1);
         }
-        let jumps = E::jumps(&self.states[frames - 1], &self.states[frames], map);
+        let jumps = engine.jumps(&self.states[frames - 1], &self.states[frames], map);
         self.stretch(
             material,
             engine,

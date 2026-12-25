@@ -40,6 +40,10 @@ fn rig(at: Transport, value: StretchedClipValue<f32>) -> Stretched {
     rig
 }
 
+/// The frames a bridge lasts at the default window and hop: the five frames that lie over the
+/// first output, two a hop.
+const BRIDGE: usize = 768;
+
 /// The frames of the source of most tests.
 const FRAMES: usize = 40_000;
 
@@ -168,11 +172,12 @@ fn a_click_lands_where_the_map_puts_it() {
     }
 }
 
-/// A clip given its value [`lead`](VocoderSettings::lead) frames before it sounds primes in time
-/// at every speed and offset. One given it just before primes in one block, is counted, and
-/// renders the same bits.
+/// A clip given its value [`lead`](VocoderSettings::lead) frames before it sounds is primed in
+/// time at every speed and offset: at speed 1 it is the source. One given it just before is
+/// bridged and counted: the source at unit step from its first frame, whatever its speed, and
+/// after the bridge at speed 1 the source still.
 #[test]
-fn a_clip_given_its_lead_primes_in_time_and_one_without_sounds_the_same() {
+fn a_clip_given_its_lead_primes_in_time_and_one_without_is_bridged() {
     let start = 24_000;
     let lead = settings(0).lead(Samples::new(64)).get();
     let render = |rate: f64, index: u32, given: usize| {
@@ -192,7 +197,11 @@ fn a_clip_given_its_lead_primes_in_time_and_one_without_sounds_the_same() {
             assert_eq!(late, 0, "speed {rate}, offset {index}");
             let (late, hurried) = render(rate, index, start - 100);
             assert_eq!(late, 1, "speed {rate}, offset {index}");
-            assert_eq!(timely.iter().zip(&hurried).position(|(a, b)| a != b), None);
+            near(&hurried, 0..BRIDGE, 1e-6, rough);
+            if rate == 1.0 {
+                near(&timely, 0..4_000, 2e-3, rough);
+                near(&hurried, 0..4_000, 2e-3, rough);
+            }
         }
     }
 }
@@ -252,10 +261,9 @@ fn a_locate_before_the_clip_primes_for_its_start() {
     near(out, 500..6_000, 2e-3, |n| rough(n - 500));
 }
 
-/// Other audio set while the clip sounds is primed in one block, counted, and joined with no
-/// step.
+/// Other audio set while the clip sounds is bridged, counted, and joined with no step.
 #[test]
-fn other_audio_is_primed_at_once_and_joined() {
+fn other_audio_is_bridged_and_joined() {
     let mut rig = rig(playing(0, 0.0), value(tone, 0.0));
     rig.to(10_000);
     let late = rig.handle.late_primings().lost;
@@ -372,6 +380,17 @@ fn tempo_from(beat: f64, bpm: f64) -> Transport {
 #[test]
 fn what_the_vocoder_cannot_follow_is_refused() {
     let mut rig = rig_of(stopped(0.0), settings(0));
+    // A source is at the session's rate, so that a unit step is its own pitch.
+    let other = ClipAudio::Float(Arc::new(tutti_buffers::AudioBuf::from_mono(
+        SampleRate::HZ_44100,
+        &[0.0; 100],
+    )));
+    let layout = SampleLayout::new(other.frames()).unwrap();
+    assert!(matches!(
+        rig.handle
+            .set(StretchedClipValue::new(other, layout, Beat::new(0.0))),
+        Err(ClipError::Rate { .. })
+    ));
     for (rate, refused) in [(0.2, true), (0.25, false), (4.0, false), (4.5, true)] {
         let set = rig.handle.set(value(tone, 0.0).with_map(speed(rate)));
         assert_eq!(
@@ -469,8 +488,8 @@ fn a_locate_while_rolling_is_joined() {
 /// joined with no step, within what the vocoder has made or past it.
 #[test]
 fn a_skip_of_the_output_frames_is_joined() {
-    // What each costs: a jump within what the vocoder has made, a priming past it.
-    for (skipped, primed, jumped) in [(16, 0, 1), (4_112, 1, 0), (-16, 0, 1), (-4_080, 1, 0)] {
+    // Each is bridged, within what the vocoder has made or past it.
+    for skipped in [16, 4_112, -16, -4_080] {
         let mut rig = rig(playing(0, 0.0), value(tone, 0.0));
         rig.to(10_016);
         let late = rig.handle.late_primings().lost;
@@ -485,7 +504,7 @@ fn a_skip_of_the_output_frames_is_joined() {
                 rig.handle.late_primings().lost - late,
                 rig.handle.unprimed_jumps().lost
             ),
-            (primed, jumped),
+            (1, 0),
             "{skipped}"
         );
     }
@@ -501,4 +520,135 @@ fn a_locate_in_place_is_joined() {
     rig.publish(playing(10_016, 10_016.0 / BEAT as f64));
     rig.to(14_000);
     assert!(largest_step(rig.mono_out()) < STEP);
+}
+
+/// An attack just after a seek's target is where the map puts the target, whole, at any speed,
+/// whether the clip sounded before the seek or not: the source is read at unit step until the
+/// vocoder takes over. Only the clip's own splice fades the first 64 frames.
+#[test]
+fn a_seek_keeps_the_attack_at_its_target() {
+    let at = 10_000;
+    // Beat 1 of a clip from beat 1: source frame 0 is its first; and beat 2, in its middle.
+    for (before, clip_start) in [(2.0, 1.0), (0.0, 1.0)] {
+        for rate in [0.5, 1.0, 2.0, 4.0] {
+            let target = 4_000;
+            let value = value(rough, clip_start).with_map(speed(rate));
+            let mut rig = rig(playing(0, before), value);
+            rig.to(at);
+            // The beat whose source frame is `target`.
+            let beat = clip_start + target as f64 / rate / BEAT as f64;
+            rig.publish(playing(at, beat));
+            rig.to(at + 2_000);
+            near(rig.mono_out(), at + 64..at + BRIDGE, 1e-6, |n| {
+                rough(target + n - at)
+            });
+            // Then the vocoder has taken over: at another speed it is the source no longer.
+            if rate != 1.0 {
+                let after = &rig.mono_out()[at + BRIDGE + 64..at + BRIDGE + 320];
+                let step = after.iter().enumerate();
+                let off = step.map(|(k, x)| (x - rough(target + BRIDGE + 64 + k)).abs());
+                assert!(off.fold(0.0, f64::max) > 0.05, "speed {rate}");
+            }
+        }
+    }
+}
+
+/// A clip that starts just after a seek's target starts on its own first frame, with its own first
+/// sample, as far into the bridge as it lies.
+#[test]
+fn a_clip_that_starts_after_a_seek_starts_on_its_first_sample() {
+    let at = 10_000;
+    for rate in [0.5, 2.0] {
+        let value = value(rough, 2.0).with_map(speed(rate));
+        let mut rig = rig(playing(0, 0.0), value);
+        rig.to(at);
+        // 200 frames before the clip's start.
+        rig.publish(playing(at, 2.0 - 200.0 / BEAT as f64));
+        rig.to(at + 2_000);
+        near(rig.mono_out(), at..at + 200, 1e-12, |_| 0.0);
+        near(rig.mono_out(), at + 200..at + 200 + BRIDGE, 1e-6, |n| {
+            rough(n - at - 200)
+        });
+    }
+}
+
+/// Where the vocoder takes over, at a speed other than 1, two places of the source are joined by
+/// the clip's own law, linear with gains summing to 1: the level does not rise over the sides'.
+#[test]
+fn a_bridge_is_joined_without_a_rise() {
+    for offset in 0..8 {
+        let mut rig = rig_of(playing(0, 0.0), settings(offset));
+        rig.handle
+            .set(value(tone, 0.0).with_map(speed(2.0)))
+            .unwrap();
+        rig.to(10_000);
+        rig.publish(playing(10_000, 0.5 + f64::from(offset) / 3_000.0));
+        rig.to(13_000);
+        let joined = &rig.mono_out()[10_000 + BRIDGE..10_000 + BRIDGE + 64];
+        assert!(joined.iter().all(|x| x.abs() < 0.5 * 1.02), "{offset}");
+        assert!(largest_step(rig.mono_out()) < STEP, "{offset}");
+    }
+}
+
+/// A loop that wraps while a bridge lasts takes the source back with it, and the wrap is spliced
+/// as a plain clip's is.
+#[test]
+fn a_wrap_under_a_bridge_is_followed_and_spliced() {
+    // Half a period past a whole number of them, so that the wrap turns the tone over.
+    let round = 20_000;
+    let region = round as f64 / BEAT as f64;
+    let value = value(tone, 0.0);
+    let mut rig = rig(looped(playing(0, 0.0), 0.0, region), value);
+    rig.to(10_000);
+    // 300 frames before the wrap.
+    let target = round - 300;
+    rig.publish(looped(
+        playing(10_000, target as f64 / BEAT as f64),
+        0.0,
+        region,
+    ));
+    rig.to(10_000 + BRIDGE);
+    assert!(largest_step(rig.mono_out()) < STEP);
+    near(rig.mono_out(), 10_364..10_000 + BRIDGE, 1e-6, |n| {
+        tone(n - 10_300)
+    });
+}
+
+/// Once the vocoder has taken over from a bridge it looks for transients again: a click later in
+/// the source comes through whole, not spread over a window.
+#[test]
+fn a_bridge_looks_for_transients_once_it_is_over() {
+    let (at, click, rate) = (10_000, 20_000, 0.5);
+    let value = value(|n| if n == click { 1.0 } else { 0.0 }, 0.0).with_map(speed(rate));
+    let mut rig = rig(playing(0, 0.0), value);
+    rig.to(at);
+    // 4 000 source frames short of the click.
+    rig.publish(playing(at, (click - 4_000) as f64 / rate / BEAT as f64));
+    let there = at + (4_000.0 / rate) as usize;
+    rig.to(there + 2_000);
+    let out = &rig.mono_out()[there - 1_000..there + 1_000];
+    let peak = out.iter().fold(0.0f64, |peak, x| peak.max(x.abs()));
+    assert!(peak > 0.9, "{peak}");
+}
+
+/// Seeks a few milliseconds apart, as of a dragged playhead: each starts a bridge anew, and
+/// after its splice the source is read from its own target.
+#[test]
+fn seeks_inside_a_bridge_each_start_another_from_their_own_target() {
+    for rate in [0.5, 2.0] {
+        let value = value(rough, 0.0).with_map(speed(rate));
+        let mut rig = rig(playing(0, 0.0), value);
+        rig.to(10_000);
+        for (target, lasts) in [(9_000, 100), (2_000, 300), (7_000, 64), (4_000, 500)] {
+            let at = rig.frame();
+            rig.publish(playing(at, target as f64 / rate / BEAT as f64));
+            rig.to(at + lasts);
+            near(
+                rig.mono_out(),
+                (at + 64).min(at + lasts)..at + lasts,
+                1e-6,
+                |n| rough(target + n - at),
+            );
+        }
+    }
 }

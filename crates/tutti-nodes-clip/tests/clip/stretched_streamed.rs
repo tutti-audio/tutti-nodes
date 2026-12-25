@@ -63,12 +63,16 @@ struct Streaming {
 
 impl Streaming {
     fn new(at: Transport, rate: f64, start: f64) -> Self {
+        Self::over(take(), at, rate, start)
+    }
+
+    fn over(audio: Arc<AudioBuf<f32>>, at: Transport, rate: f64, start: f64) -> Self {
         let transport = Publisher::new(at);
         let (mut node, mut handle, feeder) = StretchedStreamedClip::new(
             &RenderConfig::default(),
             ChannelMap::STEREO,
             &transport,
-            MemorySource::new(take()),
+            MemorySource::new(audio),
             settings(),
             tight(),
         )
@@ -157,4 +161,64 @@ fn a_locate_waits_for_the_pages_its_priming_reads() {
     assert_eq!(streamed.rig.handle.late_primings().lost, 0);
     assert_eq!(streamed.rig.handle.missing().lost, 0);
     same(&streamed.rig.out, &whole.out);
+}
+
+/// A seek to pages that are not in is silent and counted as missing; from the first frame whose
+/// pages are in, the clip is bridged from where the map puts that frame.
+#[test]
+fn a_seek_past_the_pages_is_silent_until_they_arrive() {
+    let at = 20_000;
+    let mut streamed = Streaming::new(playing(0, 0.0), 2.0, 0.0);
+    streamed.to(at);
+    let missing = streamed.rig.handle.missing().lost;
+    streamed.rig.publish(playing(at, 1.5));
+    // The feeder does not run.
+    streamed.rig.to(at + 1_024);
+    assert!(streamed.rig.out[0][at + 64..].iter().all(|&x| x == 0.0));
+    assert!(streamed.rig.handle.missing().lost >= missing + 1_024 - 64);
+    let there = streamed.rig.frame();
+    streamed.to(there + 1_000);
+    let out = &streamed.rig.out[0];
+    let first = there + out[there..].iter().position(|&x| x != 0.0).unwrap();
+    // A side from silence is faded in from its first frame, whose gain is 0.
+    let from = first - 1;
+    let source = take();
+    let position = 2 * (36_000 + from - at);
+    for (n, &out) in out.iter().enumerate().take(from + 700).skip(from + 64) {
+        let want = f64::from(source.as_planes().plane(0)[position + n - from]);
+        assert!(
+            (out - want).abs() < 1e-6,
+            "frame {n}: {out} where {want} is expected"
+        );
+    }
+}
+
+/// Pages that come only after the vocoder was to take over leave it primed for a frame further
+/// on: the source is played until then, and the two are joined there.
+#[test]
+fn a_bridge_whose_pages_come_late_takes_over_further_on() {
+    // A tone alone, whose largest step is small.
+    let tone = audio(FRAMES, 2, |n, _| {
+        (0.3 * (n as f64 * std::f64::consts::TAU / 100.0).sin()) as f32
+    });
+    let at = 20_000;
+    for late in [800, 1_500, 2_500] {
+        let mut streamed = Streaming::over(tone.clone(), playing(0, 0.0), 4.0, 0.0);
+        streamed.to(at);
+        streamed.rig.publish(playing(at, 1.0));
+        // The feeder does not run for longer than a bridge.
+        streamed.rig.to(at + late);
+        streamed.to(at + 6_000);
+        let out = &streamed.rig.out[0];
+        let first = at + 64 + out[at + 64..].iter().position(|&x| x != 0.0).unwrap();
+        let largest = out[first..]
+            .windows(2)
+            .map(|pair| (pair[1] - pair[0]).abs())
+            .fold(0.0, f64::max);
+        // The tone's own step and a fade's.
+        assert!(
+            largest < 0.0295 + 0.6 / 64.0,
+            "{late}: {largest} from {first}"
+        );
+    }
 }

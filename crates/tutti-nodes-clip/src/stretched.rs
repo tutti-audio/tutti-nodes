@@ -194,29 +194,43 @@ impl Counts {
 /// time the graph passes a hop edge of its own ([`VocoderSettings`]), from the moment it knows
 /// where the clip next sounds: stopped, from the transport's beat; rolling, ahead of the clip's
 /// start or of a loop's wrap into it. A clip has to be in the graph
-/// [`lead`](VocoderSettings::lead) frames before it sounds. One that comes later does the rest of
-/// its priming in the block that needs it, which [`late_primings`](StretchedClipHandle::late_primings)
-/// counts; what it renders is the same. A [`set`](StretchedClipHandle::set) of other audio or
-/// another layout primes in that way too.
+/// [`lead`](VocoderSettings::lead) frames before it sounds, or it is bridged.
+///
+/// # Bridged starts
+///
+/// Where a clip has to sound and its vocoder is not primed for it, no block primes it: after a
+/// seek or a locate of a rolling transport, a change of the graph's latency, a
+/// [`set`](StretchedClipHandle::set) of other audio or another layout while it sounds, and for a
+/// clip that came too late. The source itself is played at unit step from where the position is,
+/// at its own pitch and with every attack whole, while the vocoder primes for a frame a few hops
+/// on; there the two are crossfaded onto the position, linearly with gains summing to 1, over
+/// [`CLIP_FADE`](crate::CLIP_FADE). So a bridged start has no stretch in it: at the default
+/// window and hop the bridge is 768 frames, 16 ms at 48 kHz, after which a clip at speed 2 has
+/// skipped 16 ms of its source, one at speed 4 48 ms, and one at speed 0.5 plays 8 ms of it a
+/// second time. At speed 1 it is heard as a plain clip. Each counts as a
+/// [late priming](StretchedClipHandle::late_primings). Another such change before the bridge ends
+/// starts another from the new place, so a dragged playhead is heard as the source in pieces at
+/// its own pitch. A clip that starts inside a bridge starts on its own first sample.
+///
+/// A clip whose pages are not in after a seek is silent, its frames counted as missing, and is
+/// bridged from the first frame whose pages are in, at the position of that frame.
+///
+/// This is this crate's design, not a published method: a time stretcher in real time leaves the
+/// frames before its first output to its caller.
 ///
 /// # Jumps while it sounds
 ///
 /// A jump of the position within one roll of the transport while the clip sounds (a loop's wrap
 /// inside it, a jump of the map, a tempo map or a map that moves what is read now) takes the
 /// vocoder's next frames to the new place without priming: nothing falls silent and nothing comes
-/// late, but the frames on either side lie over each other for a window, so the old sound rings
-/// into the new and the new one's attacks are smeared for about a window (21 ms at the default).
-/// [`unprimed_jumps`](StretchedClipHandle::unprimed_jumps) counts them.
+/// late, but the frames on either side lie over each other for a window (21 ms at the default), so
+/// the old sound rings into the new, and an attack at the place jumped to is lost.
+/// [`unprimed_jumps`](StretchedClipHandle::unprimed_jumps) counts them. Under a bridge such a jump
+/// is spliced as [`Clip`](crate::Clip) splices it, and nothing is lost.
 ///
-/// A seek or a locate of a rolling transport is another roll, for which the vocoder starts again,
-/// priming in the block that hears of it: a
-/// [late priming](StretchedClipHandle::late_primings). A change of the graph's latency moves the
-/// output frames under the clip; past what the vocoder has made it is primed for likewise, and
-/// short of that it is a jump. Either way the frames composed before are of another signal than
-/// those after, and the two are joined over [`CLIP_FADE`](crate::CLIP_FADE), so nothing steps.
-///
-/// A locate then a roll has no such cost. A new tempo from the playhead on moves nothing that is
-/// read now: the clip goes on at the new speed, with no jump.
+/// A locate then a roll is primed before it sounds, and has no bridge. A new
+/// tempo from the playhead on moves nothing that is read now: the clip goes on at the new speed,
+/// with no jump.
 ///
 /// # Locate
 ///
@@ -335,16 +349,14 @@ impl<F: Float> StretchedClipHandle<F> {
         self.settings
     }
 
-    /// The primings finished in one block because the clip was due to sound before its paced
-    /// priming was done: it came into the graph less than [`lead`](VocoderSettings::lead) ahead,
-    /// what it plays or where changed within that, or a rolling transport was moved. Each costs a block some hundreds of
-    /// microseconds; what is heard is the same.
+    /// The [bridged starts](StretchedClip#bridged-starts): the clip had to sound where its
+    /// vocoder was not primed, and played its source at unit step until it was.
     #[must_use]
     pub fn late_primings(&self) -> Losses {
         self.counts.late()
     }
 
-    /// The jumps of a sounding clip taken without priming, each smeared over about a window.
+    /// The jumps of a sounding clip taken without priming, an attack at each place lost.
     #[must_use]
     pub fn unprimed_jumps(&self) -> Losses {
         self.counts.jumps()
