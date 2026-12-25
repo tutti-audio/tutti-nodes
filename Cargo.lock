@@ -2304,6 +2304,44 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-nodes-bench"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "tutti-buffers",
+ "tutti-dsp-delay-line",
+ "tutti-dsp-dynamics",
+ "tutti-dsp-fir",
+ "tutti-dsp-interpolation",
+ "tutti-dsp-modulator",
+ "tutti-dsp-nonlinear",
+ "tutti-dsp-oscillator",
+ "tutti-dsp-recursive-design",
+ "tutti-dsp-reverb",
+ "tutti-dsp-section",
+ "tutti-dsp-spatial",
+ "tutti-dsp-synthesis",
+ "tutti-dsp-time-varying-delay",
+ "tutti-events",
+ "tutti-graph-node",
+ "tutti-nodes-convolution",
+ "tutti-nodes-delay",
+ "tutti-nodes-distortion",
+ "tutti-nodes-dynamics",
+ "tutti-nodes-filter",
+ "tutti-nodes-gain",
+ "tutti-nodes-instrument",
+ "tutti-nodes-meter",
+ "tutti-nodes-modulator",
+ "tutti-nodes-oscillator",
+ "tutti-nodes-reverb",
+ "tutti-nodes-spatial",
+ "tutti-ump",
+ "tutti-units",
+ "tutti-voice-allocation",
+]
+
+[[package]]
 name = "tutti-nodes-clip"
 version = "0.1.0"
 dependencies = [

@@ -65,6 +65,8 @@ Levels are computed from the normal and build dependencies, optional ones includ
 
 `testing/tutti-nodes-contract` is not published: the checks every node passes (every output sample written, no NaN latched, latency delivered as declared (or a symmetric response centred on it), idle honest and after the ring-out, a silent control input moves nothing, the same bits at every block length, `f32` and `f64` within a bound, no allocation in `process`), built on the node rig of `tutti-graph-node`; its `midi` module holds the packets a test of a MIDI node is written from.
 
+`testing/tutti-nodes-bench` is not published either: `cargo bench -p tutti-nodes-bench` runs each node through the node rig at 512 and at 64 frames, beside the bare dsp call for the same block.
+
 ## How the crates are cut
 
 tutti-nodes is a set of crates in levels. A crate depends only on crates at a lower level, never on one beside it or above it.

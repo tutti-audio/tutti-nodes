@@ -1,0 +1,50 @@
+[package]
+name = "tutti-nodes-bench"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "What a node costs on top of the dsp it runs: one block through the node rig beside the bare dsp call for the same block"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+tutti-units.workspace = true
+tutti-buffers.workspace = true
+tutti-events.workspace = true
+tutti-ump.workspace = true
+tutti-graph-node = { workspace = true, features = ["testing"] }
+tutti-nodes-convolution = { path = "../../crates/tutti-nodes-convolution" }
+tutti-nodes-delay = { path = "../../crates/tutti-nodes-delay" }
+tutti-nodes-distortion = { path = "../../crates/tutti-nodes-distortion" }
+tutti-nodes-dynamics = { path = "../../crates/tutti-nodes-dynamics" }
+tutti-nodes-filter = { path = "../../crates/tutti-nodes-filter" }
+tutti-nodes-gain = { path = "../../crates/tutti-nodes-gain" }
+tutti-nodes-instrument = { path = "../../crates/tutti-nodes-instrument" }
+tutti-nodes-meter = { path = "../../crates/tutti-nodes-meter" }
+tutti-nodes-modulator = { path = "../../crates/tutti-nodes-modulator" }
+tutti-nodes-oscillator = { path = "../../crates/tutti-nodes-oscillator" }
+tutti-nodes-reverb = { path = "../../crates/tutti-nodes-reverb" }
+tutti-nodes-spatial = { path = "../../crates/tutti-nodes-spatial" }
+tutti-voice-allocation.workspace = true
+tutti-dsp-delay-line.workspace = true
+tutti-dsp-dynamics.workspace = true
+tutti-dsp-fir.workspace = true
+tutti-dsp-interpolation.workspace = true
+tutti-dsp-modulator.workspace = true
+tutti-dsp-nonlinear.workspace = true
+tutti-dsp-oscillator.workspace = true
+tutti-dsp-recursive-design.workspace = true
+tutti-dsp-reverb.workspace = true
+tutti-dsp-section.workspace = true
+tutti-dsp-spatial.workspace = true
+tutti-dsp-synthesis.workspace = true
+tutti-dsp-time-varying-delay.workspace = true
+
+[[bench]]
+name = "overhead"
+harness = false
