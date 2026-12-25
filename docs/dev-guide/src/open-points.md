@@ -31,6 +31,7 @@ a node; each is a change to the crate named.
   song's tempo map at another speed, so the seconds of its positions are not the song's seconds, by a factor and not only
   by the follower's trim, and the time code of a position is made of those seconds. An app that follows time code and has
   to pass it on passes on what it receives.
+
 ## tutti-dsp
 
 - **The brass lips bend the pitch up and barely down.** `Brass` models the lips as one outward-striking valve, which sounds
