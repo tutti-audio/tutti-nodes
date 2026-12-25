@@ -13,7 +13,7 @@
 use crate::handle::Prepared;
 use crate::material::Material;
 use crate::place::{State, next_sound, place, place_from};
-use crate::processor::{AHEAD, Block, Engine, Side};
+use crate::processor::{AHEAD, Block, Engine, Roll, Side};
 use crate::settings::{FASTEST, VocoderSettings, detector_span};
 use crate::value::ClipMap;
 use tutti_buffers::{ChannelCount, Float, Planes, PlanesMut};
@@ -66,7 +66,7 @@ enum Anchor {
     /// The roll of a transport that stands on this beat, whenever it comes.
     Standing(Beat),
     /// The frame a rolling transport rolled from.
-    Rolled(u64),
+    Rolled(Roll),
 }
 
 /// The frames a priming under a bridge takes each hop: more than the one of a priming ahead,
@@ -121,7 +121,7 @@ impl<F: Float, A> Path<'_, F, A> {
                 place_from(self.transport, self.clip, beat, index, states, hint);
             }
             Anchor::Rolled(roll) => {
-                let from = Frame::new(roll.saturating_add(index));
+                let from = Frame::new(roll.since.get().saturating_add(index));
                 place(self.transport, Some(self.clip), from, states, hint);
             }
         }
@@ -254,7 +254,7 @@ impl<F: Float + FftFloat> Vocoded<F> {
             bridged: vec![PlaybackPosition::default(); AHEAD + 1].into_boxed_slice(),
             left: vec![F::ZERO; AHEAD * channels.count()].into_boxed_slice(),
             offset: settings.offset().frames(Samples::new(hop)).get() as u64,
-            anchor: Anchor::Rolled(0),
+            anchor: Anchor::Standing(Beat::default()),
             stage: Stage::Idle,
             raw: zeros(capacity),
             capacity,
@@ -579,9 +579,7 @@ impl<F: Float + FftFloat> Vocoded<F> {
     }
 
     fn anchor_of(transport: &Transport) -> Option<(Anchor, u64)> {
-        transport
-            .roll_frame()
-            .map(|roll| (Anchor::Rolled(roll.get()), roll.get()))
+        Roll::of(transport).map(|roll| (Anchor::Rolled(roll), roll.since.get()))
     }
 
     /// Writes to `out` the source read at unit step from `from`, an index and the source frame

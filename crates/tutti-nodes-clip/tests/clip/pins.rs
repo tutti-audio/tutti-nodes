@@ -9,9 +9,7 @@ use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
 use tutti_nodes_clip::{
     ClipError, Cover, Filled, Pin, Publisher, StreamCapacity, StreamedClip, Target,
 };
-use tutti_timeline::{
-    At, Command, Machine, Playback, SecondsPerSecond, Segment, TimeMap, Transport,
-};
+use tutti_timeline::{At, Command, Machine, SecondsPerSecond, Segment, TimeMap, Transport};
 use tutti_units::{Beat, Frame, Seconds};
 
 /// A transport that has played since frame `since` on `beat` in a loop back to beat 0 from
@@ -154,12 +152,13 @@ fn a_moved_loop_releases_its_pages() {
         [(Target::LoopStart, Pin::Silent)]
     );
     assert_eq!(streamed.feeder.buffers(), 0);
-    streamed.transport.publish(looped(stopped(0.0), 9.0, 10.0));
+    streamed.command(out.frame(), loop_of(Some((9.0, 10.0))));
     play(&mut out, &mut streamed);
     assert_eq!(streamed.feeder.targets(), [(Target::LoopStart, Pin::Kept)]);
     // 4 992 frames from frame 24 000 of the source: pages 23 to 28.
     assert_eq!(streamed.feeder.buffers(), 6);
-    streamed.transport.publish(stopped(0.0));
+    streamed.command(out.frame(), loop_of(None));
+    streamed.stop_on(out.frame(), 0.0);
     play(&mut out, &mut streamed);
     assert_eq!(streamed.feeder.targets(), []);
     assert_eq!(streamed.feeder.buffers(), 0);
@@ -253,7 +252,7 @@ fn jump_to(cues: usize, fills: Option<usize>, beat: f64) -> u64 {
     run(&mut out, &mut streamed, 1_024, false);
     assert_eq!(streamed.handle.missing().lost, 0);
     let covered = streamed.feeder.covers(Beat::new(beat));
-    streamed.transport.publish(playing(1_024, beat));
+    streamed.roll_at(1_024, beat);
     run(&mut out, &mut streamed, 3_072, false);
     let missed = streamed.handle.missing().lost;
     // What `covers` said before the jump is what the jump then found.
@@ -369,15 +368,6 @@ fn each_cue_has_room_for_its_margin() {
     );
 }
 
-/// `transport`, playing from `beat` since frame `since`.
-fn playing_on(transport: &Transport, since: u64, beat: f64) -> Transport {
-    let playback = Playback::Playing {
-        since: Frame::new(since),
-        from: Beat::new(beat),
-    };
-    transport.clone().with_playback(playback).unwrap()
-}
-
 /// The page buffers [`StreamCapacity`] states for a default clip of a stereo source: what is about
 /// to sound takes at most 15, each target at most 8, and however seeks outrun loading, no more
 /// than 31 without cues.
@@ -406,16 +396,14 @@ fn a_default_clip_has_the_buffers_its_capacity_states() {
         let mut most = 0;
         // Seeks that outrun the loading, then none.
         for n in 0..24 {
-            streamed
-                .transport
-                .publish(playing_on(&transport, 0, 0.73 + f64::from(n % 12) * 1.7));
+            streamed.roll_at(out.frame(), 0.73 + f64::from(n % 12) * 1.7);
             for _ in 0..10 {
                 streamed.feeder.fill().unwrap();
                 most = most.max(streamed.feeder.buffers());
             }
             out.block(64);
         }
-        streamed.transport.publish(playing_on(&transport, 0, 1.1));
+        streamed.roll_at(out.frame(), 1.1);
         // A block for every two pages, where every buffer is out.
         for _ in 0..64 {
             load(&mut streamed.feeder);

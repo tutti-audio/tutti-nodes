@@ -11,7 +11,7 @@ use tutti_dsp_splice::{Entry, Splice};
 use tutti_graph_node::{AudioOutput, Io, Processor};
 use tutti_rt_metrics::{CounterWriter, GaugeWriter};
 use tutti_rt_seqlock::Generation;
-use tutti_timeline::{Playback, Transport};
+use tutti_timeline::{Locates, Playback, Transport};
 use tutti_units::{Frame, Losses, SampleRate, Samples};
 
 /// The frames composed ahead of what is emitted, and the most composed in one piece: the old side
@@ -57,6 +57,27 @@ pub(crate) trait Engine<F: Float, M: Material<F>>: Send + 'static {
 
     /// Forgets everything, as before the first block.
     fn clear(&mut self) {}
+}
+
+/// Which roll of a transport an output frame is of. Its output frames count from the frame it
+/// started to play on, which a seek of it leaves where it is, so the seeks are told apart by
+/// their count. Two blocks are of one signal only if both are equal: whatever asks that asks it
+/// here.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Roll {
+    /// The frame it started to play on.
+    pub(crate) since: Frame,
+    seeks: Locates,
+}
+
+impl Roll {
+    /// None where `transport` is stopped.
+    pub(crate) fn of(transport: &Transport) -> Option<Self> {
+        transport.roll_frame().map(|since| Self {
+            since,
+            seeks: transport.locates(),
+        })
+    }
 }
 
 /// A side of the splice to render.
@@ -148,7 +169,7 @@ pub(crate) struct Voice<F: Float> {
     ready_len: usize,
     /// What the next frame to emit was composed for: the frame its transport rolled from, and
     /// its output frame.
-    composed_for: (Option<Frame>, Frame),
+    composed_for: (Option<Roll>, Frame),
     /// The last frame composed.
     prior: State,
     /// Whether the next frame composed was joined already.
@@ -264,7 +285,7 @@ impl<F: Float> Voice<F> {
             material.mark(clip, &mut self.states[..len]);
         }
         engine.changed(&self.ready_states[0], &self.states[0]);
-        let elsewhere = E::BOUND_TO_A_ROLL && self.composed_for != (transport.roll_frame(), from);
+        let elsewhere = E::BOUND_TO_A_ROLL && self.composed_for != (Roll::of(transport), from);
         if elsewhere && self.ready_states[0].sounds {
             engine.broken();
         }
@@ -525,7 +546,7 @@ impl<F: Float> Voice<F> {
             silenced.count(&self.states[..len]);
             done += len;
         }
-        self.composed_for = (transport.roll_frame(), Frame::new(from + frames as u64));
+        self.composed_for = (Roll::of(transport), Frame::new(from + frames as u64));
         let len = AHEAD - self.ready_len;
         if len > 0 {
             let at = from + frames as u64 + self.ready_len as u64;

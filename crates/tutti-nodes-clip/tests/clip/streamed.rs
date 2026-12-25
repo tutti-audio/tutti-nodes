@@ -16,7 +16,7 @@ use tutti_nodes_clip::{
     Clip, ClipAudio, ClipError, ClipFade, ClipFeeder, ClipInterpolation, ClipMap, ClipValue,
     FeedError, Filled, Publisher, StreamCapacity, StreamedClip, StreamedClipHandle,
 };
-use tutti_timeline::{SecondsPerSecond, Segment, TimeMap, Transport};
+use tutti_timeline::{Command, Machine, SecondsPerSecond, Segment, TimeMap, Transport};
 use tutti_units::{Beat, BeatDuration, Frame, Gain, SampleRate, Samples, Seconds};
 
 pub(crate) const FRAMES: usize = 8_000;
@@ -120,6 +120,28 @@ pub(crate) struct Streaming<S: ClipSource<f32> = Source> {
     pub(crate) handle: StreamedClipHandle<f32>,
     pub(crate) feeder: ClipFeeder<f32, S>,
     pub(crate) transport: Publisher<Transport>,
+    /// What moves the transport, as an app does: by commands.
+    pub(crate) machine: Machine,
+}
+
+impl<S: ClipSource<f32>> Streaming<S> {
+    /// As [`Rig::roll_at`], before the block of frame `now`.
+    pub(crate) fn roll_at(&mut self, now: usize, beat: f64) {
+        let now = Frame::new(now as u64);
+        roll_at(&mut self.machine, &self.transport, beat, now);
+    }
+
+    /// As [`Rig::command`], before the block of frame `now`.
+    pub(crate) fn command(&mut self, now: usize, command: Command) {
+        let now = Frame::new(now as u64);
+        give(&mut self.machine, &self.transport, command, now);
+    }
+
+    /// As [`Rig::stop_on`], before the block of frame `now`.
+    pub(crate) fn stop_on(&mut self, now: usize, beat: f64) {
+        let now = Frame::new(now as u64);
+        stop_on(&mut self.machine, &self.transport, beat, now);
+    }
 }
 
 fn streaming(channels: ChannelMap, source: Source, page: usize, at: Transport) -> Streaming {
@@ -132,6 +154,7 @@ pub(crate) fn streaming_with<S: ClipSource<f32>>(
     capacity: StreamCapacity,
     at: Transport,
 ) -> Streaming<S> {
+    let machine = Machine::new(at.clone());
     let transport = Publisher::new(at);
     let (node, handle, feeder) = StreamedClip::<f32>::new(
         &RenderConfig::default(),
@@ -146,6 +169,7 @@ pub(crate) fn streaming_with<S: ClipSource<f32>>(
         handle,
         feeder,
         transport,
+        machine,
     }
 }
 
@@ -202,7 +226,11 @@ impl Rendering {
 
 enum Step {
     Set(Shape),
-    Publish(fn(usize) -> Transport),
+    /// A seek where the transport rolls, a play from the beat where it is stopped.
+    Roll(f64),
+    Stop(f64),
+    Loop(Option<(f64, f64)>),
+    Tempo(f64),
     Render(usize),
 }
 
@@ -222,6 +250,7 @@ fn same_over(name: &str, frames: usize, capacity: StreamCapacity, steps: &[Step]
     let mut buffers = 0;
     let start = playing(0, 0.0);
 
+    let mut memory_machine = Machine::new(start.clone());
     let memory_transport = Publisher::new(start.clone());
     let (mut memory, mut memory_handle) = Clip::<f32>::new(
         &RenderConfig::default(),
@@ -248,9 +277,25 @@ fn same_over(name: &str, frames: usize, capacity: StreamCapacity, steps: &[Step]
                 let value = ClipValue::streamed(shape.layout(length), Beat::new(shape.start));
                 streamed.handle.set(shape.apply(value)).unwrap();
             }
-            Step::Publish(transport) => {
-                memory_transport.publish(transport(a.frame()));
-                streamed.transport.publish(transport(b.frame()));
+            &Step::Roll(beat) => {
+                let now = Frame::new(a.frame() as u64);
+                roll_at(&mut memory_machine, &memory_transport, beat, now);
+                streamed.roll_at(b.frame(), beat);
+            }
+            &Step::Stop(beat) => {
+                let now = Frame::new(a.frame() as u64);
+                stop_on(&mut memory_machine, &memory_transport, beat, now);
+                streamed.stop_on(b.frame(), beat);
+            }
+            &Step::Loop(region) => {
+                let now = Frame::new(a.frame() as u64);
+                give(&mut memory_machine, &memory_transport, loop_of(region), now);
+                streamed.command(b.frame(), loop_of(region));
+            }
+            &Step::Tempo(bpm) => {
+                let now = Frame::new(a.frame() as u64);
+                give(&mut memory_machine, &memory_transport, tempo(bpm), now);
+                streamed.command(b.frame(), tempo(bpm));
             }
             Step::Render(frames) => {
                 let to = a.frame() + frames;
@@ -278,22 +323,25 @@ fn same_over(name: &str, frames: usize, capacity: StreamCapacity, steps: &[Step]
 
 #[test]
 fn with_every_page_in_it_renders_what_a_memory_clip_renders() {
-    use Step::{Publish, Render, Set};
+    use Step::{Loop, Render, Roll, Set, Stop, Tempo};
     same(
         "seeks, a stop, a transport loop and a tempo change",
         64,
         &[
             Set(Shape::at(0.01)),
             Render(2_000),
-            Publish(|at| playing(at, 0.2)),
+            Roll(0.2),
             Render(900),
-            Publish(|_| stopped(0.1)),
+            Stop(0.1),
             Render(300),
-            Publish(|at| playing(at, 0.05)),
+            Roll(0.05),
             Render(500),
-            Publish(|at| looped(playing(at, 0.0), 0.02, 0.1)),
+            Loop(Some((0.02, 0.1))),
+            Roll(0.0),
             Render(5_000),
-            Publish(|at| transport(97.0, rolls(at, 0.05))),
+            Loop(None),
+            Tempo(97.0),
+            Roll(0.05),
             Render(2_000),
         ],
     );
@@ -554,11 +602,11 @@ pub(crate) fn short_sighted() -> StreamCapacity {
 
 /// Stops the transport on a beat, and lets the pages of what a play would read from there be
 /// loaded before it plays.
-fn locate(stopped_at: fn(usize) -> Transport, rolls: fn(usize) -> Transport) -> [Step; 3] {
+fn locate(stopped_on: f64, rolls_on: f64) -> [Step; 3] {
     [
-        Step::Publish(stopped_at),
+        Step::Stop(stopped_on),
         Step::Render(4_096),
-        Step::Publish(rolls),
+        Step::Roll(rolls_on),
     ]
 }
 
@@ -583,17 +631,17 @@ fn jumping() -> Option<ClipMap> {
 /// clip that starts later, with no more than a handful of pages at a time.
 #[test]
 fn what_is_read_is_loaded_in_time() {
-    use Step::{Publish, Render, Set};
+    use Step::{Loop, Render, Roll, Set, Stop, Tempo};
     let mut steps = vec![Set(Shape::at(0.0)), Render(12_000)];
     // A transport loop that ends just short of a page, which only the run on past the wrap reads.
-    steps.extend(locate(
-        |_| stopped(1.0),
-        |at| looped(playing(at, 1.0), 1.0, 25_592.0 / 24_000.0),
-    ));
+    steps.push(Stop(1.0));
+    steps.push(Loop(Some((1.0, 25_592.0 / 24_000.0))));
+    steps.extend(locate(1.0, 1.0));
     steps.push(Render(9_000));
-    steps.extend(locate(|_| stopped(6.0), |at| playing(at, 6.0)));
+    steps.push(Loop(None));
+    steps.extend(locate(6.0, 6.0));
     steps.push(Render(3_000));
-    steps.push(Publish(|at| transport(97.0, rolls(at, 3.0))));
+    steps.extend([Tempo(97.0), Roll(3.0)]);
     let buffers = same_over(
         "rolling and a transport loop",
         LONG,
@@ -604,8 +652,8 @@ fn what_is_read_is_loaded_in_time() {
     assert!((4..=9).contains(&buffers), "{buffers} buffers");
 
     let shaped = |shape: Shape| {
-        let mut steps = vec![Step::Publish(|_| stopped(0.0)), Set(shape), Render(4_096)];
-        steps.extend([Publish(|at| playing(at, 0.0)), Render(20_000)]);
+        let mut steps = vec![Step::Stop(0.0), Set(shape), Render(4_096)];
+        steps.extend([Roll(0.0), Render(20_000)]);
         steps
     };
     let looped = Shape {
@@ -668,7 +716,7 @@ fn a_stopped_transport_reads_ahead_for_a_play() {
         load(&mut streamed.feeder);
         out.block(64);
     }
-    streamed.transport.publish(playing(out.frame(), 2.0));
+    streamed.roll_at(out.frame(), 2.0);
     let at = out.frame();
     out.block(512);
     // Beat 2 is frame 48 000, past the 64 frames the start fades in over.
@@ -701,10 +749,10 @@ fn a_clip_far_from_the_playhead_holds_no_buffers() {
     };
     play(&mut out, &mut streamed.feeder);
     assert_eq!(streamed.feeder.buffers(), 0);
-    streamed.transport.publish(playing(out.frame(), 8.0));
+    streamed.roll_at(out.frame(), 8.0);
     play(&mut out, &mut streamed.feeder);
     assert!(streamed.feeder.buffers() > 0);
-    streamed.transport.publish(playing(out.frame(), 0.0));
+    streamed.roll_at(out.frame(), 0.0);
     play(&mut out, &mut streamed.feeder);
     assert_eq!(streamed.feeder.buffers(), 0);
 }
@@ -759,7 +807,7 @@ fn a_fill_says_what_it_planned_for_and_how_long_it_lasts() {
     // the buffers run out.
     let mut answer = ready;
     for beat in [4.0, 6.0, 7.0, 2.0, 5.0, 3.0, 1.0, 4.0, 6.0, 7.0, 2.0, 5.0] {
-        streamed.transport.publish(playing(0, beat));
+        streamed.roll_at(0, beat);
         for _ in 0..64 {
             answer = streamed.feeder.fill().unwrap();
             let Filled::Read { within } = answer else {

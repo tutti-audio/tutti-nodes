@@ -109,7 +109,7 @@ fn seeks_while_starved_count_their_silent_frames() {
     let mut out = Rendering::over(&mut streamed.node);
     run(&mut out, &mut streamed, 1_024, true);
     for (at, beat) in [(1_024, 4.0), (1_536, 6.0)] {
-        streamed.transport.publish(playing(at, beat));
+        streamed.roll_at(at, beat);
         run(&mut out, &mut streamed, at + 512, false);
     }
     // The first seek is faded over 64 frames, which are not missing.
@@ -129,9 +129,7 @@ fn a_gap_just_past_a_seek_and_an_arrival_mid_fade_make_no_step() {
     let mut out = Rendering::over(&mut streamed.node);
     run(&mut out, &mut streamed, 1_024, true);
     // Frame 4 086, ten before the end of the fourth page, the last one sent.
-    streamed
-        .transport
-        .publish(playing(1_024, 4_086.0 / BEAT as f64));
+    streamed.roll_at(1_024, 4_086.0 / BEAT as f64);
     out.block(16);
     // Only the old side is heard: the ten frames that are in are not played up to the gap.
     for (k, sample) in out.out[0][1_024..1_040].iter().enumerate() {
@@ -159,14 +157,14 @@ fn stopped_it_wakes_for_a_seek_and_for_its_pages() {
     };
     load(&mut streamed.feeder);
     assert!(idles(&mut out));
-    streamed.transport.publish(stopped(2.0));
+    streamed.stop_on(out.frame(), 2.0);
     out.block(64);
     assert!(!out.rig.is_skipped(), "the seek");
     assert!(!idles(&mut out), "its pages are not in");
     load(&mut streamed.feeder);
     assert!(idles(&mut out));
     let at = out.frame();
-    streamed.transport.publish(playing(at, 2.0));
+    streamed.roll_at(at, 2.0);
     out.block(512);
     for (n, sample) in out.out[0][at..].iter().enumerate().skip(64) {
         assert_eq!(*sample, ramp(48_000 + n, 0) as f32, "frame {n}");
@@ -264,7 +262,7 @@ fn past_its_end_it_is_silent_and_counts_nothing() {
     let mut out = Rendering::over(&mut streamed.node);
     run(&mut out, &mut streamed, 4_096, true);
     assert_eq!(silent(&out.out[0], 2_064..4_096), 2_032);
-    streamed.transport.publish(stopped(0.0));
+    streamed.stop_on(out.frame(), 0.0);
     run(&mut out, &mut streamed, 4_608, false);
     assert_eq!(streamed.handle.missing().lost, 0);
 }
@@ -397,6 +395,7 @@ fn a_fork_has_the_value_and_its_own_transport() {
         handle,
         feeder,
         transport,
+        machine: Machine::new(playing(0, 1.0)),
     };
     let region = Samples::new(100)..Samples::new(LONG);
     let layout = SampleLayout::new(Samples::new(LONG))
@@ -485,9 +484,7 @@ fn a_gap_between_two_loaded_pages_is_found() {
     let mut out = Rendering::over(&mut streamed.node);
     run(&mut out, &mut streamed, 64, true);
     // Back by two pages, less the few frames the first block then starts with.
-    streamed
-        .transport
-        .publish(playing(64, 6_086.0 / BEAT as f64));
+    streamed.roll_at(64, 6_086.0 / BEAT as f64);
     // One step every fourth block, so that each page is played around before it arrives.
     while out.frame() < 4_096 {
         if out.frame() % 256 == 64 {

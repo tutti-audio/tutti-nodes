@@ -213,7 +213,7 @@ fn the_output_does_not_depend_on_how_long_the_transport_was_stopped() {
             rig.block(17);
         }
         let roll = rig.frame();
-        rig.publish(ramping(roll));
+        rig.play();
         rig.to(roll + 3_000);
         rig.mono_out()[roll..].to_vec()
     };

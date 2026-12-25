@@ -152,10 +152,10 @@ fn a_locate_waits_for_the_pages_its_priming_reads() {
     assert_eq!(streamed.rig.handle.prepared(), Some(count));
 
     let roll = streamed.rig.frame();
-    streamed.rig.publish(playing(roll, 0.5));
+    streamed.rig.roll_at(0.5);
     let mut whole = memory(stopped(0.5), 4.0, 0.0);
     whole.to(roll);
-    whole.publish(playing(roll, 0.5));
+    whole.roll_at(0.5);
     streamed.to(roll + 8_000);
     whole.to(roll + 8_000);
     assert_eq!(streamed.rig.handle.late_primings().lost, 0);
@@ -171,7 +171,7 @@ fn a_seek_past_the_pages_is_silent_until_they_arrive() {
     let mut streamed = Streaming::new(playing(0, 0.0), 2.0, 0.0);
     streamed.to(at);
     let missing = streamed.rig.handle.missing().lost;
-    streamed.rig.publish(playing(at, 1.5));
+    streamed.rig.roll_at(1.5);
     // The feeder does not run.
     streamed.rig.to(at + 1_024);
     assert!(streamed.rig.out[0][at + 64..].iter().all(|&x| x == 0.0));
@@ -207,7 +207,7 @@ fn a_bridge_whose_pages_come_late_takes_over_further_on() {
         let mut streamed = Streaming::over(tone.clone(), playing(0, 0.0), 4.0, 0.0);
         streamed.to(at);
         let before = streamed.rig.handle.missing().lost;
-        streamed.rig.publish(playing(at, 1.0));
+        streamed.rig.roll_at(1.0);
         // The feeder does not run for longer than a bridge.
         streamed.rig.to(at + late);
         streamed.to(at + 6_000);

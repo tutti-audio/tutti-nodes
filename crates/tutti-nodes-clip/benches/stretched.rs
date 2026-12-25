@@ -8,8 +8,9 @@
 //! primings, the blocks about the beat,
 //! those from a second after it, and the resident memory a clip adds.
 //! `plain` in place of the offsets renders as many [`StreamedClip`]s, to compare. `seek` after
-//! the count goes on to move the rolling transport 200 times, half a second apart, and reports
-//! the blocks that hear of a move, each of which primes every clip. `memory` after `seek` renders
+//! the count goes on to seek the rolling transport 200 times, half a second apart, by a
+//! [`Machine`]'s commands as an app does, and reports the blocks that hear of a seek and the 100
+//! after each. `memory` after `seek` renders
 //! [`StretchedClip`]s of the take in memory, which have their audio wherever they are moved to.
 
 use std::hint::black_box;
@@ -26,7 +27,9 @@ use tutti_nodes_clip::{
     StretchedClip, StretchedClipValue, StretchedStreamedClip, VocoderSettings,
 };
 use tutti_tempo::TempoMap;
-use tutti_timeline::{Playback, SecondsPerSecond, Segment, TimeMap, Transport};
+use tutti_timeline::{
+    At, Command, Machine, Playback, SecondsPerSecond, Segment, TimeMap, Transport,
+};
 use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples, Seconds};
 
 const RATE: usize = 48_000;
@@ -128,7 +131,7 @@ fn main() {
         from: Beat::ZERO,
     })
     .expect("a beat");
-    let tempo = transport.clone();
+    let mut machine = Machine::new(transport.clone());
     let transport = Publisher::new(transport);
     let map = TimeMap::<Seconds>::new([Segment {
         start: Seconds::new(0.0),
@@ -223,7 +226,7 @@ fn main() {
             steady.push(taken);
         }
     }
-    // The blocks that hear of a move, and the 100 after each, about 130 ms.
+    // The blocks that hear of a seek, and the 100 after each, about 130 ms.
     let (mut seeked, mut after) = (Vec::new(), Vec::new());
     let mut since = usize::MAX;
     if seeks {
@@ -241,15 +244,17 @@ fn main() {
                 seed ^= seed << 5;
                 // Half a second to four and a half into the clips.
                 let into = 1.0 + 8.0 * f64::from(seed) / f64::from(u32::MAX);
-                transport.publish(
-                    tempo
-                        .clone()
-                        .with_playback(Playback::Playing {
-                            since: Frame::new((block * BLOCK) as u64),
-                            from: Beat::new(start.get() + into),
-                        })
-                        .expect("a beat"),
-                );
+                let seek = Command::Seek {
+                    to: Beat::new(start.get() + into),
+                    at: At::NextBlock,
+                };
+                let now = Frame::new((block * BLOCK) as u64);
+                if let Some(queued) = machine.command(seek, now).expect("a seek") {
+                    transport.publish(queued.clone());
+                }
+                if let Some(applied) = machine.advance(now) {
+                    transport.publish(applied.clone());
+                }
             }
             let now = Instant::now();
             renderer.render(Samples::new(BLOCK), |_, _, planes| {

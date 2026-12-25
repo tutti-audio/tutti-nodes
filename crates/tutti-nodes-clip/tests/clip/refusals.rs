@@ -189,7 +189,7 @@ fn prepare_refuses_another_rate_and_a_second_processor() {
 fn a_tempo_change_that_shortens_a_segment_silences_it_and_counts_it() {
     let value = ramp_clip(0.0).with_map(beats(&[(0.0, 0.5), (0.01, 0.5)]));
     let mut rig = Rig::mono(playing(0, 0.0), value);
-    rig.publish(transport(500.0, rolls(0, 0.0)));
+    rig.command(tempo(500.0));
     rig.to(400);
     check(rig.mono_out(), 0..58, |_| 0.0);
     // Source frames a frame: 0.5 s a beat at 500 BPM.
@@ -208,7 +208,7 @@ fn a_tempo_change_that_takes_a_speed_out_of_range_silences_it_and_counts_it() {
     let mut rig = Rig::mono(playing(0, 0.0), value);
     rig.to(100);
     assert_eq!(rig.handle.out_of_range(), Losses::ZERO);
-    rig.publish(transport(200.0, rolls(100, 100.0 / BEAT as f64)));
+    rig.command(tempo(200.0));
     rig.to(300);
     assert_eq!(rig.handle.out_of_range(), Losses::lost(200));
     check(rig.mono_out(), 164..300, |_| 0.0);

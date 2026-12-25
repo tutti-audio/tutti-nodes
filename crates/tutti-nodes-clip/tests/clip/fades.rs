@@ -53,7 +53,7 @@ fn a_seek_and_a_wrap_read_the_factor_of_the_place() {
     let mut rig = Rig::mono(playing(0, 0.0), value);
     rig.to(640);
     // To frame 8 000 of the clip, on frame 640.
-    rig.publish(playing(640, 1.0 / 3.0));
+    rig.roll_at(1.0 / 3.0);
     rig.to(2_000);
     check(rig.mono_out(), 704..2_000, |n| {
         ramp(n + 7_360, 0) * factor(n + 7_360)
@@ -171,7 +171,7 @@ fn a_clip_is_silent_from_clip_fade_frames_after_what_it_plays_ends() {
     // A stop of the transport.
     let mut rig = Rig::mono(playing(0, 1.0), ramp_clip(1.0));
     rig.to(1_000);
-    rig.publish(stopped(1.0));
+    rig.stop_on(1.0);
     rig.to(1_500);
     ends_at(rig.mono_out(), 1_000);
 }

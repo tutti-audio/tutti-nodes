@@ -14,8 +14,9 @@ use tutti_nodes_clip::{
     ClipAudio, ClipError, Publisher, StretchedClip, StretchedClipHandle, StretchedClipValue,
     VocoderSettings,
 };
-use tutti_timeline::{Playback, SecondsPerSecond, Segment, TimeMap, Transport};
-use tutti_units::{Beat, BeatDuration, SampleRate, Samples, Seconds};
+use tutti_timeline::{At, Command};
+use tutti_timeline::{SecondsPerSecond, Segment, TimeMap, Transport};
+use tutti_units::{Beat, BeatDuration, Frame, SampleRate, Samples, Seconds};
 
 type Stretched = Rig<f32, StretchedClipHandle<f32>>;
 
@@ -222,7 +223,7 @@ fn after_a_locate_the_first_frame_is_already_right() {
             assert_eq!(rig.handle.prepared(), Some(count));
             rig.to(stopped_for);
             let roll = rig.frame();
-            rig.publish(playing(roll, beat));
+            rig.roll_at(beat);
             rig.to(roll + 8_000);
             assert_eq!(rig.handle.late_primings().lost, 0);
             rig.mono_out()[roll..].to_vec()
@@ -253,7 +254,7 @@ fn a_locate_before_the_clip_primes_for_its_start() {
     let mut rig = rig(stopped(0.5), value(rough, start));
     rig.to(settings(1).lead(Samples::new(64)).get());
     let roll = rig.frame();
-    rig.publish(playing(roll, 0.5));
+    rig.roll_at(0.5);
     rig.to(roll + 6_000);
     assert_eq!(rig.handle.late_primings().lost, 0);
     let out = &rig.mono_out()[roll..];
@@ -329,7 +330,7 @@ fn no_splice_steps() {
 
     let mut stopping = rig(playing(0, 0.0), value_of());
     stopping.to(10_016);
-    stopping.publish(stopped(0.5));
+    stopping.stop_on(0.5);
     stopping.to(11_000);
     assert!(largest_step(stopping.mono_out()) < STEP);
     near(stopping.mono_out(), 10_080..11_000, 1e-12, |_| 0.0);
@@ -346,7 +347,7 @@ fn a_new_tempo_from_the_playhead_primes_nothing() {
         let mut rig = rig(playing(0, 0.0), value);
         rig.to(10_000);
         let late = rig.handle.late_primings();
-        rig.publish(tempo_from(beat, 150.0));
+        rig.command(tempo_from(beat, 150.0));
         rig.to(20_000);
         assert_eq!(rig.handle.unprimed_jumps().lost, 0, "from {from}");
         assert_eq!(rig.handle.late_primings(), late, "from {from}");
@@ -354,26 +355,18 @@ fn a_new_tempo_from_the_playhead_primes_nothing() {
     }
 }
 
-/// A transport that has played from beat 0 on frame 0, at 120 BPM up to `beat` and at `bpm` from
-/// there.
-fn tempo_from(beat: f64, bpm: f64) -> Transport {
+/// A tempo of 120 BPM up to `beat` and of `bpm` from there, at once.
+fn tempo_from(beat: f64, bpm: f64) -> Command {
     use tutti_tempo::{TempoMap, TempoPoint, Transition};
     let point = |beat: f64, bpm: f64| TempoPoint {
         beat: Beat::new(beat),
         tempo: tutti_units::Bpm::new(bpm).unwrap(),
         transition: Transition::Step,
     };
-    Transport::new(
-        TempoMap::new([point(0.0, 120.0), point(beat, bpm)]).unwrap(),
-        Default::default(),
-        RATE,
-        Samples::new(512),
-    )
-    .with_playback(Playback::Playing {
-        since: tutti_units::Frame::ZERO,
-        from: Beat::ZERO,
-    })
-    .unwrap()
+    Command::Tempo {
+        map: TempoMap::new([point(0.0, 120.0), point(beat, bpm)]).unwrap(),
+        at: At::NextBlock,
+    }
 }
 
 /// A speed under a quarter or over four is refused, as is a hop over a quarter of its window.
@@ -476,7 +469,7 @@ fn a_locate_while_rolling_is_joined() {
     rig.to(10_016);
     let late = rig.handle.late_primings().lost;
     // A quarter of a period on in the source from where it was.
-    rig.publish(playing(10_016, 10_032.0 / BEAT as f64));
+    rig.roll_at(10_032.0 / BEAT as f64);
     rig.to(14_000);
     assert!(largest_step(rig.mono_out()) < STEP);
     near(rig.mono_out(), 11_200..14_000, 2e-3, |n| tone(n + 16));
@@ -517,7 +510,7 @@ fn a_locate_in_place_is_joined() {
     let value = value(tone, 0.0).with_map(speed(1.5));
     let mut rig = rig(playing(0, 0.0), value);
     rig.to(10_016);
-    rig.publish(playing(10_016, 10_016.0 / BEAT as f64));
+    rig.roll_at(10_016.0 / BEAT as f64);
     rig.to(14_000);
     assert!(largest_step(rig.mono_out()) < STEP);
 }
@@ -537,7 +530,7 @@ fn a_seek_keeps_the_attack_at_its_target() {
             rig.to(at);
             // The beat whose source frame is `target`.
             let beat = clip_start + target as f64 / rate / BEAT as f64;
-            rig.publish(playing(at, beat));
+            rig.roll_at(beat);
             rig.to(at + 2_000);
             near(rig.mono_out(), at + 64..at + BRIDGE, 1e-6, |n| {
                 rough(target + n - at)
@@ -563,7 +556,7 @@ fn a_clip_that_starts_after_a_seek_starts_on_its_first_sample() {
         let mut rig = rig(playing(0, 0.0), value);
         rig.to(at);
         // 200 frames before the clip's start.
-        rig.publish(playing(at, 2.0 - 200.0 / BEAT as f64));
+        rig.roll_at(2.0 - 200.0 / BEAT as f64);
         rig.to(at + 2_000);
         near(rig.mono_out(), at..at + 200, 1e-12, |_| 0.0);
         near(rig.mono_out(), at + 200..at + 200 + BRIDGE, 1e-6, |n| {
@@ -582,7 +575,7 @@ fn a_bridge_is_joined_without_a_rise() {
             .set(value(tone, 0.0).with_map(speed(2.0)))
             .unwrap();
         rig.to(10_000);
-        rig.publish(playing(10_000, 0.5 + f64::from(offset) / 3_000.0));
+        rig.roll_at(0.5 + f64::from(offset) / 3_000.0);
         rig.to(13_000);
         let joined = &rig.mono_out()[10_000 + BRIDGE..10_000 + BRIDGE + 64];
         assert!(joined.iter().all(|x| x.abs() < 0.5 * 1.02), "{offset}");
@@ -602,11 +595,8 @@ fn a_wrap_under_a_bridge_is_followed_and_spliced() {
     rig.to(10_000);
     // 300 frames before the wrap.
     let target = round - 300;
-    rig.publish(looped(
-        playing(10_000, target as f64 / BEAT as f64),
-        0.0,
-        region,
-    ));
+    rig.command(loop_of(Some((0.0, region))));
+    rig.roll_at(target as f64 / BEAT as f64);
     rig.to(10_000 + BRIDGE);
     assert!(largest_step(rig.mono_out()) < STEP);
     near(rig.mono_out(), 10_364..10_000 + BRIDGE, 1e-6, |n| {
@@ -623,7 +613,7 @@ fn a_bridge_looks_for_transients_once_it_is_over() {
     let mut rig = rig(playing(0, 0.0), value);
     rig.to(at);
     // 4 000 source frames short of the click.
-    rig.publish(playing(at, (click - 4_000) as f64 / rate / BEAT as f64));
+    rig.roll_at((click - 4_000) as f64 / rate / BEAT as f64);
     let there = at + (4_000.0 / rate) as usize;
     rig.to(there + 2_000);
     let out = &rig.mono_out()[there - 1_000..there + 1_000];
@@ -641,7 +631,7 @@ fn seeks_inside_a_bridge_each_start_another_from_their_own_target() {
         rig.to(10_000);
         for (target, lasts) in [(9_000, 100), (2_000, 300), (7_000, 64), (4_000, 500)] {
             let at = rig.frame();
-            rig.publish(playing(at, target as f64 / rate / BEAT as f64));
+            rig.roll_at(target as f64 / rate / BEAT as f64);
             rig.to(at + lasts);
             near(
                 rig.mono_out(),
@@ -663,8 +653,57 @@ fn a_loop_shorter_than_a_bridge_is_one_bridge() {
         let mut rig = rig(looped(playing(0, 0.0), 0.0, region), value);
         rig.to(5_000);
         let before = rig.handle.late_primings().lost;
-        rig.publish(looped(playing(5_000, 100.0 / BEAT as f64), 0.0, region));
+        rig.command(loop_of(Some((0.0, region))));
+        rig.roll_at(100.0 / BEAT as f64);
         rig.to(10_000);
         assert_eq!(rig.handle.late_primings().lost - before, 1, "speed {rate}");
+    }
+}
+
+/// A seek of a rolling transport, which keeps its roll frame, is bridged, whether it takes
+/// effect at once or was queued and published ahead: the source is read from the target, its
+/// attacks whole. So is a seek to the place the transport is on.
+#[test]
+fn a_seek_of_a_rolling_transport_is_bridged() {
+    let at = 10_048;
+    for rate in [0.5, 2.0] {
+        for (queued, target) in [
+            (false, 4_000),
+            (true, 4_000),
+            (false, (at as f64 * rate) as usize),
+        ] {
+            let value = value(rough, 0.0).with_map(speed(rate));
+            let mut rig = rig(playing(0, 0.0), value);
+            let beat = target as f64 / rate / BEAT as f64;
+            // The start, which came unprimed, is a bridge of its own.
+            rig.to(at - 512);
+            let before = rig.handle.late_primings().lost;
+            if queued {
+                let seek = Command::Seek {
+                    to: Beat::new(beat),
+                    at: At::Frame(Frame::new(at as u64)),
+                };
+                let now = Frame::new(at as u64 - 512);
+                let ahead = rig.machine.command(seek, now).unwrap();
+                rig.transport.publish(ahead.unwrap().clone());
+                rig.to(at);
+                let applied = rig.machine.advance(Frame::new(at as u64));
+                rig.transport.publish(applied.unwrap().clone());
+            } else {
+                rig.to(at);
+                rig.seek(beat);
+            }
+            rig.to(at + 2_000);
+            let bridges = rig.handle.late_primings().lost - before;
+            assert_eq!(bridges, 1, "{rate} {queued} {target}");
+            assert_eq!(
+                rig.handle.unprimed_jumps().lost,
+                0,
+                "{rate} {queued} {target}"
+            );
+            near(rig.mono_out(), at + 64..at + BRIDGE, 1e-6, |n| {
+                rough(target + n - at)
+            });
+        }
     }
 }

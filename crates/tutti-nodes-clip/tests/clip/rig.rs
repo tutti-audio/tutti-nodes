@@ -10,7 +10,10 @@ use tutti_graph_node::{Alignment, Arrival, AudioOutput, Node, OutputFrame, Rende
 use tutti_music::MeterMap;
 use tutti_nodes_clip::{Clip, ClipAudio, ClipHandle, ClipValue, Publisher};
 use tutti_tempo::{TempoMap, TempoPoint, Transition};
-use tutti_timeline::{LoopRegion, Playback, SecondsPerBeat, Segment, TimeMap, Transport};
+use tutti_timeline::{
+    At, Command, LoopRegion, Machine, Playback, SecondsPerBeat, Segment, StopMode, TimeMap,
+    Transport,
+};
 use tutti_units::{Beat, BeatDuration, Bpm, Frame, SampleRate, Samples, Seconds};
 
 pub(crate) const RATE: SampleRate = SampleRate::HZ_48000;
@@ -143,11 +146,98 @@ pub(crate) fn check(out: &[f64], frames: std::ops::Range<usize>, expected: impl 
     }
 }
 
+/// A tempo of `bpm` throughout, at once: the position stays.
+pub(crate) fn tempo(bpm: f64) -> Command {
+    Command::Tempo {
+        map: TempoMap::constant(Bpm::new(bpm).unwrap()),
+        at: At::NextBlock,
+    }
+}
+
+/// The loop from the first beat to the second, or none, at once.
+pub(crate) fn loop_of(region: Option<(f64, f64)>) -> Command {
+    Command::Loop {
+        region: region.map(|(from, to)| LoopRegion::new(Beat::new(from), Beat::new(to)).unwrap()),
+        at: At::NextBlock,
+    }
+}
+
+/// A seek to `beat`, at once.
+pub(crate) fn seek(beat: f64) -> Command {
+    Command::Seek {
+        to: Beat::new(beat),
+        at: At::NextBlock,
+    }
+}
+
+/// Gives `machine` `command` at `now`, and publishes through `transport` what that changes and
+/// what is then due.
+pub(crate) fn give(
+    machine: &mut Machine,
+    transport: &Publisher<Transport>,
+    command: Command,
+    now: Frame,
+) {
+    if let Some(queued) = machine.command(command, now).expect("a command") {
+        transport.publish(queued.clone());
+    }
+    apply_due(machine, transport, now);
+}
+
+/// Applies what is due by frame `end`, on the frame it is due, and publishes it.
+pub(crate) fn apply_due(machine: &mut Machine, transport: &Publisher<Transport>, end: Frame) {
+    // Each turn applies a command, of which there are so many at the most.
+    for _ in 0..Machine::CAPACITY {
+        let Some(due) = machine.deadline().filter(|due| *due <= end) else {
+            return;
+        };
+        if let Some(applied) = machine.advance(due) {
+            transport.publish(applied.clone());
+        }
+    }
+}
+
+/// Rolls from `beat`: a seek of a transport that rolls, and a play from there of one that is
+/// stopped.
+pub(crate) fn roll_at(
+    machine: &mut Machine,
+    transport: &Publisher<Transport>,
+    beat: f64,
+    now: Frame,
+) {
+    match machine.transport().playback() {
+        Playback::Playing { .. } => give(machine, transport, seek(beat), now),
+        Playback::Stopped { beat: on } => {
+            if on != Beat::new(beat) {
+                give(machine, transport, seek(beat), now);
+            }
+            give(machine, transport, Command::Play { at: At::NextBlock }, now);
+        }
+    }
+}
+
+/// Stops on `beat`.
+pub(crate) fn stop_on(
+    machine: &mut Machine,
+    transport: &Publisher<Transport>,
+    beat: f64,
+    now: Frame,
+) {
+    let stop = Command::Stop {
+        at: At::NextBlock,
+        mode: StopMode::Pause,
+    };
+    give(machine, transport, stop, now);
+    give(machine, transport, seek(beat), now);
+}
+
 pub(crate) struct Rig<F: Float, H = ClipHandle<F>> {
     pub(crate) node: NodeRig<F>,
     pub(crate) port: AudioOutput,
     pub(crate) handle: H,
     pub(crate) transport: Publisher<Transport>,
+    /// What moves the transport, as an app does: by commands.
+    pub(crate) machine: Machine,
     /// The output frames rendered, one vector a channel.
     pub(crate) out: Vec<Vec<f64>>,
     /// The output frames the graph has skipped, less those it has repeated.
@@ -180,10 +270,12 @@ impl<F: Float, H> Rig<F, H> {
     ) -> Self {
         let node = NodeRig::prepare(node, RenderConfig::default()).unwrap();
         let [port] = node.declaration().audio_outputs().indices().unwrap();
+        let machine = Machine::new((*transport.current()).clone());
         Self {
             node,
             port,
             handle,
+            machine,
             transport,
             out: vec![Vec::new()],
             skipped: 0,
@@ -210,6 +302,8 @@ impl<F: Float, H> Rig<F, H> {
         let at = Frame::new(self.output_frame() as u64);
         let follows = self.next;
         self.next = Some(at + Samples::new(frames));
+        let last = at + Samples::new(frames - 1);
+        apply_due(&mut self.machine, &self.transport, last);
         let output = OutputFrame::new(at, Alignment::ZERO, Arrival::ZERO).following(follows);
         let node = &mut self.node;
         assert_no_alloc(|| node.run(Samples::new(frames), output)).unwrap();
@@ -228,8 +322,41 @@ impl<F: Float, H> Rig<F, H> {
         }
     }
 
+    /// Another transport altogether, as a test builds one. One that only moves this one is a
+    /// [`command`](Self::command): a transport built anew starts another roll, which no seek of a
+    /// [`Machine`] does.
     pub(crate) fn publish(&mut self, transport: Transport) {
+        self.machine = Machine::new(transport.clone());
         self.transport.publish(transport);
+    }
+
+    /// Gives the machine `command` before the next block. One due at once applies on its first
+    /// frame, and one queued for later when its block is rendered.
+    pub(crate) fn command(&mut self, command: Command) {
+        let now = Frame::new(self.output_frame() as u64);
+        give(&mut self.machine, &self.transport, command, now);
+    }
+
+    /// Moves the position to `beat`, playing on if playing.
+    pub(crate) fn seek(&mut self, beat: f64) {
+        self.command(seek(beat));
+    }
+
+    pub(crate) fn play(&mut self) {
+        self.command(Command::Play { at: At::NextBlock });
+    }
+
+    /// Rolls from `beat`: a seek of a transport that rolls, and a play from there of one that
+    /// is stopped.
+    pub(crate) fn roll_at(&mut self, beat: f64) {
+        let now = Frame::new(self.output_frame() as u64);
+        roll_at(&mut self.machine, &self.transport, beat, now);
+    }
+
+    /// Stops on `beat`.
+    pub(crate) fn stop_on(&mut self, beat: f64) {
+        let now = Frame::new(self.output_frame() as u64);
+        stop_on(&mut self.machine, &self.transport, beat, now);
     }
 
     /// The first channel's output.

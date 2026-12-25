@@ -3,8 +3,12 @@
 
 use crate::rig::*;
 use tutti_buffers::ChannelMap;
-use tutti_timeline::{Playback, SecondsPerSecond, Segment, TimeMap, Transport};
-use tutti_units::{Beat, Gain, Seconds};
+use tutti_timeline::{At, Command, LoopRegion, SecondsPerSecond, Segment, StopMode, TimeMap};
+use tutti_units::{Beat, Frame, Gain, Seconds};
+
+fn region(from: f64, to: f64) -> LoopRegion {
+    LoopRegion::new(Beat::new(from), Beat::new(to)).unwrap()
+}
 
 /// The source frames of the tone: more than the series reaches.
 const FRAMES: usize = 200_000;
@@ -54,46 +58,33 @@ fn series<H>(rig: &mut Rig<f32, H>, seed: u64, set: impl Fn(&mut H, Place)) -> (
         offset: 0,
         gain: 1.0,
     };
-    let (mut bpm, mut beat) = (120.0, 0.25);
     set(&mut rig.handle, place);
     let mut worst = (0.0, String::new());
-    // The loop, while one is on.
-    let mut round: Option<(f64, f64)> = None;
-    let rolling = |bpm: f64, since: usize, beat: f64, round: Option<(f64, f64)>| -> Transport {
-        let playing = transport(bpm, rolls(since, beat));
-        round.map_or(playing.clone(), |(from, to)| {
-            looped(playing.clone(), from, to)
-        })
-    };
-    rig.publish(rolling(bpm, 0, beat, round));
+    rig.roll_at(0.25);
     rig.to(3_000);
+    // The output frame the last move was made at, for how far back the frames may skip.
     let mut since = 0;
-    for event in 0..80 {
+    let mut looping = false;
+    let beat_of = |random: &mut Random| 0.05 + random.below(2_000) as f64 / 1_000.0;
+    for event in 0..120 {
         let from = rig.frame();
         let at = rig.output_frame();
-        let what = match random.below(8) {
+        let what = match random.below(12) {
             0 => {
-                (since, beat) = (at, 0.05 + random.below(2_000) as f64 / 1_000.0);
-                rig.publish(rolling(bpm, since, beat, round));
+                since = at;
+                rig.seek(beat_of(&mut random));
                 "locate"
             }
             1 => {
-                beat = 0.05 + random.below(2_000) as f64 / 1_000.0;
-                rig.publish(transport(
-                    bpm,
-                    Playback::Stopped {
-                        beat: Beat::new(beat),
-                    },
-                ));
+                rig.stop_on(beat_of(&mut random));
                 rig.to(from + 1 + random.below(3_000) as usize);
                 since = rig.output_frame();
-                rig.publish(rolling(bpm, since, beat, round));
+                rig.play();
                 "stop and roll"
             }
             2 => {
                 // The playhead's beat moves with the tempo, and the clip's seconds with it.
-                bpm = 100.0 + random.below(41) as f64;
-                rig.publish(rolling(bpm, since, beat, round));
+                rig.command(tempo(100.0 + random.below(41) as f64));
                 "tempo"
             }
             3 => {
@@ -107,25 +98,77 @@ fn series<H>(rig: &mut Rig<f32, H>, seed: u64, set: impl Fn(&mut H, Place)) -> (
                 "gain"
             }
             5 => {
-                // A loop on, down to little more than a block, or off again.
+                // A loop on, down to little more than a block, or off again: alone, or with a
+                // seek into it in the same block.
                 let from = 0.05 + random.below(1_000) as f64 / 1_000.0;
-                round = match round {
-                    None => Some((from, from + 0.03 + random.below(500) as f64 / 1_000.0)),
-                    Some(_) => None,
-                };
-                (since, beat) = (at, from);
-                rig.publish(rolling(bpm, since, beat, round));
+                looping = !looping;
+                let length = 0.03 + random.below(500) as f64 / 1_000.0;
+                rig.command(Command::Loop {
+                    region: looping.then(|| region(from, from + length)),
+                    at: At::NextBlock,
+                });
+                if random.below(2) == 0 {
+                    rig.seek(from);
+                }
                 "loop"
             }
             6 => {
                 // The playhead dragged: seeks some milliseconds apart.
                 for _ in 0..10 {
                     since = rig.output_frame();
-                    beat = 0.05 + random.below(2_000) as f64 / 1_000.0;
-                    rig.publish(rolling(bpm, since, beat, round));
+                    rig.seek(beat_of(&mut random));
                     rig.to(rig.frame() + 64 + random.below(400) as usize);
                 }
                 "drag"
+            }
+            7 => {
+                // To the place it is on.
+                let here = rig.machine.transport().position_at(Frame::new(at as u64));
+                rig.seek(here.beat.get());
+                "seek in place"
+            }
+            8 => {
+                rig.seek(beat_of(&mut random));
+                rig.seek(beat_of(&mut random));
+                "two seeks in a block"
+            }
+            9 => {
+                // A seek and a stop in one block, either first, and then a play.
+                let stop = Command::Stop {
+                    at: At::NextBlock,
+                    mode: StopMode::Pause,
+                };
+                if random.below(2) == 0 {
+                    rig.seek(beat_of(&mut random));
+                    rig.command(stop);
+                } else {
+                    rig.command(stop);
+                    rig.seek(beat_of(&mut random));
+                }
+                if random.below(2) == 0 {
+                    rig.to(rig.frame() + 64 + random.below(1_000) as usize);
+                }
+                since = rig.output_frame();
+                rig.play();
+                "seek and stop"
+            }
+            10 => {
+                // A seek queued for a frame ahead, and at times a loop change before it lands.
+                let due = Frame::new(at as u64 + 64 + random.below(2_000));
+                rig.command(Command::Seek {
+                    to: Beat::new(beat_of(&mut random)),
+                    at: At::Frame(due),
+                });
+                if random.below(3) == 0 {
+                    rig.to(rig.frame() + random.below(500) as usize);
+                    looping = !looping;
+                    let from = 0.05 + random.below(1_000) as f64 / 1_000.0;
+                    rig.command(Command::Loop {
+                        region: looping.then(|| region(from, from + 0.3)),
+                        at: At::NextBlock,
+                    });
+                }
+                "queued seek"
             }
             _ => {
                 let back = (rig.output_frame() - since).min(5_000) as u64;

@@ -154,12 +154,12 @@ fn a_stopped_clip_idles_and_wakes_for_a_play() {
     rig.to(200);
     assert!(!rig.node.has_reported_idle());
     rig.node.honour_idle(true);
-    rig.publish(stopped(1.0));
+    rig.stop_on(1.0);
     rig.block(64);
     assert!(rig.node.has_reported_idle());
     rig.block(64);
     assert!(rig.node.is_skipped());
-    rig.publish(playing(rig.frame(), 1.0));
+    rig.roll_at(1.0);
     let at = rig.frame();
     rig.block(64);
     assert!(!rig.node.is_skipped());

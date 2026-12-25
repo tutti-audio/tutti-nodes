@@ -14,7 +14,7 @@ const AT: usize = 1_000;
 fn a_stop_fades_the_frames_that_would_have_played() {
     let mut rig = Rig::mono(playing(0, 0.0), ramp_clip(0.0));
     rig.to(AT);
-    rig.publish(stopped(0.0));
+    rig.stop_on(0.0);
     rig.to(AT + 300);
     check(rig.mono_out(), 0..AT, |n| ramp(n, 0));
     check(rig.mono_out(), AT..AT + 300, |n| tail(ramp(n, 0), n - AT));
@@ -24,7 +24,7 @@ fn a_stop_fades_the_frames_that_would_have_played() {
 fn a_start_in_the_middle_of_the_sample_fades_in() {
     let mut rig = Rig::mono(stopped(1.0), ramp_clip(0.0));
     rig.to(AT);
-    rig.publish(playing(AT, 1.0));
+    rig.roll_at(1.0);
     rig.to(AT + 200);
     check(rig.mono_out(), 0..AT, |_| 0.0);
     check(rig.mono_out(), AT..AT + 200, |n| {
@@ -56,7 +56,7 @@ fn a_set_crossfades_and_is_applied() {
 fn a_seek_crossfades_from_where_it_was() {
     let mut rig = Rig::mono(playing(0, 0.0), ramp_clip(0.0));
     rig.to(AT);
-    rig.publish(playing(AT, 2.0));
+    rig.roll_at(2.0);
     rig.to(AT + 200);
     check(rig.mono_out(), AT..AT + 200, |n| {
         mix(ramp(n, 0), ramp(2 * BEAT + n - AT, 0), n - AT)
@@ -81,7 +81,7 @@ fn a_change_over_a_fade_composed_ahead_takes_it_once() {
     let mut rig = Rig::mono(looped(playing(0, 1.0), 1.0, 2.0), ramp_clip(0.0));
     let at = BEAT - 32;
     rig.to(at);
-    rig.publish(looped(stopped(1.0), 1.0, 2.0));
+    rig.stop_on(1.0);
     rig.to(at + 200);
     let composed = |n: usize| {
         if n < BEAT {
@@ -130,13 +130,13 @@ fn a_start_on_the_first_frame_of_the_sample_keeps_the_attack() {
     // Play.
     let mut rig = Rig::mono(stopped(0.0), ramp_clip(0.0));
     rig.to(AT);
-    rig.publish(playing(AT, 0.0));
+    rig.roll_at(0.0);
     rig.to(AT + 100);
     check(rig.mono_out(), AT..AT + 100, |n| ramp(n - AT, 0));
     // A seek from before the clip.
     let mut rig = Rig::mono(playing(0, 0.0), ramp_clip(2.0));
     rig.to(AT);
-    rig.publish(playing(AT, 2.0));
+    rig.roll_at(2.0);
     rig.to(AT + 100);
     check(rig.mono_out(), AT..AT + 100, |n| ramp(n - AT, 0));
     // A wrap from past the clip's window: the loop is beats 2 to 4, the clip beats 2 to 3.
@@ -198,8 +198,7 @@ fn a_tempo_edit_before_the_playhead_moves_a_seconds_map_and_splices() {
         let mut unmoved = Rig::mono(playing(0, 0.0), value);
         rig.to(at);
         // The beat reached at 120 BPM is `at / 24000`, which is `at * 120 / 121` frames at 121.
-        let beat = at as f64 / BEAT as f64;
-        rig.publish(transport(121.0, rolls(at, beat)));
+        rig.command(tempo(121.0));
         rig.to(at + 200);
         unmoved.to(at + 200);
         let place = (at as f64 * 120.0 / 121.0).floor() as usize;
