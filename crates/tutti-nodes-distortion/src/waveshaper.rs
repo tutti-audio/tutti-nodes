@@ -180,8 +180,14 @@ impl<F: Float> Processor<F> for WaveshaperProcessor<F> {
             let mut output = outputs.get_mut(self.out);
             let times = self.stage.times();
             let high = frames.get() * times;
-            for (frame, slot) in self.drives[..high].chunks_exact_mut(times).enumerate() {
-                slot.fill(F::from_design(self.drive.value_at(&inputs, frame)));
+            let drives = &mut self.drives[..high];
+            if self.drive.is_silent(&inputs) {
+                // The cell alone: one reading is every frame's drive.
+                drives.fill(F::from_design(self.drive.value()));
+            } else {
+                for (frame, slot) in drives.chunks_exact_mut(times).enumerate() {
+                    slot.fill(F::from_design(self.drive.value_at(&inputs, frame)));
+                }
             }
             let (shaper, drives) = (&mut self.shaper, &self.drives[..high]);
             self.stage
