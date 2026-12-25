@@ -48,8 +48,8 @@ fn swapping(period: usize) -> Instance<f64> {
     Instance::new(node).with_tweak(move |block| {
         if block % period == 0 {
             let gain = if block % (2 * period) == 0 { 0.5 } else { -0.5 };
-            // A publish in flight is refused, which drops it here.
-            let _ = handle.publish(new(gain, &h));
+            // One set in a fade waits for its end.
+            handle.set(new(gain, &h)).unwrap();
         }
     })
 }
@@ -130,7 +130,7 @@ fn a_fade_does_not_depend_on_the_cut_and_honouring_the_reports_across_one_change
         )
         .unwrap();
         Instance::new(node).with_tweak_at(frame, move || {
-            handle.publish(new).unwrap();
+            handle.set(new).unwrap();
         })
     };
     output_does_not_depend_on_the_cut(|| swapped_at(200), SHAPE, config);

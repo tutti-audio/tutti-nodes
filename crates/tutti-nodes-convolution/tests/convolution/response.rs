@@ -10,7 +10,7 @@ use tutti_graph_node::{PrepareError, RenderConfig, RenderMode};
 use tutti_nodes_contract::assert_near;
 use tutti_nodes_convolution::{
     Convolver, Head, ImpulseResponse, MatrixConvolver, MatrixImpulseResponse,
-    PartitionedResponseError, Partitioning, PublishError, ResponseError, ResponseRefused,
+    PartitionedResponseError, Partitioning, RefusedResponse, ResponseError, ResponseRefused,
 };
 use tutti_units::{Azimuth, Direction, Elevation, Hz, SampleRate, Samples};
 
@@ -281,7 +281,7 @@ fn a_graph_at_another_rate_is_refused_by_name() {
 }
 
 #[test]
-fn a_publish_the_node_cannot_take_is_refused_and_given_back() {
+fn a_set_the_node_cannot_take_is_refused_and_given_back() {
     let (_node, mut handle) = mono(&[1.0], cut(P, Head::Direct), 64, 0);
     let at = |rate| {
         ImpulseResponse::<f64>::new(&Planes::mono(&[1.0]), rate, cut(P, Head::Direct)).unwrap()
@@ -289,8 +289,8 @@ fn a_publish_the_node_cannot_take_is_refused_and_given_back() {
     let refused = |handle: &mut tutti_nodes_convolution::ResponseHandle<_>,
                    response: ImpulseResponse<f64>| {
         let frames = response.len();
-        match handle.publish(response) {
-            Err(PublishError::Refused { response, reason }) => {
+        match handle.set(response) {
+            Err(RefusedResponse { response, reason }) => {
                 assert_eq!(response.len(), frames, "the response comes back");
                 reason
             }
@@ -328,7 +328,7 @@ fn a_publish_the_node_cannot_take_is_refused_and_given_back() {
     ));
     // 64 frames, the longest the node was made for, are taken.
     handle
-        .publish(response(&[&taps(64, &[(63, 1.0)])], cut(P, Head::Direct)))
+        .set(response(&[&taps(64, &[(63, 1.0)])], cut(P, Head::Direct)))
         .unwrap();
 }
 

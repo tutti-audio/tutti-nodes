@@ -6,11 +6,11 @@
 //!     test -p tutti-nodes-convolution --release --test swap_loom
 //! ```
 //!
-//! The control thread publishes a response and then tries to publish a second while the audio
-//! thread renders a constant through them, a fade spanning two blocks. Each response is one tap,
-//! so every frame of the output names the gain in force. The model fails when a response is
-//! applied before its fade has ended, or published while one is in flight: the convolver then
-//! has no outgoing response for its fade and gives silence.
+//! The control thread sets three responses while the audio thread renders a constant through them,
+//! a fade spanning two blocks. Each response is one tap, so every frame of the output names the
+//! gain in force. The model fails when the processor is on a response the handle no longer
+//! publishes, or fades from one it was not on: the convolver then refuses the call, which gives
+//! silence, or the gain jumps.
 #![cfg(loom)]
 
 use arc_lend::Collector;
@@ -18,7 +18,7 @@ use loom::thread;
 use tutti_buffers::{Block, ChannelCount, Planes, PlanesMut};
 use tutti_graph_node::{PrepareContext, RenderConfig};
 use tutti_nodes_convolution::{
-    Head, ImpulseResponse, Partitioning, PublishError, ResponseRunner, ResponseSlot, Swap,
+    Head, ImpulseResponse, Partitioning, ResponseRunner, ResponseSlot, Swap,
 };
 use tutti_units::{SampleRate, Samples, Seconds};
 
@@ -52,7 +52,7 @@ fn block(runner: &mut ResponseRunner<ImpulseResponse<f64>>, out: &mut Vec<f64>) 
 }
 
 #[test]
-fn a_publish_is_faded_to_whole_and_the_next_waits_for_it() {
+fn every_fade_starts_where_the_last_ended_and_the_newest_response_is_reached() {
     loom::model(|| {
         let swap = Swap {
             longest: Samples::ZERO,
@@ -67,7 +67,7 @@ fn a_publish_is_faded_to_whole_and_the_next_waits_for_it() {
             ))
             .unwrap();
         let mut out = Vec::new();
-        // Sound before any publish, so the publishes fade.
+        // Sound before any set, so the sets fade.
         block(&mut runner, &mut out);
 
         let audio = thread::spawn(move || {
@@ -76,38 +76,23 @@ fn a_publish_is_faded_to_whole_and_the_next_waits_for_it() {
             }
             (runner, out)
         });
-        let first = handle.publish(gain(0.5)).unwrap();
-        let mut next = gain(0.25);
-        let mut second = None;
-        for _ in 0..2 {
-            match handle.publish(next) {
-                Ok(generation) => {
-                    second = Some(generation);
-                    break;
-                }
-                Err(PublishError::Pending(back)) => next = back,
-                Err(other) => panic!("refused: {other}"),
-            }
-            thread::yield_now();
+        for next in [0.5, 0.25] {
+            handle.set(gain(next)).unwrap();
         }
-        if second.is_some() {
-            assert!(handle.applied().has_reached(first));
-        }
+        let newest = handle.set(gain(0.125)).unwrap();
+        // This drops the earlier responses if the last one is applied.
+        let _ = handle.applied();
         let (mut runner, mut out) = audio.join().unwrap();
-
-        // Two more fades' worth of blocks, and the second publish if it has not gone in.
-        for _ in 0..3 {
-            block(&mut runner, &mut out);
-        }
-        let second = second.unwrap_or_else(|| handle.publish(gain(0.25)).unwrap());
-        for _ in 0..3 {
+        // The rest of the fade under way, and of the one to the newest response.
+        for _ in 0..5 {
             block(&mut runner, &mut out);
         }
 
-        assert!(handle.applied().has_reached(second));
-        assert_eq!(out.last(), Some(&0.25));
-        // One fade after the other: the gain only falls, by no more than a step of the first.
-        let step = 0.5 / (FADE + 1) as f64 + 1e-12;
+        assert!(handle.applied().has_reached(newest));
+        block(&mut runner, &mut out);
+        assert_eq!(out.last(), Some(&0.125));
+        // The gain only falls, by no more than a step of the longest fall there is.
+        let step = 0.875 / (FADE + 1) as f64 + 1e-12;
         for (n, pair) in out.windows(2).enumerate() {
             let fall = pair[0] - pair[1];
             assert!(

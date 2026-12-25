@@ -1688,12 +1688,12 @@ ring shall return the event. The event inlet does no drift correction.
 
 <a id="n76"></a>**N76.** A convolution node shall take its impulse response as taps and the sample rate they were made at, and
 transform it on the control side. It shall not resample: a graph at another rate is refused by name at `prepare`, and a
-response the node cannot take (another rate, width, partition or latency, a longer one than its capacity) is refused at the
-publish and given back. A response of one path serves every channel alone; otherwise each channel has its own, and a matrix
+response the node cannot take (another rate, width, partition or latency, a longer one than its capacity) is refused as
+it is set and given back. A response of one path serves every channel alone; otherwise each channel has its own, and a matrix
 response sums into each output the paths from every input. Taps that are not finite are refused.
 
 *Test* (`tutti-nodes-convolution`): `a_graph_at_another_rate_is_refused_by_name`;
-`a_publish_the_node_cannot_take_is_refused_and_given_back`; `a_response_that_is_not_of_the_nodes_widths_is_refused`;
+`a_set_the_node_cannot_take_is_refused_and_given_back`; `a_response_that_is_not_of_the_nodes_widths_is_refused`;
 `taps_that_cannot_be_transformed_are_refused`; `each_channel_is_convolved_with_its_own_path_or_with_the_one_shared`;
 `a_matrix_sums_into_each_output_the_paths_from_every_input`; `a_delta_gives_the_input_delayed_by_the_latency`;
 `two_taps_about_a_partition_boundary_are_the_direct_convolution`.
@@ -1722,25 +1722,26 @@ clears the convolver after it.
 `honouring_the_idle_reports_gives_the_bits_of_dropping_them`.
 
 <a id="n79"></a>**N79.** A convolution node shall take a new response while it renders, through its handle, and fade to it linearly over
-the fade length: the output in the fade is the two responses' outputs mixed, and after it the new one's alone. One publish may
-be in flight: a second one, before the first is applied, is refused and given back. A publish is applied, a
-`Generation` the handle's `applied` has reached, once its fade has ended. Where the response in force has rung out (the node
+the fade length: the output in the fade is the two responses' outputs mixed, and after it the new one's alone. The newest
+response shall win: one set during a fade waits for its end, and takes the place of one that was waiting, which is never played.
+A response is applied, a `Generation` the handle's `applied` has reached, once its fade has ended; one that a newer one replaced
+counts as applied with it. Where the response in force has rung out (the node
 has had no sound for its tail to `Idle::FLOOR`), the new one is taken at once, from a cleared state, with no sound from
 before. The audio thread shall neither allocate nor free. The handle shall drop the response a fade went from once it has seen
-the fade applied, so that only the response in force stays. A handle keeps at most one earlier response, the one the last
-publish went from, freed by `applied` once it has seen the fade's end, or by the next publish.
+the fade applied, so that only the response in force stays. Until then it keeps at most three:
+the two of a fade and the one that waits.
 
 *Test* (`tutti-nodes-convolution`): `the_response_a_fade_went_from_is_dropped_once_it_is_seen_applied`;
 `reclaim_frees_the_response_a_block_still_borrowed_when_it_was_dropped`; `a_fade_is_the_linear_mix_of_the_two_responses_and_ends_on_the_new_one`;
-`a_matrix_fades_to_its_new_response_alike`; `a_second_publish_before_the_first_is_applied_is_refused_and_given_back`;
-`a_publish_is_applied_when_the_fade_has_ended`; `a_publish_is_faded_to_whole_and_the_next_waits_for_it`;
+`a_matrix_fades_to_its_new_response_alike`; `the_newest_response_set_in_a_fade_is_played_after_it_and_the_ones_between_never`;
+`a_set_is_applied_when_the_fade_has_ended`; `a_response_set_before_any_block_replaces_the_one_set_before_it`;
 `a_node_that_has_rung_out_takes_the_new_response_at_once`; `a_node_that_has_had_no_sound_takes_the_new_response_at_once`;
 `a_response_taken_after_the_old_one_has_rung_out_hears_nothing_from_before`;
 `a_node_has_one_processor_at_a_time_and_a_new_one_takes_the_last_response`;
 `a_node_taking_new_responses_allocates_and_frees_nothing`;
 `a_fade_does_not_depend_on_the_cut_and_honouring_the_reports_across_one_changes_no_bit`;
 `the_output_does_not_depend_on_the_cut_or_on_when_the_node_is_added`; `the_two_widths_play_the_same`;
-`a_response_published_while_skipped_is_heard_from_the_first_call_after_it`; `every_write_to_a_convolver_wakes_it`.
+`a_response_set_while_skipped_is_heard_from_the_first_call_after_it`; `every_write_to_a_convolver_wakes_it`.
 
 <a id="n80"></a>**N80.** The convolution reverb shall be a pre-delay, a convolution (N76, N79) and a width as N64 gives them, with a wet level and a dry
 level in decibels beside each other. The dry level starts at silence, so the default is the wet signal alone, and the dry

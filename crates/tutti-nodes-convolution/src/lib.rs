@@ -16,12 +16,12 @@ pub use node::{Convolver, MatrixConvolver};
 pub use response::{
     Head, ImpulseResponse, MatrixImpulseResponse, Partitioning, Response, ResponseError,
 };
-pub use swap::{Lent, PublishError, ResponseHandle, ResponseRunner, ResponseSlot, Swap};
+pub use swap::{Lent, RefusedResponse, ResponseHandle, ResponseRunner, ResponseSlot, Swap};
 pub use tutti_dsp_fir::{
     ConvolveError, FftFloat, MatrixResponseError, PartitionedResponseError, ResponseRefused,
 };
 
-// An app publishes from a thread of its own.
+// An app sets a response from a thread of its own.
 const _: () = {
     const fn crosses_threads<T: Send>() {}
     crosses_threads::<ResponseHandle<ImpulseResponse<f32>>>();

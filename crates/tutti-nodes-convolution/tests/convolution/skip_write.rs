@@ -1,4 +1,4 @@
-//! A response published while a convolver is skipped wakes it, and the node plays as the same node
+//! A response set while a convolver is skipped wakes it, and the node plays as the same node
 //! called through the silence does, bit for bit.
 
 use crate::support::{cut, matrix, response, swap};
@@ -63,10 +63,10 @@ fn wakes<N: Node<f64> + 'static, W: FnOnce() + 'static>(mut make: impl FnMut() -
     );
 }
 
-fn published(head: Head) -> (Convolver<f64>, impl FnOnce()) {
+fn set(head: Head) -> (Convolver<f64>, impl FnOnce()) {
     let (node, mut handle) = convolver(head);
     (node, move || {
-        handle.publish(mono(head, 0.25)).unwrap();
+        handle.set(mono(head, 0.25)).unwrap();
     })
 }
 
@@ -79,19 +79,19 @@ fn matrix_published() -> (MatrixConvolver<f64>, impl FnOnce()) {
     )
     .unwrap();
     (node, move || {
-        handle.publish(two_two(0.25)).unwrap();
+        handle.set(two_two(0.25)).unwrap();
     })
 }
 
 #[test]
-fn a_response_published_while_skipped_is_heard_from_the_first_call_after_it() {
-    heard(|| published(Head::Direct));
-    heard(|| published(Head::Latent));
+fn a_response_set_while_skipped_is_heard_from_the_first_call_after_it() {
+    heard(|| set(Head::Direct));
+    heard(|| set(Head::Latent));
     heard(matrix_published);
 }
 
 #[test]
 fn every_write_to_a_convolver_wakes_it() {
-    wakes(|| published(Head::Latent));
+    wakes(|| set(Head::Latent));
     wakes(matrix_published);
 }

@@ -355,7 +355,7 @@ fn paths<F: Float + FftFloat, S: Sample>(
         .collect()
 }
 
-/// A response a convolution node takes and a [`ResponseHandle`](crate::ResponseHandle) publishes:
+/// A response a convolution node takes and a [`ResponseHandle`](crate::ResponseHandle) sets:
 /// an [`ImpulseResponse`] or a [`MatrixImpulseResponse`].
 pub trait Response:
     sealed::Convolves<Self::Float> + Send + Sync + std::fmt::Debug + 'static
