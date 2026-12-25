@@ -35,7 +35,7 @@ tutti-rt-metrics.workspace = true
 tutti-midi-effects.workspace = true
 # The ring between the producer and the node.
 rtrb.workspace = true
-# `Async`, the sinc resampler of the following inlet. This crate is the only one that names it.
+# `Async`, the sinc resampler of the following inlet.
 rubato.workspace = true
 # `NoUninit`, the bound of the value of a gauge, for `ClockRatio`.
 bytemuck.workspace = true
