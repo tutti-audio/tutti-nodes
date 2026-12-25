@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Checks that every test the reference names exists.
+# Checks that every test the reference names exists, and that no two rules have one number.
 #
 # A test is named as a backticked snake_case name in a `*Test` paragraph of a chapter of the
 # reference. Each name must be the name of a `fn` under `crates/` or `testing/`; the script lists
 # every name that is not, and fails.
+#
+# A rule's number is its anchor, `<a id="m12"></a>`: each may stand once in the reference.
 #
 # An optional argument names another directory to search in place of those two, for a tree that
 # has tests this one lacks.
@@ -39,5 +41,8 @@ while IFS= read -r line; do
   done
 done < <(paragraphs)
 
+doubled=$(grep -r -h -o -E '<a id="[^"]+">' "$book" --include='*.md' | sort | uniq -d)
+[ -z "$doubled" ] || printf 'used twice: %s\n' "$doubled"
+
 echo "checked $checked test names, $missing missing"
-[ "$missing" -eq 0 ]
+[ "$missing" -eq 0 ] && [ -z "$doubled" ]

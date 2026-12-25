@@ -258,7 +258,7 @@ is a Note Off of velocity 64.
 <a id="m74"></a>**M74.** A node that sends notes (`Transpose`, `MidiFilter`, `ChannelMap`, `Arpeggiator`,
 `NoteRepeat`, `MidiDelay`, `ClipPlayer`, `VelocityCurve`, `ToMidi1`, `ToMidi2` and the `EventInlet` of
 `tutti-nodes-inlet`) shall ask the graph for a final call with room for the most it can have to send:
-a Note Off for each note its ledgers keep, and the pedals of M76, three for each Channel of each Group and ledger. When a wire out of it
+a Note Off for each note its ledgers keep, and the pedals of M92, three for each Channel of each Group and ledger. When a wire out of it
 is removed it shall send over that wire, and over no other, one Note Off for each note sounding, in the protocol of its Note
 On, and go on as it was; on that wire they come after the block's own events, at the frame of the last of them or, with none,
 at the block's first frame. When it is removed it shall send one for each such note at the first frame of its last block.
@@ -284,7 +284,7 @@ place, so every wire out of one can be released.
 `a_clock_has_a_final_stop_only_while_its_receivers_are_told_to_play`; (`tutti-nodes-midi`):
 `a_removed_clock_out_stops_its_receivers`; (`tutti-nodes-contract`): `midi_effects`; `inlets_and_the_feedback_return`.
 
-<a id="m76"></a>**M76.** With the Note Offs of M74, a node that keeps or records notes shall lift each pedal it sent that is
+<a id="m92"></a>**M92.** With the Note Offs of M74, a node that keeps or records notes shall lift each pedal it sent that is
 still down and keeps a note sounding past its Note Off: the damper (CC 64) and Sostenuto (CC 66) (MIDI 1.0 Detailed
 Specification 4.2.1, p. A-5) and Hold 2 (CC 69), whose effect is the receiver's. Legato Footswitch (CC 68, p. 14) has a
 Channel play one note at a time and keeps none, and the Soft pedal (CC 67) keeps none. It shall send a Control Change of
@@ -616,7 +616,7 @@ interval, the velocity multiplied by the decay at each, with the note's own gate
 `a_midi1_echo_never_becomes_velocity_0`; `a_note_off_keeps_the_interval_its_note_on_had`;
 `a_synced_echo_is_the_beats_later_by_the_tempo_map`.
 
-<a id="m75"></a>**M75.** A synced MIDI delay shall keep each echo, its Note Off included, as the beats still to pass until it
+<a id="m91"></a>**M91.** A synced MIDI delay shall keep each echo, its Note Off included, as the beats still to pass until it
 sounds, and the tempo map shall give the frame: a tempo changed on the map or published shall move every echo to come. The
 beats passed shall not be the song position: a seek or a loop wrap shall move no echo. While the position does not move (the
 transport stopped, or before the frame playback counts from), beats shall pass at the tempo of that position. A gate shall
