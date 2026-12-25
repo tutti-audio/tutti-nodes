@@ -10,7 +10,7 @@ use tutti_midi_effects::{Capacity, ClipPlayer, ClipTimeline, Count};
 use tutti_midi1::control_change::ControllerNumber;
 use tutti_midi1::{MidiChannel, U7, U14, channel_voice};
 use tutti_ump::midi2::{ChannelVoice, ControlValue};
-use tutti_ump::{Address, Group, Message, Ump, sysex7};
+use tutti_ump::{Address, Form, Group, Message, Ump, sysex7};
 use tutti_units::{Frame, Semitones};
 use tutti_universal_sysex::{DeviceId, universal};
 
@@ -523,4 +523,28 @@ fn a_tuning_is_chased_when_there_is_room_for_its_bank() {
     let mut with = player().with_tuning(Capacity::new(banks(2), banks(128)));
     assert!(chased(&mut with) > 0);
     assert_eq!(with.counts().refused_messages, 0);
+}
+
+#[test]
+fn a_call_passes_over_a_bounded_number_of_other_groups_events() {
+    // A System Exclusive message of Group 0 that never ends, so the clip has no checkpoint:
+    // every Group's chase reads from the start. The 60 000 events are Group 15's, and Groups 1
+    // to 14 have one each, so 15 Groups pass over 900 000 events of another.
+    let start = sysex7::Packet::new(Form::Start, &[0x7E, 0x7F]).unwrap();
+    let mut packets = vec![(0.0, Ump::from(Message::SysEx7(Group::MIN, start)))];
+    packets.extend((1..15).map(|group| (0.0, change(address(group, 0), 7, 40))));
+    packets.extend((0..60_000).map(|i| {
+        let value = (i % 128) as u8;
+        (f64::from(i) / 8_000.0, change(address(15, 0), 7, value))
+    }));
+    packets.push((8.0, on(60)));
+    let clip = clip(&packets);
+    let jump = 512;
+    let [_, (_, sought)] = seek(jump, 8.0);
+    let out = with_room(&mut player(), &clip, &sought, jump..jump + 40 * 256);
+    let note = out.iter().find(|s| s.1 == on(60)).unwrap().0;
+    let call = (note - jump) / 256;
+    // Group 15 reads its own in 15 calls of 4 096 steps; the others' passing over takes 14
+    // calls of 65 536 events before them.
+    assert!((27..=30).contains(&call), "the note came in call {call}");
 }

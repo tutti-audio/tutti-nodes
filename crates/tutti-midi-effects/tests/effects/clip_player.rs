@@ -487,7 +487,6 @@ fn a_clip_file_and_a_standard_midi_file_give_the_same_clip() {
     assert_eq!(from_smf, from_clip);
 }
 
-/// The most steps a call reads for a chase.
 /// The controllers each Channel of each Group has in [`wide`], none at its default.
 const CONTROLLERS: [u8; 17] = [
     1, 5, 7, 10, 11, 64, 65, 71, 72, 73, 74, 75, 76, 77, 78, 91, 93,

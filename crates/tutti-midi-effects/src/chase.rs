@@ -232,6 +232,30 @@ fn change2(voice: &ChannelVoice) -> Option<Change> {
     }
 }
 
+/// The events of other Groups one call passes over while it reads the chases of the Groups. It
+/// is past what 16 Groups pass between two checkpoints 4 096 steps apart, so only a clip whose
+/// checkpoints are farther apart meets it.
+const PASSED: usize = 1 << 16;
+
+/// What a call may still read of a chase.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Budget {
+    /// The steps the receiver that reads may still take.
+    steps: usize,
+    /// The events of other Groups that may still be passed over.
+    passes: usize,
+}
+
+impl Budget {
+    /// What one call may read: `steps`, and [`PASSED`] events passed over.
+    pub(crate) const fn of_a_call(steps: usize) -> Self {
+        Self {
+            steps,
+            passes: PASSED,
+        }
+    }
+}
+
 /// Where a chase of the position stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Progress {
@@ -483,14 +507,14 @@ impl Chase {
         true
     }
 
-    /// Reads and sends on towards the position while `steps` lasts and `send` takes what it is
+    /// Reads and sends on towards the position while `budget` lasts and `send` takes what it is
     /// given; the unselected tuning programs only when `tunings`.
     pub(crate) fn work(
         &mut self,
         clip: &ClipTimeline,
         midi1: bool,
         tunings: bool,
-        steps: &mut usize,
+        budget: &mut Budget,
         send: &mut dyn FnMut(Ump) -> bool,
     ) {
         loop {
@@ -521,7 +545,7 @@ impl Chase {
                 return;
             }
             let group = job.next.trailing_zeros() as usize;
-            if !self.load(clip, group, job.end, steps) {
+            if !self.load(clip, group, job.end, budget) {
                 return;
             }
             let later = self.write(clip, group, job);
@@ -553,7 +577,7 @@ impl Chase {
     /// Brings the receiver to Group `group`'s state after `end` chased events: from the
     /// checkpoint before, or on from where it is when that is nearer. Returns whether it is
     /// there.
-    fn load(&mut self, clip: &ClipTimeline, group: usize, end: usize, steps: &mut usize) -> bool {
+    fn load(&mut self, clip: &ClipTimeline, group: usize, end: usize, budget: &mut Budget) -> bool {
         let index = clip.index();
         let uses = index.groups & (1 << group) != 0;
         let checkpoint = if uses {
@@ -594,10 +618,10 @@ impl Chase {
         };
         if !loaded.restored {
             if let Some((_, state)) = state {
-                while *steps > 0
+                while budget.steps > 0
                     && let Some(&packet) = state.packets.get(loaded.applied)
                 {
-                    *steps = steps.saturating_sub(self.reading.feed(packet));
+                    budget.steps = budget.steps.saturating_sub(self.reading.feed(packet));
                     loaded.applied += 1;
                 }
                 if loaded.applied == state.packets.len() {
@@ -613,21 +637,20 @@ impl Chase {
             loaded.read = end;
         }
         let chased = clip.chased();
-        while loaded.restored && loaded.read < end && *steps > 0 {
+        while loaded.restored && loaded.read < end && budget.steps > 0 && budget.passes > 0 {
             let Some(&at) = chased.get(loaded.read) else {
                 break;
             };
             let packet = clip.packets()[at as usize].1;
             // Another Group's is only passed over.
-            let taken = if packet
+            if packet
                 .group()
                 .is_some_and(|of| usize::from(of.get()) == group)
             {
-                self.reading.feed(packet)
+                budget.steps = budget.steps.saturating_sub(self.reading.feed(packet));
             } else {
-                0
-            };
-            *steps = steps.saturating_sub(taken);
+                budget.passes -= 1;
+            }
             loaded.read += 1;
         }
         self.loaded = Some(loaded);
