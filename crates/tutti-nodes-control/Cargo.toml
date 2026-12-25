@@ -31,6 +31,12 @@ tutti-param.workspace = true
 tutti-timeline.workspace = true
 # The reader `Published` wraps, which is in its public API.
 arc-lend.workspace = true
+# `Gauge`: the table a processor has read and the voices that sound at each place.
+tutti-rt-metrics.workspace = true
+# `Generation`: the number of a table of places.
+tutti-rt-seqlock.workspace = true
+# The `Error` derive of the refusal of a second reader.
+thiserror.workspace = true
 # `ChannelMap`, `Float`, `Block` and the views a grid cell runs over.
 tutti-buffers.workspace = true
 
@@ -39,6 +45,12 @@ tutti-graph-node = { workspace = true, features = ["testing"] }
 # The tempo and meter maps the transports of the tests are built from.
 tutti-tempo.workspace = true
 tutti-music.workspace = true
+# The allocation gate: the test binary installs `AllocDisabler`.
+assert_no_alloc.workspace = true
+
+# The model of the replacement of a value under sounding voices, under `--cfg loom`.
+[target.'cfg(loom)'.dev-dependencies]
+loom = "0.7.3"
 
 [[test]]
 name = "control"

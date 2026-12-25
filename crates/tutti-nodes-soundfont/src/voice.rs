@@ -361,7 +361,7 @@ impl NoteVoice for SoundFontVoice {
         self.place = banks.current();
         // A tag that is no region of the bank sounds nothing.
         self.region = banks
-            .bank(self.place)
+            .get(self.place)
             .and_then(|bank| bank.region_id(note.spec.tag));
         self.waiting = self.region.map(|_| self.note.glide(note.glide));
     }
@@ -451,7 +451,7 @@ impl InstrumentVoice for SoundFontVoice {
         out: VoiceOutputs<'_, F>,
     ) {
         // A voice at rest may name a place whose bank has gone.
-        let Some(bank) = banks.bank(self.place) else {
+        let Some(bank) = banks.get(self.place) else {
             return;
         };
         self.start_waiting(channel, bank);

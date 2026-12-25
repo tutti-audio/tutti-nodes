@@ -603,8 +603,10 @@ installs it. At most polyphony + 2 banks shall be kept for the node and one wait
 once no note sounds it. No block shall find a note's bank gone or replaced, whatever the control side does meanwhile.
 
 *Test* (`tutti-nodes-soundfont`): `a_bank_is_let_go_after_its_last_note_and_not_before`;
-`a_bank_published_before_the_node_has_run_waits_and_the_latest_wins`; `no_voice_finds_its_bank_gone_or_replaced`
-(a loom model).
+`a_bank_published_before_the_node_has_run_waits_and_the_latest_wins`.
+
+*Test* (`tutti-nodes-control`, whose places hold the banks): `a_value_is_kept_while_a_voice_sounds_it`;
+`no_voice_finds_its_value_gone_or_replaced` (a loom model).
 
 <a id="m95"></a>**M95.** The banks of a SoundFont patch shall hear one processor: a second one, while the first lives, shall
 be refused by name.

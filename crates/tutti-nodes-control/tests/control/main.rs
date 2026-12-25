@@ -5,8 +5,12 @@ mod control;
 mod designed_values;
 mod grid;
 mod modulation;
+mod places;
 mod ports;
 mod run;
 mod setting;
 mod song_lock;
 mod transport;
+
+#[global_allocator]
+static ALLOCATOR: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;

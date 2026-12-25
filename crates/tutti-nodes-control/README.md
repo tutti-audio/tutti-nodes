@@ -18,6 +18,8 @@ A node whose runner is aimed at a design reads its controls on a `Grid`: the poi
 
 A value an app publishes through an `arc_lend::Publisher` (a setting that is no number, or the transport a synced node follows) is read with `Published`: one lend a block, and `written()` is what such a node's `Processor::wakes` answers. Where a synced node is on the transport's grid is `transport_grid_position`: the frame's place while playing, and the beat's while stopped. `transport_grid_cycles` is that place as the cycles passed, with the rate they pass at (0 while stopped).
 
+A value that voices sound, such as a bank of samples, is replaced under a playing node through `PlaceSource`, which gives the node's processor its `PlaceReader` and the app its `Replacer`. The reader reads a `PlaceTable` once a block, a voice keeps the place of the value it started with, and the processor reports the places that sound, so that a value is let go only once no voice sounds it, and the audio thread clones and frees nothing.
+
 A node declares its controls on the ports and reads them in its processor:
 
 ```rust
@@ -41,4 +43,4 @@ cell.store(Hz::new(2_000.0));
 assert_eq!(cutoff.value(), 2_000.0);
 ```
 
-The crate is std and depends on the node interface (`tutti-graph-node`), `tutti-param`, `tutti-buffers`, `tutti-units`, `tutti-timeline`, `tutti-dsp-interpolation` and `arc-lend`.
+The crate is std and depends on the node interface (`tutti-graph-node`), `tutti-param`, `tutti-buffers`, `tutti-units`, `tutti-timeline`, `tutti-dsp-interpolation`, `arc-lend`, `tutti-rt-metrics` and `tutti-rt-seqlock`.

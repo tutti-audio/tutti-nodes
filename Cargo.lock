@@ -2014,11 +2014,16 @@ name = "tutti-nodes-control"
 version = "0.1.0"
 dependencies = [
  "arc-lend",
+ "assert_no_alloc",
+ "loom",
+ "thiserror",
  "tutti-buffers",
  "tutti-dsp-interpolation",
  "tutti-graph-node",
  "tutti-music",
  "tutti-param",
+ "tutti-rt-metrics",
+ "tutti-rt-seqlock",
  "tutti-tempo",
  "tutti-timeline",
  "tutti-units",
@@ -2433,9 +2438,7 @@ dependencies = [
 name = "tutti-nodes-soundfont"
 version = "0.1.0"
 dependencies = [
- "arc-lend",
  "assert_no_alloc",
- "loom",
  "thiserror",
  "tutti-buffers",
  "tutti-events",
@@ -2444,8 +2447,6 @@ dependencies = [
  "tutti-nodes-contract",
  "tutti-nodes-control",
  "tutti-nodes-instrument",
- "tutti-rt-metrics",
- "tutti-rt-seqlock",
  "tutti-soundfont",
  "tutti-soundfont-file",
  "tutti-soundfont-file-testing",

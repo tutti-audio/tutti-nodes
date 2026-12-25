@@ -31,14 +31,8 @@ tutti-soundfont-file.workspace = true
 tutti-nodes-instrument.workspace = true
 # `PrepareContext` and `PrepareError`, which the patch's processor side is built by.
 tutti-graph-node.workspace = true
-# `Published`, the processor's reader of the published banks.
+# The places a playing instrument's banks are replaced in.
 tutti-nodes-control.workspace = true
-# `Publisher`: a table of banks reaches the audio thread, which lends it and frees nothing.
-arc-lend.workspace = true
-# `Gauge`: the table the processor has read and the voices that sound each bank.
-tutti-rt-metrics.workspace = true
-# `Generation`: the number of a table.
-tutti-rt-seqlock.workspace = true
 # `Patch`, `NoteVoice` and `VoiceConfig`.
 tutti-voice-allocation.workspace = true
 # The bank and program a channel plays, its Melody or Rhythm role, and the Key-Based Instrument
@@ -64,10 +58,6 @@ tutti-events.workspace = true
 tutti-universal-sysex.workspace = true
 # The allocation gate: the test binary installs `AllocDisabler`.
 assert_no_alloc.workspace = true
-
-# The model of the change of a bank, under `--cfg loom`.
-[target.'cfg(loom)'.dev-dependencies]
-loom = "0.7.3"
 
 [[test]]
 name = "soundfont"
