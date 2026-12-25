@@ -5,6 +5,7 @@ mod catches;
 mod emit;
 mod events;
 mod gate;
+mod in_place;
 mod midi;
 mod passes;
 mod probe;

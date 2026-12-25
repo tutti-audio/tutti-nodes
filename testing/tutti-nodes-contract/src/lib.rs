@@ -6,9 +6,11 @@
 //! an input of exact zeros is marked silent with `silence_audio_input` where a check presents it as
 //! the renderer does an unwired one, and a node is skipped while idle with `honour_idle`.
 //!
-//! A node under test has audio inputs, audio outputs, event inputs and event outputs, and no in-place
-//! port. Its audio inputs are `signals` ports of any width followed by `controls` mono control
-//! inputs. The events of its event inputs are part of the [`Instance`]
+//! A node under test has audio inputs, audio outputs, event inputs, event outputs and in-place ports.
+//! Its audio inputs are the signal inputs, of any width, followed by `controls` mono control
+//! inputs, and `signals` counts the signal inputs and the in-place audio ports. An in-place audio
+//! port is a signal input that comes after the others and an audio output that comes after the
+//! others; an in-place event port is an event input and an event output the same way. The events of its event inputs are part of the [`Instance`]
 //! ([`with_events`](Instance::with_events)), at frames of the script, and every check gives them to
 //! the node as the renderer does: each call gets the events that fall inside it, and a call with an
 //! event is never skipped. A check whose verdict rests on the events refuses a case that gives an
@@ -18,7 +20,8 @@
 //! same packets, word for word, at the same frames, port by port in the order the node gave them.
 //! The `bound` a check takes is for samples; no event may differ. The checks that compare a
 //! node's events, and [`process_does_not_allocate`], refuse a case in which an event output gives
-//! none. The checks of written samples, of non-finite input and of latency read audio alone.
+//! none. The checks of written samples, of non-finite input and of the latency of an impulse read audio
+//! alone; the latency of an event has checks of its own.
 //!
 //! | Check | Rule |
 //! |---|---|
@@ -27,6 +30,8 @@
 //! | [`impulse_arrives_at_latency`] | the first response is at the declared latency |
 //! | [`impulse_is_centred_on_latency`] | the response of a linear-phase node is centred on the declared latency |
 //! | [`impulse_on_output_is_centred_on_latency`] | the same, on one audio output of a node that splits its input |
+//! | [`event_arrives_at_latency`] | the first event an event gives is at the declared latency |
+//! | [`events_are_centred_on_latency`] | the events an event gives are centred on the declared latency |
 //! | [`idle_is_honest`] | honouring or dropping the idle reports gives the same bits, and a report comes after the ring-out |
 //! | [`write_while_skipped_is_heard`] | a cell written while the node is skipped is heard from the first call after it |
 //! | [`every_cell_wakes`] | a write to any one cell wakes a skipped node, which plays as one called all along |
@@ -74,7 +79,8 @@ pub mod song;
 mod synced;
 
 pub use check::{
-    CellWrite, IdleSummary, Rendered, SkipWrite, declaration_of, event_while_skipped_is_heard,
+    CellWrite, IdleSummary, Rendered, SkipWrite, declaration_of, event_arrives_at_latency,
+    event_while_skipped_is_heard, events_are_centred_on_latency,
     events_stay_within_the_declared_rate, every_cell_wakes, f32_agrees_with_f64,
     f32_agrees_with_f64_over, first_call_equals_silence_before, idle_is_honest,
     impulse_arrives_at_latency, impulse_is_centred_on_latency,

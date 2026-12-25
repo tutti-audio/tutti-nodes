@@ -117,12 +117,6 @@ a node; each is a change to the crate named.
   not given `output_does_not_depend_on_the_cut`; its own tests give the same bits at equal rates and positions within a
   frame for a drifting producer. A ratio read on a fixed grid of frames would not depend on the cut, but would read the
   sawtooth of a producer's pushes within a block as error.
-- **The contract drives no in-place port.** A node with an in-place audio or event port is refused by every check.
-- **The contract reads no latency of an event.** `impulse_arrives_at_latency` and `impulse_is_centred_on_latency` read
-  audio alone, so a node that declares latency and gives events has its latency pinned by its own tests.
-- **The renderer's debug check of an idle report reads audio alone.** `NodeMetrics::idle_breaches` counts a node that
-  reported idle and then wrote sound into an audio output, not one that then gave an event (tutti-graph's to add). The
-  contract reads the events itself (N86).
 - **`MinBlepTable::design` is not a node's to call.** It allocates and transforms several hundred thousand points, so the minBLEP
   node takes the table in an `Arc` and the app designs it (tutti-dsp-oscillator's `design` feature, which makes that crate need
   `std`); the node crate takes the feature only as a dev-dependency. A table made once and shared by every voice is what the

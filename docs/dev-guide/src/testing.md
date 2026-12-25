@@ -22,7 +22,8 @@ chapter gives the rules a test follows and the commands that run each kind.
 `tutti-nodes-contract` holds the checks that every node passes. Each takes `make`, a closure that builds a fresh
 `Instance` of the node, the `Shape` of its audio inputs (how many are signals and how many are control inputs) and a
 `RenderConfig`; it panics with a message that names the rule. A node under test has audio inputs, audio outputs, event
-inputs and event outputs; the contract drives no in-place port.
+inputs, event outputs and in-place ports. An in-place audio port is a signal of the `Shape` that comes after the signal
+inputs, and an output after the audio outputs; an in-place event port is an event input and an event output the same way.
 
 The checks that compare outputs compare the events of the event outputs with them, exactly: the same packets, word for
 word, at the same frames, port by port in the order the node gave them. A `bound` is for samples; no event may differ.
@@ -31,7 +32,8 @@ This covers `idle_is_honest` (which also refuses an event that comes after a rep
 `output_does_not_depend_on_the_cut`, `first_call_equals_silence_before` and `f32_agrees_with_f64`. These,
 `process_does_not_allocate` and `events_stay_within_the_declared_rate` refuse a case in which an event output gives no
 event. `write_while_skipped_gives` states a figure of samples and refuses a node with an event output. The checks of
-written samples, of non-finite input and of latency read audio alone.
+written samples, of non-finite input and of the latency of an impulse read audio alone; the latency of an event has
+checks of its own.
 
 | Check | Rule | Reference |
 |---|---|---|
@@ -39,6 +41,8 @@ written samples, of non-finite input and of latency read audio alone.
 | `non_finite_input_does_not_latch` | A block of NaN, of +infinity and of -infinity on the signals, then on the control inputs, is followed by finite output. | N10 |
 | `impulse_arrives_at_latency` | An impulse at frame 37 first appears at 37 plus the declared latency. The node's response to an impulse must start at once, which a node with an attack of its own does not. | N12 |
 | `impulse_is_centred_on_latency` | The energy centroid of the response to an impulse at frame 37 is at 37 plus the declared latency, to within half a frame: for a symmetric (linear-phase) response, whose latency is its centre and which answers before it. | N12 |
+| `event_arrives_at_latency` | An event at frame 37 of the first event input gives its first event at 37 plus the declared latency. | N12 |
+| `events_are_centred_on_latency` | The mean frame of the events an event at frame 37 gives is at 37 plus the declared latency, to within half a frame: for a node that answers on both sides of its latency. | N12 |
 | `idle_is_honest` | The rig runs the script twice with an input of exact zeros marked silent (`silence_audio_input`): with `honour_idle` on it skips a block when the node reported idle, every input is silent and no event arrives, with it off it calls every block. The outputs are the same bits, and the summary says how many blocks were skipped, so a node that can idle asserts that some were. The run that calls every block is also read against the idle floor: the last frame of a call that reports and every frame after it while the inputs stay silent and no event arrives are within 1e-5 of the loudest output (and of 1.0), which catches a report that comes before the ring-out. The comparison is exact to the bit, and the nodes that rest away from the clear are compared with a node that is never skipped (`skipping_equals_running` of the dynamics tests), which the contract's pair of runs (both clear at the same call) cannot tell from one that cleared to the wrong gain. | N8 |
 | `write_while_skipped_is_heard` | A node is rendered until it has reported idle, a cell is written while its calls are skipped, 1, 2, 3 and 100 blocks before the sound, and the node must be called in the write's block. Its output from there on is that of the same node called in every block with the same write at the same graph frame, within a stated bound. The check fails if the node was not skipped before the write (nothing would be tested) or if the write changes nothing (nothing would be compared). A source, whose stream stands by whether its amplitude input is marked silent, is compared with one whose silent inputs are marked (`with_marked_reference`). | N8 |
 | `write_while_skipped_gives` | As the check above, against a stated figure in place of the called node, for a write whose result has a closed form (a carrier's frequency: the old one up to the write's block, the new one from it on). The figure is given the frame of the write. | N8 |

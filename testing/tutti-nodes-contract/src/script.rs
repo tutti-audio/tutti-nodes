@@ -3,7 +3,10 @@
 use std::fmt;
 use tutti_buffers::{Float, PlanesMut};
 use tutti_events::Timed;
-use tutti_graph_node::{AudioInput, AudioOutput, Declaration, EventInput, EventOutput, Node};
+use tutti_graph_node::testing::NodeRig;
+use tutti_graph_node::{
+    AudioInPlace, AudioInput, AudioOutput, Declaration, EventInPlace, EventInput, EventOutput, Node,
+};
 use tutti_ump::Ump;
 use tutti_units::Samples;
 
@@ -328,33 +331,48 @@ pub fn sound_between_silences(block: usize, silent_blocks: usize) -> Vec<Step> {
     script
 }
 
+/// A port that is its own buffer, or one that is an input and the output in one.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Port<T, P> {
+    Apart(T),
+    InPlace(P),
+}
+
 /// The ports of a declaration, split by the shape.
 pub(crate) struct Wiring {
-    pub(crate) signals: Vec<AudioInput>,
+    pub(crate) signals: Vec<Port<AudioInput, AudioInPlace>>,
     pub(crate) controls: Vec<AudioInput>,
-    pub(crate) outputs: Vec<AudioOutput>,
-    pub(crate) events: Vec<EventInput>,
-    pub(crate) event_outputs: Vec<EventOutput>,
+    pub(crate) outputs: Vec<Port<AudioOutput, AudioInPlace>>,
+    pub(crate) events: Vec<Port<EventInput, EventInPlace>>,
+    pub(crate) event_outputs: Vec<Port<EventOutput, EventInPlace>>,
+    /// The frames of the last call: what of an in-place port's buffer it left.
+    pub(crate) frames: usize,
 }
 
 impl Wiring {
-    /// The ports of `declaration`; panics when it does not fit `shape` or has a port the checks
-    /// do not drive.
+    /// The ports of `declaration`; panics when it does not fit `shape`.
+    ///
+    /// An in-place audio port is a signal input and an audio output: it is a signal after the
+    /// audio inputs that carry sound, and an output after the audio outputs. An in-place event
+    /// port is an event input and an event output, likewise after those.
     pub(crate) fn from_declaration(declaration: &Declaration, shape: Shape) -> Self {
-        assert!(
-            declaration.audio_in_places().is_empty() && declaration.event_in_places().is_empty(),
-            "the contract drives no in-place port",
-        );
         let inputs: Vec<_> = declaration.audio_inputs().iter().collect();
+        let in_place: Vec<_> = declaration.audio_in_places().iter().collect();
         assert_eq!(
-            inputs.len(),
+            inputs.len() + in_place.len(),
             shape.signals + shape.controls,
-            "the node declares {} audio inputs, the shape names {} signals and {} controls",
-            inputs.len(),
+            "the node declares {} audio inputs and in-place ports, the shape names {} signals and {} controls",
+            inputs.len() + in_place.len(),
             shape.signals,
             shape.controls,
         );
-        let (signals, controls) = inputs.split_at(shape.signals);
+        assert!(
+            in_place.len() <= shape.signals,
+            "an in-place port carries sound, and the shape names {} signals for {} of them",
+            shape.signals,
+            in_place.len(),
+        );
+        let (apart, controls) = inputs.split_at(shape.signals - in_place.len());
         assert!(
             shape.signals <= MAX_SIGNALS,
             "a step names at most {MAX_SIGNALS} signal inputs"
@@ -370,33 +388,95 @@ impl Wiring {
                 "control input {port:?} is not mono",
             );
         }
+        let event_in_place = declaration.event_in_places().iter().map(|(port, _)| port);
         Self {
-            signals: signals.iter().map(|&(port, _)| port).collect(),
+            signals: apart
+                .iter()
+                .map(|&(port, _)| Port::Apart(port))
+                .chain(in_place.iter().map(|&(port, _)| Port::InPlace(port)))
+                .collect(),
             controls: controls.iter().map(|&(port, _)| port).collect(),
             outputs: declaration
                 .audio_outputs()
                 .iter()
-                .map(|(port, _)| port)
+                .map(|(port, _)| Port::Apart(port))
+                .chain(in_place.iter().map(|&(port, _)| Port::InPlace(port)))
                 .collect(),
             events: declaration
                 .event_inputs()
                 .iter()
-                .map(|(port, _)| port)
+                .map(|(port, _)| Port::Apart(port))
+                .chain(event_in_place.clone().map(Port::InPlace))
                 .collect(),
             event_outputs: declaration
                 .event_outputs()
                 .iter()
-                .map(|(port, _)| port)
+                .map(|(port, _)| Port::Apart(port))
+                .chain(event_in_place.map(Port::InPlace))
+                .collect(),
+            frames: 0,
+        }
+    }
+
+    /// Every input in declaration order, the in-place ports after the signals, with whether it
+    /// is a control.
+    pub(crate) fn inputs(
+        &self,
+    ) -> impl Iterator<Item = (Port<AudioInput, AudioInPlace>, bool)> + '_ {
+        self.signals
+            .iter()
+            .map(|&port| (port, false))
+            .chain(self.controls.iter().map(|&port| (Port::Apart(port), true)))
+    }
+
+    /// The planes of the output at `position` as the last call left them.
+    pub(crate) fn planes<F: Float>(&self, rig: &mut NodeRig<F>, position: usize) -> Vec<Vec<F>> {
+        match self.outputs[position] {
+            Port::Apart(port) => rig.audio_output(port).iter().map(<[F]>::to_vec).collect(),
+            Port::InPlace(port) => rig
+                .audio_in_place(port)
+                .as_planes()
+                .iter()
+                .map(|plane| plane[..self.frames].to_vec())
                 .collect(),
         }
     }
 
-    /// Every input in declaration order with whether it is a control.
-    pub(crate) fn inputs(&self) -> impl Iterator<Item = (AudioInput, bool)> + '_ {
-        self.signals
+    /// The planes of every output, one after the other.
+    pub(crate) fn all_planes<F: Float>(&self, rig: &mut NodeRig<F>) -> Vec<Vec<F>> {
+        (0..self.outputs.len())
+            .flat_map(|position| self.planes(rig, position))
+            .collect()
+    }
+
+    /// The events the last call left at the event output at `position`.
+    pub(crate) fn events_at<F: Float>(
+        &self,
+        rig: &mut NodeRig<F>,
+        position: usize,
+    ) -> Vec<Timed<Ump>> {
+        // Every offset is inside the call, which is no longer than the largest block.
+        let frames = rig.config().max_block().samples();
+        let slots = match self.event_outputs[position] {
+            Port::Apart(port) => rig.event_output(port),
+            Port::InPlace(port) => rig.event_in_place(port),
+        };
+        slots
+            .events(frames)
             .iter()
-            .map(|&port| (port, false))
-            .chain(self.controls.iter().map(|&port| (port, true)))
+            .map(|event| Timed {
+                offset: event.offset,
+                value: *event.value,
+            })
+            .collect()
+    }
+
+    /// Whether every sample of every output of the last call is finite.
+    pub(crate) fn has_finite_outputs<F: Float>(&self, rig: &mut NodeRig<F>) -> bool {
+        self.all_planes(rig)
+            .iter()
+            .flatten()
+            .all(|&x| Into::<f64>::into(x).is_finite())
     }
 }
 

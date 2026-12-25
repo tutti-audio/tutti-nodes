@@ -1,6 +1,6 @@
 //! The checks.
 
-use crate::script::{Instance, Shape, Source, Step, Wiring, fill, standard_script};
+use crate::script::{Instance, Port, Shape, Source, Step, Wiring, fill, standard_script};
 use assert_no_alloc::assert_no_alloc;
 use std::fmt;
 use tutti_buffers::Float;
@@ -57,12 +57,12 @@ pub(crate) fn through_rig<F: Float>(
     script: &[Step],
     pass: Pass,
     first_frame: u64,
-    mut after: impl FnMut(usize, u64, &NodeRig<F>, &Wiring),
+    mut after: impl FnMut(usize, u64, &mut NodeRig<F>, &Wiring),
 ) -> Driven {
     let mut rig = NodeRig::<F>::prepare(&mut instance.node, config)
         .expect("the node prepares for the config");
     rig.honour_idle(pass.honour_idle);
-    let wiring = Wiring::from_declaration(rig.declaration(), shape);
+    let mut wiring = Wiring::from_declaration(rig.declaration(), shape);
     assert!(
         instance.events.len() <= wiring.events.len(),
         "the case gives events to event input {}, and the node declares {}",
@@ -86,7 +86,10 @@ pub(crate) fn through_rig<F: Float>(
                 } else {
                     instance.sound_of(position, step.signals[position])
                 };
-                let mut planes = rig.audio_input_mut(port);
+                let mut planes = match port {
+                    Port::Apart(port) => rig.audio_input_mut(port),
+                    Port::InPlace(port) => rig.audio_in_place(port),
+                };
                 fill(&mut planes, source, position, start, frames);
                 let zeros = planes
                     .as_planes()
@@ -94,11 +97,17 @@ pub(crate) fn through_rig<F: Float>(
                     .iter()
                     .all(|plane| plane.iter().all(|&x| x == F::ZERO));
                 if pass.flag_silent && zeros {
-                    rig.silence_audio_input(port);
+                    match port {
+                        Port::Apart(port) => rig.silence_audio_input(port),
+                        Port::InPlace(port) => rig.silence_audio_in_place(port),
+                    }
                 }
             }
             for (position, &port) in wiring.events.iter().enumerate() {
-                let slots = rig.event_input_mut(port);
+                let slots = match port {
+                    Port::Apart(port) => rig.event_input_mut(port),
+                    Port::InPlace(port) => rig.event_in_place(port),
+                };
                 slots.clear();
                 let mut block_events = slots.events_mut(Samples::new(frames));
                 for event in instance.events_in(position, start, stop) {
@@ -125,7 +134,8 @@ pub(crate) fn through_rig<F: Float>(
             if let Some(message) = rig.panic_message() {
                 panic!("block {block}: the node panicked: {message}");
             }
-            after(block, start, &rig, &wiring);
+            wiring.frames = frames;
+            after(block, start, &mut rig, &wiring);
             start = stop;
         }
         frame0 = end;
@@ -158,20 +168,15 @@ pub(crate) fn assert_events_reach(delivered: &[usize]) {
 
 /// The bits of every plane of every output of the last block of `rig`. A block the rig skipped,
 /// or an output the node marked silent, reads as zeros.
-fn plane_bits<F: Float>(rig: &NodeRig<F>, wiring: &Wiring) -> Vec<Vec<u64>> {
+fn plane_bits<F: Float>(rig: &mut NodeRig<F>, wiring: &Wiring) -> Vec<Vec<u64>> {
     wiring
-        .outputs
+        .all_planes(rig)
         .iter()
-        .flat_map(|&port| {
-            rig.audio_output(port)
+        .map(|plane| {
+            plane
                 .iter()
-                .map(|plane| {
-                    plane
-                        .iter()
-                        .map(|&x| Into::<f64>::into(x).to_bits())
-                        .collect()
-                })
-                .collect::<Vec<Vec<u64>>>()
+                .map(|&x| Into::<f64>::into(x).to_bits())
+                .collect()
         })
         .collect()
 }
@@ -207,28 +212,23 @@ struct Given {
 
 /// The events of the last block of `rig`, which started at graph frame `start`. A block the rig
 /// skipped holds none.
-fn emitted<F: Float>(rig: &NodeRig<F>, wiring: &Wiring, start: u64) -> Vec<Emitted> {
-    // Every offset is inside the call, which is no longer than the largest block.
-    let frames = rig.config().max_block().samples();
-    wiring
-        .event_outputs
-        .iter()
-        .enumerate()
-        .flat_map(|(port, &output)| {
-            rig.event_output(output)
-                .events(frames)
-                .iter()
+fn emitted<F: Float>(rig: &mut NodeRig<F>, wiring: &Wiring, start: u64) -> Vec<Emitted> {
+    (0..wiring.event_outputs.len())
+        .flat_map(|port| {
+            wiring
+                .events_at(rig, port)
+                .into_iter()
                 .map(move |event| Emitted {
                     port,
                     frame: start + event.offset.get() as u64,
-                    event: *event.value,
+                    event: event.value,
                 })
         })
         .collect()
 }
 
 /// What the last block of `rig`, which started at graph frame `start`, holds.
-fn given<F: Float>(rig: &NodeRig<F>, wiring: &Wiring, start: u64) -> Given {
+fn given<F: Float>(rig: &mut NodeRig<F>, wiring: &Wiring, start: u64) -> Given {
     Given {
         audio: plane_bits(rig, wiring).concat(),
         events: emitted(rig, wiring, start),
@@ -343,9 +343,9 @@ pub fn writes_every_output_sample<F: Float>(
                 &script,
                 pass,
                 0,
-                |block, _, rig, _| {
+                |block, _, rig, wiring| {
                     assert!(
-                        rig.has_finite_outputs(),
+                        wiring.has_finite_outputs(rig),
                         "block {block} ({} frames, control {control:?}, marked {}): an output sample was left unwritten or is not finite",
                         script[block].frames,
                         pass.flag_silent,
@@ -402,12 +402,12 @@ pub fn non_finite_input_does_not_latch<F: Float>(
                     &script,
                     pass,
                     0,
-                    |index, frame0, rig, _| {
+                    |index, frame0, rig, wiring| {
                         let first_clear =
                             (clear_from * block) as u64 + latency as u64 + block as u64;
                         if frame0 >= first_clear {
                             assert!(
-                                rig.has_finite_outputs(),
+                                wiring.has_finite_outputs(rig),
                                 "block {index}: a {bad} on the {} inputs is still in the output, {} frames after it",
                                 if on_controls { "control" } else { "signal" },
                                 frame0 - (clear_from * block) as u64,
@@ -481,16 +481,9 @@ pub fn impulse_arrives_at_latency<F: Float>(
                     return;
                 }
                 first = wiring
-                    .outputs
+                    .all_planes(rig)
                     .iter()
-                    .flat_map(|&port| {
-                        rig.audio_output(port)
-                            .iter()
-                            .filter_map(|plane| {
-                                plane.iter().position(|&x| Into::<f64>::into(x) != 0.0)
-                            })
-                            .collect::<Vec<_>>()
-                    })
+                    .filter_map(|plane| plane.iter().position(|&x| Into::<f64>::into(x) != 0.0))
                     .min()
                     .map(|i| frame0 + i as u64);
             },
@@ -588,13 +581,11 @@ fn centred<F: Float>(
                         "the node has no audio output {output}"
                     );
                 }
-                let planes = wiring
-                    .outputs
-                    .iter()
-                    .enumerate()
-                    .filter(|&(position, _)| only.is_none_or(|output| position == output))
-                    .flat_map(|(_, &port)| rig.audio_output(port).iter().collect::<Vec<_>>());
-                for (at, plane) in planes.enumerate() {
+                let planes: Vec<Vec<F>> = (0..wiring.outputs.len())
+                    .filter(|&position| only.is_none_or(|output| position == output))
+                    .flat_map(|position| wiring.planes(rig, position))
+                    .collect();
+                for (at, plane) in planes.iter().enumerate() {
                     if moments.len() <= at {
                         moments.push((0.0, 0.0));
                     }
@@ -618,6 +609,105 @@ fn centred<F: Float>(
                 "plane {plane}: the response is centred on frame {centre:.3}, the impulse at {AT} and the declared latency {latency} put it at {want}",
             );
         }
+    }
+}
+
+/// The events the event outputs of `make`'s node give for `event` at frame 37 of the first event
+/// input, in one pass: their graph frames. The audio inputs are silent.
+fn frames_of_events<F: Float>(
+    make: &mut impl FnMut() -> Instance<F>,
+    shape: Shape,
+    config: RenderConfig,
+    event: Ump,
+    pass: Pass,
+    frames: u64,
+) -> Vec<u64> {
+    let block = max_block(config).min(64);
+    let script = vec![
+        Step::new(block, Source::Silence, Source::Silence);
+        (frames as usize).div_ceil(block) + 3
+    ];
+    let instance = make().with_events(0, vec![Timed::new(Samples::new(EVENT_AT as usize), event)]);
+    let mut heard = Vec::new();
+    let driven = through_rig(
+        instance,
+        config,
+        shape,
+        &script,
+        pass,
+        0,
+        |_, start, rig, wiring| {
+            heard.extend(emitted(rig, wiring, start).iter().map(|given| given.frame));
+        },
+    );
+    assert_events_reach(&driven.delivered);
+    assert!(
+        !heard.is_empty(),
+        "the event at frame {EVENT_AT} gave no event"
+    );
+    heard
+}
+
+/// The frame the event of an event latency check is given at.
+const EVENT_AT: u64 = 37;
+
+/// The event form of [`impulse_arrives_at_latency`]: an event at frame 37 of the first event input
+/// gives its first event at frame 37 plus the declared latency, on whichever event output.
+///
+/// The instance `make` builds is given no events of its own on the first event input: the check
+/// sets them. The audio inputs are silent, and the blocks are of at most 64 frames.
+///
+/// # Panics
+///
+/// When the first event is at another frame, when there is none, or when the node has no event
+/// input.
+pub fn event_arrives_at_latency<F: Float>(
+    mut make: impl FnMut() -> Instance<F>,
+    shape: Shape,
+    config: RenderConfig,
+    event: Ump,
+) {
+    let latency = latency_of(&mut make, config) as u64;
+    for pass in BOTH {
+        let heard = frames_of_events(&mut make, shape, config, event, pass, EVENT_AT + latency);
+        let first = heard.into_iter().min().unwrap_or(0);
+        assert_eq!(
+            first,
+            EVENT_AT + latency,
+            "the first event is at frame {first}, the input's at {EVENT_AT} and the declared latency {latency}",
+        );
+    }
+}
+
+/// The event form of [`impulse_is_centred_on_latency`]: the events an event at frame 37 of the
+/// first event input gives are centred on 37 plus the declared latency, to within half a frame,
+/// their centre being the mean of their frames. A node that answers on both sides of its latency,
+/// as one that spreads a flam round the beat does, has its figure there and not at its first
+/// event.
+///
+/// The instance `make` builds is given no events of its own on the first event input: the check
+/// sets them. The audio inputs are silent, and the blocks are of at most 64 frames.
+///
+/// # Panics
+///
+/// When the centre is further than half a frame from `37 + latency`, when there is no event, or
+/// when the node has no event input.
+pub fn events_are_centred_on_latency<F: Float>(
+    mut make: impl FnMut() -> Instance<F>,
+    shape: Shape,
+    config: RenderConfig,
+    event: Ump,
+) {
+    let latency = latency_of(&mut make, config) as u64;
+    for pass in BOTH {
+        let frames = EVENT_AT + 2 * latency;
+        let heard = frames_of_events(&mut make, shape, config, event, pass, frames);
+        let centre = heard.iter().sum::<u64>() as f64 / heard.len() as f64;
+        let want = (EVENT_AT + latency) as f64;
+        assert!(
+            (centre - want).abs() <= HALF_A_FRAME,
+            "the events are centred on frame {centre:.3}, the input's at {EVENT_AT} and the declared latency {latency} put it at {want}",
+        );
     }
 }
 
@@ -1011,11 +1101,11 @@ pub fn write_while_skipped_gives<F: Float, W: FnOnce() + 'static>(
     bound: f64,
 ) {
     let mut instance = make().0;
-    let outputs = NodeRig::<F>::prepare(&mut instance.node, config)
+    let declared = NodeRig::<F>::prepare(&mut instance.node, config)
         .expect("the node prepares")
         .declaration()
-        .event_outputs()
-        .len();
+        .clone();
+    let outputs = declared.event_outputs().len() + declared.event_in_places().len();
     assert_eq!(
         outputs, 0,
         "the figure states audio only: a node with event outputs is checked by write_while_skipped_is_heard",
@@ -1244,14 +1334,9 @@ fn assert_reports_follow_the_ring_out<F: Float>(
         0,
         |block, frame0, rig, wiring| {
             let planes: Vec<Vec<f64>> = wiring
-                .outputs
+                .all_planes(rig)
                 .iter()
-                .flat_map(|&port| {
-                    rig.audio_output(port)
-                        .iter()
-                        .map(|plane| plane.iter().map(|&x| Into::<f64>::into(x)).collect())
-                        .collect::<Vec<Vec<f64>>>()
-                })
+                .map(|plane| plane.iter().map(|&x| Into::<f64>::into(x)).collect())
                 .collect();
             let bound = IDLE_FLOOR * loudest;
             let (from, to) = steps[block];
@@ -1676,11 +1761,20 @@ pub fn events_stay_within_the_declared_rate<F: Float>(
                 .expect("the node prepares for the config")
                 .declaration()
                 .clone();
-            assert!(
-                !declared.event_outputs().is_empty(),
-                "the node has no event output"
-            );
-            let sent: Vec<u64> = (0..declared.event_inputs().len())
+            let outputs: Vec<EventSource> = declared
+                .event_outputs()
+                .iter()
+                .map(|(port, _)| EventSource::Output(port))
+                .chain(
+                    declared
+                        .event_in_places()
+                        .iter()
+                        .map(|(port, _)| EventSource::InPlace(port)),
+                )
+                .collect();
+            assert!(!outputs.is_empty(), "the node has no event output");
+            let apart = declared.event_inputs().len();
+            let sent: Vec<u64> = (0..apart + declared.event_in_places().len())
                 .map(|port| {
                     let frames: Vec<u64> = instance
                         .events_in(port, 0, FRAMES_OF_THE_RATE_CHECK as u64)
@@ -1710,11 +1804,11 @@ pub fn events_stay_within_the_declared_rate<F: Float>(
             assert_events_reach(&driven.delivered);
             let events = event_stream(&blocks);
             assert_outputs_emit(&events, driven.event_outputs);
-            for (position, (port, _)) in declared.event_outputs().iter().enumerate() {
+            for (position, &source) in outputs.iter().enumerate() {
                 let rate = declared
-                    .event_rate(EventSource::Output(port), |sink| match sink {
+                    .event_rate(source, |sink| match sink {
                         EventSink::Input(input) => Rate::new(sent[input.position()]),
-                        _ => Rate::ZERO,
+                        EventSink::InPlace(port) => Rate::new(sent[apart + port.position()]),
                     })
                     .expect("the port is the declaration's");
                 let frames: Vec<u64> = events
@@ -1827,10 +1921,11 @@ pub fn render_honouring_idle<F: Float>(
                 seen.skipped += 1;
             } else {
                 seen.reported += usize::from(rig.has_reported_idle());
+                // An in-place port has no silent mark.
                 seen.silenced += wiring
                     .outputs
                     .iter()
-                    .filter(|&&port| rig.audio_output_is_silent(port))
+                    .filter(|&&port| matches!(port, Port::Apart(port) if rig.audio_output_is_silent(port)))
                     .count();
             }
         },
