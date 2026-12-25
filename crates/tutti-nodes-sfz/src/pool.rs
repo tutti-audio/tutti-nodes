@@ -4,11 +4,14 @@ use std::sync::Arc;
 
 use tutti_buffers::Float;
 use tutti_dsp_sample::SamplePoint;
-use tutti_midi1::MidiChannel;
+use tutti_midi1::channel_voice::NoteNumber;
+use tutti_midi1::{MidiChannel, U7};
 use tutti_rt_metrics::SharedCounter;
-use tutti_sfz::{Bank, NoteRecord, Orders, Strike, Voice, VoiceSettings};
+use tutti_sfz::{
+    Bank, Inputs, NoteRecord, Orders, SoundingVoice, Strike, Voice, VoiceSettings, World,
+};
 use tutti_sfz_file::RegionIndex;
-use tutti_units::Losses;
+use tutti_units::{Amplitude, Losses};
 
 use crate::load::LoadedSfz;
 
@@ -21,6 +24,11 @@ pub(crate) struct Sounding {
     pub(crate) record: NoteRecord,
     pub(crate) region: RegionIndex,
     pub(crate) channel: MidiChannel,
+    /// The note's key and velocity, which a polyphony limit reads.
+    key: NoteNumber,
+    velocity: U7,
+    /// Larger for a voice started later.
+    age: u64,
     released: bool,
     /// Turned off: it fades as its region says and no longer counts against the voices.
     off: bool,
@@ -29,11 +37,27 @@ pub(crate) struct Sounding {
 }
 
 impl Sounding {
-    pub(crate) fn new(strike: &Strike) -> Self {
+    /// What a polyphony limit sees of it, at `level`.
+    fn limited(&self, level: Amplitude) -> SoundingVoice {
+        SoundingVoice {
+            region: self.region,
+            key: self.key,
+            velocity: self.velocity,
+            released: self.released,
+            level,
+            age_order: self.age,
+            gives_way: false,
+        }
+    }
+
+    fn new(strike: &Strike, age: u64) -> Self {
         Self {
             record: strike.record,
             region: strike.region,
             channel: strike.note.channel,
+            key: strike.note.key,
+            velocity: strike.note.velocity,
+            age,
             released: false,
             off: false,
             heard: false,
@@ -71,7 +95,9 @@ impl<F: Float + SamplePoint<F>> Slot<F> {
 pub(crate) struct Pool<F: Float> {
     pub(crate) slots: Box<[Slot<F>]>,
     /// The most voices that sound and are not turned off.
-    limit: usize,
+    pub(crate) limit: usize,
+    /// The age of the next voice to start.
+    pub(crate) next_age: u64,
 }
 
 impl<F: Float + SamplePoint<F>> Pool<F> {
@@ -85,20 +111,69 @@ impl<F: Float + SamplePoint<F>> Pool<F> {
         Self {
             slots,
             limit: voices,
+            next_age: 0,
         }
     }
 
-    /// A voice for another strike, if one is left.
-    pub(crate) fn free(&mut self) -> Option<&mut Slot<F>> {
-        let counted = self
-            .slots
+    /// The voices that sound and are not turned off.
+    pub(crate) fn live(&self) -> usize {
+        self.slots
             .iter()
             .filter(|slot| slot.sounding.is_some_and(|s| !s.off))
-            .count();
-        if counted >= self.limit {
-            return None;
+            .count()
+    }
+
+    /// Which voice to take for a new one: of those `among` accepts, one that is released before
+    /// one that is not, then the quietest, then the oldest, as a polyphony limit chooses.
+    pub(crate) fn first_to_go(&self, among: impl Fn(&Sounding) -> bool) -> Option<usize> {
+        self.slots
+            .iter()
+            .enumerate()
+            .filter_map(|(index, slot)| {
+                let sounding = slot.sounding.filter(|s| among(s))?;
+                Some((index, sounding, slot.voice.level().get()))
+            })
+            .min_by(|(_, a, x), (_, b, y)| {
+                b.released
+                    .cmp(&a.released)
+                    .then(x.total_cmp(y))
+                    .then(a.age.cmp(&b.age))
+            })
+            .map(|(index, ..)| index)
+    }
+
+    /// Starts the voice at `index`, which has none, for `pending`.
+    pub(crate) fn start(
+        &mut self,
+        index: usize,
+        pending: &Pending,
+        bank: &Bank,
+        inputs: &Inputs<'_, impl World, F>,
+    ) {
+        let slot = &mut self.slots[index];
+        slot.voice.start(bank, pending.strike, inputs);
+        if pending.off {
+            slot.voice.turn_off(bank);
         }
-        self.slots.iter_mut().find(|slot| slot.sounding.is_none())
+        if !slot.voice.is_ended() {
+            slot.sounding = Some(Sounding {
+                off: pending.off,
+                ..Sounding::new(&pending.strike, self.next_age)
+            });
+            self.next_age += 1;
+        }
+    }
+}
+
+impl Sounding {
+    /// Whether it is turned off and fading.
+    pub(crate) fn is_off(&self) -> bool {
+        self.off
+    }
+
+    /// Whether it was started before the voice of `age`.
+    pub(crate) fn is_older_than(&self, age: u64) -> bool {
+        self.age < age
     }
 }
 
@@ -117,11 +192,24 @@ pub(crate) struct Strikes {
     limit: usize,
     /// How many of them came before the turn-offs being asked for.
     before: usize,
+    /// The voices a polyphony limit chooses among, and where each is.
+    limited: Vec<SoundingVoice>,
+    places: Vec<Place>,
+}
+
+/// Where a voice a polyphony limit sees is.
+#[derive(Debug, Clone, Copy)]
+enum Place {
+    Slot(usize),
+    Pending(usize),
 }
 
 impl Strikes {
     pub(crate) fn new(limit: usize) -> Self {
+        let voices = limit + FADING + limit;
         Self {
+            limited: Vec::with_capacity(voices),
+            places: Vec::with_capacity(voices),
             pending: Vec::with_capacity(limit),
             limit,
             before: 0,
@@ -142,21 +230,71 @@ pub(crate) struct Carry<'a, F: Float> {
     pub(crate) unvoiced: &'a SharedCounter<Losses>,
 }
 
+impl<F: Float + SamplePoint<F>> Carry<'_, F> {
+    /// Applies the file's polyphony limits to `strike`: whether it may start, and then which
+    /// voices give way to it (left in the strikes' list). A voice `choked` already does not
+    /// count.
+    fn admits(&mut self, strike: &Strike, choked: impl Fn(RegionIndex) -> bool) -> bool {
+        let bank = &self.loaded.bank;
+        let strikes = &mut *self.strikes;
+        strikes.limited.clear();
+        strikes.places.clear();
+        if bank.polyphony_limits().is_empty() {
+            return true;
+        }
+        for (index, slot) in self.pool.slots.iter().enumerate() {
+            if let Some(sounding) = slot.sounding
+                && !sounding.off
+                && !choked(sounding.region)
+            {
+                strikes.limited.push(sounding.limited(slot.voice.level()));
+                strikes.places.push(Place::Slot(index));
+            }
+        }
+        // Those this message has asked for and not started count as sounding at full level.
+        for (index, pending) in strikes.pending.iter().enumerate() {
+            if pending.off || (index < strikes.before && choked(pending.strike.region)) {
+                continue;
+            }
+            let age = self.pool.next_age + index as u64;
+            let sounding = Sounding::new(&pending.strike, age);
+            strikes.limited.push(sounding.limited(Amplitude::UNITY));
+            strikes.places.push(Place::Pending(index));
+        }
+        bank.admit(
+            strike.region,
+            strike.note.key,
+            strike.note.velocity,
+            &mut strikes.limited,
+        )
+    }
+
+    /// Turns off the voices a limit chose.
+    fn give_way(&mut self) {
+        let bank = &self.loaded.bank;
+        for (voice, &place) in self.strikes.limited.iter().zip(&self.strikes.places) {
+            if !voice.gives_way {
+                continue;
+            }
+            match place {
+                Place::Slot(index) => self.pool.slots[index].turn_off(bank),
+                Place::Pending(index) => self.strikes.pending[index].off = true,
+            }
+        }
+    }
+}
+
 impl<F: Float + SamplePoint<F>> Orders for Carry<'_, F> {
-    /// Keeps the strike for later, and turns off what its group turns off (`off_by`). It is
-    /// done here and not in [`choke`](Orders::choke), so that a strike the message has no room
-    /// for turns nothing off.
+    /// Keeps the strike for later, and turns off what its group (`off_by`) and the polyphony
+    /// limits turn off. The group's turn-offs are done here and not in
+    /// [`choke`](Orders::choke), so that a strike the message has no room for, or one a limit
+    /// does not let start, turns nothing off.
     fn start(&mut self, strike: Strike) {
-        let Self {
-            pool,
-            strikes,
-            loaded,
-            unvoiced,
-        } = self;
-        if strikes.pending.len() >= strikes.limit {
-            unvoiced.add(Losses::refused(1));
+        if self.strikes.pending.len() >= self.strikes.limit {
+            self.unvoiced.add(Losses::refused(1));
             return;
         }
+        let loaded = self.loaded;
         let bank = &loaded.bank;
         let group = bank
             .region(strike.region)
@@ -167,17 +305,22 @@ impl<F: Float + SamplePoint<F>> Orders for Carry<'_, F> {
                     .region(index)
                     .is_some_and(|region| region.lifecycle.off_by == group)
         };
+        if !self.admits(&strike, choked) {
+            return;
+        }
         if group != 0 {
-            for slot in &mut pool.slots {
+            for slot in &mut self.pool.slots {
                 if slot.sounding.is_some_and(|s| choked(s.region)) {
                     slot.turn_off(bank);
                 }
             }
-            for earlier in &mut strikes.pending[..strikes.before] {
+            let before = self.strikes.before;
+            for earlier in &mut self.strikes.pending[..before] {
                 earlier.off |= choked(earlier.strike.region);
             }
         }
-        strikes.pending.push(Pending { strike, off: false });
+        self.give_way();
+        self.strikes.pending.push(Pending { strike, off: false });
     }
 
     fn release(&mut self, record: NoteRecord, region: RegionIndex) {

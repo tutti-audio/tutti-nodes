@@ -98,35 +98,34 @@ fn a_key_switch_chooses_the_region() {
 }
 
 #[test]
-fn a_region_that_finds_no_voice_is_counted() {
-    let text = region(1, "lokey=60 hikey=62 pitch_keytrack=0");
+fn a_region_of_a_message_past_the_voices_is_counted() {
+    let text = region(1, "key=60") + &region(1, "key=60") + &region(1, "key=60");
     let mut rig = Rig::new(&text, config(2));
-    near(
-        steady(&mut rig, &[on(0, 60), on(0, 61), on(0, 62)]),
-        2.0 * level(0.1),
-    );
+    near(steady(&mut rig, &[on(0, 60)]), 2.0 * level(0.1));
     assert_eq!(rig.handle.sounding(), 2);
     assert_eq!(rig.handle.unvoiced(), Losses::refused(1));
+    assert_eq!(rig.handle.stolen(), Losses::evicted(0));
 }
 
 /// The strikes of a message past the node's voices are as if the file did not have their
-/// regions: the group of one turns nothing off.
+/// regions: the group of one turns nothing off. The voice from before is taken for the
+/// message's two, and cut, where its group would have left it fading for 10 s.
 #[test]
 fn a_strike_past_the_voices_turns_nothing_off() {
-    let text = region(5, "key=60 off_by=9")
+    let text = region(5, "key=60 off_by=9 off_mode=time off_time=10")
         + &region(0, "key=70")
         + &region(0, "key=70")
         + &region(0, "key=70 group=9");
     let mut rig = Rig::new(&text, config(2));
     steady(&mut rig, &[on(0, 60)]);
-    near(steady(&mut rig, &[on(0, 70)]), level(0.5));
-    // The third strike has no room, and the second no free voice.
-    assert_eq!(rig.handle.unvoiced(), Losses::refused(2));
+    near(rig.play(256, &[on(0, 70)])[255], 0.0);
+    assert_eq!(rig.handle.unvoiced(), Losses::refused(1));
+    assert_eq!(rig.handle.stolen(), Losses::evicted(1));
 
-    // With room, the same group turns the note off.
+    // With room, the same group turns the note off, over its own time.
     let mut roomy = Rig::new(&text, config(8));
     steady(&mut roomy, &[on(0, 60)]);
-    near(roomy.play(1_000, &[on(0, 70)])[999], 0.0);
+    assert!(roomy.play(256, &[on(0, 70)])[255] > 0.1);
     assert_eq!(roomy.handle.unvoiced(), Losses::refused(0));
 }
 

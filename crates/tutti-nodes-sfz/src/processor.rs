@@ -319,24 +319,43 @@ impl<F: Float + SamplePoint<F>> SfzProcessor<F> {
             transport,
             sounding: &[],
         };
-        let loaded = &*self.loaded;
-        let inputs = Inputs {
-            instrument: self.selector.state(),
-            world: &world,
-            sinc: &loaded.sinc,
-        };
-        for pending in &self.strikes.pending {
-            let Some(slot) = self.voices.pool.free() else {
+        // A voice as old as this is one of this message's.
+        let first = self.voices.pool.next_age;
+        for index in 0..self.strikes.pending.len() {
+            let pending = self.strikes.pending[index];
+            let pool = &self.voices.pool;
+            // There is one: a message has no more strikes than the node has voices.
+            let victim = if !pending.off && pool.live() >= pool.limit {
+                pool.first_to_go(|s| !s.is_off() && s.is_older_than(first))
+            } else {
+                None
+            };
+            if let Some(victim) = victim {
+                self.voices
+                    .cut(victim, &self.loaded, &self.selector, &world);
+                self.readings.stolen.add(Losses::evicted(1));
+            }
+            let free = |pool: &Pool<F>| pool.slots.iter().position(|s| s.sounding.is_none());
+            // With every voice busy, one of those fading is over sooner than it would be.
+            if free(&self.voices.pool).is_none()
+                && let Some(victim) = self.voices.pool.first_to_go(Sounding::is_off)
+            {
+                self.voices
+                    .cut(victim, &self.loaded, &self.selector, &world);
+                self.readings.stolen.add(Losses::evicted(1));
+            }
+            let Some(slot) = free(&self.voices.pool) else {
                 self.readings.unvoiced.add(Losses::refused(1));
                 continue;
             };
-            slot.voice.start(&loaded.bank, pending.strike, &inputs);
-            if pending.off {
-                slot.voice.turn_off(&loaded.bank);
-            }
-            if !slot.voice.is_ended() {
-                slot.sounding = Some(Sounding::new(&pending.strike));
-            }
+            let inputs = Inputs {
+                instrument: self.selector.state(),
+                world: &world,
+                sinc: &self.loaded.sinc,
+            };
+            self.voices
+                .pool
+                .start(slot, &pending, &self.loaded.bank, &inputs);
         }
     }
 

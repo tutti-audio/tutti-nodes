@@ -77,10 +77,19 @@ impl Default for SfzConfig {
 /// # Voices
 ///
 /// A message starts at most [`SfzConfig::voices`] regions; the rest are counted
-/// ([`SfzHandle::unvoiced`]) and are as if the file did not have them, so their `group` turns
-/// nothing off. A region that finds no free voice is counted too. A voice turned off
-/// (`off_by`) fades as its region says and no longer counts against the voices; 16 more are made
-/// for those.
+/// ([`SfzHandle::unvoiced`]) and are as if the file did not have them, so they turn nothing off
+/// and count against no limit.
+///
+/// The file's `polyphony`, `note_polyphony` and `note_selfmask` choose the voices that give way
+/// to a new one, or keep it from starting ([`tutti_sfz::Bank::admit`]). The voices of one
+/// message count against each other; one not yet started counts as at full level.
+///
+/// A voice turned off (by a limit, `off_by` or `stop_loccN`) fades as its region says and no
+/// longer counts against the voices; 16 more are made for those. A new voice that finds the
+/// node's voices all sounding takes one of an earlier message: a released one before one that
+/// is not, then the quietest, then the oldest. That voice is cut with a fade of
+/// [`CUT_FADE`](crate::CUT_FADE) frames and counted ([`SfzHandle::stolen`]), as is one of the
+/// fading voices cut short when all 16 more are busy.
 ///
 /// # The song
 ///
@@ -104,6 +113,7 @@ pub struct SfzNode<F> {
 pub(crate) struct Readings {
     pub(crate) sounding: Gauge<u32>,
     pub(crate) unvoiced: SharedCounter<Losses>,
+    pub(crate) stolen: SharedCounter<Losses>,
     pub(crate) overflows: SharedCounter<Losses>,
     pub(crate) other_rate: SharedCounter<Losses>,
 }
@@ -139,6 +149,7 @@ impl<F: Float> SfzNode<F> {
         let readings = Readings {
             sounding,
             unvoiced: SharedCounter::new(),
+            stolen: SharedCounter::new(),
             overflows: SharedCounter::new(),
             other_rate: SharedCounter::new(),
         };
@@ -178,6 +189,11 @@ impl<F> SfzHandle<F> {
     /// The regions a message would have started and no voice sounded, since the node was made.
     pub fn unvoiced(&self) -> Losses {
         self.readings.unvoiced.get()
+    }
+
+    /// The voices cut for another when the node had no voice left, since it was made.
+    pub fn stolen(&self) -> Losses {
+        self.readings.stolen.get()
     }
 
     /// The released keys that found no place to wait for their pedal and ended at once

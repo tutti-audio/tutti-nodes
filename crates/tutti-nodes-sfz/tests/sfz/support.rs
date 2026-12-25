@@ -204,6 +204,17 @@ pub(crate) fn on_channel(frame: u64, channel: u8, key: u8) -> Timed<Ump> {
     timed(frame, midi2_ump(address(channel), message))
 }
 
+/// A MIDI 1.0 Note On on the first channel at `velocity`.
+pub(crate) fn struck(frame: u64, key: u8, velocity: u8) -> Timed<Ump> {
+    midi1(
+        frame,
+        channel_voice::Message::NoteOn {
+            note: note_number(key),
+            velocity: U7::new(velocity).expect("seven bits"),
+        },
+    )
+}
+
 pub(crate) fn off(frame: u64, key: u8) -> Timed<Ump> {
     let message = tutti_nodes_contract::midi::note_off(key);
     timed(frame, midi2_ump(first_address(), message))

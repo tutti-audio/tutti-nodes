@@ -9,4 +9,5 @@ static ALLOC: AllocDisabler = AllocDisabler;
 mod contract;
 mod events;
 mod notes;
+mod polyphony;
 mod support;
