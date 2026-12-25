@@ -724,6 +724,14 @@ impl<F: Float + SamplePoint<F>> SfzProcessor<F> {
             fade.mix_into([&mut left[span.clone()], &mut right[span.clone()]]);
         }
         let frames = Samples::new(span.len());
+        // With both sides still at unity, which is where they start, there is nothing to do.
+        if self
+            .sides
+            .iter()
+            .all(|ramp| !ramp.is_moving() && ramp.target() == 1.0)
+        {
+            return;
+        }
         let gains = self.sides.each_mut().map(|ramp| ramp.block(frames));
         for bus in &mut self.mix.planes {
             for (plane, gain) in bus.iter_mut().zip(&gains) {
@@ -753,24 +761,31 @@ impl<F: Float + SamplePoint<F>> Processor<F> for SfzProcessor<F> {
             let steady = self.level.is_silent(&inputs);
             let gain = self.level.value();
             for (&port, bus) in self.outputs.iter().zip(&self.mix.planes) {
+                // Most buses of a node with many have nothing in them: no gain to apply.
+                let empty = bus
+                    .iter()
+                    .all(|mix| mix[..frames].iter().all(|&y| y == F::ZERO));
                 let mut out = outputs.get_mut(port);
                 for (side, mix) in bus.iter().enumerate() {
                     let plane = out.plane_mut(side);
-                    for (frame, (sample, &mixed)) in
-                        plane.iter_mut().zip(&mix[..frames]).enumerate()
-                    {
-                        let gain = if steady {
-                            gain
-                        } else {
-                            self.level.value_at(&inputs, frame)
-                        };
-                        *sample = mixed * F::from_design(gain);
+                    if empty {
+                        plane.fill(F::ZERO);
+                    } else if steady && gain == 1.0 {
+                        plane.copy_from_slice(&mix[..frames]);
+                    } else if steady {
+                        let gain = F::from_design(gain);
+                        for (sample, &mixed) in plane.iter_mut().zip(&mix[..frames]) {
+                            *sample = mixed * gain;
+                        }
+                    } else {
+                        for (frame, (sample, &mixed)) in
+                            plane.iter_mut().zip(&mix[..frames]).enumerate()
+                        {
+                            *sample = mixed * F::from_design(self.level.value_at(&inputs, frame));
+                        }
                     }
                 }
-                silent.push(
-                    bus.iter()
-                        .all(|mix| mix[..frames].iter().all(|&y| y == F::ZERO)),
-                );
+                silent.push(empty);
             }
         }
         let count = self

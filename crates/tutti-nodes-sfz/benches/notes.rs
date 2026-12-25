@@ -9,7 +9,7 @@ use tutti_events::Timed;
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Alignment, Arrival, EventInput, OutputFrame, RenderConfig};
 use tutti_nodes_contract::midi::{first_address, midi2_ump, note_number, timed};
-use tutti_nodes_sfz::{LoadSfz, SfzConfig, SfzNode};
+use tutti_nodes_sfz::{LoadSfz, Outputs, SfzConfig, SfzNode};
 use tutti_sfz::SampleSource;
 use tutti_sfz_file::{Limits, NoIncludes, Text};
 use tutti_ump::Ump;
@@ -45,6 +45,10 @@ struct Played {
 
 impl Played {
     fn new(text: &str, voices: usize) -> Self {
+        Self::with_outputs(text, voices, 1)
+    }
+
+    fn with_outputs(text: &str, voices: usize, outputs: usize) -> Self {
         let sfz = tutti_sfz_file::parse(text.as_bytes(), &mut NoIncludes, &Limits::default())
             .expect("a text that parses");
         let loaded = LoadSfz::<f32, _>::new(sfz, NoFiles)
@@ -52,6 +56,7 @@ impl Played {
             .expect("an instrument");
         let config = SfzConfig {
             voices: NonZeroUsize::new(voices).expect("some voices"),
+            outputs: Outputs::new(outputs).expect("a count of outputs"),
             ..SfzConfig::default()
         };
         let (mut node, _) = SfzNode::new(loaded, config);
@@ -185,5 +190,28 @@ fn all_notes_off_with_64_keys(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, note_on_of_100_regions, all_notes_off_with_64_keys);
+/// What the outputs and sends cost a block with nothing or one voice to write to them.
+fn outputs(c: &mut Criterion) {
+    let text = "<region> sample=*sine\n";
+    let mut group = c.benchmark_group("block");
+    for outputs in [1, 16] {
+        let mut silent = Played::with_outputs(text, 8, outputs);
+        group.bench_function(format!("{outputs} outputs, silent"), |b| {
+            b.iter(|| silent.block(&[]));
+        });
+        let mut one = Played::with_outputs(text, 8, outputs);
+        one.block(&[on(60)]);
+        group.bench_function(format!("{outputs} outputs, one voice"), |b| {
+            b.iter(|| one.block(&[]));
+        });
+    }
+    group.finish();
+}
+
+criterion_group!(
+    benches,
+    note_on_of_100_regions,
+    all_notes_off_with_64_keys,
+    outputs
+);
 criterion_main!(benches);
