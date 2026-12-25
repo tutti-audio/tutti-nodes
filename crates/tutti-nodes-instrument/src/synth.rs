@@ -504,7 +504,10 @@ impl SynthVoice {
         let resonance = self.resonance.block(Samples::new(out.len()));
         let gliding = self.glide.is_moving();
         let glide = self.glide.block(Samples::new(out.len()));
-        let shaken = self.vibrato.is_moving() || self.vibrato.target() != 0.0;
+        // An LFO is read only where a depth is not 0 or is on its way; it runs on either way.
+        let in_use = |depth: &Ramp<f64>| depth.is_moving() || depth.target() != 0.0;
+        let shaken = in_use(&self.vibrato);
+        let waved = in_use(&self.sweep) || in_use(&self.tremolo);
         let vibrato = self.vibrato.block(Samples::new(out.len()));
         let brightness = self.brightness.block(Samples::new(out.len()));
         let swell = self.swell.block(Samples::new(out.len()));
@@ -512,15 +515,23 @@ impl SynthVoice {
         let tremolo = self.tremolo.block(Samples::new(out.len()));
         let emphasis = self.emphasis.block(Samples::new(out.len()));
         let steady = step(pitch);
+        let mut sounded = 0;
         for (frame, sample) in out.iter_mut().enumerate() {
             if self.envelope.is_idle() {
                 *sample = F::ZERO;
                 continue;
             }
-            let wave = self.lfo.value().get();
-            let pitched = self.shake.value().get();
-            self.lfo.advance(Samples::new(1));
-            self.shake.advance(Samples::new(1));
+            sounded += 1;
+            let mut wave = 0.0;
+            if waved {
+                wave = self.lfo.value().get();
+                self.lfo.advance(Samples::new(1));
+            }
+            let mut pitched = 0.0;
+            if shaken {
+                pitched = self.shake.value().get();
+                self.shake.advance(Samples::new(1));
+            }
             let at = if gliding || shaken {
                 let glide = if gliding { glide.value_at(frame) } else { 0.0 };
                 step(pitch + glide + pitched * vibrato.value_at(frame) / 100.0)
@@ -543,6 +554,13 @@ impl SynthVoice {
             let level = self.envelope.level().get() * self.gain * swell.value_at(frame) * shaking;
             self.envelope.advance(Samples::new(1));
             *sample = F::from_design(filtered * level);
+        }
+        // An LFO that was not read moves over the frames the voice sounded in one step.
+        if !waved {
+            self.lfo.advance(Samples::new(sounded));
+        }
+        if !shaken {
+            self.shake.advance(Samples::new(sounded));
         }
     }
 }
