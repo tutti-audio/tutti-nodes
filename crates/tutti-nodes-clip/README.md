@@ -20,7 +20,7 @@ Nothing is cut hard. A stop, a start, a seek, a loop's wrap, a jump of the map, 
 
 `ClipHandle::fork` gives a second node with the same value, for a bounce while the first plays.
 
-`Player<F>` previews a `PlayerValue`, audio and its layout, off the transport: a trigger input starts it on the frame it rises, a release input lets go of a loop until release, and its speed is its `PlayerHandle`'s cell moved by a control input in octaves. It integrates its position, so the speed can be modulated at audio rate. A retrigger, a `set` and the end of the region crossfade over 64 frames, and it idles once it has ended. It renders no frames ahead of its inputs.
+`Player<F>` previews a `PlayerValue`, audio and its layout, off the transport: a trigger input starts it on the frame it rises, a release input lets go of a loop until release, and its speed is its `PlayerHandle`'s cell moved by a control input in octaves. It integrates its position, so the speed can be modulated at audio rate. A retrigger, a `set` and the end of the region crossfade over 64 frames, `PlayerHandle::is_playing` says whether a sound is playing, and it idles once it has ended. It renders no frames ahead of its inputs.
 
 ```rust
 use std::sync::Arc;

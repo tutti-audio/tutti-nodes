@@ -353,6 +353,71 @@ fn a_set_stops_what_sounds() {
     check(rig.mono_out(), 900..1_200, |_| 0.25);
 }
 
+/// Whether a sound is playing is the reading as of the last block: from the block of the trigger
+/// to the block in which it ends, its fade not counted, and not after a `set`.
+#[test]
+fn is_playing_follows_the_sound() {
+    fn thrice(n: usize) -> f32 {
+        let high = (100..110).contains(&n) || (300..310).contains(&n) || (900..910).contains(&n);
+        f32::from(u8::from(high))
+    }
+    let mut rig = Playing::new(
+        ChannelMap::MONO,
+        Signals {
+            trigger: thrice,
+            ..QUIET
+        },
+    );
+    let region = layout(60_000)
+        .with_region(Samples::ZERO..Samples::new(400))
+        .unwrap();
+    let value = PlayerValue::new(ClipAudio::Float(ramps(60_000, 1)), region);
+    rig.handle.set(value).unwrap();
+    rig.to(64);
+    assert!(!rig.handle.is_playing());
+    rig.to(128);
+    assert!(rig.handle.is_playing());
+    // Retriggered on frame 300, so it ends on frame 700.
+    rig.to(640);
+    assert!(rig.handle.is_playing());
+    rig.to(704);
+    assert!(!rig.handle.is_playing(), "the fade is not a sound playing");
+
+    rig.to(960);
+    assert!(rig.handle.is_playing());
+    let generation = rig.handle.set(whole(60_000, 1)).unwrap();
+    assert!(rig.handle.is_playing(), "the node has not rendered since");
+    rig.to(1_024);
+    assert!(rig.handle.applied().has_reached(generation));
+    assert!(!rig.handle.is_playing());
+}
+
+#[test]
+fn is_playing_is_false_after_a_removal_and_a_new_prepare() {
+    let trigger = Signals {
+        trigger: at_100,
+        ..QUIET
+    };
+    let mut removed = Playing::ramp(60_000, trigger);
+    removed.to(512);
+    assert!(removed.handle.is_playing());
+    removed.remove(64);
+    assert!(!removed.handle.is_playing());
+
+    let config = RenderConfig::default();
+    let (mut player, mut handle) = Player::<f32>::new(&config, ChannelMap::MONO);
+    handle.set(whole(60_000, 1)).unwrap();
+    let mut node = NodeRig::prepare(&mut player, config).unwrap();
+    let [trigger, _, _] = node.declaration().audio_inputs().indices().unwrap();
+    node.audio_input_mut(trigger).plane_mut(0).fill(1.0);
+    let at = OutputFrame::new(Frame::new(0), Alignment::ZERO, Arrival::ZERO);
+    node.run(Samples::new(64), at).unwrap();
+    assert!(handle.is_playing());
+    drop(node);
+    NodeRig::<f32>::prepare(&mut player, RenderConfig::default()).unwrap();
+    assert!(!handle.is_playing());
+}
+
 #[test]
 fn a_removal_fades_what_sounds() {
     for block in [64, 32] {

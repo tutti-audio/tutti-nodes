@@ -147,6 +147,7 @@ pub struct Player<F: Float> {
     speed: Param<PlaybackRate>,
     values: Publisher<Stored<F>>,
     applied: Gauge<Generation>,
+    playing: Gauge<bool>,
 }
 
 impl<F: Float> fmt::Debug for Player<F> {
@@ -170,6 +171,7 @@ impl<F: Float> Player<F> {
         });
         // Each processor reopens the writers.
         let (_, applied) = gauge(Generation::new(0));
+        let (_, playing) = gauge(false);
         let rate = config.sample_rate();
         let node = Self {
             rate,
@@ -177,6 +179,7 @@ impl<F: Float> Player<F> {
             speed: speed.clone(),
             values: values.clone(),
             applied: applied.clone(),
+            playing: playing.clone(),
         };
         let handle = PlayerHandle {
             values,
@@ -185,6 +188,7 @@ impl<F: Float> Player<F> {
             speed,
             issued: Generation::new(0),
             applied,
+            playing,
         };
         (node, handle)
     }
@@ -198,6 +202,7 @@ pub struct PlayerHandle<F: Float> {
     speed: Param<PlaybackRate>,
     issued: Generation,
     applied: Gauge<Generation>,
+    playing: Gauge<bool>,
 }
 
 impl<F: Float> fmt::Debug for PlayerHandle<F> {
@@ -270,6 +275,23 @@ impl<F: Float> PlayerHandle<F> {
     pub fn applied(&self) -> Generation {
         self.applied.get()
     }
+
+    /// Whether a sound is playing, as of the end of the node's last block: an audition button
+    /// reads it.
+    ///
+    /// - False before the first trigger, and after the node is prepared again or removed.
+    /// - True from the block with a trigger in it. A retrigger leaves it true.
+    /// - False from the block in which the sound ends, at the end of its region or of the loop
+    ///   it was released from: the 64-frame fade that follows is not a sound playing.
+    /// - A [`set`](Self::set) stops what sounds, so once [`applied`](Self::applied) has reached
+    ///   its generation this is false until a trigger starts the new value. Before that it
+    ///   speaks of the value before. Read `applied` first: the node writes this before it.
+    ///
+    /// A trigger that starts and ends a sound within one block is never seen true.
+    #[must_use]
+    pub fn is_playing(&self) -> bool {
+        self.playing.get()
+    }
 }
 
 impl<F: Float + SamplePoint<F>> Node<F> for Player<F> {
@@ -284,9 +306,11 @@ impl<F: Float + SamplePoint<F>> Node<F> for Player<F> {
                 built: self.rate,
             }));
         }
-        let Some(applied) = self.applied.reopen() else {
+        let writers = (self.applied.reopen(), self.playing.reopen());
+        let (Some(applied), Some(mut playing)) = writers else {
             return Err(PrepareError::failed(ClipError::InUse));
         };
+        playing.set(false);
         let mut ports = Ports::new();
         let trigger = ports.audio_input(ChannelMap::MONO);
         let release = ports.audio_input(ChannelMap::MONO);
@@ -323,6 +347,7 @@ impl<F: Float + SamplePoint<F>> Node<F> for Player<F> {
             trigger_high: false,
             release_high: false,
             applied,
+            playing,
         };
         Ok(ports.finish(processor))
     }
@@ -515,6 +540,7 @@ struct PlayerProcessor<F: Float> {
     trigger_high: bool,
     release_high: bool,
     applied: GaugeWriter<Generation>,
+    playing: GaugeWriter<bool>,
 }
 
 /// Moves `high` to `level` and says whether it rose. A NaN leaves it.
@@ -575,6 +601,8 @@ impl<F: Float + SamplePoint<F>> Processor<F> for PlayerProcessor<F> {
                 &mut sound.ahead,
             );
         }
+        // Before `applied`, so that a reader which sees the generation sees this block's.
+        self.playing.set(sound.reader.is_some());
         self.applied.set(generation);
         let silent = inputs.is_silent(self.trigger) && inputs.is_silent(self.release);
         // Nothing sounds, no tail is left and the inputs are silent: nothing changes until an
@@ -585,6 +613,7 @@ impl<F: Float + SamplePoint<F>> Processor<F> for PlayerProcessor<F> {
     }
 
     fn end(&mut self, io: &mut Io<'_, '_, F>) {
+        self.playing.set(false);
         let mut out = io.audio_output(self.output);
         let frames = out.frames().get();
         let faded = frames.min(PIECE);

@@ -830,4 +830,6 @@ design was silent, the plainest option was taken:
   read on.
 - **A start on the sample's first frame, forwards, enters at full;** any other start fades in.
 - **A removal fades what sounds** over the final block, at most 64 frames, as a clip does.
-- **No playing reading on the handle.** The node's idle report and `applied` are what it says of itself.
+- **`PlayerHandle::is_playing` is whether a sound is playing at the end of the node's last block,** the design's "`Player`
+  also publishes" that it has ended. It is false before a trigger, during the fade after an end, and once a `set` is
+  applied; a retrigger leaves it true.
