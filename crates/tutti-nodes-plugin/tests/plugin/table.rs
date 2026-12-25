@@ -28,9 +28,8 @@ struct Entry {
 
 macro_rules! entry {
     (node: $node:ident, name: $name:expr, word: $word:expr, latency: $latency:expr $(,)?) => {{
-        // The type is this crate's own.
-        #[allow(unused_imports)]
-        use tutti_nodes_plugin::$node as _;
+        // The name is a node of the crate: an entry for one that is gone does not build.
+        let _: core::marker::PhantomData<tutti_nodes_plugin::$node<()>>;
         Entry {
             name: $name,
             word: $word,
