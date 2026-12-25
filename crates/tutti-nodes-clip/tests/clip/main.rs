@@ -11,6 +11,7 @@ mod pins;
 mod placement;
 mod player;
 mod prepared;
+mod record;
 mod refusals;
 mod rig;
 mod series;

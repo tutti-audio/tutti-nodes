@@ -45,6 +45,9 @@ sleeping clip costs about 0.07 µs a block, and a commit grows with the graph, a
 clips in it, 13 ms with 3 000 and 93 ms with 10 000 (`--bench tracks -- clips 0 <clips>`, the same machine).
 [`examples/many_clips.rs`](examples/many_clips.rs) is that app, over a loop, a queued seek and a far one.
 
+[`examples/record.rs`](examples/record.rs) records a take with a tap of `tutti-nodes-tap`, punched in and out over a
+loop with the device's latency taken off, and places each pass as a clip.
+
 `StretchedClip<F>` (feature `fft`, which needs `std`) is a clip whose pitch is kept at any speed from a quarter to
 four: it reads its audio through the phase vocoder of `tutti-dsp-stft`, which keeps transients whole, and it has no
 latency. It plays a `StretchedClipValue` and is otherwise as `Clip`. Its `VocoderSettings` take a required

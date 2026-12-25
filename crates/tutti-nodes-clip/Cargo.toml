@@ -60,6 +60,9 @@ thiserror.workspace = true
 # The graph the removal and latency tests render.
 tutti-graph.workspace = true
 tutti-graph-node = { workspace = true, features = ["testing"] }
+# The input and the recorder of the recording example.
+tutti-nodes-inlet = { path = "../tutti-nodes-inlet" }
+tutti-nodes-tap = { path = "../tutti-nodes-tap" }
 # The shifter a stretched clip is chained into.
 tutti-nodes-spectral = { path = "../tutti-nodes-spectral", features = ["fft"] }
 # The tempo maps the transports of the tests are built from.
