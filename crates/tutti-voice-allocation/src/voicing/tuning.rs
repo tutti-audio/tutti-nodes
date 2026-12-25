@@ -127,8 +127,8 @@ impl<L: Layout> VoiceAllocator<L> {
     /// this device and for all of them (M1 p.57, CA-025). The tuning already
     /// moves the voices. The volume and the balance are the instrument's to
     /// apply to its output: the volume by General MIDI 2's law
-    /// ([`tutti_general_midi::master::gain`]), the balance by a curve of its
-    /// own, since no specification gives one.
+    /// ([`tutti_general_midi::master::gain`]), the balance by the curve of
+    /// [`tutti_general_midi::master::side_gains`].
     #[must_use]
     pub fn master(&self) -> &Master {
         self.universal().master()

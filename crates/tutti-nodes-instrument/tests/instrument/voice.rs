@@ -13,7 +13,8 @@ use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::midi::{note_number, pitch_bend};
 use tutti_nodes_contract::{Instance, process_does_not_allocate};
 use tutti_nodes_instrument::{
-    CUT_FADE, Instrument, InstrumentVoice, MelodicPatch, SynthVoice, VoiceChannel, VoiceOutputs,
+    CUT_FADE, GAIN_RAMP, Instrument, InstrumentVoice, MelodicPatch, SynthVoice, VoiceChannel,
+    VoiceOutputs,
 };
 use tutti_ump::Ump;
 use tutti_ump::midi1::MidiChannel;
@@ -232,6 +233,82 @@ fn master_volume_is_over_every_plane_of_a_voice() {
             &format!("plane {plane}"),
         );
     }
+}
+
+/// Half of full scale on every plane.
+fn flat(_: &VoiceChannel<'_>, _: f64) -> [f64; 6] {
+    [0.5; 6]
+}
+
+/// The Master Balance message of `value` (Universal Real Time, Device Control 02), at `frame`.
+fn balance(frame: u64, value: u16) -> Vec<Timed<Ump>> {
+    let [lsb, msb] = [(value & 0x7F) as u8, (value >> 7) as u8];
+    sysex(frame, &[0xF0, 0x7F, 0x7F, 0x04, 0x02, lsb, msb, 0xF7])
+}
+
+/// The six planes of a note at half scale under a Master Balance of `value`, from frame 640.
+fn balanced(value: u16) -> [Vec<f64>; 6] {
+    let mut events = vec![on(0, 60)];
+    events.extend(balance(640, value));
+    played(1, flat, events, 20)
+}
+
+/// MIDI 1.0 Detailed Specification p.57: Master Balance is over the whole device. Below the
+/// centre the right side of every output falls as the square of the way still to go to the end,
+/// and the left stays.
+#[test]
+fn master_balance_below_the_centre_quietens_the_right_of_every_output() {
+    for value in [0x1000, 0x0800, 0x0000] {
+        let right = (f64::from(value) / 8192.0).powi(2);
+        for (plane, stream) in balanced(value).iter().enumerate() {
+            let side = if plane % 2 == 0 { 1.0 } else { right };
+            let what = format!("plane {plane} at {value:#06x}");
+            assert_stream(&stream[..640], |_| 0.5, 1e-9, &what);
+            assert_stream(&stream[900..], |_| 0.5 * side, 1e-9, &what);
+        }
+    }
+}
+
+/// Above the centre the left side falls, over the 8191 steps to the far end, and the right stays.
+#[test]
+fn master_balance_above_the_centre_quietens_the_left_of_every_output() {
+    for value in [0x3000, 0x3800, 0x3FFF] {
+        let left = (f64::from(0x3FFF - value) / 8191.0).powi(2);
+        for (plane, stream) in balanced(value).iter().enumerate() {
+            let side = if plane % 2 == 0 { left } else { 1.0 };
+            let what = format!("plane {plane} at {value:#06x}");
+            assert_stream(&stream[900..], |_| 0.5 * side, 1e-9, &what);
+        }
+    }
+}
+
+/// A sounding note moves to a new balance in a straight line over [`GAIN_RAMP`] from the
+/// message's frame.
+#[test]
+fn a_sounding_note_reaches_a_new_balance_over_the_gain_ramp() {
+    let ramp = (GAIN_RAMP.get() * 48_000.0) as usize;
+    let [left, right, ..] = balanced(0x0000);
+    let want = |n: usize| {
+        let along = (n + 1).saturating_sub(640).min(ramp) as f64 / ramp as f64;
+        0.5 * (1.0 - along)
+    };
+    assert_stream(&left, |_| 0.5, 1e-9, "left");
+    assert_stream(&right, want, 1e-9, "right");
+}
+
+/// A note cut under a balance fades at it, and one struck under it starts at it.
+#[test]
+fn a_note_cut_under_a_balance_fades_at_it() {
+    let mut events = balance(0, 0x1000);
+    events.extend([on(0, 60), control(100, 120, 0)]);
+    let [left, right, ..] = played(1, flat, events, 8);
+    let fade = CUT_FADE.get();
+    let want = |n: usize| {
+        let fallen = n.saturating_sub(100).min(fade);
+        0.5 * (fade - fallen) as f64 / fade as f64
+    };
+    assert_stream(&left, want, 1e-9, "left");
+    assert_stream(&right, |n| 0.25 * want(n), 1e-9, "right");
 }
 
 /// A note silenced at once is rendered for its fade with its channel as the note last had it,

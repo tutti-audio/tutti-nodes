@@ -15,11 +15,11 @@ pub(crate) struct Played<V> {
     pub(crate) voice: V,
     pub(crate) channel: MidiChannel,
     pub(crate) key: NoteNumber,
-    /// Whether the note has given a frame: until then Master Volume is taken at once, and there
-    /// is nothing to fade when another note takes the voice.
+    /// Whether the note has given a frame: until then Master Volume and Balance are taken at
+    /// once, and there is nothing to fade when another note takes the voice.
     pub(crate) heard: bool,
-    /// The gain of Master Volume on the note.
-    pub(crate) master: Ramp<f64>,
+    /// The gains of Master Volume and Balance on the note's left and right planes.
+    pub(crate) master: [Ramp<f64>; 2],
     /// The key's controls and Pan when the channel was last read for the note, which a fade of
     /// it renders with.
     pub(crate) key_controls: Controls,
@@ -27,24 +27,27 @@ pub(crate) struct Played<V> {
 }
 
 impl<V> Played<V> {
-    /// An idle `voice`, whose Master Volume moves over `ramp` frames.
+    /// An idle `voice`, whose master gains move over `ramp` frames.
     pub(crate) fn new(voice: V, ramp: Samples) -> Self {
         Self {
             voice,
             channel: MidiChannel::MIN,
             key: NoteNumber::MIN,
             heard: false,
-            master: Ramp::new(0.0).with_steps(ramp),
+            master: core::array::from_fn(|_| Ramp::new(0.0).with_steps(ramp)),
             key_controls: Controls::PRESET,
             key_pan: None,
         }
     }
 
-    /// Aims Master Volume at `target`: a sounding note moves there, a new one is there at once.
-    pub(crate) fn aim(&mut self, target: f64) {
-        self.master.retarget(target);
-        if !self.heard {
-            self.master.jump_to_target();
+    /// Aims the master gains at `targets`, left and right: a sounding note moves there, a new
+    /// one is there at once.
+    pub(crate) fn aim(&mut self, targets: [f64; 2]) {
+        for (side, target) in self.master.iter_mut().zip(targets) {
+            side.retarget(target);
+            if !self.heard {
+                side.jump_to_target();
+            }
         }
     }
 }
@@ -121,14 +124,14 @@ impl<F: Float, const N: usize> Fade<F, N> {
     }
 
     /// Adds `note`, one fade long on each output, from the next frame on: it falls in a straight
-    /// line to silence, at the gain `gain` gives at each frame.
-    pub(crate) fn add(&mut self, note: [&[F]; N], gain: impl Fn(usize) -> f64) {
+    /// line to silence, at the gain `gain` gives its output at each frame.
+    pub(crate) fn add(&mut self, note: [&[F]; N], gain: impl Fn(usize, usize) -> f64) {
         let length = self.planes.first().map_or(0, Vec::len);
-        for (plane, note) in self.planes.iter_mut().zip(note) {
+        for (output, (plane, note)) in self.planes.iter_mut().zip(note).enumerate() {
             for (frame, &sample) in note.iter().take(length).enumerate() {
                 let fall = (length - frame) as f64 / length as f64;
                 let index = (self.at + frame) % length;
-                plane[index] += sample * F::from_design(gain(frame) * fall);
+                plane[index] += sample * F::from_design(gain(output, frame) * fall);
             }
         }
         self.left = length;

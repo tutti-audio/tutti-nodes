@@ -28,7 +28,8 @@ use crate::modulation::Modulation;
 use crate::patch::{InstrumentPatch, PatchReader};
 use crate::voice::{InstrumentVoice, VoiceOutputs};
 
-/// How long the gains of a sounding note take to reach what a Master Volume message gives, and,
+/// How long the gains of a sounding note take to reach what a Master Volume or Balance message
+/// gives, and,
 /// through a [`ChannelStrip`](crate::ChannelStrip), a Volume, Expression, Pan, send or
 /// Key-Based Instrument Control message.
 pub const GAIN_RAMP: Seconds = Seconds::new(0.005);
@@ -146,9 +147,12 @@ pub struct InstrumentControls {
 /// are the graph's nodes, wired after the send outputs.
 ///
 /// Master Volume is over every voice's three outputs, by General MIDI 2's square law (section
-/// 4.1). A change reaches a sounding note in [`GAIN_RAMP`]; a new note is at it at once. The
-/// level cell is over all three outputs too. Master Balance moves nothing: no specification
-/// gives its curve.
+/// 4.1). Master Balance (MIDI 1.0 Detailed Specification p.57) is over the left and right of
+/// each of them: below the centre the right side gets quieter and above it the left, by
+/// [`balance_gains`](tutti_general_midi::master::balance_gains), and an end silences the far
+/// side. What an effect carries from one side to the other is the effect's. A change of either
+/// reaches a sounding note in [`GAIN_RAMP`]; a new note is at it at once. The level cell is
+/// over all three outputs too.
 ///
 /// # Effect settings
 ///
@@ -348,14 +352,15 @@ struct Core<F, V: InstrumentVoice> {
 }
 
 impl<F: Float, V: InstrumentVoice> Core<F, V> {
-    /// Aims each note at the Master Volume, and the control outputs at what the effects have,
+    /// Aims each note at the Master Volume and Balance, and the control outputs at what the effects have,
     /// and keeps what each channel and key are now for a fade to render with.
     fn aim(&mut self) {
         let allocator = self.table.allocator();
         self.setting = effects::outputs(allocator.reverb(), allocator.chorus()).map(F::from_design);
         self.heard_as = allocator.channels();
         self.table.retain(|played, allocator| {
-            played.aim(master::gain(allocator.master()).get());
+            let volume = master::gain(allocator.master()).get();
+            played.aim(master::side_gains(allocator.master()).map(|side| volume * side.get()));
             played.key_controls = allocator.key_controls(played.channel, played.key);
             played.key_pan = allocator.key_pan(played.channel, played.key);
             true
@@ -455,7 +460,7 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
         self.render_span(start..range.end, context);
     }
 
-    /// Sums the voices over `span`, each at the Master Volume, and frees those that ended.
+    /// Sums the voices over `span`, each at its master gains, and frees those that ended.
     fn render_span(&mut self, span: Range<usize>, context: &V::Context) {
         let frames = span.len();
         let Self {
@@ -484,10 +489,15 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
                 played.key,
             );
             let planes = render_voice(&mut played.voice, &channel, context, note, frames);
-            let master = played.master.block(Samples::new(frames));
-            for (mix, plane) in mix.iter_mut().zip(planes) {
+            let master = played
+                .master
+                .each_mut()
+                .map(|side| side.block(Samples::new(frames)));
+            // The planes are left and right in turn.
+            for (index, (mix, plane)) in mix.iter_mut().zip(planes).enumerate() {
+                let side = &master[index % 2];
                 for (frame, (sum, &sample)) in mix.iter_mut().zip(plane).enumerate() {
-                    *sum += sample * F::from_design(master.value_at(frame));
+                    *sum += sample * F::from_design(side.value_at(frame));
                 }
             }
             !played.voice.is_at_rest()
@@ -550,10 +560,10 @@ fn fade_out<F: Float, V: InstrumentVoice>(
         key_pan: played.key_pan,
     };
     let planes = render_voice(&mut played.voice, &channel, context, note, CUT_FADE.get());
-    // A copy reads the gain from this frame on; the note's own is aimed anew.
+    // A copy reads the gains from this frame on; the note's own are aimed anew.
     let mut master = played.master;
-    let master = master.block(CUT_FADE);
-    fade.add(planes, |frame| master.value_at(frame));
+    let master = master.each_mut().map(|side| side.block(CUT_FADE));
+    fade.add(planes, |plane, frame| master[plane % 2].value_at(frame));
 }
 
 impl<F: Float, V: InstrumentVoice, R: PatchReader<V>> Processor<F>

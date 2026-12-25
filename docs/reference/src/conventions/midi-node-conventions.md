@@ -312,11 +312,15 @@ M1, M3 and M17 hold for it too.
 
 <a id="m36"></a>**M36.** A `ChannelStrip` shall scale its signal by the square of its channel's Volume and of its Expression
 (General MIDI 2 sections 3.3.4 and 3.3.6) and place it by Pan at constant power (RP-036), and an instrument shall scale
-every voice by the square of Master Volume (section 4.1). A change shall move a sounding note's gains in a straight line
+every voice by the square of Master Volume (section 4.1) and place it by Master Balance (M1 p.57): below the centre
+the right side of each output shall be `(value / 8192)^2` and above it the left `((16383 - value) / 8191)^2`, the other side
+staying as it is (the curve is `tutti-general-midi`'s: no specification gives one). A change shall move a sounding note's gains in a straight line
 over `GAIN_RAMP`; a new note shall be at them at once.
 
 *Test*: `volume_expression_and_pan_give_their_stated_gains`; `master_volume_is_the_square_of_its_value`;
-`master_volume_is_over_every_plane_of_a_voice`; `a_sounding_channel_reaches_a_new_volume_over_the_gain_ramp`;
+`master_volume_is_over_every_plane_of_a_voice`; `master_balance_below_the_centre_quietens_the_right_of_every_output`;
+`master_balance_above_the_centre_quietens_the_left_of_every_output`; `a_sounding_note_reaches_a_new_balance_over_the_gain_ramp`;
+`a_note_cut_under_a_balance_fades_at_it`; `a_sounding_channel_reaches_a_new_volume_over_the_gain_ramp`;
 `each_channel_has_its_own_level`; `the_synth_voice_takes_its_channels_level_pan_and_send`;
 `a_synth_voice_taken_again_starts_at_its_channels_gains`.
 
@@ -474,7 +478,7 @@ voice shall allocate nothing.
 <a id="m76"></a>**M76.** A voice shall be given with each span its channel's modulation, its whole controller state (every
 Control Change, Channel Pressure, the pitch wheel and its sensitivity, and the NRPN values of SoundFont 2.04 section 9.6)
 and the key's controls, as they are from their messages' frames. The instrument shall apply none of them to the voice's
-output: Master Volume and the level cell are all it applies.
+output: Master Volume, Master Balance and the level cell are all it applies.
 
 *Test*: `a_voice_reads_its_channel_and_writes_every_plane_with_no_law_applied`;
 `master_volume_is_over_every_plane_of_a_voice`.

@@ -6,7 +6,7 @@ registered to E-mu Systems, Inc.
 
 | Item | What it is |
 |---|---|
-| `soundfont_instrument` | The node: `tutti-nodes-instrument`'s `Instrument` over a patch and voice of a bank, in stereo with its reverb and chorus sends and Master Volume, answering a tuning dump request on an event output. |
+| `soundfont_instrument` | The node: `tutti-nodes-instrument`'s `Instrument` over a patch and voice of a bank, in stereo with its reverb and chorus sends and Master Volume and Balance, answering a tuning dump request on an event output. |
 | `SoundFontPatch`, `preset` | Which regions a note starts, by General MIDI 2's program and bank rule. |
 | `SoundFontVoice` | A region as an `InstrumentVoice`: the bank's modulators are the channel's laws, with what Controller Destination Setting routes added. |
 | `Banks` | Gives a playing instrument another bank: new notes sound it, sounding ones keep theirs. |

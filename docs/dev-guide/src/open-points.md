@@ -14,7 +14,6 @@ a node; each is a change to the crate named.
 
 - **`SynthVoice`'s release is not caught by the damper**, since the dsp envelope has no way back from release to sustain
   but a new attack.
-- **Master Balance moves nothing.** No specification gives its curve.
 - **Vibrato Delay (CC 78) can only scale a region's delay** (M90): a region with none, 1 ms by default, stays short of
   12 ms. A delay in seconds beside the region's needs a field of `tutti-soundfont`'s `Mix`.
 
