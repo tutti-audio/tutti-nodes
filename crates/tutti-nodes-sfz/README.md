@@ -27,6 +27,15 @@ control input, Master Volume and Master Balance are over all of them.
 A controller above 137 that a file names is the instrument's own: no MIDI message carries it,
 and the app sets it on the handle. A host automating one by MIDI is not covered.
 
+## A new file
+
+`SfzHandle::load` hands a playing node another instrument. New notes sound it from the start of
+the next block, and a note that sounds goes on with the file it started with, which still hears
+note-offs, pedals and controllers and takes no note-on. One file before is kept: a third cuts
+the voices of the first. Call `SfzHandle::collect` where the app calls `Graph::reclaim`; it
+gives back each instrument no voice sounds any more. A bounce takes its own node from
+`SfzHandle::fork`.
+
 ## Loading
 
 An instrument is loaded off the audio thread, from text the app has parsed with

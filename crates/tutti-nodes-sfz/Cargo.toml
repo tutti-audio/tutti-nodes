@@ -39,6 +39,8 @@ tutti-graph-node.workspace = true
 tutti-nodes-control.workspace = true
 # The stereo pairs one call to a voice is given.
 arrayvec.workspace = true
+# The selection state of a file, which travels with it and which only the processor borrows.
+atomic_refcell.workspace = true
 # Master Volume's and Balance's laws.
 tutti-general-midi.workspace = true
 # The ramp of a change of Master Volume or Balance.

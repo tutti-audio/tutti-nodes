@@ -1,6 +1,6 @@
 //! The voices of the node, and what carries out selection's orders on them.
 
-use std::sync::Arc;
+use core::num::NonZeroUsize;
 
 use tutti_buffers::Float;
 use tutti_dsp_sample::SamplePoint;
@@ -25,6 +25,8 @@ pub(crate) struct Sounding {
     pub(crate) record: NoteRecord,
     pub(crate) region: RegionIndex,
     pub(crate) channel: MidiChannel,
+    /// The place of the file that started it.
+    pub(crate) place: usize,
     /// The note's key and velocity, which a polyphony limit reads.
     key: NoteNumber,
     velocity: U7,
@@ -51,11 +53,12 @@ impl Sounding {
         }
     }
 
-    fn new(strike: &Strike, age: u64) -> Self {
+    fn new(strike: &Strike, age: u64, place: usize) -> Self {
         Self {
             record: strike.record,
             region: strike.region,
             channel: strike.note.channel,
+            place,
             key: strike.note.key,
             velocity: strike.note.velocity,
             age,
@@ -102,6 +105,11 @@ pub(crate) struct Pool<F: Float> {
 }
 
 impl<F: Float + SamplePoint<F>> Pool<F> {
+    /// The voices a pool for `voices` has, those for the fading among them.
+    pub(crate) fn size(voices: NonZeroUsize) -> NonZeroUsize {
+        voices.saturating_add(FADING)
+    }
+
     pub(crate) fn new(voices: usize, settings: VoiceSettings) -> Self {
         let slots = (0..voices + FADING)
             .map(|_| Slot {
@@ -143,11 +151,19 @@ impl<F: Float + SamplePoint<F>> Pool<F> {
             .map(|(index, ..)| index)
     }
 
-    /// Starts the voice at `index`, which has none, for `pending`.
+    /// Whether a voice of the file at `place` sounds.
+    pub(crate) fn sounds(&self, place: usize) -> bool {
+        self.slots
+            .iter()
+            .any(|slot| slot.sounding.is_some_and(|s| s.place == place))
+    }
+
+    /// Starts the voice at `index`, which has none, for `pending` of the file at `place`.
     pub(crate) fn start(
         &mut self,
         index: usize,
         pending: &Pending,
+        place: usize,
         bank: &Bank,
         inputs: &Inputs<'_, impl World, F>,
     ) {
@@ -159,7 +175,7 @@ impl<F: Float + SamplePoint<F>> Pool<F> {
         if !slot.voice.is_ended() {
             slot.sounding = Some(Sounding {
                 off: pending.off,
-                ..Sounding::new(&pending.strike, self.next_age)
+                ..Sounding::new(&pending.strike, self.next_age, place)
             });
             self.next_age += 1;
         }
@@ -213,11 +229,16 @@ impl Strikes {
     }
 }
 
-/// Carries out the orders of one call to the selector on the pool.
+/// Carries out the orders of one call to a file's selector on the voices of that file.
 pub(crate) struct Carry<'a, F: Float> {
     pub(crate) pool: &'a mut Pool<F>,
     pub(crate) strikes: &'a mut Strikes,
-    pub(crate) loaded: &'a Arc<LoadedSfz<F>>,
+    pub(crate) loaded: &'a LoadedSfz<F>,
+    /// The place of the file.
+    pub(crate) place: usize,
+    /// Whether the file is one a newer file has taken over from: it starts nothing a
+    /// controller asks for, only what the end of a note does.
+    pub(crate) former: bool,
     pub(crate) unvoiced: &'a SharedCounter<Losses>,
 }
 
@@ -234,6 +255,7 @@ impl<F: Float + SamplePoint<F>> Carry<'_, F> {
         }
         for slot in &self.pool.slots {
             if let Some(sounding) = slot.sounding
+                && sounding.place == self.place
                 && !sounding.off
                 && !choked(sounding.region)
             {
@@ -247,7 +269,7 @@ impl<F: Float + SamplePoint<F>> Carry<'_, F> {
                 continue;
             }
             let age = self.pool.next_age + index as u64;
-            let sounding = Sounding::new(&pending.strike, age);
+            let sounding = Sounding::new(&pending.strike, age, self.place);
             let _ = strikes.limited.push(sounding.limited(Amplitude::UNITY));
         }
         bank.admit(
@@ -289,6 +311,10 @@ impl<F: Float + SamplePoint<F>> Orders for Carry<'_, F> {
         }
         let loaded = self.loaded;
         let bank = &loaded.bank;
+        let region = bank.region(strike.region);
+        if self.former && region.is_some_and(|region| !region.trigger.on.is_empty()) {
+            return;
+        }
         let group = bank
             .region(strike.region)
             .map_or(0, |region| region.lifecycle.group);
@@ -303,7 +329,10 @@ impl<F: Float + SamplePoint<F>> Orders for Carry<'_, F> {
         }
         if group != 0 {
             for slot in &mut self.pool.slots {
-                if slot.sounding.is_some_and(|s| choked(s.region)) {
+                if slot
+                    .sounding
+                    .is_some_and(|s| s.place == self.place && choked(s.region))
+                {
                     slot.turn_off(bank);
                 }
             }
@@ -321,6 +350,7 @@ impl<F: Float + SamplePoint<F>> Orders for Carry<'_, F> {
         let bank = &self.loaded.bank;
         for slot in &mut self.pool.slots {
             if let Some(sounding) = &mut slot.sounding
+                && sounding.place == self.place
                 && sounding.record == record
                 && sounding.region == region
                 && !sounding.released
@@ -335,7 +365,10 @@ impl<F: Float + SamplePoint<F>> Orders for Carry<'_, F> {
     fn stop(&mut self, region: RegionIndex) {
         let bank = &self.loaded.bank;
         for slot in &mut self.pool.slots {
-            if slot.sounding.is_some_and(|s| s.region == region) {
+            if slot
+                .sounding
+                .is_some_and(|s| s.place == self.place && s.region == region)
+            {
                 slot.turn_off(bank);
             }
         }

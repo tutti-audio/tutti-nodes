@@ -9,9 +9,9 @@ use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_sample::SamplePoint;
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
-use tutti_nodes_control::{Control, Ports, SyncedTransport};
+use tutti_nodes_control::{Control, PlaceSource, Ports, ReaderInUse, Replacer, SyncedTransport};
 use tutti_param::Param;
-use tutti_rt_metrics::{Gauge, SharedCounter, gauge};
+use tutti_rt_metrics::{Gauge, GaugeWriter, SharedCounter, gauge};
 use tutti_sfz::ControllerError;
 use tutti_sfz_file::SourceNumber;
 use tutti_timeline::Transport;
@@ -21,7 +21,9 @@ use tutti_universal_sysex::DeviceId;
 
 use crate::bus::SENDS;
 use crate::load::LoadedSfz;
+use crate::pool::Pool;
 use crate::processor::{MAX_LEVEL, Parts, SfzProcessor};
+use crate::version::Version;
 
 /// How many stereo outputs an [`SfzNode`] has, 1 to [`MAX`](Self::MAX), 1 by default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -52,33 +54,6 @@ impl Default for Outputs {
     fn default() -> Self {
         Self(1)
     }
-}
-
-/// One of the instrument's own controllers: the value the app set, or the file's.
-#[derive(Debug)]
-pub(crate) struct Own {
-    pub(crate) number: SourceNumber,
-    /// Starts at what the file sets.
-    pub(crate) cell: Param<Normalized>,
-}
-
-/// The instrument's own controllers of `loaded`, by number.
-fn own<F>(loaded: &LoadedSfz<F>) -> Arc<[Own]> {
-    let bank = &loaded.bank;
-    bank.instrument_controllers()
-        .iter()
-        .map(|&number| {
-            let initial = bank
-                .initial_controllers()
-                .iter()
-                .find(|initial| initial.number == number)
-                .map_or(Normalized::MIN, |initial| initial.value);
-            Own {
-                number,
-                cell: Param::new(initial),
-            }
-        })
-        .collect()
 }
 
 /// What an [`SfzNode`] is built with.
@@ -172,6 +147,13 @@ impl Default for SfzConfig {
 /// [`CUT_FADE`](crate::CUT_FADE) frames and counted ([`SfzHandle::stolen`]), as is one of the
 /// fading voices cut short when all 16 more are busy.
 ///
+/// # A new file
+///
+/// [`SfzHandle::load`] has the node play another instrument while it plays: new notes take the
+/// new one, and those that sound go on with theirs. A node has one processor at a time, so a
+/// second `prepare` fails while the first one's lives; [`SfzHandle::fork`] is another node for
+/// a second render.
+///
 /// # Time
 ///
 /// Times between messages (`rt_decay`, `lotimer`, `hitimer`, the Active Sensing timeout) are
@@ -189,10 +171,11 @@ impl Default for SfzConfig {
 /// The latency is none and the tail has no stated end. The node reports idle when no voice
 /// sounds and no fade is to come.
 pub struct SfzNode<F> {
-    loaded: Arc<LoadedSfz<F>>,
+    source: PlaceSource<Version<F>>,
     config: SfzConfig,
     level: Param<Amplitude>,
-    own: Arc<[Own]>,
+    /// Moves when the app sets a controller.
+    set: Gauge<u64>,
     transport: Option<Publisher<Transport>>,
     readings: Readings,
 }
@@ -220,8 +203,17 @@ pub struct SfzHandle<F> {
     /// The gain of every output, sends among them, 1 to start with. The control input moves it
     /// in decibels.
     pub level: Param<Amplitude>,
-    own: Arc<[Own]>,
+    config: SfzConfig,
+    replacer: Replacer<Version<F>>,
+    /// The versions not yet given back, the one loaded last at the end.
+    versions: Vec<Arc<Version<F>>>,
+    /// The instrument loaded last.
     loaded: Arc<LoadedSfz<F>>,
+    /// What the app has set of instruments' own controllers, whatever file it set it for.
+    set: Vec<(SourceNumber, Normalized)>,
+    sets: GaugeWriter<u64>,
+    /// How many sets there have been.
+    count: u64,
     readings: Readings,
 }
 
@@ -229,7 +221,7 @@ impl<F> fmt::Debug for SfzHandle<F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SfzHandle")
             .field("level", &self.level)
-            .field("own", &self.own)
+            .field("loaded", &self.loaded)
             .field("readings", &self.readings)
             .finish_non_exhaustive()
     }
@@ -239,6 +231,15 @@ impl<F: Float> SfzNode<F> {
     /// A node that plays `loaded`, and its handle.
     #[must_use]
     pub fn new(loaded: Arc<LoadedSfz<F>>, config: SfzConfig) -> (Self, SfzHandle<F>) {
+        Self::build(loaded, config, Amplitude::UNITY, Vec::new())
+    }
+
+    fn build(
+        loaded: Arc<LoadedSfz<F>>,
+        config: SfzConfig,
+        level: Amplitude,
+        set: Vec<(SourceNumber, Normalized)>,
+    ) -> (Self, SfzHandle<F>) {
         // The processor takes the writer when it is made.
         let (_, sounding) = gauge(0_u32);
         let readings = Readings {
@@ -248,19 +249,26 @@ impl<F: Float> SfzNode<F> {
             overflows: SharedCounter::new(),
             other_rate: SharedCounter::new(),
         };
-        let level = Param::new(Amplitude::UNITY);
-        let own = own(&loaded);
+        let level = Param::new(level);
+        let version = Version::new(Arc::clone(&loaded), config.seed, &set);
+        let (source, replacer) = PlaceSource::new(Arc::clone(&version));
+        let (sets, read) = gauge(0_u64);
         let handle = SfzHandle {
             level: level.clone(),
-            own: Arc::clone(&own),
-            loaded: Arc::clone(&loaded),
+            config,
+            replacer,
+            versions: vec![version],
+            loaded,
+            set,
+            sets,
+            count: 0,
             readings: readings.clone(),
         };
         let node = Self {
-            loaded,
+            source,
             config,
             level,
-            own,
+            set: read,
             transport: None,
             readings,
         };
@@ -275,25 +283,94 @@ impl<F: Float> SfzNode<F> {
     }
 }
 
-impl<F> SfzHandle<F> {
+impl<F: Float> SfzHandle<F> {
+    /// Has the node play `loaded`, from the start of its next block: new notes sound the new
+    /// instrument, and a note that sounds goes on with the one it started with.
+    ///
+    /// The file before still hears what ends its notes (note-offs, pedals, controllers), so
+    /// that they release as it says, release samples among them, and starts nothing else. It
+    /// is let go once its last voice has ended, with whatever it would still have started then.
+    /// The node keeps one file before: where a third is loaded while it sounds, its voices are
+    /// cut with the fade of [`CUT_FADE`](crate::CUT_FADE) frames.
+    ///
+    /// The channels keep what messages have told them; a controller no message has set takes
+    /// the new file's value. Keys that are down are not the new file's, and its switches,
+    /// counters and timers start afresh. What the app has set of an instrument's own
+    /// controllers holds for every file that has the number.
+    ///
+    /// The node takes one file at a time, so one loaded before it has run since the last load
+    /// **waits**, and only [`collect`](Self::collect) or another load hands it over. Returns
+    /// the waiting instrument `loaded` takes the place of, which the node never gets. It
+    /// allocates; call it off the audio thread.
+    pub fn load(&mut self, loaded: Arc<LoadedSfz<F>>) -> Option<Arc<LoadedSfz<F>>> {
+        let version = Version::new(Arc::clone(&loaded), self.config.seed, &self.set);
+        self.loaded = loaded;
+        self.versions.push(Arc::clone(&version));
+        let replaced = self.replacer.publish(version)?;
+        self.versions.retain(|v| !Arc::ptr_eq(v, &replaced));
+        Some(Arc::clone(&replaced.loaded))
+    }
+
+    /// Hands a waiting instrument to the node, if it has run since the last load, and gives back
+    /// each instrument it is done with: no voice of the node sounds it. One may stay alive
+    /// until the next `Graph::reclaim`. Call it regularly, where the app calls
+    /// `Graph::reclaim`: without it a waiting instrument is never played and one done with stays
+    /// in memory. It allocates and frees; call it off the audio thread.
+    pub fn collect(&mut self) -> Vec<Arc<LoadedSfz<F>>> {
+        let gone = self.replacer.collect();
+        self.versions
+            .retain(|version| !gone.iter().any(|g| Arc::ptr_eq(g, version)));
+        gone.iter()
+            .map(|version| Arc::clone(&version.loaded))
+            .collect()
+    }
+
+    /// Another node with what this handle has set now, for a render of its own, such as a
+    /// bounce while this one plays: the instrument loaded last, the config, the level and the
+    /// instrument's own controllers. It has heard no message. A later call on either handle
+    /// does not reach the other. The transport is given to it by
+    /// [`with_transport`](SfzNode::with_transport).
+    #[must_use]
+    pub fn fork(&self) -> (SfzNode<F>, Self) {
+        SfzNode::build(
+            Arc::clone(&self.loaded),
+            self.config,
+            self.level.load(),
+            self.set.clone(),
+        )
+    }
+
     /// Sets one of the instrument's own controllers: one above 137 that the file names
     /// ([`Bank::instrument_controllers`](tutti_sfz::Bank::instrument_controllers)), which no
     /// MIDI message carries. The node takes it at the start of its next block, before the
     /// block's events, as a controller's message: it can start `on_loccN` regions and stop
-    /// `stop_loccN` ones. Of several sets within a block the last is taken. A value set before
-    /// the node is in a graph starts nothing. It stays set over a reset.
+    /// `stop_loccN` ones (those of a file before are only stopped). Of several sets within a
+    /// block the last is taken. A value set before the node is in a graph starts nothing. It
+    /// stays set over a reset.
     ///
     /// A host that automates such a controller by MIDI is not covered: no message reaches it.
     ///
     /// # Errors
     ///
-    /// [`ControllerError::Unknown`] where the file has no such controller of its own.
+    /// [`ControllerError::Unknown`] where the instrument loaded last has no such controller of
+    /// its own.
     pub fn set_controller(
         &mut self,
         number: SourceNumber,
         value: Normalized,
     ) -> Result<(), ControllerError> {
-        self.own(number)?.cell.store(value);
+        self.cell(number)?;
+        for version in &self.versions {
+            if let Some(cell) = version.cell(number) {
+                cell.store(value);
+            }
+        }
+        match self.set.iter_mut().find(|(set, _)| *set == number) {
+            Some((_, set)) => *set = value,
+            None => self.set.push((number, value)),
+        }
+        self.count += 1;
+        self.sets.set(self.count);
         Ok(())
     }
 
@@ -304,17 +381,18 @@ impl<F> SfzHandle<F> {
     ///
     /// As [`set_controller`](Self::set_controller).
     pub fn controller(&self, number: SourceNumber) -> Result<Normalized, ControllerError> {
-        Ok(self.own(number)?.cell.load())
+        Ok(self.cell(number)?.load())
     }
 
-    fn own(&self, number: SourceNumber) -> Result<&Own, ControllerError> {
-        self.own
-            .iter()
-            .find(|own| own.number == number)
+    /// The cell of `number` in the instrument loaded last.
+    fn cell(&self, number: SourceNumber) -> Result<&Param<Normalized>, ControllerError> {
+        self.versions
+            .last()
+            .and_then(|version| version.cell(number))
             .ok_or(ControllerError::Unknown(number))
     }
 
-    /// The instrument the node plays.
+    /// The instrument loaded last.
     pub fn loaded(&self) -> &Arc<LoadedSfz<F>> {
         &self.loaded
     }
@@ -374,19 +452,26 @@ impl<F: Float + SamplePoint<F>> Node<F> for SfzNode<F> {
                     .map_err(|e| PrepareError::Failed(Box::new(e)))
             })
             .transpose()?;
+        // A place for each voice the pool has.
+        let voices = Pool::<F>::size(self.config.voices);
+        let places = self
+            .source
+            .reader(cx, voices)
+            .map_err(|e| PrepareError::Failed(Box::new(e)))?;
         let processor = SfzProcessor::new(Parts {
-            loaded: Arc::clone(&self.loaded),
+            places,
             config: self.config,
             rate,
             block,
             events,
             level,
             outputs,
-            own: Arc::clone(&self.own),
+            set: self.set.clone(),
             transport,
             sounding: self.readings.sounding.reopen(),
             readings: self.readings.clone(),
-        });
+        })
+        .ok_or_else(|| PrepareError::Failed(Box::new(ReaderInUse)))?;
         Ok(ports.finish(processor))
     }
 }

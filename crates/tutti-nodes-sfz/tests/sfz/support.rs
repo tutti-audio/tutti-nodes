@@ -102,7 +102,7 @@ pub(crate) fn config(voices: usize) -> SfzConfig {
 
 /// A node, its handle and the frame it has rendered to.
 pub(crate) struct Rig {
-    rig: NodeRig<f64>,
+    pub(crate) rig: NodeRig<f64>,
     events: EventInput,
     /// The outputs and after them the sends.
     outputs: Vec<AudioOutput>,
@@ -121,7 +121,11 @@ impl Rig {
     }
 
     pub(crate) fn of(mut node: SfzNode<f64>, handle: SfzHandle<f64>) -> Self {
-        let rig = NodeRig::prepare(&mut node, RenderConfig::default()).expect("the node prepares");
+        Self::over(&mut node, handle)
+    }
+
+    pub(crate) fn over(node: &mut SfzNode<f64>, handle: SfzHandle<f64>) -> Self {
+        let rig = NodeRig::prepare(node, RenderConfig::default()).expect("the node prepares");
         let declaration = rig.declaration();
         let [events] = declaration.event_inputs().indices().expect("one input");
         let [level] = declaration.audio_inputs().indices().expect("one input");

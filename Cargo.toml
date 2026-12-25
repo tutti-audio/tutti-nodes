@@ -158,6 +158,7 @@ arrayvec = { version = "0.7.6", default-features = false }
 
 # The cell a new impulse response reaches the audio thread through.
 arc-lend = "0.2.4"
+atomic_refcell = "0.1.14"
 # The `Error` derive of the error types.
 thiserror = "2"
 

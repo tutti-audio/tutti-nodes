@@ -2825,6 +2825,7 @@ dependencies = [
  "arc-lend",
  "arrayvec",
  "assert_no_alloc",
+ "atomic_refcell",
  "criterion",
  "thiserror",
  "tutti-buffers",
