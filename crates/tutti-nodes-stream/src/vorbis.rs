@@ -6,6 +6,7 @@ use tutti_buffers::{InterleavedMut, SignalSpec};
 use tutti_units::{Frame, Samples};
 use tutti_vorbis::{DecodeError, Decoder};
 
+use crate::open::refuse_later_parts;
 use crate::{ClipSource, OpenError};
 
 /// A [`ClipSource`] of `f32` over an Ogg Vorbis file in any seekable reader, such as a file. The
@@ -30,11 +31,18 @@ impl<R> std::fmt::Debug for VorbisSource<R> {
 impl<R: Read + Seek> VorbisSource<R> {
     /// Opens the Ogg Vorbis file in `reader`, at its first frame.
     ///
+    /// A file with a later part is refused, which takes a seek past the stated length and a read of
+    /// one frame there. For ten minutes of stereo at 44.1 kHz from the page cache that is about
+    /// 0.5 ms of the 3 ms an open takes.
+    ///
     /// # Errors
     ///
-    /// [`OpenError`]: the decoder's refusal of the file, or a file that states no length.
+    /// [`OpenError`]: the decoder's refusal of the file, a file that states no length, or
+    /// [`OpenError::LaterParts`] where another part follows the first.
     pub fn new(reader: R) -> Result<Self, OpenError<DecodeError>> {
-        Self::over(Decoder::new(reader).map_err(OpenError::Decoder)?)
+        let mut source = Self::over(Decoder::new(reader).map_err(OpenError::Decoder)?)?;
+        refuse_later_parts(&mut source, |error| matches!(error, DecodeError::PartEnd))?;
+        Ok(source)
     }
 
     fn over(decoder: Decoder<R>) -> Result<Self, OpenError<DecodeError>> {

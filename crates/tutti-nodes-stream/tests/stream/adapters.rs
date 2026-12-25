@@ -52,7 +52,11 @@ fn audio_of<S: Sample>(frames: usize) -> AudioBuf<S> {
 
 /// What a source of `F` reads of [`audio`] stored as `S`, interleaved.
 fn expected<S: Sample, F: Float>() -> Vec<F> {
-    (0..FRAMES)
+    expected_of::<S, F>(FRAMES)
+}
+
+fn expected_of<S: Sample, F: Float>(frames: usize) -> Vec<F> {
+    (0..frames)
         .flat_map(|n| (0..2).map(move |c| noise(n, c).convert_to::<S>().convert_to::<F>()))
         .collect()
 }
@@ -178,6 +182,7 @@ fn flac_reads_every_depth_exactly() {
 /// The files of the lossy formats: two of MP3, which LAME made, and one of Ogg Vorbis.
 const STEREO_MP3: &[u8] = include_bytes!("../data/stereo.mp3");
 const VARIABLE_RATE_MP3: &[u8] = include_bytes!("../data/variable_rate.mp3");
+const OGG_FLAC: &[u8] = include_bytes!("../data/ogg_i8.ogg");
 
 fn vorbis_file() -> Vec<u8> {
     let quality = tutti_nodes_stream::tutti_vorbis::Quality::MAX;
@@ -353,10 +358,15 @@ fn a_reader_that_fails_mid_stream_keeps_the_frames_before() {
     one("aiff", file, &expected::<I24, f32>(), |reader| {
         AiffSource::<f32, _>::new(reader).unwrap()
     });
-    let file = tutti_nodes_stream::tutti_flac::encode(&audio::<i16>()).unwrap();
-    one::<f32, _>("flac", file, &expected::<i16, f32>(), |reader| {
-        FlacSource::new(reader).unwrap()
-    });
+    // Longer than what the FLAC decoder reads at once, so that it has frames before the fault.
+    let long = audio_of::<i16>(20 * FRAMES);
+    let file = tutti_nodes_stream::tutti_flac::encode(&long).unwrap();
+    one::<f32, _>(
+        "flac",
+        file,
+        &expected_of::<i16, f32>(20 * FRAMES),
+        |reader| FlacSource::new(reader).unwrap(),
+    );
     // Longer than what the Vorbis decoder reads at once, so that it has frames before the fault.
     let quality = tutti_nodes_stream::tutti_vorbis::Quality::MAX;
     let long = audio_of::<f32>(20 * FRAMES);
@@ -444,4 +454,66 @@ fn a_view_of_another_width_is_refused_and_nothing_is_read() {
     one(Mp3Source::new(Cursor::new(STEREO_MP3)).unwrap());
     let file = vorbis_file();
     one(VorbisSource::new(Cursor::new(&file)).unwrap());
+}
+
+/// The frame of 417 bytes that states the length of `STEREO_MP3`, which its audio frames follow.
+const MP3_INFO_FRAME: usize = 417;
+
+/// `file` twice, one after the other.
+fn twice(file: &[u8]) -> Vec<u8> {
+    [file, file].concat()
+}
+
+#[test]
+fn a_file_with_a_later_part_is_not_opened() {
+    let file = twice(&vorbis_file());
+    let opened = VorbisSource::new(Cursor::new(&file));
+    assert!(matches!(opened, Err(OpenError::LaterParts)), "{opened:?}");
+    for file in [twice(STEREO_MP3), [STEREO_MP3, VARIABLE_RATE_MP3].concat()] {
+        let opened = Mp3Source::new(Cursor::new(&file));
+        assert!(matches!(opened, Err(OpenError::LaterParts)), "{opened:?}");
+    }
+    // FLAC in Ogg, whose next stream is a part.
+    let file = twice(OGG_FLAC);
+    let opened = FlacSource::new(Cursor::new(&file));
+    assert!(matches!(opened, Err(OpenError::LaterParts)), "{opened:?}");
+    FlacSource::new(Cursor::new(OGG_FLAC)).expect("one stream is a source");
+}
+
+/// Two MP3 files of one format with no tag between them are one part to the decoder, and the
+/// source reads both.
+#[test]
+fn mp3_files_joined_without_a_tag_are_one_source() {
+    let frames = &STEREO_MP3[MP3_INFO_FRAME..];
+    let once = Mp3Source::new(Cursor::new(frames)).unwrap().frames().get();
+    let joined = twice(frames);
+    let source = Mp3Source::new(Cursor::new(&joined)).unwrap();
+    assert_eq!(source.frames().get(), 2 * once);
+    assert_eq!(source.position(), Frame::new(0));
+    assert_eq!(read_all(source).len(), 4 * once);
+}
+
+#[test]
+fn a_read_at_or_past_the_end_writes_none() {
+    fn one<F: Float, T: ClipSource<F>>(name: &str, mut source: T) {
+        let frames = source.frames().get() as u64;
+        for at in [frames, frames + 1, frames + 100_000] {
+            source.seek(Frame::new(at)).expect(name);
+            assert_eq!(take(&mut source, 64).1, 0, "{name} at {at}");
+            assert_eq!(source.position(), Frame::new(at), "{name}");
+        }
+    }
+    let file = tutti_nodes_stream::tutti_wav::encode(&audio::<i16>()).unwrap();
+    one("wav", WavSource::<f32, _>::new(Cursor::new(&file)).unwrap());
+    let file = tutti_nodes_stream::tutti_aiff::encode(&audio::<i16>()).unwrap();
+    one(
+        "aiff",
+        AiffSource::<f32, _>::new(Cursor::new(&file)).unwrap(),
+    );
+    let file = tutti_nodes_stream::tutti_flac::encode(&audio::<i16>()).unwrap();
+    one::<f32, _>("flac", FlacSource::new(Cursor::new(&file)).unwrap());
+    one("mp3", Mp3Source::new(Cursor::new(STEREO_MP3)).unwrap());
+    let file = vorbis_file();
+    one("vorbis", VorbisSource::new(Cursor::new(&file)).unwrap());
+    one::<f32, _>("memory", MemorySource::new(audio::<f32>()));
 }

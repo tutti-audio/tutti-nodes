@@ -20,6 +20,8 @@ The app opens the file and names the format; nothing here opens a path or guesse
   decoders compute in `f32`, feeds no `f64` source; a 64-bit float file feeds no `f32` one.
 - A file that states no length is refused: a truncated WAV, AIFF, MP3 or Vorbis file states none. A truncated FLAC
   file states its length, so it is read up to the fault, where the read fails.
+- A file with a later part (a second stream of a chain, or a change of rate or channels) is refused at open where
+  the decoder reports one, since a source states one length and reads any place of it.
 - A read that fails keeps the frames before it, and `position` says how many they are.
 - `with_reader` opens another source of the same file without reading its header or indexing it again.
 

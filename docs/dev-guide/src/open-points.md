@@ -101,6 +101,17 @@ a node; each is a change to the crate named.
 - **`Follower` and `Detector` have no public tail.** The envelope follower node reads `ring` over the release pole, as the dsp's own
   private `pole_tail` does; a `Detector::tail(floor)` would replace those lines.
 
+## The stream sources
+
+- **A chain is not read.** A file appended to another, or an Ogg file with several streams, is refused at open
+  (`OpenError::LaterParts`): a source states one length and reads any place of it. Reading a chain whole needs a length of
+  all its parts and a seek back into an earlier one, which the decoders do not have.
+- **A second native FLAC file appended to the first is left out without an error.** It breaks RFC 9639, and `tutti-flac`
+  looks at what follows the last frame only when it decodes that frame in order, so finding it would take reading the
+  file at each open.
+- **A FLAC file whose format changes opens and fails at the change.** Its length counts every part, and a read that
+  reaches the next one fails with `DecodeError::PartEnd`.
+
 ## The inlets
 
 - **`rubato`'s `output_delay` is a frame over the delay it gives.** The sinc resampler reports 32 frames at ratio 1 with a
