@@ -804,3 +804,15 @@ is applied. The audio is in memory, so there is nothing to read ahead:
   map or a loop queued on the same frame is what it plays, and no preparation can be stale.
 - **A transport of another rate prepares nothing,** so a locate over such a clip ends on its bound.
 - **A clip has no `missing` count:** it is never unprepared once it has rendered.
+
+## 2026-12-25: the chase of every Group (owner)
+
+This changes "the chase" of the entry "the clip player".
+
+- **Every Group the clip uses is chased**, each by the one General MIDI 2 receiver in turn, so the player and its node take
+  no Group.
+- **A clip keeps checkpoints of its status**, made with the `ClipTimeline`, so a jump reads from the one before the
+  position and not from the start.
+- **What the output was told is returned with the receiver's `chase_returns`**, over what every clip played has set, and
+  then the status is sent. A controller can show its initial value and then its own on one frame.
+- **Tuning programs no Channel has selected go last**, and the clip's events that may depend on them wait.
