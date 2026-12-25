@@ -40,9 +40,7 @@ The specification says nothing of a device's tuning; `sfizz` retunes the key bef
 `pitch_keytrack` too. A sounding note moves when its tuning changes. A release region that a
 pedal delays sounds at its note's pitch; the node keeps a note past its voices for as long
 as fewer than 256 more than its voices have been struck since, and then that region takes
-its key's tuning. A key struck again under the pedal gives the delayed releases of both
-notes the newer note's pitch. The pitch wheel bends by the region's `bend_up` and
-`bend_down`.
+its key's tuning. The pitch wheel bends by the region's `bend_up` and `bend_down`.
 
 ## MPE
 

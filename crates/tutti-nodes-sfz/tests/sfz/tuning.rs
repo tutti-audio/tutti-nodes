@@ -6,7 +6,10 @@ use tutti_events::Timed;
 use tutti_midi1::U14;
 use tutti_midi1::channel_voice::{self, NoteNumber};
 use tutti_midi1::system::{self, RealTime};
-use tutti_ump::midi2::{BendValue, ChannelVoice, ControlValue, RegisteredPerNoteController};
+use tutti_ump::midi2::{
+    Attribute, BendValue, ChannelVoice, ControlValue, PerNoteManagement, Pitch,
+    RegisteredPerNoteController, Velocity,
+};
 use tutti_ump::reserved::MaybeReserved;
 use tutti_ump::{Group, Message, Ump};
 
@@ -67,6 +70,18 @@ fn told(key: u8, semitone: u32) -> Timed<Ump> {
             note: note(key),
             controller: MaybeReserved::Value(RegisteredPerNoteController::Pitch7_25),
             value: ControlValue::new(semitone << 25),
+        },
+    )
+}
+
+/// A Note On of `key` whose Pitch 7.9 attribute is `semitone`.
+fn pitched(frame: u64, key: u8, semitone: u16) -> Timed<Ump> {
+    voice(
+        frame,
+        ChannelVoice::NoteOn {
+            note: note(key),
+            velocity: Velocity::CENTER,
+            attribute: Attribute::Pitch7_9(Pitch::from_q7_9(semitone << 9)),
         },
     )
 }
@@ -222,4 +237,70 @@ fn a_controllers_voice_takes_no_past_notes_pitch() {
     let struck = [retune(60, 62), vec![told(60, 63), on(0, 60), off(1, 60)]].concat();
     rig.play(1_000, &struck);
     is(cents(&mut rig, &[control(0, 20, 127)]), 200.0);
+}
+
+/// A key struck again under the pedal: each delayed release sounds at its own note's pitch,
+/// so the two together climb the ramp by the sum of their rates.
+#[test]
+fn each_delayed_release_of_a_key_has_its_own_notes_pitch() {
+    let mut rig = keyed("trigger=release rt_dead=on");
+    // Each Note On states its own pitch (the Pitch 7.9 attribute), which is that note's alone.
+    let twice = [
+        control(0, 64, 127),
+        pitched(0, 60, 63),
+        off(1, 60),
+        pitched(2, 60, 65),
+        off(3, 60),
+    ];
+    rig.play(1_000, &twice);
+    let out = rig.play(2_000, &[control(0, 64, 0)]);
+    let rate = (out[1_999] - out[999]) / level(1_000.0 / 100_000.0);
+    let wanted = 2.0_f64.powf(300.0 / 1_200.0) + 2.0_f64.powf(500.0 / 1_200.0);
+    assert!((rate - wanted).abs() < 1e-4, "{rate} for {wanted}");
+}
+
+/// With the pitch set by Registered Per-Note Controller #3, the value of a key moves every note
+/// of it still sounding, released ones too, until a Detach (M2-104 7.4.5): sent between two
+/// strikes, it leaves the first delayed release at its own pitch.
+#[test]
+fn a_detach_between_two_strikes_keeps_the_first_delayed_releases_pitch() {
+    let detach = voice(
+        0,
+        ChannelVoice::PerNoteManagement {
+            note: note(60),
+            management: PerNoteManagement::Detach,
+        },
+    );
+    let semitones = |cents: f64| 2.0_f64.powf(cents / 1_200.0);
+    for (between, first) in [(Some(detach), 300.0), (None, 500.0)] {
+        let mut rig = keyed("trigger=release rt_dead=on");
+        let mut events = vec![control(0, 64, 127), told(60, 63), on(0, 60), off(0, 60)];
+        events.extend(between);
+        events.extend([told(60, 65), on(0, 60), off(0, 60)]);
+        rig.play(1_000, &events);
+        let out = rig.play(2_000, &[control(0, 64, 0)]);
+        let rate = (out[1_999] - out[999]) / level(1_000.0 / 100_000.0);
+        let wanted = semitones(first) + semitones(500.0);
+        assert!((rate - wanted).abs() < 1e-4, "{rate} for {wanted}");
+    }
+}
+
+/// Each file's selector numbers its notes anew, so a note keeps no record of a file that is
+/// gone: a controller's voice of a later file takes no earlier note's pitch.
+#[test]
+fn a_new_files_records_are_not_an_old_notes() {
+    let text = "<region> sample=ramp.wav lokey=0 hikey=127 pitch_keycenter=60 amp_veltrack=0 \
+                on_locc20=127 on_hicc20=127";
+    for loads in 1..=4 {
+        let mut rig = Rig::new(text, config(8));
+        // A region the key starts, for the note to have the first record.
+        let struck = [told(60, 63), on(0, 60), off(1, 60)];
+        rig.play(1_000, &struck);
+        for _ in 0..loads {
+            let _waiting = rig.handle.load(loaded(text));
+            rig.play(100, &[]);
+            drop(rig.handle.collect());
+        }
+        is(cents(&mut rig, &[control(0, 20, 127)]), 0.0);
+    }
 }

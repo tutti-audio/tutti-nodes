@@ -65,17 +65,17 @@ tutti-rt-panic = { git = "https://github.com/tutti-audio/tutti-rt", rev = "ce1b7
 tutti-rt-slot = { git = "https://github.com/tutti-audio/tutti-rt", rev = "ce1b7eaa24a8c130eb4c9379bbd4d802224ac524", version = "0.1.0" }
 # The SoundFont bank and the voice that sounds one of its regions, the parser of the file, and the files the tests build.
 # The audio formats a clip is streamed from. One revision: `tutti-soundfont` pins it for `tutti-vorbis`.
-tutti-aiff = { git = "https://github.com/tutti-audio/tutti-audio-formats", rev = "a09b574a7babe9682e11702bbfa747950b6e12ce", version = "0.1.0" }
-tutti-flac = { git = "https://github.com/tutti-audio/tutti-audio-formats", rev = "a09b574a7babe9682e11702bbfa747950b6e12ce", version = "0.1.0" }
-tutti-mp3 = { git = "https://github.com/tutti-audio/tutti-audio-formats", rev = "a09b574a7babe9682e11702bbfa747950b6e12ce", version = "0.1.0" }
-tutti-vorbis = { git = "https://github.com/tutti-audio/tutti-audio-formats", rev = "a09b574a7babe9682e11702bbfa747950b6e12ce", version = "0.1.0" }
-tutti-wav = { git = "https://github.com/tutti-audio/tutti-audio-formats", rev = "a09b574a7babe9682e11702bbfa747950b6e12ce", version = "0.1.0" }
-tutti-soundfont = { git = "https://github.com/tutti-audio/tutti-soundfont", rev = "4c6d272bb65dc3108ac15fcc8a69076a4d4e1d01", version = "0.1.0" }
-tutti-soundfont-file = { git = "https://github.com/tutti-audio/tutti-soundfont", rev = "4c6d272bb65dc3108ac15fcc8a69076a4d4e1d01", version = "0.1.0" }
-tutti-soundfont-file-testing = { git = "https://github.com/tutti-audio/tutti-soundfont", rev = "4c6d272bb65dc3108ac15fcc8a69076a4d4e1d01", version = "0.0.0" }
+tutti-aiff = { git = "https://github.com/tutti-audio/tutti-audio-formats", rev = "43f544a616d4d66e77a98f5a16332822bdb601af", version = "0.1.0" }
+tutti-flac = { git = "https://github.com/tutti-audio/tutti-audio-formats", rev = "43f544a616d4d66e77a98f5a16332822bdb601af", version = "0.1.0" }
+tutti-mp3 = { git = "https://github.com/tutti-audio/tutti-audio-formats", rev = "43f544a616d4d66e77a98f5a16332822bdb601af", version = "0.1.0" }
+tutti-vorbis = { git = "https://github.com/tutti-audio/tutti-audio-formats", rev = "43f544a616d4d66e77a98f5a16332822bdb601af", version = "0.1.0" }
+tutti-wav = { git = "https://github.com/tutti-audio/tutti-audio-formats", rev = "43f544a616d4d66e77a98f5a16332822bdb601af", version = "0.1.0" }
+tutti-soundfont = { git = "https://github.com/tutti-audio/tutti-soundfont", rev = "70a9d0c5054955d0d1274505054b83e26c16568b", version = "0.1.0" }
+tutti-soundfont-file = { git = "https://github.com/tutti-audio/tutti-soundfont", rev = "70a9d0c5054955d0d1274505054b83e26c16568b", version = "0.1.0" }
+tutti-soundfont-file-testing = { git = "https://github.com/tutti-audio/tutti-soundfont", rev = "70a9d0c5054955d0d1274505054b83e26c16568b", version = "0.0.0" }
 # The SFZ bank, the selection over it and the voice that sounds one of its regions, and the parser of the text.
-tutti-sfz = { git = "https://github.com/tutti-audio/tutti-sfz", rev = "dbcd3b8c4e02596ca4bbe9b3ed6b7a268a565bf7", version = "0.1.0" }
-tutti-sfz-file = { git = "https://github.com/tutti-audio/tutti-sfz", rev = "dbcd3b8c4e02596ca4bbe9b3ed6b7a268a565bf7", version = "0.1.0" }
+tutti-sfz = { git = "https://github.com/tutti-audio/tutti-sfz", rev = "11c1e3925f0aba83629ba41a11e0e22b4ee44077", version = "0.1.0" }
+tutti-sfz-file = { git = "https://github.com/tutti-audio/tutti-sfz", rev = "11c1e3925f0aba83629ba41a11e0e22b4ee44077", version = "0.1.0" }
 # The single-producer single-consumer ring between a tap and its app.
 rtrb = { version = "0.4.1" }
 # `Timed`, the event of a block (a tap's tests send them).

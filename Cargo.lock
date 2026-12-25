@@ -1512,7 +1512,7 @@ dependencies = [
 [[package]]
 name = "tutti-aiff"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=a09b574a7babe9682e11702bbfa747950b6e12ce#a09b574a7babe9682e11702bbfa747950b6e12ce"
+source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=43f544a616d4d66e77a98f5a16332822bdb601af#43f544a616d4d66e77a98f5a16332822bdb601af"
 dependencies = [
  "thiserror",
  "tutti-buffers",
@@ -1986,7 +1986,7 @@ dependencies = [
 [[package]]
 name = "tutti-flac"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=a09b574a7babe9682e11702bbfa747950b6e12ce#a09b574a7babe9682e11702bbfa747950b6e12ce"
+source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=43f544a616d4d66e77a98f5a16332822bdb601af#43f544a616d4d66e77a98f5a16332822bdb601af"
 dependencies = [
  "md-5",
  "thiserror",
@@ -2272,7 +2272,7 @@ dependencies = [
 [[package]]
 name = "tutti-mp3"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=a09b574a7babe9682e11702bbfa747950b6e12ce#a09b574a7babe9682e11702bbfa747950b6e12ce"
+source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=43f544a616d4d66e77a98f5a16332822bdb601af#43f544a616d4d66e77a98f5a16332822bdb601af"
 dependencies = [
  "libm",
  "thiserror",
@@ -3295,7 +3295,7 @@ dependencies = [
 [[package]]
 name = "tutti-sfz"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-sfz?rev=dbcd3b8c4e02596ca4bbe9b3ed6b7a268a565bf7#dbcd3b8c4e02596ca4bbe9b3ed6b7a268a565bf7"
+source = "git+https://github.com/tutti-audio/tutti-sfz?rev=11c1e3925f0aba83629ba41a11e0e22b4ee44077#11c1e3925f0aba83629ba41a11e0e22b4ee44077"
 dependencies = [
  "thiserror",
  "tutti-aiff",
@@ -3322,7 +3322,7 @@ dependencies = [
 [[package]]
 name = "tutti-sfz-file"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-sfz?rev=dbcd3b8c4e02596ca4bbe9b3ed6b7a268a565bf7#dbcd3b8c4e02596ca4bbe9b3ed6b7a268a565bf7"
+source = "git+https://github.com/tutti-audio/tutti-sfz?rev=11c1e3925f0aba83629ba41a11e0e22b4ee44077#11c1e3925f0aba83629ba41a11e0e22b4ee44077"
 dependencies = [
  "thiserror",
  "tutti-midi1",
@@ -3353,7 +3353,7 @@ dependencies = [
 [[package]]
 name = "tutti-soundfont"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-soundfont?rev=4c6d272bb65dc3108ac15fcc8a69076a4d4e1d01#4c6d272bb65dc3108ac15fcc8a69076a4d4e1d01"
+source = "git+https://github.com/tutti-audio/tutti-soundfont?rev=70a9d0c5054955d0d1274505054b83e26c16568b#70a9d0c5054955d0d1274505054b83e26c16568b"
 dependencies = [
  "thiserror",
  "tutti-buffers",
@@ -3373,7 +3373,7 @@ dependencies = [
 [[package]]
 name = "tutti-soundfont-file"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-soundfont?rev=4c6d272bb65dc3108ac15fcc8a69076a4d4e1d01#4c6d272bb65dc3108ac15fcc8a69076a4d4e1d01"
+source = "git+https://github.com/tutti-audio/tutti-soundfont?rev=70a9d0c5054955d0d1274505054b83e26c16568b#70a9d0c5054955d0d1274505054b83e26c16568b"
 dependencies = [
  "thiserror",
  "tutti-buffers",
@@ -3384,7 +3384,7 @@ dependencies = [
 [[package]]
 name = "tutti-soundfont-file-testing"
 version = "0.0.0"
-source = "git+https://github.com/tutti-audio/tutti-soundfont?rev=4c6d272bb65dc3108ac15fcc8a69076a4d4e1d01#4c6d272bb65dc3108ac15fcc8a69076a4d4e1d01"
+source = "git+https://github.com/tutti-audio/tutti-soundfont?rev=70a9d0c5054955d0d1274505054b83e26c16568b#70a9d0c5054955d0d1274505054b83e26c16568b"
 
 [[package]]
 name = "tutti-spectrum"
@@ -3501,7 +3501,7 @@ dependencies = [
 [[package]]
 name = "tutti-vorbis"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=a09b574a7babe9682e11702bbfa747950b6e12ce#a09b574a7babe9682e11702bbfa747950b6e12ce"
+source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=43f544a616d4d66e77a98f5a16332822bdb601af#43f544a616d4d66e77a98f5a16332822bdb601af"
 dependencies = [
  "libm",
  "thiserror",
@@ -3545,7 +3545,7 @@ source = "git+https://github.com/tutti-audio/tutti-vst3-sys?rev=3f3a24bea6405b7f
 [[package]]
 name = "tutti-wav"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=a09b574a7babe9682e11702bbfa747950b6e12ce#a09b574a7babe9682e11702bbfa747950b6e12ce"
+source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=43f544a616d4d66e77a98f5a16332822bdb601af#43f544a616d4d66e77a98f5a16332822bdb601af"
 dependencies = [
  "thiserror",
  "tutti-buffers",

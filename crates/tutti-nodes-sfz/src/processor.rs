@@ -453,6 +453,7 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
             *self.former_channels = *self.channels;
         }
         self.current = current;
+        self.tuner.forget_records(current);
         if let Some(version) = table.get(current) {
             let initial = Channel::initial(&version.loaded.bank);
             for (channel, touched) in self.channels.iter_mut().zip(self.touched) {
@@ -688,12 +689,9 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
                 continue;
             };
             let channel = pending.strike.note.channel;
-            // A region a controller starts sounds its key, and no note struck there.
-            let controlled = (file.loaded.bank.region(pending.strike.region))
-                .is_some_and(|region| !region.trigger.on.is_empty());
-            let note = (!controlled)
-                .then(|| self.tuner.note(channel, pending.strike.note.key))
-                .flatten();
+            // By the note's record: a release region a pedal delays takes its own note's
+            // pitch, and a region a controller starts, no note's.
+            let note = self.tuner.recorded(file.place, pending.strike.record);
             let channels = match which {
                 Which::Current => &self.channels,
                 Which::Former => &self.former_channels,
@@ -991,14 +989,18 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
                 self.struck =
                     expressed(&self.tuner, &self.channels, &self.touched, channel, struck)
                         .map(|state| (channel, state));
+                let mut record = None;
                 self.select(
                     files,
                     Which::Current,
                     frame,
                     |selector, loaded, world, carry| {
-                        selector.note_on(&loaded.bank, note, world, carry);
+                        record = selector.note_on(&loaded.bank, note, world, carry);
                     },
                 );
+                if let Some(record) = record {
+                    self.tuner.record(channel, key, self.current, record);
+                }
                 self.struck = None;
                 self.start(files, Which::Current, frame);
             }

@@ -13,7 +13,7 @@ use tutti_midi1::control_change::ControllerNumber;
 use tutti_midi1::{MidiChannel, U7};
 use tutti_mpe::receiver::{Event as ZoneEvent, Scope};
 use tutti_mpe::{Layout as _, Zones};
-use tutti_sfz::Tuning;
+use tutti_sfz::{NoteRecord, Tuning};
 use tutti_ump::Group;
 use tutti_ump::controller_state::InitialValues;
 use tutti_ump::midi2::{Attribute, ChannelVoice, ControlValue};
@@ -60,6 +60,8 @@ struct Noted {
     bend: Semitones,
     /// What its zone says of it, where it is a zone's note.
     zone: Option<Zoned>,
+    /// The record selection gave it, and the place of the file whose selector did.
+    record: Option<(usize, NoteRecord)>,
 }
 
 /// What an MPE zone says of one of its notes, kept here so that a voice reads it at once.
@@ -124,6 +126,11 @@ impl Notes {
         self.count << self.bits
     }
 
+    /// How many messages ago the note `id` was struck.
+    fn age(&self, id: u32) -> u32 {
+        self.count.wrapping_sub(id >> self.bits) & (u32::MAX >> self.bits)
+    }
+
     fn get(&self, id: u32) -> Option<&Noted> {
         let noted = self.places.get(self.place_of(id))?;
         noted.as_ref().filter(|noted| noted.id == id)
@@ -152,7 +159,6 @@ impl Notes {
                 self.read[place] = true;
             }
         }
-        let numbers = u32::MAX >> self.bits;
         let (place, noted) = self
             .places
             .iter()
@@ -164,7 +170,7 @@ impl Notes {
                 (up && !read).then_some((place, noted))
             })
             // The most messages ago.
-            .max_by_key(|(_, noted)| self.count.wrapping_sub(noted.id >> self.bits) & numbers)?;
+            .max_by_key(|(_, noted)| self.age(noted.id))?;
         Some((place, Some(noted.id)))
     }
 }
@@ -332,6 +338,7 @@ impl Tuner {
                     retune: Semitones::new(0.0),
                     bend: Semitones::new(0.0),
                     zone: None,
+                    record: None,
                 });
                 let started = self
                     .zones
@@ -390,6 +397,41 @@ impl Tuner {
     pub(crate) fn note(&self, channel: MidiChannel, key: NoteNumber) -> Option<u32> {
         let id = self.latest[channel.index()][usize::from(key.get())];
         (id != 0).then_some(id)
+    }
+
+    /// Keeps the record the selector of the file at `place` gave the note last struck at `key`
+    /// of `channel`.
+    pub(crate) fn record(
+        &mut self,
+        channel: MidiChannel,
+        key: NoteNumber,
+        place: usize,
+        record: NoteRecord,
+    ) {
+        if let Some(id) = self.note(channel, key)
+            && let Some(noted) = self.notes.get_mut(id)
+        {
+            noted.record = Some((place, record));
+        }
+    }
+
+    /// The note of `record` of the file at `place`, while it is kept: the newest of them, where
+    /// a key was struck again while down and kept its record.
+    pub(crate) fn recorded(&self, place: usize, record: NoteRecord) -> Option<u32> {
+        let notes = self.notes.places.iter().flatten();
+        notes
+            .filter(|noted| noted.record == Some((place, record)))
+            .min_by_key(|noted| self.notes.age(noted.id))
+            .map(|noted| noted.id)
+    }
+
+    /// Forgets the records of the file that was at `place`, whose numbers another's start anew.
+    pub(crate) fn forget_records(&mut self, place: usize) {
+        for noted in self.notes.places.iter_mut().flatten() {
+            if noted.record.is_some_and(|(of, _)| of == place) {
+                noted.record = None;
+            }
+        }
     }
 
     /// What the device adds to the pitch of a voice of `note`, struck at `key` of `channel`.
