@@ -21,8 +21,7 @@ use tutti_units::{Cents, Feedback, Hz, Normalized, Seconds};
 /// zero and the hundred blocks that follow the write.
 const SILENT: usize = 1_600;
 
-/// As [`SILENT`], for a phaser, which has no proven tail: it is skipped once every chain is exactly
-/// at rest.
+/// As [`SILENT`], for a phaser, whose chains take longer to die away.
 const PHASER_SILENT: usize = 4_000;
 
 fn heard<N: Node<f64> + 'static, W: FnOnce() + 'static>(

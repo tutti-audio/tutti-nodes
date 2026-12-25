@@ -160,7 +160,7 @@ audio thread: the tail it asks is the dsp type's answer at the floor `Idle::FLOO
 construction. Every dsp type that states a tail takes the floor (`Delay::tail`, `ModulatedDelay::tail`, `Phaser::tail`,
 `FrequencyShifter::tail`, `Crossover::tail`), and the node asks it for `Idle::FLOOR` and uses the count as it is. A dsp tail is a
 bound for every input from the input's peak (an input of one sign included): the frame past which the response sums to under the
-floor, so the report never comes before the ring-out of the input that rings longest. It is `Tail::Unknown` where no bound is proven (the phaser always; a moving cubic
+floor, so the report never comes before the ring-out of the input that rings longest. It is `Tail::Unknown` where no bound is proven (a moving cubic
 read at a feedback of 0.8 and over; a string on a glide; a reverb whose modulation costs more per trip than the decay takes
 away); `Tail::Unbounded` is a ring that never fades. A `Filter` whose coefficients are moving to a new design states
 `Tail::Unknown` until the ramp has arrived, and so do a `Crossover`, a `Multiband`, a `DynamicEq` and an `EnvelopeFilter` whose
@@ -187,7 +187,7 @@ node from reporting; a runner at exact rest (N35) still reports.
 `a_tail_that_shortens_counts_again_and_one_that_grows_keeps_the_count`; `a_shorter_tail_and_a_tail_after_an_unbounded_one_count_again`;
 `a_tail_stated_as_unknown_in_a_call_with_sound_counts_from_the_second_silent_call`; `a_runner_at_rest_reports_in_the_first_call_of_a_tail_that_was_unknown`;
 (`tutti-nodes-dynamics`): `a_shorter_design_written_in_a_silence_is_counted_from_the_write`; `the_silence_is_counted_from_the_first_block_that_states_a_tail`;
-`a_band_that_comes_to_rest_inside_the_first_silent_block_counts_from_the_block_after_it`; (`tutti-nodes-filter`): `a_feedback_comb_with_no_proven_tail_reports_idle_once_its_line_is_at_rest`; (`tutti-nodes-filter`): `the_output_is_the_dsp_filters_until_the_ring_out_is_over_and_exact_zero_after_it`;
+`a_band_that_comes_to_rest_inside_the_first_silent_block_counts_from_the_block_after_it`; (`tutti-nodes-filter`): `a_feedback_comb_at_a_damping_of_1_reports_idle_after_its_ring_out`; `a_feedback_comb_reports_idle_only_once_its_echoes_are_120_db_down`; (`tutti-nodes-filter`): `the_output_is_the_dsp_filters_until_the_ring_out_is_over_and_exact_zero_after_it`;
 `a_cutoff_written_in_the_silence_reports_no_idle_while_the_filter_ramps`;
 `a_ring_out_longer_than_the_silence_is_never_reported_as_idle`; `a_block_with_sound_in_the_middle_of_the_silence_restarts_the_count`; `a_filter_never_reports_idle_while_a_control_input_has_sound`; `a_filter_never_reports_idle_while_its_input_has_sound`;
 (`tutti-nodes-dynamics`): `the_compressor_is_skipped_once_its_gain_has_eased_back`; `a_gain_that_has_not_eased_back_is_never_reported_idle`;
@@ -200,7 +200,7 @@ node from reporting; a runner at exact rest (N35) still reports.
 `a_driven_limiter_is_skipped_and_gives_the_bits_of_one_that_runs_the_silence`;
 `a_driven_brickwall_is_skipped_and_gives_the_bits_of_one_that_runs_the_silence`;
 (`tutti-nodes-gain`): `a_gain_reports_idle_after_the_first_silent_block_and_is_skipped_from_the_next`; `a_gain_never_reports_idle_while_its_input_has_sound`; `a_gain_never_reports_idle_while_its_control_input_has_sound`;
-`a_mix_reports_idle_once_every_input_is_silent_and_never_while_one_has_sound`; `a_crossfade_reports_idle_once_both_signals_are_silent_and_never_while_either_has_sound`; (`tutti-nodes-delay`): `the_output_is_the_echo_train_until_the_ring_out_is_over_and_exact_zero_after_it`; `a_ring_out_longer_than_the_silence_is_never_reported_as_idle`; `a_block_with_sound_in_the_middle_of_the_silence_restarts_the_count`; `a_delay_never_reports_idle_while_a_control_input_has_sound`; `a_delay_never_reports_idle_while_its_input_has_sound`; `a_swept_delay_reports_idle_when_the_dsps_tail_to_the_floor_has_run`; `a_phaser_has_no_proven_tail_and_reports_idle_once_every_chain_is_at_rest`; `a_flanger_at_a_feedback_of_0_95_has_no_proven_tail_and_reports_idle_once_its_line_is_at_rest`; (`tutti-nodes-modulator`): `a_frequency_shifter_reports_idle_when_the_dsps_tail_to_the_floor_has_run`.
+`a_mix_reports_idle_once_every_input_is_silent_and_never_while_one_has_sound`; `a_crossfade_reports_idle_once_both_signals_are_silent_and_never_while_either_has_sound`; (`tutti-nodes-delay`): `the_output_is_the_echo_train_until_the_ring_out_is_over_and_exact_zero_after_it`; `a_ring_out_longer_than_the_silence_is_never_reported_as_idle`; `a_block_with_sound_in_the_middle_of_the_silence_restarts_the_count`; `a_delay_never_reports_idle_while_a_control_input_has_sound`; `a_delay_never_reports_idle_while_its_input_has_sound`; `a_swept_delay_reports_idle_when_the_dsps_tail_to_the_floor_has_run`; `a_phaser_reports_idle_when_the_dsps_tail_to_the_floor_has_run`; `a_flanger_at_a_feedback_of_0_95_has_no_proven_tail_and_reports_idle_once_its_line_is_at_rest`; (`tutti-nodes-modulator`): `a_frequency_shifter_reports_idle_when_the_dsps_tail_to_the_floor_has_run`.
 
 <a id="n8"></a>**N8.** Honouring a node's idle reports and dropping them shall give the same bits. A node that reports idle
 shall therefore clear its recursive state in the call that reports, so that a skipped call and a call on silence both give
@@ -906,8 +906,8 @@ The state-variable filter's `ModulatedSvf` answers it too (every state exactly 0
 call with an offset on an input. A runner of a feedback line answers the same question for the delay family and the reverb family: `Delay`, `ModulatedDelay`, `Phaser`, `Comb`,
 `FdnReverb`, `PlateReverb`, `SpringReverb` and `Freeverb` (and the strings) are at rest when every state the next frame reads is exactly 0, so silent
 input gives exactly 0 out for ever, and a node over one asks `Idle::rest_runner` with it. A quiet call reports when the tail has run, clearing the runner,
-or when the runner is at rest, clearing nothing, whichever comes first: a tail that is `Tail::Unknown` (a phaser, a flanger at a feedback of 0.95, a
-network whose modulation outruns its decay, a damped comb at a damping of 1) reports by the exact rest alone, and an `f32` runner that reaches exact 0
+or when the runner is at rest, clearing nothing, whichever comes first: a tail that is `Tail::Unknown` (a flanger at a feedback of 0.95, a
+network whose modulation outruns its decay) reports by the exact rest alone, and an `f32` runner that reaches exact 0
 before its proven tail reports sooner. A feedback that a control input drove counts in the swept delay's tail until its line is
 silent, so after an input took it to 0.8 or more the cubic read proves no tail and only the exact rest reports. While a node is skipped its sweep, its chunk count and its ramps move by `advance(skipped)`, and the runner is not
 cleared. A reverb that never fades (frozen, `Tail::Unbounded`) does not count the silence it is given and is never at rest while it keeps sound.
@@ -928,7 +928,7 @@ cleared. A reverb that never fades (frozen, `Tail::Unbounded`) does not count th
 `a_leveller_whose_range_is_zero_is_skipped_once_its_window_has_emptied`; (`tutti-nodes-delay`):
 `a_flanger_at_a_feedback_of_0_95_is_skipped_through_its_silence_and_honouring_it_gives_the_same_bits`;
 `a_feedback_that_an_input_drove_past_0_8_reports_idle_only_once_the_line_is_at_rest`;
-(`tutti-nodes-filter`): `a_filter_whose_states_are_zero_reports_idle_without_waiting_for_its_tail`; `the_idle_reports_of_a_feedback_comb_with_no_proven_tail_are_honest`; `a_feedforward_comb_reports_idle_once_the_delay_has_passed_after_the_sound`;
+(`tutti-nodes-filter`): `a_filter_whose_states_are_zero_reports_idle_without_waiting_for_its_tail`; `the_idle_reports_of_a_feedback_comb_at_a_damping_of_1_are_honest`; `a_feedforward_comb_reports_idle_once_the_delay_has_passed_after_the_sound`;
 (`tutti-nodes-reverb`): `a_spring_reports_idle_when_its_runner_is_at_rest_before_the_tail_has_run`;
 `a_plate_reports_idle_when_its_modulated_runner_is_at_rest_before_the_tail_has_run`;
 `a_plate_whose_modulation_outruns_its_decay_has_no_proven_tail_and_reports_idle_at_rest`;

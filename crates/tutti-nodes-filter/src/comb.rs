@@ -11,6 +11,7 @@ use tutti_dsp_interpolation::Offset;
 use tutti_dsp_section::OnePole;
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, Ports};
+use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Bipolar, Latency, Normalized, SampleRate, Samples, Tail};
 
@@ -19,9 +20,10 @@ pub use tutti_dsp_delay_line::CombForm;
 /// The cells an app writes to move a [`Comb`]; clones share the cells.
 ///
 /// The gain is clamped to the range of the comb's form (`CombForm::clamp`): -1 up to 1 for a
-/// feedforward comb, 0 up to 0.99 for a feedback comb. The damping is clamped to 0 up to 1. Both
-/// are clamped where the filter reads them, after the control input has moved them; a cell keeps
-/// what was written.
+/// feedforward comb, 0 up to 0.99 for a feedback comb. The damping is clamped to 0 up to 1, and the
+/// loop's pole stops at 0.99, as the gain does: a damping past that is the darkest loop. Both are
+/// clamped where the filter reads them, after the control input has moved them; a cell keeps what
+/// was written.
 #[derive(Clone, Debug)]
 pub struct CombControls {
     /// The coefficient of the delayed signal. A control input moves it linearly.
@@ -67,10 +69,10 @@ pub struct CombControls {
 /// # Latency, tail and idle
 ///
 /// The latency is none. With the signal and the control inputs silent the node reports idle when the
-/// comb's tail (`Comb::tail`: `D` frames for a feedforward comb, the trips of the gain to the floor
-/// for a feedback comb) has run, clearing the delay line in that call, or when the line is exactly at
-/// rest (`Comb::is_at_rest`), clearing nothing, whichever comes first. A damped feedback comb whose
-/// tail the dsp cannot prove (`Tail::Unknown`, as at a damping of 1) reports by the exact rest alone.
+/// comb's tail to 120 dB down (`Comb::tail` at `Idle::FLOOR`: `D` frames for a feedforward comb, the
+/// trips of the gain to the floor for a feedback comb, finite at every gain and damping) has run,
+/// clearing the delay line in that call, or when the line is exactly at rest (`Comb::is_at_rest`),
+/// clearing nothing, whichever comes first.
 /// A write to a cell wakes a skipped node (`Processor::wakes`), so from that call on it plays as a
 /// node called all along does.
 ///
@@ -250,7 +252,7 @@ impl<F: Float> Engine<F> for CombEngine<F> {
     }
 
     fn tail(&self) -> Tail {
-        self.comb.tail()
+        self.comb.tail(Idle::FLOOR)
     }
 
     fn is_at_rest(&self) -> bool {

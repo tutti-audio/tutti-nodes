@@ -12,7 +12,7 @@ use tutti_ump::midi1::channel_voice::NoteNumber;
 use tutti_ump::midi1::control_change::ControllerNumber;
 use tutti_ump::midi1::{U7, U14};
 use tutti_ump::midi2::Velocity;
-use tutti_units::{Amplitude, Bipolar, Cents, Db, Normalized, SampleRate, Semitones};
+use tutti_units::{Amplitude, Bipolar, Cents, Db, Normalized, SampleRate, Samples, Semitones};
 use tutti_voice_allocation::{
     self as allocation, ControllerState, NoteControl, NoteStart, NoteVoice,
 };
@@ -332,6 +332,7 @@ fn mix(controls: Controls, modulation: &Modulation) -> Mix {
         chorus: send(controls.chorus_send),
         cutoff: modulation.filter_cutoff,
         vibrato: modulation.routed_lfo_pitch,
+        vibrato_delay: Samples::ZERO,
         filter_sweep: modulation.lfo_filter,
         tremolo: Db::new(half),
     }

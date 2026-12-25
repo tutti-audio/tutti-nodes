@@ -106,10 +106,11 @@ pub struct SyncedFeedbackDelayControls {
 /// control inputs silent the node reports idle when the delay's tail to 120 dB down has run
 /// (`Delay::tail` at `Idle::FLOOR`, which follows the controls), clearing the lines in that call,
 /// or when the dsp's exact check says every line is at rest (`Delay::is_at_rest`), clearing
-/// nothing, whichever comes first. A tail the dsp cannot prove is `Tail::Unknown` and only the
-/// exact check reports. The tail is that of the cells: what a control input added while the signal
-/// sounded is not part of it. The calls the renderer then skips and calls that would have delayed
-/// silence give the same bits. A write to a cell wakes a skipped node (`Processor::wakes`), which
+/// nothing, whichever comes first. The read is linear, so the figure is finite at every setting.
+/// While a control input is not zero it is the ceiling, that of the longest line at a feedback of
+/// 0.99, and once the inputs are zero again the passes are counted at the greatest feedback they
+/// reached until the lines are at rest. The calls the renderer then skips and calls that would
+/// have delayed silence give the same bits. A write to a cell wakes a skipped node (`Processor::wakes`), which
 /// moves the ramps on by the frames skipped (`Delay::advance`) before it reads the cell, so from
 /// that call on it plays as a node called all along does: a written time glides and a written
 /// feedback ramps. A node first called past frame 0 of the graph's outputs takes its cells at once.

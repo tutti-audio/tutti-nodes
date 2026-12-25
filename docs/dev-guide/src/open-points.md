@@ -89,17 +89,11 @@ a node; each is a change to the crate named.
   ring-out has left.
 - **A string on a glide has no proven tail.** `KarplusStrong`, `WaveguideString` and `BowedString` answer `Tail::Unknown` until the
   glide has reached its target, because the loop changes in time and the lemma for a fixed loop does not cover it.
-- **The damped comb has no tail where its Chernoff ladder fails.** `Comb::tail` and `CombFilter::tail_at_gain` answer
-  `Tail::Unknown` there (a damping of 1, or a loop that fades too slowly for the bound), and the node reports only by the exact rest.
 - **A moving read has no tail where the weight sum times the gain is 1 or more.** A modulated delay with a cubic read from a
   feedback of 0.8, and the higher Lagrange orders at their gains, answer `Tail::Unknown`.
-- **The phaser has no tail.** The all-pass chain keeps its energy but a stage's absolute sum is up to `1 + 2 |c|`, so `Phaser::tail`
-  is always `Tail::Unknown` and the node reports by `Phaser::is_at_rest` alone.
 - **The reverbs have no tail where the lemma has no figure.** `FdnReverb`, `PlateReverb`, `SpringReverb` and `Freeverb` answer
   `Tail::Unknown` where the weighted-norm lemma gives no bound (a modulation that costs more per trip than the decay takes away).
 - **The FDN has no tail during a line-length move.** A line whose length moves is a time-varying loop, outside the lemma.
-- **`Delay` with a signal-driven time or feedback is covered in length and not in level.** The tail bounds the frames the echoes
-  reach, and the level of an echo under a signal-driven gain is not proven.
 - **A saturating analog filter's tail is proven for its linear regime.** The ladder, the diode ladder, the Sallen-Key filter and the
   saturated state-variable filter bound the linearised response, at a small amplitude; a loud signal through a saturating model is
   not covered, and a node over one reports by that figure.
@@ -119,8 +113,6 @@ a node; each is a change to the crate named.
   proven.
 - **The dynamics runners' follower-pole counts are not audited against an output peak.** The tail counts the poles of the followers
   and no test reads it against the peak of an output.
-- **`CombFilter`, `Comb` and `AllPassFilter::tail` take no floor.** They state the tail to the dsp's own floor, so a node asks for
-  the figure it has and cannot ask for another depth.
 - **A Thiran all-pass of order 16 never reaches exact rest.** It can sustain rounding noise near 1e-17, so
   `ThiranAllPass::is_at_rest` can stay `false` for ever and a node over it reports by its tail alone.
 

@@ -93,11 +93,12 @@ pub struct SyncedPhaserControls {
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is none: the sweep is the effect. The dsp proves no tail for a phaser
-/// (`Phaser::tail` is `Tail::Unknown`), so the node reports idle once the signal and the three
-/// control inputs are silent and every chain is exactly at rest (`Phaser::is_at_rest`), clearing
-/// nothing. With blocks under [`GRID`] frames it also waits for a point of the grid to aim at the
-/// cells again after a control input moved the aim. A write to a cell wakes a skipped node
+/// The latency is none: the sweep is the effect. With the signal and the three control inputs
+/// silent the node reports idle when the phaser's tail to 120 dB down has run (`Phaser::tail` at
+/// `Idle::FLOOR`, finite at every feedback), clearing the chains in that call, or when every chain
+/// is exactly at rest (`Phaser::is_at_rest`), clearing nothing, whichever comes first. With blocks
+/// under [`GRID`] frames the node also waits for a point of the grid to aim at the cells again after
+/// a control input moved the aim. A write to a cell wakes a skipped node
 /// (`Processor::wakes`), which moves the oscillator and the ramps on by the frames skipped
 /// (`Phaser::advance`), on the values it had, before it reads the cell: from that call on it plays
 /// as a node called all along does, so a written rate applies from its own block. A node first

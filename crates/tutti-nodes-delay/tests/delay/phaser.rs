@@ -479,10 +479,9 @@ fn a_phaser_is_skipped_once_its_chains_have_rung_out_and_honouring_it_gives_the_
 }
 
 #[test]
-fn a_phaser_has_no_proven_tail_and_reports_idle_once_every_chain_is_at_rest() {
-    // The dsp states no tail for the phaser (`Unknown`), so the node reports when the chains say
-    // they are at rest, which the dsp's own runner reaches `rest` frames after the impulse. The
-    // report comes in the first block that ends at or after it, and the blocks after it are skipped.
+fn a_phaser_reports_idle_when_the_dsps_tail_to_the_floor_has_run() {
+    // The node reports once the silence covers the dsp's tail to 120 dB, which the chains reach
+    // long before they are exactly at rest.
     let layout = PhaserLayout::new(
         ChannelCount::MONO,
         SampleRate::HZ_48000,
@@ -497,7 +496,9 @@ fn a_phaser_has_no_proven_tail_and_reports_idle_once_every_chain_is_at_rest() {
         feedback: Feedback::new(0.5).unwrap(),
     };
     let mut bare = Design::<f64>::new(&layout, &controls);
-    assert_eq!(bare.tail(Db::new(-120.0)), Tail::Unknown);
+    let Tail::Finite(tail) = bare.tail(Db::new(-120.0)) else {
+        panic!("the phaser's tail is not finite");
+    };
     let rest = frames_to_rest(
         &mut bare,
         ChannelCount::MONO,
@@ -506,8 +507,13 @@ fn a_phaser_has_no_proven_tail_and_reports_idle_once_every_chain_is_at_rest() {
         Design::is_at_rest,
         500_000,
     );
+    assert!(
+        tail.get() < rest,
+        "{} frames of tail, {rest} to rest",
+        tail.get()
+    );
     let (node, _) = phaser::<f64>(4, SweepRange::DEFAULT, 1.0, 0.8, 0.5);
-    let silent = rest.div_ceil(64) + 200;
+    let silent = tail.get().div_ceil(64) + 200;
     let mut steps = vec![Step::new(64, Source::Impulse(0), Source::Silence)];
     steps.extend(vec![
         Step::new(64, Source::Silence, Source::Silence);
@@ -515,11 +521,12 @@ fn a_phaser_has_no_proven_tail_and_reports_idle_once_every_chain_is_at_rest() {
     ]);
     let rendered =
         render_honouring_idle(Instance::new(node), SHAPE, RenderConfig::default(), &steps);
-    let want = silent - rest.div_ceil(64) + 1;
+    let want = silent - tail.get().div_ceil(64);
     assert!(
         (want - 1..=want + 1).contains(&rendered.skipped),
-        "{} blocks skipped, want {want} (at rest after {rest} frames)",
-        rendered.skipped
+        "{} blocks skipped, want {want} (tail {} frames, at rest after {rest})",
+        rendered.skipped,
+        tail.get()
     );
 }
 

@@ -7,7 +7,7 @@
 
 use crate::common::{
     Checks, assert_near, assert_widths_agree, at_rest, every_check_at_both_widths, gain_at,
-    idle_reports_are_honest, samples,
+    idle_reports_are_honest, idle_reports_are_honest_after, samples,
 };
 use core::num::NonZeroUsize;
 use tutti_buffers::{ChannelMap, Float};
@@ -334,8 +334,37 @@ fn a_feedback_comb_whose_loop_outlasts_the_silence_is_never_reported_as_idle() {
     assert_eq!((rendered.skipped, rendered.reported), (0, 0));
 }
 
-/// A feedback comb of 48 frames at the gain 0.9 whose damping is 1: the loop's low-pass takes
-/// nothing of the echo, so the dsp proves no length for the ring-out (`Tail::Unknown`).
+#[test]
+fn a_feedback_comb_reports_idle_only_once_its_echoes_are_120_db_down() {
+    use tutti_nodes_contract::render_honouring_idle;
+    // The echo `k` of an impulse is at frame `48 k` at `0.9^(k - 1)`: the 132nd is the last above
+    // -120 dB, 1e-6, and the 66th the last above -60 dB.
+    let g = 0.9_f64;
+    let node = mono_comb(CombForm::Feedback, g);
+    let mut steps = vec![Step::new(64, Source::Impulse(0), Source::Silence)];
+    steps.extend(vec![Step::new(64, Source::Silence, Source::Silence); 199]);
+    let rendered = render_honouring_idle(
+        Instance::new(node),
+        shape(CombForm::Feedback),
+        RenderConfig::default(),
+        &steps,
+    );
+    let out: Vec<f64> = rendered.blocks.concat();
+    let mut echoes = 0;
+    for k in 1.. {
+        let echo = g.powi(k - 1);
+        if echo < 1e-6 {
+            break;
+        }
+        assert_near(out[k as usize * DELAY], echo, echo * 1e-9, "an echo");
+        echoes = k;
+    }
+    assert_eq!(echoes, 132);
+    assert!(rendered.skipped > 0, "it goes idle once they are under");
+}
+
+/// A feedback comb of 48 frames at the gain 0.9 whose damping is 1: the darkest loop, its pole at
+/// the stable gain's 0.99.
 fn cut_loop(form_gain: f64) -> (Comb<f64>, CombControls) {
     let (node, controls) = comb::<f64>(ChannelMap::MONO, CombForm::Feedback, DELAY, form_gain);
     if let Some(damping) = &controls.damping {
@@ -344,13 +373,12 @@ fn cut_loop(form_gain: f64) -> (Comb<f64>, CombControls) {
     (node, controls)
 }
 
-#[test]
-fn a_feedback_comb_with_no_proven_tail_reports_idle_once_its_line_is_at_rest() {
+/// The blocks of 64 frames a [`cut_loop`] of the gain 0.9 takes to ring out to -120 dB.
+fn cut_ring() -> usize {
     use tutti_buffers::ChannelCount;
     use tutti_dsp_delay_line::Comb as Dsp;
     use tutti_dsp_section::OnePole;
-    use tutti_nodes_contract::{frames_to_rest, render_honouring_idle};
-    use tutti_units::{Samples, Tail};
+    use tutti_units::{Db, Samples, Tail};
     let mut bare = Dsp::<f64>::new(
         ChannelCount::MONO,
         CombForm::Feedback,
@@ -358,23 +386,24 @@ fn a_feedback_comb_with_no_proven_tail_reports_idle_once_its_line_is_at_rest() {
         Bipolar::new(0.9).unwrap(),
         Samples::new(16),
     );
+    // A damping of 1, which the dsp takes as its darkest pole.
     bare.retarget_damping(OnePole::from_coefficient(0.0));
     bare.jump_to_target();
-    assert_eq!(bare.tail(), Tail::Unknown);
-    let rest = frames_to_rest(
-        &mut bare,
-        ChannelCount::MONO,
-        ChannelCount::MONO,
-        |runner, block| runner.process(block).unwrap(),
-        Dsp::is_at_rest,
-        100_000,
-    );
+    let Tail::Finite(ring) = bare.tail(Db::new(-120.0)) else {
+        panic!("the darkest loop has a ring-out");
+    };
+    ring.get().div_ceil(64)
+}
+
+#[test]
+fn a_feedback_comb_at_a_damping_of_1_reports_idle_after_its_ring_out() {
+    use tutti_nodes_contract::render_honouring_idle;
+    let ring = cut_ring();
     let (node, _) = cut_loop(0.9);
-    let silent = rest.div_ceil(64) + 50;
     let mut steps = vec![Step::new(64, Source::Impulse(0), Source::Silence)];
     steps.extend(vec![
         Step::new(64, Source::Silence, Source::Silence);
-        silent
+        ring + 50
     ]);
     let rendered = render_honouring_idle(
         Instance::new(node),
@@ -382,27 +411,29 @@ fn a_feedback_comb_with_no_proven_tail_reports_idle_once_its_line_is_at_rest() {
         RenderConfig::default(),
         &steps,
     );
-    let want = silent + 1 - rest.div_ceil(64);
     assert!(
-        (want - 1..=want + 1).contains(&rendered.skipped),
-        "{} calls skipped, want {want} (at rest after {rest} frames)",
+        (49..=51).contains(&rendered.skipped),
+        "{} calls skipped after a ring of {ring} blocks",
         rendered.skipped
     );
 }
 
 #[test]
-fn the_idle_reports_of_a_feedback_comb_with_no_proven_tail_are_honest() {
-    // The gain is written in the middle of a silence, after the node has reported.
-    idle_reports_are_honest(
+fn the_idle_reports_of_a_feedback_comb_at_a_damping_of_1_are_honest() {
+    // Silences long enough to outlast the ring-out, and the gain written late in the second,
+    // after the node has reported.
+    let silent = cut_ring() + 60;
+    idle_reports_are_honest_after(
         || {
             let (node, controls) = cut_loop(0.9);
             Instance::new(node).with_tweak(move |block| {
-                if block == 80 {
+                if block == 2 * silent {
                     controls.gain.store(Bipolar::new(0.5).unwrap());
                 }
             })
         },
         shape(CombForm::Feedback),
         64,
+        silent,
     );
 }
