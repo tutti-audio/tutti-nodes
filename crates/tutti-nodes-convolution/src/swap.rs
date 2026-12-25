@@ -150,7 +150,7 @@ pub struct RefusedResponse<R: fmt::Debug> {
 /// The processor lends the response once per block. A new one is faded to over [`Swap::fade`] and is
 /// *applied* when the fade has ended. A set wakes a node that reported idle.
 ///
-/// The newest response wins: one set while a fade is under way waits for the fade's end, and takes
+/// The newest response wins: one set while a fade is under way waits for the first block after it, and takes
 /// the place of one that was waiting, which the node then never plays. So a control may set a
 /// response for each of its moves, and the node follows as fast as its fades allow.
 ///
@@ -160,7 +160,9 @@ pub struct RefusedResponse<R: fmt::Debug> {
 ///
 /// The handle drops old responses, never the audio thread: at the next [`set`](Self::set), and at
 /// the first [`applied`](Self::applied) that sees the last one applied, after which the handle
-/// keeps that one alone. In between it keeps at most three: the two of a fade and the one waiting.
+/// keeps that one alone. In between it keeps at most three: the two of a fade and the one waiting. A block that runs
+/// meanwhile may keep one more until the next of these calls, or `Graph::reclaim` of
+/// `tutti-graph`.
 pub struct ResponseHandle<R: Response> {
     publisher: Publisher<Published<R>>,
     applied: Gauge<Generation>,

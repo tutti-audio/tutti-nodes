@@ -67,12 +67,13 @@ SFZ says nothing of MPE.
 
 ## A new file
 
-`SfzHandle::load` hands a playing node another instrument. New notes sound it from the start of
+`SfzHandle::set` hands a playing node another instrument. New notes sound it from the start of
 the next block, and a note that sounds goes on with the file it started with, which still hears
 note-offs, pedals and controllers and takes no note-on. One file before is kept: a third cuts
 the voices of the first. Call `SfzHandle::collect` where the app calls `Graph::reclaim`; it
 gives back each instrument no voice sounds any more. A bounce takes its own node from
-`SfzHandle::fork`.
+`SfzHandle::fork`. The newest file wins where one is set before the node has taken the last, and
+`SfzHandle::applied` says when it has taken it.
 
 ## Effects
 
@@ -113,6 +114,6 @@ let text = b"<region> sample=*sine ampeg_release=0.1";
 let sfz = tutti_sfz_file::parse(text, &mut NoIncludes, &Limits::default())?;
 let loaded = LoadSfz::<f32, _>::new(sfz, NoFiles).run()?;
 let (_node, handle) = SfzNode::new(loaded, SfzConfig::default());
-assert_eq!(handle.sounding(), 0);
+assert_eq!(handle.readings.sounding.get(), 0);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```

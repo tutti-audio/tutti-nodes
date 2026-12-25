@@ -21,7 +21,8 @@ mod voice;
 pub use channel::VoiceChannel;
 pub use effects::EffectSettings;
 pub use instrument::{
-    CUT_FADE, GAIN_RAMP, Instrument, InstrumentControls, MAX_LEVEL, REPLIES_PER_BLOCK,
+    CUT_FADE, GAIN_RAMP, Instrument, InstrumentControls, InstrumentReadings, MAX_LEVEL,
+    REPLIES_PER_BLOCK,
 };
 pub use modulation::{Modulation, SoundControllers};
 pub use patch::{InstrumentPatch, PatchReader};

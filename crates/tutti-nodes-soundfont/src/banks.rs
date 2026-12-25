@@ -1,5 +1,5 @@
-//! [`Banks`], the control side of the banks an instrument's notes sound, and the processor's side,
-//! [`BankReader`]: [`tutti_nodes_control`]'s places, of banks.
+//! [`SoundFontHandle`], what the app keeps of an instrument and gives it banks by, and the
+//! processor's side of the banks, [`BankReader`]: [`tutti_nodes_control`]'s places, of banks.
 
 use core::fmt;
 use core::num::NonZeroUsize;
@@ -7,8 +7,11 @@ use std::sync::Arc;
 
 use tutti_graph_node::{PrepareContext, PrepareError};
 use tutti_nodes_control::{PlaceReader, PlaceSource, PlaceTable, Replacer};
-use tutti_nodes_instrument::PatchReader;
+use tutti_nodes_instrument::{InstrumentControls, InstrumentReadings, PatchReader};
+use tutti_param::Param;
+use tutti_rt_seqlock::Generation;
 use tutti_soundfont::Bank;
+use tutti_units::Amplitude;
 use tutti_voice_allocation::{Patch, Strike, VoiceSpec};
 
 use crate::patch::voices;
@@ -30,14 +33,15 @@ impl Patch for NewNotes<'_> {
     }
 }
 
-/// The patch's end of the banks, and [`Banks`], over `bank`.
+/// The patch's end of the banks.
 #[derive(Clone)]
 pub(crate) struct Source(PlaceSource<Bank>);
 
 impl Source {
-    pub(crate) fn new(bank: Arc<Bank>) -> (Self, Banks) {
+    /// The source and the replacer of a patch whose new notes sound `bank`.
+    pub(crate) fn new(bank: Arc<Bank>) -> (Self, Replacer<Bank>) {
         let (source, places) = PlaceSource::new(bank);
-        (Self(source), Banks { places })
+        (Self(source), places)
     }
 
     /// The processor's side, for `polyphony` voices.
@@ -53,52 +57,74 @@ impl Source {
     }
 }
 
-/// A second processor was asked of a SoundFont patch whose first one lives: [`Banks`] hears one
-/// processor. Another instrument, such as that of a bounce, is made with its own.
+/// A second processor was asked of a SoundFont patch whose first one lives: [`SoundFontHandle`]
+/// hears one processor. Another instrument, such as that of a bounce, is made with its own.
 #[derive(Debug, thiserror::Error)]
 #[error("the SoundFont patch's banks are in use by a processor that lives")]
 pub struct BanksInUse;
 
-/// Gives a playing SoundFont instrument another bank.
+/// What the app keeps of a [`SoundFontInstrument`](crate::SoundFontInstrument): its level, its counts,
+/// and what gives it another bank while it plays.
 ///
-/// A published bank is the one new notes sound, from the start of a block; a note that sounds
-/// keeps the bank it started with until it ends, and a releasing or pedalled one with it. The
-/// channels keep their program, controllers, pedals and tuning. A channel whose program the new
-/// bank lacks falls back as [`preset`](crate::preset) says, and is silent where that gives none,
+/// The bank [`set`](Self::set) last is the one new notes sound, from the start of a block; a note
+/// that sounds keeps the bank it started with until it ends, and a releasing or pedalled one with
+/// it. The channels keep their program, controllers, pedals and tuning. A channel whose program the
+/// new bank lacks falls back as [`preset`](crate::preset) says, and is silent where that gives none,
 /// with its program number kept for a later bank.
 ///
 /// # Call [`collect`](Self::collect)
 ///
 /// Call [`collect`](Self::collect) regularly, where the app calls `Graph::reclaim`. The node
-/// takes one table of banks at a time, so a bank published before the node has run since the
-/// last publish **waits**, and only `collect` or another `publish` installs it. **An app that
-/// does neither leaves it waiting for good**: the node goes on with the bank before. `collect`
-/// is also what lets go of a bank no note sounds any more; without it every such bank stays in
-/// memory until the next publish.
+/// takes one table of banks at a time, so a bank set before the node has run since the last set
+/// **waits**, and only `collect` or another `set` installs it. **An app that does neither leaves it
+/// waiting for good**: the node goes on with the bank before. `collect` is also what lets go of a
+/// bank no note sounds any more; without it every such bank stays in memory.
 ///
 /// At most polyphony + 2 banks are kept for the node, and one waiting. A bank let go may stay
 /// alive until the next `Graph::reclaim`.
 ///
 /// # A node that does not run
 ///
-/// A node in a graph that is not rendering takes nothing, so only the waiting bank changes. A
-/// sleeping node is woken by a publish.
+/// A node in a graph that is not rendering takes nothing, so only the waiting bank changes. A set
+/// wakes a sleeping node.
 #[derive(Debug)]
-pub struct Banks {
+pub struct SoundFontHandle {
+    /// The gain over the whole output: [`InstrumentControls::level`].
+    pub level: Param<Amplitude>,
+    /// The counts.
+    pub readings: InstrumentReadings,
     places: Replacer<Bank>,
 }
 
-impl Banks {
+impl SoundFontHandle {
+    pub(crate) fn new(controls: InstrumentControls, places: Replacer<Bank>) -> Self {
+        let InstrumentControls { level, readings } = controls;
+        Self {
+            level,
+            readings,
+            places,
+        }
+    }
+
     /// Has the node's new notes sound `bank`, now or, where the node has not taken the last
-    /// table, at a later [`collect`](Self::collect). Returns the waiting bank `bank` takes the
-    /// place of, which the node never gets. It allocates; call it off the audio thread.
-    pub fn publish(&mut self, bank: Arc<Bank>) -> Option<Arc<Bank>> {
-        self.places.publish(bank)
+    /// table, at a later [`collect`](Self::collect), and answers the generation to compare
+    /// [`applied`](Self::applied) with. The newest bank wins: one that waits is let go for it, and
+    /// the node never gets it. This allocates; call it off the audio thread.
+    pub fn set(&mut self, bank: Arc<Bank>) -> Generation {
+        self.places.set(bank)
+    }
+
+    /// The generation of the last bank the node's new notes sound: a bank is applied once this
+    /// [has reached](Generation::has_reached) what its [`set`](Self::set) answered. One that a newer
+    /// set replaced counts as applied with the newer one.
+    #[must_use]
+    pub fn applied(&self) -> Generation {
+        self.places.applied()
     }
 
     /// Installs the waiting bank, if the node has taken the last table, and lets go of the banks
-    /// no note sounds. Hands back each bank let go since the last call
-    /// ([`Replacer::collect`]); one may stay alive until the next `Graph::reclaim`. It allocates
+    /// no note sounds. Hands back each bank let go since the last call, those a [`set`](Self::set)
+    /// let go among them; one may stay alive until the next `Graph::reclaim`. It allocates
     /// and frees; call it off the audio thread.
     pub fn collect(&mut self) -> Vec<Arc<Bank>> {
         self.places.collect()

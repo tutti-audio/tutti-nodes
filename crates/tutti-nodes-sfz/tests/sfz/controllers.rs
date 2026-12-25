@@ -49,7 +49,7 @@ fn a_set_that_crosses_on_locc_starts_the_region_once() {
     let out = rig.play_in(64, 1_200, &[]);
     near(out[0], level(0.5));
     near(out[1_199], level(0.5));
-    assert_eq!(rig.handle.sounding(), 1);
+    assert_eq!(rig.handle.readings.sounding.get(), 1);
     // The same value again is no message; another within the range is.
     rig.handle
         .set_controller(CC200, value(0.75))

@@ -6,12 +6,13 @@ use std::sync::Arc;
 use tutti_general_midi::channel::Role;
 use tutti_general_midi::receiver::Program;
 use tutti_graph_node::{PrepareContext, PrepareError};
+use tutti_nodes_control::Replacer;
 use tutti_nodes_instrument::InstrumentPatch;
 use tutti_soundfont::{Bank, PresetBank, PresetId};
 use tutti_ump::midi1::U7;
 use tutti_voice_allocation::{Strike, VoiceSpec};
 
-use crate::banks::{BankReader, Banks, Source};
+use crate::banks::{BankReader, Source};
 use crate::voice::SoundFontVoice;
 
 /// The preset of `bank` a channel of `role` plays at `program`, by General MIDI 2's rule
@@ -51,7 +52,7 @@ fn select(bank: &Bank, program: Program, role: Role) -> Option<(PresetId, u32)> 
 
 /// The patch of a SoundFont instrument: a note starts one voice for each region of its channel's
 /// [`preset`] that sounds for its key at its velocity, up to the allocator's 32, of the bank
-/// [`Banks`] published last.
+/// [set](crate::SoundFontHandle::set) last.
 ///
 /// A voice's `tag` is its region, its `group` the region's exclusive class and its `scope` the
 /// preset's two numbers, so a note of a class ends the preset's other notes of that class on any
@@ -72,10 +73,9 @@ impl core::fmt::Debug for SoundFontPatch {
 
 impl SoundFontPatch {
     /// The patch of `bank`, and what gives it another.
-    #[must_use]
-    pub fn new(bank: Arc<Bank>) -> (Self, Banks) {
-        let (banks, control) = Source::new(bank);
-        (Self { banks }, control)
+    pub(crate) fn new(bank: Arc<Bank>) -> (Self, Replacer<Bank>) {
+        let (banks, places) = Source::new(bank);
+        (Self { banks }, places)
     }
 }
 

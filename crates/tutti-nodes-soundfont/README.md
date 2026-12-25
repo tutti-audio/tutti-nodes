@@ -9,7 +9,7 @@ registered to E-mu Systems, Inc.
 | `soundfont_instrument` | The node: `tutti-nodes-instrument`'s `Instrument` over a patch and voice of a bank, in stereo with its reverb and chorus sends and Master Volume and Balance, answering a tuning dump request on an event output. |
 | `SoundFontPatch`, `preset` | Which regions a note starts, by General MIDI 2's program and bank rule. |
 | `SoundFontVoice` | A region as an `InstrumentVoice`: the bank's modulators are the channel's laws, with what Controller Destination Setting routes added. |
-| `Banks` | Gives a playing instrument another bank: new notes sound it, sounding ones keep theirs. |
+| `SoundFontHandle` | What the app keeps: the level, the counts, and `set`, which gives a playing instrument another bank: new notes sound it, sounding ones keep theirs. |
 | `LoadBank` | The bytes of a file, made a bank when the app runs it. |
 
 The notes, pedals, polyphony, stealing, bend and tuning are `tutti-voice-allocation`'s, and
@@ -23,15 +23,16 @@ instrument that plays it.
 
 ## Another bank
 
-`Banks::publish` gives a playing instrument another bank. New notes sound it from the start of a
+`SoundFontHandle::set` gives a playing instrument another bank. New notes sound it from the start of a
 block, a note that sounds keeps the one it started with, and the channels keep their program,
 controllers, pedals and tuning.
 
-**Call `Banks::collect` regularly**, where the app calls `Graph::reclaim`. The node takes one
-table of banks at a time, so a bank published before it has run since the last publish waits,
-and only `collect` or another `publish` installs it: an app that does neither leaves it waiting,
+**Call `SoundFontHandle::collect` regularly**, where the app calls `Graph::reclaim`. The node takes one
+table of banks at a time, so a bank set before it has run since the last set waits,
+and only `collect` or another `set` installs it: an app that does neither leaves it waiting,
 and the node goes on with the bank before. `collect` also lets go of the banks no note sounds
-any more, which otherwise stay in memory until the next publish.
+any more, which otherwise stay in memory, however many are set. The
+newest bank wins, and `applied` says when the node has taken it.
 
 
 The `sf3` feature, off by default, decodes the Ogg Vorbis samples of a version 3 (SF3) bank when
@@ -45,9 +46,9 @@ use tutti_voice_allocation::VoiceConfig;
 
 fn instrument(file: Vec<u8>) -> Result<(), LoadError> {
     let bank = LoadBank::new(file).run()?;
-    let (_instrument, _controls, mut banks) = soundfont_instrument(VoiceConfig::default(), bank);
+    let (_instrument, mut handle) = soundfont_instrument(VoiceConfig::default(), bank);
     // Where the app calls `Graph::reclaim`.
-    banks.collect();
+    handle.collect();
     Ok(())
 }
 ```

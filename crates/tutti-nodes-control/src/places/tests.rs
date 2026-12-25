@@ -29,7 +29,7 @@ fn block(reader: &mut PlaceReader<u8>, places: &[Option<usize>]) -> usize {
 fn a_value_comes_back_once_its_last_voice_has_ended() {
     let (first, mut replacer, mut reader) = played();
     let at_first = block(&mut reader, &[None]);
-    let _ = replacer.publish(Arc::new(2));
+    replacer.set(Arc::new(2));
     assert_eq!(replacer.collect(), [], "the node has not taken the table");
     block(&mut reader, &[Some(at_first)]);
     assert_eq!(replacer.collect(), [], "a voice sounds it");
@@ -40,25 +40,25 @@ fn a_value_comes_back_once_its_last_voice_has_ended() {
     assert_eq!(replacer.collect(), [], "once");
 }
 
-/// What a publish lets go of on its way is handed back by the next collect.
+/// What a set lets go of on its way is handed back by the next collect.
 #[test]
-fn a_value_a_publish_lets_go_of_comes_back() {
+fn a_value_a_set_lets_go_of_comes_back() {
     let (first, mut replacer, mut reader) = played();
     block(&mut reader, &[]);
-    let _ = replacer.publish(Arc::new(2));
+    replacer.set(Arc::new(2));
     block(&mut reader, &[]);
-    let _ = replacer.publish(Arc::new(3));
+    replacer.set(Arc::new(3));
     assert_eq!(replacer.collect(), [first]);
 }
 
-/// A value published again is kept while one place has it.
+/// A value set again is kept while one place has it.
 #[test]
 fn a_value_still_kept_does_not_come_back() {
     let (first, mut replacer, mut reader) = played();
     block(&mut reader, &[]);
-    let _ = replacer.publish(Arc::new(2));
+    replacer.set(Arc::new(2));
     block(&mut reader, &[]);
-    let _ = replacer.publish(Arc::clone(&first));
+    replacer.set(Arc::clone(&first));
     block(&mut reader, &[]);
     assert_eq!(replacer.collect(), [Arc::new(2)]);
 }
@@ -68,6 +68,6 @@ fn with_no_processor_every_value_but_the_new_notes_comes_back() {
     let (first, mut replacer, mut reader) = played();
     block(&mut reader, &[]);
     drop(reader);
-    let _ = replacer.publish(Arc::new(2));
+    replacer.set(Arc::new(2));
     assert_eq!(replacer.collect(), [first]);
 }

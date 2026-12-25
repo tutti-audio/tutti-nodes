@@ -297,7 +297,7 @@ fn a_new_files_records_are_not_an_old_notes() {
         let struck = [told(60, 63), on(0, 60), off(1, 60)];
         rig.play(1_000, &struck);
         for _ in 0..loads {
-            let _waiting = rig.handle.load(loaded(text));
+            let _waiting = rig.handle.set(loaded(text));
             rig.play(100, &[]);
             drop(rig.handle.collect());
         }

@@ -80,6 +80,10 @@ struct Shared<T> {
 struct State {
     /// The number of the last table that had a new one.
     issued: Generation,
+    /// The last value put in a table for new notes: the table's number, and the value's.
+    installed: (Generation, Generation),
+    /// The number of the last value a processor took before that one.
+    applied: Generation,
     /// What the processor writes, once one has been made.
     processor: Option<Reports>,
 }
@@ -100,9 +104,29 @@ impl State {
     }
 
     fn next(&mut self) -> Generation {
-        self.issued = Generation::new(self.issued.get().wrapping_add(1));
+        self.issued = next(self.issued);
         self.issued
     }
+
+    /// The number of the last value a processor took.
+    fn applied(&self) -> Generation {
+        let (table, value) = self.installed;
+        match &self.processor {
+            Some(reports) if reports.taken.get().has_reached(table) => value,
+            _ => self.applied,
+        }
+    }
+
+    /// Notes that the table `issued` last has the value numbered `value` for new notes.
+    fn install(&mut self, value: Generation) {
+        self.applied = self.applied();
+        self.installed = (self.issued, value);
+    }
+}
+
+/// The number after `number`.
+fn next(number: Generation) -> Generation {
+    Generation::new(number.get().wrapping_add(1))
 }
 
 impl<T> Shared<T> {
@@ -136,11 +160,14 @@ impl<T: Send + Sync + 'static> PlaceSource<T> {
             tables: Publisher::new(PlaceTable::of(number, Some(first), 1)),
             state: Mutex::new(State {
                 issued: number,
+                installed: (number, number),
+                applied: number,
                 processor: None,
             }),
         });
         let replacer = Replacer {
             shared: Arc::clone(&shared),
+            issued: number,
             waiting: None,
             gone: Vec::new(),
         };
@@ -199,14 +226,17 @@ pub struct ReaderInUse;
 /// The control side: gives a playing node another value for its new notes, while the sounding
 /// ones keep theirs.
 ///
-/// The node takes one table at a time, so a value published before it has run since the last
-/// publish **waits**, and only [`collect`](Self::collect) or another [`publish`](Self::publish)
-/// installs it. Either also lets go of the values no note sounds any more, which `collect` hands
+/// The newest value wins. The node takes one table at a time, so a value set before it has run since
+/// the last [`set`](Self::set) **waits**, and only [`collect`](Self::collect) or another `set`
+/// installs it; a newer one takes the place of one that waits, which the node then never gets.
+/// Either also lets go of the values no note sounds any more, which `collect` hands
 /// back. At most voices + 2 values are kept for the node, and one waiting. A value let go may
 /// stay alive until the next `Graph::reclaim`.
 pub struct Replacer<T> {
     shared: Arc<Shared<T>>,
-    /// The value published that the node cannot yet be given.
+    /// The number of the value set last.
+    issued: Generation,
+    /// The value set last, while the node cannot yet be given it.
     waiting: Option<Arc<T>>,
     /// The values let go and not yet handed back.
     gone: Vec<Arc<T>>,
@@ -215,6 +245,7 @@ pub struct Replacer<T> {
 impl<T> fmt::Debug for Replacer<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Replacer")
+            .field("issued", &self.issued)
             .field("waiting", &self.waiting.is_some())
             .finish_non_exhaustive()
     }
@@ -222,18 +253,37 @@ impl<T> fmt::Debug for Replacer<T> {
 
 impl<T: Send + Sync + 'static> Replacer<T> {
     /// Has the node's new notes sound `value`, now or, where the node has not taken the last
-    /// table, at a later [`collect`](Self::collect). Returns the waiting value `value` takes the
-    /// place of, which the node never gets. It allocates; call it off the audio thread.
-    pub fn publish(&mut self, value: Arc<T>) -> Option<Arc<T>> {
-        let replaced = self.waiting.replace(value);
+    /// table, at a later [`collect`](Self::collect), and answers the number to compare
+    /// [`applied`](Self::applied) with. A value that waits is let go for it. It allocates; call it
+    /// off the audio thread.
+    pub fn set(&mut self, value: Arc<T>) -> Generation {
+        self.issued = next(self.issued);
+        if let Some(replaced) = self.waiting.replace(value) {
+            let shared = Arc::clone(&self.shared);
+            let before = [Some(replaced)];
+            // The one that waits now counts as kept too: it may be the same value.
+            let mut after = shared.tables.current().places.to_vec();
+            after.push(self.waiting.clone());
+            self.let_go(&before, &after);
+        }
         self.install();
-        replaced
+        self.issued
+    }
+
+    /// The number of the last value the node's new notes sound: a value is applied once this
+    /// [has reached](Generation::has_reached) the number its [`set`](Self::set) answered. One that a
+    /// newer set replaced counts as applied with the newer one. A value that waits is not applied
+    /// before a [`collect`](Self::collect) installs it and the node runs. A node that was never
+    /// prepared has applied none but its first.
+    #[must_use]
+    pub fn applied(&self) -> Generation {
+        self.shared.state().applied()
     }
 
     /// Installs the waiting value, if the node has taken the last table, and lets go of the
     /// values no note sounds. Hands back each value let go since the last call, those
-    /// [`publish`](Self::publish) let go among them: one is no longer kept for the node, though
-    /// it may stay alive until the next `Graph::reclaim`. A value published twice and still
+    /// [`set`](Self::set) let go among them: one is no longer kept for the node, though
+    /// it may stay alive until the next `Graph::reclaim`. A value set twice and still
     /// kept in one place is not among them. It allocates and frees; call it off the audio
     /// thread.
     pub fn collect(&mut self) -> Vec<Arc<T>> {
@@ -263,8 +313,12 @@ impl<T: Send + Sync + 'static> Replacer<T> {
             if waiting.is_none() && !stale {
                 return;
             }
+            let new = waiting.is_some();
             let value = waiting.or_else(|| published.get(published.current).cloned());
             let number = state.next();
+            if new {
+                state.install(self.issued);
+            }
             let table = PlaceTable::of(number, value, 1);
             self.let_go(&published.places, &table.places);
             tables.publish(table);
@@ -290,6 +344,7 @@ impl<T: Send + Sync + 'static> Replacer<T> {
             return;
         }
         let mut current = published.current;
+        let mut new = false;
         // The voices sound at most as many places as there are voices and the current one is one
         // more, so a place is free.
         let free = places
@@ -301,8 +356,12 @@ impl<T: Send + Sync + 'static> Replacer<T> {
         {
             *free = Some(value);
             current = place;
+            new = true;
         }
         let number = state.next();
+        if new {
+            state.install(self.issued);
+        }
         self.let_go(&published.places, &places);
         tables.publish(PlaceTable {
             number,

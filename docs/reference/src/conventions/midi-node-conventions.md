@@ -595,15 +595,15 @@ the bank.
 
 *Test* (`tutti-nodes-soundfont`): `a_note_keeps_its_bank_and_the_next_note_sounds_the_new_one`;
 `a_pedalled_note_keeps_its_own_bank_and_no_later_one`; `a_program_the_new_bank_lacks_is_silent_until_a_bank_has_it`;
-`a_sleeping_node_takes_a_published_bank`.
+`a_sleeping_node_takes_a_bank_set_meanwhile`.
 
-<a id="m94"></a>**M94.** The audio thread shall clone, free and allocate no bank. A bank published before the node has taken
-the last one shall wait, the latest taking the place of one that waits, until a later publish or collect of the app's
+<a id="m94"></a>**M94.** The audio thread shall clone, free and allocate no bank. A bank set before the node has taken
+the last one shall wait, the latest taking the place of one that waits, until a later set or collect of the app's
 installs it. At most polyphony + 2 banks shall be kept for the node and one waiting, and a bank shall be let go only
 once no note sounds it. No block shall find a note's bank gone or replaced, whatever the control side does meanwhile.
 
 *Test* (`tutti-nodes-soundfont`): `a_bank_is_let_go_after_its_last_note_and_not_before`;
-`a_bank_published_before_the_node_has_run_waits_and_the_latest_wins`.
+`a_bank_set_before_the_node_has_run_waits_and_the_latest_wins`.
 
 *Test* (`tutti-nodes-control`, whose places hold the banks): `a_value_is_kept_while_a_voice_sounds_it`;
 `no_voice_finds_its_value_gone_or_replaced` (a loom model).

@@ -478,10 +478,12 @@ The owner approved four changes to how nodes publish and take values. Each is re
 
 - **A response is taps and a rate, and the node is made with one.** The capacity of the convolver (`Swap::longest`, or the
   first response's length) and the latency the graph is told are fixed by it, so a later one must fit.
-- **The handshake is `arc_lend` and a `Gauge<Generation>`.** The handle publishes the previous and the current response as one
-  value, so a block that lends it has both sides of a fade. The next publish is refused until the gauge has reached the last
-  generation, which the node sets once the fade has ended; the handshake adds no ordering of its own. A queue of responses
-  was rejected: the convolver fades between two, and an app can publish the latest again once the first is applied.
+- **The handshake is `arc_lend` and a `Gauge<Generation>`.** The handle publishes both responses of a fade as one
+  value, and the one to come, so a block that lends it has all it may read. The gauge has the generation whose fade has ended.
+  Since 2026-12-26 the newest response set wins (before, a second one was refused during a fade): the one to come waits for the
+  fade's end, and either the processor takes it or the handle withdraws it for a newer one, by one atomic exchange, so the
+  handle knows which responses can still be read. A queue of every response was rejected: the convolver fades between two,
+  and only the newest is wanted.
 - **A response that has rung out is replaced at once, with the state cleared.** A skipped node has cleared its convolver and
   a node called through the silence has not, and a fade run by one and not the other would tell them apart. Jumping once the
   response in force has had no sound for its tail gives both the same bits.
@@ -881,4 +883,7 @@ for the next block replaced the one in force too early for one node and too late
   `readings`; what the app writes stays directly on it. A node with nothing to write returns its readings alone.
 - **A bare count of everything a node lost is `losses`,** a count of one kind of thing is `<things>_lost`, and a name that says
   which loss it is stays (`transport_losses`, `unplaced`, `unsent_replies`, `out_of_range`, `unmapped`).
+- **Content is replaced by `set`, and the newest wins.** `set` answers a `Generation` and `applied` says when the node has
+  taken it: a clip, a convolution response, a SoundFont bank and an SFZ file alike. Where voices keep what they sound,
+  `collect` stays: it hands over a value that waits and gives back those let go.
 - **A node whose one count is `transport_losses` shares `TransportReadings`** (`tutti-nodes-control`).

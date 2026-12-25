@@ -67,6 +67,8 @@ tutti-rt-metrics.workspace = true
 tutti-buffers.workspace = true
 # The `Error` derive of the loading error.
 thiserror.workspace = true
+# `Generation`: the count of the instruments set.
+tutti-rt-seqlock.workspace = true
 
 [dev-dependencies]
 tutti-graph-node = { workspace = true, features = ["testing"] }

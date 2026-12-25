@@ -16,11 +16,11 @@ mod voice;
 
 use std::sync::Arc;
 
-use tutti_nodes_instrument::{Instrument, InstrumentControls};
+use tutti_nodes_instrument::Instrument;
 use tutti_soundfont::Bank;
 use tutti_voice_allocation::VoiceConfig;
 
-pub use banks::{BankReader, BankTable, Banks, BanksInUse};
+pub use banks::{BankReader, BankTable, BanksInUse, SoundFontHandle};
 pub use load::{LoadBank, LoadError};
 pub use patch::{SoundFontPatch, preset};
 pub use voice::SoundFontVoice;
@@ -28,8 +28,8 @@ pub use voice::SoundFontVoice;
 /// An [`Instrument`] that plays a SoundFont bank.
 pub type SoundFontInstrument = Instrument<SoundFontVoice, SoundFontPatch>;
 
-/// An instrument of `rules` that plays `bank`, the cells that move it, and what gives it another
-/// bank while it plays.
+/// Makes an instrument of `rules` that plays `bank`, and its handle, which moves its level and gives
+/// it another bank while it plays.
 ///
 /// It is [`Instrument::new`] with a [`SoundFontPatch`] of the bank and a [`SoundFontVoice`], and
 /// `rules` with [`VoiceConfig::exclusive_groups`] on, which a region's exclusive class needs
@@ -40,12 +40,12 @@ pub type SoundFontInstrument = Instrument<SoundFontVoice, SoundFontPatch>;
 pub fn soundfont_instrument(
     rules: VoiceConfig,
     bank: Arc<Bank>,
-) -> (SoundFontInstrument, InstrumentControls, Banks) {
-    let (patch, banks) = SoundFontPatch::new(bank);
+) -> (SoundFontInstrument, SoundFontHandle) {
+    let (patch, places) = SoundFontPatch::new(bank);
     let (node, controls) = Instrument::new(
         rules.with_exclusive_groups(true),
         patch,
         SoundFontVoice::new(),
     );
-    (node, controls, banks)
+    (node, SoundFontHandle::new(controls, places))
 }
