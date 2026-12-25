@@ -6,11 +6,13 @@ use tutti_dsp_waveguide as dsp;
 use tutti_dsp_waveguide::{Felt, HammerControls, StrikeSpeed};
 use tutti_nodes_contract::{Instance, Source, Step, assert_same_bits};
 use tutti_nodes_idle::Idle;
+use tutti_nodes_resonator::MAX_DECAY;
 use tutti_nodes_resonator::{
-    BridgeAdmittance, FeltExponent, FeltHysteresis, FeltStiffness, HammerMass, HighestPitch,
-    Inharmonicity, LowestPitch, PianoNote, PianoNoteControls, StrikePosition, StringCount,
+    FeltExponent, FeltHysteresis, FeltStiffness, HammerMass, HighestPitch, Inharmonicity,
+    LowestPitch, PianoNote, PianoNoteControls, PianoRatio, StrikePosition, StringCount,
     StringImpedance,
 };
+use tutti_test_support::range_contract::{RangeContract, check_range_contract};
 use tutti_units::{Cents, Hz, Seconds};
 
 /// The control inputs of a piano note.
@@ -42,6 +44,10 @@ fn times(pitch: f64) -> (Seconds, dsp::DecayPoint) {
         panic!("a piano's times");
     };
     (fundamental, high)
+}
+
+fn ratio(value: f64) -> PianoRatio {
+    PianoRatio::new(value).expect("a ratio")
 }
 
 /// The dsp's note with a hammer of `hammer` thrown at each frame and speed of `strikes`.
@@ -151,7 +157,7 @@ type Moved = fn(&PianoNoteControls, f64);
 
 #[test]
 fn each_control_input_of_a_piano_notes_strings_adds_to_its_cell() {
-    // The cells start at a piano's figures for the pitch the note is built with.
+    // The decay cells and the bridge's are ratios to a piano's figures at the pitch.
     let (decay, high) = times(220.0);
     let cases: [(&str, f64, Moved); 9] = [
         ("pitch, in octaves", 1.0, |c, d| {
@@ -167,20 +173,16 @@ fn each_control_input_of_a_piano_notes_strings_adds_to_its_cell() {
         ("impedance", 1.5, |c, d| {
             c.impedance.store(StringImpedance::new(2.06 + d).unwrap());
         }),
-        ("decay", 0.1 - decay.get(), |c, d| {
-            c.decay.store(Seconds::new(times(220.0).0.get() + d));
+        ("decay", 0.1 / decay.get() - 1.0, |c, d| {
+            c.decay.store(ratio(1.0 + d));
         }),
-        ("high decay", 0.05 - high.time.get(), |c, d| {
-            c.high_decay
-                .store(Seconds::new(times(220.0).1.time.get() + d));
+        ("high decay", 0.05 / high.time.get() - 1.0, |c, d| {
+            c.high_decay.store(ratio(1.0 + d));
         }),
         ("position", 0.25, |c, d| {
             c.position.store(StrikePosition::new(0.12 + d).unwrap());
         }),
-        ("bridge", 0.05, |c, d| {
-            let piano = dsp::BridgeAdmittance::piano_at(Hz::new(220.0)).get();
-            c.bridge.store(BridgeAdmittance::new(piano + d).unwrap());
-        }),
+        ("bridge", 40.0, |c, d| c.bridge.store(ratio(1.0 + d))),
     ];
     let script = blocks(4_096, Source::Impulse(0));
     let plain = {
@@ -225,19 +227,20 @@ fn a_piano_note_sounds_its_pitch_and_its_stiffness() {
 
 #[test]
 fn a_piano_note_reports_idle_from_what_its_strings_store() {
-    let (decay, high) = (Seconds::new(0.5), Seconds::new(0.2));
+    let (piano_decay, piano_high) = times(220.0);
+    let (decay, high) = (0.02, 0.02);
     let (node, controls) = piano(220.0, StringCount::Three);
-    controls.decay.store(decay);
-    controls.high_decay.store(high);
+    controls.decay.store(ratio(decay));
+    controls.high_decay.store(ratio(high));
     let string = struck(
         StringCount::Three,
         &dsp::StruckControls {
             frequency: Hz::new(220.0),
             decay: dsp::StringDecay::Times {
-                fundamental: decay,
+                fundamental: Seconds::new(decay * piano_decay.get()),
                 high: dsp::DecayPoint {
-                    frequency: Hz::new(4_000.0),
-                    time: high,
+                    frequency: piano_high.frequency,
+                    time: Seconds::new(high * piano_high.time.get()),
                 },
             },
             ..dsp::StruckControls::DEFAULT
@@ -268,8 +271,9 @@ fn a_piano_note_reports_idle_from_what_its_strings_store() {
 fn stiff(b: f64, decay: f64) -> (Instance<f64>, PianoNoteControls) {
     let (node, controls) = piano(220.0, StringCount::One);
     controls.inharmonicity.store(Inharmonicity::new(b).unwrap());
-    controls.decay.store(Seconds::new(decay));
-    controls.high_decay.store(Seconds::new(decay));
+    let (fundamental, high) = times(220.0);
+    controls.decay.store(ratio(decay / fundamental.get()));
+    controls.high_decay.store(ratio(decay / high.time.get()));
     (Instance::new(node), controls)
 }
 
@@ -322,4 +326,170 @@ fn a_stiffness_written_is_in_force_at_the_next_note_from_rest() {
         let off = cents(at, want);
         assert!(off.abs() <= 8.0, "partial {n}: {at} Hz, {off} cents off");
     }
+}
+
+/// A piano's figures at three keys, as measured on a Steinway model B (University of Iowa
+/// Musical Instrument Samples): the key's pitch, the rates of the prompt sound and of the
+/// aftersound of the fundamental in dB/s, and what the strings of the key load the bridge with,
+/// their number times the wave impedance of one, in kg/s.
+const KEYS: [(&str, f64, f64, f64, f64); 3] = [
+    ("C2", 65.406, 3.1, 1.27, 2.0 * 3.7),
+    ("C4", 261.626, 29.75, 2.05, 3.0 * 2.06),
+    ("C6", 1_046.502, 18.3, 6.1, 3.0 * 1.7),
+];
+
+/// The frames of each key's part of a script: the strings damped, then struck and left to ring.
+const DAMPED: usize = 9_600;
+const RUNG: usize = 72_000;
+
+/// One note of three strings in unison, struck at each of `KEYS` in turn, the pitch and each
+/// key's impedance moved by their control inputs: what each strike rings, from its frame on.
+/// Each key is preceded by a fifth of a second with the decay ratios taken to 0.
+fn keyboard(decay: f64, bridge: f64) -> [Vec<f64>; 3] {
+    let (node, controls) = PianoNote::<f64>::new(
+        Hz::new(261.626),
+        lowest(),
+        highest(1_100.0),
+        StringCount::Three,
+    );
+    for detune in &controls.detune {
+        detune.store(Cents::new(0.0));
+    }
+    controls.decay.store(ratio(decay));
+    controls.bridge.store(ratio(bridge));
+    let impedance = controls.impedance.load().get();
+    let mut script = Vec::new();
+    for (_, pitch, _, _, load) in KEYS {
+        let mut part = blocks(DAMPED, Source::Silence);
+        part = driven(part, DECAY, Source::Constant(-decay));
+        part = driven(part, HIGH_DECAY, Source::Constant(-1.0));
+        part.extend(blocks(64, Source::Constant(1.0)));
+        part.extend(blocks(RUNG - 64, Source::Silence));
+        let octaves = Source::Constant((pitch / 261.626).log2());
+        part = driven(part, PITCH, octaves);
+        part = driven(part, IMPEDANCE, Source::Constant(load / 3.0 - impedance));
+        script.extend(part);
+    }
+    let out = ring(Instance::new(node), CONTROLS, &script);
+    core::array::from_fn(|i| {
+        let from = i * (DAMPED + RUNG) + DAMPED;
+        out[from..from + RUNG].to_vec()
+    })
+}
+
+/// The control inputs `keyboard` drives.
+const PITCH: usize = 0;
+const IMPEDANCE: usize = 4;
+const DECAY: usize = 5;
+const HIGH_DECAY: usize = 6;
+
+/// The rate in dB/s at which the partial near `near` Hz falls, from the `window` frames at `from`
+/// to as many at `to`, and the frequency it is at.
+fn falls(signal: &[f64], near: f64, from: usize, to: usize, window: usize) -> (f64, f64) {
+    let (frequency, early) = partial(&signal[from..from + window], near);
+    let (_, late) = partial(&signal[to..to + window], frequency);
+    let seconds = (to - from) as f64 / rate().get();
+    (20.0 * (early / late).log10() / seconds, frequency)
+}
+
+fn assert_rate(got: f64, want: f64, bound: f64, what: &str) {
+    assert!(
+        (got / want - 1.0).abs() <= bound,
+        "{what}: {got} dB/s, want {want} dB/s"
+    );
+}
+
+/// On a rigid bridge (a ratio of 0) the strings lose only their own, which is the aftersound's
+/// rate at the key, and twice the decay ratio is half of it at every key.
+#[test]
+fn a_piano_note_rings_at_each_pitch_as_a_piano_does_there() {
+    for ratio in [1.0, 0.5] {
+        for ((key, pitch, _, aftersound, _), out) in KEYS.into_iter().zip(keyboard(ratio, 0.0)) {
+            let (got, _) = falls(&out, pitch, 9_600, 52_800, 14_400);
+            assert_rate(got, aftersound / ratio, 0.01, &format!("{key} at {ratio}"));
+        }
+    }
+    // Twice C2's 47 s is over the longest time, `MAX_DECAY`.
+    let [c2, ..] = keyboard(2.0, 0.0);
+    let (got, _) = falls(&c2, KEYS[0].1, 9_600, 52_800, 14_400);
+    assert_rate(got, 60.0 / MAX_DECAY.get(), 0.01, "C2 at 2");
+}
+
+/// On the piano's bridge (a ratio of 1) a unison struck together falls at the prompt sound's
+/// rate at the key. The note's output holds the aftersound beside it, of the strings' motion
+/// across the soundboard, so that is taken out first: of the amplitudes `y`, what
+/// `y(t) - y(t + d) 10^(a d / 20)` leaves falls at the prompt rate alone, `a` being the
+/// aftersound's.
+#[test]
+fn a_piano_notes_bridge_is_a_pianos_at_each_pitch() {
+    /// The frames between two readings, and of one, at each of `KEYS`: a low key's period is
+    /// long and its prompt sound slow.
+    const APART: [usize; 3] = [19_200, 4_800, 4_800];
+    let outs = keyboard(1.0, 1.0);
+    for (((key, pitch, prompt, aftersound, _), out), apart) in KEYS.into_iter().zip(outs).zip(APART)
+    {
+        let seconds = apart as f64 / rate().get();
+        let (frequency, _) = partial(&out[2_400..2_400 + apart], pitch);
+        let y: [f64; 3] = core::array::from_fn(|k| {
+            let from = 2_400 + k * apart;
+            partial(&out[from..from + apart], frequency).1
+        });
+        let fast = |k: usize| y[k] - y[k + 1] * 10f64.powf(aftersound * seconds / 20.0);
+        let got = 20.0 * (fast(0) / fast(1)).log10() / seconds;
+        assert_rate(got, prompt, 0.02, key);
+    }
+}
+
+/// At 4 kHz a piano's loss is the fundamental's and `b3 (w^2 - w0^2)` above it, with `b3 = b2 /
+/// c^2` of the strings of J. Bensa et al. (JASA 114, 2003, Table I), at C4 and, between their C4
+/// and C7 in the logarithm, at C6.
+#[test]
+fn a_piano_notes_high_decay_is_a_pianos_at_each_pitch() {
+    let b3 = |b2: f64, c: f64| b2 / (c * c);
+    let [c4, c7] = [b3(2.7e-4, 329.6), b3(2.1e-3, 418.6)];
+    let c6 = c4 * (c7 / c4).powf(2.0 / 3.0);
+    let out = keyboard(1.0, 0.0);
+    for (at, b3, n) in [(1, c4, 14.0), (2, c6, 4.0)] {
+        let (key, pitch, _, aftersound, _) = KEYS[at];
+        // A stiff string's partial, at the default middle C's inharmonicity.
+        let b = dsp::StruckControls::DEFAULT.inharmonicity.get();
+        let near = n * pitch * ((1.0 + b * n * n) / (1.0 + b)).sqrt();
+        let (got, frequency) = falls(&out[at], near, 2_400, 12_000, 4_800);
+        let square = |f: f64| (core::f64::consts::TAU * f).powi(2);
+        let want = aftersound + 20.0 / 10f64.ln() * b3 * (square(frequency) - square(pitch));
+        assert_rate(got, want, 0.01, key);
+    }
+}
+
+/// The figures follow the pitch of a string that rings: a C4 moved to C6 half a second after its
+/// strike falls at C6's rate from there.
+#[test]
+fn a_ringing_piano_note_takes_the_decay_of_the_pitch_it_is_moved_to() {
+    let (node, controls) = PianoNote::<f64>::new(
+        Hz::new(261.626),
+        lowest(),
+        highest(1_100.0),
+        StringCount::Three,
+    );
+    for detune in &controls.detune {
+        detune.store(Cents::new(0.0));
+    }
+    controls.bridge.store(ratio(0.0));
+    let mut script = blocks(24_000, Source::Impulse(0));
+    let octaves = Source::Constant((1_046.502_f64 / 261.626).log2());
+    script.extend(driven(blocks(72_000, Source::Silence), PITCH, octaves));
+    let out = ring(Instance::new(node), CONTROLS, &script);
+    let (got, _) = falls(&out, 1_046.502, 33_600, 76_800, 14_400);
+    assert_rate(got, KEYS[2].3, 0.01, "C6 after C4");
+}
+
+#[test]
+fn a_piano_ratio_is_finite_and_not_negative() {
+    check_range_contract(&RangeContract {
+        new: PianoRatio::new,
+        get: PianoRatio::get,
+        valid: &[0.0, 1.0, 1e9],
+        invalid: &[-1e-9, f64::NAN, f64::INFINITY],
+    });
+    assert_eq!(PianoRatio::default(), PianoRatio::PIANO);
 }

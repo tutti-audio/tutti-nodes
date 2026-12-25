@@ -729,9 +729,12 @@ This changes "the voice is mono and the instrument places it" of the entry "the 
   click-free, and the plucked string takes it the same way.
 - **The hammer's cells are read on the grid**, though only a strike uses them: a cell a node does not read in a call
   keeps waking it.
-- **The decay times and the bridge are cells that start at a piano's figures** (2026-12-25). The dsp's choice of a
-  piano's figures at the pitch, or of figures given, has no cell that a control input could add to, so the node always
-  gives figures: its cells, which start where the dsp's choice would for the pitch the node is built with.
+- **The cells of the decay times and the bridge are ratios to a piano's figures at the pitch** (2026-12-25). The dsp's
+  choice of a piano's figures at the pitch, or of figures given, has no cell that a control input could add to. A cell
+  of the figure itself keeps the figure of one pitch when the pitch moves; a ratio, 1 at the start, follows the pitch,
+  and one write means the same at every pitch. The other cells are the figures themselves: the dsp has no figure of
+  them by pitch. A time that stays the same across pitches is not a value of the cells; an app divides it by the piano's
+  time at the pitch it writes.
 
 ## 2026-12-25: one flat directory of crates (owner)
 

@@ -19,8 +19,8 @@ use tutti_nodes_resonator::{
     ReflectionPole, Voice, Vowel, WaveguideString, WaveguideStringControls,
 };
 use tutti_nodes_resonator::{
-    BridgeAdmittance, FeltExponent, FeltHysteresis, FeltStiffness, HammerMass, HighestPitch,
-    Inharmonicity, LowestPitch, PianoNote, PianoNoteControls, StrikePosition, StringCount,
+    FeltExponent, FeltHysteresis, FeltStiffness, HammerMass, HighestPitch, Inharmonicity,
+    LowestPitch, PianoNote, PianoNoteControls, PianoRatio, StrikePosition, StringCount,
     StringImpedance,
 };
 use tutti_units::{Amplitude, Bipolar, Cents, Hz, Mix, Normalized, Seconds};
@@ -212,13 +212,18 @@ fn the_double_reed_passes_the_checks() {
     });
 }
 
+fn ratio(value: f64) -> PianoRatio {
+    PianoRatio::new(value).unwrap()
+}
+
 /// A note whose strings ring for a few hundredths of a second.
 fn piano<F: Float>() -> (PianoNote<F>, PianoNoteControls) {
     let lowest = LowestPitch::new(Hz::new(55.0)).unwrap();
     let highest = HighestPitch::new(Hz::new(1_000.0)).unwrap();
     let (node, controls) = PianoNote::new(Hz::new(220.0), lowest, highest, StringCount::Three);
-    controls.decay.store(Seconds::new(0.02));
-    controls.high_decay.store(Seconds::new(0.02));
+    // 0.02 s at the fundamental and at 4 kHz, where a piano's A at 220 Hz has some 24 and 12.
+    controls.decay.store(ratio(1e-3));
+    controls.high_decay.store(ratio(2e-3));
     (node, controls)
 }
 
@@ -260,13 +265,13 @@ fn every_cell_of_the_piano_note_wakes_it() {
             CellWrite::new("impedance", move || {
                 impedance.store(StringImpedance::new(4.0).unwrap());
             }),
-            CellWrite::new("decay", move || decay.store(Seconds::new(0.01))),
-            CellWrite::new("high decay", move || high_decay.store(Seconds::new(0.005))),
+            CellWrite::new("decay", move || decay.store(ratio(4e-4))),
+            CellWrite::new("high decay", move || high_decay.store(ratio(4e-4))),
             CellWrite::new("position", move || {
                 position.store(StrikePosition::new(0.3).unwrap());
             }),
             CellWrite::new("bridge", move || {
-                bridge.store(BridgeAdmittance::new(0.05).unwrap());
+                bridge.store(ratio(50.0));
             }),
             CellWrite::new("mass", move || mass.store(HammerMass::new(4e-3).unwrap())),
             CellWrite::new("stiffness", move || {

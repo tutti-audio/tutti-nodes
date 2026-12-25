@@ -28,7 +28,7 @@ pub use double_reed::{DoubleReed, DoubleReedControls};
 pub use flute::{Flute, FluteControls};
 pub use formant::{FormantFilter, FormantFilterControls, Voice, Vowel};
 pub use modal::{ModalResonator, ModalResonatorControls};
-pub use piano::{PianoNote, PianoNoteControls};
+pub use piano::{PianoNote, PianoNoteControls, PianoRatio};
 pub use pick::{PickComb, PickCombControls};
 pub use pluck::{PluckedString, PluckedStringControls};
 pub use runner::{GRID, MAX_DECAY};
@@ -39,7 +39,7 @@ pub use tutti_dsp_waveguide::{
     PressureRecovery, RadiationLoss, ReedAperture, ReflectionPole,
 };
 pub use tutti_dsp_waveguide::{
-    BridgeAdmittance, FeltExponent, FeltHysteresis, FeltStiffness, HammerMass, StrikePosition,
-    StringCount, StringImpedance,
+    BridgeAdmittance, DecayPoint, FeltExponent, FeltHysteresis, FeltStiffness, HammerMass,
+    StrikePosition, StringCount, StringDecay, StringImpedance,
 };
 pub use waveguide::{WaveguideString, WaveguideStringControls};

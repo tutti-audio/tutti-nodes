@@ -10,11 +10,6 @@ a node; each is a change to the crate named.
 - **A node is not told that it is bypassed.** This is a limit by design: the app builds a bypass from gain and mix nodes,
   and sends All Notes Off before it bypasses a node that keeps notes, which would otherwise go on sounding them.
 
-## Instruments
-
-- **`PianoNote`'s decay times and bridge do not follow its pitch.** Their cells start at a piano's figures for the pitch
-  the node is built with; a pitch written later leaves them, since a cell cannot say that it was not written.
-
 ## Transport
 
 - **`Transport::next_grid_frame` and `jumps_between` are asked at the node's output frame**, which latency compensation

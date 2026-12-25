@@ -16,18 +16,39 @@ use tutti_dsp_waveguide::{
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, DesignedValues, Ports};
 use tutti_nodes_idle::Idle;
-use tutti_param::Param;
-use tutti_units::{Cents, Hz, Samples, Seconds, Tail};
+use tutti_param::{ByUnit, Param, ParamValue};
+use tutti_units::{Cents, Hz, Samples, Seconds, Tail, Unit};
 
 /// The furthest [`PianoNoteControls::detune`] puts a string from the pitch, the dsp's limit.
 const MAX_DETUNE: Cents = Cents::new(50.0);
 
-/// The frequency [`PianoNoteControls::high_decay`] is the time at, unless twice the pitch is
-/// higher: the dsp's for a piano's note.
-const HIGH_DECAY_AT: Hz = Hz::new(4_000.0);
-
 /// The longest relaxation time of a felt, the dsp's.
 const MAX_RELAXATION: Seconds = Seconds::new(0.01);
+
+/// How many times a piano's figure at the pitch in force: 1 is a piano, 2 twice its figure and 0
+/// none of it. It is finite and 0 or more; [`new`](Self::new) refuses anything else and never
+/// clamps.
+///
+/// ```
+/// use tutti_nodes_resonator::PianoRatio;
+///
+/// assert_eq!(PianoRatio::PIANO.get(), 1.0);
+/// assert_eq!(PianoRatio::new(-1.0), None);
+/// assert_eq!(PianoRatio::new(f64::INFINITY), None);
+/// ```
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Unit)]
+#[unit(range(min = 0.0, max = f64::MAX, neutral = 1.0))]
+pub struct PianoRatio(f64);
+
+impl PianoRatio {
+    /// A piano's figure as it is.
+    pub const PIANO: Self = Self(1.0);
+}
+
+impl ParamValue for PianoRatio {
+    type Encoding = ByUnit;
+}
 
 /// The cells an app writes to move a [`PianoNote`]; clones share the cells.
 #[derive(Clone, Debug)]
@@ -41,17 +62,19 @@ pub struct PianoNoteControls {
     pub detune: [Param<Cents>; 3],
     /// The wave impedance of one string. A control input adds to it, in kg/s.
     pub impedance: Param<StringImpedance>,
-    /// The time to -60 dB at the fundamental, clamped to 0 up to [`MAX_DECAY`]. A control input
-    /// adds seconds to it. What the bridge takes comes beside it.
-    pub decay: Param<Seconds>,
-    /// The time to -60 dB at 4 kHz, or at twice the pitch where that is higher, clamped to 0 up
-    /// to [`MAX_DECAY`]. A control input adds seconds to it.
-    pub high_decay: Param<Seconds>,
+    /// The time to -60 dB at the fundamental, as a ratio to a piano's at the pitch in force
+    /// ([`StringDecay::piano_at`]), the time it makes clamped to [`MAX_DECAY`]. A control input
+    /// adds to the ratio. What the bridge takes comes beside it.
+    pub decay: Param<PianoRatio>,
+    /// The time to -60 dB at 4 kHz, or at twice the pitch where that is higher, as a ratio to a
+    /// piano's there, clamped as [`decay`](Self::decay)'s. A control input adds to the ratio.
+    pub high_decay: Param<PianoRatio>,
     /// Where the hammer strikes. A control input adds to it.
     pub position: Param<StrikePosition>,
-    /// The admittance of the bridge the strings stand on, in s/kg: 0 is a rigid one. A control
-    /// input adds to it.
-    pub bridge: Param<BridgeAdmittance>,
+    /// The admittance of the bridge the strings stand on, as a ratio to a piano's under the
+    /// pitch in force ([`BridgeAdmittance::piano_at`]), the admittance it makes clamped to 1
+    /// s/kg: 0 is a rigid bridge. A control input adds to the ratio.
+    pub bridge: Param<PianoRatio>,
     /// The mass of the hammer. The five cells of the hammer are read on the grid, and each has a
     /// control input, added as it is at a strike's frame: here in kg.
     pub mass: Param<HammerMass>,
@@ -87,9 +110,30 @@ pub struct PianoNoteControls {
 ///
 /// # A piano's decay and bridge
 ///
-/// The cells of the two decay times and of the bridge start at a piano's figures for the pitch the
-/// node is built with, the dsp's `StringDecay::piano_at` and `BridgeAdmittance::piano_at`. They are
-/// cells like the others: a pitch written later leaves them as they are.
+/// A piano's two decay times and its bridge differ from key to key, so their cells hold a
+/// [`PianoRatio`] to the piano's figure at the pitch in force, and start at 1: one node that plays
+/// the whole keyboard decays at each pitch as a piano does there, and a ratio written means the
+/// same at every pitch. The pitch in force is the cell's with its control input, inside the node's
+/// range. The other cells are the figures themselves.
+///
+/// The figures follow the pitch on the grid, as the pitch is taken, the ringing strings' too: the
+/// loss of a string is that of the note it now plays. A change of pitch is already heard at once,
+/// so there is nothing for them to wait for, as the stiffness waits.
+///
+/// For a time in seconds at one pitch, divide it by the piano's time there. The node is given no
+/// time that stays the same while the pitch moves.
+///
+/// ```
+/// use tutti_nodes_resonator::{PianoRatio, StringDecay};
+/// use tutti_units::{Hz, Seconds};
+///
+/// // Ten seconds at the fundamental of the A at 440 Hz.
+/// let StringDecay::Times { fundamental, .. } = StringDecay::piano_at(Hz::new(440.0)) else {
+///     unreachable!("`piano_at` returns times")
+/// };
+/// let ratio = PianoRatio::new(10.0 / fundamental.get()).unwrap();
+/// assert!((ratio.get() * fundamental.get() - Seconds::new(10.0).get()).abs() < 1e-9);
+/// ```
 ///
 /// # Stiffness
 ///
@@ -161,7 +205,7 @@ pub struct PianoNote<F> {
 impl<F: Float> PianoNote<F> {
     /// A note of `pitch` with `strings` strings, built for the pitches from `lowest` to
     /// `highest`, and the cells that move it: the dsp's default strings, a middle C's, with a
-    /// piano's decay times and bridge at `pitch`, and the dsp's default hammer.
+    /// piano's decay times and bridge at whatever pitch it plays, and the dsp's default hammer.
     #[must_use]
     pub fn new(
         pitch: Hz,
@@ -171,21 +215,14 @@ impl<F: Float> PianoNote<F> {
     ) -> (Self, PianoNoteControls) {
         let string = StruckControls::DEFAULT;
         let hammer = HammerControls::DEFAULT;
-        // The pitch a note of `pitch` sounds at in this range, whose figures the dsp would take.
-        let sounds = Hz::new(pitch.get().min(highest.get().get()).max(lowest.get().get()));
-        let (decay, high_decay) = match StringDecay::piano_at(sounds) {
-            StringDecay::Times { fundamental, high } => (fundamental, high.time),
-            // `piano_at` returns times.
-            StringDecay::Piano | StringDecay::Unbounded => (MAX_DECAY, MAX_DECAY),
-        };
         let controls = PianoNoteControls {
             pitch: Param::new(pitch),
             detune: string.detune.map(Param::new),
             impedance: Param::new(string.impedance),
-            decay: Param::new(decay),
-            high_decay: Param::new(high_decay),
+            decay: Param::new(PianoRatio::PIANO),
+            high_decay: Param::new(PianoRatio::PIANO),
             position: Param::new(string.strike),
-            bridge: Param::new(BridgeAdmittance::piano_at(sounds)),
+            bridge: Param::new(PianoRatio::PIANO),
             mass: Param::new(hammer.mass),
             stiffness: Param::new(hammer.felt.stiffness),
             exponent: Param::new(hammer.felt.exponent),
@@ -258,13 +295,13 @@ impl<F: Float> Node<F> for PianoNote<F> {
                 &mut ports,
                 cells.decay.clone(),
                 linear,
-                Seconds::ZERO..=MAX_DECAY,
+                PianoRatio::MIN..=PianoRatio::MAX,
             ),
             high_decay: Control::declare(
                 &mut ports,
                 cells.high_decay.clone(),
                 linear,
-                Seconds::ZERO..=MAX_DECAY,
+                PianoRatio::MIN..=PianoRatio::MAX,
             ),
             position: Control::declare(
                 &mut ports,
@@ -276,7 +313,7 @@ impl<F: Float> Node<F> for PianoNote<F> {
                 &mut ports,
                 cells.bridge.clone(),
                 linear,
-                BridgeAdmittance::MIN..=BridgeAdmittance::MAX,
+                PianoRatio::MIN..=PianoRatio::MAX,
             ),
         };
         let hammer = Hammer {
@@ -346,10 +383,10 @@ struct Strings {
     pitch: Control<Hz>,
     detune: [Control<Cents>; 3],
     impedance: Control<StringImpedance>,
-    decay: Control<Seconds>,
-    high_decay: Control<Seconds>,
+    decay: Control<PianoRatio>,
+    high_decay: Control<PianoRatio>,
     position: Control<StrikePosition>,
-    bridge: Control<BridgeAdmittance>,
+    bridge: Control<PianoRatio>,
 }
 
 impl Strings {
@@ -467,20 +504,37 @@ fn controls(values: [f64; 9], inharmonicity: Inharmonicity) -> StruckControls {
         position,
         bridge,
     ] = values;
+    let pitch = Hz::new(pitch);
+    let (fundamental, high) = match StringDecay::piano_at(pitch) {
+        StringDecay::Times { fundamental, high } => (fundamental, high),
+        // `piano_at` returns times.
+        StringDecay::Piano | StringDecay::Unbounded => (
+            MAX_DECAY,
+            DecayPoint {
+                frequency: pitch,
+                time: MAX_DECAY,
+            },
+        ),
+    };
+    let times = |ratio: f64, piano: Seconds| {
+        Seconds::new((ratio * piano.get()).clamp(0.0, MAX_DECAY.get()))
+    };
     StruckControls {
-        frequency: Hz::new(pitch),
+        frequency: pitch,
         inharmonicity,
         detune: [Cents::new(a), Cents::new(b), Cents::new(c)],
         impedance: StringImpedance::clamped(impedance),
         decay: StringDecay::Times {
-            fundamental: Seconds::new(decay),
+            fundamental: times(decay, fundamental),
             high: DecayPoint {
-                frequency: Hz::new(HIGH_DECAY_AT.get().max(2.0 * pitch)),
-                time: Seconds::new(high_decay),
+                frequency: high.frequency,
+                time: times(high_decay, high.time),
             },
         },
         strike: StrikePosition::clamped(position),
-        bridge: Bridge::Admittance(BridgeAdmittance::clamped(bridge)),
+        bridge: Bridge::Admittance(BridgeAdmittance::clamped(
+            bridge * BridgeAdmittance::piano_at(pitch).get(),
+        )),
     }
 }
 

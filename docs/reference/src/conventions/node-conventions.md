@@ -1808,15 +1808,21 @@ its strike input above 0 after one that is not shall throw the hammer at that fr
 most; a NaN keeps the state of the frame before, and a strike input that stays above 0 strikes once. The strings' controls
 shall be cells with control inputs read on the grid (N83); the hammer's five cells shall be read on the grid and what their
 control inputs add at the strike's frame. The cells of the two decay times (at the fundamental, and at 4 kHz or twice the
-pitch where that is higher) and of the bridge's admittance shall start at the dsp's figures of a piano at the pitch the
-node is built with. The stiffness shall be chosen when the node is built. It shall declare the dsp's
+pitch where that is higher) and of the bridge's admittance shall be ratios to the dsp's figures of a piano at the pitch in
+force, 1 at the start, and the strings shall take the figures of a new pitch when they take the pitch, ringing or not. A
+decay time a ratio makes shall be at most `MAX_DECAY` and an admittance at most 1 s/kg. The stiffness written shall take
+effect at the next strike that finds the note at rest. It shall declare the dsp's
 latency, count the dsp's tail after any blow and the latency after it, unknown while the hammer is on its way or on the
 strings, and drop what its strings store by N127, the floor being an amplitude of the force, 1 µN.
 
 *Test* (`tutti-nodes-resonator`): `a_piano_note_is_the_dsps_struck_string_and_a_strike_is_an_onset`;
 `the_hammers_cells_and_inputs_are_what_strikes`; `each_control_input_of_a_piano_notes_strings_adds_to_its_cell`;
 `a_piano_note_sounds_its_pitch_and_its_stiffness`; `a_piano_note_reports_idle_from_what_its_strings_store`;
-`the_piano_note_passes_the_checks`; `every_cell_of_the_piano_note_wakes_it`.
+`a_piano_note_rings_at_each_pitch_as_a_piano_does_there`; `a_piano_notes_bridge_is_a_pianos_at_each_pitch`;
+`a_piano_notes_high_decay_is_a_pianos_at_each_pitch`; `a_ringing_piano_note_takes_the_decay_of_the_pitch_it_is_moved_to`;
+`a_piano_ratio_is_finite_and_not_negative`; `a_stiffness_written_while_a_note_rings_leaves_it_as_it_is`;
+`a_stiffness_written_is_in_force_at_the_next_note_from_rest`; `the_piano_note_passes_the_checks`;
+`every_cell_of_the_piano_note_wakes_it`.
 
 <a id="n109"></a>**N109.** `BowedString` shall take its pitch range, its lowest and its highest, when it is built, with no default for either, and clamp its frequency to it
 and to an eighth of the graph's rate. It shall run the dsp's string at the oversampling factor the dsp takes for that range, or at
