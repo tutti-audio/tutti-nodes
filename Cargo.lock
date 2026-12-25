@@ -2763,7 +2763,6 @@ dependencies = [
  "tutti-dsp-dynamics",
  "tutti-dsp-interpolation",
  "tutti-dsp-oscillator",
- "tutti-dsp-section",
  "tutti-dsp-synthesis",
  "tutti-graph-node",
  "tutti-music",

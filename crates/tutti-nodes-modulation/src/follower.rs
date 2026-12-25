@@ -5,14 +5,13 @@ use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_dynamics::PeakDetector;
 use tutti_dsp_interpolation::Offset;
-use tutti_dsp_section::{OnePole, ring};
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
-use tutti_units::{Ballistics, SampleRate, SampleSpan, Samples, Seconds, Tail};
+use tutti_units::{Ballistics, SampleRate, Seconds, Tail};
 
 /// The cells an app writes to move an [`EnvelopeFollower`]; clones share the cells.
 ///
@@ -107,20 +106,6 @@ fn times(values: [f64; 2]) -> Ballistics {
     Ballistics::clamped(Seconds::new(values[0]), Seconds::new(values[1]))
 }
 
-/// The frames the release pole of `times` takes to reach the idle floor, in the float the detector
-/// runs in.
-fn release_tail<F: Float>(times: Ballistics, rate: SampleRate) -> Tail {
-    let pole = OnePole::<F>::from_time_constant(Some(times.release()), rate);
-    let span = ring(pole.decay().into(), Idle::FLOOR);
-    if span == SampleSpan::MAX {
-        return Tail::Unbounded;
-    }
-    match span.to_samples_ceil().get() {
-        0 => Tail::None,
-        frames => Tail::Finite(Samples::new(frames.saturating_add(1))),
-    }
-}
-
 impl<F: Float> Node<F> for EnvelopeFollower<F> {
     fn prepare(
         &mut self,
@@ -139,13 +124,14 @@ impl<F: Float> Node<F> for EnvelopeFollower<F> {
         let release = Control::declare(&mut ports, self.release.clone(), Offset::Linear, longest);
         let out = ports.audio_output(ChannelMap::MONO);
         let designed = [attack.value(), release.value()];
+        let detector = PeakDetector::<F>::new(times(designed), sample_rate);
         let processor = FollowerProcessor {
-            detector: PeakDetector::<F>::new(times(designed), sample_rate),
+            tail: detector.tail(Idle::FLOOR),
+            detector,
             sample_rate,
             designed: DesignedValues::new(designed),
             aimed: designed,
             resting: None,
-            tail: release_tail::<F>(times(designed), sample_rate),
             idle: Idle::new(Tail::None),
             signal,
             attack,
@@ -187,7 +173,7 @@ impl<F: Float> FollowerProcessor<F> {
             self.aimed = values;
             let times = times(values);
             self.detector.retarget(times, self.sample_rate);
-            self.tail = release_tail::<F>(times, self.sample_rate);
+            self.tail = self.detector.tail(Idle::FLOOR);
         }
     }
 }
