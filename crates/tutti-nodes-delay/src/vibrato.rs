@@ -1,7 +1,6 @@
 //! The vibrato: a delay line read at a delay that sweeps a pitch.
 
 use crate::GRID;
-use crate::sync::{Rate, Song};
 use arc_lend::Publisher;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
@@ -14,6 +13,7 @@ use tutti_dsp_time_varying_delay::{
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
+use tutti_nodes_control::sync::{Rate, Song};
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, TransportReadings, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
@@ -512,8 +512,8 @@ impl<F: Float> Processor<F> for SyncedVibratoProcessor<F> {
                 let [_, swung, rate] = values;
                 let still = [F::ZERO];
                 song.play(first, &cell, |frame, place| {
-                    if place.speed.to_bits() != speed.to_bits() {
-                        *speed = place.speed;
+                    if place.speed.get().to_bits() != speed.to_bits() {
+                        *speed = place.speed.get();
                         delay.retarget(&moving(values, *speed));
                     }
                     if place.jumped {

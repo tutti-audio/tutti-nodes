@@ -31,7 +31,8 @@ tutti-param.workspace = true
 tutti-timeline.workspace = true
 # The reader `Published` wraps, which is in its public API.
 arc-lend.workspace = true
-# `Gauge`: the table a processor has read and the voices that sound at each place.
+# `Gauge`: the table a processor has read and the voices that sound at each place. `SharedCounter`:
+# the count of what of a transport a synced node did not follow.
 tutti-rt-metrics.workspace = true
 # `Generation`: the number of a table of places.
 tutti-rt-seqlock.workspace = true

@@ -1,6 +1,5 @@
 //! The auto-pan node.
 
-use crate::sync::{Rate, Song};
 use crate::{GRID, nyquist};
 use arc_lend::Publisher;
 use core::marker::PhantomData;
@@ -11,6 +10,7 @@ use tutti_dsp_oscillator::LfoWave;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
+use tutti_nodes_control::sync::{Rate, Song};
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, TransportReadings, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
