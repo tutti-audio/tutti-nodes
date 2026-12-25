@@ -81,6 +81,11 @@ pub enum Pin {
     Silent,
 }
 
+/// What [`StreamedClip::new`] and [`StreamedClipHandle::fork`] give: the node, which goes into
+/// the graph; its handle, which stays with what sets it; and its feeder, which goes to what loads
+/// its pages.
+pub type StreamedParts<F, T> = (StreamedClip<F>, StreamedClipHandle<F>, ClipFeeder<F, T>);
+
 /// The room a streamed clip is built with, fixed for as long as it lives.
 ///
 /// The default holds pages of 8192 frames, reads one second ahead, plays up to twice the
@@ -267,7 +272,7 @@ impl<F: Float> StreamedClip<F> {
         transport: &Publisher<Transport>,
         source: T,
         capacity: StreamCapacity,
-    ) -> Result<(Self, StreamedClipHandle<F>, ClipFeeder<F, T>), ClipError> {
+    ) -> Result<StreamedParts<F, T>, ClipError> {
         let spec = source.spec();
         let (audio, port) = (spec.channels.channels(), channels.channels());
         if audio != port {

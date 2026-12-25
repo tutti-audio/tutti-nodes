@@ -4,7 +4,7 @@ use crate::error::ClipError;
 use crate::level::Level;
 use crate::node::Clip;
 use crate::place::{SHORTEST_SEGMENT, beat_segment_frames};
-use crate::streamed::{ClipFeeder, Cues, StreamCapacity, StreamedClip};
+use crate::streamed::{Cues, StreamCapacity, StreamedClip, StreamedParts};
 use crate::value::{ClipAudio, ClipInterpolation, ClipMap, ClipValue, Streamed};
 use arc_lend::Publisher;
 use core::fmt;
@@ -468,7 +468,7 @@ impl<F: Float> StreamedClipHandle<F> {
         config: &RenderConfig,
         transport: &Publisher<Transport>,
         source: T,
-    ) -> Result<(StreamedClip<F>, Self, ClipFeeder<F, T>), ClipError>
+    ) -> Result<StreamedParts<F, T>, ClipError>
     where
         F: SamplePoint<F>,
     {

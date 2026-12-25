@@ -31,7 +31,6 @@ missing_debug_implementations = "deny"
 unreachable_pub = "deny"
 
 [workspace.lints.clippy]
-type_complexity = "allow"
 missing_errors_doc = "warn"
 missing_panics_doc = "warn"
 debug_assert_with_mut_call = "warn"
