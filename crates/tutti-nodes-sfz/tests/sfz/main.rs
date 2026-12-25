@@ -12,6 +12,7 @@ mod effects;
 mod events;
 mod files;
 mod jumps;
+mod mpe;
 mod notes;
 mod outputs;
 mod polyphony;

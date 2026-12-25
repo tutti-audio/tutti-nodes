@@ -56,6 +56,9 @@ impl ChannelInputs for Channel {
 /// What surrounds the instrument at one message or one stretch of a block.
 pub(crate) struct Surroundings<'a> {
     pub(crate) channels: &'a [Channel; 16],
+    /// One channel as a note of an MPE zone reads it, with the note's pressure and third
+    /// dimension.
+    pub(crate) note: Option<(MidiChannel, &'a Channel)>,
     pub(crate) now: Seconds,
     pub(crate) transport: Option<Transport>,
     /// The note-ons that have a voice.
@@ -66,7 +69,10 @@ impl World for Surroundings<'_> {
     type Channel = Channel;
 
     fn channel(&self, channel: MidiChannel) -> &Channel {
-        &self.channels[channel.index()]
+        match self.note {
+            Some((own, state)) if own == channel => state,
+            _ => &self.channels[channel.index()],
+        }
     }
 
     /// The output frame of the message or the stretch, in seconds. It is the graph's output

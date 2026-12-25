@@ -11,6 +11,7 @@ use tutti_midi1::active_sensing::Monitor;
 use tutti_midi1::channel_voice::{self, NoteNumber};
 use tutti_midi1::control_change::{ControllerNumber, Stop};
 use tutti_midi1::{MidiChannel, U7, U14, reset_all_controllers};
+use tutti_mpe::Zones;
 use tutti_nodes_control::{Control, PlaceReader, PlaceTable, SyncedTransport};
 use tutti_nodes_cut::CutFade;
 use tutti_rt_metrics::{Gauge, GaugeWriter};
@@ -20,7 +21,7 @@ use tutti_sfz::{
 use tutti_sfz_file::SourceNumber;
 use tutti_timeline::PlayState;
 use tutti_ump::Ump;
-use tutti_ump::midi2::ChannelVoice;
+use tutti_ump::midi2::{ChannelVoice, ControlValue};
 use tutti_units::{
     Amplitude, Bipolar, Frame, Losses, Normalized, RoundFrom, SampleRate, Samples, Seconds,
 };
@@ -36,7 +37,7 @@ use crate::load::LoadedSfz;
 use crate::node::{Readings, SfzConfig};
 use crate::pool::{Carry, Pool, Slot, Sounding, Strikes};
 use crate::room::Room;
-use crate::tuning::Tuner;
+use crate::tuning::{Tuner, manager_in};
 use crate::version::{Audio, Own, Version};
 
 /// The frames over which a voice silenced at once fades out, one of All Sound Off or of a
@@ -60,6 +61,41 @@ const NO_VELOCITY: U7 = U7::new(64).unwrap();
 /// The pedals of MIDI 1.0 that keep a note: Damper, Sostenuto and Hold 2.
 const PEDALS: [u8; 3] = [64, 66, 69];
 
+/// The third dimension of an MPE note (M1-100 section 2.2.8).
+const TIMBRE: ControllerNumber = ControllerNumber::SOUND_CONTROLLER_5;
+
+/// A set of channels, a bit each.
+type Channels = u16;
+
+fn only(channel: MidiChannel) -> Channels {
+    1 << channel.index()
+}
+
+fn each(channels: Channels) -> impl Iterator<Item = MidiChannel> + Clone {
+    MidiChannel::all().filter(move |&channel| channels & only(channel) != 0)
+}
+
+/// `channel` as `note` reads it, where it is a note of a zone: the pressure and third dimension
+/// of its two channels together. Until a message of the channel sets the third dimension, and
+/// while the two leave it at its centre, the file's value stands.
+fn expressed(
+    tuner: &Tuner,
+    channels: &[Channel; 16],
+    touched: &[u128; 16],
+    channel: MidiChannel,
+    note: Option<u32>,
+) -> Option<Channel> {
+    let expression = tuner.expression(note?)?;
+    let mut own = channels[channel.index()];
+    own.pressure = expression.pressure.to_u7();
+    let set = touched[channel.index()] & (1 << TIMBRE.get()) != 0;
+    if set || expression.timbre != ControlValue::CENTER {
+        own.controllers[usize::from(TIMBRE.get())] =
+            Normalized::clamped(expression.timbre.to_u7_steps() / 127.0);
+    }
+    Some(own)
+}
+
 /// What the device adds to the pitch of the voice in `slot`.
 fn tuned<F: Float>(tuner: &Tuner, slot: &Slot<F>) -> Tuning {
     slot.sounding.map_or_else(Tuning::default, |sounding| {
@@ -82,7 +118,14 @@ enum Said {
 /// What a packet of the node's Group is to it.
 #[derive(Debug, Clone, Copy)]
 enum Heard {
-    Said(MidiChannel, Said),
+    /// A message of a channel: what it says to the file, what the zones read and what the
+    /// tuning reads.
+    Said {
+        channel: MidiChannel,
+        said: Option<Said>,
+        zoned: Option<ChannelVoice>,
+        tuned: Option<ChannelVoice>,
+    },
     Volume(Recipient, U14),
     Balance(Recipient, U14),
     Reset,
@@ -184,6 +227,8 @@ struct Engine<F: Float> {
     strikes: Strikes,
     /// The note-ons with a voice, gathered for each call to a selector.
     records: Room<NoteRecord>,
+    /// The channel of the note being struck, as that note of a zone reads it.
+    struck: Option<(MidiChannel, Channel)>,
     transport: Option<SyncedTransport>,
     mix: Buses<F>,
     sounding: Option<GaugeWriter<u32>>,
@@ -361,7 +406,7 @@ impl<F: Float + SamplePoint<F>> SfzProcessor<F> {
             former_channels: Box::new([channel; 16]),
             touched: [0; 16],
             down: [0; 16],
-            tuner: Tuner::new(config.group, config.device, pool_size),
+            tuner: Tuner::new(config.group, config.device, pool_size, config.zones),
             voices: Voices {
                 pool,
                 fades: (0..config.outputs.get() + SENDS)
@@ -371,6 +416,7 @@ impl<F: Float + SamplePoint<F>> SfzProcessor<F> {
             },
             strikes: Strikes::new(voices),
             records,
+            struck: None,
             transport,
             mix: Buses::new(config.outputs, block),
             sounding,
@@ -422,20 +468,31 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
     /// Cuts the voices of `file`, the one before the newest.
     fn cut_file(&mut self, file: &File<'_, F>, frame: u64) {
         let transport = self.transport_at(frame);
-        let world = Surroundings {
-            channels: &self.former_channels,
-            now: self.time(frame),
-            transport,
-            sounding: &[],
-        };
+        let now = self.time(frame);
         for index in 0..self.voices.pool.slots.len() {
-            let sounds = self.voices.pool.slots[index]
-                .sounding
-                .is_some_and(|s| s.place == file.place);
-            if sounds {
-                let tuning = tuned(&self.tuner, &self.voices.pool.slots[index]);
-                self.voices.cut(index, file, &world, tuning);
+            let Some(sounding) = self.voices.pool.slots[index].sounding else {
+                continue;
+            };
+            if sounding.place != file.place {
+                continue;
             }
+            let channel = sounding.channel;
+            let own = expressed(
+                &self.tuner,
+                &self.former_channels,
+                &self.touched,
+                channel,
+                sounding.note,
+            );
+            let world = Surroundings {
+                channels: &self.former_channels,
+                note: own.as_ref().map(|state| (channel, state)),
+                now,
+                transport,
+                sounding: &[],
+            };
+            let tuning = tuned(&self.tuner, &self.voices.pool.slots[index]);
+            self.voices.cut(index, file, &world, tuning);
         }
     }
 
@@ -451,11 +508,15 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         let which = self.which(sounding.place);
         let transport = self.transport_at(frame);
         let now = self.time(frame);
+        let channels = match which {
+            Which::Current => &self.channels,
+            Which::Former => &self.former_channels,
+        };
+        let channel = sounding.channel;
+        let own = expressed(&self.tuner, channels, &self.touched, channel, sounding.note);
         let world = Surroundings {
-            channels: match which {
-                Which::Current => &self.channels,
-                Which::Former => &self.former_channels,
-            },
+            channels,
+            note: own.as_ref().map(|state| (channel, state)),
             now,
             transport,
             sounding: &[],
@@ -556,6 +617,10 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
                 Which::Current => &self.channels,
                 Which::Former => &self.former_channels,
             },
+            note: self
+                .struck
+                .as_ref()
+                .map(|(channel, state)| (*channel, state)),
             now,
             transport,
             sounding: &self.records,
@@ -622,11 +687,21 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
                 self.readings.unvoiced.add(Losses::refused(1));
                 continue;
             };
+            let channel = pending.strike.note.channel;
+            // A region a controller starts sounds its key, and no note struck there.
+            let controlled = (file.loaded.bank.region(pending.strike.region))
+                .is_some_and(|region| !region.trigger.on.is_empty());
+            let note = (!controlled)
+                .then(|| self.tuner.note(channel, pending.strike.note.key))
+                .flatten();
+            let channels = match which {
+                Which::Current => &self.channels,
+                Which::Former => &self.former_channels,
+            };
+            let own = expressed(&self.tuner, channels, &self.touched, channel, note);
             let world = Surroundings {
-                channels: match which {
-                    Which::Current => &self.channels,
-                    Which::Former => &self.former_channels,
-                },
+                channels,
+                note: own.as_ref().map(|state| (channel, state)),
                 now,
                 transport,
                 sounding: &[],
@@ -636,15 +711,6 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
                 world: &world,
                 sinc: &file.loaded.sinc,
             };
-            // A region a controller starts sounds its key, and no note struck there.
-            let controlled = (file.loaded.bank.region(pending.strike.region))
-                .is_some_and(|region| !region.trigger.on.is_empty());
-            let note = (!controlled)
-                .then(|| {
-                    let note = pending.strike.note;
-                    self.tuner.note(note.channel, note.key)
-                })
-                .flatten();
             self.voices
                 .pool
                 .start(slot, &pending, file.place, note, &file.loaded.bank, &inputs);
@@ -665,13 +731,19 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         });
     }
 
-    /// Every key down on `channel` comes up, in one message.
-    fn release_keys(&mut self, files: &mut Files<'_, F>, frame: u64, channel: MidiChannel) {
-        if core::mem::take(&mut self.down[channel.index()]) == 0 {
+    /// Every key down on `channels` comes up, in one message.
+    fn release_keys(&mut self, files: &mut Files<'_, F>, frame: u64, channels: Channels) {
+        let mut down = 0;
+        for channel in each(channels) {
+            if core::mem::take(&mut self.down[channel.index()]) != 0 {
+                down |= only(channel);
+            }
+        }
+        if down == 0 {
             return;
         }
         self.tell(files, frame, |selector, loaded, world, carry| {
-            selector.all_notes_off(&loaded.bank, [channel], NO_VELOCITY, world, carry);
+            selector.all_notes_off(&loaded.bank, each(down), NO_VELOCITY, world, carry);
         });
     }
 
@@ -686,10 +758,11 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         files: &mut Files<'_, F>,
         frame: u64,
         channel: MidiChannel,
-        number: SourceNumber,
+        reached: Channels,
+        numbers: &[SourceNumber],
     ) {
         self.tell(files, frame, |selector, loaded, world, carry| {
-            selector.controller(&loaded.bank, channel, [channel], &[number], world, carry);
+            selector.controller(&loaded.bank, channel, each(reached), numbers, world, carry);
         });
     }
 
@@ -698,16 +771,15 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         files: &mut Files<'_, F>,
         frame: u64,
         channel: MidiChannel,
+        reached: Channels,
         number: ControllerNumber,
         value: Normalized,
     ) {
-        self.write_controller(channel, number, value);
-        self.moved(
-            files,
-            frame,
-            channel,
-            SourceNumber::new(u16::from(number.get())),
-        );
+        for reached in each(reached) {
+            self.write_controller(reached, number, value);
+        }
+        let number = SourceNumber::new(u16::from(number.get()));
+        self.moved(files, frame, channel, reached, &[number]);
     }
 
     /// Writes a controller's value on `channel`, telling no selector.
@@ -723,26 +795,40 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         });
     }
 
-    fn reset_controllers(&mut self, files: &mut Files<'_, F>, frame: u64, channel: MidiChannel) {
+    fn reset_controllers(
+        &mut self,
+        files: &mut Files<'_, F>,
+        frame: u64,
+        channel: MidiChannel,
+        reached: Channels,
+        keep_pedals: bool,
+    ) {
         // One message: every value is written, then each selector is told of them all. The
         // controllers, the wheel and the pressure are at most these many.
         let mut moved = ArrayVec::<SourceNumber, { 128 + 2 }>::new();
         for number in (0..128).filter_map(ControllerNumber::new) {
+            if keep_pedals && (64..=69).contains(&number.get()) {
+                continue;
+            }
             if let Some(value) = reset_all_controllers::controller_value(number) {
-                self.write_controller(channel, number, seven(value));
+                for reached in each(reached) {
+                    self.write_controller(reached, number, seven(value));
+                }
                 moved.push(SourceNumber::new(u16::from(number.get())));
             }
         }
-        self.write(channel, |c| {
-            c.wheel = Bipolar::NEUTRAL;
-            c.pressure = U7::MIN;
-        });
+        for reached in each(reached) {
+            self.write(reached, |c| {
+                c.wheel = Bipolar::NEUTRAL;
+                c.pressure = U7::MIN;
+            });
+        }
         moved.extend([WHEEL, PRESSURE]);
-        self.tell(files, frame, |selector, loaded, world, carry| {
-            selector.controller(&loaded.bank, channel, [channel], &moved, world, carry);
-        });
-        for key in (0..128).filter_map(NoteNumber::new) {
-            self.poly_pressure(files, channel, key, U7::MIN);
+        self.moved(files, frame, channel, reached, &moved);
+        for reached in each(reached) {
+            for key in (0..128).filter_map(NoteNumber::new) {
+                self.poly_pressure(files, reached, key, U7::MIN);
+            }
         }
     }
 
@@ -760,8 +846,137 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         }
     }
 
-    fn apply(&mut self, files: &mut Files<'_, F>, frame: u64, channel: MidiChannel, said: Said) {
+    /// Reads a message of `channel`: the zones first, then the tuning and the file, on every
+    /// channel the message is read on.
+    fn message(
+        &mut self,
+        files: &mut Files<'_, F>,
+        frame: u64,
+        channel: MidiChannel,
+        said: Option<Said>,
+        zoned: Option<ChannelVoice>,
+        tuned: Option<ChannelVoice>,
+    ) {
+        let note = matches!(said, Some(Said::NoteOn(..) | Said::NoteOff(..)));
+        if let Some(message) = zoned.filter(|_| !note) {
+            let before = self.tuner.zones();
+            // A zone ignores it (M1-100 section 2.3.1).
+            if self.tuner.hear_zone(channel, message).is_none() {
+                return;
+            }
+            self.rezone(files, frame, before);
+        }
+        let reached = self.reached(channel, said);
+        if let Some(message) = tuned {
+            for reached in each(reached) {
+                self.tune(reached, message);
+            }
+        }
+        self.cut_stopped(files, frame);
+        if let Some(said) = said {
+            self.apply(files, frame, channel, reached, said);
+        }
+    }
+
+    /// The channels a message of `channel` is read on: itself, or from a Manager Channel its
+    /// whole zone (M1-100 section 2.3), but for what each note combines of its two channels
+    /// and what names one channel's next note.
+    fn reached(&self, channel: MidiChannel, said: Option<Said>) -> Channels {
+        let own = match said {
+            Some(
+                Said::NoteOn(..)
+                | Said::NoteOff(..)
+                | Said::PolyPressure(..)
+                | Said::Bend(_)
+                | Said::Pressure(_),
+            ) => true,
+            Some(Said::Control(number, _)) => {
+                number == TIMBRE
+                    || number == ControllerNumber::PORTAMENTO_CONTROL
+                    || number == ControllerNumber::LEGATO_FOOTSWITCH
+            }
+            Some(Said::Program(_)) | None => false,
+        };
+        if own || self.tuner.manager_of(channel) != Some(channel) {
+            return only(channel);
+        }
+        MidiChannel::all()
+            .filter(|&each| self.tuner.manager_of(each) == Some(channel))
+            .fold(0, |set, each| set | only(each))
+    }
+
+    /// Stops the voices of each channel that entered or left MPE control, or moved to another
+    /// zone, and resets its bend, pressure and third dimension (M1-100 section 2.2.3). A
+    /// Member Channel that joins takes what its Manager Channel was told of the rest.
+    fn rezone(&mut self, files: &mut Files<'_, F>, frame: u64, before: Option<Zones>) {
+        let was = |channel| manager_in(before.as_ref(), channel);
+        let changed = MidiChannel::all()
+            .filter(|&channel| was(channel) != self.tuner.manager_of(channel))
+            .fold(0, |set, channel| set | only(channel));
+        if changed == 0 {
+            return;
+        }
+        self.release_keys(files, frame, changed);
+        for channel in each(changed) {
+            self.cut_voices(files, frame, Some(channel));
+        }
+        let initial = Channel::initial(&files.current.loaded.bank);
+        for channel in each(changed) {
+            let manager = self.tuner.manager_of(channel);
+            if let Some(manager) = manager.filter(|&manager| manager != channel) {
+                let index = channel.index();
+                self.channels[index] = self.channels[manager.index()];
+                self.former_channels[index] = self.former_channels[manager.index()];
+                self.touched[index] = self.touched[manager.index()];
+                self.tuner.copy_channel(manager, channel);
+            }
+            self.touched[channel.index()] &= !(1 << TIMBRE.get());
+            self.write(channel, |c| {
+                c.wheel = Bipolar::NEUTRAL;
+                c.pressure = U7::MIN;
+                c.controllers[usize::from(TIMBRE.get())] =
+                    initial.controllers[usize::from(TIMBRE.get())];
+            });
+        }
+        // The pedals of the channels that joined are where their Manager's are.
+        let pedals = PEDALS.map(|number| SourceNumber::new(u16::from(number)));
+        for manager in MidiChannel::all() {
+            if self.tuner.manager_of(manager) != Some(manager) {
+                continue;
+            }
+            let joined = each(changed)
+                .filter(|&c| self.tuner.manager_of(c) == Some(manager))
+                .fold(0, |set, c| set | only(c));
+            if joined != 0 {
+                self.moved(files, frame, manager, joined, &pedals);
+            }
+        }
+    }
+
+    /// Cuts the voices of the notes the message stopped.
+    fn cut_stopped(&mut self, files: &Files<'_, F>, frame: u64) {
+        while let Some(id) = self.tuner.pop_stopped() {
+            for index in 0..self.voices.pool.slots.len() {
+                if self.voices.pool.slots[index]
+                    .sounding
+                    .is_some_and(|s| s.note == Some(id))
+                {
+                    self.cut(index, files, frame);
+                }
+            }
+        }
+    }
+
+    fn apply(
+        &mut self,
+        files: &mut Files<'_, F>,
+        frame: u64,
+        channel: MidiChannel,
+        reached: Channels,
+        said: Said,
+    ) {
         let index = channel.index();
+        let zone = self.tuner.manager_of(channel);
         match said {
             Said::NoteOn(key, velocity) => {
                 self.down[index] |= 1 << key.get();
@@ -771,6 +986,11 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
                     velocity,
                 };
                 self.strikes.clear();
+                // Selection reads the note's own pressure and third dimension too.
+                let struck = self.tuner.note(channel, key);
+                self.struck =
+                    expressed(&self.tuner, &self.channels, &self.touched, channel, struck)
+                        .map(|state| (channel, state));
                 self.select(
                     files,
                     Which::Current,
@@ -779,30 +999,44 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
                         selector.note_on(&loaded.bank, note, world, carry);
                     },
                 );
+                self.struck = None;
                 self.start(files, Which::Current, frame);
             }
             Said::NoteOff(key, velocity) => self.note_off(files, frame, channel, key, velocity),
             Said::PolyPressure(key, value) => self.poly_pressure(files, channel, key, value),
             Said::Control(number, _) if number.is_channel_mode() => match number.stop() {
-                Some(Stop::Cut) => self.cut_voices(files, frame, Some(channel)),
-                Some(Stop::Release) => self.release_keys(files, frame, channel),
+                Some(Stop::Cut) => {
+                    for reached in each(reached) {
+                        self.cut_voices(files, frame, Some(reached));
+                    }
+                }
+                Some(Stop::Release) => self.release_keys(files, frame, reached),
                 None if number == ControllerNumber::RESET_ALL_CONTROLLERS => {
-                    self.reset_controllers(files, frame, channel);
+                    // A Member Channel's leaves the pedals, which are its Manager's.
+                    let member = zone.is_some_and(|manager| manager != channel);
+                    self.reset_controllers(files, frame, channel, reached, member);
                 }
                 // Local Control says nothing to a receiver with no keyboard.
                 None => {}
             },
             Said::Control(number, value) => {
-                self.set_controller(files, frame, channel, number, value);
+                self.set_controller(files, frame, channel, reached, number, value);
             }
-            Said::Program(program) => self.write(channel, |c| c.program = program),
+            Said::Program(program) => {
+                for reached in each(reached) {
+                    self.write(reached, |c| c.program = program);
+                }
+            }
             Said::Pressure(pressure) => {
                 self.write(channel, |c| c.pressure = pressure);
-                self.moved(files, frame, channel, PRESSURE);
+                self.moved(files, frame, channel, reached, &[PRESSURE]);
             }
+            // In a zone a bend is each note's pitch, over the zone's sensitivity, and the
+            // file's wheel stays at its centre.
+            Said::Bend(_) if zone.is_some() => {}
             Said::Bend(wheel) => {
                 self.write(channel, |c| c.wheel = wheel);
-                self.moved(files, frame, channel, WHEEL);
+                self.moved(files, frame, channel, reached, &[WHEEL]);
             }
         }
     }
@@ -840,11 +1074,19 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
 
     /// The input was silent too long: every key comes up and every pedal with it.
     fn silent_input(&mut self, files: &mut Files<'_, F>, frame: u64) {
+        self.tuner.turn_voices_off();
         for channel in MidiChannel::all() {
-            self.release_keys(files, frame, channel);
+            self.release_keys(files, frame, only(channel));
             for number in PEDALS.into_iter().filter_map(ControllerNumber::new) {
                 if self.channels[channel.index()].controller(number) != Normalized::MIN {
-                    self.set_controller(files, frame, channel, number, Normalized::MIN);
+                    self.set_controller(
+                        files,
+                        frame,
+                        channel,
+                        only(channel),
+                        number,
+                        Normalized::MIN,
+                    );
                 }
             }
         }
@@ -888,17 +1130,18 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
                 }
             }
             Input::SystemReset => Heard::Reset,
-            // The tuning reads each message before it is carried out.
-            Input::Midi1(channel, message) => {
-                if let Some(message) = self.tuner.translate(channel, message) {
-                    self.tune(channel, message);
-                }
-                Heard::Said(channel, said1(message))
-            }
-            Input::Midi2(channel, message) => {
-                self.tune(channel, message);
-                said2(message).map_or(Heard::Nothing, |said| Heard::Said(channel, said))
-            }
+            Input::Midi1(channel, message) => Heard::Said {
+                channel,
+                said: Some(said1(message)),
+                zoned: self.tuner.zone_translate(channel, message),
+                tuned: self.tuner.translate(channel, message),
+            },
+            Input::Midi2(channel, message) => Heard::Said {
+                channel,
+                said: said2(message),
+                zoned: Some(message),
+                tuned: Some(message),
+            },
             Input::Other => Heard::Nothing,
         };
         if self.sensing.receive_other(now) {
@@ -908,7 +1151,12 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
             self.sensing = Monitor::new();
         }
         match heard {
-            Heard::Said(channel, said) => self.apply(files, frame, channel, said),
+            Heard::Said {
+                channel,
+                said,
+                zoned,
+                tuned,
+            } => self.message(files, frame, channel, said, zoned, tuned),
             Heard::Volume(to, value) => {
                 self.master.set_volume(to, value);
                 self.aim();
@@ -962,8 +1210,11 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
                 Which::Current => &self.channels,
                 Which::Former => &self.former_channels,
             };
+            let channel = sounding.channel;
+            let own = expressed(&self.tuner, channels, &self.touched, channel, sounding.note);
             let world = Surroundings {
                 channels,
+                note: own.as_ref().map(|state| (channel, state)),
                 now,
                 transport,
                 sounding: &[],

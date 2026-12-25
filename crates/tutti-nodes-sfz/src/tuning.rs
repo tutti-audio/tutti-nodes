@@ -1,19 +1,22 @@
-//! What the device adds to the pitch of each note: MIDI Tuning, Channel and Master Tuning, a
-//! Per-Note Pitch Bend and a MIDI 2.0 note's own pitch. The pitch wheel is not among them: a
-//! voice reads it by the file's range.
+//! What the device says of each note: the pitch it adds (MIDI Tuning, Channel and Master
+//! Tuning, a Per-Note Pitch Bend and a MIDI 2.0 note's own pitch), and in an MPE zone the
+//! note's bend, pressure and third dimension. Outside a zone the pitch wheel is not among
+//! them: a voice reads it by the file's range.
 //!
-//! The messages are read by `tutti-universal-sysex`'s receiver, which is the one the other
-//! instruments' allocator reads them with.
+//! The messages are read by `tutti-universal-sysex`'s receiver and by `tutti-mpe`'s, which
+//! are the ones the other instruments' allocator reads them with.
 
 use core::num::NonZeroUsize;
 
 use tutti_midi1::channel_voice::{self, NoteNumber};
 use tutti_midi1::control_change::ControllerNumber;
 use tutti_midi1::{MidiChannel, U7};
+use tutti_mpe::receiver::{Event as ZoneEvent, Scope};
+use tutti_mpe::{Layout as _, Zones};
 use tutti_sfz::Tuning;
 use tutti_ump::Group;
 use tutti_ump::controller_state::InitialValues;
-use tutti_ump::midi2::ChannelVoice;
+use tutti_ump::midi2::{Attribute, ChannelVoice, ControlValue};
 use tutti_ump::per_note::{NoteControl, NoteEvent};
 use tutti_ump::receiver as channel_voices;
 use tutti_units::{Cents, Semitones};
@@ -55,6 +58,18 @@ struct Noted {
     retune: Semitones,
     /// Its Per-Note Pitch Bend.
     bend: Semitones,
+    /// What its zone says of it, where it is a zone's note.
+    zone: Option<Zoned>,
+}
+
+/// What an MPE zone says of one of its notes, kept here so that a voice reads it at once.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Zoned {
+    /// Its two channels' Pitch Bends.
+    bend: Semitones,
+    pub(crate) pressure: ControlValue,
+    /// The third dimension.
+    pub(crate) timbre: ControlValue,
 }
 
 pub(crate) struct Tuner {
@@ -64,6 +79,12 @@ pub(crate) struct Tuner {
     moved: Room<u32>,
     /// The note last struck at each key of each channel, 0 for none.
     latest: Box<[[u32; 128]; 16]>,
+    /// The zones, and the notes in them.
+    zones: tutti_mpe::receiver::Receiver<u32, Zones>,
+    /// The zones the node was built with.
+    configured: Option<Zones>,
+    /// The notes the message being read stops at once.
+    stopped: Room<u32>,
 }
 
 /// The notes kept, each at the place its id ends in, so that one is found at once.
@@ -151,7 +172,12 @@ impl Notes {
 impl Tuner {
     /// What reads the messages of `group` for `device`, keeping `notes` notes. Allocates;
     /// nothing else does.
-    pub(crate) fn new(group: Group, device: DeviceId, notes: NonZeroUsize) -> Self {
+    pub(crate) fn new(
+        group: Group,
+        device: DeviceId,
+        notes: NonZeroUsize,
+        configured: Option<Zones>,
+    ) -> Self {
         // Room for every key of every channel down beside the notes of the voices.
         let keys = notes.saturating_add(KEYS);
         let channel_voice = channel_voices::Config::new(
@@ -159,12 +185,20 @@ impl Tuner {
             INITIAL_VALUES,
             PER_NOTE_BEND_RANGE,
         );
+        let notes_kept = Notes::new(notes.get());
+        // As many as are kept here, which ends one before the zones would have to.
+        let places = notes.saturating_add(KEPT);
+        let mut zones = tutti_mpe::receiver::Receiver::new(group, places);
+        zones.set_layout(configured);
         Self {
+            zones,
+            configured,
+            stopped: Room::new(places.get()),
             receiver: Receiver::new(
                 group,
                 Config::new(channel_voice, Capacity::DEFAULT).with_device(device),
             ),
-            notes: Notes::new(notes.get()),
+            notes: notes_kept,
             moved: Room::new(notes.get()),
             latest: Box::new([[0; 128]; 16]),
         }
@@ -178,6 +212,85 @@ impl Tuner {
         message: channel_voice::Message,
     ) -> Option<ChannelVoice> {
         self.receiver.translate(channel, message)
+    }
+
+    /// A MIDI 1.0 message as the MIDI 2.0 one the zones read: the MPE Configuration Message
+    /// and a Pitch Bend Sensitivity come whole.
+    pub(crate) fn zone_translate(
+        &mut self,
+        channel: MidiChannel,
+        message: channel_voice::Message,
+    ) -> Option<ChannelVoice> {
+        self.zones.translate(channel, message)
+    }
+
+    /// Has the zones read a message of `channel` that is no Note On or Note Off. Returns the
+    /// notes it reaches, `None` where a zone ignores it.
+    pub(crate) fn hear_zone(
+        &mut self,
+        channel: MidiChannel,
+        message: ChannelVoice,
+    ) -> Option<Scope> {
+        let received = self.zones.receive(channel, message);
+        let scope = received.scope;
+        collect_zone(&mut self.stopped, &mut self.moved, received.events);
+        if self.moved.is_full() {
+            for place in 0..self.notes.places.len() {
+                if let Some(noted) = self.notes.places[place] {
+                    self.read_zone(noted.id);
+                }
+            }
+        } else {
+            for at in 0..self.moved.len() {
+                self.read_zone(self.moved[at]);
+            }
+        }
+        self.moved.clear();
+        scope
+    }
+
+    /// Reads again what its zone says of the note `id`.
+    fn read_zone(&mut self, id: u32) {
+        let zones = &self.zones;
+        let zone = zones.pitch_bend(id).zip(zones.expression(id));
+        if let Some(noted) = self.notes.get_mut(id) {
+            noted.zone = zone.map(|(bend, expression)| Zoned {
+                bend,
+                pressure: expression.pressure,
+                timbre: expression.timbre,
+            });
+        }
+    }
+
+    pub(crate) fn zones(&self) -> Option<Zones> {
+        self.zones.layout().copied()
+    }
+
+    /// The Manager Channel of the zone `channel` is in.
+    pub(crate) fn manager_of(&self, channel: MidiChannel) -> Option<MidiChannel> {
+        manager_in(self.zones.layout(), channel)
+    }
+
+    /// The next of the notes to stop at once.
+    pub(crate) fn pop_stopped(&mut self) -> Option<u32> {
+        self.stopped.pop()
+    }
+
+    /// The pressure and third dimension of `note`, while it is a zone's.
+    pub(crate) fn expression(&self, note: u32) -> Option<Zoned> {
+        self.notes.get(note)?.zone
+    }
+
+    /// Releases every note of every zone.
+    pub(crate) fn turn_voices_off(&mut self) {
+        self.zones.turn_voices_off();
+    }
+
+    /// Gives `to` what `from` has been told of its tuning, as a channel that joins a zone.
+    pub(crate) fn copy_channel(&mut self, from: MidiChannel, to: MidiChannel) {
+        let events = self.receiver.copy_channel(from, to);
+        collect(&mut self.moved, events);
+        self.read_moved();
     }
 
     /// Reads a message of `channel`. A note is kept past its voices and its key, for the
@@ -207,6 +320,7 @@ impl Tuner {
             if let Some((place, ended)) = self.notes.room(down, sounding) {
                 if let Some(ended) = ended {
                     self.receiver.end(ended);
+                    self.zones.end(ended);
                 }
                 // `place` is under `1 << bits`.
                 id |= place as u32;
@@ -217,9 +331,18 @@ impl Tuner {
                     key,
                     retune: Semitones::new(0.0),
                     bend: Semitones::new(0.0),
+                    zone: None,
                 });
+                let started = self
+                    .zones
+                    .start(channel, key, Attribute::NoAttributeData, id);
+                collect_zone(&mut self.stopped, &mut self.moved, started.events);
+                self.read_zone(id);
             }
             self.latest[channel.index()][usize::from(key.get())] = latest;
+        }
+        if let ChannelVoice::NoteOff { note, .. } = message {
+            self.zones.note_off(channel, note);
         }
         let received = self.receiver.receive(channel, message, id, |_| None);
         collect(&mut self.moved, received.events);
@@ -278,6 +401,10 @@ impl Tuner {
             None => (self.receiver.key_tuning(channel, key), Semitones::new(0.0)),
         };
         let channels = self.receiver.channel_voice_receiver();
+        // A zone's note bends by its two channels: no Per-Note message reaches it.
+        let bend = noted
+            .and_then(|noted| noted.zone)
+            .map_or(bend, |zone| zone.bend);
         let device = channels.channel(channel).channel_tuning()
             + channels.master_tuning(channel)
             + channels.pitch_control(channel);
@@ -289,8 +416,33 @@ impl Tuner {
 
     pub(crate) fn reset(&mut self) {
         self.receiver.reset();
+        self.zones.system_reset();
+        self.zones.set_layout(self.configured);
+        self.stopped.clear();
         self.notes.places.fill(None);
         *self.latest = [[0; 128]; 16];
+    }
+}
+
+/// The Manager Channel of the zone of `zones` that `channel` is in.
+pub(crate) fn manager_in(zones: Option<&Zones>, channel: MidiChannel) -> Option<MidiChannel> {
+    zones?.manager_of(channel)
+}
+
+/// Lists the notes `events` say to stop at once, and those they say have changed. A full list
+/// of the changed reads every note.
+fn collect_zone(stopped: &mut Room<u32>, moved: &mut Room<u32>, events: &[ZoneEvent<u32>]) {
+    for &event in events {
+        let id = match event {
+            ZoneEvent::Stop(id) => {
+                // There is room: one a note kept.
+                let _ = stopped.push(id);
+                id
+            }
+            ZoneEvent::Note(NoteEvent::Control { id, .. }) => id,
+            _ => continue,
+        };
+        let _ = moved.push(id);
     }
 }
 

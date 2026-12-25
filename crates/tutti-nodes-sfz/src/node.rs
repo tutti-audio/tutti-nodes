@@ -9,6 +9,7 @@ use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_sample::SamplePoint;
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
+use tutti_mpe::Zones;
 use tutti_nodes_control::{Control, PlaceSource, Ports, ReaderInUse, Replacer, SyncedTransport};
 use tutti_param::Param;
 use tutti_rt_metrics::{Gauge, GaugeWriter, SharedCounter, gauge};
@@ -70,6 +71,9 @@ pub struct SfzConfig {
     /// The Device ID the node answers to: it reads the Universal System Exclusive messages sent
     /// to this ID or to all devices, of which General MIDI System On and Off reset it.
     pub device: DeviceId,
+    /// The MPE zones the instrument starts in, and returns to at a reset; none unless said
+    /// otherwise. An MPE Configuration Message changes them.
+    pub zones: Option<Zones>,
     /// What the random numbers of the file (`lorand`, `amp_random` and the like) follow from.
     pub seed: u64,
 }
@@ -81,6 +85,7 @@ impl Default for SfzConfig {
             outputs: Outputs(1),
             group: Group::MIN,
             device: DeviceId::DEFAULT,
+            zones: None,
             seed: 0,
         }
     }

@@ -30,6 +30,11 @@ impl<T> Room<T> {
         Ok(())
     }
 
+    /// Takes out the last item.
+    pub(crate) fn pop(&mut self) -> Option<T> {
+        self.items.pop()
+    }
+
     pub(crate) fn clear(&mut self) {
         self.items.clear();
     }

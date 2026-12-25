@@ -9,6 +9,8 @@ use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use tutti_events::Timed;
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Alignment, Arrival, EventInput, OutputFrame, RenderConfig};
+use tutti_mpe::zone::{Configuration, Kind, MemberCount};
+use tutti_mpe::{Zone, Zones};
 use tutti_nodes_contract::midi::{first_address, midi2_ump, note_number, timed};
 use tutti_nodes_sfz::{LoadSfz, Outputs, SfzConfig, SfzNode};
 use tutti_sfz::SampleSource;
@@ -52,6 +54,14 @@ impl Played {
     }
 
     fn with_outputs(text: &str, voices: usize, outputs: usize) -> Self {
+        let config = SfzConfig {
+            outputs: Outputs::new(outputs).expect("a count of outputs"),
+            ..SfzConfig::default()
+        };
+        Self::with_config(text, voices, config)
+    }
+
+    fn with_config(text: &str, voices: usize, config: SfzConfig) -> Self {
         let sfz = tutti_sfz_file::parse(text.as_bytes(), &mut NoIncludes, &Limits::default())
             .expect("a text that parses");
         let loaded = LoadSfz::<f32, _>::new(sfz, NoFiles)
@@ -59,8 +69,7 @@ impl Played {
             .expect("an instrument");
         let config = SfzConfig {
             voices: NonZeroUsize::new(voices).expect("some voices"),
-            outputs: Outputs::new(outputs).expect("a count of outputs"),
-            ..SfzConfig::default()
+            ..config
         };
         let (mut node, _) = SfzNode::new(loaded, config);
         let rig = NodeRig::prepare(&mut node, RenderConfig::default()).expect("prepares");
@@ -288,11 +297,65 @@ fn per_note_bends(c: &mut Criterion) {
     group.finish();
 }
 
+/// A block of `voices` voices on the 15 Member Channels of a zone, with nothing, and with a
+/// Pitch Bend on each Member Channel and on the Manager Channel.
+fn zone_bends(c: &mut Criterion) {
+    let text = "<region> sample=*sine lokey=0 hikey=127\n";
+    let members = MemberCount::new(15).expect("a count");
+    let zone = Zone::from(Configuration::new(Kind::Lower, members));
+    let mut group = c.benchmark_group("block");
+    let on_channel = |index: usize, message| {
+        let address = Address {
+            channel: MidiChannel::new(u8::try_from(index).expect("a channel")).expect("a channel"),
+            ..first_address()
+        };
+        midi2_ump(address, message)
+    };
+    for voices in [64, 256] {
+        let sounding = || {
+            let config = SfzConfig {
+                zones: Some(Zones::from_zone(zone)),
+                ..SfzConfig::default()
+            };
+            let mut played = Played::with_config(text, voices, config);
+            for index in 0..voices {
+                let message = ChannelVoice::NoteOn {
+                    note: note_number(u8::try_from(index / 15 + 40).expect("a key")),
+                    velocity: Velocity::CENTER,
+                    attribute: Attribute::NoAttributeData,
+                };
+                played.block(&[on_channel(1 + index % 15, message)]);
+            }
+            played
+        };
+        let bends = [0x8100_0000, 0x7F00_0000].map(|value| {
+            let message = ChannelVoice::PitchBend(BendValue::new(value));
+            (0..16)
+                .map(|channel| (channel * BLOCK / 16, on_channel(channel, message)))
+                .collect::<Vec<_>>()
+        });
+        let mut quiet = sounding();
+        group.bench_function(format!("{voices} voices in a zone, quiet"), |b| {
+            b.iter(|| quiet.block(&[]));
+        });
+        let mut bent = sounding();
+        let mut turn = 0;
+        group.bench_function(format!("{voices} voices in a zone, 16 bends"), |b| {
+            b.iter(|| {
+                bent.block_at(bends[turn].iter().copied());
+                turn ^= 1;
+            });
+        });
+    }
+    group.finish();
+}
+
 criterion_group!(
     benches,
     note_on_of_100_regions,
     all_notes_off_with_64_keys,
     outputs,
-    per_note_bends
+    per_note_bends,
+    zone_bends
 );
 criterion_main!(benches);

@@ -44,6 +44,29 @@ its key's tuning. A key struck again under the pedal gives the delayed releases 
 notes the newer note's pitch. The pitch wheel bends by the region's `bend_up` and
 `bend_down`.
 
+## MPE
+
+With [`SfzConfig::zones`], or after an MPE Configuration Message, the node reads the zones of
+MPE 1.1 (M1-100) with `tutti-mpe`'s receiver. In a zone:
+
+- A note's pitch is bent by its Member Channel's Pitch Bend and its Manager Channel's, each over
+  the zone's sensitivity, on top of what tuning gives any note of its key. The region's
+  `bend_up` and `bend_down` are of channels in no zone.
+- Its Channel Pressure (`cc129`) is the larger of the two channels', and its `cc74` is its
+  channel's offset by the manager's from the centre; a region is chosen, and a voice sounds, by
+  these. Until a message sets `cc74`, the file's value stands. After its Note Off a note keeps
+  its Member Channel's part.
+- Every other message of the Manager Channel is read on each channel of the zone, pedals,
+  controllers, Program Change and Channel Tuning among them. What M1-100 has a receiver ignore
+  on a Member Channel is ignored there. A Member Channel's Reset All Controllers leaves the
+  pedals.
+- In Mono mode a Member Channel's new note stops the older one.
+- A channel that enters or leaves a zone has its keys up and its voices cut, and its wheel,
+  pressure and `cc74` reset. One that joins as a member takes what its Manager Channel was
+  told.
+
+SFZ says nothing of MPE.
+
 ## A new file
 
 `SfzHandle::load` hands a playing node another instrument. New notes sound it from the start of

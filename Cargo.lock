@@ -2839,6 +2839,7 @@ dependencies = [
  "tutti-graph",
  "tutti-graph-node",
  "tutti-midi1",
+ "tutti-mpe",
  "tutti-music",
  "tutti-nodes-contract",
  "tutti-nodes-control",
