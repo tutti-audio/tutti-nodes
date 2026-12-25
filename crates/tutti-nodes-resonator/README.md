@@ -7,8 +7,8 @@ Resonator and string nodes for the tutti graph: a signal drives each, and it rin
 | `ModalResonator<F>` | A bank of damped modes the input strikes: bars, plates, drums. | excitation, frequency and decay control inputs, output |
 | `FormantFilter<F>` | Five parallel band-passes at a voice's vowel formants, morphing between two vowels. | source, mix control input, output |
 | `PickComb<F>` | The comb of a pluck's position, in front of a string. | excitation, frequency and position control inputs, output |
-| `PluckedString<F>` | A Karplus-Strong string. | excitation, frequency, decay and stretch control inputs, output |
-| `WaveguideString<F>` | Two travelling waves between nut and bridge, excited and read at chosen positions. | excitation, frequency, decay, excitation and pickup position control inputs, output |
+| `PluckedString<F>` | A Karplus-Strong string. | excitation, frequency, decay (and, asked for, high decay time) control inputs, output |
+| `WaveguideString<F>` | Two travelling waves between nut and bridge, excited and read at chosen positions. | excitation, frequency, decay, excitation and pickup position (and, asked for, high decay time) control inputs, output |
 | `BowedString<F>` | A waveguide string under a bow, built for the pitch range its constructor takes and oversampled as far as that asks; it declares that latency. | bow velocity, frequency, decay, bow position, pickup, force and capture control inputs, output |
 | `PianoNote<F>` | One note of a piano: one to three stiff strings on a bridge, struck by a felt hammer, built for a pitch range and oversampled as far as that asks; it declares that latency. A frame above 0 after one that is not is a strike, at that speed in m/s; the output is the bridge force in newtons. | strike, pitch, three detune, impedance, decay, high decay, position, bridge, mass, stiffness, exponent, hysteresis and relaxation control inputs, output |
 | `Clarinet<F>` | A reed and a cylindrical bore. | mouth pressure, frequency, closure and reflection control inputs, output |
@@ -32,7 +32,7 @@ let (mut string, controls) = PluckedString::<f32>::new(Hz::new(220.0), Seconds::
 controls.frequency.store(Hz::new(330.0));
 
 let (declaration, _processor) = prepare_alone(&mut string, &RenderConfig::default())?;
-assert_eq!(declaration.audio_inputs().len(), 4);
+assert_eq!(declaration.audio_inputs().len(), 3);
 # Ok::<(), tutti_graph_node::PrepareError>(())
 ```
 

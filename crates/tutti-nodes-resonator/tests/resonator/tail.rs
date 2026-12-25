@@ -136,13 +136,12 @@ fn a_plucked_string_reports_idle_from_what_it_stores() {
     string.retarget(&dsp::KarplusStrongControls {
         frequency: Hz::new(220.0),
         decay: Some(Seconds::new(2.0)),
-        loss: dsp::StringLoss::Average(dsp::DecayStretch::AVERAGE),
         ..dsp::KarplusStrongControls::DEFAULT
     });
     assert_idle_from_storage(
         "pluck",
         Instance::new(node),
-        3,
+        2,
         burst(256, Source::Noise(0.5)),
         Reference::new(string, |s, x| s.tick(x), |s| s.tail(Idle::FLOOR)),
         1.5,
@@ -156,7 +155,6 @@ fn a_waveguide_string_reports_idle_from_what_it_stores() {
     string.retarget(&dsp::WaveguideControls {
         frequency: Hz::new(220.0),
         decay: Some(Seconds::new(2.0)),
-        loss: dsp::StringLoss::Average(dsp::DecayStretch::AVERAGE),
         ..dsp::WaveguideControls::DEFAULT
     });
     assert_idle_from_storage(

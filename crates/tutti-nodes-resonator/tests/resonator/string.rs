@@ -12,8 +12,8 @@ use tutti_nodes_contract::{
     render_honouring_idle,
 };
 use tutti_nodes_resonator::{
-    BowedString, Clarinet, HighestPitch, LowestPitch, OversamplingFactor, PickComb, PluckedString,
-    WaveguideString,
+    BowedString, Clarinet, DecayStretch, GuitarStrings, HighestPitch, LowestPitch,
+    OversamplingFactor, PickComb, PluckedString, StringLoss, WaveguideString,
 };
 use tutti_param::Param;
 use tutti_units::{Amplitude, Bipolar, Hz, Normalized, SampleRate, Samples, Seconds};
@@ -41,9 +41,10 @@ fn a_pick_comb_takes_away_the_pulse_a_positions_share_of_the_period_later() {
 #[test]
 fn a_string_with_no_loss_filter_returns_the_pulse_each_period_at_its_decay_gain() {
     // A period of exactly 100 frames; 60 dB in 0.25 s is 0.5 dB a period.
-    let (node, controls) = PluckedString::<f64>::new(Hz::new(480.0), Seconds::new(0.25));
-    controls.stretch.store(unit(0.0));
-    let out = ring(Instance::new(node), 3, &impulse(1_024, 100));
+    let (node, _) = PluckedString::<f64>::new(Hz::new(480.0), Seconds::new(0.25));
+    let average = StringLoss::Average(DecayStretch::new(0.0).unwrap());
+    let node = node.with_loss(average);
+    let out = ring(Instance::new(node), 2, &impulse(1_024, 100));
     let gain = 10f64.powf(-3.0 * 100.0 / (0.25 * RATE));
     assert_frames(&out, 1e-12, "the echoes", |n| match n.checked_sub(100) {
         Some(k) if k % 100 == 0 => gain.powi((k / 100) as i32),
@@ -62,14 +63,14 @@ fn burst(frames: usize) -> Vec<Step> {
 fn a_plucked_string_sounds_the_pitch_of_its_loop() {
     for hz in [110.0, 440.0, 1_000.0] {
         let (node, _) = PluckedString::<f64>::new(Hz::new(hz), Seconds::new(2.0));
-        let out = ring(Instance::new(node), 3, &burst(24_000));
+        let out = ring(Instance::new(node), 2, &burst(24_000));
         assert_pitch(&out[4_800..], hz, 0.002, "the cell");
     }
     let (node, controls) = PluckedString::<f64>::new(Hz::new(440.0), Seconds::new(2.0));
     controls.frequency.store(Hz::new(330.0));
     // Half an octave up is no harmonic of the pitch below it.
     let script = driven(burst(24_000), 0, Source::Constant(0.5));
-    let out = ring(Instance::new(node), 3, &script);
+    let out = ring(Instance::new(node), 2, &script);
     let half = 330.0 * std::f64::consts::SQRT_2;
     assert_pitch(
         &out[4_800..],
@@ -83,7 +84,7 @@ fn a_plucked_string_sounds_the_pitch_of_its_loop() {
 fn a_string_of_no_decay_time_passes_the_pulse_and_does_not_ring() {
     let (node, controls) = PluckedString::<f64>::new(Hz::new(480.0), Seconds::new(1.0));
     controls.decay.store(Seconds::ZERO);
-    let out = ring(Instance::new(node), 3, &impulse(1_024, 100));
+    let out = ring(Instance::new(node), 2, &impulse(1_024, 100));
     assert_frames(&out, 0.0, "the pulse alone", |n| f64::from(n == 100));
 }
 
@@ -132,6 +133,75 @@ fn each_control_input_of_a_waveguide_string_adds_to_its_cell() {
     assert_input_adds(4, 1, 0.5, || make(1.0, 0.25, 0.5), base);
     assert_input_adds(4, 2, 0.125, || make(0.5, 0.375, 0.5), base);
     assert_input_adds(4, 3, 0.25, || make(0.5, 0.25, 0.75), base);
+    let muted = |high: f64| {
+        let (node, _) = WaveguideString::<f64>::new(Hz::new(240.0), Seconds::new(1.0));
+        Instance::new(node.with_high_decay(Seconds::new(high)).0)
+    };
+    assert_input_adds(5, 4, 0.25, || muted(0.5), || muted(0.25));
+}
+
+#[test]
+fn a_string_given_the_upper_time_of_a_guitar_string_is_that_string() {
+    let (note, decay) = (Hz::new(196.0), Seconds::new(3.0));
+    let rate = SampleRate::new(RATE).unwrap();
+    let own = GuitarStrings::Bronze.upper_point(note, decay, rate).time;
+    let bronze = StringLoss::Guitar(GuitarStrings::Bronze);
+    let script = || burst(4_800);
+    let assert_near = |got: &[f64], want: &[f64], what: &str| {
+        assert_frames(got, 1e-9, what, |n| want[n]);
+    };
+
+    let pluck = || PluckedString::<f64>::new(note, decay).0;
+    let want = ring(Instance::new(pluck().with_loss(bronze)), 2, &script());
+    let nylon = ring(Instance::new(pluck()), 2, &script());
+    assert!(want != nylon, "the loss asked for is not heard");
+    let (node, _) = pluck().with_high_decay(own);
+    assert_near(&ring(Instance::new(node), 3, &script()), &want, "plucked");
+
+    let waveguide = || WaveguideString::<f64>::new(note, decay).0;
+    let want = ring(Instance::new(waveguide().with_loss(bronze)), 4, &script());
+    let (node, _) = waveguide().with_high_decay(own);
+    assert_near(&ring(Instance::new(node), 5, &script()), &want, "waveguide");
+}
+
+#[test]
+fn a_high_decay_cell_is_heard_whichever_way_round_the_loss_was_asked_for() {
+    let (note, decay) = (Hz::new(196.0), Seconds::new(3.0));
+    let average = StringLoss::Average(DecayStretch::AVERAGE);
+    let time = Seconds::new(0.1);
+    let script = || burst(4_800);
+
+    let pluck = || PluckedString::<f64>::new(note, decay).0;
+    let out = |node, controls| ring(Instance::new(node), controls, &script());
+    let high = |node| out(node, 3);
+    let alone = high(pluck().with_high_decay(time).0);
+    assert_same_bits(
+        &high(pluck().with_loss(average).with_high_decay(time).0),
+        &alone,
+        "before",
+    );
+    assert_same_bits(
+        &high(pluck().with_high_decay(time).0.with_loss(average)),
+        &alone,
+        "after",
+    );
+    assert!(alone != out(pluck(), 2), "the high decay is not heard");
+
+    let waveguide = || WaveguideString::<f64>::new(note, decay).0;
+    let out = |node, controls| ring(Instance::new(node), controls, &script());
+    let high = |node| out(node, 5);
+    let alone = high(waveguide().with_high_decay(time).0);
+    assert_same_bits(
+        &high(waveguide().with_loss(average).with_high_decay(time).0),
+        &alone,
+        "before",
+    );
+    assert_same_bits(
+        &high(waveguide().with_high_decay(time).0.with_loss(average)),
+        &alone,
+        "after",
+    );
+    assert!(alone != out(waveguide(), 4), "the high decay is not heard");
 }
 
 #[test]
@@ -355,13 +425,12 @@ fn a_string_under_a_still_bow_is_skipped_by_its_tail() {
 
 #[test]
 fn each_control_input_of_a_plucked_and_a_bowed_string_adds_to_its_cell() {
-    let pluck = |decay: f64, stretch: f64| {
-        let (node, controls) = PluckedString::<f64>::new(Hz::new(480.0), Seconds::new(decay));
-        controls.stretch.store(unit(stretch));
-        Instance::new(node)
+    let pluck = |decay: f64, high: f64| {
+        let (node, _) = PluckedString::<f64>::new(Hz::new(480.0), Seconds::new(decay));
+        Instance::new(node.with_high_decay(Seconds::new(high)).0)
     };
-    assert_input_adds(3, 1, 0.5, || pluck(1.0, 0.5), || pluck(0.5, 0.5));
-    assert_input_adds(3, 2, 0.25, || pluck(0.5, 0.75), || pluck(0.5, 0.5));
+    assert_input_adds(3, 1, 0.5, || pluck(1.0, 0.25), || pluck(0.5, 0.25));
+    assert_input_adds(3, 2, 0.25, || pluck(1.0, 0.5), || pluck(1.0, 0.25));
 
     // Decay, bow, pickup, force and capture, the control inputs 1 to 5.
     let bowed = |values: [f64; 5]| {
@@ -418,7 +487,6 @@ fn a_pitch_written_to_a_ringing_string_glides_to_it_over_the_grid() {
     let mut controls = dsp::KarplusStrongControls {
         frequency: Hz::new(220.0),
         decay: Some(Seconds::new(1.0)),
-        loss: dsp::StringLoss::Average(dsp::DecayStretch::AVERAGE),
         ..dsp::KarplusStrongControls::DEFAULT
     };
     string.retarget(&controls);
@@ -430,14 +498,13 @@ fn a_pitch_written_to_a_ringing_string_glides_to_it_over_the_grid() {
         string.tick(x)
     }));
     let (node, cells) = PluckedString::<f64>::new(Hz::new(220.0), Seconds::new(1.0));
-    let out = ring(written(Instance::new(node), cells.frequency), 3, &script);
+    let out = ring(written(Instance::new(node), cells.frequency), 2, &script);
     assert_same_bits(&out, &want, "the plucked string");
 
     let mut string = dsp::WaveguideString::<f64>::new(LowestPitch::DEFAULT, rate);
     let mut controls = dsp::WaveguideControls {
         frequency: Hz::new(220.0),
         decay: Some(Seconds::new(1.0)),
-        loss: dsp::StringLoss::Average(dsp::DecayStretch::AVERAGE),
         ..dsp::WaveguideControls::DEFAULT
     };
     string.retarget(&controls);
@@ -465,7 +532,7 @@ fn a_string_damped_while_it_rings_goes_idle_after_the_ring_of_the_new_decay() {
     script.extend(vec![Step::new(64, Source::Silence, Source::Silence); 400]);
     let shape = Shape {
         signals: 1,
-        controls: 3,
+        controls: 2,
     };
     let rendered = render_honouring_idle(instance, shape, RenderConfig::default(), &script);
     let called = script.len() - 8 - rendered.skipped;

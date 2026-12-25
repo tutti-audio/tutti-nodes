@@ -78,6 +78,14 @@ fn pick<F: Float>() -> (PickComb<F>, PickCombControls) {
     PickComb::new(unit(0.2), Hz::new(220.0))
 }
 
+fn muted_pluck<F: Float>() -> PluckedString<F> {
+    pluck().0.with_high_decay(Seconds::new(0.01)).0
+}
+
+fn muted_waveguide<F: Float>() -> WaveguideString<F> {
+    waveguide().0.with_high_decay(Seconds::new(0.01)).0
+}
+
 fn pluck<F: Float>() -> (PluckedString<F>, PluckedStringControls) {
     PluckedString::new(Hz::new(220.0), Seconds::new(0.02))
 }
@@ -140,11 +148,53 @@ fn the_pick_comb_passes_the_checks() {
 #[test]
 fn the_plucked_string_passes_the_checks() {
     passes(
-        shape(3),
+        shape(2),
         || Instance::new(pluck::<f32>().0),
         || Instance::new(pluck::<f64>().0),
     );
-    rests(shape(3), || Instance::new(pluck::<f64>().0));
+    rests(shape(2), || Instance::new(pluck::<f64>().0));
+}
+
+#[test]
+fn the_strings_with_a_high_decay_cell_pass_the_checks() {
+    passes(
+        shape(3),
+        || Instance::new(muted_pluck::<f32>()),
+        || Instance::new(muted_pluck::<f64>()),
+    );
+    rests(shape(3), || Instance::new(muted_pluck::<f64>()));
+    passes(
+        shape(5),
+        || Instance::new(muted_waveguide::<f32>()),
+        || Instance::new(muted_waveguide::<f64>()),
+    );
+    rests(shape(5), || Instance::new(muted_waveguide::<f64>()));
+}
+
+#[test]
+fn a_high_decay_cell_wakes_its_string() {
+    wakes(shape(3), 0, || {
+        let (node, controls) = pluck::<f64>();
+        let (node, high) = node.with_high_decay(Seconds::new(0.01));
+        let writes = vec![
+            frequency_write("frequency", controls.frequency, 300.0),
+            seconds("decay", controls.decay, 0.01),
+            seconds("high decay", high, 0.001),
+        ];
+        (Instance::new(node), writes)
+    });
+    wakes(shape(5), 0, || {
+        let (node, controls) = waveguide::<f64>();
+        let (node, high) = node.with_high_decay(Seconds::new(0.01));
+        let writes = vec![
+            frequency_write("frequency", controls.frequency, 300.0),
+            seconds("decay", controls.decay, 0.01),
+            level("excitation", controls.excitation, 0.4),
+            level("pickup", controls.pickup, 0.3),
+            seconds("high decay", high, 0.001),
+        ];
+        (Instance::new(node), writes)
+    });
 }
 
 #[test]
@@ -479,17 +529,12 @@ fn every_cell_of_the_pick_comb_and_the_strings_wakes_them() {
         ];
         (Instance::new(node), writes)
     });
-    wakes(shape(3), 0, || {
+    wakes(shape(2), 0, || {
         let (node, controls) = pluck::<f64>();
-        let PluckedStringControls {
-            frequency,
-            decay,
-            stretch,
-        } = controls;
+        let PluckedStringControls { frequency, decay } = controls;
         let writes = vec![
             frequency_write("frequency", frequency, 300.0),
             seconds("decay", decay, 0.01),
-            level("stretch", stretch, 0.2),
         ];
         (Instance::new(node), writes)
     });
@@ -560,7 +605,7 @@ fn a_node_of_this_crate_first_called_late_takes_its_cells_at_once() {
         let (node, controls) = formant::<f64>();
         (Instance::new(node), move || controls.vowel.store(Vowel::U))
     });
-    takes_at_once(shape(3), || {
+    takes_at_once(shape(2), || {
         let (node, controls) = pluck::<f64>();
         (Instance::new(node), move || {
             controls.frequency.store(Hz::new(523.0));
@@ -594,7 +639,7 @@ fn a_node_of_this_crate_first_called_late_takes_its_cells_at_once() {
 
 #[test]
 fn a_driven_control_input_keeps_a_silent_resonator_awake() {
-    let shape = shape(3);
+    let shape = shape(2);
     let script = vec![Step::new(64, Source::Silence, Source::Constant(0.1)); 8];
     let report = render_honouring_idle(
         Instance::new(pluck::<f64>().0),
@@ -643,7 +688,7 @@ fn a_pitch_written_to_a_resting_string_has_arrived_when_it_is_next_struck() {
             1e-6,
         );
     };
-    heard(script, 3, &|| {
+    heard(script, 2, &|| {
         let (node, controls) = pluck::<f64>();
         (Instance::new(node), controls.frequency)
     });

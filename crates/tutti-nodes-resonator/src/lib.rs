@@ -19,6 +19,7 @@ mod piano;
 mod pick;
 mod pluck;
 mod runner;
+mod string_loss;
 mod waveguide;
 
 pub use bowed::{BowedString, BowedStringControls};
@@ -35,11 +36,11 @@ pub use runner::{GRID, MAX_DECAY};
 pub use tutti_dsp_fir::OversamplingFactor;
 pub use tutti_dsp_synthesis::{MAX_MODES, Mode, ModeCount, Modes};
 pub use tutti_dsp_waveguide::{
-    ApexRatio, DynamicsBandwidth, HighestPitch, Inharmonicity, JetRatio, LipDamping, LowestPitch,
-    PressureRecovery, RadiationLoss, ReedAperture, ReflectionPole,
+    ApexRatio, DecayStretch, DynamicsBandwidth, HighestPitch, Inharmonicity, JetRatio, LipDamping,
+    LowestPitch, PressureRecovery, RadiationLoss, ReedAperture, ReflectionPole,
 };
 pub use tutti_dsp_waveguide::{
-    BridgeAdmittance, DecayPoint, FeltExponent, FeltHysteresis, FeltStiffness, HammerMass,
-    StrikePosition, StringCount, StringDecay, StringImpedance,
+    BridgeAdmittance, DecayPoint, FeltExponent, FeltHysteresis, FeltStiffness, GuitarStrings,
+    HammerMass, StrikePosition, StringCount, StringDecay, StringImpedance, StringLoss,
 };
 pub use waveguide::{WaveguideString, WaveguideStringControls};
