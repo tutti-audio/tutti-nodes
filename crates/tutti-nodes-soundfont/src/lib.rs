@@ -8,6 +8,7 @@ compile_error!(
      controls cross threads. The pure form is tutti-soundfont's voice."
 );
 
+mod banks;
 mod load;
 mod patch;
 mod sound;
@@ -19,6 +20,7 @@ use tutti_nodes_instrument::{Instrument, InstrumentControls};
 use tutti_soundfont::Bank;
 use tutti_voice_allocation::VoiceConfig;
 
+pub use banks::{BankReader, BankTable, Banks, BanksInUse};
 pub use load::{LoadBank, LoadError};
 pub use patch::{SoundFontPatch, preset};
 pub use voice::SoundFontVoice;
@@ -26,9 +28,10 @@ pub use voice::SoundFontVoice;
 /// An [`Instrument`] that plays a SoundFont bank.
 pub type SoundFontInstrument = Instrument<SoundFontVoice, SoundFontPatch>;
 
-/// An instrument of `rules` that plays `bank`, and the cells that move it.
+/// An instrument of `rules` that plays `bank`, the cells that move it, and what gives it another
+/// bank while it plays.
 ///
-/// It is [`Instrument::new`] with a [`SoundFontPatch`] and a [`SoundFontVoice`] of the bank, and
+/// It is [`Instrument::new`] with a [`SoundFontPatch`] of the bank and a [`SoundFontVoice`], and
 /// `rules` with [`VoiceConfig::exclusive_groups`] on, which a region's exclusive class needs
 /// (SoundFont 2.04 section 8.1.2, generator 57). The percussion presets sound on a Rhythm
 /// Channel, which is what `rules.rhythm_channels`, a Bank Select of 78H on a switchable channel
@@ -37,10 +40,12 @@ pub type SoundFontInstrument = Instrument<SoundFontVoice, SoundFontPatch>;
 pub fn soundfont_instrument(
     rules: VoiceConfig,
     bank: Arc<Bank>,
-) -> (SoundFontInstrument, InstrumentControls) {
-    Instrument::new(
+) -> (SoundFontInstrument, InstrumentControls, Banks) {
+    let (patch, banks) = SoundFontPatch::new(bank);
+    let (node, controls) = Instrument::new(
         rules.with_exclusive_groups(true),
-        SoundFontPatch::new(Arc::clone(&bank)),
-        SoundFontVoice::new(bank),
-    )
+        patch,
+        SoundFontVoice::new(),
+    );
+    (node, controls, banks)
 }

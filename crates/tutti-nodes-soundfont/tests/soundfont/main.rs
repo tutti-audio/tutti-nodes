@@ -1,6 +1,7 @@
 //! The SoundFont instrument: the preset a program selects, what a bank built in code sounds, and
 //! the checks of `tutti-nodes-contract`.
 
+mod banks;
 mod contract;
 mod destinations;
 mod mapping;

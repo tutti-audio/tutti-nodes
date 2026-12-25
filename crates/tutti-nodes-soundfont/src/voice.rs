@@ -1,7 +1,5 @@
 //! [`SoundFontVoice`], a region of a bank as an instrument's voice.
 
-use std::sync::Arc;
-
 use tutti_buffers::Float;
 use tutti_general_midi::key_based_instrument_control::{Controls, volume_ratio};
 use tutti_general_midi::pan::stereo_position_from_steps;
@@ -19,6 +17,7 @@ use tutti_voice_allocation::{
     self as allocation, ControllerState, NoteControl, NoteStart, NoteVoice,
 };
 
+use crate::banks::BankTable;
 use crate::sound::{Named, Offsets};
 
 /// The most the LFO amplitude depth takes a note down either side of the middle of its swing, in
@@ -199,9 +198,15 @@ impl Note {
 ///
 /// A releasing note moved to another key without a new attack (a legato's or a Portamento
 /// Control's) leaves its release from the level it is at ([`Voice::resume`]).
+///
+/// # Banks
+///
+/// A voice sounds the bank [`Banks`](crate::Banks) had published when its note started, until
+/// the note ends: a legato's or a Portamento Control's new key is a region of that bank too.
 #[derive(Clone, Debug)]
 pub struct SoundFontVoice {
-    bank: Arc<Bank>,
+    /// The place in the [`BankTable`] of the bank of the note.
+    place: usize,
     voice: Voice,
     rate: SampleRate,
     note: Note,
@@ -214,12 +219,13 @@ pub struct SoundFontVoice {
 }
 
 impl SoundFontVoice {
-    /// A voice of `bank` at rest, at 48 kHz until [`InstrumentVoice::prepare`] sets the rate.
+    /// A voice at rest, at 48 kHz until [`InstrumentVoice::prepare`] sets the rate. It sounds
+    /// the banks of the [`BankTable`] each call gives it.
     #[must_use]
-    pub fn new(bank: Arc<Bank>) -> Self {
+    pub fn new() -> Self {
         let rate = SampleRate::HZ_48000;
         Self {
-            bank,
+            place: 0,
             voice: Voice::new(VoiceSettings { rate }),
             rate,
             note: Note {
@@ -237,6 +243,11 @@ impl SoundFontVoice {
         }
     }
 
+    /// The place of the bank the voice's note sounds.
+    pub(crate) fn place(&self) -> usize {
+        self.place
+    }
+
     /// Puts the voice at rest, with nothing of the note before.
     fn silence(&mut self) {
         self.voice = Voice::new(VoiceSettings { rate: self.rate });
@@ -244,7 +255,7 @@ impl SoundFontVoice {
     }
 
     /// Starts the waiting note on the channel `channel` has.
-    fn start_waiting(&mut self, channel: &VoiceChannel<'_>) {
+    fn start_waiting(&mut self, channel: &VoiceChannel<'_>, bank: &Bank) {
         let (Some(glide), Some(region)) = (self.waiting.take(), self.region) else {
             return;
         };
@@ -255,10 +266,9 @@ impl SoundFontVoice {
             offset: self.note.offset(),
             glide,
         };
-        self.named = Named::by(self.bank.region(region), self.sources());
-        let offsets = self.offsets(channel);
-        self.voice
-            .start(&self.bank, strike, &unrouted(channel, offsets));
+        self.named = Named::by(bank.region(region), self.sources());
+        let offsets = self.offsets(channel, bank);
+        self.voice.start(bank, strike, &unrouted(channel, offsets));
         self.voice.set_pressure(self.note.pressure);
         if self.note.damped {
             self.voice.damp();
@@ -279,14 +289,14 @@ impl SoundFontVoice {
     }
 
     /// What the Sound Controllers of `channel` add to the region's generators.
-    fn offsets(&self, channel: &VoiceChannel<'_>) -> Offsets {
+    fn offsets(&self, channel: &VoiceChannel<'_>, bank: &Bank) -> Offsets {
         let mut offsets = Offsets::new(channel.modulation.sound, self.named);
         if offsets.depth < 0 {
             // A depth that is taken down goes towards none, whichever way the bank's vibrato
             // goes, and not past it.
             let last = self
                 .region
-                .and_then(|region| self.bank.region(region).layers().last());
+                .and_then(|region| bank.region(region).layers().last());
             let depth = last.map_or(0.0, |layer| {
                 let inputs = unrouted(channel, Offsets::default());
                 layer.value(ValueGenerator::VibLfoToPitch, self.sources(), &inputs)
@@ -328,9 +338,9 @@ fn mix(controls: Controls, modulation: &Modulation) -> Mix {
 }
 
 impl NoteVoice for SoundFontVoice {
-    type Context = ();
+    type Context = BankTable;
 
-    fn start(&mut self, note: &NoteStart, (): &()) {
+    fn start(&mut self, note: &NoteStart, banks: &BankTable) {
         self.silence();
         self.note = Note {
             key: note.key,
@@ -341,8 +351,12 @@ impl NoteVoice for SoundFontVoice {
             released: false,
             damped: false,
         };
+        // The patch that said what starts and this bank are one table's.
+        self.place = banks.current();
         // A tag that is no region of the bank sounds nothing.
-        self.region = self.bank.region_id(note.spec.tag);
+        self.region = banks
+            .bank(self.place)
+            .and_then(|bank| bank.region_id(note.spec.tag));
         self.waiting = self.region.map(|_| self.note.glide(note.glide));
     }
 
@@ -408,18 +422,33 @@ impl NoteVoice for SoundFontVoice {
     }
 }
 
+impl Default for SoundFontVoice {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl InstrumentVoice for SoundFontVoice {
     fn prepare(&mut self, rate: SampleRate) {
         self.rate = rate;
         self.silence();
     }
 
-    fn render<F: Float>(&mut self, channel: &VoiceChannel<'_>, (): &(), out: VoiceOutputs<'_, F>) {
-        self.start_waiting(channel);
-        let offsets = self.offsets(channel);
+    fn render<F: Float>(
+        &mut self,
+        channel: &VoiceChannel<'_>,
+        banks: &BankTable,
+        out: VoiceOutputs<'_, F>,
+    ) {
+        // A voice at rest may name a place whose bank has gone.
+        let Some(bank) = banks.bank(self.place) else {
+            return;
+        };
+        self.start_waiting(channel, bank);
+        let offsets = self.offsets(channel, bank);
         let pitch = Cents::new(100.0 * channel.modulation.bend.get());
         self.voice.render(
-            &self.bank,
+            bank,
             &unrouted(channel, offsets),
             pitch,
             mix(channel.key_controls, &channel.modulation),

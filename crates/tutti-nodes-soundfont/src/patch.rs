@@ -1,13 +1,18 @@
 //! [`SoundFontPatch`], which voices a note of a bank starts.
 
-use core::num::NonZeroU16;
+use core::num::{NonZeroU16, NonZeroUsize};
 use std::sync::Arc;
 
 use tutti_general_midi::channel::Role;
 use tutti_general_midi::receiver::Program;
+use tutti_graph_node::{PrepareContext, PrepareError};
+use tutti_nodes_instrument::InstrumentPatch;
 use tutti_soundfont::{Bank, PresetBank, PresetId};
 use tutti_ump::midi1::U7;
-use tutti_voice_allocation::{Patch, Strike, VoiceSpec};
+use tutti_voice_allocation::{Strike, VoiceSpec};
+
+use crate::banks::{BankReader, Banks, Source};
+use crate::voice::SoundFontVoice;
 
 /// The preset of `bank` a channel of `role` plays at `program`, by General MIDI 2's rule
 /// (sections 2.4, 3.2 and 3.3.1) over the two numbers a SoundFont preset has, its `wBank` and
@@ -44,39 +49,60 @@ fn select(bank: &Bank, program: Program, role: Role) -> Option<(PresetId, u32)> 
     }
 }
 
-/// The patch of a SoundFont bank: a note starts one voice for each region of its channel's
-/// [`preset`] that sounds for its key at its velocity, up to the allocator's 32.
+/// The patch of a SoundFont instrument: a note starts one voice for each region of its channel's
+/// [`preset`] that sounds for its key at its velocity, up to the allocator's 32, of the bank
+/// [`Banks`] published last.
 ///
 /// A voice's `tag` is its region, its `group` the region's exclusive class and its `scope` the
-/// preset, so a note of a class ends the preset's other notes of that class on any channel
-/// (SoundFont 2.04 section 8.1.2, generator 57), when the instrument's rules have
-/// [`exclusive_groups`](tutti_voice_allocation::VoiceConfig::exclusive_groups).
-#[derive(Clone, Debug)]
+/// preset's two numbers, so a note of a class ends the preset's other notes of that class on any
+/// channel (SoundFont 2.04 section 8.1.2, generator 57), when the instrument's rules have
+/// [`exclusive_groups`](tutti_voice_allocation::VoiceConfig::exclusive_groups). That holds
+/// across a change of bank: the numbers are the same, so a note of the new bank ends one of the
+/// old.
+#[derive(Clone)]
 pub struct SoundFontPatch {
-    bank: Arc<Bank>,
+    banks: Source,
 }
 
-impl SoundFontPatch {
-    /// The patch of `bank`.
-    #[must_use]
-    pub fn new(bank: Arc<Bank>) -> Self {
-        Self { bank }
+impl core::fmt::Debug for SoundFontPatch {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("SoundFontPatch").finish_non_exhaustive()
     }
 }
 
-impl Patch for SoundFontPatch {
-    fn voices(&self, strike: Strike, spec: &mut dyn FnMut(VoiceSpec)) {
-        let Some((preset, scope)) = select(&self.bank, strike.program, strike.role) else {
-            return;
-        };
-        let velocity = strike.velocity.to_note_on_u7();
-        for region in self.bank.regions(preset, strike.key, velocity) {
-            let class = self.bank.region(region).exclusive_class();
-            spec(VoiceSpec {
-                group: class.and_then(|class| NonZeroU16::new(u16::from(class.get()))),
-                scope,
-                tag: region.into(),
-            });
-        }
+impl SoundFontPatch {
+    /// The patch of `bank`, and what gives it another.
+    #[must_use]
+    pub fn new(bank: Arc<Bank>) -> (Self, Banks) {
+        let (banks, control) = Source::new(bank);
+        (Self { banks }, control)
+    }
+}
+
+impl InstrumentPatch<SoundFontVoice> for SoundFontPatch {
+    type Reader = BankReader;
+
+    fn reader(
+        &self,
+        cx: &mut PrepareContext<'_>,
+        polyphony: NonZeroUsize,
+    ) -> Result<BankReader, PrepareError> {
+        self.banks.reader(cx, polyphony)
+    }
+}
+
+/// Calls `spec` for each voice a note of `strike` starts of `bank`.
+pub(crate) fn voices(bank: &Bank, strike: Strike, spec: &mut dyn FnMut(VoiceSpec)) {
+    let Some((preset, scope)) = select(bank, strike.program, strike.role) else {
+        return;
+    };
+    let velocity = strike.velocity.to_note_on_u7();
+    for region in bank.regions(preset, strike.key, velocity) {
+        let class = bank.region(region).exclusive_class();
+        spec(VoiceSpec {
+            group: class.and_then(|class| NonZeroU16::new(u16::from(class.get()))),
+            scope,
+            tag: region.into(),
+        });
     }
 }

@@ -15,9 +15,6 @@ a node; each is a change to the crate named.
 - **`SynthVoice`'s release is not caught by the damper**, since the dsp envelope has no way back from release to sustain
   but a new attack.
 - **Master Balance moves nothing.** No specification gives its curve.
-- **An instrument plays the SoundFont bank it was made with.** Publishing another to a running one needs `Instrument` to
-  lend a published value to its patch and voices, which `Patch` and `InstrumentVoice` are given nothing to receive by, and
-  to end the notes of the old bank, whose regions the new one does not have.
 - **Vibrato Delay (CC 78) can only scale a region's delay** (M90): a region with none, 1 ms by default, stays short of
   12 ms. A delay in seconds beside the region's needs a field of `tutti-soundfont`'s `Mix`.
 

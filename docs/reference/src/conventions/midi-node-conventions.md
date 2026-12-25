@@ -571,6 +571,30 @@ what an earlier setting routed it to.
 `a_routed_modulation_wheel_moves_no_vibrato`; `a_routed_sound_controller_leaves_what_it_had_moved`;
 `a_routed_channel_pressure_adds_to_the_banks_own`.
 
+<a id="m93"></a>**M93.** A SoundFont instrument shall take another bank while it renders. The new bank is the one new notes
+sound, from the start of a block; a note that sounds keeps its bank until it ends, released and pedalled notes
+included; the channels keep their program, controllers, pedals and tuning. A program the new bank lacks falls back as
+M79 says, and where that gives nothing the note is silent and the channel keeps the number. A sleeping node shall take
+the bank.
+
+*Test* (`tutti-nodes-soundfont`): `a_note_keeps_its_bank_and_the_next_note_sounds_the_new_one`;
+`a_pedalled_note_keeps_its_own_bank_and_no_later_one`; `a_program_the_new_bank_lacks_is_silent_until_a_bank_has_it`;
+`a_sleeping_node_takes_a_published_bank`.
+
+<a id="m94"></a>**M94.** The audio thread shall clone, free and allocate no bank. A bank published before the node has taken
+the last one shall wait, the latest taking the place of one that waits, until a later publish or collect of the app's
+installs it. At most polyphony + 2 banks shall be kept for the node and one waiting, and a bank shall be let go only
+once no note sounds it. No block shall find a note's bank gone or replaced, whatever the control side does meanwhile.
+
+*Test* (`tutti-nodes-soundfont`): `a_bank_is_let_go_after_its_last_note_and_not_before`;
+`a_bank_published_before_the_node_has_run_waits_and_the_latest_wins`; `no_voice_finds_its_bank_gone_or_replaced`
+(a loom model).
+
+<a id="m95"></a>**M95.** The banks of a SoundFont patch shall hear one processor: a second one, while the first lives, shall
+be refused by name.
+
+*Test* (`tutti-nodes-soundfont`): `a_second_processor_is_refused_by_name`.
+
 ## 2.7 Effects that play in time
 
 `Arpeggiator`, `NoteRepeat` and `MidiDelay` are `tutti-midi-effects`, with a node each in `tutti-nodes-midi`. M1, M18

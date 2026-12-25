@@ -2415,14 +2415,19 @@ dependencies = [
 name = "tutti-nodes-soundfont"
 version = "0.1.0"
 dependencies = [
+ "arc-lend",
  "assert_no_alloc",
+ "loom",
  "thiserror",
  "tutti-buffers",
  "tutti-events",
  "tutti-general-midi",
  "tutti-graph-node",
  "tutti-nodes-contract",
+ "tutti-nodes-control",
  "tutti-nodes-instrument",
+ "tutti-rt-metrics",
+ "tutti-rt-seqlock",
  "tutti-soundfont",
  "tutti-soundfont-file",
  "tutti-soundfont-file-testing",

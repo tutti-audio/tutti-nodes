@@ -1,0 +1,302 @@
+//! Another bank for an instrument that plays.
+//!
+//! One bank sounds its sample at half of full scale and the other at a quarter, so the level of
+//! the output says which bank each sounding note has.
+
+use std::sync::{Arc, Weak};
+
+use assert_no_alloc::assert_no_alloc;
+use tutti_events::Timed;
+use tutti_graph_node::testing::NodeRig;
+use tutti_graph_node::{Alignment, Arrival, OutputFrame, PrepareError, RenderConfig};
+use tutti_nodes_contract::midi::{first_address, midi1_ump, timed};
+use tutti_nodes_soundfont::{Banks, BanksInUse, SoundFontInstrument, soundfont_instrument};
+use tutti_soundfont::Bank;
+use tutti_ump::Ump;
+use tutti_ump::midi1::{U7, channel_voice};
+use tutti_units::{Frame, Samples};
+
+use crate::support::{
+    BLOCK, HALF, QUARTER, control, file, load, off, on, one, preset, rules, zone,
+};
+
+/// The blocks by which every gain has arrived and a released note has ended.
+const BLOCKS: usize = 30;
+
+fn half() -> Arc<Bank> {
+    one(vec![zone((0, 127), HALF, &[])])
+}
+
+fn quarter() -> Arc<Bank> {
+    one(vec![zone((0, 127), QUARTER, &[])])
+}
+
+/// An instrument run one block at a time, between calls of its [`Banks`].
+struct Played {
+    node: SoundFontInstrument,
+    banks: Banks,
+    rig: NodeRig<f64>,
+    frame: u64,
+}
+
+impl Played {
+    fn new(bank: Arc<Bank>) -> Self {
+        let (mut node, _, banks) = soundfont_instrument(rules(), bank);
+        let mut rig = NodeRig::prepare(&mut node, RenderConfig::default()).unwrap();
+        rig.honour_idle(true);
+        Self {
+            node,
+            banks,
+            rig,
+            frame: 0,
+        }
+    }
+
+    /// Runs a block with `events` at its first frame, and returns its last frame's left sample.
+    fn block(&mut self, events: &[Timed<Ump>]) -> f64 {
+        let frames = Samples::new(BLOCK);
+        let port = self
+            .rig
+            .declaration()
+            .event_inputs()
+            .iter()
+            .next()
+            .unwrap()
+            .0;
+        let slots = self.rig.event_input_mut(port);
+        slots.clear();
+        for event in events {
+            let mut into = slots.events_mut(frames);
+            into.push(Timed {
+                offset: Samples::ZERO,
+                value: event.value,
+            })
+            .expect("room for it");
+        }
+        let output = OutputFrame::new(
+            Frame::new(self.frame),
+            Alignment::new(Samples::ZERO),
+            Arrival::new(Samples::ZERO),
+        );
+        // The level control input gives nothing, so an idle node is skipped.
+        let level = self
+            .rig
+            .declaration()
+            .audio_inputs()
+            .iter()
+            .next()
+            .unwrap()
+            .0;
+        self.rig.silence_audio_input(level);
+        let rig = &mut self.rig;
+        assert_no_alloc(|| rig.run(frames, output)).unwrap();
+        self.frame += BLOCK as u64;
+        let port = self
+            .rig
+            .declaration()
+            .audio_outputs()
+            .iter()
+            .next()
+            .unwrap()
+            .0;
+        self.rig.audio_output(port).iter().next().unwrap()[BLOCK - 1]
+    }
+
+    /// Runs [`BLOCKS`] blocks, `events` in the first, and returns the level they end on.
+    fn steady(&mut self, events: &[Timed<Ump>]) -> f64 {
+        let mut level = self.block(events);
+        for _ in 1..BLOCKS {
+            level = self.block(&[]);
+        }
+        level
+    }
+
+    /// Publishes `bank` and keeps only a weak end of it.
+    fn publish(&mut self, bank: Arc<Bank>) -> Weak<Bank> {
+        let weak = Arc::downgrade(&bank);
+        drop(self.banks.publish(bank));
+        weak
+    }
+
+    /// Collects twice with a block between: the second frees what the first let go of, which the
+    /// block before it may have borrowed.
+    fn collect(&mut self) {
+        self.banks.collect();
+        self.block(&[]);
+        self.banks.collect();
+    }
+}
+
+fn near(got: f64, want: f64, what: &str) {
+    assert!((got - want).abs() < 1e-4, "{what}: got {got}, want {want}");
+}
+
+/// The level of one note of the bank [`half`].
+fn one_note() -> f64 {
+    let level = Played::new(half()).steady(&[on(0, 60, 127)]);
+    assert!(level > 0.05, "{level}");
+    level
+}
+
+#[test]
+fn a_note_keeps_its_bank_and_the_next_note_sounds_the_new_one() {
+    let note = one_note();
+    let mut played = Played::new(half());
+    played.steady(&[on(0, 60, 127)]);
+    played.publish(quarter());
+    near(played.steady(&[]), note, "the note that sounds");
+    near(
+        played.steady(&[on(0, 62, 127)]),
+        1.5 * note,
+        "and a new one",
+    );
+}
+
+#[test]
+fn a_bank_is_let_go_after_its_last_note_and_not_before() {
+    let first = half();
+    let weak = Arc::downgrade(&first);
+    let mut played = Played::new(first);
+    let note = played.steady(&[on(0, 60, 127)]);
+    let second = played.publish(quarter());
+    played.collect();
+    assert!(weak.upgrade().is_some(), "its note sounds");
+    near(played.steady(&[]), note, "the note");
+
+    near(played.steady(&[off(0, 60)]), 0.0, "released");
+    played.collect();
+    assert!(weak.upgrade().is_none(), "no note sounds it");
+    assert!(second.upgrade().is_some(), "new notes sound it");
+}
+
+#[test]
+fn a_pedalled_note_keeps_its_own_bank_and_no_later_one() {
+    let first = half();
+    let weak = Arc::downgrade(&first);
+    let mut played = Played::new(first);
+    let note = played.steady(&[control(0, 64, 127), on(0, 60, 127), off(0, 60)]);
+    near(note, one_note(), "the damper keeps it");
+
+    let second = played.publish(quarter());
+    played.block(&[]);
+    let third = played.publish(quarter());
+    played.collect();
+    assert!(weak.upgrade().is_some(), "the pedalled note's");
+    assert!(second.upgrade().is_none(), "no note sounded it");
+    assert!(third.upgrade().is_some(), "new notes sound it");
+
+    near(played.steady(&[control(0, 64, 0)]), 0.0, "the pedal is up");
+    played.collect();
+    assert!(weak.upgrade().is_none());
+}
+
+#[test]
+fn a_bank_published_before_the_node_has_run_waits_and_the_latest_wins() {
+    let mut played = Played::new(half());
+    // The node has the first table: the next is taken at once, and then nothing until it runs.
+    assert!(played.banks.publish(half()).is_none());
+    let waiting = quarter();
+    assert!(played.banks.publish(Arc::clone(&waiting)).is_none());
+    let latest = quarter();
+    let replaced = played.banks.publish(Arc::clone(&latest));
+    assert!(Arc::ptr_eq(&replaced.expect("one waited"), &waiting));
+    played.banks.collect();
+    assert_eq!(Arc::strong_count(&latest), 2, "still waiting");
+
+    // Nothing but `collect` installs it.
+    played.block(&[]);
+    near(
+        played.steady(&[on(0, 60, 127)]),
+        one_note(),
+        "the bank before",
+    );
+    played.banks.collect();
+    near(
+        played.steady(&[on(0, 62, 127)]),
+        1.5 * one_note(),
+        "and now the latest",
+    );
+}
+
+#[test]
+fn a_sleeping_node_takes_a_published_bank() {
+    let mut played = Played::new(half());
+    played.block(&[]);
+    played.block(&[]);
+    assert!(played.rig.is_skipped(), "it sleeps");
+    played.publish(half());
+    played.block(&[]);
+    assert!(!played.rig.is_skipped(), "the publish woke it");
+    // It took that table, so the next does not wait.
+    assert!(played.banks.publish(quarter()).is_none());
+    assert!(
+        played.banks.publish(half()).is_none(),
+        "the one before did not wait"
+    );
+}
+
+#[test]
+fn a_program_the_new_bank_lacks_is_silent_until_a_bank_has_it() {
+    let with = || {
+        load(&file(
+            vec![preset(0, 5, 0)],
+            vec![vec![zone((0, 127), HALF, &[])]],
+        ))
+    };
+    let mut played = Played::new(with());
+    let program = timed(
+        0,
+        midi1_ump(
+            first_address(),
+            channel_voice::Message::ProgramChange(U7::new(5).unwrap()),
+        ),
+    );
+    let note = played.steady(&[program, on(0, 60, 127)]);
+    assert!(note > 0.05, "{note}");
+    near(played.steady(&[off(0, 60)]), 0.0, "released");
+
+    // Program 0 alone, which is not the channel's.
+    played.publish(quarter());
+    near(played.steady(&[on(0, 60, 127)]), 0.0, "no program 5");
+    played.publish(with());
+    near(
+        played.steady(&[off(0, 60), on(0, 62, 127)]),
+        note,
+        "the channel kept its program",
+    );
+}
+
+#[test]
+fn a_second_processor_is_refused_by_name() {
+    let mut played = Played::new(half());
+    let error = NodeRig::<f64>::prepare(&mut played.node, RenderConfig::default())
+        .expect_err("the first processor lives");
+    let PrepareError::Failed(reason) = error else {
+        panic!("{error}");
+    };
+    assert!(reason.is::<BanksInUse>(), "{reason}");
+
+    let Played {
+        mut node,
+        mut banks,
+        rig,
+        ..
+    } = played;
+    drop(rig);
+    // With no processor the bank changes at once, and the next one starts on it.
+    let second = quarter();
+    assert!(banks.publish(Arc::clone(&second)).is_none());
+    assert!(banks.publish(Arc::clone(&second)).is_none());
+    let rig = NodeRig::prepare(&mut node, RenderConfig::default()).unwrap();
+    let mut played = Played {
+        node,
+        banks,
+        rig,
+        frame: 0,
+    };
+    near(
+        played.steady(&[on(0, 60, 127)]),
+        0.5 * one_note(),
+        "the bank published",
+    );
+}

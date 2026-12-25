@@ -155,6 +155,8 @@ jobs:
       - run: rustup show
       - run: cargo clippy -p tutti-nodes-convolution --all-targets --locked
       - run: cargo test -p tutti-nodes-convolution --release --locked --test swap_loom
+      - run: cargo clippy -p tutti-nodes-soundfont --all-targets --locked
+      - run: cargo test -p tutti-nodes-soundfont --release --locked --lib
 
   # Licences, advisories, bans and sources of the dependency tree, from deny.toml.
   deny:
