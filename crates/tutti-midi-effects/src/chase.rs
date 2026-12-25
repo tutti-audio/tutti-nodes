@@ -343,9 +343,10 @@ struct Tail {
     returns: bool,
     /// Bit `g`: Group `g`'s tuning programs are all sent.
     done: u16,
-    /// The Group that was part way: its writer before the piece that was being sent, and how
-    /// many of that piece's packets went.
-    part: Option<(Writer, usize)>,
+    /// The writer of the Group that was part way, at the first piece that did not go. A piece
+    /// of this pass is one tuning program, a single message, and a jump is taken only between
+    /// messages ([`Chase::finish_message`]): a piece has gone whole or not at all.
+    part: Option<Writer>,
 }
 
 /// What a clip has told the channels up to a position, and what is yet to be sent of it.
@@ -479,10 +480,12 @@ impl Chase {
             return;
         }
         let mut tail = self.tail.clone();
-        if self.job.is_some_and(|job| job.tunings)
-            && let Some(before) = self.before.take()
-        {
-            tail.part = Some((before, self.outbox.at));
+        if self.job.is_some_and(|job| job.tunings) {
+            let unsent = self.outbox.at == 0;
+            let from = if unsent { &self.before } else { &self.writer };
+            if from.is_some() {
+                tail.part.clone_from(from);
+            }
         }
         self.cancel();
         let end = chased_before(clip, cursor);
@@ -537,11 +540,24 @@ impl Chase {
         send: &mut dyn FnMut(Ump) -> bool,
     ) -> bool {
         while self.outbox.open {
-            if !self.outbox.send_one(midi1, send) {
+            if !self.send_one(midi1, send) {
                 return false;
             }
         }
         true
+    }
+
+    /// Sends the next of the outbox, and records what it sets in what a later chase returns: a
+    /// chase sets more on the way than the clip does, as a Rhythm Channel is a Melody Channel
+    /// while its controllers are set, and a jump may drop the rest.
+    fn send_one(&mut self, midi1: bool, send: &mut dyn FnMut(Ump) -> bool) -> bool {
+        if let Some(&packet) = self.outbox.packets.get(self.outbox.at)
+            && let Ok(Message::Midi2ChannelVoice(address, voice)) = packet.decode()
+            && let Some(touched) = self.touched.get_mut(usize::from(address.group.get()))
+        {
+            touched.record(address.channel, &voice);
+        }
+        self.outbox.send_one(midi1, send)
     }
 
     /// Reads and sends on towards the position while `budget` lasts and `send` takes what it is
@@ -560,7 +576,7 @@ impl Chase {
                 return;
             }
             while self.outbox.at < self.outbox.packets.len() {
-                if !self.outbox.send_one(midi1, send) {
+                if !self.send_one(midi1, send) {
                     return;
                 }
             }
@@ -602,20 +618,11 @@ impl Chase {
             if budget.writes == 0 || !self.load(clip, group, job.end, budget) {
                 return;
             }
-            let part = self
-                .tail
-                .part
-                .as_ref()
-                .filter(|(writer, _)| job.tunings && writer.group == group);
-            if let Some((writer, sent)) = part.cloned() {
-                // The piece that was part way, and on from where it was.
-                self.before = Some(writer.clone());
-                self.writer = Some(writer);
-                self.write(clip, job, budget);
-                self.outbox.at = sent.min(self.outbox.packets.len());
-            } else {
-                self.writer = Some(self.writer_of(group, job));
-            }
+            let part = self.tail.part.as_ref();
+            self.writer = Some(match part {
+                Some(writer) if job.tunings && writer.group == group => writer.clone(),
+                _ => self.writer_of(group, job),
+            });
         }
     }
 

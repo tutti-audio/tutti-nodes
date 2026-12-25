@@ -18,7 +18,7 @@ use tutti_music::MeterMap;
 use tutti_tempo::{TempoMap, TempoPoint};
 use tutti_ump::midi2::{ChannelVoice, ControlValue, Velocity};
 use tutti_ump::utility::TicksPerQuarterNote;
-use tutti_ump::{Address, Group, Message, Ump, sysex7};
+use tutti_ump::{Address, Form, Group, Message, Ump, sysex7};
 use tutti_units::{Beat, Bpm, Frame, Semitones};
 use tutti_universal_sysex::tuning::{Capacity, NonRealTime as Dumps, RealTime as Tuning};
 use tutti_universal_sysex::universal::{self, NonRealTime, RealTime};
@@ -663,14 +663,13 @@ fn whole_chase(receiver: &Receiver<u32>) -> Vec<Ump> {
     packets
 }
 
-/// `chase` as the player sends it: the dumps of the programs other than 5, which nothing
-/// selects, after all the rest.
-fn in_two_passes(chase: &[Ump]) -> Vec<Ump> {
+/// The System Exclusive messages of `packets`, each with whether it is the dump of a program
+/// other than 5, which nothing selects: one of the second pass.
+fn messages(packets: &[Ump]) -> Vec<(bool, Vec<Ump>)> {
     let mut reader = universal::Reader::new(Group::MIN, DeviceId::DEFAULT);
-    let (mut first, mut second, mut message) = (Vec::new(), Vec::new(), Vec::new());
-    for &packet in chase {
+    let (mut messages, mut message) = (Vec::new(), Vec::new());
+    for &packet in packets {
         if !matches!(packet.decode(), Ok(Message::SysEx7(..))) {
-            first.push(packet);
             continue;
         }
         message.push(packet);
@@ -686,7 +685,26 @@ fn in_two_passes(chase: &[Ump]) -> Vec<Ump> {
                     Dumps::KeyBasedTuningDump { program, .. }
                 )) if program.get() != 5
             );
-            if late { &mut second } else { &mut first }.append(&mut message);
+            messages.push((late, std::mem::take(&mut message)));
+        }
+    }
+    messages
+}
+
+/// `chase` as the player sends it: the dumps of the programs other than 5 after all the rest.
+fn in_two_passes(chase: &[Ump]) -> Vec<Ump> {
+    let mut dumps = messages(chase).into_iter();
+    let (mut first, mut second) = (Vec::new(), Vec::new());
+    for &packet in chase {
+        match packet.decode() {
+            Ok(Message::SysEx7(_, sent)) => {
+                // A message goes where its last packet is.
+                if matches!(sent.form(), Form::Complete | Form::End) {
+                    let (late, message) = dumps.next().unwrap();
+                    if late { &mut second } else { &mut first }.extend(message);
+                }
+            }
+            _ => first.push(packet),
         }
     }
     first.extend(second);
@@ -710,7 +728,11 @@ const BEFORE_THE_JUMP: u64 = 5 * BLOCK;
 
 /// Playing from beat 2, and from `to` five calls on.
 fn sought_from_the_middle(to: f64) -> [(u64, Transport); 2] {
-    let at = BEFORE_THE_JUMP;
+    sought_on(to, BEFORE_THE_JUMP)
+}
+
+/// Playing from beat 2, and from `to` on frame `at`.
+fn sought_on(to: f64, at: u64) -> [(u64, Transport); 2] {
     let before = playing(stopped(tempo(120.0), MeterMap::default()), 0, 2.0);
     let mut machine = Machine::new(before.clone());
     let command = Command::Seek {
@@ -769,8 +791,9 @@ fn a_jump_in_the_middle_of_a_chase_in_pieces_ends_in_the_state_of_the_new_positi
     assert_eq!(whole_chase(&heard), whole_chase(&told([])));
 }
 
-#[test]
-fn a_jump_to_the_same_position_goes_on_with_the_piece_part_way() {
+/// Two jumps to the same position in the pass of the tunings, to an output of 1 000 packets a
+/// block that begins a System Exclusive message only with room for `least` packets.
+fn goes_on_after_jumps(least: usize) {
     let packets = retuned();
     let clip = clip(&packets);
     let mut transports = sought_from_the_middle(2.0).to_vec();
@@ -787,14 +810,98 @@ fn a_jump_to_the_same_position_goes_on_with_the_piece_part_way() {
     transports.push((at, machine.advance(Frame::new(at)).unwrap().clone()));
     let mut player = player();
     let mut out = Vec::new();
-    // An output that takes 1 000 packets a block: a call of the chase ends part way through a
-    // program.
     for n in 0..60 {
         let from = n * BLOCK;
         let transport = &transports.iter().rev().find(|t| t.0 <= from).unwrap().1;
         let mut room = 1_000;
         player.process(
             &clip,
+            transport,
+            Frame::new(from)..Frame::new(from + BLOCK),
+            |at, packet| {
+                let starts = matches!(
+                    packet.decode(),
+                    Ok(Message::SysEx7(_, sent)) if sent.form() == Form::Start
+                );
+                let taken = room > 0 && !(starts && room < least);
+                if taken {
+                    room -= 1;
+                    out.push((at.get(), packet));
+                }
+                taken
+            },
+        );
+    }
+    let before = packets.iter().filter(|p| p.0 < 2.0).map(|p| p.1);
+    // No program of the second pass that went after the first jump is sent twice.
+    let since: Vec<Ump> = out
+        .iter()
+        .filter(|sent| sent.0 >= BEFORE_THE_JUMP)
+        .map(|sent| sent.1)
+        .collect();
+    let late: Vec<Vec<Ump>> = messages(&since)
+        .into_iter()
+        .filter_map(|(late, message)| late.then_some(message))
+        .collect();
+    for (n, message) in late.iter().enumerate() {
+        assert!(!late[..n].contains(message), "message {n} again");
+    }
+    // What had gone of the returns and of the chase is not sent again.
+    let after = out.iter().filter(|sent| sent.0 >= at).count();
+    let chase = whole_chase(&told(before.clone())).len();
+    assert!(
+        after > 0 && after < chase,
+        "{after} after the jump, a chase has {chase}"
+    );
+    assert_eq!(
+        whole_chase(&told(out.iter().map(|sent| sent.1))),
+        whole_chase(&told(before))
+    );
+}
+
+/// A call ends part way through a program: the rest of it goes before the jump is taken.
+#[test]
+fn a_jump_to_the_same_position_goes_on_after_a_piece_part_way() {
+    goes_on_after_jumps(1);
+}
+
+/// A call ends between two programs, with the next written and none of it gone.
+#[test]
+fn a_jump_to_the_same_position_goes_on_with_a_piece_that_had_not_gone() {
+    goes_on_after_jumps(68);
+}
+
+/// A MIDI 2.0 clip that sets controllers of 16 Channels on beat 1: no tuning, and a Settings
+/// piece of many messages.
+fn wide_settings() -> Vec<(f64, Ump)> {
+    let mut packets = Vec::new();
+    for channel in 0..16 {
+        let address = Address {
+            group: Group::MIN,
+            channel: MidiChannel::new(channel).unwrap(),
+        };
+        for controller in [1, 5, 7, 10, 11, 71, 72, 73, 74, 91, 93] {
+            let change = ChannelVoice::ControlChange {
+                controller: ControllerNumber::new(controller).unwrap(),
+                value: ControlValue::new(0x4000_0000 + u32::from(channel)),
+            };
+            packets.push((1.0, Ump::from(Message::midi2(address, change))));
+        }
+    }
+    packets
+}
+
+/// What `player` sends in 40 blocks under `transports` to an output that takes 50 packets a
+/// block.
+fn narrow(clip: &ClipTimeline, transports: &[(u64, Transport)]) -> Out {
+    let mut player = player();
+    let mut out = Vec::new();
+    for n in 0..40 {
+        let from = n * BLOCK;
+        let transport = &transports.iter().rev().find(|t| t.0 <= from).unwrap().1;
+        let mut room = 50;
+        player.process(
+            clip,
             transport,
             Frame::new(from)..Frame::new(from + BLOCK),
             |at, packet| {
@@ -807,16 +914,35 @@ fn a_jump_to_the_same_position_goes_on_with_the_piece_part_way() {
             },
         );
     }
-    let before = packets.iter().filter(|p| p.0 < 2.0).map(|p| p.1);
-    // What had gone of the returns and of the chase is not sent again.
-    let after = out.iter().filter(|sent| sent.0 >= at).count();
-    let chase = whole_chase(&told(before.clone())).len();
+    out
+}
+
+#[test]
+fn a_jump_to_the_same_position_part_way_through_the_settings_sends_the_rest_of_them() {
+    let packets = wide_settings();
+    let clip = clip(&packets);
+    // Block 2 of 4: a jump with the Settings piece part sent.
+    let at = 2 * BLOCK;
+    let [before, after] = sought_on(2.0, at);
+    let straight = narrow(&clip, std::slice::from_ref(&before));
+    let out = narrow(&clip, &[before, after]);
+    let packets_of = |out: &Out| out.iter().map(|sent| sent.1).collect::<Vec<_>>();
+    assert!(straight.iter().any(|sent| sent.0 >= at + BLOCK), "part way");
+    assert_eq!(packets_of(&out), packets_of(&straight));
+}
+
+#[test]
+fn a_jump_elsewhere_part_way_through_the_settings_returns_what_was_sent() {
+    let packets = wide_settings();
+    let clip = clip(&packets);
+    let at = 2 * BLOCK;
+    let out = narrow(&clip, &sought_on(0.0, at));
+    let sent = out.iter().filter(|sent| sent.0 < at).count();
     assert!(
-        after > 0 && after < chase,
-        "{after} after the jump, a chase has {chase}"
+        sent > 0 && sent < packets.len(),
+        "{sent} of {}",
+        packets.len()
     );
-    assert_eq!(
-        whole_chase(&told(out.iter().map(|sent| sent.1))),
-        whole_chase(&told(before))
-    );
+    let heard = told(out.iter().map(|sent| sent.1));
+    assert_eq!(whole_chase(&heard), whole_chase(&told([])));
 }

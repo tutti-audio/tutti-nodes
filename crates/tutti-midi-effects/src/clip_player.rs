@@ -38,7 +38,8 @@ use crate::ledger::{Counts, NoteLedger, Unmoved};
 ///   parameter the clip has selected for Data Entry is selected again. A setting an
 ///   instrument keeps and a General MIDI 2 receiver does not is not chased.
 /// - **What is returned** is what any clip played has set, so another clip's settings go back
-///   too. A tuning program a clip has stored into goes back to equal temperament: a table an app
+///   too, and what a chase set on the way: a Rhythm Channel is a Melody Channel while its
+///   controllers are set, and returns to what it was if a jump drops the rest of the chase. A tuning program a clip has stored into goes back to equal temperament: a table an app
 ///   put there is lost.
 /// - **What waits.** Nothing of the clip plays until the settings of every Group are sent, but
 ///   for the tuning programs that no Channel has selected (other than program 0 of bank 0).
