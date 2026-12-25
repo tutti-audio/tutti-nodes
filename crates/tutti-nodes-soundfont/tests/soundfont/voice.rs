@@ -5,9 +5,9 @@ use tutti_ump::midi2::ChannelVoice;
 use tutti_voice_allocation::VoiceConfig;
 
 use crate::support::{
-    ATTACK_VOL, BLOCK, CHORUS, EXCLUSIVE_CLASS, HALF, PAN, QUARTER, RELEASE_VOL, REVERB, SINE,
-    control, control_on, file, keyed, load, node, off, on, on_to, one, preset, rules, sent,
-    streams, zone,
+    ATTACK_VOL, BLOCK, CHORUS, DECAY_VOL, EXCLUSIVE_CLASS, HALF, PAN, QUARTER, RELEASE_VOL, REVERB,
+    SINE, SUSTAIN_VOL, control, control_on, file, keyed, load, node, off, on, on_to, one, preset,
+    rules, sent, streams, zone,
 };
 use tutti_nodes_contract::midi::pitch_bend;
 use tutti_nodes_soundfont::soundfont_instrument;
@@ -179,6 +179,46 @@ fn a_releasing_note_moved_to_another_key_sounds_on() {
     // It rises from where its release is, about 1.3 dB down, rather than from silence.
     let lowest = left[7_041..12_000].iter().fold(f64::MAX, |a, &y| a.min(y));
     assert!(lowest > 0.99 * left[7_040], "{lowest} of {}", left[7_040]);
+}
+
+/// GM2 section 3.3.7: the damper pressed after the key is up takes a releasing note above its
+/// sustain level back to it. With no damper's rule, the same messages let the note end.
+#[test]
+fn a_releasing_note_the_damper_catches_holds_at_its_sustain() {
+    // A decay of 1 second over 100 dB to a sustain 20 dB down, and a release of half a second.
+    let generators = [
+        amount(DECAY_VOL, 0),
+        amount(SUSTAIN_VOL, 200),
+        amount(RELEASE_VOL, -1200),
+    ];
+    let bank = one(vec![zone((0, 127), HALF, &generators)]);
+    // The key goes up at frame 640, and the damper down at 1280, the note 4 dB down.
+    let events = || [on(0, 60, 127), off(640, 60), control(1_280, 64, 127)];
+    let play = |redamper| {
+        let node = soundfont_instrument(rules().with_redamper(redamper), bank.clone()).0;
+        let [left, ..] = streams(node, events(), 1_000);
+        left
+    };
+    let caught = play(true);
+    // Frame 300 is 300 frames into the decay, 0.625 dB down, and the note holds 20 dB down.
+    let want = caught[300] * 10.0_f64.powf((-20.0 + 0.625) / 20.0);
+    assert!(
+        (caught[60_000] - want).abs() < 1e-4 * want,
+        "{} of {want}",
+        caught[60_000]
+    );
+    assert!(play(false)[60_000] == 0.0, "no damper's rule");
+}
+
+/// A note released before it gave a frame is at no level, above no sustain: the damper at the same
+/// frame leaves it silent.
+#[test]
+fn a_note_released_before_it_sounded_is_not_caught() {
+    let bank = one(vec![zone((0, 127), HALF, &[amount(SUSTAIN_VOL, 200)])]);
+    let node = soundfont_instrument(rules().with_redamper(true), bank).0;
+    let events = [on(0, 60, 127), off(0, 60), control(0, 64, 127)];
+    let [left, ..] = streams(node, events, BLOCKS);
+    assert!(left[960..].iter().all(|&y| y == 0.0), "{}", left[960]);
 }
 
 #[test]

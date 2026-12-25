@@ -31,6 +31,8 @@ pub(crate) const SHAPE: Shape = Shape {
 };
 
 pub(crate) const ATTACK_VOL: u16 = 34;
+pub(crate) const DECAY_VOL: u16 = 36;
+pub(crate) const SUSTAIN_VOL: u16 = 37;
 pub(crate) const RELEASE_VOL: u16 = 38;
 pub(crate) const PAN: u16 = 17;
 pub(crate) const CHORUS: u16 = 15;

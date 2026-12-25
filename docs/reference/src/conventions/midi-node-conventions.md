@@ -329,6 +329,15 @@ as M15 to M17 say: each silences its voices or releases them at its own frame.
 
 *Test*: `system_reset_and_general_midi_system_on_silence_the_voices`; `an_active_sensing_timeout_releases_at_its_frame`.
 
+<a id="m96"></a>**M96.** An instrument whose rules let the damper take a releasing note again (`VoiceConfig::redamper`, General MIDI 2
+section 3.3.7) shall have its voices catch such a note at the damper's frame: one above its sustain level decays from the
+level it is at to that level and holds, a `SynthVoice` by `Envelope::recapture` and a `SoundFontVoice` by `Voice::recapture`,
+layer by layer. A note at or under its sustain level, a damped one and one released before it gave a frame shall fall on.
+
+*Test* (`tutti-nodes-instrument`): `a_recaptured_voice_holds_at_its_sustain`; `a_damped_voice_is_not_recaptured`;
+(`tutti-nodes-soundfont`): `a_releasing_note_the_damper_catches_holds_at_its_sustain`;
+`a_note_released_before_it_sounded_is_not_caught`.
+
 <a id="m89"></a>**M89.** An instrument shall answer a Bulk Tuning Dump Request, with or without a bank, to its device ID or to
 all devices with the dump (MIDI Tuning Updated Specification p.2), on its event output at the request's frame, whole and
 in order. The output shall carry nothing else. A request past `REPLIES_PER_BLOCK` in any span of the graph's largest

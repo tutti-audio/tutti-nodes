@@ -131,7 +131,9 @@ impl From<SoundControllers> for Times {
 /// channel's pitch, a glide and the vibrato; a per-note pitch replaces the key and its tuning. The level is
 /// the envelope times the square of the velocity, and a note moved to another key without a new
 /// attack keeps the level of the velocity it was struck with. The damper catching a release
-/// leaves it releasing.
+/// ([`VoiceConfig::redamper`](tutti_voice_allocation::VoiceConfig::redamper)) takes a note that
+/// is above its sustain level back to it: it decays from where it is at its decay's curve and
+/// holds. A note at or under that level, or one that was damped, falls on.
 ///
 /// # Level, pan and sends
 ///
@@ -426,6 +428,12 @@ impl NoteVoice for SynthVoice {
 
     fn release(&mut self, _: Velocity) {
         self.envelope.release();
+    }
+
+    fn recapture(&mut self) {
+        if !self.damped {
+            self.envelope.recapture();
+        }
     }
 
     fn damp(&mut self) {

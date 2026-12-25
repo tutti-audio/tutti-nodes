@@ -193,8 +193,11 @@ impl Note {
 /// # Notes
 ///
 /// A damped note, such as one of an exclusive class, falls its whole range in 6 ms at most
-/// ([`Voice::damp`]). The damper catching a release leaves it releasing. A release velocity is
-/// not read.
+/// ([`Voice::damp`]). The damper catching a release
+/// ([`VoiceConfig::redamper`](tutti_voice_allocation::VoiceConfig::redamper)) takes each layer
+/// that is above its sustain level back to it, and a loop until release round again, as
+/// [`Voice::recapture`] says; the others, and a damped note, fall on. A release velocity is not
+/// read.
 ///
 /// A releasing note moved to another key without a new attack (a legato's or a Portamento
 /// Control's) leaves its release from the level it is at ([`Voice::resume`]).
@@ -390,6 +393,10 @@ impl NoteVoice for SoundFontVoice {
     fn release(&mut self, _: Velocity) {
         self.note.released = true;
         self.voice.release();
+    }
+
+    fn recapture(&mut self) {
+        self.voice.recapture();
     }
 
     fn damp(&mut self) {

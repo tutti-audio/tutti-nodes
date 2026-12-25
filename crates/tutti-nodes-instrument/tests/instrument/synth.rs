@@ -154,6 +154,42 @@ fn a_damped_voice_is_at_rest_within_the_damp_time() {
     assert!(voice.is_at_rest());
 }
 
+/// GM2 section 3.3.7: a releasing note above its sustain level that the damper catches decays to
+/// that level and holds, past the end of the release it was in.
+#[test]
+fn a_recaptured_voice_holds_at_its_sustain() {
+    let (mut voice, controls) = voice(2_000.0);
+    controls.sustain.store(Normalized::new(0.25).unwrap());
+    controls.decay.store(Seconds::new(0.05));
+    controls.release.store(Seconds::new(0.1));
+    voice.start(&note(69, Velocity::MAX, None), &());
+    let _ = rendered(&mut voice, 0.0, 10);
+    voice.release(Velocity::CENTER);
+    let _ = rendered(&mut voice, 0.0, 480);
+    assert!(voice.level().get() > 0.25, "still above the sustain");
+    voice.recapture();
+    let _ = rendered(&mut voice, 0.0, 48_000);
+    let level = voice.level().get();
+    assert!((level - 0.25).abs() < 1e-9, "the sustain: {level}");
+    voice.release(Velocity::CENTER);
+    let _ = rendered(&mut voice, 0.0, 4_801);
+    assert!(voice.is_at_rest(), "a caught note is released again");
+}
+
+/// A damped note is ending, not released by its key: the damper does not take it back.
+#[test]
+fn a_damped_voice_is_not_recaptured() {
+    let (mut voice, controls) = voice(2_000.0);
+    controls.sustain.store(Normalized::new(0.25).unwrap());
+    voice.start(&note(69, Velocity::MAX, None), &());
+    let _ = rendered(&mut voice, 0.0, 10);
+    voice.damp();
+    voice.recapture();
+    let frames = (DAMP_TIME.get() * RATE).round() as usize;
+    let _ = rendered(&mut voice, 0.0, frames + 1);
+    assert!(voice.is_at_rest());
+}
+
 /// A voice moved to another key while releasing attacks again from where it is.
 #[test]
 fn a_retargeted_voice_leaves_its_release() {
