@@ -333,7 +333,10 @@ fn a_key_that_finds_no_place_to_wait_is_counted() {
     for chunk in events.chunks(100) {
         rig.play(64, chunk);
     }
-    assert_eq!(rig.handle.overflows(), Losses::refused(300 - 256));
+    assert_eq!(
+        rig.handle.readings.overflows.get(),
+        Losses::refused(300 - 256)
+    );
 }
 
 /// A transport of another rate than the graph's is not followed, and counted.
@@ -354,7 +357,10 @@ fn a_transport_of_another_rate_is_counted() {
     near(rig.play(100, &[on(0, 60)])[99], level(0.5));
     transport.publish(at(SampleRate::HZ_44100));
     rig.play(100, &[on(0, 60)]);
-    assert_ne!(rig.handle.transport_losses(), Losses::refused(0));
+    assert_ne!(
+        rig.handle.readings.transport_losses.get(),
+        Losses::refused(0)
+    );
 }
 
 #[test]

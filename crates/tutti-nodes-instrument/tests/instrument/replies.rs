@@ -125,7 +125,7 @@ fn a_dump_request_is_answered_at_its_frame() {
         [(100, equal_temperament_dump(DEVICE, 5))]
     );
     assert!(got[1].is_empty(), "one reply for one request");
-    assert_eq!(controls.unsent_replies.get(), Losses::ZERO);
+    assert_eq!(controls.readings.unsent_replies.get(), Losses::ZERO);
 }
 
 #[test]
@@ -147,7 +147,7 @@ fn a_reply_past_the_replies_a_block_takes_is_counted_and_not_sent_in_part() {
     let programs: Vec<u8> = payloads(&got[0]).iter().map(|(_, dump)| dump[4]).collect();
     assert_eq!(programs, [0, 1, 2, 3]);
     assert_eq!(payloads(&got[1]).len(), 1, "room again a block later");
-    assert_eq!(controls.unsent_replies.get(), Losses::refused(1));
+    assert_eq!(controls.readings.unsent_replies.get(), Losses::refused(1));
 }
 
 /// The form with a bank (`F0 7E <device> 08 03 bb tt F7`) is answered with `08 04 bb tt`, the
@@ -171,7 +171,7 @@ fn a_reply_goes_out_whole_in_a_block_of_fewer_frames_than_it_has_packets() {
     assert_eq!(got[0].len(), 68);
     assert_eq!(payloads(&got[0]), [(3, equal_temperament_dump(DEVICE, 0))]);
     assert!(got[1].is_empty() && got[2].is_empty());
-    assert_eq!(controls.unsent_replies.get(), Losses::ZERO);
+    assert_eq!(controls.readings.unsent_replies.get(), Losses::ZERO);
 }
 
 /// The limit is over any span of a largest block, so it holds across two calls: the port's rate
@@ -188,5 +188,5 @@ fn the_replies_of_a_block_are_counted_across_the_calls_it_lies_in() {
     let got = given(&mut node, &events, 2);
     let programs: Vec<u8> = payloads(&got[1]).iter().map(|(_, dump)| dump[4]).collect();
     assert_eq!(programs, [9]);
-    assert_eq!(controls.unsent_replies.get(), Losses::refused(1));
+    assert_eq!(controls.readings.unsent_replies.get(), Losses::refused(1));
 }

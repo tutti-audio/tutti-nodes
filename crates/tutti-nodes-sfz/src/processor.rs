@@ -34,7 +34,7 @@ use tutti_voice_allocation::{FrameClock, Input, InputReader};
 use crate::bus::{BUSES, Buses, SENDS};
 use crate::channel::{Channel, Surroundings};
 use crate::load::LoadedSfz;
-use crate::node::{Readings, SfzConfig};
+use crate::node::{SfzConfig, SfzReadings};
 use crate::pool::{Carry, Pool, Slot, Sounding, Strikes};
 use crate::room::Room;
 use crate::tuning::{Tuner, manager_in};
@@ -186,7 +186,7 @@ pub(crate) struct Parts<F> {
     pub(crate) set: Gauge<u64>,
     pub(crate) transport: Option<SyncedTransport>,
     pub(crate) sounding: Option<GaugeWriter<u32>>,
-    pub(crate) readings: Readings,
+    pub(crate) readings: SfzReadings,
 }
 
 pub(crate) struct SfzProcessor<F: Float> {
@@ -232,7 +232,7 @@ struct Engine<F: Float> {
     transport: Option<SyncedTransport>,
     mix: Buses<F>,
     sounding: Option<GaugeWriter<u32>>,
-    readings: Readings,
+    readings: SfzReadings,
 }
 
 /// One file as a block has it.

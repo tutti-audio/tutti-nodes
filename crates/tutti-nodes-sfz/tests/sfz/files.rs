@@ -23,11 +23,10 @@ fn rig(text: &str) -> Rig {
     Rig::new(text, config(8))
 }
 
-/// Loads `text` into the node of `rig`.
+/// Sets `text` in the node of `rig`.
 fn load(rig: &mut Rig, text: &str) -> Arc<LoadedSfz<f64>> {
     let file = loaded::<f64>(text);
-    let waiting = rig.handle.load(Arc::clone(&file));
-    assert!(waiting.is_none(), "nothing was waiting");
+    rig.handle.set(Arc::clone(&file));
     file
 }
 
@@ -136,16 +135,19 @@ fn a_file_without_voices_does_not_cut_the_one_before() {
 }
 
 #[test]
-fn a_load_before_the_node_has_run_waits() {
+fn a_file_set_before_the_node_has_run_waits() {
     let mut rig = rig(&tone(5, 60, ""));
     load(&mut rig, &tone(3, 60, ""));
     let second = load(&mut rig, &tone(2, 60, ""));
     let third = loaded::<f64>(&tone(1, 60, ""));
-    let replaced = rig.handle.load(Arc::clone(&third)).expect("one waits");
-    assert!(Arc::ptr_eq(&replaced, &second));
+    let set = rig.handle.set(Arc::clone(&third));
+    let back = rig.handle.collect();
+    assert!(back.len() == 1 && Arc::ptr_eq(&back[0], &second));
     near(after(&mut rig, &[]), 0.0);
+    assert!(!rig.handle.applied().has_reached(set));
     rig.handle.collect();
     near(after(&mut rig, &[on(0, 60)]), level(0.1));
+    assert!(rig.handle.applied().has_reached(set));
 }
 
 /// A controller a message has set keeps its value; one no message has set takes the new file's,
@@ -367,7 +369,7 @@ fn a_change_of_file_puts_no_step_in_the_output() {
             match series.below(8) {
                 0 => {
                     let file = &files[series.below(4) as usize];
-                    rig.handle.load(Arc::clone(file));
+                    rig.handle.set(Arc::clone(file));
                     loads += 1;
                 }
                 1 => drop(rig.handle.collect()),

@@ -33,8 +33,8 @@ fn a_group_sounds_no_more_than_its_polyphony() {
     let text = "<group> group=1 polyphony=4\n".to_owned() + &region(1, "key=49");
     let (rig, value) = played(&text, 8, &[49; 6]);
     near(value, 4.0 * level(0.1));
-    assert_eq!(rig.handle.sounding(), 4);
-    assert_eq!(rig.handle.stolen(), Losses::evicted(0));
+    assert_eq!(rig.handle.readings.sounding.get(), 4);
+    assert_eq!(rig.handle.readings.stolen.get(), Losses::evicted(0));
 }
 
 /// `opcodes/polyphony`, its ride: the bow and the bell share one limit.
@@ -84,7 +84,7 @@ fn a_polyphony_of_none_starts_nothing_and_loses_nothing() {
     let text = region(2, "key=60 group=1 polyphony=0");
     let (rig, value) = played(&text, 8, &[60]);
     near(value, 0.0);
-    assert_eq!(rig.handle.unvoiced(), Losses::refused(0));
+    assert_eq!(rig.handle.readings.unvoiced.get(), Losses::refused(0));
 }
 
 /// The layers of one note count against each other.
@@ -93,7 +93,7 @@ fn the_voices_of_one_message_count_against_each_other() {
     let text = "<group> polyphony=1\n".to_owned() + &region(2, "key=60") + &region(3, "key=60");
     let (rig, value) = played(&text, 8, &[60]);
     near(value, level(0.3));
-    assert_eq!(rig.handle.sounding(), 1);
+    assert_eq!(rig.handle.readings.sounding.get(), 1);
 }
 
 /// A voice the new one's `group` turns off does not count against the limit they share.
@@ -138,8 +138,8 @@ fn the_oldest_voice_is_taken_and_cut() {
         near(out[100 + k], level(0.3) + level(0.5) * left);
     }
     near(out[299], level(0.3));
-    assert_eq!(rig.handle.stolen(), Losses::evicted(1));
-    assert_eq!(rig.handle.unvoiced(), Losses::refused(0));
+    assert_eq!(rig.handle.readings.stolen.get(), Losses::evicted(1));
+    assert_eq!(rig.handle.readings.unvoiced.get(), Losses::refused(0));
 }
 
 #[test]
@@ -165,7 +165,7 @@ fn a_message_takes_only_earlier_voices() {
     let text = region(5, "key=60") + &region(2, "key=62") + &region(3, "key=62");
     let (rig, value) = played(&text, 2, &[60, 62]);
     near(value, level(0.2) + level(0.3));
-    assert_eq!(rig.handle.stolen(), Losses::evicted(1));
+    assert_eq!(rig.handle.readings.stolen.get(), Losses::evicted(1));
 }
 
 /// 16 voices are made for those turned off; past them one of the fading is cut short.
@@ -173,7 +173,7 @@ fn a_message_takes_only_earlier_voices() {
 fn a_fading_voice_is_cut_short_when_every_spare_one_fades() {
     let text = region(1, "key=60 group=1 off_by=1 off_mode=time off_time=10");
     let (rig, _) = played(&text, 1, &[60; 20]);
-    assert_eq!(rig.handle.sounding(), 17);
-    assert_eq!(rig.handle.stolen(), Losses::evicted(3));
-    assert_eq!(rig.handle.unvoiced(), Losses::refused(0));
+    assert_eq!(rig.handle.readings.sounding.get(), 17);
+    assert_eq!(rig.handle.readings.stolen.get(), Losses::evicted(3));
+    assert_eq!(rig.handle.readings.unvoiced.get(), Losses::refused(0));
 }

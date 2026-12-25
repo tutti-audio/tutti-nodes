@@ -60,7 +60,7 @@ fn a_value_is_kept_while_a_voice_sounds_it() {
     let (old, value) = block(&mut reader, &[]);
     assert_eq!(value, 1);
 
-    assert!(rig.replacer.publish(Arc::clone(&second)).is_none());
+    rig.replacer.set(Arc::clone(&second));
     let (new, value) = block(&mut reader, &[old]);
     assert_eq!((new != old, value), (true, 2));
     for _ in 0..3 {
@@ -75,22 +75,52 @@ fn a_value_is_kept_while_a_voice_sounds_it() {
 }
 
 #[test]
-fn a_value_published_before_the_node_has_run_waits_and_the_latest_wins() {
+fn a_value_set_before_the_node_has_run_waits_and_the_latest_wins() {
     let [first, second, third, fourth] = [1, 2, 3, 4].map(Arc::new);
     let mut rig = Rig::new(&first);
     let mut reader = rig.reader(1).unwrap();
     block(&mut reader, &[]);
-    assert!(rig.replacer.publish(Arc::clone(&second)).is_none());
+    rig.replacer.set(Arc::clone(&second));
     // The table with the second is not taken yet, so the third waits and the fourth takes its
     // place.
-    assert!(rig.replacer.publish(Arc::clone(&third)).is_none());
-    let replaced = rig.replacer.publish(Arc::clone(&fourth));
-    assert!(replaced.is_some_and(|value| Arc::ptr_eq(&value, &third)));
+    rig.replacer.set(Arc::clone(&third));
+    let newest = rig.replacer.set(Arc::clone(&fourth));
+    let back = rig.replacer.collect();
+    assert!(back.len() == 1 && Arc::ptr_eq(&back[0], &third), "{back:?}");
     assert_eq!(block(&mut reader, &[]).1, 2);
     assert!(!reader.written());
     rig.replacer.collect();
     assert!(reader.written(), "what wakes a sleeping node");
+    assert!(!rig.replacer.applied().has_reached(newest));
     assert_eq!(block(&mut reader, &[]).1, 4);
+    assert!(rig.replacer.applied().has_reached(newest));
+}
+
+#[test]
+fn a_value_is_applied_once_a_block_has_read_it() {
+    let [first, second, third] = [1, 2, 3].map(Arc::new);
+    let mut rig = Rig::new(&first);
+    let start = rig.replacer.applied();
+    // With no processor a value is in the table at once, and no block has read it.
+    let unread = rig.replacer.set(Arc::clone(&second));
+    assert!(!start.has_reached(unread));
+    assert!(!rig.replacer.applied().has_reached(unread));
+    let mut reader = rig.reader(1).unwrap();
+    assert!(rig.replacer.applied().has_reached(unread));
+    block(&mut reader, &[]);
+
+    let set = rig.replacer.set(Arc::clone(&third));
+    assert_eq!(rig.replacer.applied(), unread);
+    block(&mut reader, &[]);
+    assert_eq!(rig.replacer.applied(), set);
+    // Letting the second go is a table of its own, which moves no value.
+    rig.replacer.collect();
+    assert_eq!(rig.replacer.applied(), set);
+    drop(reader);
+    let after = rig.replacer.set(Arc::clone(&first));
+    assert_eq!(rig.replacer.applied(), set, "no processor took it");
+    let _reader = rig.reader(1).unwrap();
+    assert_eq!(rig.replacer.applied(), after);
 }
 
 #[test]
@@ -101,7 +131,7 @@ fn one_reader_at_a_time() {
     assert_eq!(rig.reader(1).err(), Some(ReaderInUse));
     drop(reader);
     // With no reader no note sounds a value.
-    assert!(rig.replacer.publish(Arc::clone(&second)).is_none());
+    rig.replacer.set(Arc::clone(&second));
     let mut reader = rig.reader(1).unwrap();
     assert_eq!(block(&mut reader, &[]).1, 2);
     assert!(!rig.kept(&first));

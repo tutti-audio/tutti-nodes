@@ -7,7 +7,7 @@
 //!     test -p tutti-nodes-control --release --lib
 //! ```
 //!
-//! The control thread publishes two values while the audio thread renders two blocks, the first
+//! The control thread sets two values while the audio thread renders two blocks, the first
 //! starting a note. No block finds the note's place empty, or with another value: the model fails
 //! when a count is read before the number of the table taken, and when a table is published
 //! before the last one is taken.
@@ -59,10 +59,18 @@ fn no_voice_finds_its_value_gone_or_replaced() {
             block(&mut reader, &mut note);
             (reader, note)
         });
-        drop(replacer.publish(Arc::clone(&second)));
-        drop(replacer.publish(Arc::clone(&third)));
+        replacer.set(Arc::clone(&second));
+        let newest = replacer.set(Arc::clone(&third));
         let (mut reader, mut note) = audio.join().expect("the audio thread");
         // The table in force once both have finished.
         block(&mut reader, &mut note);
+        // The newest value is taken once `collect` has installed it, and is not said to be before.
+        replacer.collect();
+        reader.read(|table| {
+            let sounds = table.get(table.current());
+            assert!(sounds.is_some_and(|value| Arc::ptr_eq(value, &third)));
+        });
+        reader.report(note.iter().map(|&(place, _)| place));
+        assert!(replacer.applied().has_reached(newest));
     });
 }

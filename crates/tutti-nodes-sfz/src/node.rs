@@ -13,6 +13,7 @@ use tutti_mpe::Zones;
 use tutti_nodes_control::{Control, PlaceSource, Ports, ReaderInUse, Replacer, SyncedTransport};
 use tutti_param::Param;
 use tutti_rt_metrics::{Gauge, GaugeWriter, SharedCounter, gauge};
+use tutti_rt_seqlock::Generation;
 use tutti_sfz::ControllerError;
 use tutti_sfz_file::SourceNumber;
 use tutti_timeline::Transport;
@@ -140,7 +141,7 @@ impl Default for SfzConfig {
 /// # Voices
 ///
 /// A message starts at most [`SfzConfig::voices`] regions; the rest are counted
-/// ([`SfzHandle::unvoiced`]) and are as if the file did not have them, so they turn nothing off
+/// ([`SfzReadings::unvoiced`]) and are as if the file did not have them, so they turn nothing off
 /// and count against no limit.
 ///
 /// The file's `polyphony`, `note_polyphony` and `note_selfmask` choose the voices that give way
@@ -151,12 +152,12 @@ impl Default for SfzConfig {
 /// longer counts against the voices; 16 more are made for those. A new voice that finds the
 /// node's voices all sounding takes one of an earlier message: a released one before one that
 /// is not, then the quietest, then the oldest. That voice is cut with a fade of
-/// [`CUT_FADE`](crate::CUT_FADE) frames and counted ([`SfzHandle::stolen`]), as is one of the
+/// [`CUT_FADE`](crate::CUT_FADE) frames and counted ([`SfzReadings::stolen`]), as is one of the
 /// fading voices cut short when all 16 more are busy.
 ///
 /// # A new file
 ///
-/// [`SfzHandle::load`] has the node play another instrument while it plays: new notes take the
+/// [`SfzHandle::set`] has the node play another instrument while it plays: new notes take the
 /// new one, and those that sound go on with theirs. A node has one processor at a time, so a
 /// second `prepare` fails while the first one's lives; [`SfzHandle::fork`] is another node for
 /// a second render.
@@ -184,17 +185,27 @@ pub struct SfzNode<F> {
     /// Moves when the app sets a controller.
     set: Gauge<u64>,
     transport: Option<Publisher<Transport>>,
-    readings: Readings,
+    readings: SfzReadings,
 }
 
-/// The cells the processor writes and the handle reads.
+/// The counts of an [`SfzNode`]. Each counts from when the node was made, and a clone reads the
+/// same count.
 #[derive(Debug, Clone)]
-pub(crate) struct Readings {
-    pub(crate) sounding: Gauge<u32>,
-    pub(crate) unvoiced: SharedCounter<Losses>,
-    pub(crate) stolen: SharedCounter<Losses>,
-    pub(crate) overflows: SharedCounter<Losses>,
-    pub(crate) transport_losses: SharedCounter<Losses>,
+pub struct SfzReadings {
+    /// The voices that sounded at the end of the node's last block, those turned off and still
+    /// fading among them.
+    pub sounding: Gauge<u32>,
+    /// The regions a message would have started and no voice sounded (`refused`).
+    pub unvoiced: SharedCounter<Losses>,
+    /// The voices cut for another when the node had no voice left (`evicted`).
+    pub stolen: SharedCounter<Losses>,
+    /// The released keys that found no place to wait for their pedal and ended at once
+    /// ([`tutti_sfz::Selector::overflows`]).
+    pub overflows: SharedCounter<Losses>,
+    /// The transport changes published after the node rendered their frame (`lost`), and the
+    /// publications at another rate than the graph's, which the node did not follow
+    /// (`refused`): [`SyncedTransport`].
+    pub transport_losses: SharedCounter<Losses>,
 }
 
 impl<F> fmt::Debug for SfzNode<F> {
@@ -210,18 +221,19 @@ pub struct SfzHandle<F> {
     /// The gain of every output, sends among them, 1 to start with. The control input moves it
     /// in decibels.
     pub level: Param<Amplitude>,
+    /// The counts.
+    pub readings: SfzReadings,
     config: SfzConfig,
     replacer: Replacer<Version<F>>,
-    /// The versions not yet given back, the one loaded last at the end.
+    /// The versions not yet given back, the one set last at the end.
     versions: Vec<Arc<Version<F>>>,
-    /// The instrument loaded last.
+    /// The instrument set last.
     loaded: Arc<LoadedSfz<F>>,
     /// What the app has set of instruments' own controllers, whatever file it set it for.
     set: Vec<(SourceNumber, Normalized)>,
     sets: GaugeWriter<u64>,
     /// How many sets there have been.
     count: u64,
-    readings: Readings,
 }
 
 impl<F> fmt::Debug for SfzHandle<F> {
@@ -249,7 +261,7 @@ impl<F: Float> SfzNode<F> {
     ) -> (Self, SfzHandle<F>) {
         // The processor takes the writer when it is made.
         let (_, sounding) = gauge(0_u32);
-        let readings = Readings {
+        let readings = SfzReadings {
             sounding,
             unvoiced: SharedCounter::new(),
             stolen: SharedCounter::new(),
@@ -297,7 +309,7 @@ impl<F: Float> SfzHandle<F> {
     /// The file before still hears what ends its notes (note-offs, pedals, controllers), so
     /// that they release as it says, release samples among them, and starts nothing else. It
     /// is let go once its last voice has ended, with whatever it would still have started then.
-    /// The node keeps one file before: where a third is loaded while it sounds, its voices are
+    /// The node keeps one file before: where a third is set while it sounds, its voices are
     /// cut with the fade of [`CUT_FADE`](crate::CUT_FADE) frames.
     ///
     /// The channels keep what messages have told them; a controller no message has set takes
@@ -305,21 +317,29 @@ impl<F: Float> SfzHandle<F> {
     /// counters and timers start afresh. What the app has set of an instrument's own
     /// controllers holds for every file that has the number.
     ///
-    /// The node takes one file at a time, so one loaded before it has run since the last load
-    /// **waits**, and only [`collect`](Self::collect) or another load hands it over. Returns
-    /// the waiting instrument `loaded` takes the place of, which the node never gets. It
-    /// allocates; call it off the audio thread.
-    pub fn load(&mut self, loaded: Arc<LoadedSfz<F>>) -> Option<Arc<LoadedSfz<F>>> {
+    /// The newest file wins. The node takes one at a time, so one set before it has run since the
+    /// last set **waits**, and only [`collect`](Self::collect) or another set hands it over; a
+    /// newer one takes the place of one that waits, which the node then never gets. Answers the
+    /// generation to compare [`applied`](Self::applied) with. It allocates; call it off the audio
+    /// thread.
+    pub fn set(&mut self, loaded: Arc<LoadedSfz<F>>) -> Generation {
         let version = Version::new(Arc::clone(&loaded), self.config.seed, &self.set);
         self.loaded = loaded;
         self.versions.push(Arc::clone(&version));
-        let replaced = self.replacer.publish(version)?;
-        self.versions.retain(|v| !Arc::ptr_eq(v, &replaced));
-        Some(Arc::clone(&replaced.loaded))
+        self.replacer.set(version)
     }
 
-    /// Hands a waiting instrument to the node, if it has run since the last load, and gives back
-    /// each instrument it is done with: no voice of the node sounds it. One may stay alive
+    /// The generation of the last instrument the node's new notes sound: one is applied once this
+    /// [has reached](Generation::has_reached) what its [`set`](Self::set) answered. One that a newer
+    /// set replaced counts as applied with the newer one.
+    #[must_use]
+    pub fn applied(&self) -> Generation {
+        self.replacer.applied()
+    }
+
+    /// Hands a waiting instrument to the node, if it has run since the last set, and gives back
+    /// each instrument it is done with, for which no voice of the node sounds, or which a newer one
+    /// replaced while it waited. One may stay alive
     /// until the next `Graph::reclaim`. Call it regularly, where the app calls
     /// `Graph::reclaim`: without it a waiting instrument is never played and one done with stays
     /// in memory. It allocates and frees; call it off the audio thread.
@@ -333,7 +353,7 @@ impl<F: Float> SfzHandle<F> {
     }
 
     /// Another node with what this handle has set now, for a render of its own, such as a
-    /// bounce while this one plays: the instrument loaded last, the config, the level and the
+    /// bounce while this one plays: the instrument set last, the config, the level and the
     /// instrument's own controllers. It has heard no message. A later call on either handle
     /// does not reach the other. The transport is given to it by
     /// [`with_transport`](SfzNode::with_transport).
@@ -359,7 +379,7 @@ impl<F: Float> SfzHandle<F> {
     ///
     /// # Errors
     ///
-    /// [`ControllerError::Unknown`] where the instrument loaded last has no such controller of
+    /// [`ControllerError::Unknown`] where the instrument set last has no such controller of
     /// its own.
     pub fn set_controller(
         &mut self,
@@ -391,7 +411,7 @@ impl<F: Float> SfzHandle<F> {
         Ok(self.cell(number)?.load())
     }
 
-    /// The cell of `number` in the instrument loaded last.
+    /// The cell of `number` in the instrument set last.
     fn cell(&self, number: SourceNumber) -> Result<&Param<Normalized>, ControllerError> {
         self.versions
             .last()
@@ -399,38 +419,9 @@ impl<F: Float> SfzHandle<F> {
             .ok_or(ControllerError::Unknown(number))
     }
 
-    /// The instrument loaded last.
+    /// The instrument set last, applied or not.
     pub fn loaded(&self) -> &Arc<LoadedSfz<F>> {
         &self.loaded
-    }
-
-    /// The voices that sounded at the end of the node's last block, those turned off and still
-    /// fading among them.
-    pub fn sounding(&self) -> u32 {
-        self.readings.sounding.get()
-    }
-
-    /// The regions a message would have started and no voice sounded, since the node was made.
-    pub fn unvoiced(&self) -> Losses {
-        self.readings.unvoiced.get()
-    }
-
-    /// The voices cut for another when the node had no voice left, since it was made.
-    pub fn stolen(&self) -> Losses {
-        self.readings.stolen.get()
-    }
-
-    /// The released keys that found no place to wait for their pedal and ended at once
-    /// ([`tutti_sfz::Selector::overflows`]).
-    pub fn overflows(&self) -> Losses {
-        self.readings.overflows.get()
-    }
-
-    /// The changes of the transport published after the node rendered their frame, as `lost`, and the
-    /// publications of one at another rate than the graph's, which the node did not follow, as
-    /// `refused`.
-    pub fn transport_losses(&self) -> Losses {
-        self.readings.transport_losses.get()
     }
 }
 

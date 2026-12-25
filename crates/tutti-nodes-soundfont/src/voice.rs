@@ -205,7 +205,7 @@ impl Note {
 ///
 /// # Banks
 ///
-/// A voice sounds the bank [`Banks`](crate::Banks) had published when its note started, until
+/// A voice sounds the bank its [`SoundFontHandle`](crate::SoundFontHandle) had set when its note started, until
 /// the note ends: a legato's or a Portamento Control's new key is a region of that bank too.
 #[derive(Clone, Debug)]
 pub struct SoundFontVoice {

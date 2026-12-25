@@ -46,6 +46,10 @@ tutti-units.workspace = true
 tutti-buffers.workspace = true
 # The `Error` derive of the loading error.
 thiserror.workspace = true
+# `Param`, the cell of the level.
+tutti-param.workspace = true
+# `Generation`: the count of the banks set.
+tutti-rt-seqlock.workspace = true
 
 [dev-dependencies]
 tutti-graph-node = { workspace = true, features = ["testing"] }

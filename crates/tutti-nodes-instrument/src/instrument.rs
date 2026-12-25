@@ -66,8 +66,15 @@ pub struct InstrumentControls {
     /// The gain over the whole output, a linear gain. A control input moves it in decibels, at
     /// every frame.
     pub level: Param<Amplitude>,
-    /// The replies not sent, as past [`REPLIES_PER_BLOCK`] (`refused`), from when the node was
-    /// made.
+    /// The counts.
+    pub readings: InstrumentReadings,
+}
+
+/// The counts of an [`Instrument`]. Each counts from when the node was made, and a clone reads the
+/// same count.
+#[derive(Clone, Debug)]
+pub struct InstrumentReadings {
+    /// The replies not sent, as past [`REPLIES_PER_BLOCK`] (`refused`).
     pub unsent_replies: SharedCounter<Losses>,
 }
 
@@ -115,7 +122,7 @@ pub struct InstrumentControls {
 ///
 /// At most [`REPLIES_PER_BLOCK`] replies go out in any span of the graph's largest block. A
 /// request past that is not answered, and is counted in
-/// [`InstrumentControls::unsent_replies`].
+/// [`InstrumentReadings::unsent_replies`].
 ///
 /// # Stealing and cuts
 ///
@@ -227,7 +234,9 @@ impl<V: InstrumentVoice, P: InstrumentPatch<V>> Instrument<V, P> {
     pub fn new(rules: VoiceConfig, patch: P, voice: V) -> (Self, InstrumentControls) {
         let controls = InstrumentControls {
             level: Param::new(Amplitude::UNITY),
-            unsent_replies: SharedCounter::new(),
+            readings: InstrumentReadings {
+                unsent_replies: SharedCounter::new(),
+            },
         };
         let node = Self {
             rules,
@@ -236,7 +245,7 @@ impl<V: InstrumentVoice, P: InstrumentPatch<V>> Instrument<V, P> {
             level: controls.level.clone(),
             group: Group::MIN,
             channel: None,
-            unsent_replies: controls.unsent_replies.clone(),
+            unsent_replies: controls.readings.unsent_replies.clone(),
         };
         (node, controls)
     }

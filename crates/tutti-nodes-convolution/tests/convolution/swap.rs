@@ -1,5 +1,5 @@
 //! A response set while the node renders: the linear mix of the fade, the new response alone
-//! after it, one publish in flight, when it is applied, and the tail and idle across it.
+//! after it, the newest of several, when it is applied, and the tail and idle across it.
 
 use crate::support::{Rig, cut, direct, matrix, mono, noise, response, swap, taps};
 use arc_lend::Collector;
@@ -171,7 +171,7 @@ fn a_node_that_has_rung_out_takes_the_new_response_at_once() {
     let set = handle
         .set(response(&[&[0.5]], cut(P, Head::Direct)))
         .unwrap();
-    // The publish wakes it, over silence.
+    // The set wakes it, over silence.
     rig.run(64, |_, _| 0.0);
     assert!(!rig.is_skipped());
     assert!(handle.applied().has_reached(set), "no fade over silence");
