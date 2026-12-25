@@ -57,11 +57,12 @@ with the minimum-phase step design of `tutti-dsp-fir` (that crate's `fft` featur
 # #[cfg(feature = "min-blep-design")]
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 use std::sync::Arc;
+use tutti_dsp_fir::{MIN_BLEP_CROSSINGS, MIN_BLEP_OVERSAMPLING};
 use tutti_nodes_oscillator::{MinBlepOscillator, MinBlepWave, design_min_blep_table};
 use tutti_units::{Amplitude, Hz};
 
-// 64 entries to the sample and 16 zero crossings on each side.
-let table = Arc::new(design_min_blep_table(64.try_into()?, 16.try_into()?)?);
+// The dsp's default entries to the sample and zero crossings on each side.
+let table = Arc::new(design_min_blep_table(MIN_BLEP_OVERSAMPLING, MIN_BLEP_CROSSINGS)?);
 let (_oscillator, _controls) = MinBlepOscillator::<f32>::new(
     MinBlepWave::Saw,
     table,

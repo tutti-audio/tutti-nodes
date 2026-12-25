@@ -20,7 +20,8 @@ pub enum MinBlepDesignError {
 /// The table of a [`MinBlepOscillator`](crate::MinBlepOscillator): the minimum-phase band-limited
 /// step of `tutti_dsp_fir::min_blep_step`, `oversampling` entries to the sample, over
 /// `crossings` zero crossings on each side of the windowed sinc it is made from. The table spans
-/// `2 * crossings + 1` samples. Brandt's figure 4 uses an oversampling of 64 and 16 crossings.
+/// `2 * crossings + 1` samples. `tutti_dsp_fir::MIN_BLEP_OVERSAMPLING` and
+/// `tutti_dsp_fir::MIN_BLEP_CROSSINGS` are the pair of Brandt's figure 4.
 ///
 /// It allocates and runs large transforms: call it when the app sets up, and share the table
 /// through an [`Arc`](std::sync::Arc).
@@ -28,12 +29,11 @@ pub enum MinBlepDesignError {
 /// # Example
 ///
 /// ```
-/// use core::num::NonZeroUsize;
+/// use tutti_dsp_fir::{MIN_BLEP_CROSSINGS, MIN_BLEP_OVERSAMPLING};
 /// use tutti_nodes_oscillator::design_min_blep_table;
 ///
-/// let (oversampling, crossings) = (NonZeroUsize::new(64).unwrap(), NonZeroUsize::new(16).unwrap());
-/// let table = design_min_blep_table(oversampling, crossings)?;
-/// assert_eq!(table.span(), 33);
+/// let table = design_min_blep_table(MIN_BLEP_OVERSAMPLING, MIN_BLEP_CROSSINGS)?;
+/// assert_eq!(table.span(), 2 * MIN_BLEP_CROSSINGS.get() + 1);
 /// # Ok::<(), tutti_nodes_oscillator::MinBlepDesignError>(())
 /// ```
 ///

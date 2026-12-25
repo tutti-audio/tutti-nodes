@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, OnceLock};
 use tutti_buffers::Float;
-use tutti_dsp_fir::min_blep_step;
+use tutti_dsp_fir::{MIN_BLEP_CROSSINGS, MIN_BLEP_OVERSAMPLING, min_blep_step};
 use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_contract::{Instance, Shape, Source, Step, render, render_honouring_idle};
 use tutti_nodes_oscillator::{
@@ -113,14 +113,12 @@ pub(crate) fn play_unwired<F: Float>(
     out
 }
 
-/// A minBLEP table of 16 zero crossings each side at 64 entries to the sample (the figures of
-/// Brandt's paper), built once.
+/// A minBLEP table of the dsp's default pair (the figures of Brandt's paper), built once.
 pub(crate) fn table() -> Arc<MinBlepTable> {
     static TABLE: OnceLock<Arc<MinBlepTable>> = OnceLock::new();
     Arc::clone(TABLE.get_or_init(|| {
-        let oversampling = 64.try_into().unwrap();
-        let step = min_blep_step(oversampling, 16.try_into().unwrap()).unwrap();
-        Arc::new(MinBlepTable::new(&step, oversampling).unwrap())
+        let step = min_blep_step(MIN_BLEP_OVERSAMPLING, MIN_BLEP_CROSSINGS).unwrap();
+        Arc::new(MinBlepTable::new(&step, MIN_BLEP_OVERSAMPLING).unwrap())
     }))
 }
 
