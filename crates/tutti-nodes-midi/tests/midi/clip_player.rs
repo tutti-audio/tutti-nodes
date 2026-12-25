@@ -9,8 +9,9 @@ use tutti_nodes_contract::{
     output_does_not_depend_on_the_cut, process_does_not_allocate, write_while_skipped_is_heard,
 };
 use tutti_nodes_midi::tutti_midi_file::clip::Timeline;
-use tutti_nodes_midi::{ClipPlayer, ClipTimeline, Publisher};
-use tutti_ump::Ump;
+use tutti_nodes_midi::tutti_timeline::Playback;
+use tutti_nodes_midi::{Capacity, ClipPlayer, ClipTimeline, Count, Publisher};
+use tutti_ump::{Group, Ump, sysex7};
 use tutti_units::{Beat, Frame, Samples};
 
 use crate::support::{Chain, cc, off};
@@ -137,4 +138,27 @@ fn a_clip_player_reads_the_transport_at_its_output_frame() {
         .map(|e| (e.offset.get(), *e.value))
         .collect();
     assert_eq!(out, [(100, on(60))]);
+}
+
+#[test]
+fn a_clip_player_reads_its_chase_with_the_room_it_was_made_with() {
+    // A Real Time Single Note Tuning Change of program 3 of bank 1, then a note at beat 8.
+    let change = sysex7::Packets::from_payload(
+        Group::MIN,
+        sysex7::Payload::try_from([0x7F, 0x7F, 0x08, 0x07, 1, 3, 1, 60, 61, 0, 0].as_slice())
+            .unwrap(),
+    );
+    let events: Vec<(f64, Ump)> = change.map(|p| (0.0, p)).chain([(8.0, on(60))]).collect();
+    // Playback starts at beat 0.25, past the change: only a chase sends it.
+    let sent = |node: ClipPlayer| Chain::new(vec![Box::new(node)], 16).render(2).len();
+    let part_way = Playback::Playing {
+        since: Frame::ZERO,
+        from: Beat::new(0.25),
+    };
+    let session = Publisher::new(stopped().with_playback(part_way).unwrap());
+    let node = |events: &[(f64, Ump)]| ClipPlayer::new(&session, at_beats(events.to_vec())).0;
+    assert_eq!(sent(node(&events)), 0);
+    let count = |count| Count::new(count).unwrap();
+    let room = Capacity::new(count(2), count(128));
+    assert!(sent(node(&events).with_tuning(room)) > 0);
 }

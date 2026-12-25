@@ -1,6 +1,8 @@
 //! [`ClipTimeline`]: a clip's timeline as a [`ClipPlayer`](crate::ClipPlayer) reads it.
 
 use alloc::boxed::Box;
+use alloc::sync::Arc;
+use alloc::vec::Vec;
 use core::error::Error;
 use core::fmt;
 
@@ -9,6 +11,8 @@ use tutti_midi1::channel_voice;
 use tutti_ump::midi2::ChannelVoice;
 use tutti_ump::{Message, Ump};
 use tutti_units::Beat;
+
+use crate::index::Index;
 
 /// The packets of a `tutti-midi-file` timeline, checked and put in order: what a
 /// [`ClipPlayer`](crate::ClipPlayer) plays and what an app publishes to it.
@@ -36,7 +40,12 @@ use tutti_units::Beat;
 /// assert_eq!(clip.packets(), [(Beat::ZERO, on), (Beat::new(1.0), off)]);
 /// # Ok::<(), tutti_midi_effects::ClipTimelineError>(())
 /// ```
-#[derive(Clone, Debug, Default, PartialEq)]
+///
+/// Making one also works out what a [`ClipPlayer`](crate::ClipPlayer) needs to jump in it: the
+/// Groups it uses, what its messages set, and at places along it the status they give, so that a
+/// jump reads a bounded number of events. That allocates, and for a long clip takes time in
+/// proportion to it: make a clip off the audio thread.
+#[derive(Clone, Default)]
 pub struct ClipTimeline {
     packets: Box<[(Beat, Ump)]>,
     /// The places in `packets` of those a chase reads, all but the notes' own: a seek finds
@@ -44,6 +53,22 @@ pub struct ClipTimeline {
     chased: Box<[u32]>,
     /// Whether its Channel Voice messages are of the MIDI 1.0 Protocol, none of 2.0.
     midi1: bool,
+    /// Worked out of the packets.
+    index: Arc<Index>,
+}
+
+impl fmt::Debug for ClipTimeline {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ClipTimeline")
+            .field("packets", &self.packets)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PartialEq for ClipTimeline {
+    fn eq(&self, other: &Self) -> bool {
+        self.packets == other.packets
+    }
 }
 
 impl ClipTimeline {
@@ -60,6 +85,10 @@ impl ClipTimeline {
 
     pub(crate) fn chased(&self) -> &[u32] {
         &self.chased
+    }
+
+    pub(crate) fn index(&self) -> &Index {
+        &self.index
     }
 
     pub(crate) fn is_midi1(&self) -> bool {
@@ -84,15 +113,20 @@ impl ClipTimeline {
         };
         let midi1 = packets.iter().any(|e| protocol(&e.1) == Some(true))
             && !packets.iter().any(|e| protocol(&e.1) == Some(false));
-        let chased = (0..)
+        let chased: Box<[u32]> = (0..)
             .zip(&packets)
             .filter(|(_, e)| !is_of_a_note(&e.1))
             .map(|(place, _)| place)
+            .collect();
+        let read: Vec<Ump> = chased
+            .iter()
+            .map(|&place| packets[place as usize].1)
             .collect();
         Ok(Self {
             packets,
             chased,
             midi1,
+            index: Arc::new(Index::new(&read)),
         })
     }
 }

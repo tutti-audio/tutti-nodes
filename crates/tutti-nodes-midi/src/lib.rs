@@ -57,8 +57,8 @@ pub use arc_lend::Publisher;
 pub use tutti_midi_effects::tutti_midi_file;
 /// The settings of the nodes, from the effects they adapt.
 pub use tutti_midi_effects::{
-    ArpSettings, ClipTimeline, ClipTimelineError, Exponent, Kind, MAX_OCTAVES, MAX_REPEATS,
-    MIN_STEP, Pass, Pattern, Routes, Set, VelocityLaw,
+    ArpSettings, Capacity, ClipTimeline, ClipTimelineError, Count, Exponent, Kind, MAX_OCTAVES,
+    MAX_REPEATS, MIN_STEP, Pass, Pattern, Routes, Set, VelocityLaw,
 };
 pub use tutti_timeline;
 /// How [`ToMidi1`] writes the smallest and the largest values.

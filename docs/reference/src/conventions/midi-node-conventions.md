@@ -737,13 +737,27 @@ notes. A Note Off of a note ended so shall not be sent again.
 `a_loop_wrap_ends_the_note_it_cuts_and_plays_the_loop_again`; `a_stop_ends_all_notes_and_returns_the_controllers`;
 `another_clip_ends_the_notes_of_the_one_before_and_is_chased`.
 
-<a id="m56"></a>**M56.** At a new position the player shall send the General MIDI 2 chase of the clip's events before it for its
-Group, and the last Program Change of every Channel, in the clip's protocol. A controller it had moved that has its initial
-value there shall be returned, and a pedal that is down shall be lifted first.
+<a id="m56"></a>**M56.** At a new position the player shall send, for every Group, the General MIDI 2 chase of the clip's
+events before it and the last Program Change of every Channel, in the clip's protocol, so that a receiver there is as one
+that was played to from the start. What the output may have been given by an earlier position or clip shall be returned
+first, and a pedal that is down lifted before that.
 
-*Test*: `a_seek_chases_the_controllers_of_the_new_position`; `a_play_from_the_middle_chases_and_plays_from_there`;
+*Test* (`tutti-midi-effects`): `a_seek_in_midi1_is_as_playing_from_the_start`;
+`a_seek_in_midi2_is_as_playing_from_the_start`; `a_soundfont_generator_reaches_a_midi1_receiver_as_the_clip_set_it`;
+`a_program_of_a_bank_general_midi_2_has_not_is_chased_on_its_group`;
+`a_seek_chases_the_controllers_of_the_new_position`; `a_play_from_the_middle_chases_and_plays_from_there`;
 `a_loop_wrap_lifts_the_pedal_and_presses_it_again_where_the_loop_starts_with_it`; `a_midi2_clip_is_chased_in_midi2`;
 `the_chase_carries_a_system_exclusive`.
+
+<a id="m56a"></a>**M56a.** A chase shall read at most `ClipPlayer::CHASE_STEPS` steps in a call and allocate nothing. One
+whose status takes at most 2 000 messages, to an output that takes them, shall be done in the call of the jump. No event
+of the clip shall go out before the settings of its Channel and of the tunings its Channels have selected; an event that
+may depend on another tuning program shall wait for it.
+
+*Test*: `a_clip_without_tunings_is_chased_within_the_block_of_the_jump`;
+`a_long_chase_is_read_over_calls_and_sent_with_what_it_had_to_wait_for`;
+`notes_wait_for_the_tunings_their_channels_selected_and_not_for_the_others`;
+`a_loop_that_wraps_before_its_chase_is_over_goes_on_with_it`; `a_stop_during_a_chase_ends_it`.
 
 <a id="m57"></a>**M57.** A stop shall return the pedals, the bend, the pressure and every controller the clip moved (MIDI 1.0, Stop
 Message). A refused return shall be sent again while the transport is stopped.

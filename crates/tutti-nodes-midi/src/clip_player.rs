@@ -6,9 +6,8 @@ use tutti_graph_node::{
     Declaration, EventOutput, EventWriter, FixedRate, Io, Node, PrepareContext, PrepareError,
     Processor, RelativeRate,
 };
-use tutti_midi_effects::{ClipTimeline, Counts};
+use tutti_midi_effects::{Capacity, ClipTimeline, Counts};
 use tutti_timeline::Transport;
-use tutti_ump::Group;
 use tutti_units::{Frame, Samples};
 
 use crate::readings::NoteReadings;
@@ -56,7 +55,7 @@ use tutti_nodes_control::Published;
 pub struct ClipPlayer {
     transport: Publisher<Transport>,
     clip: Publisher<ClipTimeline>,
-    group: Group,
+    tuning: Capacity,
     notes: usize,
     events: u32,
     readings: NoteReadings,
@@ -79,7 +78,7 @@ impl ClipPlayer {
         let node = Self {
             transport: transport.clone(),
             clip: Publisher::new(clip),
-            group: Group::MIN,
+            tuning: Capacity::DEFAULT,
             notes: NOTES,
             events: CLIP_EVENTS,
             readings: NoteReadings::new(),
@@ -91,11 +90,12 @@ impl ClipPlayer {
         (node, controls)
     }
 
-    /// The node chasing the controllers of `group` (the first without this). It plays the events
-    /// of every Group.
+    /// The node with room for `tuning`'s tuning programs in the receiver that reads its chases
+    /// (one bank of 128 without this). What the room costs is
+    /// [`tutti_midi_effects::ClipPlayer::with_tuning`]'s.
     #[must_use]
-    pub fn with_group(mut self, group: Group) -> Self {
-        self.group = group;
+    pub fn with_tuning(mut self, tuning: Capacity) -> Self {
+        self.tuning = tuning;
         self
     }
 
@@ -122,7 +122,11 @@ impl<F: Float> Node<F> for ClipPlayer {
         let rate = FixedRate::new(self.events).unwrap_or(FixedRate::MAX);
         let mut ports = Declaration::new();
         let output = ports.event_output(RelativeRate::new(rate));
-        let effect = tutti_midi_effects::ClipPlayer::new(self.group, self.notes);
+        let mut effect = tutti_midi_effects::ClipPlayer::new(self.notes);
+        // The receiver is made with the default's room.
+        if self.tuning != Capacity::DEFAULT {
+            effect = effect.with_tuning(self.tuning);
+        }
         ports.set_final_call(releases(effect.max_releases()));
         let processor = ClipPlayerProcessor {
             output,

@@ -35,9 +35,11 @@ mod delay;
 mod delay_clock;
 mod effect;
 mod filter;
+mod index;
 mod keys;
 mod ledger;
 mod pedals;
+mod reading;
 mod repeat;
 mod schedule;
 mod sent;
@@ -65,6 +67,8 @@ pub use tutti_midi_file;
 pub use tutti_midi_set::Set;
 /// The playback state a synced effect reads.
 pub use tutti_timeline;
+/// The room for tuning programs of the receiver a [`ClipPlayer`] reads its clip with.
+pub use tutti_universal_sysex::tuning::{Capacity, Count};
 pub use velocity::{Exponent, VelocityLaw};
 
 // A node moves its effect to the thread that renders.
