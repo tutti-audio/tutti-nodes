@@ -3,7 +3,7 @@
 
 use crate::rig::*;
 use tutti_nodes_clip::tutti_dsp_interpolation::{Exponent, Law};
-use tutti_nodes_clip::{ClipAudio, ClipError, ClipFade, ClipValue};
+use tutti_nodes_clip::{CLIP_FADE, ClipAudio, ClipError, ClipFade, ClipValue};
 use tutti_units::{BeatDuration, Gain, Seconds};
 
 fn fade(seconds: f64, law: Law) -> ClipFade {
@@ -150,4 +150,28 @@ fn a_gain_and_a_fade_that_are_not_finite_are_refused() {
     }
     let value = ramp_clip(0.0).with_fade_out(fade(0.1, Law::Linear));
     assert_eq!(set(&mut rig, value), ClipError::FadeOutWithoutEnd);
+}
+
+/// What a clip plays sounds on for `CLIP_FADE` frames from where it ends, and no longer.
+#[test]
+fn a_clip_is_silent_from_clip_fade_frames_after_what_it_plays_ends() {
+    let fade = CLIP_FADE.get();
+    let ends_at = |out: &[f64], at: usize| {
+        assert!(out[at + fade - 2] != 0.0, "it sounds up to the fade's end");
+        assert!(
+            out[at + fade..].iter().all(|&x| x == 0.0),
+            "and not past it"
+        );
+    };
+    // Its own end, a beat after its start.
+    let value = ramp_clip(1.0).with_length(BeatDuration::new(1.0));
+    let mut rig = Rig::mono(playing(0, 0.0), value);
+    rig.to(2 * BEAT + 500);
+    ends_at(rig.mono_out(), 2 * BEAT);
+    // A stop of the transport.
+    let mut rig = Rig::mono(playing(0, 1.0), ramp_clip(1.0));
+    rig.to(1_000);
+    rig.publish(stopped(1.0));
+    rig.to(1_500);
+    ends_at(rig.mono_out(), 1_000);
 }

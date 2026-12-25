@@ -35,8 +35,8 @@ use tutti_timeline::Transport;
 ///
 /// Nothing is cut hard. Where what plays changes at once (a stop, a start, a seek, a wrap, a jump
 /// of the map, an end of the window or the region, a [`set`](ClipHandle::set), a change of the
-/// graph's latency), the old signal runs on for 64 frames as a fading tail and the new one takes
-/// what the tail leaves (`tutti-dsp-splice`). A new side that starts on the sample's first frame
+/// graph's latency), the old signal runs on for [`CLIP_FADE`](crate::CLIP_FADE) frames as a fading
+/// tail and the new one takes what the tail leaves (`tutti-dsp-splice`). A new side that starts on the sample's first frame
 /// enters at full, so its attack is kept. The node composes 64 frames ahead, which is no latency:
 /// the transport at those frames is known. A node removed from a graph fades as much as its last
 /// block has room for.

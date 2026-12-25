@@ -6,7 +6,7 @@ use crate::place::{State, next_sound, place};
 use arc_lend::Reader;
 use tutti_buffers::{ChannelCount, Float, Planes, PlanesMut};
 use tutti_dsp_sample::{PlaybackPosition, SampleReader};
-use tutti_dsp_splice::{Entry, FADE_LENGTH, Splice};
+use tutti_dsp_splice::{Entry, Splice};
 use tutti_graph_node::{AudioOutput, Io, Processor};
 use tutti_rt_metrics::{CounterWriter, GaugeWriter};
 use tutti_rt_seqlock::Generation;
@@ -15,7 +15,7 @@ use tutti_units::{Frame, Losses, SampleRate, Samples};
 
 /// The frames composed ahead of what is emitted, and the most composed in one piece: the old side
 /// of a jump the node did not see coming is these frames.
-pub(crate) const AHEAD: usize = FADE_LENGTH.get();
+pub(crate) const AHEAD: usize = crate::CLIP_FADE.get();
 
 /// Where the old side of a jump is read from.
 #[derive(Clone, Copy)]

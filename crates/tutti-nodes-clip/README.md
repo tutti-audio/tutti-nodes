@@ -16,7 +16,7 @@ Above speed 1 the default cubic folds; `ClipInterpolation::Sinc` band-limits.
 
 `ClipHandle::prepared` is the reading a `tutti_timeline::Locate` waits on, so that playback rolls once every clip has the new position.
 
-Nothing is cut hard. A stop, a start, a seek, a loop's wrap, a jump of the map, an end of the window or the region, a `set` and a change of the graph's latency each crossfade over 64 frames (`tutti-dsp-splice`), and a side that starts on the sample's first frame enters at full.
+Nothing is cut hard. A stop, a start, a seek, a loop's wrap, a jump of the map, an end of the window or the region, a `set` and a change of the graph's latency each crossfade over 64 frames (`CLIP_FADE`, by `tutti-dsp-splice`), and a side that starts on the sample's first frame enters at full.
 
 `ClipHandle::fork` gives a second node with the same value, for a bounce while the first plays.
 

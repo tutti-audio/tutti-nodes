@@ -34,6 +34,13 @@ pub use streamed::{
 pub use tutti_nodes_stream::{Fault, FeedError, SourcePanicked};
 pub use value::{ClipAudio, ClipInterpolation, ClipMap, ClipValue, Streamed};
 
+/// The output frames a clip goes on sounding for, counted from the output frame at which what it
+/// plays ends: its end, a jump or a stop of the transport, or a `set`. It is one figure for a
+/// [`Clip`] and a [`StreamedClip`]. A clip node taken out of the graph before a block has rendered
+/// these frames has its fade cut short, so an app that removes the clips it has no more use for
+/// keeps each this long past the last frame it was wanted at.
+pub const CLIP_FADE: tutti_units::Samples = tutti_dsp_splice::FADE_LENGTH;
+
 /// The cell a clip reads its transport from.
 pub use arc_lend::Publisher;
 /// The curves of a clip's fades.
