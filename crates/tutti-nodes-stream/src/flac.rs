@@ -6,7 +6,7 @@ use tutti_buffers::{Float, I24, InterleavedMut, Sample, SampleFormat, SignalSpec
 use tutti_flac::{DecodeError, Decoder};
 use tutti_units::{Frame, Samples};
 
-use crate::pcm::{CHUNK, converted};
+use crate::pcm::{CHUNK, converted, scratch};
 use crate::{ClipSource, OpenError};
 
 /// A [`ClipSource`] over a FLAC file in any seekable reader, such as a file. Its integer samples
@@ -38,7 +38,7 @@ enum Scratch {
 }
 
 impl Scratch {
-    fn of<R: Read + Seek>(decoder: &Decoder<R>) -> Option<Self> {
+    fn for_file<R: Read + Seek>(decoder: &Decoder<R>) -> Option<Self> {
         let length = CHUNK * decoder.spec().channels.channels().count();
         match decoder.sample_format() {
             SampleFormat::I8 => Some(Self::I8(scratch(length))),
@@ -48,10 +48,6 @@ impl Scratch {
             _ => None,
         }
     }
-}
-
-fn scratch<S: Sample>(length: usize) -> Box<[S]> {
-    vec![S::SILENCE; length].into_boxed_slice()
 }
 
 impl<R: Read + Seek> FlacSource<R> {
@@ -68,7 +64,7 @@ impl<R: Read + Seek> FlacSource<R> {
     fn over(decoder: Decoder<R>) -> Result<Self, OpenError<DecodeError>> {
         let frames = decoder.frames().ok_or(OpenError::NoLength)?;
         let found = decoder.sample_format();
-        let scratch = Scratch::of(&decoder).ok_or(OpenError::Format { found })?;
+        let scratch = Scratch::for_file(&decoder).ok_or(OpenError::Format { found })?;
         Ok(Self {
             decoder,
             frames: Samples::saturating_from(frames.get()),

@@ -6,6 +6,11 @@ use tutti_units::Samples;
 /// The frames a decoder is asked for at a time where its samples are converted.
 pub(crate) const CHUNK: usize = 4096;
 
+/// A scratch buffer of `length` samples.
+pub(crate) fn scratch<S: Sample>(length: usize) -> Box<[S]> {
+    vec![S::SILENCE; length].into_boxed_slice()
+}
+
 /// Fills `out` with what `decode` gives of samples of `S`, converted by full scale.
 ///
 /// `decode` is handed a block of as many channels as `out`, which it refuses if that is not the
@@ -18,15 +23,14 @@ pub(crate) fn converted<S: Sample, F: Float, E>(
 ) -> Result<Samples, E> {
     let channels = out.channels();
     let width = channels.count();
-    // As many whole frames of `out`'s width as the scratch holds, whatever that width is.
-    let piece = (scratch.len() / width).max(1) * width;
+    // As many whole frames of `out`'s width as the scratch holds: none where one frame is wider
+    // than it, and the decoder is then handed an empty block of that width to refuse.
+    let whole = scratch.len() / width * width;
     let mut total = 0;
-    for chunk in out.samples_mut().chunks_mut(piece) {
-        let block = scratch
-            .get_mut(..chunk.len())
-            .and_then(|scratch| InterleavedMut::new(scratch, channels).ok());
-        // A piece is whole frames and fits, unless a frame of `out` is wider than the scratch.
-        let Some(block) = block else {
+    for chunk in out.samples_mut().chunks_mut(whole.max(width).max(1)) {
+        // A piece of no more than `whole` samples is whole frames of `out`'s width.
+        let Ok(block) = InterleavedMut::new(&mut scratch[..chunk.len().min(whole)], channels)
+        else {
             break;
         };
         let (written, result) = decode(block);

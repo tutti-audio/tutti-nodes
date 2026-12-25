@@ -1,4 +1,4 @@
-//! [`AiffSource`], a source over a AIFF file.
+//! [`AiffSource`], a source over an AIFF file.
 
 use std::io::{Read, Seek};
 use std::marker::PhantomData;
@@ -7,7 +7,7 @@ use tutti_aiff::{AiffSample, ReadError, Reader};
 use tutti_buffers::{Float, I24, InterleavedMut, Sample, SampleFormat, SignalSpec};
 use tutti_units::{Frame, Samples};
 
-use crate::pcm::{CHUNK, converted};
+use crate::pcm::{CHUNK, converted, scratch};
 use crate::{ClipSource, OpenError};
 
 /// A [`ClipSource`] of `F` over an AIFF file in any seekable reader, such as a file.
@@ -91,10 +91,6 @@ impl<F: Float + AiffSample, R: Read + Seek> AiffSource<F, R> {
             float: PhantomData,
         })
     }
-}
-
-fn scratch<S: Sample>(length: usize) -> Box<[S]> {
-    vec![S::SILENCE; length].into_boxed_slice()
 }
 
 /// One block of the file's own samples: the frames written, and why fewer were.

@@ -320,8 +320,7 @@ impl Seek for Failing {
 }
 
 /// A read that fails mid-stream keeps the frames before it, and the source reads them again once
-/// the reader does. The MP3 files here are read whole when they are opened, so they have no such
-/// fault; the adapter is the Ogg Vorbis one's shape.
+/// the reader does.
 #[test]
 fn a_reader_that_fails_mid_stream_keeps_the_frames_before() {
     fn one<F: Float, T: ClipSource<F>>(
@@ -365,6 +364,13 @@ fn a_reader_that_fails_mid_stream_keeps_the_frames_before() {
     let whole = read_all(VorbisSource::new(Cursor::new(&file)).unwrap());
     one("vorbis", file, &whole, |reader| {
         VorbisSource::new(reader).unwrap()
+    });
+    // Longer than what the MP3 decoder reads at once: the audio frames of the file, which follow
+    // the frame of 417 bytes that states its length, several times over.
+    let file = STEREO_MP3[417..].repeat(12);
+    let whole = read_all(Mp3Source::new(Cursor::new(&file)).unwrap());
+    one("mp3", file, &whole, |reader| {
+        Mp3Source::new(reader).unwrap()
     });
 }
 
@@ -420,6 +426,13 @@ fn a_view_of_another_width_is_refused_and_nothing_is_read() {
         source
             .read(InterleavedMut::new(&mut wide, six).unwrap())
             .expect_err("a stereo file into a view of six channels");
+        assert_eq!(source.position(), Frame::new(0));
+        // One frame of it is longer than an adapter's own buffer.
+        let very = ChannelCount::clamped(10_000);
+        let mut frame = vec![0.0f32; 10_000];
+        source
+            .read(InterleavedMut::new(&mut frame, very).unwrap())
+            .expect_err("a stereo file into a view of 10000 channels");
         assert_eq!(source.position(), Frame::new(0));
     }
     let file = tutti_nodes_stream::tutti_wav::encode(&audio::<i16>()).unwrap();

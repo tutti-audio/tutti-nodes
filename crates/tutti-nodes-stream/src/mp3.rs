@@ -13,6 +13,11 @@ use crate::{ClipSource, OpenError};
 ///
 /// Opening it reads through the file to index it. A truncated or damaged file, which states no
 /// length, is refused.
+///
+/// The file is not kept in memory: it is read again, in blocks of 32 KiB, as it is decoded. What
+/// grows with its length is the index, 8 bytes for each MP3 frame of 1152 samples (576 at the
+/// lower rates), which is about 1.1 MB an hour at 44.1 kHz. A source made by
+/// [`with_reader`](Self::with_reader) shares it.
 pub struct Mp3Source<R> {
     decoder: Decoder<R>,
     frames: Samples,
