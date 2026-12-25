@@ -3,7 +3,7 @@ name = "tutti-nodes-clip"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "A clip node for the tutti graph: audio in memory placed on the transport through a time map, read by tutti-dsp-sample and declicked by tutti-dsp-splice"
+description = "Nodes that play audio in memory for the tutti graph: a clip placed on the transport and a triggered player, read by tutti-dsp-sample and declicked by tutti-dsp-splice"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -28,6 +28,8 @@ tutti-dsp-interpolation.workspace = true
 tutti-dsp-window.workspace = true
 # `Node`, `Processor`, `Declaration` and `Io`.
 tutti-graph-node.workspace = true
+tutti-nodes-control = { path = "../tutti-nodes-control", version = "0.1.0" }
+tutti-param.workspace = true
 # The transport a clip follows and its time maps; `Transport` and `TimeMap` are in the public API.
 tutti-timeline.workspace = true
 # `Beat`, `BeatDuration`, `SampleRate`, `Samples` and `Losses`.

@@ -22,7 +22,7 @@
 | 1 | `tutti-nodes-reverb` | `-control`, `-idle`; `-convolution` behind `fft` |
 | 0 | `tutti-nodes-inlet` | none (std; depends on `tutti-graph-node`; `rubato`'s `Async`) |
 | 0 | `tutti-nodes-stream` | none (std; no node and no dependency on the graph; `rubato`'s `Fft`) |
-| 0 | `tutti-nodes-clip` | none (std; `tutti-timeline`, `tutti-dsp-sample`, `tutti-dsp-splice`) |
+| 1 | `tutti-nodes-clip` | `-control` (std; `tutti-timeline`, `tutti-dsp-sample`, `tutti-dsp-splice` from outside) |
 | 1 | `tutti-nodes-meter` | `-control` |
 | 1 | `tutti-nodes-feedback` | none |
 | 1 | `tutti-nodes-spatial` | `-control`, `-idle` |

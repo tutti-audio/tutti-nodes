@@ -8,6 +8,7 @@ mod fades;
 mod graph;
 mod locate;
 mod placement;
+mod player;
 mod refusals;
 mod rig;
 mod sinc;

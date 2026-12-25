@@ -1,6 +1,6 @@
 # tutti-nodes-clip
 
-A clip node for the tutti graph: audio in memory placed on the transport.
+Nodes for the tutti graph that play audio in memory: a clip placed on the transport, and a player started by a trigger.
 
 `Clip<F>` plays a `ClipValue`: audio at the session's rate (float, or 16-, 24- or 32-bit integers), the `SampleLayout` of `tutti-dsp-sample` it is read by, the beat it starts on, its length and its time map. Its `ClipHandle` sets the value; `set` refuses, by name, what the node cannot play, and returns a `Generation` that `applied` reaches once the node renders from it.
 
@@ -19,6 +19,8 @@ Above speed 1 the default cubic folds; `ClipInterpolation::Sinc` band-limits.
 Nothing is cut hard. A stop, a start, a seek, a loop's wrap, a jump of the map, an end of the window or the region, a `set` and a change of the graph's latency each crossfade over 64 frames (`tutti-dsp-splice`), and a side that starts on the sample's first frame enters at full.
 
 `ClipHandle::fork` gives a second node with the same value, for a bounce while the first plays.
+
+`Player<F>` previews a `PlayerValue`, audio and its layout, off the transport: a trigger input starts it on the frame it rises, a release input lets go of a loop until release, and its speed is its `PlayerHandle`'s cell moved by a control input in octaves. It integrates its position, so the speed can be modulated at audio rate. A retrigger, a `set` and the end of the region crossfade over 64 frames, and it idles once it has ended. It renders no frames ahead of its inputs.
 
 ```rust
 use std::sync::Arc;

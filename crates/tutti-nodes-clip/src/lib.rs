@@ -1,4 +1,4 @@
-//! A clip node: audio in memory placed on the transport.
+//! Audio in memory, played: a clip on the transport and a player off it.
 #![doc = include_str!("../README.md")]
 #![forbid(unsafe_code)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
@@ -15,6 +15,7 @@ mod handle;
 mod level;
 mod node;
 mod place;
+mod player;
 mod processor;
 mod value;
 
@@ -22,6 +23,7 @@ pub use error::ClipError;
 pub use handle::ClipHandle;
 pub use level::ClipFade;
 pub use node::Clip;
+pub use player::{Player, PlayerHandle, PlayerValue};
 pub use value::{ClipAudio, ClipInterpolation, ClipMap, ClipValue};
 
 /// The cell a clip reads its transport from.

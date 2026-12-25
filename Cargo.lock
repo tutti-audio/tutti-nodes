@@ -2226,6 +2226,8 @@ dependencies = [
  "tutti-graph",
  "tutti-graph-node",
  "tutti-music",
+ "tutti-nodes-control",
+ "tutti-param",
  "tutti-rt-metrics",
  "tutti-rt-seqlock",
  "tutti-tempo",

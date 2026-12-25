@@ -4,8 +4,10 @@ use crate::level::ClipFade;
 use core::fmt;
 use std::sync::Arc;
 use tutti_buffers::{AudioBuf, ChannelCount, Float, I24, PlanesMut};
+use tutti_dsp_interpolation::Modulation;
 use tutti_dsp_sample::{
-    Direction, Interpolation, PlaybackPosition, ReadError, SampleLayout, SamplePoint, SampleReader,
+    Direction, Interpolation, PlaybackPosition, Read, ReadError, ReadRate, SampleLayout,
+    SamplePoint, SampleReader,
 };
 use tutti_timeline::TimeMap;
 use tutti_units::{Beat, BeatDuration, Gain, SampleRate, Samples, Seconds};
@@ -70,6 +72,24 @@ impl<F: Float> ClipAudio<F> {
 }
 
 impl<F: Float + SamplePoint<F>> ClipAudio<F> {
+    /// [`SampleReader::read`] over the samples.
+    pub(crate) fn read(
+        &self,
+        reader: &mut SampleReader,
+        interpolation: Interpolation<'_, F>,
+        rate: ReadRate,
+        modulation: Modulation<'_, F>,
+        out: &mut PlanesMut<'_, F>,
+    ) -> Result<Read, ReadError> {
+        each_format!(self, audio => reader.read(
+            audio.as_planes(),
+            interpolation,
+            rate,
+            modulation,
+            out,
+        ))
+    }
+
     /// [`SampleReader::read_along`] over the samples.
     pub(crate) fn read_along(
         &self,

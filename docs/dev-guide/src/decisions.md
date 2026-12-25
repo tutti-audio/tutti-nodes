@@ -816,3 +816,18 @@ This changes "the chase" of the entry "the clip player".
 - **What the output was told is returned with the receiver's `chase_returns`**, over what every clip played has set, and
   then the status is sent. A controller can show its initial value and then its own on one frame.
 - **Tuning programs no Channel has selected go last**, and the clip's events that may depend on them wait.
+
+## 2026-12-25: the preview player
+
+`Player` and `PlayerHandle` are in `tutti-nodes-clip`: they play the same audio by the same layout as a clip. Where the
+design was silent, the plainest option was taken:
+
+- **Its ports are a trigger, a release and the speed's control input,** in that order. A trigger or release frame at or
+  above 0.5 is high, and only a rise acts, as for the envelope node.
+- **Its speed is a `Param<PlaybackRate>` moved by the control input in octaves,** the cell read once a block.
+- **A `set` stops what sounds.** The next trigger plays the new value.
+- **The end of a region fades** by reading on through the file under silence. At the file's end there is nothing to
+  read on.
+- **A start on the sample's first frame, forwards, enters at full;** any other start fades in.
+- **A removal fades what sounds** over the final block, at most 64 frames, as a clip does.
+- **No playing reading on the handle.** The node's idle report and `applied` are what it says of itself.
