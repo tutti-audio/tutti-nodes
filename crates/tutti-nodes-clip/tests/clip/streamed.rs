@@ -10,6 +10,7 @@ use tutti_dsp_sample::{Direction, Loop, LoopMode, ReadRate, SampleLayout};
 use tutti_graph::{Graph, NodeKey, Port, Wire};
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Alignment, Arrival, AudioOutput, OutputFrame, PrepareError, RenderConfig};
+use tutti_nodes_clip::Generation;
 use tutti_nodes_clip::tutti_nodes_stream::{ClipSource, MemorySource};
 use tutti_nodes_clip::{
     Clip, ClipAudio, ClipError, ClipFade, ClipFeeder, ClipInterpolation, ClipMap, ClipValue,
@@ -724,6 +725,7 @@ fn a_fill_says_what_it_planned_for_and_how_long_it_lasts() {
     // 2 400 frames of lookahead at 48 kHz.
     let ready = Filled::Ready {
         sent: set,
+        cues_sent: Generation::new(0),
         within: Seconds::new(0.05),
         refused: None,
     };
@@ -736,6 +738,7 @@ fn a_fill_says_what_it_planned_for_and_how_long_it_lasts() {
     assert_ne!(again, set);
     let ready = Filled::Ready {
         sent: again,
+        cues_sent: Generation::new(0),
         within: Seconds::new(0.05),
         refused: None,
     };

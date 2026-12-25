@@ -4,7 +4,7 @@ use crate::error::ClipError;
 use crate::level::Level;
 use crate::node::Clip;
 use crate::place::{SHORTEST_SEGMENT, beat_segment_frames};
-use crate::streamed::{ClipFeeder, StreamCapacity, StreamedClip};
+use crate::streamed::{ClipFeeder, Cues, StreamCapacity, StreamedClip};
 use crate::value::{ClipAudio, ClipInterpolation, ClipMap, ClipValue, Streamed};
 use arc_lend::Publisher;
 use core::fmt;
@@ -377,6 +377,8 @@ pub struct StreamedClipHandle<F: Float> {
     source: SourceBounds,
     capacity: StreamCapacity,
     missing: Counter<Losses>,
+    cues: Publisher<Cues>,
+    cued: Generation,
 }
 
 impl<F: Float> fmt::Debug for StreamedClipHandle<F> {
@@ -391,13 +393,42 @@ impl<F: Float> StreamedClipHandle<F> {
         source: SourceBounds,
         capacity: StreamCapacity,
         missing: Counter<Losses>,
+        cues: Publisher<Cues>,
     ) -> Self {
         Self {
             handle,
             source,
             capacity,
             missing,
+            cues,
+            cued: Generation::new(0),
         }
+    }
+
+    /// Replaces the list of cues: beats the app may jump to, whose pages the feeder keeps
+    /// loaded from its next [`fill`](crate::ClipFeeder::fill) on, as [`Target::Cue`](crate::Target::Cue)s. Returns
+    /// the generation [`Filled::Ready`](crate::Filled::Ready) reaches in `cues_sent`, and each
+    /// target names.
+    ///
+    /// # Errors
+    ///
+    /// [`ClipError`]: more cues than the capacity has room for, or one that is not a finite
+    /// beat. The list set before stays.
+    pub fn set_cues(&mut self, cues: &[Beat]) -> Result<Generation, ClipError> {
+        let most = self.capacity.cues;
+        if cues.len() > most {
+            let cues = cues.len();
+            return Err(ClipError::Cues { cues, most });
+        }
+        if let Some(place) = cues.iter().position(|beat| !beat.get().is_finite()) {
+            return Err(ClipError::Cue { place });
+        }
+        self.cued = Generation::new(self.cued.get().wrapping_add(1));
+        self.cues.publish(Cues {
+            generation: self.cued,
+            beats: cues.into(),
+        });
+        Ok(self.cued)
     }
 
     /// The frames left silent because their pages were not in: a seek to where nothing was
@@ -409,8 +440,8 @@ impl<F: Float> StreamedClipHandle<F> {
 
     /// Another streamed clip node with the value set here now, over `source`, for a render of its
     /// own under `transport`, such as a bounce while this one plays: a node, its handle and its
-    /// feeder, with the capacity of this one. A later [`set`](Self::set) on either handle does not
-    /// reach the other.
+    /// feeder, with the capacity of this one and no cues. A later [`set`](Self::set) on either
+    /// handle does not reach the other.
     ///
     /// # Errors
     ///

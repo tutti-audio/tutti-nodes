@@ -111,6 +111,20 @@ pub enum ClipError {
         /// The margin given.
         margin: Seconds,
     },
+    /// More cues than a streamed clip's capacity has room for.
+    #[error("{cues} cues are more than the {most} the streamed clip has room for")]
+    Cues {
+        /// The cues given.
+        cues: usize,
+        /// The capacity's.
+        most: usize,
+    },
+    /// A cue is not a finite beat.
+    #[error("cue {place} is not a finite beat")]
+    Cue {
+        /// Its index in the list.
+        place: usize,
+    },
     /// The source cannot be paged.
     #[error("the source cannot be paged: {0}")]
     Pages(#[from] ShapeError),

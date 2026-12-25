@@ -26,7 +26,7 @@ audio renders, bit for bit. `new` returns the node, a `StreamedClipHandle` that 
 (`ClipValue::streamed`), and a `ClipFeeder`, which the app runs off the audio thread, one page a `fill`. The feeder
 loads what the transport will read within a lookahead, its loop and the jumps of a time map with it, and what a play
 would read while the transport is stopped; The pages for the start of the
-transport's loop and for a queued start or seek stay loaded however far the playhead is from them, `StreamCapacity::margin`
+transport's loop, for a queued start or seek and for the app's cues (`StreamedClipHandle::set_cues`) stay loaded however far the playhead is from them, `StreamCapacity::margin`
 each, so a wrap misses nothing. A clip further off holds no pages. Where pages are not in, the clip fades out
 ahead of the gap, is silent and counts it, and fades in again on time once they arrive. A source that fails leaves its
 feeder faulted until a retry, and `StreamedClipHandle::fork` gives a second stream over its own source and transport.

@@ -6,7 +6,7 @@ use crate::streamed::*;
 use tutti_buffers::ChannelMap;
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
-use tutti_nodes_clip::{ClipError, Pin, Publisher, StreamCapacity, StreamedClip, Target};
+use tutti_nodes_clip::{ClipError, Filled, Pin, Publisher, StreamCapacity, StreamedClip, Target};
 use tutti_timeline::{At, Command, Machine, Transport};
 use tutti_units::{Beat, Frame, Seconds};
 
@@ -187,4 +187,150 @@ fn a_margin_is_checked() {
             "{margin}: {refused:?}"
         );
     }
+}
+
+/// [`pinning`] with room for `cues` cues.
+fn cueing(cues: usize) -> StreamCapacity {
+    StreamCapacity {
+        cues,
+        ..pinning(0.05)
+    }
+}
+
+/// Plays a clip from its start with cues on beats 4 and 6, fills `fills` times, then jumps to
+/// `beat` and renders with no more filling. Returns the frames left silent.
+fn jump_to(cues: usize, fills: Option<usize>, beat: f64) -> u64 {
+    let source = MemorySource::new(ramps(LONG, 1));
+    let mut streamed = streaming_with(ChannelMap::MONO, source, cueing(cues), playing(0, 0.0));
+    streamed.handle.set(whole(LONG)).unwrap();
+    let beats = [Beat::new(4.0), Beat::new(6.0)];
+    let cued = streamed.handle.set_cues(&beats[..cues]).unwrap();
+    match fills {
+        Some(fills) => {
+            for _ in 0..fills {
+                streamed.feeder.fill().unwrap();
+            }
+        }
+        None => {
+            load(&mut streamed.feeder);
+            let answer = streamed.feeder.fill().unwrap();
+            assert!(
+                matches!(answer, Filled::Ready { cues_sent, .. } if cues_sent == cued),
+                "{answer:?}"
+            );
+        }
+    }
+    let mut out = Rendering::over(&mut streamed.node);
+    run(&mut out, &mut streamed, 1_024, false);
+    assert_eq!(streamed.handle.missing().lost, 0);
+    streamed.transport.publish(playing(1_024, beat));
+    run(&mut out, &mut streamed, 3_072, false);
+    streamed.handle.missing().lost
+}
+
+/// A jump to a cue far from the playhead misses nothing, where without the cue it does.
+#[test]
+fn a_jump_to_a_cue_misses_nothing() {
+    assert_eq!(jump_to(2, None, 4.0), 0);
+    assert_eq!(jump_to(2, None, 6.0), 0);
+    assert!(jump_to(0, None, 4.0) > 1_000);
+}
+
+/// Pages are read for what is about to sound first, then for the targets in the order they are
+/// listed: three pages for the playhead, then four for the first cue.
+#[test]
+fn what_is_about_to_sound_is_read_before_the_targets_in_order() {
+    assert_eq!(jump_to(2, Some(7), 4.0), 0);
+    assert!(jump_to(2, Some(7), 6.0) > 1_000);
+    assert!(jump_to(2, Some(3), 4.0) > 1_000);
+}
+
+/// The targets are the loop's start and then the cues, each by its place in the list and the
+/// generation of that list, and a cue where the clip does not sound is silent.
+#[test]
+fn a_cue_is_reported_by_its_list_and_place() {
+    let source = MemorySource::new(ramps(LONG, 1));
+    let start = looped(playing(0, 0.0), 0.0, 1.0);
+    let mut streamed = streaming_with(ChannelMap::MONO, source, cueing(2), start);
+    streamed.handle.set(whole(LONG)).unwrap();
+    load(&mut streamed.feeder);
+    let of = streamed
+        .handle
+        .set_cues(&[Beat::new(4.0), Beat::new(-8.0)])
+        .unwrap();
+    load(&mut streamed.feeder);
+    assert_eq!(
+        streamed.feeder.targets(),
+        [
+            (Target::LoopStart, Pin::Kept),
+            (Target::Cue { of, place: 0 }, Pin::Kept),
+            (Target::Cue { of, place: 1 }, Pin::Silent),
+        ]
+    );
+}
+
+/// The pages of a list's cues go with it.
+#[test]
+fn a_new_list_of_cues_releases_the_old_ones_pages() {
+    let source = MemorySource::new(ramps(LONG, 1));
+    let mut streamed = streaming_with(ChannelMap::MONO, source, cueing(1), stopped(-8.0));
+    streamed.handle.set(whole(LONG)).unwrap();
+    let mut out = Rendering::over(&mut streamed.node);
+    let mut play = |streamed: &mut Streaming| {
+        for _ in 0..64 {
+            load(&mut streamed.feeder);
+            out.block(64);
+        }
+        streamed.feeder.buffers()
+    };
+    assert_eq!(play(&mut streamed), 0);
+    streamed.handle.set_cues(&[Beat::new(4.0)]).unwrap();
+    // 2 592 frames from source frame 96 000, mid-page: pages 93 to 96.
+    assert_eq!(play(&mut streamed), 4);
+    streamed.handle.set_cues(&[]).unwrap();
+    assert_eq!(play(&mut streamed), 0);
+}
+
+/// A list too long for the capacity, or with a beat that is not finite, is refused by name, and
+/// the list set before stays. A clip has room for no cues unless its capacity says so.
+#[test]
+fn a_list_of_cues_is_checked() {
+    let source = MemorySource::new(ramps(LONG, 1));
+    let mut streamed = streaming_with(ChannelMap::MONO, source, cueing(1), playing(0, 0.0));
+    streamed.handle.set(whole(LONG)).unwrap();
+    let of = streamed.handle.set_cues(&[Beat::new(4.0)]).unwrap();
+    let refused = streamed.handle.set_cues(&[Beat::new(1.0), Beat::new(2.0)]);
+    assert!(
+        matches!(refused, Err(ClipError::Cues { cues: 2, most: 1 })),
+        "{refused:?}"
+    );
+    for beat in [f64::NAN, f64::INFINITY] {
+        let refused = streamed.handle.set_cues(&[Beat::new(beat)]);
+        assert!(
+            matches!(refused, Err(ClipError::Cue { place: 0 })),
+            "{refused:?}"
+        );
+    }
+    load(&mut streamed.feeder);
+    assert_eq!(
+        streamed.feeder.targets(),
+        [(Target::Cue { of, place: 0 }, Pin::Kept)]
+    );
+    assert_eq!(StreamCapacity::default().cues, 0);
+}
+
+/// Every cue the capacity has room for has slots for its margin.
+#[test]
+fn each_cue_has_room_for_its_margin() {
+    let source = MemorySource::new(ramps(LONG, 1));
+    let mut streamed = streaming_with(ChannelMap::MONO, source, cueing(6), playing(0, 0.0));
+    streamed.handle.set(whole(LONG)).unwrap();
+    let beats: [Beat; 6] = std::array::from_fn(|n| Beat::new(1.0 + n as f64));
+    streamed.handle.set_cues(&beats).unwrap();
+    load(&mut streamed.feeder);
+    let targets = streamed.feeder.targets();
+    assert!(
+        targets.len() == 6 && targets.iter().all(|(_, pin)| *pin == Pin::Kept),
+        "{targets:?}"
+    );
 }

@@ -25,13 +25,14 @@ use tutti_rt_metrics::{Counter, Gauge, counter, gauge};
 use tutti_rt_notify::Notifier;
 use tutti_rt_seqlock::Generation;
 use tutti_timeline::{Playback, Transport};
-use tutti_units::{Frame, Losses, SampleRate, Samples, Seconds};
+use tutti_units::{Beat, Frame, Losses, SampleRate, Samples, Seconds};
 
 /// The output frames planned beyond the lookahead: what a node composes past its block, what it
 /// runs on past a jump, and one more such piece.
 const BEYOND: u64 = 3 * AHEAD as u64;
 
-/// The places a transport can jump to: the start of its loop, and a queued start or seek.
+/// The places the transport names as ones it can jump to: the start of its loop, and a queued
+/// start or seek.
 const TARGETS: usize = 2;
 
 /// A place playback can jump to, whose pages a [`ClipFeeder`] keeps loaded.
@@ -42,6 +43,20 @@ pub enum Target {
     LoopStart,
     /// The beat of a queued start or seek.
     Jump,
+    /// A beat of the app's own, given to [`StreamedClipHandle::set_cues`].
+    Cue {
+        /// The generation that `set_cues` returned for the list it is in.
+        of: Generation,
+        /// Its index in that list.
+        place: usize,
+    },
+}
+
+/// The list of the app's cues, as the handle publishes it to the feeder.
+#[derive(Debug)]
+pub(crate) struct Cues {
+    pub(crate) generation: Generation,
+    pub(crate) beats: Box<[Beat]>,
 }
 
 /// Whether a [`Target`]'s pages are kept.
@@ -58,8 +73,8 @@ pub enum Pin {
 
 /// The room a streamed clip is built with, fixed for as long as it lives.
 ///
-/// The default holds pages of 8192 frames, reads one second ahead and plays up to twice the
-/// source's speed. At that a clip of a stereo source in `f32` keeps at most 15 page buffers of
+/// The default holds pages of 8192 frames, reads one second ahead, plays up to twice the
+/// source's speed and has no cues. At that a clip of a stereo source in `f32` keeps at most 15 page buffers of
 /// 64 KiB, 0.9 MiB, and none while it is further off than the lookahead. The memory grows with
 /// the channels, the lookahead and the fastest speed, up to the source's own pages and two more.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -72,6 +87,9 @@ pub struct StreamCapacity {
     /// How much is kept loaded from each [`Target`] on, so that playback can jump there without
     /// waiting and the feeder has that long to read what follows: finite, and zero or longer.
     pub margin: Seconds,
+    /// How many cues [`StreamedClipHandle::set_cues`] takes at most. Each has slots for its
+    /// margin, as the loop's start and a queued jump have.
+    pub cues: usize,
     /// The fastest the clip is read, in source frames an output frame: a value that reads faster
     /// is refused.
     pub max_speed: ReadRate,
@@ -83,6 +101,7 @@ impl Default for StreamCapacity {
             page: NonZeroUsize::new(8192).unwrap_or(NonZeroUsize::MIN),
             lookahead: Seconds::new(1.0),
             margin: Seconds::new(0.5),
+            cues: 0,
             max_speed: ReadRate::clamped(2.0),
         }
     }
@@ -110,7 +129,7 @@ impl StreamCapacity {
         frames
             .div_ceil(self.page.get())
             .saturating_add(2)
-            .saturating_mul(TARGETS)
+            .saturating_mul(TARGETS.saturating_add(self.cues))
     }
 
     /// The slots of the pages about to sound, at `rate` output frames a second.
@@ -257,10 +276,15 @@ impl<F: Float> StreamedClip<F> {
         let (_, at) = gauge(0);
         let (_, missing) = counter();
         let notify = Publisher::new(None);
+        let cues = Publisher::new(Cues {
+            generation: Generation::new(0),
+            beats: Box::default(),
+        });
         let feeder = ClipFeeder {
             feeder,
             transport: shared.transport.clone(),
             values: shared.values.clone(),
+            cues: cues.clone(),
             at: at.clone(),
             window: capacity.window(session.get()),
             rate: session,
@@ -285,7 +309,7 @@ impl<F: Float> StreamedClip<F> {
             frames,
             most: capacity.max_speed,
         };
-        let handle = StreamedClipHandle::new(handle, bounds, capacity, missing);
+        let handle = StreamedClipHandle::new(handle, bounds, capacity, missing, cues);
         Ok((node, handle, feeder))
     }
 }
@@ -335,6 +359,8 @@ pub enum Filled {
     Ready {
         /// The generation of the value the pages were planned for.
         sent: Generation,
+        /// The generation of the cues whose targets they include.
+        cues_sent: Generation,
         /// The time left.
         within: Seconds,
         /// The first source frame that found no slot: the lookahead reads more places at once
@@ -353,9 +379,9 @@ pub enum Filled {
 /// and the frames it covers are what they were, so the calls between two blocks plan once.
 ///
 /// A wrap of the transport's loop cannot wait for a page, so the margin from the loop's start is
-/// kept loaded while the loop is armed, and so is the margin from the beat of a queued start or
-/// seek: the [`Target`]s, which [`targets`](Self::targets) reports. They have slots of their
-/// own, taken from nothing the read-ahead uses.
+/// kept loaded while the loop is armed, and so are the margins from the beat of a queued start
+/// or seek and from each of the app's cues: the [`Target`]s, which [`targets`](Self::targets)
+/// reports. They have slots of their own, taken from nothing the read-ahead uses.
 ///
 /// An offline render fills until [`Filled::Ready`] before each block, and has succeeded only if no
 /// feeder faulted and [`StreamedClipHandle::missing`] did not rise.
@@ -363,6 +389,7 @@ pub struct ClipFeeder<F: Float, T: ClipSource<F>> {
     feeder: Feeder<F, T>,
     transport: Publisher<Transport>,
     values: Publisher<Stored<F, Streamed>>,
+    cues: Publisher<Cues>,
     /// Where the node is: see [`Paged`].
     at: Gauge<u64>,
     /// The output frames planned ahead.
@@ -375,12 +402,12 @@ pub struct ClipFeeder<F: Float, T: ClipSource<F>> {
     window_of_spans: (Option<u64>, u64),
     /// The output frames kept from a target on.
     kept: u64,
-    /// The source frames each target of the transport reads.
+    /// The source frames each target reads.
     targets: Vec<(Target, Vec<Range<Samples>>)>,
     /// What the last [`fill`](Self::fill) found of each.
     pins: Vec<(Target, Pin)>,
-    /// The transport and the value planned from last.
-    planned: Option<(Arc<Transport>, Generation)>,
+    /// The transport, the value and the cues planned from last.
+    planned: Option<(Arc<Transport>, Generation, Generation)>,
     /// The output frame up to which everything wanted has been sent, under `planned`.
     covered: Option<u64>,
     /// Who the node tells of missing frames.
@@ -394,8 +421,9 @@ impl<F: Float, T: ClipSource<F>> fmt::Debug for ClipFeeder<F, T> {
 }
 
 impl<F: Float, T: ClipSource<F>> ClipFeeder<F, T> {
-    /// Lists the targets of `transport` and the source frames `clip` reads from each.
-    fn aim(&mut self, transport: &Transport, clip: Option<&Prepared<F, Streamed>>) {
+    /// Lists the targets of `transport` and `cues`, the most urgent first, and the source
+    /// frames `clip` reads from each.
+    fn aim(&mut self, transport: &Transport, clip: Option<&Prepared<F, Streamed>>, cues: &Cues) {
         self.targets.clear();
         let Some(clip) = clip.filter(|_| transport.rate() == self.rate) else {
             return;
@@ -406,9 +434,15 @@ impl<F: Float, T: ClipSource<F>> ClipFeeder<F, T> {
         let jump = transport
             .pending_jump()
             .map(|jump| (Target::Jump, jump.beat));
-        for (target, beat) in [loop_start, jump].into_iter().flatten() {
+        let of = cues.generation;
+        let cues = cues
+            .beats
+            .iter()
+            .enumerate()
+            .map(|(place, beat)| (Target::Cue { of, place }, *beat));
+        for (target, beat) in [loop_start, jump].into_iter().flatten().chain(cues) {
             // What plays from there, as a transport that had just come to it. The beats of a
-            // loop and of a queued jump are finite.
+            // loop, of a queued jump and of a cue are finite.
             let since = Frame::ZERO;
             let playing = Playback::Playing { since, from: beat };
             let mut spans = Vec::new();
@@ -481,12 +515,17 @@ impl<F: Float, T: ClipSource<F>> ClipFeeder<F, T> {
     pub fn fill(&mut self) -> Result<Filled, FeedError> {
         let transport = self.transport.current();
         let value = self.values.current();
-        let same = self.planned.as_ref().is_some_and(|(then, generation)| {
+        let cues = self.cues.current();
+        let same = self.planned.as_ref().is_some_and(|(then, generation, _)| {
             Arc::ptr_eq(then, &transport) && *generation == value.generation
         });
         if !same {
             self.covered = None;
-            self.aim(&transport, value.clip.as_ref());
+        }
+        // New cues change the targets and nothing of what is about to sound.
+        let cued = |(_, _, then): &(_, _, Generation)| *then == cues.generation;
+        if !same || !self.planned.as_ref().is_some_and(cued) {
+            self.aim(&transport, value.clip.as_ref(), &cues);
         }
         // While the transport rolls the node says where it is.
         let node = self.at.get().saturating_sub(1);
@@ -504,7 +543,7 @@ impl<F: Float, T: ClipSource<F>> ClipFeeder<F, T> {
             self.window_of_spans = (start, to - from);
         }
         let to = from.saturating_add(self.window_of_spans.1);
-        self.planned = Some((transport, value.generation));
+        self.planned = Some((transport, value.generation, cues.generation));
         let mut spans = Wanted::new(&self.spans);
         let mut targets: Vec<_> = self
             .targets
@@ -534,6 +573,7 @@ impl<F: Float, T: ClipSource<F>> ClipFeeder<F, T> {
             Sent::Waiting => Filled::Waiting { within },
             Sent::Ready => Filled::Ready {
                 sent: value.generation,
+                cues_sent: cues.generation,
                 within,
                 refused,
             },
@@ -565,11 +605,14 @@ impl<F: Float, T: ClipSource<F>> ClipFeeder<F, T> {
         self.feeder.retry()
     }
 
-    /// Each target of the transport planned for, and whether its pages are kept, as of the last
+    /// Each target planned for, and whether its pages are kept, as of the last
     /// [`fill`](Self::fill).
     ///
-    /// A target's pages are loaded from the fill that first sees it, ahead of nothing: they are
-    /// there when [`Filled::Ready`] has been answered and a block has rendered.
+    /// A `fill` reads at most one page, in this order: what is about to sound, then the targets
+    /// as they are listed here: the loop's start, the queued jump, and the cues in the order of
+    /// the app's list. A target's pages are in the node once [`Filled::Ready`] has been answered
+    /// and a block has rendered. The slots for targets go in the same order, so that where they
+    /// run out, the targets listed first are the ones kept.
     #[must_use]
     pub fn targets(&self) -> &[(Target, Pin)] {
         &self.pins
