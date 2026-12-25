@@ -1,19 +1,17 @@
 //! The tube stage node.
 
 use crate::GRID;
-use crate::stage::Stage;
+use crate::shaper::{self, Circuit};
 use core::marker::PhantomData;
-use tutti_buffers::{ChannelMap, Float};
+use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_fir::OversamplingFactor;
 use tutti_dsp_interpolation::Offset;
-use tutti_dsp_nonlinear::{TubeDrive, TubeStage as Circuit, TubeStageControls as Aim};
-use tutti_graph_node::{
-    AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
-};
-use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
+use tutti_dsp_nonlinear::{TubeDrive, TubeStage as Dsp, TubeStageControls as Aim};
+use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
+use tutti_nodes_control::Control;
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
-use tutti_units::{Samples, Tail, Unit};
+use tutti_units::{Latency, Samples, Tail, Unit};
 
 /// The cell an app writes to move a [`TubeStage`]; clones share it.
 ///
@@ -117,10 +115,40 @@ impl<F: Float> TubeStage<F> {
     }
 }
 
-/// The dsp controls for the drive, already kept in its range.
-fn aim(drive: f64) -> Aim {
-    Aim {
-        drive: TubeDrive::from_raw(drive),
+impl<F: Float> Circuit<F, 1> for Dsp<F> {
+    const TAIL_MOVES: bool = true;
+
+    fn retarget(&mut self, [drive]: [f64; 1]) {
+        Dsp::retarget(
+            self,
+            &Aim {
+                drive: TubeDrive::from_raw(drive),
+            },
+        );
+    }
+
+    fn jump_to_target(&mut self) {
+        Dsp::jump_to_target(self);
+    }
+
+    fn advance(&mut self, frames: Samples) {
+        Dsp::advance(self, frames);
+    }
+
+    fn process(&mut self, block: &mut Block<'_, F>) -> Result<(), BlockMismatch> {
+        Dsp::process(self, block)
+    }
+
+    fn reset(&mut self) {
+        Dsp::reset(self);
+    }
+
+    fn tail(&self) -> Tail {
+        Dsp::tail(self, Idle::FLOOR)
+    }
+
+    fn latency(&self) -> Latency {
+        Dsp::latency(self)
     }
 }
 
@@ -129,100 +157,26 @@ impl<F: Float> Node<F> for TubeStage<F> {
         &mut self,
         cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let config = cx.config();
-        let stage = Stage::<F>::new(
+        let map = self.map;
+        shaper::prepare(
+            cx,
+            map,
             self.oversampling,
-            config.sample_rate(),
-            self.map.channels(),
-            config.max_block(),
-        )?;
-        let mut ports = Ports::new();
-        let signal = ports.audio_input(self.map);
-        let drive = Control::declare(
-            &mut ports,
-            self.drive.clone(),
-            Offset::Linear,
-            TubeDrive::MIN..=TubeDrive::MAX,
-        );
-        let out = ports.audio_output(self.map);
-        let designed = drive.value();
-        let mut circuit = Circuit::new(
-            self.map.channels(),
-            stage.rate(),
-            Samples::new(GRID * stage.times()),
-        );
-        circuit.retarget(&aim(designed));
-        circuit.jump_to_target();
-        ports.set_latency(stage.latency_with(circuit.latency()));
-        let processor = TubeStageProcessor {
-            circuit,
-            stage,
-            designed: DesignedValues::new([designed]),
-            idle: Idle::new(Tail::Unknown),
-            signal,
-            drive,
-            out,
-        };
-        Ok(ports.finish(processor))
-    }
-}
-
-struct TubeStageProcessor<F: Float> {
-    circuit: Circuit<F>,
-    stage: Stage<F>,
-    designed: DesignedValues<1>,
-    idle: Idle,
-    signal: AudioInput,
-    drive: Control<TubeDrive>,
-    out: AudioOutput,
-}
-
-impl<F: Float> Processor<F> for TubeStageProcessor<F> {
-    fn process(&mut self, io: &mut Io<'_, '_, F>) {
-        let (first, frames) = (io.output_frame(), io.block_frames());
-        // A node first called past frame 0 takes its cells at once.
-        let adding = self.idle.is_first_call() && first.get() > 0;
-        let skipped = self
-            .stage
-            .runner_frames(self.idle.start_block(first, frames));
-        if adding {
-            let value = self.drive.value();
-            if self.designed.update([value]) {
-                self.circuit.retarget(&aim(value));
-            }
-            self.circuit.jump_to_target();
-        }
-        // The frames skipped move the ramps and the chunks on, before a woken node reads a cell.
-        self.circuit.advance(skipped);
-        let quiet;
-        {
-            let (inputs, mut outputs) = io.audio();
-            quiet = inputs.is_silent(self.signal) && self.drive.is_silent(&inputs);
-            let input = inputs.get(self.signal);
-            let mut output = outputs.get_mut(self.out);
-            for cell in Grid::new(GRID).cells(first, frames) {
-                let start = cell.range.start;
-                if cell.on_grid {
-                    let value = self.drive.value_at(&inputs, start);
-                    if self.designed.update([value]) {
-                        self.circuit.retarget(&aim(value));
-                    }
-                }
-                let circuit = &mut self.circuit;
-                self.stage.run(&input, &mut output, cell.range, |block| {
-                    circuit.process(block)
-                });
-            }
-        }
-        if quiet {
-            self.idle
-                .set_tail(self.stage.graph_rate_tail(self.circuit.tail(Idle::FLOOR)));
-        }
-        if self.idle.rest(quiet, frames, || {
-            self.circuit.reset();
-            self.stage.reset();
-        }) {
-            io.report_idle();
-        }
+            |ports, _| {
+                Control::declare(
+                    ports,
+                    self.drive.clone(),
+                    Offset::Linear,
+                    TubeDrive::MIN..=TubeDrive::MAX,
+                )
+            },
+            |stage| {
+                Dsp::<F>::new(
+                    map.channels(),
+                    stage.rate(),
+                    Samples::new(GRID * stage.times()),
+                )
+            },
+        )
     }
 }

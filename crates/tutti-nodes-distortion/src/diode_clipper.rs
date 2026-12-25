@@ -1,19 +1,17 @@
 //! The diode clipper node.
 
 use crate::GRID;
-use crate::stage::Stage;
+use crate::shaper::{self, Circuit};
 use core::marker::PhantomData;
-use tutti_buffers::{ChannelMap, Float};
+use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_fir::OversamplingFactor;
 use tutti_dsp_interpolation::Offset;
-use tutti_dsp_nonlinear::{ClipperDrive, DiodeClipper as Circuit, DiodeClipperControls as Aim};
-use tutti_graph_node::{
-    AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
-};
-use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
+use tutti_dsp_nonlinear::{ClipperDrive, DiodeClipper as Dsp, DiodeClipperControls as Aim};
+use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
+use tutti_nodes_control::Control;
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
-use tutti_units::{Hz, Samples, Tail, Unit};
+use tutti_units::{Hz, Latency, Samples, Tail, Unit};
 
 /// The cells an app writes to move a [`DiodeClipper`]; clones share the cells.
 ///
@@ -130,11 +128,38 @@ impl<F: Float> DiodeClipper<F> {
     }
 }
 
-/// The dsp controls for the cutoff and the drive, in that order, each already kept in its range.
-fn aim(values: [f64; 2]) -> Aim {
-    Aim {
-        cutoff: Hz::new(values[0]),
-        drive: ClipperDrive::from_raw(values[1]),
+impl<F: Float> Circuit<F, 2> for Dsp<F> {
+    const TAIL_MOVES: bool = true;
+
+    fn retarget(&mut self, [cutoff, drive]: [f64; 2]) {
+        self.retarget_clamped(&Aim {
+            cutoff: Hz::new(cutoff),
+            drive: ClipperDrive::from_raw(drive),
+        });
+    }
+
+    fn jump_to_target(&mut self) {
+        Dsp::jump_to_target(self);
+    }
+
+    fn advance(&mut self, frames: Samples) {
+        Dsp::advance(self, frames);
+    }
+
+    fn process(&mut self, block: &mut Block<'_, F>) -> Result<(), BlockMismatch> {
+        Dsp::process(self, block)
+    }
+
+    fn reset(&mut self) {
+        Dsp::reset(self);
+    }
+
+    fn tail(&self) -> Tail {
+        Dsp::tail(self, Idle::FLOOR)
+    }
+
+    fn latency(&self) -> Latency {
+        Dsp::latency(self)
     }
 }
 
@@ -143,113 +168,33 @@ impl<F: Float> Node<F> for DiodeClipper<F> {
         &mut self,
         cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let config = cx.config();
-        let stage = Stage::<F>::new(
+        let map = self.map;
+        shaper::prepare(
+            cx,
+            map,
             self.oversampling,
-            config.sample_rate(),
-            self.map.channels(),
-            config.max_block(),
-        )?;
-        let mut ports = Ports::new();
-        let signal = ports.audio_input(self.map);
-        let cutoff = Control::declare(
-            &mut ports,
-            self.cutoff.clone(),
-            Offset::Octaves,
-            Aim::MIN_CUTOFF..=Hz::new(Aim::MAX_CUTOFF_FRACTION * stage.rate().get()),
-        );
-        let drive = Control::declare(
-            &mut ports,
-            self.drive.clone(),
-            Offset::Linear,
-            ClipperDrive::MIN..=ClipperDrive::MAX,
-        );
-        let out = ports.audio_output(self.map);
-        let designed = [cutoff.value(), drive.value()];
-        let mut circuit = Circuit::new(
-            self.map.channels(),
-            stage.rate(),
-            Samples::new(GRID * stage.times()),
-        );
-        circuit.retarget_clamped(&aim(designed));
-        circuit.jump_to_target();
-        ports.set_latency(stage.latency_with(circuit.latency()));
-        let processor = DiodeClipperProcessor {
-            circuit,
-            stage,
-            designed: DesignedValues::new(designed),
-            idle: Idle::new(Tail::Unknown),
-            signal,
-            cutoff,
-            drive,
-            out,
-        };
-        Ok(ports.finish(processor))
-    }
-}
-
-struct DiodeClipperProcessor<F: Float> {
-    circuit: Circuit<F>,
-    stage: Stage<F>,
-    designed: DesignedValues<2>,
-    idle: Idle,
-    signal: AudioInput,
-    cutoff: Control<Hz>,
-    drive: Control<ClipperDrive>,
-    out: AudioOutput,
-}
-
-impl<F: Float> Processor<F> for DiodeClipperProcessor<F> {
-    fn process(&mut self, io: &mut Io<'_, '_, F>) {
-        let (first, frames) = (io.output_frame(), io.block_frames());
-        // A node first called past frame 0 takes its cells at once.
-        let adding = self.idle.is_first_call() && first.get() > 0;
-        let skipped = self
-            .stage
-            .runner_frames(self.idle.start_block(first, frames));
-        if adding {
-            let values = [self.cutoff.value(), self.drive.value()];
-            if self.designed.update(values) {
-                self.circuit.retarget_clamped(&aim(values));
-            }
-            self.circuit.jump_to_target();
-        }
-        // The frames skipped move the ramps and the chunks on, before a woken node reads a cell.
-        self.circuit.advance(skipped);
-        let quiet;
-        {
-            let (inputs, mut outputs) = io.audio();
-            quiet = inputs.is_silent(self.signal)
-                && self.cutoff.is_silent(&inputs)
-                && self.drive.is_silent(&inputs);
-            let input = inputs.get(self.signal);
-            let mut output = outputs.get_mut(self.out);
-            for cell in Grid::new(GRID).cells(first, frames) {
-                let start = cell.range.start;
-                if cell.on_grid {
-                    let values = [
-                        self.cutoff.value_at(&inputs, start),
-                        self.drive.value_at(&inputs, start),
-                    ];
-                    if self.designed.update(values) {
-                        self.circuit.retarget_clamped(&aim(values));
-                    }
-                }
-                let circuit = &mut self.circuit;
-                self.stage.run(&input, &mut output, cell.range, |block| {
-                    circuit.process(block)
-                });
-            }
-        }
-        if quiet {
-            self.idle
-                .set_tail(self.stage.graph_rate_tail(self.circuit.tail(Idle::FLOOR)));
-        }
-        if self.idle.rest(quiet, frames, || {
-            self.circuit.reset();
-            self.stage.reset();
-        }) {
-            io.report_idle();
-        }
+            |ports, stage| {
+                let cutoff = Control::declare(
+                    ports,
+                    self.cutoff.clone(),
+                    Offset::Octaves,
+                    Aim::MIN_CUTOFF..=Hz::new(Aim::MAX_CUTOFF_FRACTION * stage.rate().get()),
+                );
+                let drive = Control::declare(
+                    ports,
+                    self.drive.clone(),
+                    Offset::Linear,
+                    ClipperDrive::MIN..=ClipperDrive::MAX,
+                );
+                (cutoff, drive)
+            },
+            |stage| {
+                Dsp::<F>::new(
+                    map.channels(),
+                    stage.rate(),
+                    Samples::new(GRID * stage.times()),
+                )
+            },
+        )
     }
 }

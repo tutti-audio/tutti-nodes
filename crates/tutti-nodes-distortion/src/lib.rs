@@ -12,6 +12,7 @@ mod bit_crusher;
 mod diode_clipper;
 mod hysteresis;
 mod quantizer;
+mod shaper;
 mod stage;
 mod tube_stage;
 mod waveshaper;
