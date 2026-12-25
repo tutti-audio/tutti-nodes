@@ -9,7 +9,7 @@ Tap nodes for the tutti graph: nodes with no output that copy what reaches them 
 
 `new` returns the node and a reader. The reader's `pull` answers `Ready`, `Starved` (nothing now) or `Ended` (the node is gone),
 never waits, and an audio read says where its frames start and how many output frames lie between it and the read before. A tap
-never reports idle.
+never reports idle. `EventTap::with_notify` wakes an app that waits for events.
 
 ```rust
 use tutti_buffers::ChannelMap;

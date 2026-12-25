@@ -9,6 +9,7 @@ use tutti_graph_node::{
 };
 use tutti_nodes_control::Handoff;
 use tutti_rt_metrics::{Counter, CounterWriter, counter};
+use tutti_rt_notify::Notifier;
 use tutti_rt_slot::SlotReceiver;
 use tutti_ump::Ump;
 use tutti_units::{Frame, Losses};
@@ -59,6 +60,7 @@ pub struct TapEvent {
 /// ```
 pub struct EventTap<F> {
     writer: Handoff<Writer>,
+    notifier: Option<Notifier>,
     float: std::marker::PhantomData<fn() -> F>,
 }
 
@@ -76,6 +78,7 @@ impl<F: Float> EventTap<F> {
         let (lost, losses) = counter::<Losses>();
         let tap = Self {
             writer: Handoff::new(Writer { events, lost }),
+            notifier: None,
             float: std::marker::PhantomData,
         };
         (
@@ -85,6 +88,15 @@ impl<F: Float> EventTap<F> {
                 losses,
             },
         )
+    }
+
+    /// The tap notifying `notifier` after each block that had events, for an app that would rather
+    /// be woken than call [`pull`](EventTapReader::pull) regularly. Two blocks before the app wakes
+    /// notify once, so an app pulls until the ring is empty. The end of the tap is not notified.
+    #[must_use]
+    pub fn with_notify(mut self, notifier: Notifier) -> Self {
+        self.notifier = Some(notifier);
+        self
     }
 }
 
@@ -96,7 +108,15 @@ impl<F: Float> Node<F> for EventTap<F> {
         let slot = self.writer.lend(|_| {}).map_err(PrepareError::failed)?;
         let mut ports = Declaration::new();
         let input = ports.event_input();
-        Ok((ports, Box::new(Tap { input, slot })))
+        let notifier = self.notifier.clone();
+        Ok((
+            ports,
+            Box::new(Tap {
+                input,
+                slot,
+                notifier,
+            }),
+        ))
     }
 }
 
@@ -108,6 +128,7 @@ struct Writer {
 struct Tap {
     input: EventInput,
     slot: SlotReceiver<Writer>,
+    notifier: Option<Notifier>,
 }
 
 impl<F: Float> Processor<F> for Tap {
@@ -117,7 +138,9 @@ impl<F: Float> Processor<F> for Tap {
         };
         let start = io.output_frame();
         let mut lost = 0u64;
+        let mut any = false;
         for (frame, event) in io.event_input(self.input).stamped(start) {
+            any = true;
             // After a refusal the rest of the block is refused, so the ring never holds an
             // event newer than one it refused.
             if lost > 0
@@ -133,6 +156,10 @@ impl<F: Float> Processor<F> for Tap {
         }
         if lost > 0 {
             w.lost.add(Losses::lost(lost));
+        }
+        // After the events are in the ring, so that an app that is woken finds them.
+        if any && let Some(notifier) = &self.notifier {
+            notifier.notify();
         }
     }
 }

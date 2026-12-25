@@ -2999,6 +2999,7 @@ dependencies = [
  "tutti-nodes-contract",
  "tutti-nodes-control",
  "tutti-rt-metrics",
+ "tutti-rt-notify",
  "tutti-rt-slot",
  "tutti-ump",
  "tutti-units",

@@ -1,9 +1,13 @@
 //! The event tap.
 
 use crate::support::{event_input, rig, run};
+use std::future::Future;
+use std::pin::pin;
+use std::task::{Context, Waker};
 use tutti_events::Timed;
 use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_tap::{EventTap, EventTapReader, Pull, TapEvent};
+use tutti_rt_notify::Notifiers;
 use tutti_ump::Ump;
 use tutti_units::{Frame, Losses, Samples};
 
@@ -142,4 +146,31 @@ fn an_event_tap_prepared_again_is_refused_while_alive_and_goes_on_after_the_drop
             event: note_on(7)
         }]
     );
+}
+
+#[test]
+fn a_block_with_events_notifies_and_one_without_does_not() {
+    let (notifiers, _tick) = Notifiers::new();
+    let (notifier, mut listener) = notifiers.notifier();
+    let mut notified = || {
+        let mut cx = Context::from_waker(Waker::noop());
+        pin!(listener.notified()).poll(&mut cx).is_ready()
+    };
+    let (tap, mut reader) = EventTap::<f32>::new(1);
+    let mut tap = tap.with_notify(notifier);
+    let mut rig = rig(&mut tap);
+    send(&mut rig, &[], 16);
+    run(&mut rig, 16, 0);
+    assert!(!notified());
+    // One that fits, and then one a full ring refuses: its loss is news too.
+    for (start, lost) in [(16, 0), (32, 1)] {
+        send(&mut rig, &[(3, 1)], 16);
+        run(&mut rig, 16, start);
+        assert!(notified());
+        assert_eq!(reader.losses(), Losses::lost(lost));
+    }
+    assert_eq!(drain(&mut reader).len(), 1);
+    send(&mut rig, &[], 16);
+    run(&mut rig, 16, 48);
+    assert!(!notified());
 }
