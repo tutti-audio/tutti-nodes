@@ -106,7 +106,7 @@ pub struct Feeder<F: Float, T: ClipSource<F>> {
     spare: [Option<Box<Page<F>>>; SPARE],
     /// The buffers alive, here and on the reading side.
     buffers: usize,
-    /// One page of the source's frames, interleaved.
+    /// One page of the source's frames, interleaved; empty until the first load.
     read: Box<[F]>,
     fuse: Fuse,
     fault: Option<Fault<T::Error>>,
@@ -128,7 +128,9 @@ impl<F: Float, T: ClipSource<F>> Feeder<F, T> {
     /// The two sides of `source` paged: pages of `page` frames, a power of two, with `ahead`
     /// slots for what is about to sound and `pinned` for what is to stay loaded.
     ///
-    /// It allocates the rings and the slots; page buffers are made as pages are first wanted.
+    /// It allocates the rings and the slots. The page [`fill`](Self::fill) reads the source into is
+    /// made at the first load and kept, and page buffers are made as pages are first wanted, so
+    /// a feeder that has had nothing to load keeps no audio.
     ///
     /// # Errors
     ///
@@ -148,7 +150,6 @@ impl<F: Float, T: ClipSource<F>> Feeder<F, T> {
         // A slot has one swap unanswered, so neither ring is ever full.
         let (swaps, to_read) = RingBuffer::new(count.max(1));
         let (answering, answers) = RingBuffer::new(count.max(1));
-        let frames = source.frames().get().min(page.get());
         let feeder = Self {
             source,
             spec,
@@ -158,7 +159,7 @@ impl<F: Float, T: ClipSource<F>> Feeder<F, T> {
             answers,
             spare: [None, None],
             buffers: 0,
-            read: vec![F::ZERO; channels.interleaved_len(Samples::new(frames))].into_boxed_slice(),
+            read: Box::default(),
             fuse: Fuse::new(),
             fault: None,
             seek: false,
@@ -244,6 +245,19 @@ impl<F: Float, T: ClipSource<F>> Feeder<F, T> {
             Step::Load(loading) => {
                 if self.spare.iter().all(Option::is_none) && self.buffers >= buffers {
                     return Ok(Filled::Waiting);
+                }
+                if self.read.is_empty() {
+                    let frames = self
+                        .shape
+                        .page_frames()
+                        .get()
+                        .min(self.shape.frames().get());
+                    let len = self
+                        .spec
+                        .channels
+                        .channels()
+                        .interleaved_len(Samples::new(frames));
+                    self.read = vec![F::ZERO; len].into_boxed_slice();
                 }
                 let (got, fault) = read_page(
                     &mut self.source,
