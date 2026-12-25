@@ -200,6 +200,11 @@ impl<F: Float + FftFloat> Steer<F, 2> for HrtfSteer<F> {
         self.dsp.reset();
     }
 
+    fn takes_whole_blocks(&self) -> bool {
+        // A NaN clears the history after the frames it was in, which should be few.
+        false
+    }
+
     fn advance(&mut self, frames: Samples) {
         self.dsp.advance(frames);
     }

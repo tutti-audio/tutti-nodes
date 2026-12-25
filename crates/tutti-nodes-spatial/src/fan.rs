@@ -53,13 +53,15 @@ impl Fan {
             let gain = ramp.block(frames);
             let moving = gain.blended().get();
             let steady = F::from_design(gain.target());
-            for (frame, (y, &x)) in output.plane_mut(c).iter_mut().zip(x).enumerate() {
-                let gain = if frame < moving {
-                    F::from_design(gain.value_at(frame))
-                } else {
-                    steady
-                };
-                *y = x * gain;
+            let out = output.plane_mut(c);
+            let ramped = moving.min(out.len()).min(x.len());
+            let (out_ramped, out_steady) = out.split_at_mut(ramped);
+            let (x_ramped, x_steady) = x.split_at(ramped);
+            for (frame, (y, &x)) in out_ramped.iter_mut().zip(x_ramped).enumerate() {
+                *y = x * F::from_design(gain.value_at(frame));
+            }
+            for (y, &x) in out_steady.iter_mut().zip(x_steady) {
+                *y = x * steady;
             }
         }
         Ok(())

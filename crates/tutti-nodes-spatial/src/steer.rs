@@ -4,7 +4,7 @@
 
 use tutti_buffers::{Block, BlockMismatch, Float};
 use tutti_graph_node::{AudioInput, AudioInputs, AudioOutput, Io, Processor};
-use tutti_nodes_control::{DesignedValues, Grid, run_range};
+use tutti_nodes_control::{ControlInputs, DesignedValues, Grid, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_units::{Samples, Tail};
 
@@ -44,6 +44,12 @@ pub(crate) trait Steer<F: Float, const N: usize>: Send {
     /// cleared or keeps nothing of its input: its glide, and any count of frames, are where those
     /// frames would leave them.
     fn advance(&mut self, frames: Samples);
+
+    /// Whether [`process`](Self::process) may be given more than the frames between two points.
+    /// One that answers for the whole of what it was given when an output is not finite may not.
+    fn takes_whole_blocks(&self) -> bool {
+        true
+    }
 }
 
 /// The processor of one signal input, the controls of `S` and one output.
@@ -107,7 +113,12 @@ impl<F: Float, S: Steer<F, N>, const N: usize> Processor<F> for Steered<S, N> {
             let writes_silence = signal_silent && matches!(self.steer.tail(), Tail::None);
             let input = inputs.get(self.signal);
             let mut output = outputs.get_mut(self.out);
-            for cell in Grid::new(GRID).cells(first, frames) {
+            let controls = if self.steer.is_silent(&inputs) && self.steer.takes_whole_blocks() {
+                ControlInputs::Silent
+            } else {
+                ControlInputs::Driven
+            };
+            for cell in Grid::new(GRID).reads(first, frames, controls) {
                 let start = cell.range.start;
                 if cell.on_grid {
                     let values = self.steer.values_at(&inputs, start);

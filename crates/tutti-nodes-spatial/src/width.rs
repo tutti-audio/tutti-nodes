@@ -45,6 +45,9 @@ pub struct WidthControls {
 /// to it in [`GRID`] frames. A control input that is NaN or infinite at that frame
 /// moves nothing.
 ///
+/// With the control inputs silent the cells are read once a block, at its first such frame, so a
+/// write made while a block renders is heard from the next one on.
+///
 /// # Latency, tail and idle
 ///
 /// The latency and the tail are none. With the pair and the control input silent the node reports

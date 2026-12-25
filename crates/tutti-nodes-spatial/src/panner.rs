@@ -56,6 +56,9 @@ pub struct PannerControls {
 /// [`GRID`](crate::GRID) frames. A block that starts between two points keeps the aim of the block
 /// before. A control input that is NaN or infinite at that frame moves nothing.
 ///
+/// With the control inputs silent the cells are read once a block, at its first such frame, so a
+/// write made while a block renders is heard from the next one on.
+///
 /// # Latency, tail and idle
 ///
 /// The latency is none. The tail is none: with the source and the control input silent the node

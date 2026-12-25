@@ -67,6 +67,9 @@ pub struct AmbisonicRotatorControls {
 /// matrices is not orthogonal, so the energy dips during a glide and is the input's again once it
 /// has arrived. A control input that is NaN or infinite at that frame moves nothing.
 ///
+/// With the control inputs silent the cells are read once a block, at its first such frame, so a
+/// write made while a block renders is heard from the next one on.
+///
 /// # Latency, tail and idle
 ///
 /// The latency and the tail are none. With the field and all three control inputs silent the node

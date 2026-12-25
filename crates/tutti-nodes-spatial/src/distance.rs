@@ -48,6 +48,9 @@ pub struct DistanceControls {
 /// in as many as keep the delay at the design's `slew`, whichever is longer: a moving distance is
 /// the Doppler effect. A control input that is NaN or infinite at that frame moves nothing.
 ///
+/// With the control inputs silent the cells are read once a block, at its first such frame, so a
+/// write made while a block renders is heard from the next one on.
+///
 /// # Latency, tail and idle
 ///
 /// The latency is none: the delay is the effect. The tail is the dsp's (`Distance::tail`, to 120 dB
