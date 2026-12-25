@@ -582,6 +582,11 @@ fn square() -> SpeakerLayout {
     SpeakerLayout::new(&[at(45.0), at(135.0), at(-135.0), at(-45.0)]).expect("a layout")
 }
 
+/// The highest order, 64 channels.
+fn highest_order() -> AmbisonicFormat {
+    AmbisonicFormat::ambix(AmbisonicOrder::new(7).expect("an order"))
+}
+
 fn first_order() -> AmbisonicFormat {
     AmbisonicFormat::ambix(AmbisonicOrder::new(1).expect("an order"))
 }
@@ -606,6 +611,11 @@ fn spatial() {
         node: AmbisonicRotator<F>,
         spec: onset("ambisonic rotator", 1, 0),
         make: AmbisonicRotator::new(first_order(), at(30.0), ArcDegrees::new(0.0)).expect("a rotator").0,
+    }
+    row! {
+        node: AmbisonicRotator<F>,
+        spec: onset("ambisonic rotator, seventh order", 1, 0),
+        make: AmbisonicRotator::new(highest_order(), at(30.0), ArcDegrees::new(0.0)).expect("a rotator").0,
     }
     // The delay of the distance is the air's, not the node's processing.
     row! {
