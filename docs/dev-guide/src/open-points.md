@@ -45,27 +45,25 @@ a node; each is a change to the crate named.
 - **The second order of antialiasing loses two digits in `f32`.** It divides a difference of two values the size of the
   input by the difference of the inputs, so the `f32` output strays from the `f64` one by up to 1e-4 (1e-5 for the other
   shapes).
-- **A pre-delay, a width and a wet level are not in the dsp reverbs.** The reverb nodes compose them (N64) from `Delay` and
-  a mid/side gain of their own, which is a few lines of arithmetic over two planes; a `Delay` of no feedback with a stated
-  tail would let a node call it.
-- **The reverb stage cannot take its width from `StereoWidening`.** `tutti-dsp-spatial`'s runner computes mid and side in the
-  sample format, so at a width of 1 an `f32` output is within a rounding of its input and not equal to it, while N64 gives the
-  reverb's own channels at 1 and the plate's tests compare them bit for bit. The stage computes them in `f64`, which is exact
-  for `f32`. A `StereoWidening` that passes its input through once its width has arrived at 1 would let the stage call it.
+- **A pre-delay and a wet level are not in the dsp reverbs.** The reverb nodes compose them (N64) from a `Delay`, the dsp's
+  `StereoWidening` for the width, and a gain of their own. The stage counts the pre-delay's part of the tail itself, from the
+  longest the pre-delay can be; `Delay::tail` states a ring-out of its own, and using it there has not been tried.
 - **`FdnReverb::new` takes a table of at most 16 line lengths in `FdnLayout::tuned`, and the layout is for a rate.** The
   node takes a count of lines and builds the layout in `prepare`, so a layout of its own lengths (`FdnLayout::new`) is not
   offered, and neither is a Hadamard matrix.
-- **The plate's tail is loose for a short decay.** A short plate states about 1.8x its measured ring-out at -120 dB and 2.4x at -60 dB,
-  the least a bound that multiplies the factors reaches; closer needs a signed response at design time.
-- **A multiband with a band key filter is not proven.** `Multiband::tail` follows each band's compressor, and no bound is proven
-  for one whose key is filtered; the node leaves the key filter off.
+- **The plate's tail is loose for a short decay.** At a decay of 50 ms the figure is up to 1.84 times the measured ring-out at
+  -120 dB and 2.45 times at -60 dB, about the least a bound that multiplies the factors reaches; closer needs a signed
+  response at design time.
+- **The multiband node offers no key filter on a band.** `Multiband::tail` counts the ring of a band's key filter, so the
+  dsp would no longer keep the node from taking one.
 - **The figure of a key filter's ring assumes a key within full scale.** `Dynamics::tail` and `Gate::tail` count the ring of the
   key filter from a peak of 1, so a louder key can ring longer than the figure says.
 - **A custom `GainCurve` is assumed monotone under `Db::FLOOR`.** The gain tails decide whether a curve still moves under the floor
   from its value there, which a curve that moves and comes back under the floor would defeat.
-- **A cell that moves faster than the ring-out keeps a node from idling.** The silent count starts again for every shorter figure,
-  so a cell written again and again in the silence leaves only the runner's exact rest to report by. A dsp figure that bounds the
-  state left by the design before would let the count be kept.
+- **A cell that moves faster than the ring-out keeps a node from idling.** The silent count starts again for every shorter
+  figure, so a cell written again and again in the silence leaves only the runner's exact rest to report by. `Filter`,
+  `SeriesFilter` and `Crossover` now count what their states carry from an earlier design, in a figure that runs down as frames
+  pass, and `Idle` starts its count again as it runs down.
 - **The resonators ask for what they store on a slow clock.** `tail_now` reads every stored frame, so a node asks at most
   once a largest block (N127) and reports idle up to two of them after the sound is under the floor.
 - **The graph has no per-block tail.** This is a limit by design: a node sleeps by its own tail. It reports only that it is
@@ -75,31 +73,35 @@ a node; each is a change to the crate named.
   glide has reached its target, because the loop changes in time and the lemma for a fixed loop does not cover it.
 - **The reverbs have no tail where the lemma has no figure.** `FdnReverb`, `PlateReverb`, `SpringReverb` and `Freeverb` answer
   `Tail::Unknown` where the weighted-norm lemma gives no bound (a modulation that costs more per trip than the decay takes away).
-- **The FDN has no tail during a line-length move.** A line whose length moves is a time-varying loop, outside the lemma.
-- **A saturating analog filter's tail is proven for its linear regime.** The ladder, the diode ladder, the Sallen-Key filter and the
-  saturated state-variable filter bound the linearised response, at a small amplitude; a loud signal through a saturating model is
-  not covered, and a node over one reports by that figure.
-- **A cascade's tail is loose.** The bound of a `Series` is a product of its sections' weights: 1.7 to 3.1 times the measured
-  ring-out for a Butterworth cascade and 3.5 to 9 times for a 31-band graphic equalizer, so a node over one is called for longer than
-  it needs.
-- **A figure does not cover the state the design before it left.** `Svf`, `Filter`, `Crossover`, `Multiband`, `DynamicEq` and
-  `EnvelopeFilter` answer `Tail::Unknown` while their coefficients move, and at arrival the figure of the new design, proven for
-  that design's own response to its input. `Idle` starts its count again for a shorter figure, so the silence is counted against
-  the new design, and keeps it for a longer one; neither is a bound on what the old design left in the state.
+- **The FDN's tail during a line-length move is not a bound of the move.** It is the longer of the figures for the lines where
+  they are and where they go, and a line whose length moves is a time-varying loop, outside the lemma.
+- **A diode ladder with `tanh` saturation has no bound while it saturates.** The dsp answers `Tail::Unknown` for it, and for
+  the state-variable filter with its `Sinh` antisaturator (which has no node here), so a node over one reports idle only once
+  every state is exactly 0; a ring gets there because the states are snapped to 0 under `negligible()`, but slowly for a low
+  cutoff and a high resonance (about 8.3 million frames for an `f32` diode ladder at 20 Hz and a resonance of 0.99). The
+  linear figures fall short. The diode ladder rang past its own by up to 5% at 5 kHz, 18% at 20 kHz and 93 times at 23 kHz
+  (4 088 frames against 44, to -40 dB, resonance 0, a peak of 5), at 48 kHz. The state-variable filter rang past its own by
+  1% at a peak of 1 and unity drive (1 425 frames against 1 411) and nearly 7 times at a driven peak of 1 000 (12 245 against
+  1 796), at 50 Hz to -60 dB. A bound that reads the state and the level would give them a figure.
+- **The ladder's and the Sallen-Key filter's tails are proven for their linear regime only.** They state the linearised
+  filter's figure when they saturate too. No output rang past it on the grids it was measured on (the ladder reached 93% of
+  its figure, the Sallen-Key filter 100%), which is not a proof.
+- **A cascade's tail is loose.** The bound of a `Series` is a product of its sections' weights: up to 3 times the ring-out of
+  the worst input for a Butterworth cascade up to order 16, and 9 times for 31 third-octave peaking bands of 12 dB, so a node
+  over one is called for longer than it needs.
+- **`DynamicEq` and `EnvelopeFilter` count nothing for the state an earlier design left.** While their coefficients move they
+  answer `Tail::Unknown`, and at arrival the figure of the design in force (with the movement still to come to rest), with no
+  term for what the states took from the design before. `Filter`, `SeriesFilter`, `Crossover` and so `Multiband` count it.
 - **The dynamics runners have no tail under offsets.** After a call in which an offset moved a control they state
   `Tail::Unknown`, because the offsets set the knee and the times frame by frame and no figure of the controls bounds them.
   A node asks the tail after a call of offsets of zero, and then reads the controls' figure.
-- **`DiodeClipper`'s stiff-mode term is measured.** The tail of the clipper's stiff mode is read against a measured ring-out and
-  has no bound.
 - **`NestedAllPass::tail` is rendered and measured.** The figure is read off a render of the structure and a measured bound, not
   proven.
-- **The dynamics runners' follower-pole counts are not audited against an output peak.** The tail counts the poles of the followers
-  and no test reads it against the peak of an output.
+- **Not every dynamics runner's tail is checked against a resumed output.** Each runner's tail is tested against its gain or
+  envelope on silence. A signal resumed after the tail, compared with a runner that rested, is tested for `Dynamics` and
+  `DynamicEq` alone, not for `Gate`, `Leveller`, `Limiter`, `TransientShaper`, `EnvelopeFilter` or `Multiband`.
 - **A Thiran all-pass of order 16 never reaches exact rest.** It can sustain rounding noise near 1e-17, so
   `ThiranAllPass::is_at_rest` can stay `false` for ever and a node over it reports by its tail alone.
-
-- **`Follower` and `Detector` have no public tail.** The envelope follower node reads `ring` over the release pole, as the dsp's own
-  private `pole_tail` does; a `Detector::tail(floor)` would replace those lines.
 
 ## The stream sources
 
@@ -123,10 +125,6 @@ a node; each is a change to the crate named.
   not given `output_does_not_depend_on_the_cut`; its own tests give the same bits at equal rates and positions within a
   frame for a drifting producer. A ratio read on a fixed grid of frames would not depend on the cut, but would read the
   sawtooth of a producer's pushes within a block as error.
-- **`MinBlepTable::design` is not a node's to call.** It allocates and transforms several hundred thousand points, so the minBLEP
-  node takes the table in an `Arc` and the app designs it (tutti-dsp-oscillator's `design` feature, which makes that crate need
-  `std`); the node crate takes the feature only as a dev-dependency. A table made once and shared by every voice is what the
-  node asks for, but nothing in the dsp names a default pair of oversampling and crossings (the tests use 64 and 16, Brandt's).
 - **The wavetable's step is made for every frame a control input moves.** `WavetableStep::new` takes a frequency and a position
   and chooses the levels and the waveforms with a `log2`, and the oscillator takes one step a sample, so a frequency or a
   position control input at audio rate costs a `log2` a frame; the dsp offers no cheaper update of a step for a new frequency
