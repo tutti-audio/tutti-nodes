@@ -298,7 +298,8 @@ fn per_note_bends(c: &mut Criterion) {
 }
 
 /// A block of `voices` voices on the 15 Member Channels of a zone, with nothing, and with a
-/// Pitch Bend on each Member Channel and on the Manager Channel.
+/// Pitch Bend on each Member Channel and on the Manager Channel; and the same notes with no
+/// zone and nothing, so that the zone is all that differs from the zone's quiet block.
 fn zone_bends(c: &mut Criterion) {
     let text = "<region> sample=*sine lokey=0 hikey=127\n";
     let members = MemberCount::new(15).expect("a count");
@@ -312,9 +313,9 @@ fn zone_bends(c: &mut Criterion) {
         midi2_ump(address, message)
     };
     for voices in [64, 256] {
-        let sounding = || {
+        let sounding = |zones| {
             let config = SfzConfig {
-                zones: Some(Zones::from_zone(zone)),
+                zones,
                 ..SfzConfig::default()
             };
             let mut played = Played::with_config(text, voices, config);
@@ -334,11 +335,16 @@ fn zone_bends(c: &mut Criterion) {
                 .map(|channel| (channel * BLOCK / 16, on_channel(channel, message)))
                 .collect::<Vec<_>>()
         });
-        let mut quiet = sounding();
+        let zoned = Some(Zones::from_zone(zone));
+        let mut outside = sounding(None);
+        group.bench_function(format!("{voices} voices on those channels, quiet"), |b| {
+            b.iter(|| outside.block(&[]));
+        });
+        let mut quiet = sounding(zoned);
         group.bench_function(format!("{voices} voices in a zone, quiet"), |b| {
             b.iter(|| quiet.block(&[]));
         });
-        let mut bent = sounding();
+        let mut bent = sounding(zoned);
         let mut turn = 0;
         group.bench_function(format!("{voices} voices in a zone, 16 bends"), |b| {
             b.iter(|| {
