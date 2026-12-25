@@ -30,6 +30,7 @@ tutti-timeline = { workspace = true }
 
 [dev-dependencies]
 assert_no_alloc = { workspace = true }
+criterion = { workspace = true }
 # The tempo and meter maps the transports of the tests are built from.
 tutti-tempo = { workspace = true }
 tutti-music = { workspace = true }
@@ -37,6 +38,10 @@ tutti-music = { workspace = true }
 [[test]]
 name = "effects"
 path = "tests/effects/main.rs"
+
+[[bench]]
+name = "chase"
+harness = false
 
 [package.metadata.docs.rs]
 all-features = true
