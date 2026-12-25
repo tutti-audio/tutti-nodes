@@ -5,7 +5,6 @@
 | 0 | `tutti-nodes-control` | none (std; depends on `tutti-graph-node`) |
 | 0 | `tutti-nodes-cut` | none (`no_std`) |
 | 0 | `tutti-nodes-idle` | none (`no_std`) |
-| 0 | `tutti-nodes-tap` | none (std; depends on `tutti-graph-node`) |
 | 1 | `tutti-nodes-filter` | `-control`, `-idle` |
 | 1 | `tutti-nodes-oscillator` | `-control` |
 | 1 | `tutti-nodes-gain` | `-control`, `-idle` |
@@ -15,7 +14,8 @@
 | 1 | `tutti-nodes-synthesis` | `-control` |
 | 1 | `tutti-nodes-distortion` | `-control`, `-idle` |
 | 1 | `tutti-nodes-modulator` | `-control` |
-| 1 | `tutti-nodes-modulation` | `-control`, `-idle`, `-tap` |
+| 1 | `tutti-nodes-tap` | `-control` |
+| 2 | `tutti-nodes-modulation` | `-control`, `-idle`, `-tap` |
 | 1 | `tutti-nodes-metronome` | `-control`, `-idle` |
 | 1 | `tutti-nodes-spectral` | `-control` |
 | 1 | `tutti-nodes-convolution` | `-control`, `-idle` |
@@ -50,7 +50,7 @@ re-derived here.
 
 The level-0 crates are the two rules every node shares. `tutti-nodes-control` is a control (`Control`: the cell, its control
 input on the node's `Declaration`, the range), how an input moves it (`tutti-dsp-interpolation`'s `Offset`), the input as a runner's per-frame signal (`Control::modulation`), a choice or a switch read on that grid with no control input (`Setting`), the grid it is read on (`Grid`,
-`run_range`), the record of the values a design was made for (`DesignedValues`), the reading of a published value (`Published`), the replacement of a value under sounding voices (`PlaceSource`) and a transport's place on its grid (`transport_grid_position`, `transport_grid_cycles`). It is std and depends on the node interface,
+`run_range`), the record of the values a design was made for (`DesignedValues`), the reading of a published value (`Published`), the replacement of a value under sounding voices (`PlaceSource`), the lending of a value to each processor in turn (`Handoff`) and a transport's place on its grid (`transport_grid_position`, `transport_grid_cycles`). It is std and depends on the node interface,
 because a `Control` adds a port to a `Declaration` and reads an `AudioInputs`. `tutti-nodes-idle` is `RingOut`, the count,
 and `Idle`, the rule that clears the node's state in the call that reports, keeps the report against a tail that grows after it and says how many frames the renderer skipped; `rest` clears in every call that reports, and `rest_runner` clears once and reports as well when the dsp runner says it is at rest (`is_at_rest`); it takes the block's length and whether it was
 quiet, never an `Io`, so it stays `no_std`, depends on `tutti-units` only and builds for `x86_64-unknown-none`. A node crate

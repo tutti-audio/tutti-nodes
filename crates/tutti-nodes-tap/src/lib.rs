@@ -10,7 +10,6 @@ compile_error!(
 
 mod audio;
 mod event;
-mod handoff;
 mod pull;
 
 pub use audio::{AudioTap, AudioTapReader, MARKS, Span};

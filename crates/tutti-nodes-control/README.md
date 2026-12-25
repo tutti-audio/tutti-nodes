@@ -20,6 +20,8 @@ A value an app publishes through an `arc_lend::Publisher` (a setting that is no 
 
 A value that voices sound, such as a bank of samples, is replaced under a playing node through `PlaceSource`, which gives the node's processor its `PlaceReader` and the app its `Replacer`. The reader reads a `PlaceTable` once a block, a voice keeps the place of the value it started with, and the processor reports the places that sound, so that a value is let go only once no voice sounds it, and the audio thread clones and frees nothing.
 
+What a node's processors share one after another, such as the writing end of a ring an app drains, is a `Handoff`: the node keeps it, each `prepare` lends it to the new processor, and the processor's drop gives it back, so a node prepared again goes on with it. A `prepare` while the processor of an earlier one is alive is refused.
+
 A node declares its controls on the ports and reads them in its processor:
 
 ```rust
@@ -43,4 +45,4 @@ cell.store(Hz::new(2_000.0));
 assert_eq!(cutoff.value(), 2_000.0);
 ```
 
-The crate is std and depends on the node interface (`tutti-graph-node`), `tutti-param`, `tutti-buffers`, `tutti-units`, `tutti-timeline`, `tutti-dsp-interpolation`, `arc-lend`, `tutti-rt-metrics` and `tutti-rt-seqlock`.
+The crate is std and depends on the node interface (`tutti-graph-node`), `tutti-param`, `tutti-buffers`, `tutti-units`, `tutti-timeline`, `tutti-dsp-interpolation`, `arc-lend`, `tutti-rt-metrics`, `tutti-rt-seqlock` and `tutti-rt-slot`.

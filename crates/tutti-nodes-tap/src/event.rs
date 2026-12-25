@@ -1,13 +1,13 @@
 //! The event tap: a node that copies its events into a ring.
 
 use crate::Pull;
-use crate::handoff::Handoff;
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::fmt;
 use tutti_buffers::Float;
 use tutti_graph_node::{
     Declaration, EventInput, Io, Node, PrepareContext, PrepareError, Processor,
 };
+use tutti_nodes_control::Handoff;
 use tutti_rt_metrics::{Counter, CounterWriter, counter};
 use tutti_rt_slot::SlotReceiver;
 use tutti_ump::Ump;
@@ -64,9 +64,7 @@ pub struct EventTap<F> {
 
 impl<F> fmt::Debug for EventTap<F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("EventTap")
-            .field("processor_alive", &self.writer.is_lent())
-            .finish()
+        f.debug_struct("EventTap").finish_non_exhaustive()
     }
 }
 
@@ -95,7 +93,7 @@ impl<F: Float> Node<F> for EventTap<F> {
         &mut self,
         _: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let slot = self.writer.lend(|_| {})?;
+        let slot = self.writer.lend(|_| {}).map_err(PrepareError::failed)?;
         let mut ports = Declaration::new();
         let input = ports.event_input();
         Ok((ports, Box::new(Tap { input, slot })))

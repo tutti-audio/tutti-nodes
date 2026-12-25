@@ -1,13 +1,13 @@
 //! The audio tap: a node that copies its input into a ring.
 
 use crate::Pull;
-use crate::handoff::Handoff;
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::fmt;
 use tutti_buffers::{ChannelCount, ChannelMap, Float, PlanesMut};
 use tutti_graph_node::{
     AudioInput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
+use tutti_nodes_control::Handoff;
 use tutti_rt_metrics::{Counter, CounterWriter, counter};
 use tutti_rt_slot::SlotReceiver;
 use tutti_units::{Frame, Losses, Samples};
@@ -81,8 +81,7 @@ impl<F: Float> fmt::Debug for AudioTap<F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AudioTap")
             .field("map", &self.map)
-            .field("processor_alive", &self.writer.is_lent())
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -128,7 +127,10 @@ impl<F: Float> Node<F> for AudioTap<F> {
         &mut self,
         _: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let slot = self.writer.lend(|writer| writer.next = None)?;
+        let slot = self
+            .writer
+            .lend(|writer| writer.next = None)
+            .map_err(PrepareError::failed)?;
         let mut ports = Declaration::new();
         let input = ports.audio_input(self.map);
         Ok((ports, Box::new(Tap { input, slot })))

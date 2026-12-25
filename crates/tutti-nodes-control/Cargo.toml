@@ -35,6 +35,8 @@ arc-lend.workspace = true
 tutti-rt-metrics.workspace = true
 # `Generation`: the number of a table of places.
 tutti-rt-seqlock.workspace = true
+# The pair a `Handoff` moves its value through, which `lend` has in its public API.
+tutti-rt-slot.workspace = true
 # The `Error` derive of the refusal of a second reader.
 thiserror.workspace = true
 # `ChannelMap`, `Float`, `Block` and the views a grid cell runs over.

@@ -833,3 +833,8 @@ design was silent, the plainest option was taken:
 - **`PlayerHandle::is_playing` is whether a sound is playing at the end of the node's last block,** the design's "`Player`
   also publishes" that it has ended. It is false before a trigger, during the fade after an end, and once a `set` is
   applied; a retrigger leaves it true.
+
+## 2026-12-25: the handing of a value to each processor is `tutti-nodes-control`'s
+
+`Handoff` moved from `tutti-nodes-tap`, where only the taps used it, since the streamed clip's rings and pages need it
+too. It is refused with the named `ProcessorAlive`, which a tap's `prepare` passes on as its cause.

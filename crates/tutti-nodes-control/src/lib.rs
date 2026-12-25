@@ -11,6 +11,7 @@ compile_error!(
 mod control;
 mod designed_values;
 mod grid;
+mod handoff;
 mod places;
 mod ports;
 mod published;
@@ -20,6 +21,7 @@ mod song_lock;
 pub use control::Control;
 pub use designed_values::DesignedValues;
 pub use grid::{Grid, GridCell, run_range};
+pub use handoff::{Handoff, ProcessorAlive};
 pub use places::{PlaceReader, PlaceSource, PlaceTable, ReaderInUse, Replacer};
 pub use ports::Ports;
 pub use published::{Published, transport_grid_cycles, transport_grid_position};
