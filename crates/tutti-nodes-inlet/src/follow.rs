@@ -2,8 +2,8 @@
 
 use crate::controller::{ClockRatio, FillController, LoopBandwidth};
 use crate::error::InletError;
-use crate::ring::{Home, InletWriter, Loan, pop_into, ring};
-use rtrb::Consumer;
+use crate::position::{InletPosition, InletPositions};
+use crate::ring::{Home, InletWriter, Loan, RingEnd, pop_into, ring};
 use rubato::{
     Adjustable, Async, FixedAsync, Resampler, Resizable, SincInterpolationParameters,
     SincInterpolationType, WindowFunction,
@@ -13,7 +13,7 @@ use tutti_graph_node::{
     AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_rt_metrics::{Counter, CounterWriter, Gauge, GaugeWriter, counter, gauge};
-use tutti_units::{Losses, SampleRate, Samples};
+use tutti_units::{Losses, SampleRate, SampleSpan, Samples};
 
 /// The length of the sinc the resampler interpolates with, in taps.
 const SINC_LEN: usize = 64;
@@ -35,9 +35,17 @@ pub struct FollowReadings {
     fill: Gauge<u64>,
     losses: Counter<Losses>,
     lead: Gauge<u64>,
+    positions: InletPositions,
 }
 
 impl FollowReadings {
+    /// The reader of which input frame the node played at which output frame, with the fraction
+    /// the resampler reads at and its delay taken in. It is [`InletWriter::positions`].
+    #[must_use]
+    pub fn positions(&self) -> InletPositions {
+        self.positions.clone()
+    }
+
     /// The ratio the last block read the ring at: input frames per output frame.
     /// [`ClockRatio::UNITY`] until the first block. Away from unity by the producer's drift once the
     /// loop has converged: [`ClockRatio::to_ppm`] reads it in parts per million.
@@ -136,6 +144,14 @@ impl FollowReadings {
 /// that. A target under the producer's push and a block runs dry between pushes. A source with no input has nothing to align a latency to, and a declared one
 /// would delay every parallel path of the mix for a live input.
 ///
+/// # Positions
+///
+/// [`FollowReadings::positions`] reads which accepted frame, with its fraction, the node played at
+/// which output frame, the resampler's [`OUTPUT_DELAY`] taken in, written by each block that plays
+/// one. The first frames after a start are the resampler's window filling, up to the delay: the
+/// pair of the block that has them is of its first output frame at or past the start's first
+/// input.
+///
 /// # The ring
 ///
 /// A ring that cannot hold the target, the resampler's delay and the input one block of
@@ -192,7 +208,7 @@ pub struct FollowingInlet<F: Float + rubato::Sample> {
     rate: SampleRate,
     target: Samples,
     bandwidth: LoopBandwidth,
-    consumer: Home<Consumer<F>>,
+    consumer: Home<RingEnd<F>>,
     losses: Counter<Losses>,
     ratio: Gauge<ClockRatio>,
     fill: Gauge<u64>,
@@ -231,6 +247,7 @@ impl<F: Float + rubato::Sample> FollowingInlet<F> {
             fill: fill_reading,
             losses: losses_reading,
             lead: lead_reading,
+            positions: writer.positions(),
         };
         (node, writer, readings)
     }
@@ -295,7 +312,7 @@ impl<F: Float + rubato::Sample> Node<F> for FollowingInlet<F> {
         ) else {
             return Err(PrepareError::failed(InletError::AlreadyPrepared));
         };
-        let have = Samples::new(consumer.buffer().capacity() / width.max(1));
+        let have = Samples::new(consumer.consumer.buffer().capacity() / width.max(1));
         if have < need {
             return Err(PrepareError::failed(InletError::RingTooSmall {
                 need,
@@ -306,10 +323,12 @@ impl<F: Float + rubato::Sample> Node<F> for FollowingInlet<F> {
         let mut ports = Declaration::new();
         let out = ports.audio_output(self.map);
         let processor = FollowProcessor {
-            consumer,
+            ring: consumer,
             resampler,
             controller: FillController::new(target, self.rate).with_bandwidth(self.bandwidth),
             state: State::Filling { lost: false },
+            // Set by the start that comes before the first read.
+            cursor: Cursor::new(0),
             scratch: PlanesBuf::zero(self.map.channels(), Samples::new(input_max)),
             width,
             losses,
@@ -332,8 +351,50 @@ enum State {
     Playing,
 }
 
+/// Where in the input the resampler reads, from one start on.
+#[derive(Clone, Copy)]
+struct Cursor {
+    /// The number of the first accepted frame fed to the resampler since the start.
+    first: u64,
+    /// The input frame of the last output frame made, counted as `first` is.
+    at: f64,
+    /// The input frames per output frame it was made at.
+    step: f64,
+}
+
+impl Cursor {
+    /// The cursor of an empty resampler about to be fed from frame `first`: its window is behind
+    /// the first frame, so the last frame it made, had it made one, was [`OUTPUT_DELAY`] and one
+    /// frame before it.
+    fn new(first: u64) -> Self {
+        Self {
+            first,
+            at: first as f64 - (OUTPUT_DELAY.get() + 1) as f64,
+            step: 1.0,
+        }
+    }
+
+    /// Passes over `frames` output frames at a step that moves in equal parts to `step`, as the
+    /// resampler's does; gives the offset and the input frame of the first of them that is at or
+    /// past `first`. The frames before it are the resampler's window filling after a start, at
+    /// most [`OUTPUT_DELAY`] and two of them.
+    fn advance(&mut self, frames: usize, step: f64) -> Option<(usize, f64)> {
+        let part = (step - self.step) / frames as f64;
+        let (from, last) = (self.at, self.step);
+        let at = |offset: usize| {
+            let n = (offset + 1) as f64;
+            from + n * last + part * n * (n + 1.0) / 2.0
+        };
+        self.at = at(frames - 1);
+        self.step = step;
+        (0..frames.min(OUTPUT_DELAY.get() + 3))
+            .map(|offset| (offset, at(offset)))
+            .find(|&(_, input)| input >= self.first as f64)
+    }
+}
+
 struct FollowProcessor<F: Float + rubato::Sample> {
-    consumer: Loan<Consumer<F>>,
+    ring: Loan<RingEnd<F>>,
     resampler: Async<F>,
     controller: FillController,
     /// The input a block reads: what the ring gave, then silence for what it lacked.
@@ -344,6 +405,7 @@ struct FollowProcessor<F: Float + rubato::Sample> {
     fill: GaugeWriter<u64>,
     out: AudioOutput,
     state: State,
+    cursor: Cursor,
 }
 
 impl<F: Float + rubato::Sample> FollowProcessor<F> {
@@ -358,9 +420,11 @@ impl<F: Float + rubato::Sample> FollowProcessor<F> {
     fn start(&mut self, in_ring: usize) -> Option<usize> {
         let target = self.controller.target().get();
         let older = in_ring.checked_sub(target + 1)?;
-        if let Ok(older) = self.consumer.read_chunk(older * self.width) {
-            older.commit_all();
+        if let Ok(chunk) = self.ring.consumer.read_chunk(older * self.width) {
+            chunk.commit_all();
+            self.ring.taken += older as u64;
         }
+        self.cursor = Cursor::new(self.ring.taken);
         self.state = State::Playing;
         Some(target)
     }
@@ -369,7 +433,8 @@ impl<F: Float + rubato::Sample> FollowProcessor<F> {
 impl<F: Float + rubato::Sample> Processor<F> for FollowProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let frames = io.block_frames();
-        let mut in_ring = self.consumer.slots() / self.width.max(1);
+        let start = io.output_frame();
+        let mut in_ring = self.ring.consumer.slots() / self.width.max(1);
         let mut fill = in_ring;
         if let State::Filling { lost } = self.state {
             let Some(kept) = self.start(in_ring) else {
@@ -381,7 +446,7 @@ impl<F: Float + rubato::Sample> Processor<F> for FollowProcessor<F> {
                 return;
             };
             fill = kept;
-            in_ring = self.consumer.slots() / self.width.max(1);
+            in_ring = self.ring.consumer.slots() / self.width.max(1);
         }
         self.fill.set(fill as u64);
         let ratio = self.controller.observe(Samples::new(fill), frames);
@@ -400,7 +465,8 @@ impl<F: Float + rubato::Sample> Processor<F> for FollowProcessor<F> {
         }
         let ready = in_ring.min(need);
         let mut input = self.scratch.as_planes_mut();
-        pop_into(&mut self.consumer, &mut input, 0, ready);
+        pop_into(&mut self.ring.consumer, &mut input, 0, ready);
+        self.ring.taken += ready as u64;
         for channel in 0..self.width {
             input.plane_mut(channel)[ready..need].fill(F::SILENCE);
         }
@@ -414,6 +480,12 @@ impl<F: Float + rubato::Sample> Processor<F> for FollowProcessor<F> {
             .is_err()
         {
             out.silence();
+        } else if let Some((offset, input)) = self.cursor.advance(frames.get(), ratio.get()) {
+            self.ring.position.set(InletPosition {
+                output: start + Samples::new(offset),
+                input: SampleSpan::clamped(input),
+                ratio,
+            });
         }
         if ready < need {
             // The ring is dry: the next start is from an empty window.

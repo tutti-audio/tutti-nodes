@@ -2629,6 +2629,7 @@ dependencies = [
  "tutti-midi-effects",
  "tutti-nodes-contract",
  "tutti-rt-metrics",
+ "tutti-rt-seqlock",
  "tutti-test-support",
  "tutti-ump",
  "tutti-units",

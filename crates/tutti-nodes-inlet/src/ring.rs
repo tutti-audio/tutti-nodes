@@ -1,6 +1,7 @@
 //! The ring between a producer and an inlet, and the writer the producer holds.
 
-use crate::{PushError, WidthMismatch};
+use crate::position::{PositionWriter, positions};
+use crate::{InletPositions, PushError, WidthMismatch};
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -21,6 +22,7 @@ pub struct InletWriter<F: Float> {
     rate: SampleRate,
     capacity: Samples,
     losses: Counter<Losses>,
+    positions: InletPositions,
 }
 
 impl<F: Float> InletWriter<F> {
@@ -64,6 +66,13 @@ impl<F: Float> InletWriter<F> {
     #[must_use]
     pub fn losses(&self) -> Losses {
         self.losses.get()
+    }
+
+    /// The reader of which input frame the node played at which output frame, the frames of the
+    /// input counted as this writer's accepted pushes are.
+    #[must_use]
+    pub fn positions(&self) -> InletPositions {
+        self.positions.clone()
     }
 
     /// Writes `frames` to the ring, all of them or none.
@@ -126,24 +135,49 @@ impl<F: Float> InletWriter<F> {
     }
 }
 
+/// The node's end of an audio inlet's ring, and what goes on with it from one processor to the
+/// next.
+pub(crate) struct RingEnd<F> {
+    pub(crate) consumer: Consumer<F>,
+    /// The accepted frames read out of the ring, played or dropped: the number of the frame at its
+    /// front, from 0.
+    pub(crate) taken: u64,
+    pub(crate) position: PositionWriter,
+}
+
+impl<F> core::fmt::Debug for RingEnd<F> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("RingEnd")
+            .field("taken", &self.taken)
+            .finish_non_exhaustive()
+    }
+}
+
 /// A ring of `capacity` frames of `map`, the producer's end wrapped as an [`InletWriter`] and the
-/// node's end as it is.
+/// node's end.
 pub(crate) fn ring<F: Float>(
     map: ChannelMap,
     capacity: Samples,
     rate: SampleRate,
     losses: Counter<Losses>,
-) -> (InletWriter<F>, Consumer<F>) {
+) -> (InletWriter<F>, RingEnd<F>) {
     let (producer, consumer) =
         RingBuffer::new(capacity.get().saturating_mul(map.channels().count()));
+    let (position, reader) = positions();
     let writer = InletWriter {
         producer,
         map,
         rate,
         capacity,
         losses,
+        positions: reader,
     };
-    (writer, consumer)
+    let end = RingEnd {
+        consumer,
+        taken: 0,
+        position,
+    };
+    (writer, end)
 }
 
 /// Moves `frames` frames from the front of `consumer` to the planes of `out` from frame `start`.

@@ -13,6 +13,7 @@ mod error;
 mod events;
 mod follow;
 mod inlet;
+mod position;
 mod ring;
 
 pub use controller::{ClockRatio, FillController, LoopBandwidth};
@@ -20,6 +21,7 @@ pub use error::{InletError, PushError, WidthMismatch};
 pub use events::{EventInlet, EventInletWriter};
 pub use follow::{FollowReadings, FollowingInlet, OUTPUT_DELAY};
 pub use inlet::Inlet;
+pub use position::{InletPosition, InletPositions};
 pub use ring::InletWriter;
 /// [`Sample`](rubato::Sample), the second bound of a [`FollowingInlet`]'s float.
 pub use rubato;
@@ -32,6 +34,7 @@ const _: () = {
     crosses_threads::<InletWriter<f64>>();
     crosses_threads::<EventInletWriter>();
     shared_between_threads::<FollowReadings>();
+    shared_between_threads::<InletPositions>();
 };
 
 // An app compares what `prepare` refused and keys a set or a map with it.

@@ -31,13 +31,15 @@ tutti-events.workspace = true
 tutti-ump.workspace = true
 # `Gauge`, `Counter` and their writers: the readings of the following inlet.
 tutti-rt-metrics.workspace = true
+# The cell of `InletPositions`, whose three figures are read as one.
+tutti-rt-seqlock.workspace = true
 # `SentNotes`, the notes the event inlet has sounding.
 tutti-midi-effects.workspace = true
 # The ring between the producer and the node.
 rtrb.workspace = true
 # `Async`, the sinc resampler of the following inlet.
 rubato.workspace = true
-# `NoUninit`, the bound of the value of a gauge, for `ClockRatio`.
+# `NoUninit`, the bound of the value of a gauge, for `ClockRatio`; `Pod`, of the value of `InletPositions`' cell.
 bytemuck.workspace = true
 
 [dev-dependencies]

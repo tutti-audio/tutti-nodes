@@ -18,6 +18,8 @@ searched=${1:-"$root/crates"}
 allowed=(
   # The reader of a meter's own seqlock cell, which is no `arc_lend` publisher.
   'tutti-nodes-meter/src/reading.rs: cell: cell.reader(),'
+  # The reader of an inlet's own seqlock cell, which is no `arc_lend` publisher.
+  'tutti-nodes-inlet/src/position.rs: cell: cell.reader(),'
 )
 # `Published` is what builds a node's readers: it may name the call.
 exempt='tutti-nodes-control/src/published.rs'

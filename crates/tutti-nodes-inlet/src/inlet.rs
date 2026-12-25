@@ -1,15 +1,15 @@
 //! The inlet that plays its ring as it is.
 
 use crate::error::InletError;
-use crate::ring::{Home, InletWriter, Loan, pop_into, ring};
+use crate::ring::{Home, InletWriter, Loan, RingEnd, pop_into, ring};
+use crate::{ClockRatio, InletPosition};
 use core::marker::PhantomData;
-use rtrb::Consumer;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_node::{
     AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_rt_metrics::{Counter, CounterWriter, counter};
-use tutti_units::{Losses, SampleRate, Samples};
+use tutti_units::{Losses, SampleRate, SampleSpan, Samples};
 
 /// A node that plays the frames a producer writes into a ring, one ring frame for each output
 /// frame.
@@ -27,6 +27,12 @@ use tutti_units::{Losses, SampleRate, Samples};
 /// played bit for bit: no gain, no rate change, nothing dropped or repeated, so a producer whose
 /// clock is not the graph's fills the ring or runs it dry over time, which the writer's refusals
 /// and the losses show. A producer whose clock drifts is read by a [`FollowingInlet`](crate::FollowingInlet).
+///
+/// # Positions
+///
+/// [`InletWriter::positions`] reads which accepted frame the node played at which output frame:
+/// a whole number, at a [`ratio`](crate::InletPosition::ratio) of 1, written by each block that
+/// plays a frame.
 ///
 /// # Rate
 ///
@@ -67,7 +73,7 @@ use tutti_units::{Losses, SampleRate, Samples};
 pub struct Inlet<F: Float> {
     map: ChannelMap,
     rate: SampleRate,
-    consumer: Home<Consumer<F>>,
+    consumer: Home<RingEnd<F>>,
     losses: Counter<Losses>,
     float: PhantomData<fn() -> F>,
 }
@@ -110,7 +116,7 @@ impl<F: Float> Node<F> for Inlet<F> {
         let mut ports = Declaration::new();
         let out = ports.audio_output(self.map);
         let processor = InletProcessor {
-            consumer,
+            ring: consumer,
             losses,
             width: self.map.channels().count(),
             out,
@@ -120,7 +126,7 @@ impl<F: Float> Node<F> for Inlet<F> {
 }
 
 struct InletProcessor<F: Float> {
-    consumer: Loan<Consumer<F>>,
+    ring: Loan<RingEnd<F>>,
     losses: CounterWriter<Losses>,
     width: usize,
     out: AudioOutput,
@@ -128,10 +134,20 @@ struct InletProcessor<F: Float> {
 
 impl<F: Float> Processor<F> for InletProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
+        let start = io.output_frame();
         let mut out = io.audio_output(self.out);
         let frames = out.frames().get();
-        let ready = (self.consumer.slots() / self.width.max(1)).min(frames);
-        pop_into(&mut self.consumer, &mut out, 0, ready);
+        let ring = &mut *self.ring;
+        let ready = (ring.consumer.slots() / self.width.max(1)).min(frames);
+        pop_into(&mut ring.consumer, &mut out, 0, ready);
+        if ready > 0 {
+            ring.position.set(InletPosition {
+                output: start,
+                input: SampleSpan::clamped(ring.taken as f64),
+                ratio: ClockRatio::UNITY,
+            });
+            ring.taken += ready as u64;
+        }
         for channel in 0..self.width {
             out.plane_mut(channel)[ready..frames].fill(F::SILENCE);
         }
