@@ -144,8 +144,8 @@ fn a_gap_just_past_a_seek_and_an_arrival_mid_fade_make_no_step() {
     on_time(&out.out[0], 1_200..4_096, 1_024_usize.wrapping_sub(4_086));
 }
 
-/// Stopped, the node idles; a seek wakes it, and so do the pages the feeder exchanges for it,
-/// after each of which it idles again, and a play then has every frame.
+/// Stopped and prepared, the node idles; a seek wakes it, and it idles again once the feeder
+/// has loaded what a play from there reads, and a play then has every frame.
 #[test]
 fn stopped_it_wakes_for_a_seek_and_for_its_pages() {
     let mut streamed = clip_of_ramp(stopped(0.0));
@@ -162,10 +162,8 @@ fn stopped_it_wakes_for_a_seek_and_for_its_pages() {
     streamed.transport.publish(stopped(2.0));
     out.block(64);
     assert!(!out.rig.is_skipped(), "the seek");
-    assert!(idles(&mut out));
+    assert!(!idles(&mut out), "its pages are not in");
     load(&mut streamed.feeder);
-    out.block(64);
-    assert!(!out.rig.is_skipped(), "the pages");
     assert!(idles(&mut out));
     let at = out.frame();
     streamed.transport.publish(playing(at, 2.0));

@@ -6,6 +6,7 @@
 use crate::handle::Prepared;
 use crate::place::{State, path_rate};
 use crate::processor::AHEAD;
+use crate::streamed::Needed;
 use crate::value::ClipAudio;
 use arc_lend::Reader;
 use core::ops::Range;
@@ -16,7 +17,9 @@ use tutti_nodes_stream::tutti_dsp_paging::Slots;
 use tutti_nodes_stream::tutti_dsp_sample::FrameAccess;
 use tutti_rt_metrics::{CounterWriter, GaugeWriter};
 use tutti_rt_notify::Notifier;
+use tutti_rt_seqlock::Generation;
 use tutti_rt_slot::SlotReceiver;
+use tutti_timeline::Transport;
 use tutti_units::{Frame, Losses, Samples};
 
 /// Something that frames arrive in from another thread.
@@ -49,6 +52,19 @@ pub(crate) trait Material<F: Float>: Drain + Send + 'static {
 
     /// Says that `frames` frames of a block were silent for want of pages.
     fn missed(&mut self, _frames: usize) {}
+
+    /// Whether, under `transport` and the value of generation `value`, the node has what it is
+    /// prepared with: stopped, what a play from there reads first; rolling, the frames composed
+    /// ahead, which `starved` says are not all there.
+    fn ready(
+        &mut self,
+        _transport: &Transport,
+        _value: Generation,
+        _stopped: bool,
+        _starved: bool,
+    ) -> bool {
+        true
+    }
 
     /// Says that the block ended before the output frame `next`.
     fn emitted(&mut self, _next: Frame) {}
@@ -108,6 +124,8 @@ pub(crate) struct Paged<F: Float> {
     pub(crate) missing: CounterWriter<Losses>,
     /// Who to tell of missing frames.
     pub(crate) notify: Reader<Option<Notifier>>,
+    /// What the feeder says a stopped transport needs loaded.
+    pub(crate) needed: Reader<Option<Needed>>,
 }
 
 impl<F: Float> Paged<F> {
@@ -158,6 +176,34 @@ impl<F: Float + SamplePoint<F>> Material<F> for Paged<F> {
                 state.absent = true;
             }
         }
+    }
+
+    fn ready(
+        &mut self,
+        transport: &Transport,
+        value: Generation,
+        stopped: bool,
+        starved: bool,
+    ) -> bool {
+        if !stopped {
+            return !starved;
+        }
+        let page = self.page;
+        // The pages are looked at before the list is borrowed: each is its own field.
+        let Some(pages) = self.pages.receive(|_| {}, |_, _| {}) else {
+            return false;
+        };
+        let needed = self.needed.lend();
+        needed
+            .as_ref()
+            // The list of this transport and this value, not of ones before them.
+            .filter(|needed| std::ptr::eq(&*needed.transport, transport) && needed.value == value)
+            .is_some_and(|needed| {
+                needed
+                    .spans
+                    .iter()
+                    .all(|span| present(pages.slots(), page, span))
+            })
     }
 
     fn missed(&mut self, frames: usize) {

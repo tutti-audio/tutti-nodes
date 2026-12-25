@@ -10,6 +10,7 @@ mod locate;
 mod pins;
 mod placement;
 mod player;
+mod prepared;
 mod refusals;
 mod rig;
 mod sinc;

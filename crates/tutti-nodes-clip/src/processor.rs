@@ -461,14 +461,19 @@ impl<F: Float, M: Material<F>> Processor<F> for ClipProcessor<F, M> {
         if silenced.missed > 0 {
             self.material.missed(silenced.missed);
         }
-        // A memory clip has all it reads, so it can play the position of this snapshot, which is
-        // what its handle reads here. The count goes out before the generation that `prepared`
-        // reads first.
-        self.prepared.set(transport.locates().get().wrapping_add(1));
+        // The count goes out before the generation that `prepared` reads first.
+        let starved = self.voice.starved();
+        let ready = clip.is_none()
+            || self
+                .material
+                .ready(&transport, value.generation, stopped, starved);
+        let count = transport.locates().get().wrapping_add(1);
+        self.prepared.set(if ready { count } else { 0 });
         self.applied.set(value.generation);
         self.material.emitted(from + frames);
-        // The frames ahead are silence, and a stopped transport gives no more sound.
-        if stopped && self.voice.quiet >= AHEAD {
+        // The frames ahead are silence, and a stopped transport gives no more sound. A clip that
+        // is not prepared yet goes on looking for its pages.
+        if stopped && ready && self.voice.quiet >= AHEAD {
             self.voice.clear();
             io.report_idle();
         }

@@ -377,14 +377,19 @@ fn a_frame_whose_page_is_not_in_is_silent_until_it_arrives() {
     assert_eq!(out.out[0][576..1024], ramp_frames(576..1024));
 }
 
-/// Stopped and idle, the node is skipped; pages that arrive wake it, so that they are taken in,
-/// and it is skipped again.
+/// Stopped, the node is skipped once it has what it needs to be prepared; pages that arrive
+/// after wake it, so that they are taken in, and it is skipped again.
 #[test]
 fn pages_that_arrive_wake_an_idle_node() {
-    let mut streamed = streaming(
+    let capacity = StreamCapacity {
+        margin: Seconds::new(0.002),
+        lookahead: Seconds::new(0.02),
+        ..capacity(64)
+    };
+    let mut streamed = streaming_with(
         ChannelMap::MONO,
         MemorySource::new(ramps(FRAMES, 1)),
-        64,
+        capacity,
         stopped(0.0),
     );
     let layout = SampleLayout::new(Samples::new(FRAMES)).unwrap();
@@ -394,15 +399,22 @@ fn pages_that_arrive_wake_an_idle_node() {
         .unwrap();
     let mut out = Rendering::over(&mut streamed.node);
     out.rig.honour_idle(true);
-    out.block(64);
-    assert!(out.rig.has_reported_idle());
-    out.block(64);
-    assert!(out.rig.is_skipped());
+    let skipped = |out: &mut Rendering| {
+        out.block(64);
+        out.block(64);
+        out.rig.is_skipped()
+    };
+    assert!(!skipped(&mut out), "with no page it is not prepared");
+    // The margin and the frames a node composes past it are in the first eight pages, of
+    // nineteen in the lookahead.
+    for _ in 0..8 {
+        streamed.feeder.fill().unwrap();
+    }
+    assert!(skipped(&mut out));
     load(&mut streamed.feeder);
     out.block(64);
-    assert!(!out.rig.is_skipped());
-    out.block(64);
-    assert!(out.rig.is_skipped());
+    assert!(!out.rig.is_skipped(), "the rest of the lookahead");
+    assert!(skipped(&mut out));
 }
 
 /// The pages are the node's: a second processor reads what the first was sent, with nothing

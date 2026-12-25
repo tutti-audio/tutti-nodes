@@ -52,6 +52,16 @@ pub enum Target {
     },
 }
 
+/// What a node needs in its slots to be prepared for a stopped transport.
+#[derive(Debug)]
+pub(crate) struct Needed {
+    pub(crate) transport: Arc<Transport>,
+    /// The generation of the value.
+    pub(crate) value: Generation,
+    /// The source frames a play from the stopped beat reads first.
+    pub(crate) spans: Box<[Range<Samples>]>,
+}
+
 /// The list of the app's cues, as the handle publishes it to the feeder.
 #[derive(Debug)]
 pub(crate) struct Cues {
@@ -74,9 +84,18 @@ pub enum Pin {
 /// The room a streamed clip is built with, fixed for as long as it lives.
 ///
 /// The default holds pages of 8192 frames, reads one second ahead, plays up to twice the
-/// source's speed and has no cues. At that a clip of a stereo source in `f32` keeps at most 15 page buffers of
-/// 64 KiB, 0.9 MiB, and none while it is further off than the lookahead. The memory grows with
-/// the channels, the lookahead and the fastest speed, up to the source's own pages and two more.
+/// source's speed and has no cues.
+///
+/// At that, once a [`fill`](ClipFeeder::fill) has answered [`Filled::Ready`] and a block has
+/// rendered, a clip of a stereo source in `f32` has at most 15 page buffers of 64 KiB, 0.9 MiB,
+/// for what is about to sound, and none while it is further off than the lookahead. Each
+/// [`Target`] where it sounds adds at most 8, 512 KiB: the loop's start while a loop is armed,
+/// a queued jump, and each cue. While seeks come faster than pages load, the pages of places
+/// left stay until a `fill` has nothing more to read, and a clip can have 31 buffers, and 8
+/// more for each cue the capacity has room for.
+///
+/// The memory grows with the channels, the lookahead, the margin, the cues and the fastest
+/// speed, up to the source's own pages and two more.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StreamCapacity {
     /// The frames of a page, a power of two: what one [`fill`](ClipFeeder::fill) reads.
@@ -162,8 +181,9 @@ impl StreamCapacity {
 ///
 /// # Latency and idle
 ///
-/// No latency. It reports idle once the transport is stopped and the fade is done, and wakes for
-/// a new transport or value and for pages that have arrived.
+/// No latency. It reports idle once the transport is stopped, the fade is done and it is
+/// [prepared](StreamedClipHandle::prepared), and wakes for a new transport or value and for pages
+/// that have arrived.
 ///
 /// # Examples
 ///
@@ -218,6 +238,7 @@ pub struct StreamedClip<F: Float> {
     /// The frames silent for want of pages, which its processor counts.
     missing: Counter<Losses>,
     notify: Publisher<Option<Notifier>>,
+    needed: Publisher<Option<Needed>>,
     page: usize,
 }
 
@@ -280,6 +301,7 @@ impl<F: Float> StreamedClip<F> {
             generation: Generation::new(0),
             beats: Box::default(),
         });
+        let needed = Publisher::new(None);
         let feeder = ClipFeeder {
             feeder,
             transport: shared.transport.clone(),
@@ -291,6 +313,8 @@ impl<F: Float> StreamedClip<F> {
             spans: Vec::new(),
             window_of_spans: (None, 0),
             kept: capacity.kept(session.get()),
+            needed: needed.clone(),
+            first: 0,
             targets: Vec::new(),
             pins: Vec::new(),
             planned: None,
@@ -303,6 +327,7 @@ impl<F: Float> StreamedClip<F> {
             at,
             missing: missing.clone(),
             notify,
+            needed,
             page: capacity.page.get(),
         };
         let bounds = SourceBounds {
@@ -321,10 +346,12 @@ impl<F: Float + SamplePoint<F>> Node<F> for StreamedClip<F> {
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let (pages, at, page) = (&mut self.pages, &mut self.at, self.page);
         let (missing, notify) = (&mut self.missing, &self.notify);
+        let needed = &self.needed;
         self.shared.prepare(cx, |cx| {
             let at = at.reopen().ok_or(ClipError::InUse)?;
             let missing = missing.reopen().ok_or(ClipError::InUse)?;
             let notify = cx.reader(notify);
+            let needed = cx.reader(needed);
             // The pages go on as they are: the feeder's table of them stays true.
             let pages = pages.lend(|_| {}).map_err(|_| ClipError::InUse)?;
             Ok(Paged {
@@ -333,6 +360,7 @@ impl<F: Float + SamplePoint<F>> Node<F> for StreamedClip<F> {
                 page,
                 missing,
                 notify,
+                needed,
             })
         })
     }
@@ -402,6 +430,10 @@ pub struct ClipFeeder<F: Float, T: ClipSource<F>> {
     window_of_spans: (Option<u64>, u64),
     /// The output frames kept from a target on.
     kept: u64,
+    /// What a stopped node needs to be prepared.
+    needed: Publisher<Option<Needed>>,
+    /// The spans of the plan made last that it needs: the first ones.
+    first: usize,
     /// The source frames each target reads.
     targets: Vec<(Target, Vec<Range<Samples>>)>,
     /// What the last [`fill`](Self::fill) found of each.
@@ -462,6 +494,7 @@ impl<F: Float, T: ClipSource<F>> ClipFeeder<F, T> {
         from: u64,
     ) -> u64 {
         self.spans.clear();
+        self.first = 0;
         let to = from.saturating_add(self.window);
         let Some(clip) = clip.filter(|_| transport.rate() == self.rate) else {
             return to;
@@ -476,6 +509,13 @@ impl<F: Float, T: ClipSource<F>> ClipFeeder<F, T> {
                 transport.clone().with_playback(playing).ok()
             }
         };
+        // What a play reads first is planned first: the margin from the stopped beat, or the
+        // lookahead where that is shorter. The node is prepared once it has it.
+        if let Some(rolls) = &rolls {
+            let first = from.saturating_add(self.kept.min(self.window));
+            wanted(rolls, clip, from..first, &mut self.spans);
+        }
+        self.first = self.spans.len();
         let played = rolls.as_ref().unwrap_or(transport);
         // A start or a seek queued for a frame within the window: the path as it is up to that
         // frame, and from there on as it will be.
@@ -541,6 +581,13 @@ impl<F: Float, T: ClipSource<F>> ClipFeeder<F, T> {
         if !same || self.window_of_spans.0 != start {
             let to = self.plan(&transport, value.clip.as_ref(), from);
             self.window_of_spans = (start, to - from);
+        }
+        if !same && matches!(transport.playback(), Playback::Stopped { .. }) {
+            self.needed.publish(Some(Needed {
+                transport: Arc::clone(&transport),
+                value: value.generation,
+                spans: self.spans[..self.first].into(),
+            }));
         }
         let to = from.saturating_add(self.window_of_spans.1);
         self.planned = Some((transport, value.generation, cues.generation));
@@ -618,8 +665,8 @@ impl<F: Float, T: ClipSource<F>> ClipFeeder<F, T> {
         &self.pins
     }
 
-    /// The page buffers alive now, as [`Feeder::buffers`] counts them: none for a clip further
-    /// off than the lookahead, once the node has answered.
+    /// The page buffers alive now, as [`Feeder::buffers`] counts them: none, once the node has
+    /// answered, for a clip further off than the lookahead that sounds at no [`Target`].
     #[must_use]
     pub fn buffers(&self) -> usize {
         self.feeder.buffers()

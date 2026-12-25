@@ -7,7 +7,9 @@ use tutti_buffers::ChannelMap;
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
 use tutti_nodes_clip::{ClipError, Filled, Pin, Publisher, StreamCapacity, StreamedClip, Target};
-use tutti_timeline::{At, Command, Machine, Transport};
+use tutti_timeline::{
+    At, Command, Machine, Playback, SecondsPerSecond, Segment, TimeMap, Transport,
+};
 use tutti_units::{Beat, Frame, Seconds};
 
 /// A transport that has played since frame `since` on `beat` in a loop back to beat 0 from
@@ -144,7 +146,7 @@ fn a_target_that_does_not_fit_is_refused_and_the_rest_plays() {
         .map(|n| scattered(n, 0.0015, |n| 0.05 + n as f64 * 0.05))
         .chain([scattered(60, 0.0015, |_| 0.5)])
         .collect();
-    let map = tutti_timeline::TimeMap::new(segments).unwrap();
+    let map = TimeMap::new(segments).unwrap();
     streamed.handle.set(whole(LONG).with_map(map)).unwrap();
     let mut out = Rendering::over(&mut streamed.node);
     run(&mut out, &mut streamed, 4_096, true);
@@ -157,15 +159,11 @@ fn a_target_that_does_not_fit_is_refused_and_the_rest_plays() {
 }
 
 /// Segment `n` of a map whose segments last `lasts` seconds, each from its own place of the source.
-fn scattered(
-    n: usize,
-    lasts: f64,
-    source: impl Fn(usize) -> f64,
-) -> tutti_timeline::Segment<Seconds> {
-    tutti_timeline::Segment {
+fn scattered(n: usize, lasts: f64, source: impl Fn(usize) -> f64) -> Segment<Seconds> {
+    Segment {
         start: Seconds::new(n as f64 * lasts),
         source: Seconds::new(source(n)),
-        slope: tutti_timeline::SecondsPerSecond::new(1.0).unwrap(),
+        slope: SecondsPerSecond::new(1.0).unwrap(),
     }
 }
 
@@ -333,4 +331,70 @@ fn each_cue_has_room_for_its_margin() {
         targets.len() == 6 && targets.iter().all(|(_, pin)| *pin == Pin::Kept),
         "{targets:?}"
     );
+}
+
+/// `transport`, playing from `beat` since frame `since`.
+fn playing_on(transport: &Transport, since: u64, beat: f64) -> Transport {
+    let playback = Playback::Playing {
+        since: Frame::new(since),
+        from: Beat::new(beat),
+    };
+    transport.clone().with_playback(playback).unwrap()
+}
+
+/// The page buffers [`StreamCapacity`] states for a default clip of a stereo source: what is about
+/// to sound takes at most 15, each target at most 8, and however seeks outrun loading, no more
+/// than 31 without cues.
+#[test]
+fn a_default_clip_has_the_buffers_its_capacity_states() {
+    let buffers = |transport: Transport, cues: usize| {
+        let source = MemorySource::new(ramps(2_000_000, 2));
+        let capacity = StreamCapacity {
+            cues,
+            ..StreamCapacity::default()
+        };
+        let mut streamed = streaming_with(ChannelMap::STEREO, source, capacity, transport.clone());
+        // At twice the source's speed, the fastest.
+        let map = TimeMap::<Seconds>::new(vec![Segment {
+            start: Seconds::new(0.0),
+            source: Seconds::new(0.0),
+            slope: SecondsPerSecond::new(2.0).unwrap(),
+        }])
+        .unwrap();
+        streamed.handle.set(whole(2_000_000).with_map(map)).unwrap();
+        let beats: Vec<_> = (0..cues)
+            .map(|n| Beat::new(16.0 + 8.0 * n as f64))
+            .collect();
+        streamed.handle.set_cues(&beats).unwrap();
+        let mut out = Rendering::over(&mut streamed.node);
+        let mut most = 0;
+        // Seeks that outrun the loading, then none.
+        for n in 0..24 {
+            streamed
+                .transport
+                .publish(playing_on(&transport, 0, 0.73 + f64::from(n % 12) * 1.7));
+            for _ in 0..10 {
+                streamed.feeder.fill().unwrap();
+                most = most.max(streamed.feeder.buffers());
+            }
+            out.block(64);
+        }
+        streamed.transport.publish(playing_on(&transport, 0, 1.1));
+        // A block for every two pages, where every buffer is out.
+        for _ in 0..64 {
+            load(&mut streamed.feeder);
+            out.block(64);
+        }
+        let answer = streamed.feeder.fill().unwrap();
+        assert!(matches!(answer, Filled::Ready { .. }), "{answer:?}");
+        (streamed.feeder.buffers(), most)
+    };
+    let alone = buffers(playing(0, 0.0), 0);
+    assert!((13..=15).contains(&alone.0), "{alone:?}");
+    let armed = buffers(looped(playing(0, 0.0), 40.0, 56.0), 0);
+    assert!((alone.0 + 6..=alone.0 + 8).contains(&armed.0), "{armed:?}");
+    assert!(armed.1 <= 31, "{armed:?}");
+    let cued = buffers(playing(0, 0.0), 2);
+    assert!((alone.0 + 12..=alone.0 + 16).contains(&cued.0), "{cued:?}");
+    assert!(cued.1 <= 47, "{cued:?}");
 }

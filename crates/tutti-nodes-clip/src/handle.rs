@@ -175,6 +175,24 @@ impl<F: Float, A: Send + Sync + 'static> ClipHandle<F, A> {
         self.other_rate.get()
     }
 
+    /// The [locate count](Transport::locates) the node is prepared for, in the shape
+    /// [`Locate::report`](tutti_timeline::Locate::report) takes: `None` while the value of the
+    /// last [`set`](Self::set) is not [applied](Self::applied), before the node has rendered,
+    /// and under a transport of another rate than the session's.
+    ///
+    /// The audio of a [`Clip`] is in memory, so it is prepared for a position from the block in
+    /// which it reads the transport on it: a locate waits one block for it, and a skipped node
+    /// wakes for that block.
+    #[must_use]
+    pub fn prepared(&self) -> Option<Locates> {
+        // The node writes this before the generation, so once that has reached the set in
+        // force, the count read here was written under that set.
+        if !self.applied().has_reached(self.issued) {
+            return None;
+        }
+        self.prepared.get().checked_sub(1).map(Locates::new)
+    }
+
     /// Publishes `prepared`, built from `value`. `changed` says that what the node reads, or how,
     /// is not what the value before it read.
     fn publish(
@@ -323,24 +341,6 @@ impl<F: Float> ClipHandle<F> {
         Ok(self.publish(value, prepared, changed))
     }
 
-    /// The [locate count](Transport::locates) the node is prepared for, in the shape
-    /// [`Locate::report`](tutti_timeline::Locate::report) takes: `None` while the value of the
-    /// last [`set`](Self::set) is not [applied](Self::applied), before the node has rendered,
-    /// and under a transport of another rate than the session's.
-    ///
-    /// The audio of a clip is in memory, so it is prepared for a position from the block in
-    /// which it reads the transport on it: a locate waits one block for it, and a skipped node
-    /// wakes for that block.
-    #[must_use]
-    pub fn prepared(&self) -> Option<Locates> {
-        // The node writes this before the generation, so once that has reached the set in
-        // force, the count read here was written under that set.
-        if !self.applied().has_reached(self.issued) {
-            return None;
-        }
-        self.prepared.get().checked_sub(1).map(Locates::new)
-    }
-
     /// Another clip node with the value set here now, for a render of its own under
     /// `transport`, such as a bounce while this one plays. A later [`set`](Self::set) on either
     /// handle does not reach the other.
@@ -429,6 +429,22 @@ impl<F: Float> StreamedClipHandle<F> {
             beats: cues.into(),
         });
         Ok(self.cued)
+    }
+
+    /// The [locate count](Transport::locates) the node is prepared for, in the shape
+    /// [`Locate::report`](tutti_timeline::Locate::report) takes, or `None`.
+    ///
+    /// Stopped, the node is prepared once its slots have what a play from there reads first: the
+    /// capacity's margin, or its lookahead where that is shorter. That takes the feeder's
+    /// [`fill`](crate::ClipFeeder::fill)s and a block; the feeder's
+    /// [`Filled::Ready`](crate::Filled::Ready) says only that the pages were sent. A further
+    /// locate or a [`set`](Self::set) prepares again, and the node does not report idle until it
+    /// is prepared. Rolling, it is prepared while the frames composed ahead have their pages. As
+    /// [`ClipHandle::prepared`], it is `None` while the value set last is not applied, before the
+    /// node has rendered and under a transport of another rate.
+    #[must_use]
+    pub fn prepared(&self) -> Option<Locates> {
+        self.handle.prepared()
     }
 
     /// The frames left silent because their pages were not in: a seek to where nothing was
