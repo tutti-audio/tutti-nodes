@@ -90,7 +90,12 @@ impl InstrumentVoice for Level {
         self.strip = ChannelStrip::new(rate);
     }
 
-    fn render<F: Float>(&mut self, channel: &VoiceChannel<'_>, mut out: VoiceOutputs<'_, F>) {
+    fn render<F: Float>(
+        &mut self,
+        channel: &VoiceChannel<'_>,
+        (): &(),
+        mut out: VoiceOutputs<'_, F>,
+    ) {
         let value = if self.on {
             (f64::from(self.key) + channel.modulation.bend.get()) / 1000.0
         } else {

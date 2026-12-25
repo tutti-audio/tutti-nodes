@@ -25,6 +25,7 @@ use crate::channel::VoiceChannel;
 use crate::effects::{self, EFFECT_OUTPUTS};
 use crate::fade::{Fade, Played};
 use crate::modulation::Modulation;
+use crate::patch::{InstrumentPatch, PatchReader};
 use crate::voice::{InstrumentVoice, VoiceOutputs};
 
 /// How long the gains of a sounding note take to reach what a Master Volume message gives, and,
@@ -73,8 +74,8 @@ pub struct InstrumentControls {
 ///
 /// The notes are `tutti-voice-allocation`'s [`VoiceTable`], so polyphony, stealing, the pedals,
 /// mono and legato, bend, tuning, per-note values and MPE zones are the allocator's and its
-/// receivers' rules, and `P` says which voices a note starts. `V` is the voice that sounds one
-/// ([`InstrumentVoice`]).
+/// receivers' rules, and `P` says which voices a note starts ([`InstrumentPatch`]). `V` is the
+/// voice that sounds one ([`InstrumentVoice`]).
 ///
 /// # Ports
 ///
@@ -213,7 +214,7 @@ impl<V, P> fmt::Debug for Instrument<V, P> {
     }
 }
 
-impl<V: InstrumentVoice, P: Patch + Clone + Send + 'static> Instrument<V, P> {
+impl<V: InstrumentVoice, P: InstrumentPatch<V>> Instrument<V, P> {
     /// An instrument of `rules.polyphony` voices like `voice`, which start as `patch` says, at a
     /// level of 1, and the cells that move it. `rules.device` is the Device ID of its Universal
     /// System Exclusive messages.
@@ -251,7 +252,7 @@ impl<V: InstrumentVoice, P: Patch + Clone + Send + 'static> Instrument<V, P> {
     }
 }
 
-impl<F: Float, V: InstrumentVoice, P: Patch + Clone + Send + 'static> Node<F> for Instrument<V, P> {
+impl<F: Float, V: InstrumentVoice, P: InstrumentPatch<V>> Node<F> for Instrument<V, P> {
     fn prepare(
         &mut self,
         cx: &mut PrepareContext<'_>,
@@ -278,7 +279,8 @@ impl<F: Float, V: InstrumentVoice, P: Patch + Clone + Send + 'static> Node<F> fo
         let table = VoiceTable::new(self.rules, || Played::new(voice.clone(), steps));
         let heard_as = table.allocator().channels();
         let span = block.max(CUT_FADE.get());
-        let processor = InstrumentProcessor {
+        let patch = self.patch.reader(cx, self.rules.polyphony)?;
+        let core = Core {
             events,
             level,
             outs,
@@ -286,7 +288,6 @@ impl<F: Float, V: InstrumentVoice, P: Patch + Clone + Send + 'static> Node<F> fo
             clock: FrameClock::new(rate),
             channel: self.channel,
             table,
-            patch: self.patch.clone(),
             note: core::array::from_fn(|_| vec![F::ZERO; span]),
             heard_as,
             fade: Fade::new(CUT_FADE),
@@ -302,11 +303,17 @@ impl<F: Float, V: InstrumentVoice, P: Patch + Clone + Send + 'static> Node<F> fo
             unsent_replies: self.unsent_replies.clone(),
             float: PhantomData,
         };
-        Ok(ports.finish(processor))
+        Ok(ports.finish(InstrumentProcessor { patch, core }))
     }
 }
 
-struct InstrumentProcessor<F, V: InstrumentVoice, P> {
+struct InstrumentProcessor<F, V: InstrumentVoice, R> {
+    patch: R,
+    core: Core<F, V>,
+}
+
+/// The processor, but for its patch.
+struct Core<F, V: InstrumentVoice> {
     events: EventInput,
     level: Control<Amplitude>,
     outs: [AudioOutput; OUTPUTS],
@@ -314,7 +321,6 @@ struct InstrumentProcessor<F, V: InstrumentVoice, P> {
     clock: FrameClock,
     channel: Option<MidiChannel>,
     table: VoiceTable<Played<V>>,
-    patch: P,
     /// One voice's planes: its block, or the frames of one note fading out.
     note: [Vec<F>; PLANES],
     /// Each channel's state when it was last read for its notes, which a fade renders with.
@@ -341,7 +347,7 @@ struct InstrumentProcessor<F, V: InstrumentVoice, P> {
     float: PhantomData<fn() -> F>,
 }
 
-impl<F: Float, V: InstrumentVoice, P: Patch> InstrumentProcessor<F, V, P> {
+impl<F: Float, V: InstrumentVoice> Core<F, V> {
     /// Aims each note at the Master Volume, and the control outputs at what the effects have,
     /// and keeps what each channel and key are now for a fade to render with.
     fn aim(&mut self) {
@@ -369,14 +375,20 @@ impl<F: Float, V: InstrumentVoice, P: Patch> InstrumentProcessor<F, V, P> {
     }
 
     /// Reads one packet at output frame `frame`, and returns the reply it asks for.
-    fn read(&mut self, ump: Ump, frame: u64) -> Option<Addressed> {
+    fn read(
+        &mut self,
+        ump: Ump,
+        frame: u64,
+        patch: &dyn Patch,
+        context: &V::Context,
+    ) -> Option<Addressed> {
         let input = self.input.read(ump)?;
         let now = self.clock.instant(frame);
         if input == Input::ActiveSensing {
-            self.table.receive_active_sensing(now, &());
+            self.table.receive_active_sensing(now, context);
             return None;
         }
-        self.table.receive_other(now, &());
+        self.table.receive_other(now, context);
         // What each channel's voices are sounding at, which the message may move.
         let allocator = self.table.allocator();
         let sounding: [Modulation; CHANNELS] = core::array::from_fn(|index| {
@@ -394,8 +406,8 @@ impl<F: Float, V: InstrumentVoice, P: Patch> InstrumentProcessor<F, V, P> {
                     fade,
                     ..
                 } = self;
-                return table.apply_universal_silencing(addressed, &(), |played| {
-                    fade_out(fade, note, &sounding, heard_as, played);
+                return table.apply_universal_silencing(addressed, context, |played| {
+                    fade_out(fade, note, &sounding, heard_as, played, context);
                 });
             }
             Input::SystemReset => {
@@ -412,14 +424,13 @@ impl<F: Float, V: InstrumentVoice, P: Patch> InstrumentProcessor<F, V, P> {
         };
         let Self {
             table,
-            patch,
             note,
             heard_as,
             fade,
             ..
         } = self;
-        table.receive_silencing(channel, message, patch, &(), |played| {
-            fade_out(fade, note, &sounding, heard_as, played);
+        table.receive_silencing(channel, message, patch, context, |played| {
+            fade_out(fade, note, &sounding, heard_as, played, context);
         });
         None
     }
@@ -427,25 +438,25 @@ impl<F: Float, V: InstrumentVoice, P: Patch> InstrumentProcessor<F, V, P> {
     /// Renders the frames `range` of the block that starts at output frame `first` into the mix,
     /// with no event inside them, turning the voices off at the frame the input has been silent
     /// too long. A silence ends at most once between two events.
-    fn render(&mut self, first: u64, range: Range<usize>) {
+    fn render(&mut self, first: u64, range: Range<usize>, context: &V::Context) {
         let mut start = range.start;
         if let Some(deadline) = self.table.allocator().deadline() {
             let timeout = self.clock.frame(deadline);
             if timeout < first + range.end as u64 {
                 // Before the range's end, so it fits in `usize`.
                 let at = (timeout.saturating_sub(first) as usize).max(start);
-                self.render_span(start..at);
+                self.render_span(start..at, context);
                 self.table
-                    .on_timeout(self.clock.instant(first + at as u64), &());
+                    .on_timeout(self.clock.instant(first + at as u64), context);
                 self.aim();
                 start = at;
             }
         }
-        self.render_span(start..range.end);
+        self.render_span(start..range.end, context);
     }
 
     /// Sums the voices over `span`, each at the Master Volume, and frees those that ended.
-    fn render_span(&mut self, span: Range<usize>) {
+    fn render_span(&mut self, span: Range<usize>, context: &V::Context) {
         let frames = span.len();
         let Self {
             table,
@@ -472,7 +483,7 @@ impl<F: Float, V: InstrumentVoice, P: Patch> InstrumentProcessor<F, V, P> {
                 played.channel,
                 played.key,
             );
-            let planes = render_voice(&mut played.voice, &channel, note, frames);
+            let planes = render_voice(&mut played.voice, &channel, context, note, frames);
             let master = played.master.block(Samples::new(frames));
             for (mix, plane) in mix.iter_mut().zip(planes) {
                 for (frame, (sum, &sample)) in mix.iter_mut().zip(plane).enumerate() {
@@ -490,6 +501,7 @@ impl<F: Float, V: InstrumentVoice, P: Patch> InstrumentProcessor<F, V, P> {
 fn render_voice<'a, F: Float, V: InstrumentVoice>(
     voice: &mut V,
     channel: &VoiceChannel<'_>,
+    context: &V::Context,
     planes: &'a mut [Vec<F>; PLANES],
     frames: usize,
 ) -> [&'a [F]; PLANES] {
@@ -507,6 +519,7 @@ fn render_voice<'a, F: Float, V: InstrumentVoice>(
     ] = planes.each_mut().map(|plane| &mut **plane);
     voice.render(
         channel,
+        context,
         VoiceOutputs {
             main: [main_left, main_right],
             reverb: [reverb_left, reverb_right],
@@ -524,6 +537,7 @@ fn fade_out<F: Float, V: InstrumentVoice>(
     sounding: &[Modulation; CHANNELS],
     heard_as: &[ControllerState; CHANNELS],
     played: &mut Played<V>,
+    context: &V::Context,
 ) {
     if !played.heard {
         return;
@@ -535,28 +549,42 @@ fn fade_out<F: Float, V: InstrumentVoice>(
         key_controls: played.key_controls,
         key_pan: played.key_pan,
     };
-    let planes = render_voice(&mut played.voice, &channel, note, CUT_FADE.get());
+    let planes = render_voice(&mut played.voice, &channel, context, note, CUT_FADE.get());
     // A copy reads the gain from this frame on; the note's own is aimed anew.
     let mut master = played.master;
     let master = master.block(CUT_FADE);
     fade.add(planes, |frame| master.value_at(frame));
 }
 
-impl<F: Float, V: InstrumentVoice, P: Patch + Send> Processor<F> for InstrumentProcessor<F, V, P> {
+impl<F: Float, V: InstrumentVoice, R: PatchReader<V>> Processor<F>
+    for InstrumentProcessor<F, V, R>
+{
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
+        let Self { patch, core } = self;
+        patch.read(|patch, context| core.process(io, patch, context));
+        patch.report(core.table.iter().map(|played| &played.voice));
+    }
+
+    fn wakes(&mut self) -> bool {
+        self.patch.wakes()
+    }
+}
+
+impl<F: Float, V: InstrumentVoice> Core<F, V> {
+    fn process(&mut self, io: &mut Io<'_, '_, F>, patch: &dyn Patch, context: &V::Context) {
         let first = io.output_frame().get();
         let frames = io.block_frames().get();
         for (range, events) in io.event_input(self.events).segments() {
             if !events.is_empty() {
                 let frame = first + range.start as u64;
                 for event in events {
-                    if let Some(reply) = self.read(*event.value, frame) {
+                    if let Some(reply) = self.read(*event.value, frame, patch, context) {
                         self.take_reply(reply, Samples::new(range.start), frame);
                     }
                 }
                 self.aim();
             }
-            self.render(first, range);
+            self.render(first, range, context);
         }
         if !self.replies.is_empty() {
             let mut out = io.event_output(self.reply);

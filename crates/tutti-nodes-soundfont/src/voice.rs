@@ -414,7 +414,7 @@ impl InstrumentVoice for SoundFontVoice {
         self.silence();
     }
 
-    fn render<F: Float>(&mut self, channel: &VoiceChannel<'_>, out: VoiceOutputs<'_, F>) {
+    fn render<F: Float>(&mut self, channel: &VoiceChannel<'_>, (): &(), out: VoiceOutputs<'_, F>) {
         self.start_waiting(channel);
         let offsets = self.offsets(channel);
         let pitch = Cents::new(100.0 * channel.modulation.bend.get());

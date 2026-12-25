@@ -45,6 +45,9 @@ impl<F> VoiceOutputs<'_, F> {
 /// - **The note.** [`NoteVoice`] starts, moves, releases and damps it, and gives it its
 ///   per-note values. [`NoteVoice::recapture`] is for a voice with a level to return to; the
 ///   default ignores it.
+/// - **The context.** [`NoteVoice::Context`] is what the voice reads besides its note, `()` for
+///   none: [`start`](NoteVoice::start) and [`render`](Self::render) are given the block's, which
+///   the instrument's [`InstrumentPatch`](crate::InstrumentPatch) has.
 /// - **The channel.** [`render`](Self::render) is given a [`VoiceChannel`] with each span: the
 ///   pitch and modulation the channel gives its notes, its whole
 ///   [`ControllerState`](tutti_voice_allocation::ControllerState), and what Key-Based Instrument Control set of
@@ -103,7 +106,12 @@ impl<F> VoiceOutputs<'_, F> {
 ///         self.strip = ChannelStrip::new(rate);
 ///     }
 ///
-///     fn render<F: Float>(&mut self, channel: &VoiceChannel<'_>, mut out: VoiceOutputs<'_, F>) {
+///     fn render<F: Float>(
+///         &mut self,
+///         channel: &VoiceChannel<'_>,
+///         (): &(),
+///         mut out: VoiceOutputs<'_, F>,
+///     ) {
 ///         if self.on {
 ///             out.main[0].fill(F::from_design(0.5));
 ///         }
@@ -115,14 +123,19 @@ impl<F> VoiceOutputs<'_, F> {
 ///     }
 /// }
 /// ```
-pub trait InstrumentVoice: NoteVoice<Context = ()> + Clone + Send + 'static {
+pub trait InstrumentVoice: NoteVoice + Clone + Send + 'static {
     /// Sets the sample rate the voice renders at, and leaves it at rest.
     fn prepare(&mut self, rate: SampleRate);
 
     /// Writes the note's next [`out.len()`](VoiceOutputs::len) frames to `out`, as `channel`
-    /// has them. The frames do not depend on how they are cut into calls. A voice at rest
-    /// writes zeros, or nothing.
-    fn render<F: Float>(&mut self, channel: &VoiceChannel<'_>, out: VoiceOutputs<'_, F>);
+    /// and `context` have them. The frames do not depend on how they are cut into calls. A voice
+    /// at rest writes zeros, or nothing.
+    fn render<F: Float>(
+        &mut self,
+        channel: &VoiceChannel<'_>,
+        context: &Self::Context,
+        out: VoiceOutputs<'_, F>,
+    );
 
     /// Whether the note has ended: every frame from here on is zero, until the next
     /// [`start`](NoteVoice::start). The instrument then frees the voice.

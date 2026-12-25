@@ -13,6 +13,7 @@ mod effects;
 mod fade;
 mod instrument;
 mod modulation;
+mod patch;
 mod strip;
 mod synth;
 mod voice;
@@ -23,6 +24,7 @@ pub use instrument::{
     CUT_FADE, GAIN_RAMP, Instrument, InstrumentControls, MAX_LEVEL, REPLIES_PER_BLOCK,
 };
 pub use modulation::{Modulation, SoundControllers};
+pub use patch::{InstrumentPatch, PatchReader};
 pub use strip::ChannelStrip;
 pub use synth::{DAMP_TIME, LFO_RATE, MelodicPatch, SynthControls, SynthVoice};
 pub use voice::{InstrumentVoice, VoiceOutputs};

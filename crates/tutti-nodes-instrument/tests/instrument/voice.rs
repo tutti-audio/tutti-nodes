@@ -75,7 +75,7 @@ impl InstrumentVoice for Probe {
         self.on = false;
     }
 
-    fn render<F: Float>(&mut self, channel: &VoiceChannel<'_>, out: VoiceOutputs<'_, F>) {
+    fn render<F: Float>(&mut self, channel: &VoiceChannel<'_>, (): &(), out: VoiceOutputs<'_, F>) {
         if !self.on {
             return;
         }

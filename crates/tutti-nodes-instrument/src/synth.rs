@@ -461,7 +461,12 @@ impl InstrumentVoice for SynthVoice {
         self.strip = ChannelStrip::new(rate);
     }
 
-    fn render<F: Float>(&mut self, channel: &VoiceChannel<'_>, mut out: VoiceOutputs<'_, F>) {
+    fn render<F: Float>(
+        &mut self,
+        channel: &VoiceChannel<'_>,
+        (): &(),
+        mut out: VoiceOutputs<'_, F>,
+    ) {
         self.render_mono(&channel.modulation, out.main[0]);
         self.strip.apply(channel, &mut out);
     }
