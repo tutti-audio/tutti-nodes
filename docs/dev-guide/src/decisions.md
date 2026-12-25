@@ -860,3 +860,11 @@ workspace holds one revision of each dependency. Where the design was silent:
   freed on the audio side.
 - **No loom model.** The only shared state is the two rings, and `rtrb` is not built on loom's atomics, so a model
   would not see them. The order "drain, then read what the loader was told of" belongs to the node that does both.
+
+## 2026-12-25: a clip over pages
+
+- **One processor for memory and pages.** It is generic over where its frames are read from, so the two cannot drift.
+- **A streamed clip has its own handle,** `StreamedClipHandle`, over a `ClipValue` with no audio: `set` checks the
+  value against the source's length and the capacity's fastest speed.
+- **The order "drain, then borrow" is one function,** modelled in loom over a ring with release and acquire where `rtrb`
+  has them. The model uses loom's types by name, so it runs with the other tests.

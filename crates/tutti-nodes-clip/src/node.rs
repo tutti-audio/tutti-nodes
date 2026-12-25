@@ -1,8 +1,10 @@
 //! [`Clip`]: the node.
 
 use crate::error::ClipError;
-use crate::handle::{ClipHandle, Stored};
+use crate::handle::{ClipHandle, Shared};
+use crate::material::{Material, Memory};
 use crate::processor::{ClipProcessor, Voice};
+use crate::value::ClipAudio;
 use arc_lend::Publisher;
 use core::fmt;
 use tutti_buffers::{ChannelMap, Float};
@@ -10,10 +12,7 @@ use tutti_dsp_sample::SamplePoint;
 use tutti_graph_node::{
     Declaration, FixedRate, Node, PrepareContext, PrepareError, Processor, RenderConfig,
 };
-use tutti_rt_metrics::{Counter, Gauge};
-use tutti_rt_seqlock::Generation;
 use tutti_timeline::Transport;
-use tutti_units::{Losses, SampleRate};
 
 /// A clip: audio in memory placed on the transport, read at the speed its time map gives, so that
 /// speed and pitch move together.
@@ -96,21 +95,14 @@ use tutti_units::{Losses, SampleRate};
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub struct Clip<F: Float> {
-    pub(crate) rate: SampleRate,
-    pub(crate) channels: ChannelMap,
-    pub(crate) transport: Publisher<Transport>,
-    pub(crate) values: Publisher<Stored<F>>,
-    pub(crate) applied: Gauge<Generation>,
-    pub(crate) out_of_range: Counter<Losses>,
-    pub(crate) other_rate: Counter<Losses>,
-    pub(crate) prepared: Gauge<u64>,
+    shared: Shared<F, ClipAudio<F>>,
 }
 
 impl<F: Float> fmt::Debug for Clip<F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Clip")
-            .field("rate", &self.rate)
-            .field("channels", &self.channels)
+            .field("rate", &self.shared.rate)
+            .field("channels", &self.shared.channels)
             .finish_non_exhaustive()
     }
 }
@@ -124,7 +116,8 @@ impl<F: Float> Clip<F> {
         channels: ChannelMap,
         transport: &Publisher<Transport>,
     ) -> (Self, ClipHandle<F>) {
-        ClipHandle::pair(config, channels, transport)
+        let (shared, handle) = ClipHandle::pair(config, channels, transport);
+        (Self { shared }, handle)
     }
 }
 
@@ -132,6 +125,18 @@ impl<F: Float + SamplePoint<F>> Node<F> for Clip<F> {
     fn prepare(
         &mut self,
         cx: &mut PrepareContext<'_>,
+    ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
+        self.shared.prepare(cx, || Ok(Memory))
+    }
+}
+
+impl<F: Float, A: Send + Sync + 'static> Shared<F, A> {
+    /// The declaration and the processor of either clip node, which reads its frames from what
+    /// `material` gives.
+    pub(crate) fn prepare<M: Material<F, Audio = A>>(
+        &mut self,
+        cx: &mut PrepareContext<'_>,
+        material: impl FnOnce() -> Result<M, ClipError>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let prepared = cx.config().sample_rate();
         if prepared != self.rate {
@@ -150,6 +155,7 @@ impl<F: Float + SamplePoint<F>> Node<F> for Clip<F> {
         else {
             return Err(PrepareError::failed(ClipError::InUse));
         };
+        let material = material().map_err(PrepareError::failed)?;
         // A processor that has not rendered is prepared for nothing, whatever the one before
         // was.
         located.set(0);
@@ -171,6 +177,7 @@ impl<F: Float + SamplePoint<F>> Node<F> for Clip<F> {
             values,
             value_seen,
             content,
+            material,
             voice: Voice::new(self.channels.channels()),
             applied,
             out_of_range,

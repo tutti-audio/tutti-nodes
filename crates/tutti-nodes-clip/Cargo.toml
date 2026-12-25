@@ -3,7 +3,7 @@ name = "tutti-nodes-clip"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Nodes that play audio in memory for the tutti graph: a clip placed on the transport and a triggered player, read by tutti-dsp-sample and declicked by tutti-dsp-splice"
+description = "Nodes that play audio for the tutti graph: a clip placed on the transport, over memory or over pages of a source, and a triggered player, read by tutti-dsp-sample and declicked by tutti-dsp-splice"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -29,6 +29,10 @@ tutti-dsp-window.workspace = true
 # `Node`, `Processor`, `Declaration` and `Io`.
 tutti-graph-node.workspace = true
 tutti-nodes-control = { path = "../tutti-nodes-control", version = "0.1.0" }
+# `ClipSource`, and the feeder and pages of a streamed clip; in the public API.
+tutti-nodes-stream = { path = "../tutti-nodes-stream", version = "0.1.0" }
+# The slot a streamed clip's pages go to its processor through.
+tutti-rt-slot.workspace = true
 tutti-param.workspace = true
 # The transport a clip follows and its time maps; `Transport` and `TimeMap` are in the public API.
 tutti-timeline.workspace = true
@@ -51,6 +55,8 @@ tutti-graph-node = { workspace = true, features = ["testing"] }
 # The tempo maps the transports of the tests are built from.
 tutti-tempo.workspace = true
 tutti-music.workspace = true
+# The model of the order a processor takes pages and publications in.
+loom.workspace = true
 # The allocation gate: the test binary installs `AllocDisabler`.
 assert_no_alloc.workspace = true
 # The cost of a block of many clips.

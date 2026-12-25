@@ -13,3 +13,4 @@ mod refusals;
 mod rig;
 mod sinc;
 mod splices;
+mod streamed;

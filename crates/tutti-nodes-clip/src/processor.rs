@@ -1,10 +1,11 @@
 //! The audio side: places the clip, reads it, and joins the two sides of every jump.
 
 use crate::handle::{Prepared, Stored};
+use crate::material::{Material, drain_then_borrow};
 use crate::place::{State, place};
 use arc_lend::Reader;
 use tutti_buffers::{ChannelCount, Float, Planes, PlanesMut};
-use tutti_dsp_sample::{Interpolation, PlaybackPosition, SamplePoint, SampleReader};
+use tutti_dsp_sample::{Interpolation, PlaybackPosition, SampleReader};
 use tutti_dsp_splice::{Entry, FADE_LENGTH, Splice};
 use tutti_graph_node::{AudioOutput, Io, Processor};
 use tutti_rt_metrics::{CounterWriter, GaugeWriter};
@@ -55,8 +56,9 @@ pub(crate) struct Voice<F: Float> {
 }
 
 /// Reads `positions.len() - 1` frames of `clip` through `reader` into `out`.
-fn read<F: Float + SamplePoint<F>>(
-    clip: &Prepared<F>,
+fn read<F: Float, M: Material<F>>(
+    material: &mut M,
+    clip: &Prepared<F, M::Audio>,
     reader: &SampleReader,
     positions: &[PlaybackPosition],
     channels: ChannelCount,
@@ -70,15 +72,14 @@ fn read<F: Float + SamplePoint<F>>(
     };
     let out = &mut out[..channels.count() * frames];
     let done = PlanesMut::new(out, channels).is_ok_and(|mut planes| {
-        clip.audio
-            .read_along(
-                reader,
-                interpolation,
-                positions,
-                &mut planes,
-                &mut missing[..frames],
-            )
-            .is_ok()
+        material.read_along(
+            &clip.audio,
+            reader,
+            interpolation,
+            positions,
+            &mut planes,
+            &mut missing[..frames],
+        )
     });
     // `set` checks the audio against the layout and the port, so no read is refused.
     if !done {
@@ -86,7 +87,7 @@ fn read<F: Float + SamplePoint<F>>(
     }
 }
 
-impl<F: Float + SamplePoint<F>> Voice<F> {
+impl<F: Float> Voice<F> {
     pub(crate) fn new(channels: ChannelCount) -> Self {
         let buffer = || vec![F::ZERO; channels.count() * AHEAD].into_boxed_slice();
         Self {
@@ -122,10 +123,10 @@ impl<F: Float + SamplePoint<F>> Voice<F> {
     /// Compares the frames ahead with what `transport` and `clip` give them now. Where they
     /// differ, or `replaced` says the audio or its reading did, the frames ahead become the old
     /// side of a jump and are composed again.
-    fn check(
+    fn check<A>(
         &mut self,
         transport: &Transport,
-        clip: Option<&Prepared<F>>,
+        clip: Option<&Prepared<F, A>>,
         from: Frame,
         replaced: bool,
     ) {
@@ -185,10 +186,11 @@ impl<F: Float + SamplePoint<F>> Voice<F> {
 
     /// Composes `frames` frames from `from`, at most [`AHEAD`], into `self.piece`, their states
     /// into `self.states`.
-    fn compose(
+    fn compose<M: Material<F>>(
         &mut self,
+        material: &mut M,
         transport: &Transport,
-        clip: Option<&Prepared<F>>,
+        clip: Option<&Prepared<F, M::Audio>>,
         from: Frame,
         frames: usize,
     ) {
@@ -205,9 +207,9 @@ impl<F: Float + SamplePoint<F>> Voice<F> {
             let state = self.states[at];
             let joined = std::mem::take(&mut self.joined);
             if !joined && self.prior.jumps_to(&state, map) {
-                self.stretch(clip, done..at, frames, true);
+                self.stretch(material, clip, done..at, frames, true);
                 done = at;
-                self.run_on(clip);
+                self.run_on(material, clip);
                 self.join(Old::Path, state.starts_the_sample());
             }
             self.prior = state;
@@ -219,14 +221,15 @@ impl<F: Float + SamplePoint<F>> Voice<F> {
             self.tail = self.tail.saturating_sub(1);
         }
         let jumps = self.states[frames - 1].jumps_to(&self.states[frames], map);
-        self.stretch(clip, done..frames, frames, jumps);
+        self.stretch(material, clip, done..frames, frames, jumps);
     }
 
     /// Renders the frames `span` of a piece of `frames` frames, which have one side, and passes
     /// them through the splice. `ends` says that the side does not go on to the state after.
-    fn stretch(
+    fn stretch<M: Material<F>>(
         &mut self,
-        clip: Option<&Prepared<F>>,
+        material: &mut M,
+        clip: Option<&Prepared<F, M::Audio>>,
         span: std::ops::Range<usize>,
         frames: usize,
         ends: bool,
@@ -249,6 +252,7 @@ impl<F: Float + SamplePoint<F>> Voice<F> {
                 };
                 self.positions[len] = PlaybackPosition::new(goes);
                 read(
+                    material,
                     clip,
                     &clip.reader,
                     &self.positions[..=len],
@@ -279,7 +283,7 @@ impl<F: Float + SamplePoint<F>> Voice<F> {
 
     /// Writes to `self.side` the path of the last frame composed run on for [`AHEAD`] frames: past
     /// the clip's window and its region's end, and silence where it did not sound.
-    fn run_on(&mut self, clip: Option<&Prepared<F>>) {
+    fn run_on<M: Material<F>>(&mut self, material: &mut M, clip: Option<&Prepared<F, M::Audio>>) {
         let prior = self.prior;
         let Some(clip) = clip.filter(|_| prior.sounds) else {
             self.side.fill(F::ZERO);
@@ -289,6 +293,7 @@ impl<F: Float + SamplePoint<F>> Voice<F> {
             *position = PlaybackPosition::new(prior.run_on(k + 1));
         }
         read(
+            material,
             clip,
             &clip.run_on,
             &self.positions,
@@ -311,10 +316,11 @@ impl<F: Float + SamplePoint<F>> Voice<F> {
 
     /// Writes the next block to `out` and composes the frames after it. Returns the frames of the
     /// block left silent because their segment was refused.
-    fn block(
+    fn block<M: Material<F>>(
         &mut self,
+        material: &mut M,
         transport: &Transport,
-        clip: Option<&Prepared<F>>,
+        clip: Option<&Prepared<F, M::Audio>>,
         from: Frame,
         out: &mut PlanesMut<'_, F>,
     ) -> usize {
@@ -336,7 +342,13 @@ impl<F: Float + SamplePoint<F>> Voice<F> {
         let mut done = taken;
         while done < frames {
             let len = AHEAD.min(frames - done);
-            self.compose(transport, clip, Frame::new(from + done as u64), len);
+            self.compose(
+                material,
+                transport,
+                clip,
+                Frame::new(from + done as u64),
+                len,
+            );
             for c in 0..width {
                 out.plane_mut(c)[done..done + len].copy_from_slice(&self.piece[c * len..][..len]);
             }
@@ -346,7 +358,7 @@ impl<F: Float + SamplePoint<F>> Voice<F> {
         let len = AHEAD - self.ready_len;
         if len > 0 {
             let at = from + frames as u64 + self.ready_len as u64;
-            self.compose(transport, clip, Frame::new(at), len);
+            self.compose(material, transport, clip, Frame::new(at), len);
             for c in 0..width {
                 self.ready[c * AHEAD + self.ready_len..(c + 1) * AHEAD]
                     .copy_from_slice(&self.piece[c * len..][..len]);
@@ -359,12 +371,13 @@ impl<F: Float + SamplePoint<F>> Voice<F> {
 }
 
 /// The processor of a [`Clip`](crate::Clip).
-pub(crate) struct ClipProcessor<F: Float> {
+pub(crate) struct ClipProcessor<F: Float, M: Material<F>> {
     pub(crate) output: AudioOutput,
     pub(crate) rate: SampleRate,
     pub(crate) transport: Reader<Transport>,
     pub(crate) transport_seen: u64,
-    pub(crate) values: Reader<Stored<F>>,
+    pub(crate) values: Reader<Stored<F, M::Audio>>,
+    pub(crate) material: M,
     pub(crate) value_seen: u64,
     /// The `content` of the value composed from last.
     pub(crate) content: u64,
@@ -378,13 +391,14 @@ pub(crate) struct ClipProcessor<F: Float> {
     pub(crate) prepared: GaugeWriter<u64>,
 }
 
-impl<F: Float + SamplePoint<F>> Processor<F> for ClipProcessor<F> {
+impl<F: Float, M: Material<F>> Processor<F> for ClipProcessor<F, M> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let from = io.output_frame();
         let follows = io.output_follows_on();
         let frames = io.block_frames();
-        let transport = self.transport.lend();
-        let value = self.values.lend();
+        let (transport, value) = drain_then_borrow(&mut self.material, || {
+            (self.transport.lend(), self.values.lend())
+        });
         let published = transport.seq() != self.transport_seen || value.seq() != self.value_seen;
         (self.transport_seen, self.value_seen) = (transport.seq(), value.seq());
         let stopped = matches!(transport.playback(), Playback::Stopped { .. });
@@ -410,12 +424,14 @@ impl<F: Float + SamplePoint<F>> Processor<F> for ClipProcessor<F> {
         if published || !follows {
             self.voice.check(&transport, clip, from, replaced);
         }
-        let refused = self.voice.block(&transport, clip, from, &mut out);
+        let refused = self
+            .voice
+            .block(&mut self.material, &transport, clip, from, &mut out);
         if refused > 0 {
             self.out_of_range.add(Losses::lost(refused as u64));
         }
-        // The audio is in memory: the position of this snapshot is one the node can play. The
-        // count goes out before the generation, which `prepared` reads first.
+        // What a memory clip reads is there: the position of this snapshot is one it can play,
+        // which is what its handle reads this as. The count goes out before the generation, which `prepared` reads first.
         self.prepared.set(transport.locates().get().wrapping_add(1));
         self.applied.set(value.generation);
         // The frames ahead are silence, and a stopped transport gives no more sound.
@@ -446,5 +462,6 @@ impl<F: Float + SamplePoint<F>> Processor<F> for ClipProcessor<F> {
     fn wakes(&mut self) -> bool {
         self.transport.lend().seq() != self.transport_seen
             || self.values.lend().seq() != self.value_seen
+            || self.material.arrived()
     }
 }

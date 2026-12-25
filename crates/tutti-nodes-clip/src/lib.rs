@@ -1,4 +1,5 @@
-//! Audio in memory, played: a clip on the transport and a player off it.
+//! Audio played: a clip on the transport, over memory or over pages of a source, and a player
+//! off it.
 #![doc = include_str!("../README.md")]
 #![forbid(unsafe_code)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
@@ -13,18 +14,21 @@ compile_error!(
 mod error;
 mod handle;
 mod level;
+mod material;
 mod node;
 mod place;
 mod player;
 mod processor;
+mod streamed;
 mod value;
 
 pub use error::ClipError;
-pub use handle::ClipHandle;
+pub use handle::{ClipHandle, StreamedClipHandle};
 pub use level::ClipFade;
 pub use node::Clip;
 pub use player::{Player, PlayerHandle, PlayerValue};
-pub use value::{ClipAudio, ClipInterpolation, ClipMap, ClipValue};
+pub use streamed::{ClipFeeder, StreamCapacity, StreamedClip};
+pub use value::{ClipAudio, ClipInterpolation, ClipMap, ClipValue, Streamed};
 
 /// The cell a clip reads its transport from.
 pub use arc_lend::Publisher;
@@ -32,6 +36,8 @@ pub use arc_lend::Publisher;
 pub use tutti_dsp_interpolation;
 /// The layout of a clip's audio.
 pub use tutti_dsp_sample;
+/// The source a streamed clip reads, and what its feeder answers.
+pub use tutti_nodes_stream;
 /// Which [`set`](ClipHandle::set) a clip has applied.
 pub use tutti_rt_seqlock::Generation;
 /// The playback state a clip follows, and its time maps.

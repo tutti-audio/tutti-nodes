@@ -4,7 +4,7 @@ use crate::error::ClipError;
 use crate::level::Level;
 use crate::node::Clip;
 use crate::place::{SHORTEST_SEGMENT, beat_segment_frames};
-use crate::value::{ClipAudio, ClipInterpolation, ClipMap, ClipValue};
+use crate::value::{ClipAudio, ClipInterpolation, ClipMap, ClipValue, Streamed};
 use arc_lend::Publisher;
 use core::fmt;
 use std::sync::Arc;
@@ -17,7 +17,7 @@ use tutti_rt_metrics::{Counter, Gauge, counter, gauge};
 use tutti_rt_seqlock::Generation;
 use tutti_timeline::tutti_tempo::{TempoMap, TempoView, Transition};
 use tutti_timeline::{Locates, TimeMap, Transport};
-use tutti_units::{Beat, BeatDuration, Losses, SampleRate, SampleSpan, Seconds};
+use tutti_units::{Beat, BeatDuration, Losses, SampleRate, SampleSpan, Samples, Seconds};
 
 /// The zero crossings of the sinc each side.
 const HALF_WIDTH: f64 = 8.0;
@@ -26,16 +26,16 @@ const HALF_WIDTH: f64 = 8.0;
 const BAND_RATES: (f64, f64) = (2.0, 512.0);
 
 /// The value published to the node.
-pub(crate) struct Stored<F: Float> {
+pub(crate) struct Stored<F: Float, A = ClipAudio<F>> {
     pub(crate) generation: Generation,
     /// Moves when the audio, the layout or the interpolation does.
     pub(crate) content: u64,
-    pub(crate) clip: Option<Prepared<F>>,
+    pub(crate) clip: Option<Prepared<F, A>>,
 }
 
 /// A [`ClipValue`] with what the control side builds from it.
-pub(crate) struct Prepared<F: Float> {
-    pub(crate) audio: ClipAudio<F>,
+pub(crate) struct Prepared<F: Float, A = ClipAudio<F>> {
+    pub(crate) audio: A,
     pub(crate) reader: SampleReader,
     /// The reader with its region run on to the file's end: what the old side of a jump is read
     /// by, so that an end of the region fades as an end of the clip does.
@@ -49,18 +49,19 @@ pub(crate) struct Prepared<F: Float> {
     pub(crate) level: Level,
 }
 
-/// The control side of a [`Clip`] node: it sets what the node plays.
+/// The control side of a [`Clip`] node: it sets what the node plays. Its parts are also what a
+/// [`StreamedClipHandle`] is made of.
 ///
 /// [`set`](Self::set) is the door: it refuses, by name, a value the node cannot play, and a
 /// refused value changes nothing. The value set is pending until [`applied`](Self::applied) has
 /// reached the generation `set` returned. A replaced value's audio is let go of by
 /// `Graph::reclaim`, or at the next `set`.
-pub struct ClipHandle<F: Float> {
-    values: Publisher<Stored<F>>,
+pub struct ClipHandle<F: Float, A = ClipAudio<F>> {
+    values: Publisher<Stored<F, A>>,
     transport: Publisher<Transport>,
     channels: ChannelMap,
     rate: SampleRate,
-    current: Option<ClipValue<F>>,
+    current: Option<ClipValue<F, A>>,
     content: u64,
     issued: Generation,
     band: Option<Arc<BandLimit<F>>>,
@@ -71,7 +72,19 @@ pub struct ClipHandle<F: Float> {
     prepared: Gauge<u64>,
 }
 
-impl<F: Float> fmt::Debug for ClipHandle<F> {
+/// What a node and its handle share, whatever its audio.
+pub(crate) struct Shared<F: Float, A> {
+    pub(crate) rate: SampleRate,
+    pub(crate) channels: ChannelMap,
+    pub(crate) transport: Publisher<Transport>,
+    pub(crate) values: Publisher<Stored<F, A>>,
+    pub(crate) applied: Gauge<Generation>,
+    pub(crate) out_of_range: Counter<Losses>,
+    pub(crate) other_rate: Counter<Losses>,
+    pub(crate) prepared: Gauge<u64>,
+}
+
+impl<F: Float, A: fmt::Debug> fmt::Debug for ClipHandle<F, A> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ClipHandle")
             .field("channels", &self.channels)
@@ -82,13 +95,13 @@ impl<F: Float> fmt::Debug for ClipHandle<F> {
     }
 }
 
-impl<F: Float> ClipHandle<F> {
-    /// The node and the handle of a clip with no value.
+impl<F: Float, A: Send + Sync + 'static> ClipHandle<F, A> {
+    /// What the node and the handle of a clip with no value are made of.
     pub(crate) fn pair(
         config: &RenderConfig,
         channels: ChannelMap,
         transport: &Publisher<Transport>,
-    ) -> (Clip<F>, Self) {
+    ) -> (Shared<F, A>, Self) {
         let values = Publisher::new(Stored {
             generation: Generation::new(0),
             content: 0,
@@ -100,7 +113,7 @@ impl<F: Float> ClipHandle<F> {
         let (_, other_rate) = counter();
         let (_, prepared) = gauge(0);
         let rate = config.sample_rate();
-        let node = Clip {
+        let node = Shared {
             rate,
             channels,
             transport: transport.clone(),
@@ -127,64 +140,12 @@ impl<F: Float> ClipHandle<F> {
         (node, handle)
     }
 
-    /// Publishes `value` for the node to play from its next block on, and returns the generation
-    /// [`applied`](Self::applied) reaches once it does. What changes is crossfaded, as a jump of
-    /// the transport is.
-    ///
-    /// It allocates, and lets go of the values the node no longer reads.
-    ///
-    /// # Errors
-    ///
-    /// [`ClipError`]: another width than the port's; audio or a published transport at another
-    /// rate than the session's; a layout that does not fit the audio, or loops until a release;
-    /// a start or a length that is not a finite one; a gain or a fade's length that is not
-    /// finite, or a fade-out on a clip with no length; or a segment of the map that reads at a
-    /// speed out of range or lasts under 64 output frames. A beat map is measured under the
-    /// tempo map published now: a later tempo change that takes a segment out of range leaves
-    /// its frames silent and counted in [`out_of_range`](Self::out_of_range).
-    pub fn set(&mut self, value: ClipValue<F>) -> Result<Generation, ClipError> {
-        let prepared = self.prepare(&value)?;
-        let changed = self.current.as_ref().is_none_or(|current| {
-            !current.audio.same(&value.audio)
-                || current.layout != value.layout
-                || current.interpolation != value.interpolation
-        });
-        self.content += u64::from(changed);
-        self.issued = Generation::new(self.issued.get().wrapping_add(1));
-        self.band.clone_from(&prepared.band);
-        self.values.publish(Stored {
-            generation: self.issued,
-            content: self.content,
-            clip: Some(prepared),
-        });
-        self.current = Some(value);
-        Ok(self.issued)
-    }
-
     /// The generation of the value the node last rendered from; the value of a
     /// [`set`](Self::set) is applied once this [has reached](Generation::has_reached) what it
     /// returned.
     #[must_use]
     pub fn applied(&self) -> Generation {
         self.applied.get()
-    }
-
-    /// The [locate count](Transport::locates) the node is prepared for, in the shape
-    /// [`Locate::report`](tutti_timeline::Locate::report) takes: `None` while the value of the
-    /// last [`set`](Self::set) is not [applied](Self::applied), before the node has rendered,
-    /// and under a transport of another rate than the session's.
-    ///
-    /// The audio of a clip is in memory, so it is prepared for a position from the block in
-    /// which it reads the transport on it: a locate waits one block for it, and a skipped node
-    /// wakes for that block.
-    #[must_use]
-    pub fn prepared(&self) -> Option<Locates> {
-        // The node writes this before the generation, so once that has reached the set in
-        // force, the count read here was written under that set.
-        if !self.applied().has_reached(self.issued) {
-            return None;
-        }
-        self.prepared.get().checked_sub(1).map(Locates::new)
     }
 
     /// The frames left silent because a tempo change took a segment of a beat map out of the
@@ -200,41 +161,35 @@ impl<F: Float> ClipHandle<F> {
         self.other_rate.get()
     }
 
-    /// Another clip node with the value set here now, for a render of its own under
-    /// `transport`, such as a bounce while this one plays. A later [`set`](Self::set) on either
-    /// handle does not reach the other.
-    ///
-    /// # Errors
-    ///
-    /// [`ClipError`] as [`set`](Self::set) gives it for the value under `config` and `transport`.
-    pub fn fork(
-        &self,
-        config: &RenderConfig,
-        transport: &Publisher<Transport>,
-    ) -> Result<(Clip<F>, Self), ClipError> {
-        let (node, mut handle) = Self::pair(config, self.channels, transport);
-        if let Some(value) = &self.current {
-            handle.set(value.clone())?;
-        }
-        Ok((node, handle))
+    /// Publishes `prepared`, built from `value`. `changed` says that what the node reads, or how,
+    /// is not what the value before it read.
+    fn publish(
+        &mut self,
+        value: ClipValue<F, A>,
+        prepared: Prepared<F, A>,
+        changed: bool,
+    ) -> Generation {
+        self.content += u64::from(changed);
+        self.issued = Generation::new(self.issued.get().wrapping_add(1));
+        self.band.clone_from(&prepared.band);
+        self.values.publish(Stored {
+            generation: self.issued,
+            content: self.content,
+            clip: Some(prepared),
+        });
+        self.current = Some(value);
+        self.issued
     }
 
-    /// Checks `value` and builds what the node reads it with.
-    fn prepare(&self, value: &ClipValue<F>) -> Result<Prepared<F>, ClipError> {
-        let audio = &value.audio;
-        let (session, port) = (self.rate, self.channels.channels());
-        if audio.channels() != port {
-            return Err(ClipError::Width {
-                audio: audio.channels(),
-                port,
-            });
-        }
-        if audio.rate() != session {
-            return Err(ClipError::Rate {
-                audio: audio.rate(),
-                session,
-            });
-        }
+    /// Checks what of `value` does not depend on its audio, against audio of `frames` frames, and
+    /// builds what the node reads it with. Returns it and the fastest speed of the value.
+    fn prepare(
+        &self,
+        value: &ClipValue<F, A>,
+        audio: A,
+        frames: Samples,
+    ) -> Result<(Prepared<F, A>, f64), ClipError> {
+        let session = self.rate;
         let transport = self.transport.current();
         if transport.rate() != session {
             return Err(ClipError::TransportRate {
@@ -243,10 +198,10 @@ impl<F: Float> ClipHandle<F> {
             });
         }
         let layout = value.layout;
-        if layout.frames() != audio.frames() {
+        if layout.frames() != frames {
             return Err(ClipError::Layout {
                 layout: layout.frames(),
-                audio: audio.frames(),
+                audio: frames,
             });
         }
         if matches!(layout.loop_mode(), LoopMode::UntilRelease(_)) {
@@ -282,20 +237,21 @@ impl<F: Float> ClipHandle<F> {
         let region = layout.region();
         let run_on = match layout.direction() {
             Direction::Forward => region.start..layout.frames(),
-            Direction::Reverse => tutti_units::Samples::ZERO..region.end,
+            Direction::Reverse => Samples::ZERO..region.end,
         };
         let run_on = layout.with_region(run_on).unwrap_or(layout);
-        Ok(Prepared {
-            audio: audio.clone(),
+        let prepared = Prepared {
+            audio,
             reader: SampleReader::new(layout),
             run_on: SampleReader::new(run_on),
             start: value.start,
             length: value.length,
             map: value.map.clone(),
-            origin: value.region_start(),
+            origin: value.region_start(session),
             band,
             level: Level::new(value.gain, value.fade_in, value.fade_out, session.get()),
-        })
+        };
+        Ok((prepared, fastest))
     }
 
     /// The sinc that band-limits a speed of `fastest`: the one built last, if it does.
@@ -313,9 +269,154 @@ impl<F: Float> ClipHandle<F> {
     }
 }
 
+impl<F: Float> ClipHandle<F> {
+    /// Publishes `value` for the node to play from its next block on, and returns the generation
+    /// [`applied`](Self::applied) reaches once it does. What changes is crossfaded, as a jump of
+    /// the transport is.
+    ///
+    /// It allocates, and lets go of the values the node no longer reads.
+    ///
+    /// # Errors
+    ///
+    /// [`ClipError`]: another width than the port's; audio or a published transport at another
+    /// rate than the session's; a layout that does not fit the audio, or loops until a release;
+    /// a start or a length that is not a finite one; a gain or a fade's length that is not
+    /// finite, or a fade-out on a clip with no length; or a segment of the map that reads at a
+    /// speed out of range or lasts under 64 output frames. A beat map is measured under the
+    /// tempo map published now: a later tempo change that takes a segment out of range leaves
+    /// its frames silent and counted in [`out_of_range`](Self::out_of_range).
+    pub fn set(&mut self, value: ClipValue<F>) -> Result<Generation, ClipError> {
+        let audio = &value.audio;
+        let (session, port) = (self.rate, self.channels.channels());
+        if audio.channels() != port {
+            return Err(ClipError::Width {
+                audio: audio.channels(),
+                port,
+            });
+        }
+        if audio.rate() != session {
+            return Err(ClipError::Rate {
+                audio: audio.rate(),
+                session,
+            });
+        }
+        let (prepared, _) = self.prepare(&value, audio.clone(), audio.frames())?;
+        let changed = self.current.as_ref().is_none_or(|current| {
+            !current.audio.same(&value.audio)
+                || current.layout != value.layout
+                || current.interpolation != value.interpolation
+        });
+        Ok(self.publish(value, prepared, changed))
+    }
+
+    /// The [locate count](Transport::locates) the node is prepared for, in the shape
+    /// [`Locate::report`](tutti_timeline::Locate::report) takes: `None` while the value of the
+    /// last [`set`](Self::set) is not [applied](Self::applied), before the node has rendered,
+    /// and under a transport of another rate than the session's.
+    ///
+    /// The audio of a clip is in memory, so it is prepared for a position from the block in
+    /// which it reads the transport on it: a locate waits one block for it, and a skipped node
+    /// wakes for that block.
+    #[must_use]
+    pub fn prepared(&self) -> Option<Locates> {
+        // The node writes this before the generation, so once that has reached the set in
+        // force, the count read here was written under that set.
+        if !self.applied().has_reached(self.issued) {
+            return None;
+        }
+        self.prepared.get().checked_sub(1).map(Locates::new)
+    }
+
+    /// Another clip node with the value set here now, for a render of its own under
+    /// `transport`, such as a bounce while this one plays. A later [`set`](Self::set) on either
+    /// handle does not reach the other.
+    ///
+    /// # Errors
+    ///
+    /// [`ClipError`] as [`set`](Self::set) gives it for the value under `config` and `transport`.
+    pub fn fork(
+        &self,
+        config: &RenderConfig,
+        transport: &Publisher<Transport>,
+    ) -> Result<(Clip<F>, Self), ClipError> {
+        let (node, mut handle) = Clip::new(config, self.channels, transport);
+        if let Some(value) = &self.current {
+            handle.set(value.clone())?;
+        }
+        Ok((node, handle))
+    }
+}
+
+/// What a streamed clip's handle checks a value against.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SourceBounds {
+    pub(crate) frames: Samples,
+    pub(crate) most: ReadRate,
+}
+
+/// The control side of a [`StreamedClip`](crate::StreamedClip) node: it sets what the node
+/// plays.
+///
+/// As [`ClipHandle`], for a value that holds no audio.
+pub struct StreamedClipHandle<F: Float> {
+    handle: ClipHandle<F, Streamed>,
+    source: SourceBounds,
+}
+
+impl<F: Float> fmt::Debug for StreamedClipHandle<F> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.handle.fmt(f)
+    }
+}
+
+impl<F: Float> StreamedClipHandle<F> {
+    pub(crate) fn new(handle: ClipHandle<F, Streamed>, source: SourceBounds) -> Self {
+        Self { handle, source }
+    }
+
+    /// As [`ClipHandle::set`], for the source's audio.
+    ///
+    /// # Errors
+    ///
+    /// [`ClipError`] as [`ClipHandle::set`] gives it, a layout of another length than the
+    /// source's, and a speed above the capacity's [`max_speed`](crate::StreamCapacity).
+    pub fn set(&mut self, value: ClipValue<F, Streamed>) -> Result<Generation, ClipError> {
+        let SourceBounds { frames, most } = self.source;
+        let (prepared, speed) = self.handle.prepare(&value, Streamed, frames)?;
+        if speed > most.get() {
+            return Err(ClipError::Capacity { speed, most });
+        }
+        let changed = self.handle.current.as_ref().is_none_or(|current| {
+            current.layout != value.layout || current.interpolation != value.interpolation
+        });
+        Ok(self.handle.publish(value, prepared, changed))
+    }
+
+    /// As [`ClipHandle::applied`].
+    #[must_use]
+    pub fn applied(&self) -> Generation {
+        self.handle.applied()
+    }
+
+    /// As [`ClipHandle::out_of_range`].
+    #[must_use]
+    pub fn out_of_range(&self) -> Losses {
+        self.handle.out_of_range()
+    }
+
+    /// As [`ClipHandle::other_rate`].
+    #[must_use]
+    pub fn other_rate(&self) -> Losses {
+        self.handle.other_rate()
+    }
+}
+
 /// The fastest a segment of `value` reads under `transport`, refusing a segment out of range or
 /// short. 1 for a clip with no map.
-fn fastest_speed<F: Float>(value: &ClipValue<F>, transport: &Transport) -> Result<f64, ClipError> {
+fn fastest_speed<F: Float, A>(
+    value: &ClipValue<F, A>,
+    transport: &Transport,
+) -> Result<f64, ClipError> {
     let rate = transport.rate().get();
     let mut fastest: f64 = 1.0;
     let mut check = |segment: usize, speeds: [f64; 2], frames: Option<f64>| {

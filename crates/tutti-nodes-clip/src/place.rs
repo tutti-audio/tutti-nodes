@@ -132,9 +132,9 @@ where
 }
 
 /// Writes to `states` what `clip` is at each frame from `from` on, under `transport`.
-pub(crate) fn place<F: Float>(
+pub(crate) fn place<F: Float, A>(
     transport: &Transport,
-    clip: Option<&Prepared<F>>,
+    clip: Option<&Prepared<F, A>>,
     from: Frame,
     states: &mut [State],
     hint: &mut usize,
@@ -166,10 +166,10 @@ pub(crate) fn place<F: Float>(
 }
 
 /// [`place`] for the frames of one [`Run`], from `begin`.
-fn place_stretch<F: Float>(
+fn place_stretch<F: Float, A>(
     view: &mut TempoView<'_>,
     run: &Run,
-    clip: Option<&Prepared<F>>,
+    clip: Option<&Prepared<F, A>>,
     begin: u64,
     states: &mut [State],
     hint: &mut usize,

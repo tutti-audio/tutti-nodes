@@ -1,11 +1,12 @@
 //! [`ClipError`].
 
 use tutti_buffers::ChannelCount;
-use tutti_dsp_sample::BandLimitError;
+use tutti_dsp_sample::{BandLimitError, ReadRate};
+use tutti_nodes_stream::tutti_dsp_paging::ShapeError;
 use tutti_units::{BeatDuration, SampleRate, SampleSpan, Samples, Seconds};
 
 /// Why a clip was refused, by [`ClipHandle::set`](crate::ClipHandle::set), a
-/// [fork](crate::ClipHandle::fork) or `prepare`. A refused value changes nothing.
+/// [fork](crate::ClipHandle::fork), a streamed clip's constructor or `prepare`. A refused value changes nothing.
 #[derive(Clone, Copy, Debug, PartialEq, thiserror::Error)]
 #[non_exhaustive]
 pub enum ClipError {
@@ -66,7 +67,7 @@ pub enum ClipError {
     #[error("a clip with no length has no end to fade out to")]
     FadeOutWithoutEnd,
     /// A segment of the time map reads at a speed outside
-    /// [`ReadRate`](tutti_dsp_sample::ReadRate)'s range.
+    /// [`ReadRate`]'s range.
     #[error("segment {segment} of the time map reads {rate} source frames a frame")]
     Speed {
         /// The segment, counted from 0.
@@ -82,6 +83,17 @@ pub enum ClipError {
         /// The output frames it lasts.
         frames: SampleSpan,
     },
+    /// A speed above what a streamed clip's capacity reads at.
+    #[error("a speed of {speed} is above the {most:?} the streamed clip has room for")]
+    Capacity {
+        /// The fastest speed of the value.
+        speed: f64,
+        /// The capacity's.
+        most: ReadRate,
+    },
+    /// The source cannot be paged.
+    #[error("the source cannot be paged: {0}")]
+    Pages(#[from] ShapeError),
     /// The sinc kernel of the clip's speed could not be built.
     #[error("the sinc of a clip could not be built: {0}")]
     BandLimit(#[from] BandLimitError),

@@ -2,6 +2,7 @@
 
 use crate::level::ClipFade;
 use core::fmt;
+use std::marker::PhantomData;
 use std::sync::Arc;
 use tutti_buffers::{AudioBuf, ChannelCount, Float, I24, PlanesMut};
 use tutti_dsp_interpolation::Modulation;
@@ -151,6 +152,11 @@ impl From<TimeMap<Beat>> for ClipMap {
     }
 }
 
+/// The audio of a clip that streams: none in the value, which is read from the source of the
+/// clip's [`ClipFeeder`](crate::ClipFeeder).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Streamed;
+
 /// How a clip reads between two frames of its audio. It matters only away from a speed of 1.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ClipInterpolation {
@@ -205,8 +211,8 @@ pub enum ClipInterpolation {
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
-pub struct ClipValue<F: Float> {
-    pub(crate) audio: ClipAudio<F>,
+pub struct ClipValue<F: Float, A = ClipAudio<F>> {
+    pub(crate) audio: A,
     pub(crate) layout: SampleLayout,
     pub(crate) start: Beat,
     pub(crate) length: Option<BeatDuration>,
@@ -215,9 +221,10 @@ pub struct ClipValue<F: Float> {
     pub(crate) gain: Gain,
     pub(crate) fade_in: Option<ClipFade>,
     pub(crate) fade_out: Option<ClipFade>,
+    float: PhantomData<fn() -> F>,
 }
 
-impl<F: Float> Clone for ClipValue<F> {
+impl<F: Float, A: Clone> Clone for ClipValue<F, A> {
     fn clone(&self) -> Self {
         Self {
             audio: self.audio.clone(),
@@ -229,6 +236,7 @@ impl<F: Float> Clone for ClipValue<F> {
             gain: self.gain,
             fade_in: self.fade_in,
             fade_out: self.fade_out,
+            float: PhantomData,
         }
     }
 }
@@ -237,6 +245,27 @@ impl<F: Float> ClipValue<F> {
     /// The clip of `audio`, read by `layout`, from beat `start` of the transport.
     #[must_use]
     pub fn new(audio: ClipAudio<F>, layout: SampleLayout, start: Beat) -> Self {
+        Self::placed(audio, layout, start)
+    }
+
+    /// The audio.
+    #[must_use]
+    pub fn audio(&self) -> &ClipAudio<F> {
+        &self.audio
+    }
+}
+
+impl<F: Float> ClipValue<F, Streamed> {
+    /// The clip of the source of a [`StreamedClip`](crate::StreamedClip), read by `layout`, from
+    /// beat `start` of the transport.
+    #[must_use]
+    pub fn streamed(layout: SampleLayout, start: Beat) -> Self {
+        Self::placed(Streamed, layout, start)
+    }
+}
+
+impl<F: Float, A> ClipValue<F, A> {
+    fn placed(audio: A, layout: SampleLayout, start: Beat) -> Self {
         Self {
             audio,
             layout,
@@ -247,6 +276,7 @@ impl<F: Float> ClipValue<F> {
             gain: Gain::UNITY,
             fade_in: None,
             fade_out: None,
+            float: PhantomData,
         }
     }
 
@@ -311,12 +341,6 @@ impl<F: Float> ClipValue<F> {
         self.fade_out
     }
 
-    /// The audio.
-    #[must_use]
-    pub fn audio(&self) -> &ClipAudio<F> {
-        &self.audio
-    }
-
     /// The layout the audio is read by.
     #[must_use]
     pub fn layout(&self) -> SampleLayout {
@@ -347,13 +371,13 @@ impl<F: Float> ClipValue<F> {
         self.interpolation
     }
 
-    /// The source time the region starts at, in the direction of play.
-    pub(crate) fn region_start(&self) -> f64 {
+    /// The source time the region starts at, in the direction of play, of audio at `rate`.
+    pub(crate) fn region_start(&self, rate: SampleRate) -> f64 {
         let region = self.layout.region();
         let first = match self.layout.direction() {
             Direction::Forward => region.start.get(),
             Direction::Reverse => self.layout.frames().get() - region.end.get(),
         };
-        first as f64 / self.audio.rate().get()
+        first as f64 / rate.get()
     }
 }
