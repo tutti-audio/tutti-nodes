@@ -36,8 +36,8 @@ pub use runner::{GRID, MAX_DECAY};
 pub use tutti_dsp_fir::OversamplingFactor;
 pub use tutti_dsp_synthesis::{MAX_MODES, Mode, ModeCount, Modes};
 pub use tutti_dsp_waveguide::{
-    ApexRatio, DecayStretch, DynamicsBandwidth, HighestPitch, Inharmonicity, JetRatio, LipDamping,
-    LowestPitch, PressureRecovery, RadiationLoss, ReedAperture, ReflectionPole,
+    ApexRatio, DecayStretch, DynamicsBandwidth, HighestPitch, Inharmonicity, JetOffset, JetRatio,
+    LipDamping, LowestPitch, PressureRecovery, RadiationLoss, ReedAperture, ReflectionPole,
 };
 pub use tutti_dsp_waveguide::{
     BridgeAdmittance, DecayPoint, FeltExponent, FeltHysteresis, FeltStiffness, GuitarStrings,

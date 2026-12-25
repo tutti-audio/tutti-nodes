@@ -14,9 +14,9 @@ use tutti_nodes_contract::{
 use tutti_nodes_resonator::{
     ApexRatio, BowedString, BowedStringControls, BrassControls, Clarinet, ClarinetControls,
     DoubleReedControls, Flute, FluteControls, FormantFilter, FormantFilterControls, Harmonic,
-    JetRatio, LipDamping, ModalResonator, ModalResonatorControls, PickComb, PickCombControls,
-    PluckedString, PluckedStringControls, PressureRecovery, RadiationLoss, ReedAperture,
-    ReflectionPole, Voice, Vowel, WaveguideString, WaveguideStringControls,
+    JetOffset, JetRatio, LipDamping, ModalResonator, ModalResonatorControls, PickComb,
+    PickCombControls, PluckedString, PluckedStringControls, PressureRecovery, RadiationLoss,
+    ReedAperture, ReflectionPole, Voice, Vowel, WaveguideString, WaveguideStringControls,
 };
 use tutti_nodes_resonator::{
     FeltExponent, FeltHysteresis, FeltStiffness, HammerMass, HighestPitch, Inharmonicity,
@@ -441,15 +441,13 @@ fn every_cell_of_the_flute_wakes_it() {
         let FluteControls {
             frequency,
             jet,
-            reflection,
+            offset,
             noise,
         } = controls;
         let writes = vec![
             frequency_write("frequency", frequency, 600.0),
-            CellWrite::new("jet", move || jet.store(JetRatio::new(0.25).unwrap())),
-            CellWrite::new("reflection", move || {
-                reflection.store(ReflectionPole::new(-0.3).unwrap());
-            }),
+            CellWrite::new("jet", move || jet.store(JetRatio::new(0.125).unwrap())),
+            CellWrite::new("offset", move || offset.store(JetOffset::new(0.5).unwrap())),
             level("noise", noise, 0.2),
         ];
         (Instance::new(node), writes)

@@ -639,17 +639,14 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         });
     }
 
-    /// A Note Off for each key down on `channel`.
+    /// Every key down on `channel` comes up, in one message.
     fn release_keys(&mut self, files: &mut Files<'_, F>, frame: u64, channel: MidiChannel) {
-        let mut down = self.down[channel.index()];
-        while down != 0 {
-            // A set bit of 128 is a key.
-            let key = down.trailing_zeros() as u8;
-            down &= down - 1;
-            if let Some(key) = NoteNumber::new(key) {
-                self.note_off(files, frame, channel, key, NO_VELOCITY);
-            }
+        if core::mem::take(&mut self.down[channel.index()]) == 0 {
+            return;
         }
+        self.tell(files, frame, |selector, loaded, world, carry| {
+            selector.all_notes_off(&loaded.bank, [channel], NO_VELOCITY, world, carry);
+        });
     }
 
     /// Writes a channel's state, as both files have it.
@@ -666,7 +663,7 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         number: SourceNumber,
     ) {
         self.tell(files, frame, |selector, loaded, world, carry| {
-            selector.controller(&loaded.bank, channel, number, world, carry);
+            selector.controller(&loaded.bank, channel, [channel], &[number], world, carry);
         });
     }
 
@@ -678,10 +675,7 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         number: ControllerNumber,
         value: Normalized,
     ) {
-        self.touched[channel.index()] |= 1 << number.get();
-        self.write(channel, |c| {
-            c.controllers[usize::from(number.get())] = value;
-        });
+        self.write_controller(channel, number, value);
         self.moved(
             files,
             frame,
@@ -690,16 +684,37 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         );
     }
 
+    /// Writes a controller's value on `channel`, telling no selector.
+    fn write_controller(
+        &mut self,
+        channel: MidiChannel,
+        number: ControllerNumber,
+        value: Normalized,
+    ) {
+        self.touched[channel.index()] |= 1 << number.get();
+        self.write(channel, |c| {
+            c.controllers[usize::from(number.get())] = value;
+        });
+    }
+
     fn reset_controllers(&mut self, files: &mut Files<'_, F>, frame: u64, channel: MidiChannel) {
+        // One message: every value is written, then each selector is told of them all. The
+        // controllers, the wheel and the pressure are at most these many.
+        let mut moved = ArrayVec::<SourceNumber, { 128 + 2 }>::new();
         for number in (0..128).filter_map(ControllerNumber::new) {
             if let Some(value) = reset_all_controllers::controller_value(number) {
-                self.set_controller(files, frame, channel, number, seven(value));
+                self.write_controller(channel, number, seven(value));
+                moved.push(SourceNumber::new(u16::from(number.get())));
             }
         }
-        self.write(channel, |c| c.wheel = Bipolar::NEUTRAL);
-        self.moved(files, frame, channel, WHEEL);
-        self.write(channel, |c| c.pressure = U7::MIN);
-        self.moved(files, frame, channel, PRESSURE);
+        self.write(channel, |c| {
+            c.wheel = Bipolar::NEUTRAL;
+            c.pressure = U7::MIN;
+        });
+        moved.extend([WHEEL, PRESSURE]);
+        self.tell(files, frame, |selector, loaded, world, carry| {
+            selector.controller(&loaded.bank, channel, [channel], &moved, world, carry);
+        });
         for key in (0..128).filter_map(NoteNumber::new) {
             self.poly_pressure(files, channel, key, U7::MIN);
         }

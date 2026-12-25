@@ -128,7 +128,7 @@ up to `MAX_THRESHOLD`; the oscillator's amplitude is at most 1 000 000. The clam
 runner takes the input itself (N5): it then bounds the sum by its own domain, which for the state-variable filter's cutoff
 reaches down to 1 Hz, under the 20 Hz floor of the cell. A cell
 keeps what was written. A cell of a range-checked type (the drives of the circuits, `ClipperDrive`, `TubeDrive` and
-`HysteresisDrive`; the settings of the spectral nodes; the flute's jet ratio and reflection pole) holds only values in its
+`HysteresisDrive`; the settings of the spectral nodes; the flute's jet ratio and jet offset) holds only values in its
 range, so nothing outside it can be written, and what a control input adds stops at the ends. A value above the top shall play at the top, not at the last value that worked. A dsp design the
 node makes from values in range shall be a clamped constructor (`Svf::lowpass_clamped`, `CompressorCurve::clamped`,
 `Dynamics::retarget_clamped`, `EnvelopeFilter::retarget_clamped`, `DiodeClipper::retarget_clamped`, the reverbs' `retarget_clamped`, `Sweep::vibrato_clamped`), so that the node has no error branch to carry and no previous design to keep. Where the dsp's range is the whole of a quantity the control reaches it (the vibrato's swing and rate, from 0, which is a plain delay). A control whose range depends on another control
@@ -1777,7 +1777,7 @@ exactly at rest.
 `every_cell_of_the_pick_comb_and_the_strings_wakes_them`.
 
 <a id="n101"></a>**N101.** `Flute` shall give the dsp's flute driven by the mouth pressure on its first input, with controls for the
-frequency (in octaves on its input, up to an eighth of the rate), the jet ratio, the reflection pole and the noise, each in
+frequency (in octaves on its input, up to an eighth of the rate), the jet ratio, the jet offset and the noise, each in
 the dsp's range. It shall clear the bore and the jet by N127 and report idle once they are exactly at rest and its inputs are
 silent; it shall count no tail of frames. The breath's noise keeps its place through the clear, which frames of no pressure
 do not move.

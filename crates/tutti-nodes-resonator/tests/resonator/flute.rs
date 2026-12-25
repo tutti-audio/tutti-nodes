@@ -9,10 +9,10 @@ use tutti_nodes_contract::{
     Instance, Shape, Source, Step, assert_same_bits, render_honouring_idle,
 };
 use tutti_nodes_idle::Idle;
-use tutti_nodes_resonator::{Flute, FluteControls, JetRatio, LowestPitch, ReflectionPole};
+use tutti_nodes_resonator::{Flute, FluteControls, JetOffset, JetRatio, LowestPitch};
 use tutti_units::{Hz, Normalized, SampleRate, Tail};
 
-/// The signal is the mouth pressure; then the frequency, jet, reflection and noise inputs.
+/// The signal is the mouth pressure; then the frequency, jet, offset and noise inputs.
 const CONTROLS: usize = 4;
 
 fn flute(hz: f64) -> (Flute<f64>, FluteControls) {
@@ -23,18 +23,18 @@ fn unit(x: f64) -> Normalized {
     Normalized::new(x).unwrap()
 }
 
-/// A second of a steady breath of 0.7, the last 16 384 frames.
+/// A second of a steady breath at the pressure the flute is in tune at, the last 16 384 frames.
 fn steady(instance: Instance<f64>, script: Vec<Step>) -> Vec<f64> {
     ring(instance, CONTROLS, &script)[31_616..].to_vec()
 }
 
 fn breath() -> Vec<Step> {
-    blocks(48_000, Source::Constant(0.7))
+    blocks(48_000, Source::Constant(1.0))
 }
 
 #[test]
 fn a_blown_flute_sounds_its_pitch_to_two_cents() {
-    // The dsp's bound at a pressure from 0.5 to 1: 55 Hz to 4186 Hz.
+    // The dsp's bound at a pressure of 1: 55 Hz to 4186 Hz.
     for hz in [55.0, 147.0, 440.0, 1_760.0, 4_186.0] {
         let (node, _) = flute(hz);
         let out = steady(Instance::new(node), breath());
@@ -52,15 +52,20 @@ fn a_jet_of_half_the_ratio_overblows_the_flute_to_the_octave() {
             controls.jet.store(JetRatio::new(jet).unwrap());
             steady(Instance::new(node), breath())
         };
-        let low = played(0.5);
+        let low = played(0.25);
+        // An open pipe has its second harmonic, some 13 dB under the first.
         assert!(
-            partial(&low, hz).1 > 10.0 * partial(&low, 2.0 * hz).1,
+            partial(&low, hz).1 > 3.0 * partial(&low, 2.0 * hz).1,
             "{hz}"
         );
-        let high = played(0.25);
+        let high = played(0.125);
         let (got, level) = partial(&high, 2.0 * hz);
         assert!(level > 1e-3, "{hz} Hz: level {level}");
-        assert!(cents(got, 2.0 * hz).abs() < 2.0, "{hz} Hz: sounds {got} Hz");
+        // The dsp's bound for an overblown note.
+        assert!(
+            cents(got, 2.0 * hz).abs() < 25.0,
+            "{hz} Hz: sounds {got} Hz"
+        );
         assert!(partial(&high, hz).1 < 0.01 * level, "{hz} Hz");
     }
 }
@@ -68,18 +73,16 @@ fn a_jet_of_half_the_ratio_overblows_the_flute_to_the_octave() {
 #[test]
 fn the_flute_is_the_dsps_flute_at_its_controls() {
     let (node, controls) = flute(330.0);
-    controls.jet.store(JetRatio::new(0.45).unwrap());
-    controls
-        .reflection
-        .store(ReflectionPole::new(-0.7).unwrap());
+    controls.jet.store(JetRatio::new(0.3).unwrap());
+    controls.offset.store(JetOffset::new(0.6).unwrap());
     controls.noise.store(unit(0.2));
     let script = blocks(8_192, Source::Noise(0.8));
     let out = ring(Instance::new(node), CONTROLS, &script);
     let mut dsp = dsp::Flute::<f64>::new(LowestPitch::DEFAULT, SampleRate::HZ_48000);
     dsp.retarget(&dsp::FluteControls {
         frequency: Hz::new(330.0),
-        jet: dsp::JetRatio::new(0.45).unwrap(),
-        reflection: dsp::ReflectionPole::new(-0.7).unwrap(),
+        jet: dsp::JetRatio::new(0.3).unwrap(),
+        offset: dsp::JetOffset::new(0.6).unwrap(),
         noise: unit(0.2),
     });
     let mut want: Vec<f64> = (0..8_192)
@@ -93,31 +96,29 @@ fn the_flute_is_the_dsps_flute_at_its_controls() {
 #[test]
 fn each_control_input_of_a_flute_adds_to_its_cell() {
     let played = |values: [f64; 4], input: Option<(usize, f64)>| {
-        let [hz, jet, reflection, noise] = values;
+        let [hz, jet, offset, noise] = values;
         let (node, controls) = flute(hz);
         controls.jet.store(JetRatio::new(jet).unwrap());
-        controls
-            .reflection
-            .store(ReflectionPole::new(reflection).unwrap());
+        controls.offset.store(JetOffset::new(offset).unwrap());
         controls.noise.store(unit(noise));
-        let mut script = blocks(4_096, Source::Constant(0.7));
-        if let Some((index, offset)) = input {
-            script = driven(script, index, Source::Constant(offset));
+        let mut script = blocks(4_096, Source::Constant(1.0));
+        if let Some((index, added)) = input {
+            script = driven(script, index, Source::Constant(added));
         }
         ring(Instance::new(node), CONTROLS, &script)
     };
-    let base = [440.0, 0.5, -0.5, 0.125];
+    let base = [440.0, 0.25, 0.25, 0.125];
     let plain = played(base, None);
     // An octave on the frequency's input; the others are added.
-    for (index, offset, moved) in [
-        (0, 1.0, [880.0, 0.5, -0.5, 0.125]),
-        (1, 0.25, [440.0, 0.75, -0.5, 0.125]),
-        (2, 0.25, [440.0, 0.5, -0.25, 0.125]),
-        (3, 0.25, [440.0, 0.5, -0.5, 0.375]),
+    for (index, added, moved) in [
+        (0, 1.0, [880.0, 0.25, 0.25, 0.125]),
+        (1, 0.125, [440.0, 0.375, 0.25, 0.125]),
+        (2, 0.25, [440.0, 0.25, 0.5, 0.125]),
+        (3, 0.25, [440.0, 0.25, 0.25, 0.375]),
     ] {
         let cell = played(moved, None);
         assert!(cell != plain, "control {index}: the write is not heard");
-        let input = played(base, Some((index, offset)));
+        let input = played(base, Some((index, added)));
         assert_same_bits(&input, &cell, &format!("control input {index}"));
     }
 }
@@ -165,19 +166,18 @@ fn a_flute_is_silent_and_skipped_once_the_breath_stops() {
 fn a_flute_rings_as_the_dsps_until_what_it_stores_is_under_the_floor() {
     let hz = 2_000.0;
     let (blown, moved_at) = (4_800, 4_800 + 640);
-    let controls = |reflection: f64| dsp::FluteControls {
-        frequency: Hz::new(hz),
-        reflection: dsp::ReflectionPole::new(reflection).unwrap(),
+    let controls = |frequency: f64| dsp::FluteControls {
+        frequency: Hz::new(frequency),
         ..dsp::FluteControls::DEFAULT
     };
-    for moved in [None, Some(-0.9)] {
+    for moved in [None, Some(1_500.0)] {
         let mut dsp = dsp::Flute::<f64>::new(LowestPitch::DEFAULT, SampleRate::HZ_48000);
-        dsp.retarget(&controls(-0.5));
+        dsp.retarget(&controls(hz));
         dsp.process(&mut vec![0.7; blown]);
         let mut ring_out = vec![0.0; moved_at - blown];
         dsp.process(&mut ring_out);
-        if let Some(reflection) = moved {
-            dsp.retarget(&controls(reflection));
+        if let Some(frequency) = moved {
+            dsp.retarget(&controls(frequency));
         }
         // The tail of the controls in force, from the frame they came into force.
         dsp.tick(0.0);
@@ -189,11 +189,9 @@ fn a_flute_rings_as_the_dsps_until_what_it_stores_is_under_the_floor() {
 
         let (node, cells) = flute(hz);
         let mut instance = Instance::new(node);
-        if let Some(reflection) = moved {
+        if let Some(frequency) = moved {
             instance = instance.with_tweak_at(moved_at as u64, move || {
-                cells
-                    .reflection
-                    .store(ReflectionPole::new(reflection).unwrap());
+                cells.frequency.store(Hz::new(frequency));
             });
         }
         let mut script = blocks(blown, Source::Constant(0.7));
@@ -203,11 +201,11 @@ fn a_flute_rings_as_the_dsps_until_what_it_stores_is_under_the_floor() {
         let mut want = vec![0.7; blown];
         want.resize(end, 0.0);
         let mut dsp = dsp::Flute::<f64>::new(LowestPitch::DEFAULT, SampleRate::HZ_48000);
-        dsp.retarget(&controls(-0.5));
+        dsp.retarget(&controls(hz));
         let (before, after) = want.split_at_mut(moved_at.min(end));
         dsp.process(before);
-        if let Some(reflection) = moved {
-            dsp.retarget(&controls(reflection));
+        if let Some(frequency) = moved {
+            dsp.retarget(&controls(frequency));
         }
         dsp.process(after);
         assert!(want[end - 64..].iter().any(|&y| y != 0.0), "no ring");

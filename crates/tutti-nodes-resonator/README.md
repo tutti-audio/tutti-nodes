@@ -12,7 +12,7 @@ Resonator and string nodes for the tutti graph: a signal drives each, and it rin
 | `BowedString<F>` | A waveguide string under a bow, built for the pitch range its constructor takes and oversampled as far as that asks; it declares that latency. | bow velocity, frequency, decay, bow position, pickup, force and capture control inputs, output |
 | `PianoNote<F>` | One note of a piano: one to three stiff strings on a bridge, struck by a felt hammer, built for a pitch range and oversampled as far as that asks; it declares that latency. A frame above 0 after one that is not is a strike, at that speed in m/s; the output is the bridge force in newtons. | strike, pitch, three detune, impedance, decay, high decay, position, bridge, mass, stiffness, exponent, hysteresis and relaxation control inputs, output |
 | `Clarinet<F>` | A reed and a cylindrical bore. | mouth pressure, frequency, closure and reflection control inputs, output |
-| `Flute<F>` | An air jet and an open bore. | mouth pressure, frequency, jet ratio, reflection and noise control inputs, output |
+| `Flute<F>` | An air jet and an open bore. | mouth pressure, frequency, jet ratio, jet offset and noise control inputs, output |
 | `Brass<F>` | A lip reed on a bore, set by the note and which harmonic of the bore it is, with a bend of the lips; built for a range of notes and oversampled as far as that asks; it declares that latency. | mouth pressure, pitch, lip offset, damping and reflection control inputs, output |
 | `DoubleReed<F>` | A double reed on a conical bore, built for a pitch range. | mouth pressure, frequency, aperture, recovery, apex and loss control inputs, output |
 

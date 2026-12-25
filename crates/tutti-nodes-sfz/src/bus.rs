@@ -5,8 +5,7 @@ use core::ops::Range;
 use arrayvec::ArrayVec;
 use tutti_buffers::Float;
 use tutti_dsp_sample::SamplePoint;
-use tutti_sfz::{Bank, Inputs, Voice, VoiceOutputs, World};
-use tutti_units::Cents;
+use tutti_sfz::{Bank, Inputs, Tuning, Voice, VoiceOutputs, World};
 
 use crate::node::Outputs;
 
@@ -58,7 +57,7 @@ impl<F: Float + SamplePoint<F>> Buses<F> {
         voice.render(
             bank,
             inputs,
-            Cents::ZERO,
+            Tuning::default(),
             VoiceOutputs {
                 outputs: &mut outputs,
                 sends: [pair(a), pair(b), pair(c), pair(d)],
