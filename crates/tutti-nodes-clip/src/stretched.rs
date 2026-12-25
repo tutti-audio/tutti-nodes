@@ -197,9 +197,9 @@ impl Counts {
 /// window and hop the bridge is 768 frames, 16 ms at 48 kHz, after which a clip at speed 2 has
 /// skipped 16 ms of its source, one at speed 4 48 ms, and one at speed 0.5 plays 8 ms of it a
 /// second time. At speed 1 it is heard as a plain clip. Each counts as a
-/// [late priming](StretchedClipHandle::late_primings). Another such change before the bridge ends
-/// starts another from the new place, so a dragged playhead is heard as the source in pieces at
-/// its own pitch. A clip that starts inside a bridge starts on its own first sample.
+/// [late priming](StretchedClipHandle::late_primings). Another seek before the bridge ends
+/// places the source at its target at once, so a dragged playhead is heard as the source in pieces
+/// at its own pitch. A clip that starts inside a bridge starts on its own first sample.
 ///
 /// A clip whose pages are not in after a seek is silent, its frames counted as missing, and is
 /// bridged from the first frame whose pages are in, at the position of that frame.
@@ -218,8 +218,7 @@ impl Counts {
 /// that, as a seek for the next block, or one that follows another sooner, as jumps of a map
 /// closer than the lead, is bridged as above. Where playback wraps sooner than a priming takes,
 /// as in a loop shorter than the lead, the bridge goes on: the source plays at unit step, not
-/// stretched, until playback is out of it. So is a change that moves what is read now by more
-/// than a hop bridged: the clip moved under the playhead, or a tempo map that moves it.
+/// stretched, until playback is out of it.
 ///
 /// A jump of the time map is a segment that does not start where the one before it ended in the
 /// source. A warp marker that only changes the speed is no jump: it is stretched through, with no
@@ -228,9 +227,33 @@ impl Counts {
 /// The second vocoder has buffers of its own from the start, whether or not a jump ever comes, and
 /// works only while it primes: a clip that primes for a jump costs about two while it does.
 ///
-/// A locate then a roll is primed before it sounds, and has no bridge. A new
-/// tempo from the playhead on moves nothing that is read now: the clip goes on at the new speed,
-/// with no jump.
+/// A locate then a roll is primed before it sounds, and has no bridge.
+///
+/// # Changes that move what is read
+///
+/// A change under the playhead may move the place in the source that is read now: a
+/// [`set`](StretchedClipHandle::set) that moves the clip or changes its map, or a tempo map that
+/// moves it. A new tempo from the playhead on, or from further ahead, moves nothing: the clip goes
+/// on at the new speed, with no jump. A change of the tempo before the playhead moves a clip
+/// whose map is in seconds, or that has no map: its place in the source is its speed times the
+/// seconds from its start, so at 120 BPM and 48 kHz a change of `d` beats a minute to the tempo of
+/// the `b` beats played moves it by about `200 * speed * b * d` source frames. It moves nothing of
+/// a clip whose map is in beats, which is what to use where the tempo is played with.
+///
+/// The vocoder follows where its next frame, a hop on, is then between a hop behind the last one
+/// and a window ahead of it, counting all that changes have moved since that one. A frame that
+/// would have to go back is taken where the last one was, until the path is past it. While a drag is
+/// followed, what is heard is behind it by about what it moves in a window.
+///
+/// Any other change is bridged, and a tempo dragged with such a change at every block is heard as
+/// the source for all of the drag, at its own pitch and level and not stretched. The source read
+/// is not placed on the path again at each change. It reads on from where it was placed for a
+/// bridge's length, or until the path is further from it than a bridge's length covers at the
+/// path's speed, or a bridge's length at speeds under 1: so it lags or leads the position by no
+/// more than 768 source frames at speeds up to 1, and 3 072 at speed 4, at the default window and
+/// hop. A seek, a loop's wrap, a jump of the time map, a clip moved and other audio place it at
+/// once. Within two bridges' lengths of the drag's end the clip is stretched again. At speeds
+/// near four a hop of the path is nearly a window, and a small drag forward is bridged.
 ///
 /// # Locate
 ///
@@ -351,9 +374,9 @@ impl<F: Float> StretchedClipHandle<F> {
 
     /// The [bridged starts](StretchedClip#bridged-starts): the clip had to sound where its
     /// vocoder was not primed, and played its source at unit step until it was. It counts
-    /// bridges, not what an app did: a dragged playhead counts one for each seek, a change under
-    /// a bridge that moves the place it joins at counts another, and a bridge whose pages are
-    /// late is still one. A queued seek or a wrap primed for in time counts nothing.
+    /// bridges, not what an app did: a dragged playhead counts one for each seek, a tempo dragged
+    /// under a bridge counts no more than that bridge, and a bridge whose pages are late is still
+    /// one. A queued seek or a wrap primed for in time counts nothing.
     #[must_use]
     pub fn late_primings(&self) -> Losses {
         self.counts.late()

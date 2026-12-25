@@ -57,7 +57,8 @@ block. Before it first sounds it primes, a step a hop: put it in the graph `Voco
 whole, until the vocoder has primed, and `StretchedClipHandle::late_primings` counts it. A locate then a roll loses
 nothing. A clip has a second vocoder for the jumps of the position known that far ahead, a queued seek, a loop's wrap
 and a jump of the map, which are spliced with nothing lost; a seek for the next block, or a loop shorter than the lead
-while playback wraps in it, is bridged. Transpose with a pitch shifter after the node. `StretchedStreamedClip<F>` is
+while playback wraps in it, is bridged, as is a change that moves what is read by more than the vocoder can follow:
+a tempo dragged moves a clip in seconds or with no map, never one whose map is in beats. Transpose with a pitch shifter after the node. `StretchedStreamedClip<F>` is
 the same over a source read a page at a time, with a `StreamedClip`'s feeder, cues and `missing`: it keeps the pages
 its vocoder reads about the path, plans at least a priming ahead whatever the lookahead, and with its pages in renders
 what a `StretchedClip` of the same audio renders, bit for bit.
