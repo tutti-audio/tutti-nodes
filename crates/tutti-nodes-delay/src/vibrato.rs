@@ -14,12 +14,11 @@ use tutti_dsp_time_varying_delay::{
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
-use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
+use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, TransportReadings, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
-use tutti_rt_metrics::SharedCounter;
 use tutti_timeline::Transport;
-use tutti_units::{BeatDuration, Cents, Frame, Hz, Losses, Samples, Seconds, Tail};
+use tutti_units::{BeatDuration, Cents, Frame, Hz, Samples, Seconds, Tail};
 
 /// The longest delay the line holds, which no centre and depth of the controls' ranges pass.
 const LONGEST: DelayTime = DelayTime::new(Seconds::new(0.05)).unwrap();
@@ -63,10 +62,8 @@ pub struct SyncedVibratoControls {
     /// The beats of one cycle of the swing: 1 is a quarter note. A length that is not above zero
     /// and finite holds the sweep at the start of its first cycle with no depth.
     pub division: Param<BeatDuration>,
-    /// The transport changes published after the node rendered their frame (`lost`), and the
-    /// publications at another rate than the graph's, which the node did not follow
-    /// (`refused`): [`SyncedTransport`](tutti_nodes_control::SyncedTransport).
-    pub transport_losses: SharedCounter<Losses>,
+    /// What the app reads of the node.
+    pub readings: TransportReadings,
 }
 
 /// A vibrato over tutti-dsp-time-varying-delay: the signal alone, delayed by a time that an
@@ -146,13 +143,13 @@ pub struct SyncedVibratoControls {
 ///
 /// `prepare` refuses a transport that counts frames at another rate than the graph's
 /// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
-/// [`transport_losses`](SyncedVibratoControls::transport_losses) and not followed. While it is, the swing runs on at the speed it
+/// [`transport_losses`](TransportReadings::transport_losses) and not followed. While it is, the swing runs on at the speed it
 /// had, as it would if the tempo stayed, and it is put back on the song when a transport at the graph's rate is
 /// published: the tone goes on with no step or stop.
 ///
 /// Each change queued on the transport ([`Transport::next_change`]) is followed on its frame. One published after the
 /// node rendered that frame is followed from the next one, a beat between them not given, and is counted in
-/// [`transport_losses`](SyncedVibratoControls::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
+/// [`transport_losses`](TransportReadings::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
 /// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
 ///
 /// # Example
@@ -252,7 +249,7 @@ impl<F: Float> Vibrato<F> {
             centre: Param::new(centre),
             swing: Param::new(swing),
             division: Param::new(division),
-            transport_losses: SharedCounter::new(),
+            readings: TransportReadings::default(),
         };
         let node = Self {
             map,
@@ -261,7 +258,7 @@ impl<F: Float> Vibrato<F> {
             rate: Rate::Beats(
                 transport.clone(),
                 controls.division.clone(),
-                controls.transport_losses.clone(),
+                controls.readings.transport_losses.clone(),
             ),
             float: PhantomData,
         };

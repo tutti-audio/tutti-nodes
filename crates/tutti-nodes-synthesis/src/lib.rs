@@ -17,8 +17,8 @@ mod vosim;
 
 pub use additive::{Additive, AdditiveControls};
 pub use fm::{Fm, FmControls};
-pub use fof::{Fof, FofControls};
-pub use grains::{GrainControls, Grains};
+pub use fof::{Fof, FofControls, FofReadings};
+pub use grains::{GrainControls, GrainReadings, Grains};
 pub use source::{GRID, MAX_AMPLITUDE};
 pub use tutti_dsp_fir::{Oversampling, OversamplingFactor};
 pub use tutti_dsp_synthesis::{

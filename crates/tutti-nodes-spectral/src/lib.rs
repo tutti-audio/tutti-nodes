@@ -25,7 +25,9 @@ mod rule;
 mod stream;
 
 #[cfg(feature = "fft")]
-pub use cross_synthesizer::{CrossSynthesizer, CrossSynthesizerControls, CrossSynthesizerError};
+pub use cross_synthesizer::{
+    CrossSynthesizer, CrossSynthesizerControls, CrossSynthesizerError, CrossSynthesizerReadings,
+};
 #[cfg(feature = "fft")]
 pub use denoiser::{Denoiser, DenoiserError, NoiseSetting, ProfileCell};
 #[cfg(feature = "fft")]

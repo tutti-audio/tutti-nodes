@@ -13,8 +13,16 @@ use tutti_param::Param;
 use tutti_rt_metrics::{Counter, CounterWriter, counter};
 use tutti_units::{Amplitude, Hz, Losses, Seconds};
 
-/// The cells an app writes to move an [`Fof`], and its count of grains dropped; clones share
-/// them.
+/// What an app reads of an [`Fof`]. A clone reads the same count.
+#[derive(Clone, Debug)]
+pub struct FofReadings {
+    /// The grains that found every place taken and were not started
+    /// ([`Losses::refused`]), since the node was built.
+    pub losses: Counter<Losses>,
+}
+
+/// The cells an app writes to move an [`Fof`], and what it reads of it; clones share
+/// both.
 #[derive(Clone, Debug)]
 pub struct FofControls {
     /// The pitch: the rate grains start at, clamped to 1 Hz up to half the sample rate. A control
@@ -33,9 +41,8 @@ pub struct FofControls {
     pub duration: Param<Seconds>,
     /// The level of the sum. A control input adds decibels to it, at every frame.
     pub amplitude: Param<Amplitude>,
-    /// The grains that found every place taken and were not started
-    /// ([`Losses::refused`]), since the node was built.
-    pub dropped: Counter<Losses>,
+    /// What the app reads of the node.
+    pub readings: FofReadings,
 }
 
 /// Formant-wave-function synthesis, over tutti-dsp-synthesis' `Fof`: each period of the pitch a
@@ -67,7 +74,7 @@ pub struct FofControls {
 /// let (mut voice, controls) = Fof::<f32>::new(grains, Hz::new(110.0), Hz::new(600.0));
 /// let (declaration, _processor) = prepare_alone(&mut voice, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 6);
-/// assert_eq!(controls.dropped.get().refused, 0);
+/// assert_eq!(controls.readings.losses.get().refused, 0);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
 #[derive(Debug)]
@@ -82,7 +89,7 @@ impl<F: Float> Fof<F> {
     /// move them: a bandwidth of 80 Hz, a rise of 3 ms, a duration of 20 ms and an amplitude of 1.
     #[must_use]
     pub fn new(grains: MaxGrains, fundamental: Hz, formant: Hz) -> (Self, FofControls) {
-        let (_, dropped) = counter::<Losses>();
+        let (_, losses) = counter::<Losses>();
         let controls = FofControls {
             fundamental: Param::new(fundamental),
             formant: Param::new(formant),
@@ -90,7 +97,7 @@ impl<F: Float> Fof<F> {
             rise: Param::new(Seconds::new(0.003)),
             duration: Param::new(Seconds::new(0.02)),
             amplitude: Param::new(Amplitude::UNITY),
-            dropped,
+            readings: FofReadings { losses },
         };
         let node = Self {
             grains,
@@ -112,7 +119,7 @@ impl<F: Float> Node<F> for Fof<F> {
         cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let rate = cx.config().sample_rate();
-        let Some(dropped) = self.cells.dropped.reopen() else {
+        let Some(losses) = self.cells.readings.losses.reopen() else {
             return Err(PrepareError::failed(AlreadyPrepared));
         };
         let mut ports = Ports::new();
@@ -156,7 +163,7 @@ impl<F: Float> Node<F> for Fof<F> {
                 duration,
                 amplitude,
                 designed: DesignedValues::new(values),
-                dropped,
+                losses,
                 counted: 0,
             },
             out,
@@ -183,7 +190,7 @@ struct Cloud {
     duration: Control<Seconds>,
     amplitude: Control<Amplitude>,
     designed: DesignedValues<4>,
-    dropped: CounterWriter<Losses>,
+    losses: CounterWriter<Losses>,
     /// The dsp's count of dropped grains as of the last block counted.
     counted: u64,
 }
@@ -214,7 +221,7 @@ impl<F: Float> Generator<F> for Cloud {
         }
         let dropped = self.fof.dropped();
         if dropped > self.counted {
-            self.dropped.add(Losses::refused(dropped - self.counted));
+            self.losses.add(Losses::refused(dropped - self.counted));
             self.counted = dropped;
         }
     }

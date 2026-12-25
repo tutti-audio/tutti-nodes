@@ -30,6 +30,8 @@ pub struct StereoControls {
     /// The time constant of the smoothing of every reading. A control input moves it linearly,
     /// in seconds.
     pub time: Param<Seconds>,
+    /// What the app reads of the meter.
+    pub readings: StereoReadings,
 }
 
 /// The readings a [`StereoMeter`] writes; clones read the same cells.
@@ -88,10 +90,10 @@ pub struct StereoReadings {
 /// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_meter::StereoMeter;
 ///
-/// let (mut meter, _controls, readings) = StereoMeter::<f32>::new();
+/// let (mut meter, controls) = StereoMeter::<f32>::new();
 /// let (declaration, _processor) = prepare_alone(&mut meter, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 2);
-/// assert_eq!(readings.correlation.get().value(), None);
+/// assert_eq!(controls.readings.correlation.get().value(), None);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
 #[derive(Debug)]
@@ -102,21 +104,22 @@ pub struct StereoMeter<F> {
 }
 
 impl<F: Float> StereoMeter<F> {
-    /// A meter with the default time constant, the cell that moves it and the readings it writes.
+    /// A meter with the default time constant, and the cell that moves it, with the readings it
+    /// writes in [`readings`](StereoControls::readings).
     #[must_use]
-    pub fn new() -> (Self, StereoControls, StereoReadings) {
-        let controls = StereoControls {
-            time: Param::new(STEREO_TIME),
-        };
+    pub fn new() -> (Self, StereoControls) {
         let (correlation_writer, correlation) = cell();
         let (balance_writer, balance) = cell();
         let (mid_writer, mid) = cell();
         let (side_writer, side) = cell();
-        let readings = StereoReadings {
-            correlation,
-            balance,
-            mid,
-            side,
+        let controls = StereoControls {
+            time: Param::new(STEREO_TIME),
+            readings: StereoReadings {
+                correlation,
+                balance,
+                mid,
+                side,
+            },
         };
         let node = Self {
             time: controls.time.clone(),
@@ -128,7 +131,7 @@ impl<F: Float> StereoMeter<F> {
             }),
             float: PhantomData,
         };
-        (node, controls, readings)
+        (node, controls)
     }
 }
 

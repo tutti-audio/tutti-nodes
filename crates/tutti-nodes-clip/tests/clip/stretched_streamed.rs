@@ -128,10 +128,14 @@ fn with_its_pages_in_it_is_the_memory_clip() {
             let mut whole = memory(transport.clone(), rate, 0.25);
             streamed.to(30_000);
             whole.to(30_000);
-            assert_eq!(streamed.rig.handle.missing().lost, 0, "speed {rate}");
             assert_eq!(
-                streamed.rig.handle.late_primings(),
-                whole.handle.late_primings(),
+                streamed.rig.handle.readings.missing.get().lost,
+                0,
+                "speed {rate}"
+            );
+            assert_eq!(
+                streamed.rig.handle.readings.late_primings.get(),
+                whole.handle.readings.late_primings.get(),
                 "speed {rate}"
             );
             same(&streamed.rig.out, &whole.out);
@@ -159,8 +163,8 @@ fn a_locate_waits_for_the_pages_its_priming_reads() {
     whole.roll_at(0.5);
     streamed.to(roll + 8_000);
     whole.to(roll + 8_000);
-    assert_eq!(streamed.rig.handle.late_primings().lost, 0);
-    assert_eq!(streamed.rig.handle.missing().lost, 0);
+    assert_eq!(streamed.rig.handle.readings.late_primings.get().lost, 0);
+    assert_eq!(streamed.rig.handle.readings.missing.get().lost, 0);
     same(&streamed.rig.out, &whole.out);
 }
 
@@ -171,12 +175,12 @@ fn a_seek_past_the_pages_is_silent_until_they_arrive() {
     let at = 20_000;
     let mut streamed = Streaming::new(playing(0, 0.0), 2.0, 0.0);
     streamed.to(at);
-    let missing = streamed.rig.handle.missing().lost;
+    let missing = streamed.rig.handle.readings.missing.get().lost;
     streamed.rig.roll_at(1.5);
     // The feeder does not run.
     streamed.rig.to(at + 1_024);
     assert!(streamed.rig.out[0][at + 64..].iter().all(|&x| x == 0.0));
-    assert!(streamed.rig.handle.missing().lost >= missing + 1_024 - 64);
+    assert!(streamed.rig.handle.readings.missing.get().lost >= missing + 1_024 - 64);
     let there = streamed.rig.frame();
     streamed.to(there + 1_000);
     let out = &streamed.rig.out[0];
@@ -207,7 +211,7 @@ fn a_bridge_whose_pages_come_late_takes_over_further_on() {
     for late in [800, 1_500, 2_500] {
         let mut streamed = Streaming::over(tone.clone(), playing(0, 0.0), 4.0, 0.0);
         streamed.to(at);
-        let before = streamed.rig.handle.missing().lost;
+        let before = streamed.rig.handle.readings.missing.get().lost;
         streamed.rig.roll_at(1.0);
         // The feeder does not run for longer than a bridge.
         streamed.rig.to(at + late);
@@ -219,7 +223,7 @@ fn a_bridge_whose_pages_come_late_takes_over_further_on() {
             .map(|pair| (pair[1] - pair[0]).abs())
             .fold(0.0, f64::max);
         let silent = out[at + 64..].iter().filter(|&&x| x == 0.0).count() as u64;
-        let counted = streamed.rig.handle.missing().lost - before;
+        let counted = streamed.rig.handle.readings.missing.get().lost - before;
         // The count is of what is heard: every silent frame but the one a fade starts from.
         assert_eq!(counted, silent.saturating_sub(1), "{late}");
         // The tone's own step and a fade's.

@@ -79,7 +79,7 @@ fn starved_it_fades_to_silence_counts_it_and_comes_back_on_time() {
     let mut streamed = clip_of_ramp(playing(0, 0.0));
     let mut out = Rendering::over(&mut streamed.node);
     run(&mut out, &mut streamed, 4_096, true);
-    assert_eq!(streamed.handle.missing().lost, 0);
+    assert_eq!(streamed.handle.readings.missing.get().lost, 0);
     run(&mut out, &mut streamed, 12_032, false);
     // The pages sent reach past the lookahead, and no further than one more.
     let gap = (4_096..12_032).find(|n| out.out[0][*n] == 0.0).unwrap();
@@ -90,10 +90,16 @@ fn starved_it_fades_to_silence_counts_it_and_comes_back_on_time() {
         assert!((sample - faded).abs() < 1e-5, "frame {k} of the fade");
     }
     assert_eq!(silent(&out.out[0], gap..12_032), 12_032 - gap);
-    assert_eq!(streamed.handle.missing().lost, (12_032 - gap) as u64);
+    assert_eq!(
+        streamed.handle.readings.missing.get().lost,
+        (12_032 - gap) as u64
+    );
 
     run(&mut out, &mut streamed, 16_000, true);
-    assert_eq!(streamed.handle.missing().lost, (12_032 - gap) as u64);
+    assert_eq!(
+        streamed.handle.readings.missing.get().lost,
+        (12_032 - gap) as u64
+    );
     for (k, sample) in out.out[0][12_032..12_096].iter().enumerate() {
         let faded = mix(0.0, ramp(12_032 + k, 0), k) as f32;
         assert!((sample - faded).abs() < 1e-5, "frame {k} of the fade");
@@ -114,9 +120,9 @@ fn seeks_while_starved_count_their_silent_frames() {
     }
     // The first seek is faded over 64 frames, which are not missing.
     assert_eq!(silent(&out.out[0], 1_088..2_048), 960);
-    assert_eq!(streamed.handle.missing().lost, 960);
+    assert_eq!(streamed.handle.readings.missing.get().lost, 960);
     run(&mut out, &mut streamed, 4_096, true);
-    assert_eq!(streamed.handle.missing().lost, 960);
+    assert_eq!(streamed.handle.readings.missing.get().lost, 960);
     // Beat 6 is frame 144 000, on frame 1 536.
     on_time(&out.out[0], 2_112..4_096, 1_536_usize.wrapping_sub(144_000));
 }
@@ -169,7 +175,7 @@ fn stopped_it_wakes_for_a_seek_and_for_its_pages() {
     for (n, sample) in out.out[0][at..].iter().enumerate().skip(64) {
         assert_eq!(*sample, ramp(48_000 + n, 0) as f32, "frame {n}");
     }
-    assert_eq!(streamed.handle.missing().lost, 0);
+    assert_eq!(streamed.handle.readings.missing.get().lost, 0);
 }
 
 /// Values set before the node has rendered, each reading somewhere else: the slots and buffers
@@ -243,7 +249,7 @@ fn a_queued_seek_is_loaded_ahead_and_one_told_too_late_is_counted() {
             }
             out.block(64);
         }
-        let missing = streamed.handle.missing().lost;
+        let missing = streamed.handle.readings.missing.get().lost;
         if told {
             assert_eq!(missing, 0);
             on_time(&out.out[0], 4_160..8_192, 4_096_usize.wrapping_sub(96_000));
@@ -264,7 +270,7 @@ fn past_its_end_it_is_silent_and_counts_nothing() {
     assert_eq!(silent(&out.out[0], 2_064..4_096), 2_032);
     streamed.stop_on(out.frame(), 0.0);
     run(&mut out, &mut streamed, 4_608, false);
-    assert_eq!(streamed.handle.missing().lost, 0);
+    assert_eq!(streamed.handle.readings.missing.get().lost, 0);
 }
 
 /// What a [`Flaky`] source does when it is read at or past its frame.
@@ -349,7 +355,7 @@ fn a_failed_source_plays_what_it_gave_and_faults_until_retried() {
     on_time(&out.out[0], 0..4_032, 0);
     assert_eq!(silent(&out.out[0], 4_096..8_192), 4_096);
     assert_eq!(
-        streamed.handle.missing().lost,
+        streamed.handle.readings.missing.get().lost,
         silent(&out.out[0], 0..8_192) as u64
     );
     assert!(matches!(streamed.feeder.fault(), Some(Fault::Source(_))));
@@ -410,7 +416,7 @@ fn a_fork_has_the_value_and_its_own_transport() {
     let mut out = Rendering::over(&mut fork.node);
     run(&mut out, &mut fork, 4_096, true);
     on_time(&out.out[0], 64..4_096, 0_usize.wrapping_sub(BEAT));
-    assert_eq!(fork.handle.missing().lost, 0);
+    assert_eq!(fork.handle.readings.missing.get().lost, 0);
 
     let refused = live
         .handle
@@ -462,7 +468,7 @@ fn pages_of_64_frames_are_each_looked_at() {
     run(&mut out, &mut streamed, 512, true);
     run(&mut out, &mut streamed, 8_000, false);
     assert_eq!(
-        streamed.handle.missing().lost,
+        streamed.handle.readings.missing.get().lost,
         silent(&out.out[0], 0..8_000) as u64
     );
     no_step(&out.out[0]);
@@ -493,7 +499,7 @@ fn a_gap_between_two_loaded_pages_is_found() {
         out.block(64);
     }
     // Besides the missing frames, only the first of each fade in is silent.
-    let missing = streamed.handle.missing().lost;
+    let missing = streamed.handle.readings.missing.get().lost;
     let uncounted = silent(&out.out[0], 0..4_096) as u64 - missing;
     assert!(
         missing > 0 && uncounted <= 8,
@@ -523,5 +529,5 @@ fn the_frames_past_a_region_end_are_loaded_for_its_fade() {
         let faded = tail(ramp(4_090 + k, 0), k) as f32;
         assert!((sample - faded).abs() < 1e-5, "frame {k} of the fade");
     }
-    assert_eq!(streamed.handle.missing().lost, 0);
+    assert_eq!(streamed.handle.readings.missing.get().lost, 0);
 }

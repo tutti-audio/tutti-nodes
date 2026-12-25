@@ -180,7 +180,7 @@ fn a_sleeping_streamed_clip_is_woken_in_time_for_its_pages() {
     }
     // A second of blocks of 512 is 93.
     assert!(skipped > 80, "{skipped} blocks skipped");
-    assert_eq!(session.handle.missing(), Losses::ZERO);
+    assert_eq!(session.handle.readings.missing.get(), Losses::ZERO);
     for n in [0, 100, 20_000] {
         assert_eq!(f64::from(out.out[0][start + n]), ramp(n, 0), "frame {n}");
     }

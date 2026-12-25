@@ -58,12 +58,12 @@ use tutti_rt_metrics::SharedCounter;
 ///
 /// `prepare` refuses a transport that counts frames at another rate than the graph's
 /// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
-/// [`transport_losses`](ClipPlayerControls::transport_losses) and not followed. While it is, the node does what it does at a stop:
+/// [`transport_losses`](ClipPlayerReadings::transport_losses) and not followed. While it is, the node does what it does at a stop:
 /// it ends what it sounds, and it finds its place in the clip again when a transport at the graph's rate plays.
 ///
 /// Each change queued on the transport ([`Transport::next_change`]) is followed on its frame. One published after the
 /// node rendered that frame is followed from the next one, a beat between them not given, and is counted in
-/// [`transport_losses`](ClipPlayerControls::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
+/// [`transport_losses`](ClipPlayerReadings::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
 /// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
 #[derive(Debug)]
 pub struct ClipPlayer {
@@ -72,8 +72,19 @@ pub struct ClipPlayer {
     tuning: Capacity,
     notes: usize,
     events: u32,
-    readings: NoteReadings,
-    transport_losses: SharedCounter<Losses>,
+    readings: ClipPlayerReadings,
+}
+
+/// What an app reads of a [`ClipPlayer`]. A clone reads the same counts, each from when the node was made.
+#[derive(Clone, Debug)]
+pub struct ClipPlayerReadings {
+    /// What the node refused and sent late. A Note Off of a note that a seek or a loop wrap
+    /// ended is among the unmatched ones.
+    pub notes: NoteReadings,
+    /// The transport changes published after the node rendered their frame (`lost`), and the
+    /// publications at another rate than the graph's, which the node did not follow
+    /// (`refused`): [`SyncedTransport`].
+    pub transport_losses: SharedCounter<Losses>,
 }
 
 /// The handle of a [`ClipPlayer`].
@@ -81,13 +92,8 @@ pub struct ClipPlayer {
 pub struct ClipPlayerControls {
     /// The clip played. A publish allocates and frees: not for the audio thread.
     pub clip: Publisher<ClipTimeline>,
-    /// What the node refused and sent late. A Note Off of a note that a seek or a loop wrap
-    /// ended is among the unmatched ones.
-    pub readings: NoteReadings,
-    /// The transport changes published after the node rendered their frame (`lost`), and the
-    /// publications at another rate than the graph's, which the node did not follow
-    /// (`refused`): [`SyncedTransport`].
-    pub transport_losses: SharedCounter<Losses>,
+    /// What the app reads of the node.
+    pub readings: ClipPlayerReadings,
 }
 
 impl ClipPlayer {
@@ -100,13 +106,14 @@ impl ClipPlayer {
             tuning: Capacity::DEFAULT,
             notes: NOTES,
             events: CLIP_EVENTS,
-            readings: NoteReadings::new(),
-            transport_losses: SharedCounter::new(),
+            readings: ClipPlayerReadings {
+                notes: NoteReadings::new(),
+                transport_losses: SharedCounter::new(),
+            },
         };
         let controls = ClipPlayerControls {
             clip: node.clip.clone(),
             readings: node.readings.clone(),
-            transport_losses: node.transport_losses.clone(),
         };
         (node, controls)
     }
@@ -152,11 +159,15 @@ impl<F: Float> Node<F> for ClipPlayer {
         let processor = ClipPlayerProcessor {
             output,
             effect,
-            transport: SyncedTransport::new(&self.transport, self.transport_losses.clone(), cx)
-                .map_err(PrepareError::failed)?,
+            transport: SyncedTransport::new(
+                &self.transport,
+                self.readings.transport_losses.clone(),
+                cx,
+            )
+            .map_err(PrepareError::failed)?,
             stopped: Box::new(stopped_transport(cx)),
             clip: Published::new(&self.clip, cx),
-            readings: self.readings.clone(),
+            readings: self.readings.notes.clone(),
             seen: Counts::default(),
         };
         Ok((ports, Box::new(processor)))

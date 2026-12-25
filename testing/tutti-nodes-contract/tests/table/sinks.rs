@@ -115,7 +115,8 @@ fn reading<Q: ReadingValue>(slot: usize, reading: Reading<Q>) -> SinkReading {
 }
 
 pub(crate) fn level_meter<F: Width>() -> Sink<F> {
-    let (node, _, readings) = LevelMeter::<F>::new(STEREO, Level::Rms);
+    let (node, controls) = LevelMeter::<F>::new(STEREO, Level::Rms);
+    let readings = controls.readings;
     Sink::new(Instance::new(node), move |out| {
         for c in 0..readings.channels() {
             out.push(reading(c, readings.channel(c).expect("a channel")));
@@ -124,7 +125,8 @@ pub(crate) fn level_meter<F: Width>() -> Sink<F> {
 }
 
 pub(crate) fn loudness_meter<F: Width>() -> Sink<F> {
-    let (node, _, readings) = LoudnessMeter::<F>::new(STEREO).expect("a layout");
+    let (node, controls) = LoudnessMeter::<F>::new(STEREO).expect("a layout");
+    let readings = controls.readings;
     Sink::new(Instance::new(node), move |out| {
         let four = [
             &readings.momentary,
@@ -142,7 +144,8 @@ pub(crate) fn loudness_meter<F: Width>() -> Sink<F> {
 }
 
 pub(crate) fn stereo_meter<F: Width>() -> Sink<F> {
-    let (node, _, readings) = StereoMeter::<F>::new();
+    let (node, controls) = StereoMeter::<F>::new();
+    let readings = controls.readings;
     Sink::new(Instance::new(node), move |out| {
         out.push(reading(0, readings.correlation.get()));
         out.push(reading(1, readings.balance.get()));
@@ -152,7 +155,8 @@ pub(crate) fn stereo_meter<F: Width>() -> Sink<F> {
 }
 
 pub(crate) fn true_peak_meter<F: Width>() -> Sink<F> {
-    let (node, _, readings) = TruePeakMeter::<F>::new(STEREO);
+    let (node, controls) = TruePeakMeter::<F>::new(STEREO);
+    let readings = controls.readings;
     Sink::new(Instance::new(node), move |out| {
         out.push(reading(0, readings.peak.get()));
         for c in 0..readings.channels() {

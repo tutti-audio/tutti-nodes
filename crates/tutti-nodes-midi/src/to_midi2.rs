@@ -53,29 +53,38 @@ const CHANNELS: u32 = 256;
 /// use tutti_nodes_midi::ToMidi2;
 /// use tutti_units::Seconds;
 ///
-/// let (_node, losses) = ToMidi2::new(Seconds::new(0.1));
-/// assert_eq!(losses.get().total(), 0);
+/// let (_node, readings) = ToMidi2::new(Seconds::new(0.1));
+/// assert_eq!(readings.losses.get().total(), 0);
 /// ```
 #[derive(Debug)]
 pub struct ToMidi2 {
     timeout: Seconds,
     capacity: usize,
-    losses: SharedCounter<Losses>,
+    readings: ToMidi2Readings,
+}
+
+/// What an app reads of a [`ToMidi2`]. A clone reads the same count.
+#[derive(Clone, Debug)]
+pub struct ToMidi2Readings {
+    /// What was lost since the node was made: a Data Entry a Reset All Controllers discarded, and
+    /// the packets the output refused, with the Note Ons past the node's capacity.
+    pub losses: SharedCounter<Losses>,
 }
 
 impl ToMidi2 {
-    /// A node that sends a Data Entry MSB with no LSB after `timeout`, and its count of what was
-    /// lost: a Data Entry a Reset All Controllers discarded, and the packets the output refused,
-    /// with the Note Ons past the node's capacity.
+    /// Makes a node that sends a Data Entry MSB with no LSB after `timeout`, and what an app reads
+    /// of it.
     #[must_use]
-    pub fn new(timeout: Seconds) -> (Self, SharedCounter<Losses>) {
-        let losses = SharedCounter::new();
+    pub fn new(timeout: Seconds) -> (Self, ToMidi2Readings) {
+        let readings = ToMidi2Readings {
+            losses: SharedCounter::new(),
+        };
         let node = Self {
             timeout,
             capacity: NOTES,
-            losses: losses.clone(),
+            readings: readings.clone(),
         };
-        (node, losses)
+        (node, readings)
     }
 
     /// The node keeping `notes` notes it sent ([`NOTES`] without this).
@@ -109,7 +118,7 @@ impl<F: Float> Node<F> for ToMidi2 {
                 timeout: timeout.max(1),
             },
             sent,
-            losses: self.losses.clone(),
+            losses: self.readings.losses.clone(),
             seen: Losses::ZERO,
         };
         Ok((ports, Box::new(processor)))

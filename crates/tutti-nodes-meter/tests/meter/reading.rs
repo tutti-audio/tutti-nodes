@@ -14,7 +14,8 @@ const BLOCK: usize = 480;
 /// is not the nearest hundredth of a decibel (-18.17).
 #[test]
 fn a_level_is_read_to_the_last_digit_not_to_a_hundredth_of_a_decibel() {
-    let (mut node, controls, readings) = LevelMeter::<f64>::new(ChannelMap::MONO, Level::Peak);
+    let (mut node, controls) = LevelMeter::<f64>::new(ChannelMap::MONO, Level::Peak);
+    let readings = controls.readings.clone();
     controls.time.store(Seconds::ZERO);
     let mut played = Played::new(&mut node);
     played.play(frames(0.1), BLOCK, &|_, _| 0.1234567, &[], |_| {});
@@ -28,7 +29,8 @@ fn a_level_is_read_to_the_last_digit_not_to_a_hundredth_of_a_decibel() {
 /// the nearest 32000th (-10667/32000).
 #[test]
 fn a_balance_is_read_to_the_last_digit_not_to_a_32000th() {
-    let (mut node, controls, readings) = StereoMeter::<f64>::new();
+    let (mut node, controls) = StereoMeter::<f64>::new();
+    let readings = controls.readings.clone();
     controls.time.store(Seconds::ZERO);
     let mut played = Played::new(&mut node);
     played.play(frames(0.1), BLOCK, &|c, _| [1.0, 0.5][c], &[], |_| {});
@@ -40,7 +42,8 @@ fn a_balance_is_read_to_the_last_digit_not_to_a_32000th() {
 /// The frame is not cut to 48 bits: a block that ends past 2^50 frames is stamped with all of it.
 #[test]
 fn a_frame_past_48_bits_is_stamped_whole() {
-    let (mut node, _, readings) = LevelMeter::<f64>::new(ChannelMap::MONO, Level::Peak);
+    let (mut node, controls) = LevelMeter::<f64>::new(ChannelMap::MONO, Level::Peak);
+    let readings = controls.readings;
     let mut played = Played::new(&mut node).aligned(1 << 50, 0);
     played.block(100, &|_, _| 0.5, &[]);
     assert_eq!(readings.channel(0).unwrap().frame().get(), (1 << 50) + 100);
@@ -51,7 +54,8 @@ fn a_frame_past_48_bits_is_stamped_whole() {
 /// node prepared again writes the readings the app already holds.
 #[test]
 fn a_meter_prepared_again_writes_the_readings_it_wrote_before() {
-    let (mut node, _, readings) = LevelMeter::<f64>::new(ChannelMap::MONO, Level::Peak);
+    let (mut node, controls) = LevelMeter::<f64>::new(ChannelMap::MONO, Level::Peak);
+    let readings = controls.readings;
     let (_, first) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     let refused = prepare_alone(&mut node, &RenderConfig::default())
         .err()

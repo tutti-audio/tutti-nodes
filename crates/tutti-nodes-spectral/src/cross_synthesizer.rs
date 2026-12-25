@@ -12,15 +12,23 @@ use tutti_param::Param;
 use tutti_rt_metrics::{Counter, CounterWriter, counter};
 use tutti_units::{Losses, SampleRate};
 
-/// The cells an app writes to move a [`CrossSynthesizer`], and what the node refused of them;
-/// clones share both.
+/// What an app reads of a [`CrossSynthesizer`]. A clone reads the same count.
+#[derive(Clone, Debug)]
+pub struct CrossSynthesizerReadings {
+    /// The cutoffs refused ([`Losses::refused`]), since the node was built.
+    pub losses: Counter<Losses>,
+}
+
+/// The cells an app writes to move a [`CrossSynthesizer`], and what it reads of it; clones share
+/// both.
 #[derive(Clone, Debug)]
 pub struct CrossSynthesizerControls {
     /// The envelope's cepstral cutoff. It has to be under half the window: a cutoff that is not is
-    /// refused, the node keeps the one it has, and [`refused`](Self::refused) counts it.
+    /// refused, the node keeps the one it has, and [`losses`](CrossSynthesizerReadings::losses)
+    /// counts it.
     pub lifter: Param<Lifter>,
-    /// The cutoffs refused ([`Losses::refused`]), since the node was built.
-    pub refused: Counter<Losses>,
+    /// What the app reads of the node.
+    pub readings: CrossSynthesizerReadings,
 }
 
 /// Why a [`CrossSynthesizer`] was not built.
@@ -110,10 +118,10 @@ impl<F: Float + FftFloat> CrossSynthesizer<F> {
         lifter: Lifter,
     ) -> Result<(Self, CrossSynthesizerControls), CrossSynthesizerError> {
         dsp::CrossSynthesizer::<F>::new(cola(SampleRate::HZ_48000, window, hop)?, lifter)?;
-        let (_, refused) = counter::<Losses>();
+        let (_, losses) = counter::<Losses>();
         let controls = CrossSynthesizerControls {
             lifter: Param::new(lifter),
-            refused,
+            readings: CrossSynthesizerReadings { losses },
         };
         let node = Self {
             map,
@@ -138,7 +146,7 @@ struct CrossEngine<F: Float + FftFloat> {
     lifter: Setting<Lifter>,
     /// The cutoff last given to the synthesizers, taken or refused.
     designed: Lifter,
-    refused: CounterWriter<Losses>,
+    losses: CounterWriter<Losses>,
 }
 
 impl<F: Float + FftFloat> Engine<F> for CrossEngine<F> {
@@ -159,7 +167,7 @@ impl<F: Float + FftFloat> Engine<F> for CrossEngine<F> {
             refused |= channel.set_lifter(lifter).is_err();
         }
         if refused {
-            self.refused.add(Losses::refused(1));
+            self.losses.add(Losses::refused(1));
         }
     }
 
@@ -195,7 +203,7 @@ impl<F: Float + FftFloat> Node<F> for CrossSynthesizer<F> {
         let config = cx.config();
         let geometry =
             cola(config.sample_rate(), self.window, self.hop).map_err(PrepareError::failed)?;
-        let Some(refused) = self.cells.refused.reopen() else {
+        let Some(losses) = self.cells.readings.losses.reopen() else {
             return Err(PrepareError::failed(AlreadyPrepared));
         };
         let mut ports = Ports::new();
@@ -221,7 +229,7 @@ impl<F: Float + FftFloat> Node<F> for CrossSynthesizer<F> {
             out: vec![F::ZERO; 2 * block],
             lifter,
             designed: self.lifter,
-            refused,
+            losses,
         };
         let processor = Streamed::new(
             engine,

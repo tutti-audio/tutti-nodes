@@ -108,7 +108,7 @@ fn fof_counts_the_grains_it_has_no_room_for() {
     // 900, those at 0, 300, 600 and 900 find room.
     let (node, controls) = fof::<f64>(1);
     let _ = play(Instance::new(node), 6, &quiet(1_000));
-    assert_eq!(controls.dropped.get().refused, 6);
+    assert_eq!(controls.readings.losses.get().refused, 6);
 }
 
 #[test]
@@ -140,5 +140,5 @@ fn a_granular_player_counts_the_grains_it_has_no_room_for() {
     // One grain of 200 frames at a time, one asked for every 100.
     let (node, controls) = grains::<f64>(200, 1);
     let _ = play(Instance::new(node), 6, &quiet(1_000));
-    assert_eq!(controls.dropped.get().refused, 5);
+    assert_eq!(controls.readings.losses.get().refused, 5);
 }

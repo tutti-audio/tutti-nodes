@@ -1,4 +1,4 @@
-//! [`Published`], [`SyncedTransport`], [`transport_grid_position`] and [`transport_grid_cycles`].
+//! [`Published`], [`SyncedTransport`], [`TransportReadings`], [`transport_grid_position`] and [`transport_grid_cycles`].
 
 use arc_lend::{Publisher, Reader};
 use core::ops::Range;
@@ -6,6 +6,16 @@ use tutti_graph_node::PrepareContext;
 use tutti_rt_metrics::SharedCounter;
 use tutti_timeline::{GridPosition, Playback, Transport};
 use tutti_units::{BeatDuration, Frame, Hz, Losses, SampleRate, Samples};
+
+/// What an app reads of a node that follows a transport and counts nothing else. A clone reads the
+/// same counts.
+#[derive(Clone, Debug, Default)]
+pub struct TransportReadings {
+    /// The transport changes published after the node rendered their frame (`lost`), and the
+    /// publications at another rate than the graph's, which the node did not follow
+    /// (`refused`), since the node was built: [`SyncedTransport`].
+    pub transport_losses: SharedCounter<Losses>,
+}
 
 /// The reader of a value published through an [`arc_lend::Publisher`], and the publication it read
 /// last: how a processor reads a setting that is no number, or the transport of a synced node, and

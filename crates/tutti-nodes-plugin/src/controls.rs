@@ -14,7 +14,8 @@ pub struct PluginControls<P> {
     /// Published for each notice, with the plugin's tail.
     notices: Publisher<Tail>,
     tail: Tail,
-    readings: PluginReadings,
+    /// The counts of what was lost.
+    pub readings: PluginReadings,
 }
 
 /// Counts of what was lost since the node was made. A clone reads the same counts.
@@ -74,12 +75,6 @@ impl<P> PluginControls<P> {
             self.tail = *tail;
         }
         self.notices.publish(self.tail);
-    }
-
-    /// Returns the counts of what was lost.
-    #[must_use]
-    pub fn readings(&self) -> &PluginReadings {
-        &self.readings
     }
 
     /// Returns the plugin's processor once the node is gone, to deactivate the plugin with.

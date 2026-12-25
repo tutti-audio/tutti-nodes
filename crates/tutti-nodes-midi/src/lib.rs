@@ -38,20 +38,20 @@ pub const KEY_CAPACITY: usize = 32;
 /// number.
 pub const CLIP_EVENTS: u32 = 1024;
 
-pub use arpeggiator::{Arpeggiator, ArpeggiatorControls};
+pub use arpeggiator::{Arpeggiator, ArpeggiatorControls, ArpeggiatorReadings};
 pub use channel_map::{ChannelMap, ChannelMapControls};
-pub use clip_player::{ClipPlayer, ClipPlayerControls};
+pub use clip_player::{ClipPlayer, ClipPlayerControls, ClipPlayerReadings};
 pub use clock::{IntervalControl, StepControl};
 pub use clock_out::{ClockOut, ClockOutReadings};
 pub use filter::{MidiFilter, MidiFilterControls};
-pub use midi_delay::{ECHO_EVENTS, MidiDelay, MidiDelayControls};
+pub use midi_delay::{ECHO_EVENTS, MidiDelay, MidiDelayControls, MidiDelayReadings};
 pub use mtc_out::{MtcOut, MtcOutReadings};
-pub use note_repeat::{NoteRepeat, NoteRepeatControls};
+pub use note_repeat::{NoteRepeat, NoteRepeatControls, NoteRepeatReadings};
 pub use readings::NoteReadings;
 pub use to_midi1::{ToMidi1, ToMidi1Readings};
-pub use to_midi2::ToMidi2;
+pub use to_midi2::{ToMidi2, ToMidi2Readings};
 pub use transpose::{Transpose, TransposeControls};
-pub use velocity::{VelocityCurve, VelocityCurveControls};
+pub use velocity::{VelocityCurve, VelocityCurveControls, VelocityCurveReadings};
 
 /// The cell a setting that is no number is published through.
 pub use arc_lend::Publisher;

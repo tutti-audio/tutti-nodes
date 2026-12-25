@@ -174,7 +174,9 @@ fn main() {
             let audio = ClipAudio::Float(Arc::clone(&take));
             let value = StretchedClipValue::new(audio, layout, start).with_map(map.clone());
             handle.set(value).expect("a value");
-            handles.push(Box::new(move || (0, handle.late_primings().lost)));
+            handles.push(Box::new(move || {
+                (0, handle.readings.late_primings.get().lost)
+            }));
             graph.add(key, node).map_err(|error| error.to_string())
         } else if plain {
             let (node, mut handle, feeder) =
@@ -183,7 +185,7 @@ fn main() {
             let value = ClipValue::streamed(layout, start).with_map(map.clone());
             handle.set(value).expect("a value");
             feeders.push(feeder);
-            handles.push(Box::new(move || (handle.missing().lost, 0)));
+            handles.push(Box::new(move || (handle.readings.missing.get().lost, 0)));
             graph.add(key, node).map_err(|error| error.to_string())
         } else {
             let offset = if offsets == "equal" { 0 } else { index };
@@ -200,7 +202,10 @@ fn main() {
             handle.set(value).expect("a value");
             feeders.push(feeder);
             handles.push(Box::new(move || {
-                (handle.missing().lost, handle.late_primings().lost)
+                (
+                    handle.readings.missing.get().lost,
+                    handle.readings.late_primings.get().lost,
+                )
             }));
             graph.add(key, node).map_err(|error| error.to_string())
         }

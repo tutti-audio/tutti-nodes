@@ -35,13 +35,13 @@ use crate::stepped::{self, Stepped};
 ///
 /// `prepare` refuses a transport that counts frames at another rate than the graph's
 /// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
-/// [`transport_losses`](NoteRepeatControls::transport_losses) and not followed. While it is, a synced node does what it does at a
+/// [`transport_losses`](NoteRepeatReadings::transport_losses) and not followed. While it is, a synced node does what it does at a
 /// stop: the repeat that sounds ends, the keys stay down and no step is given, so no note is left sounding or put off
 /// the beat.
 ///
 /// Each change queued on the transport ([`Transport::next_change`]) is followed on its frame. One published after the
 /// node rendered that frame is followed from the next one, a beat between them not given, and is counted in
-/// [`transport_losses`](NoteRepeatControls::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
+/// [`transport_losses`](NoteRepeatReadings::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
 /// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
 #[derive(Debug)]
 pub struct NoteRepeat {
@@ -49,8 +49,19 @@ pub struct NoteRepeat {
     gate: Param<Normalized>,
     group: Group,
     keys: usize,
-    readings: NoteReadings,
-    transport_losses: SharedCounter<Losses>,
+    readings: NoteRepeatReadings,
+}
+
+/// What an app reads of a [`NoteRepeat`]. A clone reads the same counts, each from when the node was made.
+#[derive(Clone, Debug)]
+pub struct NoteRepeatReadings {
+    /// What the node refused and sent late.
+    pub notes: NoteReadings,
+    /// The transport changes published after the node rendered their frame (`lost`), and the
+    /// publications at another rate than the graph's, which a synced node did not follow
+    /// (`refused`): [`SyncedTransport`](tutti_nodes_control::SyncedTransport). A free
+    /// node reads no transport.
+    pub transport_losses: SharedCounter<Losses>,
 }
 
 /// The handle of a [`NoteRepeat`].
@@ -60,13 +71,8 @@ pub struct NoteRepeatControls {
     pub step: StepControl,
     /// The length of a note as a fraction of its step.
     pub gate: Param<Normalized>,
-    /// What the node refused and sent late.
-    pub readings: NoteReadings,
-    /// The transport changes published after the node rendered their frame (`lost`), and the
-    /// publications at another rate than the graph's, which a synced node did not follow
-    /// (`refused`): [`SyncedTransport`](tutti_nodes_control::SyncedTransport). A free
-    /// node reads no transport.
-    pub transport_losses: SharedCounter<Losses>,
+    /// What the app reads of the node.
+    pub readings: NoteRepeatReadings,
 }
 
 impl NoteRepeat {
@@ -96,14 +102,15 @@ impl NoteRepeat {
             gate: Param::new(RepeatSettings::default().gate),
             group: Group::MIN,
             keys: KEY_CAPACITY,
-            readings: NoteReadings::new(),
-            transport_losses: SharedCounter::new(),
+            readings: NoteRepeatReadings {
+                notes: NoteReadings::new(),
+                transport_losses: SharedCounter::new(),
+            },
         };
         let controls = NoteRepeatControls {
             step,
             gate: node.gate.clone(),
             readings: node.readings.clone(),
-            transport_losses: node.transport_losses.clone(),
         };
         (node, controls)
     }
@@ -140,8 +147,9 @@ impl<F: Float> Node<F> for NoteRepeat {
             self.keys,
             self.keys.max(1),
             effect,
-            Clock::new(&self.source, &self.transport_losses, cx).map_err(PrepareError::failed)?,
-            self.readings.clone(),
+            Clock::new(&self.source, &self.readings.transport_losses, cx)
+                .map_err(PrepareError::failed)?,
+            self.readings.notes.clone(),
         ))
     }
 }

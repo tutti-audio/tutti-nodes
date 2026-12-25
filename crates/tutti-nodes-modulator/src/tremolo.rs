@@ -11,12 +11,11 @@ use tutti_dsp_oscillator::LfoWave;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
-use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
+use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, TransportReadings, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
-use tutti_rt_metrics::SharedCounter;
 use tutti_timeline::Transport;
-use tutti_units::{BeatDuration, Bipolar, Frame, Hz, Losses, Samples, Tail};
+use tutti_units::{BeatDuration, Bipolar, Frame, Hz, Samples, Tail};
 
 /// The cells an app writes to move a [`Tremolo`]; clones share the cells.
 ///
@@ -42,10 +41,8 @@ pub struct SyncedTremoloControls {
     pub division: Param<BeatDuration>,
     /// As [`TremoloControls::depth`].
     pub depth: Param<Bipolar>,
-    /// The transport changes published after the node rendered their frame (`lost`), and the
-    /// publications at another rate than the graph's, which the node did not follow
-    /// (`refused`): [`SyncedTransport`](tutti_nodes_control::SyncedTransport).
-    pub transport_losses: SharedCounter<Losses>,
+    /// What the app reads of the node.
+    pub readings: TransportReadings,
 }
 
 /// A tremolo over tutti-dsp-modulator: every channel scaled by one gain that an LFO swings, of a
@@ -92,13 +89,13 @@ pub struct SyncedTremoloControls {
 ///
 /// `prepare` refuses a transport that counts frames at another rate than the graph's
 /// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
-/// [`transport_losses`](SyncedTremoloControls::transport_losses) and not followed. While it is, the wave runs on at the speed it
+/// [`transport_losses`](TransportReadings::transport_losses) and not followed. While it is, the wave runs on at the speed it
 /// had, as it would if the tempo stayed, and it is put back on the song when a transport at the graph's rate is
 /// published: the tone goes on with no step or stop.
 ///
 /// Each change queued on the transport ([`Transport::next_change`]) is followed on its frame. One published after the
 /// node rendered that frame is followed from the next one, a beat between them not given, and is counted in
-/// [`transport_losses`](SyncedTremoloControls::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
+/// [`transport_losses`](TransportReadings::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
 /// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
 ///
 /// # Example
@@ -194,7 +191,7 @@ impl<F: Float> Tremolo<F> {
     ) -> (Self, SyncedTremoloControls) {
         let controls = SyncedTremoloControls {
             division: Param::new(division),
-            transport_losses: SharedCounter::new(),
+            readings: TransportReadings::default(),
             depth: Param::new(depth),
         };
         let node = Self {
@@ -203,7 +200,7 @@ impl<F: Float> Tremolo<F> {
             rate: Rate::Beats(
                 transport.clone(),
                 controls.division.clone(),
-                controls.transport_losses.clone(),
+                controls.readings.transport_losses.clone(),
             ),
             depth: controls.depth.clone(),
             float: PhantomData,

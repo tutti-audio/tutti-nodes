@@ -874,3 +874,11 @@ for the next block replaced the one in force too early for one node and too late
   plays, or of the last one queued where none does.
 - **A stretched clip follows a queued tempo that moves its path by no more than its frames can,** a window forward and a hop
   back, and primes its other vocoder for a longer move.
+
+## 2026-12-26: one value for what an app holds (owner)
+
+- **A node returns itself and one other value.** What the app reads (counts, meters) is in that value's public field
+  `readings`; what the app writes stays directly on it. A node with nothing to write returns its readings alone.
+- **A bare count of everything a node lost is `losses`,** a count of one kind of thing is `<things>_lost`, and a name that says
+  which loss it is stays (`transport_losses`, `unplaced`, `unsent_replies`, `out_of_range`, `unmapped`).
+- **A node whose one count is `transport_losses` shares `TransportReadings`** (`tutti-nodes-control`).

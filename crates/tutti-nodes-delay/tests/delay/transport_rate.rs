@@ -41,7 +41,7 @@ fn swept(transport: &Publisher<Transport>) -> Made {
         transport,
         BeatDuration::new(0.5),
     );
-    (Box::new(node), controls.transport_losses)
+    (Box::new(node), controls.readings.transport_losses)
 }
 
 fn vibrato(transport: &Publisher<Transport>) -> Made {
@@ -52,7 +52,7 @@ fn vibrato(transport: &Publisher<Transport>) -> Made {
         transport,
         BeatDuration::new(0.5),
     );
-    (Box::new(node), controls.transport_losses)
+    (Box::new(node), controls.readings.transport_losses)
 }
 
 fn phaser(transport: &Publisher<Transport>) -> Made {
@@ -63,7 +63,7 @@ fn phaser(transport: &Publisher<Transport>) -> Made {
         transport,
         BeatDuration::new(0.5),
     );
-    (Box::new(node), controls.transport_losses)
+    (Box::new(node), controls.readings.transport_losses)
 }
 
 fn feedback(transport: &Publisher<Transport>) -> Made {
@@ -75,7 +75,7 @@ fn feedback(transport: &Publisher<Transport>) -> Made {
         Feedback::new(0.5).unwrap(),
     )
     .unwrap();
-    (Box::new(node), controls.transport_losses)
+    (Box::new(node), controls.readings.transport_losses)
 }
 
 /// Makes a node that reads `transport`.

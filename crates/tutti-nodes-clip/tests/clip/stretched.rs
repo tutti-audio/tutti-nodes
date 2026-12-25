@@ -189,7 +189,7 @@ fn a_clip_given_its_lead_primes_in_time_and_one_without_is_bridged() {
             .set(value(rough, 1.0).with_map(speed(rate)))
             .unwrap();
         rig.to(start + 4_000);
-        let late = rig.handle.late_primings().lost;
+        let late = rig.handle.readings.late_primings.get().lost;
         (late, rig.mono_out()[start..].to_vec())
     };
     for rate in [0.25, 1.0, 2.0, 4.0] {
@@ -225,7 +225,7 @@ fn after_a_locate_the_first_frame_is_already_right() {
             let roll = rig.frame();
             rig.roll_at(beat);
             rig.to(roll + 8_000);
-            assert_eq!(rig.handle.late_primings().lost, 0);
+            assert_eq!(rig.handle.readings.late_primings.get().lost, 0);
             rig.mono_out()[roll..].to_vec()
         };
         let out = render(lead);
@@ -256,7 +256,7 @@ fn a_locate_before_the_clip_primes_for_its_start() {
     let roll = rig.frame();
     rig.roll_at(0.5);
     rig.to(roll + 6_000);
-    assert_eq!(rig.handle.late_primings().lost, 0);
+    assert_eq!(rig.handle.readings.late_primings.get().lost, 0);
     let out = &rig.mono_out()[roll..];
     near(out, 0..500, 1e-12, |_| 0.0);
     near(out, 500..6_000, 2e-3, |n| rough(n - 500));
@@ -267,10 +267,10 @@ fn a_locate_before_the_clip_primes_for_its_start() {
 fn other_audio_is_bridged_and_joined() {
     let mut rig = rig(playing(0, 0.0), value(tone, 0.0));
     rig.to(10_000);
-    let late = rig.handle.late_primings().lost;
+    let late = rig.handle.readings.late_primings.get().lost;
     rig.handle.set(value(|n| tone(n + 16), 0.0)).unwrap();
     rig.to(14_000);
-    assert_eq!(rig.handle.late_primings().lost, late + 1);
+    assert_eq!(rig.handle.readings.late_primings.get().lost, late + 1);
     assert!(largest_step(rig.mono_out()) < STEP);
     near(rig.mono_out(), 10_064..14_000, 2e-3, |n| tone(n + 16));
 }
@@ -309,9 +309,9 @@ fn no_splice_steps() {
     let mut looping = rig(looped(playing(0, 0.0), 0.0, wraps_at), value_of());
     looping.to(64);
     // The clip was due at once, with no lead.
-    let late = looping.handle.late_primings();
+    let late = looping.handle.readings.late_primings.get();
     looping.to(25_000);
-    assert_eq!(looping.handle.late_primings(), late);
+    assert_eq!(looping.handle.readings.late_primings.get(), late);
     assert!(largest_step(looping.mono_out()) < STEP);
 
     // One value, so that the new gain is all that changes.
@@ -345,10 +345,10 @@ fn a_new_tempo_from_the_playhead_primes_nothing() {
         let value = value(tone, 0.0).with_map(beat_map(0.5));
         let mut rig = rig(playing(0, 0.0), value);
         rig.to(10_000);
-        let late = rig.handle.late_primings();
+        let late = rig.handle.readings.late_primings.get();
         rig.command(tempo_from(beat, 150.0));
         rig.to(20_000);
-        assert_eq!(rig.handle.late_primings(), late, "from {from}");
+        assert_eq!(rig.handle.readings.late_primings.get(), late, "from {from}");
         assert!(largest_step(rig.mono_out()) < STEP, "from {from}");
     }
 }
@@ -437,21 +437,25 @@ fn drag(rig: &mut Stretched, rate: f64, bpm: &mut f64, moved: f64) -> f64 {
 #[track_caller]
 fn heard_through_a_drag(rate: f64, moved: f64, near: f64) -> u64 {
     let mut rig = swept(rate);
-    let late = rig.handle.late_primings().lost;
+    let late = rig.handle.readings.late_primings.get().lost;
     let (mut bpm, mut read) = (120.0, Vec::new());
     for block in 0..400 {
         let moved = if block < 200 { moved } else { -moved };
         read.push(drag(&mut rig, rate, &mut bpm, moved));
         rig.block(64);
     }
-    let bridges = rig.handle.late_primings().lost - late;
+    let bridges = rig.handle.readings.late_primings.get().lost - late;
     // The path at the drag's end, which it goes on from at its speed.
     let end = read[399] + 64.0 * rate * 120.0 / bpm;
     let ended = rig.frame();
     rig.to(ended + 2 * BRIDGE + 1024);
-    let at_rest = rig.handle.late_primings();
+    let at_rest = rig.handle.readings.late_primings.get();
     rig.to(ended + 2 * BRIDGE + 4096);
-    assert_eq!(rig.handle.late_primings(), at_rest, "{rate} {moved}");
+    assert_eq!(
+        rig.handle.readings.late_primings.get(),
+        at_rest,
+        "{rate} {moved}"
+    );
     let out = rig.mono_out();
     assert!(
         largest_step(out) < 0.35,
@@ -572,17 +576,21 @@ fn a_tempo_drag_that_moves_nothing_read_bridges_nothing() {
     let bpm = |block: usize| 140.0 - (block as f64 - 200.0).abs() / 10.0;
     for slope in [0.25, 1.0] {
         let mut rig = dragged(beat_map(slope));
-        let late = rig.handle.late_primings();
+        let late = rig.handle.readings.late_primings.get();
         for block in 0..400 {
             rig.command(tempo(bpm(block)));
             rig.block(64);
         }
-        assert_eq!(rig.handle.late_primings(), late, "beats at {slope}");
+        assert_eq!(
+            rig.handle.readings.late_primings.get(),
+            late,
+            "beats at {slope}"
+        );
         keeps_the_tone(rig.mono_out(), 20_000);
     }
     for at_the_playhead in [false, true] {
         let mut rig = dragged(speed(0.5));
-        let late = rig.handle.late_primings();
+        let late = rig.handle.readings.late_primings.get();
         let mut points = vec![(0.0, 120.0)];
         for block in 0..400 {
             if at_the_playhead {
@@ -595,7 +603,11 @@ fn a_tempo_drag_that_moves_nothing_read_bridges_nothing() {
             }
             rig.block(64);
         }
-        assert_eq!(rig.handle.late_primings(), late, "{at_the_playhead}");
+        assert_eq!(
+            rig.handle.readings.late_primings.get(),
+            late,
+            "{at_the_playhead}"
+        );
         keeps_the_tone(rig.mono_out(), 20_000);
     }
 }
@@ -628,13 +640,13 @@ fn struck_in_a_drag(attacks: Vec<usize>) -> (Stretched, ClipAudio<f32>) {
     let value = StretchedClipValue::new(audio.clone(), layout, Beat::new(0.0)).with_map(speed(2.0));
     let mut rig = rig(playing(0, 32.0), value);
     rig.to(20_000);
-    let late = rig.handle.late_primings().lost;
+    let late = rig.handle.readings.late_primings.get().lost;
     for block in 0..9 {
         rig.command(tempo(to_and_fro(block)));
         rig.block(64);
     }
     assert!(
-        rig.handle.late_primings().lost > late,
+        rig.handle.readings.late_primings.get().lost > late,
         "bridged by the drag"
     );
     (rig, audio)
@@ -830,12 +842,12 @@ fn a_new_gain_primes_nothing() {
     let value = StretchedClipValue::new(audio, layout, Beat::new(0.0));
     let mut rig = rig(playing(0, 0.0), value.clone());
     rig.to(8_000);
-    let late = rig.handle.late_primings();
+    let late = rig.handle.readings.late_primings.get();
     rig.handle
         .set(value.with_gain(tutti_units::Gain::new(0.5)))
         .unwrap();
     rig.to(16_000);
-    assert_eq!(rig.handle.late_primings(), late);
+    assert_eq!(rig.handle.readings.late_primings.get(), late);
 }
 
 /// Before its start and past its end a clip's frames are made of the source its path would have
@@ -881,13 +893,13 @@ fn off_its_window_the_path_keeps_its_speed() {
 fn a_locate_while_rolling_is_joined() {
     let mut rig = rig(playing(0, 0.0), value(tone, 0.0));
     rig.to(10_016);
-    let late = rig.handle.late_primings().lost;
+    let late = rig.handle.readings.late_primings.get().lost;
     // A quarter of a period on in the source from where it was.
     rig.roll_at(10_032.0 / BEAT as f64);
     rig.to(14_000);
     assert!(largest_step(rig.mono_out()) < STEP);
     near(rig.mono_out(), 11_200..14_000, 2e-3, |n| tone(n + 16));
-    assert_eq!(rig.handle.late_primings().lost, late + 1);
+    assert_eq!(rig.handle.readings.late_primings.get().lost, late + 1);
 }
 
 /// A change of the graph's latency moves the output frames on or back under a playing clip: it is
@@ -898,14 +910,18 @@ fn a_skip_of_the_output_frames_is_joined() {
     for skipped in [16, 4_112, -16, -4_080] {
         let mut rig = rig(playing(0, 0.0), value(tone, 0.0));
         rig.to(10_016);
-        let late = rig.handle.late_primings().lost;
+        let late = rig.handle.readings.late_primings.get().lost;
         rig.skip(skipped);
         rig.to(14_000);
         assert!(largest_step(rig.mono_out()) < STEP, "{skipped}");
         near(rig.mono_out(), 11_200..14_000, 2e-3, |n| {
             tone((n as i64 + skipped) as usize)
         });
-        assert_eq!(rig.handle.late_primings().lost - late, 1, "{skipped}");
+        assert_eq!(
+            rig.handle.readings.late_primings.get().lost - late,
+            1,
+            "{skipped}"
+        );
     }
 }
 
@@ -1058,11 +1074,15 @@ fn a_loop_shorter_than_a_bridge_is_one_bridge() {
         let value = value(tone, 0.0).with_map(speed(rate));
         let mut rig = rig(looped(playing(0, 0.0), 0.0, region), value);
         rig.to(5_000);
-        let before = rig.handle.late_primings().lost;
+        let before = rig.handle.readings.late_primings.get().lost;
         rig.command(loop_of(Some((0.0, region))));
         rig.roll_at(100.0 / BEAT as f64);
         rig.to(10_000);
-        assert_eq!(rig.handle.late_primings().lost - before, 1, "speed {rate}");
+        assert_eq!(
+            rig.handle.readings.late_primings.get().lost - before,
+            1,
+            "speed {rate}"
+        );
     }
 }
 
@@ -1079,10 +1099,10 @@ fn a_seek_known_late_is_bridged() {
             let beat = target as f64 / rate / BEAT as f64;
             // The start, which came unprimed, is a bridge of its own.
             rig.to(at - notice);
-            let before = rig.handle.late_primings().lost;
+            let before = rig.handle.readings.late_primings.get().lost;
             seek_at(&mut rig, beat, at);
             rig.to(at + 2_000);
-            let bridges = rig.handle.late_primings().lost - before;
+            let bridges = rig.handle.readings.late_primings.get().lost - before;
             assert_eq!(bridges, 1, "{rate} {notice} {target}");
             near(rig.mono_out(), at + 64..at + BRIDGE, 1e-6, |n| {
                 rough(target + n - at)
@@ -1127,10 +1147,14 @@ fn a_queued_seek_is_primed_for() {
         let value = value(click, 0.0).with_map(speed(rate));
         let mut rig = rig(playing(0, 0.0), value);
         rig.to(5_000);
-        let before = rig.handle.late_primings().lost;
+        let before = rig.handle.readings.late_primings.get().lost;
         seek_at(&mut rig, target as f64 / rate / BEAT as f64, at);
         rig.to(at + 5_000);
-        assert_eq!(rig.handle.late_primings().lost, before, "speed {rate}");
+        assert_eq!(
+            rig.handle.readings.late_primings.get().lost,
+            before,
+            "speed {rate}"
+        );
         lands(
             rig.mono_out(),
             at + (200.0 / rate) as usize,
@@ -1152,9 +1176,13 @@ fn a_wrap_is_primed_for() {
         let region = (0.25, 0.75);
         let mut rig = rig(looped(playing(0, 0.0), region.0, region.1), value);
         rig.to(5_000);
-        let before = rig.handle.late_primings().lost;
+        let before = rig.handle.readings.late_primings.get().lost;
         rig.to(to + 3 * (to - from) + 5_000);
-        assert_eq!(rig.handle.late_primings().lost, before, "speed {rate}");
+        assert_eq!(
+            rig.handle.readings.late_primings.get().lost,
+            before,
+            "speed {rate}"
+        );
         for wrap in 0..3 {
             let frame = to + wrap * (to - from) + (200.0 / rate) as usize;
             lands(rig.mono_out(), frame, &format!("speed {rate}, wrap {wrap}"));
@@ -1181,20 +1209,20 @@ fn a_prepared_jump_that_does_not_come_is_given_up() {
 
     // Overtaken by a seek at once, elsewhere; the queued one still comes, and is primed again.
     let mut moved = start();
-    let before = moved.handle.late_primings().lost;
+    let before = moved.handle.readings.late_primings.get().lost;
     moved.seek(beat(4_000));
     moved.to(at - 1_000);
-    assert_eq!(moved.handle.late_primings().lost, before + 1);
+    assert_eq!(moved.handle.readings.late_primings.get().lost, before + 1);
     near(moved.mono_out(), at - 1_936..at - 1_300, 1e-6, |n| {
         rough(4_000 + n - (at - 2_000))
     });
 
     // Another seek queued in its place, on an earlier frame and too late to prime for.
     let mut moved = start();
-    let before = moved.handle.late_primings().lost;
+    let before = moved.handle.readings.late_primings.get().lost;
     seek_at(&mut moved, beat(8_000), at - 1_500);
     moved.to(at - 1_000);
-    assert_eq!(moved.handle.late_primings().lost, before + 1);
+    assert_eq!(moved.handle.readings.late_primings.get().lost, before + 1);
     near(moved.mono_out(), at - 1_436..at - 1_000, 1e-6, |n| {
         rough(8_000 + n - (at - 1_500))
     });
@@ -1205,18 +1233,18 @@ fn a_prepared_jump_that_does_not_come_is_given_up() {
     moved.to(5_000);
     seek_at(&mut moved, beat(30_000), at);
     moved.to(at - 4_400);
-    let before = moved.handle.late_primings().lost;
+    let before = moved.handle.readings.late_primings.get().lost;
     seek_at(&mut moved, beat(8_000), at - 200);
     moved.to(at - 100);
-    assert_eq!(moved.handle.late_primings().lost, before);
+    assert_eq!(moved.handle.readings.late_primings.get().lost, before);
 
     // Overtaken on its own frame by a seek elsewhere.
     let mut moved = start();
-    let before = moved.handle.late_primings().lost;
+    let before = moved.handle.readings.late_primings.get().lost;
     moved.to(at);
     moved.seek(beat(4_000));
     moved.to(at + 1_000);
-    assert_eq!(moved.handle.late_primings().lost, before + 1);
+    assert_eq!(moved.handle.readings.late_primings.get().lost, before + 1);
     near(moved.mono_out(), at + 64..at + 700, 1e-6, |n| {
         rough(4_000 + n - at)
     });
@@ -1243,7 +1271,10 @@ fn a_prepared_jump_that_does_not_come_is_given_up() {
             rig.command(loop_of(None));
         }
         rig.to(at + 4_000);
-        (rig.handle.late_primings().lost, rig.mono_out().to_vec())
+        (
+            rig.handle.readings.late_primings.get().lost,
+            rig.mono_out().to_vec(),
+        )
     };
     let (plain, without) = render(None);
     // The second is 32 frames short of the wrap, which the frames composed ahead are past.
@@ -1275,11 +1306,11 @@ fn a_queued_seek_that_a_tempo_moves_is_primed_for_anew() {
     // what is read now as well, which is bridged.
     rig.command(tempo(100.0));
     rig.to(10_048);
-    let before = rig.handle.late_primings().lost;
+    let before = rig.handle.readings.late_primings.get().lost;
     let due = rig.machine.deadline().expect("the seek is queued").get() as usize;
     assert!(due > BEAT + 1_000, "{due}");
     rig.to(due + 4_000);
-    assert_eq!(rig.handle.late_primings().lost, before);
+    assert_eq!(rig.handle.readings.late_primings.get().lost, before);
     // The beat of the seek is the source frame 36 000 at 100 BPM.
     let target = rig
         .transport
@@ -1305,7 +1336,7 @@ fn a_move_as_a_bridge_ends_is_joined() {
         assert!(largest_step(rig.mono_out()) < STEP, "{past}");
         // The move of a vocoder that has taken over is bridged, after the start and the seek.
         if past >= 64 {
-            assert_eq!(rig.handle.late_primings().lost, 3, "{past}");
+            assert_eq!(rig.handle.readings.late_primings.get().lost, 3, "{past}");
         }
     }
 }
@@ -1323,9 +1354,9 @@ fn a_jump_of_the_map_is_primed_for() {
     let click = |n: usize| f64::from(u8::from(n == 30_200)) * 0.8;
     let mut rig = rig(playing(0, 0.0), value(click, 0.0).with_map(map));
     rig.to(5_000);
-    let before = rig.handle.late_primings().lost;
+    let before = rig.handle.readings.late_primings.get().lost;
     rig.to(jumps + 5_000);
-    assert_eq!(rig.handle.late_primings().lost, before);
+    assert_eq!(rig.handle.readings.late_primings.get().lost, before);
     lands(rig.mono_out(), jumps + 200, "a jump of the map");
 }
 
@@ -1339,7 +1370,7 @@ fn a_silent_clip_is_primed_for_a_queued_seek_into_it() {
     rig.to(5_000);
     seek_at(&mut rig, 10.0, at);
     rig.to(at + 5_000);
-    assert_eq!(rig.handle.late_primings().lost, 0);
+    assert_eq!(rig.handle.readings.late_primings.get().lost, 0);
     lands(rig.mono_out(), at + 200, "into a silent clip");
 }
 
@@ -1390,10 +1421,14 @@ fn a_seek_past_a_short_loop_is_stretched() {
         let click = (12_000.0 * rate) as usize + 4_000;
         let mut rig = with_a_short_loop(rate, click, 1_000);
         rig.to(4_992);
-        let before = rig.handle.late_primings().lost;
+        let before = rig.handle.readings.late_primings.get().lost;
         rig.seek(12_000.0 / BEAT as f64);
         rig.to(4_992 + 12_000);
-        assert_eq!(rig.handle.late_primings().lost, before + 1, "speed {rate}");
+        assert_eq!(
+            rig.handle.readings.late_primings.get().lost,
+            before + 1,
+            "speed {rate}"
+        );
         let frame = 4_992 + (4_000.0 / rate) as usize;
         lands(rig.mono_out(), frame, &format!("speed {rate}"));
     }
@@ -1407,16 +1442,24 @@ fn a_seek_well_before_a_short_loop_is_stretched_until_it() {
         let click = (8_000.0 * rate) as usize + 4_000;
         let mut rig = with_a_short_loop(rate, click, 18_000);
         rig.to(4_992);
-        let before = rig.handle.late_primings().lost;
+        let before = rig.handle.readings.late_primings.get().lost;
         rig.seek(8_000.0 / BEAT as f64);
         // The loop's start is 10 000 frames on.
         // Short of the loop's first wrap.
         rig.to(4_992 + 10_000);
-        assert_eq!(rig.handle.late_primings().lost, before + 1, "speed {rate}");
+        assert_eq!(
+            rig.handle.readings.late_primings.get().lost,
+            before + 1,
+            "speed {rate}"
+        );
         let frame = 4_992 + (4_000.0 / rate) as usize;
         rig.to(4_992 + 10_000 + 6_000);
         lands(rig.mono_out(), frame, &format!("speed {rate}"));
-        assert_eq!(rig.handle.late_primings().lost, before + 2, "speed {rate}");
+        assert_eq!(
+            rig.handle.readings.late_primings.get().lost,
+            before + 2,
+            "speed {rate}"
+        );
     }
 }
 
@@ -1438,9 +1481,13 @@ fn a_map_jump_past_a_short_loop_is_primed_for() {
         let beat = |frame: usize| frame as f64 / BEAT as f64;
         rig.command(loop_of(Some((beat(1_000), beat(1_600)))));
         rig.to(5_000);
-        let before = rig.handle.late_primings().lost;
+        let before = rig.handle.readings.late_primings.get().lost;
         rig.to(jumps + 12_000);
-        assert_eq!(rig.handle.late_primings().lost, before, "speed {rate}");
+        assert_eq!(
+            rig.handle.readings.late_primings.get().lost,
+            before,
+            "speed {rate}"
+        );
         let frame = jumps + (3_000.0 / rate) as usize;
         lands(rig.mono_out(), frame, &format!("speed {rate}"));
     }
@@ -1464,14 +1511,14 @@ fn a_clip_is_stretched_again_after_a_short_loop() {
 /// Queues `commands`, publishes them once, and renders to frame `to` in blocks that a change falls
 /// inside of. Returns the bridges since.
 fn bridges_of(rig: &mut Stretched, commands: Vec<Command>, to: usize) -> u64 {
-    let before = rig.handle.late_primings().lost;
+    let before = rig.handle.readings.late_primings.get().lost;
     let now = Frame::new(rig.output_frame() as u64);
     for command in commands {
         rig.machine.command(command, now).unwrap();
     }
     rig.transport.publish(rig.machine.transport().clone());
     rig.uncut_to(to, 384);
-    rig.handle.late_primings().lost - before
+    rig.handle.readings.late_primings.get().lost - before
 }
 
 fn at(frame: usize) -> At {
@@ -1568,7 +1615,7 @@ fn a_queued_stop_fades_and_the_start_after_it_is_primed_for() {
     live.to(start);
     live.play();
     live.to(start + 28_000);
-    assert_eq!(live.handle.late_primings().lost, 0);
+    assert_eq!(live.handle.readings.late_primings.get().lost, 0);
     near(out, start..start + 28_000, 1e-6, |n| live.mono_out()[n]);
 }
 
@@ -1668,13 +1715,16 @@ fn small_queued_tempos_that_add_up_are_bridged() {
     let bridged = bridges_of(&mut told, commands, 34_000);
     let mut live = rig(playing(0, 0.0), value(tone, 0.0));
     live.to(29_000);
-    let before = live.handle.late_primings().lost;
+    let before = live.handle.readings.late_primings.get().lost;
     for (bpm, on) in tempos() {
         live.to(on);
         live.command(tempo(bpm));
     }
     live.to(34_000);
-    assert_eq!(bridged, live.handle.late_primings().lost - before);
+    assert_eq!(
+        bridged,
+        live.handle.readings.late_primings.get().lost - before
+    );
     assert!(bridged > 0);
     assert!(largest_step(told.mono_out()) < STEP);
 }

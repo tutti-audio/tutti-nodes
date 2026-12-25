@@ -190,7 +190,8 @@ impl StreamCapacity {
 ///
 /// A frame is played only where its page is in, with those of the 64 frames after it: what plays
 /// into a gap fades out ahead of it, and what arrives fades in. The frames silent for want of
-/// pages are counted, as [`StreamedClipHandle::missing`] reads them; those a fade is over are
+/// pages are counted, as [`StreamedClipReadings::missing`](crate::StreamedClipReadings::missing)
+/// reads them; those a fade is over are
 /// not. A source that fails leaves the pages from there absent, and
 /// [`ClipFeeder::fault`] says how it failed.
 ///
@@ -480,7 +481,8 @@ pub enum Filled {
 /// reports. They have slots of their own, taken from nothing the read-ahead uses.
 ///
 /// An offline render fills until [`Filled::Ready`] before each block, and has succeeded only if no
-/// feeder faulted and [`StreamedClipHandle::missing`] did not rise.
+/// feeder faulted and
+/// [`StreamedClipReadings::missing`](crate::StreamedClipReadings::missing) did not rise.
 pub struct ClipFeeder<F: Float, T: ClipSource<F>> {
     feeder: Feeder<F, T>,
     transport: Publisher<Transport>,

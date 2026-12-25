@@ -95,7 +95,7 @@ fn a_filter_passes_the_note_off_of_a_note_it_kept_in_a_graph() {
     chain.send(602, on(64, 100));
     assert_eq!(chain.render(1), [(600, off(64))]);
     // Note 40 and the second note 64.
-    assert_eq!(controls.readings.dropped.get(), Losses::lost(2));
+    assert_eq!(controls.readings.unmapped.get(), Losses::lost(2));
     let none = Pass {
         kinds: Set::from_iter([Kind::Note]),
         ..Pass::default()
@@ -180,5 +180,5 @@ fn a_velocity_curve_keeps_each_protocol_to_its_meaning_of_zero() {
         .publish(VelocityLaw::Fixed(Velocity::new(1.0).unwrap()));
     chain.send(1_000, on2(61, 0));
     assert_eq!(chain.render(1), [(1_000, on2(61, u16::MAX))]);
-    assert_eq!(controls.losses.get(), Losses::ZERO);
+    assert_eq!(controls.readings.losses.get(), Losses::ZERO);
 }

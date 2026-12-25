@@ -184,7 +184,10 @@ fn rendered(on: [u64; 5], given: Given) -> ([Vec<f64>; 2], Losses) {
             transport.publish(machine.transport().clone());
         }
     }
-    let losses = [place.transport_losses.get(), swing.transport_losses.get()];
+    let losses = [
+        place.readings.transport_losses.get(),
+        swing.readings.transport_losses.get(),
+    ];
     (
         out,
         Losses::lost(losses.iter().map(|losses| losses.lost).sum()),

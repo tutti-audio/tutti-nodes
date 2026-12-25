@@ -30,7 +30,7 @@ mod vocoded;
 mod wanted;
 
 pub use error::ClipError;
-pub use handle::{ClipHandle, StreamedClipHandle};
+pub use handle::{ClipHandle, ClipReadings, StreamedClipHandle, StreamedClipReadings};
 pub use level::ClipFade;
 pub use node::Clip;
 pub use player::{Player, PlayerHandle, PlayerValue};
@@ -41,8 +41,9 @@ pub use streamed::{
 };
 #[cfg(feature = "fft")]
 pub use stretched::{
-    StretchedClip, StretchedClipHandle, StretchedClipValue, StretchedStreamedClip,
-    StretchedStreamedClipHandle, StretchedStreamedParts,
+    StretchedClip, StretchedClipHandle, StretchedClipReadings, StretchedClipValue,
+    StretchedStreamedClip, StretchedStreamedClipHandle, StretchedStreamedClipReadings,
+    StretchedStreamedParts,
 };
 pub use tutti_nodes_stream::{Fault, FeedError, SourcePanicked};
 pub use value::{ClipAudio, ClipInterpolation, ClipMap, ClipValue, Streamed};

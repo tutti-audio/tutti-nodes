@@ -12,7 +12,8 @@ use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{
-    Control, ControlInputs, DesignedValues, Grid, Ports, SyncedTransport, run_range,
+    Control, ControlInputs, DesignedValues, Grid, Ports, SyncedTransport, TransportReadings,
+    run_range,
 };
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
@@ -44,10 +45,8 @@ pub struct FeedbackDelayControls {
 pub struct SyncedFeedbackDelayControls {
     /// As [`FeedbackDelayControls::feedback`].
     pub feedback: Param<Feedback>,
-    /// The transport changes published after the node rendered their frame (`lost`), and the
-    /// publications at another rate than the graph's, which the node did not follow
-    /// (`refused`): [`SyncedTransport`].
-    pub transport_losses: SharedCounter<Losses>,
+    /// What the app reads of the node.
+    pub readings: TransportReadings,
 }
 
 /// A feedback delay over tutti-dsp-delay-line, of a width and a longest delay chosen when it is
@@ -131,12 +130,12 @@ pub struct SyncedFeedbackDelayControls {
 ///
 /// `prepare` refuses a transport that counts frames at another rate than the graph's
 /// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
-/// [`transport_losses`](SyncedFeedbackDelayControls::transport_losses) and not followed. While it is, a synced delay keeps the
+/// [`transport_losses`](TransportReadings::transport_losses) and not followed. While it is, a synced delay keeps the
 /// tempo it last read, so the echoes go on at their time: a change of time would bend the pitch of what they carry.
 ///
 /// Each change queued on the transport ([`Transport::next_change`]) is followed on its frame. One published after the
 /// node rendered that frame is followed from the next one, a beat between them not given, and is counted in
-/// [`transport_losses`](SyncedFeedbackDelayControls::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
+/// [`transport_losses`](TransportReadings::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
 /// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
 ///
 /// # Example
@@ -240,7 +239,7 @@ impl<F: Float> FeedbackDelay<F> {
         DelayLayout::new(map.channels(), max_delay).with_notes(notes)?;
         let controls = SyncedFeedbackDelayControls {
             feedback: Param::new(feedback),
-            transport_losses: SharedCounter::new(),
+            readings: TransportReadings::default(),
         };
         let node = Self {
             map,
@@ -248,7 +247,7 @@ impl<F: Float> FeedbackDelay<F> {
             time: Time::Notes(
                 Box::new(notes),
                 transport.clone(),
-                controls.transport_losses.clone(),
+                controls.readings.transport_losses.clone(),
             ),
             feedback: controls.feedback.clone(),
             float: PhantomData,

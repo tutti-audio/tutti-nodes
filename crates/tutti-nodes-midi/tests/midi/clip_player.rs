@@ -100,7 +100,7 @@ fn a_published_clip_is_swapped_in_a_graph_and_a_stop_ends_its_notes() {
     assert_eq!(heard.len(), 1);
     assert_eq!(heard[0].0, 5_120);
     assert!(heard[0].1.decode().unwrap().ended_note().is_some());
-    assert_eq!(controls.readings.losses.get().total(), 0);
+    assert_eq!(controls.readings.notes.losses.get().total(), 0);
 }
 
 #[test]
@@ -114,7 +114,7 @@ fn a_clip_player_counts_what_is_past_its_rate_and_sends_the_note_offs_later() {
     let heard = chain.render(2);
     assert_eq!(heard.len(), 16);
     assert!(heard[8..].iter().all(|e| e.0 == 512), "{heard:?}");
-    assert_eq!(controls.readings.losses.get().total(), 8);
+    assert_eq!(controls.readings.notes.losses.get().total(), 8);
 }
 
 #[test]
