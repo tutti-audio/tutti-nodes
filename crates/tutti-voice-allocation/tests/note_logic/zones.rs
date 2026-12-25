@@ -446,7 +446,7 @@ fn a_chase_carries_the_zones() {
     receive(&mut core, 1, ChannelVoice::PitchBend(BendValue::MAX));
     let mut packets = Vec::new();
     core.chase(Group::MIN, |ump| packets.push(ump));
-    assert!(packets.len() <= VoiceAllocator::CHASE_MESSAGES);
+    assert!(packets.len() <= VoiceAllocator::chase_messages(rules().tuning));
 
     let mut successor = VoiceAllocator::new(rules());
     let mut reader = Reader::new(Group::MIN, tutti_voice_allocation::DeviceId::DEFAULT);

@@ -107,6 +107,8 @@ pub struct SyncedFeedbackDelayControls {
 /// (`Delay::tail` at `Idle::FLOOR`, which follows the controls), clearing the lines in that call,
 /// or when the dsp's exact check says every line is at rest (`Delay::is_at_rest`), clearing
 /// nothing, whichever comes first. The read is linear, so the figure is finite at every setting.
+/// After the feedback is lowered the figure stays that of the higher one until the lines are
+/// silent, since what they carry was fed round at it.
 /// While a control input is not zero it is the ceiling, that of the longest line at a feedback of
 /// 0.99, and once the inputs are zero again the passes are counted at the greatest feedback they
 /// reached until the lines are at rest. The calls the renderer then skips and calls that would

@@ -83,8 +83,6 @@ a node; each is a change to the crate named.
   ring-out has left.
 - **A string on a glide has no proven tail.** `KarplusStrong`, `WaveguideString` and `BowedString` answer `Tail::Unknown` until the
   glide has reached its target, because the loop changes in time and the lemma for a fixed loop does not cover it.
-- **A moving read has no tail where the weight sum times the gain is 1 or more.** A modulated delay with a cubic read from a
-  feedback of 0.8, and the higher Lagrange orders at their gains, answer `Tail::Unknown`.
 - **The reverbs have no tail where the lemma has no figure.** `FdnReverb`, `PlateReverb`, `SpringReverb` and `Freeverb` answer
   `Tail::Unknown` where the weighted-norm lemma gives no bound (a modulation that costs more per trip than the decay takes away).
 - **The FDN has no tail during a line-length move.** A line whose length moves is a time-varying loop, outside the lemma.

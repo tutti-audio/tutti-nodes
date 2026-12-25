@@ -1,6 +1,9 @@
 //! The chase.
 
 use super::*;
+use tutti_midi1::U14;
+use tutti_universal_sysex::device_control;
+use tutti_universal_sysex::tuning::FrequencyData;
 
 /// The chase is addressed to the Group asked for, whatever Group the
 /// receiver inside was built for.
@@ -38,7 +41,7 @@ fn a_chase_after_a_system_on_gives_a_fresh_core_the_roles_and_modes() {
     let group = Group::new(3).unwrap();
     let mut packets = Vec::new();
     writer.core.chase(group, |ump| packets.push(ump));
-    assert!(packets.len() <= VoiceAllocator::CHASE_MESSAGES);
+    assert!(packets.len() <= VoiceAllocator::chase_messages(rules.tuning));
     assert!(packets.iter().all(|ump| ump.group() == Some(group)));
 
     let mut successor = Sim::new(rules);
@@ -75,4 +78,43 @@ fn a_chase_after_a_system_on_gives_a_fresh_core_the_roles_and_modes() {
         writer.core.channel_notes().is_mono(channel)
     };
     assert_eq!([mono(0), mono(1)], [true, false]);
+}
+
+/// A fresh core fed the chase has the device's master volume and the tuning
+/// programs the writer's messages stored.
+#[test]
+fn a_chase_carries_the_master_volume_and_a_tuning_program() {
+    let mut writer = Sim::new(POLY);
+    writer.core.apply_universal(Addressed {
+        device_id: Recipient::AllCall,
+        message: Universal::RealTime(universal::RealTime::DeviceControl(
+            device_control::Message::MasterVolume(U14::new(5000).unwrap()),
+        )),
+    });
+    let (bank, program) = (U7::new(0).unwrap(), U7::new(0).unwrap());
+    const SHARP: FrequencyData =
+        FrequencyData::from_parts(U7::new(60).unwrap(), U14::new(0x2000).unwrap());
+    let mut table = KeyTable::equal_temperament();
+    table.set(NoteNumber::new(60).unwrap(), SHARP);
+    writer.core.store_tuning(bank, program, table).unwrap();
+
+    let group = Group::new(3).unwrap();
+    let mut packets = Vec::new();
+    writer.core.chase(group, |ump| packets.push(ump));
+
+    let mut successor = Sim::new(POLY);
+    let mut reader = universal::Reader::new(group, DeviceId::DEFAULT);
+    for ump in packets {
+        if let Ok(Message::Midi2ChannelVoice(address, voice)) = ump.decode() {
+            successor.send(address.channel.get(), voice, &One);
+        } else if let Some(Received::Message(heard)) = reader.push(ump) {
+            successor.core.apply_universal(heard);
+        }
+    }
+    assert_eq!(
+        successor.core.master().volumes()[0],
+        U14::new(5000).unwrap()
+    );
+    let got = successor.core.tuning(bank, program).unwrap();
+    assert_eq!(got.get(NoteNumber::new(60).unwrap()), SHARP);
 }

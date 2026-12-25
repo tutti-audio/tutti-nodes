@@ -136,11 +136,12 @@ pub struct SyncedSweptDelayControls {
 /// The latency is none: the sweep is the effect and not processing delay. With the signal and all
 /// four control inputs silent the node reports idle when the dsp's tail (`ModulatedDelay::tail`
 /// to `Idle::FLOOR`, 120 dB down) has run, clearing the line in that call, or when the line is
-/// exactly at rest (`ModulatedDelay::is_at_rest`), clearing nothing, whichever comes first. A
-/// cubic read at a feedback of 0.8 or more keeps more of the peak than the feedback in a pass that
-/// moves, so its tail is `Tail::Unknown` and only the exact check reports. A feedback that a control
-/// input drove counts as the feedback of the line until the line is silent: after an input took it
-/// to 0.8 or more the tail stays unknown until the line is at rest, whatever the cell says. The
+/// exactly at rest (`ModulatedDelay::is_at_rest`), clearing nothing, whichever comes first. The
+/// figure is finite at every feedback. A cubic read past a feedback of 0.75 is limited by the dsp
+/// so that the loop cannot grow, and its figure is several times that of a lower one, so there the
+/// exact check reports first. What the line already carries was fed round at the feedback of then:
+/// after the feedback is lowered, by its cell or by a control input that drove it, the figure stays
+/// that of the higher one until the line is silent. The
 /// oscillator runs with the frames: a write to a cell wakes a skipped node (`Processor::wakes`),
 /// which moves the oscillator and the ramps on by the frames skipped (`ModulatedDelay::advance`),
 /// on the values it had, before it reads the cell. From that call on it plays as a node called all

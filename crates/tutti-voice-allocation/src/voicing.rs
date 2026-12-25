@@ -272,10 +272,13 @@ impl VoiceAllocator {
         Self::with_layout(rules, None)
     }
 
-    /// The most packets [`chase`](Self::chase) writes
-    /// ([`Receiver::CHASE_MESSAGES`](tutti_general_midi::mpe::Receiver::CHASE_MESSAGES)),
-    /// under any zones' rules.
-    pub const CHASE_MESSAGES: usize = Receiver::<NoteId, Zones>::CHASE_MESSAGES;
+    /// The most packets [`chase`](Self::chase) writes of a core with room for `tuning`
+    /// ([`VoiceConfig::tuning`]), under any zones' rules
+    /// ([`Receiver::chase_messages`](tutti_general_midi::mpe::Receiver::chase_messages)).
+    #[must_use]
+    pub const fn chase_messages(tuning: Capacity) -> usize {
+        Receiver::<NoteId, Zones>::chase_messages(tuning)
+    }
 }
 
 impl<L: Layout> VoiceAllocator<L> {

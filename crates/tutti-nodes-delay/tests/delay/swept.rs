@@ -435,14 +435,16 @@ fn a_swept_delay_skipped_between_audio_rate_inputs_gives_the_bits_of_one_that_ru
 #[test]
 fn a_feedback_that_an_input_drove_past_0_8_reports_idle_only_once_the_line_is_at_rest() {
     // The cell is at 0.2, whose tail is short. The input adds 0.7 over the first block, so the line
-    // carries what was fed round at 0.9, for which the cubic read proves no tail: the node reports
-    // when the line says it is at rest, as the dsp's own runner given the same offsets does.
+    // carries what was fed round at 0.9, and until it is at rest the tail stays that feedback's,
+    // longer than the way there: the node reports when the line says it is at rest, as the dsp's
+    // own runner given the same offsets does.
     let base = sweep(20.0, 8.0, 1.0, 0.2);
     let Tail::Finite(cells) = bare_swept(&base).tail(Db::new(-120.0)) else {
         panic!("the tail of the cells is not finite");
     };
     let mut bare = bare_swept(&base);
     let mut frames = 0;
+    let mut driven = 0;
     let rest = frames_to_rest(
         &mut bare,
         ChannelCount::MONO,
@@ -466,14 +468,23 @@ fn a_feedback_that_an_input_drove_past_0_8_reports_idle_only_once_the_line_is_at
             };
             runner.process(signals, block).unwrap();
             frames += n;
-            if frames > 64 {
-                assert_eq!(runner.tail(Db::new(-120.0)), Tail::Unknown);
+            if frames > 64 && !runner.is_at_rest() {
+                let Tail::Finite(tail) = runner.tail(Db::new(-120.0)) else {
+                    panic!("the tail after the drive is not finite");
+                };
+                assert!(
+                    tail > cells,
+                    "{tail:?} is no longer than the cells' {cells:?}"
+                );
+                driven = tail.get();
             }
         },
         ModulatedDelay::is_at_rest,
         200_000,
     );
     assert!(rest > 2 * cells.get(), "at rest after {rest} frames");
+    assert!(driven > rest, "a tail of {driven}, at rest after {rest}");
+    assert_eq!(bare.tail(Db::new(-120.0)), Tail::Finite(cells));
 
     let (node, _) = swept::<f64>(ChannelMap::MONO, base, 0.0);
     let silent = rest.div_ceil(64) + 100;
@@ -703,13 +714,15 @@ fn bare_swept(base: &Sweep) -> ModulatedDelay<f64> {
 }
 
 #[test]
-fn a_flanger_at_a_feedback_of_0_95_has_no_proven_tail_and_reports_idle_once_its_line_is_at_rest() {
-    // The cubic read keeps up to 5/4 of the peak in a pass that moves, so at 0.95 no tail is
-    // proven: the dsp says `Unknown`, and the node reports when the line says it is at rest, which
-    // the dsp's own runner reaches `rest` frames after the impulse. The report comes in the first
-    // block that ends at or after it, and the blocks after it are skipped.
+fn a_flanger_at_a_feedback_of_0_95_reports_idle_at_its_lines_rest_before_its_tail() {
+    // At 0.95 the dsp's tail is finite and very long, and the line is exactly at rest long before:
+    // the node reports when the line says it is, which the dsp's own runner reaches `rest` frames
+    // after the impulse. The report comes in the first block that ends at or after it, and the
+    // blocks after it are skipped.
     let base = sweep(20.0, 8.0, 1.0, 0.95);
-    assert_eq!(bare_swept(&base).tail(Db::new(-120.0)), Tail::Unknown);
+    let Tail::Finite(proven) = bare_swept(&base).tail(Db::new(-120.0)) else {
+        panic!("the tail at 0.95 is not finite");
+    };
     let mut bare = bare_swept(&base);
     let rest = frames_to_rest(
         &mut bare,
@@ -718,6 +731,10 @@ fn a_flanger_at_a_feedback_of_0_95_has_no_proven_tail_and_reports_idle_once_its_
         process_still,
         ModulatedDelay::is_at_rest,
         200_000,
+    );
+    assert!(
+        proven.get() > rest,
+        "a tail of {proven:?}, at rest after {rest}"
     );
     let (node, _) = swept::<f64>(ChannelMap::MONO, base, 0.0);
     let silent = rest.div_ceil(64) + 100;
