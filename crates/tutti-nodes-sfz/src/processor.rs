@@ -67,14 +67,6 @@ fn tuned<F: Float>(tuner: &Tuner, slot: &Slot<F>) -> Tuning {
     })
 }
 
-/// Whether the tuning still reads a note: a voice of `pool` sounds it, or its key is down.
-fn wanted<'a, F: Float + SamplePoint<F>>(
-    pool: &'a Pool<F>,
-    down: &'a [u128; 16],
-) -> impl Fn(u32, MidiChannel, NoteNumber) -> bool + 'a {
-    move |id, channel, key| down[channel.index()] & (1 << key.get()) != 0 || pool.sounds_note(id)
-}
-
 /// What a message of a channel says to an SFZ instrument, in either protocol.
 #[derive(Debug, Clone, Copy)]
 enum Said {
@@ -644,9 +636,15 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
                 world: &world,
                 sinc: &file.loaded.sinc,
             };
-            let note = self
-                .tuner
-                .note(pending.strike.note.channel, pending.strike.note.key);
+            // A region a controller starts sounds its key, and no note struck there.
+            let controlled = (file.loaded.bank.region(pending.strike.region))
+                .is_some_and(|region| !region.trigger.on.is_empty());
+            let note = (!controlled)
+                .then(|| {
+                    let note = pending.strike.note;
+                    self.tuner.note(note.channel, note.key)
+                })
+                .flatten();
             self.voices
                 .pool
                 .start(slot, &pending, file.place, note, &file.loaded.bank, &inputs);
@@ -854,8 +852,9 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
 
     /// Has the tuning read a message of `channel`, before the message is carried out.
     fn tune(&mut self, channel: MidiChannel, message: ChannelVoice) {
-        let (pool, down) = (&self.voices.pool, &self.down);
-        self.tuner.hear(channel, message, wanted(pool, down));
+        let slots = self.voices.pool.slots.iter();
+        let sounding = slots.filter_map(|slot| slot.sounding?.note);
+        self.tuner.hear(channel, message, &self.down, sounding);
     }
 
     fn read(&mut self, files: &mut Files<'_, F>, ump: Ump, frame: u64) {
@@ -1096,8 +1095,6 @@ impl<F: Float + SamplePoint<F>> Processor<F> for SfzProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let engine = &mut self.engine;
         self.places.read(|table| engine.block(table, io));
-        let (pool, down) = (&engine.voices.pool, &engine.down);
-        engine.tuner.keep(wanted(pool, down));
         let slots = engine.voices.pool.slots.iter();
         self.places
             .report(slots.filter_map(|slot| slot.sounding.map(|s| s.place)));

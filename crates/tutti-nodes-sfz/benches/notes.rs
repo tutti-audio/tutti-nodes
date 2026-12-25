@@ -1,5 +1,6 @@
 //! The cost of the messages that do the most work: one note on of a key with 100 regions, and
-//! All Notes Off with 64 keys down. Each is a block of 64 frames with the message in it.
+//! All Notes Off with 64 keys down, each a block of 64 frames with the message in it; and a
+//! block of an MPE player's traffic, one Per-Note Pitch Bend a voice.
 
 use core::num::NonZeroUsize;
 use std::borrow::Cow;
@@ -12,11 +13,13 @@ use tutti_nodes_contract::midi::{first_address, midi2_ump, note_number, timed};
 use tutti_nodes_sfz::{LoadSfz, Outputs, SfzConfig, SfzNode};
 use tutti_sfz::SampleSource;
 use tutti_sfz_file::{Limits, NoIncludes, Text};
-use tutti_ump::Ump;
+use tutti_ump::midi1::MidiChannel;
 use tutti_ump::midi1::U7;
 use tutti_ump::midi1::channel_voice;
+use tutti_ump::midi1::channel_voice::NoteNumber;
 use tutti_ump::midi1::control_change::ControllerNumber;
-use tutti_ump::midi2::{Attribute, ChannelVoice, Velocity};
+use tutti_ump::midi2::{Attribute, BendValue, ChannelVoice, ControlValue, Velocity};
+use tutti_ump::{Address, Ump};
 use tutti_units::{Frame, Samples};
 
 const BLOCK: usize = 64;
@@ -74,12 +77,18 @@ impl Played {
     }
 
     fn block(&mut self, messages: &[Ump]) {
+        let at_start = messages.iter().map(|&value| (0, value));
+        self.block_at(at_start);
+    }
+
+    /// A block with each message at its frame, in order of the frames.
+    fn block_at(&mut self, messages: impl IntoIterator<Item = (usize, Ump)>) {
         let slots = self.rig.event_input_mut(self.events);
         slots.clear();
         let mut slots = slots.events_mut(Samples::new(BLOCK));
-        for &value in messages {
+        for (frame, value) in messages {
             let at = Timed {
-                offset: Samples::ZERO,
+                offset: Samples::new(frame),
                 value,
             };
             slots.push(at).expect("room");
@@ -208,10 +217,82 @@ fn outputs(c: &mut Criterion) {
     group.finish();
 }
 
+/// The address and key of the voice `index`, 128 keys a channel.
+fn voice_of(index: usize) -> (Address, NoteNumber) {
+    let channel = u8::try_from(index / 128).expect("a channel");
+    let address = Address {
+        channel: MidiChannel::new(channel).expect("a channel"),
+        ..first_address()
+    };
+    let key = u8::try_from(index % 128).expect("a key");
+    (address, note_number(key))
+}
+
+/// `voices` messages spread over a block, one for each voice.
+fn each_voice(voices: usize, message: impl Fn(NoteNumber) -> ChannelVoice) -> Vec<(usize, Ump)> {
+    (0..voices)
+        .map(|index| {
+            let (address, key) = voice_of(index);
+            (index * BLOCK / voices, midi2_ump(address, message(key)))
+        })
+        .collect()
+}
+
+/// A block of `voices` voices with nothing, with a Poly Pressure a voice, which cuts the block
+/// where a bend does and moves no pitch, and with a Per-Note Pitch Bend a voice.
+fn per_note_bends(c: &mut Criterion) {
+    let text = "<region> sample=*sine lokey=0 hikey=127\n";
+    let mut group = c.benchmark_group("block");
+    for voices in [64, 256] {
+        let sounding = || {
+            let mut played = Played::new(text, voices);
+            for index in 0..voices {
+                let (address, key) = voice_of(index);
+                let message = ChannelVoice::NoteOn {
+                    note: key,
+                    velocity: Velocity::CENTER,
+                    attribute: Attribute::NoAttributeData,
+                };
+                played.block(&[midi2_ump(address, message)]);
+            }
+            played
+        };
+        let pressure = each_voice(voices, |note| ChannelVoice::PolyPressure {
+            note,
+            value: ControlValue::CENTER,
+        });
+        // Two bends in turn, so that each block moves every note.
+        let bends = [0x8100_0000, 0x7F00_0000].map(|value| {
+            each_voice(voices, |note| ChannelVoice::PerNotePitchBend {
+                note,
+                value: BendValue::new(value),
+            })
+        });
+        let mut quiet = sounding();
+        group.bench_function(format!("{voices} voices, quiet"), |b| {
+            b.iter(|| quiet.block(&[]));
+        });
+        let mut pressed = sounding();
+        group.bench_function(format!("{voices} voices, a pressure each"), |b| {
+            b.iter(|| pressed.block_at(pressure.iter().copied()));
+        });
+        let mut bent = sounding();
+        let mut turn = 0;
+        group.bench_function(format!("{voices} voices, a bend each"), |b| {
+            b.iter(|| {
+                bent.block_at(bends[turn].iter().copied());
+                turn ^= 1;
+            });
+        });
+    }
+    group.finish();
+}
+
 criterion_group!(
     benches,
     note_on_of_100_regions,
     all_notes_off_with_64_keys,
-    outputs
+    outputs,
+    per_note_bends
 );
 criterion_main!(benches);

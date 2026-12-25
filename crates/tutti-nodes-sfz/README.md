@@ -31,13 +31,17 @@ and the app sets it on the handle. A host automating one by MIDI is not covered.
 ## Tuning
 
 A note's pitch is the file's, moved by what the device says: MIDI Tuning (single note and
-scale/octave tunings, the tuning program and bank), Channel Fine and Coarse Tuning, Master Fine
-and Coarse Tuning, a MIDI 2.0 Per-Note Pitch Bend, and a note's own pitch (Registered Per-Note
-Controller #3 or the Pitch 7.9 attribute), which stands for its key and its tuning. A retuned
-key is still a key: how far its pitch is from it goes through the region's `pitch_keytrack`, and
-the bends and the Channel and Master Tunings are added as they are. The specification says
-nothing of a device's tuning; `sfizz` retunes the key before `pitch_keytrack` too. A sounding
-note moves when its tuning changes. The pitch wheel bends by the region's `bend_up` and
+scale/octave tunings, the tuning program and bank), Channel Fine and Coarse Tuning, Master
+Fine and Coarse Tuning, a MIDI 2.0 Per-Note Pitch Bend, and a note's own pitch (Registered
+Per-Note Controller #3 or the Pitch 7.9 attribute), which stands for its key and its tuning.
+A retuned key is still a key: how far its pitch is from it goes through the region's
+`pitch_keytrack`, and the bends and the Channel and Master Tunings are added as they are.
+The specification says nothing of a device's tuning; `sfizz` retunes the key before
+`pitch_keytrack` too. A sounding note moves when its tuning changes. A release region that a
+pedal delays sounds at its note's pitch; the node keeps a note past its voices for as long
+as fewer than 256 more than its voices have been struck since, and then that region takes
+its key's tuning. A key struck again under the pedal gives the delayed releases of both
+notes the newer note's pitch. The pitch wheel bends by the region's `bend_up` and
 `bend_down`.
 
 ## A new file

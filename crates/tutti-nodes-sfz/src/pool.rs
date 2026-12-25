@@ -154,13 +154,6 @@ impl<F: Float + SamplePoint<F>> Pool<F> {
             .map(|(index, ..)| index)
     }
 
-    /// Whether a voice sounds the note `id`.
-    pub(crate) fn sounds_note(&self, id: u32) -> bool {
-        self.slots
-            .iter()
-            .any(|slot| slot.sounding.is_some_and(|s| s.note == Some(id)))
-    }
-
     /// Whether a voice of the file at `place` sounds.
     pub(crate) fn sounds(&self, place: usize) -> bool {
         self.slots

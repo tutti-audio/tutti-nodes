@@ -23,6 +23,10 @@ use tutti_universal_sysex::{Addressed, DeviceId};
 
 use crate::room::Room;
 
+/// How many notes the tuning keeps beyond one a voice: those whose voices are over, which a
+/// release region a pedal delays still sounds. `tutti-sfz` keeps as many keys waiting.
+const KEPT: usize = 256;
+
 /// A full Per-Note Pitch Bend until RPN 00/07 says otherwise: the instruments' allocator's.
 const PER_NOTE_BEND_RANGE: Semitones = Semitones::new(48.0);
 
@@ -55,13 +59,93 @@ struct Noted {
 
 pub(crate) struct Tuner {
     receiver: Receiver<u32>,
-    notes: Room<Noted>,
+    notes: Notes,
     /// The notes the message being read moves.
     moved: Room<u32>,
     /// The note last struck at each key of each channel, 0 for none.
     latest: Box<[[u32; 128]; 16]>,
-    /// The id of the last note.
-    last: u32,
+}
+
+/// The notes kept, each at the place its id ends in, so that one is found at once.
+struct Notes {
+    places: Box<[Option<Noted>]>,
+    /// The bits of an id that are its place.
+    bits: u32,
+    /// The number of the last message, the rest of an id: never 0.
+    count: u32,
+    /// Which places a voice or a key still reads, while room is made.
+    read: Box<[bool]>,
+}
+
+impl Notes {
+    fn new(notes: usize) -> Self {
+        let places = notes.saturating_add(KEPT);
+        Self {
+            places: vec![None; places].into_boxed_slice(),
+            // Far past the voices a node can be asked for.
+            bits: places.next_power_of_two().trailing_zeros().min(31),
+            count: 0,
+            read: vec![false; places].into_boxed_slice(),
+        }
+    }
+
+    fn place_of(&self, id: u32) -> usize {
+        (id & ((1 << self.bits) - 1)) as usize
+    }
+
+    /// The id of the next message, which names no note until one is put at it.
+    fn next_id(&mut self) -> u32 {
+        self.count = if self.count < u32::MAX >> self.bits {
+            self.count + 1
+        } else {
+            1
+        };
+        self.count << self.bits
+    }
+
+    fn get(&self, id: u32) -> Option<&Noted> {
+        let noted = self.places.get(self.place_of(id))?;
+        noted.as_ref().filter(|noted| noted.id == id)
+    }
+
+    fn get_mut(&mut self, id: u32) -> Option<&mut Noted> {
+        let place = self.place_of(id);
+        let noted = self.places.get_mut(place)?;
+        noted.as_mut().filter(|noted| noted.id == id)
+    }
+
+    /// A place for a new note: a free one, else that of the oldest note whose key is up and
+    /// that no voice of `sounding` sounds. Returns the note that was there.
+    fn room(
+        &mut self,
+        down: &[u128; 16],
+        sounding: impl Iterator<Item = u32>,
+    ) -> Option<(usize, Option<u32>)> {
+        if let Some(free) = self.places.iter().position(Option::is_none) {
+            return Some((free, None));
+        }
+        self.read.fill(false);
+        for id in sounding {
+            if self.get(id).is_some() {
+                let place = self.place_of(id);
+                self.read[place] = true;
+            }
+        }
+        let numbers = u32::MAX >> self.bits;
+        let (place, noted) = self
+            .places
+            .iter()
+            .zip(&self.read)
+            .enumerate()
+            .filter_map(|(place, (noted, &read))| {
+                let noted = (*noted)?;
+                let up = down[noted.channel.index()] & (1 << noted.key.get()) == 0;
+                (up && !read).then_some((place, noted))
+            })
+            // The most messages ago.
+            .max_by_key(|(_, noted)| self.count.wrapping_sub(noted.id >> self.bits) & numbers)?;
+        Some((place, Some(noted.id)))
+    }
 }
 
 impl Tuner {
@@ -80,10 +164,9 @@ impl Tuner {
                 group,
                 Config::new(channel_voice, Capacity::DEFAULT).with_device(device),
             ),
-            notes: Room::new(notes.get()),
+            notes: Notes::new(notes.get()),
             moved: Room::new(notes.get()),
             latest: Box::new([[0; 128]; 16]),
-            last: 0,
         }
     }
 
@@ -97,13 +180,15 @@ impl Tuner {
         self.receiver.translate(channel, message)
     }
 
-    /// Reads a message of `channel`. `wanted` says whether a note is still read, as
-    /// [`keep`](Self::keep) asks it, where there is no room for another.
+    /// Reads a message of `channel`. A note is kept past its voices and its key, for the
+    /// release region a pedal delays. Where there is no room for another, the oldest whose key
+    /// is up in `down` and that no voice of `sounding` sounds is ended.
     pub(crate) fn hear(
         &mut self,
         channel: MidiChannel,
         message: ChannelVoice,
-        wanted: impl Fn(u32, MidiChannel, NoteNumber) -> bool,
+        down: &[u128; 16],
+        sounding: impl Iterator<Item = u32>,
     ) {
         let struck = match message {
             ChannelVoice::NoteOn { note, .. } => Some(note),
@@ -115,23 +200,26 @@ impl Tuner {
             }
             _ => None,
         };
-        // `id` is 0 only before the first note.
-        self.last = self.last.checked_add(1).unwrap_or(1);
-        let id = self.last;
+        let mut id = self.notes.next_id();
         if let Some(key) = struck {
-            if self.notes.is_full() {
-                self.keep(&wanted);
-            }
-            let noted = Noted {
-                id,
-                channel,
-                key,
-                retune: Semitones::new(0.0),
-                bend: Semitones::new(0.0),
-            };
             // With no room the key has no note: a voice of it takes the key's tuning.
-            let kept = self.notes.push(noted).is_ok();
-            self.latest[channel.index()][usize::from(key.get())] = if kept { id } else { 0 };
+            let mut latest = 0;
+            if let Some((place, ended)) = self.notes.room(down, sounding) {
+                if let Some(ended) = ended {
+                    self.receiver.end(ended);
+                }
+                // `place` is under `1 << bits`.
+                id |= place as u32;
+                latest = id;
+                self.notes.places[place] = Some(Noted {
+                    id,
+                    channel,
+                    key,
+                    retune: Semitones::new(0.0),
+                    bend: Semitones::new(0.0),
+                });
+            }
+            self.latest[channel.index()][usize::from(key.get())] = latest;
         }
         let received = self.receiver.receive(channel, message, id, |_| None);
         collect(&mut self.moved, received.events);
@@ -154,16 +242,22 @@ impl Tuner {
     fn read_moved(&mut self) {
         let channels = self.receiver.channel_voice_receiver();
         let all = self.moved.is_full();
-        for noted in self.notes.iter_mut() {
-            if !all && !self.moved.contains(&noted.id) {
-                continue;
-            }
+        let read = |noted: &mut Noted| {
             // A note its number no longer keeps stays as it was last read.
             if let Some(pitch) = channels.key_pitch(noted.id) {
                 noted.retune = Semitones::new(pitch.get() - f64::from(noted.key.get()));
             }
             if let Some(bend) = channels.per_note_bend(noted.id) {
                 noted.bend = bend;
+            }
+        };
+        if all {
+            self.notes.places.iter_mut().flatten().for_each(read);
+        } else {
+            for &id in self.moved.iter() {
+                if let Some(noted) = self.notes.get_mut(id) {
+                    read(noted);
+                }
             }
         }
         self.moved.clear();
@@ -177,7 +271,7 @@ impl Tuner {
 
     /// What the device adds to the pitch of a voice of `note`, struck at `key` of `channel`.
     pub(crate) fn of(&self, channel: MidiChannel, key: NoteNumber, note: Option<u32>) -> Tuning {
-        let noted = note.and_then(|id| self.notes.iter().find(|noted| noted.id == id));
+        let noted = note.and_then(|id| self.notes.get(id));
         let (retune, bend) = match noted {
             Some(noted) => (noted.retune, noted.bend),
             // A voice no note is kept for, such as one a controller started.
@@ -193,23 +287,9 @@ impl Tuner {
         }
     }
 
-    /// Ends every note `wanted` does not say is still read: one no voice sounds and whose key
-    /// is up.
-    pub(crate) fn keep(&mut self, wanted: impl Fn(u32, MidiChannel, NoteNumber) -> bool) {
-        let mut at = 0;
-        while let Some(noted) = self.notes.get(at) {
-            if wanted(noted.id, noted.channel, noted.key) {
-                at += 1;
-            } else {
-                self.receiver.end(noted.id);
-                self.notes.swap_remove(at);
-            }
-        }
-    }
-
     pub(crate) fn reset(&mut self) {
         self.receiver.reset();
-        self.notes.clear();
+        self.notes.places.fill(None);
         *self.latest = [[0; 128]; 16];
     }
 }

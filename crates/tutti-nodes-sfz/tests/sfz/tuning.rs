@@ -176,3 +176,50 @@ fn channel_and_master_tuning_add_to_the_wheel() {
     let top = midi1(0, channel_voice::Message::PitchBend(U14::MAX));
     is(cents(&mut rig, &[top]), 350.0 + 1_200.0);
 }
+
+/// The release region a pedal delays sounds at its note's own pitch, after blocks in which the
+/// note had no voice and its key was up.
+#[test]
+fn a_delayed_release_sounds_at_its_notes_pitch() {
+    let mut rig = keyed("trigger=release rt_dead=on");
+    let struck = [control(0, 64, 127), told(60, 63), on(0, 60), off(1, 60)];
+    rig.play(1_000, &struck);
+    is(cents(&mut rig, &[control(0, 64, 0)]), 300.0);
+}
+
+/// Three hundred notes of another key, more than the node keeps of notes that are over.
+fn many_more() -> Vec<Timed<Ump>> {
+    (0..300)
+        .flat_map(|at| [on(2 * at, 72), off(2 * at + 1, 72)])
+        .collect()
+}
+
+#[test]
+fn a_note_long_over_is_ended_for_a_new_one() {
+    let mut rig = keyed("trigger=release rt_dead=on lokey=60 hikey=60");
+    let struck = [control(0, 64, 127), told(60, 63), on(0, 60), off(1, 60)];
+    rig.play(1_000, &struck);
+    rig.play(1_000, &many_more());
+    is(cents(&mut rig, &[control(0, 64, 0)]), 0.0);
+}
+
+/// A note that a voice sounds is kept, however many are struck after it.
+#[test]
+fn a_sounding_note_is_kept_past_many_more() {
+    let mut rig = keyed("lokey=60 hikey=60");
+    let struck = [control(0, 64, 127), on(0, 60), off(1, 60)];
+    rig.play(1_000, &struck);
+    rig.play(1_000, &many_more());
+    let out = rig.play(2_000, &[bent_an_octave(60)]);
+    let rate = (out[1_999] - out[999]) / level(1_000.0 / 100_000.0);
+    is(1_200.0 * rate.log2(), 1_200.0);
+}
+
+/// A controller's region sounds its key, not a note struck there before.
+#[test]
+fn a_controllers_voice_takes_no_past_notes_pitch() {
+    let mut rig = keyed("on_locc20=127 on_hicc20=127");
+    let struck = [retune(60, 62), vec![told(60, 63), on(0, 60), off(1, 60)]].concat();
+    rig.play(1_000, &struck);
+    is(cents(&mut rig, &[control(0, 20, 127)]), 200.0);
+}

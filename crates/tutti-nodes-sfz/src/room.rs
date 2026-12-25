@@ -30,11 +30,6 @@ impl<T> Room<T> {
         Ok(())
     }
 
-    /// Takes out the item at `at`, the last taking its place.
-    pub(crate) fn swap_remove(&mut self, at: usize) -> T {
-        self.items.swap_remove(at)
-    }
-
     pub(crate) fn clear(&mut self) {
         self.items.clear();
     }
