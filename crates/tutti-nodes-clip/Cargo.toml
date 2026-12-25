@@ -18,7 +18,14 @@ std-only = true
 [lints]
 workspace = true
 
+[features]
+# `StretchedClip`: a clip whose pitch is kept at any speed, over a phase vocoder. It needs `std`.
+fft = ["dep:tutti-dsp-stft", "tutti-dsp-stft/fft"]
+
 [dependencies]
+# The phase vocoder and the transient detector of a stretched clip; `ColaGeometry` and
+# `HopOffset` are in the public API.
+tutti-dsp-stft = { workspace = true, optional = true }
 # `SampleReader`, the layout of a clip's audio and the band limit of its sinc; in the public API.
 tutti-dsp-sample.workspace = true
 # `Splice`: the two sides of a jump, joined.
@@ -53,6 +60,8 @@ thiserror.workspace = true
 # The graph the removal and latency tests render.
 tutti-graph.workspace = true
 tutti-graph-node = { workspace = true, features = ["testing"] }
+# The shifter a stretched clip is chained into.
+tutti-nodes-spectral = { path = "../tutti-nodes-spectral", features = ["fft"] }
 # The tempo maps the transports of the tests are built from.
 tutti-tempo.workspace = true
 tutti-music.workspace = true

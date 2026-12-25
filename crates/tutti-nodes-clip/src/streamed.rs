@@ -5,7 +5,7 @@ use crate::error::ClipError;
 use crate::handle::{ClipHandle, Shared, SourceBounds, StreamedClipHandle};
 use crate::handle::{Prepared, Stored};
 use crate::material::Paged;
-use crate::processor::AHEAD;
+use crate::processor::{AHEAD, Direct};
 use crate::value::Streamed;
 use crate::wanted::wanted;
 use arc_lend::Publisher;
@@ -370,7 +370,7 @@ impl<F: Float + SamplePoint<F>> Node<F> for StreamedClip<F> {
         let window = self.window;
         let (missing, notify) = (&mut self.missing, &self.notify);
         let needed = &self.needed;
-        self.shared.prepare(cx, |cx| {
+        self.shared.prepare(cx, Direct, |cx| {
             let at = at.reopen().ok_or(ClipError::InUse)?;
             let missing = missing.reopen().ok_or(ClipError::InUse)?;
             let notify = cx.reader(notify);

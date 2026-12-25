@@ -3,7 +3,7 @@
 use crate::error::ClipError;
 use crate::handle::{ClipHandle, Shared};
 use crate::material::{Material, Memory};
-use crate::processor::{ClipProcessor, Sleep, Voice};
+use crate::processor::{ClipProcessor, Direct, Engine, Sleep, Voice};
 use crate::value::ClipAudio;
 use arc_lend::Publisher;
 use core::fmt;
@@ -128,16 +128,17 @@ impl<F: Float + SamplePoint<F>> Node<F> for Clip<F> {
         &mut self,
         cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        self.shared.prepare(cx, |_| Ok(Memory))
+        self.shared.prepare(cx, Direct, |_| Ok(Memory))
     }
 }
 
 impl<F: Float, A: Send + Sync + 'static> Shared<F, A> {
     /// The declaration and the processor of either clip node, which reads its frames from what
     /// `material` gives.
-    pub(crate) fn prepare<M: Material<F, Audio = A>>(
+    pub(crate) fn prepare<M: Material<F, Audio = A>, E: Engine<F, M>>(
         &mut self,
         cx: &mut PrepareContext<'_>,
+        engine: E,
         material: impl FnOnce(&mut PrepareContext<'_>) -> Result<M, ClipError>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let prepared = cx.config().sample_rate();
@@ -172,6 +173,7 @@ impl<F: Float, A: Send + Sync + 'static> Shared<F, A> {
             (value.seq(), value.content)
         };
         let processor = ClipProcessor {
+            engine,
             output,
             rate: self.rate,
             transport,

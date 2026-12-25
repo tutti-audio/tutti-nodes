@@ -67,7 +67,7 @@ pub enum ClipError {
     #[error("a clip with no length has no end to fade out to")]
     FadeOutWithoutEnd,
     /// A segment of the time map reads at a speed outside
-    /// [`ReadRate`]'s range.
+    /// [`ReadRate`]'s range, or, for a stretched clip, outside a quarter to four.
     #[error("segment {segment} of the time map reads {rate} source frames a frame")]
     Speed {
         /// The segment, counted from 0.
@@ -131,6 +131,15 @@ pub enum ClipError {
     /// The sinc kernel of the clip's speed could not be built.
     #[error("the sinc of a clip could not be built: {0}")]
     BandLimit(#[from] BandLimitError),
+    /// A vocoder's hop is over a quarter of its window, which cannot follow a speed of four.
+    #[cfg(feature = "fft")]
+    #[error("a hop of {hop} frames is over a quarter of a window of {window}")]
+    Hop {
+        /// The hop of the geometry.
+        hop: Samples,
+        /// Its window's length.
+        window: Samples,
+    },
     /// `prepare` was given another rate than the node was built for.
     #[error("a clip built for {built:?} cannot be prepared at {prepared:?}")]
     PreparedRate {

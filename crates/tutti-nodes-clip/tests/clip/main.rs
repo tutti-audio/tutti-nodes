@@ -13,8 +13,11 @@ mod player;
 mod prepared;
 mod refusals;
 mod rig;
+mod series;
 mod sinc;
 mod sleeps;
 mod splices;
 mod starved;
 mod streamed;
+#[cfg(feature = "fft")]
+mod stretched;

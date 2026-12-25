@@ -31,6 +31,10 @@ use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
 use tutti_nodes_clip::{
     Clip, ClipAudio, ClipValue, Filled, Player, PlayerValue, StreamCapacity, StreamedClip,
 };
+#[cfg(feature = "fft")]
+use tutti_nodes_clip::{
+    StretchedClip, StretchedClipValue, VocoderSettings, tutti_dsp_stft::HopOffset,
+};
 use tutti_nodes_contract::Source;
 use tutti_nodes_contract::midi::{
     control_change, first_address, midi1_ump, midi2_ump, note_number, note_off, note_on,
@@ -756,6 +760,31 @@ fn modulation() {
             ));
             let layout = SampleLayout::new(take.frames()).expect("a layout");
             let value = ClipValue::new(ClipAudio::Float(take), layout, Beat::new(0.01));
+            handle.set(value).expect("a clip");
+            node
+        },
+    }
+    #[cfg(feature = "fft")]
+    row! {
+        node: StretchedClip<F>,
+        spec: no_impulse("stretched clip", 0, 0, "a generator"),
+        make: {
+            let transport = Publisher::new(Song::Lines.transport());
+            let settings = VocoderSettings::new(HopOffset::spread(1));
+            let (node, mut handle) = StretchedClip::<F>::new(
+                &tutti_graph_node::RenderConfig::default(),
+                STEREO,
+                &transport,
+                settings,
+            );
+            let samples = vec![<F as tutti_buffers::Float>::from_f32(0.25); 2_000];
+            let take = Arc::new(AudioBuf::from_planes(
+                SampleRate::HZ_48000,
+                Planes::new(&samples, ChannelCount::STEREO).expect("planes"),
+            ));
+            let layout = SampleLayout::new(take.frames()).expect("a layout");
+            let value =
+                StretchedClipValue::new(ClipAudio::Float(take), layout, Beat::new(0.01));
             handle.set(value).expect("a clip");
             node
         },

@@ -12,9 +12,10 @@ publish = false
 workspace = true
 
 [features]
-# The nodes that need an FFT feature of their crate: `ConvolutionReverb`, `Hrtf` and `PitchShifter`, for the cases
+# The nodes that need an FFT feature of their crate: `ConvolutionReverb`, `Hrtf`, `PitchShifter` and `StretchedClip`, for the cases
 # of the `breach` tests.
 fft = [
+    "tutti-nodes-clip/fft",
     "tutti-nodes-reverb/fft",
     "tutti-nodes-spatial/fft",
     "tutti-nodes-spectral/fft",

@@ -37,6 +37,21 @@ pub(crate) struct Stored<F: Float, A = ClipAudio<F>> {
     pub(crate) clip: Option<Prepared<F, A>>,
 }
 
+/// How a node reads a value: the speeds it takes, and whether a vocoder keeps transients.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Reading {
+    pub(crate) speeds: (f64, f64),
+    pub(crate) transients: bool,
+}
+
+impl Reading {
+    /// The source read along the path, at any speed [`ReadRate`] holds.
+    pub(crate) const DIRECT: Self = Self {
+        speeds: (0.0, f64::MAX),
+        transients: false,
+    };
+}
+
 /// A [`ClipValue`] with what the control side builds from it.
 pub(crate) struct Prepared<F: Float, A = ClipAudio<F>> {
     pub(crate) audio: A,
@@ -51,9 +66,22 @@ pub(crate) struct Prepared<F: Float, A = ClipAudio<F>> {
     pub(crate) origin: f64,
     pub(crate) band: Option<Arc<BandLimit<F>>>,
     pub(crate) level: Level,
+    /// The slowest and fastest speeds the node reads at.
+    pub(crate) speeds: (f64, f64),
+    /// Whether a vocoder over the clip keeps its transients.
+    #[cfg_attr(
+        not(feature = "fft"),
+        expect(dead_code, reason = "a clip read directly has no transients")
+    )]
+    pub(crate) transients: bool,
 }
 
 impl<F: Float, A> Prepared<F, A> {
+    /// Whether the node reads at `speed` source frames an output frame.
+    pub(crate) fn reads_at(&self, speed: f64) -> bool {
+        ReadRate::new(speed).is_some() && self.speeds.0 <= speed && speed <= self.speeds.1
+    }
+
     /// What the clip is read by.
     pub(crate) fn interpolation(&self) -> Interpolation<'_, F> {
         match &self.band {
@@ -110,6 +138,12 @@ impl<F: Float, A: fmt::Debug> fmt::Debug for ClipHandle<F, A> {
 }
 
 impl<F: Float, A: Send + Sync + 'static> ClipHandle<F, A> {
+    /// The width of the port.
+    #[cfg(feature = "fft")]
+    pub(crate) fn channels(&self) -> ChannelMap {
+        self.channels
+    }
+
     /// What the node and the handle of a clip with no value are made of.
     pub(crate) fn pair(
         config: &RenderConfig,
@@ -220,6 +254,7 @@ impl<F: Float, A: Send + Sync + 'static> ClipHandle<F, A> {
         value: &ClipValue<F, A>,
         audio: A,
         frames: Samples,
+        reading: Reading,
     ) -> Result<(Prepared<F, A>, f64), ClipError> {
         let session = self.rate;
         let transport = self.transport.current();
@@ -259,7 +294,7 @@ impl<F: Float, A: Send + Sync + 'static> ClipHandle<F, A> {
         if value.fade_out.is_some() && value.length.is_none() {
             return Err(ClipError::FadeOutWithoutEnd);
         }
-        let fastest = fastest_speed(value, &transport)?;
+        let fastest = fastest_speed(value, &transport, reading.speeds)?;
         let band = match value.interpolation {
             ClipInterpolation::Cubic => None,
             ClipInterpolation::Sinc => Some(self.sinc(fastest)?),
@@ -282,6 +317,8 @@ impl<F: Float, A: Send + Sync + 'static> ClipHandle<F, A> {
             origin: value.region_start(session),
             band,
             level: Level::new(value.gain, value.fade_in, value.fade_out, session.get()),
+            speeds: reading.speeds,
+            transients: reading.transients,
         };
         Ok((prepared, fastest))
     }
@@ -318,6 +355,15 @@ impl<F: Float> ClipHandle<F> {
     /// tempo map published now: a later tempo change that takes a segment out of range leaves
     /// its frames silent and counted in [`out_of_range`](Self::out_of_range).
     pub fn set(&mut self, value: ClipValue<F>) -> Result<Generation, ClipError> {
+        self.set_read(value, Reading::DIRECT)
+    }
+
+    /// [`set`](Self::set) for a node that reads as `reading` says.
+    pub(crate) fn set_read(
+        &mut self,
+        value: ClipValue<F>,
+        reading: Reading,
+    ) -> Result<Generation, ClipError> {
         let audio = &value.audio;
         let (session, port) = (self.rate, self.channels.channels());
         if audio.channels() != port {
@@ -332,7 +378,7 @@ impl<F: Float> ClipHandle<F> {
                 session,
             });
         }
-        let (prepared, _) = self.prepare(&value, audio.clone(), audio.frames())?;
+        let (prepared, _) = self.prepare(&value, audio.clone(), audio.frames(), reading)?;
         let changed = self.current.as_ref().is_none_or(|current| {
             !current.audio.same(&value.audio)
                 || current.layout != value.layout
@@ -496,7 +542,9 @@ impl<F: Float> StreamedClipHandle<F> {
     /// source's, and a speed above the capacity's [`max_speed`](crate::StreamCapacity).
     pub fn set(&mut self, value: ClipValue<F, Streamed>) -> Result<Generation, ClipError> {
         let SourceBounds { frames, most } = self.source;
-        let (prepared, speed) = self.handle.prepare(&value, Streamed, frames)?;
+        let (prepared, speed) = self
+            .handle
+            .prepare(&value, Streamed, frames, Reading::DIRECT)?;
         if speed > most.get() {
             return Err(ClipError::Capacity { speed, most });
         }
@@ -530,12 +578,13 @@ impl<F: Float> StreamedClipHandle<F> {
 fn fastest_speed<F: Float, A>(
     value: &ClipValue<F, A>,
     transport: &Transport,
+    (least, most): (f64, f64),
 ) -> Result<f64, ClipError> {
     let rate = transport.rate().get();
     let mut fastest: f64 = 1.0;
     let mut check = |segment: usize, speeds: [f64; 2], frames: Option<f64>| {
         for speed in speeds {
-            if ReadRate::new(speed).is_none() {
+            if ReadRate::new(speed).is_none() || speed < least || speed > most {
                 return Err(ClipError::Speed {
                     segment,
                     rate: speed,
@@ -552,6 +601,7 @@ fn fastest_speed<F: Float, A>(
         }
     };
     match &value.map {
+        // A clip with no map reads at 1, which every node does.
         None => {}
         Some(ClipMap::Seconds(map)) => {
             let segments = map.segments();

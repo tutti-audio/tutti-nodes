@@ -218,36 +218,84 @@ pub(crate) fn place<F: Float, A>(
                 continue;
             }
             let into = &mut states[(begin - first) as usize..(stop - first) as usize];
-            place_stretch(&mut view, &run, clip, begin, into, hint);
+            let clock = Clock {
+                start: frames.start.get(),
+                base: run.seconds_at(frames.start).get(),
+                seconds_per_frame: run.seconds_per_frame().get(),
+                jumped: run.jumped(),
+                beats: Beats::Run(&run),
+            };
+            place_stretch(&mut view, &clock, clip, begin, into, hint);
         }
         frame = next;
     }
 }
 
-/// [`place`] for the frames of one [`Run`], from `begin`.
+/// The time of a stretch of frames: from `start`, `base` seconds of the tempo map, moving on by
+/// `seconds_per_frame`.
+struct Clock<'a> {
+    start: u64,
+    base: f64,
+    seconds_per_frame: f64,
+    jumped: bool,
+    beats: Beats<'a>,
+}
+
+/// The beats of a [`Clock`]'s frames.
+enum Beats<'a> {
+    /// A run's own.
+    Run(&'a Run),
+    /// The tempo map's, at the clock's seconds.
+    #[cfg(feature = "fft")]
+    Tempo,
+}
+
+impl Clock<'_> {
+    /// The beat at `frame` and the beats a frame moves on by.
+    #[cfg_attr(
+        not(feature = "fft"),
+        expect(unused_variables, reason = "a run has its own beats")
+    )]
+    fn beat_at(&self, view: &mut TempoView<'_>, frame: u64) -> (Beat, f64) {
+        match self.beats {
+            Beats::Run(run) => (run.beat_at(Frame::new(frame)), run.beats_per_frame().get()),
+            #[cfg(feature = "fft")]
+            Beats::Tempo => {
+                let seconds = self.base + (frame - self.start) as f64 * self.seconds_per_frame;
+                let beat = view.beat_at_seconds(Seconds::new(seconds));
+                (
+                    beat,
+                    view.tempo_at(beat).get() / 60.0 * self.seconds_per_frame,
+                )
+            }
+        }
+    }
+}
+
+/// [`place`] for the frames of one [`Clock`], from `begin`.
 fn place_stretch<F: Float, A>(
     view: &mut TempoView<'_>,
-    run: &Run,
+    clock: &Clock<'_>,
     clip: Option<&Prepared<F, A>>,
     begin: u64,
     states: &mut [State],
     hint: &mut usize,
 ) {
-    let start = run.frames().start.get();
-    let jumped = |frame: u64| run.jumped() && frame == start;
+    let start = clock.start;
+    let jumped = |frame: u64| clock.jumped && frame == start;
     for (i, state) in states.iter_mut().enumerate() {
         *state = State {
             jumped: jumped(begin + i as u64),
             ..State::default()
         };
     }
-    let seconds_per_frame = run.seconds_per_frame().get();
+    let seconds_per_frame = clock.seconds_per_frame;
     // A position that stays is a stopped transport's: a clip sounds only while it rolls.
     let Some(clip) = clip.filter(|_| seconds_per_frame > 0.0) else {
         return;
     };
     let rate = 1.0 / seconds_per_frame;
-    let base = run.seconds_at(run.frames().start).get();
+    let base = clock.base;
     // The first frame at or after a time of the tempo map, counted from the first of this stretch.
     let frame_of = |seconds: Seconds| ((seconds.get() - base) * rate - ON_FRAME).ceil() as i64;
     let opens = frame_of(view.seconds_at(clip.start));
@@ -274,9 +322,9 @@ fn place_stretch<F: Float, A>(
             }
             Some(ClipMap::Beats(map)) => {
                 let origin = origin.unwrap_or(clip.start);
-                let beats = (run.beat_at(Frame::new(frame)) - origin).get().max(0.0);
+                let (beat, per_frame) = clock.beat_at(view, frame);
+                let beats = (beat - origin).get().max(0.0);
                 let (index, source, slope) = on_map(map, BeatDuration::new(beats), hint);
-                let per_frame = run.beats_per_frame().get();
                 let short = match checked {
                     Some((at, short)) if at == index => short,
                     _ => {
@@ -286,7 +334,7 @@ fn place_stretch<F: Float, A>(
                         short
                     }
                 };
-                if short || ReadRate::new(rate_of(slope, per_frame, rate)).is_none() {
+                if short || !clip.reads_at(rate_of(slope, per_frame, rate)) {
                     state.refused = true;
                     continue;
                 }
@@ -305,6 +353,29 @@ fn place_stretch<F: Float, A>(
         state.step = rate_of(slope, per_frame, rate) * COUNTS;
         state.sounds = state.position < 0 || !ended(clip.reader.clone(), state.position);
     }
+}
+
+/// Writes to `states` what `clip` is at each frame from `from` on of a transport that had just
+/// started to play from `beat` at frame 0, without a loop: what a stopped transport's clip is
+/// primed by.
+#[cfg(feature = "fft")]
+pub(crate) fn place_from<F: Float, A>(
+    transport: &Transport,
+    clip: &Prepared<F, A>,
+    beat: Beat,
+    from: u64,
+    states: &mut [State],
+    hint: &mut usize,
+) {
+    let mut view = transport.tempo_map().view(transport.rate());
+    let clock = Clock {
+        start: 0,
+        base: view.seconds_at(beat).get(),
+        seconds_per_frame: 1.0 / transport.rate().get(),
+        jumped: false,
+        beats: Beats::Tempo,
+    };
+    place_stretch(&mut view, &clock, Some(clip), from, states, hint);
 }
 
 /// The first frame after `at`, a frame of `run`, where `clip` opens or closes or its map goes on

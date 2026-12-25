@@ -6,7 +6,7 @@ use std::sync::Arc;
 use tutti_buffers::{AudioBuf, ChannelCount, ChannelMap, Float, Planes};
 use tutti_dsp_sample::{SampleLayout, SamplePoint};
 use tutti_graph_node::testing::NodeRig;
-use tutti_graph_node::{Alignment, Arrival, AudioOutput, OutputFrame, RenderConfig};
+use tutti_graph_node::{Alignment, Arrival, AudioOutput, Node, OutputFrame, RenderConfig};
 use tutti_music::MeterMap;
 use tutti_nodes_clip::{Clip, ClipAudio, ClipHandle, ClipValue, Publisher};
 use tutti_tempo::{TempoMap, TempoPoint, Transition};
@@ -143,13 +143,17 @@ pub(crate) fn check(out: &[f64], frames: std::ops::Range<usize>, expected: impl 
     }
 }
 
-pub(crate) struct Rig<F: Float> {
+pub(crate) struct Rig<F: Float, H = ClipHandle<F>> {
     pub(crate) node: NodeRig<F>,
     pub(crate) port: AudioOutput,
-    pub(crate) handle: ClipHandle<F>,
+    pub(crate) handle: H,
     pub(crate) transport: Publisher<Transport>,
     /// The output frames rendered, one vector a channel.
     pub(crate) out: Vec<Vec<f64>>,
+    /// The output frames the graph has skipped, less those it has repeated.
+    skipped: i64,
+    /// The output frame after the last block's.
+    next: Option<Frame>,
 }
 
 impl<F: Float + SamplePoint<F>> Rig<F> {
@@ -160,9 +164,18 @@ impl<F: Float + SamplePoint<F>> Rig<F> {
         Self::over(&mut node, handle, transport)
     }
 
+    /// A mono rig playing `value` under `at`.
+    pub(crate) fn mono(at: Transport, value: ClipValue<F>) -> Self {
+        let mut rig = Self::new(ChannelMap::MONO, at);
+        rig.handle.set(value).unwrap();
+        rig
+    }
+}
+
+impl<F: Float, H> Rig<F, H> {
     pub(crate) fn over(
-        node: &mut Clip<F>,
-        handle: ClipHandle<F>,
+        node: &mut impl Node<F>,
+        handle: H,
         transport: Publisher<Transport>,
     ) -> Self {
         let node = NodeRig::prepare(node, RenderConfig::default()).unwrap();
@@ -173,24 +186,30 @@ impl<F: Float + SamplePoint<F>> Rig<F> {
             handle,
             transport,
             out: vec![Vec::new()],
+            skipped: 0,
+            next: None,
         }
-    }
-
-    /// A mono rig playing `value` under `at`.
-    pub(crate) fn mono(at: Transport, value: ClipValue<F>) -> Self {
-        let mut rig = Self::new(ChannelMap::MONO, at);
-        rig.handle.set(value).unwrap();
-        rig
     }
 
     pub(crate) fn frame(&self) -> usize {
         self.out[0].len()
     }
 
+    /// The output frame of the next block.
+    pub(crate) fn output_frame(&self) -> usize {
+        (self.frame() as i64 + self.skipped) as usize
+    }
+
+    /// Moves the output frames on by `frames`, or back, as a change of the graph's latency does.
+    pub(crate) fn skip(&mut self, frames: i64) {
+        self.skipped += frames;
+    }
+
     /// The next block, of `frames` frames.
     pub(crate) fn block(&mut self, frames: usize) {
-        let at = Frame::new(self.frame() as u64);
-        let follows = (self.frame() > 0).then_some(at);
+        let at = Frame::new(self.output_frame() as u64);
+        let follows = self.next;
+        self.next = Some(at + Samples::new(frames));
         let output = OutputFrame::new(at, Alignment::ZERO, Arrival::ZERO).following(follows);
         let node = &mut self.node;
         assert_no_alloc(|| node.run(Samples::new(frames), output)).unwrap();

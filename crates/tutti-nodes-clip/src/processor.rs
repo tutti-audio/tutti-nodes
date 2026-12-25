@@ -3,6 +3,7 @@
 use crate::handle::{Prepared, Stored};
 use crate::material::{Material, drain_then_borrow};
 use crate::place::{State, next_sound, place};
+use crate::value::ClipMap;
 use arc_lend::Reader;
 use tutti_buffers::{ChannelCount, Float, Planes, PlanesMut};
 use tutti_dsp_sample::{PlaybackPosition, SampleReader};
@@ -16,6 +17,112 @@ use tutti_units::{Frame, Losses, SampleRate, Samples};
 /// The frames composed ahead of what is emitted, and the most composed in one piece: the old side
 /// of a jump the node did not see coming is these frames.
 pub(crate) const AHEAD: usize = crate::CLIP_FADE.get();
+
+/// What the frames of a clip's sides are made of: the source read along the clip's path
+/// ([`Direct`]), or a vocoder over it.
+pub(crate) trait Engine<F: Float, M: Material<F>>: Send + 'static {
+    /// Whether `next`, the frame after `prior`, is another side.
+    fn jumps(prior: &State, next: &State, map: Option<&ClipMap>) -> bool;
+
+    /// Whether the frames composed ahead are of one signal with those that follow only while
+    /// both are of the same output frames of the same roll: a signal made over time, as a
+    /// vocoder's is, where a source read at a position is not.
+    const BOUND_TO_A_ROLL: bool;
+
+    /// The next frame to emit was composed as `then` and is now `now`.
+    fn changed(&mut self, _then: &State, _now: &State) {}
+
+    /// The audio, its layout or its reading is not what it was.
+    fn replaced(&mut self) {}
+
+    /// Writes to `out` the frames of a side: `positions.len() - 1` of them, the first at the
+    /// output frame `side.first`.
+    fn render(
+        &mut self,
+        material: &mut M,
+        side: Side<'_, F, M::Audio>,
+        out: &mut [F],
+        missing: &mut [bool],
+    );
+
+    /// Gets ready for what is to sound, after the block of `block.frames` frames at
+    /// `block.from`. Whether it is ready.
+    fn advance(&mut self, _material: &mut M, _block: Block<'_, F, M::Audio>) -> bool {
+        true
+    }
+
+    /// Forgets everything, as before the first block.
+    fn clear(&mut self) {}
+}
+
+/// A side of the splice to render.
+#[cfg_attr(
+    not(feature = "fft"),
+    expect(dead_code, reason = "only a vocoder asks where in time a side is")
+)]
+pub(crate) struct Side<'a, F: Float, A> {
+    pub(crate) transport: &'a Transport,
+    pub(crate) clip: &'a Prepared<F, A>,
+    /// Whether it is the old side of a jump, run on past the clip's window and region.
+    pub(crate) run_on: bool,
+    /// The output frame of its first frame.
+    pub(crate) first: Frame,
+    /// The path's position at each frame, and one past them.
+    pub(crate) positions: &'a [PlaybackPosition],
+}
+
+/// What [`Engine::advance`] is told of the block just composed.
+#[cfg_attr(
+    not(feature = "fft"),
+    expect(dead_code, reason = "only a vocoder gets ready for what comes")
+)]
+pub(crate) struct Block<'a, F: Float, A> {
+    pub(crate) transport: &'a Transport,
+    pub(crate) clip: Option<&'a Prepared<F, A>>,
+    pub(crate) from: Frame,
+    pub(crate) frames: Samples,
+    /// Whether the frames composed are done with what was rendered for them: silent, with no old
+    /// side fading.
+    pub(crate) free: bool,
+    /// Whether a transport or a value was published.
+    pub(crate) published: bool,
+}
+
+/// The source itself, read by the clip's interpolation: speed and pitch move together.
+pub(crate) struct Direct;
+
+impl<F: Float, M: Material<F>> Engine<F, M> for Direct {
+    const BOUND_TO_A_ROLL: bool = false;
+
+    fn jumps(prior: &State, next: &State, map: Option<&ClipMap>) -> bool {
+        prior.jumps_to(next, map)
+    }
+
+    fn render(
+        &mut self,
+        material: &mut M,
+        side: Side<'_, F, M::Audio>,
+        out: &mut [F],
+        missing: &mut [bool],
+    ) {
+        let reader = if side.run_on {
+            &side.clip.run_on
+        } else {
+            &side.clip.reader
+        };
+        let frames = side.positions.len() - 1;
+        let channels = ChannelCount::clamped(out.len() / AHEAD);
+        read(
+            material,
+            side.clip,
+            reader,
+            side.positions,
+            channels,
+            &mut out[..channels.count() * frames],
+            missing,
+        );
+    }
+}
 
 /// Where the old side of a jump is read from.
 #[derive(Clone, Copy)]
@@ -35,6 +142,9 @@ pub(crate) struct Voice<F: Float> {
     ready: Box<[F]>,
     ready_states: [State; AHEAD],
     ready_len: usize,
+    /// What the next frame to emit was composed for: the frame its transport rolled from, and
+    /// its output frame.
+    composed_for: (Option<Frame>, Frame),
     /// The last frame composed.
     prior: State,
     /// Whether the next frame composed was joined already.
@@ -93,6 +203,7 @@ impl<F: Float> Voice<F> {
             ready: buffer(),
             ready_states: [State::default(); AHEAD],
             ready_len: 0,
+            composed_for: (None, Frame::ZERO),
             prior: State::default(),
             joined: false,
             tail: 0,
@@ -125,9 +236,10 @@ impl<F: Float> Voice<F> {
     /// Compares the frames ahead with what `transport` and `clip` give them now. Where they
     /// differ, or `replaced` says the audio or its reading did, the frames ahead become the old
     /// side of a jump and are composed again.
-    fn check<M: Material<F>>(
+    fn check<M: Material<F>, E: Engine<F, M>>(
         &mut self,
         material: &mut M,
+        engine: &mut E,
         transport: &Transport,
         clip: Option<&Prepared<F, M::Audio>>,
         from: Frame,
@@ -147,7 +259,10 @@ impl<F: Float> Voice<F> {
         if let Some(clip) = clip {
             material.mark(clip, &mut self.states[..len]);
         }
-        let same = !replaced
+        engine.changed(&self.ready_states[0], &self.states[0]);
+        let broken =
+            replaced || E::BOUND_TO_A_ROLL && self.composed_for != (transport.roll_frame(), from);
+        let same = !broken
             && self.states[..len]
                 .iter()
                 .zip(&self.ready_states[..len])
@@ -198,9 +313,10 @@ impl<F: Float> Voice<F> {
 
     /// Composes `frames` frames from `from`, at most [`AHEAD`], into `self.piece`, their states
     /// into `self.states`.
-    fn compose<M: Material<F>>(
+    fn compose<M: Material<F>, E: Engine<F, M>>(
         &mut self,
         material: &mut M,
+        engine: &mut E,
         transport: &Transport,
         clip: Option<&Prepared<F, M::Audio>>,
         from: Frame,
@@ -221,10 +337,19 @@ impl<F: Float> Voice<F> {
         for at in 0..frames {
             let state = self.states[at];
             let joined = std::mem::take(&mut self.joined);
-            if !joined && self.prior.jumps_to(&state, map) {
-                self.stretch(material, clip, done..at, frames, true);
+            if !joined && E::jumps(&self.prior, &state, map) {
+                self.stretch(
+                    material,
+                    engine,
+                    transport,
+                    clip,
+                    from,
+                    done..at,
+                    frames,
+                    true,
+                );
                 done = at;
-                self.run_on(material, clip);
+                self.run_on(material, engine, transport, clip, from + Samples::new(at));
                 self.join(Old::Path, state.starts_the_sample());
             }
             self.prior = state;
@@ -236,16 +361,32 @@ impl<F: Float> Voice<F> {
             self.states[at].missed = state.absent && self.tail == 0;
             self.tail = self.tail.saturating_sub(1);
         }
-        let jumps = self.states[frames - 1].jumps_to(&self.states[frames], map);
-        self.stretch(material, clip, done..frames, frames, jumps);
+        let jumps = E::jumps(&self.states[frames - 1], &self.states[frames], map);
+        self.stretch(
+            material,
+            engine,
+            transport,
+            clip,
+            from,
+            done..frames,
+            frames,
+            jumps,
+        );
     }
 
     /// Renders the frames `span` of a piece of `frames` frames, which have one side, and passes
     /// them through the splice. `ends` says that the side does not go on to the state after.
-    fn stretch<M: Material<F>>(
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the material, the engine and what they render are borrowed apart"
+    )]
+    fn stretch<M: Material<F>, E: Engine<F, M>>(
         &mut self,
         material: &mut M,
+        engine: &mut E,
+        transport: &Transport,
         clip: Option<&Prepared<F, M::Audio>>,
+        from: Frame,
         span: std::ops::Range<usize>,
         frames: usize,
         ends: bool,
@@ -267,15 +408,14 @@ impl<F: Float> Voice<F> {
                     self.states[span.end].position
                 };
                 self.positions[len] = PlaybackPosition::new(goes);
-                read(
-                    material,
+                let side = Side {
+                    transport,
                     clip,
-                    &clip.reader,
-                    &self.positions[..=len],
-                    channels,
-                    &mut self.side,
-                    &mut self.missing,
-                );
+                    run_on: false,
+                    first: from + Samples::new(span.start),
+                    positions: &self.positions[..=len],
+                };
+                engine.render(material, side, &mut self.side, &mut self.missing);
                 let states = &self.states[span.clone()];
                 for plane in self.side.chunks_exact_mut(len).take(width) {
                     for (sample, state) in plane.iter_mut().zip(states) {
@@ -299,7 +439,15 @@ impl<F: Float> Voice<F> {
 
     /// Writes to `self.side` the path of the last frame composed run on for [`AHEAD`] frames: past
     /// the clip's window and its region's end, and silence where it did not sound.
-    fn run_on<M: Material<F>>(&mut self, material: &mut M, clip: Option<&Prepared<F, M::Audio>>) {
+    /// `from` is the frame it runs on from: the one after the last composed.
+    fn run_on<M: Material<F>, E: Engine<F, M>>(
+        &mut self,
+        material: &mut M,
+        engine: &mut E,
+        transport: &Transport,
+        clip: Option<&Prepared<F, M::Audio>>,
+        from: Frame,
+    ) {
         let prior = self.prior;
         let Some(clip) = clip.filter(|_| prior.sounds) else {
             self.side.fill(F::ZERO);
@@ -308,15 +456,14 @@ impl<F: Float> Voice<F> {
         for (k, position) in self.positions.iter_mut().enumerate() {
             *position = PlaybackPosition::new(prior.run_on(k + 1));
         }
-        read(
-            material,
+        let side = Side {
+            transport,
             clip,
-            &clip.run_on,
-            &self.positions,
-            self.channels,
-            &mut self.side,
-            &mut self.missing,
-        );
+            run_on: true,
+            first: from,
+            positions: &self.positions,
+        };
+        engine.render(material, side, &mut self.side, &mut self.missing);
         // The level goes on by the place in the window too.
         for plane in self.side.as_chunks_mut::<AHEAD>().0 {
             for (k, sample) in plane.iter_mut().enumerate() {
@@ -332,9 +479,10 @@ impl<F: Float> Voice<F> {
 
     /// Writes the next block to `out` and composes the frames after it. Returns the frames of the
     /// block left silent because their segment was refused, and those because pages were not in.
-    fn block<M: Material<F>>(
+    fn block<M: Material<F>, E: Engine<F, M>>(
         &mut self,
         material: &mut M,
+        engine: &mut E,
         transport: &Transport,
         clip: Option<&Prepared<F, M::Audio>>,
         from: Frame,
@@ -358,6 +506,7 @@ impl<F: Float> Voice<F> {
             let len = AHEAD.min(frames - done);
             self.compose(
                 material,
+                engine,
                 transport,
                 clip,
                 Frame::new(from + done as u64),
@@ -369,10 +518,11 @@ impl<F: Float> Voice<F> {
             silenced.count(&self.states[..len]);
             done += len;
         }
+        self.composed_for = (transport.roll_frame(), Frame::new(from + frames as u64));
         let len = AHEAD - self.ready_len;
         if len > 0 {
             let at = from + frames as u64 + self.ready_len as u64;
-            self.compose(material, transport, clip, Frame::new(at), len);
+            self.compose(material, engine, transport, clip, Frame::new(at), len);
             for c in 0..width {
                 self.ready[c * AHEAD + self.ready_len..(c + 1) * AHEAD]
                     .copy_from_slice(&self.piece[c * len..][..len]);
@@ -447,7 +597,8 @@ impl Sleep {
 }
 
 /// The processor of a [`Clip`](crate::Clip).
-pub(crate) struct ClipProcessor<F: Float, M: Material<F>> {
+pub(crate) struct ClipProcessor<F: Float, M: Material<F>, E: Engine<F, M> = Direct> {
+    pub(crate) engine: E,
     pub(crate) output: AudioOutput,
     pub(crate) rate: SampleRate,
     pub(crate) transport: Reader<Transport>,
@@ -469,7 +620,7 @@ pub(crate) struct ClipProcessor<F: Float, M: Material<F>> {
     pub(crate) sleep: Sleep,
 }
 
-impl<F: Float, M: Material<F>> Processor<F> for ClipProcessor<F, M> {
+impl<F: Float, M: Material<F>, E: Engine<F, M>> Processor<F> for ClipProcessor<F, M, E> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let from = io.output_frame();
         let follows = io.output_follows_on();
@@ -489,6 +640,7 @@ impl<F: Float, M: Material<F>> Processor<F> for ClipProcessor<F, M> {
                 self.other_rate.add(Losses::lost(frames.get() as u64));
             }
             self.voice.clear();
+            self.engine.clear();
             self.prepared.set(0);
             self.applied.set(value.generation);
             if stopped {
@@ -500,13 +652,27 @@ impl<F: Float, M: Material<F>> Processor<F> for ClipProcessor<F, M> {
         let clip = value.clip.as_ref();
         let replaced = value.content != self.content;
         self.content = value.content;
-        if published || !follows || self.voice.starved() {
-            self.voice
-                .check(&mut self.material, &transport, clip, from, replaced);
+        if replaced {
+            self.engine.replaced();
         }
-        let silenced = self
-            .voice
-            .block(&mut self.material, &transport, clip, from, &mut out);
+        if published || !follows || self.voice.starved() {
+            self.voice.check(
+                &mut self.material,
+                &mut self.engine,
+                &transport,
+                clip,
+                from,
+                replaced,
+            );
+        }
+        let silenced = self.voice.block(
+            &mut self.material,
+            &mut self.engine,
+            &transport,
+            clip,
+            from,
+            &mut out,
+        );
         if silenced.refused > 0 {
             self.out_of_range.add(Losses::lost(silenced.refused as u64));
         }
@@ -515,10 +681,22 @@ impl<F: Float, M: Material<F>> Processor<F> for ClipProcessor<F, M> {
         }
         // The count goes out before the generation that `prepared` reads first.
         let starved = self.voice.starved();
-        let ready = clip.is_none()
-            || self
-                .material
-                .ready(&transport, value.generation, stopped, starved);
+        let primed = self.engine.advance(
+            &mut self.material,
+            Block {
+                transport: &transport,
+                clip,
+                from,
+                frames,
+                free: self.voice.quiet >= AHEAD,
+                published,
+            },
+        );
+        let ready = primed
+            && (clip.is_none()
+                || self
+                    .material
+                    .ready(&transport, value.generation, stopped, starved));
         let count = transport.locates().get().wrapping_add(1);
         self.prepared.set(if ready { count } else { 0 });
         self.applied.set(value.generation);

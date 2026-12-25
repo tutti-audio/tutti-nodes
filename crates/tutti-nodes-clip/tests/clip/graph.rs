@@ -40,6 +40,9 @@ struct Playing {
     graph: Graph<f32>,
     renderer: Renderer<f32>,
     speaker: Port<tutti_graph_node::AudioInput>,
+    /// The clip's output, for a test that wires it elsewhere.
+    #[cfg(feature = "fft")]
+    clip: tutti_graph_node::AudioOutput,
     out: Vec<f64>,
 }
 
@@ -47,16 +50,21 @@ const CLIP: NodeKey = NodeKey::new(1);
 
 impl Playing {
     fn new() -> Self {
+        let transport = Publisher::new(playing(0, 0.0));
+        let (node, mut handle) =
+            Clip::<f32>::new(&RenderConfig::default(), ChannelMap::MONO, &transport);
+        handle.set(ramp_clip(0.0)).unwrap();
+        Self::over(node)
+    }
+
+    /// `node` as the clip of the graph, wired to its output.
+    fn over(node: impl Node<f32> + 'static) -> Self {
         let parts = Graph::<f32>::builder()
             .max_block(MaxBlock::new(Samples::new(BLOCK)).unwrap())
             .workers(0)
             .build()
             .unwrap();
         let (mut graph, renderer) = (parts.graph, parts.renderer);
-        let transport = Publisher::new(playing(0, 0.0));
-        let (node, mut handle) =
-            Clip::<f32>::new(&RenderConfig::default(), ChannelMap::MONO, &transport);
-        handle.set(ramp_clip(0.0)).unwrap();
         let [out] = graph
             .add(CLIP, node)
             .map_err(|error| error.to_string())
@@ -73,6 +81,8 @@ impl Playing {
             graph,
             renderer,
             speaker,
+            #[cfg(feature = "fft")]
+            clip: out,
             out: Vec::new(),
         }
     }
@@ -154,4 +164,143 @@ fn a_stopped_clip_idles_and_wakes_for_a_play() {
     rig.block(64);
     assert!(!rig.node.is_skipped());
     check(rig.mono_out(), at..at + 64, |n| ramp(n - at, 0));
+}
+
+#[cfg(feature = "fft")]
+mod stretched {
+    use super::*;
+    use tutti_nodes_clip::StretchedClip;
+    use tutti_nodes_clip::tutti_dsp_stft::HopOffset;
+    use tutti_nodes_clip::{StretchedClipValue, VocoderSettings};
+    use tutti_nodes_spectral::{HopSize, PitchShifter, WindowLength};
+    use tutti_units::{Mix, Semitones};
+
+    /// The frame the clip starts on: beat 0.25.
+    const START: usize = BEAT / 4;
+
+    /// A tone of 750 Hz, a period of 64 frames.
+    fn tone(n: usize) -> f64 {
+        0.5 * (n as f64 * std::f64::consts::TAU / 64.0).sin()
+    }
+
+    /// The tone under noise: it repeats nowhere, so a frame out of place is seen.
+    fn rough(n: usize) -> f64 {
+        let mixed = (n as u32 ^ 0x5851_f42d).wrapping_mul(0x2c1b_3c6d);
+        tone(n) + 0.25 * (f64::from(mixed ^ (mixed >> 16)) / f64::from(u32::MAX) - 0.5)
+    }
+
+    /// A graph with a stretched clip of `signal` from [`START`], at speed 1.
+    fn stretched(
+        signal: fn(usize) -> f64,
+    ) -> (Playing, tutti_nodes_clip::StretchedClipHandle<f32>) {
+        let transport = Publisher::new(playing(0, 0.0));
+        let (node, mut handle) = StretchedClip::<f32>::new(
+            &RenderConfig::default(),
+            ChannelMap::MONO,
+            &transport,
+            VocoderSettings::new(HopOffset::spread(1)),
+        );
+        let value = clip(
+            tutti_nodes_clip::ClipAudio::Float(audio(60_000, 1, |n, _| signal(n) as f32)),
+            0.25,
+        );
+        let layout = tutti_dsp_sample::SampleLayout::new(value.audio().frames()).unwrap();
+        let value = StretchedClipValue::new(value.audio().clone(), layout, value.start());
+        handle.set(value).unwrap();
+        (Playing::over(node), handle)
+    }
+
+    #[track_caller]
+    fn is_on_time(signal: fn(usize) -> f64, out: &[f64], frames: std::ops::Range<usize>) {
+        for n in frames {
+            let want = signal(n - START);
+            assert!(
+                (out[n] - want).abs() < 2e-3,
+                "frame {n}: {} where {want} is expected",
+                out[n]
+            );
+        }
+    }
+
+    /// The largest step between two frames of `out`.
+    fn largest_step(out: &[f64]) -> f64 {
+        out.windows(2)
+            .map(|pair| (pair[1] - pair[0]).abs())
+            .fold(0.0, f64::max)
+    }
+
+    /// A shifter after the clip declares its latency and the graph has the clip render ahead of
+    /// it, so what comes out of the chain is on the frames of the clip's map.
+    #[test]
+    fn a_stretched_clip_into_a_pitch_shifter_is_on_time() {
+        let (mut playing, handle) = stretched(rough);
+        // A block, silent before the clip starts, to take the first commit.
+        playing.render(1);
+        let (shifter, _controls) = PitchShifter::<f32>::new(
+            ChannelMap::MONO,
+            WindowLength::new(Samples::new(2_048)).unwrap(),
+            HopSize::new(Samples::new(512)).unwrap(),
+            Semitones::new(0.0),
+            Mix::WET,
+        )
+        .unwrap();
+        let key = NodeKey::new(2);
+        let added = playing
+            .graph
+            .add(key, shifter)
+            .map_err(|error| error.to_string())
+            .unwrap();
+        // The signal, then the two controls.
+        let [input, _, _] = added.audio_inputs().indices().unwrap();
+        let [out] = added.audio_outputs().indices().unwrap();
+        let clip_out = Port::new(CLIP, playing.clip);
+        playing
+            .graph
+            .disconnect(Wire::audio(clip_out, playing.speaker))
+            .unwrap();
+        playing
+            .graph
+            .connect(Wire::audio(clip_out, Port::new(key, input)))
+            .unwrap();
+        playing
+            .graph
+            .connect(Wire::audio(Port::new(key, out), playing.speaker))
+            .unwrap();
+        playing.graph.commit().unwrap();
+        playing.render(40);
+        // Past the shifter's own start-up on a tone that begins.
+        is_on_time(rough, &playing.out, START + 2_048..40 * BLOCK);
+        assert_eq!(handle.unprimed_jumps().lost, 0);
+    }
+
+    /// A change of the graph's latency moves the output frames under a playing clip: it is
+    /// joined with no step, and is then on its map at the new frames.
+    #[test]
+    fn a_latency_change_beside_a_stretched_clip_is_joined() {
+        for latency in [100, 4_100] {
+            let (mut playing, _handle) = stretched(tone);
+            playing.render(16);
+            let late = NodeKey::new(2);
+            let [out] = playing
+                .graph
+                .add(late, Late(Latency::new(Samples::new(latency)).unwrap()))
+                .map_err(|error| error.to_string())
+                .unwrap()
+                .audio_outputs()
+                .indices()
+                .unwrap();
+            playing
+                .graph
+                .connect(Wire::audio(Port::new(late, out), playing.speaker))
+                .unwrap();
+            playing.graph.commit().unwrap();
+            playing.render(30);
+            let at = 16 * BLOCK;
+            is_on_time(tone, &playing.out, START + 64..at - 1);
+            is_on_time(tone, &playing.out, at + latency + 1_024..46 * BLOCK);
+            // From where the graph's compensation of the clip's path has filled.
+            let step = largest_step(&playing.out[at + latency..]);
+            assert!(step < 0.075, "{latency}: {step}");
+        }
+    }
 }
