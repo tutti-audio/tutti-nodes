@@ -35,8 +35,8 @@ pub use patch::{InstrumentPatch, PatchReader};
 pub use strip::ChannelStrip;
 pub use subtractive::{
     EnvelopeControls, LadderCells, LadderFilter, LadderSaturation, LadderType, LfoShape,
-    NoiseColour, SubtractiveControls, SubtractiveVoice, SvfCells, SvfFilter, SvfResponse,
-    VoiceFilter, Wave,
+    NoiseColour, SubtractiveControls, SubtractiveVoice, SvfCells, SvfFilter, SvfResponse, Unison,
+    UnisonCopies, VoiceFilter, Wave,
 };
 pub use synth::{DAMP_TIME, LFO_RATE, MelodicPatch, SynthControls, SynthVoice};
 pub use voice::{InstrumentVoice, VoiceOutputs};

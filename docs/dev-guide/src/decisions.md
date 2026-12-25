@@ -916,4 +916,8 @@ for the next block replaced the one in force too early for one node and too late
 - **Filters compute in `f64`,** being recursive.
 - **Per-Note Volume takes the square law** of the channel's Volume. The specification gives no law for it.
 - **The ladder's per-stage saturation is offered,** with one saturator at the input the default.
+- **The unison is the voice's, built in** (`with_unison`), not a count of voices: its copies share the filter's sum, the
+  envelopes and the note, and each side has a filter of its own. The count is fixed for a voice; detune, spread and blend
+  are cells.
+- **A wave fades into the next** on the same phases, since a jump of wave is a step in the output.
 

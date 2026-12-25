@@ -65,10 +65,16 @@ tutti-events.workspace = true
 tutti-music.workspace = true
 # The allocation gate: the test binary installs `AllocDisabler`.
 assert_no_alloc.workspace = true
+# The voice bench.
+criterion.workspace = true
 
 [[test]]
 name = "instrument"
 path = "tests/instrument/main.rs"
+
+[[bench]]
+name = "voices"
+harness = false
 
 [package.metadata.docs.rs]
 all-features = true

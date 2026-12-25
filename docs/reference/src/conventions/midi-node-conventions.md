@@ -386,12 +386,12 @@ Controller 2 multiplying the quality by `16^x`.
 `harmonic_intensity_multiplies_the_quality`.
 
 <a id="m105"></a>**M105.** A write to a `SubtractiveVoice`'s cells shall move a sounding note in a straight line over
-`GAIN_RAMP`, a change of response with the filter's state kept and a second one after the first; a wave shall reach the
-notes that start after the write, and a value that is not finite shall not be taken. Sound Controllers 3, 4 and 6 shall
-move both envelopes.
+`GAIN_RAMP`, a change of response with the filter's state kept and a second one after the first; a wave shall fade into
+the next over `GAIN_RAMP` from the same phases, a second one after the first, and a value that is not finite shall not be
+taken. Sound Controllers 3, 4 and 6 shall move both envelopes.
 
 *Test* (`tutti-nodes-instrument`): `a_cutoff_written_under_a_note_moves_in_a_straight_line`;
-`a_response_written_under_a_note_moves_over_the_ramp`; `a_wave_written_reaches_the_next_note`;
+`a_response_written_under_a_note_moves_over_the_ramp`; `a_wave_written_under_a_note_fades_in`;
 `a_cutoff_that_is_not_finite_is_not_taken`; `an_attack_time_moves_the_filters_envelope_too`.
 
 <a id="m106"></a>**M106.** What a `SubtractiveVoice` renders shall not depend on how its frames are cut into calls, a
@@ -415,12 +415,23 @@ into the loop.
 `the_resonance_of_the_ladder_is_its_feedback`; `a_driven_ladder_saturates_where_it_says`;
 `a_drive_written_under_a_note_moves_in_a_straight_line`.
 
-<a id="m109"></a>**M109.** A `SubtractiveVoice` shall mix its oscillator and its noise, white or pink, at the levels of its
+<a id="m109"></a>**M109.** A `SubtractiveVoice` shall mix its two oscillators, the second `tune_2` from the first, and its noise, white or pink, at the levels of its
 cells, each note with a noise stream of its own, and its LFO shall sweep the cutoff and the pulse width at the rate,
 wave and depths of its cells.
 
 *Test* (`tutti-nodes-instrument`): `the_noise_is_white_or_pink`; `a_second_note_has_noise_of_its_own`;
-`the_mix_scales_the_oscillator`; `the_lfo_sweeps_the_cutoff_by_its_rate_wave_and_depth`; `the_lfo_sweeps_the_pulse_width`.
+`the_mix_scales_the_oscillator`; `the_second_oscillator_is_tuned_over_the_first`;
+`the_lfo_sweeps_the_cutoff_by_its_rate_wave_and_depth`; `the_lfo_sweeps_the_pulse_width`.
+
+<a id="m110"></a>**M110.** A `SubtractiveVoice` with a unison of more than one copy shall give its copies the detune,
+gain and place of the law at its cells, a left and a right through a filter each, balanced by the channel's Pan, with the
+noise in the middle. One copy shall start its cycle where the note starts, and more at random places that follow from the
+voice's seed and the note, so that the same events from `prepare` give the same bits.
+
+*Test* (`tutti-nodes-instrument`): `the_copies_of_a_unison_are_detuned_and_blended`;
+`the_copies_of_a_unison_stand_apart`; `the_cells_of_a_unison_reach_a_sounding_note`;
+`the_channels_pan_balances_a_unison`; `the_noise_of_a_unison_is_in_the_middle`;
+`the_copies_of_a_unison_start_at_random_places`.
 
 <a id="m38"></a>**M38.** An instrument shall report idle only in a block no voice sounded in and that it ends with no voice. A
 voice that gives silence keeps the node awake.

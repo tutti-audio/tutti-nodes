@@ -1,5 +1,5 @@
-//! [`SubtractiveVoice`]: an oscillator through a filter, with an envelope for the level and one
-//! for the cutoff.
+//! [`SubtractiveVoice`]: two oscillators and noise through a filter, with an envelope for the
+//! level and one for the cutoff.
 
 mod filter;
 mod oscillator;
@@ -7,12 +7,15 @@ mod oscillator;
 use tutti_buffers::Float;
 use tutti_dsp_interpolation::{Lerp, Ramp};
 use tutti_dsp_noise::Noise;
-use tutti_dsp_oscillator::{LfoWave, OscillatorStep};
+use tutti_dsp_oscillator::{LfoWave, OscillatorStep, PulseWidth, UnisonTarget};
 use tutti_dsp_section::Section;
 use tutti_param::{Param, Stepped};
 use tutti_ump::midi1::channel_voice::NoteNumber;
 use tutti_ump::midi2::{ControlValue, RegisteredPerNoteController, Velocity};
-use tutti_units::{Amplitude, Cents, Hz, Normalized, SampleRate, Samples, Seconds, Semitones};
+use tutti_units::{
+    Amplitude, Cents, Gain, Hz, Normalized, PhaseStep, RunningPhase, SampleRate, Samples, Seconds,
+    Semitones,
+};
 use tutti_voice_allocation::{Glide, NoteControl, NoteStart, NoteVoice};
 
 use crate::channel::VoiceChannel;
@@ -31,9 +34,10 @@ pub use filter::{
     LadderCells, LadderFilter, LadderSaturation, LadderType, SvfCells, SvfFilter, SvfResponse,
     VoiceFilter,
 };
-use oscillator::VoiceOscillator;
 pub use oscillator::Wave;
+use oscillator::{Copies, VoiceOscillator};
 pub use tutti_dsp_noise::NoiseColour;
+pub use tutti_dsp_oscillator::{Unison, UnisonCopies};
 
 /// The frames between two reads of the filter's envelope, the pitch and the modulation, counted
 /// from the note's start.
@@ -101,19 +105,33 @@ impl EnvelopeControls {
 /// cells.
 ///
 /// A new note takes what the cells say at once. A write moves a sounding note from the next
-/// span its voice renders: the pulse width, the cutoff, the filter's cells, the key tracking
-/// and the two amounts reach what was written in a straight line over [`GAIN_RAMP`], and the
-/// envelopes take their new times and levels where their stages stand. A value that is not
-/// finite, of the cutoff, an amount or the LFO's rate, is not taken: the one before it stays.
-/// The mix and the LFO's depths are reached as the amounts are.
+/// span its voice renders: a wave fades into the next over [`GAIN_RAMP`], a write during a fade
+/// starting when it ends; the pulse widths, the tuning, the unison, the cutoff, the filter's
+/// cells, the key tracking and the two amounts reach what was written in a straight line over
+/// [`GAIN_RAMP`], and the envelopes take their new times and levels where their stages stand.
+/// The mix and the LFO's depths are reached as the amounts are. A value in cents or hertz that
+/// is not finite is not taken: the one before it stays.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct SubtractiveControls<F: VoiceFilter> {
-    /// The oscillator's wave; a saw at first. A write reaches the notes that start after it:
-    /// a sounding note keeps its wave.
-    pub wave: Param<Wave>,
-    /// The width of the pulse wave as a part of its cycle; a half at first.
-    pub pulse_width: Param<Normalized>,
+    /// The first oscillator's wave; a saw at first.
+    pub wave_1: Param<Wave>,
+    /// The second oscillator's wave; a saw at first.
+    pub wave_2: Param<Wave>,
+    /// The width of the first oscillator's pulse as a part of its cycle; a half at first.
+    pub pulse_width_1: Param<Normalized>,
+    /// The width of the second oscillator's pulse; a half at first.
+    pub pulse_width_2: Param<Normalized>,
+    /// The second oscillator's pitch over the first's; 0 at first.
+    pub tune_2: Param<Cents>,
+    /// How far the highest copy of a unison is from the note, and as far the lowest, from 0 to
+    /// [`Unison::MAX_DETUNE`]; 20 cents at first. A voice of one copy does not read it.
+    pub detune: Param<Cents>,
+    /// How wide the copies of a unison stand: 0, all in the middle; 1, from hard left to hard
+    /// right; a half at first.
+    pub spread: Param<Normalized>,
+    /// The gain of a unison's outer copies against its middle one; 1 at first.
+    pub blend: Param<Normalized>,
     /// The cutoff of the filter; 2 kHz at first.
     pub cutoff: Param<Hz>,
     /// The filter's own cells.
@@ -129,8 +147,10 @@ pub struct SubtractiveControls<F: VoiceFilter> {
     /// How far the note's pressure (Polyphonic Key Pressure, or a Member Channel's Channel
     /// Pressure) moves the cutoff at its full value; 0 at first.
     pub pressure_amount: Param<Cents>,
-    /// The oscillator's level into the filter; 1 at first.
+    /// The first oscillator's level into the filter; 1 at first.
     pub level_1: Param<Normalized>,
+    /// The second oscillator's level into the filter; 0 at first.
+    pub level_2: Param<Normalized>,
     /// The noise's level into the filter; 0 at first. Its colour is the voice's
     /// ([`SubtractiveVoice::with_noise_colour`]).
     pub noise: Param<Normalized>,
@@ -142,7 +162,7 @@ pub struct SubtractiveControls<F: VoiceFilter> {
     /// How far the LFO moves the cutoff either side; 0 at first. A destination's
     /// [`lfo_filter`](Modulation::lfo_filter) adds to it.
     pub lfo_cutoff: Param<Cents>,
-    /// How far the LFO moves the pulse's width either side; 0 at first.
+    /// How far the LFO moves both pulses' widths either side; 0 at first.
     pub lfo_pulse_width: Param<Normalized>,
     /// The envelope of the level: 5 ms, 100 ms, 0.8 and 200 ms at first.
     pub amplitude_envelope: EnvelopeControls,
@@ -153,7 +173,14 @@ pub struct SubtractiveControls<F: VoiceFilter> {
 /// The values of the [`SubtractiveControls`] a voice last read.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Settings<S> {
-    pulse_width: f64,
+    wave_1: Wave,
+    wave_2: Wave,
+    pulse_width_1: f64,
+    pulse_width_2: f64,
+    tune_2: f64,
+    detune: f64,
+    spread: f64,
+    blend: f64,
     cutoff: f64,
     resonance: f64,
     shape: S,
@@ -162,6 +189,7 @@ struct Settings<S> {
     velocity_amount: f64,
     pressure_amount: f64,
     level_1: f64,
+    level_2: f64,
     noise: f64,
     lfo_rate: f64,
     lfo_cutoff: f64,
@@ -184,7 +212,14 @@ impl<F: VoiceFilter> SubtractiveControls<F> {
     fn read(&self, before: &Settings<F::Shape>) -> Settings<F::Shape> {
         let (resonance, shape) = F::read(&self.filter);
         Settings {
-            pulse_width: self.pulse_width.load().get(),
+            wave_1: self.wave_1.load(),
+            wave_2: self.wave_2.load(),
+            pulse_width_1: self.pulse_width_1.load().get(),
+            pulse_width_2: self.pulse_width_2.load().get(),
+            tune_2: finite_or(self.tune_2.load().get(), MOST_CENTS, before.tune_2),
+            detune: finite_or(self.detune.load().get(), MOST_CENTS, before.detune),
+            spread: self.spread.load().get(),
+            blend: self.blend.load().get(),
             cutoff: finite_or(self.cutoff.load().get(), MOST_HERTZ, before.cutoff),
             resonance,
             shape,
@@ -205,6 +240,7 @@ impl<F: VoiceFilter> SubtractiveControls<F> {
                 before.pressure_amount,
             ),
             level_1: self.level_1.load().get(),
+            level_2: self.level_2.load().get(),
             noise: self.noise.load().get(),
             lfo_rate: finite_or(self.lfo_rate.load().get(), MOST_LFO_HERTZ, before.lfo_rate)
                 .max(0.0),
@@ -219,7 +255,12 @@ impl<F: VoiceFilter> SubtractiveControls<F> {
 /// The cells' values on their way to what was last read.
 #[derive(Clone, Debug)]
 struct CellRamps {
-    pulse_width: Ramp<f64>,
+    pulse_width_1: Ramp<f64>,
+    pulse_width_2: Ramp<f64>,
+    tune_2: Ramp<f64>,
+    detune: Ramp<f64>,
+    spread: Ramp<f64>,
+    blend: Ramp<f64>,
     cutoff: Ramp<f64>,
     resonance: Ramp<f64>,
     key_track: Ramp<f64>,
@@ -227,6 +268,7 @@ struct CellRamps {
     velocity_amount: Ramp<f64>,
     pressure_amount: Ramp<f64>,
     level_1: Ramp<f64>,
+    level_2: Ramp<f64>,
     noise: Ramp<f64>,
     lfo_cutoff: Ramp<f64>,
     lfo_pulse_width: Ramp<f64>,
@@ -237,7 +279,12 @@ impl CellRamps {
     fn new<S>(read: &Settings<S>, steps: Samples) -> Self {
         let at = |value| Ramp::new(value).with_steps(steps);
         Self {
-            pulse_width: at(read.pulse_width),
+            pulse_width_1: at(read.pulse_width_1),
+            pulse_width_2: at(read.pulse_width_2),
+            tune_2: at(read.tune_2),
+            detune: at(read.detune),
+            spread: at(read.spread),
+            blend: at(read.blend),
             cutoff: at(read.cutoff),
             resonance: at(read.resonance),
             key_track: at(read.key_track),
@@ -245,6 +292,7 @@ impl CellRamps {
             velocity_amount: at(read.velocity_amount),
             pressure_amount: at(read.pressure_amount),
             level_1: at(read.level_1),
+            level_2: at(read.level_2),
             noise: at(read.noise),
             lfo_cutoff: at(read.lfo_cutoff),
             lfo_pulse_width: at(read.lfo_pulse_width),
@@ -252,7 +300,12 @@ impl CellRamps {
     }
 
     fn aim<S>(&mut self, read: &Settings<S>) {
-        self.pulse_width.retarget(read.pulse_width);
+        self.pulse_width_1.retarget(read.pulse_width_1);
+        self.pulse_width_2.retarget(read.pulse_width_2);
+        self.tune_2.retarget(read.tune_2);
+        self.detune.retarget(read.detune);
+        self.spread.retarget(read.spread);
+        self.blend.retarget(read.blend);
         self.cutoff.retarget(read.cutoff);
         self.resonance.retarget(read.resonance);
         self.key_track.retarget(read.key_track);
@@ -260,6 +313,7 @@ impl CellRamps {
         self.velocity_amount.retarget(read.velocity_amount);
         self.pressure_amount.retarget(read.pressure_amount);
         self.level_1.retarget(read.level_1);
+        self.level_2.retarget(read.level_2);
         self.noise.retarget(read.noise);
         self.lfo_cutoff.retarget(read.lfo_cutoff);
         self.lfo_pulse_width.retarget(read.lfo_pulse_width);
@@ -312,23 +366,41 @@ fn about_centre(value: ControlValue) -> f64 {
     }
 }
 
-/// The noise's seed for the `count`th note of a voice, of `key` on `channel`: SplitMix64 of the
-/// three, so that two notes do not share a stream.
-fn seed(channel: u8, key: u8, count: u64) -> u64 {
-    let mut z = (u64::from(channel) << 56 | u64::from(key) << 48)
-        .wrapping_add(count)
-        .wrapping_add(0x9E37_79B9_7F4A_7C15);
+/// SplitMix64's output of `state`.
+fn split_mix(state: u64) -> u64 {
+    let mut z = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     z ^ (z >> 31)
 }
 
+/// What a note's random figures follow from, so that two notes do not share them: the voice's
+/// seed, the note's Channel and key, and its count among the voice's notes.
+fn note_seed(seed: u64, channel: u8, key: u8, count: u64) -> u64 {
+    [u64::from(channel) << 8 | u64::from(key), count]
+        .into_iter()
+        .fold(seed, |state, word| split_mix(state ^ word))
+}
+
+/// The stream of a note's noise, after its two oscillators'.
+const NOISE_STREAM: u64 = 2;
+
+/// The phases the copies of `oscillator` start from: the start of the cycle for one copy, and
+/// for more a random one each, as Szabo's supersaw has.
+fn phases(note: u64, oscillator: u64, copies: UnisonCopies) -> [RunningPhase; Unison::MAX_COPIES] {
+    core::array::from_fn(|copy| {
+        if copies.get() == 1 {
+            RunningPhase::ZERO
+        } else {
+            let word = split_mix(split_mix(note ^ oscillator) ^ copy as u64);
+            RunningPhase::ZERO.wrapping_add(PhaseStep::new(word))
+        }
+    })
+}
+
 /// What a voice reads on its grid and moves between in a straight line.
 #[derive(Clone, Copy, Debug)]
 struct Point<C> {
-    /// The oscillator's frequency.
-    hertz: f64,
-    pulse_width: f64,
     /// The LFO's value.
     wave: f64,
     filter: C,
@@ -339,9 +411,9 @@ fn between(from: f64, to: f64, frame: usize) -> f64 {
     from + (to - from) * (frame as f64 / GRID as f64)
 }
 
-/// A subtractive voice: a band-limited oscillator and noise through a filter whose cutoff an
-/// envelope, the keyboard, the velocity, the channel and the note's own controllers move, and an
-/// envelope for its level.
+/// A subtractive voice: two band-limited oscillators, each in the copies of a unison, and noise
+/// through a filter whose cutoff an envelope, the keyboard, the velocity, the channel and the
+/// note's own controllers move, and an envelope for its level.
 ///
 /// The filter is a type, [`SvfFilter`] or [`LadderFilter`], given to [`new`](Self::new); its cells are in
 /// [`SubtractiveControls::filter`]. [`SynthVoice`](crate::SynthVoice) is the small example of a
@@ -357,6 +429,25 @@ fn between(from: f64, to: f64, frame: usize) -> f64 {
 /// let (node, _controls) = Instrument::new(VoiceConfig::default(), MelodicPatch, voice);
 /// # let _ = node;
 /// ```
+///
+/// # Oscillators and unison
+///
+/// Each oscillator has its own wave, pulse width and level, and the second is
+/// [`tune_2`](SubtractiveControls::tune_2) from the first. A wave is one of [`Wave`]'s, band
+/// limited as [`UnisonOscillator`](tutti_dsp_oscillator::UnisonOscillator) reads them; its pulse
+/// has no mean at any width.
+///
+/// [`with_unison`](Self::with_unison) gives each oscillator the copies of a [`Unison`]: the law
+/// takes the [`detune`](SubtractiveControls::detune), [`spread`](SubtractiveControls::spread)
+/// and [`blend`](SubtractiveControls::blend) cells, and the constant-power pan law places each
+/// copy. A voice of one copy reads none of the three.
+///
+/// One copy starts its cycle where the note starts. More copies start at random places, as the
+/// supersaw of Szabo's thesis does; the place of each follows from the voice's
+/// [seed](Self::with_seed), the note's Channel and key, its count among the voice's notes since
+/// `prepare`, the oscillator and the copy, so the same events from `prepare` give the same bits.
+/// The voices of an instrument are clones of one, so two of them playing the same key as their
+/// first notes start alike.
 ///
 /// # Pitch and level
 ///
@@ -413,13 +504,14 @@ fn between(from: f64, to: f64, frame: usize) -> f64 {
 ///
 /// # Level, pan and sends
 ///
-/// The voice is one signal that a [`ChannelStrip`] places, as a
-/// [`SynthVoice`](crate::SynthVoice)'s is.
+/// A voice of one copy is one signal that a [`ChannelStrip`] places, as a
+/// [`SynthVoice`](crate::SynthVoice)'s is. A voice of a unison has a left and a right, each
+/// through a filter of its own, which [`ChannelStrip::apply_stereo`] balances.
 ///
 /// # Noise
 ///
-/// Each note has a stream of its own, seeded by its Channel, key and count of the voice's notes
-/// since `prepare`, so the same events from `prepare` give the same bits.
+/// Each note has a stream of its own, seeded as its copies' places are. It goes to the middle:
+/// into both filters of a unison, 3 dB down in each.
 #[derive(Clone, Debug)]
 pub struct SubtractiveVoice<F: VoiceFilter> {
     controls: SubtractiveControls<F>,
@@ -429,7 +521,11 @@ pub struct SubtractiveVoice<F: VoiceFilter> {
     /// The velocity the note was struck with, from 0 to 1.
     velocity: f64,
     gain: f64,
-    oscillator: VoiceOscillator,
+    unison: Unison,
+    /// What the notes' random figures follow from.
+    seed: u64,
+    oscillators: [VoiceOscillator; 2],
+    copies: Copies,
     read: Settings<F::Shape>,
     cells: CellRamps,
     /// The filter's shape on its way from the first to the second, and how far it is, from 0
@@ -452,7 +548,9 @@ pub struct SubtractiveVoice<F: VoiceFilter> {
     points: Option<[Point<F::Coefficients>; 2]>,
     /// Whether the note has given no frame.
     fresh: bool,
-    state: <F::Coefficients as Section>::State,
+    /// The filter's state for the left and the right; a voice of one copy has one signal and
+    /// uses the first.
+    states: [<F::Coefficients as Section>::State; 2],
     strip: ChannelStrip,
 }
 
@@ -461,10 +559,17 @@ impl<F: VoiceFilter> SubtractiveVoice<F> {
     #[must_use]
     pub fn new(filter: F) -> (Self, SubtractiveControls<F>) {
         let controls = SubtractiveControls {
-            wave: Param::new(Wave::Saw),
-            pulse_width: Param::new(Normalized::clamped(0.5)),
+            wave_1: Param::new(Wave::Saw),
+            wave_2: Param::new(Wave::Saw),
+            pulse_width_1: Param::new(Normalized::clamped(0.5)),
+            pulse_width_2: Param::new(Normalized::clamped(0.5)),
+            tune_2: Param::new(Cents::new(0.0)),
+            detune: Param::new(Cents::new(20.0)),
+            spread: Param::new(Normalized::clamped(0.5)),
+            blend: Param::new(Normalized::MAX),
             pressure_amount: Param::new(Cents::new(0.0)),
             level_1: Param::new(Normalized::MAX),
+            level_2: Param::new(Normalized::MIN),
             noise: Param::new(Normalized::MIN),
             lfo_rate: Param::new(LFO_RATE),
             lfo_wave: Param::new(LfoShape::Sine),
@@ -481,7 +586,14 @@ impl<F: VoiceFilter> SubtractiveVoice<F> {
         let rate = SampleRate::HZ_48000;
         let (resonance, shape) = F::read(&controls.filter);
         let read = controls.read(&Settings {
-            pulse_width: 0.5,
+            wave_1: Wave::Saw,
+            wave_2: Wave::Saw,
+            pulse_width_1: 0.5,
+            pulse_width_2: 0.5,
+            tune_2: 0.0,
+            detune: 20.0,
+            spread: 0.5,
+            blend: 1.0,
             cutoff: 2_000.0,
             resonance,
             shape,
@@ -490,6 +602,7 @@ impl<F: VoiceFilter> SubtractiveVoice<F> {
             velocity_amount: 0.0,
             pressure_amount: 0.0,
             level_1: 1.0,
+            level_2: 0.0,
             noise: 0.0,
             lfo_rate: LFO_RATE.get(),
             lfo_cutoff: 0.0,
@@ -498,13 +611,17 @@ impl<F: VoiceFilter> SubtractiveVoice<F> {
             contour: controls.filter_envelope.read(),
         });
         let design = read.amplitude.design(Times::default(), rate);
+        let unison = Unison::even(const { UnisonCopies::new(1).unwrap() });
         let voice = Self {
             filter,
             rate,
             pitch: NotePitch::new(),
             velocity: 0.0,
             gain: 0.0,
-            oscillator: VoiceOscillator::new(Wave::Saw),
+            unison,
+            seed: 0,
+            oscillators: [VoiceOscillator::new(unison.copies(), Wave::Saw); 2],
+            copies: Copies::UNREAD,
             read,
             cells: CellRamps::new(&read, Samples::new(0)),
             shapes: (read.shape, read.shape),
@@ -521,11 +638,34 @@ impl<F: VoiceFilter> SubtractiveVoice<F> {
             since: 0,
             points: None,
             fresh: true,
-            state: Default::default(),
+            states: Default::default(),
             strip: ChannelStrip::new(rate),
             controls: controls.clone(),
         };
         (voice, controls)
+    }
+
+    /// The voice with each oscillator in the copies of `unison`; one copy unless said otherwise.
+    /// A voice of more than one is stereo.
+    #[must_use]
+    pub fn with_unison(mut self, unison: Unison) -> Self {
+        self.unison = unison;
+        self.copies = Copies::UNREAD;
+        self.oscillators = [VoiceOscillator::new(unison.copies(), Wave::Saw); 2];
+        self
+    }
+
+    /// The voice whose notes' random phases and noise follow from `seed`; 0 unless said
+    /// otherwise.
+    #[must_use]
+    pub fn with_seed(mut self, seed: u64) -> Self {
+        self.seed = seed;
+        self
+    }
+
+    /// Whether the voice's sound has two sides: a unison's copies stand apart.
+    fn is_stereo(&self) -> bool {
+        self.unison.copies().get() > 1
     }
 
     /// The voice with noise of `colour`; white unless said otherwise.
@@ -550,8 +690,10 @@ impl<F: VoiceFilter> SubtractiveVoice<F> {
         self.reshaped = Ramp::new(1.0);
         self.channel = ChannelRamps::new(steps);
         self.times = Times::default();
-        self.oscillator = VoiceOscillator::new(self.controls.wave.load());
-        self.state = Default::default();
+        self.oscillators = [self.read.wave_1, self.read.wave_2]
+            .map(|wave| VoiceOscillator::new(self.unison.copies(), wave));
+        self.copies = Copies::UNREAD;
+        self.states = Default::default();
         self.since = 0;
         self.points = None;
         self.fresh = true;
@@ -581,39 +723,59 @@ impl<F: VoiceFilter> SubtractiveVoice<F> {
         self.fresh = false;
     }
 
-    /// Writes the next `out.len()` frames of the voice's one signal, with `modulation` on it.
-    fn render_mono<S: Float>(&mut self, modulation: &Modulation, out: &mut [S]) {
+    /// Writes the next frames of the voice, with `modulation` on it: its one signal to `left`,
+    /// or its two sides to `left` and `right`, which are as long.
+    fn render_sides<S: Float>(
+        &mut self,
+        modulation: &Modulation,
+        left: &mut [S],
+        mut right: Option<&mut [S]>,
+    ) {
         if self.amplitude.is_idle() {
-            out.fill(S::ZERO);
+            left.fill(S::ZERO);
+            if let Some(right) = right {
+                right.fill(S::ZERO);
+            }
             return;
         }
         self.follow(modulation);
         let bend = modulation.bend.get();
         let mut done = 0;
         // Each turn renders at least one frame.
-        while done < out.len() {
+        while done < left.len() {
             if self.amplitude.is_idle() {
-                out[done..].fill(S::ZERO);
+                left[done..].fill(S::ZERO);
+                if let Some(right) = right {
+                    right[done..].fill(S::ZERO);
+                }
                 return;
             }
-            let frames = (GRID - self.since).min(out.len() - done);
-            self.render_chunk(bend, &mut out[done..done + frames]);
+            let frames = (GRID - self.since).min(left.len() - done);
+            let span = done..done + frames;
+            let right = right.as_deref_mut().map(|right| &mut right[span.clone()]);
+            self.render_chunk(bend, &mut left[span], right);
             done += frames;
         }
     }
 
-    /// Writes `out`, which ends at the next grid point or before it.
-    fn render_chunk<S: Float>(&mut self, bend: f64, out: &mut [S]) {
-        let frames = Samples::new(out.len());
+    /// Writes a chunk, which ends at the next grid point or before it.
+    fn render_chunk<S: Float>(&mut self, bend: f64, left: &mut [S], mut right: Option<&mut [S]>) {
+        let frames = Samples::new(left.len());
         let glide = self.pitch.glide.block(frames);
-        let pulse_width = self.cells.pulse_width.block(frames);
+        let pulse_width_1 = self.cells.pulse_width_1.block(frames);
+        let pulse_width_2 = self.cells.pulse_width_2.block(frames);
+        let tune_2 = self.cells.tune_2.block(frames);
+        let detune = self.cells.detune.block(frames);
+        let spread = self.cells.spread.block(frames);
+        let blend = self.cells.blend.block(frames);
         let cutoff = self.cells.cutoff.block(frames);
         let resonance = self.cells.resonance.block(frames);
         let key_track = self.cells.key_track.block(frames);
         let envelope_amount = self.cells.envelope_amount.block(frames);
         let pressure_amount = self.cells.pressure_amount.block(frames);
         let level_1 = self.cells.level_1.block(frames);
-        let noise = self.cells.noise.block(frames);
+        let level_2 = self.cells.level_2.block(frames);
+        let noise_level = self.cells.noise.block(frames);
         let lfo_cutoff = self.cells.lfo_cutoff.block(frames);
         let lfo_pulse_width = self.cells.lfo_pulse_width.block(frames);
         let pressure = self.note.pressure.block(frames);
@@ -657,13 +819,35 @@ impl<F: VoiceFilter> SubtractiveVoice<F> {
                 let part = (along * f64::from(PARTS)) as u32;
                 filter = design(self.shapes.0).lerp(&filter, part, PARTS);
             }
-            let next = Point {
-                hertz: hertz(pitch + shaken),
-                pulse_width: (pulse_width.value_at(0) + wave * lfo_pulse_width.value_at(0))
-                    .clamp(0.0, 1.0),
-                wave,
-                filter,
-            };
+            let first = self.points.is_none();
+            self.copies.follow(
+                self.unison,
+                detune.value_at(0),
+                spread.value_at(0),
+                blend.value_at(0),
+            );
+            let tuned = [0.0, tune_2.value_at(0) / 100.0];
+            let widths = [pulse_width_1.value_at(0), pulse_width_2.value_at(0)];
+            let levels = [level_1.value_at(0), level_2.value_at(0)];
+            let waves = [self.read.wave_1, self.read.wave_2];
+            let fade = self.ramp_frames();
+            for (i, oscillator) in self.oscillators.iter_mut().enumerate() {
+                let hz = hertz(pitch + shaken + tuned[i]);
+                let width = widths[i] + wave * lfo_pulse_width.value_at(0);
+                let copies = &self.copies;
+                let gain = |gain: f32| Gain::new(f64::from(gain) * levels[i]);
+                let target = UnisonTarget {
+                    steps: copies.ratio.map(|ratio| {
+                        OscillatorStep::new(Hz::new(hz * f64::from(ratio)), self.rate)
+                    }),
+                    left: copies.left.map(gain),
+                    right: copies.right.map(gain),
+                    width: PulseWidth::new(Normalized::clamped(width)),
+                };
+                oscillator.change(waves[i], fade);
+                oscillator.aim(&target, first);
+            }
+            let next = Point { wave, filter };
             let last = self.points.map_or(next, |[_, last]| last);
             self.points = Some([last, next]);
         }
@@ -672,25 +856,23 @@ impl<F: VoiceFilter> SubtractiveVoice<F> {
         };
 
         let since = self.since;
-        let rate = self.rate;
-        let step = |hz: f64| OscillatorStep::<f32>::new(Hz::new(hz), rate);
-        let steady = step(to.hertz);
-        let mut raw = [0.0_f32; GRID];
-        let raw = &mut raw[..out.len()];
-        self.oscillator.fill(raw, |frame| {
-            let at = since + frame;
-            let step = if from.hertz == to.hertz {
-                steady
-            } else {
-                step(between(from.hertz, to.hertz, at))
-            };
-            let width = between(from.pulse_width, to.pulse_width, at);
-            (step, Normalized::clamped(width))
-        });
+        let length = left.len();
+        let stereo = right.is_some();
+        let mut raw = [[0.0_f32; GRID]; 2];
+        {
+            let [raw_left, raw_right] = &mut raw;
+            for oscillator in &mut self.oscillators {
+                let right = stereo.then_some(&mut raw_right[..length]);
+                oscillator.mix(&mut raw_left[..length], right);
+            }
+        }
 
-        for (frame, (sample, &raw)) in out.iter_mut().zip(raw.iter()).enumerate() {
+        for (frame, sample) in left.iter_mut().enumerate() {
             if self.amplitude.is_idle() {
                 *sample = S::ZERO;
+                if let Some(right) = right.as_deref_mut() {
+                    right[frame] = S::ZERO;
+                }
                 continue;
             }
             let at = since + frame;
@@ -699,9 +881,11 @@ impl<F: VoiceFilter> SubtractiveVoice<F> {
             } else {
                 from.filter.lerp(&to.filter, at as u32, GRID as u32)
             };
-            let mixed = f64::from(raw) * level_1.value_at(frame)
-                + self.noise.tick() * noise.value_at(frame);
-            let filtered = filter.tick(&mut self.state, mixed);
+            let mut noise = self.noise.tick() * noise_level.value_at(frame);
+            if stereo {
+                // In the middle, as a copy is by the constant-power law.
+                noise *= core::f64::consts::FRAC_1_SQRT_2;
+            }
             let wave = between(from.wave, to.wave, at);
             let level = self.amplitude.level().get()
                 * self.gain
@@ -709,13 +893,21 @@ impl<F: VoiceFilter> SubtractiveVoice<F> {
                 * volume.value_at(frame)
                 * tremolo_gain(tremolo.value_at(frame), wave);
             self.amplitude.advance(Samples::new(1));
-            *sample = S::from_design(filtered * level);
+            let [state_left, state_right] = &mut self.states;
+            let mixed = f64::from(raw[0][frame]) + noise;
+            *sample = S::from_design(filter.tick(state_left, mixed) * level);
+            if let Some(right) = right.as_deref_mut() {
+                let mixed = f64::from(raw[1][frame]) + noise;
+                right[frame] = S::from_design(filter.tick(state_right, mixed) * level);
+            }
         }
-        reset_unbounded::<F::Coefficients>(&mut self.state);
+        for state in &mut self.states {
+            reset_unbounded::<F::Coefficients>(state);
+        }
         self.contour.advance(frames);
         self.vibrato.lfo.advance(frames);
         self.vibrato.shake.advance(frames);
-        self.since = (self.since + out.len()) % GRID;
+        self.since = (self.since + length) % GRID;
     }
 }
 
@@ -742,8 +934,11 @@ impl<F: VoiceFilter> NoteVoice for SubtractiveVoice<F> {
         self.vibrato = Vibrato::with(wave, Hz::new(self.read.lfo_rate), self.rate);
         self.note = NoteRamps::new(self.ramp_frames());
         self.notes = self.notes.wrapping_add(1);
-        let seed = seed(note.channel.get(), note.key.get(), self.notes);
-        self.noise = Noise::new(self.noise_colour, seed);
+        let random = note_seed(self.seed, note.channel.get(), note.key.get(), self.notes);
+        for (index, oscillator) in (0..).zip(&mut self.oscillators) {
+            oscillator.restart(phases(random, index, self.unison.copies()));
+        }
+        self.noise = Noise::new(self.noise_colour, split_mix(random ^ NOISE_STREAM));
         self.amplitude
             .start(self.read.amplitude.design(self.times, self.rate));
         self.contour
@@ -821,8 +1016,14 @@ impl<F: VoiceFilter> InstrumentVoice for SubtractiveVoice<F> {
         (): &(),
         mut out: VoiceOutputs<'_, S>,
     ) {
-        self.render_mono(&channel.modulation, out.main[0]);
-        self.strip.apply(channel, &mut out);
+        if self.is_stereo() {
+            let [left, right] = &mut out.main;
+            self.render_sides(&channel.modulation, left, Some(right));
+            self.strip.apply_stereo(channel, &mut out);
+        } else {
+            self.render_sides(&channel.modulation, out.main[0], None);
+            self.strip.apply(channel, &mut out);
+        }
     }
 
     fn is_at_rest(&self) -> bool {

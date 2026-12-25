@@ -1,6 +1,6 @@
-//! The subtractive voice: the spectra of its waves, each term of its cutoff, its filter's
-//! responses and its envelopes, its noise, its LFO and its notes' own controllers, all through the
-//! instrument that plays it.
+//! The subtractive voice: the spectra of its waves, its two oscillators and their unison, each
+//! term of its cutoff, its filter's responses and its envelopes, its noise, its LFO and its notes'
+//! own controllers, all through the instrument that plays it.
 
 use std::f64::consts::{FRAC_1_SQRT_2, PI};
 
@@ -12,7 +12,8 @@ use tutti_nodes_contract::Instance;
 use tutti_nodes_contract::midi::{midi1_ump, note_number, pitch_bend, timed};
 use tutti_nodes_instrument::{
     Instrument, LadderFilter, LadderSaturation, LadderType, LfoShape, MelodicPatch, NoiseColour,
-    SubtractiveControls, SubtractiveVoice, SvfFilter, SvfResponse, VoiceFilter, Wave,
+    SubtractiveControls, SubtractiveVoice, SvfFilter, SvfResponse, Unison, UnisonCopies,
+    VoiceFilter, Wave,
 };
 use tutti_ump::Ump;
 use tutti_ump::midi1::U7;
@@ -42,7 +43,7 @@ fn low_pass(cutoff: f64) -> f64 {
 /// A flat amplitude envelope, a sine, and the cutoff at `cutoff`.
 fn sine<F: VoiceFilter>(cutoff: f64) -> impl Fn(&SubtractiveControls<F>) {
     move |controls| {
-        controls.wave.store(Wave::Sine);
+        controls.wave_1.store(Wave::Sine);
         controls.cutoff.store(Hz::new(cutoff));
     }
 }
@@ -116,8 +117,8 @@ fn assert_ratio(got: f64, want: f64, bound: f64, what: &str) {
 fn the_waves_have_the_harmonics_of_their_series() {
     let of = |wave: Wave| {
         let open = move |controls: &SubtractiveControls<SvfFilter>| {
-            controls.wave.store(wave);
-            controls.pulse_width.store(Normalized::new(0.25).unwrap());
+            controls.wave_1.store(wave);
+            controls.pulse_width_1.store(Normalized::new(0.25).unwrap());
             controls.cutoff.store(Hz::new(1.0e9));
         };
         played(open, vec![on(0, 45)], 2.0)
@@ -332,29 +333,236 @@ fn a_cutoff_that_is_not_finite_is_not_taken() {
     assert_ratio(peak(&stream[90_000..96_000]), before, 1e-3, "unmoved");
 }
 
-/// A wave written under a note reaches the notes that start after it.
+/// A wave written under a note is faded into over 5 ms. The sine and the triangle read one
+/// phase a quarter cycle apart in their fundamentals, `sin` and `8 / pi^2` of `cos`, so half way
+/// the fundamental is `hypot(1, 8 / pi^2) / 2` of the sine's. A second wave written during the
+/// fade starts when it ends, so the output has no step.
 #[test]
-fn a_wave_written_reaches_the_next_note() {
-    let (instance, controls) = made(
-        |controls| controls.cutoff.store(Hz::new(1.0e9)),
-        vec![on(0, 45), off(96_000, 45), on(120_000, 57)],
-    );
-    let instance = instance.with_tweak_at(4_800, move || controls.wave.store(Wave::Sine));
+fn a_wave_written_under_a_note_fades_in() {
+    let (instance, controls) = made(sine(1.0e9), vec![on(0, KEY)]);
+    let again = controls.clone();
+    let instance = instance
+        .with_tweak_at(48_000, move || controls.wave_1.store(Wave::Triangle))
+        .with_tweak_at(48_064, move || again.wave_1.store(Wave::Sine));
+    let stream = left(instance, 2.0);
+    let before = component(&stream[46_200..47_400], 880.0);
+    let triangle = 8.0 / (PI * PI);
+    let half = component(&stream[48_093..48_148], 880.0) / before;
+    assert_ratio(half, f64::hypot(1.0, triangle) / 2.0, 0.08, "half way");
+    let steepest = stream[47_000..50_000]
+        .windows(2)
+        .fold(0.0_f64, |most, pair| most.max((pair[1] - pair[0]).abs()));
+    let slope = before * 2.0 * PI * 880.0 / RATE;
+    assert!(steepest < 1.3 * slope, "a step of {steepest}, over {slope}");
+    let back = component(&stream[60_000..72_000], 880.0);
+    assert_ratio(back, before, 1e-3, "and the sine after it");
+}
+
+/// The second oscillator has its own wave, width and level, and is `tune_2` from the first: a
+/// fifth of 700 cents at half the level, then written an octave up under the note.
+#[test]
+fn the_second_oscillator_is_tuned_over_the_first() {
+    let set = |controls: &SubtractiveControls<SvfFilter>| {
+        sine(1.0e9)(controls);
+        controls.wave_2.store(Wave::Sine);
+        controls.tune_2.store(Cents::new(700.0));
+        controls.level_2.store(Normalized::new(0.5).unwrap());
+    };
+    let (instance, controls) = made(set, vec![on(0, 69)]);
+    let octave = controls.clone();
+    let instance = instance.with_tweak_at(96_000, move || octave.tune_2.store(Cents::new(1_200.0)));
     let stream = left(instance, 4.0);
-    let saw = component(&stream[48_000..96_000], 220.0) / component(&stream[48_000..96_000], 110.0);
-    assert_ratio(saw, 0.5, 1e-2, "the sounding note is still a saw");
-    let next = &stream[144_000..192_000];
-    let first = component(next, 220.0);
-    assert!(first > 0.05, "the second note sounds: {first}");
-    let second = component(next, 440.0) / first;
-    assert!(second < 1e-3, "the next note is a sine: {second}");
+    let fifth = 440.0 * (7.0_f64 / 12.0).exp2();
+    let first = steady(&stream, 440.0);
+    let second = steady(&stream, fifth) / first;
+    assert_ratio(second, 0.5, 1e-2, "the fifth");
+    let written = &stream[144_000..192_000];
+    assert_ratio(component(written, 880.0) / first, 0.5, 1e-2, "the octave");
+    assert!(component(written, fifth) / first < 1e-2, "no fifth is left");
+
+    let pulse = |controls: &SubtractiveControls<SvfFilter>| {
+        controls.cutoff.store(Hz::new(1.0e9));
+        controls.level_1.store(Normalized::MIN);
+        controls.level_2.store(Normalized::MAX);
+        controls.wave_2.store(Wave::Pulse);
+        controls.pulse_width_2.store(Normalized::new(0.25).unwrap());
+    };
+    let stream = played(pulse, vec![on(0, 45)], 2.0);
+    // `|sin(pi k w)| / (k sin(pi w))` at `w` a quarter and `k` two.
+    let harmonic = steady(&stream, 220.0) / steady(&stream, 110.0);
+    assert_ratio(harmonic, FRAC_1_SQRT_2, 1e-2, "its own width");
+}
+
+/// A voice of `copies` copies, spaced evenly, playing `events`, its cells as `set` makes them,
+/// with `seed`.
+fn unison(
+    copies: u8,
+    seed: u64,
+    polyphony: usize,
+    set: impl FnOnce(&SubtractiveControls<SvfFilter>),
+    events: Vec<Timed<Ump>>,
+) -> (Instance<f64>, SubtractiveControls<SvfFilter>) {
+    let law = Unison::even(UnisonCopies::new(copies).unwrap());
+    let (voice, controls) = SubtractiveVoice::new(SvfFilter);
+    let voice = voice.with_unison(law).with_seed(seed);
+    built((voice, controls), polyphony, set, events)
+}
+
+/// Both streams of `seconds` of `instance`.
+fn sides(instance: Instance<f64>, seconds: f64) -> [Vec<f64>; 2] {
+    streams(instance, (seconds * RATE / 64.0).ceil() as usize)
+}
+
+/// Three copies of a sine at A5, `detune` cents either side, `spread` apart and the outer ones at
+/// `blend` of the middle.
+fn three(detune: f64, spread: f64, blend: f64) -> impl Fn(&SubtractiveControls<SvfFilter>) {
+    move |controls| {
+        sine(1.0e9)(controls);
+        controls.detune.store(Cents::new(detune));
+        controls.spread.store(Normalized::new(spread).unwrap());
+        controls.blend.store(Normalized::new(blend).unwrap());
+    }
+}
+
+/// The components of a second of `stream` from `start` at A5 and 100 cents under and over it.
+fn around(stream: &[f64], start: usize) -> [f64; 3] {
+    let second = &stream[start..start + 48_000];
+    [-100.0, 0.0, 100.0].map(|cents: f64| component(second, 880.0 * (cents / 1200.0).exp2()))
+}
+
+/// The even law: the copies are a detune either side of the note, the outer ones at `blend` of
+/// the middle, and the squares of the gains sum to 1, so the middle one of three at a blend of a
+/// half is `1 / sqrt(1.5)` of a voice of one copy. A spread of 0 leaves the sides alike.
+#[test]
+fn the_copies_of_a_unison_are_detuned_and_blended() {
+    let alone = level(sine(1.0e9), vec![]);
+    let (instance, _) = unison(3, 0, 4, three(100.0, 0.0, 0.5), vec![on(0, KEY)]);
+    let [left, right] = sides(instance, 2.0);
+    let [under, middle, over] = around(&left, 48_000);
+    assert_ratio(
+        middle / alone,
+        1.0 / 1.5_f64.sqrt(),
+        1e-2,
+        "the middle copy",
+    );
+    assert_ratio(under / middle, 0.5, 2e-2, "the copy under");
+    assert_ratio(over / middle, 0.5, 2e-2, "the copy over");
+    let apart = left
+        .iter()
+        .zip(&right)
+        .fold(0.0_f64, |most, (l, r)| most.max((l - r).abs()));
+    assert!(apart < 1e-9, "the sides differ by {apart}");
+}
+
+/// A spread of 1 puts the outer copies hard to either side, each through a filter of its own: a
+/// side has the middle copy, 3 dB down by the constant-power law, and the one copy whole.
+#[test]
+fn the_copies_of_a_unison_stand_apart() {
+    let (instance, _) = unison(3, 0, 4, three(100.0, 1.0, 1.0), vec![on(0, KEY)]);
+    let [left, right] = sides(instance, 2.0);
+    let [under, middle, over] = around(&left, 48_000);
+    assert_ratio(under / middle, 2.0_f64.sqrt(), 2e-2, "left");
+    assert!(over / middle < 1e-2, "the copy over on the left: {over}");
+    let [under, middle, over] = around(&right, 48_000);
+    assert_ratio(over / middle, 2.0_f64.sqrt(), 2e-2, "right");
+    assert!(
+        under / middle < 1e-2,
+        "the copy under on the right: {under}"
+    );
+}
+
+/// The detune, spread and blend written under a note move it.
+#[test]
+fn the_cells_of_a_unison_reach_a_sounding_note() {
+    let (instance, controls) = unison(3, 0, 4, three(0.0, 0.0, 0.0), vec![on(0, KEY)]);
+    let instance = instance.with_tweak_at(4_800, move || three(100.0, 1.0, 1.0)(&controls));
+    let [left, _] = sides(instance, 2.0);
+    let [under, middle, over] = around(&left, 48_000);
+    assert_ratio(
+        under / middle,
+        2.0_f64.sqrt(),
+        2e-2,
+        "detuned, blended and spread",
+    );
+    assert!(over / middle < 1e-2, "the copy over on the left: {over}");
+}
+
+/// The channel's Pan balances the two sides of a unison.
+#[test]
+fn the_channels_pan_balances_a_unison() {
+    let events = vec![control(0, 10, 127), on(0, KEY)];
+    let (instance, _) = unison(3, 0, 4, three(100.0, 1.0, 1.0), events);
+    let [left, right] = sides(instance, 1.0);
+    assert!(peak(&left) < 1e-9, "left: {}", peak(&left));
+    assert!(peak(&right) > 0.05, "right: {}", peak(&right));
+}
+
+/// The noise is in the middle of a unison: each side is what a voice of one copy gives it.
+#[test]
+fn the_noise_of_a_unison_is_in_the_middle() {
+    let set = |controls: &SubtractiveControls<SvfFilter>| {
+        controls.cutoff.store(Hz::new(1.0e9));
+        controls.level_1.store(Normalized::MIN);
+        controls.noise.store(Normalized::MAX);
+    };
+    let alone = played(set, vec![on(0, 45)], 0.5);
+    let [left, right] = sides(unison(3, 0, 4, set, vec![on(0, 45)]).0, 0.5);
+    assert!(peak(&alone) > 0.1, "it sounds");
+    for side in [left, right] {
+        let apart = alone
+            .iter()
+            .zip(&side)
+            .fold(0.0_f64, |most, (a, b)| most.max((a - b).abs()));
+        assert!(apart < 1e-6, "off a voice of one copy by {apart}");
+    }
+}
+
+/// The frames a note of `voice` gives and those the next note of its key gives, on one voice.
+fn two_notes(copies: u8, seed: u64) -> [Vec<f64>; 2] {
+    let set = |controls: &SubtractiveControls<SvfFilter>| {
+        three(0.0, 0.0, 1.0)(controls);
+        controls
+            .amplitude_envelope
+            .release
+            .store(Seconds::new(0.01));
+    };
+    let events = vec![on(0, KEY), off(9_600, KEY), on(19_200, KEY)];
+    let [left, _] = sides(unison(copies, seed, 1, set, events).0, 0.6);
+    [left[..9_600].to_vec(), left[19_200..28_800].to_vec()]
+}
+
+/// One copy starts its cycle where its note starts. The copies of a unison start at random
+/// places that follow from the seed and the note: two notes of a key differ, and the same seed
+/// gives the same frames.
+#[test]
+fn the_copies_of_a_unison_start_at_random_places() {
+    let apart = |a: &[f64], b: &[f64]| {
+        a.iter()
+            .zip(b)
+            .fold(0.0_f64, |most, (a, b)| most.max((a - b).abs()))
+    };
+    let [first, second] = two_notes(1, 0);
+    assert!(apart(&first, &second) < 1e-9, "one copy starts alike");
+    let [first, second] = two_notes(3, 0);
+    assert!(
+        apart(&first, &second) > 1e-2,
+        "two notes of a unison do not"
+    );
+    let [again, _] = two_notes(3, 0);
+    assert_eq!(first, again, "one seed, the same frames");
+    let [other, _] = two_notes(3, 1);
+    assert!(apart(&first, &other) > 1e-2, "another seed, other frames");
 }
 
 /// A voice is under 4 KiB, so a polyphony of them stays in the caches.
 #[test]
 fn a_voice_is_under_four_kilobytes() {
-    let size = size_of::<SubtractiveVoice<SvfFilter>>();
-    assert!(size < 4_096, "{size} bytes");
+    for size in [
+        size_of::<SubtractiveVoice<SvfFilter>>(),
+        size_of::<SubtractiveVoice<LadderFilter>>(),
+    ] {
+        assert!(size < 4_096, "{size} bytes");
+    }
 }
 
 /// The ladder of `ladder_type` and `saturation`.
@@ -637,7 +845,7 @@ fn the_lfo_sweeps_the_cutoff_by_its_rate_wave_and_depth() {
 #[test]
 fn the_lfo_sweeps_the_pulse_width() {
     let set = |controls: &SubtractiveControls<SvfFilter>| {
-        controls.wave.store(Wave::Pulse);
+        controls.wave_1.store(Wave::Pulse);
         controls.cutoff.store(Hz::new(1.0e9));
         controls.lfo_rate.store(Hz::new(1.0));
         controls

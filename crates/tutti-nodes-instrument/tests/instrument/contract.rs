@@ -14,7 +14,7 @@ use tutti_nodes_contract::{
     writes_every_output_sample,
 };
 use tutti_nodes_instrument::{
-    Instrument, LadderFilter, MelodicPatch, SubtractiveVoice, SvfFilter, SynthVoice, Wave,
+    Instrument, LadderFilter, MelodicPatch, SubtractiveVoice, SvfFilter, SynthVoice, Unison, Wave,
 };
 use tutti_ump::Ump;
 use tutti_ump::midi1::system::RealTime;
@@ -75,7 +75,7 @@ fn played_subtractive<F: Float>() -> Instance<F> {
     controls
         .lfo_pulse_width
         .store(Normalized::new(0.2).unwrap());
-    controls.wave.store(Wave::Pulse);
+    controls.wave_1.store(Wave::Pulse);
     let node = Instrument::new(rules(4), MelodicPatch, voice)
         .0
         .with_tuning(KeyTable::equal_temperament());
@@ -90,6 +90,18 @@ fn played_ladder<F: Float>() -> Instance<F> {
         .resonance
         .store(Resonance::new(0.7).unwrap());
     controls.noise.store(Normalized::new(0.25).unwrap());
+    let node = Instrument::new(rules(4), MelodicPatch, voice).0;
+    Instance::new(node).with_events(0, phrase())
+}
+
+/// A subtractive voice with both oscillators in a supersaw's copies.
+fn played_unison<F: Float>() -> Instance<F> {
+    let (voice, controls) = SubtractiveVoice::new(SvfFilter);
+    controls.wave_2.store(Wave::Pulse);
+    controls.level_2.store(Normalized::new(0.5).unwrap());
+    controls.tune_2.store(Cents::new(7.0));
+    controls.noise.store(Normalized::new(0.25).unwrap());
+    let voice = voice.with_unison(Unison::supersaw());
     let node = Instrument::new(rules(4), MelodicPatch, voice).0;
     Instance::new(node).with_events(0, phrase())
 }
@@ -113,6 +125,7 @@ fn every_width<F: Float>() {
     checks(played_synth::<F>);
     checks(played_subtractive::<F>);
     checks(played_ladder::<F>);
+    checks(played_unison::<F>);
 }
 
 fn checks<F: Float>(make: fn() -> Instance<F>) {
@@ -161,6 +174,13 @@ fn the_widths_of_an_instrument_agree() {
     f32_agrees_with_f64(
         played_ladder::<f32>,
         played_ladder::<f64>,
+        SHAPE,
+        RenderConfig::default(),
+        1e-6,
+    );
+    f32_agrees_with_f64(
+        played_unison::<f32>,
+        played_unison::<f64>,
         SHAPE,
         RenderConfig::default(),
         1e-6,

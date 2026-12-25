@@ -1,10 +1,15 @@
-//! The voice's oscillator: one band-limited wave at a time.
+//! One of a voice's two oscillators: the copies of a unison on one bank, and the fade from one
+//! wave to another.
 
-use tutti_dsp_oscillator::{Oscillator, OscillatorStep, OscillatorWave, PulseOscillator};
+use tutti_dsp_interpolation::Ramp;
+use tutti_dsp_oscillator::{Unison, UnisonCopies, UnisonOscillator, UnisonTarget, UnisonWave};
+use tutti_dsp_spatial::{PanLaw, pan_gains};
 use tutti_param::Stepped;
-use tutti_units::Normalized;
+use tutti_units::{Cents, Normalized, RunningPhase, Samples};
 
-/// The wave of a [`SubtractiveVoice`](crate::SubtractiveVoice)'s oscillator.
+use super::GRID;
+
+/// The wave of one of a [`SubtractiveVoice`](crate::SubtractiveVoice)'s oscillators.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Stepped)]
 #[non_exhaustive]
 pub enum Wave {
@@ -19,46 +24,149 @@ pub enum Wave {
     Sine,
 }
 
-/// The oscillator of one note.
+impl Wave {
+    fn of_the_bank(self) -> UnisonWave {
+        match self {
+            Self::Saw => UnisonWave::Saw,
+            Self::Pulse => UnisonWave::Pulse,
+            Self::Triangle => UnisonWave::Triangle,
+            Self::Sine => UnisonWave::Sine,
+        }
+    }
+}
+
+/// What the unison law gives each copy, kept for the figures it was last asked of. They are in
+/// `f32`, the width of the oscillator's samples, to keep the voice small.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Copies {
+    /// The detune, spread and blend the rest is of.
+    of: (f64, f64, f64),
+    /// Each copy's frequency over its note's.
+    pub(crate) ratio: [f32; Unison::MAX_COPIES],
+    /// Each copy's gain to the left, or to the one output of a single copy.
+    pub(crate) left: [f32; Unison::MAX_COPIES],
+    /// Each copy's gain to the right.
+    pub(crate) right: [f32; Unison::MAX_COPIES],
+}
+
+impl Copies {
+    /// Of no figures yet: the first [`follow`](Self::follow) reads the law.
+    pub(crate) const UNREAD: Self = Self {
+        of: (f64::NAN, f64::NAN, f64::NAN),
+        ratio: [1.0; Unison::MAX_COPIES],
+        left: [0.0; Unison::MAX_COPIES],
+        right: [0.0; Unison::MAX_COPIES],
+    };
+
+    /// Reads `unison` at `detune` cents, `spread` and `blend`, unless it was last read at them.
+    pub(crate) fn follow(&mut self, unison: Unison, detune: f64, spread: f64, blend: f64) {
+        if self.of == (detune, spread, blend) {
+            return;
+        }
+        self.of = (detune, spread, blend);
+        let copies = unison.at(
+            Cents::new(detune),
+            Normalized::clamped(spread),
+            Normalized::clamped(blend),
+        );
+        for (i, copy) in copies.iter().enumerate() {
+            self.ratio[i] = copy.ratio.get() as f32;
+            // One copy is one signal, which the channel's Pan places.
+            let (left, right) = if unison.copies().get() == 1 {
+                (1.0, 0.0)
+            } else {
+                pan_gains::<f32>(copy.pan, PanLaw::Sine)
+            };
+            self.left[i] = copy.gain.get() as f32 * left;
+            self.right[i] = copy.gain.get() as f32 * right;
+        }
+    }
+}
+
+/// One oscillator of one note.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct VoiceOscillator {
+    bank: UnisonOscillator,
     wave: Wave,
-    tone: Oscillator,
-    pulse: PulseOscillator,
+    /// The wave a fade comes from.
+    from: Wave,
+    /// How far the fade from `from` to `wave` is, from 0 to 1.
+    fade: Ramp<f64>,
 }
 
 impl VoiceOscillator {
-    /// An oscillator of `wave` at the start of its cycle.
-    pub(crate) fn new(wave: Wave) -> Self {
-        let tone = match wave {
-            Wave::Saw | Wave::Pulse => OscillatorWave::Saw,
-            Wave::Triangle => OscillatorWave::Triangle,
-            Wave::Sine => OscillatorWave::Sine,
-        };
+    /// An oscillator of `copies` copies of `wave`, silent.
+    pub(crate) fn new(copies: UnisonCopies, wave: Wave) -> Self {
         Self {
+            bank: UnisonOscillator::new(copies),
             wave,
-            tone: Oscillator::new(tone),
-            pulse: PulseOscillator::new(),
+            from: wave,
+            fade: Ramp::new(1.0),
         }
     }
 
-    /// Writes the next `out.len()` frames; `at` gives each frame's phase step and pulse width.
-    pub(crate) fn fill(
-        &mut self,
-        out: &mut [f32],
-        at: impl Fn(usize) -> (OscillatorStep<f32>, Normalized),
-    ) {
-        if self.wave == Wave::Pulse {
-            for (frame, sample) in out.iter_mut().enumerate() {
-                let (step, width) = at(frame);
-                // A pulse of width `w` has a mean of `2 w - 1`.
-                let mean = (2.0 * width.get() - 1.0) as f32;
-                *sample = self.pulse.tick::<f32>(step, width) - mean;
-            }
+    /// Sets the phase each copy starts from.
+    pub(crate) fn restart(&mut self, phases: [RunningPhase; Unison::MAX_COPIES]) {
+        self.bank.restart(phases);
+    }
+
+    /// Moves to `target` over the grid that starts, or is there at the note's `first`.
+    pub(crate) fn aim(&mut self, target: &UnisonTarget, first: bool) {
+        if first {
+            self.bank.set(target);
         } else {
-            for (frame, sample) in out.iter_mut().enumerate() {
-                *sample = self.tone.tick::<f32>(at(frame).0);
+            self.bank.ramp_to(target, Samples::new(GRID));
+        }
+    }
+
+    /// Fades to `wave` over `frames` frames, unless a fade is under way: then it waits.
+    pub(crate) fn change(&mut self, wave: Wave, frames: Samples) {
+        if wave != self.wave && !self.fade.is_moving() {
+            self.from = self.wave;
+            self.wave = wave;
+            self.fade = Ramp::new(0.0).with_steps(frames);
+            self.fade.retarget(1.0);
+        }
+    }
+
+    /// Adds the next frames, at most a grid of them, to `left` and, for a unison, `right`.
+    pub(crate) fn mix(&mut self, left: &mut [f32], right: Option<&mut [f32]>) {
+        let frames = left.len();
+        let fade = self.fade.block(Samples::new(frames));
+        if fade.value_at(0) >= 1.0 {
+            match right {
+                Some(right) => self.bank.mix_into(self.wave.of_the_bank(), left, right),
+                None => self.bank.mix_mono_into(self.wave.of_the_bank(), left),
             }
+            return;
+        }
+        // The copy reads the same phases, so the two waves are of one note.
+        let mut before = self.bank;
+        let (mut old, mut new) = ([[0.0_f32; GRID]; 2], [[0.0_f32; GRID]; 2]);
+        {
+            let [old_left, old_right] = &mut old;
+            let [new_left, new_right] = &mut new;
+            let from = self.from.of_the_bank();
+            let to = self.wave.of_the_bank();
+            if right.is_some() {
+                before.mix_into(from, &mut old_left[..frames], &mut old_right[..frames]);
+                self.bank
+                    .mix_into(to, &mut new_left[..frames], &mut new_right[..frames]);
+            } else {
+                before.mix_mono_into(from, &mut old_left[..frames]);
+                self.bank.mix_mono_into(to, &mut new_left[..frames]);
+            }
+        }
+        let blend = |out: &mut [f32], side: usize| {
+            for (frame, out) in out.iter_mut().enumerate() {
+                let along = fade.value_at(frame) as f32;
+                let (old, new) = (old[side][frame], new[side][frame]);
+                *out += old + (new - old) * along;
+            }
+        };
+        blend(left, 0);
+        if let Some(right) = right {
+            blend(right, 1);
         }
     }
 }
