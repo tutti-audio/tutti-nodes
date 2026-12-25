@@ -127,6 +127,8 @@ cargo nextest run --workspace --all-features --locked --release
 cargo test --workspace --all-features --doc --locked      # nextest does not run doctests
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 bash docs/check-tests.sh                                  # every test the reference names exists
+cargo xtask check-layers                                  # dependencies go down the levels of the README's table
+cargo xtask check-revisions                               # one revision of each tutti-audio repository in Cargo.lock
 bash docs/check-nodes.sh                                  # every node has an entry in the table of nodes (N111)
 bash docs/check-readers.sh                                # no source builds a reader that names no cell (N110)
 mdbook build docs/reference && mdbook build docs/dev-guide

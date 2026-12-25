@@ -28,6 +28,10 @@ jobs:
         with:
           tool: cargo-nextest
       - run: cargo fmt --all --check
+      # Dependencies between the crates go down the levels of the README's table.
+      - run: cargo xtask check-layers
+      # Every tutti-audio repository is in Cargo.lock at one revision, or its types do not unify.
+      - run: cargo xtask check-revisions
       # Every node under `crates/` has an entry in the table of nodes.
       - run: bash docs/check-nodes.sh
       # A node builds its readers where they name their cells to the graph.
@@ -123,12 +127,6 @@ jobs:
       - run: |
           bad=$(cargo metadata --no-deps --format-version 1 --locked | jq -r '.packages[] | select(.publish != []) | select((.keywords | length > 5) or (.keywords | any(length > 20))) | .name')
           test -z "$bad" || { echo "too many or too long keywords: $bad"; exit 1; }
-      # Every crate of an upstream repository takes one revision, or its types do not unify.
-      - run: |
-          for repo in tutti-units tutti-buffers tutti-midi-spec tutti-rt tutti-graph tutti-dsp tutti-soundfont tutti-plugin; do
-            revs=$(grep -E "^[a-z0-9_-]+ = \{ git = \"https://github.com/tutti-audio/$repo\"" Cargo.toml | grep -o 'rev = "[0-9a-f]*"' | sort -u | wc -l)
-            test "$revs" = 1 || { echo "the crates of $repo need exactly one rev, found $revs"; exit 1; }
-          done
       # The crates to check are asked of cargo, so a crate is found in whichever directory it is.
       - run: |
           for crate in $(cargo metadata --no-deps --format-version 1 --locked | jq -r '.packages[] | select(.publish != []) | .name'); do

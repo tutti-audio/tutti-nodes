@@ -71,8 +71,8 @@ the graph, which the same CI step checks, and an effect node is a thin wrapper t
 passes its events through. It is to those nodes what tutti-dsp is to the audio nodes.
 
 Every crate of an upstream repository takes one revision (`tutti-units` with `tutti-param`, `tutti-buffers`,
-`tutti-graph`, `tutti-dsp`, `tutti-midi-spec`, `tutti-rt`, `tutti-timeline`, `tutti-soundfont`, `tutti-plugin`, `flush-denormals`), which is the one the graph and the dsp crates build against. The `package`
-job of CI checks it.
+`tutti-graph`, `tutti-dsp`, `tutti-midi-spec`, `tutti-rt`, `tutti-timeline`, `tutti-soundfont`, `tutti-plugin`, `flush-denormals`), which is the one the graph and the dsp crates build against. `cargo xtask
+check-revisions` reads `Cargo.lock` for it, so a revision an upstream's manifest brings in counts too.
 
 The contract crate depends on `tutti-graph-node` with its `testing` feature, which a shipped build never turns on, so the
 node crates take it only as a dev-dependency.

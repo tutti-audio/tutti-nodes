@@ -42,8 +42,8 @@ Make these changes in one pull request, before the first release:
    is part of the published crate.
 2. In `deny.toml`, remove the `allow-git` list.
 3. In `.github/workflows/ci.yml`, remove `continue-on-error` from the `cargo package --workspace`
-   step, and the step that checks the revisions agree (in the `package` job).
+   step, and the `cargo xtask check-revisions` step (in the `check` job) with its gate in `xtask/`, which
+   refuses a lockfile with no git package of a tutti-audio repository.
 
-Until then the `package` job checks the manifests (the files of each package, at most five
-keywords of at most 20 characters, one revision per upstream repository) and `cargo package` itself
-cannot resolve the git dependencies.
+Until then the `package` job checks the manifests (the files of each package and at most five
+keywords of at most 20 characters) and `cargo package` itself cannot resolve the git dependencies.
