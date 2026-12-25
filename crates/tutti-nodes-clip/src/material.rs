@@ -20,7 +20,7 @@ use tutti_rt_notify::Notifier;
 use tutti_rt_seqlock::Generation;
 use tutti_rt_slot::SlotReceiver;
 use tutti_timeline::Transport;
-use tutti_units::{Frame, Losses, Samples};
+use tutti_units::{Frame, Losses, ReadPosition, Samples};
 
 /// Something that frames arrive in from another thread.
 pub(crate) trait Drain {
@@ -77,6 +77,13 @@ pub(crate) trait Material<F: Float>: Drain + Send + 'static {
 
     /// Whether something waits to be drained: a node that reported idle wakes for it.
     fn arrived(&mut self) -> bool;
+
+    /// Whether all that a priming at the source position `first` reads is there, at `rate` source
+    /// frames a frame.
+    #[cfg(feature = "fft")]
+    fn has(&mut self, _clip: &Prepared<F, Self::Audio>, _first: i128, _rate: f64) -> bool {
+        true
+    }
 
     /// [`SampleReader::read_along`] over the clip's frames. Whether the read was taken.
     fn read_along(
@@ -160,7 +167,12 @@ impl<F: Float + SamplePoint<F>> Material<F> for Paged<F> {
         let page = self.page;
         let pages = self.pages();
         let there = |from: i128, to: i128, step: f64| {
-            let path = PlaybackPosition::new(from.min(to))..=PlaybackPosition::new(from.max(to));
+            // The windows of a vocoder read about the path, not on it alone.
+            let about = clip.reach.map_or(0, |reach| {
+                reach.windows(step / ReadPosition::COUNTS_PER_FRAME)
+            });
+            let path = PlaybackPosition::new(from.min(to) - about)
+                ..=PlaybackPosition::new(from.max(to) + about);
             let spans = clip
                 .run_on
                 .touched(path, clip.interpolation(), path_rate(step));
@@ -190,6 +202,24 @@ impl<F: Float + SamplePoint<F>> Material<F> for Paged<F> {
 
     fn lead(&self) -> u64 {
         self.window
+    }
+
+    #[cfg(feature = "fft")]
+    fn has(&mut self, clip: &Prepared<F, crate::Streamed>, first: i128, rate: f64) -> bool {
+        let Some(reach) = clip.reach else {
+            return true;
+        };
+        let path = PlaybackPosition::new(first - reach.behind(rate))
+            ..=PlaybackPosition::new(first + reach.ahead(rate));
+        let step = path_rate(rate * ReadPosition::COUNTS_PER_FRAME);
+        let spans = clip.run_on.touched(path, clip.interpolation(), step);
+        let page = self.page;
+        self.pages().is_some_and(|pages| {
+            spans
+                .as_slice()
+                .iter()
+                .all(|span| present(pages.slots(), page, span))
+        })
     }
 
     fn ready(

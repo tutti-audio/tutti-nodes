@@ -3,9 +3,9 @@
 
 use crate::error::ClipError;
 use crate::handle::{ClipHandle, Shared, SourceBounds, StreamedClipHandle};
-use crate::handle::{Prepared, Stored};
+use crate::handle::{Prepared, Reach, Stored};
 use crate::material::Paged;
-use crate::processor::{AHEAD, Direct};
+use crate::processor::{AHEAD, Direct, Engine};
 use crate::value::Streamed;
 use crate::wanted::wanted;
 use arc_lend::Publisher;
@@ -118,7 +118,8 @@ pub struct StreamCapacity {
     /// The frames of a page, a power of two: what one [`fill`](ClipFeeder::fill) reads.
     pub page: NonZeroUsize,
     /// How far ahead of the playhead the source is read: finite, and zero or longer. One longer
-    /// than the source needs keeps no more than the source's pages.
+    /// than the source needs keeps no more than the source's pages. A stretched clip plans as
+    /// far ahead as its priming takes where this is shorter.
     pub lookahead: Seconds,
     /// How much is kept loaded from each [`Target`] on, so that playback can jump there without
     /// waiting and the feeder has that long to read what follows: finite, and zero or longer.
@@ -160,17 +161,19 @@ impl StreamCapacity {
 
     /// The slots kept for the targets: each has the pages its margin reads at the fastest speed,
     /// and one at each end for where it starts and what an interpolation reaches.
-    fn pinned(&self, rate: f64) -> usize {
+    fn pinned(&self, rate: f64, beside: usize) -> usize {
         let frames = (self.kept(rate) as f64 * self.max_speed.get()).ceil() as usize;
+        let frames = frames.saturating_add(beside);
         frames
             .div_ceil(self.page.get())
             .saturating_add(2)
             .saturating_mul(TARGETS.saturating_add(self.cues))
     }
 
-    /// The slots of the pages about to sound, at `rate` output frames a second.
-    fn slots(&self, rate: f64) -> NonZeroUsize {
-        let frames = (self.window(rate) as f64 * self.max_speed.get()).ceil() as usize;
+    /// The slots of the pages about to sound, for a `window` of output frames planned ahead.
+    fn slots(&self, window: u64, beside: usize) -> NonZeroUsize {
+        let frames = (window as f64 * self.max_speed.get()).ceil() as usize;
+        let frames = frames.saturating_add(beside);
         // A span starts and ends part of the way through a page.
         NonZeroUsize::MIN.saturating_add(frames.div_ceil(self.page.get()))
     }
@@ -263,6 +266,14 @@ pub struct StreamedClip<F: Float> {
     window: u64,
 }
 
+impl<F: Float> StreamedClip<F> {
+    /// The rate and the width of the node.
+    #[cfg(feature = "fft")]
+    pub(crate) fn shape(&self) -> (SampleRate, ChannelMap) {
+        (self.shared.rate, self.shared.channels)
+    }
+}
+
 impl<F: Float> fmt::Debug for StreamedClip<F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("StreamedClip")
@@ -289,6 +300,18 @@ impl<F: Float> StreamedClip<F> {
         source: T,
         capacity: StreamCapacity,
     ) -> Result<StreamedParts<F, T>, ClipError> {
+        Self::reading(config, channels, transport, source, capacity, None)
+    }
+
+    /// [`new`](Self::new) with room for what a vocoder of `reach` reads beside the path.
+    pub(crate) fn reading<T: ClipSource<F>>(
+        config: &RenderConfig,
+        channels: ChannelMap,
+        transport: &Publisher<Transport>,
+        source: T,
+        capacity: StreamCapacity,
+        reach: Option<Reach>,
+    ) -> Result<StreamedParts<F, T>, ClipError> {
         let spec = source.spec();
         let (audio, port) = (spec.channels.channels(), channels.channels());
         if audio != port {
@@ -310,8 +333,18 @@ impl<F: Float> StreamedClip<F> {
             return Err(ClipError::Margin { margin });
         }
         let frames = source.frames();
-        let slots = capacity.slots(session.get());
-        let pinned = capacity.pinned(session.get());
+        let beside = reach.map_or(0, |reach| {
+            let fastest = capacity.max_speed.get();
+            let counts = reach.behind(fastest) + reach.ahead(fastest);
+            usize::try_from(counts >> 32).unwrap_or(usize::MAX)
+        });
+        // A vocoder's priming waits for its pages, so they are planned as far ahead as it takes.
+        let primes = reach.map_or(0, |reach| {
+            (reach.lead + config.max_block().get()) as u64 + BEYOND
+        });
+        let window = capacity.window(session.get()).max(primes);
+        let slots = capacity.slots(window, beside);
+        let pinned = capacity.pinned(session.get(), beside);
         let (feeder, pages) = Feeder::new(source, capacity.page, slots, pinned)?;
         let (shared, handle) = ClipHandle::pair(config, channels, transport);
         // Each processor reopens the writer.
@@ -329,7 +362,7 @@ impl<F: Float> StreamedClip<F> {
             values: shared.values.clone(),
             cues: cues.clone(),
             at: at.clone(),
-            window: capacity.window(session.get()),
+            window,
             rate: session,
             spans: Vec::new(),
             window_of_spans: (None, 0),
@@ -350,7 +383,7 @@ impl<F: Float> StreamedClip<F> {
             notify,
             needed,
             page: capacity.page.get(),
-            window: capacity.window(session.get()),
+            window,
         };
         let bounds = SourceBounds {
             frames,
@@ -366,11 +399,22 @@ impl<F: Float + SamplePoint<F>> Node<F> for StreamedClip<F> {
         &mut self,
         cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
+        self.prepare_with(cx, Direct)
+    }
+}
+
+impl<F: Float + SamplePoint<F>> StreamedClip<F> {
+    /// The declaration and the processor of a streamed clip that renders its sides by `engine`.
+    pub(crate) fn prepare_with<E: Engine<F, Paged<F>>>(
+        &mut self,
+        cx: &mut PrepareContext<'_>,
+        engine: E,
+    ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let (pages, at, page) = (&mut self.pages, &mut self.at, self.page);
         let window = self.window;
         let (missing, notify) = (&mut self.missing, &self.notify);
         let needed = &self.needed;
-        self.shared.prepare(cx, Direct, |cx| {
+        self.shared.prepare(cx, engine, |cx| {
             let at = at.reopen().ok_or(ClipError::InUse)?;
             let missing = missing.reopen().ok_or(ClipError::InUse)?;
             let notify = cx.reader(notify);

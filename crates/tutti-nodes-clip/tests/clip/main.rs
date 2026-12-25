@@ -21,3 +21,5 @@ mod starved;
 mod streamed;
 #[cfg(feature = "fft")]
 mod stretched;
+#[cfg(feature = "fft")]
+mod stretched_streamed;

@@ -1,6 +1,7 @@
 //! [`VocoderSettings`]: how a stretched clip's vocoder is built.
 
 use crate::error::ClipError;
+use crate::handle::Reach;
 use crate::processor::AHEAD;
 use tutti_dsp_stft::{ColaGeometry, HopOffset, HopSize, StftGeometry, WindowLength};
 use tutti_units::{SampleRate, Samples};
@@ -107,6 +108,17 @@ impl VocoderSettings {
             .max()
             .unwrap_or(0);
         Samples::new((detector + frames) * hop + AHEAD + max_block.get())
+    }
+
+    /// What a vocoder built so reads beside a clip's path, looking for transients or not.
+    pub(crate) fn reach(&self, detects: bool) -> Reach {
+        let (window, hop) = self.shape();
+        Reach {
+            window,
+            hop,
+            detects,
+            lead: self.lead(Samples::ZERO).get(),
+        }
     }
 
     /// The geometry at `rate`.

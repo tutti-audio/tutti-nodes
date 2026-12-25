@@ -40,7 +40,10 @@ pub use streamed::{
     ClipFeeder, Cover, Filled, Pin, StreamCapacity, StreamedClip, StreamedParts, Target,
 };
 #[cfg(feature = "fft")]
-pub use stretched::{StretchedClip, StretchedClipHandle, StretchedClipValue};
+pub use stretched::{
+    StretchedClip, StretchedClipHandle, StretchedClipValue, StretchedStreamedClip,
+    StretchedStreamedClipHandle, StretchedStreamedParts,
+};
 pub use tutti_nodes_stream::{Fault, FeedError, SourcePanicked};
 pub use value::{ClipAudio, ClipInterpolation, ClipMap, ClipValue, Streamed};
 

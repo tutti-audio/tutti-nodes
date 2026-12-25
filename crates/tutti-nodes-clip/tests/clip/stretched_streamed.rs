@@ -1,0 +1,160 @@
+//! A stretched clip over the pages of a source: with its pages in it renders what a stretched clip
+//! over memory renders, and it asks for the pages its vocoder reads. At 120 BPM a beat is 24 000
+//! frames.
+
+use crate::rig::*;
+use crate::streamed::{capacity, load};
+use std::sync::Arc;
+use tutti_buffers::{AudioBuf, ChannelMap};
+use tutti_dsp_sample::{ReadRate, SampleLayout};
+use tutti_graph_node::RenderConfig;
+use tutti_nodes_clip::tutti_dsp_stft::HopOffset;
+use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
+use tutti_nodes_clip::{
+    ClipAudio, ClipFeeder, Publisher, StreamCapacity, StretchedClip, StretchedClipHandle,
+    StretchedClipValue, StretchedStreamedClip, StretchedStreamedClipHandle, VocoderSettings,
+};
+use tutti_timeline::{SecondsPerSecond, Segment, TimeMap, Transport};
+use tutti_units::{Beat, Samples, Seconds};
+
+const FRAMES: usize = 120_000;
+
+fn settings() -> VocoderSettings {
+    VocoderSettings::new(HopOffset::spread(1))
+}
+
+/// A tone under noise, every frame and channel its own.
+fn take() -> Arc<AudioBuf<f32>> {
+    audio(FRAMES, 2, |n, c| {
+        let mixed = (((n * 2 + c) as u32) ^ 0x5851_f42d).wrapping_mul(0x2c1b_3c6d);
+        let noise = f64::from(mixed ^ (mixed >> 16)) / f64::from(u32::MAX) - 0.5;
+        (0.3 * (n as f64 * 0.098).sin() + 0.25 * noise) as f32
+    })
+}
+
+fn speed(speed: f64) -> TimeMap<Seconds> {
+    TimeMap::new([Segment {
+        start: Seconds::new(0.0),
+        source: Seconds::new(0.0),
+        slope: SecondsPerSecond::new(speed).unwrap(),
+    }])
+    .unwrap()
+}
+
+fn layout() -> SampleLayout {
+    SampleLayout::new(Samples::new(FRAMES)).unwrap()
+}
+
+/// Pages of 1024 frames and 50 ms of lookahead, up to a speed of 4: little more than what the
+/// clip reads.
+fn tight() -> StreamCapacity {
+    StreamCapacity {
+        lookahead: Seconds::new(0.05),
+        margin: Seconds::new(0.05),
+        max_speed: ReadRate::clamped(4.0),
+        ..capacity(1_024)
+    }
+}
+
+struct Streaming {
+    rig: Rig<f32, StretchedStreamedClipHandle<f32>>,
+    feeder: ClipFeeder<f32, MemorySource<f32>>,
+}
+
+impl Streaming {
+    fn new(at: Transport, rate: f64, start: f64) -> Self {
+        let transport = Publisher::new(at);
+        let (mut node, mut handle, feeder) = StretchedStreamedClip::new(
+            &RenderConfig::default(),
+            ChannelMap::STEREO,
+            &transport,
+            MemorySource::new(take()),
+            settings(),
+            tight(),
+        )
+        .unwrap();
+        let value = StretchedClipValue::streamed(layout(), Beat::new(start)).with_map(speed(rate));
+        handle.set(value).unwrap();
+        Self {
+            rig: Rig::over(&mut node, handle, transport),
+            feeder,
+        }
+    }
+
+    /// Blocks of 64 frames up to `to`, each after the feeder has sent what it wants.
+    fn to(&mut self, to: usize) {
+        while self.rig.frame() < to {
+            load(&mut self.feeder);
+            self.rig.block(64.min(to - self.rig.frame()));
+        }
+    }
+}
+
+fn memory(at: Transport, rate: f64, start: f64) -> Rig<f32, StretchedClipHandle<f32>> {
+    let transport = Publisher::new(at);
+    let (mut node, mut handle) = StretchedClip::new(
+        &RenderConfig::default(),
+        ChannelMap::STEREO,
+        &transport,
+        settings(),
+    );
+    let value = StretchedClipValue::new(ClipAudio::Float(take()), layout(), Beat::new(start))
+        .with_map(speed(rate));
+    handle.set(value).unwrap();
+    Rig::over(&mut node, handle, transport)
+}
+
+#[track_caller]
+fn same(streamed: &[Vec<f64>], memory: &[Vec<f64>]) {
+    assert!(memory[0].iter().any(|x| x.abs() > 0.1));
+    for (streamed, memory) in streamed.iter().zip(memory) {
+        let first = streamed.iter().zip(memory).position(|(a, b)| a != b);
+        assert_eq!(first, None);
+    }
+}
+
+/// With little room beyond what the vocoder reads, and a feeder that keeps up, a streamed clip
+/// renders the bits of one in memory and misses nothing: at the slowest and fastest speeds, from
+/// its start and over a loop's wrap.
+#[test]
+fn with_its_pages_in_it_is_the_memory_clip() {
+    for rate in [0.25, 1.0, 4.0] {
+        for transport in [playing(0, 0.0), looped(playing(0, 0.0), 0.0, 1.0)] {
+            let mut streamed = Streaming::new(transport.clone(), rate, 0.25);
+            let mut whole = memory(transport.clone(), rate, 0.25);
+            streamed.to(30_000);
+            whole.to(30_000);
+            assert_eq!(streamed.rig.handle.missing().lost, 0, "speed {rate}");
+            assert_eq!(
+                streamed.rig.handle.unprimed_jumps(),
+                whole.handle.unprimed_jumps()
+            );
+            same(&streamed.rig.out, &whole.out);
+        }
+    }
+}
+
+/// A priming spread over blocks waits for its pages: the node is not prepared while the feeder
+/// does not run, and once it has, a locate into the middle of the source at speed 4 rolls with
+/// nothing late or missing, as a clip in memory does.
+#[test]
+fn a_locate_waits_for_the_pages_its_priming_reads() {
+    let lead = settings().lead(Samples::new(64)).get();
+    let mut streamed = Streaming::new(stopped(0.5), 4.0, 0.0);
+    streamed.rig.to(2 * lead);
+    assert_eq!(streamed.rig.handle.prepared(), None);
+    streamed.to(4 * lead);
+    let count = streamed.rig.transport.current().locates();
+    assert_eq!(streamed.rig.handle.prepared(), Some(count));
+
+    let roll = streamed.rig.frame();
+    streamed.rig.publish(playing(roll, 0.5));
+    let mut whole = memory(stopped(0.5), 4.0, 0.0);
+    whole.to(roll);
+    whole.publish(playing(roll, 0.5));
+    streamed.to(roll + 8_000);
+    whole.to(roll + 8_000);
+    assert_eq!(streamed.rig.handle.late_primings().lost, 0);
+    assert_eq!(streamed.rig.handle.missing().lost, 0);
+    same(&streamed.rig.out, &whole.out);
+}

@@ -4,6 +4,7 @@ use crate::error::ClipError;
 use crate::level::Level;
 use crate::node::Clip;
 use crate::place::{SHORTEST_SEGMENT, beat_segment_frames};
+use crate::processor::AHEAD;
 use crate::streamed::{Cues, StreamCapacity, StreamedClip, StreamedParts};
 use crate::value::{ClipAudio, ClipInterpolation, ClipMap, ClipValue, Streamed};
 use arc_lend::Publisher;
@@ -37,18 +38,63 @@ pub(crate) struct Stored<F: Float, A = ClipAudio<F>> {
     pub(crate) clip: Option<Prepared<F, A>>,
 }
 
-/// How a node reads a value: the speeds it takes, and whether a vocoder keeps transients.
+/// The source a vocoder over a clip reads beside the clip's path: its windows, the frames that
+/// prime it and what its transient detector looks ahead at.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Reach {
+    pub(crate) window: usize,
+    pub(crate) hop: usize,
+    /// Whether it looks for transients.
+    pub(crate) detects: bool,
+    /// The output frames its priming takes, in blocks of one frame.
+    pub(crate) lead: usize,
+}
+
+impl Reach {
+    /// `frames` source frames as a count of `2^-32` of one.
+    fn counts(frames: f64) -> i128 {
+        (frames.ceil() as i128) << 32
+    }
+
+    /// The source each side of the path of an output frame that the windows over it read, at
+    /// `rate` source frames a frame.
+    pub(crate) fn windows(self, rate: f64) -> i128 {
+        Self::counts((rate + 1.0) * (self.window / 2) as f64)
+    }
+
+    /// The source behind the path of the first frame sounded that a priming reads.
+    pub(crate) fn behind(self, rate: f64) -> i128 {
+        let looks = if self.detects {
+            self.window / 2 + self.hop
+        } else {
+            0
+        };
+        self.windows(rate) + Self::counts(rate * (self.window / 2) as f64 + looks as f64)
+    }
+
+    /// The source past the path of a frame that is read before it sounds.
+    pub(crate) fn ahead(self, rate: f64) -> i128 {
+        if !self.detects {
+            return self.windows(rate) + Self::counts(rate * AHEAD as f64);
+        }
+        let margin = self.window + 2 * self.hop;
+        let past = (AHEAD + self.window / 2 + margin) as f64;
+        Self::counts(rate * past + 2.0 * self.hop as f64)
+    }
+}
+
+/// How a node reads a value: the speeds it takes, and what its vocoder reads.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Reading {
     pub(crate) speeds: (f64, f64),
-    pub(crate) transients: bool,
+    pub(crate) reach: Option<Reach>,
 }
 
 impl Reading {
     /// The source read along the path, at any speed [`ReadRate`] holds.
     pub(crate) const DIRECT: Self = Self {
         speeds: (0.0, f64::MAX),
-        transients: false,
+        reach: None,
     };
 }
 
@@ -68,12 +114,8 @@ pub(crate) struct Prepared<F: Float, A = ClipAudio<F>> {
     pub(crate) level: Level,
     /// The slowest and fastest speeds the node reads at.
     pub(crate) speeds: (f64, f64),
-    /// Whether a vocoder over the clip keeps its transients.
-    #[cfg_attr(
-        not(feature = "fft"),
-        expect(dead_code, reason = "a clip read directly has no transients")
-    )]
-    pub(crate) transients: bool,
+    /// What a vocoder over the clip reads beside its path, `None` for a clip read directly.
+    pub(crate) reach: Option<Reach>,
 }
 
 impl<F: Float, A> Prepared<F, A> {
@@ -318,7 +360,7 @@ impl<F: Float, A: Send + Sync + 'static> ClipHandle<F, A> {
             band,
             level: Level::new(value.gain, value.fade_in, value.fade_out, session.get()),
             speeds: reading.speeds,
-            transients: reading.transients,
+            reach: reading.reach,
         };
         Ok((prepared, fastest))
     }
@@ -541,10 +583,29 @@ impl<F: Float> StreamedClipHandle<F> {
     /// [`ClipError`] as [`ClipHandle::set`] gives it, a layout of another length than the
     /// source's, and a speed above the capacity's [`max_speed`](crate::StreamCapacity).
     pub fn set(&mut self, value: ClipValue<F, Streamed>) -> Result<Generation, ClipError> {
+        self.set_read(value, Reading::DIRECT)
+    }
+
+    /// The width of the port.
+    #[cfg(feature = "fft")]
+    pub(crate) fn channels(&self) -> ChannelMap {
+        self.handle.channels
+    }
+
+    /// The frames of the source and the capacity the node was built with.
+    #[cfg(feature = "fft")]
+    pub(crate) fn built(&self) -> (Samples, StreamCapacity) {
+        (self.source.frames, self.capacity)
+    }
+
+    /// [`set`](Self::set) for a node that reads as `reading` says.
+    pub(crate) fn set_read(
+        &mut self,
+        value: ClipValue<F, Streamed>,
+        reading: Reading,
+    ) -> Result<Generation, ClipError> {
         let SourceBounds { frames, most } = self.source;
-        let (prepared, speed) = self
-            .handle
-            .prepare(&value, Streamed, frames, Reading::DIRECT)?;
+        let (prepared, speed) = self.handle.prepare(&value, Streamed, frames, reading)?;
         if speed > most.get() {
             return Err(ClipError::Capacity { speed, most });
         }

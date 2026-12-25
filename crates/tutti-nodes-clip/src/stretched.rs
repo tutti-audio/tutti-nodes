@@ -1,10 +1,11 @@
 //! [`StretchedClip`]: a clip whose pitch is kept at any speed, its handle and its value.
 
 use crate::error::ClipError;
-use crate::handle::{ClipHandle, Reading, Shared};
+use crate::handle::{ClipHandle, Reading, Shared, StreamedClipHandle};
 use crate::level::ClipFade;
 use crate::material::Memory;
 use crate::settings::VocoderSettings;
+use crate::streamed::{ClipFeeder, StreamCapacity, StreamedClip};
 use crate::value::{ClipAudio, ClipMap, ClipValue, Streamed};
 use crate::vocoded::Vocoded;
 use arc_lend::Publisher;
@@ -13,6 +14,7 @@ use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_sample::{SampleLayout, SamplePoint};
 use tutti_dsp_stft::{FftFloat, Transients};
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor, RenderConfig};
+use tutti_nodes_stream::ClipSource;
 use tutti_rt_metrics::{Counter, counter};
 use tutti_rt_seqlock::Generation;
 use tutti_timeline::{Locates, Transport};
@@ -20,6 +22,14 @@ use tutti_units::{Beat, BeatDuration, Gain, Losses};
 
 /// The slowest and fastest a stretched clip reads, in source frames an output frame.
 pub(crate) const SPEEDS: (f64, f64) = (0.25, 4.0);
+
+/// How a stretched node of `settings` reads a value of `transients`.
+fn reading(settings: &VocoderSettings, transients: Transients) -> Reading {
+    Reading {
+        speeds: SPEEDS,
+        reach: Some(settings.reach(transients == Transients::Preserve)),
+    }
+}
 
 /// What a stretched clip plays: a [`ClipValue`] with whether transients are kept. It has no
 /// interpolation, since the vocoder reads whole frames of the source.
@@ -293,10 +303,7 @@ impl<F: Float> StretchedClipHandle<F> {
     /// that takes a beat map out of that leaves its frames silent and counted in
     /// [`out_of_range`](Self::out_of_range).
     pub fn set(&mut self, value: StretchedClipValue<F>) -> Result<Generation, ClipError> {
-        let reading = Reading {
-            speeds: SPEEDS,
-            transients: value.transients == Transients::Preserve,
-        };
+        let reading = reading(&self.settings, value.transients);
         let generation = self.handle.set_read(value.clip.clone(), reading)?;
         self.current = Some(value);
         Ok(generation)
@@ -363,6 +370,209 @@ impl<F: Float> StretchedClipHandle<F> {
 
     /// As [`ClipHandle::prepared`], with the vocoder primed for the stopped beat: from the blocks
     /// that take its paced priming, [`lead`](VocoderSettings::lead) frames at the most.
+    #[must_use]
+    pub fn prepared(&self) -> Option<Locates> {
+        self.handle.prepared()
+    }
+}
+
+/// What [`StretchedStreamedClip::new`] and [`StretchedStreamedClipHandle::fork`] give, as
+/// [`StreamedParts`](crate::StreamedParts).
+pub type StretchedStreamedParts<F, T> = (
+    StretchedStreamedClip<F>,
+    StretchedStreamedClipHandle<F>,
+    ClipFeeder<F, T>,
+);
+
+/// A [`StreamedClip`] whose pitch is kept, as a [`StretchedClip`]'s is: a
+/// clip of a source too long to keep in memory, read through the same vocoder, so that with its
+/// pages in it renders what a [`StretchedClip`] of the same audio renders.
+///
+/// Its pages, its feeder, its cues and what it counts as missing are a
+/// [`StreamedClip`]'s; its priming, its jumps and its speeds a
+/// [`StretchedClip`]'s. The vocoder reads about the clip's path and the transient detector ahead
+/// of it, some 6 000 source frames behind and 9 000 ahead at a speed of four with the default
+/// window, so the node holds that much more of the source than a
+/// [`StreamedClip`] of the same [`StreamCapacity`] does, and a frame plays
+/// only where the pages of the windows over it are in. A priming spread over blocks waits for its
+/// pages; one that is due goes on, and a transient in a page that is not in is missed.
+pub struct StretchedStreamedClip<F: Float> {
+    node: StreamedClip<F>,
+    settings: VocoderSettings,
+    counts: Counts,
+}
+
+impl<F: Float> fmt::Debug for StretchedStreamedClip<F> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (rate, channels) = self.node.shape();
+        f.debug_struct("StretchedStreamedClip")
+            .field("rate", &rate)
+            .field("channels", &channels)
+            .field("settings", &self.settings)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<F: Float> StretchedStreamedClip<F> {
+    /// As [`StreamedClip::new`](crate::StreamedClip::new), with the vocoder of `settings`.
+    ///
+    /// # Errors
+    ///
+    /// [`ClipError`] as [`StreamedClip::new`](crate::StreamedClip::new) gives it.
+    pub fn new<T: ClipSource<F>>(
+        config: &RenderConfig,
+        channels: ChannelMap,
+        transport: &Publisher<Transport>,
+        source: T,
+        settings: VocoderSettings,
+        capacity: StreamCapacity,
+    ) -> Result<StretchedStreamedParts<F, T>, ClipError> {
+        // The room is for a value that keeps its transients, which reads the most.
+        let reach = Some(settings.reach(true));
+        let (node, handle, feeder) =
+            StreamedClip::reading(config, channels, transport, source, capacity, reach)?;
+        let counts = Counts::new();
+        let node = Self {
+            node,
+            settings,
+            counts: counts.clone(),
+        };
+        let handle = StretchedStreamedClipHandle {
+            handle,
+            settings,
+            counts,
+            current: None,
+        };
+        Ok((node, handle, feeder))
+    }
+}
+
+impl<F: Float + SamplePoint<F> + FftFloat> Node<F> for StretchedStreamedClip<F> {
+    fn prepare(
+        &mut self,
+        cx: &mut PrepareContext<'_>,
+    ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
+        let (_, channels) = self.node.shape();
+        let engine = self.counts.engine(cx.config(), channels, &self.settings)?;
+        self.node.prepare_with(cx, engine)
+    }
+}
+
+/// The control side of a [`StretchedStreamedClip`] node.
+///
+/// As [`StreamedClipHandle`] and [`StretchedClipHandle`].
+pub struct StretchedStreamedClipHandle<F: Float> {
+    handle: StreamedClipHandle<F>,
+    settings: VocoderSettings,
+    counts: Counts,
+    current: Option<StretchedClipValue<F, Streamed>>,
+}
+
+impl<F: Float> fmt::Debug for StretchedStreamedClipHandle<F> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.handle.fmt(f)
+    }
+}
+
+impl<F: Float> StretchedStreamedClipHandle<F> {
+    /// As [`StretchedClipHandle::set`], for the source's audio.
+    ///
+    /// # Errors
+    ///
+    /// [`ClipError`] as [`StreamedClipHandle::set`] and [`StretchedClipHandle::set`] give it.
+    pub fn set(&mut self, value: StretchedClipValue<F, Streamed>) -> Result<Generation, ClipError> {
+        let reading = reading(&self.settings, value.transients);
+        let generation = self.handle.set_read(value.clip.clone(), reading)?;
+        self.current = Some(value);
+        Ok(generation)
+    }
+
+    /// As [`StreamedClipHandle::set_cues`].
+    ///
+    /// # Errors
+    ///
+    /// [`ClipError`] as [`StreamedClipHandle::set_cues`] gives it.
+    pub fn set_cues(&mut self, cues: &[Beat]) -> Result<Generation, ClipError> {
+        self.handle.set_cues(cues)
+    }
+
+    /// Another stretched streamed clip node with the value set here now, over `source`, for a
+    /// render of its own under `transport`: a node, its handle and its feeder, with the capacity
+    /// of this one and no cues.
+    ///
+    /// # Errors
+    ///
+    /// [`ClipError`] as [`StretchedStreamedClip::new`] and [`set`](Self::set) give it, and a
+    /// `source` of another length than this one's.
+    pub fn fork<T: ClipSource<F>>(
+        &self,
+        config: &RenderConfig,
+        transport: &Publisher<Transport>,
+        source: T,
+        settings: VocoderSettings,
+    ) -> Result<StretchedStreamedParts<F, T>, ClipError>
+    where
+        F: SamplePoint<F>,
+    {
+        let (frames, capacity) = self.handle.built();
+        if source.frames() != frames {
+            return Err(ClipError::OtherSource {
+                frames: source.frames(),
+                expected: frames,
+            });
+        }
+        let channels = self.handle.channels();
+        let (node, mut handle, feeder) =
+            StretchedStreamedClip::new(config, channels, transport, source, settings, capacity)?;
+        if let Some(value) = &self.current {
+            handle.set(value.clone())?;
+        }
+        Ok((node, handle, feeder))
+    }
+
+    /// The settings the node was built with.
+    #[must_use]
+    pub fn settings(&self) -> VocoderSettings {
+        self.settings
+    }
+
+    /// As [`StreamedClipHandle::missing`].
+    #[must_use]
+    pub fn missing(&self) -> Losses {
+        self.handle.missing()
+    }
+
+    /// As [`StretchedClipHandle::late_primings`].
+    #[must_use]
+    pub fn late_primings(&self) -> Losses {
+        self.counts.late()
+    }
+
+    /// As [`StretchedClipHandle::unprimed_jumps`].
+    #[must_use]
+    pub fn unprimed_jumps(&self) -> Losses {
+        self.counts.jumps()
+    }
+
+    /// As [`StreamedClipHandle::applied`].
+    #[must_use]
+    pub fn applied(&self) -> Generation {
+        self.handle.applied()
+    }
+
+    /// As [`StreamedClipHandle::out_of_range`].
+    #[must_use]
+    pub fn out_of_range(&self) -> Losses {
+        self.handle.out_of_range()
+    }
+
+    /// As [`StreamedClipHandle::other_rate`].
+    #[must_use]
+    pub fn other_rate(&self) -> Losses {
+        self.handle.other_rate()
+    }
+
+    /// As [`StreamedClipHandle::prepared`], with the vocoder primed for the stopped beat.
     #[must_use]
     pub fn prepared(&self) -> Option<Locates> {
         self.handle.prepared()

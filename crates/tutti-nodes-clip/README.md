@@ -53,7 +53,9 @@ first sounds it primes, a step a hop: put it in the graph `VocoderSettings::lead
 default window of 1 024. One that comes later sounds the same and costs one block more. A locate then a roll loses
 nothing; a jump of the position while the clip sounds (a wrap inside it, a jump of the map) is taken without priming,
 smeared over about a window and counted in `StretchedClipHandle::unprimed_jumps`. Transpose with a pitch shifter after
-the node.
+the node. `StretchedStreamedClip<F>` is the same over a source read a page at a time, with a `StreamedClip`'s feeder,
+cues and `missing`: it keeps the pages its vocoder reads about the path, plans at least a priming ahead whatever the
+lookahead, and with its pages in renders what a `StretchedClip` of the same audio renders, bit for bit.
 
 `Player<F>` previews a `PlayerValue`, audio and its layout, off the transport: a trigger input starts it on the frame it rises, a release input lets go of a loop until release, and its speed is its `PlayerHandle`'s cell moved by a control input in octaves. It integrates its position, so the speed can be modulated at audio rate. A retrigger, a `set` and the end of the region crossfade over 64 frames, `PlayerHandle::is_playing` says whether a sound is playing, and it idles once it has ended. It renders no frames ahead of its inputs.
 

@@ -142,6 +142,11 @@ pub(crate) struct Vocoded<F: Float + FftFloat> {
     jumps: CounterWriter<Losses>,
 }
 
+/// Whether the transients of `clip` are looked for.
+fn detects<F: Float, A>(clip: &Prepared<F, A>) -> bool {
+    clip.reach.is_some_and(|reach| reach.detects)
+}
+
 /// The clip and the source a frame of the vocoder is made from.
 struct Source<'a, 'm, F: Float, M: Material<F>> {
     material: &'m mut M,
@@ -270,7 +275,7 @@ impl<F: Float + FftFloat> Vocoded<F> {
         (self.walked, self.state, self.line) = (index, state, Line::of(index, &state));
         (self.stated, self.jump) = (None, false);
         self.vocoder.start(index);
-        self.transients = path.clip.transients;
+        self.transients = detects(path.clip);
         self.vocoder.set_transients(if self.transients {
             Transients::Preserve
         } else {
@@ -661,7 +666,7 @@ where
                 self.stage != Stage::Idle
                     && same_count
                     && index == self.first
-                    && clip.transients == self.transients
+                    && detects(clip) == self.transients
                     && {
                         let path = Path {
                             transport: block.transport,
@@ -687,7 +692,9 @@ where
                 }
             }
         }
-        if self.stage == Stage::Priming {
+        let rate = self.line.step.abs();
+        // A paced priming waits for its pages; one that is due goes on without them.
+        if self.stage == Stage::Priming && material.has(clip, self.first_position, rate) {
             let anchor = self.anchor;
             let mut source = Source {
                 material,
@@ -717,8 +724,8 @@ impl<F: Float + FftFloat> Vocoded<F> {
         if self.stage != Stage::Primed {
             return;
         }
-        if clip.transients != self.transients {
-            self.transients = clip.transients;
+        if detects(clip) != self.transients {
+            self.transients = detects(clip);
             self.vocoder.set_transients(if self.transients {
                 Transients::Preserve
             } else {

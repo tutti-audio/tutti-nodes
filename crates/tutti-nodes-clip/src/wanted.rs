@@ -13,7 +13,7 @@ use core::ops::Range;
 use tutti_buffers::Float;
 use tutti_dsp_sample::PlaybackPosition;
 use tutti_timeline::Transport;
-use tutti_units::{Frame, Samples};
+use tutti_units::{Frame, ReadPosition, Samples};
 
 /// The pieces one plan looks at, at the most: under a short transport loop or a long tempo ramp
 /// a very long lookahead is cut into more than are worth planning.
@@ -76,9 +76,17 @@ fn piece<F: Float>(
     let at = |steps: f64| {
         PlaybackPosition::new(state.position.saturating_add((state.step * steps) as i128))
     };
+    // What a vocoder reads behind a frame and ahead of it.
+    let rate = state.step.abs() / ReadPosition::COUNTS_PER_FRAME;
+    let (behind, ahead) = clip
+        .reach
+        .map_or((0, 0), |reach| (reach.behind(rate), reach.ahead(rate)));
+    let shifted = |position: PlaybackPosition, by: i128| {
+        PlaybackPosition::new(position.get().saturating_add(by))
+    };
     // A step each side, for what rounding moves. The reader that runs on reads all that the
     // clip's does, and on past the region's end.
-    let path = at(-1.0)..=at(frames as f64 + AHEAD as f64);
+    let path = shifted(at(-1.0), -behind)..=shifted(at(frames as f64 + AHEAD as f64), ahead);
     let touched = clip
         .run_on
         .touched(path, clip.interpolation(), path_rate(state.step));

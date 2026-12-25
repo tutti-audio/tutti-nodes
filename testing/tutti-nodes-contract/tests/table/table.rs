@@ -33,7 +33,8 @@ use tutti_nodes_clip::{
 };
 #[cfg(feature = "fft")]
 use tutti_nodes_clip::{
-    StretchedClip, StretchedClipValue, VocoderSettings, tutti_dsp_stft::HopOffset,
+    StretchedClip, StretchedClipValue, StretchedStreamedClip, VocoderSettings,
+    tutti_dsp_stft::HopOffset,
 };
 use tutti_nodes_contract::Source;
 use tutti_nodes_contract::midi::{
@@ -809,6 +810,35 @@ fn modulation() {
             )
             .expect("a streamed clip");
             let value = ClipValue::streamed(layout, Beat::new(0.01));
+            handle.set(value).expect("a clip");
+            // Its pages, loaded whole: the take is shorter than one.
+            assert!(matches!(feeder.fill(), Ok(Filled::Read { .. })));
+            assert!(matches!(feeder.fill(), Ok(Filled::Ready { .. })));
+            node
+        },
+    }
+    #[cfg(feature = "fft")]
+    row! {
+        node: StretchedStreamedClip<F>,
+        spec: no_impulse("stretched streamed clip", 0, 0, "a generator"),
+        make: {
+            let transport = Publisher::new(Song::Lines.transport());
+            let samples = vec![<F as tutti_buffers::Float>::from_f32(0.25); 2_000];
+            let take = Arc::new(AudioBuf::from_planes(
+                SampleRate::HZ_48000,
+                Planes::new(&samples, ChannelCount::STEREO).expect("planes"),
+            ));
+            let layout = SampleLayout::new(take.frames()).expect("a layout");
+            let (node, mut handle, mut feeder) = StretchedStreamedClip::<F>::new(
+                &tutti_graph_node::RenderConfig::default(),
+                STEREO,
+                &transport,
+                MemorySource::new(take),
+                VocoderSettings::new(HopOffset::spread(1)),
+                StreamCapacity::default(),
+            )
+            .expect("a streamed clip");
+            let value = StretchedClipValue::streamed(layout, Beat::new(0.01));
             handle.set(value).expect("a clip");
             // Its pages, loaded whole: the take is shorter than one.
             assert!(matches!(feeder.fill(), Ok(Filled::Read { .. })));
