@@ -2,7 +2,7 @@
 
 use crate::handle::{Prepared, Stored};
 use crate::material::{Material, drain_then_borrow};
-use crate::place::{State, place};
+use crate::place::{State, next_sound, place};
 use arc_lend::Reader;
 use tutti_buffers::{ChannelCount, Float, Planes, PlanesMut};
 use tutti_dsp_sample::{PlaybackPosition, SampleReader};
@@ -397,6 +397,53 @@ impl Silenced {
     }
 }
 
+/// What wakes a node that reported idle, beside something new to read.
+#[derive(Clone, Copy)]
+pub(crate) struct Sleep {
+    /// The output frame of the call that reported. A committed latency change that moves the
+    /// output frame back over it wakes the node, which may sound there.
+    pub(crate) since: Frame,
+    /// The first output frame a block must be short of for the node to stay asleep: what the
+    /// clip may next sound at, less the material's lead. `None` where nothing comes.
+    pub(crate) until: Option<Frame>,
+}
+
+impl Sleep {
+    /// Woken by something new to read alone, as a stopped transport's clip is.
+    pub(crate) const UNTIL_NEWS: Self = Self {
+        since: Frame::ZERO,
+        until: None,
+    };
+
+    fn is_over(self, output_frame: Frame, block_frames: Samples) -> bool {
+        let end = output_frame.get().saturating_add(block_frames.get() as u64);
+        output_frame < self.since || self.until.is_some_and(|until| until.get() < end)
+    }
+
+    /// How long a node may sleep, rolling under `transport`, after a block of `frames` frames at
+    /// `from` with silence composed ahead of it: `None` where the clip is, or is about to be,
+    /// where it may sound.
+    fn rolling<F: Float, A>(
+        transport: &Transport,
+        clip: Option<&Prepared<F, A>>,
+        lead: u64,
+        from: Frame,
+        frames: Samples,
+    ) -> Option<Self> {
+        let next = from + frames;
+        // The frames before this one are composed, and silent.
+        let composed = next + Samples::new(AHEAD);
+        let until = match clip.and_then(|clip| next_sound(transport, clip, composed)) {
+            Some(sounds) => {
+                let until = Frame::new(sounds.get().saturating_sub(lead));
+                (until >= next).then_some(Some(until))?
+            }
+            None => None,
+        };
+        Some(Self { since: from, until })
+    }
+}
+
 /// The processor of a [`Clip`](crate::Clip).
 pub(crate) struct ClipProcessor<F: Float, M: Material<F>> {
     pub(crate) output: AudioOutput,
@@ -416,6 +463,8 @@ pub(crate) struct ClipProcessor<F: Float, M: Material<F>> {
     ///
     /// [`ClipHandle::prepared`]: crate::ClipHandle::prepared
     pub(crate) prepared: GaugeWriter<u64>,
+    /// What the last report of idle wakes for.
+    pub(crate) sleep: Sleep,
 }
 
 impl<F: Float, M: Material<F>> Processor<F> for ClipProcessor<F, M> {
@@ -441,6 +490,7 @@ impl<F: Float, M: Material<F>> Processor<F> for ClipProcessor<F, M> {
             self.prepared.set(0);
             self.applied.set(value.generation);
             if stopped {
+                self.sleep = Sleep::UNTIL_NEWS;
                 io.report_idle();
             }
             return;
@@ -471,11 +521,20 @@ impl<F: Float, M: Material<F>> Processor<F> for ClipProcessor<F, M> {
         self.prepared.set(if ready { count } else { 0 });
         self.applied.set(value.generation);
         self.material.emitted(from + frames);
-        // The frames ahead are silence, and a stopped transport gives no more sound. A clip that
-        // is not prepared yet goes on looking for its pages.
-        if stopped && ready && self.voice.quiet >= AHEAD {
-            self.voice.clear();
-            io.report_idle();
+        // The frames ahead are silence, and a stopped transport gives no more sound; a rolling one
+        // gives none before what `next_sound` says. A clip that is not prepared yet goes on
+        // looking for its pages.
+        if ready && self.voice.quiet >= AHEAD {
+            let sleep = if stopped {
+                Some(Sleep::UNTIL_NEWS)
+            } else {
+                Sleep::rolling(&transport, clip, self.material.lead(), from, frames)
+            };
+            if let Some(sleep) = sleep {
+                self.sleep = sleep;
+                self.voice.clear();
+                io.report_idle();
+            }
         }
     }
 
@@ -497,8 +556,9 @@ impl<F: Float, M: Material<F>> Processor<F> for ClipProcessor<F, M> {
         }
     }
 
-    fn wakes(&mut self, _: Frame, _: Samples) -> bool {
-        self.transport.lend().seq() != self.transport_seen
+    fn wakes(&mut self, output_frame: Frame, block_frames: Samples) -> bool {
+        self.sleep.is_over(output_frame, block_frames)
+            || self.transport.lend().seq() != self.transport_seen
             || self.values.lend().seq() != self.value_seen
             || self.material.arrived()
     }

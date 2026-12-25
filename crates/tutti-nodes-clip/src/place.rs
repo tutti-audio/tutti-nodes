@@ -106,6 +106,51 @@ impl State {
     }
 }
 
+/// The first output frame from `at` on at which `clip` may sound under a rolling `transport`:
+/// `at` itself inside its window with its audio not run out, else where playback next gets into
+/// the window, at the clip's start or by a loop's wrap onto a beat inside it. `None` where it never
+/// does. A queued start or seek is not looked at: the transport that applies it is another one.
+pub(crate) fn next_sound<F: Float, A>(
+    transport: &Transport,
+    clip: &Prepared<F, A>,
+    at: Frame,
+) -> Option<Frame> {
+    let end = clip.length.map(|length| clip.start + length);
+    let inside = |beat: Beat| beat >= clip.start && end.is_none_or(|end| beat < end);
+    if inside(transport.position_at(at).beat) && !spent(transport, clip, at) {
+        return Some(at);
+    }
+    let wraps_to = transport
+        .loop_region()
+        .map(|region| region.start())
+        .filter(|&beat| inside(beat));
+    [Some(clip.start), wraps_to]
+        .into_iter()
+        .flatten()
+        .filter_map(|beat| transport.next_frame_at(beat, at))
+        .min()
+}
+
+/// Whether the audio of `clip` has run out at `at` for as long as playback goes on from there: it
+/// is past its end on the line that lasts, the only one of a clip without a time map or the last
+/// segment of a map that does not turn back.
+fn spent<F: Float, A>(transport: &Transport, clip: &Prepared<F, A>, at: Frame) -> bool {
+    let mut state = [State::default()];
+    place(transport, Some(clip), at, &mut state, &mut 0);
+    let [state] = state;
+    let last = match &clip.map {
+        None => 0,
+        Some(ClipMap::Seconds(map)) => map.segments().len() - 1,
+        Some(ClipMap::Beats(map)) => map.segments().len() - 1,
+    };
+    // A frame the window reaches has some of it left: `until` is 0 where nothing was placed.
+    state.until > 0
+        && !state.sounds
+        && !state.refused
+        && state.segment as usize == last
+        && state.step >= 0.0
+}
+
 /// The read rate of a path that moves `step` counts a frame.
 pub(crate) fn path_rate(step: f64) -> ReadRate {
     ReadRate::clamped(step.abs() / COUNTS)

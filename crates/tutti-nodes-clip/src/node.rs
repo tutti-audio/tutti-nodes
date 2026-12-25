@@ -3,7 +3,7 @@
 use crate::error::ClipError;
 use crate::handle::{ClipHandle, Shared};
 use crate::material::{Material, Memory};
-use crate::processor::{ClipProcessor, Voice};
+use crate::processor::{ClipProcessor, Sleep, Voice};
 use crate::value::ClipAudio;
 use arc_lend::Publisher;
 use core::fmt;
@@ -54,8 +54,10 @@ use tutti_timeline::Transport;
 ///
 /// # Latency and idle
 ///
-/// No latency. It reports idle once the transport is stopped and the fade is done, and wakes for
-/// a new transport or value.
+/// No latency. It reports idle once the fade is done and the transport is stopped, or rolls with
+/// the clip not about to sound: outside its window, or with its audio run out, under a time map
+/// on the map's last segment. It wakes for a new transport or value, and 64 frames before the
+/// clip may sound: at its start, or where a loop's wrap brings it round.
 ///
 /// # Examples
 ///
@@ -183,6 +185,7 @@ impl<F: Float, A: Send + Sync + 'static> Shared<F, A> {
             out_of_range,
             other_rate,
             prepared: located,
+            sleep: Sleep::UNTIL_NEWS,
         };
         Ok((declaration, Box::new(processor)))
     }

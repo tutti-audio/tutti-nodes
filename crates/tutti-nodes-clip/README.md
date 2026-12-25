@@ -34,6 +34,12 @@ faulted until a retry, and `StreamedClipHandle::fork` gives a second stream over
 The pages are the node's: a processor borrows them and gives them back, so nothing is freed on
 the audio thread and a node prepared again reads what it had.
 
+A clip is a node of its own. While the transport rolls, one that is not about to sound is skipped by the graph, at about
+0.07 µs a block; a streamed one is called again its lookahead before it sounds. `cargo bench -p tutti-nodes-clip --bench
+tracks -- <design> <workers>` measures 1 000 streamed stereo clips, 20 of them sounding, against 20 readers, one a
+track, at blocks of 64 frames on one 32-core machine and one thread: 111 µs a block against 39 µs, and 2.4 ms to add a
+clip and commit against 0.04 ms.
+
 `Player<F>` previews a `PlayerValue`, audio and its layout, off the transport: a trigger input starts it on the frame it rises, a release input lets go of a loop until release, and its speed is its `PlayerHandle`'s cell moved by a control input in octaves. It integrates its position, so the speed can be modulated at audio rate. A retrigger, a `set` and the end of the region crossfade over 64 frames, `PlayerHandle::is_playing` says whether a sound is playing, and it idles once it has ended. It renders no frames ahead of its inputs.
 
 ```rust

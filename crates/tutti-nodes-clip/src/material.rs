@@ -66,6 +66,12 @@ pub(crate) trait Material<F: Float>: Drain + Send + 'static {
         true
     }
 
+    /// The output frames before a clip may sound that a node has to be called again: those it
+    /// composes ahead, or what whoever loads for it looks ahead.
+    fn lead(&self) -> u64 {
+        AHEAD as u64
+    }
+
     /// Says that the block ended before the output frame `next`.
     fn emitted(&mut self, _next: Frame) {}
 
@@ -121,6 +127,10 @@ pub(crate) struct Paged<F: Float> {
     pub(crate) at: GaugeWriter<u64>,
     /// The frames of a page.
     pub(crate) page: usize,
+    /// The output frames the feeder plans ahead of [`at`](Self::at): a node that sleeps is
+    /// called again this long before its clip may sound, so that its pages are asked for in
+    /// time.
+    pub(crate) window: u64,
     pub(crate) missing: CounterWriter<Losses>,
     /// Who to tell of missing frames.
     pub(crate) notify: Reader<Option<Notifier>>,
@@ -176,6 +186,10 @@ impl<F: Float + SamplePoint<F>> Material<F> for Paged<F> {
                 state.absent = true;
             }
         }
+    }
+
+    fn lead(&self) -> u64 {
+        self.window
     }
 
     fn ready(

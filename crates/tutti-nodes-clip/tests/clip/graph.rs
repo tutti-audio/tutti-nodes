@@ -136,11 +136,11 @@ fn a_clip_removed_from_a_graph_fades() {
     });
 }
 
-/// Playing, it never reports idle, not even outside its window; stopped, it does once the fade is
-/// done, and a skipped node wakes for the next transport.
+/// Playing inside its window it never reports idle; stopped, it does once the fade is done, and a
+/// skipped node wakes for the next transport.
 #[test]
 fn a_stopped_clip_idles_and_wakes_for_a_play() {
-    let mut rig = Rig::mono(playing(0, 0.0), ramp_clip(1.0));
+    let mut rig = Rig::mono(playing(0, 1.0), ramp_clip(1.0));
     rig.to(200);
     assert!(!rig.node.has_reported_idle());
     rig.node.honour_idle(true);

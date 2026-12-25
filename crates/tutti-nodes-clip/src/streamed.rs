@@ -186,9 +186,11 @@ impl StreamCapacity {
 ///
 /// # Latency and idle
 ///
-/// No latency. It reports idle once the transport is stopped, the fade is done and it is
-/// [prepared](StreamedClipHandle::prepared), and wakes for a new transport or value and for pages
-/// that have arrived.
+/// No latency. It reports idle once the fade is done, it is
+/// [prepared](StreamedClipHandle::prepared) and the transport is stopped, or rolls with the clip
+/// not about to sound within the [lookahead](StreamCapacity::lookahead), as [`Clip`](crate::Clip)
+/// does with 64 frames. It wakes for a new transport or value, for pages that have arrived, and the
+/// lookahead before its clip may sound, so that the feeder asks for its pages in time.
 ///
 /// # Examples
 ///
@@ -245,6 +247,8 @@ pub struct StreamedClip<F: Float> {
     notify: Publisher<Option<Notifier>>,
     needed: Publisher<Option<Needed>>,
     page: usize,
+    /// The output frames the feeder plans ahead.
+    window: u64,
 }
 
 impl<F: Float> fmt::Debug for StreamedClip<F> {
@@ -334,6 +338,7 @@ impl<F: Float> StreamedClip<F> {
             notify,
             needed,
             page: capacity.page.get(),
+            window: capacity.window(session.get()),
         };
         let bounds = SourceBounds {
             frames,
@@ -350,6 +355,7 @@ impl<F: Float + SamplePoint<F>> Node<F> for StreamedClip<F> {
         cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let (pages, at, page) = (&mut self.pages, &mut self.at, self.page);
+        let window = self.window;
         let (missing, notify) = (&mut self.missing, &self.notify);
         let needed = &self.needed;
         self.shared.prepare(cx, |cx| {
@@ -363,6 +369,7 @@ impl<F: Float + SamplePoint<F>> Node<F> for StreamedClip<F> {
                 pages,
                 at,
                 page,
+                window,
                 missing,
                 notify,
                 needed,
