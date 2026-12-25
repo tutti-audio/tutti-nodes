@@ -6,6 +6,7 @@
 mod aiff;
 mod convert;
 mod error;
+mod feeder;
 #[cfg(feature = "flac")]
 mod flac;
 mod memory;
@@ -27,6 +28,7 @@ mod wav_sink;
 pub use aiff::AiffSource;
 pub use convert::{Conversion, DEFAULT_CHUNK, Resamplable};
 pub use error::{Cause, ConversionError, ConversionFailure, RunError};
+pub use feeder::{Fault, FeedError, Feeder, Filled, Pages, SourcePanicked, Wanted};
 #[cfg(feature = "flac")]
 pub use flac::FlacSource;
 pub use memory::MemorySource;
@@ -45,6 +47,10 @@ pub use wav_sink::WavSink;
 /// The decoder of AIFF files, whose errors [`AiffSource`] gives.
 #[cfg(feature = "aiff")]
 pub use tutti_aiff;
+/// The pages, slots and load plan under [`Feeder`] and [`Pages`].
+pub use tutti_dsp_paging;
+/// [`FrameAccess`](tutti_dsp_sample::FrameAccess), which [`Pages::slots`] is read through.
+pub use tutti_dsp_sample;
 /// The decoder of FLAC files, whose errors [`FlacSource`] gives.
 #[cfg(feature = "flac")]
 pub use tutti_flac;

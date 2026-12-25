@@ -3,7 +3,7 @@ name = "tutti-nodes-stream"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Recorded audio for the players of the tutti graph: the ClipSource trait, sources over audio in memory and over WAV, AIFF, FLAC, MP3 and Ogg Vorbis files, and the one-time conversion of a source to the session's sample rate"
+description = "Recorded audio for the players of the tutti graph: the ClipSource trait, a paged feeder of long sources, sources over audio in memory and over WAV, AIFF, FLAC, MP3 and Ogg Vorbis files, and the one-time conversion of a source to the session's sample rate"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -27,6 +27,14 @@ tutti-buffers = { workspace = true, features = ["audioadapter"] }
 rubato = { workspace = true, features = ["fft_resampler"] }
 # The `Error` derive of the error types.
 thiserror.workspace = true
+# The pages, the slots and the plan of what to load of the feeder.
+tutti-dsp-paging.workspace = true
+# `FrameAccess`, which the slots of a paged source are read through.
+tutti-dsp-sample.workspace = true
+# The two rings a swap and its answer cross threads on.
+rtrb.workspace = true
+# `Fuse`, which a source is read under.
+tutti-rt-panic.workspace = true
 
 # The decoders the adapters wrap, each behind the feature of its format.
 tutti-aiff = { workspace = true, optional = true }
@@ -46,6 +54,8 @@ wav = ["dep:tutti-wav"]
 [dev-dependencies]
 # The `Error` derive of the errors the tests' source and sink give.
 thiserror.workspace = true
+# The allocation gate of the reading side: the test binary installs `AllocDisabler`.
+assert_no_alloc.workspace = true
 
 [[test]]
 name = "stream"

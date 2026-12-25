@@ -62,6 +62,8 @@ tutti-param = { git = "https://github.com/tutti-audio/tutti-units", rev = "b8a91
 # `Ump`, the event a tap copies out and a MIDI node reads, and the MIDI types of its settings.
 tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "2a02680c4e8f39b0642592b11e33cf666defa8c3", version = "0.1.0", default-features = false }
 # `slot`: the pair that hands a tap's writing end to its processor and back.
+# `Fuse`: a source that panics is not read again.
+tutti-rt-panic = { git = "https://github.com/tutti-audio/tutti-rt", rev = "ce1b7eaa24a8c130eb4c9379bbd4d802224ac524", version = "0.1.0" }
 tutti-rt-slot = { git = "https://github.com/tutti-audio/tutti-rt", rev = "ce1b7eaa24a8c130eb4c9379bbd4d802224ac524", version = "0.1.0" }
 # The SoundFont bank and the voice that sounds one of its regions, the parser of the file, and the files the tests build.
 # The audio formats a clip is streamed from. One revision: `tutti-soundfont` pins it for `tutti-vorbis`.
@@ -92,6 +94,8 @@ tutti-dsp-reverb = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "d5
 tutti-dsp-time-varying-delay = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "d5798380c5413e3ba99fe451002091af04afdef9", version = "0.1.0" }
 tutti-dsp-interpolation = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "d5798380c5413e3ba99fe451002091af04afdef9", version = "0.1.0" }
 # The reader of a clip's audio, the joining of the two sides of a jump, and the window of the sinc kernel.
+# The pages, slots and load plan of a paged source.
+tutti-dsp-paging = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "d5798380c5413e3ba99fe451002091af04afdef9", version = "0.1.0" }
 tutti-dsp-sample = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "d5798380c5413e3ba99fe451002091af04afdef9", version = "0.1.0" }
 tutti-dsp-splice = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "d5798380c5413e3ba99fe451002091af04afdef9", version = "0.1.0" }
 tutti-dsp-window = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "d5798380c5413e3ba99fe451002091af04afdef9", version = "0.1.0" }

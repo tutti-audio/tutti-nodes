@@ -1854,6 +1854,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-dsp-paging"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=d5798380c5413e3ba99fe451002091af04afdef9#d5798380c5413e3ba99fe451002091af04afdef9"
+dependencies = [
+ "thiserror",
+ "tutti-buffers",
+ "tutti-dsp-sample",
+ "tutti-units",
+]
+
+[[package]]
 name = "tutti-dsp-quantization"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=d5798380c5413e3ba99fe451002091af04afdef9#d5798380c5413e3ba99fe451002091af04afdef9"
@@ -2936,12 +2947,17 @@ dependencies = [
 name = "tutti-nodes-stream"
 version = "0.1.0"
 dependencies = [
+ "assert_no_alloc",
+ "rtrb",
  "rubato",
  "thiserror",
  "tutti-aiff",
  "tutti-buffers",
+ "tutti-dsp-paging",
+ "tutti-dsp-sample",
  "tutti-flac",
  "tutti-mp3",
+ "tutti-rt-panic",
  "tutti-units",
  "tutti-vorbis",
  "tutti-wav",

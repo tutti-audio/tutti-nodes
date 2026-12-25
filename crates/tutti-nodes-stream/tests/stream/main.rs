@@ -5,6 +5,10 @@
 mod adapters;
 mod convert;
 mod failure;
+mod feeder;
 mod memory;
 mod steps;
 mod support;
+
+#[global_allocator]
+static ALLOCATOR: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;

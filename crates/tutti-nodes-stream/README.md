@@ -9,6 +9,7 @@ Recorded audio for the players of the tutti graph. It holds no node.
 | `ClipSink<F>` | Where converted audio goes. An `AudioBuf` is the sink in memory, `WavSink` (feature `wav`) the one over a file. |
 | `Conversion<F, S, K>` | One source written to one sink at the sink's sample rate, once, by the app. |
 | `WavSource`, `AiffSource`, `FlacSource`, `Mp3Source`, `VorbisSource` | A `ClipSource` over a file in any seekable reader, each behind the feature of its format (`wav`, `aiff`, `flac`, `mp3`, `vorbis`; none by default). |
+| `Feeder<F, T>`, `Pages<F>` | A source too long to keep in memory: the side that reads it a page at a time, and the slots an audio thread reads. |
 
 ## Files
 
@@ -24,6 +25,20 @@ The app opens the file and names the format; nothing here opens a path or guesse
 
 `WavSink` is the sink over a file: the copy converted to the session's rate is written to a float WAV and streamed by a
 `WavSource` of the same float, frame for frame. `finish` writes its header.
+
+## Pages
+
+`Feeder::new(source, page, ahead, pinned)` makes the two sides of a source too long to keep in memory. The pages, the
+slots and the choice of what to load are `tutti-dsp-paging`'s; here are the source read into them and the two rings a
+swap and its answer cross threads on.
+
+- The app runs `fill` off the audio thread: one bounded step, at most one page read. It starts no thread, and it blocks
+  only in the source. It is given the stored frames that are wanted, the most urgent first, and marks what did not fit.
+- The audio side calls `Pages::drain`, which allocates, frees, locks and waits for nothing, then reads
+  `Pages::slots`. A frame whose page is in no slot is absent. Drain before reading what the loader was told of.
+- At most one page buffer a slot and two more are alive, and none once nothing is wanted and the answers are in.
+- A read that fails, ends before the stated length or panics faults the feeder. The frames before it are sent, and
+  every later `fill` says so until `retry`. After a panic the source's state is unknown, so `retry` is refused.
 
 A clip plays audio at the session's sample rate. A source at another rate is converted before it plays, so that playing reads
 it frame for frame:

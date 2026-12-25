@@ -21,7 +21,7 @@
 | 1 | `tutti-nodes-convolution` | `-control`, `-idle` |
 | 1 | `tutti-nodes-reverb` | `-control`, `-idle`; `-convolution` behind `fft` |
 | 0 | `tutti-nodes-inlet` | none (std; depends on `tutti-graph-node`; `rubato`'s `Async`) |
-| 0 | `tutti-nodes-stream` | none (std; no node and no dependency on the graph; `rubato`'s `Fft`; the decoders of tutti-audio-formats behind a feature each) |
+| 0 | `tutti-nodes-stream` | none (std; no node and no dependency on the graph; `rubato`'s `Fft`; `tutti-dsp-paging` under the feeder, `rtrb`, `tutti-rt-panic`; the decoders of tutti-audio-formats behind a feature each) |
 | 1 | `tutti-nodes-clip` | `-control` (std; `tutti-timeline`, `tutti-dsp-sample`, `tutti-dsp-splice` from outside) |
 | 1 | `tutti-nodes-meter` | `-control` |
 | 1 | `tutti-nodes-feedback` | none |

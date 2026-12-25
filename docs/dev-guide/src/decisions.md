@@ -851,3 +851,12 @@ workspace holds one revision of each dependency. Where the design was silent:
 - **A read gives the decoder's own error,** and a view of another width than the file's is refused by the decoder.
 
 - **The converted copy on disk is a float WAV** (`WavSink`), written as RF64 past 4 GiB.
+
+## 2026-12-25: the rings and the feeder of a paged source
+
+- **The feeder knows no transport.** `Feeder::fill` is given spans of stored frames in order of need; what a clip wants
+  loaded is for the clip to say.
+- **Two `rtrb` rings of one place a slot.** A slot has one swap unanswered, so neither ring is ever full and no buffer is
+  freed on the audio side.
+- **No loom model.** The only shared state is the two rings, and `rtrb` is not built on loom's atomics, so a model
+  would not see them. The order "drain, then read what the loader was told of" belongs to the node that does both.
