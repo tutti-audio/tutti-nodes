@@ -27,6 +27,8 @@ pub use node::{AddControlError, PluginNode};
 
 /// The cell a node reads its transport from.
 pub use arc_lend::Publisher;
+/// Why `prepare` refuses a synced node's transport.
+pub use tutti_nodes_control::TransportRateError;
 /// Loads the plugins this crate's nodes run.
 pub use tutti_plugin;
 /// The playback state a node tells its plugin.

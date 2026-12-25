@@ -8,12 +8,14 @@ use tutti_graph_node::{
 };
 use tutti_midi_effects::{Capacity, ClipTimeline, Counts};
 use tutti_timeline::Transport;
-use tutti_units::{Frame, Samples};
+use tutti_units::{Frame, Losses, Samples};
 
+use crate::clock::stopped_transport;
 use crate::readings::NoteReadings;
 use crate::stepped::{releases, write};
 use crate::{CLIP_EVENTS, NOTES};
-use tutti_nodes_control::Published;
+use tutti_nodes_control::{Published, SyncedTransport};
+use tutti_rt_metrics::SharedCounter;
 
 /// Plays a clip of events placed in beats under the published transport:
 /// [`tutti_midi_effects::ClipPlayer`], whose documentation states what an event, a seek, a loop
@@ -51,6 +53,17 @@ use tutti_nodes_control::Published;
 /// controls.clip.publish(ClipTimeline::default());
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # The transport's rate
+///
+/// `prepare` refuses a transport that counts frames at another rate than the graph's
+/// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
+/// [`other_rate`](ClipPlayerControls::other_rate) and not followed. While it is, the node does what it does at a stop:
+/// it ends what it sounds, and it finds its place in the clip again when a transport at the graph's rate plays.
+///
+/// A transport change is exact only when it takes effect at least the graph's output latency after the next block; one
+/// that takes effect sooner is heard from the node's next output frame, and a beat before that frame (the downbeat of a
+/// Play included) is not given.
 #[derive(Debug)]
 pub struct ClipPlayer {
     transport: Publisher<Transport>,
@@ -59,6 +72,7 @@ pub struct ClipPlayer {
     notes: usize,
     events: u32,
     readings: NoteReadings,
+    other_rate: SharedCounter<Losses>,
 }
 
 /// The handle of a [`ClipPlayer`].
@@ -69,6 +83,9 @@ pub struct ClipPlayerControls {
     /// What the node refused and sent late. A Note Off of a note that a seek or a loop wrap
     /// ended is among the unmatched ones.
     pub readings: NoteReadings,
+    /// The publications of a transport at another rate than the graph's, which the node did not
+    /// follow (`refused`): [`SyncedTransport`].
+    pub other_rate: SharedCounter<Losses>,
 }
 
 impl ClipPlayer {
@@ -82,10 +99,12 @@ impl ClipPlayer {
             notes: NOTES,
             events: CLIP_EVENTS,
             readings: NoteReadings::new(),
+            other_rate: SharedCounter::new(),
         };
         let controls = ClipPlayerControls {
             clip: node.clip.clone(),
             readings: node.readings.clone(),
+            other_rate: node.other_rate.clone(),
         };
         (node, controls)
     }
@@ -131,7 +150,9 @@ impl<F: Float> Node<F> for ClipPlayer {
         let processor = ClipPlayerProcessor {
             output,
             effect,
-            transport: Published::new(&self.transport, cx),
+            transport: SyncedTransport::new(&self.transport, self.other_rate.clone(), cx)
+                .map_err(PrepareError::failed)?,
+            stopped: Box::new(stopped_transport(cx)),
             clip: Published::new(&self.clip, cx),
             readings: self.readings.clone(),
             seen: Counts::default(),
@@ -143,7 +164,9 @@ impl<F: Float> Node<F> for ClipPlayer {
 struct ClipPlayerProcessor {
     output: EventOutput,
     effect: tutti_midi_effects::ClipPlayer,
-    transport: Published<Transport>,
+    transport: SyncedTransport,
+    /// What the effect reads while the transport is at another rate than the graph's.
+    stopped: Box<Transport>,
     clip: Published<ClipTimeline>,
     readings: NoteReadings,
     seen: Counts,
@@ -157,6 +180,7 @@ impl<F: Float> Processor<F> for ClipPlayerProcessor {
             output,
             effect,
             transport,
+            stopped,
             clip,
             ..
         } = self;
@@ -165,6 +189,7 @@ impl<F: Float> Processor<F> for ClipPlayerProcessor {
         }
         let idle = clip.read(|clip| {
             transport.read(|transport| {
+                let transport = transport.unwrap_or(stopped);
                 let mut out = io.event_output(*output);
                 effect.process(clip, transport, start..end, write(&mut out, start));
                 effect.is_idle(transport)

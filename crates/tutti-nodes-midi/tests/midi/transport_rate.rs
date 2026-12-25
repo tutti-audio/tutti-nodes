@@ -1,0 +1,107 @@
+//! A transport at another rate than the graph's: refused at `prepare`, and one published later is
+//! counted and not followed, the node doing what it does at a stop.
+
+use tutti_graph_node::Node;
+use tutti_nodes_contract::{heard_publishing, refuses_the_other_rate, song_at};
+use tutti_nodes_midi::tutti_timeline::{Playback, Transport};
+use tutti_nodes_midi::{Arpeggiator, ClipPlayer, ClockOut, MidiDelay, NoteRepeat, Publisher};
+use tutti_rt_metrics::SharedCounter;
+use tutti_ump::Ump;
+use tutti_units::{Beat, BeatDuration, Losses, SampleRate};
+
+use crate::clip_player::at_beats;
+use crate::support::{off, on};
+
+const FRAMES: u64 = 90_000;
+/// Where the transport of another rate is published, and where the next good one is.
+const OTHER: u64 = 30_000;
+const AGAIN: u64 = 60_000;
+
+type Made = (Box<dyn Node<f64>>, SharedCounter<Losses>);
+
+fn arpeggiator(transport: &Publisher<Transport>) -> Made {
+    let (node, controls) = Arpeggiator::synced(transport, BeatDuration::new(0.25), 7);
+    (Box::new(node), controls.other_rate)
+}
+
+fn note_repeat(transport: &Publisher<Transport>) -> Made {
+    let (node, controls) = NoteRepeat::synced(transport, BeatDuration::new(0.25));
+    (Box::new(node), controls.other_rate)
+}
+
+fn midi_delay(transport: &Publisher<Transport>) -> Made {
+    let (node, controls) = MidiDelay::synced(transport, BeatDuration::new(0.25));
+    (Box::new(node), controls.other_rate)
+}
+
+fn clip_player(transport: &Publisher<Transport>) -> Made {
+    // A note that sounds across `OTHER`, at 24 000 frames a beat, and one after `AGAIN`.
+    let clip = at_beats([
+        (0.5, on(60, 100)),
+        (2.0, off(60)),
+        (3.0, on(64, 100)),
+        (3.5, off(64)),
+    ]);
+    let (node, controls) = ClipPlayer::new(transport, clip);
+    (Box::new(node), controls.other_rate)
+}
+
+fn clock_out(transport: &Publisher<Transport>) -> Made {
+    let (node, readings) = ClockOut::new(transport);
+    (Box::new(node), readings.other_rate)
+}
+
+const NODES: [(&str, fn(&Publisher<Transport>) -> Made); 5] = [
+    ("arpeggiator", arpeggiator),
+    ("note repeat", note_repeat),
+    ("midi delay", midi_delay),
+    ("clip player", clip_player),
+    ("clock out", clock_out),
+];
+
+#[test]
+fn a_transport_of_another_rate_than_the_graphs_is_refused() {
+    for (_, make) in NODES {
+        let transport = Publisher::new(song_at(120.0, SampleRate::HZ_44100));
+        refuses_the_other_rate(make(&transport).0);
+    }
+}
+
+// What each node gives at a stop is pinned by its own tests, so a stop is the oracle: the same
+// frames, the same messages.
+#[test]
+fn a_later_one_is_counted_and_gives_what_a_stop_gives() {
+    let keys: Vec<(u64, Ump)> = vec![(0, on(60, 100)), (80_000, off(60))];
+    for (name, make) in NODES {
+        let render = |other: bool| {
+            let good = song_at(120.0, SampleRate::HZ_48000);
+            let transport = Publisher::new(good.clone());
+            let (node, count) = make(&transport);
+            let heard = heard_publishing(node, FRAMES, &keys, |start| {
+                if start == OTHER {
+                    transport.publish(if other {
+                        song_at(90.0, SampleRate::HZ_44100)
+                    } else {
+                        good.clone()
+                            .with_playback(Playback::Stopped { beat: Beat::ZERO })
+                            .unwrap()
+                    });
+                }
+                if start == AGAIN {
+                    transport.publish(good.clone());
+                }
+            });
+            (heard, count.get())
+        };
+        let (want, none) = render(false);
+        let (got, one) = render(true);
+        assert_eq!(
+            (none, one),
+            (Losses::default(), Losses::refused(1)),
+            "{name}"
+        );
+        assert_eq!(got, want, "{name}");
+        let some = |from: u64, to: u64| got.iter().any(|&(at, _)| (from..to).contains(&at));
+        assert!(some(0, OTHER) && some(AGAIN, FRAMES), "{name}: {got:?}");
+    }
+}

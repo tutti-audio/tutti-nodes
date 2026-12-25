@@ -17,8 +17,9 @@ use tutti_graph_node::{
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
+use tutti_rt_metrics::SharedCounter;
 use tutti_timeline::Transport;
-use tutti_units::{BeatDuration, Cents, Frame, Hz, Samples, Seconds, Tail};
+use tutti_units::{BeatDuration, Cents, Frame, Hz, Losses, Samples, Seconds, Tail};
 
 /// The longest delay the line holds, which no centre and depth of the controls' ranges pass.
 const LONGEST: DelayTime = DelayTime::new(Seconds::new(0.05)).unwrap();
@@ -62,6 +63,9 @@ pub struct SyncedVibratoControls {
     /// The beats of one cycle of the swing: 1 is a quarter note. A length that is not above zero
     /// and finite holds the sweep at the start of its first cycle with no depth.
     pub division: Param<BeatDuration>,
+    /// The publications of a transport at another rate than the graph's, which the node did not
+    /// follow (`refused`): [`SyncedTransport`](tutti_nodes_control::SyncedTransport).
+    pub other_rate: SharedCounter<Losses>,
 }
 
 /// A vibrato over tutti-dsp-time-varying-delay: the signal alone, delayed by a time that an
@@ -136,6 +140,18 @@ pub struct SyncedVibratoControls {
 /// the frames skipped before it reads the cell, as [`SweptDelay`](crate::SweptDelay) does. The
 /// oscillator is at phase 0 at frame 0 of the graph's outputs: a node first called past it takes
 /// the frames before as skipped.
+///
+/// # The transport's rate
+///
+/// `prepare` refuses a transport that counts frames at another rate than the graph's
+/// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
+/// [`other_rate`](SyncedVibratoControls::other_rate) and not followed. While it is, the swing runs on at the speed it
+/// had, as it would if the tempo stayed, and it is put back on the song when a transport at the graph's rate is
+/// published: the tone goes on with no step or stop.
+///
+/// A transport change is exact only when it takes effect at least the graph's output latency after the next block; one
+/// that takes effect sooner is heard from the node's next output frame, and a beat before that frame (the downbeat of a
+/// Play included) is not given.
 ///
 /// # Example
 ///
@@ -234,12 +250,17 @@ impl<F: Float> Vibrato<F> {
             centre: Param::new(centre),
             swing: Param::new(swing),
             division: Param::new(division),
+            other_rate: SharedCounter::new(),
         };
         let node = Self {
             map,
             centre: controls.centre.clone(),
             swing: controls.swing.clone(),
-            rate: Rate::Beats(transport.clone(), controls.division.clone()),
+            rate: Rate::Beats(
+                transport.clone(),
+                controls.division.clone(),
+                controls.other_rate.clone(),
+            ),
             float: PhantomData,
         };
         (node, controls)
@@ -288,8 +309,9 @@ impl<F: Float> Node<F> for Vibrato<F> {
                 Offset::Octaves,
                 Hz::new(0.0)..=MAX_RATE,
             ),
-            Rate::Beats(transport, division) => {
-                let song = Song::new(transport, division.clone(), cx.config().sample_rate(), cx);
+            Rate::Beats(transport, division, other_rate) => {
+                let song = Song::new(transport, division.clone(), other_rate.clone(), cx)
+                    .map_err(PrepareError::failed)?;
                 let out = ports.audio_output(self.map);
                 // The first call takes the cells and the tempo at once, so the depth here is of no
                 // rate.

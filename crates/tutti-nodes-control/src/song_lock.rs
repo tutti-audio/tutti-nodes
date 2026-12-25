@@ -54,7 +54,7 @@ impl SongLock {
     pub fn follow(&mut self, cycles: f64, step: f64) -> bool {
         // Counted from the last place and not summed frame by frame, so that frames passed in one
         // [`advance`](Self::advance) and frames followed one at a time read the same place.
-        let reached = self.from.map(|from| from + self.step * self.frames as f64);
+        let reached = self.reached();
         let jumped =
             reached.is_none_or(|reached| (cycles - reached).abs() > 2.0 * step.abs() + DRIFT);
         if jumped {
@@ -65,6 +65,22 @@ impl SongLock {
         self.step = step;
         self.frames = self.frames.saturating_add(1);
         jumped
+    }
+
+    /// Takes the next frame the wave runs with no song to follow: returns where the wave is there,
+    /// running on at its last step, and that step; `None` before the first
+    /// [`follow`](Self::follow).
+    pub fn coast(&mut self) -> Option<(f64, f64)> {
+        let cycles = self.reached()?;
+        self.frames = self.frames.saturating_add(1);
+        Some((cycles, self.step))
+    }
+
+    /// Where the wave is at the next frame it runs, at its last step; `None` before the first
+    /// [`follow`](Self::follow).
+    #[must_use]
+    pub fn reached(&self) -> Option<f64> {
+        self.from.map(|from| from + self.step * self.frames as f64)
     }
 
     /// The wave ran `frames` frames at its last step without the node being called.

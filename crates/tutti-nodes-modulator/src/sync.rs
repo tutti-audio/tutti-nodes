@@ -4,22 +4,28 @@ use arc_lend::Publisher;
 use core::ops::Range;
 use tutti_graph_node::PrepareContext;
 use tutti_nodes_control::{
-    GridCell, Published, SongLock, transport_grid_cycles, transport_runs_evenly,
+    GridCell, SongLock, SyncedTransport, TransportRateError, transport_grid_cycles,
+    transport_runs_evenly,
 };
 use tutti_param::Param;
+use tutti_rt_metrics::SharedCounter;
 use tutti_timeline::Transport;
-use tutti_units::{BeatDuration, Frame, Hz, SampleRate, Samples};
+use tutti_units::{BeatDuration, Frame, Hz, Losses, SampleRate, Samples};
 
 /// What the rate of a node is given by.
 #[derive(Debug)]
 pub(crate) enum Rate {
     Hertz(Param<Hz>),
-    Beats(Publisher<Transport>, Param<BeatDuration>),
+    Beats(
+        Publisher<Transport>,
+        Param<BeatDuration>,
+        SharedCounter<Losses>,
+    ),
 }
 
 /// The song position a synced modulator reads its wave's place from.
 pub(crate) struct Song {
-    transport: Published<Transport>,
+    transport: SyncedTransport,
     division: Param<BeatDuration>,
     /// The beats of a cycle as last read on the grid; `None` before the first call.
     length: Option<BeatDuration>,
@@ -42,16 +48,17 @@ impl Song {
     pub(crate) fn new(
         transport: &Publisher<Transport>,
         division: Param<BeatDuration>,
-        rate: SampleRate,
+        other_rate: SharedCounter<Losses>,
         cx: &mut PrepareContext<'_>,
-    ) -> Self {
-        Self {
-            transport: Published::new(transport, cx),
+    ) -> Result<Self, TransportRateError> {
+        let rate = cx.config().sample_rate();
+        Ok(Self {
+            transport: SyncedTransport::new(transport, other_rate, cx)?,
             division,
             length: None,
             lock: SongLock::new(),
             rate,
-        }
+        })
     }
 
     /// Whether the cell holds another length than the one last read, which wakes a skipped node:
@@ -67,16 +74,21 @@ impl Song {
         self.transport.written()
     }
 
-    /// Whether the node may be skipped: see [`transport_runs_evenly`].
+    /// Whether the node may be skipped: see [`transport_runs_evenly`]. A wave that follows no
+    /// transport runs on evenly.
     pub(crate) fn runs_evenly(&mut self) -> bool {
-        self.transport.read(transport_runs_evenly)
+        self.transport
+            .read(|transport| transport.is_none_or(transport_runs_evenly))
     }
 
     /// The cycles that have passed at `frame`, for a wave that starts there.
     pub(crate) fn cycles_at(&mut self, frame: Frame) -> f64 {
         let length = *self.length.get_or_insert_with(|| self.division.load());
-        self.transport
-            .read(|transport| transport_grid_cycles(transport, length, frame).0)
+        let lock = &self.lock;
+        self.transport.read(|transport| match transport {
+            Some(transport) => transport_grid_cycles(transport, length, frame).0,
+            None => lock.reached().unwrap_or(0.0),
+        })
     }
 
     /// The wave ran `frames` frames without the node being called.
@@ -97,19 +109,34 @@ impl Song {
             _ => *self.length.insert(self.division.load()),
         };
         let (lock, rate) = (&mut self.lock, self.rate.get());
-        self.transport.read(|transport| {
-            for frame in cell.range.clone() {
-                let at = Frame::new(first.get() + frame as u64);
-                let (cycles, speed) = transport_grid_cycles(transport, length, at);
-                let jumped = lock.follow(cycles, speed.get() / rate);
-                each(
-                    frame..frame + 1,
-                    Place {
-                        cycles,
-                        speed,
-                        jumped,
-                    },
-                );
+        self.transport.read(|transport| match transport {
+            Some(transport) => {
+                for frame in cell.range.clone() {
+                    let at = Frame::new(first.get() + frame as u64);
+                    let (cycles, speed) = transport_grid_cycles(transport, length, at);
+                    let jumped = lock.follow(cycles, speed.get() / rate);
+                    each(
+                        frame..frame + 1,
+                        Place {
+                            cycles,
+                            speed,
+                            jumped,
+                        },
+                    );
+                }
+            }
+            None => {
+                for frame in cell.range.clone() {
+                    let (cycles, step) = lock.coast().unwrap_or_default();
+                    each(
+                        frame..frame + 1,
+                        Place {
+                            cycles,
+                            speed: Hz::new(step * rate),
+                            jumped: false,
+                        },
+                    );
+                }
             }
         });
     }

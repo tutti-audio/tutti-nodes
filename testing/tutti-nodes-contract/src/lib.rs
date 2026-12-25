@@ -71,6 +71,7 @@ mod release;
 mod script;
 mod sink;
 pub mod song;
+mod synced;
 
 pub use check::{
     CellWrite, IdleSummary, Rendered, SkipWrite, declaration_of, event_while_skipped_is_heard,
@@ -94,4 +95,7 @@ pub use script::{
 pub use sink::{
     Combine, Sink, SinkReading, f32_readings_agree_with_f64, idle_reports_keep_the_readings,
     non_finite_input_leaves_readings_finite, readings_do_not_depend_on_the_cut,
+};
+pub use synced::{
+    SYNCED_BLOCK, heard_publishing, refuses_the_other_rate, rendered_publishing, song_at,
 };

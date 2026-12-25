@@ -17,6 +17,8 @@ use tutti_nodes_contract::midi::{
 use tutti_nodes_contract::releases_what_it_sounds;
 use tutti_nodes_contract::song::Song;
 use tutti_nodes_plugin::tutti_plugin::{Format, Notice, ProcessMode};
+use tutti_nodes_plugin::tutti_timeline::tutti_tempo::TempoMap;
+use tutti_nodes_plugin::tutti_timeline::{Playback, Transport};
 use tutti_nodes_plugin::{AddControlError, Publisher};
 use tutti_param::Param;
 use tutti_shared_plugin::transcript::{Kind, Saved, field};
@@ -24,7 +26,7 @@ use tutti_ump::function_block::GroupsSpanned;
 use tutti_ump::midi2::ChannelVoice;
 use tutti_ump::sysex7;
 use tutti_ump::{Group, Message, Ump};
-use tutti_units::{Frame, Losses, Normalized, Samples, Tail};
+use tutti_units::{Beat, Bpm, Frame, Losses, Normalized, SampleRate, Samples, Tail};
 
 use crate::app::{AnyNode, App, Case, Hosting, LIMIT, Made, normalized};
 
@@ -75,6 +77,7 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         the_plugins_events_reach_the_graph,
         what_the_plugin_sounds_is_released,
         the_plugin_is_told_the_transport,
+        a_transport_of_another_rate_is_refused_and_one_published_later_is_not_told,
         the_plugin_is_told_that_the_host_records,
         one_recording_value_reaches_every_node,
         a_write_of_recording_wakes_a_plugin_at_rest,
@@ -587,6 +590,67 @@ fn the_plugin_is_told_the_transport(app: &App, hosting: Hosting) {
             .find(|&&(field, _)| field == id)
             .map(|&(_, value)| value);
         assert_eq!(got, Some(value), "field {id} of {told:?}");
+    }
+}
+
+/// [`Song::Loop`]'s transport at 120 BPM, or one at `tempo` that counts frames at 44.1 kHz.
+fn at_44100(tempo: f64) -> Transport {
+    let tempo = TempoMap::constant(Bpm::new(tempo).expect("a tempo"));
+    let max_block = Samples::new(BLOCK);
+    Transport::new(tempo, Default::default(), SampleRate::HZ_44100, max_block)
+        .with_playback(Playback::Playing {
+            since: Frame::ZERO,
+            from: Beat::ZERO,
+        })
+        .expect("a finite beat")
+}
+
+fn a_transport_of_another_rate_is_refused_and_one_published_later_is_not_told(
+    app: &App,
+    hosting: Hosting,
+) {
+    let mut case = case(hosting, word::HALVE);
+    case.transport = Publisher::new(at_44100(90.0));
+    let Made {
+        mut node,
+        plugin,
+        readings,
+        ..
+    } = app.make::<f32>(&case);
+    let error = NodeRig::prepare(&mut node, RenderConfig::default()).expect_err("a refusal");
+    let error = error.to_string();
+    assert!(
+        error.contains("44100 Hz") && error.contains("48000 Hz"),
+        "{error}"
+    );
+    // The refusal kept the processor.
+    case.transport.publish(Song::Loop.transport());
+    let mut player = Player::new(&mut node);
+    player.silent = false;
+    player.frame = 12_000;
+    player.play(&[]);
+    case.transport.publish(at_44100(90.0));
+    player.play(&[]);
+    assert_eq!(readings.other_rate.get(), Losses::refused(1));
+    drop(player);
+    let saved = app.finish(plugin);
+    let playing = told_states(hosting.format, &saved)
+        .into_iter()
+        .map(|(playing, _)| playing)
+        .collect::<Vec<_>>();
+    // Stopped, at the tempo and the beat of the block before: beat 0.5.
+    assert_eq!(playing, [true, false]);
+    let told = last_transport(&saved);
+    let beats = match hosting.format {
+        Format::Clap => 0.5 * f64::from(1_u32 << 31),
+        _ => 0.5,
+    };
+    for (id, want) in [(field::TEMPO, 120.0), (field::BEATS, beats)] {
+        let got = told
+            .iter()
+            .find(|&&(field, _)| field == id)
+            .map(|&(_, value)| value);
+        assert_eq!(got, Some(want), "field {id} of {told:?}");
     }
 }
 

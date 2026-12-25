@@ -26,6 +26,8 @@ pub use tutti_dsp_interpolation::{
 };
 pub use tutti_dsp_oscillator::LfoWave;
 pub use tutti_dsp_synthesis::{EnvelopeCurve, EnvelopePace};
+/// Why `prepare` refuses a synced node's transport.
+pub use tutti_nodes_control::TransportRateError;
 /// The playback state a synced node reads.
 pub use tutti_timeline;
 

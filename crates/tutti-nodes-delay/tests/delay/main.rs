@@ -16,4 +16,5 @@ mod song;
 mod support;
 mod swept;
 mod sync;
+mod transport_rate;
 mod vibrato;

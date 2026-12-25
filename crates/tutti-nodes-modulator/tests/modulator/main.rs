@@ -16,4 +16,5 @@ mod shifter;
 mod skip_write;
 mod support;
 mod sync;
+mod transport_rate;
 mod tremolo;

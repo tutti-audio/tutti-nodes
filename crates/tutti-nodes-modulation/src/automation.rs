@@ -7,9 +7,10 @@ use tutti_dsp_interpolation::BreakpointCurve;
 use tutti_graph_node::{
     AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
-use tutti_nodes_control::{Ports, Published};
+use tutti_nodes_control::{Ports, Published, SyncedTransport};
+use tutti_rt_metrics::SharedCounter;
 use tutti_timeline::{Playback, Transport};
-use tutti_units::Frame;
+use tutti_units::{Frame, Losses};
 
 /// The cell an app publishes through to change what an [`Automation`] plays; clones share it.
 #[derive(Clone, Debug)]
@@ -17,6 +18,9 @@ pub struct AutomationControls {
     /// The curve played. One published in place of it is swapped whole at the start of the next
     /// call. A publish allocates and frees: not for the audio thread.
     pub curve: Publisher<BreakpointCurve>,
+    /// The publications of a transport at another rate than the graph's, which the node did not
+    /// follow (`refused`): [`SyncedTransport`].
+    pub other_rate: SharedCounter<Losses>,
 }
 
 /// Plays a `tutti_dsp_interpolation::BreakpointCurve` against the song position of a published
@@ -24,8 +28,7 @@ pub struct AutomationControls {
 ///
 /// Every frame has the curve's value at the beat the transport reads at the frame the sample comes
 /// out at ([`Io::output_frame`]), so it follows a change of tempo, a loop wrap and a seek on their
-/// frames. A stopped transport gives the value at the beat it stands on. The transport must count
-/// its frames at the graph's rate.
+/// frames. A stopped transport gives the value at the beat it stands on.
 ///
 /// # The values
 ///
@@ -47,6 +50,17 @@ pub struct AutomationControls {
 /// ([`Io::rest_audio`](tutti_graph_node::Io::rest_audio)). A publication of a transport or of a
 /// curve wakes it. While the transport plays it never reports, whatever the curve reads: the song
 /// reaches the next point with nothing published, and nothing else would wake the node.
+///
+/// # The transport's rate
+///
+/// `prepare` refuses a transport that counts frames at another rate than the graph's
+/// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
+/// [`other_rate`](AutomationControls::other_rate) and not followed. While it is, the node holds the last value it
+/// wrote, as it does at a stop: a control stays where it is and does not jump.
+///
+/// A transport change is exact only when it takes effect at least the graph's output latency after the next block; one
+/// that takes effect sooner is heard from the node's next output frame, and a beat before that frame (the downbeat of a
+/// Play included) is not given.
 ///
 /// # Example
 ///
@@ -76,6 +90,7 @@ pub struct AutomationControls {
 pub struct Automation<F> {
     transport: Publisher<Transport>,
     curve: Publisher<BreakpointCurve>,
+    other_rate: SharedCounter<Losses>,
     float: PhantomData<fn() -> F>,
 }
 
@@ -88,10 +103,12 @@ impl<F: Float> Automation<F> {
     ) -> (Self, AutomationControls) {
         let controls = AutomationControls {
             curve: Publisher::new(curve),
+            other_rate: SharedCounter::new(),
         };
         let node = Self {
             transport: transport.clone(),
             curve: controls.curve.clone(),
+            other_rate: controls.other_rate.clone(),
             float: PhantomData,
         };
         (node, controls)
@@ -105,10 +122,21 @@ impl<F: Float> Node<F> for Automation<F> {
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Ports::new();
         let out = ports.audio_output(ChannelMap::MONO);
+        let mut transport = SyncedTransport::new(&self.transport, self.other_rate.clone(), cx)
+            .map_err(PrepareError::failed)?;
+        let mut curve = Published::new(&self.curve, cx);
+        let mut hint = 0;
+        let last = transport.read(|transport| {
+            transport.map_or(0.0, |transport| {
+                let beat = transport.position_at(Frame::ZERO).beat;
+                curve.read(|curve| curve.value_at(beat, &mut hint))
+            })
+        });
         let processor = AutomationProcessor {
-            transport: Published::new(&self.transport, cx),
-            curve: Published::new(&self.curve, cx),
-            hint: 0,
+            transport,
+            curve,
+            last,
+            hint,
             out,
         };
         Ok(ports.finish(processor))
@@ -116,8 +144,10 @@ impl<F: Float> Node<F> for Automation<F> {
 }
 
 struct AutomationProcessor {
-    transport: Published<Transport>,
+    transport: SyncedTransport,
     curve: Published<BreakpointCurve>,
+    /// The last value written.
+    last: f64,
     /// Where the last read of the curve was. The curve checks it, so it holds through a seek, a
     /// loop wrap and another curve.
     hint: usize,
@@ -130,6 +160,7 @@ impl<F: Float> Processor<F> for AutomationProcessor {
         let Self {
             transport,
             curve,
+            last,
             hint,
             out,
         } = self;
@@ -140,9 +171,15 @@ impl<F: Float> Processor<F> for AutomationProcessor {
             let mut output = outputs.get_mut(*out);
             let samples = &mut output.plane_mut(0)[..frames.get()];
             transport.read(|transport| {
+                let Some(transport) = transport else {
+                    stands = Some(*last);
+                    samples.fill(F::from_design(*last));
+                    return;
+                };
                 curve.read(|curve| {
                     let mut value_at = |frame: u64| {
-                        curve.value_at(transport.position_at(Frame::new(frame)).beat, hint)
+                        *last = curve.value_at(transport.position_at(Frame::new(frame)).beat, hint);
+                        *last
                     };
                     match transport.playback() {
                         Playback::Stopped { .. } => {

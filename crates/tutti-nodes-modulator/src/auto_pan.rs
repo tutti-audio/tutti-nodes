@@ -14,8 +14,9 @@ use tutti_graph_node::{
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
+use tutti_rt_metrics::SharedCounter;
 use tutti_timeline::Transport;
-use tutti_units::{BeatDuration, Bipolar, Hz, Samples, Tail};
+use tutti_units::{BeatDuration, Bipolar, Hz, Losses, Samples, Tail};
 
 /// The cells an app writes to move an [`AutoPan`]; clones share the cells.
 ///
@@ -41,6 +42,9 @@ pub struct SyncedAutoPanControls {
     pub division: Param<BeatDuration>,
     /// As [`AutoPanControls::depth`].
     pub depth: Param<Bipolar>,
+    /// The publications of a transport at another rate than the graph's, which the node did not
+    /// follow (`refused`): [`SyncedTransport`](tutti_nodes_control::SyncedTransport).
+    pub other_rate: SharedCounter<Losses>,
 }
 
 /// An auto-pan over tutti-dsp-modulator: a stereo pair placed between left and right by an LFO, of
@@ -78,6 +82,18 @@ pub struct SyncedAutoPanControls {
 /// signal and control inputs are all silent. A write to a cell wakes it, and it moves its wave and
 /// depth ramp on by the frames skipped before it reads the cell, as [`Tremolo`](crate::Tremolo)
 /// does (`AutoPan::advance`).
+///
+/// # The transport's rate
+///
+/// `prepare` refuses a transport that counts frames at another rate than the graph's
+/// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
+/// [`other_rate`](SyncedAutoPanControls::other_rate) and not followed. While it is, the wave runs on at the speed it
+/// had, as it would if the tempo stayed, and it is put back on the song when a transport at the graph's rate is
+/// published: the tone goes on with no step or stop.
+///
+/// A transport change is exact only when it takes effect at least the graph's output latency after the next block; one
+/// that takes effect sooner is heard from the node's next output frame, and a beat before that frame (the downbeat of a
+/// Play included) is not given.
 ///
 /// # Example
 ///
@@ -152,11 +168,16 @@ impl<F: Float> AutoPan<F> {
     ) -> (Self, SyncedAutoPanControls) {
         let controls = SyncedAutoPanControls {
             division: Param::new(division),
+            other_rate: SharedCounter::new(),
             depth: Param::new(depth),
         };
         let node = Self {
             wave,
-            rate: Rate::Beats(transport.clone(), controls.division.clone()),
+            rate: Rate::Beats(
+                transport.clone(),
+                controls.division.clone(),
+                controls.other_rate.clone(),
+            ),
             depth: controls.depth.clone(),
             float: PhantomData,
         };
@@ -188,12 +209,10 @@ impl<F: Float> Node<F> for AutoPan<F> {
                 Offset::Octaves,
                 -top..=top,
             )),
-            Rate::Beats(transport, division) => Source::Song(Song::new(
-                transport,
-                division.clone(),
-                config.sample_rate(),
-                cx,
-            )),
+            Rate::Beats(transport, division, other_rate) => Source::Song(
+                Song::new(transport, division.clone(), other_rate.clone(), cx)
+                    .map_err(PrepareError::failed)?,
+            ),
         };
         let depth = Control::declare(
             &mut ports,

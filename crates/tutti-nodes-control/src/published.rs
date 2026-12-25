@@ -1,9 +1,10 @@
-//! [`Published`], [`transport_grid_position`] and [`transport_grid_cycles`].
+//! [`Published`], [`SyncedTransport`], [`transport_grid_position`] and [`transport_grid_cycles`].
 
 use arc_lend::{Publisher, Reader};
 use tutti_graph_node::PrepareContext;
+use tutti_rt_metrics::SharedCounter;
 use tutti_timeline::{GridPosition, Playback, Transport};
-use tutti_units::{BeatDuration, Frame, Hz};
+use tutti_units::{BeatDuration, Frame, Hz, Losses, SampleRate};
 
 /// The reader of a value published through an [`arc_lend::Publisher`], and the publication it read
 /// last: how a processor reads a setting that is no number, or the transport of a synced node, and
@@ -61,6 +62,119 @@ impl<T: Send + Sync + 'static> Published<T> {
     /// Whether a setting was published since the last [`read`](Self::read).
     pub fn written(&mut self) -> bool {
         self.reader.lend().seq() != self.seen
+    }
+}
+
+/// A transport that counts frames at another rate than the graph's: what a synced node's
+/// `prepare` refuses it by.
+#[derive(Clone, Copy, Debug, PartialEq, thiserror::Error)]
+#[error(
+    "the transport counts frames at {} Hz and the graph renders at {} Hz",
+    transport.get(),
+    graph.get()
+)]
+pub struct TransportRateError {
+    /// The rate of the transport.
+    pub transport: SampleRate,
+    /// The rate of the graph.
+    pub graph: SampleRate,
+}
+
+/// The transport of a synced node, which the node follows only while it counts frames at the
+/// graph's rate.
+///
+/// A transport's positions are read at a frame of the graph, so one that counts frames at another
+/// rate gives a wrong beat and a wrong tempo with nothing to tell it by (at 44.1 kHz in a 48 kHz
+/// graph the song runs about 9 % fast). [`new`](Self::new) refuses such a transport. One published
+/// later is added to `other_rate` as one publication refused, and [`read`](Self::read) gives
+/// `None` until a transport at the graph's rate is published: what the node does then is in its
+/// own documentation. A publication that another replaced before the node read it is not counted.
+///
+/// A node reads the transport at its output frame, which latency compensation puts ahead of the
+/// block being rendered. So a transport change is exact only when it takes effect at least the
+/// graph's output latency after the next block; one that takes effect sooner is heard from the
+/// node's next output frame, and a beat before that frame (the downbeat of a Play included) is
+/// not given.
+///
+/// ```
+/// use arc_lend::{Collector, Publisher};
+/// use tutti_graph_node::{PrepareContext, RenderConfig};
+/// use tutti_music::MeterMap;
+/// use tutti_nodes_control::SyncedTransport;
+/// use tutti_rt_metrics::SharedCounter;
+/// use tutti_tempo::TempoMap;
+/// use tutti_timeline::Transport;
+/// use tutti_units::{Bpm, Losses, SampleRate, Samples};
+///
+/// let at = |rate| {
+///     let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
+///     Transport::new(tempo, MeterMap::default(), rate, Samples::new(512))
+/// };
+/// let publisher = Publisher::new(at(SampleRate::HZ_48000));
+/// let (config, mut collector) = (RenderConfig::default(), Collector::new());
+/// let mut cx = PrepareContext::new(&config, &mut collector);
+/// let other_rate = SharedCounter::new();
+/// let mut synced = SyncedTransport::new(&publisher, other_rate.clone(), &mut cx)?;
+/// publisher.publish(at(SampleRate::HZ_44100));
+/// assert!(synced.read(|transport| transport.is_none()));
+/// assert_eq!(other_rate.get(), Losses::refused(1));
+/// # Ok::<(), tutti_nodes_control::TransportRateError>(())
+/// ```
+#[derive(Debug)]
+pub struct SyncedTransport {
+    published: Published<Transport>,
+    /// The graph's.
+    rate: SampleRate,
+    other_rate: SharedCounter<Losses>,
+}
+
+impl SyncedTransport {
+    /// Reads the transport of `publisher`, as [`Published::new`] does, for a node of the graph `cx`
+    /// prepares, and counts in `other_rate` what it does not follow. It is called from `prepare`.
+    ///
+    /// # Errors
+    ///
+    /// [`TransportRateError`] when the transport published now counts frames at another rate than
+    /// the graph's.
+    pub fn new(
+        publisher: &Publisher<Transport>,
+        other_rate: SharedCounter<Losses>,
+        cx: &mut PrepareContext<'_>,
+    ) -> Result<Self, TransportRateError> {
+        let rate = cx.config().sample_rate();
+        let mut published = Published::new(publisher, cx);
+        let transport = published.read(Transport::rate);
+        if transport != rate {
+            return Err(TransportRateError {
+                transport,
+                graph: rate,
+            });
+        }
+        Ok(Self {
+            published,
+            rate,
+            other_rate,
+        })
+    }
+
+    /// Calls `with` with the transport published last, or with `None` when it counts frames at
+    /// another rate than the graph's.
+    pub fn read<R>(&mut self, with: impl FnOnce(Option<&Transport>) -> R) -> R {
+        let loan = self.published.reader.lend();
+        let new = loan.seq() != self.published.seen;
+        self.published.seen = loan.seq();
+        if loan.rate() == self.rate {
+            return with(Some(&loan));
+        }
+        if new {
+            self.other_rate.add(Losses::refused(1));
+        }
+        with(None)
+    }
+
+    /// Whether a transport was published since the last [`read`](Self::read).
+    pub fn written(&mut self) -> bool {
+        self.published.written()
     }
 }
 

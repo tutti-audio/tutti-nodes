@@ -11,11 +11,12 @@ use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
-use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, Published, run_range};
+use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, SyncedTransport, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
+use tutti_rt_metrics::SharedCounter;
 use tutti_timeline::{Playback, Transport};
-use tutti_units::{Bpm, Feedback, Frame, Samples, Seconds, Tail};
+use tutti_units::{Bpm, Feedback, Frame, Losses, Samples, Seconds, Tail};
 
 /// The frames between two reads of the controls: the length of the dsp's feedback ramps and
 /// the step of the control grid.
@@ -41,6 +42,9 @@ pub struct FeedbackDelayControls {
 pub struct SyncedFeedbackDelayControls {
     /// As [`FeedbackDelayControls::feedback`].
     pub feedback: Param<Feedback>,
+    /// The publications of a transport at another rate than the graph's, which the node did not
+    /// follow (`refused`): [`SyncedTransport`].
+    pub other_rate: SharedCounter<Losses>,
 }
 
 /// A feedback delay over tutti-dsp-delay-line, of a width and a longest delay chosen when it is
@@ -74,7 +78,7 @@ pub struct SyncedFeedbackDelayControls {
 /// longest delay. The tempo is read at the points of the control grid, playing or stopped, and a
 /// new one moves the time as a written time does: it glides at `DELAY_SLEW`, so a tempo change
 /// bends the pitch of what is read and does not click. A node's first call takes the tempo at
-/// once. The transport must count its frames at the graph's rate.
+/// once.
 ///
 /// The tail of a synced delay is that of the longest delay its line holds (`Delay::tail`), so a
 /// `max_delay` near the notes used reports idle sooner. A publication wakes a skipped node. A tempo map
@@ -116,6 +120,17 @@ pub struct SyncedFeedbackDelayControls {
 /// moves the ramps on by the frames skipped (`Delay::advance`) before it reads the cell, so from
 /// that call on it plays as a node called all along does: a written time glides and a written
 /// feedback ramps. A node first called past frame 0 of the graph's outputs takes its cells at once.
+///
+/// # The transport's rate
+///
+/// `prepare` refuses a transport that counts frames at another rate than the graph's
+/// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
+/// [`other_rate`](SyncedFeedbackDelayControls::other_rate) and not followed. While it is, a synced delay keeps the
+/// tempo it last read, so the echoes go on at their time: a change of time would bend the pitch of what they carry.
+///
+/// A transport change is exact only when it takes effect at least the graph's output latency after the next block; one
+/// that takes effect sooner is heard from the node's next output frame, and a beat before that frame (the downbeat of a
+/// Play included) is not given.
 ///
 /// # Example
 ///
@@ -218,11 +233,16 @@ impl<F: Float> FeedbackDelay<F> {
         DelayLayout::new(map.channels(), max_delay).with_notes(notes)?;
         let controls = SyncedFeedbackDelayControls {
             feedback: Param::new(feedback),
+            other_rate: SharedCounter::new(),
         };
         let node = Self {
             map,
             max_delay,
-            time: Time::Notes(Box::new(notes), transport.clone()),
+            time: Time::Notes(
+                Box::new(notes),
+                transport.clone(),
+                controls.other_rate.clone(),
+            ),
             feedback: controls.feedback.clone(),
             float: PhantomData,
         };
@@ -235,13 +255,13 @@ impl<F: Float> FeedbackDelay<F> {
 enum Time {
     Seconds(Param<Seconds>),
     /// The notes are boxed: they hold one for every channel there can be.
-    Notes(Box<NoteTimes>, Publisher<Transport>),
+    Notes(Box<NoteTimes>, Publisher<Transport>, SharedCounter<Losses>),
 }
 
 /// What the time of a processor is read from.
 enum TimeRead {
     Seconds(Control<Seconds>),
-    Tempo(Published<Transport>),
+    Tempo(SyncedTransport),
 }
 
 /// [`TimeRead`] for the length of one call.
@@ -249,6 +269,8 @@ enum TimeRead {
 enum TimeNow<'a> {
     Seconds(&'a Control<Seconds>),
     Tempo(&'a Transport),
+    /// The tempo last read, while the transport is at another rate than the graph's.
+    Kept(f64),
 }
 
 impl TimeNow<'_> {
@@ -257,13 +279,14 @@ impl TimeNow<'_> {
         match self {
             Self::Seconds(time) => time.value(),
             Self::Tempo(transport) => transport.position_at(frame).tempo.get(),
+            Self::Kept(tempo) => tempo,
         }
     }
 
     /// Whether the value can move with no write and no publication.
     fn moves_by_itself(self) -> bool {
         match self {
-            Self::Seconds(_) => false,
+            Self::Seconds(_) | Self::Kept(_) => false,
             Self::Tempo(transport) => {
                 matches!(transport.playback(), Playback::Playing { .. })
                     && transport.tempo_map().constant_tempo().is_none()
@@ -282,7 +305,9 @@ fn cells(time: TimeNow<'_>, feedback: &Control<Feedback>, frame: Frame) -> [f64;
 fn aim<F: Float>(delay: &mut Delay<F>, time: TimeNow<'_>, values: [f64; 2]) {
     let (sync, seconds, tempo) = match time {
         TimeNow::Seconds(_) => (DelaySync::Free, Seconds::new(values[0]), None),
-        TimeNow::Tempo(_) => (DelaySync::Synced, Seconds::ZERO, Bpm::new(values[0])),
+        TimeNow::Tempo(_) | TimeNow::Kept(_) => {
+            (DelaySync::Synced, Seconds::ZERO, Bpm::new(values[0]))
+        }
     };
     let controls = DelayControls {
         sync,
@@ -308,9 +333,12 @@ impl<F: Float> Node<F> for FeedbackDelay<F> {
                 Offset::Linear,
                 Seconds::ZERO..=self.max_delay.get(),
             )),
-            Time::Notes(notes, transport) => {
+            Time::Notes(notes, transport, other_rate) => {
                 layout = layout.with_notes(**notes).map_err(PrepareError::failed)?;
-                TimeRead::Tempo(Published::new(transport, cx))
+                TimeRead::Tempo(
+                    SyncedTransport::new(transport, other_rate.clone(), cx)
+                        .map_err(PrepareError::failed)?,
+                )
             }
         };
         let feedback = Control::declare(
@@ -328,9 +356,11 @@ impl<F: Float> Node<F> for FeedbackDelay<F> {
         };
         let designed = match &mut time {
             TimeRead::Seconds(control) => start(TimeNow::Seconds(control)),
-            TimeRead::Tempo(published) => {
-                published.read(|transport| start(TimeNow::Tempo(transport)))
-            }
+            TimeRead::Tempo(published) => published.read(|transport| {
+                // `new` has refused a transport at another rate, so one here was published while
+                // this node was being prepared: it is not followed, and the line starts at 120.
+                start(transport.map_or(TimeNow::Kept(120.0), TimeNow::Tempo))
+            }),
         };
         delay.jump_to_target();
         ports.set_latency(delay.latency());
@@ -341,6 +371,7 @@ impl<F: Float> Node<F> for FeedbackDelay<F> {
                 designed: DesignedValues::new(designed),
                 idle: Idle::new(Tail::Unknown),
                 stale: false,
+                tempo: designed[0],
                 signal,
                 feedback,
                 out,
@@ -362,6 +393,8 @@ struct Core<F: Float> {
     idle: Idle,
     /// Whether a synced delay is to be called again though nothing was published since.
     stale: bool,
+    /// The tempo of a synced delay as last read from a transport.
+    tempo: f64,
     signal: AudioInput,
     feedback: Control<Feedback>,
     out: AudioOutput,
@@ -372,7 +405,11 @@ impl<F: Float> Processor<F> for FeedbackDelayProcessor<F> {
         match &mut self.time {
             TimeRead::Seconds(time) => self.core.process(io, TimeNow::Seconds(time)),
             TimeRead::Tempo(published) => {
-                published.read(|transport| self.core.process(io, TimeNow::Tempo(transport)));
+                published.read(|transport| {
+                    let kept = TimeNow::Kept(self.core.tempo);
+                    self.core
+                        .process(io, transport.map_or(kept, TimeNow::Tempo));
+                });
             }
         }
     }
@@ -391,10 +428,13 @@ impl<F: Float> Core<F> {
         // A node first called past frame 0 takes its cells at once: the frames before it run on
         // them. A synced one does at any first frame, since the transport may have been published
         // again since `prepare`.
-        let adding =
-            self.idle.is_first_call() && (first.get() > 0 || matches!(time, TimeNow::Tempo(_)));
+        let adding = self.idle.is_first_call()
+            && (first.get() > 0 || matches!(time, TimeNow::Tempo(_) | TimeNow::Kept(_)));
         if adding {
             let values = cells(time, &self.feedback, first);
+            if !matches!(time, TimeNow::Seconds(_)) {
+                self.tempo = values[0];
+            }
             if self.designed.update(values) {
                 aim(&mut self.delay, time, values);
             }
@@ -409,7 +449,7 @@ impl<F: Float> Core<F> {
             quiet = inputs.is_silent(self.signal)
                 && match time {
                     TimeNow::Seconds(control) => control.is_silent(&inputs),
-                    TimeNow::Tempo(_) => true,
+                    TimeNow::Tempo(_) | TimeNow::Kept(_) => true,
                 }
                 && self.feedback.is_silent(&inputs);
             let input = inputs.get(self.signal);
@@ -420,6 +460,9 @@ impl<F: Float> Core<F> {
                 if cell.on_grid {
                     let at = Frame::new(first.get() + cell.range.start as u64);
                     let values = cells(time, &self.feedback, at);
+                    if !matches!(time, TimeNow::Seconds(_)) {
+                        self.tempo = values[0];
+                    }
                     if self.designed.update(values) {
                         aim(&mut self.delay, time, values);
                     }
@@ -429,7 +472,7 @@ impl<F: Float> Core<F> {
                         TimeNow::Seconds(control) => {
                             control.modulation(&inputs, cell.range.clone())
                         }
-                        TimeNow::Tempo(_) => Modulation {
+                        TimeNow::Tempo(_) | TimeNow::Kept(_) => Modulation {
                             law: Offset::Linear,
                             frames: &still[..cell.range.len()],
                         },

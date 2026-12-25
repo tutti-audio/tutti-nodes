@@ -7,9 +7,10 @@ use tutti_buffers::Float;
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_midi_effects::{Counts, RepeatSettings, StepTiming};
 use tutti_param::Param;
+use tutti_rt_metrics::SharedCounter;
 use tutti_timeline::Transport;
 use tutti_ump::{Group, Ump};
-use tutti_units::{BeatDuration, Frame, Hz, Normalized};
+use tutti_units::{BeatDuration, Frame, Hz, Losses, Normalized};
 
 use crate::KEY_CAPACITY;
 use crate::clock::{Clock, Source, StepControl};
@@ -29,6 +30,18 @@ use crate::stepped::{self, Stepped};
 /// let (_node, controls) = NoteRepeat::free(Hz::new(16.0));
 /// controls.gate.store(Normalized::clamped(0.25));
 /// ```
+///
+/// # The transport's rate
+///
+/// `prepare` refuses a transport that counts frames at another rate than the graph's
+/// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
+/// [`other_rate`](NoteRepeatControls::other_rate) and not followed. While it is, a synced node does what it does at a
+/// stop: the repeat that sounds ends, the keys stay down and no step is given, so no note is left sounding or put off
+/// the beat.
+///
+/// A transport change is exact only when it takes effect at least the graph's output latency after the next block; one
+/// that takes effect sooner is heard from the node's next output frame, and a beat before that frame (the downbeat of a
+/// Play included) is not given.
 #[derive(Debug)]
 pub struct NoteRepeat {
     source: Source<Hz>,
@@ -36,6 +49,7 @@ pub struct NoteRepeat {
     group: Group,
     keys: usize,
     readings: NoteReadings,
+    other_rate: SharedCounter<Losses>,
 }
 
 /// The handle of a [`NoteRepeat`].
@@ -47,6 +61,10 @@ pub struct NoteRepeatControls {
     pub gate: Param<Normalized>,
     /// What the node refused and sent late.
     pub readings: NoteReadings,
+    /// The publications of a transport at another rate than the graph's, which a synced node did
+    /// not follow (`refused`): [`SyncedTransport`](tutti_nodes_control::SyncedTransport). A free
+    /// node reads no transport.
+    pub other_rate: SharedCounter<Losses>,
 }
 
 impl NoteRepeat {
@@ -77,11 +95,13 @@ impl NoteRepeat {
             group: Group::MIN,
             keys: KEY_CAPACITY,
             readings: NoteReadings::new(),
+            other_rate: SharedCounter::new(),
         };
         let controls = NoteRepeatControls {
             step,
             gate: node.gate.clone(),
             readings: node.readings.clone(),
+            other_rate: node.other_rate.clone(),
         };
         (node, controls)
     }
@@ -118,7 +138,7 @@ impl<F: Float> Node<F> for NoteRepeat {
             self.keys,
             self.keys.max(1),
             effect,
-            Clock::new(&self.source, cx),
+            Clock::new(&self.source, &self.other_rate, cx).map_err(PrepareError::failed)?,
             self.readings.clone(),
         ))
     }

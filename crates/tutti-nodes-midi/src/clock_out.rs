@@ -12,8 +12,9 @@ use tutti_timeline::Transport;
 use tutti_ump::Group;
 use tutti_units::{Frame, Losses, Samples};
 
+use crate::clock::stopped_transport;
 use crate::stepped::{releases, write};
-use tutti_nodes_control::Published;
+use tutti_nodes_control::SyncedTransport;
 
 /// The messages of a jump and of a start, beside the Clocks of a block.
 const BESIDE: u64 = 8;
@@ -50,6 +51,18 @@ const BESIDE: u64 = 8;
 /// let (_node, readings) = ClockOut::new(&session);
 /// assert_eq!(readings.unplaced.get().total(), 0);
 /// ```
+///
+/// # The transport's rate
+///
+/// `prepare` refuses a transport that counts frames at another rate than the graph's
+/// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
+/// [`other_rate`](ClockOutReadings::other_rate) and not followed. While it is, the node does what it does at a stop: it
+/// sends Stop, so no receiver runs on a wrong clock, and tells them the position and to go on when a transport at the
+/// graph's rate plays.
+///
+/// A transport change is exact only when it takes effect at least the graph's output latency after the next block; one
+/// that takes effect sooner is heard from the node's next output frame, and a beat before that frame (the downbeat of a
+/// Play included) is not given.
 #[derive(Debug)]
 pub struct ClockOut {
     transport: Publisher<Transport>,
@@ -65,6 +78,9 @@ pub struct ClockOutReadings {
     pub losses: SharedCounter<Losses>,
     /// The starts of playback no Song Position Pointer reaches (`lost`): [`ClockCounts::unplaced`].
     pub unplaced: SharedCounter<Losses>,
+    /// The publications of a transport at another rate than the graph's, which the node did not
+    /// follow (`refused`): [`SyncedTransport`].
+    pub other_rate: SharedCounter<Losses>,
 }
 
 impl ClockOut {
@@ -74,6 +90,7 @@ impl ClockOut {
         let readings = ClockOutReadings {
             losses: SharedCounter::new(),
             unplaced: SharedCounter::new(),
+            other_rate: SharedCounter::new(),
         };
         let node = Self {
             transport: transport.clone(),
@@ -108,7 +125,9 @@ impl<F: Float> Node<F> for ClockOut {
         let processor = ClockOutProcessor {
             output,
             effect: tutti_midi_effects::ClockOut::new(self.group),
-            transport: Published::new(&self.transport, cx),
+            transport: SyncedTransport::new(&self.transport, self.readings.other_rate.clone(), cx)
+                .map_err(PrepareError::failed)?,
+            stopped: Box::new(stopped_transport(cx)),
             readings: self.readings.clone(),
             seen: ClockCounts::default(),
         };
@@ -119,7 +138,9 @@ impl<F: Float> Node<F> for ClockOut {
 struct ClockOutProcessor {
     output: EventOutput,
     effect: tutti_midi_effects::ClockOut,
-    transport: Published<Transport>,
+    transport: SyncedTransport,
+    /// What the effect reads while the transport is at another rate than the graph's.
+    stopped: Box<Transport>,
     readings: ClockOutReadings,
     seen: ClockCounts,
 }
@@ -130,7 +151,9 @@ impl<F: Float> Processor<F> for ClockOutProcessor {
         let end = Frame::new(start.get().saturating_add(io.block_frames().get() as u64));
         let effect = &mut self.effect;
         let output = self.output;
+        let stopped = &self.stopped;
         let idle = self.transport.read(|transport| {
+            let transport = transport.unwrap_or(stopped);
             let mut out = io.event_output(output);
             effect.process(transport, start..end, write(&mut out, start));
             effect.is_idle(transport)

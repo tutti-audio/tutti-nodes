@@ -31,6 +31,9 @@ pub struct PluginReadings {
     /// MIDI messages that plugins have no event for, such as clock messages, and those of a group the node does not
     /// take.
     pub unsupported: SharedCounter<Losses>,
+    /// The publications of a transport at another rate than the graph's, which the node did not
+    /// follow (`refused`): [`SyncedTransport`](tutti_nodes_control::SyncedTransport).
+    pub other_rate: SharedCounter<Losses>,
 }
 
 impl PluginReadings {
@@ -40,6 +43,7 @@ impl PluginReadings {
             input_lost: SharedCounter::new(),
             output_lost: SharedCounter::new(),
             unsupported: SharedCounter::new(),
+            other_rate: SharedCounter::new(),
         }
     }
 }

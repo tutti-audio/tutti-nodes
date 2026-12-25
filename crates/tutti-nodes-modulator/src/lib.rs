@@ -21,6 +21,8 @@ pub use ring::{RingModulator, RingModulatorControls};
 pub use shifter::{FrequencyShifter, FrequencyShifterControls};
 pub use tremolo::{SyncedTremoloControls, Tremolo, TremoloControls};
 pub use tutti_dsp_oscillator::LfoWave;
+/// Why `prepare` refuses a synced node's transport.
+pub use tutti_nodes_control::TransportRateError;
 /// The playback state a synced node reads.
 pub use tutti_timeline;
 

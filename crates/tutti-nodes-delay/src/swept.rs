@@ -16,8 +16,9 @@ use tutti_graph_node::{
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
+use tutti_rt_metrics::SharedCounter;
 use tutti_timeline::Transport;
-use tutti_units::{BeatDuration, Feedback, Hz, Phase, Samples, Seconds, Tail};
+use tutti_units::{BeatDuration, Feedback, Hz, Losses, Phase, Samples, Seconds, Tail};
 
 /// The fastest sweep the rate control allows. The dsp holds the oscillator's step under half a
 /// cycle a frame; a sweep is slow, and this is a node's limit and not the dsp's.
@@ -85,6 +86,9 @@ pub struct SyncedSweptDelayControls {
     pub division: Param<BeatDuration>,
     /// As [`SweptDelayControls::feedback`].
     pub feedback: Param<Feedback>,
+    /// The publications of a transport at another rate than the graph's, which the node did not
+    /// follow (`refused`): [`SyncedTransport`](tutti_nodes_control::SyncedTransport).
+    pub other_rate: SharedCounter<Losses>,
 }
 
 /// A delay line read at a delay that an oscillator sweeps, over tutti-dsp-time-varying-delay: a
@@ -148,6 +152,18 @@ pub struct SyncedSweptDelayControls {
 /// along does, so a written rate applies from its own block. A node first called past frame 0 of
 /// the graph's outputs takes its cells at once and the frames before it as skipped, so its
 /// oscillator is where it would be had the node been there from frame 0.
+///
+/// # The transport's rate
+///
+/// `prepare` refuses a transport that counts frames at another rate than the graph's
+/// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
+/// [`other_rate`](SyncedSweptDelayControls::other_rate) and not followed. While it is, the sweep runs on at the speed
+/// it had, as it would if the tempo stayed, and it is put back on the song when a transport at the graph's rate is
+/// published: the tone goes on with no step or stop.
+///
+/// A transport change is exact only when it takes effect at least the graph's output latency after the next block; one
+/// that takes effect sooner is heard from the node's next output frame, and a beat before that frame (the downbeat of a
+/// Play included) is not given.
 ///
 /// # Example
 ///
@@ -274,6 +290,7 @@ impl<F: Float> SweptDelay<F> {
             centre: Param::new(sweep.centre),
             depth: Param::new(sweep.depth),
             division: Param::new(division),
+            other_rate: SharedCounter::new(),
             feedback: Param::new(sweep.feedback),
         };
         let node = Self {
@@ -282,7 +299,11 @@ impl<F: Float> SweptDelay<F> {
             spread,
             centre: controls.centre.clone(),
             depth: controls.depth.clone(),
-            rate: Rate::Beats(transport.clone(), controls.division.clone()),
+            rate: Rate::Beats(
+                transport.clone(),
+                controls.division.clone(),
+                controls.other_rate.clone(),
+            ),
             feedback: controls.feedback.clone(),
             float: PhantomData,
         };
@@ -323,12 +344,10 @@ impl<F: Float> Node<F> for SweptDelay<F> {
                 Offset::Octaves,
                 Hz::ZERO..=MAX_RATE,
             )),
-            Rate::Beats(transport, division) => Source::Song(Song::new(
-                transport,
-                division.clone(),
-                cx.config().sample_rate(),
-                cx,
-            )),
+            Rate::Beats(transport, division, other_rate) => Source::Song(
+                Song::new(transport, division.clone(), other_rate.clone(), cx)
+                    .map_err(PrepareError::failed)?,
+            ),
         };
         let feedback = Control::declare(
             &mut ports,

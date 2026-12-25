@@ -10,7 +10,7 @@ use tutti_graph_node::{
     AudioInput, Declaration, FixedRate, MAX_PORTS_PER_KIND, Node, PrepareContext, PrepareError,
     Processor, RenderMode,
 };
-use tutti_nodes_control::{Control, Ports, Published};
+use tutti_nodes_control::{Control, Ports, Published, SyncedTransport};
 use tutti_param::Param;
 use tutti_plugin::param::ParamId;
 use tutti_plugin::{
@@ -19,7 +19,7 @@ use tutti_plugin::{
 use tutti_rt_slot::{SlotReceiver, slot};
 use tutti_timeline::Transport;
 use tutti_ump::function_block::GroupsSpanned;
-use tutti_units::{Normalized, Semitones};
+use tutti_units::{Frame, Normalized, Semitones};
 
 use crate::block::PluginBlock;
 use crate::controls::{PluginControls, PluginReadings};
@@ -28,6 +28,7 @@ use crate::events_out::EventsOut;
 use crate::hosted::Hosted;
 use crate::param::ParamControl;
 use crate::rest::Rest;
+use crate::song::transport_at;
 
 /// A node that runs a CLAP or VST 3 plugin or, on macOS, an Audio Unit.
 ///
@@ -50,6 +51,17 @@ use crate::rest::Rest;
 /// - An Audio Unit takes 32-bit samples only, so it runs in a graph of `f32`.
 /// - A block the plugin fails is silent, and counted in [`PluginReadings::blocks_lost`].
 /// - A plugin that has nothing to do is not called until there is something for it: sound, an event, a value or a notice.
+///
+/// # The transport's rate
+///
+/// `prepare` refuses a transport that counts frames at another rate than the graph's
+/// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
+/// [`other_rate`](PluginReadings::other_rate) and not followed. While it is, the plugin is told that the song is
+/// stopped at the place and tempo it was last told: its sound goes on and its synced parts keep their time.
+///
+/// A transport change is exact only when it takes effect at least the graph's output latency after the next block; one
+/// that takes effect sooner is heard from the node's next output frame, and a beat before that frame (the downbeat of a
+/// Play included) is not given.
 #[derive(Debug)]
 pub struct PluginNode<P> {
     /// Taken by the first `prepare`.
@@ -295,6 +307,14 @@ impl<F: Float, P: Hosted<F>> Node<F> for PluginNode<P> {
         cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         self.check(cx).map_err(PrepareError::failed)?;
+        // Before the processor is taken: a refusal leaves the node to be prepared again.
+        let other_rate = self.readings.other_rate.clone();
+        let mut transport =
+            SyncedTransport::new(&self.transport, other_rate, cx).map_err(PrepareError::failed)?;
+        let told = transport.read(|song| {
+            song.map(|song| transport_at(song, Frame::ZERO, false))
+                .unwrap_or_default()
+        });
         let processor = self
             .processor
             .take()
@@ -347,7 +367,8 @@ impl<F: Float, P: Hosted<F>> Node<F> for PluginNode<P> {
             events_in,
             events_out: EventsOut::new(event_outputs.into(), capacity),
             output: Output::new(capacity),
-            transport: Published::new(&self.transport, cx),
+            transport,
+            told,
             recording,
             notices: Published::new(&self.notices, cx),
             steady_time: tutti_units::Frame::ZERO,

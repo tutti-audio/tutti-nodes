@@ -28,7 +28,9 @@ tutti-nodes-idle.workspace = true
 # `Node`, `Processor`, `Declaration` and `Io`.
 tutti-graph-node.workspace = true
 # `Hz`, `Bipolar`, `Samples` and `Tail`.
-tutti-units.workspace = true
+tutti-units = { workspace = true, features = ["metrics"] }
+# `SharedCounter`, the count a synced node's handle reads.
+tutti-rt-metrics.workspace = true
 # `Param`, the cell of each control.
 tutti-param.workspace = true
 # The transport a synced tremolo or auto-pan reads; `Transport` is in the public API.

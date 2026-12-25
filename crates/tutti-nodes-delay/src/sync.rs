@@ -4,28 +4,35 @@ use arc_lend::Publisher;
 use core::ops::Range;
 use tutti_graph_node::PrepareContext;
 use tutti_nodes_control::{
-    GridCell, Published, SongLock, transport_grid_cycles, transport_grid_position,
-    transport_runs_evenly,
+    GridCell, SongLock, SyncedTransport, TransportRateError, transport_grid_cycles,
+    transport_grid_position, transport_runs_evenly,
 };
 use tutti_param::Param;
+use tutti_rt_metrics::SharedCounter;
 use tutti_timeline::Transport;
-use tutti_units::{BeatDuration, Frame, Hz, SampleRate, Samples};
+use tutti_units::{BeatDuration, Frame, Hz, Losses, SampleRate, Samples};
 
 /// What the rate of a sweep is given by.
 #[derive(Debug)]
 pub(crate) enum Rate {
     Hertz(Param<Hz>),
-    Beats(Publisher<Transport>, Param<BeatDuration>),
+    Beats(
+        Publisher<Transport>,
+        Param<BeatDuration>,
+        SharedCounter<Losses>,
+    ),
 }
 
 /// The song position a synced delay reads its sweep's place from.
 pub(crate) struct Song {
-    transport: Published<Transport>,
+    transport: SyncedTransport,
     division: Param<BeatDuration>,
     /// The beats of a cycle as last read on the grid; `None` before the first call.
     length: Option<BeatDuration>,
     lock: SongLock,
     rate: SampleRate,
+    /// The last answer of [`rate_at`](Self::rate_at) from a transport at the graph's rate.
+    tempo_rate: Hz,
 }
 
 /// Where the song is at a frame.
@@ -43,16 +50,18 @@ impl Song {
     pub(crate) fn new(
         transport: &Publisher<Transport>,
         division: Param<BeatDuration>,
-        rate: SampleRate,
+        other_rate: SharedCounter<Losses>,
         cx: &mut PrepareContext<'_>,
-    ) -> Self {
-        Self {
-            transport: Published::new(transport, cx),
+    ) -> Result<Self, TransportRateError> {
+        let rate = cx.config().sample_rate();
+        Ok(Self {
+            transport: SyncedTransport::new(transport, other_rate, cx)?,
             division,
             length: None,
             lock: SongLock::new(),
             rate,
-        }
+            tempo_rate: Hz::ZERO,
+        })
     }
 
     /// Whether the cell holds another length than the one last read, which wakes a skipped node:
@@ -69,11 +78,17 @@ impl Song {
     /// is the one of that place. A length with no grid has no cycle and a rate of 0.
     pub(crate) fn rate_at(&mut self, frame: Frame, on_grid: bool) -> Hz {
         let length = self.length(on_grid);
+        let tempo_rate = &mut self.tempo_rate;
         self.transport.read(|transport| {
-            if transport_grid_position(transport, length, frame).is_none() {
-                return Hz::ZERO;
-            }
-            Hz::new(transport.position_at(frame).tempo.get() / 60.0 / length.get())
+            let Some(transport) = transport else {
+                return *tempo_rate;
+            };
+            *tempo_rate = if transport_grid_position(transport, length, frame).is_none() {
+                Hz::ZERO
+            } else {
+                Hz::new(transport.position_at(frame).tempo.get() / 60.0 / length.get())
+            };
+            *tempo_rate
         })
     }
 
@@ -82,16 +97,21 @@ impl Song {
         self.transport.written()
     }
 
-    /// Whether the node may be skipped: see [`transport_runs_evenly`].
+    /// Whether the node may be skipped: see [`transport_runs_evenly`]. A wave that follows no
+    /// transport runs on evenly.
     pub(crate) fn runs_evenly(&mut self) -> bool {
-        self.transport.read(transport_runs_evenly)
+        self.transport
+            .read(|transport| transport.is_none_or(transport_runs_evenly))
     }
 
     /// The cycles that have passed at `frame`, for a sweep that starts there.
     pub(crate) fn cycles_at(&mut self, frame: Frame) -> f64 {
         let length = self.length(true);
-        self.transport
-            .read(|transport| transport_grid_cycles(transport, length, frame).0)
+        let lock = &self.lock;
+        self.transport.read(|transport| match transport {
+            Some(transport) => transport_grid_cycles(transport, length, frame).0,
+            None => lock.reached().unwrap_or(0.0),
+        })
     }
 
     /// The sweep ran `frames` frames without the node being called.
@@ -117,20 +137,35 @@ impl Song {
     ) {
         let length = self.length(cell.on_grid);
         let (lock, rate) = (&mut self.lock, self.rate.get());
-        self.transport.read(|transport| {
-            for frame in cell.range.clone() {
-                let at = Frame::new(first.get() + frame as u64);
-                let (cycles, speed) = transport_grid_cycles(transport, length, at);
-                let speed = speed.get();
-                let jumped = lock.follow(cycles, speed / rate);
-                each(
-                    frame..frame + 1,
-                    Place {
-                        cycles,
-                        speed,
-                        jumped,
-                    },
-                );
+        self.transport.read(|transport| match transport {
+            Some(transport) => {
+                for frame in cell.range.clone() {
+                    let at = Frame::new(first.get() + frame as u64);
+                    let (cycles, speed) = transport_grid_cycles(transport, length, at);
+                    let speed = speed.get();
+                    let jumped = lock.follow(cycles, speed / rate);
+                    each(
+                        frame..frame + 1,
+                        Place {
+                            cycles,
+                            speed,
+                            jumped,
+                        },
+                    );
+                }
+            }
+            None => {
+                for frame in cell.range.clone() {
+                    let (cycles, step) = lock.coast().unwrap_or_default();
+                    each(
+                        frame..frame + 1,
+                        Place {
+                            cycles,
+                            speed: step * rate,
+                            jumped: false,
+                        },
+                    );
+                }
             }
         });
     }

@@ -7,11 +7,10 @@ use tutti_buffers::{Float, Planes, PlanesMut};
 use tutti_graph_node::{
     AudioInput, AudioOutput, EventOutput, EventWriter, Io, MAX_PORTS_PER_KIND, Processor,
 };
-use tutti_nodes_control::{Grid, Published, Setting};
-use tutti_plugin::Output;
+use tutti_nodes_control::{Grid, Published, Setting, SyncedTransport};
+use tutti_plugin::{Output, Transport as PluginTransport};
 use tutti_rt_metrics::SharedCounter;
 use tutti_rt_slot::SlotReceiver;
-use tutti_timeline::Transport;
 use tutti_units::{Frame, Losses, Tail};
 
 use crate::controls::PluginReadings;
@@ -33,7 +32,9 @@ pub(crate) struct PluginBlock<P> {
     pub(crate) events_in: EventsIn,
     pub(crate) events_out: EventsOut,
     pub(crate) output: Output,
-    pub(crate) transport: Published<Transport>,
+    pub(crate) transport: SyncedTransport,
+    /// What the plugin was last told of the transport.
+    pub(crate) told: PluginTransport,
     /// Whether the host records.
     pub(crate) recording: Setting<bool>,
     pub(crate) notices: Published<Tail>,
@@ -88,9 +89,19 @@ impl<F: Float, P: Hosted<F>> Processor<F> for PluginBlock<P> {
         let frames = io.block_frames();
         let start = io.output_frame();
         let recording = self.recording.value();
-        let transport = self
-            .transport
-            .read(|song| transport_at(song, start, recording));
+        let told = &mut self.told;
+        let transport = self.transport.read(|song| match song {
+            Some(song) => {
+                *told = transport_at(song, start, recording);
+                *told
+            }
+            // No transport to follow: the plugin keeps the last place and tempo, stopped.
+            None => PluginTransport {
+                playing: false,
+                recording,
+                ..*told
+            },
+        });
         let playing = transport.playing;
         self.rest.set_tail(self.notices.read(|&tail| tail));
 

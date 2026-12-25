@@ -8,8 +8,9 @@ use tutti_graph_node::{
 };
 use tutti_midi_effects::{Counts, DelaySettings, MAX_REPEATS};
 use tutti_param::Param;
+use tutti_rt_metrics::SharedCounter;
 use tutti_timeline::Transport;
-use tutti_units::{BeatDuration, Frame, Normalized, Samples, Seconds};
+use tutti_units::{BeatDuration, Frame, Losses, Normalized, Samples, Seconds};
 
 use crate::NOTES;
 use crate::clock::{Clock, IntervalControl, Source};
@@ -40,6 +41,17 @@ pub const ECHO_EVENTS: usize = 512;
 /// let (_node, controls) = MidiDelay::free(Seconds::new(0.25));
 /// controls.repeats.store(4);
 /// ```
+///
+/// # The transport's rate
+///
+/// `prepare` refuses a transport that counts frames at another rate than the graph's
+/// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
+/// [`other_rate`](MidiDelayControls::other_rate) and not followed. While it is, a synced delay does what it does at a
+/// stop: it drops the echoes to come and ends those that sound, so none is left sounding or put off the beat.
+///
+/// A transport change is exact only when it takes effect at least the graph's output latency after the next block; one
+/// that takes effect sooner is heard from the node's next output frame, and a beat before that frame (the downbeat of a
+/// Play included) is not given.
 #[derive(Debug)]
 pub struct MidiDelay {
     source: Source<Seconds>,
@@ -47,6 +59,7 @@ pub struct MidiDelay {
     decay: Param<Normalized>,
     capacity: usize,
     readings: NoteReadings,
+    other_rate: SharedCounter<Losses>,
 }
 
 /// The handle of a [`MidiDelay`].
@@ -60,6 +73,10 @@ pub struct MidiDelayControls {
     pub decay: Param<Normalized>,
     /// What the node refused (an echo past its capacity is a refused note) and sent late.
     pub readings: NoteReadings,
+    /// The publications of a transport at another rate than the graph's, which a synced node did
+    /// not follow (`refused`): [`SyncedTransport`](tutti_nodes_control::SyncedTransport). A free
+    /// node reads no transport.
+    pub other_rate: SharedCounter<Losses>,
 }
 
 impl MidiDelay {
@@ -94,12 +111,14 @@ impl MidiDelay {
             decay: Param::new(settings.decay),
             capacity: ECHO_EVENTS,
             readings: NoteReadings::new(),
+            other_rate: SharedCounter::new(),
         };
         let controls = MidiDelayControls {
             interval,
             repeats: node.repeats.clone(),
             decay: node.decay.clone(),
             readings: node.readings.clone(),
+            other_rate: node.other_rate.clone(),
         };
         (node, controls)
     }
@@ -135,7 +154,7 @@ impl<F: Float> Node<F> for MidiDelay {
             input,
             output,
             effect,
-            clock: Clock::new(&self.source, cx),
+            clock: Clock::new(&self.source, &self.other_rate, cx).map_err(PrepareError::failed)?,
             repeats: self.repeats.clone(),
             decay: self.decay.clone(),
             settings: DelaySettings::default(),

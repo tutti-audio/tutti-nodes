@@ -21,5 +21,7 @@ pub use metronome::{Metronome, MetronomeControls};
 pub use arc_lend::Publisher;
 /// The tones and lengths of the two clicks.
 pub use tutti_dsp_synthesis::{ClickControls, ClickTone};
+/// Why `prepare` refuses a synced node's transport.
+pub use tutti_nodes_control::TransportRateError;
 /// The playback state a metronome reads.
 pub use tutti_timeline;

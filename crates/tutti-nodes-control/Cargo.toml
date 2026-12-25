@@ -24,7 +24,7 @@ tutti-dsp-interpolation.workspace = true
 # `AudioInput`, `AudioInputs` and `Declaration`: the control input a control declares and reads.
 tutti-graph-node.workspace = true
 # `Real`, the float math (`exp2`, `powf`) of an offset, `Quantity`, `Frame` and `Samples`.
-tutti-units.workspace = true
+tutti-units = { workspace = true, features = ["metrics"] }
 # `Param`, the cell of a control.
 tutti-param.workspace = true
 # `Transport` and `GridPosition`, which `transport_grid_position` has in its public API.

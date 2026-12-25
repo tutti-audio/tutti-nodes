@@ -16,8 +16,9 @@ use tutti_graph_node::{
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
+use tutti_rt_metrics::SharedCounter;
 use tutti_timeline::Transport;
-use tutti_units::{BeatDuration, Feedback, Hz, Normalized, Phase, Samples, Tail};
+use tutti_units::{BeatDuration, Feedback, Hz, Losses, Normalized, Phase, Samples, Tail};
 
 /// The fastest sweep the rate control allows.
 const MAX_RATE: Hz = Hz::new(20.0);
@@ -49,6 +50,9 @@ pub struct SyncedPhaserControls {
     pub depth: Param<Normalized>,
     /// As [`PhaserControls::feedback`].
     pub feedback: Param<Feedback>,
+    /// The publications of a transport at another rate than the graph's, which the node did not
+    /// follow (`refused`): [`SyncedTransport`](tutti_nodes_control::SyncedTransport).
+    pub other_rate: SharedCounter<Losses>,
 }
 
 /// A phaser over tutti-dsp-time-varying-delay: on each channel a chain of first-order all-pass
@@ -104,6 +108,18 @@ pub struct SyncedPhaserControls {
 /// as a node called all along does, so a written rate applies from its own block. A node first
 /// called past frame 0 of the graph's outputs takes its cells at once and the frames before it as
 /// skipped.
+///
+/// # The transport's rate
+///
+/// `prepare` refuses a transport that counts frames at another rate than the graph's
+/// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
+/// [`other_rate`](SyncedPhaserControls::other_rate) and not followed. While it is, the sweep runs on at the speed it
+/// had, as it would if the tempo stayed, and it is put back on the song when a transport at the graph's rate is
+/// published: the tone goes on with no step or stop.
+///
+/// A transport change is exact only when it takes effect at least the graph's output latency after the next block; one
+/// that takes effect sooner is heard from the node's next output frame, and a beat before that frame (the downbeat of a
+/// Play included) is not given.
 ///
 /// # Example
 ///
@@ -207,6 +223,7 @@ impl<F: Float> Phaser<F> {
         let start = DesignControls::DEFAULT;
         let controls = SyncedPhaserControls {
             division: Param::new(division),
+            other_rate: SharedCounter::new(),
             depth: Param::new(start.depth),
             feedback: Param::new(start.feedback),
         };
@@ -215,7 +232,11 @@ impl<F: Float> Phaser<F> {
             stages,
             range,
             spread: Phase::START,
-            rate: Rate::Beats(transport.clone(), controls.division.clone()),
+            rate: Rate::Beats(
+                transport.clone(),
+                controls.division.clone(),
+                controls.other_rate.clone(),
+            ),
             depth: controls.depth.clone(),
             feedback: controls.feedback.clone(),
             float: PhantomData,
@@ -256,9 +277,10 @@ impl<F: Float> Node<F> for Phaser<F> {
                 Offset::Octaves,
                 Hz::ZERO..=MAX_RATE,
             )),
-            Rate::Beats(transport, division) => {
-                Source::Song(Song::new(transport, division.clone(), rate, cx))
-            }
+            Rate::Beats(transport, division, other_rate) => Source::Song(
+                Song::new(transport, division.clone(), other_rate.clone(), cx)
+                    .map_err(PrepareError::failed)?,
+            ),
         };
         let depth = Control::declare(
             &mut ports,

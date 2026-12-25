@@ -9,10 +9,13 @@ use tutti_dsp_oscillator::{self as dsp, LfoWave};
 use tutti_graph_node::{
     AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
-use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, Published, transport_grid_cycles};
+use tutti_nodes_control::{
+    Control, DesignedValues, Grid, Ports, SyncedTransport, transport_grid_cycles,
+};
 use tutti_param::Param;
+use tutti_rt_metrics::SharedCounter;
 use tutti_timeline::{Playback, Transport};
-use tutti_units::{BeatDuration, Frame, Hz, SampleRate, Samples};
+use tutti_units::{BeatDuration, Frame, Hz, Losses, SampleRate, Samples};
 
 /// The cell an app writes to move an [`Lfo`]; clones share it.
 #[derive(Clone, Debug)]
@@ -29,6 +32,9 @@ pub struct SyncedLfoControls {
     /// The beats of one cycle: 1 is a quarter note. A length that is not above zero and finite
     /// holds the wave at the start of its first cycle.
     pub division: Param<BeatDuration>,
+    /// The publications of a transport at another rate than the graph's, which the node did not
+    /// follow (`refused`): [`SyncedTransport`].
+    pub other_rate: SharedCounter<Losses>,
 }
 
 /// A low-frequency oscillator over `tutti_dsp_oscillator::Lfo`: a control signal in `-1..=1`, of a
@@ -58,8 +64,7 @@ pub struct SyncedLfoControls {
 /// that length (`Transport::next_grid_frame`), at its phase 0. A change of tempo keeps the lock, a
 /// seek or a loop wrap puts the phase where the new position has it, and a stopped transport holds
 /// the wave at the phase of its position. A random wave takes the value of the cycle's place in the
-/// song. The length is taken at the points of the control grid. The transport must count its frames
-/// at the graph's rate.
+/// song. The length is taken at the points of the control grid.
 ///
 /// # Controls
 ///
@@ -75,6 +80,18 @@ pub struct SyncedLfoControls {
 /// ([`Io::rest_audio`](tutti_graph_node::Io::rest_audio)), and a write of the rate wakes it. A
 /// synced LFO does so while its transport is stopped, and a publication or a write of its length
 /// wakes it.
+///
+/// # The transport's rate
+///
+/// `prepare` refuses a transport that counts frames at another rate than the graph's
+/// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
+/// [`other_rate`](SyncedLfoControls::other_rate) and not followed. While it is, the wave runs on at the speed it had,
+/// as it would if the tempo stayed, and it is put back on the song when a transport at the graph's rate is published:
+/// the tone goes on with no step or stop.
+///
+/// A transport change is exact only when it takes effect at least the graph's output latency after the next block; one
+/// that takes effect sooner is heard from the node's next output frame, and a beat before that frame (the downbeat of a
+/// Play included) is not given.
 ///
 /// # Example
 ///
@@ -144,10 +161,15 @@ impl<F: Float> Lfo<F> {
     ) -> (Self, SyncedLfoControls) {
         let controls = SyncedLfoControls {
             division: Param::new(division),
+            other_rate: SharedCounter::new(),
         };
         let node = Self {
             wave,
-            rate: Rate::Beats(transport.clone(), controls.division.clone()),
+            rate: Rate::Beats(
+                transport.clone(),
+                controls.division.clone(),
+                controls.other_rate.clone(),
+            ),
             float: PhantomData,
         };
         (node, controls)
@@ -158,7 +180,11 @@ impl<F: Float> Lfo<F> {
 #[derive(Debug)]
 enum Rate {
     Hertz(Param<Hz>),
-    Beats(Publisher<Transport>, Param<BeatDuration>),
+    Beats(
+        Publisher<Transport>,
+        Param<BeatDuration>,
+        SharedCounter<Losses>,
+    ),
 }
 
 impl<F: Float> Node<F> for Lfo<F> {
@@ -171,14 +197,16 @@ impl<F: Float> Node<F> for Lfo<F> {
         let mut ports = Ports::new();
         let cell = match &self.rate {
             Rate::Hertz(cell) => cell,
-            Rate::Beats(transport, division) => {
+            Rate::Beats(transport, division, other_rate) => {
                 let out = ports.audio_output(ChannelMap::MONO);
                 let processor = SyncedLfoProcessor {
                     lfo: dsp::Lfo::new(self.wave, Hz::ZERO, sample_rate),
                     sample_rate,
-                    transport: Published::new(transport, cx),
+                    transport: SyncedTransport::new(transport, other_rate.clone(), cx)
+                        .map_err(PrepareError::failed)?,
                     division: division.clone(),
                     length: None,
+                    stands: true,
                     out,
                 };
                 return Ok(ports.finish(processor));
@@ -253,10 +281,12 @@ impl<F: Float> Processor<F> for LfoProcessor {
 struct SyncedLfoProcessor {
     lfo: dsp::Lfo,
     sample_rate: SampleRate,
-    transport: Published<Transport>,
+    transport: SyncedTransport,
     division: Param<BeatDuration>,
     /// The beats of a cycle as last read on the grid.
     length: Option<BeatDuration>,
+    /// Whether the wave does not move: the last transport followed was stopped, or none was.
+    stands: bool,
     out: AudioOutput,
 }
 
@@ -269,11 +299,21 @@ impl<F: Float> Processor<F> for SyncedLfoProcessor {
             transport,
             division,
             length,
+            stands,
             out,
         } = self;
         let (_, mut outputs) = io.audio();
         let mut output = outputs.get_mut(*out);
         transport.read(|transport| {
+            let Some(transport) = transport else {
+                // The wave runs on at the last rate it was given, from the place it was last put
+                // at, which is that of the frame before.
+                for y in &mut output.plane_mut(0)[..frames.get()] {
+                    lfo.advance(Samples::new(1));
+                    *y = F::from_design(lfo.value().get());
+                }
+                return;
+            };
             for cell in Grid::new(GRID).cells(first, frames) {
                 let beats = match *length {
                     Some(beats) if !cell.on_grid => beats,
@@ -290,12 +330,11 @@ impl<F: Float> Processor<F> for SyncedLfoProcessor {
                     *y = F::from_design(lfo.value().get());
                 }
             }
+            *stands = matches!(transport.playback(), Playback::Stopped { .. });
         });
         // A stopped transport's place stands, and the wave with it until the transport or the
         // length is written.
-        let stopped =
-            transport.read(|transport| matches!(transport.playback(), Playback::Stopped { .. }));
-        if stopped {
+        if *stands {
             io.rest_audio(*out, 0, F::from_design(lfo.value().get()));
             io.report_idle();
         }

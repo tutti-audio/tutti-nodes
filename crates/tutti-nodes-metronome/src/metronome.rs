@@ -10,11 +10,12 @@ use tutti_dsp_synthesis::{Click, ClickControls};
 use tutti_graph_node::{
     AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
-use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, Published};
+use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, Published, SyncedTransport};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
+use tutti_rt_metrics::SharedCounter;
 use tutti_timeline::{Playback, Transport};
-use tutti_units::{Db, Frame, Samples, Tail};
+use tutti_units::{Db, Frame, Losses, Samples, Tail};
 
 /// The frames between two reads of the level, and the frames it takes to reach a new one.
 const GRID: usize = 16;
@@ -28,6 +29,9 @@ pub struct MetronomeControls {
     /// The count-in before the transport's play start, `None` for none: publishing `None` calls
     /// one off.
     pub count_in: Publisher<Option<CountIn>>,
+    /// The publications of a transport at another rate than the graph's, which the node did not
+    /// follow (`refused`): [`SyncedTransport`].
+    pub other_rate: SharedCounter<Losses>,
 }
 
 impl MetronomeControls {
@@ -62,6 +66,17 @@ impl MetronomeControls {
 /// level's input silent, for the length of a click, and a publication of the transport or of the
 /// count-in wakes it (`Processor::wakes`). While the transport plays it never reports.
 ///
+/// # The transport's rate
+///
+/// `prepare` refuses a transport that counts frames at another rate than the graph's
+/// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
+/// [`other_rate`](MetronomeControls::other_rate) and not followed. While it is, the node gives no clicks, those of a
+/// count-in included, and a click that is sounding rings to its end: no click is better than one off the beat.
+///
+/// A transport change is exact only when it takes effect at least the graph's output latency after the next block; one
+/// that takes effect sooner is heard from the node's next output frame, and a beat before that frame (the downbeat of a
+/// Play included) is not given.
+///
 /// # Example
 ///
 /// ```
@@ -94,6 +109,7 @@ pub struct Metronome<F> {
     clicks: ClickControls,
     level: Param<Db>,
     count_in: Publisher<Option<CountIn>>,
+    other_rate: SharedCounter<Losses>,
     float: PhantomData<fn() -> F>,
 }
 
@@ -105,12 +121,14 @@ impl<F: Float> Metronome<F> {
         let controls = MetronomeControls {
             level: Param::new(Db::new(0.0)),
             count_in: Publisher::new(None),
+            other_rate: SharedCounter::new(),
         };
         let node = Self {
             transport: transport.clone(),
             clicks: ClickControls::DEFAULT,
             level: controls.level.clone(),
             count_in: controls.count_in.clone(),
+            other_rate: controls.other_rate.clone(),
             float: PhantomData,
         };
         (node, controls)
@@ -152,7 +170,8 @@ impl<F: Float> Node<F> for Metronome<F> {
         let designed = level.value();
         let processor = MetronomeProcessor {
             click,
-            transport: Published::new(&self.transport, cx),
+            transport: SyncedTransport::new(&self.transport, self.other_rate.clone(), cx)
+                .map_err(PrepareError::failed)?,
             count_in: Published::new(&self.count_in, cx),
             length: self
                 .clicks
@@ -170,7 +189,7 @@ impl<F: Float> Node<F> for Metronome<F> {
 
 struct MetronomeProcessor {
     click: Click,
-    transport: Published<Transport>,
+    transport: SyncedTransport,
     count_in: Published<Option<CountIn>>,
     /// The frames of a click.
     length: Samples,
@@ -210,6 +229,11 @@ impl<F: Float> Processor<F> for MetronomeProcessor {
         let mut written = 0;
         let click = &mut self.click;
         self.transport.read(|transport| {
+            // With no transport to follow there are no beats, of a count-in either: a click that
+            // is sounding rings to its end.
+            let Some(transport) = transport else {
+                return;
+            };
             let end = Frame::new(first.get() + frames.get() as u64);
             coming = matches!(transport.playback(), Playback::Playing { .. })
                 || count_in.is_some_and(|count_in| count_in.play_at > first);

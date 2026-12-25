@@ -22,6 +22,8 @@ use tutti_nodes_metronome::{ClickControls, CountIn, Metronome, MetronomeControls
 use tutti_tempo::{TempoMap, TempoPoint};
 use tutti_units::{Beat, Bpm, Db, Frame, SampleRate, Samples};
 
+mod transport_rate;
+
 #[global_allocator]
 static ALLOC: AllocDisabler = AllocDisabler;
 

@@ -19,6 +19,8 @@ pub use arc_lend::Publisher;
 pub use feedback::{FeedbackDelay, FeedbackDelayControls, GRID, SyncedFeedbackDelayControls};
 pub use phaser::{Phaser, PhaserControls, SyncedPhaserControls};
 pub use swept::{SweptDelay, SweptDelayControls, SyncedSweep, SyncedSweptDelayControls};
+/// Why `prepare` refuses a synced node's transport.
+pub use tutti_nodes_control::TransportRateError;
 /// The playback state a synced node reads.
 pub use tutti_timeline;
 pub use vibrato::{SyncedVibratoControls, Vibrato, VibratoControls};

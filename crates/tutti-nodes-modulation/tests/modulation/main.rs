@@ -15,3 +15,4 @@ mod follower;
 mod lfo;
 mod recorder;
 mod sync;
+mod transport_rate;

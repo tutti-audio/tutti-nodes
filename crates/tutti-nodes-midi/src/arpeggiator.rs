@@ -7,9 +7,10 @@ use tutti_buffers::Float;
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_midi_effects::{ArpSettings, Counts, Pattern, StepTiming};
 use tutti_param::Param;
+use tutti_rt_metrics::SharedCounter;
 use tutti_timeline::Transport;
 use tutti_ump::{Group, Ump};
-use tutti_units::{BeatDuration, Frame, Hz, Normalized};
+use tutti_units::{BeatDuration, Frame, Hz, Losses, Normalized};
 
 use crate::KEY_CAPACITY;
 use crate::clock::{Clock, Source, StepControl};
@@ -37,6 +38,18 @@ use tutti_nodes_control::Published;
 /// controls.octaves.store(2);
 /// assert!(matches!(controls.step, StepControl::Rate(_)));
 /// ```
+///
+/// # The transport's rate
+///
+/// `prepare` refuses a transport that counts frames at another rate than the graph's
+/// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
+/// [`other_rate`](ArpeggiatorControls::other_rate) and not followed. While it is, a synced arpeggiator does what it
+/// does at a stop: the note it sounds ends, the keys stay in the set and no step is given, so no note is left sounding
+/// or put off the beat.
+///
+/// A transport change is exact only when it takes effect at least the graph's output latency after the next block; one
+/// that takes effect sooner is heard from the node's next output frame, and a beat before that frame (the downbeat of a
+/// Play included) is not given.
 #[derive(Debug)]
 pub struct Arpeggiator {
     source: Source<Hz>,
@@ -48,6 +61,7 @@ pub struct Arpeggiator {
     group: Group,
     keys: usize,
     readings: NoteReadings,
+    other_rate: SharedCounter<Losses>,
 }
 
 /// The handle of an [`Arpeggiator`].
@@ -65,6 +79,10 @@ pub struct ArpeggiatorControls {
     pub latch: Param<bool>,
     /// What the node refused and sent late.
     pub readings: NoteReadings,
+    /// The publications of a transport at another rate than the graph's, which a synced node did
+    /// not follow (`refused`): [`SyncedTransport`](tutti_nodes_control::SyncedTransport). A free
+    /// node reads no transport.
+    pub other_rate: SharedCounter<Losses>,
 }
 
 impl Arpeggiator {
@@ -102,6 +120,7 @@ impl Arpeggiator {
             group: Group::MIN,
             keys: KEY_CAPACITY,
             readings: NoteReadings::new(),
+            other_rate: SharedCounter::new(),
         };
         let controls = ArpeggiatorControls {
             step,
@@ -110,6 +129,7 @@ impl Arpeggiator {
             gate: node.gate.clone(),
             latch: node.latch.clone(),
             readings: node.readings.clone(),
+            other_rate: node.other_rate.clone(),
         };
         (node, controls)
     }
@@ -150,7 +170,7 @@ impl<F: Float> Node<F> for Arpeggiator {
             self.keys,
             1,
             effect,
-            Clock::new(&self.source, cx),
+            Clock::new(&self.source, &self.other_rate, cx).map_err(PrepareError::failed)?,
             self.readings.clone(),
         ))
     }

@@ -32,7 +32,7 @@ fn clip() -> ClipTimeline {
 }
 
 /// A clip of packets at their beats.
-fn at_beats(packets: impl IntoIterator<Item = (f64, Ump)>) -> ClipTimeline {
+pub(crate) fn at_beats(packets: impl IntoIterator<Item = (f64, Ump)>) -> ClipTimeline {
     let mut timeline = Timeline::default();
     timeline.packets = packets
         .into_iter()

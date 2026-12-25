@@ -26,7 +26,9 @@ tutti-nodes-idle.workspace = true
 # `Node`, `Processor`, `Declaration` and `Io`.
 tutti-graph-node.workspace = true
 # `Seconds`, `Feedback`, `Hz`, `Normalized`, `Phase`, `Samples` and `Tail`.
-tutti-units.workspace = true
+tutti-units = { workspace = true, features = ["metrics"] }
+# `SharedCounter`, the count a synced node's handle reads.
+tutti-rt-metrics.workspace = true
 # The transport a synced delay reads; `Transport` is in the public API.
 tutti-timeline.workspace = true
 # The cell a transport is published through; `Publisher` is in the public API.
