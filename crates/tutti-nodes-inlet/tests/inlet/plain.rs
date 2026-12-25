@@ -2,7 +2,7 @@
 //! is short.
 
 use crate::support::{RATE, Rig, mono, ramp};
-use tutti_buffers::{ChannelCount, ChannelMap, Interleaved, Planes};
+use tutti_buffers::{ChannelCount, ChannelMap, Interleaved, Planes, PlanesBuf};
 use tutti_nodes_inlet::{Inlet, PushError, WidthMismatch};
 use tutti_units::{Losses, Samples};
 
@@ -125,4 +125,21 @@ fn a_push_of_the_wrong_width_is_refused_by_name_and_changes_nothing() {
     assert_eq!(out[0], [1.0, 2.0]);
     assert_eq!(out[1], [-1.0, -2.0]);
     assert_eq!(writer.losses(), Losses::ZERO);
+}
+
+/// The accepted count is the frames of every push that wrote, of both views, whatever the width; a
+/// refused push adds none.
+#[test]
+fn the_writer_counts_the_frames_it_accepted() {
+    let (_node, mut writer) = Inlet::<f32>::new(ChannelMap::STEREO, Samples::new(10), RATE);
+    assert_eq!(writer.accepted(), 0);
+    let samples = [0.0f32; 12];
+    let six = Interleaved::new(&samples, ChannelCount::STEREO).unwrap();
+    writer.push(six).unwrap();
+    assert_eq!(writer.accepted(), 6);
+    assert!(writer.push(six).is_err(), "there is room for 4 frames");
+    assert_eq!(writer.accepted(), 6);
+    let planes = PlanesBuf::<f32>::zero(ChannelCount::STEREO, Samples::new(4));
+    writer.push_planes(planes.as_planes()).unwrap();
+    assert_eq!(writer.accepted(), 10);
 }

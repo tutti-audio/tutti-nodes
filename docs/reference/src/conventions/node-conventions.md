@@ -1576,12 +1576,13 @@ with `PushError::Width`, which names both widths, and shall write nothing and co
 An audio inlet shall state which input frame it played at which output frame, as one value any thread reads: the output
 frame of the graph, the input frame there counted in the frames its writer accepted, from 0, and the input frames per output
 frame, 1 for the plain inlet. It shall state none before a frame has played, write it from each block that plays one and
-keep it through a gap, and the count shall go on when the node is prepared again.
+keep it through a gap, and the count shall go on when the node is prepared again. The writer shall state the frames it has
+accepted so far.
 
 *Test* (`tutti-nodes-inlet`): `the_plain_inlets_position_is_a_whole_frame_f32`; `the_plain_inlets_position_is_a_whole_frame_f64`;
 `a_position_counts_in_the_frames_of_the_graphs_outputs`; `a_position_goes_on_counting_when_the_node_is_prepared_again`;
 `the_plain_inlet_passes_frames_bit_for_bit_in_the_order_written`;
-`planes_and_interleaved_pushes_write_the_same_frames`; `an_empty_ring_plays_silence_and_counts_every_missing_frame`;
+`planes_and_interleaved_pushes_write_the_same_frames`; `the_writer_counts_the_frames_it_accepted`; `an_empty_ring_plays_silence_and_counts_every_missing_frame`;
 `a_short_ring_plays_what_it_has_then_silence_and_counts_exactly_the_rest`; `a_full_ring_refuses_a_push_whole_and_returns_the_frames`;
 `a_push_after_the_node_is_dropped_comes_back_disconnected`; `a_push_of_the_wrong_width_is_refused_by_name_and_changes_nothing`;
 `the_writer_of_a_following_inlet_refuses_a_push_of_the_wrong_width`; `the_plain_inlet_passes_the_checks_at_f32_mono`;

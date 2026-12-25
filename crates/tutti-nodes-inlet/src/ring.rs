@@ -23,6 +23,8 @@ pub struct InletWriter<F: Float> {
     capacity: Samples,
     losses: Counter<Losses>,
     positions: InletPositions,
+    /// The frames the pushes so far wrote.
+    accepted: u64,
 }
 
 impl<F: Float> InletWriter<F> {
@@ -68,6 +70,13 @@ impl<F: Float> InletWriter<F> {
         self.losses.get()
     }
 
+    /// The frames accepted so far, those of every push that wrote: the number the next accepted
+    /// frame gets, from 0, as [`InletPosition::input`](crate::InletPosition::input) counts.
+    #[must_use]
+    pub const fn accepted(&self) -> u64 {
+        self.accepted
+    }
+
     /// The reader of which input frame the node played at which output frame, the frames of the
     /// input counted as this writer's accepted pushes are.
     #[must_use]
@@ -100,6 +109,7 @@ impl<F: Float> InletWriter<F> {
         head.copy_from_slice(first);
         tail.copy_from_slice(rest);
         chunk.commit_all();
+        self.accepted += (samples.len() / self.map.channels().count().max(1)) as u64;
         Ok(())
     }
 
@@ -131,6 +141,7 @@ impl<F: Float> InletWriter<F> {
             }
         }
         chunk.commit_all();
+        self.accepted += count as u64;
         Ok(())
     }
 }
@@ -171,6 +182,7 @@ pub(crate) fn ring<F: Float>(
         capacity,
         losses,
         positions: reader,
+        accepted: 0,
     };
     let end = RingEnd {
         consumer,
