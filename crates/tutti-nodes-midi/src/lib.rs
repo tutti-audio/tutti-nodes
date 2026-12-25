@@ -16,6 +16,7 @@ mod clock_out;
 mod events;
 mod filter;
 mod midi_delay;
+mod mtc_out;
 mod note_repeat;
 mod notes;
 mod readings;
@@ -44,6 +45,7 @@ pub use clock::{IntervalControl, StepControl};
 pub use clock_out::{ClockOut, ClockOutReadings};
 pub use filter::{MidiFilter, MidiFilterControls};
 pub use midi_delay::{ECHO_EVENTS, MidiDelay, MidiDelayControls};
+pub use mtc_out::{MtcOut, MtcOutReadings};
 pub use note_repeat::{NoteRepeat, NoteRepeatControls};
 pub use readings::NoteReadings;
 pub use to_midi1::{ToMidi1, ToMidi1Readings};
@@ -55,6 +57,8 @@ pub use velocity::{VelocityCurve, VelocityCurveControls};
 pub use arc_lend::Publisher;
 /// The playback state the synced nodes read, which the app publishes.
 pub use tutti_midi_effects::tutti_midi_file;
+/// The time code an [`MtcOut`] starts from, among the Universal messages.
+pub use tutti_midi_effects::tutti_universal_sysex;
 /// The settings of the nodes, from the effects they adapt.
 pub use tutti_midi_effects::{
     ArpSettings, Capacity, ClipTimeline, ClipTimelineError, Count, Exponent, Kind, MAX_OCTAVES,

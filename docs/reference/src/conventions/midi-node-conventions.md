@@ -685,7 +685,8 @@ published transport or a written cell shall wake it.
 
 ## 2.8 Nodes that send the transport
 
-`ClockOut` is `tutti-midi-effects`' `ClockOut`, with a node in `tutti-nodes-midi`. It has no event input.
+`ClockOut` and `MtcOut` are `tutti-midi-effects`' effects of the same names, each with a node in `tutti-nodes-midi`.
+Neither has an event input.
 
 <a id="m50"></a>**M50.** While the transport plays, a Timing Clock shall go out on the frame `Transport::next_frame_at` gives
 for each 24th of a beat (MIDI 1.0, System Real Time Messages), but for the first after a Start or Continue, which shall be
@@ -715,6 +716,50 @@ and no message is to come, and wake on a publish.
 *Test* (`tutti-nodes-midi`): `a_clock_out_reads_the_transport_at_its_output_frame`;
 `a_clock_out_sleeps_while_stopped_and_a_published_play_wakes_it`;
 `a_published_transport_starts_and_stops_the_clocks_in_a_graph`; `a_clock_out_cuts_allocates_and_keeps_its_rate`.
+
+<a id="m97"></a>**M97.** The time code of a position shall be the time code at beat 0 plus the seconds of the tempo map from
+beat 0 to it (RP-004 and RP-008). While the transport plays, each Quarter Frame shall go out on the first frame at or
+after its quarter of a time code frame, and a cycle shall start an even number of frames after `00:00:00:00`, so that F1
+0X is on the boundary of the frame the cycle states (RP-004 p.3) and states an even frame at 24 and 30 frames (p.4). At
+29.97 drop, frames 0 and 1 are skipped in the labels of each minute but every tenth. The time code wraps at 24 hours;
+before `00:00:00:00` nothing is sent.
+
+*Test* (`tutti-midi-effects`): `the_worked_example_of_the_specification_goes_out_as_it_gives_it`;
+`a_quarter_frame_goes_on_the_first_frame_at_or_after_its_time`; `a_cycle_starts_an_even_number_of_frames_from_zero`;
+`drop_frame_labels_skip_two_at_a_minute_and_none_at_a_tenth`; `time_wraps_at_24_hours_without_a_locate`;
+`nothing_goes_before_zero_and_quarter_frames_begin_there`.
+
+<a id="m98"></a>**M98.** A Full Message shall state the position at a play the receivers were not left at, at a seek while
+stopped, and on the frame of a seek or a loop wrap while playing, after which the Quarter Frames start a cycle anew
+(RP-004 pp.3 and 5). A new tempo map that moves the time of the position by more than one time code frame is as a seek; a
+smaller move shifts the Quarter Frames, and none goes twice.
+
+*Test*: `play_after_a_pause_goes_on_without_a_full_message`; `a_seek_while_stopped_sends_one_full_message_and_nothing_else_goes`;
+`a_seek_and_a_play_together_send_one_full_message`; `a_seek_while_playing_sends_a_full_message_and_starts_a_cycle_anew`;
+`a_loop_wrap_sends_a_full_message_and_starts_a_cycle_anew`; `a_new_map_that_moves_the_time_past_a_frame_is_a_locate`;
+`a_new_map_within_a_frame_shifts_the_quarter_frames`.
+
+<a id="m99"></a>**M99.** A stop shall end the Quarter Frames at once and send a NAK, the Universal Non-Real Time handshake
+`F0 7E 7F 7E 00 F7` (M1 p.36), then a Full Message if it moved the position. RP-004 p.4 asks for a NAK where
+synchronisation is dropped and gives no bytes: these are our reading, and a device in the middle of a Sample Dump could
+take them as a request for packet 0 again. A removed wire and a removed node shall get the NAK while the receivers were
+told that time runs, after the rest of a Full Message part way sent.
+
+*Test*: `a_stop_cuts_the_cycle_and_sends_a_nak`; `a_stop_that_moves_the_position_sends_a_full_message_after_the_nak`;
+`a_halt_stops_and_the_next_play_says_where_it_is_anew`; `a_final_call_sends_a_nak_only_while_time_runs`;
+`a_final_call_finishes_a_full_message_part_way_sent`; (`tutti-nodes-midi`): `a_removed_mtc_out_sends_its_receivers_a_nak`;
+`a_transport_of_another_rate_stops_the_time_code_with_a_nak`.
+
+<a id="m100"></a>**M100.** A refused NAK or Full Message shall be sent again, before anything else: the second packet of a
+Full Message whose first went comes first, and of Full Messages none of which went only the newest goes. No Quarter Frame
+goes while one of these is to be sent; a refused Quarter Frame is dropped. The effect and the node are idle only while the
+transport is stopped and nothing is to be sent.
+
+*Test*: `a_refused_full_message_goes_later_and_the_quarter_frames_wait_behind_it`; `a_refused_quarter_frame_is_dropped`;
+`of_full_messages_not_begun_only_the_newest_goes`; `a_full_message_half_sent_is_finished_first`;
+`a_refused_nak_goes_later_and_the_sender_is_not_idle`; (`tutti-nodes-midi`):
+`an_mtc_out_sleeps_while_stopped_and_a_published_play_wakes_it`;
+`a_published_transport_starts_and_stops_the_time_code_in_a_graph`; `an_mtc_out_cuts_allocates_and_keeps_its_rate`.
 
 ## 2.9 ClipPlayer
 

@@ -9,7 +9,7 @@ use tutti_nodes_contract::impulse_on_output_is_centred_on_latency;
 use tutti_nodes_contract::{
     Instance, Shape, Sink, Source, declaration_of, f32_agrees_with_f64, f32_agrees_with_f64_over,
     f32_readings_agree_with_f64, idle_reports_keep_the_readings, impulse_arrives_at_latency,
-    impulse_is_centred_on_latency, non_finite_input_leaves_readings_finite,
+    impulse_is_centred_on_latency, naks_the_time_it_sent, non_finite_input_leaves_readings_finite,
     output_does_not_depend_on_the_cut, process_does_not_allocate,
     readings_do_not_depend_on_the_cut, releases_what_it_sounds, sound_between_silences,
     standard_script, stops_what_it_started, writes_every_output_sample,
@@ -226,6 +226,9 @@ pub(crate) enum Release {
     /// A Stop to the receivers told to play, as [`stops_what_it_started`] has it, for the node
     /// this builds.
     Stop(fn() -> Box<dyn Node<f32>>),
+    /// A NAK to the receivers told that time runs, as [`naks_the_time_it_sent`] has it, for the
+    /// node this builds.
+    Nak(fn() -> Box<dyn Node<f32>>),
     /// Nothing: the node sends no note and starts no receiver, for the reason given, so it asks
     /// for no final call.
     Nothing(&'static str),
@@ -242,6 +245,10 @@ fn release(spec: &Spec, release: Option<Release>, events: bool, asks: bool) {
         Some(Release::Stop(make)) => {
             assert!(asks, "{}: the node asks for no final call", spec.label);
             stops_what_it_started(make, 2);
+        }
+        Some(Release::Nak(make)) => {
+            assert!(asks, "{}: the node asks for no final call", spec.label);
+            naks_the_time_it_sent(make, 2);
         }
         Some(Release::Nothing(reason)) => {
             assert!(events, "{}: the node has no event output", spec.label);

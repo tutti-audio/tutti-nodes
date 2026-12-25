@@ -4,7 +4,10 @@
 use tutti_graph_node::Node;
 use tutti_nodes_contract::{heard_publishing, refuses_the_other_rate, song_at};
 use tutti_nodes_midi::tutti_timeline::{Playback, Transport};
-use tutti_nodes_midi::{Arpeggiator, ClipPlayer, ClockOut, MidiDelay, NoteRepeat, Publisher};
+use tutti_nodes_midi::tutti_universal_sysex::mtc::{Rate, TimeCode};
+use tutti_nodes_midi::{
+    Arpeggiator, ClipPlayer, ClockOut, MidiDelay, MtcOut, NoteRepeat, Publisher,
+};
 use tutti_rt_metrics::SharedCounter;
 use tutti_ump::Ump;
 use tutti_units::{Beat, BeatDuration, Losses, SampleRate};
@@ -51,15 +54,22 @@ fn clock_out(transport: &Publisher<Transport>) -> Made {
     (Box::new(node), readings.other_rate)
 }
 
+fn mtc_out(transport: &Publisher<Transport>) -> Made {
+    let origin = TimeCode::from_frame_count(0, Rate::Fps25);
+    let (node, readings) = MtcOut::new(transport, origin);
+    (Box::new(node), readings.other_rate)
+}
+
 /// Makes a node that reads `transport`.
 type Make = fn(&Publisher<Transport>) -> Made;
 
-const NODES: [(&str, Make); 5] = [
+const NODES: [(&str, Make); 6] = [
     ("arpeggiator", arpeggiator),
     ("note repeat", note_repeat),
     ("midi delay", midi_delay),
     ("clip player", clip_player),
     ("clock out", clock_out),
+    ("mtc out", mtc_out),
 ];
 
 #[test]

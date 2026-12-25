@@ -62,9 +62,10 @@ use tutti_nodes_instrument::{Instrument, MelodicPatch, SynthVoice};
 use tutti_nodes_meter::{Level, LevelMeter, LoudnessMeter, StereoMeter, TruePeakMeter};
 use tutti_nodes_metronome::Metronome;
 use tutti_nodes_midi::tutti_midi_file::clip::Timeline;
+use tutti_nodes_midi::tutti_universal_sysex::mtc::{Rate, TimeCode};
 use tutti_nodes_midi::{
-    Arpeggiator, ClipPlayer, ClipTimeline, ClockOut, MidiDelay, MidiFilter, NoteRepeat, Pass,
-    Routes, ToMidi1, ToMidi2, Translation, Transpose, VelocityCurve, VelocityLaw,
+    Arpeggiator, ClipPlayer, ClipTimeline, ClockOut, MidiDelay, MidiFilter, MtcOut, NoteRepeat,
+    Pass, Routes, ToMidi1, ToMidi2, Translation, Transpose, VelocityCurve, VelocityLaw,
 };
 use tutti_nodes_modulation::{
     Automation, Breakpoint, BreakpointCurve, Envelope, EnvelopeFollower, Law, Lfo,
@@ -1410,6 +1411,19 @@ fn midi_effects() {
         make: ClockOut::new(&Publisher::new(Song::Lines.transport())).0,
         release: Release::Stop(|| Box::new(ClockOut::new(&Publisher::new(Song::Lines.transport())).0)),
     }
+    row! {
+        node: MtcOut,
+        spec: no_impulse("mtc out", 0, 0, "a generator of events"),
+        make: MtcOut::new(&Publisher::new(Song::Lines.transport()), time_code()).0,
+        release: Release::Nak(|| {
+            Box::new(MtcOut::new(&Publisher::new(Song::Lines.transport()), time_code()).0)
+        }),
+    }
+}
+
+/// Time code zero at 25 frames a second.
+fn time_code() -> TimeCode {
+    TimeCode::from_frame_count(0, Rate::Fps25)
 }
 
 /// Notes, controllers, pressure and bend every 700 frames, in both protocols.

@@ -3,7 +3,7 @@ name = "tutti-midi-effects"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "MIDI effects over Universal MIDI Packets (transpose, channel map, filter, arpeggiator, note repeat, delay, clock, clip player), with no audio graph and no allocation after construction"
+description = "MIDI effects over Universal MIDI Packets (transpose, channel map, filter, arpeggiator, note repeat, delay, clock, time code, clip player), with no audio graph and no allocation after construction"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -25,15 +25,16 @@ tutti-units = { workspace = true }
 tutti-midi-file = { workspace = true }
 tutti-general-midi = { workspace = true, features = ["receiver"] }
 tutti-universal-sysex = { workspace = true }
+# The frame rates of a time code, and their counting.
+tutti-music = { workspace = true }
 # The transport a step clock and a delay read: plain values, with no graph and no clock of its own.
 tutti-timeline = { workspace = true }
 
 [dev-dependencies]
 assert_no_alloc = { workspace = true }
 criterion = { workspace = true }
-# The tempo and meter maps the transports of the tests are built from.
+# The tempo maps the transports of the tests are built from.
 tutti-tempo = { workspace = true }
-tutti-music = { workspace = true }
 
 [[test]]
 name = "effects"

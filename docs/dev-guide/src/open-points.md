@@ -24,6 +24,10 @@ a node; each is a change to the crate named.
   nothing has selected some calls after those. The settings of a chase that are no tuning program are one piece of
   `chase_pieces` and are written in one call: 1 846 packets and some 80 µs with every controller of 16 Channels set,
   and some 10 200 packets and 0.4 ms with every setting a receiver keeps.
+- **`MtcOut` does not send the time code of a followed source on.** A transport that follows an external source has the
+  song's tempo map at another speed, so the seconds of its positions are not the song's seconds, by a factor and not only
+  by the follower's trim, and the time code of a position is made of those seconds. An app that follows time code and has
+  to pass it on passes on what it receives.
 - **`ClockOut`'s grid is the meter's.** `next_grid_frame` counts its lines from the meter change in force, so under a
   signature with 64ths or finer, whose changes fall between two Clocks, the Clocks leave the 24ths of beat 0.
 

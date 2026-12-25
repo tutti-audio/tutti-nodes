@@ -8,8 +8,9 @@ use tutti_graph_node::{
     Declaration, EventInput, EventOutput, FixedRate, Io, Node, PrepareContext, PrepareError,
     Processor,
 };
-use tutti_ump::midi1::system::{Message as System, RealTime};
-use tutti_ump::{Address, Group, Message, Ump};
+use tutti_ump::midi1::U7;
+use tutti_ump::midi1::system::{Common, Message as System, RealTime};
+use tutti_ump::{Address, Group, Message, Ump, sysex7};
 use tutti_units::Samples;
 
 /// The frames of a block of the graph.
@@ -111,6 +112,30 @@ pub fn releases_what_it_sounds(
 /// When one of those is not so, when the node has not told its receivers to play before either
 /// removal, or when it has not one event output.
 pub fn stops_what_it_started(make: impl Fn() -> Box<dyn Node<f32>>, blocks: usize) {
+    gives_one_last_message(make, blocks, stop(), rolling);
+}
+
+/// Runs the time code node `make` builds as [`stops_what_it_started`] runs a clock. Asserts that
+/// each removal gives, after the block's own messages, one NAK to all devices on the wire that
+/// goes, `F0 7E 7F 7E 00 F7` (MIDI 1.0 Detailed Specification 4.2.1 p.36), and nothing from then
+/// on, and that the wire that is kept gets what it gets when no wire is removed.
+///
+/// # Panics
+///
+/// When one of those is not so, when no Quarter Frame has gone before either removal, or when the
+/// node has not one event output.
+pub fn naks_the_time_it_sent(make: impl Fn() -> Box<dyn Node<f32>>, blocks: usize) {
+    gives_one_last_message(make, blocks, nak(), running);
+}
+
+/// The check of [`stops_what_it_started`] and [`naks_the_time_it_sent`]: the last message of a
+/// wire that goes is `last`, and `told` says the receivers are due one.
+fn gives_one_last_message(
+    make: impl Fn() -> Box<dyn Node<f32>>,
+    blocks: usize,
+    last: Ump,
+    told: fn(&[(u64, Ump)]) -> bool,
+) {
     let mut edited = Rig::new(make(), &[]);
     let mut reference = Rig::new(make(), &[]);
     let mut heard = Vec::new();
@@ -128,25 +153,28 @@ pub fn stops_what_it_started(make: impl Fn() -> Box<dyn Node<f32>>, blocks: usiz
         "the kept wire in the block the other one was removed"
     );
     heard.extend(b);
-    assert!(rolling(&heard), "the receivers are not playing");
+    assert!(told(&heard), "the receivers were told nothing to end");
     assert!(
         a.len() == kept.len() + 1 && a[..kept.len()] == kept[..],
         "the removed wire gets the block's own messages and one more: {a:?} against {kept:?}"
     );
-    assert_eq!(a[kept.len()].1, stop(), "the last message of the wire");
+    assert_eq!(a[kept.len()].1, last, "the last message of the wire");
 
     let [a, b] = edited.render();
     let [_, kept] = reference.render();
     assert_eq!((a, &b), (Vec::new(), &kept), "a block after the wire went");
     heard.extend(b);
 
-    assert!(rolling(&heard), "the receivers are not playing at the end");
+    assert!(
+        told(&heard),
+        "the receivers were told nothing to end at the end"
+    );
     edited.remove_the_node();
     let [a, b] = edited.render();
     assert_eq!(a, Vec::new(), "the removed wire at the end");
     assert_eq!(
         b.iter().map(|&(_, packet)| packet).collect::<Vec<_>>(),
-        [stop()],
+        [last],
         "the final call"
     );
     assert_eq!(
@@ -158,6 +186,24 @@ pub fn stops_what_it_started(make: impl Fn() -> Box<dyn Node<f32>>, blocks: usiz
 
 fn stop() -> Ump {
     Message::System(Group::MIN, System::RealTime(RealTime::Stop)).into()
+}
+
+/// The NAK to all devices with packet number 0.
+fn nak() -> Ump {
+    let bytes = [0x7E, 0x7F, 0x7E, 0x00].map(U7::masked);
+    let payload = sysex7::Payload::from(bytes.as_slice());
+    let mut packets = sysex7::Packets::from_payload(Group::MIN, payload);
+    packets.next().expect("four bytes are one packet")
+}
+
+/// Whether a Quarter Frame is among `events`.
+fn running(events: &[(u64, Ump)]) -> bool {
+    events.iter().any(|(_, packet)| {
+        matches!(
+            packet.decode(),
+            Ok(Message::System(_, System::Common(Common::QuarterFrame(_))))
+        )
+    })
 }
 
 /// Whether the last of the Start, Continue and Stop messages of `events` started the receiver.

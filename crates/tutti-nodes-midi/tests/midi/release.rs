@@ -4,14 +4,16 @@ use tutti_buffers::MaxBlock;
 use tutti_graph::{Graph, NodeKey, Port, Wire};
 use tutti_graph_node::Node;
 use tutti_nodes_contract::{
-    RELEASE_BLOCK, Released, releases_what_it_sounds, stops_what_it_started,
+    RELEASE_BLOCK, Released, naks_the_time_it_sent, releases_what_it_sounds, stops_what_it_started,
 };
 use tutti_nodes_inlet::EventInlet;
 use tutti_nodes_midi::tutti_midi_file::clip::Timeline;
 use tutti_nodes_midi::tutti_timeline::{Playback, Transport};
+use tutti_nodes_midi::tutti_universal_sysex::mtc::{Rate, TimeCode};
 use tutti_nodes_midi::{
-    Arpeggiator, ChannelMap, ClipPlayer, ClipTimeline, ClockOut, MidiDelay, MidiFilter, NoteRepeat,
-    Pass, Publisher, Routes, ToMidi1, ToMidi2, Translation, Transpose, VelocityCurve, VelocityLaw,
+    Arpeggiator, ChannelMap, ClipPlayer, ClipTimeline, ClockOut, MidiDelay, MidiFilter, MtcOut,
+    NoteRepeat, Pass, Publisher, Routes, ToMidi1, ToMidi2, Translation, Transpose, VelocityCurve,
+    VelocityLaw,
 };
 use tutti_nodes_tap::{EventTap, Pull};
 use tutti_tempo::TempoMap;
@@ -204,6 +206,15 @@ fn a_note_past_the_capacity_of_a_velocity_curve_is_not_sent_and_is_counted() {
     chain.send(20, on(64, 100));
     assert_eq!(chain.render(1), [(10, on(60, 100))]);
     assert_eq!(controls.losses.get().refused, 1);
+}
+
+#[test]
+fn a_removed_mtc_out_sends_its_receivers_a_nak() {
+    let make = || -> Box<dyn Node<f32>> {
+        let origin = TimeCode::from_frame_count(0, Rate::Fps25);
+        Box::new(MtcOut::new(&playing(), origin).0)
+    };
+    naks_the_time_it_sent(make, 2);
 }
 
 #[test]

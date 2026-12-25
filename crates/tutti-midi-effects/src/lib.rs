@@ -18,6 +18,7 @@
 //!   steps of a [`StepClock`], free or on the grid of a [`Transport`](tutti_timeline::Transport).
 //! - [`MidiDelay`]: each note again at an interval, weaker each time.
 //! - [`ClockOut`]: MIDI Beat Clock, Start, Stop, Continue and Song Position Pointer of a transport.
+//! - [`MtcOut`]: MIDI Time Code of a transport.
 //! - [`ClipPlayer`]: the events of a [`ClipTimeline`], placed in beats, played under a transport.
 
 #![cfg_attr(not(test), no_std)]
@@ -38,6 +39,7 @@ mod filter;
 mod index;
 mod keys;
 mod ledger;
+mod mtc_out;
 mod pedals;
 mod reading;
 mod repeat;
@@ -57,6 +59,7 @@ pub use delay::{DelaySettings, DelayTiming, MAX_REPEATS, MidiDelay};
 pub use effect::NoteEffect;
 pub use filter::{Kind, MidiFilter, Pass};
 pub use ledger::{Counts, NoteLedger, NoteMap};
+pub use mtc_out::{MtcCounts, MtcOut};
 pub use repeat::{NoteRepeat, RepeatSettings};
 pub use schedule::{Scheduler, SchedulerFull};
 pub use sent::SentNotes;
@@ -67,6 +70,9 @@ pub use tutti_midi_file;
 pub use tutti_midi_set::Set;
 /// The playback state a synced effect reads.
 pub use tutti_timeline;
+/// The Universal messages an effect reads and sends, a time code among them
+/// ([`mtc::TimeCode`](tutti_universal_sysex::mtc::TimeCode)).
+pub use tutti_universal_sysex;
 /// The room for tuning programs of the receiver a [`ClipPlayer`] reads its clip with.
 pub use tutti_universal_sysex::tuning::{Capacity, Count};
 pub use velocity::{Exponent, VelocityLaw};
@@ -82,6 +88,7 @@ const _: () = {
     shared_between_threads::<NoteRepeat>();
     shared_between_threads::<MidiDelay>();
     shared_between_threads::<ClockOut>();
+    shared_between_threads::<MtcOut>();
     shared_between_threads::<ClipTimeline>();
     shared_between_threads::<ClipPlayer>();
 };
