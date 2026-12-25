@@ -69,14 +69,14 @@ impl FollowReadings {
         self.losses.get()
     }
 
-    /// The frames between the producer's newest frame and the one at the output: the target
-    /// fill and the resampler's [`OUTPUT_DELAY`].
+    /// The frames between the producer's newest frame and the one at the output: the fill the loop
+    /// keeps and the resampler's [`OUTPUT_DELAY`].
     ///
-    /// From the first block that plays, the distance at the start of a block is within the
-    /// producer's largest push of it: the ring is read at the start of a block, and between two
-    /// pushes it falls, a sawtooth whose top the node starts at and whose mean the loop then brings
-    /// to the target. A target under what a
-    /// block reads is raised to that when the node is prepared, and this states the raised one.
+    /// The fill the loop keeps is the target for the first second a start plays, and from then the
+    /// mean fill of that second. The distance at the start of a block is within a push and an
+    /// output callback of this, the depth of the ring's sawtooth: the ring is read at the start of
+    /// a block, it rises by a push and falls by the blocks of a callback. A target under what a
+    /// block reads is raised to that when the node is prepared.
     ///
     /// It is a reading, not latency the graph compensates: the node declares none.
     #[must_use]
@@ -101,7 +101,8 @@ impl FollowReadings {
 ///
 /// # The loop
 ///
-/// The loop is a [`FillController`] at the graph's rate: a low-pass on the fill's error and a
+/// The loop is a [`FillController`] at the graph's rate, which keeps the mean fill of a start's
+/// first second (see "Starting"): a low-pass on the fill's error and a
 /// critically damped PI loop, its natural frequency the
 /// [`with_bandwidth`](Self::with_bandwidth) (0.05 Hz by default), so a producer `d` fast moves the
 /// fill at most `0.452 d / w` frames off the target and the fill is within 1% of that peak after
@@ -128,11 +129,20 @@ impl FollowReadings {
 ///
 /// The node plays silence until the ring has the target fill, and the one frame more that the
 /// resampler's window takes ahead. In the block that finds them there, the node drops the frames
-/// older than those and plays: the output is the target's distance behind
-/// the newest frame from its first frame on, without waiting for the loop to move the fill at its
-/// 1000 ppm. A producer that never brings the target is never played, and nothing is counted: no
-/// frame was missing from a stream that did not start. A ring with no room for the target and one
-/// of the producer's pushes may never have the target.
+/// older than those and plays: the output is the target's distance behind the newest frame from
+/// its first frame on. A producer that never brings the target is never played, and nothing is
+/// counted: no frame was missing from a stream that did not start. A ring with no room for the
+/// target and one of the producer's pushes may never have the target.
+///
+/// For the first second that plays, the ratio is not steered: 1 at the first start, and after a
+/// gap what the loop had learned. The mean fill of that second is what the loop keeps from then
+/// ([`FillController`], "The set point"), so the delay stays where the start put it. The fill at
+/// a start is at the top of its sawtooth, and the mean is under the target by about half a push
+/// and half an output callback: the ring then falls a push and a callback under the target, and
+/// at times a little more where their lengths share no large divisor. So `target` covers the
+/// producer's push, the whole output callback of the graph (every block it renders before the
+/// producer can push again, not one block), and the frames a drift moves in a second (48 at
+/// 1000 ppm and 48 kHz).
 ///
 /// A block that finds fewer frames than it reads plays them, then silence, and the node waits for
 /// the target again as at its start, so a producer that stalls is heard as one gap and not as a
@@ -144,20 +154,22 @@ impl FollowReadings {
 /// `100 (w T)^4 / 24` for a target `T` and a natural frequency `w` in radians per frame where that
 /// is small, under 1 ppm at 2048 frames and the default bandwidth.
 ///
+/// A ring that runs dry twice in a row within that first second has a target too small for its
+/// pushes, or a producer past the band, and a loop that only ever averaged would not learn
+/// either: the next start keeps the target itself, closing the loop at once, which raises the
+/// mean fill and learns the drift.
+///
 /// # Latency and the lead
 ///
 /// The node declares no latency. The resampler delays its input by [`OUTPUT_DELAY`] frames and the
-/// ring is kept `target` frames ahead of the output so that jitter in the producer's pushes does not
+/// ring is kept ahead of the output, at the fill the loop keeps, so that a producer's pushes do not
 /// run it dry; the two make [`FollowReadings::lead`], a reading of how far behind its producer the
 /// output plays. The ring is read a block at a time, so it cannot be kept under what a block
 /// reads: a `target` below the largest block at the top of the band, and two frames, is raised to
-/// that. A target under the producer's push and a block runs dry between pushes.
+/// that.
 ///
-/// A start is at the top of the sawtooth of pushes, so the mean fill is half a push under the
-/// target, and the loop raises it over the next seconds: the lead grows by up to half a push `P`,
-/// with the ratio at the slow end of the band while the difference is large (1000 ppm, for
-/// `500 P` frames: 11 seconds for pushes of 1024 at 48 kHz). A source with no input has nothing to align a latency to, and a declared one
-/// would delay every parallel path of the mix for a live input.
+/// It is not declared as latency: a source with no input has nothing to align one to, and a
+/// declared latency would delay every parallel path of the mix for a live input.
 ///
 /// # Positions
 ///
@@ -340,7 +352,10 @@ impl<F: Float + rubato::Sample> Node<F> for FollowingInlet<F> {
         let processor = FollowProcessor {
             ring: consumer,
             resampler,
-            controller: FillController::new(target, self.rate).with_bandwidth(self.bandwidth),
+            controller: FillController::new(self.rate).with_bandwidth(self.bandwidth),
+            target,
+            cut_short: 0,
+            lead,
             state: State::Filling { lost: false },
             // Set by the start that comes before the first read.
             cursor: Cursor::new(0),
@@ -412,6 +427,11 @@ struct FollowProcessor<F: Float + rubato::Sample> {
     ring: Loan<RingEnd<F>>,
     resampler: Async<F>,
     controller: FillController,
+    /// The fill a start waits for.
+    target: Samples,
+    /// The starts in a row whose ring ran dry before the controller had a set point.
+    cut_short: u8,
+    lead: GaugeWriter<u64>,
     /// The input a block reads: what the ring gave, then silence for what it lacked.
     scratch: PlanesBuf<F>,
     width: usize,
@@ -433,14 +453,19 @@ impl<F: Float + rubato::Sample> FollowProcessor<F> {
     /// resampler's window takes ahead on its first read: drops the older frames and gives the
     /// fill the loop reads, the target. `None` while the ring has less.
     fn start(&mut self, in_ring: usize) -> Option<usize> {
-        let target = self.controller.target().get();
+        let target = self.target.get();
         let older = in_ring.checked_sub(target + 1)?;
         if let Ok(chunk) = self.ring.consumer.read_chunk(older * self.width) {
             chunk.commit_all();
             self.ring.taken += older as u64;
         }
         self.cursor = Cursor::new(self.ring.taken);
-        self.controller.resume();
+        if self.cut_short >= 2 {
+            self.controller.hold(self.target);
+        } else {
+            self.controller.restart();
+        }
+        self.lead.set((self.target + OUTPUT_DELAY).get() as u64);
         self.state = State::Playing;
         Some(target)
     }
@@ -465,8 +490,13 @@ impl<F: Float + rubato::Sample> Processor<F> for FollowProcessor<F> {
             in_ring = self.ring.consumer.slots() / self.width.max(1);
         }
         self.fill.set(fill as u64);
+        let averaging = self.controller.set_point().is_none();
         let ratio = self.controller.observe(Samples::new(fill), frames);
         self.ratio.set(ratio);
+        if averaging && let Some(set_point) = self.controller.set_point() {
+            self.cut_short = 0;
+            self.lead.set((set_point + OUTPUT_DELAY).get() as u64);
+        }
         // The resampler's ratio is output frames per input frame; a ratio in the band is in its
         // own, so the three calls below cannot refuse, and a refusal plays silence.
         let steered = self.resampler.set_chunk_size(frames.get()).is_ok()
@@ -506,6 +536,9 @@ impl<F: Float + rubato::Sample> Processor<F> for FollowProcessor<F> {
         if ready < need {
             // The ring is dry: the next start is from an empty window.
             self.resampler.reset();
+            if self.controller.set_point().is_none() {
+                self.cut_short = self.cut_short.saturating_add(1);
+            }
             self.state = State::Filling { lost: true };
         }
     }

@@ -86,25 +86,35 @@ fn silence(_: usize) -> f64 {
     0.0
 }
 
-/// The loop's response, in frames and in ratio, against the model of `FillController`: a producer
-/// `d` fast moves the fill off the target as [`response`] says, peak `0.452 d / w` at `t = 0.82 / w`,
-/// and the ratio approaches `1 + d`. At 1 Hz (`w = 2 pi / 48000`) the loop converges within `8 / w`,
-/// 61 000 frames, a thousand blocks of 64; the window is the thousand after 1500.
+/// The loop's response, in frames and in ratio, against the model of `FillController`. The first
+/// second, 750 blocks of 64, is read at unity and gives the set point, the mean fill of it, by
+/// when a producer `d` fast has moved the fill on by `d 375.5 64` frames past it (19 at 800 ppm):
+/// `e0`. From there the fill is off the set point by `d / w` times [`response`], a peak of
+/// `0.452 d / w` at `t = 0.82 / w`, and `e0` times its derivative, and the ratio approaches
+/// `1 + d`. At the default 0.05 Hz (`w = 2 pi 0.05 / 48000`), where `e0` asks the ratio for no more
+/// than `2 w e0`, 250 ppm, inside the band, the loop converges within `8 / w`, 1.2 million frames,
+/// 19 100 blocks of 64; the window is the thousand from 20 000 blocks after the loop closes.
 ///
 /// The fill is read in whole frames at the start of a block, after the producer's push of up to
 /// `BLOCK` frames and before the resampler's read of `chunk * ratio` plus a whole frame, so it lies
-/// within 4 frames of the model: a frame for the whole-frame fill, a frame each for the push and the
-/// read, and one for the rounding of the ratio's dither. The mean ratio over the window is within
-/// 6 ppm of `1 + d`: the dither of `2 w` (262 ppm at this bandwidth) averages out over a thousand
+/// within 5 frames of the model: a frame for the whole-frame fill, a frame each for the push and the
+/// read, one for the rounding of the ratio's dither and one for the set point's to a
+/// frame. The mean ratio over the window is within
+/// 6 ppm of `1 + d`: the dither of `2 w` (13 ppm at this bandwidth) averages out over a thousand
 /// blocks to the rest.
 fn follows(drift_ppm: f64) {
     let d = drift_ppm * 1e-6;
-    let w = TAU / RATE.get();
-    let mut bench = Bench::new(drift_ppm, LoopBandwidth::MAX, &silence);
+    let w = TAU * 0.05 / RATE.get();
+    let mut bench = Bench::new(drift_ppm, LoopBandwidth::DEFAULT, &silence);
     let peak = d.abs() * PEAK.0 / w;
-    let (converge, window) = (1500, 1000);
+    // The block after the first second, and how far the fill then is past the set point. A slow
+    // producer's first block is a frame short of the start, which comes a block later.
+    let closes = 750 + usize::from(drift_ppm < 0.0);
+    let e0 = d * (closes as f64 - 374.5) * BLOCK as f64;
+    let (converge, window) = (closes + 20_000, 1000);
     let (mut widest, mut ratio_sum, mut fill_sum) = (0.0f64, 0.0, 0.0);
     let mut losses_after_converging = Losses::ZERO;
+    let mut set_point = TARGET as f64;
     for k in 0..converge + window {
         let (_, pushed) = bench.step(&silence);
         assert!(
@@ -115,12 +125,20 @@ fn follows(drift_ppm: f64) {
             bench.readings.fill().get() as f64,
             bench.readings.ratio().get(),
         );
-        let error = fill - TARGET as f64;
-        // The model's error at the block, with the quantisation allowance.
-        let t = (k * BLOCK) as f64;
-        let model = response(w * t).0 * d / w;
+        // The first second is read at unity; its end states the set point in the lead.
+        if k < closes {
+            assert_eq!(ratio, 1.0, "block {k}");
+            set_point = (bench.readings.lead().get() - OUTPUT_DELAY.get()) as f64;
+            continue;
+        }
+        let error = fill - set_point;
+        // The model's error at the block, with the quantisation allowance and a frame for the set
+        // point's rounding.
+        let t = ((k - closes) * BLOCK) as f64;
+        let (ramp, slope) = response(w * t);
+        let model = ramp * d / w + e0 * (1.0 - slope);
         assert!(
-            (error - model).abs() <= 4.0,
+            (error - model).abs() <= 5.0,
             "{drift_ppm} ppm, block {k}: the fill is {error} frames off the target, the model {model}"
         );
         widest = widest.max(error.abs());
@@ -133,7 +151,7 @@ fn follows(drift_ppm: f64) {
         }
     }
     assert!(
-        widest <= peak + 4.0,
+        widest <= peak + e0.abs() + 4.0,
         "{drift_ppm} ppm: the fill strays {widest} frames, the peak is {peak}"
     );
     let mean = ratio_sum / window as f64;
@@ -141,10 +159,11 @@ fn follows(drift_ppm: f64) {
         (mean - (1.0 + d)).abs() < 6e-6,
         "{drift_ppm} ppm: the mean ratio is {mean}"
     );
-    // Under 1% of the peak after 8 / w, within the frame the fill is read to.
+    // Under 1% of the peak after 8 / w, within the frame the fill is read to and the frame the
+    // set point is stated to.
     let mean_error = fill_sum / window as f64;
     assert!(
-        mean_error.abs() <= 0.01 * peak + 0.5,
+        mean_error.abs() <= 0.01 * peak + 1.0,
         "{drift_ppm} ppm: the mean fill is {mean_error} frames off the target"
     );
     assert_eq!(
@@ -423,16 +442,17 @@ fn a_target_under_a_block_is_raised_to_it() {
 
 /// A producer of 1024 frames a push against blocks of 64, fast, level and slow by 800 ppm: from
 /// the first block that plays, the distance from the newest frame to the output at the start of a
-/// block (the fill and the delay) is within one push of the lead.
+/// block (the fill and the delay) is within a push and a block of the lead, which is the target's
+/// for the first second and the mean's from then.
 #[test]
-fn the_lead_holds_from_the_first_block_within_a_push() {
+fn the_lead_holds_from_the_first_block_within_a_push_and_a_block() {
     const PUSH: usize = 1024;
     const GOAL: usize = 2048;
     for drift_ppm in [-800.0, 0.0, 800.0] {
         let mut inlet = Following::new(GOAL, BLOCK);
         let drift = drift_ppm * 1e-6;
         let (mut written, mut first, mut widest) = (0, None, 0);
-        // 100 s, past where the loop has brought the mean of the sawtooth to the target.
+        // 100 s, past where the loop has learned the drift.
         for k in 0..75_000 {
             let due = (k as f64 * BLOCK as f64 * (1.0 + drift)) as usize;
             while written < due + PUSH {
@@ -450,7 +470,7 @@ fn the_lead_holds_from_the_first_block_within_a_push() {
         }
         assert!(first.is_some_and(|k| k < 40), "{drift_ppm} ppm: {first:?}");
         assert!(
-            widest <= PUSH,
+            widest <= PUSH + BLOCK,
             "{drift_ppm} ppm: the lead was {widest} frames off"
         );
         assert_eq!(inlet.readings.losses(), Losses::ZERO, "{drift_ppm} ppm");
@@ -471,7 +491,7 @@ fn a_sine_pushed_in_blocks_of_1024_has_no_sidebands_of_the_pushes() {
     let window = 48 * PUSH;
     let mut inlet = Following::new(4096, BLOCK);
     let (mut written, mut out) = (0, Vec::with_capacity(window));
-    // 100 s, past where the loop has taken the mean of the sawtooth to the target.
+    // 100 s, long after the loop has closed.
     let blocks = 75_000;
     for k in 0..blocks {
         while written < 4096 + k * BLOCK + 1 {
@@ -525,6 +545,99 @@ fn a_gap_hardly_moves_what_the_loop_learned() {
         (after - before).abs() < 1.0,
         "the ratio was {before} ppm and is {after}"
     );
+}
+
+/// How far the delay of a producer level with the graph moves from what it is when the inlet
+/// starts, at worst within 15 seconds: the producer has `push` frames every `push` frames of
+/// time, and the graph renders `callback` frames at once, in blocks of `block`, when every push
+/// finished by then is in. The delay is the output frame less the input frame of the inlet's
+/// position. With `gap`, the producer first runs for 5 seconds, then stops until the ring is dry,
+/// and the delay is of the start that follows.
+fn delay_moves(push: usize, callback: usize, block: usize, gap: bool) -> f64 {
+    const GOAL: usize = 2048;
+    let mut inlet = Following::new(GOAL, block);
+    let positions = inlet.readings.positions();
+    // The graph's frame, the frames the producer has finished and the ones it dropped to stop.
+    let (mut now, mut written, mut stopped) = (0, 0, 0);
+    let mut run =
+        |inlet: &mut Following, seconds: usize, producing: bool, first: &mut Option<f64>| {
+            let mut widest = 0.0f64;
+            let until = now + seconds * 48_000;
+            while now < until {
+                while written + stopped + push <= now {
+                    if producing {
+                        inlet.push(push, 0.0);
+                        written += push;
+                    } else {
+                        stopped += push;
+                    }
+                }
+                for _ in 0..callback / block {
+                    let before = positions.latest();
+                    inlet.rig.block(block);
+                    now += block;
+                    let Some(position) = positions.latest().filter(|&p| Some(p) != before) else {
+                        continue;
+                    };
+                    let delay = position.output.get() as f64 - position.input.get();
+                    widest = widest.max((delay - *first.get_or_insert(delay)).abs());
+                }
+            }
+            widest
+        };
+    if gap {
+        run(&mut inlet, 5, true, &mut None);
+        run(&mut inlet, 1, false, &mut None);
+        assert!(inlet.readings.losses().lost > 0, "the ring did not run dry");
+    }
+    let before = inlet.readings.losses();
+    let widest = run(&mut inlet, 15, true, &mut None);
+    if !gap {
+        assert_eq!(inlet.readings.losses(), before);
+    }
+    let lead = inlet.readings.lead().get();
+    assert!(
+        lead < GOAL + OUTPUT_DELAY.get(),
+        "the set point is not the mean: the lead is {lead}"
+    );
+    widest
+}
+
+/// The cadences of the delay tests: the producer's push, the graph's callback and its block.
+const CADENCES: [(usize, usize, usize); 6] = [
+    (256, 1024, 512),
+    (1024, 256, 256),
+    (480, 1024, 512),
+    (480, 1024, 128),
+    (1024, 1024, 256),
+    (256, 256, 64),
+];
+
+/// A start keeps the delay it gives: with no drift it moves by at most 11 frames in 15 seconds,
+/// the mean of a sawtooth of up to 2048 frames over a second (`D T / (8 W)`), for pushes shorter,
+/// longer and unlike the callbacks, and callbacks of several blocks. A loop that kept the target,
+/// the top of the sawtooth, moves it by up to half a push.
+#[test]
+fn a_start_keeps_its_delay_whatever_the_pushes_and_callbacks() {
+    for (push, callback, block) in CADENCES {
+        let moved = delay_moves(push, callback, block, false);
+        assert!(
+            moved <= 11.0,
+            "pushes of {push}, callbacks of {callback} in {block}: {moved} frames"
+        );
+    }
+}
+
+/// As a first start, the start after a gap.
+#[test]
+fn a_start_after_a_gap_keeps_its_delay() {
+    for (push, callback, block) in CADENCES {
+        let moved = delay_moves(push, callback, block, true);
+        assert!(
+            moved <= 11.0,
+            "pushes of {push}, callbacks of {callback} in {block}: {moved} frames"
+        );
+    }
 }
 
 /// A following inlet of a mono ring of 16 384 frames, prepared for blocks of `block`.
@@ -604,11 +717,27 @@ fn a_block_allocates_nothing_while_the_ratio_moves_and_the_ring_runs_dry() {
     writer
         .push(tutti_buffers::Interleaved::new(&frames, ChannelMap::STEREO.channels()).unwrap())
         .unwrap();
+    // A producer a frame a block fast for some seconds, past the first second, then none.
+    let mut moved = false;
+    for k in 0..2000 {
+        let block = [1, 17, 64, 512, 3, 256][k % 6];
+        writer
+            .push(
+                tutti_buffers::Interleaved::new(
+                    &frames[..2 * (block + 1)],
+                    ChannelMap::STEREO.channels(),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        rig.run(block);
+        moved |= readings.ratio() != ClockRatio::UNITY;
+    }
+    assert!(moved, "the ratio never moved");
     for k in 0..300 {
         rig.run([1, 17, 64, 512, 3, 256][k % 6]);
     }
     assert!(readings.losses().lost > 0, "the ring never ran dry");
-    assert!(readings.ratio() != ClockRatio::UNITY);
 }
 
 /// The longest block the cuts of [`cut`] are made of.

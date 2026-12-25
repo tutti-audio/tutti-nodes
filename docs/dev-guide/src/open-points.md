@@ -130,12 +130,9 @@ a node; each is a change to the crate named.
   the start of a block, so a producer's push is seen at the next block start. Where the producer's clock drifts, or the
   lengths are near a whole ratio, the block that sees each push moves slowly through the pattern, and the fill carries a
   sawtooth at the drift's rate, as deep as a block or a push, which the low-pass on the fill passes: about 450 ppm peak to
-  peak at 500 ppm of drift in blocks of 64 frames, about 1100 ppm where pushes and blocks are of one length. The cure is
-  to time both sides finer than a block, as Adriaensen does ("Controlling adaptive resampling", 2012, section 3.1): the
-  writer would take each push's capture time, the node would need the time of its block in the same clock (the driver's
-  callback time, which `tutti-graph` does not pass to a node, or a clock read on the audio thread), a delay-locked loop
-  ("Using a DLL to filter time", 2005) would smooth each side's times into a count of frames at any instant, and the error
-  would be the difference of the two counts. That is a change of the writer's push and of what a node is told.
+  peak at 500 ppm of drift in blocks of 64 frames, about 1100 ppm where pushes and blocks are of one length. That is 2
+  cents at most. A push stamped with the graph's output frame by whoever owns both clocks, with no clock in the graph or
+  the nodes, would take it out; it is a change of the writer's push.
 - **The wavetable's step is made for every frame a control input moves.** `WavetableStep::new` takes a frequency and a position
   and chooses the levels and the waveforms with a `log2`, and the oscillator takes one step a sample, so a frequency or a
   position control input at audio rate costs a `log2` a frame; the dsp offers no cheaper update of a step for a new frequency

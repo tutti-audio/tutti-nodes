@@ -10,6 +10,13 @@ use tutti_units::{Hz, Samples};
 const BLOCK: usize = 512;
 const TARGET: usize = 512;
 
+/// A controller that keeps `target` frames from its first block.
+fn holding(target: usize) -> FillController {
+    let mut controller = FillController::new(RATE);
+    controller.hold(Samples::new(target));
+    controller
+}
+
 /// `w` for a bandwidth at 48 kHz, radians per frame.
 fn natural_frequency(bandwidth: Hz) -> f64 {
     std::f64::consts::TAU * bandwidth.get() / RATE.get()
@@ -52,7 +59,7 @@ fn simulate(
 fn the_fill_and_the_ratio_follow_the_models_response() {
     let w = natural_frequency(LoopBandwidth::DEFAULT.get());
     for drift in [50e-6, -50e-6, 800e-6, -800e-6] {
-        let mut c = FillController::new(Samples::new(TARGET), RATE);
+        let mut c = holding(TARGET);
         let trace = simulate(&mut c, drift, 8000, BLOCK);
         let peak = drift.abs() * PEAK.0 / w;
         let converged = (8.0 / w / BLOCK as f64).ceil() as usize;
@@ -88,7 +95,7 @@ fn the_peak_error_is_the_drift_over_the_bandwidth_times_the_models_figure() {
     let drift = 50e-6;
     for bandwidth in [0.005, 0.05, 0.5] {
         let bandwidth = LoopBandwidth::new(Hz::new(bandwidth)).unwrap();
-        let mut c = FillController::new(Samples::new(TARGET), RATE).with_bandwidth(bandwidth);
+        let mut c = holding(TARGET).with_bandwidth(bandwidth);
         let w = natural_frequency(bandwidth.get());
         let trace = simulate(&mut c, drift, (6.0 / w / BLOCK as f64) as usize, BLOCK);
         let (at, top) = trace
@@ -133,7 +140,7 @@ fn the_ratio_stays_inside_the_band_and_does_not_wind_up() {
         (2 * target, ClockRatio::MAX, -1.0),
         (0, ClockRatio::MIN, 1.0),
     ] {
-        let mut c = FillController::new(Samples::new(target), RATE);
+        let mut c = holding(target);
         assert_eq!(run(&mut c, target, 1), ClockRatio::UNITY);
         assert_eq!(run(&mut c, far, 2000), band);
         let kept = run(&mut c, target, 2000).get();
@@ -144,7 +151,54 @@ fn the_ratio_stays_inside_the_band_and_does_not_wind_up() {
         assert!((back - want).abs() < 1e-9, "{back} vs {want}");
         c.reset();
         assert_eq!(run(&mut c, target, 1), ClockRatio::UNITY);
+        assert_eq!(c.set_point(), None);
     }
+}
+
+/// A new controller takes its set point from the first second it observes: the mean fill, each
+/// fill weighted by its block, so a fill of 1000 frames for blocks of 256 and of 2000 for blocks
+/// of 768 give 1750. The ratio is unity until then and does not jump when the loop closes, on an
+/// error of nothing.
+#[test]
+fn the_set_point_is_the_mean_fill_of_the_first_second() {
+    let mut c = FillController::new(RATE);
+    let mut frames = 0;
+    while c.set_point().is_none() {
+        for (fill, block) in [(1000, 256), (2000, 768)] {
+            let ratio = c.observe(Samples::new(fill), Samples::new(block));
+            assert_eq!(ratio, ClockRatio::UNITY);
+            frames += block;
+        }
+    }
+    // 47 pairs are the first whole count of them over 48 000 frames.
+    assert_eq!(frames, 47 * 1024);
+    assert_eq!(c.set_point(), Some(Samples::new(1750)));
+    let at = |c: &mut FillController, fill| c.observe(Samples::new(fill), Samples::new(256));
+    assert_eq!(at(&mut c, 1750), ClockRatio::UNITY);
+    assert!(at(&mut c, 1800) > ClockRatio::UNITY);
+}
+
+/// A restart reads the next second at the ratio the loop learned and takes a new set point from
+/// it, and `hold` gives one at once.
+#[test]
+fn a_restart_keeps_what_was_learned_and_takes_a_new_set_point() {
+    let mut c = holding(TARGET);
+    let block = Samples::new(BLOCK);
+    // A fill 100 over the set point for a second teaches the loop a faster producer.
+    for _ in 0..100 {
+        let _ = c.observe(Samples::new(TARGET + 100), block);
+    }
+    c.restart();
+    assert_eq!(c.set_point(), None);
+    let learned = c.observe(Samples::new(3000), block);
+    assert!(learned.to_ppm() > 1.0, "{learned:?}");
+    while c.set_point().is_none() {
+        assert_eq!(c.observe(Samples::new(3000), block), learned);
+    }
+    assert_eq!(c.set_point(), Some(Samples::new(3000)));
+    assert_eq!(c.observe(Samples::new(3000), block), learned);
+    c.hold(Samples::new(TARGET));
+    assert_eq!(c.set_point(), Some(Samples::new(TARGET)));
 }
 
 /// A bandwidth is `0.001..=1` Hz, refusing NaN and everything outside it.
@@ -182,7 +236,7 @@ fn the_ratio_is_range_checked_to_1000_ppm() {
 /// to within a frame of the target (200 blocks, the loop at `w = 0.25 / B`).
 #[test]
 fn a_long_block_does_not_destabilise_the_loop() {
-    let mut c = FillController::new(Samples::new(TARGET), RATE).with_bandwidth(LoopBandwidth::MAX);
+    let mut c = holding(TARGET).with_bandwidth(LoopBandwidth::MAX);
     let trace = simulate(&mut c, 50e-6, 400, 48_000);
     for &(fill, ratio) in &trace[300..] {
         assert!((fill as f64 - TARGET as f64).abs() <= 1.0, "{fill}");
@@ -199,7 +253,7 @@ fn a_long_block_does_not_destabilise_the_loop() {
 fn swing(push: usize, drift: f64) -> f64 {
     const READ: usize = 64;
     const GOAL: usize = 4096;
-    let mut c = FillController::new(Samples::new(GOAL), RATE);
+    let mut c = holding(GOAL);
     let (mut read, mut low, mut high) = (0.0f64, f64::MAX, f64::MIN);
     let blocks = 150 * 48_000 / READ;
     for k in 0..blocks {

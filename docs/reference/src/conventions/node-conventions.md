@@ -1596,9 +1596,12 @@ carries the frames needed and the frames it has.
 `a_ring_too_small_for_the_target_the_delay_and_a_block_is_refused_with_need_and_have`; `the_error_text_names_need_and_have`.
 
 <a id="n72"></a>**N72.** The following inlet shall correct clock drift only, at the graph's own nominal rate: a PI loop on the
-ring's fill (`FillController`: the error through two one-pole low-passes with their corner at `10 w`, then a critically damped
+ring's fill (`FillController`: the error against the set point through two one-pole low-passes with their corner at `10 w`, then a critically damped
 PI loop; natural frequency `w = 2 pi bandwidth / rate`, bandwidth 0.05 Hz by default)
-shall steer the ratio of a sinc resampler within a `ClockRatio` of 0.999 to 1.001 (1000 ppm either way). For a producer `d` fast
+shall steer the ratio of a sinc resampler within a `ClockRatio` of 0.999 to 1.001 (1000 ppm either way). The controller's set
+point shall be the mean of the fills of the first second it observes, each weighted by its block, to the nearest frame, or the
+fill it is given to hold; during that second the ratio shall be 1 plus what the loop has learned, and it shall not jump when
+the loop closes. For a producer `d` fast
 the fill and the ratio shall follow the model of `FillController`'s documentation, with a peak error of `0.452 d / w` frames at
 `t = 0.82 / w`, within 1% of that peak after `8 / w`; the ratio shall approach `1 + d`, overshooting it by up to 22% of `d`, so
 the drift it follows as modelled is up to about 810 ppm, a drift past that leaves the model of the loop and one past 1000 ppm
@@ -1609,6 +1612,7 @@ resampler's own ratio is its inverse.
 
 *Test* (`tutti-nodes-inlet`): `the_fill_and_the_ratio_follow_the_models_response`;
 `the_peak_error_is_the_drift_over_the_bandwidth_times_the_models_figure`;
+`the_set_point_is_the_mean_fill_of_the_first_second`; `a_restart_keeps_what_was_learned_and_takes_a_new_set_point`;
 `the_ratio_hardly_moves_with_the_producers_pushes`; `a_sine_pushed_in_blocks_of_1024_has_no_sidebands_of_the_pushes`;
 `a_drifting_producer_leaves_only_the_beat_of_pushes_and_blocks`; `the_ratio_stays_inside_the_band_and_does_not_wind_up`;
 `a_long_block_does_not_destabilise_the_loop`; `the_bandwidth_is_range_checked`; `the_ratio_is_range_checked_to_1000_ppm`;
@@ -1616,7 +1620,8 @@ resampler's own ratio is its inverse.
 `a_producer_800_ppm_fast_is_followed_and_nothing_is_lost`; `a_producer_800_ppm_slow_is_followed_and_nothing_is_lost`;
 `a_producer_past_the_band_pins_the_ratio_and_fills_the_ring`; `a_producer_below_the_band_pins_the_ratio_and_runs_the_ring_dry`.
 
-<a id="n73"></a>**N73.** The following inlet shall declare no latency: a source has no input to align, and a declared latency would delay every parallel path of the mix for a live input. The resampler's delay at the nominal rate (31 frames, `OUTPUT_DELAY`) and the target fill make the lead, `target + OUTPUT_DELAY`, which is a reading. At
+<a id="n73"></a>**N73.** The following inlet shall declare no latency: a source has no input to align, and a declared latency would delay every parallel path of the mix for a live input. The resampler's delay at the nominal rate (31 frames, `OUTPUT_DELAY`) and the fill the loop keeps make the lead, which is a reading: the target until the first
+second of a start has played, the mean fill of that second from then. At
 equal rates the output shall be the input delayed by `OUTPUT_DELAY` (within 5e-3 for a signal inside the sinc's passband),
 and a sine shall come out at its own frequency whichever way the producer drifts (within 5e-8 cycles per frame at 1 kHz after
 the loop converges). A target under the largest block at the top of the band and two frames shall be raised to that. The ring
@@ -1625,9 +1630,12 @@ the top of the band, or `prepare` refuses it (N71).
 
 The inlet shall play silence, and count nothing, until the ring has the target and the frame the resampler takes ahead; it
 shall then drop the older frames, so that the output is the lead behind the newest frame from its first frame. From then the
-distance at the start of a block shall be within the producer's largest push of the lead. A block's missing input shall be
+distance at the start of a block shall be within a push and an output callback of the lead. With no drift, the delay shall
+move by at most 11 frames from the first block of a start, whatever the lengths of the pushes and the callbacks, for pushes
+of up to 2048 frames at 48 kHz. A ring that runs dry twice in a row within a start's first second shall be started on the
+target itself. A block's missing input shall be
 fed to the resampler as silence and each missing frame counted; the inlet shall then wait for the target again, count every
-frame of silence until it plays, and start with an empty resampler, an empty low-pass and the integral its loop had, which
+frame of silence until it plays, and start with an empty resampler, an empty low-pass, a new set point and the integral its loop had, which
 the frames that ran out shall have moved by under 1 ppm at a target of 2048 frames and the default bandwidth. A block shall not
 allocate, the resampler being built in `prepare`.
 
@@ -1640,7 +1648,8 @@ dropped counted.
 `a_position_is_right_again_after_running_dry`; `the_following_inlet_declares_no_latency_and_its_lead_is_the_reading`; `the_lead_is_the_target_and_the_resamplers_delay`;
 `equal_rates_give_the_input_delayed_by_the_output_delay`; `a_sine_passes_at_its_own_frequency_whichever_way_the_producer_drifts`;
 `nothing_plays_and_nothing_is_lost_until_the_ring_has_the_target`; `a_start_plays_the_targets_distance_behind_the_newest_frame`;
-`the_lead_holds_from_the_first_block_within_a_push`; `a_target_under_a_block_is_raised_to_it`;
+`the_lead_holds_from_the_first_block_within_a_push_and_a_block`;
+`a_start_keeps_its_delay_whatever_the_pushes_and_callbacks`; `a_start_after_a_gap_keeps_its_delay`; `a_target_under_a_block_is_raised_to_it`;
 `a_ring_that_ran_dry_counts_every_frame_until_it_plays_again`; `a_new_start_empties_the_resamplers_window`;
 `a_new_start_keeps_the_ratio_the_loop_learned`; `a_gap_hardly_moves_what_the_loop_learned`;
 `the_writer_of_a_following_inlet_refuses_a_push_the_ring_cannot_hold`;
