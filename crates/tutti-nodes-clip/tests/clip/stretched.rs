@@ -652,3 +652,19 @@ fn seeks_inside_a_bridge_each_start_another_from_their_own_target() {
         }
     }
 }
+
+/// A loop shorter than a bridge wraps under it without starting another: the count is of
+/// bridges, one for one seek.
+#[test]
+fn a_loop_shorter_than_a_bridge_is_one_bridge() {
+    let region = 600.0 / BEAT as f64;
+    for rate in [0.5, 1.0, 2.0, 4.0] {
+        let value = value(tone, 0.0).with_map(speed(rate));
+        let mut rig = rig(looped(playing(0, 0.0), 0.0, region), value);
+        rig.to(5_000);
+        let before = rig.handle.late_primings().lost;
+        rig.publish(looped(playing(5_000, 100.0 / BEAT as f64), 0.0, region));
+        rig.to(10_000);
+        assert_eq!(rig.handle.late_primings().lost - before, 1, "speed {rate}");
+    }
+}

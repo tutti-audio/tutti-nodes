@@ -194,7 +194,8 @@ fn a_seek_past_the_pages_is_silent_until_they_arrive() {
 }
 
 /// Pages that come only after the vocoder was to take over leave it primed for a frame further
-/// on: the source is played until then, and the two are joined there.
+/// on: the source is played until then, and the two are joined there. The frames counted as
+/// missing are those heard as silent.
 #[test]
 fn a_bridge_whose_pages_come_late_takes_over_further_on() {
     // A tone alone, whose largest step is small.
@@ -205,6 +206,7 @@ fn a_bridge_whose_pages_come_late_takes_over_further_on() {
     for late in [800, 1_500, 2_500] {
         let mut streamed = Streaming::over(tone.clone(), playing(0, 0.0), 4.0, 0.0);
         streamed.to(at);
+        let before = streamed.rig.handle.missing().lost;
         streamed.rig.publish(playing(at, 1.0));
         // The feeder does not run for longer than a bridge.
         streamed.rig.to(at + late);
@@ -215,6 +217,10 @@ fn a_bridge_whose_pages_come_late_takes_over_further_on() {
             .windows(2)
             .map(|pair| (pair[1] - pair[0]).abs())
             .fold(0.0, f64::max);
+        let silent = out[at + 64..].iter().filter(|&&x| x == 0.0).count() as u64;
+        let counted = streamed.rig.handle.missing().lost - before;
+        // The count is of what is heard: every silent frame but the one a fade starts from.
+        assert_eq!(counted, silent.saturating_sub(1), "{late}");
         // The tone's own step and a fade's.
         assert!(
             largest < 0.0295 + 0.6 / 64.0,

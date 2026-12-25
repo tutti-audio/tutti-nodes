@@ -596,6 +596,9 @@ impl<F: Float + FftFloat> Vocoded<F> {
         missing: &mut [bool],
     ) {
         let len = out.len() / self.channels.count();
+        // The flags of `missing` count nothing. A frame is counted as missing where the pages
+        // about its path are not in, and is then silent; a bridge is read within those, its
+        // frames being no further from the path than the windows of a vocoder reach.
         for (i, position) in self.bridged[..=len].iter_mut().enumerate() {
             let frame = from.1 + (index - from.0) + i as i64;
             *position = PlaybackPosition::new(i128::from(frame) << 32);

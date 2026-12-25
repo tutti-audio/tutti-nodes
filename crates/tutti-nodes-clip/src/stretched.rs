@@ -350,7 +350,10 @@ impl<F: Float> StretchedClipHandle<F> {
     }
 
     /// The [bridged starts](StretchedClip#bridged-starts): the clip had to sound where its
-    /// vocoder was not primed, and played its source at unit step until it was.
+    /// vocoder was not primed, and played its source at unit step until it was. It counts
+    /// bridges, not what an app did: a dragged playhead counts one for each seek, a change under
+    /// a bridge that moves the place it joins at counts another, and a bridge whose pages are
+    /// late, or that a loop wraps under, is still one.
     #[must_use]
     pub fn late_primings(&self) -> Losses {
         self.counts.late()
