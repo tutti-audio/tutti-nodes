@@ -153,9 +153,11 @@ impl<F: Float> Voice<F> {
                 .zip(&self.ready_states[..len])
                 .all(|(now, then)| now.sounds_as(then));
         if same {
-            // What was composed is kept, and so is what it counts as.
+            // What was composed is kept, and so is what it counts as. A frame that wants no
+            // pages now is not missing any: one composed past a queued seek, where the clip
+            // would have sounded, is silent like the frame the seek puts there.
             for (now, then) in self.states[..len].iter_mut().zip(&self.ready_states) {
-                now.missed = then.missed;
+                now.missed = then.missed && now.absent;
             }
             self.ready_states[..len].copy_from_slice(&self.states[..len]);
             self.prior = self.states[len - 1];

@@ -99,6 +99,35 @@ fn a_queued_jump_is_kept_before_it_is_near() {
     assert_eq!(streamed.feeder.targets(), [(Target::Jump, Pin::Kept)]);
 }
 
+/// A clip that would start on the frame of a queued seek is composed ahead there before the seek
+/// applies, over pages nothing reads: the seek drops those frames, and they are not missing.
+#[test]
+fn frames_composed_past_a_queued_seek_are_not_missing() {
+    let mut machine = Machine::new(playing(0, 0.0));
+    let at = Frame::new(48_000);
+    let seek = Command::Seek {
+        to: Beat::new(8.0),
+        at: At::Frame(at),
+    };
+    let queued = machine.command(seek, Frame::ZERO).unwrap().unwrap().clone();
+    let source = MemorySource::new(ramps(LONG, 1));
+    let mut streamed = streaming_with(ChannelMap::MONO, source, pinning(0.1), queued);
+    // It starts on beat 2, which is the seek's frame, and lasts a beat.
+    let value = tutti_nodes_clip::ClipValue::streamed(
+        tutti_dsp_sample::SampleLayout::new(tutti_units::Samples::new(LONG)).unwrap(),
+        Beat::new(2.0),
+    )
+    .with_length(tutti_units::BeatDuration::new(1.0));
+    streamed.handle.set(value).unwrap();
+    let mut out = Rendering::over(&mut streamed.node);
+    run(&mut out, &mut streamed, 48_000, true);
+    let applied = machine.advance(at).unwrap().clone();
+    streamed.transport.publish(applied);
+    run(&mut out, &mut streamed, 52_800, true);
+    assert!(out.out[0].iter().all(|&x| x == 0.0));
+    assert_eq!(streamed.handle.missing().lost, 0);
+}
+
 /// A target's pages go when it does, and a clip that sounds at none and is far from the playhead
 /// holds no buffers.
 #[test]
