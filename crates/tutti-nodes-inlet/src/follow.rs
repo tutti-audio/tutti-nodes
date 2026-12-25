@@ -25,14 +25,6 @@ const SINC_LEN: usize = 64;
 /// a frame more input than it gives, which `prepare` counts in the ring it needs.
 pub const OUTPUT_DELAY: Samples = Samples::new(SINC_LEN / 2 - 1);
 
-/// A sample type the following inlet resamples: `f32` and `f64`.
-///
-/// It is implemented for every [`Float`] the resampler takes, and it is no more than that bound
-/// named once.
-pub trait Resamplable: Float + rubato::Sample {}
-
-impl<F: Float + rubato::Sample> Resamplable for F {}
-
 /// The readings of a [`FollowingInlet`] once it plays. Clones share the cells.
 ///
 /// The ratio, the fill and the losses are measurements the node writes once per block, so reading
@@ -163,7 +155,7 @@ impl FollowReadings {
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
 #[derive(Debug)]
-pub struct FollowingInlet<F: Resamplable> {
+pub struct FollowingInlet<F: Float + rubato::Sample> {
     map: ChannelMap,
     rate: SampleRate,
     target: Samples,
@@ -174,7 +166,7 @@ pub struct FollowingInlet<F: Resamplable> {
     fill: Gauge<u64>,
 }
 
-impl<F: Resamplable> FollowingInlet<F> {
+impl<F: Float + rubato::Sample> FollowingInlet<F> {
     /// An inlet of `map` over a ring of `capacity` frames, for a graph at `rate`, holding `target`
     /// frames in the ring; the writer the producer holds, and the readings.
     #[must_use]
@@ -227,7 +219,7 @@ fn sinc() -> SincInterpolationParameters {
     }
 }
 
-impl<F: Resamplable> Node<F> for FollowingInlet<F> {
+impl<F: Float + rubato::Sample> Node<F> for FollowingInlet<F> {
     fn prepare(
         &mut self,
         cx: &mut PrepareContext<'_>,
@@ -287,7 +279,7 @@ impl<F: Resamplable> Node<F> for FollowingInlet<F> {
     }
 }
 
-struct FollowProcessor<F: Resamplable> {
+struct FollowProcessor<F: Float + rubato::Sample> {
     consumer: Loan<Consumer<F>>,
     resampler: Async<F>,
     controller: FillController,
@@ -300,14 +292,14 @@ struct FollowProcessor<F: Resamplable> {
     out: AudioOutput,
 }
 
-impl<F: Resamplable> FollowProcessor<F> {
+impl<F: Float + rubato::Sample> FollowProcessor<F> {
     /// Plays `frames` frames of silence: the call the resampler could not take.
     fn silence(io: &mut Io<'_, '_, F>, out: AudioOutput) {
         io.audio_output(out).silence();
     }
 }
 
-impl<F: Resamplable> Processor<F> for FollowProcessor<F> {
+impl<F: Float + rubato::Sample> Processor<F> for FollowProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let frames = io.block_frames();
         let in_ring = self.consumer.slots() / self.width.max(1);

@@ -6,7 +6,7 @@ use std::num::NonZeroUsize;
 use tutti_buffers::{
     AudioBuf, ChannelCount, ChannelMap, Float, Interleaved, InterleavedMut, SignalSpec,
 };
-use tutti_nodes_stream::{ClipSink, ClipSource, Conversion, MemorySource, Resamplable};
+use tutti_nodes_stream::{ClipSink, ClipSource, Conversion, MemorySource};
 use tutti_units::{Frame, SampleRate, Samples};
 
 pub(crate) fn rate(hz: u32) -> SampleRate {
@@ -49,7 +49,7 @@ pub(crate) fn plane<F: Float>(audio: &AudioBuf<F>, channel: usize) -> Vec<f64> {
 }
 
 /// `samples` at `from`, converted to `to` in `F`.
-pub(crate) fn convert<F: Resamplable>(samples: &[f64], from: u32, to: u32) -> Vec<f64> {
+pub(crate) fn convert<F: Float + rubato::Sample>(samples: &[f64], from: u32, to: u32) -> Vec<f64> {
     let source = MemorySource::new(mono::<F>(samples, from));
     let conversion = Conversion::<F, _, _>::new(source, empty_sink(to)).expect("a conversion");
     plane(&conversion.run().expect("the conversion runs"), 0)

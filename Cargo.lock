@@ -2411,6 +2411,7 @@ version = "0.1.0"
 dependencies = [
  "assert_no_alloc",
  "flush-denormals",
+ "rubato",
  "tutti-buffers",
  "tutti-dsp-delay-line",
  "tutti-dsp-fir",

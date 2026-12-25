@@ -14,16 +14,15 @@ use tutti_nodes_contract::{
     readings_do_not_depend_on_the_cut, releases_what_it_sounds, sound_between_silences,
     standard_script, stops_what_it_started, writes_every_output_sample,
 };
-use tutti_nodes_inlet::Resamplable;
 use tutti_ump::Ump;
 
 /// A width every node of the repository is built at.
 pub(crate) trait Width:
-    Float + AtomicSample + FftFloat + Resamplable + SamplePoint<Self>
+    Float + AtomicSample + FftFloat + rubato::Sample + SamplePoint<Self>
 {
 }
 
-impl<F: Float + AtomicSample + FftFloat + Resamplable + SamplePoint<F>> Width for F {}
+impl<F: Float + AtomicSample + FftFloat + rubato::Sample + SamplePoint<F>> Width for F {}
 
 /// How the delay of an impulse through a node is read.
 #[derive(Clone, Copy, Debug)]

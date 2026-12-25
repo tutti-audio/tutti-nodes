@@ -19,7 +19,7 @@ use tutti_buffers::{
 };
 use tutti_nodes_stream::{
     AiffSource, ClipSource, Conversion, FlacSource, MemorySource, Mp3Source, OpenError,
-    Resamplable, VorbisSource, WavSink, WavSource,
+    VorbisSource, WavSink, WavSource,
 };
 use tutti_units::{Frame, SampleRate, Samples};
 
@@ -378,7 +378,7 @@ fn a_reader_that_fails_mid_stream_keeps_the_frames_before() {
 /// converted into memory, bit for bit.
 #[test]
 fn a_converted_file_streams_back_what_was_converted() {
-    fn one<F: Float + Resamplable + tutti_nodes_stream::tutti_wav::WavSample>() {
+    fn one<F: Float + rubato::Sample + tutti_nodes_stream::tutti_wav::WavSample>() {
         let file: AudioBuf<F> = audio::<F>();
         let spec = SignalSpec::new(ChannelMap::STEREO, SampleRate::HZ_96000);
         let memory = Conversion::<F, _, _>::new(

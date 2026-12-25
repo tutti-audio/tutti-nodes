@@ -18,9 +18,11 @@ mod ring;
 pub use controller::{ClockRatio, FillController, LoopBandwidth};
 pub use error::{InletError, PushError, WidthMismatch};
 pub use events::{EventInlet, EventInletWriter};
-pub use follow::{FollowReadings, FollowingInlet, OUTPUT_DELAY, Resamplable};
+pub use follow::{FollowReadings, FollowingInlet, OUTPUT_DELAY};
 pub use inlet::Inlet;
 pub use ring::InletWriter;
+/// [`Sample`](rubato::Sample), the second bound of a [`FollowingInlet`]'s float.
+pub use rubato;
 
 // An app moves a writer to its producer thread and reads the counts from any thread.
 const _: () = {

@@ -23,11 +23,6 @@ const LONGEST_BLOCK: usize = 1 << 22;
 /// The frames read at a time where nothing is resampled.
 const COPY_BLOCK: usize = 4_096;
 
-/// A float a [`Conversion`] computes in: `f32` or `f64`.
-pub trait Resamplable: Float + rubato::Sample {}
-
-impl<F: Float + rubato::Sample> Resamplable for F {}
-
 /// One source written to one sink at the sink's sample rate: a value that does nothing until
 /// the app runs it.
 ///
@@ -67,7 +62,7 @@ impl<F: Float + rubato::Sample> Resamplable for F {}
 /// assert_eq!(converted.frames(), Samples::new(480));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-pub struct Conversion<F: Resamplable, S, K> {
+pub struct Conversion<F: Float + rubato::Sample, S, K> {
     source: S,
     sink: K,
     channels: ChannelCount,
@@ -150,7 +145,7 @@ fn blocks(up: usize, down: usize) -> Option<Blocks> {
 
 impl<F, S, K> Conversion<F, S, K>
 where
-    F: Resamplable,
+    F: Float + rubato::Sample,
     S: ClipSource<F>,
     K: ClipSink<F>,
 {
@@ -442,7 +437,7 @@ where
     }
 }
 
-impl<F: Resamplable, S, K> std::fmt::Debug for Conversion<F, S, K> {
+impl<F: Float + rubato::Sample, S, K> std::fmt::Debug for Conversion<F, S, K> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Conversion")
             .field("length", &self.length)

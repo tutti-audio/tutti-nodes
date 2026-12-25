@@ -16,7 +16,7 @@ use tutti_nodes_contract::{
     output_does_not_depend_on_the_cut, process_does_not_allocate, render_honouring_idle,
     writes_every_output_sample,
 };
-use tutti_nodes_inlet::{EventInlet, FollowingInlet, Inlet, Resamplable};
+use tutti_nodes_inlet::{EventInlet, FollowingInlet, Inlet};
 use tutti_ump::Ump;
 use tutti_units::{Frame, Samples};
 
@@ -47,7 +47,7 @@ fn filled_inlet<F: Float>(map: ChannelMap) -> Instance<F> {
     Instance::new(node)
 }
 
-fn following<F: Resamplable>(map: ChannelMap) -> Instance<F> {
+fn following<F: Float + rubato::Sample>(map: ChannelMap) -> Instance<F> {
     let (node, mut writer, _readings) =
         FollowingInlet::<F>::new(map, Samples::new(CAPACITY), RATE, Samples::new(256));
     writer
@@ -64,7 +64,7 @@ fn every_plain_check<F: Float>(map: ChannelMap) {
     process_does_not_allocate(|| filled_inlet::<F>(map), SHAPE, config);
 }
 
-fn every_following_check<F: Resamplable>(map: ChannelMap) {
+fn every_following_check<F: Float + rubato::Sample>(map: ChannelMap) {
     let config: RenderConfig = config(512);
     writes_every_output_sample(|| following::<F>(map), SHAPE, config);
     non_finite_input_does_not_latch(|| following::<F>(map), SHAPE, config);

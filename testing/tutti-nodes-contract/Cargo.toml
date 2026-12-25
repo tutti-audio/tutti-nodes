@@ -40,6 +40,8 @@ tutti-tempo.workspace = true
 tutti-music.workspace = true
 
 [dev-dependencies]
+# `Sample`, which a row's float is for the following inlet.
+rubato.workspace = true
 tutti-nodes-convolution = { path = "../../crates/tutti-nodes-convolution" }
 tutti-nodes-delay = { path = "../../crates/tutti-nodes-delay" }
 tutti-nodes-distortion = { path = "../../crates/tutti-nodes-distortion" }

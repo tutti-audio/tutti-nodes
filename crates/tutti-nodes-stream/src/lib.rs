@@ -26,7 +26,7 @@ mod wav_sink;
 
 #[cfg(feature = "aiff")]
 pub use aiff::AiffSource;
-pub use convert::{Conversion, DEFAULT_CHUNK, Resamplable};
+pub use convert::{Conversion, DEFAULT_CHUNK};
 pub use error::{Cause, ConversionError, ConversionFailure, RunError};
 pub use feeder::{Fault, FeedError, Feeder, Filled, Pages, SourcePanicked, Wanted};
 #[cfg(feature = "flac")]
@@ -44,6 +44,8 @@ pub use wav::WavSource;
 #[cfg(feature = "wav")]
 pub use wav_sink::WavSink;
 
+/// [`Sample`](rubato::Sample), the second bound of a [`Conversion`]'s float.
+pub use rubato;
 /// The decoder of AIFF files, whose errors [`AiffSource`] gives.
 #[cfg(feature = "aiff")]
 pub use tutti_aiff;

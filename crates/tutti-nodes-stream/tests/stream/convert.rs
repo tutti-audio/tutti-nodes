@@ -8,8 +8,8 @@
 //! is under -153 dB of the input in `f64` and -130 dB in `f32`. The bounds below leave room
 //! over those.
 
-use tutti_buffers::{AudioBuf, ChannelCount, ChannelMap, Interleaved, Origin, SignalSpec};
-use tutti_nodes_stream::{Conversion, ConversionError, MemorySource, Resamplable};
+use tutti_buffers::{AudioBuf, ChannelCount, ChannelMap, Float, Interleaved, Origin, SignalSpec};
+use tutti_nodes_stream::{Conversion, ConversionError, MemorySource};
 use tutti_units::{SampleRate, Samples};
 
 use crate::support::{
@@ -39,7 +39,7 @@ fn level_db(samples: &[f64], hz: f64, sample_rate: u32) -> f64 {
     20.0 * (a.hypot(b) / AMPLITUDE).log10()
 }
 
-fn sine_keeps_its_figures<F: Resamplable>(bound: f64) {
+fn sine_keeps_its_figures<F: Float + rubato::Sample>(bound: f64) {
     // The last frequency of each pair is 0.99 of the lower Nyquist frequency.
     for (from, to, hz) in [
         (44_100, 48_000, 1_000.0),
@@ -93,7 +93,7 @@ fn channels_are_converted_each_on_its_own() {
     }
 }
 
-fn an_alias_stays_under<F: Resamplable>(bound_db: f64) {
+fn an_alias_stays_under<F: Float + rubato::Sample>(bound_db: f64) {
     for (from, to, hz) in [
         (96_000, 48_000, 24_001.0),
         (96_000, 48_000, 30_000.0),
@@ -189,7 +189,7 @@ fn the_length_is_the_ratio_of_the_length_rounded_up() {
     }
 }
 
-fn session_rate_is_untouched<F: Resamplable>(samples: &[F], bits: impl Fn(F) -> u64) {
+fn session_rate_is_untouched<F: Float + rubato::Sample>(samples: &[F], bits: impl Fn(F) -> u64) {
     // A rate that is no whole number is copied too: nothing is resampled.
     for hz in [48_000.0, 48_000.0 / 1.001] {
         let at = SampleRate::new(hz).expect("a rate");
