@@ -92,7 +92,13 @@ impl ChannelStrip {
         let [main_left, main_right] = &mut out.main;
         let [reverb_left, reverb_right] = &mut out.reverb;
         let [chorus_left, chorus_right] = &mut out.chorus;
-        for frame in 0..frames {
+        // The frames a gain is still on its way over, each at its own gains; then the rest, one
+        // loop a plane with a gain that stands.
+        let moving = [&left, &right, &reverb, &chorus]
+            .iter()
+            .fold(0, |most, ramp| most.max(ramp.blended().get()))
+            .min(frames);
+        for frame in 0..moving {
             let sample = main_left[frame];
             let (left, right) = (left.value_at(frame), right.value_at(frame));
             let (reverb, chorus) = (reverb.value_at(frame), chorus.value_at(frame));
@@ -102,6 +108,25 @@ impl ChannelStrip {
             reverb_right[frame] = sample * F::from_design(right * reverb);
             chorus_left[frame] = sample * F::from_design(left * chorus);
             chorus_right[frame] = sample * F::from_design(right * chorus);
+        }
+        let (left, right) = (left.target(), right.target());
+        let (reverb, chorus) = (reverb.target(), chorus.target());
+        let source = &mut main_left[moving..frames];
+        for (plane, gain) in [
+            (main_right, right),
+            (reverb_left, left * reverb),
+            (reverb_right, right * reverb),
+            (chorus_left, left * chorus),
+            (chorus_right, right * chorus),
+        ] {
+            let gain = F::from_design(gain);
+            for (to, &sample) in plane[moving..frames].iter_mut().zip(&*source) {
+                *to = sample * gain;
+            }
+        }
+        let gain = F::from_design(left);
+        for sample in source {
+            *sample *= gain;
         }
     }
 }

@@ -497,8 +497,15 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
             // The planes are left and right in turn.
             for (index, (mix, plane)) in mix.iter_mut().zip(planes).enumerate() {
                 let side = &master[index % 2];
-                for (frame, (sum, &sample)) in mix.iter_mut().zip(plane).enumerate() {
+                let moving = side.blended().get().min(mix.len()).min(plane.len());
+                let steady = F::from_design(side.target());
+                let (sum_moving, sum_steady) = mix.split_at_mut(moving);
+                let (plane_moving, plane_steady) = plane.split_at(moving);
+                for (frame, (sum, &sample)) in sum_moving.iter_mut().zip(plane_moving).enumerate() {
                     *sum += sample * F::from_design(side.value_at(frame));
+                }
+                for (sum, &sample) in sum_steady.iter_mut().zip(plane_steady) {
+                    *sum += sample * steady;
                 }
             }
             !played.voice.is_at_rest()
