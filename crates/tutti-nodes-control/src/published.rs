@@ -168,7 +168,7 @@ impl SyncedTransport {
     ) -> Result<Self, TransportRateError> {
         let rate = cx.config().sample_rate();
         let mut published = Published::new(publisher, cx);
-        let transport = published.read(Transport::rate);
+        let transport = published.read(Transport::sample_rate);
         if transport != rate {
             return Err(TransportRateError {
                 transport,
@@ -198,7 +198,7 @@ impl SyncedTransport {
         let loan = self.published.reader.lend();
         let new = loan.seq() != self.published.seen;
         self.published.seen = loan.seq();
-        if loan.rate() != self.rate {
+        if loan.sample_rate() != self.rate {
             if new {
                 self.losses.add(Losses::refused(1));
             }
@@ -225,7 +225,7 @@ impl SyncedTransport {
         if loan.seq() != self.published.seen {
             return true;
         }
-        if loan.rate() != self.rate {
+        if loan.sample_rate() != self.rate {
             return false;
         }
         let end = first + frames;

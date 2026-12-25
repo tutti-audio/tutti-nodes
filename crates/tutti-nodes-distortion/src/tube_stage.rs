@@ -173,7 +173,7 @@ impl<F: Float> Node<F> for TubeStage<F> {
             |stage| {
                 Dsp::<F>::new(
                     map.channels(),
-                    stage.rate(),
+                    stage.sample_rate(),
                     Samples::new(GRID * stage.times()),
                 )
             },

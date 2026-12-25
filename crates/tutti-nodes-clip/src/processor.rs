@@ -726,7 +726,7 @@ impl<F: Float, M: Material<F>, E: Engine<F, M>> Processor<F> for ClipProcessor<F
         let next = from + frames;
         let stopped = transport.at(next).roll_frame().is_none();
         let mut out = io.audio_output(self.output);
-        if transport.rate() != self.rate {
+        if transport.sample_rate() != self.rate {
             for c in 0..out.channels().count() {
                 out.plane_mut(c).fill(F::ZERO);
             }

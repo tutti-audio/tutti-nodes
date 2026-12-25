@@ -170,11 +170,11 @@ where
             });
         }
         let rates = ConversionError::Rates {
-            source_rate: from.rate,
-            sink_rate: to.rate,
+            source_rate: from.sample_rate,
+            sink_rate: to.sample_rate,
         };
         let frames = source.frames().get();
-        let (up, down, resampler, block, delay) = if from.rate == to.rate {
+        let (up, down, resampler, block, delay) = if from.sample_rate == to.sample_rate {
             (
                 1,
                 1,
@@ -186,7 +186,8 @@ where
                 0,
             )
         } else {
-            let (Some(from_hz), Some(to_hz)) = (hertz(from.rate), hertz(to.rate)) else {
+            let (Some(from_hz), Some(to_hz)) = (hertz(from.sample_rate), hertz(to.sample_rate))
+            else {
                 return Err(rates);
             };
             let common = gcd(from_hz, to_hz);

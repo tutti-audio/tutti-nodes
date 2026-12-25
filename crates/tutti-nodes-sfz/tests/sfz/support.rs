@@ -54,11 +54,11 @@ fn wav(frames: impl ExactSizeIterator<Item = f32>) -> Vec<u8> {
 
 /// The sample files the tests name: `cN.wav` is `N` tenths all through, and `ramp.wav` has
 /// frame `i` at `i / 100000`.
-struct Files;
+pub(crate) struct Files;
 
 #[derive(Debug, thiserror::Error)]
 #[error("no such file")]
-struct NoFile;
+pub(crate) struct NoFile;
 
 impl SampleSource for Files {
     type Error = NoFile;

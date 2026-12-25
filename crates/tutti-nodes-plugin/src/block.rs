@@ -67,9 +67,8 @@ impl<P> PluginBlock<P> {
             return;
         };
         let counts = plugin.counts();
-        let input =
-            counts.input_events_dropped + counts.input_params_dropped + self.events_in.lost();
-        let output = counts.output_lost + self.events_out.refused();
+        let input = counts.input_events_lost + counts.input_params_lost + self.events_in.losses();
+        let output = counts.output_lost + self.events_out.losses();
         let (readings, seen) = (&self.readings, &mut self.seen);
         add(&readings.blocks_lost, counts.blocks_lost, &mut seen.blocks);
         add(&readings.input_lost, input, &mut seen.input);

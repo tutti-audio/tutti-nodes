@@ -290,7 +290,7 @@ impl<P> PluginNode<P> {
 
     fn check(&self, cx: &PrepareContext<'_>) -> Result<(), SetupError> {
         let config = cx.config();
-        if config.sample_rate() != self.setup.rate {
+        if config.sample_rate() != self.setup.sample_rate {
             return Err(SetupError::Rate);
         }
         if config.max_block().get() > self.setup.max_block.get() {

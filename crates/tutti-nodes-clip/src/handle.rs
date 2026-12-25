@@ -333,9 +333,9 @@ impl<F: Float, A: Send + Sync + 'static> ClipHandle<F, A> {
     ) -> Result<(Prepared<F, A>, f64), ClipError> {
         let session = self.rate;
         let transport = self.transport.current();
-        if transport.rate() != session {
+        if transport.sample_rate() != session {
             return Err(ClipError::TransportRate {
-                transport: transport.rate(),
+                transport: transport.sample_rate(),
                 session,
             });
         }
@@ -447,9 +447,9 @@ impl<F: Float> ClipHandle<F> {
                 port,
             });
         }
-        if audio.rate() != session {
+        if audio.sample_rate() != session {
             return Err(ClipError::Rate {
-                audio: audio.rate(),
+                audio: audio.sample_rate(),
                 session,
             });
         }
@@ -664,7 +664,7 @@ fn fastest_speed<F: Float, A>(
     transport: &Transport,
     (least, most): (f64, f64),
 ) -> Result<f64, ClipError> {
-    let rate = transport.rate().get();
+    let rate = transport.sample_rate().get();
     let mut fastest: f64 = 1.0;
     let mut check = |segment: usize, speeds: [f64; 2], frames: Option<f64>| {
         for speed in speeds {
@@ -701,7 +701,7 @@ fn fastest_speed<F: Float, A>(
         }
         Some(ClipMap::Beats(map)) => {
             let tempo = transport.tempo_map();
-            let mut view = tempo.view(transport.rate());
+            let mut view = tempo.view(transport.sample_rate());
             for (i, segment) in map.segments().iter().enumerate() {
                 let (slowest, quickest) =
                     tempo_range(tempo, &mut view, value.start, value.length, map, i);

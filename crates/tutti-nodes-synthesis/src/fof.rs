@@ -219,10 +219,10 @@ impl<F: Float> Generator<F> for Cloud {
             let amplitude = F::from_design(self.amplitude.value_at(inputs, frame));
             *sample = self.fof.tick::<F>(fundamental) * amplitude;
         }
-        let dropped = self.fof.dropped();
-        if dropped > self.counted {
-            self.losses.add(Losses::refused(dropped - self.counted));
-            self.counted = dropped;
+        let refused = self.fof.losses().refused;
+        if refused > self.counted {
+            self.losses.add(Losses::refused(refused - self.counted));
+            self.counted = refused;
         }
     }
 }

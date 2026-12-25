@@ -4,7 +4,7 @@ use alloc::collections::BinaryHeap;
 use core::cmp::Ordering;
 use core::fmt;
 
-use tutti_units::Frame;
+use tutti_units::{Frame, Losses};
 
 /// An event a full [`Scheduler`] gave back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,7 +78,7 @@ pub struct Scheduler<T, K = Frame> {
     pending: BinaryHeap<Pending<T, K>>,
     capacity: usize,
     pushes: u64,
-    refused: u64,
+    losses: Losses,
 }
 
 impl<T, K: Ord + Copy> Scheduler<T, K> {
@@ -89,7 +89,7 @@ impl<T, K: Ord + Copy> Scheduler<T, K> {
             pending: BinaryHeap::with_capacity(capacity),
             capacity,
             pushes: 0,
-            refused: 0,
+            losses: Losses::ZERO,
         }
     }
 
@@ -101,7 +101,7 @@ impl<T, K: Ord + Copy> Scheduler<T, K> {
     /// refusal is counted.
     pub fn push(&mut self, at: K, event: T) -> Result<(), SchedulerFull<T>> {
         if self.pending.len() >= self.capacity {
-            self.refused = self.refused.saturating_add(1);
+            self.losses += Losses::refused(1);
             return Err(SchedulerFull(event));
         }
         // A 64-bit count of pushes does not wrap in practice.
@@ -144,10 +144,10 @@ impl<T, K: Ord + Copy> Scheduler<T, K> {
         self.capacity
     }
 
-    /// The pushes refused so far.
+    /// The events refused so far.
     #[must_use]
-    pub fn refused(&self) -> u64 {
-        self.refused
+    pub fn losses(&self) -> Losses {
+        self.losses
     }
 
     /// Forgets the events `keep` answers `false` for. It takes a number of steps linear in the

@@ -46,7 +46,7 @@ impl<F: Float> Stage<F> {
     }
 
     /// The rate a runner behind this stage runs at.
-    pub(crate) fn rate(&self) -> SampleRate {
+    pub(crate) fn sample_rate(&self) -> SampleRate {
         self.rate
     }
 

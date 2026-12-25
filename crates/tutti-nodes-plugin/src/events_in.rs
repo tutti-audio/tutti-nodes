@@ -185,9 +185,9 @@ impl EventsIn {
     }
 
     /// The messages that did not fit, or came in pieces.
-    pub(crate) fn lost(&self) -> Losses {
+    pub(crate) fn losses(&self) -> Losses {
         let sysex = self.ports.iter().filter_map(|port| port.sysex.as_ref());
-        sysex.map(|sysex| sysex.assembler.dropped()).sum()
+        sysex.map(|sysex| sysex.assembler.losses()).sum()
     }
 
     /// The messages a plugin has no event for.

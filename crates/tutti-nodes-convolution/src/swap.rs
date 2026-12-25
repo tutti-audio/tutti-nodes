@@ -282,7 +282,7 @@ impl<R: Response> ResponseSlot<R> {
     ) -> Result<(Self, ResponseHandle<R>), ResponseError> {
         // The shape is the dsp's to say, for a runner of the response's own rate; `prepare`
         // makes the one that runs, at the graph's.
-        let (_, shape) = response.runner(width, response.rate(), swap.longest)?;
+        let (_, shape) = response.runner(width, response.sample_rate(), swap.longest)?;
         let limits = Limits {
             shape,
             width,

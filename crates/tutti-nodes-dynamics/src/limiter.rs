@@ -60,9 +60,8 @@ pub struct LimiterControls {
 /// way, and it recovers with the release, smoothed over the same frames. A signal under the threshold is moved by the drive,
 /// `ceiling - threshold`: a boost where the ceiling is over the threshold.
 ///
-/// With [`Detection::TruePeak`] the ceiling is good for an input up to `2^100` (600 dB over full
-/// scale), the dsp limiter's limit: its detector reads no louder, so past it a sample can leave
-/// over the ceiling.
+/// With [`Detection::TruePeak`] a sample louder than `2^100` (600 dB over full scale) is read as
+/// `2^100`, on the audio path as in the detector, so the ceiling keeps at any input.
 ///
 /// # Ports
 ///

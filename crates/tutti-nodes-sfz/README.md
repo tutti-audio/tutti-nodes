@@ -12,7 +12,7 @@ An SFZ instrument for the tutti graph: the notes of an event input played by the
 | `MAX_LEVEL` | The largest level a node plays. |
 | `SfzHandle` | What the app keeps of a node: its level, the instrument's own controllers, what it plays and what it has done. |
 | `ControllerError` | Why a controller could not be set or read. |
-| `LoadSfz`, `LoadedSfz` | An instrument's text and its samples, made ready when the app runs it. |
+| `LoadSfz`, `LoadedSfz` | An instrument's text and its samples, made ready when the app runs it, at once or a step at a time. |
 | `EffectPlan`, `EffectBus` | The effects the file asks for after the node, by bus, and the gains between them and the output. |
 
 Which regions a note starts, releases and turns off, and how a region sounds, are

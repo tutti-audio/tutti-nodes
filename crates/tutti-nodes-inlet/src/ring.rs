@@ -37,7 +37,7 @@ impl<F: Float> InletWriter<F> {
     /// The nominal rate the producer writes at, which is the rate of the graph the inlet is
     /// prepared in.
     #[must_use]
-    pub const fn rate(&self) -> SampleRate {
+    pub const fn sample_rate(&self) -> SampleRate {
         self.rate
     }
 

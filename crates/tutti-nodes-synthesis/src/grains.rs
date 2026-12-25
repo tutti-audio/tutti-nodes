@@ -221,10 +221,10 @@ impl<F: Float> Generator<F> for Scatter<F> {
         mut out: PlanesMut<'_, F>,
     ) {
         self.granular.process(&self.settings, &mut out);
-        let dropped = self.granular.dropped();
-        if dropped > self.counted {
-            self.losses.add(Losses::refused(dropped - self.counted));
-            self.counted = dropped;
+        let refused = self.granular.losses().refused;
+        if refused > self.counted {
+            self.losses.add(Losses::refused(refused - self.counted));
+            self.counted = refused;
         }
     }
 }

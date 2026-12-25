@@ -102,7 +102,7 @@ impl<F: Float + AtomicSample> Ring<F> {
         self.delay
     }
 
-    pub(crate) fn lost(&self) -> SharedCounter<Losses> {
+    pub(crate) fn losses(&self) -> SharedCounter<Losses> {
         self.lost.clone()
     }
 

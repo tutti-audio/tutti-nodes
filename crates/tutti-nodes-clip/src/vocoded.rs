@@ -1236,10 +1236,10 @@ impl<F: Float + FftFloat> Vocoded<F> {
         let Playback::Stopped { beat } = last.playback() else {
             return None;
         };
-        let mut view = last.tempo_map().view(last.rate());
+        let mut view = last.tempo_map().view(last.sample_rate());
         let now = view.seconds_at(beat).get();
         let start = view.seconds_at(clip.start).get();
-        let frames = ((start - now) * last.rate().get() - 1e-6).ceil();
+        let frames = ((start - now) * last.sample_rate().get() - 1e-6).ceil();
         Some((Anchor::Standing(beat), frames.max(0.0) as i64))
     }
 

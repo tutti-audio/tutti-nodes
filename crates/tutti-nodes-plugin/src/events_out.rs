@@ -200,7 +200,7 @@ impl EventsOut {
     }
 
     /// The events that did not fit, or have no message.
-    pub(crate) fn refused(&self) -> Losses {
+    pub(crate) fn losses(&self) -> Losses {
         self.refused
     }
 }

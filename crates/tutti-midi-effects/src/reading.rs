@@ -147,7 +147,7 @@ impl Reading {
     pub(crate) fn losses(&self) -> Losses {
         let mut losses = self.receiver.losses();
         for reader in &self.readers {
-            losses += reader.dropped();
+            losses += reader.losses();
         }
         losses
     }
