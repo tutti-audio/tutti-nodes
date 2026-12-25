@@ -57,7 +57,7 @@ arc-lend.workspace = true
 # The messages an instrument reads.
 tutti-ump.workspace = true
 tutti-midi1.workspace = true
-tutti-universal-sysex.workspace = true
+tutti-universal-sysex = { workspace = true, features = ["receiver"] }
 # `SampleRate`, `Losses` and the other quantities.
 tutti-units = { workspace = true, features = ["metrics"] }
 # The readings the node's handle answers.

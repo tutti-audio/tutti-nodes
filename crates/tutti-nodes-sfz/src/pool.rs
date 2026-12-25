@@ -27,8 +27,10 @@ pub(crate) struct Sounding {
     pub(crate) channel: MidiChannel,
     /// The place of the file that started it.
     pub(crate) place: usize,
+    /// The note whose pitch the device tunes it with.
+    pub(crate) note: Option<u32>,
     /// The note's key and velocity, which a polyphony limit reads.
-    key: NoteNumber,
+    pub(crate) key: NoteNumber,
     velocity: U7,
     /// Larger for a voice started later.
     age: u64,
@@ -59,6 +61,7 @@ impl Sounding {
             region: strike.region,
             channel: strike.note.channel,
             place,
+            note: None,
             key: strike.note.key,
             velocity: strike.note.velocity,
             age,
@@ -151,6 +154,13 @@ impl<F: Float + SamplePoint<F>> Pool<F> {
             .map(|(index, ..)| index)
     }
 
+    /// Whether a voice sounds the note `id`.
+    pub(crate) fn sounds_note(&self, id: u32) -> bool {
+        self.slots
+            .iter()
+            .any(|slot| slot.sounding.is_some_and(|s| s.note == Some(id)))
+    }
+
     /// Whether a voice of the file at `place` sounds.
     pub(crate) fn sounds(&self, place: usize) -> bool {
         self.slots
@@ -164,6 +174,7 @@ impl<F: Float + SamplePoint<F>> Pool<F> {
         index: usize,
         pending: &Pending,
         place: usize,
+        note: Option<u32>,
         bank: &Bank,
         inputs: &Inputs<'_, impl World, F>,
     ) {
@@ -175,6 +186,7 @@ impl<F: Float + SamplePoint<F>> Pool<F> {
         if !slot.voice.is_ended() {
             slot.sounding = Some(Sounding {
                 off: pending.off,
+                note,
                 ..Sounding::new(&pending.strike, self.next_age, place)
             });
             self.next_age += 1;

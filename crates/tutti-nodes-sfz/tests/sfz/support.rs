@@ -252,6 +252,11 @@ fn address(channel: u8) -> Address {
     }
 }
 
+/// A MIDI 2.0 Channel Voice message on the first channel.
+pub(crate) fn voice(frame: u64, message: ChannelVoice) -> Timed<Ump> {
+    timed(frame, midi2_ump(address(0), message))
+}
+
 /// A MIDI 2.0 Note On on the first channel, at `velocity` of 127.
 pub(crate) fn on(frame: u64, key: u8) -> Timed<Ump> {
     on_channel(frame, 0, key)

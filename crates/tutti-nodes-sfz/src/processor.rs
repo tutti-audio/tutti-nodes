@@ -14,7 +14,9 @@ use tutti_midi1::{MidiChannel, U7, U14, reset_all_controllers};
 use tutti_nodes_control::{Control, PlaceReader, PlaceTable, SyncedTransport};
 use tutti_nodes_cut::CutFade;
 use tutti_rt_metrics::{Gauge, GaugeWriter};
-use tutti_sfz::{ChannelInputs, Inputs, Note, NoteRecord, Selector, Transport, VoiceSettings};
+use tutti_sfz::{
+    ChannelInputs, Inputs, Note, NoteRecord, Selector, Transport, Tuning, VoiceSettings,
+};
 use tutti_sfz_file::SourceNumber;
 use tutti_timeline::PlayState;
 use tutti_ump::Ump;
@@ -34,6 +36,7 @@ use crate::load::LoadedSfz;
 use crate::node::{Readings, SfzConfig};
 use crate::pool::{Carry, Pool, Slot, Sounding, Strikes};
 use crate::room::Room;
+use crate::tuning::Tuner;
 use crate::version::{Audio, Own, Version};
 
 /// The frames over which a voice silenced at once fades out, one of All Sound Off or of a
@@ -56,6 +59,21 @@ const NO_VELOCITY: U7 = U7::new(64).unwrap();
 
 /// The pedals of MIDI 1.0 that keep a note: Damper, Sostenuto and Hold 2.
 const PEDALS: [u8; 3] = [64, 66, 69];
+
+/// What the device adds to the pitch of the voice in `slot`.
+fn tuned<F: Float>(tuner: &Tuner, slot: &Slot<F>) -> Tuning {
+    slot.sounding.map_or_else(Tuning::default, |sounding| {
+        tuner.of(sounding.channel, sounding.key, sounding.note)
+    })
+}
+
+/// Whether the tuning still reads a note: a voice of `pool` sounds it, or its key is down.
+fn wanted<'a, F: Float + SamplePoint<F>>(
+    pool: &'a Pool<F>,
+    down: &'a [u128; 16],
+) -> impl Fn(u32, MidiChannel, NoteNumber) -> bool + 'a {
+    move |id, channel, key| down[channel.index()] & (1 << key.get()) != 0 || pool.sounds_note(id)
+}
 
 /// What a message of a channel says to an SFZ instrument, in either protocol.
 #[derive(Debug, Clone, Copy)]
@@ -168,6 +186,8 @@ struct Engine<F: Float> {
     touched: [u128; 16],
     /// The keys down on each channel, a bit a key.
     down: [u128; 16],
+    /// What the device adds to each note's pitch.
+    tuner: Tuner,
     voices: Voices<F>,
     strikes: Strikes,
     /// The note-ons with a voice, gathered for each call to a selector.
@@ -255,6 +275,7 @@ impl<F: Float + SamplePoint<F>> Voices<F> {
         buses: &mut Buses<F>,
         file: &File<'_, F>,
         world: &Surroundings<'_>,
+        tuning: Tuning,
         span: core::ops::Range<usize>,
     ) {
         let inputs = Inputs {
@@ -263,7 +284,7 @@ impl<F: Float + SamplePoint<F>> Voices<F> {
             sinc: &file.loaded.sinc,
         };
         let frames = span.len();
-        buses.add(&mut slot.voice, &file.loaded.bank, &inputs, span);
+        buses.add(&mut slot.voice, &file.loaded.bank, &inputs, tuning, span);
         if frames > 0
             && let Some(sounding) = &mut slot.sounding
         {
@@ -274,14 +295,14 @@ impl<F: Float + SamplePoint<F>> Voices<F> {
 
     /// Silences the voice at `index` at once, its next frames fading out. A voice that gave no
     /// frame has nothing to fade.
-    fn cut(&mut self, index: usize, file: &File<'_, F>, world: &Surroundings<'_>) {
+    fn cut(&mut self, index: usize, file: &File<'_, F>, world: &Surroundings<'_>, tuning: Tuning) {
         let Some(slot) = self.pool.slots.get_mut(index) else {
             return;
         };
         if slot.sounding.is_some_and(|s| s.heard) {
             let span = 0..CUT_FADE.get();
             self.cut.clear(span.clone());
-            Self::render(slot, &mut self.cut, file, world, span);
+            Self::render(slot, &mut self.cut, file, world, tuning, span);
             for (fade, [left, right]) in self.fades.iter_mut().zip(&self.cut.planes) {
                 // Most buses have nothing of a voice.
                 if left.iter().chain(right).any(|&y| y != F::ZERO) {
@@ -317,6 +338,7 @@ impl<F: Float + SamplePoint<F>> SfzProcessor<F> {
         let voices = config.voices.get();
         let pool = Pool::new(voices, VoiceSettings { rate });
         let records = Room::new(pool.slots.len());
+        let pool_size = Pool::<F>::size(config.voices);
         // Read before the values it tells of.
         let taken = set.get();
         // A processor starts an instrument that has heard nothing, whatever one before it did.
@@ -347,6 +369,7 @@ impl<F: Float + SamplePoint<F>> SfzProcessor<F> {
             former_channels: Box::new([channel; 16]),
             touched: [0; 16],
             down: [0; 16],
+            tuner: Tuner::new(config.group, config.device, pool_size),
             voices: Voices {
                 pool,
                 fades: (0..config.outputs.get() + SENDS)
@@ -418,7 +441,8 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
                 .sounding
                 .is_some_and(|s| s.place == file.place);
             if sounds {
-                self.voices.cut(index, file, &world);
+                let tuning = tuned(&self.tuner, &self.voices.pool.slots[index]);
+                self.voices.cut(index, file, &world, tuning);
             }
         }
     }
@@ -444,7 +468,8 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
             transport,
             sounding: &[],
         };
-        self.voices.cut(index, file, &world);
+        let tuning = tuned(&self.tuner, &self.voices.pool.slots[index]);
+        self.voices.cut(index, file, &world, tuning);
     }
 
     /// Takes what the app has set of the instrument's own controllers since the last block, each
@@ -619,9 +644,12 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
                 world: &world,
                 sinc: &file.loaded.sinc,
             };
+            let note = self
+                .tuner
+                .note(pending.strike.note.channel, pending.strike.note.key);
             self.voices
                 .pool
-                .start(slot, &pending, file.place, &file.loaded.bank, &inputs);
+                .start(slot, &pending, file.place, note, &file.loaded.bank, &inputs);
         }
     }
 
@@ -803,6 +831,7 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         file.audio.selector.reset();
         // The selector has the file's values again; what the app set is not a message's to undo.
         file.audio.restore(file.loaded, file.own);
+        self.tuner.reset();
         master::reset_to_initial_status(&mut self.master);
         self.aim();
         *self.channels = [Channel::initial(&file.loaded.bank); 16];
@@ -823,6 +852,12 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         }
     }
 
+    /// Has the tuning read a message of `channel`, before the message is carried out.
+    fn tune(&mut self, channel: MidiChannel, message: ChannelVoice) {
+        let (pool, down) = (&self.voices.pool, &self.down);
+        self.tuner.hear(channel, message, wanted(pool, down));
+    }
+
     fn read(&mut self, files: &mut Files<'_, F>, ump: Ump, frame: u64) {
         let Some(input) = self.input.read(ump) else {
             return;
@@ -837,22 +872,32 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
                 }
                 return;
             }
-            Input::Universal(addressed) => match addressed.message {
-                Universal::NonRealTime(NonRealTime::GeneralMidi(_)) => Heard::Reset,
-                Universal::RealTime(RealTime::DeviceControl(message)) => match message {
-                    device_control::Message::MasterVolume(value) => {
-                        Heard::Volume(addressed.device_id, value)
-                    }
-                    device_control::Message::MasterBalance(value) => {
-                        Heard::Balance(addressed.device_id, value)
-                    }
+            Input::Universal(addressed) => {
+                self.tuner.hear_universal(*addressed);
+                match addressed.message {
+                    Universal::NonRealTime(NonRealTime::GeneralMidi(_)) => Heard::Reset,
+                    Universal::RealTime(RealTime::DeviceControl(message)) => match message {
+                        device_control::Message::MasterVolume(value) => {
+                            Heard::Volume(addressed.device_id, value)
+                        }
+                        device_control::Message::MasterBalance(value) => {
+                            Heard::Balance(addressed.device_id, value)
+                        }
+                        _ => Heard::Nothing,
+                    },
                     _ => Heard::Nothing,
-                },
-                _ => Heard::Nothing,
-            },
+                }
+            }
             Input::SystemReset => Heard::Reset,
-            Input::Midi1(channel, message) => Heard::Said(channel, said1(message)),
+            // The tuning reads each message before it is carried out.
+            Input::Midi1(channel, message) => {
+                if let Some(message) = self.tuner.translate(channel, message) {
+                    self.tune(channel, message);
+                }
+                Heard::Said(channel, said1(message))
+            }
             Input::Midi2(channel, message) => {
+                self.tune(channel, message);
                 said2(message).map_or(Heard::Nothing, |said| Heard::Said(channel, said))
             }
             Input::Other => Heard::Nothing,
@@ -924,11 +969,13 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
                 transport,
                 sounding: &[],
             };
+            let tuning = tuned(&self.tuner, &self.voices.pool.slots[index]);
             Voices::render(
                 &mut self.voices.pool.slots[index],
                 &mut self.mix,
                 file,
                 &world,
+                tuning,
                 span.clone(),
             );
         }
@@ -1049,6 +1096,8 @@ impl<F: Float + SamplePoint<F>> Processor<F> for SfzProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let engine = &mut self.engine;
         self.places.read(|table| engine.block(table, io));
+        let (pool, down) = (&engine.voices.pool, &engine.down);
+        engine.tuner.keep(wanted(pool, down));
         let slots = engine.voices.pool.slots.iter();
         self.places
             .report(slots.filter_map(|slot| slot.sounding.map(|s| s.place)));

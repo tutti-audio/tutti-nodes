@@ -16,3 +16,4 @@ mod notes;
 mod outputs;
 mod polyphony;
 mod support;
+mod tuning;

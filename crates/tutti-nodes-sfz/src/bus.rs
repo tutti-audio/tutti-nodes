@@ -43,6 +43,7 @@ impl<F: Float + SamplePoint<F>> Buses<F> {
         voice: &mut Voice<F>,
         bank: &Bank,
         inputs: &Inputs<'_, impl World, F>,
+        tuning: Tuning,
         span: Range<usize>,
     ) {
         let (main, sends) = self.planes.split_at_mut(self.outputs);
@@ -57,7 +58,7 @@ impl<F: Float + SamplePoint<F>> Buses<F> {
         voice.render(
             bank,
             inputs,
-            Tuning::default(),
+            tuning,
             VoiceOutputs {
                 outputs: &mut outputs,
                 sends: [pair(a), pair(b), pair(c), pair(d)],

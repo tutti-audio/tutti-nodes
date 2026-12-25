@@ -16,6 +16,7 @@ mod node;
 mod pool;
 mod processor;
 mod room;
+mod tuning;
 mod version;
 
 pub use effects::{EffectBus, EffectPlan};
