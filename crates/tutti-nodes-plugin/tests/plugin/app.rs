@@ -392,7 +392,7 @@ impl Main {
                 .iter()
                 .map(|(id, value)| node.add_control(case.hosting.param(*id), value));
             let added = added.collect::<Result<_, _>>()?;
-            let readings = controls.readings().clone();
+            let readings = controls.readings.clone();
             self.plugins.insert(
                 id,
                 Box::new(Remote {
@@ -429,7 +429,7 @@ impl Main {
                 .iter()
                 .map(|(id, value)| node.add_control(case.hosting.param(*id), value));
             let added = added.collect::<Result<_, _>>()?;
-            let readings = controls.readings().clone();
+            let readings = controls.readings.clone();
             self.plugins.insert(
                 id,
                 Box::new(Local {

@@ -116,7 +116,7 @@ fn a_streamed_clip_loads_a_queued_song_ahead() {
         load(&mut streamed.feeder);
         out.block(BLOCK);
     }
-    assert_eq!(streamed.handle.missing().lost, 0);
+    assert_eq!(streamed.handle.readings.missing.get().lost, 0);
     let out: Vec<f64> = out.out[0].iter().map(|&x| f64::from(x)).collect();
     check(&out, 0..END, |n| want[n]);
 }

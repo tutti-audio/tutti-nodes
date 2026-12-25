@@ -19,7 +19,8 @@ fn quarter_tone(_: usize, frame: u64) -> f64 {
 fn a_tone_with_samples_45_degrees_from_its_peaks_reads_0_db_tp_not_minus_3() {
     let samples = (0..4).map(|n| quarter_tone(0, n).abs()).fold(0.0, f64::max);
     assert!((20.0 * samples.log10() + 3.01).abs() < 1e-3);
-    let (mut node, _, readings) = TruePeakMeter::<f64>::new(ChannelMap::MONO);
+    let (mut node, controls) = TruePeakMeter::<f64>::new(ChannelMap::MONO);
+    let readings = controls.readings;
     let mut played = Played::new(&mut node);
     played.play(frames(0.1), BLOCK, &quarter_tone, &[], |_| {});
     let got = readings.peak.get().value().unwrap().get();
@@ -29,7 +30,8 @@ fn a_tone_with_samples_45_degrees_from_its_peaks_reads_0_db_tp_not_minus_3() {
 /// The peak is kept across silence and across channels: the largest of the two reads, and stays.
 #[test]
 fn the_largest_peak_of_any_channel_is_kept_through_silence() {
-    let (mut node, _, readings) = TruePeakMeter::<f64>::new(ChannelMap::STEREO);
+    let (mut node, controls) = TruePeakMeter::<f64>::new(ChannelMap::STEREO);
+    let readings = controls.readings;
     let mut played = Played::new(&mut node);
     let right_half = |channel: usize, frame: u64| {
         if channel == 1 && frame < 100 {
@@ -48,8 +50,9 @@ fn the_largest_peak_of_any_channel_is_kept_through_silence() {
 /// TP and a silent channel `-inf`; `peak` is the largest.
 #[test]
 fn each_channel_reads_the_true_peak_of_its_own_full_scale_sine() {
-    let (mut node, controls, readings) =
+    let (mut node, controls) =
         TruePeakMeter::<f64>::new(ChannelMap::Discrete(ChannelCount::clamped(3)));
+    let readings = controls.readings.clone();
     let mut played = Played::new(&mut node);
     let levels = |channel: usize, frame: u64| [1.0, 0.5, 0.0][channel] * quarter_tone(0, frame);
     played.play(frames(0.1), BLOCK, &levels, &[], |_| {});
@@ -68,7 +71,8 @@ fn each_channel_reads_the_true_peak_of_its_own_full_scale_sine() {
 /// A reset clears the hold: a quieter signal after it reads its own peak, and silence reads `-inf`.
 #[test]
 fn a_reset_clears_the_hold() {
-    let (mut node, controls, readings) = TruePeakMeter::<f64>::new(ChannelMap::MONO);
+    let (mut node, controls) = TruePeakMeter::<f64>::new(ChannelMap::MONO);
+    let readings = controls.readings.clone();
     let mut played = Played::new(&mut node);
     played.play(frames(0.1), BLOCK, &quarter_tone, &[], |_| {});
     controls.reset.request();
@@ -86,7 +90,8 @@ fn a_reset_clears_the_hold() {
 /// The reading is stamped with the output frame at the end of the block.
 #[test]
 fn the_reading_is_stamped_with_the_output_frame_at_the_end_of_the_block() {
-    let (mut node, _, readings) = TruePeakMeter::<f64>::new(ChannelMap::MONO);
+    let (mut node, controls) = TruePeakMeter::<f64>::new(ChannelMap::MONO);
+    let readings = controls.readings;
     let mut played = Played::new(&mut node).aligned(100, 36);
     played.block(BLOCK, &quarter_tone, &[]);
     assert_eq!(readings.peak.get().frame().get(), 64 + BLOCK as u64);

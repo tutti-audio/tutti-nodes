@@ -7,7 +7,7 @@ use tutti_dsp_interpolation::BreakpointCurve;
 use tutti_graph_node::{
     AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
-use tutti_nodes_control::{Ports, Published, SyncedTransport};
+use tutti_nodes_control::{Ports, Published, SyncedTransport, TransportReadings};
 use tutti_rt_metrics::SharedCounter;
 use tutti_timeline::{Playback, Transport};
 use tutti_units::{Frame, Losses, Samples};
@@ -18,10 +18,8 @@ pub struct AutomationControls {
     /// The curve played. One published in place of it is swapped whole at the start of the next
     /// call. A publish allocates and frees: not for the audio thread.
     pub curve: Publisher<BreakpointCurve>,
-    /// The transport changes published after the node rendered their frame (`lost`), and the
-    /// publications at another rate than the graph's, which the node did not follow
-    /// (`refused`): [`SyncedTransport`].
-    pub transport_losses: SharedCounter<Losses>,
+    /// What the app reads of the node.
+    pub readings: TransportReadings,
 }
 
 /// Plays a `tutti_dsp_interpolation::BreakpointCurve` against the song position of a published
@@ -56,12 +54,12 @@ pub struct AutomationControls {
 ///
 /// `prepare` refuses a transport that counts frames at another rate than the graph's
 /// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
-/// [`transport_losses`](AutomationControls::transport_losses) and not followed. While it is, the node holds the last value it
+/// [`transport_losses`](TransportReadings::transport_losses) and not followed. While it is, the node holds the last value it
 /// wrote, as it does at a stop: a control stays where it is and does not jump.
 ///
 /// Each change queued on the transport ([`Transport::next_change`]) is followed on its frame. One published after the
 /// node rendered that frame is followed from the next one, a beat between them not given, and is counted in
-/// [`transport_losses`](AutomationControls::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
+/// [`transport_losses`](TransportReadings::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
 /// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
 ///
 /// # Example
@@ -105,12 +103,12 @@ impl<F: Float> Automation<F> {
     ) -> (Self, AutomationControls) {
         let controls = AutomationControls {
             curve: Publisher::new(curve),
-            transport_losses: SharedCounter::new(),
+            readings: TransportReadings::default(),
         };
         let node = Self {
             transport: transport.clone(),
             curve: controls.curve.clone(),
-            transport_losses: controls.transport_losses.clone(),
+            transport_losses: controls.readings.transport_losses.clone(),
             float: PhantomData,
         };
         (node, controls)

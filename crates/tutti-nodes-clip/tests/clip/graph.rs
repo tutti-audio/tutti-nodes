@@ -302,7 +302,7 @@ mod stretched {
         graph.render(36);
         apply_due(&mut machine, &transport, Frame::new(at as u64));
         graph.render(8);
-        assert_eq!(handle.late_primings().lost, 0);
+        assert_eq!(handle.readings.late_primings.get().lost, 0);
         for (k, &got) in graph.out[at + 64..at + 8 * BLOCK].iter().enumerate() {
             assert!((got - rough(64 + k)).abs() < 2e-3, "frame {}", at + 64 + k);
         }

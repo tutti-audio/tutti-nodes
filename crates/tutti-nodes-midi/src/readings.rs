@@ -14,7 +14,7 @@ pub struct NoteReadings {
     pub losses: SharedCounter<Losses>,
     /// The notes, and the per-note messages, the settings gave no output for: out of range, or
     /// filtered out (`lost`).
-    pub dropped: SharedCounter<Losses>,
+    pub unmapped: SharedCounter<Losses>,
     /// The Note Offs that matched no Note On, and were not sent (`lost`).
     pub unmatched_note_offs: SharedCounter<Losses>,
 }
@@ -23,7 +23,7 @@ impl NoteReadings {
     pub(crate) fn new() -> Self {
         Self {
             losses: SharedCounter::new(),
-            dropped: SharedCounter::new(),
+            unmapped: SharedCounter::new(),
             unmatched_note_offs: SharedCounter::new(),
         }
     }
@@ -37,9 +37,9 @@ impl NoteReadings {
             .saturating_add(now.refused_messages - seen.refused_messages);
         self.losses
             .add(Losses::refused(refused) + Losses::late(now.late_note_offs - seen.late_note_offs));
-        let dropped = (now.dropped_notes - seen.dropped_notes)
+        let unmapped = (now.dropped_notes - seen.dropped_notes)
             .saturating_add(now.dropped_messages - seen.dropped_messages);
-        self.dropped.add(Losses::lost(dropped));
+        self.unmapped.add(Losses::lost(unmapped));
         self.unmatched_note_offs.add(Losses::lost(
             now.unmatched_note_offs - seen.unmatched_note_offs,
         ));

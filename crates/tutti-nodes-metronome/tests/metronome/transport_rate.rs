@@ -40,7 +40,7 @@ fn a_later_one_is_counted_and_gives_the_clicks_a_stop_gives() {
                 transport.publish(song_at(120.0, SampleRate::HZ_48000));
             }
         });
-        (out, controls.transport_losses.get())
+        (out, controls.readings.transport_losses.get())
     };
     let (want, none) = render(false);
     let (got, one) = render(true);

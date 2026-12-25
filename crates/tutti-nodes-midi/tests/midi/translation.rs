@@ -171,13 +171,13 @@ fn bend_range(cents: u8) -> Ump {
 /// 10 ms ends: 480 frames at 48 kHz.
 #[test]
 fn a_data_entry_with_no_lsb_is_sent_at_the_end_of_its_timeout() {
-    let (node, losses) = ToMidi2::new(Seconds::new(0.01));
+    let (node, readings) = ToMidi2::new(Seconds::new(0.01));
     let mut chain = Chain::new(vec![Box::new(node)], 64);
     chain.send(100, cc(101, 0));
     chain.send(100, cc(100, 0));
     chain.send(200, cc(6, 12));
     assert_eq!(chain.render(3), [(680, bend_range(0))]);
-    assert_eq!(losses.get(), Losses::ZERO);
+    assert_eq!(readings.losses.get(), Losses::ZERO);
 }
 
 #[test]
@@ -193,7 +193,7 @@ fn a_data_entry_completed_in_time_is_sent_once() {
 
 #[test]
 fn a_data_entry_a_reset_all_controllers_discards_is_counted_and_never_sent() {
-    let (node, losses) = ToMidi2::new(Seconds::new(0.01));
+    let (node, readings) = ToMidi2::new(Seconds::new(0.01));
     let mut chain = Chain::new(vec![Box::new(node)], 64);
     chain.send(0, cc(101, 0));
     chain.send(0, cc(100, 0));
@@ -207,7 +207,7 @@ fn a_data_entry_a_reset_all_controllers_discards_is_counted_and_never_sent() {
         ),
     );
     assert_eq!(chain.render(4), [(2, reset)]);
-    assert_eq!(losses.get(), Losses::lost(1));
+    assert_eq!(readings.losses.get(), Losses::lost(1));
 }
 
 #[test]
@@ -220,7 +220,7 @@ fn a_midi2_packet_passes_to_midi2_as_it_is() {
 
 #[test]
 fn a_midi2_control_change_the_protocol_ignores_is_not_passed_on() {
-    let (node, losses) = ToMidi2::new(Seconds::new(0.01));
+    let (node, readings) = ToMidi2::new(Seconds::new(0.01));
     let mut chain = Chain::new(vec![Box::new(node)], 64);
     let change = |number| {
         two(
@@ -235,5 +235,5 @@ fn a_midi2_control_change_the_protocol_ignores_is_not_passed_on() {
         chain.send(frame, change(number));
     }
     assert_eq!(chain.render(4), [(8, change(7))]);
-    assert_eq!(losses.get(), Losses::ZERO);
+    assert_eq!(readings.losses.get(), Losses::ZERO);
 }

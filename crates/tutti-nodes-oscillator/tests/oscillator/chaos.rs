@@ -210,7 +210,7 @@ fn an_amplitude_input_of_minus_20_db_divides_the_logistic_output_by_ten() {
 fn the_orbit_stays_at_its_start_while_the_amplitude_is_zero() {
     use tutti_nodes_contract::render_honouring_idle;
     let rate = LogisticRate::new(2.5).unwrap();
-    let (node, controls, _) =
+    let (node, controls) =
         Chaos::<f64>::new(ChaosSystem::logistic(rate), Amplitude::new(0.0).unwrap()).unwrap();
     let instance = Instance::new(node).with_tweak(move |block| {
         if block == 3 {
@@ -259,8 +259,8 @@ fn retargeted(
     write: fn(&ChaosCoefficients),
 ) -> (Vec<f64>, ChaosReadings) {
     let system = ChaosSystem::lorenz(Lorenz::classical(), step());
-    let (node, controls, readings) =
-        Chaos::<f64>::new(system, Amplitude::new(1.0).unwrap()).unwrap();
+    let (node, controls) = Chaos::<f64>::new(system, Amplitude::new(1.0).unwrap()).unwrap();
+    let readings = controls.readings.clone();
     let instance = Instance::new(node).with_tweak(move |block| {
         if block == at {
             write(&controls.coefficients);
@@ -361,7 +361,7 @@ fn a_coefficient_written_while_the_amplitude_is_zero_is_taken_at_the_next_grid_p
     // points: the orbit, still at 0.3, has taken the rate by then, so its first step is
     // `4 * 0.3 * 0.7 = 0.84`, whose output is 0.68, and not the `2 * 0.525 - 1` of a rate of 2.5.
     let rate = LogisticRate::new(2.5).unwrap();
-    let (node, controls, _) =
+    let (node, controls) =
         Chaos::<f64>::new(ChaosSystem::logistic(rate), Amplitude::new(0.0).unwrap()).unwrap();
     let instance = Instance::new(node).with_tweak(move |block| {
         if block == 1 {

@@ -54,7 +54,7 @@ latency. It plays a `StretchedClipValue` and is otherwise as `Clip`. Its `Vocode
 `HopOffset`, which says where in each hop the vocoder works: number the clips and spread them, or they all work in one
 block. Before it first sounds it primes, a step a hop: put it in the graph `VocoderSettings::lead` frames ahead, about
 4 000 at the default window of 1 024. One that comes later is bridged: the source plays at its own pitch, attacks
-whole, until the vocoder has primed, and `StretchedClipHandle::late_primings` counts it. A locate then a roll loses
+whole, until the vocoder has primed, and `StretchedClipReadings::late_primings` counts it. A locate then a roll loses
 nothing. A clip has a second vocoder for the jumps of the position known that far ahead, a queued seek, a loop's wrap
 and a jump of the map, which are spliced with nothing lost; a seek for the next block, or a loop shorter than the lead
 while playback wraps in it, is bridged, as is a change that moves what is read by more than the vocoder can follow:

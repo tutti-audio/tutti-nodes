@@ -13,12 +13,11 @@ use tutti_dsp_time_varying_delay::{
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
-use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
+use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, TransportReadings, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
-use tutti_rt_metrics::SharedCounter;
 use tutti_timeline::Transport;
-use tutti_units::{BeatDuration, Feedback, Frame, Hz, Losses, Phase, Samples, Seconds, Tail};
+use tutti_units::{BeatDuration, Feedback, Frame, Hz, Phase, Samples, Seconds, Tail};
 
 /// The fastest sweep the rate control allows. The dsp holds the oscillator's step under half a
 /// cycle a frame; a sweep is slow, and this is a node's limit and not the dsp's.
@@ -86,10 +85,8 @@ pub struct SyncedSweptDelayControls {
     pub division: Param<BeatDuration>,
     /// As [`SweptDelayControls::feedback`].
     pub feedback: Param<Feedback>,
-    /// The transport changes published after the node rendered their frame (`lost`), and the
-    /// publications at another rate than the graph's, which the node did not follow
-    /// (`refused`): [`SyncedTransport`](tutti_nodes_control::SyncedTransport).
-    pub transport_losses: SharedCounter<Losses>,
+    /// What the app reads of the node.
+    pub readings: TransportReadings,
 }
 
 /// A delay line read at a delay that an oscillator sweeps, over tutti-dsp-time-varying-delay: a
@@ -158,13 +155,13 @@ pub struct SyncedSweptDelayControls {
 ///
 /// `prepare` refuses a transport that counts frames at another rate than the graph's
 /// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
-/// [`transport_losses`](SyncedSweptDelayControls::transport_losses) and not followed. While it is, the sweep runs on at the speed
+/// [`transport_losses`](TransportReadings::transport_losses) and not followed. While it is, the sweep runs on at the speed
 /// it had, as it would if the tempo stayed, and it is put back on the song when a transport at the graph's rate is
 /// published: the tone goes on with no step or stop.
 ///
 /// Each change queued on the transport ([`Transport::next_change`]) is followed on its frame. One published after the
 /// node rendered that frame is followed from the next one, a beat between them not given, and is counted in
-/// [`transport_losses`](SyncedSweptDelayControls::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
+/// [`transport_losses`](TransportReadings::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
 /// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
 ///
 /// # Example
@@ -292,7 +289,7 @@ impl<F: Float> SweptDelay<F> {
             centre: Param::new(sweep.centre),
             depth: Param::new(sweep.depth),
             division: Param::new(division),
-            transport_losses: SharedCounter::new(),
+            readings: TransportReadings::default(),
             feedback: Param::new(sweep.feedback),
         };
         let node = Self {
@@ -304,7 +301,7 @@ impl<F: Float> SweptDelay<F> {
             rate: Rate::Beats(
                 transport.clone(),
                 controls.division.clone(),
-                controls.transport_losses.clone(),
+                controls.readings.transport_losses.clone(),
             ),
             feedback: controls.feedback.clone(),
             float: PhantomData,

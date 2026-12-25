@@ -81,7 +81,7 @@ fn a_located_clip_is_prepared_once_its_pages_are_in() {
     );
     run(&mut out, &mut streamed, at + 2_048, false);
     on_time(&out.out[0], at + 64..at + 2_048, at.wrapping_sub(120_000));
-    assert_eq!(streamed.handle.missing().lost, 0);
+    assert_eq!(streamed.handle.readings.missing.get().lost, 0);
     assert_eq!(streamed.handle.prepared(), Some(count), "rolling");
 }
 

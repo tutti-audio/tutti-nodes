@@ -918,5 +918,5 @@ fn every_segment_of_a_long_map_is_loaded() {
     for _ in 0..80 {
         out.block(64);
     }
-    assert_eq!(streamed.handle.missing().lost, 0);
+    assert_eq!(streamed.handle.readings.missing.get().lost, 0);
 }

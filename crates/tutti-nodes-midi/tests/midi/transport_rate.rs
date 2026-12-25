@@ -26,17 +26,17 @@ type Made = (Box<dyn Node<f64>>, SharedCounter<Losses>);
 
 fn arpeggiator(transport: &Publisher<Transport>) -> Made {
     let (node, controls) = Arpeggiator::synced(transport, BeatDuration::new(0.25), 7);
-    (Box::new(node), controls.transport_losses)
+    (Box::new(node), controls.readings.transport_losses)
 }
 
 fn note_repeat(transport: &Publisher<Transport>) -> Made {
     let (node, controls) = NoteRepeat::synced(transport, BeatDuration::new(0.25));
-    (Box::new(node), controls.transport_losses)
+    (Box::new(node), controls.readings.transport_losses)
 }
 
 fn midi_delay(transport: &Publisher<Transport>) -> Made {
     let (node, controls) = MidiDelay::synced(transport, BeatDuration::new(0.25));
-    (Box::new(node), controls.transport_losses)
+    (Box::new(node), controls.readings.transport_losses)
 }
 
 fn clip_player(transport: &Publisher<Transport>) -> Made {
@@ -55,7 +55,7 @@ fn clip_player(transport: &Publisher<Transport>) -> Made {
         (5.4, off(76)),
     ]);
     let (node, controls) = ClipPlayer::new(transport, clip);
-    (Box::new(node), controls.transport_losses)
+    (Box::new(node), controls.readings.transport_losses)
 }
 
 fn clock_out(transport: &Publisher<Transport>) -> Made {

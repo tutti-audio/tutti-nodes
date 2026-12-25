@@ -175,7 +175,7 @@ fn a_chaos_wakes_for_each_of_its_cells() {
     wakes(
         2,
         || {
-            let (node, controls, _) = Chaos::<f64>::new(
+            let (node, controls) = Chaos::<f64>::new(
                 ChaosSystem::logistic(LogisticRate::new(3.9).unwrap()),
                 Amplitude::new(0.0).unwrap(),
             )

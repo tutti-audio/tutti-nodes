@@ -25,7 +25,8 @@ pub use handoff::{Handoff, ProcessorAlive};
 pub use places::{PlaceReader, PlaceSource, PlaceTable, ReaderInUse, Replacer};
 pub use ports::Ports;
 pub use published::{
-    Published, SyncedTransport, TransportRateError, transport_grid_cycles, transport_grid_position,
+    Published, SyncedTransport, TransportRateError, TransportReadings, transport_grid_cycles,
+    transport_grid_position,
 };
 pub use setting::Setting;
 pub use song_lock::{SongLock, transport_runs_evenly};

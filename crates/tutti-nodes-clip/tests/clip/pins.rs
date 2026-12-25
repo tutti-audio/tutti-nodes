@@ -37,7 +37,10 @@ fn over_the_wrap(margin: f64) -> (u64, Vec<f32>) {
     // The wrap is on output frame 24 000, and source frame 72 000 is in the page to 72 704.
     run(&mut out, &mut streamed, 21_184, true);
     run(&mut out, &mut streamed, 28_800, false);
-    (streamed.handle.missing().lost, out.out.swap_remove(0))
+    (
+        streamed.handle.readings.missing.get().lost,
+        out.out.swap_remove(0),
+    )
 }
 
 /// The start of an armed loop is kept loaded, so a wrap onto it misses nothing though the feeder
@@ -61,7 +64,7 @@ fn every_wrap_misses_nothing() {
     streamed.handle.set(whole(LONG)).unwrap();
     let mut out = Rendering::over(&mut streamed.node);
     run(&mut out, &mut streamed, 240_000, true);
-    assert_eq!(streamed.handle.missing().lost, 0);
+    assert_eq!(streamed.handle.readings.missing.get().lost, 0);
     assert_eq!(streamed.feeder.targets(), [(Target::LoopStart, Pin::Kept)]);
 }
 
@@ -84,7 +87,7 @@ fn a_queued_jump_is_kept_before_it_is_near() {
     // Up to the frame with no more filling: the target's pages are in, though the way there is
     // not.
     run(&mut out, &mut streamed, 48_000, false);
-    let missed = streamed.handle.missing().lost;
+    let missed = streamed.handle.readings.missing.get().lost;
     let applied = machine.advance(at).unwrap().clone();
     streamed.transport.publish(applied);
     run(&mut out, &mut streamed, 52_800, false);
@@ -93,7 +96,7 @@ fn a_queued_jump_is_kept_before_it_is_near() {
         48_064..52_800,
         48_000_usize.wrapping_sub(96_000),
     );
-    assert_eq!(streamed.handle.missing().lost, missed);
+    assert_eq!(streamed.handle.readings.missing.get().lost, missed);
     assert_eq!(streamed.feeder.targets(), [(Target::Jump, Pin::Kept)]);
 }
 
@@ -123,7 +126,7 @@ fn frames_composed_past_a_queued_seek_are_not_missing() {
     streamed.transport.publish(applied);
     run(&mut out, &mut streamed, 52_800, true);
     assert!(out.out[0].iter().all(|&x| x == 0.0));
-    assert_eq!(streamed.handle.missing().lost, 0);
+    assert_eq!(streamed.handle.readings.missing.get().lost, 0);
 }
 
 /// A target's pages go when it does, and a clip that sounds at none and is far from the playhead
@@ -185,7 +188,7 @@ fn a_target_that_does_not_fit_is_refused_and_the_rest_plays() {
         matches!(targets, [(Target::LoopStart, Pin::Refused(_))]),
         "{targets:?}"
     );
-    assert_eq!(streamed.handle.missing().lost, 0);
+    assert_eq!(streamed.handle.readings.missing.get().lost, 0);
 }
 
 /// Segment `n` of a map whose segments last `lasts` seconds, each from its own place of the source.
@@ -250,11 +253,11 @@ fn jump_to(cues: usize, fills: Option<usize>, beat: f64) -> u64 {
     }
     let mut out = Rendering::over(&mut streamed.node);
     run(&mut out, &mut streamed, 1_024, false);
-    assert_eq!(streamed.handle.missing().lost, 0);
+    assert_eq!(streamed.handle.readings.missing.get().lost, 0);
     let covered = streamed.feeder.covers(Beat::new(beat));
     streamed.roll_at(1_024, beat);
     run(&mut out, &mut streamed, 3_072, false);
-    let missed = streamed.handle.missing().lost;
+    let missed = streamed.handle.readings.missing.get().lost;
     // What `covers` said before the jump is what the jump then found.
     let found = if missed == 0 { Cover::Hit } else { Cover::Miss };
     assert_eq!(covered, found, "{missed} frames missed");

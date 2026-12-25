@@ -15,7 +15,8 @@ fn read(readings: &tutti_nodes_meter::StereoReadings) -> (f64, f64, f64, f64) {
 }
 
 fn run(signal: impl Fn(usize, u64) -> f64) -> (f64, f64, f64, f64) {
-    let (mut node, _, readings) = StereoMeter::<f64>::new();
+    let (mut node, controls) = StereoMeter::<f64>::new();
+    let readings = controls.readings;
     let mut played = Played::new(&mut node);
     played.play(frames(3.0), BLOCK, &signal, &[], |_| {});
     read(&readings)
@@ -79,7 +80,8 @@ fn a_sine_and_its_inverse_correlate_at_exactly_one_and_minus_one() {
 /// `cross / left = (e^-1 - 0.01 (1 - e^-1)) / (e^-1 + 0.01 (1 - e^-1))` of the sums.
 #[test]
 fn the_correlation_weighs_each_part_by_its_level() {
-    let (mut node, controls, readings) = StereoMeter::<f64>::new();
+    let (mut node, controls) = StereoMeter::<f64>::new();
+    let readings = controls.readings.clone();
     controls.time.store(tutti_units::Seconds::new(0.1));
     let mut played = Played::new(&mut node);
     played.play(frames(3.0), BLOCK, &|_, _| 1.0, &[], |_| {});
@@ -94,7 +96,8 @@ fn the_correlation_weighs_each_part_by_its_level() {
 /// Silence after a signal lowers every sum alike: the levels fall and the correlation stays.
 #[test]
 fn silence_after_a_signal_keeps_its_correlation_and_lowers_its_levels() {
-    let (mut node, _, readings) = StereoMeter::<f64>::new();
+    let (mut node, controls) = StereoMeter::<f64>::new();
+    let readings = controls.readings;
     let mut played = Played::new(&mut node);
     played.play(frames(3.0), BLOCK, &|_, _| 0.5, &[], |_| {});
     let loud = read(&readings);
@@ -107,7 +110,8 @@ fn silence_after_a_signal_keeps_its_correlation_and_lowers_its_levels() {
 /// The stamp is the output frame at the end of the block, whatever its length.
 #[test]
 fn the_stereo_reading_is_stamped_with_the_end_of_its_block() {
-    let (mut node, _, readings) = StereoMeter::<f64>::new();
+    let (mut node, controls) = StereoMeter::<f64>::new();
+    let readings = controls.readings;
     let mut played = Played::new(&mut node);
     played.block(37, &|_, _| 0.5, &[]);
     assert_eq!(readings.correlation.get().frame().get(), 37);
@@ -119,7 +123,8 @@ fn the_stereo_reading_is_stamped_with_the_end_of_its_block() {
 /// has `1 - 1/e` of the mean square of its mid after 0.1 s, `10 log10 (1 - 1/e)` dB.
 #[test]
 fn a_time_input_adds_seconds_to_the_cell() {
-    let (mut node, controls, readings) = StereoMeter::<f64>::new();
+    let (mut node, controls) = StereoMeter::<f64>::new();
+    let readings = controls.readings.clone();
     controls.time.store(tutti_units::Seconds::ZERO);
     let mut played = Played::new(&mut node);
     played.play(frames(0.1), BLOCK, &|_, _| 1.0, &[0.1], |_| {});

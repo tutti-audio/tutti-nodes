@@ -46,12 +46,12 @@ pub const ECHO_EVENTS: usize = 512;
 ///
 /// `prepare` refuses a transport that counts frames at another rate than the graph's
 /// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
-/// [`transport_losses`](MidiDelayControls::transport_losses) and not followed. While it is, a synced delay does what it does at a
+/// [`transport_losses`](MidiDelayReadings::transport_losses) and not followed. While it is, a synced delay does what it does at a
 /// stop: it drops the echoes to come and ends those that sound, so none is left sounding or put off the beat.
 ///
 /// Each change queued on the transport ([`Transport::next_change`]) is followed on its frame. One published after the
 /// node rendered that frame is followed from the next one, a beat between them not given, and is counted in
-/// [`transport_losses`](MidiDelayControls::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
+/// [`transport_losses`](MidiDelayReadings::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
 /// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
 #[derive(Debug)]
 pub struct MidiDelay {
@@ -59,8 +59,19 @@ pub struct MidiDelay {
     repeats: Param<u8>,
     decay: Param<Normalized>,
     capacity: usize,
-    readings: NoteReadings,
-    transport_losses: SharedCounter<Losses>,
+    readings: MidiDelayReadings,
+}
+
+/// What an app reads of a [`MidiDelay`]. A clone reads the same counts, each from when the node was made.
+#[derive(Clone, Debug)]
+pub struct MidiDelayReadings {
+    /// What the node refused (an echo past its capacity is a refused note) and sent late.
+    pub notes: NoteReadings,
+    /// The transport changes published after the node rendered their frame (`lost`), and the
+    /// publications at another rate than the graph's, which a synced node did not follow
+    /// (`refused`): [`SyncedTransport`](tutti_nodes_control::SyncedTransport). A free
+    /// node reads no transport.
+    pub transport_losses: SharedCounter<Losses>,
 }
 
 /// The handle of a [`MidiDelay`].
@@ -72,13 +83,8 @@ pub struct MidiDelayControls {
     pub repeats: Param<u8>,
     /// The factor from one velocity to the next.
     pub decay: Param<Normalized>,
-    /// What the node refused (an echo past its capacity is a refused note) and sent late.
-    pub readings: NoteReadings,
-    /// The transport changes published after the node rendered their frame (`lost`), and the
-    /// publications at another rate than the graph's, which a synced node did not follow
-    /// (`refused`): [`SyncedTransport`](tutti_nodes_control::SyncedTransport). A free
-    /// node reads no transport.
-    pub transport_losses: SharedCounter<Losses>,
+    /// What the app reads of the node.
+    pub readings: MidiDelayReadings,
 }
 
 impl MidiDelay {
@@ -112,15 +118,16 @@ impl MidiDelay {
             repeats: Param::new(settings.repeats),
             decay: Param::new(settings.decay),
             capacity: ECHO_EVENTS,
-            readings: NoteReadings::new(),
-            transport_losses: SharedCounter::new(),
+            readings: MidiDelayReadings {
+                notes: NoteReadings::new(),
+                transport_losses: SharedCounter::new(),
+            },
         };
         let controls = MidiDelayControls {
             interval,
             repeats: node.repeats.clone(),
             decay: node.decay.clone(),
             readings: node.readings.clone(),
-            transport_losses: node.transport_losses.clone(),
         };
         (node, controls)
     }
@@ -156,12 +163,12 @@ impl<F: Float> Node<F> for MidiDelay {
             input,
             output,
             effect,
-            clock: Clock::new(&self.source, &self.transport_losses, cx)
+            clock: Clock::new(&self.source, &self.readings.transport_losses, cx)
                 .map_err(PrepareError::failed)?,
             repeats: self.repeats.clone(),
             decay: self.decay.clone(),
             settings: DelaySettings::default(),
-            readings: self.readings.clone(),
+            readings: self.readings.notes.clone(),
             seen: Counts::default(),
         };
         Ok((ports, Box::new(processor)))

@@ -12,8 +12,16 @@ use tutti_param::Param;
 use tutti_rt_metrics::{Counter, CounterWriter, counter};
 use tutti_units::{Cents, Hz, Losses, Normalized, Seconds};
 
-/// The cells an app writes to move a [`Grains`] node, and its count of grains dropped; clones
-/// share them.
+/// What an app reads of a [`Grains`] node. A clone reads the same count.
+#[derive(Clone, Debug)]
+pub struct GrainReadings {
+    /// The grains that found every place taken and were not started ([`Losses::refused`]), since
+    /// the node was built.
+    pub losses: Counter<Losses>,
+}
+
+/// The cells an app writes to move a [`Grains`] node, and what it reads of it; clones share
+/// both.
 #[derive(Clone, Debug)]
 pub struct GrainControls {
     /// The grains started each second, clamped to 0.01 up to the sample rate. A control input adds
@@ -30,9 +38,8 @@ pub struct GrainControls {
     pub position_jitter: Param<Normalized>,
     /// How far a grain's onset is scattered. A control input adds to it.
     pub timing_jitter: Param<Normalized>,
-    /// The grains that found every place taken and were not started ([`Losses::refused`]), since
-    /// the node was built.
-    pub dropped: Counter<Losses>,
+    /// What the app reads of the node.
+    pub readings: GrainReadings,
 }
 
 /// Grains of a recording under Hann windows, over tutti-dsp-synthesis' `Granular`.
@@ -97,7 +104,7 @@ impl<F: Float> Grains<F> {
         density: Hz,
         length: Seconds,
     ) -> (Self, GrainControls) {
-        let (_, dropped) = counter::<Losses>();
+        let (_, losses) = counter::<Losses>();
         let controls = GrainControls {
             density: Param::new(density),
             length: Param::new(length),
@@ -105,7 +112,7 @@ impl<F: Float> Grains<F> {
             pitch: Param::new(Cents::new(0.0)),
             position_jitter: Param::new(Normalized::MIN),
             timing_jitter: Param::new(Normalized::MIN),
-            dropped,
+            readings: GrainReadings { losses },
         };
         let node = Self {
             map,
@@ -124,7 +131,7 @@ impl<F: Float> Node<F> for Grains<F> {
         cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let rate = cx.config().sample_rate();
-        let Some(dropped) = self.cells.dropped.reopen() else {
+        let Some(losses) = self.cells.readings.losses.reopen() else {
             return Err(PrepareError::failed(AlreadyPrepared));
         };
         let mut ports = Ports::new();
@@ -171,7 +178,7 @@ impl<F: Float> Node<F> for Grains<F> {
                 pitch,
                 position_jitter,
                 timing_jitter,
-                dropped,
+                losses,
                 counted: 0,
             },
             out,
@@ -190,7 +197,7 @@ struct Scatter<F: Float> {
     pitch: Control<Cents>,
     position_jitter: Control<Normalized>,
     timing_jitter: Control<Normalized>,
-    dropped: CounterWriter<Losses>,
+    losses: CounterWriter<Losses>,
     /// The dsp's count of dropped grains as of the last block counted.
     counted: u64,
 }
@@ -216,7 +223,7 @@ impl<F: Float> Generator<F> for Scatter<F> {
         self.granular.process(&self.settings, &mut out);
         let dropped = self.granular.dropped();
         if dropped > self.counted {
-            self.dropped.add(Losses::refused(dropped - self.counted));
+            self.losses.add(Losses::refused(dropped - self.counted));
             self.counted = dropped;
         }
     }

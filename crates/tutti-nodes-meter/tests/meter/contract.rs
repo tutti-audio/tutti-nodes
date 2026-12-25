@@ -54,7 +54,8 @@ fn reading<Q: ReadingValue>(slot: usize, reading: Reading<Q>, combine: Combine) 
 }
 
 fn level<F: Float>(map: ChannelMap, level: Level) -> Sink<F> {
-    let (node, _, readings) = LevelMeter::<F>::new(map, level);
+    let (node, controls) = LevelMeter::<F>::new(map, level);
+    let readings = controls.readings;
     let combine = match level {
         Level::Peak => Combine::Largest,
         Level::Rms => Combine::Latest,
@@ -67,7 +68,8 @@ fn level<F: Float>(map: ChannelMap, level: Level) -> Sink<F> {
 }
 
 fn loudness<F: Float>(map: ChannelMap) -> Sink<F> {
-    let (node, _, readings) = LoudnessMeter::<F>::new(map).unwrap();
+    let (node, controls) = LoudnessMeter::<F>::new(map).unwrap();
+    let readings = controls.readings;
     Sink::new(tutti_nodes_contract::Instance::new(node), move |out| {
         let four = [
             &readings.momentary,
@@ -89,7 +91,8 @@ fn loudness<F: Float>(map: ChannelMap) -> Sink<F> {
 }
 
 fn true_peak<F: Float>(map: ChannelMap) -> Sink<F> {
-    let (node, _, readings) = TruePeakMeter::<F>::new(map);
+    let (node, controls) = TruePeakMeter::<F>::new(map);
+    let readings = controls.readings;
     Sink::new(tutti_nodes_contract::Instance::new(node), move |out| {
         out.push(reading(0, readings.peak.get(), Combine::Latest));
         for c in 0..readings.channels() {
@@ -103,7 +106,8 @@ fn true_peak<F: Float>(map: ChannelMap) -> Sink<F> {
 }
 
 fn stereo<F: Float>() -> Sink<F> {
-    let (node, _, readings) = StereoMeter::<F>::new();
+    let (node, controls) = StereoMeter::<F>::new();
+    let readings = controls.readings;
     Sink::new(tutti_nodes_contract::Instance::new(node), move |out| {
         out.push(reading(0, readings.correlation.get(), Combine::Latest));
         out.push(reading(1, readings.balance.get(), Combine::Latest));

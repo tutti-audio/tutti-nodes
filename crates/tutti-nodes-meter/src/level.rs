@@ -51,6 +51,8 @@ pub const RMS_TIME: Seconds = Seconds::new(0.3 / (2.0 * core::f64::consts::LN_10
 pub struct LevelControls {
     /// The time constant. A control input moves it linearly, in seconds.
     pub time: Param<Seconds>,
+    /// What the app reads of the meter.
+    pub readings: LevelReadings,
 }
 
 /// The readings a [`LevelMeter`] writes, one per channel; clones read the same cells.
@@ -119,11 +121,11 @@ impl LevelReadings {
 /// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_meter::{Level, LevelMeter};
 ///
-/// let (mut meter, _controls, readings) = LevelMeter::<f32>::new(ChannelMap::STEREO, Level::Rms);
+/// let (mut meter, controls) = LevelMeter::<f32>::new(ChannelMap::STEREO, Level::Rms);
 /// let (declaration, _processor) = prepare_alone(&mut meter, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 2);
 /// assert!(declaration.audio_outputs().is_empty());
-/// assert_eq!(readings.channels(), 2);
+/// assert_eq!(controls.readings.channels(), 2);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
 #[derive(Debug)]
@@ -137,16 +139,17 @@ pub struct LevelMeter<F> {
 
 impl<F: Float> LevelMeter<F> {
     /// A meter of `level` over `map`, with the default time constant of the level, and the cell
-    /// that moves it and the readings it writes.
+    /// that moves it, with the readings it writes in [`readings`](LevelControls::readings).
     #[must_use]
-    pub fn new(map: ChannelMap, level: Level) -> (Self, LevelControls, LevelReadings) {
+    pub fn new(map: ChannelMap, level: Level) -> (Self, LevelControls) {
+        let Cells { writers, readouts } = cells(map.channels().count());
         let controls = LevelControls {
             time: Param::new(match level {
                 Level::Peak => PEAK_FALL_TIME,
                 Level::Rms => RMS_TIME,
             }),
+            readings: LevelReadings { channels: readouts },
         };
-        let Cells { writers, readouts } = cells(map.channels().count());
         let node = Self {
             map,
             level,
@@ -154,8 +157,7 @@ impl<F: Float> LevelMeter<F> {
             writers: Parked::new(writers),
             float: PhantomData,
         };
-        let readings = LevelReadings { channels: readouts };
-        (node, controls, readings)
+        (node, controls)
     }
 }
 

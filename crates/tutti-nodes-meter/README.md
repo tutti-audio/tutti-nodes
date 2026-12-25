@@ -18,7 +18,7 @@ A `Reading<Q>` is a quantity (a level, a value from -1 to 1), exactly as measure
 was taken in. A `Readout<Q>` copies the pair whole from a `tutti_rt_seqlock` cell the node writes without waiting, so a reader never
 sees a level with another reading's frame.
 An app compares the frame with the one the session is playing and delays what it shows by the difference. Each node's `new`
-returns the node, its controls and its readings, whose clones share the cells.
+returns the node and its controls, whose `readings` field holds what it publishes; clones share the cells.
 
 ```rust
 use tutti_buffers::ChannelMap;
@@ -26,12 +26,11 @@ use tutti_graph_node::testing::prepare_alone;
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_meter::{Level, LevelMeter};
 
-let (mut meter, controls, readings) = LevelMeter::<f32>::new(ChannelMap::STEREO, Level::Peak);
+let (mut meter, controls) = LevelMeter::<f32>::new(ChannelMap::STEREO, Level::Peak);
 let (declaration, _processor) = prepare_alone(&mut meter, &RenderConfig::default())?;
 assert!(declaration.audio_outputs().is_empty());
 // Before the first block there is nothing to read; afterwards `value()` is the level and `frame()` its stamp.
-assert_eq!(readings.channel(0).and_then(|r| r.value()), None);
-# let _ = controls;
+assert_eq!(controls.readings.channel(0).and_then(|r| r.value()), None);
 # Ok::<(), tutti_graph_node::PrepareError>(())
 ```
 

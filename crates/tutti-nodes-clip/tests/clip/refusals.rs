@@ -197,7 +197,7 @@ fn a_tempo_change_that_shortens_a_segment_silences_it_and_counts_it() {
     check(rig.mono_out(), 58..400, |n| {
         mix(0.0, (speed * n as f64 + 1.0) / 65_536.0, n - 58)
     });
-    assert_eq!(rig.handle.out_of_range(), Losses::lost(58));
+    assert_eq!(rig.handle.readings.out_of_range.get(), Losses::lost(58));
 }
 
 /// A segment that reads 60 000 source frames a frame at 120 BPM reads 100 000 at 200 BPM, past
@@ -207,10 +207,10 @@ fn a_tempo_change_that_takes_a_speed_out_of_range_silences_it_and_counts_it() {
     let value = ramp_clip(0.0).with_map(beats(&[(0.0, 30_000.0)]));
     let mut rig = Rig::mono(playing(0, 0.0), value);
     rig.to(100);
-    assert_eq!(rig.handle.out_of_range(), Losses::ZERO);
+    assert_eq!(rig.handle.readings.out_of_range.get(), Losses::ZERO);
     rig.command(tempo(200.0));
     rig.to(300);
-    assert_eq!(rig.handle.out_of_range(), Losses::lost(200));
+    assert_eq!(rig.handle.readings.out_of_range.get(), Losses::lost(200));
     check(rig.mono_out(), 164..300, |_| 0.0);
 }
 
@@ -229,5 +229,5 @@ fn a_transport_of_another_rate_gives_counted_silence() {
     rig.publish(other);
     rig.to(400);
     check(rig.mono_out(), 100..400, |_| 0.0);
-    assert_eq!(rig.handle.other_rate(), Losses::lost(300));
+    assert_eq!(rig.handle.readings.other_rate.get(), Losses::lost(300));
 }

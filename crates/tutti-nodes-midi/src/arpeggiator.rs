@@ -43,13 +43,13 @@ use tutti_nodes_control::Published;
 ///
 /// `prepare` refuses a transport that counts frames at another rate than the graph's
 /// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
-/// [`transport_losses`](ArpeggiatorControls::transport_losses) and not followed. While it is, a synced arpeggiator does what it
+/// [`transport_losses`](ArpeggiatorReadings::transport_losses) and not followed. While it is, a synced arpeggiator does what it
 /// does at a stop: the note it sounds ends, the keys stay in the set and no step is given, so no note is left sounding
 /// or put off the beat.
 ///
 /// Each change queued on the transport ([`Transport::next_change`]) is followed on its frame. One published after the
 /// node rendered that frame is followed from the next one, a beat between them not given, and is counted in
-/// [`transport_losses`](ArpeggiatorControls::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
+/// [`transport_losses`](ArpeggiatorReadings::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
 /// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
 #[derive(Debug)]
 pub struct Arpeggiator {
@@ -61,8 +61,19 @@ pub struct Arpeggiator {
     seed: u64,
     group: Group,
     keys: usize,
-    readings: NoteReadings,
-    transport_losses: SharedCounter<Losses>,
+    readings: ArpeggiatorReadings,
+}
+
+/// What an app reads of an [`Arpeggiator`]. A clone reads the same counts, each from when the node was made.
+#[derive(Clone, Debug)]
+pub struct ArpeggiatorReadings {
+    /// What the node refused and sent late.
+    pub notes: NoteReadings,
+    /// The transport changes published after the node rendered their frame (`lost`), and the
+    /// publications at another rate than the graph's, which a synced node did not follow
+    /// (`refused`): [`SyncedTransport`](tutti_nodes_control::SyncedTransport). A free
+    /// node reads no transport.
+    pub transport_losses: SharedCounter<Losses>,
 }
 
 /// The handle of an [`Arpeggiator`].
@@ -78,13 +89,8 @@ pub struct ArpeggiatorControls {
     pub gate: Param<Normalized>,
     /// Whether a chord stays once its keys are up.
     pub latch: Param<bool>,
-    /// What the node refused and sent late.
-    pub readings: NoteReadings,
-    /// The transport changes published after the node rendered their frame (`lost`), and the
-    /// publications at another rate than the graph's, which a synced node did not follow
-    /// (`refused`): [`SyncedTransport`](tutti_nodes_control::SyncedTransport). A free
-    /// node reads no transport.
-    pub transport_losses: SharedCounter<Losses>,
+    /// What the app reads of the node.
+    pub readings: ArpeggiatorReadings,
 }
 
 impl Arpeggiator {
@@ -121,8 +127,10 @@ impl Arpeggiator {
             seed,
             group: Group::MIN,
             keys: KEY_CAPACITY,
-            readings: NoteReadings::new(),
-            transport_losses: SharedCounter::new(),
+            readings: ArpeggiatorReadings {
+                notes: NoteReadings::new(),
+                transport_losses: SharedCounter::new(),
+            },
         };
         let controls = ArpeggiatorControls {
             step,
@@ -131,7 +139,6 @@ impl Arpeggiator {
             gate: node.gate.clone(),
             latch: node.latch.clone(),
             readings: node.readings.clone(),
-            transport_losses: node.transport_losses.clone(),
         };
         (node, controls)
     }
@@ -172,8 +179,9 @@ impl<F: Float> Node<F> for Arpeggiator {
             self.keys,
             1,
             effect,
-            Clock::new(&self.source, &self.transport_losses, cx).map_err(PrepareError::failed)?,
-            self.readings.clone(),
+            Clock::new(&self.source, &self.readings.transport_losses, cx)
+                .map_err(PrepareError::failed)?,
+            self.readings.notes.clone(),
         ))
     }
 }

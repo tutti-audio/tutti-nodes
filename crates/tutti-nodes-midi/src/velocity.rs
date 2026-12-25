@@ -41,7 +41,15 @@ use tutti_nodes_control::Published;
 pub struct VelocityCurve {
     law: Publisher<VelocityLaw>,
     capacity: usize,
-    losses: SharedCounter<Losses>,
+    readings: VelocityCurveReadings,
+}
+
+/// What an app reads of a [`VelocityCurve`]. A clone reads the same count.
+#[derive(Clone, Debug)]
+pub struct VelocityCurveReadings {
+    /// The events the output refused, and the Note Ons past the node's capacity (`refused`),
+    /// since the node was made.
+    pub losses: SharedCounter<Losses>,
 }
 
 /// The handle of a [`VelocityCurve`].
@@ -50,8 +58,8 @@ pub struct VelocityCurveControls {
     /// The law of the Note Ons from the next call on. A publish allocates and frees: not for the
     /// audio thread.
     pub law: Publisher<VelocityLaw>,
-    /// The events the output refused, and the Note Ons past the node's capacity.
-    pub losses: SharedCounter<Losses>,
+    /// What the app reads of the node.
+    pub readings: VelocityCurveReadings,
 }
 
 impl VelocityCurve {
@@ -61,11 +69,13 @@ impl VelocityCurve {
         let node = Self {
             law: Publisher::new(law),
             capacity: NOTES,
-            losses: SharedCounter::new(),
+            readings: VelocityCurveReadings {
+                losses: SharedCounter::new(),
+            },
         };
         let controls = VelocityCurveControls {
             law: node.law.clone(),
-            losses: node.losses.clone(),
+            readings: node.readings.clone(),
         };
         (node, controls)
     }
@@ -92,7 +102,7 @@ impl<F: Float> Node<F> for VelocityCurve {
             output,
             law: Published::new(&self.law, cx),
             sent,
-            losses: self.losses.clone(),
+            losses: self.readings.losses.clone(),
         };
         Ok((ports, Box::new(processor)))
     }

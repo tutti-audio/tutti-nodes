@@ -22,7 +22,8 @@ fn level_at_end(
 /// 0, 1, 0, -1.
 #[test]
 fn a_full_scale_sine_peaks_at_0_dbfs() {
-    let (mut node, _, readings) = LevelMeter::<f64>::new(ChannelMap::MONO, Level::Peak);
+    let (mut node, controls) = LevelMeter::<f64>::new(ChannelMap::MONO, Level::Peak);
+    let readings = controls.readings;
     let mut played = Played::new(&mut node);
     let quarter = |_: usize, frame: u64| [0.0, 1.0, 0.0, -1.0][(frame % 4) as usize];
     let got = level_at_end(&mut played, &readings, frames(1.0), &quarter);
@@ -33,7 +34,8 @@ fn a_full_scale_sine_peaks_at_0_dbfs() {
 /// integrated (the figure of BS.1770 Annex 1 without the weighting).
 #[test]
 fn a_full_scale_sine_reads_minus_3_01_dbfs_on_an_rms_meter() {
-    let (mut node, _, readings) = LevelMeter::<f64>::new(ChannelMap::MONO, Level::Rms);
+    let (mut node, controls) = LevelMeter::<f64>::new(ChannelMap::MONO, Level::Rms);
+    let readings = controls.readings;
     let mut played = Played::new(&mut node);
     let got = level_at_end(&mut played, &readings, frames(3.0), &sine(997.0, 0.0));
     assert!((got + 3.0103).abs() <= 0.02, "{got} dBFS");
@@ -42,10 +44,11 @@ fn a_full_scale_sine_reads_minus_3_01_dbfs_on_an_rms_meter() {
 /// Each channel is read on its own: levels of 1, 0.5 and silence read 0 dB, -6.02 dB and `-inf`.
 #[test]
 fn each_channel_reads_its_own_peak() {
-    let (mut node, _, readings) = LevelMeter::<f64>::new(
+    let (mut node, controls) = LevelMeter::<f64>::new(
         ChannelMap::Discrete(tutti_buffers::ChannelCount::clamped(3)),
         Level::Peak,
     );
+    let readings = controls.readings;
     let mut played = Played::new(&mut node);
     let levels = |channel: usize, _: u64| [1.0, 0.5, 0.0][channel];
     played.play(frames(0.5), BLOCK, &levels, &[], |_| {});
@@ -61,7 +64,8 @@ fn each_channel_reads_its_own_peak() {
 /// at the block's start, so the block that ends 480 frames after 1.7 s reads the level at 1.7 s.
 #[test]
 fn the_peak_falls_20_db_in_1_7_seconds() {
-    let (mut node, _, readings) = LevelMeter::<f64>::new(ChannelMap::MONO, Level::Peak);
+    let (mut node, controls) = LevelMeter::<f64>::new(ChannelMap::MONO, Level::Peak);
+    let readings = controls.readings;
     let mut played = Played::new(&mut node);
     let impulse = |_: usize, frame: u64| f64::from(frame == 0);
     let mut at_1_7 = None;
@@ -80,7 +84,8 @@ fn the_peak_falls_20_db_in_1_7_seconds() {
 /// of its power in 300 ms, so a constant 1.0 reads `10 log10 0.99` = -0.0436 dB at 300 ms.
 #[test]
 fn the_rms_reaches_99_percent_of_the_power_in_300_ms() {
-    let (mut node, _, readings) = LevelMeter::<f64>::new(ChannelMap::MONO, Level::Rms);
+    let (mut node, controls) = LevelMeter::<f64>::new(ChannelMap::MONO, Level::Rms);
+    let readings = controls.readings;
     let mut played = Played::new(&mut node);
     let one = |_: usize, _: u64| 1.0;
     let got = level_at_end(&mut played, &readings, frames(0.3), &one);
@@ -92,7 +97,8 @@ fn the_rms_reaches_99_percent_of_the_power_in_300_ms() {
 /// signal's.
 #[test]
 fn a_zero_time_follows_the_signal_at_once() {
-    let (mut node, controls, readings) = LevelMeter::<f64>::new(ChannelMap::MONO, Level::Peak);
+    let (mut node, controls) = LevelMeter::<f64>::new(ChannelMap::MONO, Level::Peak);
+    let readings = controls.readings.clone();
     controls.time.store(Seconds::ZERO);
     let mut played = Played::new(&mut node);
     let impulse = |_: usize, frame: u64| f64::from(frame == 3);
@@ -104,7 +110,8 @@ fn a_zero_time_follows_the_signal_at_once() {
         f64::NEG_INFINITY
     );
 
-    let (mut node, controls, readings) = LevelMeter::<f64>::new(ChannelMap::MONO, Level::Rms);
+    let (mut node, controls) = LevelMeter::<f64>::new(ChannelMap::MONO, Level::Rms);
+    let readings = controls.readings.clone();
     controls.time.store(Seconds::ZERO);
     let mut played = Played::new(&mut node);
     let half = |_: usize, _: u64| 0.5;
@@ -117,7 +124,8 @@ fn a_zero_time_follows_the_signal_at_once() {
 /// 1.0 reads `10 log10 (1 - 1/e)` = -1.99 dB after 0.1 s.
 #[test]
 fn a_time_input_adds_seconds_to_the_cell() {
-    let (mut node, controls, readings) = LevelMeter::<f64>::new(ChannelMap::MONO, Level::Rms);
+    let (mut node, controls) = LevelMeter::<f64>::new(ChannelMap::MONO, Level::Rms);
+    let readings = controls.readings.clone();
     controls.time.store(Seconds::ZERO);
     let mut played = Played::new(&mut node);
     let one = |_: usize, _: u64| 1.0;
@@ -133,7 +141,8 @@ fn a_time_input_adds_seconds_to_the_cell() {
 #[test]
 fn a_nan_sample_leaves_the_level_where_it_was() {
     for level in [Level::Peak, Level::Rms] {
-        let (mut node, _, readings) = LevelMeter::<f64>::new(ChannelMap::MONO, level);
+        let (mut node, controls) = LevelMeter::<f64>::new(ChannelMap::MONO, level);
+        let readings = controls.readings;
         let mut played = Played::new(&mut node);
         played.play(BLOCK as u64, BLOCK, &|_, _| 0.5, &[], |_| {});
         played.play(BLOCK as u64, BLOCK, &|_, _| f64::NAN, &[], |_| {});
@@ -146,7 +155,8 @@ fn a_nan_sample_leaves_the_level_where_it_was() {
 /// alignment less the arrival, plus the block's length.
 #[test]
 fn the_reading_is_stamped_with_the_output_frame_at_the_end_of_the_block() {
-    let (mut node, _, readings) = LevelMeter::<f64>::new(ChannelMap::MONO, Level::Peak);
+    let (mut node, controls) = LevelMeter::<f64>::new(ChannelMap::MONO, Level::Peak);
+    let readings = controls.readings;
     let mut played = Played::new(&mut node).aligned(256, 64);
     assert_eq!(
         readings.channel(0).unwrap().value(),

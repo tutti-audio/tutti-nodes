@@ -32,7 +32,7 @@ use tutti_units::{Seconds, Semitones};
 
 // An octave up, then to MIDI 2.0: wire one node's event output to the next one's input.
 let (up, controls) = Transpose::new(Semitones::new(12.0));
-let (to_midi2, losses) = ToMidi2::new(Seconds::new(0.1));
+let (to_midi2, to_midi2_readings) = ToMidi2::new(Seconds::new(0.1));
 ```
 
 The nodes that play in time are made `free` or `synced`. A synced one takes the `Publisher` of the `tutti_timeline::Transport`

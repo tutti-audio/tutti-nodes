@@ -60,7 +60,7 @@ pub enum ChaosCoefficients {
     },
 }
 
-/// The cells an app writes to move a [`Chaos`] node; clones share them.
+/// The cells an app writes to move a [`Chaos`] node, and what it reads of it; clones share them.
 #[derive(Clone, Debug)]
 pub struct ChaosControls {
     /// The amplitude, a linear gain. A control input moves it in decibels, at every frame, and the
@@ -68,6 +68,8 @@ pub struct ChaosControls {
     pub amplitude: Param<Amplitude>,
     /// The coefficients of the system the node was built with.
     pub coefficients: ChaosCoefficients,
+    /// What the app reads of the node.
+    pub readings: ChaosReadings,
 }
 
 /// What a [`Chaos`] node reports; clones share the counts.
@@ -523,40 +525,36 @@ impl<F: Float> Orbit<F> {
 /// use tutti_units::Amplitude;
 ///
 /// let system = ChaosSystem::logistic(LogisticRate::new(3.9).unwrap());
-/// let (mut chaos, _controls, readings) =
+/// let (mut chaos, controls) =
 ///     Chaos::<f32>::new(system, Amplitude::new(0.5).unwrap()).unwrap();
 /// let (declaration, _processor) = prepare_alone(&mut chaos, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 2);
-/// assert_eq!(readings.losses.get(), Default::default());
+/// assert_eq!(controls.readings.losses.get(), Default::default());
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
 #[derive(Debug)]
 pub struct Chaos<F: Float> {
     built: Built<F>,
     controls: ChaosControls,
-    readings: ChaosReadings,
 }
 
 impl<F: Float> Chaos<F> {
-    /// A generator of `system` at `amplitude`, the cells that move it and what it reports; `None`
-    /// when the system's bound does not contain its start.
+    /// A generator of `system` at `amplitude`, and the cells that move it, with what it reports
+    /// in [`readings`](ChaosControls::readings); `None` when the system's bound does not contain
+    /// its start.
     #[must_use]
-    pub fn new(
-        system: ChaosSystem,
-        amplitude: Amplitude,
-    ) -> Option<(Self, ChaosControls, ChaosReadings)> {
+    pub fn new(system: ChaosSystem, amplitude: Amplitude) -> Option<(Self, ChaosControls)> {
         let built = Built::new(system)?;
         let controls = ChaosControls {
             amplitude: Param::new(amplitude),
             coefficients: built.cells(),
+            readings: ChaosReadings::default(),
         };
-        let readings = ChaosReadings::default();
         let node = Self {
             built,
             controls: controls.clone(),
-            readings: readings.clone(),
         };
-        Some((node, controls, readings))
+        Some((node, controls))
     }
 }
 
@@ -574,7 +572,7 @@ impl<F: Float> Node<F> for Chaos<F> {
             // No coefficient is NaN, so the first aim is made.
             designed: DesignedValues::new([f64::NAN; COEFFICIENTS]),
             resets: 0,
-            losses: self.readings.losses.clone(),
+            losses: self.controls.readings.losses.clone(),
         };
         let values = orbit.steered.values(None);
         orbit.aim(values);

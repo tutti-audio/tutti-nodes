@@ -55,7 +55,7 @@ fn a_later_one_is_counted_and_the_lfo_runs_on_at_the_speed_it_had() {
                 transport.publish(song_at(150.0, SampleRate::HZ_48000));
             }
         });
-        (wave, controls.transport_losses.get())
+        (wave, controls.readings.transport_losses.get())
     };
     let (want, none) = render(false);
     let (got, one) = render(true);
@@ -77,7 +77,7 @@ fn a_later_one_is_counted_and_the_automation_holds_the_value_it_had() {
             transport.publish(song_at(120.0, SampleRate::HZ_48000));
         }
     });
-    assert_eq!(controls.transport_losses.get(), Losses::refused(1));
+    assert_eq!(controls.readings.transport_losses.get(), Losses::refused(1));
     let at = |frame: u64| frame as f64 / 96_000.0;
     for (frame, &got) in (0..).zip(&out) {
         let want = if (OTHER..AGAIN).contains(&frame) {

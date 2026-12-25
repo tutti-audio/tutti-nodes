@@ -19,6 +19,8 @@ pub struct LoudnessControls {
     /// Clears the integrated loudness and the loudness range, the windows of the momentary and
     /// short-term loudness and the true peaks; the next block measures from nothing.
     pub reset: Reset,
+    /// What the app reads of the meter.
+    pub readings: LoudnessReadings,
 }
 
 /// The readings a [`LoudnessMeter`] writes; clones read the same cells.
@@ -97,10 +99,10 @@ impl LoudnessReadings {
 /// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_meter::LoudnessMeter;
 ///
-/// let (mut meter, _controls, readings) = LoudnessMeter::<f32>::new(ChannelMap::STEREO)?;
+/// let (mut meter, controls) = LoudnessMeter::<f32>::new(ChannelMap::STEREO)?;
 /// let (declaration, _processor) = prepare_alone(&mut meter, &RenderConfig::default())?;
 /// assert_eq!(declaration.audio_inputs().len(), 1);
-/// assert_eq!(readings.momentary.get().value(), None);
+/// assert_eq!(controls.readings.momentary.get().value(), None);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
@@ -113,19 +115,15 @@ pub struct LoudnessMeter<F> {
 }
 
 impl<F: Float> LoudnessMeter<F> {
-    /// A meter over `map`, the request that clears it and the readings it writes. Allocates.
+    /// A meter over `map`, and the request that clears it, with the readings it writes in
+    /// [`readings`](LoudnessControls::readings). Allocates.
     ///
     /// # Errors
     ///
     /// [`ChannelWeightError`] when `map` is ambisonic or its channels are not the speakers of a
     /// sound system.
-    pub fn new(
-        map: ChannelMap,
-    ) -> Result<(Self, LoudnessControls, LoudnessReadings), ChannelWeightError> {
+    pub fn new(map: ChannelMap) -> Result<(Self, LoudnessControls), ChannelWeightError> {
         let weights = channel_weights(&map)?;
-        let controls = LoudnessControls {
-            reset: Reset::new(),
-        };
         let (momentary_writer, momentary) = cell();
         let (short_term_writer, short_term) = cell();
         let (integrated_writer, integrated) = cell();
@@ -134,12 +132,15 @@ impl<F: Float> LoudnessMeter<F> {
             writers: peak_writers,
             readouts: true_peaks,
         } = cells(map.channels().count());
-        let readings = LoudnessReadings {
-            momentary,
-            short_term,
-            integrated,
-            range,
-            true_peaks,
+        let controls = LoudnessControls {
+            reset: Reset::new(),
+            readings: LoudnessReadings {
+                momentary,
+                short_term,
+                integrated,
+                range,
+                true_peaks,
+            },
         };
         let node = Self {
             map,
@@ -154,7 +155,7 @@ impl<F: Float> LoudnessMeter<F> {
             }),
             float: PhantomData,
         };
-        Ok((node, controls, readings))
+        Ok((node, controls))
     }
 }
 

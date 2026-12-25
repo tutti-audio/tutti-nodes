@@ -220,7 +220,7 @@ pub(crate) fn source<F: Float>(
             build!(node, controls.amplitude, single, 0)
         }
         _ => {
-            let (node, controls, _) = Chaos::<F>::new(system(which), amplitude).unwrap();
+            let (node, controls) = Chaos::<F>::new(system(which), amplitude).unwrap();
             let coefficients = match which {
                 6 => 1,
                 7 => 2,

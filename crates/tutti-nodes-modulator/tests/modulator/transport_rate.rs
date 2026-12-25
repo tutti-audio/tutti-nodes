@@ -29,7 +29,7 @@ fn tremolo(transport: &Publisher<Transport>) -> Made {
         BeatDuration::new(0.5),
         Bipolar::MAX,
     );
-    (Box::new(node), controls.transport_losses)
+    (Box::new(node), controls.readings.transport_losses)
 }
 
 fn pan(transport: &Publisher<Transport>) -> Made {
@@ -39,7 +39,7 @@ fn pan(transport: &Publisher<Transport>) -> Made {
         BeatDuration::new(0.5),
         Bipolar::MAX,
     );
-    (Box::new(node), controls.transport_losses)
+    (Box::new(node), controls.readings.transport_losses)
 }
 
 /// Makes a node that reads `transport`.

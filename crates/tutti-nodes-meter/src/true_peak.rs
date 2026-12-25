@@ -15,6 +15,8 @@ use tutti_units::{Db, Frame};
 pub struct TruePeakControls {
     /// Clears the kept peak; the next block measures from nothing.
     pub reset: Reset,
+    /// What the app reads of the meter.
+    pub readings: TruePeakReadings,
 }
 
 /// The readings a [`TruePeakMeter`] writes; clones read the same cells.
@@ -83,11 +85,11 @@ struct TruePeakWriters {
 /// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_meter::TruePeakMeter;
 ///
-/// let (mut meter, controls, readings) = TruePeakMeter::<f32>::new(ChannelMap::STEREO);
+/// let (mut meter, controls) = TruePeakMeter::<f32>::new(ChannelMap::STEREO);
 /// let (declaration, _processor) = prepare_alone(&mut meter, &RenderConfig::default())?;
 /// assert!(declaration.audio_outputs().is_empty());
 /// controls.reset.request();
-/// assert_eq!(readings.peak.get().value(), None);
+/// assert_eq!(controls.readings.peak.get().value(), None);
 /// # Ok::<(), tutti_graph_node::PrepareError>(())
 /// ```
 #[derive(Debug)]
@@ -99,18 +101,19 @@ pub struct TruePeakMeter<F> {
 }
 
 impl<F: Float> TruePeakMeter<F> {
-    /// A meter over `map`, the request that clears it and the readings it writes. Allocates.
+    /// A meter over `map`, and the request that clears it, with the readings it writes in
+    /// [`readings`](TruePeakControls::readings). Allocates.
     #[must_use]
-    pub fn new(map: ChannelMap) -> (Self, TruePeakControls, TruePeakReadings) {
-        let controls = TruePeakControls {
-            reset: Reset::new(),
-        };
+    pub fn new(map: ChannelMap) -> (Self, TruePeakControls) {
         let (peak_writer, peak) = cell();
         let Cells {
             writers: channel_writers,
             readouts: channels,
         } = cells(map.channels().count());
-        let readings = TruePeakReadings { peak, channels };
+        let controls = TruePeakControls {
+            reset: Reset::new(),
+            readings: TruePeakReadings { peak, channels },
+        };
         let node = Self {
             map,
             reset: controls.reset.clone(),
@@ -120,7 +123,7 @@ impl<F: Float> TruePeakMeter<F> {
             }),
             float: PhantomData,
         };
-        (node, controls, readings)
+        (node, controls)
     }
 }
 

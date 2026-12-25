@@ -1,7 +1,9 @@
 //! [`StretchedClip`]: a clip whose pitch is kept at any speed, its handle and its value.
 
 use crate::error::ClipError;
-use crate::handle::{ClipHandle, Reading, Shared, StreamedClipHandle};
+use crate::handle::{
+    ClipHandle, ClipReadings, Reading, Shared, StreamedClipHandle, StreamedClipReadings,
+};
 use crate::level::ClipFade;
 use crate::material::Memory;
 use crate::settings::VocoderSettings;
@@ -160,10 +162,6 @@ impl Counts {
         let channels = channels.channels();
         Ok(Vocoded::new(channels, settings, config.sample_rate(), late))
     }
-
-    pub(crate) fn late(&self) -> Losses {
-        self.late.get()
-    }
 }
 
 /// A [`Clip`](crate::Clip) whose pitch is kept: audio in memory placed on the transport, read at
@@ -197,7 +195,7 @@ impl Counts {
 /// window and hop the bridge is 768 frames, 16 ms at 48 kHz, after which a clip at speed 2 has
 /// skipped 16 ms of its source, one at speed 4 48 ms, and one at speed 0.5 plays 8 ms of it a
 /// second time. At speed 1 it is heard as a plain clip. Each counts as a
-/// [late priming](StretchedClipHandle::late_primings). Another seek before the bridge ends
+/// [late priming](StretchedClipReadings::late_primings). Another seek before the bridge ends
 /// places the source at its target at once, so a dragged playhead is heard as the source in pieces
 /// at its own pitch. A clip that starts inside a bridge starts on its own first sample.
 ///
@@ -292,10 +290,18 @@ impl<F: Float> StretchedClip<F> {
             settings,
             counts: counts.clone(),
         };
+        let ClipReadings {
+            out_of_range,
+            other_rate,
+        } = handle.readings.clone();
         let handle = StretchedClipHandle {
+            readings: StretchedClipReadings {
+                out_of_range,
+                other_rate,
+                late_primings: counts.late,
+            },
             handle,
             settings,
-            counts,
             current: None,
         };
         (node, handle)
@@ -314,13 +320,31 @@ impl<F: Float + SamplePoint<F> + FftFloat> Node<F> for StretchedClip<F> {
     }
 }
 
+/// What an app reads of a [`StretchedClip`] node, each count from when the node was made. A clone
+/// reads the same counts.
+#[derive(Clone, Debug)]
+pub struct StretchedClipReadings {
+    /// The frames left silent because a tempo change took a segment of a beat map out of the
+    /// speeds a clip reads at, or under 64 output frames.
+    pub out_of_range: Counter<Losses>,
+    /// The frames left silent while a transport of another rate than the session's played.
+    pub other_rate: Counter<Losses>,
+    /// The [bridged starts](StretchedClip#bridged-starts): the clip had to sound where its
+    /// vocoder was not primed, and played its source at unit step until it was. It counts
+    /// bridges, not what an app did: a dragged playhead counts one for each seek, a tempo dragged
+    /// under a bridge counts no more than that bridge, and a bridge whose pages are late is still
+    /// one. A queued seek or a wrap primed for in time counts nothing.
+    pub late_primings: Counter<Losses>,
+}
+
 /// The control side of a [`StretchedClip`] node.
 ///
 /// As [`ClipHandle`].
 pub struct StretchedClipHandle<F: Float> {
+    /// What the app reads of the node.
+    pub readings: StretchedClipReadings,
     handle: ClipHandle<F>,
     settings: VocoderSettings,
-    counts: Counts,
     current: Option<StretchedClipValue<F>>,
 }
 
@@ -338,7 +362,7 @@ impl<F: Float> StretchedClipHandle<F> {
     /// [`ClipError`] as [`ClipHandle::set`] gives it, and [`ClipError::Speed`] for a segment of
     /// the map that reads under a quarter of a frame or over four an output frame. A tempo change
     /// that takes a beat map out of that leaves its frames silent and counted in
-    /// [`out_of_range`](Self::out_of_range).
+    /// [`out_of_range`](StretchedClipReadings::out_of_range).
     pub fn set(&mut self, value: StretchedClipValue<F>) -> Result<Generation, ClipError> {
         let reading = reading(&self.settings, value.transients);
         let generation = self.handle.set_read(value.clip.clone(), reading)?;
@@ -372,32 +396,10 @@ impl<F: Float> StretchedClipHandle<F> {
         self.settings
     }
 
-    /// The [bridged starts](StretchedClip#bridged-starts): the clip had to sound where its
-    /// vocoder was not primed, and played its source at unit step until it was. It counts
-    /// bridges, not what an app did: a dragged playhead counts one for each seek, a tempo dragged
-    /// under a bridge counts no more than that bridge, and a bridge whose pages are late is still
-    /// one. A queued seek or a wrap primed for in time counts nothing.
-    #[must_use]
-    pub fn late_primings(&self) -> Losses {
-        self.counts.late()
-    }
-
     /// As [`ClipHandle::applied`].
     #[must_use]
     pub fn applied(&self) -> Generation {
         self.handle.applied()
-    }
-
-    /// As [`ClipHandle::out_of_range`].
-    #[must_use]
-    pub fn out_of_range(&self) -> Losses {
-        self.handle.out_of_range()
-    }
-
-    /// As [`ClipHandle::other_rate`].
-    #[must_use]
-    pub fn other_rate(&self) -> Losses {
-        self.handle.other_rate()
     }
 
     /// As [`ClipHandle::prepared`], with the vocoder primed for the stopped beat: from the blocks
@@ -472,10 +474,20 @@ impl<F: Float> StretchedStreamedClip<F> {
             settings,
             counts: counts.clone(),
         };
+        let StreamedClipReadings {
+            out_of_range,
+            other_rate,
+            missing,
+        } = handle.readings.clone();
         let handle = StretchedStreamedClipHandle {
+            readings: StretchedStreamedClipReadings {
+                out_of_range,
+                other_rate,
+                missing,
+                late_primings: counts.late,
+            },
             handle,
             settings,
-            counts,
             current: None,
         };
         Ok((node, handle, feeder))
@@ -493,13 +505,34 @@ impl<F: Float + SamplePoint<F> + FftFloat> Node<F> for StretchedStreamedClip<F> 
     }
 }
 
+/// What an app reads of a [`StretchedStreamedClip`] node, each count from when the node was made.
+/// A clone reads the same counts.
+#[derive(Clone, Debug)]
+pub struct StretchedStreamedClipReadings {
+    /// The frames left silent because a tempo change took a segment of a beat map out of the
+    /// speeds a clip reads at, or under 64 output frames.
+    pub out_of_range: Counter<Losses>,
+    /// The frames left silent while a transport of another rate than the session's played.
+    pub other_rate: Counter<Losses>,
+    /// The frames left silent because their pages were not in: a seek to where nothing was
+    /// loaded, a source too slow, or one that failed.
+    pub missing: Counter<Losses>,
+    /// The [bridged starts](StretchedClip#bridged-starts): the clip had to sound where its
+    /// vocoder was not primed, and played its source at unit step until it was. It counts
+    /// bridges, not what an app did: a dragged playhead counts one for each seek, a tempo dragged
+    /// under a bridge counts no more than that bridge, and a bridge whose pages are late is still
+    /// one. A queued seek or a wrap primed for in time counts nothing.
+    pub late_primings: Counter<Losses>,
+}
+
 /// The control side of a [`StretchedStreamedClip`] node.
 ///
 /// As [`StreamedClipHandle`] and [`StretchedClipHandle`].
 pub struct StretchedStreamedClipHandle<F: Float> {
+    /// What the app reads of the node.
+    pub readings: StretchedStreamedClipReadings,
     handle: StreamedClipHandle<F>,
     settings: VocoderSettings,
-    counts: Counts,
     current: Option<StretchedClipValue<F, Streamed>>,
 }
 
@@ -571,34 +604,10 @@ impl<F: Float> StretchedStreamedClipHandle<F> {
         self.settings
     }
 
-    /// As [`StreamedClipHandle::missing`].
-    #[must_use]
-    pub fn missing(&self) -> Losses {
-        self.handle.missing()
-    }
-
-    /// As [`StretchedClipHandle::late_primings`].
-    #[must_use]
-    pub fn late_primings(&self) -> Losses {
-        self.counts.late()
-    }
-
     /// As [`StreamedClipHandle::applied`].
     #[must_use]
     pub fn applied(&self) -> Generation {
         self.handle.applied()
-    }
-
-    /// As [`StreamedClipHandle::out_of_range`].
-    #[must_use]
-    pub fn out_of_range(&self) -> Losses {
-        self.handle.out_of_range()
-    }
-
-    /// As [`StreamedClipHandle::other_rate`].
-    #[must_use]
-    pub fn other_rate(&self) -> Losses {
-        self.handle.other_rate()
     }
 
     /// As [`StreamedClipHandle::prepared`], with the vocoder primed for the stopped beat.

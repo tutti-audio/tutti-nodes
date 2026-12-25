@@ -145,6 +145,31 @@ impl<F: Float, A> Prepared<F, A> {
     }
 }
 
+/// What an app reads of a [`Clip`] node, each count from when the node was made. A clone reads the
+/// same counts.
+#[derive(Clone, Debug)]
+pub struct ClipReadings {
+    /// The frames left silent because a tempo change took a segment of a beat map out of the
+    /// speeds a clip reads at, or under 64 output frames.
+    pub out_of_range: Counter<Losses>,
+    /// The frames left silent while a transport of another rate than the session's played.
+    pub other_rate: Counter<Losses>,
+}
+
+/// What an app reads of a [`StreamedClip`] node, each count from when the node was made. A clone
+/// reads the same counts.
+#[derive(Clone, Debug)]
+pub struct StreamedClipReadings {
+    /// The frames left silent because a tempo change took a segment of a beat map out of the
+    /// speeds a clip reads at, or under 64 output frames.
+    pub out_of_range: Counter<Losses>,
+    /// The frames left silent while a transport of another rate than the session's played.
+    pub other_rate: Counter<Losses>,
+    /// The frames left silent because their pages were not in: a seek to where nothing was
+    /// loaded, a source too slow, or one that failed.
+    pub missing: Counter<Losses>,
+}
+
 /// The control side of a [`Clip`] node: it sets what the node plays. Its parts are also what a
 /// [`StreamedClipHandle`] is made of.
 ///
@@ -153,6 +178,8 @@ impl<F: Float, A> Prepared<F, A> {
 /// reached the generation `set` returned. A replaced value's audio is let go of by
 /// `Graph::reclaim`, or at the next `set`.
 pub struct ClipHandle<F: Float, A = ClipAudio<F>> {
+    /// What the app reads of the node.
+    pub readings: ClipReadings,
     values: Publisher<Stored<F, A>>,
     transport: Publisher<Transport>,
     channels: ChannelMap,
@@ -163,8 +190,6 @@ pub struct ClipHandle<F: Float, A = ClipAudio<F>> {
     issued: Generation,
     band: Option<Arc<BandLimit<F>>>,
     applied: Gauge<Generation>,
-    out_of_range: Counter<Losses>,
-    other_rate: Counter<Losses>,
     /// One past the locate count the node is prepared for, or 0 for none.
     prepared: Gauge<u64>,
 }
@@ -238,8 +263,10 @@ impl<F: Float, A: Send + Sync + 'static> ClipHandle<F, A> {
             issued: Generation::new(0),
             band: None,
             applied,
-            out_of_range,
-            other_rate,
+            readings: ClipReadings {
+                out_of_range,
+                other_rate,
+            },
             prepared,
         };
         (node, handle)
@@ -251,19 +278,6 @@ impl<F: Float, A: Send + Sync + 'static> ClipHandle<F, A> {
     #[must_use]
     pub fn applied(&self) -> Generation {
         self.applied.get()
-    }
-
-    /// The frames left silent because a tempo change took a segment of a beat map out of the
-    /// speeds a clip reads at, or under 64 output frames.
-    #[must_use]
-    pub fn out_of_range(&self) -> Losses {
-        self.out_of_range.get()
-    }
-
-    /// The frames left silent while a transport of another rate than the session's played.
-    #[must_use]
-    pub fn other_rate(&self) -> Losses {
-        self.other_rate.get()
     }
 
     /// The [locate count](Transport::locates) the node is prepared for, in the shape
@@ -414,7 +428,7 @@ impl<F: Float> ClipHandle<F> {
     /// finite, or a fade-out on a clip with no length; or a segment of the map that reads at a
     /// speed out of range or lasts under 64 output frames. A beat map is measured under the
     /// tempo map published now: a later tempo change that takes a segment out of range leaves
-    /// its frames silent and counted in [`out_of_range`](Self::out_of_range).
+    /// its frames silent and counted in [`out_of_range`](ClipReadings::out_of_range).
     pub fn set(&mut self, value: ClipValue<F>) -> Result<Generation, ClipError> {
         self.set_read(value, Reading::DIRECT)
     }
@@ -480,10 +494,11 @@ pub(crate) struct SourceBounds {
 ///
 /// As [`ClipHandle`], for a value that holds no audio.
 pub struct StreamedClipHandle<F: Float> {
+    /// What the app reads of the node.
+    pub readings: StreamedClipReadings,
     handle: ClipHandle<F, Streamed>,
     source: SourceBounds,
     capacity: StreamCapacity,
-    missing: Counter<Losses>,
     cues: Publisher<Cues>,
     cued: Generation,
 }
@@ -502,11 +517,19 @@ impl<F: Float> StreamedClipHandle<F> {
         missing: Counter<Losses>,
         cues: Publisher<Cues>,
     ) -> Self {
+        let ClipReadings {
+            out_of_range,
+            other_rate,
+        } = handle.readings.clone();
         Self {
+            readings: StreamedClipReadings {
+                out_of_range,
+                other_rate,
+                missing,
+            },
             handle,
             source,
             capacity,
-            missing,
             cues,
             cued: Generation::new(0),
         }
@@ -552,13 +575,6 @@ impl<F: Float> StreamedClipHandle<F> {
     #[must_use]
     pub fn prepared(&self) -> Option<Locates> {
         self.handle.prepared()
-    }
-
-    /// The frames left silent because their pages were not in: a seek to where nothing was
-    /// loaded, a source too slow, or one that failed.
-    #[must_use]
-    pub fn missing(&self) -> Losses {
-        self.missing.get()
     }
 
     /// Another streamed clip node with the value set here now, over `source`, for a render of its
@@ -638,18 +654,6 @@ impl<F: Float> StreamedClipHandle<F> {
     #[must_use]
     pub fn applied(&self) -> Generation {
         self.handle.applied()
-    }
-
-    /// As [`ClipHandle::out_of_range`].
-    #[must_use]
-    pub fn out_of_range(&self) -> Losses {
-        self.handle.out_of_range()
-    }
-
-    /// As [`ClipHandle::other_rate`].
-    #[must_use]
-    pub fn other_rate(&self) -> Losses {
-        self.handle.other_rate()
     }
 }
 

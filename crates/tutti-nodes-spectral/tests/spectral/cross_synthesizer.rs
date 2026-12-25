@@ -295,7 +295,7 @@ fn a_lifter_written_to_a_running_vocoder_moves_it_as_the_dsps_setter_does() {
     let want = dsp_moved(Some(4));
     assert_ne!(want, dsp_moved(None), "the move changes nothing");
     assert_same_bits(&out, &want, "the lifter");
-    assert_eq!(controls.refused.get(), Losses::default());
+    assert_eq!(controls.readings.losses.get(), Losses::default());
 }
 
 #[test]
@@ -303,7 +303,7 @@ fn a_lifter_past_half_the_window_is_refused_and_counted() {
     // Half of a window of 256 is 128, which a cutoff has to be under.
     let (out, controls) = written(128);
     assert_same_bits(&out, &dsp_moved(None), "the lifter it had");
-    assert_eq!(controls.refused.get(), Losses::refused(1));
+    assert_eq!(controls.readings.losses.get(), Losses::refused(1));
 }
 
 #[test]
@@ -312,7 +312,7 @@ fn a_lifter_refused_before_the_node_is_prepared_is_counted() {
     controls.lifter.store(lifter(1_000));
     let out = drive(node, RenderConfig::default(), &[noise(0), noise(1)]);
     assert_same_bits(&out[0], &dsp_moved(None), "the lifter it was built with");
-    assert_eq!(controls.refused.get(), Losses::refused(1));
+    assert_eq!(controls.readings.losses.get(), Losses::refused(1));
 }
 
 #[test]
@@ -320,7 +320,10 @@ fn every_cell_of_the_vocoder_wakes_it() {
     every_cell_wakes(
         || {
             let (node, controls) = controlled::<f64>(ChannelMap::MONO, 256);
-            let CrossSynthesizerControls { lifter, refused: _ } = controls;
+            let CrossSynthesizerControls {
+                lifter,
+                readings: _,
+            } = controls;
             let write = CellWrite::new("lifter", move || {
                 lifter.store(Lifter::new(4).unwrap());
             });

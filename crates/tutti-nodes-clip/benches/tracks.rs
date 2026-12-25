@@ -197,7 +197,7 @@ impl Session {
     fn missing(&self) -> u64 {
         self.nodes
             .iter()
-            .map(|player| player.handle.missing().lost)
+            .map(|player| player.handle.readings.missing.get().lost)
             .sum()
     }
 }

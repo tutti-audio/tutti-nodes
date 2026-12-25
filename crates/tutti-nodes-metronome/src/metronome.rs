@@ -10,7 +10,9 @@ use tutti_dsp_synthesis::{Click, ClickControls};
 use tutti_graph_node::{
     AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
-use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, Published, SyncedTransport};
+use tutti_nodes_control::{
+    Control, DesignedValues, Grid, Ports, Published, SyncedTransport, TransportReadings,
+};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_rt_metrics::SharedCounter;
@@ -29,10 +31,8 @@ pub struct MetronomeControls {
     /// The count-in before the transport's play start, `None` for none: publishing `None` calls
     /// one off.
     pub count_in: Publisher<Option<CountIn>>,
-    /// The transport changes published after the node rendered their frame (`lost`), and the
-    /// publications at another rate than the graph's, which the node did not follow
-    /// (`refused`): [`SyncedTransport`].
-    pub transport_losses: SharedCounter<Losses>,
+    /// What the app reads of the node.
+    pub readings: TransportReadings,
 }
 
 impl MetronomeControls {
@@ -71,12 +71,12 @@ impl MetronomeControls {
 ///
 /// `prepare` refuses a transport that counts frames at another rate than the graph's
 /// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
-/// [`transport_losses`](MetronomeControls::transport_losses) and not followed. While it is, the node gives no clicks, those of a
+/// [`transport_losses`](TransportReadings::transport_losses) and not followed. While it is, the node gives no clicks, those of a
 /// count-in included, and a click that is sounding rings to its end: no click is better than one off the beat.
 ///
 /// Each change queued on the transport ([`Transport::next_change`]) is followed on its frame. One published after the
 /// node rendered that frame is followed from the next one, a beat between them not given, and is counted in
-/// [`transport_losses`](MetronomeControls::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
+/// [`transport_losses`](TransportReadings::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
 /// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
 ///
 /// # Example
@@ -123,14 +123,14 @@ impl<F: Float> Metronome<F> {
         let controls = MetronomeControls {
             level: Param::new(Db::new(0.0)),
             count_in: Publisher::new(None),
-            transport_losses: SharedCounter::new(),
+            readings: TransportReadings::default(),
         };
         let node = Self {
             transport: transport.clone(),
             clicks: ClickControls::DEFAULT,
             level: controls.level.clone(),
             count_in: controls.count_in.clone(),
-            transport_losses: controls.transport_losses.clone(),
+            transport_losses: controls.readings.transport_losses.clone(),
             float: PhantomData,
         };
         (node, controls)

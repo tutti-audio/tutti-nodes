@@ -205,7 +205,7 @@ fn a_note_past_the_capacity_of_a_velocity_curve_is_not_sent_and_is_counted() {
     chain.send(10, on(60, 100));
     chain.send(20, on(64, 100));
     assert_eq!(chain.render(1), [(10, on(60, 100))]);
-    assert_eq!(controls.losses.get().refused, 1);
+    assert_eq!(controls.readings.losses.get().refused, 1);
 }
 
 #[test]
