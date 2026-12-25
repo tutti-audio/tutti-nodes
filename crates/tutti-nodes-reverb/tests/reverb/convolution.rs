@@ -2,6 +2,7 @@
 //! matrix shapes, the response swapped under it, idle and the checks every node passes.
 
 use tutti_buffers::{ChannelCount, ChannelMap, Planes};
+use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_contract::{
     CellWrite, Instance, Shape, SkipWrite, Source, Step, assert_near, every_cell_wakes,
@@ -16,7 +17,7 @@ use tutti_nodes_convolution::{
 use tutti_nodes_reverb::{ConvolutionReverb, ConvolutionReverbControls};
 use tutti_units::{Db, SampleRate, Samples, Seconds, StereoWidth};
 
-use crate::support::{BLOCK, RATE, channel, played};
+use crate::support::{BLOCK, RATE, call, channel, config_at, noise_at, played};
 
 /// One signal input and the pre-delay, width, wet and dry control inputs.
 const SHAPE: Shape = Shape {
@@ -125,6 +126,53 @@ fn the_pre_delay_moves_the_wet_signal_by_exactly_its_frames_and_not_the_dry() {
             assert_near(y, noise(0, n) + delayed(0, n, frames), 1e-9, "a frame");
         }
     }
+}
+
+#[test]
+fn a_width_still_ramping_at_the_idle_report_has_arrived_after_the_skip() {
+    // The response sounds from its first frame, so what is left of the width's ramp of 16 frames
+    // after a skip would be heard. The width is written just before a call of 4 frames, so the
+    // ramp has only started when the call reports: the reverb is at rest, having heard nothing.
+    // One node is then skipped for 64 blocks; the other is called for all of them.
+    const WRITTEN: usize = 4;
+    const SILENT: u64 = 64;
+    let silence = [0.0f32; BLOCK];
+    let resume = (BLOCK + WRITTEN) as u64 + SILENT * BLOCK as u64;
+    let (through, none) = ([1.0f32, 0.0], [0.0f32, 0.0]);
+    let heard = |skipped: bool| {
+        let paths = [through, none, none, through].concat();
+        let response = MatrixImpulseResponse::new(
+            ChannelCount::STEREO,
+            ChannelCount::STEREO,
+            &Planes::new(&paths, ChannelCount::clamped(4)).unwrap(),
+            SampleRate::HZ_48000,
+            cut(Head::Direct),
+        )
+        .unwrap();
+        let (mut node, controls, _) = ConvolutionReverb::from_matrix(
+            ChannelMap::STEREO,
+            ChannelMap::STEREO,
+            response,
+            swap(0),
+        )
+        .unwrap();
+        let mut rig = NodeRig::prepare(&mut node, config_at(SampleRate::HZ_48000)).unwrap();
+        call(&mut rig, 0, &silence);
+        controls.width.store(StereoWidth::MONO);
+        call(&mut rig, BLOCK as u64, &silence[..WRITTEN]);
+        assert!(rig.has_reported_idle());
+        if !skipped {
+            for block in 0..SILENT {
+                let at = (BLOCK + WRITTEN) as u64 + block * BLOCK as u64;
+                call(&mut rig, at, &silence);
+            }
+        }
+        call(&mut rig, resume, &noise_at(resume, BLOCK)).map(|plane| plane.to_vec())
+    };
+    let [left, right] = heard(false);
+    assert!(left.iter().any(|&y| y != 0.0), "the reverb played nothing");
+    assert_eq!(left, right, "a width of zero");
+    assert_eq!(heard(true), [left, right]);
 }
 
 #[test]
