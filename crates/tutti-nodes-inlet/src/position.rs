@@ -2,7 +2,7 @@
 
 use crate::ClockRatio;
 use bytemuck::{Pod, Zeroable};
-use tutti_rt_seqlock::{Attempt, SeqLockReader, SeqLockWriter};
+use tutti_rt_seqlock::{SeqLockReader, SeqLockWriter};
 use tutti_units::{Frame, SampleSpan};
 
 /// One pair of an inlet's two streams: at output frame [`output`](Self::output) the node played
@@ -44,25 +44,20 @@ pub struct InletPositions {
 
 impl InletPositions {
     /// The pair of the last block that played a frame, its three figures from that one block;
-    /// `None` before the node played one.
+    /// `None` before the node played one. It does not wait: it makes at most 64 copies of the
+    /// cell, and gives `None` too when the node was writing during every one of them, which a
+    /// later call does not meet.
     ///
     /// After the ring ran dry it stays the pair from before the gap until a frame of the new start
     /// is played.
     #[must_use]
     pub fn latest(&self) -> Option<InletPosition> {
-        loop {
-            match self.cell.read_once() {
-                Attempt::Unwritten => return None,
-                Attempt::Stable(_, raw) => {
-                    return Some(InletPosition {
-                        output: Frame::new(raw.output),
-                        input: SampleSpan::clamped(raw.input),
-                        ratio: ClockRatio::clamped(raw.ratio),
-                    });
-                }
-                Attempt::Torn => std::thread::yield_now(),
-            }
-        }
+        let raw = self.cell.read()?;
+        Some(InletPosition {
+            output: Frame::new(raw.output),
+            input: SampleSpan::clamped(raw.input),
+            ratio: ClockRatio::clamped(raw.ratio),
+        })
     }
 }
 
