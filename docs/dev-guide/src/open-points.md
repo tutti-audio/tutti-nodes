@@ -3,10 +3,13 @@
 What the nodes still find missing or awkward in the node interface (`tutti-graph-node`) and in the dsp crates. None blocks
 a node; each is a change to the crate named.
 
-## tutti-graph-node
+## tutti-units
 
 - **`Source::Constant(f64::INFINITY)` through `Real::from_design` becomes `f64::MAX`**, which is documented but easy to
   miss when a test feeds a non-finite block (`Float::from_f32` keeps an infinity).
+
+## tutti-graph-node
+
 - **A node is not told that it is bypassed.** This is a limit by design: the app builds a bypass from gain and mix nodes,
   and sends All Notes Off before it bypasses a node that keeps notes, which would otherwise go on sounding them.
 
@@ -28,9 +31,6 @@ a node; each is a change to the crate named.
   song's tempo map at another speed, so the seconds of its positions are not the song's seconds, by a factor and not only
   by the follower's trim, and the time code of a position is made of those seconds. An app that follows time code and has
   to pass it on passes on what it receives.
-- **`ClockOut`'s grid is the meter's.** `next_grid_frame` counts its lines from the meter change in force, so under a
-  signature with 64ths or finer, whose changes fall between two Clocks, the Clocks leave the 24ths of beat 0.
-
 ## tutti-dsp
 
 - **The brass lips bend the pitch up and barely down.** `Brass` models the lips as one outward-striking valve, which sounds
@@ -52,10 +52,10 @@ a node; each is a change to the crate named.
 - **The second order of antialiasing loses two digits in `f32`.** It divides a difference of two values the size of the
   input by the difference of the inputs, so the `f32` output strays from the `f64` one by up to 1e-4 (1e-5 for the other
   shapes).
-- **A pre-delay and a wet level are not in the dsp reverbs.** The reverb nodes compose them (N64) from a `Delay`, the dsp's
+- **A pre-delay and a wet level are not in the dsp reverbs.** The reverb nodes compose them from a `Delay`, the dsp's
   `StereoWidening` for the width, and a gain of their own. The stage counts the pre-delay's part of the tail itself, from the
   longest the pre-delay can be; `Delay::tail` states a ring-out of its own, and using it there has not been tried.
-- **`FdnReverb::new` takes a table of at most 16 line lengths in `FdnLayout::tuned`, and the layout is for a rate.** The
+- **`FdnLayout::tuned` has a table of 16 line lengths, and a layout is for a rate.** The
   node takes a count of lines and builds the layout in `prepare`, so a layout of its own lengths (`FdnLayout::new`) is not
   offered, and neither is a Hadamard matrix.
 - **The plate's tail is loose for a short decay.** At a decay of 50 ms the figure is up to 1.84 times the measured ring-out at
@@ -72,7 +72,7 @@ a node; each is a change to the crate named.
   `SeriesFilter` and `Crossover` now count what their states carry from an earlier design, in a figure that runs down as frames
   pass, and `Idle` starts its count again as it runs down.
 - **The resonators ask for what they store on a slow clock.** `tail_now` reads every stored frame, so a node asks at most
-  once a largest block (N127) and reports idle up to two of them after the sound is under the floor.
+  once a largest block and reports idle up to two of them after the sound is under the floor.
 - **The graph has no per-block tail.** This is a limit by design: a node sleeps by its own tail. It reports only that it is
   idle (`Io::report_idle`), so the figure `tail_now` answers is used as yes or no, and nothing downstream learns how long a
   ring-out has left.
