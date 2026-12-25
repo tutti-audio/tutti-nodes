@@ -210,11 +210,12 @@ fn the_waveguide_string_passes_the_checks() {
 #[test]
 fn the_bowed_string_passes_the_checks() {
     passes(
-        shape(6),
+        shape(5),
         || Instance::new(bowed::<f32>().0),
         || Instance::new(bowed::<f64>().0),
     );
-    rests(shape(6), || Instance::new(bowed::<f64>().0));
+    // Its DC blocker rings some 400 blocks after the string is silent.
+    rests_within(800, shape(5), || Instance::new(bowed::<f64>().0));
 }
 
 #[test]
@@ -552,13 +553,13 @@ fn every_cell_of_the_pick_comb_and_the_strings_wakes_them() {
         ];
         (Instance::new(node), writes)
     });
-    wakes(shape(6), 0, || {
+    // A bowed string's DC blocker rings some 400 blocks after the string is silent.
+    wakes_after(800, shape(5), 0, || {
         let (node, controls) = bowed::<f64>();
         let BowedStringControls {
             frequency,
             decay,
             bow,
-            pickup,
             force,
             capture,
         } = controls;
@@ -566,8 +567,7 @@ fn every_cell_of_the_pick_comb_and_the_strings_wakes_them() {
             frequency_write("frequency", frequency, 300.0),
             seconds("decay", decay, 0.01),
             level("bow", bow, 0.6),
-            level("pickup", pickup, 0.3),
-            level("force", force, 0.9),
+            level("force", force, 0.6),
             CellWrite::new("capture", move || capture.store(Amplitude::clamped(0.2))),
         ];
         (Instance::new(node), writes)
@@ -700,7 +700,7 @@ fn a_pitch_written_to_a_resting_string_has_arrived_when_it_is_next_struck() {
         signal: Source::Step(script.resume_frame()),
         ..script
     };
-    heard(bow, 6, &|| {
+    heard(bow, 5, &|| {
         let (node, controls) = bowed::<f64>();
         (Instance::new(node), controls.frequency)
     });

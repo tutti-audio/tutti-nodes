@@ -141,21 +141,33 @@ pub(crate) fn played_unwired<F: Float>(
 /// this one compares it with a node that never reports, so a clear that is not the rest of the
 /// silence is caught.
 pub(crate) fn skipping_equals_running<F: Float>(
-    mut make: impl FnMut() -> Instance<F>,
+    make: impl FnMut() -> Instance<F>,
     shape: Shape,
     script: &[Step],
 ) -> usize {
-    let skipped = render_honouring_idle(make(), shape, RenderConfig::default(), script);
-    let ran = tutti_nodes_contract::played(make(), shape, script);
-    let honoured: Vec<f64> = skipped.blocks.into_iter().flatten().collect();
-    assert_eq!(honoured.len(), ran.len());
+    let (honoured, ran, skipped) = skipped_and_running(make, shape, script);
     for (at, (a, b)) in honoured.iter().zip(&ran).enumerate() {
         assert!(
             a.to_bits() == b.to_bits(),
             "sample {at}: skipping gives {a:e} where running gives {b:e}",
         );
     }
-    skipped.skipped
+    skipped
+}
+
+/// The two outputs [`skipping_equals_running`] compares, skipped as the renderer skips and then
+/// called through every block, and the blocks skipped; for a node whose state is not exactly at
+/// rest when it is cleared, whose test compares them within a bound.
+pub(crate) fn skipped_and_running<F: Float>(
+    mut make: impl FnMut() -> Instance<F>,
+    shape: Shape,
+    script: &[Step],
+) -> (Vec<f64>, Vec<f64>, usize) {
+    let skipped = render_honouring_idle(make(), shape, RenderConfig::default(), script);
+    let ran = tutti_nodes_contract::played(make(), shape, script);
+    let honoured: Vec<f64> = skipped.blocks.into_iter().flatten().collect();
+    assert_eq!(honoured.len(), ran.len());
+    (honoured, ran, skipped.skipped)
 }
 
 /// `script` with `source` on control input `control` in every block.

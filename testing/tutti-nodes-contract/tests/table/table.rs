@@ -364,11 +364,11 @@ fn dynamics() {
         spec: onset("limiter", 1, 240),
         make: Limiter::new(STEREO, Lookahead::DEFAULT, Detection::SamplePeak).0,
     }
-    // A true-peak detector needs the oversampler's up delay, rounded up, and a frame: the 5 ms of
-    // lookahead is longer.
+    // A true-peak detector reads a peak the oversampler's up delay late, rounded up, and a frame:
+    // 38 frames on top of the 240 of lookahead.
     row! {
         node: Limiter<F>,
-        spec: onset("limiter, true peak", 1, 240),
+        spec: onset("limiter, true peak", 1, 278),
         make: Limiter::new(STEREO, Lookahead::DEFAULT, Detection::TruePeak).0,
     }
     row! {
@@ -930,21 +930,21 @@ fn oscillators() {
 #[test]
 fn resonators() {
     // The half-bands of an oversampled string: at a factor of 1 (up to 1 kHz) none, at a violin's
-    // factor of 2 33 frames (half the 65 of the round trip, rounded up), at the factor of 4 of a
-    // range up to 6 kHz 36. A brass bore takes the same half-bands.
+    // factor of 4 36 frames, at the factor of 8 of a range up to 6 kHz 38. A brass bore takes the
+    // same half-bands.
     row! {
         node: BowedString<F>,
-        spec: centre("bowed string, a cello's range", 1, 0),
+        spec: no_impulse("bowed string, a cello's range", 1, 0, BOWED),
         make: bowed(1_000.0),
     }
     row! {
         node: BowedString<F>,
-        spec: centre("bowed string, a violin's range", 1, 33),
+        spec: no_impulse("bowed string, a violin's range", 1, 36, BOWED),
         make: bowed(3_500.0),
     }
     row! {
         node: BowedString<F>,
-        spec: centre("bowed string, a range to 6 kHz", 1, 36),
+        spec: no_impulse("bowed string, a range to 6 kHz", 1, 38, BOWED),
         make: bowed(6_000.0),
     }
     row! {
@@ -1032,14 +1032,14 @@ fn brass<F: crate::row::Width>(highest: f64) -> Brass<F> {
     Brass::new(Hz::new(466.0), LowestPitch::DEFAULT, highest).0
 }
 
-/// A bow that reads the string where it touches it, at 50 Hz, sticking at any speed: an impulse of
-/// the velocity reaches the pickup at once, and the ends' echoes long after the half-bands have
-/// rung out, so the response's centre is the latency.
+/// Why no impulse is read through a bowed string: its output is at the bridge.
+const BOWED: &str = "the wave reaches the bridge along the string, which is musical";
+
+/// A bowed string at 50 Hz, sticking at any speed.
 fn bowed<F: crate::row::Width>(highest: f64) -> BowedString<F> {
     let highest = HighestPitch::new(Hz::new(highest)).expect("a pitch");
     let (node, controls) = BowedString::new(Hz::new(50.0), LowestPitch::DEFAULT, highest);
     controls.bow.store(unit(0.5));
-    controls.pickup.store(unit(0.5));
     controls.force.store(unit(0.9));
     controls.capture.store(Amplitude::clamped(1_000.0));
     node

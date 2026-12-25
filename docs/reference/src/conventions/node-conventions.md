@@ -196,7 +196,7 @@ node from reporting; a runner at exact rest (N35) still reports.
 `a_driven_leveller_is_skipped_once_its_window_has_emptied_and_its_reports_are_honest`;
 `a_driven_shaper_is_skipped_once_its_envelopes_have_fallen_and_its_reports_are_honest`;
 `a_driven_gate_is_skipped_and_gives_the_bits_of_one_that_runs_the_silence`;
-`a_driven_limiter_is_skipped_and_gives_the_bits_of_one_that_runs_the_silence`;
+`a_driven_limiter_is_skipped_and_gives_the_sound_of_one_that_runs_the_silence`;
 `a_driven_brickwall_is_skipped_and_gives_the_bits_of_one_that_runs_the_silence`;
 (`tutti-nodes-gain`): `a_gain_reports_idle_after_the_first_silent_block_and_is_skipped_from_the_next`; `a_gain_never_reports_idle_while_its_input_has_sound`; `a_gain_never_reports_idle_while_its_control_input_has_sound`;
 `a_mix_reports_idle_once_every_input_is_silent_and_never_while_one_has_sound`; `a_crossfade_reports_idle_once_both_signals_are_silent_and_never_while_either_has_sound`; (`tutti-nodes-delay`): `the_output_is_the_echo_train_until_the_ring_out_is_over_and_exact_zero_after_it`; `a_ring_out_longer_than_the_silence_is_never_reported_as_idle`; `a_block_with_sound_in_the_middle_of_the_silence_restarts_the_count`; `a_delay_never_reports_idle_while_a_control_input_has_sound`; `a_delay_never_reports_idle_while_its_input_has_sound`; `a_swept_delay_reports_idle_when_the_dsps_tail_to_the_floor_has_run`; `a_phaser_reports_idle_when_the_dsps_tail_to_the_floor_has_run`; `a_flanger_at_a_feedback_of_0_95_reports_idle_at_its_lines_rest_before_its_tail`; (`tutti-nodes-modulator`): `a_frequency_shifter_reports_idle_when_the_dsps_tail_to_the_floor_has_run`.
@@ -204,7 +204,9 @@ node from reporting; a runner at exact rest (N35) still reports.
 <a id="n8"></a>**N8.** Honouring a node's idle reports and dropping them shall give the same bits. A node that reports idle
 shall therefore clear its recursive state in the call that reports, so that a skipped call and a call on silence both give
 exact `+0.0` (`tutti_nodes_idle::Idle`: `rest` takes the clearing as an argument, so a report never leaves a state behind).
-A node whose output rests at another value names it instead (N113). The contract checks the honesty with the rig's
+A node whose output rests at another value names it instead (N113). Where the state a node
+clears is within the idle floor of its rest and not at it, as a limiter's recovering gain is, its sound and that of one
+called through the silence differ by less than that floor. The contract checks the honesty with the rig's
 `honour_idle` on and off. A source reports idle only where N45 says.
 
 <a id="n113"></a>**N113.** A node whose output stands at a value other than 0 while its inputs are silent and no event arrives may
@@ -412,7 +414,7 @@ be centred on the impulse's frame plus the latency, the centroid of its energy t
 `a_response_half_a_frame_late_declared_as_one_frame_is_centred_to_within_half_a_frame`;
 `a_symmetric_response_that_declares_no_latency_is_caught`; `a_response_half_a_frame_late_that_declares_two_frames_is_caught`;
 (`tutti-nodes-filter`): `every_response_passes_the_checks_at_f32_mono`; (`tutti-nodes-gain`): `the_fade_passes_the_checks_at_f32_mono`;
-(`tutti-nodes-dynamics`): `the_declared_latency_is_the_lookahead_and_the_signal_arrives_that_late`; `a_true_peak_limiter_declares_at_least_the_lookahead`.
+(`tutti-nodes-dynamics`): `the_declared_latency_is_the_lookahead_and_the_signal_arrives_that_late`; `a_true_peak_limiter_declares_the_detector_delay_on_top_of_the_lookahead`.
 
 <a id="n13"></a>**N13.** A node shall be a `Node<F>` for every graph float `F`, and its `f32` and `f64` outputs shall agree
 to a few units in the last place of an `f32`: 1e-6 for the filter and the oscillator at the amplitudes the tests use, and the
@@ -1826,11 +1828,14 @@ strings, and drop what its strings store by N127, the floor being an amplitude o
 
 <a id="n109"></a>**N109.** `BowedString` shall take its pitch range, its lowest and its highest, when it is built, with no default for either, and clamp its frequency to it
 and to an eighth of the graph's rate. It shall run the dsp's string at the oversampling factor the dsp takes for that range, or at
-the factor set on the node, and declare the dsp's latency (N12): none at a factor of 1.
+the factor set on the node, and declare the dsp's latency (N12): none at a factor of 1. Its output is the dsp's, the force
+on the bridge with no body after it. It shall lose its upper partials by the `BowedLoss` set on it, a cello's string's unless
+one is set, and its force cell shall start at the dsp's default force.
 
 *Test* (`tutti-nodes-resonator`): `a_bowed_strings_latency_is_the_delay_of_an_impulse`;
-`a_violins_range_sounds_3500_hz_to_3_5_cents`; `a_pitch_above_a_bowed_strings_highest_sounds_the_highest`;
-`an_oversampled_bowed_string_is_idle_only_after_its_latency_too`.
+`a_violins_range_sounds_3500_hz_to_2_8_cents`; `a_pitch_above_a_bowed_strings_highest_sounds_the_highest`;
+`an_oversampled_bowed_string_is_idle_only_after_its_latency_too`; `a_bowed_strings_loss_is_set_on_the_node`;
+`a_bowed_strings_default_force_speaks_at_a_slow_stroke`.
 
 <a id="n114"></a>**N114.** `Brass` shall give the dsp's brass instrument driven by the mouth pressure on its first input, set by the note
 that sounds (`pitch`, in octaves on its input), the harmonic of the bore that note is (`Harmonic`, 1 to 8, 4 unless set), a

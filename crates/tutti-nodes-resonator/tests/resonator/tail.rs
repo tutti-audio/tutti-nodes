@@ -12,7 +12,7 @@ use tutti_nodes_resonator::{
     BowedString, Brass, Clarinet, DoubleReed, Flute, HighestPitch, LowestPitch, PluckedString,
     WaveguideString,
 };
-use tutti_units::{Cents, Hz, Normalized, SampleRate, Seconds, Tail};
+use tutti_units::{Cents, Hz, SampleRate, Seconds, Tail};
 
 /// The most frames of silence a case renders.
 const MOST: usize = 960_000;
@@ -178,11 +178,11 @@ fn a_bowed_string_reports_idle_from_what_it_stores() {
     assert_idle_from_storage(
         "bowed string",
         Instance::new(node),
-        6,
+        5,
         burst(9_600, Source::Constant(0.2)),
         Reference::new(
             string,
-            |s, x| s.tick(x, Normalized::clamped(0.5)),
+            |s, x| s.tick(x, dsp::BowedControls::DEFAULT_FORCE),
             |s| s.tail(Idle::FLOOR),
         ),
         3.0,

@@ -28,8 +28,9 @@ pub enum Detection {
     SamplePeak,
     /// The largest point of the signal reconstructed between the samples, found on a copy of the
     /// signal oversampled four times: no point between two output samples is over the ceiling by
-    /// more than the dsp's `Limiter::TRUE_PEAK_MARGIN` (1 dB). The latency is the lookahead or the
-    /// oversampler's delay, whichever is longer.
+    /// more than the dsp's `Limiter::TRUE_PEAK_MARGIN` (2 dB), a figure measured on noise, tones
+    /// and spikes that the constant's docs qualify. The latency is the lookahead and the
+    /// oversampler's delay.
     TruePeak,
 }
 
@@ -54,9 +55,9 @@ pub struct LimiterControls {
 /// it is built: one gain from the loudest channel, applied to every channel after the signal has
 /// been delayed by the lookahead.
 ///
-/// The gain falls to the gain that takes a peak to the ceiling as soon as the peak is seen, which
-/// is the lookahead before it plays, so the fall is a ramp over the lookahead and never a click,
-/// and recovers with the release. A signal under the threshold is moved by the drive,
+/// The gain starts to fall the lookahead before a peak plays, by the same step each frame, so it is
+/// down to the gain that takes the peak to the ceiling when the peak plays and never clicks on the
+/// way, and it recovers with the release, smoothed over the same frames. A signal under the threshold is moved by the drive,
 /// `ceiling - threshold`: a boost where the ceiling is over the threshold.
 ///
 /// # Ports
@@ -84,12 +85,12 @@ pub struct LimiterControls {
 /// # Latency, tail and idle
 ///
 /// The latency is the dsp limiter's, `Limiter::latency`: the lookahead in whole frames for a sample
-/// peak, and for a true peak the lookahead or the oversampler's delay, whichever is longer. The
-/// node declares it. With the signal and every control input silent for the dsp limiter's tail to
-/// 120 dB down (`Limiter::tail`: the lookahead and one frame, then the release) the node reports
-/// idle and clears the limiter's state in that call. A silent signal rests the gain at the drive,
-/// which the cleared limiter takes at its first peak. A write to a cell wakes a skipped node
-/// (`Processor::wakes`), so from that call on it plays as a node called all along does.
+/// peak, and for a true peak the lookahead and the oversampler's delay. The node declares it. With
+/// the signal and every control input silent for the dsp limiter's tail to 120 dB down
+/// (`Limiter::tail`: the latency and one frame, then the release) the node reports idle and clears
+/// the limiter's state in that call, which leaves the gain at the drive, where the silence takes it.
+/// A write to a cell wakes a skipped node (`Processor::wakes`) and, in silence, starts the count
+/// again, since the gain may now rest elsewhere and takes the release to reach it.
 ///
 /// # Example
 ///
@@ -224,6 +225,7 @@ impl<F: Float> Processor<F> for LimiterProcessor<F> {
         let adding = self.idle.is_first_call() && first.get() > 0;
         let _ = self.idle.start_block(first, frames);
         let quiet;
+        let mut written = false;
         {
             let (inputs, mut outputs) = io.audio();
             quiet = inputs.is_silent(self.signal)
@@ -241,6 +243,7 @@ impl<F: Float> Processor<F> for LimiterProcessor<F> {
                         self.release.value(),
                     ];
                     if self.designed.update(values) {
+                        written = true;
                         self.limiter.retarget_clamped(&aim(values));
                     }
                 }
@@ -256,6 +259,12 @@ impl<F: Float> Processor<F> for LimiterProcessor<F> {
             }
         }
         if quiet {
+            // A written cell may move where the gain rests, which it then takes the release to
+            // reach: the report ends and the silence is counted anew.
+            if written {
+                self.idle.end_report();
+                self.idle.set_tail(Tail::Unknown);
+            }
             self.idle.set_tail(self.limiter.tail(Idle::FLOOR));
         }
         if self.idle.rest(quiet, frames, || self.limiter.reset()) {

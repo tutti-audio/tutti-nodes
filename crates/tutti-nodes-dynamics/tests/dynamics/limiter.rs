@@ -4,14 +4,15 @@
 use crate::support::{
     BLOCK, amplitude, assert_near, assert_widths_agree, blocks, driven_between_silences,
     driven_is_the_same_at_every_cut, every_check, first_frame_acted_on, honest_idle_skips, idle_of,
-    idle_script, input_is_the_moved_cell, played, played_unwired, skipping_equals_running,
-    to_decibels, zero_and_nan_inputs_move_nothing,
+    idle_script, input_is_the_moved_cell, played, played_unwired, skipped_and_running, to_decibels,
+    zero_and_nan_inputs_move_nothing,
 };
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_contract::{Instance, Shape, Source, Step};
 use tutti_nodes_dynamics::{Detection, Limiter, LimiterControls, Lookahead};
+use tutti_nodes_idle::Idle;
 use tutti_units::{Db, Seconds};
 
 const SHAPE: Shape = Shape {
@@ -149,11 +150,11 @@ fn the_declared_latency_is_the_lookahead_and_the_signal_arrives_that_late() {
 }
 
 #[test]
-fn a_true_peak_limiter_declares_at_least_the_lookahead() {
+fn a_true_peak_limiter_declares_the_detector_delay_on_top_of_the_lookahead() {
     let (mut node, _) = limiter::<f64>(ChannelMap::MONO, Detection::TruePeak);
     let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     let latency = declaration.latency().get().get();
-    assert!(latency >= 48, "{latency} frames");
+    assert!(latency > 48, "{latency} frames");
     let script = blocks(2, Step::new(480, Source::Constant(0.1), Source::Silence));
     let out = played(
         limiter::<f64>(ChannelMap::MONO, Detection::TruePeak).0,
@@ -164,12 +165,24 @@ fn a_true_peak_limiter_declares_at_least_the_lookahead() {
     assert!(out[latency] > 0.0);
 }
 
+/// The output of 0.1 where the frame playing is `since` frames after the last frame of the peak of
+/// a recovery from `g0` toward `drive` with a time constant of `tau` frames. The envelope there is
+/// `drive + (g0 - drive) e^(-since / tau)`, and the gain is its mean over the 49 frames up to that
+/// one, the lookahead of 48 and one.
+fn recovering(g0: f64, drive: f64, tau: f64, since: usize) -> f64 {
+    let envelope = |t: usize| drive + (g0 - drive) * (-(t as f64) / tau).exp();
+    let mean = (0..=48)
+        .map(|back| envelope(since.saturating_sub(back)))
+        .sum::<f64>()
+        / 49.0;
+    0.1 * mean
+}
+
 #[test]
 fn the_gain_recovers_over_the_release_time_constant_after_the_peak() {
     // A constant 4.0 for 2400 frames, then 0.1. The gain falls to g0 = ceiling / 4 and, once the
-    // lookahead window has left the peak, recovers toward the drive with a time constant of 240
-    // frames: the output at the frame the peak left plus the latency plus 239 is 0.1 times the gain
-    // 1 - 1/e of the way... from g0 to the drive.
+    // peak has entered the detector, the envelope recovers toward the drive with a time constant of
+    // 240 frames; the frame 240 after the peak's last plays the latency later.
     let g0 = amplitude(-1.0) / 4.0;
     let drive = amplitude(5.0);
     let loud = Step::new(480, Source::Constant(4.0), Source::Silence);
@@ -182,7 +195,7 @@ fn the_gain_recovers_over_the_release_time_constant_after_the_peak() {
         &script,
     );
     let at = 2_400 + 48 + 239;
-    let want = 0.1 * (drive + (g0 - drive) * (-1.0f64).exp());
+    let want = recovering(g0, drive, 240.0, 240);
     assert_near(
         out[at],
         want,
@@ -278,8 +291,8 @@ fn a_release_input_of_plus_one_octave_doubles_the_release() {
         SHAPE,
         &script,
     );
-    // 480 frames of time constant: after 479 frames of recovery, 1 - 1/e.
-    let want = 0.1 * (drive + (g0 - drive) * (-1.0f64).exp());
+    // 480 frames of time constant: 480 frames after the peak's last.
+    let want = recovering(g0, drive, 480.0, 480);
     assert_near(
         out[2_400 + 48 + 479],
         want,
@@ -299,7 +312,7 @@ fn a_release_under_a_millisecond_reads_as_a_millisecond() {
     let mut script = blocks(5, loud);
     script.extend(blocks(2, quiet));
     let out = played(node, SHAPE, &script);
-    let want = 0.1 * (drive + (g0 - drive) * (-1.0f64).exp());
+    let want = recovering(g0, drive, 48.0, 48);
     assert_near(out[2_400 + 48 + 47], want, 1e-6 * want, "a release of 1 ms");
 }
 
@@ -334,8 +347,8 @@ fn script(loud: usize, silent: usize, control: Source) -> Vec<Step> {
 #[test]
 fn the_limiter_is_skipped_once_its_lookahead_and_release_have_run_out() {
     // The lookahead of 48 frames and one more, then a release of 1 ms (a time constant of 48 frames)
-    // to 120 dB down: 664 frames and one more, 714 in all: 12 blocks of 64. The silent blocks after
-    // the 12th are skipped.
+    // to 120 dB down under the moving average: 691 frames, 740 in all: 12 blocks of 64. The silent
+    // blocks after the 12th are skipped.
     let (node, cells) = limiter::<f64>(ChannelMap::MONO, Detection::SamplePeak);
     cells.release.store(Seconds::new(0.001));
     let (skipped, reported) = idle_of(node, SHAPE, &script(8, 100, Source::Silence));
@@ -469,7 +482,18 @@ fn a_driven_limiter_is_the_same_bits_whatever_the_blocks_are_cut_at() {
 }
 
 #[test]
-fn a_driven_limiter_is_skipped_and_gives_the_bits_of_one_that_runs_the_silence() {
+fn a_driven_limiter_is_skipped_and_gives_the_sound_of_one_that_runs_the_silence() {
+    // The node clears its state once the gain is within the idle floor of rest, and a node that
+    // runs the silence is still recovering within that floor, not at rest: the two differ by less
+    // than the floor until a peak takes the gain.
     let script = driven_between_silences(SHAPE, 100);
-    assert!(skipping_equals_running(sample_peak::<f64>, SHAPE, &script) > 0);
+    let (skipped, running, blocks) = skipped_and_running(sample_peak::<f64>, SHAPE, &script);
+    assert!(blocks > 0);
+    let floor = amplitude(Idle::FLOOR.get());
+    for (at, (a, b)) in skipped.iter().zip(&running).enumerate() {
+        assert!(
+            (a - b).abs() <= floor,
+            "sample {at}: skipping gives {a:e} where running gives {b:e}",
+        );
+    }
 }

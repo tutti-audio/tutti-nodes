@@ -8,12 +8,11 @@ use tutti_dsp_waveguide as dsp;
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, assert_same_bits, idle_is_honest, impulse_is_centred_on_latency,
-    render_honouring_idle,
+    Instance, Shape, Source, Step, assert_same_bits, idle_is_honest, render_honouring_idle,
 };
 use tutti_nodes_resonator::{
-    BowedString, Clarinet, DecayStretch, GuitarStrings, HighestPitch, LowestPitch,
-    OversamplingFactor, PickComb, PluckedString, StringLoss, WaveguideString,
+    BowedLoss, BowedString, Clarinet, DecayStretch, GuitarStrings, HighestPitch, LowestPitch,
+    MAX_DECAY, OversamplingFactor, PickComb, PluckedString, StringLoss, WaveguideString,
 };
 use tutti_param::Param;
 use tutti_units::{Amplitude, Bipolar, Hz, Normalized, SampleRate, Samples, Seconds};
@@ -236,12 +235,12 @@ fn a_waveguide_string_sounds_the_pitch_of_its_length() {
 fn play_bowed(script: Vec<Step>, force: f64) -> Vec<f64> {
     let (node, controls) = bowed_wide::<f64>(220.0);
     controls.force.store(unit(force));
-    ring(Instance::new(node), 6, &script)
+    ring(Instance::new(node), 5, &script)
 }
 
 #[test]
 fn a_bowed_string_sounds_its_pitch_for_as_long_as_it_is_bowed() {
-    let out = play_bowed(blocks(48_000, Source::Constant(0.2)), 0.5);
+    let out = play_bowed(blocks(48_000, Source::Constant(0.2)), 0.9);
     let late = &out[36_000..];
     assert_pitch(late, 220.0, 0.01, "bowed");
     assert!(
@@ -255,7 +254,7 @@ fn a_bowed_string_sounds_its_pitch_for_as_long_as_it_is_bowed() {
 #[test]
 fn a_bows_force_input_adds_to_its_cell_at_every_frame() {
     let script = || blocks(4_800, Source::Constant(0.2));
-    let driven = play_bowed(driven(script(), 4, Source::Constant(0.5)), 0.0);
+    let driven = play_bowed(driven(script(), 3, Source::Constant(0.5)), 0.0);
     assert_same_bits(
         &driven,
         &play_bowed(script(), 0.5),
@@ -263,7 +262,7 @@ fn a_bows_force_input_adds_to_its_cell_at_every_frame() {
     );
     // The input alone moves at the frame it moves, not at the grid's next point.
     let step = play_bowed(
-        crate::support::driven(script(), 4, Source::Step(1_000)),
+        crate::support::driven(script(), 3, Source::Step(1_000)),
         0.0,
     );
     let first = step.iter().position(|&y| y != 0.0).expect("no sound");
@@ -274,10 +273,10 @@ fn a_bows_force_input_adds_to_its_cell_at_every_frame() {
     assert!(step[..1_000].iter().all(|&y| y == 0.0));
 }
 
-/// The shape of a bowed string: the velocity and six control inputs.
+/// The shape of a bowed string: the velocity and five control inputs.
 const BOWED: Shape = Shape {
     signals: 1,
-    controls: 6,
+    controls: 5,
 };
 
 fn highest(hz: f64) -> HighestPitch {
@@ -291,9 +290,10 @@ fn latency(mut node: BowedString<f64>) -> usize {
     declaration.latency().get().get()
 }
 
-/// A bow that reads the string where it touches it, at 50 Hz, sticking at any speed: an impulse of
-/// the velocity reaches the pickup at once, and the ends' echoes long after the half-bands have
-/// rung out, so the output's centre is the latency. It is none for a range that takes no
+/// The centre of the energy of what a bowed string makes of an impulse of velocity, less the
+/// frames the wave takes from the bow to the bridge. The bow is at the end of the string by the
+/// bridge, one frame of the loop from it, and presses lightly, so what it reflects back is all but
+/// nothing; the other wave comes back from the nut long after. So the centre is the latency. It is none for a range that takes no
 /// oversampling, and more than none for a range that takes a factor of 2 or 4 and for a factor of
 /// 8 set on the node.
 #[test]
@@ -307,43 +307,68 @@ fn a_bowed_strings_latency_is_the_delay_of_an_impulse() {
         (1_000.0, Some(Some(OversamplingFactor::X8)), true),
     ];
     for (top, factor, delayed) in cases {
+        const AT: usize = 37;
         let make = || {
             let (mut node, controls) =
                 BowedString::<f64>::new(Hz::new(50.0), LowestPitch::DEFAULT, highest(top));
             if let Some(factor) = factor {
                 node = node.with_oversampling(factor);
             }
-            controls.bow.store(unit(0.5));
-            controls.pickup.store(unit(0.5));
-            controls.force.store(unit(0.9));
+            controls.bow.store(unit(1.0));
+            controls.force.store(unit(0.01));
             controls.capture.store(Amplitude::clamped(1_000.0));
             (node, controls)
         };
-        assert_eq!(latency(make().0) > 0, delayed, "{top} Hz, {factor:?}");
-        impulse_is_centred_on_latency(|| Instance::new(make().0), BOWED, RenderConfig::default());
+        let latency = latency(make().0);
+        assert_eq!(latency > 0, delayed, "{top} Hz, {factor:?}");
+        let frames = AT + 2 * latency + 128;
+        let out = ring(
+            Instance::new(make().0),
+            5,
+            &blocks(frames, Source::Impulse(AT as u64)),
+        );
+        let energy: f64 = out.iter().map(|v| v * v).sum();
+        let centre = out
+            .iter()
+            .enumerate()
+            .map(|(n, v)| n as f64 * v * v)
+            .sum::<f64>()
+            / energy;
+        // The one frame of the loop to the bridge.
+        let travel = 1.0 / factor_of(top, factor) as f64;
+        let off = centre - (AT + latency) as f64 - travel;
+        assert!(off.abs() < 0.5, "{top} Hz, {factor:?}: {off} frames off");
     }
 }
 
-/// A violin's range, G3 to 3.5 kHz, at its top note: within 3.5 cents, bowed as the dsp's table is
+/// The factor the string's loop runs at for a highest of `top` with `factor` set on the node.
+fn factor_of(top: f64, factor: Option<Option<OversamplingFactor>>) -> usize {
+    let rate = RenderConfig::default().sample_rate();
+    let factor = factor.unwrap_or_else(|| {
+        dsp::BowedString::<f64>::new(LowestPitch::DEFAULT, highest(top), rate).oversampling()
+    });
+    factor.map_or(1, OversamplingFactor::get)
+}
+
+/// A violin's range, G3 to 3.5 kHz, at its top note: within 2.8 cents, bowed as the dsp's table is
 /// measured.
 #[test]
-fn a_violins_range_sounds_3500_hz_to_3_5_cents() {
+fn a_violins_range_sounds_3500_hz_to_2_8_cents() {
     let lowest = LowestPitch::new(Hz::new(196.0)).expect("a pitch");
     let (node, controls) = BowedString::<f64>::new(Hz::new(3_500.0), lowest, highest(3_500.0));
     controls.bow.store(unit(0.9));
-    controls.pickup.store(unit(0.9));
     controls.force.store(unit(0.9));
     controls.capture.store(Amplitude::clamped(0.5));
     let out = ring(
         Instance::new(node),
-        6,
+        5,
         &blocks(32_768, Source::Constant(0.2)),
     );
     // 4096 frames: a bin is 12 Hz, wider than the steps of the search.
     let (got, amplitude) = partial(&out[24_000..28_096], 3_500.0);
     assert!(amplitude > 0.01, "no tone: {amplitude}");
     let off = cents(got, 3_500.0);
-    assert!(off.abs() < 3.5, "{got} Hz, {off} cents off");
+    assert!(off.abs() < 2.8, "{got} Hz, {off} cents off");
 }
 
 #[test]
@@ -353,7 +378,7 @@ fn a_pitch_above_a_bowed_strings_highest_sounds_the_highest() {
             BowedString::<f64>::new(Hz::new(hz), LowestPitch::DEFAULT, highest(1_000.0));
         ring(
             Instance::new(node),
-            6,
+            5,
             &blocks(4_800, Source::Constant(0.2)),
         )
     };
@@ -415,11 +440,11 @@ fn a_clarinet_is_skipped_once_the_breath_stops_and_its_bore_is_at_rest() {
 
 #[test]
 fn a_string_under_a_still_bow_is_skipped_by_its_tail() {
-    // A velocity of 0 under a force of 0.5. The ring is exactly 0 only after some 900 blocks, so
-    // the 200 are skipped by the tail of a still bow.
+    // A velocity of 0 under the default force. The tail of a still bow at this decay is some 400
+    // blocks, nearly all of it the DC blocker's ring, so of the 700 some are skipped by it.
     let (node, controls) = bowed_wide::<f64>(220.0);
     controls.decay.store(Seconds::new(0.02));
-    let skipped = skipped_after(Instance::new(node), 6, Source::Constant(0.2), 200);
+    let skipped = skipped_after(Instance::new(node), 5, Source::Constant(0.2), 700);
     assert!(skipped > 0, "never skipped");
 }
 
@@ -432,22 +457,21 @@ fn each_control_input_of_a_plucked_and_a_bowed_string_adds_to_its_cell() {
     assert_input_adds(3, 1, 0.5, || pluck(1.0, 0.25), || pluck(0.5, 0.25));
     assert_input_adds(3, 2, 0.25, || pluck(1.0, 0.5), || pluck(1.0, 0.25));
 
-    // Decay, bow, pickup, force and capture, the control inputs 1 to 5.
-    let bowed = |values: [f64; 5]| {
+    // Decay, bow, force and capture, the control inputs 1 to 4.
+    let bowed = |values: [f64; 4]| {
         let (node, controls) = bowed_wide::<f64>(480.0);
-        let [decay, bow, pickup, force, capture] = values;
+        let [decay, bow, force, capture] = values;
         controls.decay.store(Seconds::new(decay));
         controls.bow.store(unit(bow));
-        controls.pickup.store(unit(pickup));
         controls.force.store(unit(force));
         controls.capture.store(Amplitude::clamped(capture));
         Instance::new(node)
     };
-    let base = [0.5, 0.75, 0.5, 0.5, 0.25];
-    for (index, offset) in [(1, 0.5), (2, 0.125), (3, 0.25), (4, 0.25), (5, 0.25)] {
+    let base = [0.5, 0.75, 0.5, 0.25];
+    for (index, offset) in [(1, 0.5), (2, 0.125), (3, 0.25), (4, 0.25)] {
         let mut moved = base;
         moved[index - 1] += offset;
-        assert_input_adds(6, index, offset, || bowed(moved), || bowed(base));
+        assert_input_adds(5, index, offset, || bowed(moved), || bowed(base));
     }
 }
 
@@ -540,4 +564,50 @@ fn a_string_damped_while_it_rings_goes_idle_after_the_ring_of_the_new_decay() {
         (75..=150).contains(&called),
         "{called} silent blocks before the node was skipped"
     );
+}
+
+/// The amplitude of the fundamental of a default node bowed at `velocity`, from 1 to 1.5 s in.
+fn default_stroke(hz: f64, velocity: f64) -> f64 {
+    let (node, _controls) = bowed_wide::<f64>(hz);
+    let out = ring(
+        Instance::new(node),
+        5,
+        &blocks(72_000, Source::Constant(velocity)),
+    );
+    partial(&out[48_000..], hz).1
+}
+
+/// A node's cells as it is made bow hard enough for a slow stroke: a velocity of 0.1 at G3 gives a
+/// note, a sawtooth of 1 from peak to peak whose fundamental is near 0.3, where a force of 0.6
+/// gives none.
+#[test]
+fn a_bowed_strings_default_force_speaks_at_a_slow_stroke() {
+    let got = default_stroke(196.0, 0.1);
+    assert!(got > 0.15, "{got}");
+}
+
+/// The loss set on the node is the string's: with the bow off and no loss but it, the partial at
+/// 1 kHz falls 60 dB in the loss's time, 0.67 s for a violin's string and 3.5 s for the default, a
+/// cello's. To 3%, and the node's longest decay taken with it.
+#[test]
+fn a_bowed_strings_loss_is_set_on_the_node() {
+    for (loss, want) in [(None, 3.5), (Some(BowedLoss::VIOLIN), 0.67)] {
+        let (mut node, controls) = bowed_wide::<f64>(200.0);
+        if let Some(loss) = loss {
+            node = node.with_loss(loss);
+        }
+        controls.decay.store(MAX_DECAY);
+        // One second bowed, then the force's input takes the bow off.
+        let mut script = blocks(48_000, Source::Constant(0.2));
+        script.extend(driven(
+            blocks(24_000, Source::Silence),
+            3,
+            Source::Constant(-1.0),
+        ));
+        let out = ring(Instance::new(node), 5, &script);
+        let want = 1.0 / (1.0 / want + 1.0 / MAX_DECAY.get());
+        let at = |from: usize| partial(&out[from..from + 4_800], 1_000.0).1;
+        let time = 60.0 * 0.25 / (20.0 * (at(50_400) / at(62_400)).log10());
+        assert!((time / want - 1.0).abs() < 0.03, "{time} s for {want}");
+    }
 }
