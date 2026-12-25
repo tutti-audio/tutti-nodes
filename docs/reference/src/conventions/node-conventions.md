@@ -128,7 +128,7 @@ up to `MAX_THRESHOLD`; the oscillator's amplitude is at most 1 000 000. The clam
 runner takes the input itself (N5): it then bounds the sum by its own domain, which for the state-variable filter's cutoff
 reaches down to 1 Hz, under the 20 Hz floor of the cell. A cell
 keeps what was written. A cell of a range-checked type (the drives of the circuits, `ClipperDrive`, `TubeDrive` and
-`HysteresisDrive`; the settings of the spectral nodes; the flute's jet ratio and jet offset) holds only values in its
+`HysteresisDrive`; the settings of the spectral nodes) holds only values in its
 range, so nothing outside it can be written, and what a control input adds stops at the ends. A value above the top shall play at the top, not at the last value that worked. A dsp design the
 node makes from values in range shall be a clamped constructor (`Svf::lowpass_clamped`, `CompressorCurve::clamped`,
 `Dynamics::retarget_clamped`, `EnvelopeFilter::retarget_clamped`, `DiodeClipper::retarget_clamped`, the reverbs' `retarget_clamped`, `Sweep::vibrato_clamped`), so that the node has no error branch to carry and no previous design to keep. Where the dsp's range is the whole of a quantity the control reaches it (the vibrato's swing and rate, from 0, which is a plain delay). A control whose range depends on another control
@@ -160,8 +160,7 @@ audio thread: the tail it asks is the dsp type's answer at the floor `Idle::FLOO
 construction. Every dsp type that states a tail takes the floor (`Delay::tail`, `ModulatedDelay::tail`, `Phaser::tail`,
 `FrequencyShifter::tail`, `Crossover::tail`), and the node asks it for `Idle::FLOOR` and uses the count as it is. A dsp tail is a
 bound for every input from the input's peak (an input of one sign included): the frame past which the response sums to under the
-floor, so the report never comes before the ring-out of the input that rings longest. It is `Tail::Unknown` where no bound is proven (a string on
-a glide; a reverb whose modulation costs more per trip than the decay takes away); `Tail::Unbounded` is a ring that never fades. A `Filter` whose coefficients are moving to a new design states
+floor, so the report never comes before the ring-out of the input that rings longest. It is `Tail::Unknown` where no bound is proven (a reverb whose modulation costs more per trip than the decay takes away); `Tail::Unbounded` is a ring that never fades. A `Filter` whose coefficients are moving to a new design states
 `Tail::Unknown` until the ramp has arrived, and so do a `Crossover`, a `Multiband`, a `DynamicEq` and an `EnvelopeFilter` whose
 coefficients are moving or can still move (N35, N36), so a node over one does not report until they have arrived.
 
@@ -905,7 +904,7 @@ nodes state it in a call with sound as well, so that the silence is counted from
 
 The state-variable filter's `ModulatedSvf` answers it too (every state exactly 0), and states no tail while it ramps or after a
 call with an offset on an input. A runner of a feedback line answers the same question for the delay family and the reverb family: `Delay`, `ModulatedDelay`, `Phaser`, `Comb`,
-`FdnReverb`, `PlateReverb`, `SpringReverb` and `Freeverb` (and the strings) are at rest when every state the next frame reads is exactly 0, so silent
+`FdnReverb`, `PlateReverb`, `SpringReverb` and `Freeverb` are at rest when every state the next frame reads is exactly 0, so silent
 input gives exactly 0 out for ever, and a node over one asks `Idle::rest_runner` with it. A quiet call reports when the tail has run, clearing the runner,
 or when the runner is at rest, clearing nothing, whichever comes first: a tail that is `Tail::Unknown` (a
 network whose modulation outruns its decay) reports by the exact rest alone, a tail that is longer than the way to exact rest (a
@@ -1782,124 +1781,22 @@ its cells, and its delay and hold inputs, on the grid.
 `an_envelope_first_called_late_takes_its_cells_at_once`;
 `a_block_is_marked_silent_when_its_level_is_all_zeros_and_not_before`.
 
-<a id="n83"></a>**N83.** A resonator or a string shall take what drives it as its first audio input and each control as a cell with a control input
+<a id="n83"></a>**N83.** A resonator shall take what drives it as its first audio input and each control as a cell with a control input
 (N1): frequencies in octaves, the rest added as they are (N2). `ModalBank` and `FormantFilter` shall be given their control inputs to
-read at their own stride, over their ramps; a string shall read its controls on the grid and glide its pitch to a new one over the
-grid's frames; the bow's force, which the dsp takes per frame, at every frame. Each shall be at what it was moved to when a write is
-heard after a skip, and a node first called past frame 0 shall have its cells.
+read at their own stride, over their ramps. Each shall be at what it was moved to when a write is heard after a skip, and a node
+first called past frame 0 shall have its cells.
 
 *Test* (`tutti-nodes-resonator`): `each_mode_rings_at_its_frequency_and_falls_60_db_in_its_decay`;
 `the_frequency_and_decay_cells_move_every_mode_by_the_first_ones_ratio`; `the_frequency_input_adds_octaves_and_the_decay_input_seconds`;
 `a_stereo_bank_strikes_each_channel_alone`; `a_sine_comes_out_at_the_vowels_response`;
 `the_mix_cell_and_input_move_every_formant_toward_the_other_vowel`; `the_voice_and_vowel_cells_choose_the_table`;
-`a_pick_comb_takes_away_the_pulse_a_positions_share_of_the_period_later`;
-`a_string_with_no_loss_filter_returns_the_pulse_each_period_at_its_decay_gain`; `a_plucked_string_sounds_the_pitch_of_its_loop`;
-`a_string_of_no_decay_time_passes_the_pulse_and_does_not_ring`; `each_control_input_of_a_waveguide_string_adds_to_its_cell`;
-`a_waveguide_pulse_reaches_the_pickup_after_the_length_between_them`; `a_waveguide_string_sounds_the_pitch_of_its_length`;
-`a_bowed_string_sounds_its_pitch_for_as_long_as_it_is_bowed`; `a_bows_force_input_adds_to_its_cell_at_every_frame`;
-`each_control_input_of_a_plucked_and_a_bowed_string_adds_to_its_cell`; `each_control_input_of_a_clarinet_adds_to_its_cell`;
-`a_pitch_written_to_a_ringing_string_glides_to_it_over_the_grid`; `a_node_of_this_crate_first_called_late_takes_its_cells_at_once`;
-`a_pitch_written_to_a_resting_string_has_arrived_when_it_is_next_struck`.
+`every_cell_of_the_modal_and_formant_resonators_wakes_them`; `a_node_of_this_crate_first_called_late_takes_its_cells_at_once`.
 
-<a id="n84"></a>**N84.** A resonator or a string shall report idle once its signal and control inputs are silent and either its state is exactly at
-rest or its dsp's tail at the idle floor, and after it the node's latency (N109), has passed, which it shall clear after.
-A string or a wind instrument is brought to rest sooner by what it stores (N127). A pick comb's tail is its delay, which is the comb and
-not a latency. A bowed string whose velocity is silent under a force above 0 shall take the dsp's tail of a still bow. A clarinet
-whose mouth pressure is silent shall take the dsp's tail, which holds against any reed, and shall report idle as soon as its bore is
-exactly at rest.
+<a id="n84"></a>**N84.** A resonator shall report idle once its signal and control inputs are silent and either its state is exactly at
+rest or its dsp's tail at the idle floor has passed, which it shall clear after.
 
 *Test* (`tutti-nodes-resonator`): `the_modal_resonator_passes_the_checks`; `the_formant_filter_passes_the_checks`;
-`the_pick_comb_passes_the_checks`; `the_plucked_string_passes_the_checks`; `the_waveguide_string_passes_the_checks`;
-`the_bowed_string_passes_the_checks`; `the_clarinet_passes_the_checks`; `the_flute_passes_the_checks`; `every_cell_of_the_flute_wakes_it`;
-`a_driven_control_input_keeps_a_silent_resonator_awake`;
-`a_pick_combs_delayed_pulse_is_heard_before_it_reports_idle`; `a_clarinet_sounds_its_pitch_under_a_steady_breath`;
-`a_clarinet_is_skipped_once_the_breath_stops_and_its_bore_is_at_rest`; `a_string_under_a_still_bow_is_skipped_by_its_tail`;
-`every_cell_of_the_modal_and_formant_resonators_wakes_them`; `every_cell_of_the_clarinet_wakes_it`;
-`every_cell_of_the_pick_comb_and_the_strings_wakes_them`.
-
-<a id="n101"></a>**N101.** `Flute` shall give the dsp's flute driven by the mouth pressure on its first input, with controls for the
-frequency (in octaves on its input, up to an eighth of the rate), the jet ratio, the jet offset and the noise, each in
-the dsp's range. It shall clear the bore and the jet by N127 and report idle once they are exactly at rest and its inputs are
-silent; it shall count no tail of frames. The breath's noise keeps its place through the clear, which frames of no pressure
-do not move.
-
-*Test* (`tutti-nodes-resonator`): `a_blown_flute_sounds_its_pitch_to_two_cents`;
-`a_jet_of_half_the_ratio_overblows_the_flute_to_the_octave`; `the_flute_is_the_dsps_flute_at_its_controls`;
-`each_control_input_of_a_flute_adds_to_its_cell`; `a_flute_is_silent_and_skipped_once_the_breath_stops`;
-`a_noisy_breath_after_the_ring_out_takes_its_noise_up_where_it_left_it_at_any_cut`;
-`a_flute_rings_as_the_dsps_until_what_it_stores_is_under_the_floor`.
-
-<a id="n127"></a>**N127.** A plucked, waveguide or bowed string, a clarinet, a flute, a brass instrument, a double reed and a piano note shall drop
-what it stores (its dsp's reset) once its dsp's `tail_now` at the floor answers that nothing can be heard, so that it reports
-idle far sooner than the ring-out after the loudest input has passed. The floor is `Idle::FLOOR` as an absolute amplitude of
-the output, 1e-6 where an output of 1.0 is full scale: never more than N7's floor allows. The node shall ask once its signal
-input has been exact zeros for a step of the control grid, at frames of the graph's outputs that are at least its largest
-block apart, so that it asks at most once a block, each ask reading every stored frame, and the frame the sound is dropped
-at does not depend on the cut. Before that frame the output shall be the dsp's, bit for bit, and from it on the dsp's sound
-would have stayed under the floor.
-
-*Test* (`tutti-nodes-resonator`): `a_plucked_string_reports_idle_from_what_it_stores`;
-`a_waveguide_string_reports_idle_from_what_it_stores`; `a_bowed_string_reports_idle_from_what_it_stores`;
-`a_clarinet_reports_idle_from_what_it_stores`; `a_flute_reports_idle_from_what_it_stores`;
-`a_brass_instrument_reports_idle_from_what_it_stores`; `a_double_reed_reports_idle_from_what_it_stores`;
-`a_piano_note_reports_idle_from_what_its_strings_store`; `what_a_resonator_stores_is_dropped_at_the_same_frame_at_any_cut`.
-
-<a id="n128"></a>**N128.** `PianoNote` shall give the dsp's struck string, with the force on the bridge in newtons as its output. A frame of
-its strike input above 0 after one that is not shall throw the hammer at that frame, its value the speed in m/s and 10 at
-most; a NaN keeps the state of the frame before, and a strike input that stays above 0 strikes once. The strings' controls
-shall be cells with control inputs read on the grid (N83); the hammer's five cells shall be read on the grid and what their
-control inputs add at the strike's frame. The cells of the two decay times (at the fundamental, and at 4 kHz or twice the
-pitch where that is higher) and of the bridge's admittance shall be ratios to the dsp's figures of a piano at the pitch in
-force, 1 at the start, and the strings shall take the figures of a new pitch when they take the pitch, ringing or not. A
-decay time a ratio makes shall be at most `MAX_DECAY` and an admittance at most 1 s/kg. The stiffness written shall take
-effect at the next strike that finds the note at rest. It shall declare the dsp's
-latency, count the dsp's tail after any blow and the latency after it, unknown while the hammer is on its way or on the
-strings, and drop what its strings store by N127, the floor being an amplitude of the force, 1 µN.
-
-*Test* (`tutti-nodes-resonator`): `a_piano_note_is_the_dsps_struck_string_and_a_strike_is_an_onset`;
-`the_hammers_cells_and_inputs_are_what_strikes`; `each_control_input_of_a_piano_notes_strings_adds_to_its_cell`;
-`a_piano_note_sounds_its_pitch_and_its_stiffness`; `a_piano_note_reports_idle_from_what_its_strings_store`;
-`a_piano_note_rings_at_each_pitch_as_a_piano_does_there`; `a_piano_notes_bridge_is_a_pianos_at_each_pitch`;
-`a_piano_notes_high_decay_is_a_pianos_at_each_pitch`; `a_ringing_piano_note_takes_the_decay_of_the_pitch_it_is_moved_to`;
-`a_piano_ratio_is_finite_and_not_negative`; `a_stiffness_written_while_a_note_rings_leaves_it_as_it_is`;
-`a_stiffness_written_is_in_force_at_the_next_note_from_rest`; `the_piano_note_passes_the_checks`;
-`every_cell_of_the_piano_note_wakes_it`.
-
-<a id="n109"></a>**N109.** `BowedString` shall take its pitch range, its lowest and its highest, when it is built, with no default for either, and clamp its frequency to it
-and to an eighth of the graph's rate. It shall run the dsp's string at the oversampling factor the dsp takes for that range, or at
-the factor set on the node, and declare the dsp's latency (N12): none at a factor of 1. Its output is the dsp's, the force
-on the bridge with no body after it. It shall lose its upper partials by the `BowedLoss` set on it, a cello's string's unless
-one is set, and its force cell shall start at the dsp's default force.
-
-*Test* (`tutti-nodes-resonator`): `a_bowed_strings_latency_is_the_delay_of_an_impulse`;
-`a_violins_range_sounds_3500_hz_to_2_8_cents`; `a_pitch_above_a_bowed_strings_highest_sounds_the_highest`;
-`an_oversampled_bowed_string_is_idle_only_after_its_latency_too`; `a_bowed_strings_loss_is_set_on_the_node`;
-`a_bowed_strings_default_force_speaks_at_a_slow_stroke`.
-
-<a id="n114"></a>**N114.** `Brass` shall give the dsp's brass instrument driven by the mouth pressure on its first input, set by the note
-that sounds (`pitch`, in octaves on its input), the harmonic of the bore that note is (`Harmonic`, 1 to 8, 4 unless set), a
-bend of the lips (`lip_offset`, 0 unless set, in cents on its input), the lip damping and the bell's reflection pole. The
-dsp's bore shall be `pitch / harmonic` and its lips `lip_for(pitch)` moved by the offset. It shall take its range of notes
-when it is built as `BowedString` takes its pitch range (N109), clamp the pitch to it and to an eighth of the graph's rate,
-hold a bore as long as the eighth harmonic of the lowest note needs, run the dsp's bore at the oversampling factor the dsp
-takes for that range, or at the factor set on the node, and declare the dsp's latency (N12). It shall report idle by N84,
-with the latency after the dsp's tail.
-
-*Test* (`tutti-nodes-resonator`): `a_brass_instrument_sounds_its_pitch_to_3_5_cents_on_each_harmonic`;
-`a_write_to_the_pitch_alone_moves_a_brass_instruments_note`; `a_lip_offset_bends_a_brass_instruments_note`;
-`the_brass_is_the_dsps_brass_at_its_controls`; `a_low_note_keeps_its_bore_on_every_harmonic`;
-`a_harmonic_is_a_number_from_1_to_8`; `each_control_input_of_a_brass_instrument_adds_to_its_cell`;
-`a_brass_instrument_declares_the_dsps_latency`; `a_brass_instrument_rings_as_the_dsps_for_its_tail_and_latency_and_then_rests`;
-`the_brass_instrument_passes_the_checks`; `every_cell_of_the_brass_instrument_wakes_it`.
-
-<a id="n115"></a>**N115.** `DoubleReed` shall give the dsp's double reed driven by the mouth pressure on its first input, with controls for
-the frequency (in octaves on its input), the reed's aperture and pressure recovery, the bore's apex ratio and the radiation loss.
-It shall take its pitch range when it is built, and clamp its frequency to it and to an eighth of the graph's rate. It shall
-declare no latency and report idle by N84 with the dsp's tail.
-
-*Test* (`tutti-nodes-resonator`): `a_double_reed_sounds_its_pitch_to_3_5_cents`; `the_double_reed_is_the_dsps_at_its_controls`;
-`each_control_input_of_a_double_reed_adds_to_its_cell`; `a_double_reed_rings_as_the_dsps_for_its_tail_and_then_rests`;
-`the_double_reed_passes_the_checks`; `every_cell_of_the_double_reed_wakes_it`.
+`a_driven_control_input_keeps_a_silent_resonator_awake`; `every_cell_of_the_modal_and_formant_resonators_wakes_them`.
 
 <a id="n85"></a>**N85.** A synthesis node (`Fm`, `Additive`, `Vosim`, `Fof`, `Grains`) has controls and no signal input, and shall never report
 idle: it has no amplitude that rests it in every case, and a voice is shaped by an envelope through a `Vca`. It shall take its cells

@@ -683,16 +683,6 @@ This changes "the voice is mono and the instrument places it" of the entry "the 
   to act on. The offset is nothing at 64, so a full wheel still reaches the Modulation Depth Range (section 3.3.2).
 - **Reset All Controllers leaves them** (RP-015); a General MIDI System On or a System Reset returns them.
 
-## 2026-12-24: the brass node is set by its note
-
-- **`Brass` takes `pitch`, `harmonic` and `lip_offset`** in place of the dsp's bore and lips, since a player sets the
-  note. The bore is `pitch / harmonic` and the lips are the dsp's `lip_for(pitch)`, so the node holds no mapping of its
-  own. The harmonic is a choice with no control input, and is at most 8, the dsp's pitch bound.
-- **The lip offset is an interval of the lips**, not of the note, which follows it by less and further up than down;
-  the dsp gives no mapping from a note's bend to the lips.
-- **The range is of notes.** The dsp's line is as long as the eighth harmonic of the lowest note needs, so no harmonic
-  moves a note of the range.
-
 ## 2026-12-24: the plugin node
 
 - **`PluginNode` is one node for both hostings.** A plugin in the app's process and one in a server differ in how a block
@@ -708,35 +698,6 @@ This changes "the voice is mono and the instrument places it" of the entry "the 
   modulation the offset is sent as one.
 - **What the formats leave to the host stays with the app.** The node pauses nothing while a user holds a knob, and does
   not reset a plugin when the song jumps.
-
-## 2026-12-24: the resonators report idle from what they store
-
-- **A resonator drops its stored sound once its dsp's `tail_now` says it cannot be heard** (N127), and its exact rest then
-  reports it idle. The dsp's `tail` stays the fallback: it holds after any input and is often many times the ring.
-- **The floor is absolute**, `Idle::FLOOR` under an output of 1.0, where `tail`'s floor is under the input's peak.
-- **The ask is at frames of the graph's outputs**, not at the end of a block, so the bits do not depend on the cut.
-- **The flute counts no frames of its own.** Its clear was at an exact frame to keep the cut out of the output, which the
-  anchored ask does for every resonator.
-
-## 2026-12-24: the piano note
-
-- **A strike is a signal**, a frame above 0 after one that is not, whose value is the hammer's speed in m/s. A pluck is
-  a signal too, its height how hard; a trigger high at 0.5 and above (N81) could not say a soft blow, and a second input
-  for the speed would be one more wire for nothing.
-- **The output is the dsp's force in newtons**, far above full scale for a hard blow. A node that scaled it would choose a
-  level for the soundboard, which is the app's.
-- **The stiffness is a cell that is taken at a strike from rest.** A change of it while the note rings is not click-free:
-  the dispersion all-passes and the length of the rails change in one frame. So a value written is in force from the next
-  strike that finds the strings at rest, and the cell has no control input. The plucked string takes its stiffness when
-  it is built.
-- **The hammer's cells are read on the grid**, though only a strike uses them: a cell a node does not read in a call
-  keeps waking it.
-- **The cells of the decay times and the bridge are ratios to a piano's figures at the pitch** (2026-12-25). The dsp's
-  choice of a piano's figures at the pitch, or of figures given, has no cell that a control input could add to. A cell
-  of the figure itself keeps the figure of one pitch when the pitch moves; a ratio, 1 at the start, follows the pitch,
-  and one write means the same at every pitch. The other cells are the figures themselves: the dsp has no figure of
-  them by pitch. A time that stays the same across pitches is not a value of the cells; an app divides it by the piano's
-  time at the pitch it writes.
 
 ## 2026-12-25: one flat directory of crates (owner)
 

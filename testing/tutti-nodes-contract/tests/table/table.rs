@@ -82,11 +82,7 @@ use tutti_nodes_oscillator::{
     Noise, NoiseColour, Oscillator, OscillatorWave, PulseOscillator, SyncedOscillator, Wavetable,
     WavetableOscillator,
 };
-use tutti_nodes_resonator::{
-    BowedString, Brass, Clarinet, DoubleReed, Flute, FormantFilter, HighestPitch, LowestPitch,
-    ModalResonator, Mode, Modes, PianoNote, PickComb, PluckedString, StringCount, Voice, Vowel,
-    WaveguideString,
-};
+use tutti_nodes_resonator::{FormantFilter, ModalResonator, Mode, Modes, Voice, Vowel};
 #[cfg(feature = "fft")]
 use tutti_nodes_reverb::{ConvolutionReverb, PitchShift, Shimmer};
 use tutti_nodes_reverb::{Decorrelator, EarlyReflections, Fdn, Freeverb, Plate, Spring};
@@ -939,53 +935,6 @@ fn oscillators() {
 
 #[test]
 fn resonators() {
-    // The half-bands of an oversampled string: at a factor of 1 (up to 1 kHz) none, at a violin's
-    // factor of 4 36 frames, at the factor of 8 of a range up to 6 kHz 38. A brass bore takes the
-    // same half-bands.
-    row! {
-        node: BowedString<F>,
-        spec: no_impulse("bowed string, a cello's range", 1, 0, BOWED),
-        make: bowed(1_000.0),
-    }
-    row! {
-        node: BowedString<F>,
-        spec: no_impulse("bowed string, a violin's range", 1, 36, BOWED),
-        make: bowed(3_500.0),
-    }
-    row! {
-        node: BowedString<F>,
-        spec: no_impulse("bowed string, a range to 6 kHz", 1, 38, BOWED),
-        make: bowed(6_000.0),
-    }
-    row! {
-        node: Brass<F>,
-        spec: no_impulse("brass instrument", 1, 0, "its input is a breath, which lips answer nonlinearly"),
-        make: brass(1_200.0),
-    }
-    row! {
-        node: Brass<F>,
-        spec: no_impulse("brass instrument, a range to 6 kHz", 1, 36, "its input is a breath, which lips answer nonlinearly"),
-        make: brass(6_000.0),
-    }
-    row! {
-        node: Clarinet<F>,
-        spec: no_impulse("clarinet", 1, 0, "its input is a breath, which a reed answers nonlinearly"),
-        make: Clarinet::new(Hz::new(220.0)).0,
-    }
-    row! {
-        node: DoubleReed<F>,
-        spec: no_impulse("double reed", 1, 0, "its input is a breath, which a reed answers nonlinearly"),
-        make: DoubleReed::new(
-            Hz::new(440.0),
-            LowestPitch::DEFAULT,
-            HighestPitch::new(Hz::new(2_000.0)).expect("a pitch"),
-        ).0,
-    }
-    row! {
-        node: Flute<F>,
-        spec: no_impulse("flute", 1, 0, "its input is a breath, which a jet answers nonlinearly"),
-        make: Flute::new(Hz::new(220.0)).0,
-    }
     row! {
         node: FormantFilter<F>,
         spec: onset("formant filter", 1, 0),
@@ -999,60 +948,6 @@ fn resonators() {
             ModalResonator::new(STEREO, Modes::try_from([mode].as_slice()).expect("a mode")).0
         },
     }
-    row! {
-        node: PickComb<F>,
-        spec: onset("pick comb", 1, 0),
-        make: PickComb::new(unit(0.2), Hz::new(220.0)).0,
-    }
-    row! {
-        node: PluckedString<F>,
-        spec: onset("plucked string", 1, 0),
-        make: PluckedString::new(Hz::new(220.0), Seconds::new(0.5)).0,
-    }
-    row! {
-        node: PianoNote<F>,
-        spec: no_impulse("piano note", 1, 0, "its input is a strike, whose blow reaches the bridge along the strings"),
-        make: piano(1_000.0),
-    }
-    row! {
-        node: PianoNote<F>,
-        spec: no_impulse("piano note, a range to 4186 Hz", 1, 38, "its input is a strike, whose blow reaches the bridge along the strings"),
-        make: piano(4_186.0),
-    }
-    row! {
-        node: WaveguideString<F>,
-        spec: no_impulse("waveguide string", 1, 0, "the wave reaches the pickup along the string, which is musical"),
-        make: WaveguideString::new(Hz::new(220.0), Seconds::new(0.5)).0,
-    }
-}
-
-fn piano<F: crate::row::Width>(highest: f64) -> PianoNote<F> {
-    let highest = HighestPitch::new(Hz::new(highest)).expect("a pitch");
-    PianoNote::new(
-        Hz::new(261.63),
-        LowestPitch::DEFAULT,
-        highest,
-        StringCount::Three,
-    )
-    .0
-}
-
-fn brass<F: crate::row::Width>(highest: f64) -> Brass<F> {
-    let highest = HighestPitch::new(Hz::new(highest)).expect("a pitch");
-    Brass::new(Hz::new(466.0), LowestPitch::DEFAULT, highest).0
-}
-
-/// Why no impulse is read through a bowed string: its output is at the bridge.
-const BOWED: &str = "the wave reaches the bridge along the string, which is musical";
-
-/// A bowed string at 50 Hz, sticking at any speed.
-fn bowed<F: crate::row::Width>(highest: f64) -> BowedString<F> {
-    let highest = HighestPitch::new(Hz::new(highest)).expect("a pitch");
-    let (node, controls) = BowedString::new(Hz::new(50.0), LowestPitch::DEFAULT, highest);
-    controls.bow.store(unit(0.5));
-    controls.force.store(unit(0.9));
-    controls.capture.store(Amplitude::clamped(1_000.0));
-    node
 }
 
 fn partials() -> Partials {

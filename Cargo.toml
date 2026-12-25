@@ -108,7 +108,6 @@ tutti-dsp-spatial = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "0
 tutti-dsp-modulator = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "093bc128590d40a7cc5b4a811667c37c9c091888", version = "0.1.0" }
 tutti-dsp-noise = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "093bc128590d40a7cc5b4a811667c37c9c091888", version = "0.1.0" }
 tutti-dsp-chaos = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "093bc128590d40a7cc5b4a811667c37c9c091888", version = "0.1.0" }
-tutti-dsp-waveguide = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "093bc128590d40a7cc5b4a811667c37c9c091888", version = "0.1.0" }
 tutti-dsp-synthesis = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "093bc128590d40a7cc5b4a811667c37c9c091888", version = "0.1.0" }
 # The pitch shifter of the spectral nodes, behind their `fft` feature.
 tutti-dsp-stft = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "093bc128590d40a7cc5b4a811667c37c9c091888", version = "0.1.0" }

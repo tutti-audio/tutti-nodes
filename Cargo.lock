@@ -1949,22 +1949,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tutti-dsp-waveguide"
-version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-dsp?rev=093bc128590d40a7cc5b4a811667c37c9c091888#093bc128590d40a7cc5b4a811667c37c9c091888"
-dependencies = [
- "tutti-buffers",
- "tutti-dsp-delay-line",
- "tutti-dsp-fir",
- "tutti-dsp-interpolation",
- "tutti-dsp-lti",
- "tutti-dsp-noise",
- "tutti-dsp-section",
- "tutti-param",
- "tutti-units",
-]
-
-[[package]]
 name = "tutti-dsp-window"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=093bc128590d40a7cc5b4a811667c37c9c091888#093bc128590d40a7cc5b4a811667c37c9c091888"
@@ -2830,10 +2814,8 @@ version = "0.1.0"
 dependencies = [
  "assert_no_alloc",
  "tutti-buffers",
- "tutti-dsp-fir",
  "tutti-dsp-interpolation",
  "tutti-dsp-synthesis",
- "tutti-dsp-waveguide",
  "tutti-graph-node",
  "tutti-nodes-contract",
  "tutti-nodes-control",

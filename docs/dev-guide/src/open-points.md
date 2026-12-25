@@ -34,13 +34,6 @@ a node; each is a change to the crate named.
 
 ## tutti-dsp
 
-- **The brass lips bend the pitch up and barely down.** `Brass` models the lips as one outward-striking valve, which sounds
-  only above the bore's impedance peak, so lips set below the note flatten it by under 5 cents while players lip down about
-  a tone and up about half a semitone (Boutin, Smith and Wolfe, JASA 147, 4133, 2020). The two-mode lips of Adachi and Sato
-  (JASA 99, 1200, 1996), with their published figures, do not speak above about 500 Hz on this bore and play flat of the
-  peak, so they do not replace it. The bore is one harmonic loop with no mouthpiece, which may be what the two-mode lips
-  lack; a bore with a mouthpiece, or lips fitted to measured lip motion (Cullen, Gilbert and Campbell, Acustica 86, 704,
-  2000), are the ways on.
 - **`Multiband::retarget`, `Crossover::retarget`, `Sos::to_svf_into` and `SeriesFilter::retarget` return a `Result` for what
   the node fixes.** The first two
   refuse a design of another band count than the one they were built with, and the nodes make every design from the splits they
@@ -72,13 +65,8 @@ a node; each is a change to the crate named.
   figure, so a cell written again and again in the silence leaves only the runner's exact rest to report by. `Filter`,
   `SeriesFilter` and `Crossover` now count what their states carry from an earlier design, in a figure that runs down as frames
   pass, and `Idle` starts its count again as it runs down.
-- **The resonators ask for what they store on a slow clock.** `tail_now` reads every stored frame, so a node asks at most
-  once a largest block and reports idle up to two of them after the sound is under the floor.
 - **The graph has no per-block tail.** This is a limit by design: a node sleeps by its own tail. It reports only that it is
-  idle (`Io::report_idle`), so the figure `tail_now` answers is used as yes or no, and nothing downstream learns how long a
-  ring-out has left.
-- **A string on a glide has no proven tail.** `KarplusStrong`, `WaveguideString` and `BowedString` answer `Tail::Unknown` until the
-  glide has reached its target, because the loop changes in time and the lemma for a fixed loop does not cover it.
+  idle (`Io::report_idle`), so nothing downstream learns how long a ring-out has left.
 - **The reverbs have no tail where the lemma has no figure.** `FdnReverb`, `PlateReverb`, `SpringReverb` and `Freeverb` answer
   `Tail::Unknown` where the weighted-norm lemma gives no bound (a modulation that costs more per trip than the decay takes away).
 - **The FDN's tail during a line-length move is not a bound of the move.** It is the longer of the figures for the lines where

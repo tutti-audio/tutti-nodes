@@ -47,11 +47,7 @@ use tutti_nodes_oscillator::{
     Noise, NoiseColour, Oscillator, OscillatorWave, PulseOscillator, SyncedOscillator, Wavetable,
     WavetableOscillator,
 };
-use tutti_nodes_resonator::{
-    BowedString, Brass, Clarinet, DoubleReed, Flute, FormantFilter, HighestPitch, LowestPitch,
-    ModalResonator, Mode, Modes, PianoNote, PickComb, PluckedString, StringCount, Voice, Vowel,
-    WaveguideString,
-};
+use tutti_nodes_resonator::{FormantFilter, ModalResonator, Mode, Modes, Voice, Vowel};
 #[cfg(feature = "fft")]
 use tutti_nodes_reverb::ConvolutionReverb;
 use tutti_nodes_reverb::{Decorrelator, EarlyReflections, Fdn, Freeverb, Plate, Spring};
@@ -486,32 +482,7 @@ fn oscillators() {
 #[test]
 fn resonators() {
     let decay = Seconds::new(0.5);
-    let pitch = Hz::new(220.0);
     assert_honest(vec![
-        case("piano note", &[Signal::Level(2.0)], move || {
-            let lowest = LowestPitch::DEFAULT;
-            let highest = HighestPitch::new(Hz::new(1_000.0)).expect("a pitch");
-            plain(PianoNote::<f32>::new(pitch, lowest, highest, StringCount::Three).0)
-        }),
-        case("bowed string", &[Signal::Level(0.2)], move || {
-            let lowest = LowestPitch::DEFAULT;
-            let highest = HighestPitch::new(Hz::new(6_000.0)).expect("a pitch");
-            plain(BowedString::<f32>::new(pitch, lowest, highest).0)
-        }),
-        case("brass instrument", &[Signal::Level(0.6)], move || {
-            let highest = HighestPitch::new(Hz::new(1_200.0)).expect("a pitch");
-            plain(Brass::<f32>::new(pitch, LowestPitch::DEFAULT, highest).0)
-        }),
-        case("double reed", &[Signal::Level(0.6)], move || {
-            let highest = HighestPitch::new(Hz::new(2_000.0)).expect("a pitch");
-            plain(DoubleReed::<f32>::new(pitch, LowestPitch::DEFAULT, highest).0)
-        }),
-        case("clarinet", &[Signal::Level(0.6)], move || {
-            plain(Clarinet::<f32>::new(pitch).0)
-        }),
-        case("flute", &[Signal::Level(0.6)], move || {
-            plain(Flute::<f32>::new(pitch).0)
-        }),
         one("formant filter", || {
             plain(FormantFilter::<f32>::new(stereo(), Voice::Alto, Vowel::A).0)
         }),
@@ -519,16 +490,6 @@ fn resonators() {
             let mode = Mode::new(Hz::new(440.0), decay, Gain::UNITY);
             let modes = Modes::try_from([mode].as_slice()).expect("a mode");
             plain(ModalResonator::<f32>::new(stereo(), modes).0)
-        }),
-        one("pick comb", move || {
-            let position = Normalized::new(0.2).expect("a position");
-            plain(PickComb::<f32>::new(position, pitch).0)
-        }),
-        one("plucked string", move || {
-            plain(PluckedString::<f32>::new(pitch, decay).0)
-        }),
-        one("waveguide string", move || {
-            plain(WaveguideString::<f32>::new(pitch, decay).0)
         }),
     ]);
 }
