@@ -228,7 +228,7 @@ fn a_new_response_is_faded_to_under_the_reverb() {
         ConvolutionReverb::new(ChannelMap::STEREO, mono_response(&[1.0]), swap(100)).unwrap();
     let script = vec![Step::new(BLOCK, Source::Constant(1.0), Source::Silence); 5];
     let instance = Instance::new(node).with_tweak_at(2 * BLOCK as u64, move || {
-        handle.publish(mono_response(&[0.5])).unwrap();
+        handle.set(mono_response(&[0.5])).unwrap();
     });
     let out = channel(&played(instance, SHAPE, &script), BLOCK, 2, 0);
     for (n, &y) in out.iter().enumerate() {
@@ -323,7 +323,7 @@ fn every_write_to_the_convolution_reverb_wakes_it() {
                 CellWrite::new("wet", move || wet.store(Db::new(-12.0))),
                 CellWrite::new("dry", move || dry.store(Db::new(-12.0))),
                 CellWrite::new("response", move || {
-                    handle.publish(mono_response(&[0.25, 0.0, 0.25])).unwrap();
+                    handle.set(mono_response(&[0.25, 0.0, 0.25])).unwrap();
                 }),
             ];
             (Instance::new(node), writes)

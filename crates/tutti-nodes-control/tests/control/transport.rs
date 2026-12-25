@@ -101,7 +101,11 @@ fn a_transport_of_another_rate_is_counted_once_a_publication_and_not_given() {
     let mut cx = PrepareContext::new(&config, &mut collector);
     let count = SharedCounter::new();
     let mut synced = SyncedTransport::new(&publisher, count.clone(), &mut cx).unwrap();
-    let mut given = || synced.read(Frame::ZERO..Frame::new(64), |t| t.map(Transport::rate));
+    let mut given = || {
+        synced.read(Frame::ZERO..Frame::new(64), |t| {
+            t.map(Transport::sample_rate)
+        })
+    };
     for refused in 1..=2 {
         publisher.publish(at(SampleRate::HZ_44100));
         assert_eq!([given(), given()], [None, None]);

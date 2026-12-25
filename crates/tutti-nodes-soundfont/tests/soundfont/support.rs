@@ -11,8 +11,8 @@ use tutti_events::Timed;
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::midi::{first_address, midi1_ump, midi2_ump, timed};
 use tutti_nodes_contract::{Instance, Shape, Source, Step, render};
-use tutti_nodes_soundfont::{LoadBank, SoundFontInstrument, soundfont_instrument};
-use tutti_soundfont::Bank;
+use tutti_nodes_soundfont::{SoundFontInstrument, soundfont_instrument};
+use tutti_soundfont::{Bank, BankLoader};
 use tutti_soundfont_file_testing as testing;
 use tutti_soundfont_file_testing::{Generator, Preset, Sample, Zone, amount, instrument, sample};
 use tutti_ump::midi1::channel_voice;
@@ -116,9 +116,8 @@ pub(crate) fn file(presets: Vec<Preset>, instruments: Vec<Vec<Zone>>) -> testing
 }
 
 pub(crate) fn load(file: &testing::Bank) -> Arc<Bank> {
-    LoadBank::new(file.bytes())
-        .run()
-        .expect("a bank the test built")
+    let bank = BankLoader::new(file.bytes()).run();
+    Arc::new(bank.expect("a bank the test built"))
 }
 
 /// A bank of one preset, bank 0 program 0, of these zones.

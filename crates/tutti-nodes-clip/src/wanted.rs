@@ -31,7 +31,7 @@ pub(crate) fn wanted<F: Float>(
 ) -> u64 {
     let end_of_all = frames.end;
     let mut pieces = 0;
-    let mut view = transport.tempo_map().view(transport.rate());
+    let mut view = transport.tempo_map().view(transport.sample_rate());
     let mut hint = 0;
     for run in transport.runs(Frame::new(frames.start)..Frame::new(frames.end)) {
         let (mut at, end) = (run.frames().start.get(), run.frames().end.get());

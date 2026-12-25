@@ -165,8 +165,8 @@ impl<F: Float + FftFloat> ImpulseResponse<F> {
 
     /// The sample rate the taps were made at.
     #[must_use]
-    pub fn rate(&self) -> SampleRate {
-        self.paths[0].rate()
+    pub fn sample_rate(&self) -> SampleRate {
+        self.paths[0].sample_rate()
     }
 
     /// The frames of the longest path.
@@ -302,8 +302,8 @@ impl<F: Float + FftFloat> MatrixImpulseResponse<F> {
 
     /// The sample rate the taps were made at.
     #[must_use]
-    pub fn rate(&self) -> SampleRate {
-        self.matrix.rate()
+    pub fn sample_rate(&self) -> SampleRate {
+        self.matrix.sample_rate()
     }
 
     /// The frames of the longest path.
@@ -393,7 +393,7 @@ pub(crate) mod sealed {
         /// The dsp's state over responses of this kind.
         type Runner: Send + std::fmt::Debug;
 
-        fn rate(&self) -> SampleRate;
+        fn sample_rate(&self) -> SampleRate;
         fn declared_latency(&self) -> Latency;
         fn ring_out(&self, floor: Db) -> Tail;
         /// A silent runner on `self`, for a node `width` wide, with room for `longest` frames.
@@ -452,8 +452,8 @@ fn same_latency(limits: &Limits, found: Latency) -> Result<(), ResponseRefused> 
 impl<F: Float + FftFloat> Convolves<F> for ImpulseResponse<F> {
     type Runner = Box<[Convolver<F>]>;
 
-    fn rate(&self) -> SampleRate {
-        ImpulseResponse::rate(self)
+    fn sample_rate(&self) -> SampleRate {
+        ImpulseResponse::sample_rate(self)
     }
 
     fn declared_latency(&self) -> Latency {
@@ -550,8 +550,8 @@ impl<F: Float + FftFloat> Convolves<F> for ImpulseResponse<F> {
 impl<F: Float + FftFloat> Convolves<F> for MatrixImpulseResponse<F> {
     type Runner = MatrixConvolver<F>;
 
-    fn rate(&self) -> SampleRate {
-        MatrixImpulseResponse::rate(self)
+    fn sample_rate(&self) -> SampleRate {
+        MatrixImpulseResponse::sample_rate(self)
     }
 
     fn declared_latency(&self) -> Latency {

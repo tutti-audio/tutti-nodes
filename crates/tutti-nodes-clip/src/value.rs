@@ -50,8 +50,8 @@ impl<F: Float> ClipAudio<F> {
 
     /// The rate the samples were taken at.
     #[must_use]
-    pub fn rate(&self) -> SampleRate {
-        each_format!(self, audio => audio.spec().rate)
+    pub fn sample_rate(&self) -> SampleRate {
+        each_format!(self, audio => audio.spec().sample_rate)
     }
 
     /// The length.
@@ -122,7 +122,7 @@ impl<F: Float> fmt::Debug for ClipAudio<F> {
         f.debug_struct("ClipAudio")
             .field("channels", &self.channels())
             .field("frames", &self.frames())
-            .field("rate", &self.rate())
+            .field("sample_rate", &self.sample_rate())
             .finish_non_exhaustive()
     }
 }

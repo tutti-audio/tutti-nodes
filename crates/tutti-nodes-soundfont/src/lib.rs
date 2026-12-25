@@ -9,7 +9,6 @@ compile_error!(
 );
 
 mod banks;
-mod load;
 mod patch;
 mod sound;
 mod voice;
@@ -21,7 +20,6 @@ use tutti_soundfont::Bank;
 use tutti_voice_allocation::VoiceConfig;
 
 pub use banks::{BankReader, BankTable, BanksInUse, SoundFontHandle};
-pub use load::{LoadBank, LoadError};
 pub use patch::{SoundFontPatch, preset};
 pub use voice::SoundFontVoice;
 

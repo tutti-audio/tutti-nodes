@@ -319,9 +319,9 @@ impl<F: Float> StreamedClip<F> {
             return Err(ClipError::Width { audio, port });
         }
         let session = config.sample_rate();
-        if spec.rate != session {
+        if spec.sample_rate != session {
             return Err(ClipError::Rate {
-                audio: spec.rate,
+                audio: spec.sample_rate,
                 session,
             });
         }
@@ -544,7 +544,7 @@ impl<F: Float, T: ClipSource<F>> ClipFeeder<F, T> {
         from: Frame,
     ) {
         self.targets.clear();
-        let Some(clip) = clip.filter(|_| transport.rate() == self.rate) else {
+        let Some(clip) = clip.filter(|_| transport.sample_rate() == self.rate) else {
             return;
         };
         let now = transport.at(from);
@@ -599,7 +599,7 @@ impl<F: Float, T: ClipSource<F>> ClipFeeder<F, T> {
         let transport = self.transport.current();
         let value = self.values.current();
         let spans = match value.clip.as_ref() {
-            Some(clip) if transport.rate() == self.rate => {
+            Some(clip) if transport.sample_rate() == self.rate => {
                 self.margin_from(transport.at(self.node()), clip, beat)
             }
             _ => Vec::new(),
@@ -624,7 +624,7 @@ impl<F: Float, T: ClipSource<F>> ClipFeeder<F, T> {
         self.spans.clear();
         self.first = 0;
         let to = from.saturating_add(self.window);
-        let Some(clip) = clip.filter(|_| transport.rate() == self.rate) else {
+        let Some(clip) = clip.filter(|_| transport.sample_rate() == self.rate) else {
             return to;
         };
         // What a play would read is planned as though a transport that stays stopped played from

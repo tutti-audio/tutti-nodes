@@ -12,7 +12,7 @@ pub(crate) fn transport_at(
 ) -> PluginTransport {
     let position = transport.position_at(frame);
     let seconds = transport.tempo_map().seconds_at(position.beat);
-    let samples = (seconds.get() * transport.rate().get()).round();
+    let samples = (seconds.get() * transport.sample_rate().get()).round();
     PluginTransport {
         playing: position.state == PlayState::Playing,
         recording,

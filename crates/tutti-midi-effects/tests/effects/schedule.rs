@@ -2,7 +2,7 @@
 
 use assert_no_alloc::assert_no_alloc;
 use tutti_midi_effects::{Scheduler, SchedulerFull};
-use tutti_units::Frame;
+use tutti_units::{Frame, Losses};
 
 fn at(frame: u64) -> Frame {
     Frame::new(frame)
@@ -48,7 +48,10 @@ fn a_push_past_the_capacity_gives_the_event_back_and_is_counted() {
     assert_no_alloc(|| {
         assert_eq!(scheduler.push(at(1), 3), Err(SchedulerFull(3)));
     });
-    assert_eq!((scheduler.len(), scheduler.refused()), (2, 1));
+    assert_eq!(
+        (scheduler.len(), scheduler.losses()),
+        (2, Losses::refused(1))
+    );
     assert_eq!(scheduler.pop_before(at(10)), Some((at(2), 1)));
     scheduler.push(at(1), 4).unwrap();
     assert_eq!(scheduler.next_frame(), Some(at(1)));

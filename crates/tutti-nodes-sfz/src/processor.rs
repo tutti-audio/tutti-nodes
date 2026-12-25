@@ -373,7 +373,7 @@ impl<F: Float + SamplePoint<F>> SfzProcessor<F> {
             readings,
         } = parts;
         let voices = config.voices.get();
-        let pool = Pool::new(voices, VoiceSettings { rate });
+        let pool = Pool::new(voices, VoiceSettings { sample_rate: rate });
         let records = Room::new(pool.slots.len());
         let pool_size = Pool::<F>::size(config.voices);
         // Read before the values it tells of.

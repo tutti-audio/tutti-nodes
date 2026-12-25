@@ -249,7 +249,7 @@ fn place_under<F: Float, A>(
     states: &mut [State],
     hint: &mut usize,
 ) {
-    let mut view = transport.tempo_map().view(transport.rate());
+    let mut view = transport.tempo_map().view(transport.sample_rate());
     let grid = transport.roll_frame().map_or(0, Frame::get);
     let first = from.get();
     let end = first.saturating_add(states.len() as u64);
@@ -419,11 +419,11 @@ pub(crate) fn place_from<F: Float, A>(
     states: &mut [State],
     hint: &mut usize,
 ) {
-    let mut view = transport.tempo_map().view(transport.rate());
+    let mut view = transport.tempo_map().view(transport.sample_rate());
     let clock = Clock {
         start: 0,
         base: view.seconds_at(beat).get(),
-        seconds_per_frame: 1.0 / transport.rate().get(),
+        seconds_per_frame: 1.0 / transport.sample_rate().get(),
         jumped: false,
         beats: Beats::Tempo,
     };

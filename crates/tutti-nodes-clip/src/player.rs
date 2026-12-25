@@ -234,9 +234,9 @@ impl<F: Float> PlayerHandle<F> {
                 port,
             });
         }
-        if audio.rate() != self.rate {
+        if audio.sample_rate() != self.rate {
             return Err(ClipError::Rate {
-                audio: audio.rate(),
+                audio: audio.sample_rate(),
                 session: self.rate,
             });
         }

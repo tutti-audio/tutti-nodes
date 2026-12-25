@@ -10,7 +10,6 @@ registered to E-mu Systems, Inc.
 | `SoundFontPatch`, `preset` | Which regions a note starts, by General MIDI 2's program and bank rule. |
 | `SoundFontVoice` | A region as an `InstrumentVoice`: the bank's modulators are the channel's laws, with what Controller Destination Setting routes added. |
 | `SoundFontHandle` | What the app keeps: the level, the counts, and `set`, which gives a playing instrument another bank: new notes sound it, sounding ones keep theirs. |
-| `LoadBank` | The bytes of a file, made a bank when the app runs it. |
 
 The notes, pedals, polyphony, stealing, bend and tuning are `tutti-voice-allocation`'s, and
 the sound is `tutti-soundfont`'s. The effects are the graph's nodes, wired after the send
@@ -18,8 +17,8 @@ outputs.
 
 ## Loading
 
-A bank is made off the audio thread, from bytes the app has read, and is then shared by every
-instrument that plays it.
+A bank is made off the audio thread, by `tutti_soundfont::BankLoader` from bytes the app has read, and
+is then shared by every instrument that plays it.
 
 ## Another bank
 
@@ -41,11 +40,13 @@ preset that uses it has no region for it. Without the feature a compressed sampl
 (`BankError::CompressedSample`).
 
 ```
-use tutti_nodes_soundfont::{LoadBank, LoadError, soundfont_instrument};
+use std::sync::Arc;
+use tutti_nodes_soundfont::soundfont_instrument;
+use tutti_soundfont::{BankLoader, LoadError};
 use tutti_voice_allocation::VoiceConfig;
 
 fn instrument(file: Vec<u8>) -> Result<(), LoadError> {
-    let bank = LoadBank::new(file).run()?;
+    let bank = Arc::new(BankLoader::new(file).run()?);
     let (_instrument, mut handle) = soundfont_instrument(VoiceConfig::default(), bank);
     // Where the app calls `Graph::reclaim`.
     handle.collect();

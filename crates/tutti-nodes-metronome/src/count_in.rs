@@ -62,7 +62,7 @@ impl Count {
         // The stopped beat, or the one playback is to start from: the same at frame 0.
         let start = transport.position_at(Frame::ZERO);
         let signature = transport.meter_map().signature_at(start.beat);
-        let fpb = start.tempo.to_frames_per_beat(transport.rate())?;
+        let fpb = start.tempo.to_frames_per_beat(transport.sample_rate())?;
         let span = fpb.to_frames(signature.beat_length());
         let per_bar = u64::from(signature.beats_per_bar().get());
         (span > 0.0 && span.is_finite()).then_some(Self {

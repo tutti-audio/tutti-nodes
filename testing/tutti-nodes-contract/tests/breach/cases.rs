@@ -52,7 +52,7 @@ use tutti_nodes_resonator::{FormantFilter, ModalResonator, Mode, Modes, Voice, V
 use tutti_nodes_reverb::ConvolutionReverb;
 use tutti_nodes_reverb::{Decorrelator, EarlyReflections, Fdn, Freeverb, Plate, Spring};
 use tutti_nodes_sfz::{LoadSfz, LoadedSfz, SfzConfig, SfzNode};
-use tutti_nodes_soundfont::{LoadBank, soundfont_instrument};
+use tutti_nodes_soundfont::soundfont_instrument;
 use tutti_nodes_spatial::{
     AmbisonicDecoder, AmbisonicEncoder, AmbisonicRotator, Conversion, Decoding, Distance, Fold,
     MidSide, PanLaw, Panner, Polarity, Vbap, Width,
@@ -65,6 +65,7 @@ use tutti_nodes_spectral::{
     PitchShifter, SpectralSubtraction, WindowLength,
 };
 use tutti_sfz_file::{Limits, NoIncludes};
+use tutti_soundfont::BankLoader;
 #[cfg(feature = "fft")]
 use tutti_units::Semitones;
 use tutti_units::{
@@ -797,5 +798,6 @@ fn soundfont() -> std::sync::Arc<tutti_soundfont::Bank> {
     // sampleModes 1: the sample loops.
     let looped = tutti_soundfont_file_testing::amount(54, 1);
     file.instruments[0].zones[0].generators.insert(0, looped);
-    LoadBank::new(file.bytes()).run().expect("a sound bank")
+    let bank = BankLoader::new(file.bytes()).run();
+    Arc::new(bank.expect("a sound bank"))
 }

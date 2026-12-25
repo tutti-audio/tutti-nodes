@@ -178,7 +178,7 @@ impl<F: Float> Node<F> for DiodeClipper<F> {
                     ports,
                     self.cutoff.clone(),
                     Offset::Octaves,
-                    Aim::MIN_CUTOFF..=Hz::new(Aim::MAX_CUTOFF_FRACTION * stage.rate().get()),
+                    Aim::MIN_CUTOFF..=Hz::new(Aim::MAX_CUTOFF_FRACTION * stage.sample_rate().get()),
                 );
                 let drive = Control::declare(
                     ports,
@@ -191,7 +191,7 @@ impl<F: Float> Node<F> for DiodeClipper<F> {
             |stage| {
                 Dsp::<F>::new(
                     map.channels(),
-                    stage.rate(),
+                    stage.sample_rate(),
                     Samples::new(GRID * stage.times()),
                 )
             },

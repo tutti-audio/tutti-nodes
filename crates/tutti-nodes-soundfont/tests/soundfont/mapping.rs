@@ -57,11 +57,10 @@ fn a_rhythm_channel_takes_bank_128_and_the_drum_set_then_the_standard_set() {
 #[cfg(not(feature = "sf3"))]
 #[test]
 fn a_bank_with_a_compressed_sample_is_refused_by_name() {
-    use tutti_nodes_soundfont::{LoadBank, LoadError};
-    use tutti_soundfont::BankError;
+    use tutti_soundfont::{BankError, BankLoader, LoadError};
     use tutti_soundfont_file_testing as testing;
 
-    let refused = LoadBank::new(testing::Bank::compressed().bytes()).run();
+    let refused = BankLoader::new(testing::Bank::compressed().bytes()).run();
     assert!(
         matches!(
             refused,

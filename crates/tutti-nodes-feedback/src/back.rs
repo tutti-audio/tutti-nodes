@@ -35,7 +35,7 @@ impl<F: Float + AtomicSample> FeedbackReturn<F> {
     /// to the same count.
     #[must_use]
     pub fn losses(&self) -> SharedCounter<Losses> {
-        self.ring.lost()
+        self.ring.losses()
     }
 }
 

@@ -87,7 +87,7 @@ use tutti_nodes_resonator::{FormantFilter, ModalResonator, Mode, Modes, Voice, V
 use tutti_nodes_reverb::{ConvolutionReverb, PitchShift, Shimmer};
 use tutti_nodes_reverb::{Decorrelator, EarlyReflections, Fdn, Freeverb, Plate, Spring};
 use tutti_nodes_sfz::{LoadSfz, LoadedSfz, SfzConfig, SfzNode};
-use tutti_nodes_soundfont::{LoadBank, SoundFontPatch, SoundFontVoice, soundfont_instrument};
+use tutti_nodes_soundfont::{SoundFontPatch, SoundFontVoice, soundfont_instrument};
 use tutti_nodes_spatial::{
     AmbisonicDecoder, AmbisonicEncoder, AmbisonicRotator, Conversion, Decoding, Distance, Fold,
     MidSide, PanLaw, Panner, Polarity, Vbap, Width,
@@ -105,6 +105,7 @@ use tutti_nodes_synthesis::{
 };
 use tutti_nodes_tap::{AudioTap, EventTap};
 use tutti_sfz_file::{Limits, NoIncludes};
+use tutti_soundfont::BankLoader;
 use tutti_ump::{Group, Ump, sysex7};
 #[cfg(feature = "fft")]
 use tutti_units::Semitones;
@@ -1236,7 +1237,8 @@ fn soundfont() -> std::sync::Arc<tutti_soundfont::Bank> {
     // sampleModes 1: the sample loops.
     let looped = tutti_soundfont_file_testing::amount(54, 1);
     file.instruments[0].zones[0].generators.insert(0, looped);
-    LoadBank::new(file.bytes()).run().expect("a sound bank")
+    let bank = BankLoader::new(file.bytes()).run();
+    Arc::new(bank.expect("a sound bank"))
 }
 
 /// A note in the first hundredth of a beat, 222 frames.

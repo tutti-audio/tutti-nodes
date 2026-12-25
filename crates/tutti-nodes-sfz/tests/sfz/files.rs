@@ -1,12 +1,13 @@
 //! A change of file: what goes on with the file before and what the new one does.
 
+use std::ops::ControlFlow;
 use std::sync::Arc;
 
 use tutti_events::Timed;
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::NodeRig;
-use tutti_nodes_sfz::{LoadedSfz, SfzNode};
-use tutti_sfz_file::SourceNumber;
+use tutti_nodes_sfz::{LoadSfz, LoadedSfz, SfzNode};
+use tutti_sfz_file::{Limits, NoIncludes, SourceNumber};
 use tutti_ump::Ump;
 use tutti_units::{Amplitude, Normalized};
 
@@ -399,4 +400,27 @@ fn a_change_of_file_puts_no_step_in_the_output() {
         }
     }
     assert!(loads > 100 && sounded > 0.5, "{loads} loads, {sounded}");
+}
+
+#[test]
+fn a_load_in_steps_counts_its_files_and_ends_as_one_that_is_run() {
+    let missing = "<region> sample=none.wav key=64\n";
+    let text = tone(5, 60, "") + &tone(5, 61, "") + &tone(3, 62, "") + missing;
+    let sfz = tutti_sfz_file::parse(text.as_bytes(), &mut NoIncludes, &Limits::default())
+        .expect("a text that parses");
+    let mut load = LoadSfz::<f64, _>::new(sfz, Files);
+    assert_eq!((load.files(), load.files_read()), (3, 0));
+    let mut read = 0;
+    while load.step().expect("a load that goes on").is_continue() {
+        assert!(load.files_read() <= read + 1, "one file a step");
+        read = load.files_read();
+    }
+    assert_eq!(read, 3);
+    assert_eq!(load.step().expect("the same"), ControlFlow::Break(()));
+    let loaded = load.run().expect("an instrument");
+    assert_eq!((loaded.bank().len(), loaded.bank().skipped().len()), (4, 1));
+
+    let mut rig = rig(&tone(9, 60, ""));
+    rig.handle.set(loaded);
+    near(after(&mut rig, &[on(0, 62)]), level(0.3));
 }

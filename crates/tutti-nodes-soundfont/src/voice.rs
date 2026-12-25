@@ -230,7 +230,7 @@ impl SoundFontVoice {
         let rate = SampleRate::HZ_48000;
         Self {
             place: 0,
-            voice: Voice::new(VoiceSettings { rate }),
+            voice: Voice::new(VoiceSettings { sample_rate: rate }),
             rate,
             note: Note {
                 key: NoteNumber::MIN,
@@ -254,7 +254,9 @@ impl SoundFontVoice {
 
     /// Puts the voice at rest, with nothing of the note before.
     fn silence(&mut self) {
-        self.voice = Voice::new(VoiceSettings { rate: self.rate });
+        self.voice = Voice::new(VoiceSettings {
+            sample_rate: self.rate,
+        });
         self.waiting = None;
     }
 

@@ -246,11 +246,11 @@ impl<F: Float> Processor<F> for ToMidi2Processor {
             last,
             &mut io.event_output(self.output),
         );
-        let dropped = self.translator.dropped();
-        if refused > 0 || dropped != self.seen {
-            let lost = Losses::lost(dropped.lost - self.seen.lost);
+        let losses = self.translator.losses();
+        if refused > 0 || losses != self.seen {
+            let lost = Losses::lost(losses.lost - self.seen.lost);
             self.losses.add(lost + Losses::refused(refused));
-            self.seen = dropped;
+            self.seen = losses;
         }
         if self.pending.earliest.is_none() {
             io.report_idle();

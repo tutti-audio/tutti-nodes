@@ -153,8 +153,8 @@ fn beat(transport: &Transport, frame: u64) -> f64 {
 /// The beats that pass in the frame at `frame`, by the tempo map.
 pub(crate) fn one_frame(transport: &Transport, frame: u64) -> f64 {
     let from = transport.position_at(Frame::new(frame)).beat;
-    let mut view = transport.tempo_map().view(transport.rate());
-    let next = view.seconds_at(from) + Seconds::new(1.0 / transport.rate().get());
+    let mut view = transport.tempo_map().view(transport.sample_rate());
+    let next = view.seconds_at(from) + Seconds::new(1.0 / transport.sample_rate().get());
     view.beat_at_seconds(next).get() - from.get()
 }
 

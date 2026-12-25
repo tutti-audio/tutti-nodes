@@ -252,7 +252,7 @@ impl ClockOut {
             self.state = State::Rolling;
             self.next = next * PER_MIDI_BEAT;
             self.counted = self.next;
-            let millisecond = (transport.rate().get() / 1_000.0 + 0.999) as u64;
+            let millisecond = (transport.sample_rate().get() / 1_000.0 + 0.999) as u64;
             self.earliest = at.saturating_add(millisecond);
         }
     }

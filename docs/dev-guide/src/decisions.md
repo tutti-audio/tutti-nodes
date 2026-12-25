@@ -881,6 +881,8 @@ for the next block replaced the one in force too early for one node and too late
 
 - **A node returns itself and one other value.** What the app reads (counts, meters) is in that value's public field
   `readings`; what the app writes stays directly on it. A node with nothing to write returns its readings alone.
+  `FollowingInlet` and `Denoiser` return three values on purpose: the writer of the one and the profile of the other go to
+  another thread than the readings do.
 - **A bare count of everything a node lost is `losses`,** a count of one kind of thing is `<things>_lost`, and a name that says
   which loss it is stays (`transport_losses`, `unplaced`, `unsent_replies`, `out_of_range`, `unmapped`).
 - **Content is replaced by `set`, and the newest wins.** `set` answers a `Generation` and `applied` says when the node has
