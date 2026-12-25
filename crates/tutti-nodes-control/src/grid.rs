@@ -37,6 +37,15 @@ pub struct GridCell {
     pub on_grid: bool,
 }
 
+/// What a block's control inputs are doing, which decides how often [`Grid::reads`] has a node read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ControlInputs {
+    /// Every control input is silent, so only a write to a cell can move a control.
+    Silent,
+    /// A control input carries a signal, which may move at every frame.
+    Driven,
+}
+
 impl Grid {
     /// A grid of one point every `step` frames; a `step` of zero is one.
     #[must_use]
@@ -62,6 +71,35 @@ impl Grid {
             let range = start..end.min(frames);
             start = range.end;
             Some(GridCell { range, on_grid })
+        })
+    }
+
+    /// The stretches of [`cells`](Self::cells) for a node that reads its controls at a stretch's
+    /// start, joined where the reads would all answer the same.
+    ///
+    /// With [`ControlInputs::Driven`] these are the cells. With [`ControlInputs::Silent`] nothing
+    /// but a cell can move a control, and a write made while a block renders has no frame of its
+    /// own, so the block is read once, at its first grid point: the frames before that point are
+    /// one stretch, which keeps the earlier target, and the rest of the block is another. A write
+    /// made between blocks is taken at the same frame either way; one made during a block is taken
+    /// by the next block.
+    ///
+    /// A node whose values move by themselves, as a tempo that follows the song does, passes
+    /// [`ControlInputs::Driven`].
+    pub fn reads(
+        self,
+        first: Frame,
+        frames: Samples,
+        inputs: ControlInputs,
+    ) -> impl Iterator<Item = GridCell> {
+        let mut cells = self.cells(first, frames);
+        core::iter::from_fn(move || {
+            let mut cell = cells.next()?;
+            if inputs == ControlInputs::Silent && cell.on_grid {
+                cell.range.end = frames.get();
+                cells.by_ref().for_each(drop);
+            }
+            Some(cell)
         })
     }
 }

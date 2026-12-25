@@ -8,7 +8,7 @@ use tutti_dsp_interpolation::Ramp;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
-use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
+use tutti_nodes_control::{Control, ControlInputs, DesignedValues, Grid, Ports};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_units::{Gain, Samples, Tail};
@@ -54,7 +54,9 @@ impl MixControls {
 /// Each weight is aimed at every frame that is a multiple of [`GRID`] (counted from frame 0 of the
 /// graph's outputs, so the output does not depend on where the blocks were cut), at the value its
 /// control has at that frame, and moves in a straight line (`tutti_dsp_interpolation::Ramp`) to it
-/// in [`GRID`] frames. A control input that is NaN or infinite at that frame moves nothing.
+/// in [`GRID`] frames. With every weight's control input silent the cells are read once a block, at
+/// its first such frame, so a write made while a block renders is heard from the next one on. A
+/// control input that is NaN or infinite at that frame moves nothing.
 ///
 /// # Latency, tail and idle
 ///
@@ -167,7 +169,12 @@ impl<F: Float> Processor<F> for MixProcessor {
             quiet = self.signals.iter().all(|&signal| inputs.is_silent(signal))
                 && self.weights.iter().all(|weight| weight.is_silent(&inputs));
             let mut output = outputs.get_mut(self.out);
-            for cell in Grid::new(GRID).cells(first, frames) {
+            let controls = if self.weights.iter().all(|weight| weight.is_silent(&inputs)) {
+                ControlInputs::Silent
+            } else {
+                ControlInputs::Driven
+            };
+            for cell in Grid::new(GRID).reads(first, frames, controls) {
                 let start = cell.range.start;
                 let at_once = adding && start == 0;
                 clear(&mut output, cell.range.clone());

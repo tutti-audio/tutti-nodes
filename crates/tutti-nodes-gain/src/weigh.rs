@@ -35,13 +35,14 @@ pub(crate) fn accumulate<F: Float>(
             &source[range.clone()],
             &mut output.plane_mut(channel)[range.clone()],
         );
-        for (frame, (sink, &sample)) in sink.iter_mut().zip(source).enumerate() {
-            let gain = if frame < moving {
-                F::from_design(gain.value_at(frame))
-            } else {
-                steady
-            };
-            *sink += sample * gain;
+        let ramped = moving.min(sink.len());
+        let (sink_ramped, sink_steady) = sink.split_at_mut(ramped);
+        let (source_ramped, source_steady) = source.split_at(ramped);
+        for (frame, (sink, &sample)) in sink_ramped.iter_mut().zip(source_ramped).enumerate() {
+            *sink += sample * F::from_design(gain.value_at(frame));
+        }
+        for (sink, &sample) in sink_steady.iter_mut().zip(source_steady) {
+            *sink += sample * steady;
         }
     }
 }

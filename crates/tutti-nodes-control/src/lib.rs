@@ -20,7 +20,7 @@ mod song_lock;
 
 pub use control::Control;
 pub use designed_values::DesignedValues;
-pub use grid::{Grid, GridCell, run_range};
+pub use grid::{ControlInputs, Grid, GridCell, run_range};
 pub use handoff::{Handoff, ProcessorAlive};
 pub use places::{PlaceReader, PlaceSource, PlaceTable, ReaderInUse, Replacer};
 pub use ports::Ports;

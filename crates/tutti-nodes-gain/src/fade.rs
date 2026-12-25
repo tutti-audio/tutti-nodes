@@ -39,7 +39,8 @@ pub struct FadeControls {
 /// one in exactly `length` frames: frame `k` after the aim, counting from 1 at the first frame, is
 /// the fraction `k / length` of the way, so the level is the new one at frame `length` and from
 /// then on. A level written during a fade starts a new one from where the level is, again over
-/// `length` frames. A length of 0 reaches the level at the aim. A control input that is NaN or
+/// `length` frames. With the control input silent the cell is read once a block, at its first such
+/// frame, so a write made while a block renders is heard from the next one on. A length of 0 reaches the level at the aim. A control input that is NaN or
 /// infinite at that frame moves nothing.
 ///
 /// The level multiplies the signal, so a fade from 0 to 1 is a fade in and one from 1 to 0 a fade

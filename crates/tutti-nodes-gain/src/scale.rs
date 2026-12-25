@@ -5,7 +5,7 @@ use crate::weigh::{GRID, accumulate, clear};
 use tutti_buffers::Float;
 use tutti_dsp_interpolation::Ramp;
 use tutti_graph_node::{AudioInput, AudioOutput, Io, Processor};
-use tutti_nodes_control::{Control, DesignedValues, Grid};
+use tutti_nodes_control::{Control, ControlInputs, DesignedValues, Grid};
 use tutti_nodes_idle::Idle;
 use tutti_param::ParamValue;
 use tutti_units::{Quantity, Samples, Tail};
@@ -60,7 +60,12 @@ impl<F: Float, U: ParamValue + Quantity> Processor<F> for Scale<U> {
             quiet = signal_silent && self.control.is_silent(&inputs);
             let input = inputs.get(self.signal);
             let mut output = outputs.get_mut(self.out);
-            for cell in Grid::new(GRID).cells(first, frames) {
+            let controls = if self.control.is_silent(&inputs) {
+                ControlInputs::Silent
+            } else {
+                ControlInputs::Driven
+            };
+            for cell in Grid::new(GRID).reads(first, frames, controls) {
                 let start = cell.range.start;
                 let at_once = adding && start == 0;
                 if at_once {

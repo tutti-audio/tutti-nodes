@@ -44,7 +44,9 @@ pub struct GainControls {
 /// (`tutti_dsp_interpolation::Ramp`): frame `k` of the ramp, counted from 1 at the first frame
 /// after the aim, is the fraction `k / 16` of the way from the old amplitude to the new, and the
 /// amplitude is the new one from `k = 16` on. A block that starts between two points keeps the
-/// aim of the block before. A control input that is NaN or infinite at that frame moves nothing.
+/// aim of the block before. With the control input silent the cell is read once a block, at its first
+/// such frame, so a write made while a block renders is heard from the next one on. A control input
+/// that is NaN or infinite at that frame moves nothing.
 ///
 /// # Latency, tail and idle
 ///

@@ -402,3 +402,53 @@ fn a_gain_written_while_the_node_is_skipped_wakes_it_and_is_reached_over_silence
         &last[..4]
     );
 }
+
+#[test]
+fn a_cell_written_between_blocks_off_the_grid_is_taken_at_the_next_point_at_any_block_length() {
+    // Frame 40 is between the points 32 and 48: the gain moves from 1 to a tenth in the 16 frames
+    // from 48, however long the block after the write is.
+    for length in [8, 200] {
+        let (node, controls) = gain::<f64>(0.0);
+        let instance = Instance::new(node).with_tweak(move |block| {
+            if block == 1 {
+                controls.gain.store(Db::new(-20.0));
+            }
+        });
+        let step = |frames| Step::new(frames, Source::Constant(1.0), Source::Silence);
+        let mut script = vec![step(40)];
+        script.extend(vec![step(length); 200 / length]);
+        // As the renderer calls it: a silent control input is marked, so the block is read once.
+        let heard = rendered(instance, SHAPE, &script).blocks.concat();
+        assert_eq!(heard.len(), 240);
+        for (frame, &x) in heard.iter().enumerate() {
+            let step = (frame + 1).saturating_sub(48).min(16) as f64;
+            let want = 1.0 - 0.9 * step / 16.0;
+            assert_near(
+                x,
+                want,
+                1e-12,
+                &format!("frame {frame}, blocks of {length}"),
+            );
+        }
+    }
+}
+
+#[test]
+fn a_moving_control_input_is_read_at_every_point_at_any_block_length() {
+    let offsets = Source::Noise(6.0);
+    for length in [40, 200] {
+        let (node, _) = gain::<f64>(-20.0);
+        let step = Step::new(length, Source::Constant(1.0), offsets);
+        let heard = samples(Instance::new(node), SHAPE, &vec![step; 800 / length]);
+        // The last frame of each ramp has the amplitude of the offset at the ramp's first.
+        for point in 1..800 / 16 {
+            let db = -20.0 + offsets.sample_at(1, 0, 16 * point as u64);
+            assert_near(
+                heard[16 * point + 15],
+                10f64.powf(db / 20.0),
+                1e-9,
+                &format!("point {point}, blocks of {length}"),
+            );
+        }
+    }
+}
