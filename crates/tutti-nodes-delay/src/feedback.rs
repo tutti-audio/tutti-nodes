@@ -11,7 +11,9 @@ use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
-use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, SyncedTransport, run_range};
+use tutti_nodes_control::{
+    Control, ControlInputs, DesignedValues, Grid, Ports, SyncedTransport, run_range,
+};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_rt_metrics::SharedCounter;
@@ -98,6 +100,9 @@ pub struct SyncedFeedbackDelayControls {
 /// [`GRID`] frames. The time moves there at no more than the dsp's `DELAY_SLEW` (an eighth of a
 /// frame of delay per frame), because a delay that moves bends the pitch of what it reads: a time
 /// written to a cell glides to its value and does not jump.
+///
+/// With both control inputs silent a delay timed in seconds reads its cells once a block, at its
+/// first such frame, so a write made while a block renders is heard from the next one on.
 ///
 /// A control input is read at every frame and added to the value the cell has ramped to at that
 /// frame ([`Control::modulation`](tutti_nodes_control::Control::modulation), the dsp's
@@ -456,7 +461,16 @@ impl<F: Float> Core<F> {
             let mut output = outputs.get_mut(self.out);
             // The time signal of a synced delay, which has no time control input.
             let still = [F::ZERO; GRID];
-            for cell in Grid::new(GRID).cells(first, frames) {
+            // A time that follows the song moves by itself, so it is read at every point.
+            let controls = match time {
+                TimeNow::Seconds(control)
+                    if control.is_silent(&inputs) && self.feedback.is_silent(&inputs) =>
+                {
+                    ControlInputs::Silent
+                }
+                TimeNow::Seconds(_) | TimeNow::Tempo(_) | TimeNow::Kept(_) => ControlInputs::Driven,
+            };
+            for cell in Grid::new(GRID).reads(first, frames, controls) {
                 if cell.on_grid {
                     let at = Frame::new(first.get() + cell.range.start as u64);
                     let values = cells(time, &self.feedback, at);
