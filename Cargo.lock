@@ -2308,6 +2308,7 @@ name = "tutti-nodes-bench"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "flush-denormals",
  "tutti-buffers",
  "tutti-dsp-delay-line",
  "tutti-dsp-dynamics",

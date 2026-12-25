@@ -13,6 +13,7 @@ workspace = true
 
 [dev-dependencies]
 criterion.workspace = true
+flush-denormals.workspace = true
 tutti-units.workspace = true
 tutti-buffers.workspace = true
 tutti-events.workspace = true

@@ -109,8 +109,8 @@ impl Rigged {
             self.rig.silence_audio_input(port);
         }
         let output = OutputFrame::new(Frame::new(self.frame), Alignment::ZERO, Arrival::ZERO);
-        self.rig
-            .run(Samples::new(frames), output)
+        // As the renderer runs a node.
+        flush_denormals::with_no_denormals(|| self.rig.run(Samples::new(frames), output))
             .expect("the node runs");
         self.frame += frames as u64;
     }
@@ -632,7 +632,8 @@ fn synth(c: &mut Criterion) {
                     rig.silence_audio_input(port);
                 }
                 let output = OutputFrame::new(Frame::new(frame), Alignment::ZERO, Arrival::ZERO);
-                rig.run(Samples::new(frames), output).expect("it runs");
+                flush_denormals::with_no_denormals(|| rig.run(Samples::new(frames), output))
+                    .expect("it runs");
                 frame += frames as u64;
             };
             {
