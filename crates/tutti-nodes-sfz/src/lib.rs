@@ -13,6 +13,7 @@ mod load;
 mod node;
 mod pool;
 mod processor;
+mod room;
 
 pub use load::{LoadError, LoadSfz, LoadedSfz};
 pub use node::{SfzConfig, SfzHandle, SfzNode};

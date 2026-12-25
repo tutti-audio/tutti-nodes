@@ -30,6 +30,7 @@ use crate::channel::{Channel, Surroundings};
 use crate::load::LoadedSfz;
 use crate::node::{Readings, SfzConfig};
 use crate::pool::{Carry, Pool, Slot, Sounding, Strikes};
+use crate::room::Room;
 
 /// The frames over which a voice silenced at once fades out, one of All Sound Off or of a
 /// reset: 1.3 ms at 48 kHz.
@@ -135,7 +136,7 @@ pub(crate) struct SfzProcessor<F: Float> {
     voices: Voices<F>,
     strikes: Strikes,
     /// The note-ons with a voice, gathered for each call to the selector.
-    records: Vec<NoteRecord>,
+    records: Room<NoteRecord>,
     transport: Option<SyncedTransport>,
     mix: [Vec<F>; 2],
     sounding: Option<GaugeWriter<u32>>,
@@ -231,7 +232,7 @@ impl<F: Float + SamplePoint<F>> SfzProcessor<F> {
         } = parts;
         let voices = config.voices.get();
         let pool = Pool::new(voices, VoiceSettings { rate });
-        let records = Vec::with_capacity(pool.slots.len());
+        let records = Room::new(pool.slots.len());
         let sends = block.max(CUT_FADE.get());
         let channel = Channel::initial(&loaded.bank);
         Self {
@@ -291,7 +292,10 @@ impl<F: Float + SamplePoint<F>> SfzProcessor<F> {
             .slots
             .iter()
             .filter_map(|slot| slot.sounding);
-        self.records.extend(sounding.map(|s| s.record));
+        for sounding in sounding {
+            // There is room: one entry a slot.
+            let _ = self.records.push(sounding.record);
+        }
         let world = Surroundings {
             channels: &self.channels,
             now,

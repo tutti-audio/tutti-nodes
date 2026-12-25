@@ -91,6 +91,12 @@ impl Default for SfzConfig {
 /// [`CUT_FADE`](crate::CUT_FADE) frames and counted ([`SfzHandle::stolen`]), as is one of the
 /// fading voices cut short when all 16 more are busy.
 ///
+/// # Time
+///
+/// Times between messages (`rt_decay`, `lotimer`, `hitimer`, the Active Sensing timeout) are
+/// read off the graph's output frames. A committed latency change that moves the node's output
+/// frame moves them by as much.
+///
 /// # The song
 ///
 /// With [`with_transport`](Self::with_transport) the file's tempo opcodes (`lobpm`,

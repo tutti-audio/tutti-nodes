@@ -69,6 +69,13 @@ impl World for Surroundings<'_> {
         &self.channels[channel.index()]
     }
 
+    /// The output frame of the message or the stretch, in seconds. It is the graph's output
+    /// timeline, which jumps where a committed latency change moves the node
+    /// (`Io::output_follows_on`), and the node does not make the jump good: a time since an
+    /// earlier message is longer by a jump forward and shorter by a jump back. So `rt_decay`
+    /// takes more or fewer decibels (none where the difference is below nothing), `lotimer` and
+    /// `hitimer` read the same difference, and the Active Sensing timeout comes early or late by
+    /// the jump.
     fn now(&self) -> Seconds {
         self.now
     }

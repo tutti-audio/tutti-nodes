@@ -173,6 +173,11 @@ impl Rig {
         out
     }
 
+    /// Has the next block start at output frame `frame`, as after a latency change.
+    pub(crate) fn jump_to(&mut self, frame: u64) {
+        self.frame = frame;
+    }
+
     pub(crate) fn play(&mut self, frames: usize, events: &[Timed<Ump>]) -> Vec<f64> {
         self.play_in(256, frames, events)
     }
