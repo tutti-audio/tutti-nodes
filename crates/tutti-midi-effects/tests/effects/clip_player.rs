@@ -1,8 +1,10 @@
 //! [`ClipPlayer`]: the frames of a clip's events, and what a jump, a stop and another clip send.
 
 use std::collections::BTreeMap;
+use std::num::NonZeroUsize;
 
 use assert_no_alloc::assert_no_alloc;
+use tutti_general_midi::receiver::{Config, Receiver};
 use tutti_midi_effects::tutti_midi_file::clip::{ConfigurationHeader, SequenceData, Timeline};
 use tutti_midi_effects::tutti_midi_file::smf::track::{Event, Track};
 use tutti_midi_effects::tutti_midi_file::{Clip, Tick};
@@ -10,13 +12,17 @@ use tutti_midi_effects::tutti_timeline::{Command, Machine, StopMode, Transport};
 use tutti_midi_effects::{ClipPlayer, ClipTimeline, ClipTimelineError};
 use tutti_midi1::channel_voice;
 use tutti_midi1::control_change::ControllerNumber;
+use tutti_midi1::parameter_number::Rpn;
 use tutti_midi1::{MidiChannel, U7, U14};
 use tutti_music::MeterMap;
 use tutti_tempo::{TempoMap, TempoPoint};
 use tutti_ump::midi2::{ChannelVoice, ControlValue, Velocity};
 use tutti_ump::utility::TicksPerQuarterNote;
 use tutti_ump::{Address, Group, Message, Ump, sysex7};
-use tutti_units::{Beat, Bpm, Frame};
+use tutti_units::{Beat, Bpm, Frame, Semitones};
+use tutti_universal_sysex::tuning::{Capacity, NonRealTime as Dumps, RealTime as Tuning};
+use tutti_universal_sysex::universal::{self, NonRealTime, RealTime};
+use tutti_universal_sysex::{DeviceId, Universal};
 
 use crate::common::{control, midi1, midi2, note, off, on};
 use crate::player::*;
@@ -597,4 +603,220 @@ fn every_wrap_inside_a_block_plays_the_loop_again() {
     let offs_at: Vec<_> = (1..8).map(|lap| (750 * lap, 60)).collect();
     assert_eq!(ons(&out), ons_at);
     assert_eq!(offs(&out), offs_at);
+}
+
+/// The tuning programs of [`retuned`]: all of one bank of 128 but program 0.
+const PROGRAMS: u8 = 127;
+
+/// A Single Note Tuning Change that gives every key of `program` the pitch of the key `down`
+/// below the highest.
+fn dump(program: u8) -> impl Iterator<Item = Ump> {
+    let mut payload = vec![0x7F, 0x7F, 0x08, 0x02, program, 127];
+    payload.extend((0..127).flat_map(|key| [key, 126 - key, 0x40, 0]));
+    let payload = sysex7::Payload::try_from(payload.as_slice()).unwrap();
+    sysex7::Packets::from_payload(Group::MIN, payload)
+        .collect::<Vec<_>>()
+        .into_iter()
+}
+
+/// A MIDI 2.0 clip that retunes 127 tuning programs after beat 1, selects program 5 on the
+/// first Channel, and has a note on beat 4.
+fn retuned() -> Vec<(f64, Ump)> {
+    let mut packets = Vec::new();
+    for program in 1..=PROGRAMS {
+        let at = 1.0 + f64::from(program) / 1_000.0;
+        packets.extend(dump(program).map(|packet| (at, packet)));
+    }
+    let select = ChannelVoice::RegisteredController {
+        controller: Rpn::TUNING_PROGRAM_SELECT,
+        value: ControlValue::new(5 << 25),
+    };
+    packets.push((1.5, midi2(select)));
+    packets.extend([(4.0, on(67)), (4.5, off(67))]);
+    packets
+}
+
+/// A receiver as the player's chases are read by, told `packets`.
+fn told(packets: impl IntoIterator<Item = Ump>) -> Box<Receiver<u32>> {
+    let mut config = Config::new(NonZeroUsize::MIN, Semitones::new(48.0), Capacity::DEFAULT);
+    config.recommended_ignores = false;
+    let mut receiver = Box::new(Receiver::<u32>::new(Group::MIN, config));
+    let mut reader = universal::Reader::new(Group::MIN, DeviceId::DEFAULT);
+    for packet in packets {
+        match packet.decode() {
+            Ok(Message::Midi2ChannelVoice(address, voice)) => {
+                receiver.receive(address.channel, voice, 0, |_| None);
+            }
+            _ => {
+                if let Some(universal::Received::Message(heard)) = reader.push(packet) {
+                    receiver.receive_universal(heard);
+                }
+            }
+        }
+    }
+    receiver
+}
+
+fn whole_chase(receiver: &Receiver<u32>) -> Vec<Ump> {
+    let mut packets = Vec::new();
+    receiver.chase(|packet| packets.push(packet));
+    packets
+}
+
+/// `chase` as the player sends it: the dumps of the programs other than 5, which nothing
+/// selects, after all the rest.
+fn in_two_passes(chase: &[Ump]) -> Vec<Ump> {
+    let mut reader = universal::Reader::new(Group::MIN, DeviceId::DEFAULT);
+    let (mut first, mut second, mut message) = (Vec::new(), Vec::new(), Vec::new());
+    for &packet in chase {
+        if !matches!(packet.decode(), Ok(Message::SysEx7(..))) {
+            first.push(packet);
+            continue;
+        }
+        message.push(packet);
+        if let Some(universal::Received::Message(heard)) = reader.push(packet) {
+            let late = matches!(
+                heard.message,
+                Universal::RealTime(RealTime::MidiTuningStandard(Tuning::NoteChange {
+                    program, ..
+                })) if program.get() != 5
+            ) || matches!(
+                heard.message,
+                Universal::NonRealTime(NonRealTime::MidiTuningStandard(
+                    Dumps::KeyBasedTuningDump { program, .. }
+                )) if program.get() != 5
+            );
+            if late { &mut second } else { &mut first }.append(&mut message);
+        }
+    }
+    first.extend(second);
+    first
+}
+
+/// What a player sends in each of 40 calls from frame 0 under `transport`.
+fn calls(player: &mut ClipPlayer, clip: &ClipTimeline, transport: Transport) -> Vec<Out> {
+    (0..40)
+        .map(|n| {
+            let transports = [(0, transport.clone())];
+            let start = n * BLOCK;
+            play_from(player, clip, &transports, start, start + BLOCK, BLOCK)
+        })
+        .collect()
+}
+
+/// The frames before the jump of [`sought_from_the_middle`]: four calls read the clip up to
+/// beat 2, and the fifth sends the first of its chase.
+const BEFORE_THE_JUMP: u64 = 5 * BLOCK;
+
+/// Playing from beat 2, and from `to` five calls on.
+fn sought_from_the_middle(to: f64) -> [(u64, Transport); 2] {
+    let at = BEFORE_THE_JUMP;
+    let before = playing(stopped(tempo(120.0), MeterMap::default()), 0, 2.0);
+    let mut machine = Machine::new(before.clone());
+    let command = Command::Seek {
+        to: Beat::new(to),
+        at: Frame::new(at).into(),
+    };
+    machine.command(command, Frame::ZERO).unwrap();
+    [
+        (0, before),
+        (at, machine.advance(Frame::new(at)).unwrap().clone()),
+    ]
+}
+
+/// The most one call sends of a chase: the packets that end its writing, the piece that reaches
+/// them, and the few messages that are no tuning program.
+const MOST_A_CALL: usize = 4_096 + 68 + 16;
+
+#[test]
+fn a_chase_of_127_tuning_programs_is_the_whole_chase_in_pieces() {
+    let packets = retuned();
+    let clip = clip(&packets);
+    // Play from beat 2: nothing is returned.
+    let transport = playing(stopped(tempo(120.0), MeterMap::default()), 0, 2.0);
+    let calls = calls(&mut player(), &clip, transport);
+    for call in &calls {
+        assert!(call.len() <= MOST_A_CALL, "{} packets", call.len());
+    }
+    let sending = calls.iter().filter(|call| !call.is_empty()).count();
+    assert!(sending >= 3, "{sending} calls");
+    let sent: Vec<Ump> = calls.concat().iter().map(|sent| sent.1).collect();
+    let before = packets.iter().filter(|p| p.0 < 2.0).map(|p| p.1);
+    let want = in_two_passes(&whole_chase(&told(before)));
+    assert!(want.len() > 8_000, "{}", want.len());
+    assert!(sent == want, "{} packets, want {}", sent.len(), want.len());
+}
+
+#[test]
+fn a_jump_in_the_middle_of_a_chase_in_pieces_ends_in_the_state_of_the_new_position() {
+    let packets = retuned();
+    let clip = clip(&packets);
+    // Back to the start with the chase part way, where no program is retuned.
+    let at = BEFORE_THE_JUMP;
+    let transports = sought_from_the_middle(0.0);
+    let mut player = player();
+    let out = play_from(&mut player, &clip, &transports, 0, at + 40 * BLOCK, BLOCK);
+    let heard = told(out.iter().map(|sent| sent.1));
+    let before = out.iter().filter(|sent| sent.0 < at).count();
+    let whole = in_two_passes(&whole_chase(&told(
+        packets.iter().filter(|p| p.0 < 2.0).map(|p| p.1),
+    )));
+    assert!(
+        before > 0 && before < whole.len(),
+        "{before} of {}",
+        whole.len()
+    );
+    assert_eq!(whole_chase(&heard), whole_chase(&told([])));
+}
+
+#[test]
+fn a_jump_to_the_same_position_goes_on_with_the_piece_part_way() {
+    let packets = retuned();
+    let clip = clip(&packets);
+    let mut transports = sought_from_the_middle(2.0).to_vec();
+    // And once more: the chase of the first jump returns what was sent before it, and so does
+    // that of the second, which goes on with it. It comes with the returns sent and the dumps
+    // of the chase part way.
+    let at = 18 * BLOCK;
+    let mut machine = Machine::new(transports[1].1.clone());
+    let command = Command::Seek {
+        to: Beat::new(2.0),
+        at: Frame::new(at).into(),
+    };
+    machine.command(command, Frame::ZERO).unwrap();
+    transports.push((at, machine.advance(Frame::new(at)).unwrap().clone()));
+    let mut player = player();
+    let mut out = Vec::new();
+    // An output that takes 1 000 packets a block: a call of the chase ends part way through a
+    // program.
+    for n in 0..60 {
+        let from = n * BLOCK;
+        let transport = &transports.iter().rev().find(|t| t.0 <= from).unwrap().1;
+        let mut room = 1_000;
+        player.process(
+            &clip,
+            transport,
+            Frame::new(from)..Frame::new(from + BLOCK),
+            |at, packet| {
+                let taken = room > 0;
+                if taken {
+                    room -= 1;
+                    out.push((at.get(), packet));
+                }
+                taken
+            },
+        );
+    }
+    let before = packets.iter().filter(|p| p.0 < 2.0).map(|p| p.1);
+    // What had gone of the returns and of the chase is not sent again.
+    let after = out.iter().filter(|sent| sent.0 >= at).count();
+    let chase = whole_chase(&told(before.clone())).len();
+    assert!(
+        after > 0 && after < chase,
+        "{after} after the jump, a chase has {chase}"
+    );
+    assert_eq!(
+        whole_chase(&told(out.iter().map(|sent| sent.1))),
+        whole_chase(&told(before))
+    );
 }

@@ -7,7 +7,7 @@ use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use tutti_general_midi::receiver::{Receiver, Touched};
+use tutti_general_midi::receiver::{Piece, Pieces, Receiver, Touched};
 use tutti_midi1::control_change::ControllerNumber;
 use tutti_midi1::parameter_number::Rpn;
 use tutti_midi1::{MidiChannel, U7, U14, channel_voice};
@@ -15,11 +15,10 @@ use tutti_ump::midi2::{BendValue, ChannelVoice, ControlValue};
 use tutti_ump::translation::Translation;
 use tutti_ump::{Address, Form, Group, Message, Ump, byte_stream, soundfont_nrpn};
 use tutti_universal_sysex::tuning::Capacity;
-use tutti_universal_sysex::{DeviceId, universal};
 
 use crate::clip::ClipTimeline;
 use crate::index::{of_group, place};
-use crate::reading::{CHANNELS, GROUPS, Reading, stores};
+use crate::reading::{CHANNELS, GROUPS, Reading};
 
 /// The controllers whose values are followed, each with its value in a receiver that was told
 /// nothing: the pedals and switches first, then the continuous ones (General MIDI 2 section 3).
@@ -237,21 +236,28 @@ fn change2(voice: &ChannelVoice) -> Option<Change> {
 /// checkpoints are farther apart meets it.
 const PASSED: usize = 1 << 16;
 
-/// What a call may still read of a chase.
+/// The packets of a chase one call writes before it stops, and the piece that reaches it.
+const PACKETS: usize = 4096;
+
+/// What a call may still read and write of a chase.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Budget {
     /// The steps the receiver that reads may still take.
     steps: usize,
     /// The events of other Groups that may still be passed over.
     passes: usize,
+    /// The packets that may still be written.
+    writes: usize,
 }
 
 impl Budget {
-    /// What one call may read: `steps`, and [`PASSED`] events passed over.
+    /// What one call may read, `steps` and [`PASSED`] events passed over, and write,
+    /// [`PACKETS`].
     pub(crate) const fn of_a_call(steps: usize) -> Self {
         Self {
             steps,
             passes: PASSED,
+            writes: PACKETS,
         }
     }
 }
@@ -293,7 +299,31 @@ struct Job {
     later: u16,
 }
 
-/// The packets written for a Group and yet to be sent.
+/// The piece of a Group's pass that is written next, in this order: the pieces of what returns
+/// the settings the output was given, the program selections, the pieces of the chase, and what
+/// selects the clip's parameter again.
+#[derive(Clone)]
+enum Next {
+    Returns(Pieces),
+    Selections,
+    Chase(Pieces),
+    Reselect,
+    Done,
+}
+
+/// How far the writing of a Group's pass is. The receiver that reads the clip is told nothing
+/// from its first piece to its last.
+#[derive(Clone)]
+struct Writer {
+    group: usize,
+    next: Next,
+    /// Bit `c`: what is written sets a parameter of Channel `c`.
+    parameters: u16,
+    /// Whether the Group has a tuning program for the second pass.
+    later: bool,
+}
+
+/// The packets of one piece, written and yet to be sent.
 struct Outbox {
     /// Never longer than the capacity it was made with.
     packets: Vec<Ump>,
@@ -307,22 +337,20 @@ struct Outbox {
 
 /// How far the second pass of a position got: a jump to the same one goes on from there, so
 /// that a loop shorter than the pass still gets to its end.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 struct Tail {
     end: usize,
     returns: bool,
     /// Bit `g`: Group `g`'s tuning programs are all sent.
     done: u16,
-    /// The Group that was part way, and how many of its packets went.
-    group: usize,
-    sent: usize,
+    /// The Group that was part way: its writer before the piece that was being sent, and how
+    /// many of that piece's packets went.
+    part: Option<(Writer, usize)>,
 }
 
 /// What a clip has told the channels up to a position, and what is yet to be sent of it.
 pub(crate) struct Chase {
     reading: Reading,
-    /// Tells the messages of a chase apart.
-    classifier: universal::Reader,
     /// What the output may have been told of each Group.
     touched: Box<[Touched; GROUPS]>,
     told: u16,
@@ -333,6 +361,10 @@ pub(crate) struct Chase {
     played: usize,
     loaded: Option<Loaded>,
     job: Option<Job>,
+    /// The writing of the Group of the job that is part way.
+    writer: Option<Writer>,
+    /// The writer as it was before the piece in the outbox.
+    before: Option<Writer>,
     tail: Tail,
     outbox: Outbox,
 }
@@ -378,13 +410,14 @@ impl Chase {
     pub(crate) fn new(tuning: Capacity) -> Self {
         Self {
             reading: Reading::new(tuning),
-            classifier: universal::Reader::new(Group::MIN, DeviceId::DEFAULT),
             touched: Box::new([Touched::default(); GROUPS]),
             told: 0,
             at_state: Some(0),
             played: 0,
             loaded: None,
             job: None,
+            writer: None,
+            before: None,
             tail: Tail::default(),
             outbox: Outbox {
                 packets: Vec::with_capacity(capacity(tuning)),
@@ -414,6 +447,8 @@ impl Chase {
         if self.job.take().is_some() {
             self.at_state = None;
         }
+        self.writer = None;
+        self.before = None;
         self.tail = Tail::default();
         self.outbox.packets.clear();
         self.outbox.at = 0;
@@ -443,9 +478,11 @@ impl Chase {
         if self.resumes(clip, cursor) {
             return;
         }
-        let mut tail = self.tail;
-        if self.job.is_some_and(|job| job.tunings) {
-            tail.sent = self.outbox.at;
+        let mut tail = self.tail.clone();
+        if self.job.is_some_and(|job| job.tunings)
+            && let Some(before) = self.before.take()
+        {
+            tail.part = Some((before, self.outbox.at));
         }
         self.cancel();
         let end = chased_before(clip, cursor);
@@ -527,11 +564,28 @@ impl Chase {
                     return;
                 }
             }
-            if job.tunings && !self.outbox.packets.is_empty() {
-                self.tail.done |= 1 << self.tail.group;
-            }
             self.outbox.packets.clear();
             self.outbox.at = 0;
+            self.before.clone_from(&self.writer);
+            if let Some(writer) = &self.writer {
+                if matches!(writer.next, Next::Done) {
+                    let (group, later) = (writer.group, writer.later);
+                    if job.tunings {
+                        self.tail.done |= 1 << group;
+                        self.tail.part = None;
+                    }
+                    if let Some(now) = &mut self.job {
+                        now.next &= !(1 << group);
+                        now.later |= u16::from(later && !job.tunings) << group;
+                    }
+                    self.writer = None;
+                } else if budget.writes == 0 {
+                    return;
+                } else {
+                    self.write(clip, job, budget);
+                }
+                continue;
+            }
             if job.next == 0 {
                 if !job.tunings && job.later != 0 {
                     self.job = Some(Job {
@@ -545,19 +599,22 @@ impl Chase {
                 return;
             }
             let group = job.next.trailing_zeros() as usize;
-            if !self.load(clip, group, job.end, budget) {
+            if budget.writes == 0 || !self.load(clip, group, job.end, budget) {
                 return;
             }
-            let later = self.write(clip, group, job);
-            if job.tunings {
-                if self.tail.group != group {
-                    (self.tail.group, self.tail.sent) = (group, 0);
-                }
-                self.outbox.at = self.tail.sent.min(self.outbox.packets.len());
-            }
-            if let Some(now) = &mut self.job {
-                now.next &= !(1 << group);
-                now.later |= u16::from(later && !job.tunings) << group;
+            let part = self
+                .tail
+                .part
+                .as_ref()
+                .filter(|(writer, _)| job.tunings && writer.group == group);
+            if let Some((writer, sent)) = part.cloned() {
+                // The piece that was part way, and on from where it was.
+                self.before = Some(writer.clone());
+                self.writer = Some(writer);
+                self.write(clip, job, budget);
+                self.outbox.at = sent.min(self.outbox.packets.len());
+            } else {
+                self.writer = Some(self.writer_of(group, job));
             }
         }
     }
@@ -657,91 +714,159 @@ impl Chase {
         loaded.restored && loaded.read == end
     }
 
-    /// Writes into the outbox what `job`'s pass sends of the loaded Group `group`: the returns,
-    /// the program selections and the chase. Returns whether some of it is a tuning program no
-    /// Channel has selected, which goes in the second pass.
-    fn write(&mut self, clip: &ClipTimeline, group: usize, job: Job) -> bool {
+    /// The writer of `job`'s pass over the loaded Group `group`, at its first piece.
+    fn writer_of(&self, group: usize, job: Job) -> Writer {
+        Writer {
+            group,
+            next: if job.returns {
+                Next::Returns(
+                    self.reading
+                        .receiver
+                        .chase_return_pieces(&self.touched[group]),
+                )
+            } else {
+                Next::Selections
+            },
+            parameters: 0,
+            later: false,
+        }
+    }
+
+    /// Writes into the outbox what `job`'s pass sends of the next piece, and passes over those
+    /// it sends nothing of. The second pass sends the tuning programs no Channel has selected,
+    /// and the first all the rest.
+    fn write(&mut self, clip: &ClipTimeline, job: Job, budget: &mut Budget) {
+        let Some(writer) = &mut self.writer else {
+            return;
+        };
+        let group = writer.group;
         let Some(to) = u8::try_from(group).ok().and_then(Group::new) else {
-            return false;
+            writer.next = Next::Done;
+            return;
         };
         let uses = clip.index().groups & (1 << group) != 0;
         let selected = self.reading.selected_tunings();
         let capacity = self.outbox.packets.capacity();
         let packets = &mut self.outbox.packets;
-        let classifier = &mut self.classifier;
-        classifier.reset();
-        let mut later = false;
-        let mut start = 0;
-        // Bit `c`: what is written sets a parameter of Channel `c`.
-        let mut parameters = 0_u16;
-        let mut push = |packet: Ump| {
-            if let Ok(Message::Midi2ChannelVoice(
-                address,
-                ChannelVoice::RegisteredController { .. }
-                | ChannelVoice::AssignableController { .. },
-            )) = packet.decode()
-            {
-                parameters |= 1 << address.channel.index();
-            }
-            let sysex = matches!(packet.decode(), Ok(Message::SysEx7(..)));
-            if sysex && !classifier.is_receiving() {
-                start = packets.len();
-            }
-            // Within the capacity: it is made of the bounds of what is written.
-            if (sysex || !job.tunings) && packets.len() < capacity {
-                packets.push(of_group(packet, to));
-            }
-            if sysex && let Some(universal::Received::Message(heard)) = classifier.push(packet) {
-                let unselected =
-                    stores(&heard.message).is_some_and(|stored| !selected.contains(&stored));
-                later |= unselected;
-                if unselected != job.tunings {
-                    packets.truncate(start);
-                }
-            }
-        };
-        if job.returns {
-            self.reading
-                .receiver
-                .chase_returns(&self.touched[group], &mut push);
-        }
-        if uses {
-            if !job.tunings {
-                // Of the clip's own Group already.
-                for selected in &self.reading.selected {
-                    selected.messages().for_each(&mut push);
-                }
-            }
-            self.reading.receiver.chase(&mut push);
-        }
-        // In the MIDI 1.0 Protocol a parameter is set by selecting it, and a Data Entry of the
-        // clip goes to the one selected: the clip's is selected again, or none.
-        if clip.is_midi1() && !job.tunings {
-            for channel in MidiChannel::all() {
-                let selected = &self.reading.selected[channel.index()];
-                let mut own = selected.parameter().peekable();
-                if uses && own.peek().is_some() {
-                    for packet in own.chain(selected.generator_data_lsb()) {
-                        push_within(packets, capacity, packet);
+        let reading = &self.reading;
+        while packets.is_empty() && budget.writes > 0 {
+            // The piece at hand: of the returns or of the chase, and its tuning program if it
+            // is one.
+            let piece = match &mut writer.next {
+                Next::Returns(pieces) => match pieces.next() {
+                    Some(piece) => (piece, true),
+                    None => {
+                        writer.next = Next::Selections;
+                        continue;
                     }
-                } else if parameters & (1 << channel.index()) != 0 {
-                    let address = Address { group: to, channel };
-                    for controller in [101, 100] {
-                        let Some(controller) = ControllerNumber::new(controller) else {
-                            continue;
-                        };
-                        let value = U7::MAX;
-                        let change = channel_voice::Message::ControlChange { controller, value };
-                        push_within(
-                            packets,
-                            capacity,
-                            Ump::from(Message::midi1(address, change)),
-                        );
+                },
+                Next::Selections => {
+                    if !uses {
+                        writer.next = Next::Reselect;
+                        continue;
                     }
+                    if !job.tunings {
+                        // Of the clip's own Group already.
+                        for selected in &reading.selected {
+                            for packet in selected.messages() {
+                                push_within(packets, capacity, of_group(packet, to));
+                            }
+                        }
+                    }
+                    writer.next = Next::Chase(reading.receiver.chase_pieces());
+                    continue;
                 }
+                Next::Chase(pieces) => match pieces.next() {
+                    Some(piece) => (piece, false),
+                    None => {
+                        writer.next = Next::Reselect;
+                        continue;
+                    }
+                },
+                Next::Reselect => {
+                    // In the MIDI 1.0 Protocol a parameter is set by selecting it, and a Data
+                    // Entry of the clip goes to the one selected: the clip's is selected
+                    // again, or none.
+                    if clip.is_midi1() && !job.tunings {
+                        reselect(packets, reading, uses, writer.parameters, to);
+                    }
+                    writer.next = Next::Done;
+                    break;
+                }
+                Next::Done => break,
+            };
+            let (piece, returns) = piece;
+            let unselected = match piece {
+                Piece::Tuning { bank, program } => {
+                    // A program the clip has not stored is as in a new receiver, and a chase
+                    // writes nothing of it.
+                    if !returns && !reading.has_stored(bank, program) {
+                        continue;
+                    }
+                    !selected.contains(&(bank, program))
+                }
+                Piece::System | Piece::Settings => false,
+            };
+            // The first pass need only find one program for the second.
+            if unselected != job.tunings && (job.tunings || writer.later) {
+                continue;
+            }
+            let kept = unselected == job.tunings;
+            let parameters = &mut writer.parameters;
+            let mut written = 0;
+            let mut push = |packet: Ump| {
+                written += 1;
+                if let Ok(Message::Midi2ChannelVoice(
+                    address,
+                    ChannelVoice::RegisteredController { .. }
+                    | ChannelVoice::AssignableController { .. },
+                )) = packet.decode()
+                {
+                    *parameters |= 1 << address.channel.index();
+                }
+                if kept {
+                    push_within(packets, capacity, of_group(packet, to));
+                }
+            };
+            if returns {
+                reading
+                    .receiver
+                    .chase_return_piece(&self.touched[group], piece, &mut push);
+            } else {
+                reading.receiver.chase_piece(piece, &mut push);
+            }
+            writer.later |= !kept && written > 0;
+            budget.writes = budget.writes.saturating_sub(written.max(1));
+        }
+    }
+}
+
+/// Writes what selects again the parameter each Channel of `group` had selected in the clip, or
+/// none where only what was written selected one.
+fn reselect(packets: &mut Vec<Ump>, reading: &Reading, uses: bool, parameters: u16, group: Group) {
+    let capacity = packets.capacity();
+    for channel in MidiChannel::all() {
+        let selected = &reading.selected[channel.index()];
+        let mut own = selected.parameter().peekable();
+        if uses && own.peek().is_some() {
+            for packet in own.chain(selected.generator_data_lsb()) {
+                push_within(packets, capacity, packet);
+            }
+        } else if parameters & (1 << channel.index()) != 0 {
+            let address = Address { group, channel };
+            for controller in [101, 100] {
+                let Some(controller) = ControllerNumber::new(controller) else {
+                    continue;
+                };
+                let value = U7::MAX;
+                let change = channel_voice::Message::ControlChange { controller, value };
+                push_within(
+                    packets,
+                    capacity,
+                    Ump::from(Message::midi1(address, change)),
+                );
             }
         }
-        later
     }
 }
 

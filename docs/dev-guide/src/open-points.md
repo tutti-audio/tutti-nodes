@@ -18,9 +18,11 @@ a node; each is a change to the crate named.
   moves with no publication, so nothing would wake it.
 - **A `ClipPlayer`'s chase is what a General MIDI 2 receiver keeps.** A controller, registered or assignable parameter
   or message an instrument keeps and that receiver does not is not chased.
-- **A long chase is late.** A call reads `ClipPlayer::CHASE_STEPS` (4 096) steps for a chase, so a status of more than
-  some 2 000 messages, as a clip that stores many tuning programs has, sends its chase and the notes from the new
-  position some calls after the jump.
+- **A long chase is late.** A call of a `ClipPlayer` reads `ClipPlayer::CHASE_STEPS` (4 096) steps for a chase and
+  writes about as many packets, so a status of more than some 2 000 messages, as a clip that stores many tuning
+  programs has, sends its chase and the notes from the new position some calls after the jump, and the tuning programs
+  nothing has selected some calls after those. The settings of a chase that are no tuning program are one piece of
+  `chase_pieces` and are written in one call: 1 846 packets and some 80 µs with every controller of 16 Channels set.
 - **`ClockOut`'s grid is the meter's.** `next_grid_frame` counts its lines from the meter change in force, so under a
   signature with 64ths or finer, whose changes fall between two Clocks, the Clocks leave the 24ths of beat 0.
 

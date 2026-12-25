@@ -197,6 +197,17 @@ impl Reading {
         1
     }
 
+    /// Whether the receiver was told to store `program` of `bank` since it was last as new.
+    pub(crate) fn has_stored(&self, bank: U7, program: U7) -> bool {
+        let programs = usize::from(self.receiver.config().tuning.programs().get());
+        usize::from(program.get()) < programs
+            && self
+                .stored
+                .get(usize::from(bank.get()) * programs + usize::from(program.get()))
+                .copied()
+                .unwrap_or(false)
+    }
+
     fn mark(&mut self, bank: U7, program: U7) {
         let programs = usize::from(self.receiver.config().tuning.programs().get());
         if usize::from(program.get()) < programs

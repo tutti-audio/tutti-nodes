@@ -2,22 +2,24 @@
 //! played through, in blocks of 256 frames to an output that takes 1 024 packets a block: of a
 //! common clip (16 Channels with a General MIDI status and no tunings), of 60 000 events over 16
 //! Groups, and of 127 tuning programs with every key retuned, whose chase is some 17 000
-//! packets.
+//! packets. And the time of the one piece of a chase that is not split, every setting that is no
+//! tuning program, of a receiver with every controller of 16 Channels set.
 //!
 //! Which call that is is found by timing each call of the jump 20 times and taking the least
 //! time of each; the figure is that call's, timed alone.
 //!
 //! On a 32-thread x86-64 Linux machine that had other work, a call takes about 0.1 ms for the
-//! common clip, 0.9 ms for the 16 Groups and 1.9 to 2.4 ms for the tuning programs, against the
-//! 5.3 ms a block of 256 frames lasts at 48 kHz. That of the tuning programs is a call that
-//! writes the Group's returns and chase, 17 000 packets, and keeps one pass of them, which two
-//! calls of the jump do: making the packets takes some 0.7 ms, and telling the tuning dumps
-//! apart most of the rest.
+//! common clip, 0.8 ms for the 16 Groups and 0.2 ms for the tuning programs, against the
+//! 5.3 ms a block of 256 frames lasts at 48 kHz. A call writes 4 096 packets of the tuning
+//! programs' returns and chase and the rest of one program. The Settings piece, 1 846 packets,
+//! takes 80 µs.
 
 use std::hint::black_box;
+use std::num::NonZeroUsize;
 use std::time::{Duration, Instant};
 
 use criterion::{Criterion, criterion_group, criterion_main};
+use tutti_general_midi::receiver::{Config, Piece, Receiver};
 use tutti_midi_effects::tutti_midi_file::clip::Timeline;
 use tutti_midi_effects::tutti_timeline::{Command, Machine, Playback, Transport};
 use tutti_midi_effects::{ClipPlayer, ClipTimeline};
@@ -25,7 +27,9 @@ use tutti_midi1::control_change::ControllerNumber;
 use tutti_midi1::{MidiChannel, U7, U14, channel_voice};
 use tutti_tempo::TempoMap;
 use tutti_ump::{Address, Group, Message, Ump, sysex7};
-use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
+use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples, Semitones};
+use tutti_universal_sysex::tuning::Capacity;
+use tutti_universal_sysex::{DeviceId, universal};
 
 const BLOCK: u64 = 256;
 /// The frames of a beat at 120 beats per minute and 48 kHz.
@@ -240,5 +244,65 @@ fn chase(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, chase);
+/// A receiver with every setting of the Settings piece away from where it starts: every
+/// controller and registered parameter of 16 Channels, their pressure and bend, and a Scale/Octave
+/// Tuning of them all.
+fn set_up() -> Box<Receiver<u32>> {
+    let config = Config::new(NonZeroUsize::MIN, Semitones::new(48.0), Capacity::DEFAULT);
+    let mut receiver = Box::new(Receiver::<u32>::new(Group::MIN, config));
+    let mut told = |packet: Ump| {
+        if let Ok(Message::Midi1ChannelVoice(address, voice)) = packet.decode()
+            && let Some(voice) = receiver.translate(address.channel, voice)
+        {
+            receiver.receive(address.channel, voice, 0, |_| None);
+        }
+    };
+    for channel in 0..16 {
+        for controller in 1..120 {
+            told(change(0, channel, controller, 1));
+        }
+        for parameter in 0..=5 {
+            told(change(0, channel, 101, 0));
+            told(change(0, channel, 100, parameter));
+            told(change(0, channel, 6, 3));
+        }
+        let pressure = U7::new(9).expect("a pressure");
+        told(voice(
+            0,
+            channel,
+            channel_voice::Message::ChannelPressure(pressure),
+        ));
+        let bend = U14::new(123).expect("a bend");
+        told(voice(0, channel, channel_voice::Message::PitchBend(bend)));
+    }
+    // Every Channel, 12 offsets of one byte.
+    let mut payload = vec![0x7F, 0x7F, 0x08, 0x08, 0x03, 0x7F, 0x7F];
+    payload.extend([0x41; 12]);
+    let payload = sysex7::Payload::try_from(payload.as_slice()).expect("a payload");
+    let mut reader = universal::Reader::new(Group::MIN, DeviceId::DEFAULT);
+    for packet in sysex7::Packets::from_payload(Group::MIN, payload) {
+        if let Some(universal::Received::Message(heard)) = reader.push(packet) {
+            receiver.receive_universal(heard);
+        }
+    }
+    receiver
+}
+
+fn settings(c: &mut Criterion) {
+    let receiver = set_up();
+    let mut packets = 0;
+    receiver.chase_piece(Piece::Settings, |_| packets += 1);
+    c.bench_function(
+        &format!("the Settings piece, {packets} packets"),
+        |bencher| {
+            bencher.iter(|| {
+                receiver.chase_piece(black_box(Piece::Settings), |packet| {
+                    black_box(packet);
+                });
+            });
+        },
+    );
+}
+
+criterion_group!(benches, chase, settings);
 criterion_main!(benches);
