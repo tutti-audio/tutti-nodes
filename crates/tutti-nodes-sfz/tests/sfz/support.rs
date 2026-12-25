@@ -8,7 +8,9 @@ use std::sync::Arc;
 use assert_no_alloc::assert_no_alloc;
 use tutti_events::Timed;
 use tutti_graph_node::testing::NodeRig;
-use tutti_graph_node::{Alignment, Arrival, AudioOutput, EventInput, OutputFrame, RenderConfig};
+use tutti_graph_node::{
+    Alignment, Arrival, AudioInput, AudioOutput, EventInput, OutputFrame, RenderConfig,
+};
 use tutti_nodes_contract::midi::{first_address, midi1_ump, midi2_ump, note_number, timed};
 use tutti_nodes_sfz::{LoadSfz, LoadedSfz, SfzConfig, SfzHandle, SfzNode};
 use tutti_sfz::SampleSource;
@@ -102,7 +104,12 @@ pub(crate) fn config(voices: usize) -> SfzConfig {
 pub(crate) struct Rig {
     rig: NodeRig<f64>,
     events: EventInput,
-    output: AudioOutput,
+    /// The outputs and after them the sends.
+    outputs: Vec<AudioOutput>,
+    level: AudioInput,
+    /// The level input's offset in decibels at each frame of a run; the input is marked silent
+    /// without it.
+    pub(crate) offset: Option<fn(usize) -> f64>,
     frame: u64,
     pub(crate) handle: SfzHandle<f64>,
 }
@@ -117,30 +124,53 @@ impl Rig {
         let rig = NodeRig::prepare(&mut node, RenderConfig::default()).expect("the node prepares");
         let declaration = rig.declaration();
         let [events] = declaration.event_inputs().indices().expect("one input");
-        let [output] = declaration.audio_outputs().indices().expect("one output");
+        let [level] = declaration.audio_inputs().indices().expect("one input");
+        let outputs = declaration
+            .audio_outputs()
+            .iter()
+            .map(|(port, _)| port)
+            .collect();
         Self {
             rig,
             events,
-            output,
+            outputs,
+            level,
+            offset: None,
             frame: 0,
             handle,
         }
     }
 
     /// The left output of the next `frames` frames in blocks of `block`, given `events`, whose
-    /// frames count from the first of the run. Every block is rendered under
-    /// `assert_no_alloc`, and both sides must be equal.
+    /// frames count from the first of the run. Both sides of the first output must be equal.
     pub(crate) fn play_in(
         &mut self,
         block: usize,
         frames: usize,
         events: &[Timed<Ump>],
     ) -> Vec<f64> {
-        let mut out = Vec::with_capacity(frames);
+        let mut buses = self.buses_in(block, frames, events);
+        let [left, right] = buses.swap_remove(0);
+        for (at, (l, r)) in left.iter().zip(&right).enumerate() {
+            assert!((l - r).abs() < 1e-12, "{l} and {r} at frame {at}");
+        }
+        left
+    }
+
+    /// Both sides of every output and send, as [`play_in`](Self::play_in) plays them. Every
+    /// block is rendered under `assert_no_alloc`, and a block of which the node says nothing
+    /// sounds must be zeros.
+    pub(crate) fn buses_in(
+        &mut self,
+        block: usize,
+        frames: usize,
+        events: &[Timed<Ump>],
+    ) -> Vec<[Vec<f64>; 2]> {
+        let mut out = vec![[Vec::new(), Vec::new()]; self.outputs.len()];
         let start = self.frame;
-        while out.len() < frames {
-            let length = block.min(frames - out.len());
-            let from = out.len();
+        let mut from = 0;
+        while from < frames {
+            let length = block.min(frames - from);
             let slots = self.rig.event_input_mut(self.events);
             slots.clear();
             let mut slots = slots.events_mut(Samples::new(length));
@@ -155,6 +185,15 @@ impl Rig {
                         .expect("room for the block's events");
                 }
             }
+            match self.offset {
+                Some(offset) => {
+                    let mut planes = self.rig.audio_input_mut(self.level);
+                    for (k, sample) in planes.plane_mut(0)[..length].iter_mut().enumerate() {
+                        *sample = offset(from + k);
+                    }
+                }
+                None => self.rig.silence_audio_input(self.level),
+            }
             let output = OutputFrame::new(
                 Frame::new(start + from as u64),
                 Alignment::new(Samples::ZERO),
@@ -162,15 +201,29 @@ impl Rig {
             );
             let rig = &mut self.rig;
             assert_no_alloc(|| rig.run(Samples::new(length), output)).expect("a block");
-            let planes = self.rig.audio_output(self.output);
-            let (left, right) = (planes.plane(0), planes.plane(1));
-            for (l, r) in left.iter().zip(right) {
-                assert!((l - r).abs() < 1e-12, "{l} and {r} at frame {}", out.len());
-                out.push(*l);
+            for (out, &port) in out.iter_mut().zip(&self.outputs) {
+                let planes = self.rig.audio_output(port);
+                for (side, out) in out.iter_mut().enumerate() {
+                    let plane = &planes.plane(side)[..length];
+                    if self.rig.audio_output_is_silent(port) {
+                        assert!(plane.iter().all(|&y| y == 0.0), "silent and not zeros");
+                    }
+                    out.extend_from_slice(plane);
+                }
             }
+            from += length;
         }
         self.frame += frames as u64;
         out
+    }
+
+    /// Has the rig skip the node where the graph would.
+    pub(crate) fn honour_idle(&mut self) {
+        self.rig.honour_idle(true);
+    }
+
+    pub(crate) fn buses(&mut self, frames: usize, events: &[Timed<Ump>]) -> Vec<[Vec<f64>; 2]> {
+        self.buses_in(256, frames, events)
     }
 
     /// Has the next block start at output frame `frame`, as after a latency change.

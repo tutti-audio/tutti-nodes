@@ -6,17 +6,82 @@ use std::sync::Arc;
 
 use arc_lend::Publisher;
 use tutti_buffers::{ChannelMap, Float};
+use tutti_dsp_interpolation::Offset;
 use tutti_dsp_sample::SamplePoint;
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
-use tutti_nodes_control::{Ports, SyncedTransport};
+use tutti_nodes_control::{Control, Ports, SyncedTransport};
+use tutti_param::Param;
 use tutti_rt_metrics::{Gauge, SharedCounter, gauge};
+use tutti_sfz::ControllerError;
+use tutti_sfz_file::SourceNumber;
 use tutti_timeline::Transport;
 use tutti_ump::Group;
-use tutti_units::Losses;
+use tutti_units::{Amplitude, Losses, Normalized};
 use tutti_universal_sysex::DeviceId;
 
+use crate::bus::SENDS;
 use crate::load::LoadedSfz;
-use crate::processor::{Parts, SfzProcessor};
+use crate::processor::{MAX_LEVEL, Parts, SfzProcessor};
+
+/// How many stereo outputs an [`SfzNode`] has, 1 to [`MAX`](Self::MAX), 1 by default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Outputs(usize);
+
+impl Outputs {
+    /// The most a node has.
+    pub const MAX: usize = 16;
+
+    /// `count` outputs, if a node can have that many.
+    #[must_use]
+    pub const fn new(count: usize) -> Option<Self> {
+        if count >= 1 && count <= Self::MAX {
+            Some(Self(count))
+        } else {
+            None
+        }
+    }
+
+    /// How many.
+    #[must_use]
+    pub const fn get(self) -> usize {
+        self.0
+    }
+}
+
+impl Default for Outputs {
+    fn default() -> Self {
+        Self(1)
+    }
+}
+
+/// One of the instrument's own controllers: the value the app set, or the file's.
+#[derive(Debug)]
+pub(crate) struct Own {
+    pub(crate) number: SourceNumber,
+    pub(crate) cell: Param<Normalized>,
+    /// What the file sets.
+    pub(crate) initial: Normalized,
+}
+
+/// The instrument's own controllers of `loaded`, by number.
+fn own<F>(loaded: &LoadedSfz<F>) -> Arc<[Own]> {
+    let bank = &loaded.bank;
+    bank.instrument_controllers()
+        .iter()
+        .map(|&number| {
+            let initial = bank
+                .initial_controllers()
+                .iter()
+                .find(|initial| initial.number == number)
+                .map_or(Normalized::MIN, |initial| initial.value);
+            Own {
+                number,
+                cell: Param::new(initial),
+                initial,
+            }
+        })
+        .collect()
+}
 
 /// What an [`SfzNode`] is built with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,6 +89,9 @@ pub struct SfzConfig {
     /// How many voices sound at once, 64 unless said otherwise. A voice is one region sounding
     /// one note, so one note can take several.
     pub voices: NonZeroUsize,
+    /// How many stereo outputs the node has, one unless said otherwise.
+    /// [`Bank::outputs`](tutti_sfz::Bank::outputs) is how many the file uses.
+    pub outputs: Outputs,
     /// The Group whose messages the node reads.
     pub group: Group,
     /// The Device ID the node answers to: it reads the Universal System Exclusive messages sent
@@ -37,6 +105,7 @@ impl Default for SfzConfig {
     fn default() -> Self {
         Self {
             voices: const { NonZeroUsize::new(64).unwrap() },
+            outputs: Outputs(1),
             group: Group::MIN,
             device: DeviceId::DEFAULT,
             seed: 0,
@@ -52,7 +121,21 @@ impl Default for SfzConfig {
 /// # Ports
 ///
 /// 1. event input: the MIDI packets;
-/// 2. audio output 0: stereo.
+/// 2. audio input 0: the level control input, mono, an offset in decibels;
+/// 3. audio outputs, stereo: [`SfzConfig::outputs`] of them, then four sends, `fx1` to `fx4`.
+///
+/// A region sounds into the output its `output` opcode names, and past the last one the numbers
+/// go round (`output=2` of two outputs is the first), as [`tutti_sfz::Voice`] does. It adds
+/// what `effect1` to `effect4` give of it to the sends; a send nothing feeds is silent.
+///
+/// # Level, Master Volume and Balance
+///
+/// The level ([`SfzHandle::level`] and its control input) is over every output, sends among
+/// them, at most [`MAX_LEVEL`]. So are Master Volume, by General MIDI 2's
+/// square law, and Master Balance, over the left and right of each
+/// ([`balance_gains`](tutti_general_midi::master::balance_gains)). A change of either reaches
+/// what sounds in [`GAIN_RAMP`](crate::GAIN_RAMP); with nothing sounding it is there at once.
+/// General MIDI System On and Off and System Reset give both their initial values.
 ///
 /// # Events
 ///
@@ -110,6 +193,8 @@ impl Default for SfzConfig {
 pub struct SfzNode<F> {
     loaded: Arc<LoadedSfz<F>>,
     config: SfzConfig,
+    level: Param<Amplitude>,
+    own: Arc<[Own]>,
     transport: Option<Publisher<Transport>>,
     readings: Readings,
 }
@@ -134,6 +219,10 @@ impl<F> fmt::Debug for SfzNode<F> {
 
 /// What the app keeps of an [`SfzNode`]: what it plays and what it has done.
 pub struct SfzHandle<F> {
+    /// The gain of every output, sends among them, 1 to start with. The control input moves it
+    /// in decibels.
+    pub level: Param<Amplitude>,
+    own: Arc<[Own]>,
     loaded: Arc<LoadedSfz<F>>,
     readings: Readings,
 }
@@ -141,6 +230,8 @@ pub struct SfzHandle<F> {
 impl<F> fmt::Debug for SfzHandle<F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SfzHandle")
+            .field("level", &self.level)
+            .field("own", &self.own)
             .field("readings", &self.readings)
             .finish_non_exhaustive()
     }
@@ -159,13 +250,19 @@ impl<F: Float> SfzNode<F> {
             overflows: SharedCounter::new(),
             other_rate: SharedCounter::new(),
         };
+        let level = Param::new(Amplitude::UNITY);
+        let own = own(&loaded);
         let handle = SfzHandle {
+            level: level.clone(),
+            own: Arc::clone(&own),
             loaded: Arc::clone(&loaded),
             readings: readings.clone(),
         };
         let node = Self {
             loaded,
             config,
+            level,
+            own,
             transport: None,
             readings,
         };
@@ -181,6 +278,44 @@ impl<F: Float> SfzNode<F> {
 }
 
 impl<F> SfzHandle<F> {
+    /// Sets one of the instrument's own controllers: one above 137 that the file names
+    /// ([`Bank::instrument_controllers`](tutti_sfz::Bank::instrument_controllers)), which no
+    /// MIDI message carries. The node takes it at the start of its next block, before the
+    /// block's events, as a controller's message: it can start `on_loccN` regions and stop
+    /// `stop_loccN` ones. Of several sets within a block the last is taken. A value set before
+    /// the node is in a graph starts nothing. It stays set over a reset.
+    ///
+    /// A host that automates such a controller by MIDI is not covered: no message reaches it.
+    ///
+    /// # Errors
+    ///
+    /// [`ControllerError::Unknown`] where the file has no such controller of its own.
+    pub fn set_controller(
+        &mut self,
+        number: SourceNumber,
+        value: Normalized,
+    ) -> Result<(), ControllerError> {
+        self.own(number)?.cell.store(value);
+        Ok(())
+    }
+
+    /// The value of one of the instrument's own controllers: what was last set, else what the
+    /// file sets.
+    ///
+    /// # Errors
+    ///
+    /// As [`set_controller`](Self::set_controller).
+    pub fn controller(&self, number: SourceNumber) -> Result<Normalized, ControllerError> {
+        Ok(self.own(number)?.cell.load())
+    }
+
+    fn own(&self, number: SourceNumber) -> Result<&Own, ControllerError> {
+        self.own
+            .iter()
+            .find(|own| own.number == number)
+            .ok_or(ControllerError::Unknown(number))
+    }
+
     /// The instrument the node plays.
     pub fn loaded(&self) -> &Arc<LoadedSfz<F>> {
         &self.loaded
@@ -224,7 +359,15 @@ impl<F: Float + SamplePoint<F>> Node<F> for SfzNode<F> {
         let block = cx.config().max_block().get();
         let mut ports = Ports::new();
         let events = ports.event_input();
-        let output = ports.audio_output(ChannelMap::STEREO);
+        let level = Control::declare(
+            &mut ports,
+            self.level.clone(),
+            Offset::Decibels,
+            Amplitude::MIN..=Amplitude::clamped(MAX_LEVEL),
+        );
+        let outputs = (0..self.config.outputs.get() + SENDS)
+            .map(|_| ports.audio_output(ChannelMap::STEREO))
+            .collect();
         let transport = self
             .transport
             .as_ref()
@@ -239,7 +382,9 @@ impl<F: Float + SamplePoint<F>> Node<F> for SfzNode<F> {
             rate,
             block,
             events,
-            output,
+            level,
+            outputs,
+            own: Arc::clone(&self.own),
             transport,
             sounding: self.readings.sounding.reopen(),
             readings: self.readings.clone(),

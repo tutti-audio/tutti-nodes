@@ -9,15 +9,15 @@ use tutti_nodes_contract::{
     first_call_equals_silence_before, idle_is_honest, non_finite_input_does_not_latch,
     output_does_not_depend_on_the_cut, process_does_not_allocate, writes_every_output_sample,
 };
-use tutti_nodes_sfz::SfzNode;
+use tutti_nodes_sfz::{Outputs, SfzConfig, SfzNode};
 use tutti_ump::Ump;
 
 use crate::support::*;
 
-/// No signal input and no control input.
+/// No signal input, and the level control input.
 const SHAPE: Shape = Shape {
     signals: 0,
-    controls: 0,
+    controls: 1,
 };
 
 /// Notes, pedals and cuts every 700 frames, past the frames any check reads.
@@ -40,8 +40,13 @@ fn phrase() -> Vec<Timed<Ump>> {
 
 /// Two voices, so that a phrase fills them.
 fn played<F: Float + SamplePoint<F>>() -> Instance<F> {
-    let text = "<region> sample=ramp.wav lokey=0 hikey=127 pitch_keycenter=60";
-    let (node, _) = SfzNode::new(loaded(text), config(2));
+    let text = "<region> sample=ramp.wav lokey=0 hikey=127 pitch_keycenter=60 effect1=50\n\
+                <region> sample=c5.wav key=67 output=1 effect4=25";
+    let config = SfzConfig {
+        outputs: Outputs::new(2).expect("two outputs"),
+        ..config(2)
+    };
+    let (node, _) = SfzNode::new(loaded(text), config);
     Instance::new(node).with_events(0, phrase())
 }
 

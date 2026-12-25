@@ -8,6 +8,7 @@ compile_error!(
      cross threads. The pure form is tutti-sfz's selector and voice."
 );
 
+mod bus;
 mod channel;
 mod load;
 mod node;
@@ -16,5 +17,6 @@ mod processor;
 mod room;
 
 pub use load::{LoadError, LoadSfz, LoadedSfz};
-pub use node::{SfzConfig, SfzHandle, SfzNode};
-pub use processor::CUT_FADE;
+pub use node::{Outputs, SfzConfig, SfzHandle, SfzNode};
+pub use processor::{CUT_FADE, GAIN_RAMP, MAX_LEVEL};
+pub use tutti_sfz::ControllerError;

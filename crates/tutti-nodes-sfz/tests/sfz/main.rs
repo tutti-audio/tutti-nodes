@@ -7,8 +7,10 @@ use assert_no_alloc::AllocDisabler;
 static ALLOC: AllocDisabler = AllocDisabler;
 
 mod contract;
+mod controllers;
 mod events;
 mod jumps;
 mod notes;
+mod outputs;
 mod polyphony;
 mod support;

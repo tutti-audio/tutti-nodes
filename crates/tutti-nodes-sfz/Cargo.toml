@@ -37,6 +37,14 @@ tutti-dsp-sample.workspace = true
 tutti-graph-node.workspace = true
 # `Ports`, and the transport a synced node reads.
 tutti-nodes-control.workspace = true
+# The stereo pairs one call to a voice is given.
+arrayvec.workspace = true
+# Master Volume's and Balance's laws.
+tutti-general-midi.workspace = true
+# The ramp of a change of Master Volume or Balance.
+tutti-dsp-interpolation.workspace = true
+# The level cell and the cells of the instrument's own controllers.
+tutti-param.workspace = true
 # `CutFade`, the fade of a voice silenced at once.
 tutti-nodes-cut.workspace = true
 # The edge of an event input.

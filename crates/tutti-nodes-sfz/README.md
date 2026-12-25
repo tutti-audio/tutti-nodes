@@ -5,14 +5,27 @@ An SFZ instrument for the tutti graph: the notes of an event input played by the
 
 | Item | What it is |
 |---|---|
-| `SfzNode`, `SfzConfig` | The node: an event input's notes on voices of [`tutti-sfz`](https://github.com/tutti-audio/tutti-sfz), in stereo. |
+| `SfzNode`, `SfzConfig` | The node: an event input's notes on voices of [`tutti-sfz`](https://github.com/tutti-audio/tutti-sfz), on stereo outputs and four sends. |
+| `Outputs` | How many stereo outputs a node has. |
 | `CUT_FADE` | The frames over which a voice silenced at once fades. |
-| `SfzHandle` | What the app keeps of a node: what it plays and what it has done. |
+| `GAIN_RAMP` | How long a change of Master Volume or Balance takes to reach what sounds. |
+| `MAX_LEVEL` | The largest level a node plays. |
+| `SfzHandle` | What the app keeps of a node: its level, the instrument's own controllers, what it plays and what it has done. |
+| `ControllerError` | Why a controller could not be set or read. |
 | `LoadSfz`, `LoadedSfz` | An instrument's text and its samples, made ready when the app runs it. |
 
 Which regions a note starts, releases and turns off, and how a region sounds, are
 `tutti-sfz`'s, whose documentation states how the format is read. The node keeps each channel's
 controllers and the voices.
+
+## Outputs, level and controllers
+
+A node has one stereo output, or as many as its config asks for, and after them the four sends
+of `effect1` to `effect4`, which the app wires to effect nodes. The level of its handle and
+control input, Master Volume and Master Balance are over all of them.
+
+A controller above 137 that a file names is the instrument's own: no MIDI message carries it,
+and the app sets it on the handle. A host automating one by MIDI is not covered.
 
 ## Loading
 

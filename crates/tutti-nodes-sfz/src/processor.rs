@@ -2,39 +2,52 @@
 
 use std::sync::Arc;
 
+use arrayvec::ArrayVec;
 use tutti_buffers::Float;
+use tutti_dsp_interpolation::Ramp;
 use tutti_dsp_sample::SamplePoint;
+use tutti_general_midi::master;
 use tutti_graph_node::{AudioOutput, EventInput, Io, Processor};
 use tutti_midi1::active_sensing::Monitor;
 use tutti_midi1::channel_voice::{self, NoteNumber};
 use tutti_midi1::control_change::{ControllerNumber, Stop};
-use tutti_midi1::{MidiChannel, U7, reset_all_controllers};
-use tutti_nodes_control::SyncedTransport;
+use tutti_midi1::{MidiChannel, U7, U14, reset_all_controllers};
+use tutti_nodes_control::{Control, SyncedTransport};
 use tutti_nodes_cut::CutFade;
 use tutti_rt_metrics::GaugeWriter;
 use tutti_sfz::{
-    ChannelInputs, Inputs, Note, NoteRecord, Selector, Transport, VoiceOutputs, VoiceSettings,
+    ChannelInputs, Inputs, Note, NoteRecord, Orders, Selector, Strike, Transport, VoiceSettings,
 };
-use tutti_sfz_file::SourceNumber;
+use tutti_sfz_file::{RegionIndex, SourceNumber};
 use tutti_timeline::PlayState;
 use tutti_ump::Ump;
 use tutti_ump::midi2::ChannelVoice;
 use tutti_units::{
-    Bipolar, Cents, Frame, Losses, Normalized, RoundFrom, SampleRate, Samples, Seconds,
+    Amplitude, Bipolar, Frame, Losses, Normalized, RoundFrom, SampleRate, Samples, Seconds,
 };
+use tutti_universal_sysex::Recipient;
 use tutti_universal_sysex::Universal;
-use tutti_universal_sysex::universal::NonRealTime;
+use tutti_universal_sysex::device_control::{self, master::Master};
+use tutti_universal_sysex::universal::{NonRealTime, RealTime};
 use tutti_voice_allocation::{FrameClock, Input, InputReader};
 
+use crate::bus::{BUSES, Buses, SENDS};
 use crate::channel::{Channel, Surroundings};
 use crate::load::LoadedSfz;
-use crate::node::{Readings, SfzConfig};
+use crate::node::{Own, Readings, SfzConfig};
 use crate::pool::{Carry, Pool, Slot, Sounding, Strikes};
 use crate::room::Room;
 
 /// The frames over which a voice silenced at once fades out, one of All Sound Off or of a
 /// reset: 1.3 ms at 48 kHz.
 pub const CUT_FADE: Samples = Samples::new(64);
+
+/// How long a change of Master Volume or Balance takes to reach what sounds.
+pub const GAIN_RAMP: Seconds = Seconds::new(0.005);
+
+/// The largest level [`SfzHandle::level`](crate::SfzHandle) plays, a linear gain of one million
+/// (120 dB): a larger one reads as this, so the output of an `f32` graph stays finite.
+pub const MAX_LEVEL: f64 = 1.0e6;
 
 /// The source numbers above 127 that a message moves (`extensions/midi_ccs`).
 const WHEEL: SourceNumber = SourceNumber::new(128);
@@ -62,6 +75,8 @@ enum Said {
 #[derive(Debug, Clone, Copy)]
 enum Heard {
     Said(MidiChannel, Said),
+    Volume(Recipient, U14),
+    Balance(Recipient, U14),
     Reset,
     Nothing,
 }
@@ -113,7 +128,10 @@ pub(crate) struct Parts<F> {
     pub(crate) rate: SampleRate,
     pub(crate) block: usize,
     pub(crate) events: EventInput,
-    pub(crate) output: AudioOutput,
+    pub(crate) level: Control<Amplitude>,
+    /// The outputs and after them the sends.
+    pub(crate) outputs: Box<[AudioOutput]>,
+    pub(crate) own: Arc<[Own]>,
     pub(crate) transport: Option<SyncedTransport>,
     pub(crate) sounding: Option<GaugeWriter<u32>>,
     pub(crate) readings: Readings,
@@ -122,7 +140,17 @@ pub(crate) struct Parts<F> {
 pub(crate) struct SfzProcessor<F: Float> {
     loaded: Arc<LoadedSfz<F>>,
     events: EventInput,
-    output: AudioOutput,
+    level: Control<Amplitude>,
+    outputs: Box<[AudioOutput]>,
+    own: Arc<[Own]>,
+    /// The value of each of `own` the selector has.
+    applied: Box<[Normalized]>,
+    /// A selector that hears no message and keeps what the app has set, for the node's own to
+    /// take back after a reset. One is made where the instrument has controllers of its own.
+    kept: Option<Selector>,
+    /// Master Volume and Balance, and the gain they give each side.
+    master: Master,
+    sides: [Ramp<f64>; 2],
     input: InputReader,
     clock: FrameClock,
     sensing: Monitor,
@@ -138,7 +166,7 @@ pub(crate) struct SfzProcessor<F: Float> {
     /// The note-ons with a voice, gathered for each call to the selector.
     records: Room<NoteRecord>,
     transport: Option<SyncedTransport>,
-    mix: [Vec<F>; 2],
+    mix: Buses<F>,
     sounding: Option<GaugeWriter<u32>>,
     readings: Readings,
 }
@@ -146,40 +174,29 @@ pub(crate) struct SfzProcessor<F: Float> {
 /// The pool and what rendering it needs.
 struct Voices<F: Float> {
     pool: Pool<F>,
-    fade: CutFade<F, 2>,
-    /// A voice's frames on their way into the fade.
-    cut: [Vec<F>; 2],
-    /// Where the voices write what they send to effects; the node has no output for it.
-    sends: [Vec<F>; 8],
+    /// The fade of each bus.
+    fades: Box<[CutFade<F, 2>]>,
+    /// A voice's frames on their way into the fades.
+    cut: Buses<F>,
 }
 
 impl<F: Float + SamplePoint<F>> Voices<F> {
-    /// Adds the next frames of `slot` to `left` and `right`, and frees it where it ended.
+    /// Adds the next frames of `slot` over `span` of `buses`, and frees it where it ended.
     fn render(
         slot: &mut Slot<F>,
-        sends: &mut [Vec<F>; 8],
+        buses: &mut Buses<F>,
         loaded: &LoadedSfz<F>,
         selector: &Selector,
         world: &Surroundings<'_>,
-        left: &mut [F],
-        right: &mut [F],
+        span: core::ops::Range<usize>,
     ) {
-        let frames = left.len();
-        let [a, b, c, d, e, f, g, h] = sends.each_mut().map(|plane| &mut plane[..frames]);
         let inputs = Inputs {
             instrument: selector.state(),
             world,
             sinc: &loaded.sinc,
         };
-        slot.voice.render(
-            &loaded.bank,
-            &inputs,
-            Cents::ZERO,
-            VoiceOutputs {
-                outputs: &mut [[left, right]],
-                sends: [[a, b], [c, d], [e, f], [g, h]],
-            },
-        );
+        let frames = span.len();
+        buses.add(&mut slot.voice, &loaded.bank, &inputs, span);
         if frames > 0
             && let Some(sounding) = &mut slot.sounding
         {
@@ -197,24 +214,41 @@ impl<F: Float + SamplePoint<F>> Voices<F> {
         selector: &Selector,
         world: &Surroundings<'_>,
     ) {
-        let Self {
-            pool,
-            fade,
-            cut,
-            sends,
-        } = self;
-        let Some(slot) = pool.slots.get_mut(index) else {
+        let Some(slot) = self.pool.slots.get_mut(index) else {
             return;
         };
         if slot.sounding.is_some_and(|s| s.heard) {
-            let [left, right] = cut;
-            left.fill(F::ZERO);
-            right.fill(F::ZERO);
-            Self::render(slot, sends, loaded, selector, world, left, right);
-            fade.add([left, right], |_, _| 1.0);
+            let span = 0..CUT_FADE.get();
+            self.cut.clear(span.clone());
+            Self::render(slot, &mut self.cut, loaded, selector, world, span);
+            for (fade, [left, right]) in self.fades.iter_mut().zip(&self.cut.planes) {
+                // Most buses have nothing of a voice.
+                if left.iter().chain(right).any(|&y| y != F::ZERO) {
+                    fade.add([left, right], |_, _| 1.0);
+                }
+            }
         }
         slot.sounding = None;
     }
+
+    /// Whether no voice sounds and no fade is to come.
+    fn is_silent(&self) -> bool {
+        self.pool.slots.iter().all(|slot| slot.sounding.is_none())
+            && self.fades.iter().all(CutFade::is_empty)
+    }
+}
+
+/// Selection's orders where nothing is to sound or end by them: a value given back to it.
+struct Quiet;
+
+impl Orders for Quiet {
+    fn start(&mut self, _: Strike) {}
+
+    fn release(&mut self, _: NoteRecord, _: RegionIndex) {}
+
+    fn stop(&mut self, _: RegionIndex) {}
+
+    fn choke(&mut self, _: i32) {}
 }
 
 impl<F: Float + SamplePoint<F>> SfzProcessor<F> {
@@ -225,7 +259,9 @@ impl<F: Float + SamplePoint<F>> SfzProcessor<F> {
             rate,
             block,
             events,
-            output,
+            level,
+            outputs,
+            own,
             transport,
             sounding,
             readings,
@@ -233,13 +269,22 @@ impl<F: Float + SamplePoint<F>> SfzProcessor<F> {
         let voices = config.voices.get();
         let pool = Pool::new(voices, VoiceSettings { rate });
         let records = Room::new(pool.slots.len());
-        let sends = block.max(CUT_FADE.get());
         let channel = Channel::initial(&loaded.bank);
-        Self {
+        // `as` saturates, and a rate is positive.
+        let ramp = Samples::new((GAIN_RAMP.get() * rate.get()).round() as usize);
+        let applied = own.iter().map(|own| own.initial).collect();
+        let kept = (!own.is_empty()).then(|| Selector::new(&loaded.bank, config.seed));
+        let mut processor = Self {
             selector: Selector::new(&loaded.bank, config.seed),
             loaded,
             events,
-            output,
+            level,
+            outputs,
+            own,
+            applied,
+            kept,
+            master: Master::new(),
+            sides: core::array::from_fn(|_| Ramp::new(1.0).with_steps(ramp)),
             input: InputReader::new(config.group, config.device),
             clock: FrameClock::new(rate),
             sensing: Monitor::new(),
@@ -249,16 +294,89 @@ impl<F: Float + SamplePoint<F>> SfzProcessor<F> {
             down: [0; 16],
             voices: Voices {
                 pool,
-                fade: CutFade::new(CUT_FADE),
-                cut: core::array::from_fn(|_| vec![F::ZERO; CUT_FADE.get()]),
-                sends: core::array::from_fn(|_| vec![F::ZERO; sends]),
+                fades: (0..config.outputs.get() + SENDS)
+                    .map(|_| CutFade::new(CUT_FADE))
+                    .collect(),
+                cut: Buses::new(config.outputs, CUT_FADE.get()),
             },
             strikes: Strikes::new(voices),
             records,
             transport,
-            mix: core::array::from_fn(|_| vec![F::ZERO; block]),
+            mix: Buses::new(config.outputs, block),
             sounding,
             readings,
+        };
+        // What the app set before the node was prepared, in a graph or a fork of one.
+        for index in 0..processor.own.len() {
+            let value = processor.own[index].cell.load();
+            if value != processor.applied[index] {
+                processor.keep(index, value);
+            }
+        }
+        processor.carry();
+        processor
+    }
+
+    /// Notes that the app has set `value` for the controller at `index`, in the selector that
+    /// hears nothing else.
+    fn keep(&mut self, index: usize, value: Normalized) {
+        self.applied[index] = value;
+        let Some(kept) = &mut self.kept else {
+            return;
+        };
+        let world = Surroundings {
+            channels: &self.channels,
+            now: Seconds::new(0.0),
+            transport: None,
+            sounding: &[],
+        };
+        // The number is the bank's own, and the bank the selector's.
+        let _ = kept.set_instrument_controller(
+            &self.loaded.bank,
+            self.own[index].number,
+            value,
+            &world,
+            &mut Quiet,
+        );
+    }
+
+    /// Gives the selector what the app has set, with nothing starting or ending by it.
+    fn carry(&mut self) {
+        if let Some(kept) = &self.kept {
+            self.selector.carry_controllers(kept);
+        }
+    }
+
+    /// Takes what the app has set of the instrument's own controllers since the last block, each
+    /// as a controller's message at `frame`.
+    fn take_controllers(&mut self, frame: u64) {
+        for index in 0..self.own.len() {
+            let value = self.own[index].cell.load();
+            if value == self.applied[index] {
+                continue;
+            }
+            self.keep(index, value);
+            let number = self.own[index].number;
+            self.strikes.clear();
+            self.select(frame, |selector, loaded, world, carry| {
+                // The number is the bank's own, and the bank the selector's.
+                let _ =
+                    selector.set_instrument_controller(&loaded.bank, number, value, world, carry);
+            });
+            self.start(frame);
+        }
+    }
+
+    /// Has each side ramp to what Master Volume and Balance give it, or be there at once where
+    /// nothing sounds.
+    fn aim(&mut self) {
+        let volume = master::gain(&self.master).get();
+        let silent = self.voices.is_silent();
+        for (ramp, side) in self.sides.iter_mut().zip(master::side_gains(&self.master)) {
+            ramp.retarget(volume * side.get());
+            if silent {
+                ramp.jump_to_target();
+            }
         }
     }
 
@@ -476,6 +594,10 @@ impl<F: Float + SamplePoint<F>> SfzProcessor<F> {
     fn reset(&mut self, frame: u64) {
         self.cut_voices(frame, None);
         self.selector.reset();
+        // The selector has the file's values again; what the app set is not a message's to undo.
+        self.carry();
+        master::reset_to_initial_status(&mut self.master);
+        self.aim();
         *self.channels = [Channel::initial(&self.loaded.bank); 16];
         self.down = [0; 16];
         self.strikes.clear();
@@ -511,6 +633,15 @@ impl<F: Float + SamplePoint<F>> SfzProcessor<F> {
             }
             Input::Universal(addressed) => match addressed.message {
                 Universal::NonRealTime(NonRealTime::GeneralMidi(_)) => Heard::Reset,
+                Universal::RealTime(RealTime::DeviceControl(message)) => match message {
+                    device_control::Message::MasterVolume(value) => {
+                        Heard::Volume(addressed.device_id, value)
+                    }
+                    device_control::Message::MasterBalance(value) => {
+                        Heard::Balance(addressed.device_id, value)
+                    }
+                    _ => Heard::Nothing,
+                },
                 _ => Heard::Nothing,
             },
             Input::SystemReset => Heard::Reset,
@@ -529,6 +660,14 @@ impl<F: Float + SamplePoint<F>> SfzProcessor<F> {
         self.strikes.clear();
         match heard {
             Heard::Said(channel, said) => self.apply(frame, channel, said),
+            Heard::Volume(to, value) => {
+                self.master.set_volume(to, value);
+                self.aim();
+            }
+            Heard::Balance(to, value) => {
+                self.master.set_balance(to, value);
+                self.aim();
+            }
             Heard::Reset => self.reset(frame),
             Heard::Nothing => {}
         }
@@ -569,22 +708,30 @@ impl<F: Float + SamplePoint<F>> SfzProcessor<F> {
             transport,
             sounding: &[],
         };
-        let [left, right] = &mut self.mix;
-        let (left, right) = (&mut left[span.clone()], &mut right[span]);
         for slot in &mut self.voices.pool.slots {
             if slot.sounding.is_some() {
                 Voices::render(
                     slot,
-                    &mut self.voices.sends,
+                    &mut self.mix,
                     &self.loaded,
                     &self.selector,
                     &world,
-                    left,
-                    right,
+                    span.clone(),
                 );
             }
         }
-        self.voices.fade.mix_into([left, right]);
+        for (fade, [left, right]) in self.voices.fades.iter_mut().zip(&mut self.mix.planes) {
+            fade.mix_into([&mut left[span.clone()], &mut right[span.clone()]]);
+        }
+        let frames = Samples::new(span.len());
+        let gains = self.sides.each_mut().map(|ramp| ramp.block(frames));
+        for bus in &mut self.mix.planes {
+            for (plane, gain) in bus.iter_mut().zip(&gains) {
+                for (k, sample) in plane[span.clone()].iter_mut().enumerate() {
+                    *sample *= F::from_design(gain.value_at(k));
+                }
+            }
+        }
     }
 }
 
@@ -592,23 +739,38 @@ impl<F: Float + SamplePoint<F>> Processor<F> for SfzProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let first = io.output_frame().get();
         let frames = io.block_frames().get();
-        for plane in &mut self.mix {
-            plane[..frames].fill(F::ZERO);
-        }
+        self.mix.clear(0..frames);
+        self.take_controllers(first);
         for (range, events) in io.event_input(self.events).segments() {
             for event in events {
                 self.read(*event.value, first + range.start as u64);
             }
             self.render(first, range);
         }
-        let silent = self
-            .mix
-            .iter()
-            .all(|plane| plane[..frames].iter().all(|&y| y == F::ZERO));
+        let mut silent: ArrayVec<bool, BUSES> = ArrayVec::new();
         {
-            let mut output = io.audio_output(self.output);
-            for (side, mix) in self.mix.iter().enumerate() {
-                output.plane_mut(side).copy_from_slice(&mix[..frames]);
+            let (inputs, mut outputs) = io.audio();
+            let steady = self.level.is_silent(&inputs);
+            let gain = self.level.value();
+            for (&port, bus) in self.outputs.iter().zip(&self.mix.planes) {
+                let mut out = outputs.get_mut(port);
+                for (side, mix) in bus.iter().enumerate() {
+                    let plane = out.plane_mut(side);
+                    for (frame, (sample, &mixed)) in
+                        plane.iter_mut().zip(&mix[..frames]).enumerate()
+                    {
+                        let gain = if steady {
+                            gain
+                        } else {
+                            self.level.value_at(&inputs, frame)
+                        };
+                        *sample = mixed * F::from_design(gain);
+                    }
+                }
+                silent.push(
+                    bus.iter()
+                        .all(|mix| mix[..frames].iter().all(|&y| y == F::ZERO)),
+                );
             }
         }
         let count = self
@@ -628,11 +790,25 @@ impl<F: Float + SamplePoint<F>> Processor<F> for SfzProcessor<F> {
                 .add(Losses::refused(overflows - self.overflows));
             self.overflows = overflows;
         }
-        if silent {
-            io.silence_audio_output(self.output);
+        for (&port, &silent) in self.outputs.iter().zip(&silent) {
+            if silent {
+                io.silence_audio_output(port);
+            }
         }
-        if count == 0 && self.voices.fade.is_empty() {
+        if self.voices.is_silent() {
+            // So that a skipped node is where one that is called would be.
+            for ramp in &mut self.sides {
+                ramp.jump_to_target();
+            }
             io.report_idle();
         }
+    }
+
+    /// An own controller set while the node sleeps may start a region.
+    fn wakes(&mut self, _: Frame, _: Samples) -> bool {
+        self.own
+            .iter()
+            .zip(&self.applied)
+            .any(|(own, &applied)| own.cell.load() != applied)
     }
 }
