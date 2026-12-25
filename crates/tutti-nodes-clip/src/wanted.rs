@@ -1,0 +1,93 @@
+//! What a streamed clip wants loaded: the frames of its source that a span of output frames
+//! reads, under a transport.
+//!
+//! The span is cut where a path through the source may break: at the transport's runs, where the
+//! clip opens and where its map goes on to another segment. Between two cuts the position moves on
+//! a line, so one place of the clip states the interval the whole piece reads.
+
+use crate::handle::Prepared;
+use crate::place::{State, next_cut, place};
+use crate::processor::AHEAD;
+use crate::value::Streamed;
+use core::ops::Range;
+use tutti_buffers::Float;
+use tutti_dsp_sample::{Interpolation, PlaybackPosition, ReadRate, SampleReader};
+use tutti_timeline::Transport;
+use tutti_units::{Frame, ReadPosition, Samples};
+
+/// The pieces one plan looks at, at the most: under a short transport loop or a long tempo ramp
+/// a very long lookahead is cut into more than are worth planning.
+const PIECES: usize = 8192;
+
+/// Adds to `spans` the stored frames that `clip` reads at the output frames `frames` under
+/// `transport`, and past each cut for the [`AHEAD`] frames the old side of a jump runs on, in
+/// the order they are needed. Returns the frame it got to: the end of `frames`, or short of it
+/// where they are cut into more than [`PIECES`] pieces.
+pub(crate) fn wanted<F: Float>(
+    transport: &Transport,
+    clip: &Prepared<F, Streamed>,
+    frames: Range<u64>,
+    spans: &mut Vec<Range<Samples>>,
+) -> u64 {
+    let end_of_all = frames.end;
+    let mut pieces = 0;
+    let mut view = transport.tempo_map().view(transport.rate());
+    let mut hint = 0;
+    for run in transport.runs(Frame::new(frames.start)..Frame::new(frames.end)) {
+        let (mut at, end) = (run.frames().start.get(), run.frames().end.get());
+        // Each turn moves `at` on by a frame at the least.
+        while at < end {
+            if pieces == PIECES {
+                return at;
+            }
+            pieces += 1;
+            let next = next_cut(&mut view, &run, clip, at).clamp(at + 1, end);
+            // The place of the second frame states the piece, taken back a step: at the first,
+            // rounding may still give the segment before the cut.
+            let probe = (at + 1).min(next - 1);
+            let mut state = [State::default()];
+            place(
+                transport,
+                Some(clip),
+                Frame::new(probe),
+                &mut state,
+                &mut hint,
+            );
+            let [mut state] = state;
+            state.position = state.run_on_back((probe - at) as usize);
+            piece(clip, &state, next - at, spans);
+            at = next;
+        }
+    }
+    end_of_all
+}
+
+/// The frames read by a piece of `frames` output frames that starts at `state`, and by the run on
+/// from its last.
+fn piece<F: Float>(
+    clip: &Prepared<F, Streamed>,
+    state: &State,
+    frames: u64,
+    spans: &mut Vec<Range<Samples>>,
+) {
+    if !state.sounds {
+        return;
+    }
+    let step = state.step.abs();
+    let at = |steps: f64| {
+        PlaybackPosition::new(state.position.saturating_add((state.step * steps) as i128))
+    };
+    let rate = ReadRate::clamped(step / ReadPosition::COUNTS_PER_FRAME);
+    let mut add = |reader: &SampleReader, from: f64, to: f64| {
+        let interpolation = match &clip.band {
+            Some(band) => Interpolation::Sinc(band),
+            None => Interpolation::CubicHermite,
+        };
+        let touched = reader.touched(at(from)..=at(to), interpolation, rate);
+        spans.extend_from_slice(touched.as_slice());
+    };
+    // A step each side, for what rounding moves.
+    let frames = frames as f64;
+    add(&clip.reader, -1.0, frames);
+    add(&clip.run_on, frames - 1.0, frames + AHEAD as f64);
+}

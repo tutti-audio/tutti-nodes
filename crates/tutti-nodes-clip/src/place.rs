@@ -61,6 +61,11 @@ impl State {
         self.position + (self.step * frames as f64).round() as i128
     }
 
+    /// Where the path of this frame was `frames` frames before.
+    pub(crate) fn run_on_back(&self, frames: usize) -> i128 {
+        self.position - (self.step * frames as f64).round() as i128
+    }
+
     /// Whether the side starts where its material starts, whose attack a fade would blunt.
     pub(crate) fn starts_the_sample(&self) -> bool {
         self.sounds && self.position <= SAME as i128
@@ -246,6 +251,62 @@ fn place_stretch<F: Float, A>(
         state.step = rate_of(slope, per_frame, rate) * COUNTS;
         state.sounds = state.position < 0 || !ended(clip.reader.clone(), state.position);
     }
+}
+
+/// The first frame after `at`, a frame of `run`, where `clip` opens or closes or its map goes on
+/// to another segment: up to it the clip's position moves on one line. The run's end where there
+/// is none.
+pub(crate) fn next_cut<F: Float, A>(
+    view: &mut TempoView<'_>,
+    run: &Run,
+    clip: &Prepared<F, A>,
+    at: u64,
+) -> u64 {
+    let frames = run.frames();
+    let (start, end) = (frames.start.get(), frames.end.get());
+    let seconds_per_frame = run.seconds_per_frame().get();
+    if seconds_per_frame <= 0.0 {
+        return end;
+    }
+    let rate = 1.0 / seconds_per_frame;
+    let base = run.seconds_at(frames.start).get();
+    // As `place_stretch` counts them, from the run's first frame.
+    let frame_of = |seconds: Seconds| ((seconds.get() - base) * rate - ON_FRAME).ceil() as i64;
+    let opens = frame_of(view.seconds_at(clip.start));
+    let after = (at - start) as i64;
+    let cut = |frame: i64| start.saturating_add(u64::try_from(frame).unwrap_or(0));
+    if after < opens {
+        return cut(opens).min(end);
+    }
+    let closes = clip
+        .length
+        .map(|length| frame_of(view.seconds_at(clip.start + length)));
+    let elapsed = (after - opens) as f64 * seconds_per_frame;
+    let turns = match &clip.map {
+        None => None,
+        Some(ClipMap::Seconds(map)) => {
+            let segments = map.segments();
+            let index = map.segment_at(Seconds::new(elapsed), &mut 0);
+            segments
+                .get(index + 1)
+                .map(|next| opens + (next.start.get() * rate - ON_FRAME).ceil() as i64)
+        }
+        Some(ClipMap::Beats(map)) => {
+            let origin =
+                view.beat_at_seconds(Seconds::new(base + opens as f64 * seconds_per_frame));
+            let beats = (run.beat_at(Frame::new(at)) - origin).get().max(0.0);
+            let index = map.segment_at(BeatDuration::new(beats), &mut 0);
+            map.segments()
+                .get(index + 1)
+                .map(|next| frame_of(view.seconds_at(origin + next.start)))
+        }
+    };
+    [closes, turns]
+        .into_iter()
+        .flatten()
+        .filter(|frame| *frame > after)
+        .map(cut)
+        .fold(end, u64::min)
 }
 
 /// Whether nothing of `reader`'s layout sounds at `position`, which is not negative.

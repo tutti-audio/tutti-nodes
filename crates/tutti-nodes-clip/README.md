@@ -23,8 +23,9 @@ Nothing is cut hard. A stop, a start, a seek, a loop's wrap, a jump of the map, 
 `StreamedClip<F>` is a clip of a source too long to keep in memory: a `ClipSource` of `tutti-nodes-stream`, at the
 session's rate. It is read by the same processor as `Clip`, so with its pages in it renders what a `Clip` of the same
 audio renders, bit for bit. `new` returns the node, a `StreamedClipHandle` that sets a `ClipValue` without audio
-(`ClipValue::streamed`), and a `ClipFeeder`, which the app runs off the audio thread, one page a `fill`. A frame whose
-page is not in is silent. The pages are the node's: a processor borrows them and gives them back, so nothing is freed on
+(`ClipValue::streamed`), and a `ClipFeeder`, which the app runs off the audio thread, one page a `fill`. The feeder
+loads what the transport will read within a lookahead, its loop and the jumps of a time map with it, and what a play
+would read while the transport is stopped; a clip further off holds no pages. A frame whose page is not in is silent. The pages are the node's: a processor borrows them and gives them back, so nothing is freed on
 the audio thread and a node prepared again reads what it had.
 
 `Player<F>` previews a `PlayerValue`, audio and its layout, off the transport: a trigger input starts it on the frame it rises, a release input lets go of a loop until release, and its speed is its `PlayerHandle`'s cell moved by a control input in octaves. It integrates its position, so the speed can be modulated at audio rate. A retrigger, a `set` and the end of the region crossfade over 64 frames, `PlayerHandle::is_playing` says whether a sound is playing, and it idles once it has ended. It renders no frames ahead of its inputs.

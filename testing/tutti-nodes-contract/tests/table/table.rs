@@ -26,9 +26,9 @@ use tutti_dsp_sample::SampleLayout;
 use tutti_dsp_spatial::{DistanceDesign, SpeakerLayout};
 use tutti_dsp_time_varying_delay::SweepRange;
 use tutti_events::Timed;
-use tutti_nodes_clip::tutti_nodes_stream::{Filled, MemorySource};
+use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
 use tutti_nodes_clip::{
-    Clip, ClipAudio, ClipValue, Player, PlayerValue, StreamCapacity, StreamedClip,
+    Clip, ClipAudio, ClipValue, Filled, Player, PlayerValue, StreamCapacity, StreamedClip,
 };
 use tutti_nodes_contract::Source;
 use tutti_nodes_contract::midi::{
@@ -778,8 +778,8 @@ fn modulation() {
             let value = ClipValue::streamed(layout, Beat::new(0.01));
             handle.set(value).expect("a clip");
             // Its pages, loaded whole: the take is shorter than one.
-            assert_eq!(feeder.fill(), Ok(Filled::More));
-            assert_eq!(feeder.fill(), Ok(Filled::Ready));
+            assert!(matches!(feeder.fill(), Ok(Filled::Read { .. })));
+            assert!(matches!(feeder.fill(), Ok(Filled::Ready { .. })));
             node
         },
     }

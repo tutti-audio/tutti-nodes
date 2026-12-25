@@ -15,7 +15,7 @@ use tutti_units::{Frame, Losses, SampleRate};
 
 /// The frames composed ahead of what is emitted, and the most composed in one piece: the old side
 /// of a jump the node did not see coming is these frames.
-const AHEAD: usize = FADE_LENGTH.get();
+pub(crate) const AHEAD: usize = FADE_LENGTH.get();
 
 /// Where the old side of a jump is read from.
 #[derive(Clone, Copy)]
@@ -430,10 +430,12 @@ impl<F: Float, M: Material<F>> Processor<F> for ClipProcessor<F, M> {
         if refused > 0 {
             self.out_of_range.add(Losses::lost(refused as u64));
         }
-        // What a memory clip reads is there: the position of this snapshot is one it can play,
-        // which is what its handle reads this as. The count goes out before the generation, which `prepared` reads first.
+        // A memory clip has all it reads, so it can play the position of this snapshot, which is
+        // what its handle reads here. The count goes out before the generation that `prepared`
+        // reads first.
         self.prepared.set(transport.locates().get().wrapping_add(1));
         self.applied.set(value.generation);
+        self.material.emitted(from + frames);
         // The frames ahead are silence, and a stopped transport gives no more sound.
         if stopped && self.voice.quiet >= AHEAD {
             self.voice.clear();

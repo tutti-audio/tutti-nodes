@@ -21,13 +21,15 @@ mod player;
 mod processor;
 mod streamed;
 mod value;
+mod wanted;
 
 pub use error::ClipError;
 pub use handle::{ClipHandle, StreamedClipHandle};
 pub use level::ClipFade;
 pub use node::Clip;
 pub use player::{Player, PlayerHandle, PlayerValue};
-pub use streamed::{ClipFeeder, StreamCapacity, StreamedClip};
+pub use streamed::{ClipFeeder, Filled, StreamCapacity, StreamedClip};
+pub use tutti_nodes_stream::FeedError;
 pub use value::{ClipAudio, ClipInterpolation, ClipMap, ClipValue, Streamed};
 
 /// The cell a clip reads its transport from.

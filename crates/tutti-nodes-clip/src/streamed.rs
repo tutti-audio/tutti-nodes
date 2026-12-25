@@ -2,33 +2,44 @@
 //! loads its pages.
 
 use crate::error::ClipError;
+use crate::handle::Stored;
 use crate::handle::{ClipHandle, Shared, SourceBounds, StreamedClipHandle};
 use crate::material::Paged;
+use crate::processor::AHEAD;
 use crate::value::Streamed;
+use crate::wanted::wanted;
 use arc_lend::Publisher;
 use core::fmt;
+use core::ops::Range;
 use std::num::NonZeroUsize;
+use std::sync::Arc;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_sample::{ReadRate, SamplePoint};
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor, RenderConfig};
 use tutti_nodes_control::Handoff;
-use tutti_nodes_stream::{ClipSource, FeedError, Feeder, Filled, Pages, Wanted};
-use tutti_timeline::Transport;
-use tutti_units::{Samples, Seconds};
+use tutti_nodes_stream::tutti_dsp_paging::Refused;
+use tutti_nodes_stream::{ClipSource, FeedError, Feeder, Filled as Sent, Pages, Wanted};
+use tutti_rt_metrics::{Gauge, gauge};
+use tutti_rt_seqlock::Generation;
+use tutti_timeline::{Playback, Transport};
+use tutti_units::{Frame, SampleRate, Samples, Seconds};
 
-/// The frames read ahead beyond the lookahead: what a node composes past its block, what it looks
-/// ahead for a jump, and the reach of an interpolation.
-const BEYOND: usize = 256;
+/// The output frames planned beyond the lookahead: what a node composes past its block, what it
+/// runs on past a jump, and one more such piece.
+const BEYOND: u64 = 3 * AHEAD as u64;
 
 /// The room a streamed clip is built with, fixed for as long as it lives.
 ///
 /// The default holds pages of 8192 frames, reads one second ahead and plays up to twice the
-/// source's speed. At that a clip of a stereo source in `f32` keeps at most 15 pages, 0.9 MiB.
+/// source's speed. At that a clip of a stereo source in `f32` keeps at most 15 page buffers of
+/// 64 KiB, 0.9 MiB, and none while it is further off than the lookahead. The memory grows with
+/// the channels, the lookahead and the fastest speed, up to the source's own pages and two more.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StreamCapacity {
     /// The frames of a page, a power of two: what one [`fill`](ClipFeeder::fill) reads.
     pub page: NonZeroUsize,
-    /// How far ahead of the playhead the source is read.
+    /// How far ahead of the playhead the source is read: finite, and zero or longer. One longer
+    /// than the source needs keeps no more than the source's pages.
     pub lookahead: Seconds,
     /// The fastest the clip is read, in source frames an output frame: a value that reads faster
     /// is refused.
@@ -46,11 +57,16 @@ impl Default for StreamCapacity {
 }
 
 impl StreamCapacity {
+    /// The output frames planned ahead at `rate` output frames a second: the lookahead, the frames
+    /// a node composes past its block and those it runs on past a jump.
+    fn window(&self, rate: f64) -> u64 {
+        let ahead = self.lookahead.get() * rate;
+        (ahead.min(f64::from(u32::MAX)).ceil() as u64).saturating_add(BEYOND)
+    }
+
     /// The slots of the pages about to sound, at `rate` output frames a second.
     fn slots(&self, rate: f64) -> NonZeroUsize {
-        // A lookahead that is not a finite positive one reads no further than what is beyond it.
-        let ahead = (self.lookahead.get() * rate * self.max_speed.get()).max(0.0);
-        let frames = (ahead.min(f64::from(u32::MAX)).ceil() as usize).saturating_add(BEYOND);
+        let frames = (self.window(rate) as f64 * self.max_speed.get()).ceil() as usize;
         // A span starts and ends part of the way through a page.
         NonZeroUsize::MIN.saturating_add(frames.div_ceil(self.page.get()))
     }
@@ -60,8 +76,11 @@ impl StreamCapacity {
 /// [`Clip`](crate::Clip) is and read by the same processor: with its pages in, it renders what a
 /// memory clip of the same audio renders.
 ///
-/// The source is read a page at a time by the [`ClipFeeder`], off the audio thread. A frame whose
-/// page is not in is silent.
+/// The source is read a page at a time by the [`ClipFeeder`], off the audio thread, which loads
+/// what the transport will read within the capacity's lookahead: what follows the node while the
+/// transport rolls, its loop and the jumps of the map with it, and what a play would read while it
+/// is stopped. A clip further off than that holds no pages. A frame whose page is not in is
+/// silent, so a seek to where nothing is loaded is silent until the pages arrive.
 ///
 /// # Ports
 ///
@@ -80,9 +99,9 @@ impl StreamCapacity {
 /// use tutti_dsp_sample::SampleLayout;
 /// use tutti_graph_node::testing::NodeRig;
 /// use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig};
-/// use tutti_nodes_clip::tutti_nodes_stream::{Filled, MemorySource};
+/// use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
 /// use tutti_nodes_clip::tutti_timeline::{Playback, Transport};
-/// use tutti_nodes_clip::{ClipValue, Publisher, StreamCapacity, StreamedClip};
+/// use tutti_nodes_clip::{ClipValue, Filled, Publisher, StreamCapacity, StreamedClip};
 /// use tutti_tempo::TempoMap;
 /// use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
 ///
@@ -109,7 +128,7 @@ impl StreamCapacity {
 /// let layout = SampleLayout::new(Samples::new(100))?;
 /// handle.set(ClipValue::streamed(layout, Beat::ZERO))?;
 /// // Off the audio thread, one page at a time.
-/// while feeder.fill()? == Filled::More {}
+/// while matches!(feeder.fill()?, Filled::Read { .. }) {}
 ///
 /// let mut rig = NodeRig::prepare(&mut clip, config)?;
 /// rig.run(Samples::new(16), OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO))?;
@@ -121,6 +140,8 @@ pub struct StreamedClip<F: Float> {
     shared: Shared<F, Streamed>,
     /// The node's pages, lent to one processor at a time.
     pages: Handoff<Pages<F>>,
+    /// Where the node is, which its processor writes.
+    at: Gauge<u64>,
 }
 
 impl<F: Float> fmt::Debug for StreamedClip<F> {
@@ -161,20 +182,38 @@ impl<F: Float> StreamedClip<F> {
                 session,
             });
         }
+        let lookahead = capacity.lookahead;
+        if !(lookahead.get().is_finite() && lookahead.get() >= 0.0) {
+            return Err(ClipError::Lookahead { lookahead });
+        }
         let frames = source.frames();
         let slots = capacity.slots(session.get());
         let (feeder, pages) = Feeder::new(source, capacity.page, slots, 0)?;
         let (shared, handle) = ClipHandle::pair(config, channels, transport);
+        // Each processor reopens the writer.
+        let (_, at) = gauge(0);
+        let feeder = ClipFeeder {
+            feeder,
+            transport: shared.transport.clone(),
+            values: shared.values.clone(),
+            at: at.clone(),
+            window: capacity.window(session.get()),
+            rate: session,
+            spans: Vec::new(),
+            planned: None,
+            covered: None,
+        };
         let node = Self {
             shared,
             pages: Handoff::new(pages),
+            at,
         };
         let bounds = SourceBounds {
             frames,
             most: capacity.max_speed,
         };
         let handle = StreamedClipHandle::new(handle, bounds);
-        Ok((node, handle, ClipFeeder { feeder }))
+        Ok((node, handle, feeder))
     }
 }
 
@@ -183,20 +222,66 @@ impl<F: Float + SamplePoint<F>> Node<F> for StreamedClip<F> {
         &mut self,
         cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let pages = &mut self.pages;
+        let (pages, at) = (&mut self.pages, &mut self.at);
         self.shared.prepare(cx, || {
+            let at = at.reopen().ok_or(ClipError::InUse)?;
             // The pages go on as they are: the feeder's table of them stays true.
             let pages = pages.lend(|_| {}).map_err(|_| ClipError::InUse)?;
-            Ok(Paged { pages })
+            Ok(Paged { pages, at })
         })
     }
 }
 
+/// What one [`ClipFeeder::fill`] did.
+///
+/// `within` is how long playback has, from where the node is, before it reaches output frames
+/// whose pages were not all sent: what a caller that runs many feeders orders them by. It is zero
+/// after a seek or a new value, until a `fill` answers [`Ready`](Self::Ready).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Filled {
+    /// A page was sent, or a slot emptied. Call again.
+    Read {
+        /// The time left.
+        within: Seconds,
+    },
+    /// A wanted page has no slot or no buffer until the node answers: a block must render.
+    Waiting {
+        /// The time left.
+        within: Seconds,
+    },
+    /// Every page wanted has been sent. The node has them from its next block on.
+    Ready {
+        /// The generation of the value the pages were planned for.
+        sent: Generation,
+        /// The time left.
+        within: Seconds,
+        /// The first source frame that found no slot: the lookahead reads more places at once
+        /// than the capacity has room for, as under a transport loop or a map with jumps a few
+        /// pages apart. What is from there on is silent until it moves into the lookahead's
+        /// reach.
+        refused: Option<Refused>,
+    },
+}
+
 /// Loads the pages of a [`StreamedClip`], off the audio thread.
 ///
-/// The app runs it: it starts no thread, and each [`fill`](Self::fill) is one bounded step.
+/// The app runs it: it starts no thread, and each [`fill`](Self::fill) is one bounded step, at
+/// most one page read. It reads the transport and the value the node reads, and where the node
+/// is, so it needs no word of a seek or a `set`.
 pub struct ClipFeeder<F: Float, T: ClipSource<F>> {
     feeder: Feeder<F, T>,
+    transport: Publisher<Transport>,
+    values: Publisher<Stored<F, Streamed>>,
+    /// Where the node is: see [`Paged`].
+    at: Gauge<u64>,
+    /// The output frames planned ahead.
+    window: u64,
+    rate: SampleRate,
+    spans: Vec<Range<Samples>>,
+    /// The transport and the value planned from last.
+    planned: Option<(Arc<Transport>, Generation)>,
+    /// The output frame up to which everything wanted has been sent, under `planned`.
+    covered: Option<u64>,
 }
 
 impl<F: Float, T: ClipSource<F>> fmt::Debug for ClipFeeder<F, T> {
@@ -206,14 +291,73 @@ impl<F: Float, T: ClipSource<F>> fmt::Debug for ClipFeeder<F, T> {
 }
 
 impl<F: Float, T: ClipSource<F>> ClipFeeder<F, T> {
-    /// One step: at most one page read and sent. It wants the whole source, as far as the slots
-    /// go.
+    /// One step towards having what the lookahead reads in the node's slots: at most one page
+    /// read and sent.
+    ///
+    /// Call it again at once while it answers [`Filled::Read`]. At [`Filled::Ready`] come back
+    /// after a while: a quarter of the lookahead keeps a rolling transport fed, and the interval
+    /// is also how long a seek or a new value can go unnoticed, silent where its pages are not
+    /// loaded. At [`Filled::Waiting`] nothing is read until the node has rendered a block, which
+    /// gives back what it replaced: call again after a block's time. A node that is not being
+    /// rendered never does.
     ///
     /// # Errors
     ///
     /// [`FeedError`], as [`Feeder::fill`] gives it.
     pub fn fill(&mut self) -> Result<Filled, FeedError> {
-        let whole = [Samples::ZERO..self.feeder.frames()];
-        self.feeder.fill(&mut Wanted::new(&whole), &mut [])
+        let transport = self.transport.current();
+        let value = self.values.current();
+        let same = self.planned.as_ref().is_some_and(|(then, generation)| {
+            Arc::ptr_eq(then, &transport) && *generation == value.generation
+        });
+        if !same {
+            self.covered = None;
+        }
+        // While the transport rolls the node says where it is; stopped, what a play would read
+        // is planned as though it played from here.
+        let node = self.at.get().saturating_sub(1);
+        let (from, rolls) = match transport.playback() {
+            Playback::Playing { since, .. } => (node.max(since.get()), None),
+            Playback::Stopped { beat } => {
+                let since = Frame::new(node);
+                let playing = Playback::Playing { since, from: beat };
+                // A stopped transport's beat is finite, so it can play from it.
+                (node, (*transport).clone().with_playback(playing).ok())
+            }
+        };
+        let mut to = from.saturating_add(self.window);
+        self.spans.clear();
+        if let Some(clip) = &value.clip
+            && transport.rate() == self.rate
+        {
+            let played = rolls.as_ref().unwrap_or(&transport);
+            to = wanted(played, clip, from..to, &mut self.spans);
+        }
+        self.planned = Some((transport, value.generation));
+        let mut spans = Wanted::new(&self.spans);
+        let sent = self.feeder.fill(&mut spans, &mut [])?;
+        let refused = spans.refused;
+        if sent == Sent::Ready && refused.is_none() {
+            // The last of the window is what a node is past its block by.
+            self.covered = Some(to.saturating_sub(BEYOND));
+        }
+        let left = self.covered.map_or(0, |end| end.saturating_sub(from));
+        let within = Seconds::new(left as f64 / self.rate.get());
+        Ok(match sent {
+            Sent::More => Filled::Read { within },
+            Sent::Waiting => Filled::Waiting { within },
+            Sent::Ready => Filled::Ready {
+                sent: value.generation,
+                within,
+                refused,
+            },
+        })
+    }
+
+    /// The page buffers alive now, as [`Feeder::buffers`] counts them: none for a clip further
+    /// off than the lookahead, once the node has answered.
+    #[must_use]
+    pub fn buffers(&self) -> usize {
+        self.feeder.buffers()
     }
 }

@@ -868,3 +868,13 @@ workspace holds one revision of each dependency. Where the design was silent:
   value against the source's length and the capacity's fastest speed.
 - **The order "drain, then borrow" is one function,** modelled in loom over a ring with release and acquire where `rtrb`
   has them. The model uses loom's types by name, so it runs with the other tests.
+
+## 2026-12-25: what a streamed clip loads
+
+- **The feeder plans from what the node reads:** the transport and the value, and one gauge the node writes, its output
+  frame. So a seek, a `set` or a loop needs no message of its own to the feeder.
+- **The plan is the clip's own place function over the transport's runs,** cut where a clip opens or closes and where its
+  map turns, each piece one interval of the source, and 64 frames past each cut for the old side of the splice there.
+- **Stopped, the feeder plans as though the transport played** from the beat it is stopped on.
+- **A plan is bounded** at 8 192 pieces, and `Filled::within` says how far it got.
+- **A lookahead that is not finite and zero or longer is refused**; a long one keeps at most the source's pages.

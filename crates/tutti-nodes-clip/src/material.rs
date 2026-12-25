@@ -7,7 +7,9 @@ use crate::value::ClipAudio;
 use tutti_buffers::{Float, PlanesMut};
 use tutti_dsp_sample::{Interpolation, PlaybackPosition, SamplePoint, SampleReader};
 use tutti_nodes_stream::Pages;
+use tutti_rt_metrics::GaugeWriter;
 use tutti_rt_slot::SlotReceiver;
+use tutti_units::Frame;
 
 /// Something that frames arrive in from another thread.
 pub(crate) trait Drain {
@@ -32,6 +34,9 @@ pub(crate) fn drain_then_borrow<D: Drain + ?Sized, T>(
 pub(crate) trait Material<F: Float>: Drain + Send + 'static {
     /// The audio a value of the clip holds.
     type Audio: Send + Sync + 'static;
+
+    /// Says that the block ended before the output frame `next`.
+    fn emitted(&mut self, _next: Frame) {}
 
     /// Whether something waits to be drained: a node that reported idle wakes for it.
     fn arrived(&mut self) -> bool;
@@ -80,6 +85,9 @@ impl<F: Float + SamplePoint<F>> Material<F> for Memory {
 /// The pages of a source, which the node lends for as long as the processor lives.
 pub(crate) struct Paged<F: Float> {
     pub(crate) pages: SlotReceiver<Pages<F>>,
+    /// One past the output frame the node is at, or 0 before its first block: what the feeder
+    /// plans from while the transport rolls.
+    pub(crate) at: GaugeWriter<u64>,
 }
 
 impl<F: Float> Paged<F> {
@@ -99,6 +107,10 @@ impl<F: Float> Drain for Paged<F> {
 
 impl<F: Float + SamplePoint<F>> Material<F> for Paged<F> {
     type Audio = crate::Streamed;
+
+    fn emitted(&mut self, next: Frame) {
+        self.at.set(next.get().saturating_add(1));
+    }
 
     fn arrived(&mut self) -> bool {
         self.pages().is_some_and(|pages| pages.has_swaps())

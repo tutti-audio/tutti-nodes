@@ -91,6 +91,12 @@ pub enum ClipError {
         /// The capacity's.
         most: ReadRate,
     },
+    /// A streamed clip's lookahead is not finite and zero or longer.
+    #[error("a streamed clip cannot read {lookahead:?} ahead")]
+    Lookahead {
+        /// The lookahead given.
+        lookahead: Seconds,
+    },
     /// The source cannot be paged.
     #[error("the source cannot be paged: {0}")]
     Pages(#[from] ShapeError),

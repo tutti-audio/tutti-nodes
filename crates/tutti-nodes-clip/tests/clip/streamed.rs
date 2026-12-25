@@ -10,10 +10,10 @@ use tutti_dsp_sample::{Direction, Loop, LoopMode, ReadRate, SampleLayout};
 use tutti_graph::{Graph, NodeKey, Port, Wire};
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Alignment, Arrival, AudioOutput, OutputFrame, PrepareError, RenderConfig};
-use tutti_nodes_clip::tutti_nodes_stream::{FeedError, Filled, MemorySource};
+use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
 use tutti_nodes_clip::{
     Clip, ClipAudio, ClipError, ClipFade, ClipFeeder, ClipInterpolation, ClipMap, ClipValue,
-    Publisher, StreamCapacity, StreamedClip, StreamedClipHandle,
+    FeedError, Filled, Publisher, StreamCapacity, StreamedClip, StreamedClipHandle,
 };
 use tutti_timeline::{SecondsPerSecond, Segment, TimeMap, Transport};
 use tutti_units::{Beat, BeatDuration, Frame, Gain, SampleRate, Samples, Seconds};
@@ -56,8 +56,8 @@ impl Shape {
         }
     }
 
-    fn layout(&self) -> SampleLayout {
-        let mut layout = SampleLayout::new(Samples::new(FRAMES)).unwrap();
+    fn layout(&self, frames: usize) -> SampleLayout {
+        let mut layout = SampleLayout::new(Samples::new(frames)).unwrap();
         if let Some((from, to)) = self.looped {
             let region = Samples::new(from)..Samples::new(to);
             layout = layout
@@ -100,9 +100,9 @@ fn speed(speed: f64) -> Option<ClipMap> {
     Some(TimeMap::new([segment]).unwrap().into())
 }
 
-/// A stereo take whose every frame and channel differ.
-fn take() -> Arc<AudioBuf<f32>> {
-    audio(FRAMES, 2, |n, c| {
+/// A stereo take of `frames` frames whose every frame and channel differ.
+fn take(frames: usize) -> Arc<AudioBuf<f32>> {
+    audio(frames, 2, |n, c| {
         let x = (n * 2 + c) as f32;
         (x * 0.137).sin() * 0.5 + x / 65_536.0
     })
@@ -122,13 +122,22 @@ struct Streaming {
 }
 
 fn streaming(channels: ChannelMap, source: Source, page: usize, at: Transport) -> Streaming {
+    streaming_with(channels, source, capacity(page), at)
+}
+
+fn streaming_with(
+    channels: ChannelMap,
+    source: Source,
+    capacity: StreamCapacity,
+    at: Transport,
+) -> Streaming {
     let transport = Publisher::new(at);
     let (node, handle, feeder) = StreamedClip::<f32>::new(
         &RenderConfig::default(),
         channels,
         &transport,
         source,
-        capacity(page),
+        capacity,
     )
     .unwrap();
     Streaming {
@@ -142,7 +151,7 @@ fn streaming(channels: ChannelMap, source: Source, page: usize, at: Transport) -
 /// Fills until nothing more is sent.
 fn load(feeder: &mut ClipFeeder<f32, Source>) {
     for _ in 0..FRAMES {
-        if feeder.fill().unwrap() != Filled::More {
+        if !matches!(feeder.fill().unwrap(), Filled::Read { .. }) {
             return;
         }
     }
@@ -200,7 +209,16 @@ enum Step {
 /// checks that the two outputs are the same bit for bit.
 #[track_caller]
 fn same(name: &str, page: usize, steps: &[Step]) {
-    let take = take();
+    same_over(name, FRAMES, capacity(page), steps);
+}
+
+/// [`same`] over a take of `frames` frames, streamed with `capacity`, the feeder run before each
+/// block. Returns the most page buffers alive at once.
+#[track_caller]
+fn same_over(name: &str, frames: usize, capacity: StreamCapacity, steps: &[Step]) -> usize {
+    let length = frames;
+    let take = take(length);
+    let mut buffers = 0;
     let start = playing(0, 0.0);
 
     let memory_transport = Publisher::new(start.clone());
@@ -209,13 +227,12 @@ fn same(name: &str, page: usize, steps: &[Step]) {
         ChannelMap::STEREO,
         &memory_transport,
     );
-    let mut streamed = streaming(
+    let mut streamed = streaming_with(
         ChannelMap::STEREO,
         MemorySource::new(Arc::clone(&take)),
-        page,
+        capacity,
         start,
     );
-    load(&mut streamed.feeder);
 
     let mut a = Rendering::over(&mut memory);
     let mut b = Rendering::over(&mut streamed.node);
@@ -225,9 +242,9 @@ fn same(name: &str, page: usize, steps: &[Step]) {
         match step {
             Step::Set(shape) => {
                 let audio = ClipAudio::Float(Arc::clone(&take));
-                let value = ClipValue::new(audio, shape.layout(), Beat::new(shape.start));
+                let value = ClipValue::new(audio, shape.layout(length), Beat::new(shape.start));
                 memory_handle.set(shape.apply(value)).unwrap();
-                let value = ClipValue::streamed(shape.layout(), Beat::new(shape.start));
+                let value = ClipValue::streamed(shape.layout(length), Beat::new(shape.start));
                 streamed.handle.set(shape.apply(value)).unwrap();
             }
             Step::Publish(transport) => {
@@ -238,6 +255,8 @@ fn same(name: &str, page: usize, steps: &[Step]) {
                 let to = a.frame() + frames;
                 while a.frame() < to {
                     let frames = (*size.next().unwrap()).min(to - a.frame());
+                    load(&mut streamed.feeder);
+                    buffers = buffers.max(streamed.feeder.buffers());
                     a.block(frames);
                     b.block(frames);
                 }
@@ -253,6 +272,7 @@ fn same(name: &str, page: usize, steps: &[Step]) {
     }
     let sounding = a.out[0].iter().filter(|x| **x != 0.0).count();
     assert!(sounding > a.frame() / 3, "{name}: {sounding} frames sound");
+    buffers
 }
 
 #[test]
@@ -366,6 +386,11 @@ fn pages_that_arrive_wake_an_idle_node() {
         64,
         stopped(0.0),
     );
+    let layout = SampleLayout::new(Samples::new(FRAMES)).unwrap();
+    streamed
+        .handle
+        .set(ClipValue::streamed(layout, Beat::new(0.0)))
+        .unwrap();
     let mut out = Rendering::over(&mut streamed.node);
     out.rig.honour_idle(true);
     out.block(64);
@@ -500,4 +525,302 @@ fn a_source_or_a_value_the_node_cannot_play_is_refused_by_name() {
     assert!(!streamed.handle.applied().has_reached(set));
     Rendering::over(&mut streamed.node).block(64);
     assert!(streamed.handle.applied().has_reached(set));
+}
+
+/// A take far longer than the lookahead.
+const LONG: usize = 200_000;
+
+/// Pages of 1024 frames and a lookahead of 50 ms: 7 slots for a take of 196 pages.
+fn short_sighted() -> StreamCapacity {
+    StreamCapacity {
+        lookahead: Seconds::new(0.05),
+        ..capacity(1_024)
+    }
+}
+
+/// Stops the transport on a beat, and lets the pages of what a play would read from there be
+/// loaded before it plays.
+fn locate(stopped_at: fn(usize) -> Transport, rolls: fn(usize) -> Transport) -> [Step; 3] {
+    [
+        Step::Publish(stopped_at),
+        Step::Render(4_096),
+        Step::Publish(rolls),
+    ]
+}
+
+/// A map whose source time jumps twice.
+fn jumping() -> Option<ClipMap> {
+    let segment = |start: f64, source: f64, slope: f64| Segment::<Seconds> {
+        start: Seconds::new(start),
+        source: Seconds::new(source),
+        slope: SecondsPerSecond::new(slope).unwrap(),
+    };
+    let segments = [
+        segment(0.0, 0.5, 1.0),
+        segment(0.04, 2.0, 0.5),
+        segment(0.1, 3.5, 1.9),
+        segment(0.16, 1.0, 1.0),
+    ];
+    Some(TimeMap::new(segments).unwrap().into())
+}
+
+/// Over a source far longer than the lookahead, what plays comes from what the feeder planned
+/// ahead: the pages of a rolling transport, its loop, a source loop, the jumps of a map and a
+/// clip that starts later, with no more than a handful of pages at a time.
+#[test]
+fn what_is_read_is_loaded_in_time() {
+    use Step::{Publish, Render, Set};
+    let mut steps = vec![Set(Shape::at(0.0)), Render(12_000)];
+    // A transport loop that ends just short of a page, which only the run on past the wrap reads.
+    steps.extend(locate(
+        |_| stopped(1.0),
+        |at| looped(playing(at, 1.0), 1.0, 25_592.0 / 24_000.0),
+    ));
+    steps.push(Render(9_000));
+    steps.extend(locate(|_| stopped(6.0), |at| playing(at, 6.0)));
+    steps.push(Render(3_000));
+    steps.push(Publish(|at| transport(97.0, rolls(at, 3.0))));
+    let buffers = same_over(
+        "rolling and a transport loop",
+        LONG,
+        short_sighted(),
+        &steps,
+    );
+    // At most one a slot and two more.
+    assert!((4..=9).contains(&buffers), "{buffers} buffers");
+
+    let shaped = |shape: Shape| {
+        let mut steps = vec![Step::Publish(|_| stopped(0.0)), Set(shape), Render(4_096)];
+        steps.extend([Publish(|at| playing(at, 0.0)), Render(20_000)]);
+        steps
+    };
+    let looped = Shape {
+        looped: Some((100_000, 101_632)),
+        map: speed(1.0),
+        ..Shape::at(0.0)
+    };
+    let into_the_loop = Shape {
+        map: jumping(),
+        ..looped.clone()
+    };
+    for (name, shape) in [
+        (
+            "a map that jumps",
+            Shape {
+                map: jumping(),
+                ..Shape::at(0.0)
+            },
+        ),
+        ("a source loop", into_the_loop),
+        (
+            "reversed, warped by the beat",
+            Shape {
+                reverse: true,
+                map: Some(beat_map(0.9).into()),
+                ..Shape::at(0.1)
+            },
+        ),
+        (
+            "a sinc at nearly twice the speed",
+            Shape {
+                map: speed(1.9),
+                interpolation: ClipInterpolation::Sinc,
+                length: Some(0.5),
+                ..Shape::at(0.2)
+            },
+        ),
+    ] {
+        same_over(name, LONG, short_sighted(), &shaped(shape));
+    }
+}
+
+/// Stopped, the feeder reads ahead for what a play would need, so the first block that plays has
+/// it all.
+#[test]
+fn a_stopped_transport_reads_ahead_for_a_play() {
+    let mut streamed = streaming_with(
+        ChannelMap::MONO,
+        MemorySource::new(ramps(LONG, 1)),
+        short_sighted(),
+        stopped(2.0),
+    );
+    let layout = SampleLayout::new(Samples::new(LONG)).unwrap();
+    streamed
+        .handle
+        .set(ClipValue::streamed(layout, Beat::new(0.0)))
+        .unwrap();
+    let mut out = Rendering::over(&mut streamed.node);
+    for _ in 0..64 {
+        load(&mut streamed.feeder);
+        out.block(64);
+    }
+    streamed.transport.publish(playing(out.frame(), 2.0));
+    let at = out.frame();
+    out.block(512);
+    // Beat 2 is frame 48 000, past the 64 frames the start fades in over.
+    for (n, sample) in out.out[0][at..].iter().enumerate().skip(64) {
+        assert_eq!(*sample, ramp(48_000 + n, 0) as f32, "frame {n}");
+    }
+}
+
+/// A clip further off than the lookahead holds no page buffers, and lets go of the ones it had
+/// once the playhead leaves it.
+#[test]
+fn a_clip_far_from_the_playhead_holds_no_buffers() {
+    let mut streamed = streaming_with(
+        ChannelMap::MONO,
+        MemorySource::new(ramps(LONG, 1)),
+        short_sighted(),
+        playing(0, 0.0),
+    );
+    let layout = SampleLayout::new(Samples::new(LONG)).unwrap();
+    streamed
+        .handle
+        .set(ClipValue::streamed(layout, Beat::new(8.0)))
+        .unwrap();
+    let mut out = Rendering::over(&mut streamed.node);
+    let play = |out: &mut Rendering, feeder: &mut ClipFeeder<f32, Source>| {
+        for _ in 0..64 {
+            load(feeder);
+            out.block(64);
+        }
+    };
+    play(&mut out, &mut streamed.feeder);
+    assert_eq!(streamed.feeder.buffers(), 0);
+    streamed.transport.publish(playing(out.frame(), 8.0));
+    play(&mut out, &mut streamed.feeder);
+    assert!(streamed.feeder.buffers() > 0);
+    streamed.transport.publish(playing(out.frame(), 0.0));
+    play(&mut out, &mut streamed.feeder);
+    assert_eq!(streamed.feeder.buffers(), 0);
+}
+
+/// `sent` is the value planned for, and `within` is the lookahead once everything is sent and
+/// nothing after a seek until it is again.
+#[test]
+fn a_fill_says_what_it_planned_for_and_how_long_it_lasts() {
+    let mut streamed = streaming_with(
+        ChannelMap::MONO,
+        MemorySource::new(ramps(LONG, 1)),
+        short_sighted(),
+        playing(0, 0.0),
+    );
+    let layout = SampleLayout::new(Samples::new(LONG)).unwrap();
+    let set = streamed
+        .handle
+        .set(ClipValue::streamed(layout, Beat::new(0.0)))
+        .unwrap();
+    let mut last = None;
+    for _ in 0..LONG {
+        match streamed.feeder.fill().unwrap() {
+            Filled::Read { within } => assert_eq!(within, Seconds::new(0.0)),
+            done => {
+                last = Some(done);
+                break;
+            }
+        }
+    }
+    // 2 400 frames of lookahead at 48 kHz.
+    let ready = Filled::Ready {
+        sent: set,
+        within: Seconds::new(0.05),
+        refused: None,
+    };
+    assert_eq!(last, Some(ready));
+    // Another value over the same pages is planned for in turn.
+    let again = streamed
+        .handle
+        .set(ClipValue::streamed(layout, Beat::new(0.0)))
+        .unwrap();
+    assert_ne!(again, set);
+    let ready = Filled::Ready {
+        sent: again,
+        within: Seconds::new(0.05),
+        refused: None,
+    };
+    assert_eq!(streamed.feeder.fill().unwrap(), ready);
+    // Seeks before the node has answered: each page it replaces stays the node's until then, so
+    // the buffers run out.
+    let mut answer = ready;
+    for beat in [4.0, 6.0, 7.0, 2.0] {
+        streamed.transport.publish(playing(0, beat));
+        for _ in 0..64 {
+            answer = streamed.feeder.fill().unwrap();
+            let Filled::Read { within } = answer else {
+                break;
+            };
+            assert_eq!(within, Seconds::new(0.0));
+        }
+    }
+    let waiting = Filled::Waiting {
+        within: Seconds::new(0.0),
+    };
+    assert_eq!(answer, waiting);
+}
+
+#[test]
+fn a_feeder_can_move_to_another_thread() {
+    fn sent<T: Send>() {}
+    sent::<ClipFeeder<f32, Source>>();
+}
+
+/// A lookahead is finite and zero or longer. A very long one keeps no more than the source's
+/// pages, and a fill under a transport loop plans a bounded part of it.
+#[test]
+fn a_lookahead_is_checked_and_bounded() {
+    let refused = |lookahead: f64| {
+        let transport = Publisher::new(playing(0, 0.0));
+        StreamedClip::<f32>::new(
+            &RenderConfig::default(),
+            ChannelMap::MONO,
+            &transport,
+            MemorySource::new(ramps(4_000, 1)),
+            StreamCapacity {
+                lookahead: Seconds::new(lookahead),
+                ..capacity(1_024)
+            },
+        )
+        .err()
+    };
+    for lookahead in [f64::NAN, f64::INFINITY, -1.0] {
+        let error = refused(lookahead);
+        assert!(
+            matches!(error, Some(ClipError::Lookahead { .. })),
+            "{lookahead}: {error:?}"
+        );
+    }
+    assert!(refused(0.0).is_none());
+
+    let mut streamed = streaming_with(
+        ChannelMap::MONO,
+        MemorySource::new(ramps(4_000, 1)),
+        StreamCapacity {
+            lookahead: Seconds::new(1e12),
+            ..capacity(1_024)
+        },
+        looped(playing(0, 0.0), 0.0, 2.0),
+    );
+    let layout = SampleLayout::new(Samples::new(4_000)).unwrap();
+    streamed
+        .handle
+        .set(ClipValue::streamed(layout, Beat::new(0.0)))
+        .unwrap();
+    let mut last = streamed.feeder.fill().unwrap();
+    for _ in 0..16 {
+        if matches!(last, Filled::Read { .. }) {
+            last = streamed.feeder.fill().unwrap();
+        }
+    }
+    // Four pages of the source.
+    assert_eq!(streamed.feeder.buffers(), 4);
+    let Filled::Ready {
+        within,
+        refused: None,
+        ..
+    } = last
+    else {
+        panic!("{last:?}");
+    };
+    // 8 192 pieces of a loop one second long, where the whole lookahead is 89 478 seconds.
+    assert!((1_000.0..10_000.0).contains(&within.get()), "{within:?}");
 }
