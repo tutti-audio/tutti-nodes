@@ -26,9 +26,10 @@ pub(crate) fn detector_span(window: usize, hop: usize, speed: usize) -> usize {
 ///
 /// The vocoder does its work a frame at a time, one each hop. [`HopOffset`] says where in the hop
 /// that falls, so it is required: clips that share one all work in the same block. With 32 stereo
-/// clips at 64-frame blocks (1.33 ms) on one thread, the 99th-percentile block took 687 µs with
-/// one offset for all and 168 µs with the offsets spread. Number the clips of an app and give
-/// each [`HopOffset::spread`] of its number.
+/// streamed clips at speed 1 and 64-frame blocks (1.33 ms) on one thread, the 99th-percentile
+/// block took 1.6 ms with one offset for all, over the block, and 0.54 ms with the offsets spread
+/// (`cargo bench -p tutti-nodes-clip --features fft --bench stretched`, on a loaded 32-core
+/// machine). Number the clips of an app and give each [`HopOffset::spread`] of its number.
 ///
 /// # Lead
 ///

@@ -85,6 +85,12 @@ harness = false
 name = "tracks"
 harness = false
 
+# What stretched streamed clips cost a block and hold.
+[[bench]]
+name = "stretched"
+harness = false
+required-features = ["fft"]
+
 # An app over a song of thousands of clips. It is a test too: what it renders is checked against
 # a graph of every clip.
 [[example]]
