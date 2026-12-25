@@ -25,7 +25,9 @@ const BESIDE: u64 = 8;
 ///
 /// The node has no input and one event output. It reads the transport at its output frame, so a
 /// Clock comes out on the frame of its place in the song. A node added while the transport plays
-/// points the receivers at where it is and continues.
+/// points the receivers at where it is and continues. A graph latency that grows moves its output
+/// frame on past frames it does not write: where a Clock's line is among them, the receivers are
+/// pointed at the song again on the next quarter note.
 ///
 /// The output declares one event for each 64 frames of the largest block, and eight more. A
 /// quarter note is 24 Clocks, so that is room for tempos to 1 875 BPM at 48 kHz; a message past it

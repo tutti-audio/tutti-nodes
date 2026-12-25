@@ -8,11 +8,13 @@ use tutti_nodes_contract::{
     Instance, SkipWrite, events_stay_within_the_declared_rate, f32_agrees_with_f64,
     output_does_not_depend_on_the_cut, process_does_not_allocate, write_while_skipped_is_heard,
 };
+use tutti_nodes_midi::tutti_timeline::{Playback, Transport};
 use tutti_nodes_midi::{ClockOut, Publisher};
+use tutti_tempo::TempoMap;
 use tutti_ump::midi1::U14;
 use tutti_ump::midi1::system::{Common, Message as System, RealTime};
 use tutti_ump::{Group, Message, Ump};
-use tutti_units::{Frame, Samples};
+use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
 
 use crate::support::Chain;
 use crate::time::{playing, session, stopped};
@@ -109,4 +111,47 @@ fn a_clock_out_reads_the_transport_at_its_output_frame() {
         .map(|e| (e.offset.get(), *e.value))
         .collect();
     assert_eq!(out, [(0, pointer(1)), (0, real_time(RealTime::Continue))]);
+}
+
+/// A latency that grows while the song plays moves the node's output frame on: the Clocks go on,
+/// and on the next quarter note the receivers are told the place, not left behind by the Clocks
+/// passed over.
+#[test]
+fn a_latency_that_grows_under_a_clock_out_sends_the_place_again() {
+    let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
+    let max_block = Samples::new(512);
+    // No loop: the quarter note after frame 5 120 is at frame 24 000.
+    let playing = Transport::new(tempo, Default::default(), SampleRate::HZ_48000, max_block)
+        .with_playback(Playback::Playing {
+            since: Frame::ZERO,
+            from: Beat::ZERO,
+        })
+        .unwrap();
+    let (mut node, _) = ClockOut::new(&Publisher::new(playing));
+    let mut rig = NodeRig::<f32>::prepare(&mut node, RenderConfig::default()).unwrap();
+    let [output] = rig.declaration().event_outputs().indices().unwrap();
+    let mut run = |start: u64| {
+        let at = OutputFrame::new(
+            Frame::new(start),
+            Alignment::new(Samples::ZERO),
+            Arrival::new(Samples::ZERO),
+        );
+        rig.run(Samples::new(512), at).unwrap();
+        let events = rig.event_output(output).events(Samples::new(512));
+        events.iter().map(|e| *e.value).collect::<Vec<_>>()
+    };
+    run(0);
+    assert_eq!(run(512), [real_time(RealTime::TimingClock)]);
+    // 4 096 frames on, past the Clocks of four lines, and on to the quarter note at 24 000.
+    let out: Vec<_> = (10..50).flat_map(|block| run(block * 512)).collect();
+    let stop = out.iter().position(|m| *m == real_time(RealTime::Stop));
+    let stop = stop.expect("no Stop");
+    // The eighteen lines from frame 6 000 go by first, and the one at 24 000 sends its pointer.
+    assert_eq!(out[..stop], [real_time(RealTime::TimingClock); 18]);
+    let again = [
+        real_time(RealTime::Stop),
+        pointer(4),
+        real_time(RealTime::Continue),
+    ];
+    assert_eq!(out[stop..stop + 3], again, "{out:?}");
 }

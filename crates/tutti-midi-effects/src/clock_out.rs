@@ -11,6 +11,9 @@ use tutti_units::{Beat, Frame};
 /// Messages").
 const PER_BEAT: f64 = System::TIMING_CLOCKS_PER_QUARTER_NOTE as f64;
 
+/// [`PER_BEAT`] as a count.
+const PER_QUARTER: i64 = System::TIMING_CLOCKS_PER_QUARTER_NOTE as i64;
+
 /// The Timing Clocks of one MIDI beat, a sixteenth note (the same, "Song Position Pointer").
 const PER_MIDI_BEAT: i64 = 6;
 
@@ -18,7 +21,8 @@ const PER_MIDI_BEAT: i64 = 6;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ClockCounts {
     /// Messages the output refused. A refused Stop, Start, Continue or Song Position Pointer is
-    /// sent again; a refused Timing Clock is not.
+    /// sent again. A refused Timing Clock is not: the receivers are told the place on the next
+    /// quarter note.
     pub refused: u64,
     /// Starts of playback at a position past the last one a Song Position Pointer names (16 383
     /// sixteenths): nothing is sent until the next jump or stop.
@@ -54,6 +58,25 @@ enum State {
 ///   Position Pointer "may only be sent when the system is not playing" (p.29).
 /// - **Stop** sends Stop.
 ///
+/// # The receivers' count
+///
+/// A receiver follows the song by counting Clocks from the place it was last pointed at, so a
+/// Clock it does not get leaves it behind for good. Where that count is not the song's, the Clocks
+/// go on with the song, and on the next line of a quarter note the effect sends Stop, a Song
+/// Position Pointer, which names that line, and a Continue: the Clock of the line then follows 1 ms
+/// late, as the first after any Continue (p.30). A receiver that is off is so set right within a
+/// beat, and is told no more than once a beat however often the place moves, as under a dragged
+/// tempo. The count is off after:
+///
+/// - a line's Clock that did not go out: frames passed over, a span that starts past the end of
+///   the last one, as where a graph's latency grows; a new tempo that moves the song on; a Clock
+///   the output refused;
+/// - a move back of more than a quarter note with no jump, as of a new tempo. A shorter one is
+///   waited out: no Clock goes out until the song is where the receivers are, and nothing else is
+///   sent.
+///
+/// A seek, a loop wrap, a stop and a play point the receivers anew.
+///
 /// Before beat 0 the Start goes out at once and the Clocks from beat 0.
 ///
 /// The effect keeps nothing of the frames: give [`process`](Self::process) the spans in order, each
@@ -88,6 +111,9 @@ pub struct ClockOut {
     state: State,
     /// The number of the next Clock to send, counted from beat 0.
     next: i64,
+    /// The number the receivers take the next Clock they get as: less than `next` where one did
+    /// not reach them.
+    counted: i64,
     /// The first frame a Clock may go out on.
     earliest: u64,
     /// A Clock of a line that falls before `earliest`, to go out on this frame.
@@ -106,6 +132,7 @@ impl ClockOut {
             jumps: RunCursor::default(),
             state: State::Stopped,
             next: 0,
+            counted: 0,
             earliest: 0,
             delayed: None,
             stop_due: false,
@@ -224,6 +251,7 @@ impl ClockOut {
         if told {
             self.state = State::Rolling;
             self.next = next * PER_MIDI_BEAT;
+            self.counted = self.next;
             let millisecond = (transport.rate().get() / 1_000.0 + 0.999) as u64;
             self.earliest = at.saturating_add(millisecond);
         }
@@ -244,11 +272,7 @@ impl ClockOut {
                 return;
             }
             self.delayed = None;
-            self.send(
-                at.max(span.start),
-                System::RealTime(RealTime::TimingClock),
-                emit,
-            );
+            self.clock(at.max(span.start), emit);
         }
         let mut from = span.start;
         // Each pass goes at least one frame on.
@@ -261,7 +285,13 @@ impl ClockOut {
             let passed = (position - frame * (1.0 - 1e-6)) * PER_BEAT;
             // The first Clock past that: the cast truncates toward zero.
             let whole = passed as i64;
-            let number = self.next.max(whole + i64::from((whole as f64) <= passed));
+            let first = (whole + i64::from((whole as f64) <= passed)).max(0);
+            // With the count off, or the song too far back to wait for, the Clocks go with the
+            // song until the receivers are pointed at it.
+            if first < self.next && (self.counted != self.next || self.next - first > PER_QUARTER) {
+                self.next = first;
+            }
+            let number = self.next.max(first);
             let beat = Beat::new(number as f64 / PER_BEAT);
             let line = if beat.get() <= position {
                 Some(Frame::new(from))
@@ -271,6 +301,18 @@ impl ClockOut {
             let Some(line) = line.filter(|line| line.get() < span.end) else {
                 break;
             };
+            if number % PER_QUARTER == 0 && self.counted != number {
+                self.stop(line.get(), emit);
+                if !self.stop_due {
+                    self.locate(transport, line.get(), emit);
+                }
+                if self.state != State::Rolling {
+                    return;
+                }
+                // The Clock of this line is the first after the Continue.
+                from = line.get();
+                continue;
+            }
             self.next = number + 1;
             from = line.get() + 1;
             let at = line.get().max(self.earliest);
@@ -278,7 +320,14 @@ impl ClockOut {
                 self.delayed = Some(at);
                 return;
             }
-            self.send(at, System::RealTime(RealTime::TimingClock), emit);
+            self.clock(at, emit);
+        }
+    }
+
+    /// Sends a Timing Clock, which the receivers count where the output takes it.
+    fn clock(&mut self, at: u64, emit: &mut dyn FnMut(Frame, Ump) -> bool) {
+        if self.send(at, System::RealTime(RealTime::TimingClock), emit) {
+            self.counted += 1;
         }
     }
 

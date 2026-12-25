@@ -45,6 +45,19 @@ fn render(
     end: u64,
     block: u64,
 ) -> Vec<(u64, Sent)> {
+    render_taking(clock, transports, start, end, block, |_, _| true)
+}
+
+/// [`render`] through an output that takes what `takes` says it does; what it refuses is not in
+/// what is returned.
+fn render_taking(
+    clock: &mut ClockOut,
+    transports: &[(u64, Transport)],
+    start: u64,
+    end: u64,
+    block: u64,
+    mut takes: impl FnMut(u64, Sent) -> bool,
+) -> Vec<(u64, Sent)> {
     let mut out = Vec::with_capacity(4096);
     let mut from = start;
     while from < end {
@@ -55,8 +68,11 @@ fn render(
         assert_no_alloc(|| {
             clock.process(transport, Frame::new(from)..Frame::new(to), |at, packet| {
                 assert!((from..to).contains(&at.get()), "{at:?} is out of its block");
-                out.push((at.get(), read(packet)));
-                true
+                let taken = takes(at.get(), read(packet));
+                if taken {
+                    out.push((at.get(), read(packet)));
+                }
+                taken
             });
         });
         from = to;
@@ -245,6 +261,167 @@ fn a_seek_sends_stop_the_pointer_and_continue_on_its_frame() {
             (31_000, Sent::Clock),
         ]
     );
+}
+
+/// A receiver as MIDI 1.0 has it: it counts Clocks from the place it was pointed at, and the
+/// first after a Start or a Continue is that place itself.
+#[derive(Default)]
+struct Receiver {
+    /// The number of the Clock it is on, counted from beat 0.
+    clock: i64,
+    running: bool,
+    first: bool,
+}
+
+impl Receiver {
+    fn hear(&mut self, sent: Sent) {
+        match sent {
+            Sent::Stop => self.running = false,
+            Sent::Start => (self.clock, self.running, self.first) = (0, true, true),
+            Sent::Pointer(midi_beats) => {
+                assert!(!self.running, "a pointer while playing");
+                self.clock = 6 * i64::from(midi_beats);
+            }
+            Sent::Continue => (self.running, self.first) = (true, true),
+            Sent::Clock if self.running => {
+                self.clock += i64::from(!self.first);
+                self.first = false;
+            }
+            Sent::Clock => {}
+        }
+    }
+}
+
+/// Every Clock of `out` from frame `from` on leaves a receiver that heard all of `out` on the
+/// song's Clock under `transport`, and there are some.
+#[track_caller]
+fn follows(out: &[(u64, Sent)], transport: &Transport, from: u64) {
+    let mut receiver = Receiver::default();
+    let mut heard = 0;
+    for &(at, sent) in out {
+        receiver.hear(sent);
+        if at >= from && sent == Sent::Clock {
+            let song = transport.position_at(Frame::new(at)).beat.get() * 24.0;
+            assert_eq!(receiver.clock, (song + 1e-3) as i64, "frame {at}: {out:?}");
+            heard += 1;
+        }
+    }
+    assert!(heard > 0, "no Clock from {from}: {out:?}");
+}
+
+fn stops(out: &[(u64, Sent)]) -> Vec<u64> {
+    let stops = out.iter().filter(|sent| sent.1 == Sent::Stop);
+    stops.map(|sent| sent.0).collect()
+}
+
+/// 120 BPM up to frame `at`, and `bpm` in force from there, both counting from beat 0 on frame 0:
+/// the place moves with the tempo.
+fn retimed(at: u64, bpm: f64) -> [(u64, Transport); 2] {
+    let new = playing(stopped(tempo(bpm), MeterMap::default()), 0, 0.0);
+    [(0, from_beat(0.0)), (at, new)]
+}
+
+#[test]
+fn a_receiver_is_right_a_beat_after_frames_passed_over() {
+    let transports = [(0, from_beat(0.0))];
+    let mut clock = ClockOut::new(Group::MIN);
+    let mut out = render(&mut clock, &transports, 0, 10_240, BLOCK);
+    // On to beat 1.67: the lines from 11 are passed over. The next quarter note is beat 2.
+    out.extend(render(&mut clock, &transports, 40_000, 100_000, BLOCK));
+    assert_eq!(stops(&out), [48_000]);
+    follows(&out, &transports[0].1, 48_000);
+}
+
+#[test]
+fn a_receiver_is_right_a_beat_after_a_tempo_that_moves_the_song_on() {
+    let transports = retimed(30_000, 150.0);
+    let out = sent(&transports, 100_000);
+    assert_eq!(stops(&out).len(), 1, "{out:?}");
+    // A beat of 150 BPM is 19 200 frames.
+    follows(&out, &transports[1].1, 30_000 + 19_200 + 48);
+}
+
+#[test]
+fn a_receiver_is_right_a_beat_after_a_tempo_dragged_at_every_block() {
+    // Two seconds of a new tempo at every block, from 120 BPM up to 150 and down to 90 and back.
+    let mut transports = vec![(0, from_beat(0.0))];
+    let blocks = 96_000 / BLOCK;
+    for block in 1..=blocks {
+        let turn = block as f64 / blocks as f64 * std::f64::consts::TAU;
+        let at = 10_240 + block * BLOCK;
+        let new = playing(
+            stopped(tempo(120.0 + 30.0 * turn.sin()), MeterMap::default()),
+            0,
+            0.0,
+        );
+        transports.push((at, new));
+    }
+    let out = sent(&transports, 200_000);
+    let (last, transport) = transports.last().unwrap();
+    // No more than one Stop for each quarter note the drag lasts, five and a part at the most.
+    let dragged = stops(&out).iter().filter(|&&at| at < *last).count();
+    assert!((1..=6).contains(&dragged), "{dragged} stops: {out:?}");
+    follows(&out, transport, last + 24_000 + 48);
+}
+
+#[test]
+fn a_receiver_is_right_a_beat_after_a_clock_the_output_refused() {
+    let transports = [(0, from_beat(0.0))];
+    let mut clock = ClockOut::new(Group::MIN);
+    let out = render_taking(&mut clock, &transports, 0, 80_000, BLOCK, |at, _| {
+        at != 10_000
+    });
+    assert_eq!(clock.counts().refused, 1);
+    assert_eq!(stops(&out), [24_000]);
+    follows(&out, &transports[0].1, 24_000);
+}
+
+#[test]
+fn a_refused_stop_of_the_repair_goes_out_once_and_then_the_place() {
+    let transports = [(0, from_beat(0.0))];
+    let mut clock = ClockOut::new(Group::MIN);
+    let mut refused = false;
+    let out = render_taking(&mut clock, &transports, 0, 80_000, BLOCK, |at, sent| {
+        if sent == Sent::Stop && !refused {
+            refused = true;
+            return false;
+        }
+        at != 10_000
+    });
+    // Refused on the line at 24 000, it goes out with the next block, and the place with it: the
+    // next sixteenth.
+    assert_eq!(stops(&out), [24_064], "{out:?}");
+    follows(&out, &transports[0].1, 30_000);
+}
+
+#[test]
+fn a_receiver_that_is_off_is_not_kept_waiting_by_a_move_back() {
+    // 150 BPM from frame 46 000 puts the song past beat 2, where a Clock goes out with those before
+    // it lost, and 120 BPM from 47 024 puts it back before beat 2: the place is sent on beat 2,
+    // not on beat 3.
+    let [(_, old), (_, new)] = retimed(46_000, 150.0);
+    let transports = [(0, old.clone()), (46_000, new), (47_024, old.clone())];
+    let out = sent(&transports, 90_000);
+    assert_eq!(stops(&out), [48_000], "{out:?}");
+    follows(&out, &old, 48_000);
+}
+
+#[test]
+fn a_move_back_of_half_a_beat_is_waited_out() {
+    // At frame 96 000, beat 4 at 120 BPM, 105 BPM puts the song on beat 3.5.
+    let transports = retimed(96_000, 105.0);
+    let out = sent(&transports, 160_000);
+    assert_eq!(stops(&out), [] as [u64; 0]);
+    follows(&out, &transports[1].1, 96_000);
+}
+
+#[test]
+fn a_move_back_of_three_beats_points_the_receivers_on_the_next_quarter_note() {
+    // At frame 96 000, 30 BPM puts the song on beat 1: the next line is on it.
+    let transports = retimed(96_000, 30.0);
+    let out = sent(&transports, 250_000);
+    assert_eq!(stops(&out), [96_000], "{out:?}");
+    follows(&out, &transports[1].1, 96_000);
 }
 
 #[test]
