@@ -26,7 +26,7 @@ struct Restless;
 impl Processor<f64> for Restless {
     fn process(&mut self, _io: &mut Io<'_, '_, f64>) {}
 
-    fn wakes(&mut self) -> bool {
+    fn wakes(&mut self, _: Frame, _: Samples) -> bool {
         true
     }
 }
@@ -75,23 +75,29 @@ fn a_write_to_a_control_or_a_setting_wakes_until_the_cell_is_read() {
     let setting = ports.setting(bypass.clone());
     let (declaration, mut processor): (Declaration, _) = ports.finish::<f64>(Idle);
     assert_eq!(declaration.audio_inputs().len(), 1);
-    assert!(!processor.wakes(), "nothing is written");
+    assert!(
+        !processor.wakes(Frame::ZERO, Samples::new(1)),
+        "nothing is written"
+    );
 
     frequency.store(Hz::new(2_000.0));
-    assert!(processor.wakes());
-    assert!(processor.wakes(), "asking is not reading");
+    assert!(processor.wakes(Frame::ZERO, Samples::new(1)));
+    assert!(
+        processor.wakes(Frame::ZERO, Samples::new(1)),
+        "asking is not reading"
+    );
     let _ = control.value();
-    assert!(!processor.wakes());
+    assert!(!processor.wakes(Frame::ZERO, Samples::new(1)));
 
     bypass.store(true);
-    assert!(processor.wakes());
+    assert!(processor.wakes(Frame::ZERO, Samples::new(1)));
     let _ = setting.value();
-    assert!(!processor.wakes());
+    assert!(!processor.wakes(Frame::ZERO, Samples::new(1)));
 
     // Written and written back between two asks is no change.
     frequency.store(Hz::new(440.0));
     frequency.store(Hz::new(2_000.0));
-    assert!(!processor.wakes());
+    assert!(!processor.wakes(Frame::ZERO, Samples::new(1)));
 }
 
 #[test]
@@ -99,7 +105,7 @@ fn a_processor_that_wakes_of_its_own_still_does_on_ports_with_no_write() {
     let mut ports = Ports::new();
     let _control = cutoff(&mut ports, &Param::new(Hz::new(1_000.0)));
     let (_, mut processor) = ports.finish::<f64>(Restless);
-    assert!(processor.wakes());
+    assert!(processor.wakes(Frame::ZERO, Samples::new(1)));
 }
 
 #[test]

@@ -212,7 +212,7 @@ impl<F: Float> Processor<F> for ClipPlayerProcessor {
             .releases(|packet| events.push_at(Samples::ZERO, packet).is_ok());
     }
 
-    fn wakes(&mut self) -> bool {
+    fn wakes(&mut self, _: Frame, _: Samples) -> bool {
         self.transport.written() || self.clip.written()
     }
 }

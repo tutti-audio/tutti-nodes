@@ -7,7 +7,7 @@ use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_contract::{Instance, Shape};
-use tutti_units::{Latency, Samples};
+use tutti_units::{Frame, Latency, Samples};
 
 /// The audio ports of a probe: a signal, a control input and an output, all mono.
 pub(crate) const SHAPE: Shape = Shape {
@@ -242,7 +242,7 @@ impl<F: Float> Processor<F> for ProbeProcessor<F> {
         }
     }
 
-    fn wakes(&mut self) -> bool {
+    fn wakes(&mut self, _: Frame, _: Samples) -> bool {
         let written = self.cell.load(Ordering::Relaxed) != self.read;
         match self.fault {
             Fault::ScalesByACellAndWakes | Fault::WakesAndTakesTheWriteLate => written,

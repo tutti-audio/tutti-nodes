@@ -203,3 +203,31 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_for_every_nod
         }
     }
 }
+
+#[test]
+fn a_clipper_turned_down_while_it_rings_goes_idle_after_the_ring_of_its_capacitor() {
+    // A corner of 50 Hz is a time constant of 1 / (2 pi 50) s, 153 frames at 48 kHz, which leaves
+    // 120 dB behind in ln(1e6) = 13.8 of them: 33 blocks of 64. The drive falls from 60 dB to 0 dB
+    // at the last loud frame.
+    let (node, controls) = DiodeClipper::<f64>::new(ChannelMap::MONO, None);
+    controls.cutoff.store(Hz::new(50.0));
+    controls
+        .drive
+        .store(ClipperDrive::new(Db::new(60.0)).unwrap());
+    let drive = controls.drive.clone();
+    let instance = Instance::new(node).with_tweak_at((8 * BLOCK) as u64, move || {
+        drive.store(ClipperDrive::new(Db::new(0.0)).unwrap());
+    });
+    let steps = script(8, Source::Noise(0.5), 200);
+    let rendered = render_honouring_idle(
+        instance,
+        Kind::Clipper.shape(),
+        RenderConfig::default(),
+        &steps,
+    );
+    let called = steps.len() - 8 - rendered.skipped;
+    assert!(
+        (30..=66).contains(&called),
+        "{called} silent blocks before the node was skipped"
+    );
+}

@@ -13,7 +13,7 @@ use tutti_nodes_convolution::{
 };
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
-use tutti_units::{Db, Latency, Samples, Seconds, StereoWidth, Tail};
+use tutti_units::{Db, Frame, Latency, Samples, Seconds, StereoWidth, Tail};
 
 /// The cells an app writes to move a [`ConvolutionReverb`]; clones share the cells.
 ///
@@ -345,7 +345,7 @@ impl<F: Float, R: Response<Float = F>> Processor<F> for Convolving<F, R> {
         }
     }
 
-    fn wakes(&mut self) -> bool {
+    fn wakes(&mut self, _: Frame, _: Samples) -> bool {
         self.runner.wakes()
     }
 }

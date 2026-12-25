@@ -154,7 +154,7 @@ impl<F: Float, E: Stepped> Processor<F> for Steps<E> {
             .releases(&mut |packet| events.push_at(Samples::ZERO, packet).is_ok());
     }
 
-    fn wakes(&mut self) -> bool {
+    fn wakes(&mut self, _: Frame, _: Samples) -> bool {
         self.clock.written() || self.effect.written()
     }
 }

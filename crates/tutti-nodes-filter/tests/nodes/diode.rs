@@ -197,3 +197,28 @@ fn a_cutoff_below_the_lowest_reads_as_the_lowest() {
         "gain at the lowest cutoff",
     );
 }
+
+#[test]
+fn a_saturating_diode_ladder_is_skipped_once_a_loud_burst_has_rung_to_exact_zero() {
+    // With its saturators the dsp states no tail, so the node goes idle only when every state is
+    // exactly 0. The linear ladder of the same controls is 120 dB down after about 114 blocks of
+    // 64; exact zero in f32 is some way past that, and well inside 1000 blocks.
+    use tutti_nodes_contract::{Step, render, render_honouring_idle};
+    let make = || {
+        let (node, controls) = diode::<f32>(ChannelMap::MONO, DiodeSaturation::Tanh, 1_000.0, 0.9);
+        controls.drive.store(Drive::new(8.0));
+        Instance::new(node)
+    };
+    let mut steps = vec![Step::new(64, Source::Noise(4.0), Source::Silence); 8];
+    steps.extend(vec![Step::new(64, Source::Silence, Source::Silence); 2_000]);
+    let rendered = render_honouring_idle(make(), SHAPE, RenderConfig::default(), &steps);
+    let called = steps.len() - 8 - rendered.skipped;
+    assert!(
+        (114..=1_000).contains(&called),
+        "{called} silent blocks before the node was skipped"
+    );
+    // It stays awake while it rings and nothing is cut: every sample a node called all along
+    // writes in a block that this one is skipped in is exactly 0.
+    let full = render(make(), SHAPE, RenderConfig::default(), &steps);
+    assert!(full[8 + called..].iter().flatten().all(|&y| y == 0.0));
+}

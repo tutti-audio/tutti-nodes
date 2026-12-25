@@ -6,7 +6,7 @@ use tutti_buffers::{Block, BlockMismatch, Float};
 use tutti_graph_node::{AudioInput, AudioInputs, AudioOutput, Io, Processor, RenderConfig};
 use tutti_nodes_control::{Grid, run_range};
 use tutti_nodes_idle::Idle;
-use tutti_units::{Amplitude, Samples, Seconds, Tail};
+use tutti_units::{Amplitude, Frame, Samples, Seconds, Tail};
 
 /// The frames between two reads of the cells: the step of the control grid.
 pub const GRID: usize = 16;
@@ -109,7 +109,7 @@ impl<R> Runner<R> {
 }
 
 impl<F: Float, R: Resonator<F>> Processor<F> for Runner<R> {
-    fn wakes(&mut self) -> bool {
+    fn wakes(&mut self, _: Frame, _: Samples) -> bool {
         self.resonator.wakes()
     }
 

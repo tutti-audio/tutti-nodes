@@ -29,11 +29,9 @@ pub(crate) trait Engine<F: Float>: Send {
     fn tail(&self) -> Tail;
 
     /// Whether every state the next frame reads is exactly 0, so silent input gives exactly 0 out
-    /// for ever. The engines of a `Filter` and a `SeriesFilter` answer `false` and report by their
-    /// tail alone.
-    fn is_at_rest(&self) -> bool {
-        false
-    }
+    /// for ever. Every engine asks its dsp filter: it is what ends the ring of one with no tail
+    /// (`Tail::Unknown`), as a diode ladder that saturates.
+    fn is_at_rest(&self) -> bool;
 
     /// The latency.
     fn latency(&self) -> Latency;
@@ -55,7 +53,7 @@ pub(crate) trait Engine<F: Float>: Send {
 }
 
 /// A dsp `Filter` of a section is an engine.
-impl<F: Float, S: Section<Sample = F, State: Send> + Send> Engine<F> for Filter<S> {
+impl<F: Float, S: Section<Sample = F, State: Send + PartialEq> + Send> Engine<F> for Filter<S> {
     type Design = S;
 
     fn retarget(&mut self, design: &S) {
@@ -72,6 +70,10 @@ impl<F: Float, S: Section<Sample = F, State: Send> + Send> Engine<F> for Filter<
 
     fn tail(&self) -> Tail {
         Filter::tail(self, Idle::FLOOR)
+    }
+
+    fn is_at_rest(&self) -> bool {
+        Filter::is_at_rest(self)
     }
 
     fn latency(&self) -> Latency {
@@ -93,7 +95,9 @@ impl<F: Float, S: Section<Sample = F, State: Send> + Send> Engine<F> for Filter<
 }
 
 /// A dsp `SeriesFilter` of a series of sections is an engine.
-impl<F: Float, S: Section<Sample = F, State: Send> + Send> Engine<F> for SeriesFilter<S> {
+impl<F: Float, S: Section<Sample = F, State: Send + PartialEq> + Send> Engine<F>
+    for SeriesFilter<S>
+{
     type Design = Series<S>;
 
     fn retarget(&mut self, design: &Series<S>) {
@@ -112,6 +116,10 @@ impl<F: Float, S: Section<Sample = F, State: Send> + Send> Engine<F> for SeriesF
 
     fn tail(&self) -> Tail {
         SeriesFilter::tail(self, Idle::FLOOR)
+    }
+
+    fn is_at_rest(&self) -> bool {
+        SeriesFilter::is_at_rest(self)
     }
 
     fn latency(&self) -> Latency {

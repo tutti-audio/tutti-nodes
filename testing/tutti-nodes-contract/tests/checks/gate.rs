@@ -13,7 +13,7 @@ use tutti_graph_node::{
 };
 use tutti_nodes_contract::{Instance, Shape};
 use tutti_ump::Ump;
-use tutti_units::Samples;
+use tutti_units::{Frame, Samples};
 
 /// The audio ports of a gate: a mono signal and a mono output.
 pub(crate) const SHAPE: Shape = Shape {
@@ -172,7 +172,7 @@ impl<F: Float> Processor<F> for GateProcessor<F> {
         }
     }
 
-    fn wakes(&mut self) -> bool {
+    fn wakes(&mut self, _: Frame, _: Samples) -> bool {
         self.fault != Fault::DoesNotWake && self.level.load(Ordering::Relaxed) != self.read
     }
 }

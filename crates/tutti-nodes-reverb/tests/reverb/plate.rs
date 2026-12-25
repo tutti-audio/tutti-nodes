@@ -677,3 +677,29 @@ fn a_plate_resumed_after_a_long_skip_is_moved_on_by_every_frame_skipped() {
     bare.advance(Samples::new(BLOCK + FAR as usize));
     assert_plays_as(&mut rig, BLOCK as u64 + FAR, &mut bare);
 }
+
+#[test]
+fn a_thawed_damped_plate_goes_idle_once_its_tank_is_at_rest() {
+    // A plate that ran frozen with damping states no tail until it is at rest, so it is skipped
+    // only once every word of its tank is 0. At a decay of 0.3 s that is well inside 10 000 blocks
+    // of 64, 13 s, and not before the 450 blocks that 120 dB of its decay take.
+    let (node, controls) = plate::<f32>(0.3);
+    controls.damping.store(Mix::new(0.5).unwrap());
+    let frozen = controls.frozen.clone();
+    let (loud, thaw) = (8, 208);
+    let instance = Instance::new(node).with_tweak(move |block| {
+        if block == loud {
+            frozen.store(true);
+        }
+        if block == thaw {
+            frozen.store(false);
+        }
+    });
+    let script = ring_script(loud, 11_000);
+    let rendered = render_honouring_idle(instance, SHAPE, RenderConfig::default(), &script);
+    let called = script.len() - thaw - rendered.skipped;
+    assert!(
+        (450..=10_000).contains(&called),
+        "{called} blocks after the thaw before the node was skipped"
+    );
+}

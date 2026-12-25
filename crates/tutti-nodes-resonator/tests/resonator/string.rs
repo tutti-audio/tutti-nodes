@@ -450,3 +450,25 @@ fn a_pitch_written_to_a_ringing_string_glides_to_it_over_the_grid() {
     let out = ring(written(Instance::new(node), cells.frequency), 4, &script);
     assert_same_bits(&out, &want, "the waveguide string");
 }
+
+#[test]
+fn a_string_damped_while_it_rings_goes_idle_after_the_ring_of_the_new_decay() {
+    // A decay time of 10 s, set to 50 ms at the last loud frame: 60 dB in 50 ms is 120 dB in 0.1 s,
+    // 4800 frames at 48 kHz, 75 blocks of 64.
+    let (node, controls) = PluckedString::<f64>::new(Hz::new(220.0), Seconds::new(10.0));
+    let instance = Instance::new(node).with_tweak_at(8 * 64, move || {
+        controls.decay.store(Seconds::new(0.05));
+    });
+    let mut script = vec![Step::new(64, Source::Noise(0.5), Source::Silence); 8];
+    script.extend(vec![Step::new(64, Source::Silence, Source::Silence); 400]);
+    let shape = Shape {
+        signals: 1,
+        controls: 3,
+    };
+    let rendered = render_honouring_idle(instance, shape, RenderConfig::default(), &script);
+    let called = script.len() - 8 - rendered.skipped;
+    assert!(
+        (75..=150).contains(&called),
+        "{called} silent blocks before the node was skipped"
+    );
+}

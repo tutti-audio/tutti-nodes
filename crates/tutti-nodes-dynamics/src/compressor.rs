@@ -98,7 +98,8 @@ pub struct CompressorControls {
 /// The latency is the dsp processor's (none). With the signal, the key and every control input
 /// silent for the dsp processor's tail to 120 dB down (`Dynamics::tail`) the node reports idle and
 /// clears the processor's state in that call, so that the calls the renderer then skips and calls
-/// that would have compressed silence give the same bits. While the makeup is still ramping the
+/// that would have compressed silence give the same bits. It reports too once the processor is at
+/// rest (`Dynamics::is_at_rest`), as one that has heard only silence is. While the makeup is still ramping the
 /// node waits for the ramp, which the clear would cut short. A write to a cell wakes a skipped node
 /// (`Processor::wakes`), which moves the makeup on by the frames skipped (`Dynamics::advance`)
 /// before it reads the cell, so from that call on it plays as a node called all along does.
@@ -350,7 +351,7 @@ impl<F: Float> Processor<F> for CompressorProcessor<F> {
             quiet,
             frames,
             &mut self.dynamics,
-            |_| false,
+            Dynamics::is_at_rest,
             Dynamics::reset,
         ) {
             io.report_idle();

@@ -251,3 +251,26 @@ fn a_frequency_below_the_lowest_reads_as_the_lowest() {
         "gain at the lowest frequency",
     );
 }
+
+#[test]
+fn a_band_retuned_while_it_rings_goes_idle_after_the_ring_of_the_new_tuning() {
+    use tutti_nodes_contract::{Step, render_honouring_idle};
+    // A peak of 12 dB and Q 10 at 1 kHz, retuned to 40 Hz at the last loud frame. A peak of gain A
+    // in amplitude squared rings with the time constant A Q / (pi f0): 2 * 10 / (pi * 40) s, 7639
+    // frames, which leave 120 dB behind in ln(1e6) = 13.8 of them: 1649 blocks of 64. The figure for
+    // what the states carry counts down before the node's count of silent frames can start, so
+    // twice that is allowed.
+    let (node, controls) = band::<f64>(ChannelMap::MONO, BandShape::Peak, 10.0, 12.0);
+    let loud = 8;
+    let instance = Instance::new(node).with_tweak_at((loud * 64) as u64, move || {
+        controls.frequency.store(Hz::new(40.0));
+    });
+    let mut steps = vec![Step::new(64, Source::Noise(0.5), Source::Silence); loud];
+    steps.extend(vec![Step::new(64, Source::Silence, Source::Silence); 4_000]);
+    let rendered = render_honouring_idle(instance, SHAPE, RenderConfig::default(), &steps);
+    let called = steps.len() - loud - rendered.skipped;
+    assert!(
+        (1_649..=2 * 1_649).contains(&called),
+        "{called} silent blocks before the node was skipped"
+    );
+}

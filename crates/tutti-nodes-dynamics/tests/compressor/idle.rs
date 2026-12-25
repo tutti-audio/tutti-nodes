@@ -186,3 +186,36 @@ fn a_makeup_written_as_the_tail_runs_out_ramps_to_its_aim_before_the_compressor_
     };
     assert_eq!(bits(&skipped.blocks), bits(&called));
 }
+
+#[test]
+fn a_release_shortened_while_the_gain_is_down_is_the_one_waited_for() {
+    // A release of 2 s, set to 10 ms at the last loud frame: a time constant of 480 frames at
+    // 48 kHz, which leaves 120 dB behind in ln(1e6) = 13.8 of them: 104 blocks of 64. The release
+    // of 2 s would be 20 700 blocks.
+    let (node, controls) = compressor::<f64>(Key::Own);
+    controls.release.store(Seconds::new(2.0));
+    let release = controls.release.clone();
+    let instance = Instance::new(node).with_tweak_at((8 * BLOCK) as u64, move || {
+        release.store(Seconds::new(0.01));
+    });
+    let mut script = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); 8];
+    script.extend(vec![
+        Step::new(BLOCK, Source::Silence, Source::Silence);
+        500
+    ]);
+    let rendered = render_honouring_idle(instance, OWN, RenderConfig::default(), &script);
+    let called = script.len() - 8 - rendered.skipped;
+    assert!(
+        (104..=208).contains(&called),
+        "{called} silent blocks before the node was skipped"
+    );
+}
+
+#[test]
+fn a_compressor_that_has_heard_only_silence_is_at_rest_and_skipped_after_one_call() {
+    let (node, _) = compressor::<f64>(Key::Own);
+    let script = vec![Step::new(BLOCK, Source::Silence, Source::Silence); 20];
+    let rendered =
+        render_honouring_idle(Instance::new(node), OWN, RenderConfig::default(), &script);
+    assert_eq!((rendered.reported, rendered.skipped), (1, 19));
+}

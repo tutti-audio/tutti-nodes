@@ -182,7 +182,7 @@ impl<F: Float> Processor<F> for ClockOutProcessor {
         stop(&self.effect, events);
     }
 
-    fn wakes(&mut self) -> bool {
+    fn wakes(&mut self, _: Frame, _: Samples) -> bool {
         self.transport.written()
     }
 }

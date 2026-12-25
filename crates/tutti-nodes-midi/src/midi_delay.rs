@@ -222,7 +222,7 @@ impl<F: Float> Processor<F> for Delay {
             .releases(|packet| events.push_at(Samples::ZERO, packet).is_ok());
     }
 
-    fn wakes(&mut self) -> bool {
+    fn wakes(&mut self, _: Frame, _: Samples) -> bool {
         let settings = DelaySettings {
             repeats: self.repeats.load(),
             decay: self.decay.load(),

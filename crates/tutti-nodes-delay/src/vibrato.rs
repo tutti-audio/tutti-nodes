@@ -575,7 +575,7 @@ impl<F: Float> Processor<F> for SyncedVibratoProcessor<F> {
         }
     }
 
-    fn wakes(&mut self) -> bool {
+    fn wakes(&mut self, _: Frame, _: Samples) -> bool {
         self.song.published() || self.song.written() || self.stale
     }
 }

@@ -8,7 +8,7 @@ use tutti_graph_node::{
 };
 use tutti_midi_effects::{SentNotes, VelocityLaw};
 use tutti_rt_metrics::SharedCounter;
-use tutti_units::Losses;
+use tutti_units::{Frame, Losses, Samples};
 
 use crate::NOTES;
 use crate::events::each_event;
@@ -129,7 +129,7 @@ impl<F: Float> Processor<F> for VelocityProcessor {
         releases(&self.sent, events);
     }
 
-    fn wakes(&mut self) -> bool {
+    fn wakes(&mut self, _: Frame, _: Samples) -> bool {
         self.law.written()
     }
 }

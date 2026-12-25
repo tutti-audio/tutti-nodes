@@ -179,7 +179,7 @@ impl<F: Float> Processor<F> for EchoProcessor {
         }
     }
 
-    fn wakes(&mut self) -> bool {
+    fn wakes(&mut self, _: Frame, _: Samples) -> bool {
         self.cell.load(Ordering::Relaxed) != self.read || self.fault == Fault::ReportsIdleAndGoesOn
     }
 }

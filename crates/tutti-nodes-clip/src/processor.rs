@@ -11,7 +11,7 @@ use tutti_graph_node::{AudioOutput, Io, Processor};
 use tutti_rt_metrics::{CounterWriter, GaugeWriter};
 use tutti_rt_seqlock::Generation;
 use tutti_timeline::{Playback, Transport};
-use tutti_units::{Frame, Losses, SampleRate};
+use tutti_units::{Frame, Losses, SampleRate, Samples};
 
 /// The frames composed ahead of what is emitted, and the most composed in one piece: the old side
 /// of a jump the node did not see coming is these frames.
@@ -497,7 +497,7 @@ impl<F: Float, M: Material<F>> Processor<F> for ClipProcessor<F, M> {
         }
     }
 
-    fn wakes(&mut self) -> bool {
+    fn wakes(&mut self, _: Frame, _: Samples) -> bool {
         self.transport.lend().seq() != self.transport_seen
             || self.values.lend().seq() != self.value_seen
             || self.material.arrived()

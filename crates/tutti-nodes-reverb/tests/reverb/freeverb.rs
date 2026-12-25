@@ -783,3 +783,23 @@ fn a_cell_written_before_a_first_call_past_frame_0_is_taken_at_once() {
     }
     assert_eq!(first_nonzero(&left), Some(960 + 1_215));
 }
+
+#[test]
+fn a_room_made_smaller_while_it_rings_goes_idle_after_the_ring_of_the_larger_one() {
+    // A room of 0.7 is a loop gain of 0.7 * 0.28 + 0.7 = 0.896 and its longest comb is 1617 frames
+    // at 44.1 kHz, 1760 at 48 kHz: 120 dB is 126 passes, 3459 blocks of 64. The lines were fed at
+    // that gain, so the room of 0.1 written at the last loud frame does not shorten the wait. The
+    // figure also allows for the echoes of the other combs adding, which three times covers.
+    let (node, controls) = reverb::<f64>(0.7, 0.0);
+    let loud = 8;
+    let instance = Instance::new(node).with_tweak_at((loud * BLOCK) as u64, move || {
+        controls.room.store(Mix::new(0.1).unwrap());
+    });
+    let script = ring_script(loud, 12_000);
+    let rendered = render_honouring_idle(instance, SHAPE, RenderConfig::default(), &script);
+    let called = script.len() - loud - rendered.skipped;
+    assert!(
+        (3_459..=3 * 3_459).contains(&called),
+        "{called} silent blocks before the node was skipped"
+    );
+}

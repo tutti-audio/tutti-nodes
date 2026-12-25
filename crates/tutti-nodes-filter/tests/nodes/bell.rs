@@ -191,3 +191,13 @@ fn a_gain_above_the_highest_reads_as_the_highest() {
         "gain at the centre over 120 dB",
     );
 }
+
+#[test]
+fn a_bell_that_has_heard_only_silence_is_at_rest_and_skipped_after_one_call() {
+    use tutti_nodes_contract::{Step, render_honouring_idle};
+    let (node, _) = bell::<f64>(ChannelMap::MONO, 1_000.0, 6.0);
+    let steps = vec![Step::new(64, Source::Silence, Source::Silence); 20];
+    let rendered =
+        render_honouring_idle(Instance::new(node), SHAPE, RenderConfig::default(), &steps);
+    assert_eq!((rendered.reported, rendered.skipped), (1, 19));
+}

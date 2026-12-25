@@ -8,7 +8,7 @@ use tutti_graph::{
 };
 use tutti_graph_node::{EventOutput, FixedRate};
 use tutti_ump::Ump;
-use tutti_units::Samples;
+use tutti_units::{Frame, Samples};
 
 /// The largest block of every graph.
 pub(crate) const BLOCK: usize = 64;
@@ -109,8 +109,8 @@ impl Processor<f32> for WokenProcessor {
         self.processor.process(io);
     }
 
-    fn wakes(&mut self) -> bool {
-        self.processor.wakes() || self.always
+    fn wakes(&mut self, output_frame: Frame, block_frames: Samples) -> bool {
+        self.processor.wakes(output_frame, block_frames) || self.always
     }
 }
 

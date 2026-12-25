@@ -5,7 +5,7 @@ use tutti_graph_node::{
     Declaration, EventInput, EventOutput, EventWriter, FixedRate, Io, Processor, RelativeRate,
 };
 use tutti_midi_effects::{Counts, NoteLedger, NoteMap};
-use tutti_units::Samples;
+use tutti_units::{Frame, Samples};
 
 use crate::events::each_event;
 use crate::readings::NoteReadings;
@@ -101,7 +101,7 @@ impl<F: Float, S: Settings> Processor<F> for Notes<S> {
             .releases(|packet| events.push_at(Samples::ZERO, packet).is_ok());
     }
 
-    fn wakes(&mut self) -> bool {
+    fn wakes(&mut self, _: Frame, _: Samples) -> bool {
         self.settings.written()
     }
 }

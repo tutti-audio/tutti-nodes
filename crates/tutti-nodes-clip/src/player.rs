@@ -19,7 +19,7 @@ use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
 use tutti_rt_metrics::{Gauge, GaugeWriter, gauge};
 use tutti_rt_seqlock::Generation;
-use tutti_units::{PlaybackRate, SampleRate};
+use tutti_units::{Frame, PlaybackRate, SampleRate, Samples};
 
 /// The most frames read in one piece, and the length of an old side.
 const PIECE: usize = FADE_LENGTH.get();
@@ -637,7 +637,7 @@ impl<F: Float + SamplePoint<F>> Processor<F> for PlayerProcessor<F> {
         }
     }
 
-    fn wakes(&mut self) -> bool {
+    fn wakes(&mut self, _: Frame, _: Samples) -> bool {
         self.values.lend().seq() != self.value_seen
     }
 }

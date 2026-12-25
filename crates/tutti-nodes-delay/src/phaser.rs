@@ -18,7 +18,7 @@ use tutti_nodes_idle::Idle;
 use tutti_param::Param;
 use tutti_rt_metrics::SharedCounter;
 use tutti_timeline::Transport;
-use tutti_units::{BeatDuration, Feedback, Hz, Losses, Normalized, Phase, Samples, Tail};
+use tutti_units::{BeatDuration, Feedback, Frame, Hz, Losses, Normalized, Phase, Samples, Tail};
 
 /// The fastest sweep the rate control allows.
 const MAX_RATE: Hz = Hz::new(20.0);
@@ -467,7 +467,7 @@ impl<F: Float> Processor<F> for PhaserProcessor<F> {
         }
     }
 
-    fn wakes(&mut self) -> bool {
+    fn wakes(&mut self, _: Frame, _: Samples) -> bool {
         match &mut self.rate {
             Source::Cell(_) => false,
             Source::Song(song) => song.published() || song.written(),

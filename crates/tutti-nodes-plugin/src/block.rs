@@ -11,7 +11,7 @@ use tutti_nodes_control::{Grid, Published, Setting, SyncedTransport};
 use tutti_plugin::{Output, Transport as PluginTransport};
 use tutti_rt_metrics::SharedCounter;
 use tutti_rt_slot::SlotReceiver;
-use tutti_units::{Frame, Losses, Tail};
+use tutti_units::{Frame, Losses, Samples, Tail};
 
 use crate::controls::PluginReadings;
 use crate::events_in::EventsIn;
@@ -191,7 +191,7 @@ impl<F: Float, P: Hosted<F>> Processor<F> for PluginBlock<P> {
         self.events_out.release(port, events);
     }
 
-    fn wakes(&mut self) -> bool {
+    fn wakes(&mut self, _: Frame, _: Samples) -> bool {
         self.transport.written()
             || self.notices.written()
             || self.plugin.get_mut().is_some_and(P::has_pending)

@@ -17,7 +17,7 @@ use tutti_param::Param;
 use tutti_rt_metrics::SharedCounter;
 use tutti_ump::midi1::MidiChannel;
 use tutti_ump::{Form, Group, Ump, sysex7};
-use tutti_units::{Amplitude, Losses, Samples, Seconds};
+use tutti_units::{Amplitude, Frame, Losses, Samples, Seconds};
 use tutti_voice_allocation::{
     Addressed, ControllerState, FrameClock, Input, InputReader, Patch, VoiceConfig, VoiceTable,
 };
@@ -576,7 +576,7 @@ impl<F: Float, V: InstrumentVoice, R: PatchReader<V>> Processor<F>
         patch.report(core.table.iter().map(|played| &played.voice));
     }
 
-    fn wakes(&mut self) -> bool {
+    fn wakes(&mut self, _: Frame, _: Samples) -> bool {
         self.patch.wakes()
     }
 }

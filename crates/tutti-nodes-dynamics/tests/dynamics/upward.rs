@@ -275,14 +275,16 @@ fn script(loud: usize, silent: usize, key: Source, control: Source) -> Vec<Step>
 
 #[test]
 fn an_upward_expander_is_skipped_once_its_gain_has_eased_back() {
-    // The release and the attack of 5 ms and 1 ms: the slower counts, a time constant of 240 frames,
-    // within 120 dB after 3317 frames: 52 blocks of 64. The silent blocks after the 52nd are skipped.
+    // The release and the attack of 5 ms and 1 ms: the slower counts, a time constant of 240 frames.
+    // The gain can be 12 dB from rest, the range, which leaves it off by at most 12 ln(10) / 20 =
+    // 1.38 of what is left of that distance, 2.8 dB: the count is to 122.8 dB, 240 ln(10^(122.8/20))
+    // = 3394 frames and one more, 54 blocks of 64. The silent blocks after the 54th are skipped.
     let (node, _) = expander::<f64>(Key::Own);
     let (skipped, reported) = idle_of(node, OWN, &script(8, 200, Source::Silence, Source::Silence));
     assert_eq!(reported, 1, "one call reports");
     assert!(
-        (147..=149).contains(&skipped),
-        "{skipped} blocks skipped, want 148"
+        (145..=147).contains(&skipped),
+        "{skipped} blocks skipped, want 146"
     );
 }
 

@@ -33,11 +33,17 @@ pub use tutti_dsp_analog_filter::DiodeSaturation;
 ///
 /// # Controls, latency, tail and idle
 ///
-/// As for [`Ladder`](crate::Ladder): the filter is aimed every [`GRID`](crate::GRID) frames, the
-/// latency is none, and the node reports idle once the signal and the control inputs have been
-/// silent for the filter's tail to 120 dB down. A write to a cell wakes a skipped node
-/// (`Processor::wakes`), so from that call on it plays as a node called all along does. The ranges
-/// are those of [`AnalogControls`].
+/// The filter is aimed every [`GRID`](crate::GRID) frames and the latency is none. A write to a
+/// cell wakes a skipped node (`Processor::wakes`), so from that call on it plays as a node called
+/// all along does. The ranges are those of [`AnalogControls`].
+///
+/// With the [`Linear`](DiodeSaturation::Linear) model the node reports idle once the signal and the
+/// control inputs have been silent for the filter's tail to 120 dB down. With
+/// [`Tanh`](DiodeSaturation::Tanh) the dsp states no tail, since a loud ring can outlast the linear
+/// figure, and the node reports idle once they are silent and every state is exactly 0. That is
+/// some way past 120 dB down, and at a low cutoff and a high resonance it is slow: at 20 Hz and a
+/// resonance of 0.99, about 8.3 million frames in `f32`, near 3 minutes at 48 kHz. The ring is not
+/// cut.
 ///
 /// # Example
 ///

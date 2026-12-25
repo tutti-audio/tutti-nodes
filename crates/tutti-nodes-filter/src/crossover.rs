@@ -95,7 +95,8 @@ impl core::error::Error for SplitCountError {}
 /// bands, to 120 dB down (`Crossover::tail`, read from the poles of each band's sections, and no
 /// figure while a split moves or a control input moved one in the last call), the node reports idle
 /// and clears the states in that call, and a skipped crossover is moved on by the frames skipped
-/// (`Crossover::advance`). A write to a cell wakes a skipped node (`Processor::wakes`), which moves
+/// (`Crossover::advance`). It reports too once the splits have arrived and every state is exactly
+/// 0. A write to a cell wakes a skipped node (`Processor::wakes`), which moves
 /// the crossover on before it reads the cell, so from that call on it plays as a node called all
 /// along does. The bands are written through a scratch buffer of the largest block that
 /// the node allocates when it is prepared.
@@ -315,7 +316,13 @@ impl<F: Float> Processor<F> for CrossoverProcessor<F> {
         if quiet {
             self.idle.set_tail(self.crossover.tail(Idle::FLOOR));
         }
-        if self.idle.rest(quiet, frames, || self.crossover.reset()) {
+        if self.idle.rest_runner(
+            quiet,
+            frames,
+            &mut self.crossover,
+            Dsp::is_at_rest,
+            Dsp::reset,
+        ) {
             io.report_idle();
         }
     }

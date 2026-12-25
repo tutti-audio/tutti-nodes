@@ -10,7 +10,7 @@ use tutti_graph_node::{
 };
 use tutti_nodes_control::Ports;
 use tutti_nodes_idle::Idle;
-use tutti_units::Tail;
+use tutti_units::{Frame, Samples, Tail};
 
 /// A convolver as a node: each channel of the signal convolved with an impulse response, its own or
 /// one shared by all, over `tutti-dsp-fir`'s partitioned convolution. A cabinet, a filter or an
@@ -241,7 +241,7 @@ impl<R: Response> Processor<R::Float> for Convolving<R> {
         }
     }
 
-    fn wakes(&mut self) -> bool {
+    fn wakes(&mut self, _: Frame, _: Samples) -> bool {
         self.runner.wakes()
     }
 }

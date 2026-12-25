@@ -10,7 +10,7 @@ use tutti_graph_node::{
 use tutti_nodes_control::{Ports, Published, SyncedTransport};
 use tutti_rt_metrics::SharedCounter;
 use tutti_timeline::{Playback, Transport};
-use tutti_units::{Frame, Losses};
+use tutti_units::{Frame, Losses, Samples};
 
 /// The cell an app publishes through to change what an [`Automation`] plays; clones share it.
 #[derive(Clone, Debug)]
@@ -210,7 +210,7 @@ impl<F: Float> Processor<F> for AutomationProcessor {
         }
     }
 
-    fn wakes(&mut self) -> bool {
+    fn wakes(&mut self, _: Frame, _: Samples) -> bool {
         self.transport.written() || self.curve.written()
     }
 }

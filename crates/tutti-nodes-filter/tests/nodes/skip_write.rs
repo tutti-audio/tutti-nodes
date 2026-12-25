@@ -22,7 +22,9 @@ use tutti_units::{Bipolar, Db, Drive, Hz, Normalized, Q, Resonance};
 const SILENT: usize = 4_002;
 
 /// The same for the DC blocker and the graphic bank, 64 008 frames: the node called all along is
-/// never cleared, and their low corners take that long to run down to the bound below.
+/// never cleared, and their low corners take that long to run down to the bound below. And for the
+/// diode ladder, which with its saturators states no tail and is skipped only once every state is
+/// exactly 0.
 const LOW_SILENT: usize = 16_002;
 
 /// What may be left of a ring in the node called all along, which is never cleared: -480 dB, far
@@ -146,7 +148,7 @@ fn a_dc_blocker_corner_written_while_skipped_is_heard_from_the_first_call_after_
 
 #[test]
 fn a_diode_ladder_cutoff_written_while_skipped_is_heard_from_the_first_call_after_it() {
-    heard(SILENT, 3, || {
+    heard(LOW_SILENT, 3, || {
         let (node, controls) = DiodeLadder::new(
             ChannelMap::MONO,
             DiodeSaturation::Tanh,
@@ -298,7 +300,7 @@ fn every_cell_of_the_dc_blocker_wakes_it() {
 
 #[test]
 fn every_cell_of_the_diode_ladder_wakes_it() {
-    cells(SILENT, 3, || {
+    cells(LOW_SILENT, 3, || {
         let (node, controls) = DiodeLadder::new(
             ChannelMap::MONO,
             DiodeSaturation::Tanh,
