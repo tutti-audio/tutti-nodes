@@ -44,9 +44,10 @@ pub struct FeedbackDelayControls {
 pub struct SyncedFeedbackDelayControls {
     /// As [`FeedbackDelayControls::feedback`].
     pub feedback: Param<Feedback>,
-    /// The publications of a transport at another rate than the graph's, which the node did not
-    /// follow (`refused`): [`SyncedTransport`].
-    pub other_rate: SharedCounter<Losses>,
+    /// The transport changes published after the node rendered their frame (`lost`), and the
+    /// publications at another rate than the graph's, which the node did not follow
+    /// (`refused`): [`SyncedTransport`].
+    pub transport_losses: SharedCounter<Losses>,
 }
 
 /// A feedback delay over tutti-dsp-delay-line, of a width and a longest delay chosen when it is
@@ -130,12 +131,13 @@ pub struct SyncedFeedbackDelayControls {
 ///
 /// `prepare` refuses a transport that counts frames at another rate than the graph's
 /// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
-/// [`other_rate`](SyncedFeedbackDelayControls::other_rate) and not followed. While it is, a synced delay keeps the
+/// [`transport_losses`](SyncedFeedbackDelayControls::transport_losses) and not followed. While it is, a synced delay keeps the
 /// tempo it last read, so the echoes go on at their time: a change of time would bend the pitch of what they carry.
 ///
-/// A transport change is exact only when it takes effect at least the graph's output latency after the next block; one
-/// that takes effect sooner is heard from the node's next output frame, and a beat before that frame (the downbeat of a
-/// Play included) is not given.
+/// Each change queued on the transport ([`Transport::next_change`]) is followed on its frame. One published after the
+/// node rendered that frame is followed from the next one, a beat between them not given, and is counted in
+/// [`transport_losses`](SyncedFeedbackDelayControls::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
+/// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
 ///
 /// # Example
 ///
@@ -238,7 +240,7 @@ impl<F: Float> FeedbackDelay<F> {
         DelayLayout::new(map.channels(), max_delay).with_notes(notes)?;
         let controls = SyncedFeedbackDelayControls {
             feedback: Param::new(feedback),
-            other_rate: SharedCounter::new(),
+            transport_losses: SharedCounter::new(),
         };
         let node = Self {
             map,
@@ -246,7 +248,7 @@ impl<F: Float> FeedbackDelay<F> {
             time: Time::Notes(
                 Box::new(notes),
                 transport.clone(),
-                controls.other_rate.clone(),
+                controls.transport_losses.clone(),
             ),
             feedback: controls.feedback.clone(),
             float: PhantomData,
@@ -283,16 +285,17 @@ impl TimeNow<'_> {
     fn value(self, frame: Frame) -> f64 {
         match self {
             Self::Seconds(time) => time.value(),
-            Self::Tempo(transport) => transport.position_at(frame).tempo.get(),
+            Self::Tempo(transport) => transport.at(frame).position_at(frame).tempo.get(),
             Self::Kept(tempo) => tempo,
         }
     }
 
-    /// Whether the value can move with no write and no publication.
-    fn moves_by_itself(self) -> bool {
+    /// Whether the value can move from `frame` on with no write and no change of the transport.
+    fn moves_by_itself(self, frame: Frame) -> bool {
         match self {
             Self::Seconds(_) | Self::Kept(_) => false,
             Self::Tempo(transport) => {
+                let transport = transport.at(frame);
                 matches!(transport.playback(), Playback::Playing { .. })
                     && transport.tempo_map().constant_tempo().is_none()
             }
@@ -338,10 +341,10 @@ impl<F: Float> Node<F> for FeedbackDelay<F> {
                 Offset::Linear,
                 Seconds::ZERO..=self.max_delay.get(),
             )),
-            Time::Notes(notes, transport, other_rate) => {
+            Time::Notes(notes, transport, transport_losses) => {
                 layout = layout.with_notes(**notes).map_err(PrepareError::failed)?;
                 TimeRead::Tempo(
-                    SyncedTransport::new(transport, other_rate.clone(), cx)
+                    SyncedTransport::new(transport, transport_losses.clone(), cx)
                         .map_err(PrepareError::failed)?,
                 )
             }
@@ -361,7 +364,7 @@ impl<F: Float> Node<F> for FeedbackDelay<F> {
         };
         let designed = match &mut time {
             TimeRead::Seconds(control) => start(TimeNow::Seconds(control)),
-            TimeRead::Tempo(published) => published.read(|transport| {
+            TimeRead::Tempo(published) => published.read(Frame::ZERO..Frame::ZERO, |transport| {
                 // `new` has refused a transport at another rate, so one here was published while
                 // this node was being prepared: it is not followed, and the line starts at 120.
                 start(transport.map_or(TimeNow::Kept(120.0), TimeNow::Tempo))
@@ -410,7 +413,8 @@ impl<F: Float> Processor<F> for FeedbackDelayProcessor<F> {
         match &mut self.time {
             TimeRead::Seconds(time) => self.core.process(io, TimeNow::Seconds(time)),
             TimeRead::Tempo(published) => {
-                published.read(|transport| {
+                let first = io.output_frame();
+                published.read(first..first + io.block_frames(), |transport| {
                     let kept = TimeNow::Kept(self.core.tempo);
                     self.core
                         .process(io, transport.map_or(kept, TimeNow::Tempo));
@@ -419,10 +423,10 @@ impl<F: Float> Processor<F> for FeedbackDelayProcessor<F> {
         }
     }
 
-    fn wakes(&mut self, _: Frame, _: Samples) -> bool {
+    fn wakes(&mut self, first: Frame, frames: Samples) -> bool {
         match &mut self.time {
             TimeRead::Seconds(_) => false,
-            TimeRead::Tempo(published) => published.written() || self.core.stale,
+            TimeRead::Tempo(published) => published.wakes(first, frames) || self.core.stale,
         }
     }
 }
@@ -501,15 +505,13 @@ impl<F: Float> Core<F> {
         if quiet {
             self.idle.set_tail(self.delay.tail(Idle::FLOOR));
         }
-        if let TimeNow::Tempo(transport) = time {
+        if let TimeNow::Tempo(_) = time {
             // A block with no point of the grid leaves the aim at the tempo of an earlier
             // publication, which skipped frames would run at, and a tempo that moves along the
             // song moves the time with no publication: either way the node is to be called again.
-            let now = [
-                transport.position_at(first).tempo.get(),
-                self.feedback.value(),
-            ];
-            self.stale = time.moves_by_itself() || self.designed != DesignedValues::new(now);
+            let last = first + Samples::new(frames.get() - 1);
+            let now = cells(time, &self.feedback, last);
+            self.stale = time.moves_by_itself(last) || self.designed != DesignedValues::new(now);
         }
         if self.idle.rest_runner(
             quiet,

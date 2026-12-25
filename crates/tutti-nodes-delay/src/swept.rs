@@ -86,9 +86,10 @@ pub struct SyncedSweptDelayControls {
     pub division: Param<BeatDuration>,
     /// As [`SweptDelayControls::feedback`].
     pub feedback: Param<Feedback>,
-    /// The publications of a transport at another rate than the graph's, which the node did not
-    /// follow (`refused`): [`SyncedTransport`](tutti_nodes_control::SyncedTransport).
-    pub other_rate: SharedCounter<Losses>,
+    /// The transport changes published after the node rendered their frame (`lost`), and the
+    /// publications at another rate than the graph's, which the node did not follow
+    /// (`refused`): [`SyncedTransport`](tutti_nodes_control::SyncedTransport).
+    pub transport_losses: SharedCounter<Losses>,
 }
 
 /// A delay line read at a delay that an oscillator sweeps, over tutti-dsp-time-varying-delay: a
@@ -157,13 +158,14 @@ pub struct SyncedSweptDelayControls {
 ///
 /// `prepare` refuses a transport that counts frames at another rate than the graph's
 /// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
-/// [`other_rate`](SyncedSweptDelayControls::other_rate) and not followed. While it is, the sweep runs on at the speed
+/// [`transport_losses`](SyncedSweptDelayControls::transport_losses) and not followed. While it is, the sweep runs on at the speed
 /// it had, as it would if the tempo stayed, and it is put back on the song when a transport at the graph's rate is
 /// published: the tone goes on with no step or stop.
 ///
-/// A transport change is exact only when it takes effect at least the graph's output latency after the next block; one
-/// that takes effect sooner is heard from the node's next output frame, and a beat before that frame (the downbeat of a
-/// Play included) is not given.
+/// Each change queued on the transport ([`Transport::next_change`]) is followed on its frame. One published after the
+/// node rendered that frame is followed from the next one, a beat between them not given, and is counted in
+/// [`transport_losses`](SyncedSweptDelayControls::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
+/// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
 ///
 /// # Example
 ///
@@ -290,7 +292,7 @@ impl<F: Float> SweptDelay<F> {
             centre: Param::new(sweep.centre),
             depth: Param::new(sweep.depth),
             division: Param::new(division),
-            other_rate: SharedCounter::new(),
+            transport_losses: SharedCounter::new(),
             feedback: Param::new(sweep.feedback),
         };
         let node = Self {
@@ -302,7 +304,7 @@ impl<F: Float> SweptDelay<F> {
             rate: Rate::Beats(
                 transport.clone(),
                 controls.division.clone(),
-                controls.other_rate.clone(),
+                controls.transport_losses.clone(),
             ),
             feedback: controls.feedback.clone(),
             float: PhantomData,
@@ -344,8 +346,8 @@ impl<F: Float> Node<F> for SweptDelay<F> {
                 Offset::Octaves,
                 Hz::ZERO..=MAX_RATE,
             )),
-            Rate::Beats(transport, division, other_rate) => Source::Song(
-                Song::new(transport, division.clone(), other_rate.clone(), cx)
+            Rate::Beats(transport, division, transport_losses) => Source::Song(
+                Song::new(transport, division.clone(), transport_losses.clone(), cx)
                     .map_err(PrepareError::failed)?,
             ),
         };
@@ -451,7 +453,7 @@ impl<F: Float> Processor<F> for SweptDelayProcessor<F> {
         let mut even = true;
         if let Source::Song(song) = &mut self.rate {
             song.advance(skipped);
-            even = song.runs_evenly();
+            even = song.runs_evenly(first, frames);
             if starting {
                 // A sweep that starts is where the song is, with no glide to it.
                 self.delay.locate(song.cycles_at(first));
@@ -550,10 +552,10 @@ impl<F: Float> Processor<F> for SweptDelayProcessor<F> {
         }
     }
 
-    fn wakes(&mut self, _: Frame, _: Samples) -> bool {
+    fn wakes(&mut self, first: Frame, frames: Samples) -> bool {
         match &mut self.rate {
             Source::Cell(_) => false,
-            Source::Song(song) => song.published() || song.written(),
+            Source::Song(song) => song.wakes(first, frames),
         }
     }
 }

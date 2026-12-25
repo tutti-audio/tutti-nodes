@@ -2,7 +2,9 @@
 //! counted and not followed, the node doing what it does at a stop.
 
 use tutti_graph_node::Node;
-use tutti_nodes_contract::{heard_publishing, refuses_the_other_rate, song_at};
+use tutti_nodes_contract::{
+    heard_publishing, queued_changes_are_sent_on_their_frames, refuses_the_other_rate, song_at,
+};
 use tutti_nodes_midi::tutti_timeline::{Playback, Transport};
 use tutti_nodes_midi::tutti_universal_sysex::mtc::{Rate, TimeCode};
 use tutti_nodes_midi::{
@@ -24,40 +26,47 @@ type Made = (Box<dyn Node<f64>>, SharedCounter<Losses>);
 
 fn arpeggiator(transport: &Publisher<Transport>) -> Made {
     let (node, controls) = Arpeggiator::synced(transport, BeatDuration::new(0.25), 7);
-    (Box::new(node), controls.other_rate)
+    (Box::new(node), controls.transport_losses)
 }
 
 fn note_repeat(transport: &Publisher<Transport>) -> Made {
     let (node, controls) = NoteRepeat::synced(transport, BeatDuration::new(0.25));
-    (Box::new(node), controls.other_rate)
+    (Box::new(node), controls.transport_losses)
 }
 
 fn midi_delay(transport: &Publisher<Transport>) -> Made {
     let (node, controls) = MidiDelay::synced(transport, BeatDuration::new(0.25));
-    (Box::new(node), controls.other_rate)
+    (Box::new(node), controls.transport_losses)
 }
 
 fn clip_player(transport: &Publisher<Transport>) -> Made {
     // A note that sounds across `OTHER`, at 24 000 frames a beat, and one after `AGAIN`.
+    // The other notes are where the song of the queued changes goes.
     let clip = at_beats([
+        (0.1, on(72, 100)),
+        (0.35, off(72)),
         (0.5, on(60, 100)),
         (2.0, off(60)),
+        (2.1, on(74, 100)),
+        (2.2, off(74)),
         (3.0, on(64, 100)),
         (3.5, off(64)),
+        (5.3, on(76, 100)),
+        (5.4, off(76)),
     ]);
     let (node, controls) = ClipPlayer::new(transport, clip);
-    (Box::new(node), controls.other_rate)
+    (Box::new(node), controls.transport_losses)
 }
 
 fn clock_out(transport: &Publisher<Transport>) -> Made {
     let (node, readings) = ClockOut::new(transport);
-    (Box::new(node), readings.other_rate)
+    (Box::new(node), readings.transport_losses)
 }
 
 fn mtc_out(transport: &Publisher<Transport>) -> Made {
     let origin = TimeCode::from_frame_count(0, Rate::Fps25);
     let (node, readings) = MtcOut::new(transport, origin);
-    (Box::new(node), readings.other_rate)
+    (Box::new(node), readings.transport_losses)
 }
 
 /// Makes a node that reads `transport`.
@@ -116,5 +125,19 @@ fn a_later_one_is_counted_and_gives_what_a_stop_gives() {
         assert_eq!(got, want, "{name}");
         let some = |from: u64, to: u64| got.iter().any(|&(at, _)| (from..to).contains(&at));
         assert!(some(0, OTHER) && some(AGAIN, FRAMES), "{name}: {got:?}");
+    }
+}
+
+#[test]
+fn a_queued_change_of_the_song_is_sent_on_its_frame() {
+    let keys = [
+        (0, on(60, 100)),
+        (9_000, on(64, 100)),
+        (9_500, off(64)),
+        (45_000, off(60)),
+    ];
+    for (name, make) in NODES {
+        println!("{name}");
+        queued_changes_are_sent_on_their_frames(&keys, |transport| make(transport).0);
     }
 }

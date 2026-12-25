@@ -105,5 +105,6 @@ pub use sink::{
     non_finite_input_leaves_readings_finite, readings_do_not_depend_on_the_cut,
 };
 pub use synced::{
-    SYNCED_BLOCK, heard_publishing, refuses_the_other_rate, rendered_publishing, song_at,
+    SYNCED_BLOCK, heard_publishing, queued_changes_are_sent_on_their_frames,
+    queued_changes_sound_on_their_frames, refuses_the_other_rate, rendered_publishing, song_at,
 };

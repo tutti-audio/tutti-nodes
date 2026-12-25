@@ -58,12 +58,13 @@ use tutti_rt_metrics::SharedCounter;
 ///
 /// `prepare` refuses a transport that counts frames at another rate than the graph's
 /// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
-/// [`other_rate`](ClipPlayerControls::other_rate) and not followed. While it is, the node does what it does at a stop:
+/// [`transport_losses`](ClipPlayerControls::transport_losses) and not followed. While it is, the node does what it does at a stop:
 /// it ends what it sounds, and it finds its place in the clip again when a transport at the graph's rate plays.
 ///
-/// A transport change is exact only when it takes effect at least the graph's output latency after the next block; one
-/// that takes effect sooner is heard from the node's next output frame, and a beat before that frame (the downbeat of a
-/// Play included) is not given.
+/// Each change queued on the transport ([`Transport::next_change`]) is followed on its frame. One published after the
+/// node rendered that frame is followed from the next one, a beat between them not given, and is counted in
+/// [`transport_losses`](ClipPlayerControls::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
+/// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
 #[derive(Debug)]
 pub struct ClipPlayer {
     transport: Publisher<Transport>,
@@ -72,7 +73,7 @@ pub struct ClipPlayer {
     notes: usize,
     events: u32,
     readings: NoteReadings,
-    other_rate: SharedCounter<Losses>,
+    transport_losses: SharedCounter<Losses>,
 }
 
 /// The handle of a [`ClipPlayer`].
@@ -83,9 +84,10 @@ pub struct ClipPlayerControls {
     /// What the node refused and sent late. A Note Off of a note that a seek or a loop wrap
     /// ended is among the unmatched ones.
     pub readings: NoteReadings,
-    /// The publications of a transport at another rate than the graph's, which the node did not
-    /// follow (`refused`): [`SyncedTransport`].
-    pub other_rate: SharedCounter<Losses>,
+    /// The transport changes published after the node rendered their frame (`lost`), and the
+    /// publications at another rate than the graph's, which the node did not follow
+    /// (`refused`): [`SyncedTransport`].
+    pub transport_losses: SharedCounter<Losses>,
 }
 
 impl ClipPlayer {
@@ -99,12 +101,12 @@ impl ClipPlayer {
             notes: NOTES,
             events: CLIP_EVENTS,
             readings: NoteReadings::new(),
-            other_rate: SharedCounter::new(),
+            transport_losses: SharedCounter::new(),
         };
         let controls = ClipPlayerControls {
             clip: node.clip.clone(),
             readings: node.readings.clone(),
-            other_rate: node.other_rate.clone(),
+            transport_losses: node.transport_losses.clone(),
         };
         (node, controls)
     }
@@ -150,7 +152,7 @@ impl<F: Float> Node<F> for ClipPlayer {
         let processor = ClipPlayerProcessor {
             output,
             effect,
-            transport: SyncedTransport::new(&self.transport, self.other_rate.clone(), cx)
+            transport: SyncedTransport::new(&self.transport, self.transport_losses.clone(), cx)
                 .map_err(PrepareError::failed)?,
             stopped: Box::new(stopped_transport(cx)),
             clip: Published::new(&self.clip, cx),
@@ -175,7 +177,7 @@ struct ClipPlayerProcessor {
 impl<F: Float> Processor<F> for ClipPlayerProcessor {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let start = io.output_frame();
-        let end = Frame::new(start.get().saturating_add(io.block_frames().get() as u64));
+        let block = start..start + io.block_frames();
         let Self {
             output,
             effect,
@@ -188,11 +190,13 @@ impl<F: Float> Processor<F> for ClipPlayerProcessor {
             effect.clip_replaced();
         }
         let idle = clip.read(|clip| {
-            transport.read(|transport| {
+            transport.read(block.clone(), |transport| {
                 let transport = transport.unwrap_or(stopped);
                 let mut out = io.event_output(*output);
-                effect.process(clip, transport, start..end, write(&mut out, start));
-                effect.is_idle(transport)
+                for (span, transport) in transport.spans(block.clone()) {
+                    effect.process(clip, transport, span, write(&mut out, start));
+                }
+                effect.is_idle(transport.at(block.end))
             })
         });
         self.readings.add(self.effect.counts(), &mut self.seen);
@@ -212,7 +216,7 @@ impl<F: Float> Processor<F> for ClipPlayerProcessor {
             .releases(|packet| events.push_at(Samples::ZERO, packet).is_ok());
     }
 
-    fn wakes(&mut self, _: Frame, _: Samples) -> bool {
-        self.transport.written() || self.clip.written()
+    fn wakes(&mut self, first: Frame, frames: Samples) -> bool {
+        self.transport.wakes(first, frames) || self.clip.written()
     }
 }

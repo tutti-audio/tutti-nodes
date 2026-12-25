@@ -8,7 +8,10 @@ use tutti_dsp_delay_line::{DelayTime, NoteTimes};
 use tutti_dsp_time_varying_delay::SweepRange;
 use tutti_graph_node::Node;
 use tutti_music::NoteDuration;
-use tutti_nodes_contract::{assert_near, refuses_the_other_rate, rendered_publishing, song_at};
+use tutti_nodes_contract::{
+    assert_near, queued_changes_sound_on_their_frames, refuses_the_other_rate, rendered_publishing,
+    song_at,
+};
 use tutti_nodes_delay::tutti_timeline::Transport;
 use tutti_nodes_delay::{FeedbackDelay, Phaser, Publisher, SweptDelay, SyncedSweep, Vibrato};
 use tutti_rt_metrics::SharedCounter;
@@ -38,7 +41,7 @@ fn swept(transport: &Publisher<Transport>) -> Made {
         transport,
         BeatDuration::new(0.5),
     );
-    (Box::new(node), controls.other_rate)
+    (Box::new(node), controls.transport_losses)
 }
 
 fn vibrato(transport: &Publisher<Transport>) -> Made {
@@ -49,7 +52,7 @@ fn vibrato(transport: &Publisher<Transport>) -> Made {
         transport,
         BeatDuration::new(0.5),
     );
-    (Box::new(node), controls.other_rate)
+    (Box::new(node), controls.transport_losses)
 }
 
 fn phaser(transport: &Publisher<Transport>) -> Made {
@@ -60,7 +63,7 @@ fn phaser(transport: &Publisher<Transport>) -> Made {
         transport,
         BeatDuration::new(0.5),
     );
-    (Box::new(node), controls.other_rate)
+    (Box::new(node), controls.transport_losses)
 }
 
 fn feedback(transport: &Publisher<Transport>) -> Made {
@@ -72,7 +75,7 @@ fn feedback(transport: &Publisher<Transport>) -> Made {
         Feedback::new(0.5).unwrap(),
     )
     .unwrap();
-    (Box::new(node), controls.other_rate)
+    (Box::new(node), controls.transport_losses)
 }
 
 /// Makes a node that reads `transport`.
@@ -126,5 +129,13 @@ fn a_later_one_is_counted_and_the_delay_runs_on_as_it_was() {
         for (frame, (&got, &want)) in got.iter().zip(&want).enumerate() {
             assert_near(got, want, 1e-6, &format!("{name}, frame {frame}"));
         }
+    }
+}
+
+#[test]
+fn a_queued_change_of_the_song_sounds_on_its_frame() {
+    for (name, make) in NODES {
+        println!("{name}");
+        queued_changes_sound_on_their_frames(true, |transport| make(transport).0);
     }
 }

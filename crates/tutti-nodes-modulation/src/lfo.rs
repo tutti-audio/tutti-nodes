@@ -32,9 +32,10 @@ pub struct SyncedLfoControls {
     /// The beats of one cycle: 1 is a quarter note. A length that is not above zero and finite
     /// holds the wave at the start of its first cycle.
     pub division: Param<BeatDuration>,
-    /// The publications of a transport at another rate than the graph's, which the node did not
-    /// follow (`refused`): [`SyncedTransport`].
-    pub other_rate: SharedCounter<Losses>,
+    /// The transport changes published after the node rendered their frame (`lost`), and the
+    /// publications at another rate than the graph's, which the node did not follow
+    /// (`refused`): [`SyncedTransport`].
+    pub transport_losses: SharedCounter<Losses>,
 }
 
 /// A low-frequency oscillator over `tutti_dsp_oscillator::Lfo`: a control signal in `-1..=1`, of a
@@ -85,13 +86,14 @@ pub struct SyncedLfoControls {
 ///
 /// `prepare` refuses a transport that counts frames at another rate than the graph's
 /// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
-/// [`other_rate`](SyncedLfoControls::other_rate) and not followed. While it is, the wave runs on at the speed it had,
+/// [`transport_losses`](SyncedLfoControls::transport_losses) and not followed. While it is, the wave runs on at the speed it had,
 /// as it would if the tempo stayed, and it is put back on the song when a transport at the graph's rate is published:
 /// the tone goes on with no step or stop.
 ///
-/// A transport change is exact only when it takes effect at least the graph's output latency after the next block; one
-/// that takes effect sooner is heard from the node's next output frame, and a beat before that frame (the downbeat of a
-/// Play included) is not given.
+/// Each change queued on the transport ([`Transport::next_change`]) is followed on its frame. One published after the
+/// node rendered that frame is followed from the next one, a beat between them not given, and is counted in
+/// [`transport_losses`](SyncedLfoControls::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
+/// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
 ///
 /// # Example
 ///
@@ -161,14 +163,14 @@ impl<F: Float> Lfo<F> {
     ) -> (Self, SyncedLfoControls) {
         let controls = SyncedLfoControls {
             division: Param::new(division),
-            other_rate: SharedCounter::new(),
+            transport_losses: SharedCounter::new(),
         };
         let node = Self {
             wave,
             rate: Rate::Beats(
                 transport.clone(),
                 controls.division.clone(),
-                controls.other_rate.clone(),
+                controls.transport_losses.clone(),
             ),
             float: PhantomData,
         };
@@ -197,12 +199,12 @@ impl<F: Float> Node<F> for Lfo<F> {
         let mut ports = Ports::new();
         let cell = match &self.rate {
             Rate::Hertz(cell) => cell,
-            Rate::Beats(transport, division, other_rate) => {
+            Rate::Beats(transport, division, transport_losses) => {
                 let out = ports.audio_output(ChannelMap::MONO);
                 let processor = SyncedLfoProcessor {
                     lfo: dsp::Lfo::new(self.wave, Hz::ZERO, sample_rate),
                     sample_rate,
-                    transport: SyncedTransport::new(transport, other_rate.clone(), cx)
+                    transport: SyncedTransport::new(transport, transport_losses.clone(), cx)
                         .map_err(PrepareError::failed)?,
                     division: division.clone(),
                     length: None,
@@ -304,7 +306,7 @@ impl<F: Float> Processor<F> for SyncedLfoProcessor {
         } = self;
         let (_, mut outputs) = io.audio();
         let mut output = outputs.get_mut(*out);
-        transport.read(|transport| {
+        transport.read(first..first + frames, |transport| {
             let Some(transport) = transport else {
                 // The wave runs on at the last rate it was given, from the place it was last put
                 // at, which is that of the frame before.
@@ -324,13 +326,15 @@ impl<F: Float> Processor<F> for SyncedLfoProcessor {
                 {
                     // The phase is the position's at every frame; the rate is the width of the
                     // band-limited jumps.
-                    let (cycles, rate) = transport_grid_cycles(transport, beats, Frame::new(frame));
+                    let frame = Frame::new(frame);
+                    let (cycles, rate) = transport_grid_cycles(transport.at(frame), beats, frame);
                     lfo.retarget(rate, *sample_rate);
                     lfo.locate(cycles);
                     *y = F::from_design(lfo.value().get());
                 }
             }
-            *stands = matches!(transport.playback(), Playback::Stopped { .. });
+            let last = transport.at(first + Samples::new(frames.get() - 1));
+            *stands = matches!(last.playback(), Playback::Stopped { .. });
         });
         // A stopped transport's place stands, and the wave with it until the transport or the
         // length is written.
@@ -340,9 +344,9 @@ impl<F: Float> Processor<F> for SyncedLfoProcessor {
         }
     }
 
-    fn wakes(&mut self, _: Frame, _: Samples) -> bool {
+    fn wakes(&mut self, first: Frame, frames: Samples) -> bool {
         let division = self.division.load();
-        self.transport.written()
+        self.transport.wakes(first, frames)
             || self
                 .length
                 .is_some_and(|read| read.get().to_bits() != division.get().to_bits())

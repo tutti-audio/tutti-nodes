@@ -1,5 +1,7 @@
 //! The events of the graph on their way to the plugin.
 
+use std::ops::Range;
+
 use std::iter::Peekable;
 
 use arrayvec::ArrayVec;
@@ -14,7 +16,7 @@ use tutti_ump::Ump;
 use tutti_ump::assembler::Step;
 use tutti_ump::function_block::GroupsSpanned;
 use tutti_ump::sysex7::Assembler;
-use tutti_units::{Losses, Semitones};
+use tutti_units::{Losses, Samples, Semitones};
 
 use crate::hosted::Hosted;
 
@@ -124,18 +126,26 @@ impl EventsIn {
         }
     }
 
-    /// Pushes the events of the block to `plugin`, those of all ports in one order of time. Returns whether there was
-    /// one.
+    /// Pushes the events in the frames `span` of the block to `plugin`, those of all ports in one order of time, each at
+    /// the frame `place` gives for its own. Returns whether there was one.
     pub(crate) fn push<F: Float>(
         &mut self,
         plugin: &mut impl Hosted<F>,
         io: &Io<'_, '_, F>,
+        span: &Range<usize>,
+        place: impl Fn(Samples) -> Samples,
     ) -> bool {
         // The graph refuses a node with more ports than this.
         let mut waiting: ArrayVec<Peekable<_>, MAX_PORTS_PER_KIND> = self
             .ports
             .iter()
-            .map(|port| io.event_input(port.input).iter().peekable())
+            .map(|port| {
+                let events = io.event_input(port.input).iter();
+                let events = events.skip_while(|event| event.offset.get() < span.start);
+                events
+                    .take_while(|event| event.offset.get() < span.end)
+                    .peekable()
+            })
             .collect();
         let mut any = false;
         loop {
@@ -148,7 +158,8 @@ impl EventsIn {
                 return any;
             };
             if let Some(event) = waiting[port].next() {
-                self.ports[port].push(plugin, Timed::new(event.offset, *event.value));
+                let at = place(event.offset);
+                self.ports[port].push(plugin, Timed::new(at, *event.value));
                 any = true;
             }
         }

@@ -18,7 +18,7 @@ use tutti_nodes_contract::releases_what_it_sounds;
 use tutti_nodes_contract::song::Song;
 use tutti_nodes_plugin::tutti_plugin::{Format, Notice, ProcessMode};
 use tutti_nodes_plugin::tutti_timeline::tutti_tempo::TempoMap;
-use tutti_nodes_plugin::tutti_timeline::{Playback, Transport};
+use tutti_nodes_plugin::tutti_timeline::{At, Command, Machine, Playback, StopMode, Transport};
 use tutti_nodes_plugin::{AddControlError, Publisher};
 use tutti_param::Param;
 use tutti_shared_plugin::transcript::{Kind, Saved, field};
@@ -77,6 +77,8 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         the_plugins_events_reach_the_graph,
         what_the_plugin_sounds_is_released,
         the_plugin_is_told_the_transport,
+        a_queued_change_is_told_on_its_frame,
+        a_block_takes_a_full_queue_of_changes,
         a_transport_of_another_rate_is_refused_and_one_published_later_is_not_told,
         the_plugin_is_told_that_the_host_records,
         one_recording_value_reaches_every_node,
@@ -99,6 +101,7 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
     let of_clap_alone = cases![a_note_a_clap_plugin_writes_as_midi_ends];
     let in_a_server = cases![
         a_late_block_is_silent_and_counted,
+        a_late_block_with_a_change_is_one_lost_block,
         a_limit_without_end_waits_for_the_block,
         the_notes_of_a_server_that_ended_are_ended,
         a_server_that_ended_is_silence,
@@ -593,6 +596,84 @@ fn the_plugin_is_told_the_transport(app: &App, hosting: Hosting) {
     }
 }
 
+fn a_queued_change_is_told_on_its_frame(app: &App, hosting: Hosting) {
+    let mut machine = Machine::new(Song::Stopped.transport());
+    let at = |frame| At::Frame(Frame::new(frame));
+    let commands = [
+        Command::Seek {
+            to: Beat::new(4.0),
+            at: at(20),
+        },
+        Command::Play { at: at(20) },
+        Command::Stop {
+            mode: StopMode::Stop,
+            at: at(50),
+        },
+    ];
+    for command in commands {
+        machine.command(command, Frame::ZERO).expect("a command");
+    }
+    let mut case = case(hosting, word::NOTES);
+    case.transport = Publisher::new(machine.transport().clone());
+    let Made {
+        mut node,
+        plugin,
+        readings,
+        ..
+    } = app.make::<f32>(&case);
+    let mut player = Player::new(&mut node);
+    // Around the first change and on each.
+    let on = |frame| timed(frame, note(note_on(60, 0x8000)));
+    let off = |frame| timed(frame, note(note_off(60)));
+    let heard = player.play(&[on(19), off(20), on(30), off(40), on(50)]);
+    let down = |frame| matches!(frame, 19 | 30..40 | 50..);
+    let want: Vec<_> = (0..BLOCK)
+        .map(|frame| if down(frame) { 60.0 } else { 0.0 })
+        .collect();
+    assert_eq!(heard, want);
+    drop(player);
+    let saved = app.finish(plugin);
+    let of = |kind| {
+        saved
+            .of(kind)
+            .map(|record| record.value)
+            .collect::<Vec<_>>()
+    };
+    // The calls start on the frames of the changes, and what is told of the song changes there.
+    assert_eq!(of(Kind::Block), [0.0, 20.0, 50.0]);
+    let playing: Vec<_> = told_states(hosting.format, &saved)
+        .into_iter()
+        .map(|told| told.0)
+        .collect();
+    assert_eq!(playing, [false, true, false]);
+    assert_eq!(readings.blocks_lost.get(), Losses::ZERO);
+}
+
+fn a_block_takes_a_full_queue_of_changes(app: &App, hosting: Hosting) {
+    let mut machine = Machine::new(Song::Loop.transport());
+    for k in 1..=Machine::CAPACITY as u64 {
+        let seek = Command::Seek {
+            to: Beat::new(k as f64),
+            at: At::Frame(Frame::new(k)),
+        };
+        machine.command(seek, Frame::ZERO).expect("a command");
+    }
+    let mut case = case(hosting, word::HALVE);
+    case.transport = Publisher::new(machine.transport().clone());
+    let Made {
+        mut node,
+        plugin,
+        readings,
+        ..
+    } = app.make::<f32>(&case);
+    Player::new(&mut node).play(&[]);
+    let saved = app.finish(plugin);
+    let starts: Vec<_> = saved.of(Kind::Block).map(|record| record.value).collect();
+    let want: Vec<_> = (0..=Machine::CAPACITY).map(|frame| frame as f64).collect();
+    assert_eq!(starts, want);
+    assert_eq!(readings.blocks_lost.get(), Losses::ZERO);
+}
+
 /// [`Song::Loop`]'s transport at 120 BPM, or one at `tempo` that counts frames at 44.1 kHz.
 fn at_44100(tempo: f64) -> Transport {
     let tempo = TempoMap::constant(Bpm::new(tempo).expect("a tempo"));
@@ -631,7 +712,7 @@ fn a_transport_of_another_rate_is_refused_and_one_published_later_is_not_told(
     player.play(&[]);
     case.transport.publish(at_44100(90.0));
     player.play(&[]);
-    assert_eq!(readings.other_rate.get(), Losses::refused(1));
+    assert_eq!(readings.transport_losses.get(), Losses::refused(1));
     drop(player);
     let saved = app.finish(plugin);
     let playing = told_states(hosting.format, &saved)
@@ -829,6 +910,45 @@ fn a_late_block_is_silent_and_counted(app: &App, hosting: Hosting) {
         readings.blocks_lost.get(),
         Losses::late(1) + Losses::refused(2)
     );
+    app.kill_server(plugin);
+}
+
+/// The plugin is not called again in a block it was late in, nor reset, and what comes after the
+/// change goes with the next block.
+fn a_late_block_with_a_change_is_one_lost_block(app: &App, hosting: Hosting) {
+    let mut machine = Machine::new(Song::Stopped.transport());
+    // One change in each of two blocks.
+    let at = |frame| At::Frame(Frame::new(frame));
+    let to = Beat::new(4.0);
+    for command in [
+        Command::Play { at: at(20) },
+        Command::Seek {
+            to,
+            at: at(BLOCK as u64 + 20),
+        },
+    ] {
+        machine.command(command, Frame::ZERO).expect("a command");
+    }
+    let mut case = case(hosting, word::HANG);
+    case.transport = Publisher::new(machine.transport().clone());
+    case.limit = Duration::from_millis(1);
+    case.own_server = true;
+    let Made {
+        mut node,
+        plugin,
+        readings,
+        ..
+    } = app.make::<f32>(&case);
+    let mut player = Player::new(&mut node);
+    let event = timed(30, note(note_on(60, 0x8000)));
+    assert_eq!(player.play(&[event]), [0.0; BLOCK]);
+    assert_eq!(readings.blocks_lost.get(), Losses::late(1));
+    assert_eq!(readings.input_lost.get(), Losses::ZERO);
+    // The plugin never takes this block, and the event was in it.
+    player.play(&[]);
+    assert_eq!(readings.input_lost.get(), Losses::refused(1));
+    let lost = Losses::late(1) + Losses::refused(1);
+    assert_eq!(readings.blocks_lost.get(), lost);
     app.kill_server(plugin);
 }
 

@@ -13,7 +13,7 @@ use tutti_units::{Losses, Samples, Velocity};
 #[derive(Debug)]
 pub(crate) struct EventsOut {
     ports: Box<[EventOutput]>,
-    /// The events a port takes in a block, which are the events a plugin can write in one.
+    /// The events a port takes in a block, which are the events a plugin can write in one call.
     room: usize,
     sounding: Sounding,
     refused: Losses,
@@ -124,9 +124,14 @@ impl EventsOut {
         }
     }
 
-    /// Writes the note-offs that are due, and the events of `output`, to the ports they are of.
-    /// Returns whether there was one, or a note-off is still due.
-    pub(crate) fn write<F: Float>(&mut self, output: &Output, io: &mut Io<'_, '_, F>) -> bool {
+    /// Writes the note-offs that are due, and the events of `output`, to the ports they are of. The plugin's call began at
+    /// the frame `start` of the block. Returns whether there was one, or a note-off is still due.
+    pub(crate) fn write<F: Float>(
+        &mut self,
+        output: &Output,
+        io: &mut Io<'_, '_, F>,
+        start: Samples,
+    ) -> bool {
         let due = |notes: &[Note]| notes.iter().any(|note| note.over);
         let any = due(&self.sounding.notes) || output.events().next().is_some();
         let has = |port: u16| usize::from(port) < self.ports.len();
@@ -144,18 +149,21 @@ impl EventsOut {
             let single = events().filter(|event| !matches!(event.value, OutEvent::SysEx { .. }));
             // Each event but a SysEx message is one packet. What is left after those is for the messages that are
             // several, so that a long one never takes the room of a note-off.
-            let mut spare = self.room.saturating_sub(single.count());
+            let single = single.count();
             let mut writer = io.event_output(event_output);
+            // An earlier call in the block has taken some of the room.
+            let mut spare = self.room.saturating_sub(writer.len() + single);
             self.sounding.notes.retain(|note| {
                 let due = note.over && note.port == port;
                 let sent = due
                     && note
                         .off()
-                        .all(|packet| writer.push_at(Samples::ZERO, packet).is_ok());
+                        .all(|packet| writer.push_at(start, packet).is_ok());
                 spare -= usize::from(sent).min(spare);
                 !sent
             });
             for event in events() {
+                let event = Timed::new(start + event.offset, event.value);
                 if !write_event(&mut self.sounding, &mut writer, &event, &mut spare) {
                     self.refused += Losses::refused(1);
                 }

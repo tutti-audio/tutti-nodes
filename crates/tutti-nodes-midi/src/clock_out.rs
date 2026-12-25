@@ -58,13 +58,14 @@ const BESIDE: u64 = 8;
 ///
 /// `prepare` refuses a transport that counts frames at another rate than the graph's
 /// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
-/// [`other_rate`](ClockOutReadings::other_rate) and not followed. While it is, the node does what it does at a stop: it
+/// [`transport_losses`](ClockOutReadings::transport_losses) and not followed. While it is, the node does what it does at a stop: it
 /// sends Stop, so no receiver runs on a wrong clock, and tells them the position and to go on when a transport at the
 /// graph's rate plays.
 ///
-/// A transport change is exact only when it takes effect at least the graph's output latency after the next block; one
-/// that takes effect sooner is heard from the node's next output frame, and a beat before that frame (the downbeat of a
-/// Play included) is not given.
+/// Each change queued on the transport ([`Transport::next_change`]) is followed on its frame. One published after the
+/// node rendered that frame is followed from the next one, a beat between them not given, and is counted in
+/// [`transport_losses`](ClockOutReadings::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
+/// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
 #[derive(Debug)]
 pub struct ClockOut {
     transport: Publisher<Transport>,
@@ -80,9 +81,10 @@ pub struct ClockOutReadings {
     pub losses: SharedCounter<Losses>,
     /// The starts of playback no Song Position Pointer reaches (`lost`): [`ClockCounts::unplaced`].
     pub unplaced: SharedCounter<Losses>,
-    /// The publications of a transport at another rate than the graph's, which the node did not
-    /// follow (`refused`): [`SyncedTransport`].
-    pub other_rate: SharedCounter<Losses>,
+    /// The transport changes published after the node rendered their frame (`lost`), and the
+    /// publications at another rate than the graph's, which the node did not follow
+    /// (`refused`): [`SyncedTransport`].
+    pub transport_losses: SharedCounter<Losses>,
 }
 
 impl ClockOut {
@@ -92,7 +94,7 @@ impl ClockOut {
         let readings = ClockOutReadings {
             losses: SharedCounter::new(),
             unplaced: SharedCounter::new(),
-            other_rate: SharedCounter::new(),
+            transport_losses: SharedCounter::new(),
         };
         let node = Self {
             transport: transport.clone(),
@@ -127,8 +129,12 @@ impl<F: Float> Node<F> for ClockOut {
         let processor = ClockOutProcessor {
             output,
             effect: tutti_midi_effects::ClockOut::new(self.group),
-            transport: SyncedTransport::new(&self.transport, self.readings.other_rate.clone(), cx)
-                .map_err(PrepareError::failed)?,
+            transport: SyncedTransport::new(
+                &self.transport,
+                self.readings.transport_losses.clone(),
+                cx,
+            )
+            .map_err(PrepareError::failed)?,
             stopped: Box::new(stopped_transport(cx)),
             readings: self.readings.clone(),
             seen: ClockCounts::default(),
@@ -150,15 +156,17 @@ struct ClockOutProcessor {
 impl<F: Float> Processor<F> for ClockOutProcessor {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let start = io.output_frame();
-        let end = Frame::new(start.get().saturating_add(io.block_frames().get() as u64));
+        let block = start..start + io.block_frames();
         let effect = &mut self.effect;
         let output = self.output;
         let stopped = &self.stopped;
-        let idle = self.transport.read(|transport| {
+        let idle = self.transport.read(block.clone(), |transport| {
             let transport = transport.unwrap_or(stopped);
             let mut out = io.event_output(output);
-            effect.process(transport, start..end, write(&mut out, start));
-            effect.is_idle(transport)
+            for (span, transport) in transport.spans(block.clone()) {
+                effect.process(transport, span, write(&mut out, start));
+            }
+            effect.is_idle(transport.at(block.end))
         });
         let now = self.effect.counts();
         if now != self.seen {
@@ -184,8 +192,8 @@ impl<F: Float> Processor<F> for ClockOutProcessor {
         stop(&self.effect, events);
     }
 
-    fn wakes(&mut self, _: Frame, _: Samples) -> bool {
-        self.transport.written()
+    fn wakes(&mut self, first: Frame, frames: Samples) -> bool {
+        self.transport.wakes(first, frames)
     }
 }
 

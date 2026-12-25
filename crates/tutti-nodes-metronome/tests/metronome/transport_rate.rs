@@ -1,10 +1,12 @@
 //! A transport at another rate than the graph's: refused at `prepare`, and one published later is
 //! counted and not followed, with no click for as long as it is in force.
 
-use tutti_nodes_contract::{refuses_the_other_rate, rendered_publishing, song_at};
-use tutti_nodes_metronome::tutti_timeline::Playback;
+use tutti_nodes_contract::{
+    queued_changes_sound_on_their_frames, refuses_the_other_rate, rendered_publishing, song_at,
+};
+use tutti_nodes_metronome::tutti_timeline::{At, Command, Machine, Playback, StopMode};
 use tutti_nodes_metronome::{Metronome, Publisher};
-use tutti_units::{Beat, Losses, SampleRate};
+use tutti_units::{Beat, Frame, Losses, SampleRate};
 
 const FRAMES: u64 = 120_000;
 /// Where the transport of another rate is published, which is inside the click of the second beat,
@@ -38,7 +40,7 @@ fn a_later_one_is_counted_and_gives_the_clicks_a_stop_gives() {
                 transport.publish(song_at(120.0, SampleRate::HZ_48000));
             }
         });
-        (out, controls.other_rate.get())
+        (out, controls.transport_losses.get())
     };
     let (want, none) = render(false);
     let (got, one) = render(true);
@@ -51,4 +53,33 @@ fn a_later_one_is_counted_and_gives_the_clicks_a_stop_gives() {
     );
     assert!(!sounds(30_000, AGAIN), "no click while it is not followed");
     assert!(sounds(AGAIN, FRAMES), "the clicks come back");
+}
+
+#[test]
+fn a_queued_change_of_the_song_sounds_on_its_frame() {
+    queued_changes_sound_on_their_frames(false, |transport| Metronome::<f64>::new(transport).0);
+}
+
+/// A click given on the frame before a queued stop sounds to its end, as one before a stop that comes
+/// on the first frame of a block does.
+#[test]
+fn a_queued_stop_inside_a_block_lets_the_click_ring_out() {
+    let playing = song_at(120.0, SampleRate::HZ_48000)
+        .with_playback(Playback::Playing {
+            since: Frame::ZERO,
+            from: Beat::new(1.0 - 499.0 / 24_000.0),
+        })
+        .unwrap();
+    let render = |transport| {
+        let publisher = Publisher::new(transport);
+        rendered_publishing(Metronome::<f64>::new(&publisher).0, 3_000, false, |_| {})
+    };
+    let mut machine = Machine::new(playing.clone());
+    let stop = Command::Stop {
+        mode: StopMode::Pause,
+        at: At::Frame(Frame::new(500)),
+    };
+    machine.command(stop, Frame::ZERO).unwrap();
+    let got = render(machine.transport().clone());
+    assert_eq!(got, render(playing));
 }

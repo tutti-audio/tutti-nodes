@@ -15,8 +15,8 @@ a node; each is a change to the crate named.
 
 ## Transport
 
-- **`Transport::next_grid_frame` and `jumps_between` are asked at the node's output frame**, which latency compensation
-  puts ahead of the render block: a snapshot taken into force at a block's start is read for frames past it.
+- **A jump that waits for a beat or a bar has no frame** until the transport reaches one, so it is in no snapshot and no
+  node, a streamed clip's feeder included, gets ready for it before.
 - **A synced delay under a tempo map that changes along the song is never skipped while the transport plays**: the time
   moves with no publication, so nothing would wake it.
 - **A `ClipPlayer`'s chase is what a General MIDI 2 receiver keeps.** A controller, registered or assignable parameter

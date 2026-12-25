@@ -71,11 +71,13 @@ const FINAL: usize = 2;
 ///
 /// `prepare` refuses a transport that counts frames at another rate than the graph's
 /// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
-/// [`other_rate`](MtcOutReadings::other_rate) and not followed. While it is, the node does what it
+/// [`transport_losses`](MtcOutReadings::transport_losses) and not followed. While it is, the node does what it
 /// does at a stop, and says where the transport is anew when one at the graph's rate plays.
 ///
-/// A transport change is exact only when it takes effect at least the graph's output latency
-/// after the next block; one that takes effect sooner is heard from the node's next output frame.
+/// Each change queued on the transport ([`Transport::next_change`]) is followed on its frame. One published after the
+/// node rendered that frame is followed from the next one, a beat between them not given, and is counted in
+/// [`transport_losses`](MtcOutReadings::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
+/// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
 #[derive(Debug)]
 pub struct MtcOut {
     transport: Publisher<Transport>,
@@ -90,9 +92,10 @@ pub struct MtcOut {
 pub struct MtcOutReadings {
     /// The messages the output refused (`refused`): [`MtcCounts::refused`].
     pub losses: SharedCounter<Losses>,
-    /// The publications of a transport at another rate than the graph's, which the node did not
-    /// follow (`refused`): [`SyncedTransport`].
-    pub other_rate: SharedCounter<Losses>,
+    /// The transport changes published after the node rendered their frame (`lost`), and the
+    /// publications at another rate than the graph's, which the node did not follow
+    /// (`refused`): [`SyncedTransport`].
+    pub transport_losses: SharedCounter<Losses>,
 }
 
 impl MtcOut {
@@ -102,7 +105,7 @@ impl MtcOut {
     pub fn new(transport: &Publisher<Transport>, origin: TimeCode) -> (Self, MtcOutReadings) {
         let readings = MtcOutReadings {
             losses: SharedCounter::new(),
-            other_rate: SharedCounter::new(),
+            transport_losses: SharedCounter::new(),
         };
         let node = Self {
             transport: transport.clone(),
@@ -137,8 +140,12 @@ impl<F: Float> Node<F> for MtcOut {
         let processor = MtcOutProcessor {
             output,
             effect: tutti_midi_effects::MtcOut::new(self.group, self.origin),
-            transport: SyncedTransport::new(&self.transport, self.readings.other_rate.clone(), cx)
-                .map_err(PrepareError::failed)?,
+            transport: SyncedTransport::new(
+                &self.transport,
+                self.readings.transport_losses.clone(),
+                cx,
+            )
+            .map_err(PrepareError::failed)?,
             stopped: Box::new(stopped_transport(cx)),
             readings: self.readings.clone(),
             seen: MtcCounts::default(),
@@ -160,16 +167,18 @@ struct MtcOutProcessor {
 impl<F: Float> Processor<F> for MtcOutProcessor {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let start = io.output_frame();
-        let end = Frame::new(start.get().saturating_add(io.block_frames().get() as u64));
+        let block = start..start + io.block_frames();
         let effect = &mut self.effect;
         let output = self.output;
         let stopped = &self.stopped;
-        let idle = self.transport.read(|transport| {
+        let idle = self.transport.read(block.clone(), |transport| {
             let mut out = io.event_output(output);
             match transport {
                 Some(transport) => {
-                    effect.process(transport, start..end, write(&mut out, start));
-                    effect.is_idle(transport)
+                    for (span, transport) in transport.spans(block.clone()) {
+                        effect.process(transport, span, write(&mut out, start));
+                    }
+                    effect.is_idle(transport.at(block.end))
                 }
                 None => {
                     effect.halt(start, write(&mut out, start));
@@ -198,8 +207,8 @@ impl<F: Float> Processor<F> for MtcOutProcessor {
         last(&self.effect, events);
     }
 
-    fn wakes(&mut self, _: Frame, _: Samples) -> bool {
-        self.transport.written()
+    fn wakes(&mut self, first: Frame, frames: Samples) -> bool {
+        self.transport.wakes(first, frames)
     }
 }
 

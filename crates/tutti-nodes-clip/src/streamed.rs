@@ -5,7 +5,7 @@ use crate::error::ClipError;
 use crate::handle::{ClipHandle, Shared, SourceBounds, StreamedClipHandle};
 use crate::handle::{Prepared, Reach, Stored};
 use crate::material::Paged;
-use crate::processor::{AHEAD, Direct, Engine};
+use crate::processor::{AHEAD, Direct, Engine, Roll, prepares_for};
 use crate::value::Streamed;
 use crate::wanted::wanted;
 use arc_lend::Publisher;
@@ -506,12 +506,23 @@ pub struct ClipFeeder<F: Float, T: ClipSource<F>> {
     targets: Vec<(Target, Vec<Range<Samples>>)>,
     /// What the last [`fill`](Self::fill) found of each.
     pins: Vec<(Target, Pin)>,
-    /// The transport, the value and the cues planned from last.
-    planned: Option<(Arc<Transport>, Generation, Generation)>,
+    /// What was planned from last.
+    planned: Option<Planned>,
     /// The output frame up to which everything wanted has been sent, under `planned`.
     covered: Option<u64>,
     /// Who the node tells of missing frames.
     notify: Publisher<Option<Notifier>>,
+}
+
+/// What a [`ClipFeeder`] plans from.
+struct Planned {
+    transport: Arc<Transport>,
+    /// Whether it was stopped where the node was.
+    stopped: bool,
+    /// The changes of the transport that had come where the node was.
+    changes: u64,
+    value: Generation,
+    cues: Generation,
 }
 
 impl<F: Float, T: ClipSource<F>> fmt::Debug for ClipFeeder<F, T> {
@@ -521,28 +532,38 @@ impl<F: Float, T: ClipSource<F>> fmt::Debug for ClipFeeder<F, T> {
 }
 
 impl<F: Float, T: ClipSource<F>> ClipFeeder<F, T> {
-    /// Lists the targets of `transport` and `cues`, the most urgent first, and the source
-    /// frames `clip` reads from each.
-    fn aim(&mut self, transport: &Transport, clip: Option<&Prepared<F, Streamed>>, cues: &Cues) {
+    /// Lists the targets of `transport` for a node at `from` and those of `cues`, the most urgent
+    /// first, and the source frames `clip` reads from each.
+    fn aim(
+        &mut self,
+        transport: &Transport,
+        clip: Option<&Prepared<F, Streamed>>,
+        cues: &Cues,
+        from: Frame,
+    ) {
         self.targets.clear();
         let Some(clip) = clip.filter(|_| transport.rate() == self.rate) else {
             return;
         };
-        let loop_start = transport
+        let now = transport.at(from);
+        let loop_start = now
             .loop_region()
-            .map(|region| (Target::LoopStart, region.start()));
+            .map(|region| (Target::LoopStart, now, region.start()));
+        // The first queued change that starts the transport or moves it while it rolls.
+        let end = Frame::new(u64::MAX);
         let jump = transport
-            .pending_jump()
-            .map(|jump| (Target::Jump, jump.beat));
+            .spans(from..end)
+            .find(|(_, then)| Roll::of(then).is_some_and(|roll| Some(roll) != Roll::of(now)))
+            .map(|(span, then)| (Target::Jump, then, then.position_at(span.start).beat));
         let of = cues.generation;
         let cues = cues
             .beats
             .iter()
             .enumerate()
-            .map(|(place, beat)| (Target::Cue { of, place }, *beat));
-        for (target, beat) in [loop_start, jump].into_iter().flatten().chain(cues) {
+            .map(|(place, beat)| (Target::Cue { of, place }, now, *beat));
+        for (target, then, beat) in [loop_start, jump].into_iter().flatten().chain(cues) {
             self.targets
-                .push((target, self.margin_from(transport, clip, beat)));
+                .push((target, self.margin_from(then, clip, beat)));
         }
     }
 
@@ -576,7 +597,9 @@ impl<F: Float, T: ClipSource<F>> ClipFeeder<F, T> {
         let transport = self.transport.current();
         let value = self.values.current();
         let spans = match value.clip.as_ref() {
-            Some(clip) if transport.rate() == self.rate => self.margin_from(&transport, clip, beat),
+            Some(clip) if transport.rate() == self.rate => {
+                self.margin_from(transport.at(self.node()), clip, beat)
+            }
             _ => Vec::new(),
         };
         if spans.is_empty() {
@@ -602,44 +625,48 @@ impl<F: Float, T: ClipSource<F>> ClipFeeder<F, T> {
         let Some(clip) = clip.filter(|_| transport.rate() == self.rate) else {
             return to;
         };
-        // What a play would read is planned as though a stopped transport played from here. Its
-        // beat is finite, so it can.
-        let rolls = match transport.playback() {
-            Playback::Playing { .. } => None,
-            Playback::Stopped { beat } => {
-                let since = Frame::new(from);
-                let playing = Playback::Playing { since, from: beat };
-                transport.clone().with_playback(playing).ok()
-            }
+        // What a play would read is planned as though a transport that stays stopped played from
+        // `since`. Its beat is finite, so it can.
+        let play = |now: &Transport, since: Frame| {
+            let from = now.position_at(since).beat;
+            let playing = Playback::Playing { since, from };
+            now.clone().with_playback(playing).ok()
         };
-        // What a play reads first is planned first: the margin from the stopped beat, or the
-        // lookahead where that is shorter. The node is prepared once it has it.
-        if let Some(rolls) = &rolls {
-            let first = from.saturating_add(self.kept.min(self.window));
-            wanted(rolls, clip, from..first, &mut self.spans);
+        let next = prepares_for(transport, Frame::new(from));
+        // What a stopped transport's play reads first is planned first: the margin from its place,
+        // or the lookahead where that is shorter. The node is prepared once it has it.
+        if transport.at(Frame::new(from)).roll_frame().is_none() {
+            let since = next
+                .roll_frame()
+                .map_or(from, |frame| frame.get().max(from));
+            let first = since..since.saturating_add(self.kept.min(self.window));
+            match next.roll_frame() {
+                Some(_) => wanted(next, clip, first, &mut self.spans),
+                None => play(next, Frame::new(from))
+                    .map_or(to, |rolls| wanted(&rolls, clip, first, &mut self.spans)),
+            };
         }
         self.first = self.spans.len();
-        let played = rolls.as_ref().unwrap_or(transport);
-        // A start or a seek queued for a frame within the window: the path as it is up to that
-        // frame, and from there on as it will be.
-        let jump = transport
-            .pending_jump()
-            .and_then(|jump| Some((jump.frame?.get().max(from), jump.beat)))
-            .filter(|(frame, _)| *frame < to);
-        let before = jump.map_or(to, |(frame, _)| frame);
-        let reached = wanted(played, clip, from..before, &mut self.spans);
-        match jump {
-            Some((frame, beat)) if reached == before => {
-                let since = Frame::new(frame);
-                let playing = Playback::Playing { since, from: beat };
-                // The beat of a queued jump is finite.
-                match transport.clone().with_playback(playing) {
-                    Ok(after) => wanted(&after, clip, frame..to, &mut self.spans),
-                    Err(_) => reached,
+        for (span, now) in transport.spans(Frame::new(from)..Frame::new(to)) {
+            let (start, end) = (span.start.get(), span.end.get());
+            if now.roll_frame().is_some() {
+                let reached = wanted(now, clip, start..end, &mut self.spans);
+                if reached < end {
+                    return reached;
                 }
+            } else if prepares_for(transport, span.start).roll_frame().is_none() {
+                // It stays stopped.
+                let last = transport.at(Frame::new(u64::MAX));
+                return play(last, span.start)
+                    .map_or(to, |rolls| wanted(&rolls, clip, start..to, &mut self.spans));
             }
-            _ => reached,
         }
+        to
+    }
+
+    /// The output frame the node is at.
+    fn node(&self) -> Frame {
+        Frame::new(self.at.get().saturating_sub(1))
     }
 
     /// One step towards having what the lookahead reads in the node's slots: at most one page
@@ -659,33 +686,38 @@ impl<F: Float, T: ClipSource<F>> ClipFeeder<F, T> {
         let transport = self.transport.current();
         let value = self.values.current();
         let cues = self.cues.current();
-        let same = self.planned.as_ref().is_some_and(|(then, generation, _)| {
-            Arc::ptr_eq(then, &transport) && *generation == value.generation
+        let node = self.node();
+        let now = transport.at(node);
+        let stopped = now.roll_frame().is_none();
+        let same = self.planned.as_ref().is_some_and(|planned| {
+            Arc::ptr_eq(&planned.transport, &transport)
+                && planned.value == value.generation
+                && planned.stopped == stopped
         });
         if !same {
             self.covered = None;
         }
-        // New cues change the targets and nothing of what is about to sound.
-        let cued = |(_, _, then): &(_, _, Generation)| *then == cues.generation;
+        // New cues, and a queued change that has come, change the targets and nothing of what is about
+        // to sound.
+        let changes = now.change_count();
+        let cued =
+            |planned: &Planned| planned.cues == cues.generation && planned.changes == changes;
         if !same || !self.planned.as_ref().is_some_and(cued) {
-            self.aim(&transport, value.clip.as_ref(), &cues);
+            self.aim(&transport, value.clip.as_ref(), &cues, node);
         }
         // While the transport rolls the node says where it is.
-        let node = self.at.get().saturating_sub(1);
-        let from = match transport.playback() {
-            Playback::Playing { since, .. } => node.max(since.get()),
-            Playback::Stopped { .. } => node,
+        let from = match now.playback() {
+            Playback::Playing { since, .. } => node.max(since).get(),
+            Playback::Stopped { .. } => node.get(),
         };
         // The plan is kept while the transport, the value and the window stay. Stopped with
         // nothing queued, it reads the same from any frame.
-        let start = (matches!(transport.playback(), Playback::Playing { .. })
-            || transport.pending_jump().is_some())
-        .then_some(from);
+        let start = (!stopped || now.next_change().is_some()).then_some(from);
         if !same || self.window_of_spans.0 != start {
             let to = self.plan(&transport, value.clip.as_ref(), from);
             self.window_of_spans = (start, to - from);
         }
-        if !same && matches!(transport.playback(), Playback::Stopped { .. }) {
+        if !same && stopped {
             self.needed.publish(Some(Needed {
                 transport: Arc::clone(&transport),
                 value: value.generation,
@@ -693,7 +725,13 @@ impl<F: Float, T: ClipSource<F>> ClipFeeder<F, T> {
             }));
         }
         let to = from.saturating_add(self.window_of_spans.1);
-        self.planned = Some((transport, value.generation, cues.generation));
+        self.planned = Some(Planned {
+            transport,
+            stopped,
+            changes,
+            value: value.generation,
+            cues: cues.generation,
+        });
         let mut spans = Wanted::new(&self.spans);
         let mut targets: Vec<_> = self
             .targets

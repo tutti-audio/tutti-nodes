@@ -50,9 +50,10 @@ pub struct SyncedPhaserControls {
     pub depth: Param<Normalized>,
     /// As [`PhaserControls::feedback`].
     pub feedback: Param<Feedback>,
-    /// The publications of a transport at another rate than the graph's, which the node did not
-    /// follow (`refused`): [`SyncedTransport`](tutti_nodes_control::SyncedTransport).
-    pub other_rate: SharedCounter<Losses>,
+    /// The transport changes published after the node rendered their frame (`lost`), and the
+    /// publications at another rate than the graph's, which the node did not follow
+    /// (`refused`): [`SyncedTransport`](tutti_nodes_control::SyncedTransport).
+    pub transport_losses: SharedCounter<Losses>,
 }
 
 /// A phaser over tutti-dsp-time-varying-delay: on each channel a chain of first-order all-pass
@@ -113,13 +114,14 @@ pub struct SyncedPhaserControls {
 ///
 /// `prepare` refuses a transport that counts frames at another rate than the graph's
 /// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
-/// [`other_rate`](SyncedPhaserControls::other_rate) and not followed. While it is, the sweep runs on at the speed it
+/// [`transport_losses`](SyncedPhaserControls::transport_losses) and not followed. While it is, the sweep runs on at the speed it
 /// had, as it would if the tempo stayed, and it is put back on the song when a transport at the graph's rate is
 /// published: the tone goes on with no step or stop.
 ///
-/// A transport change is exact only when it takes effect at least the graph's output latency after the next block; one
-/// that takes effect sooner is heard from the node's next output frame, and a beat before that frame (the downbeat of a
-/// Play included) is not given.
+/// Each change queued on the transport ([`Transport::next_change`]) is followed on its frame. One published after the
+/// node rendered that frame is followed from the next one, a beat between them not given, and is counted in
+/// [`transport_losses`](SyncedPhaserControls::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
+/// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
 ///
 /// # Example
 ///
@@ -223,7 +225,7 @@ impl<F: Float> Phaser<F> {
         let start = DesignControls::DEFAULT;
         let controls = SyncedPhaserControls {
             division: Param::new(division),
-            other_rate: SharedCounter::new(),
+            transport_losses: SharedCounter::new(),
             depth: Param::new(start.depth),
             feedback: Param::new(start.feedback),
         };
@@ -235,7 +237,7 @@ impl<F: Float> Phaser<F> {
             rate: Rate::Beats(
                 transport.clone(),
                 controls.division.clone(),
-                controls.other_rate.clone(),
+                controls.transport_losses.clone(),
             ),
             depth: controls.depth.clone(),
             feedback: controls.feedback.clone(),
@@ -277,8 +279,8 @@ impl<F: Float> Node<F> for Phaser<F> {
                 Offset::Octaves,
                 Hz::ZERO..=MAX_RATE,
             )),
-            Rate::Beats(transport, division, other_rate) => Source::Song(
-                Song::new(transport, division.clone(), other_rate.clone(), cx)
+            Rate::Beats(transport, division, transport_losses) => Source::Song(
+                Song::new(transport, division.clone(), transport_losses.clone(), cx)
                     .map_err(PrepareError::failed)?,
             ),
         };
@@ -383,7 +385,7 @@ impl<F: Float> Processor<F> for PhaserProcessor<F> {
         let mut even = true;
         if let Source::Song(song) = &mut self.rate {
             song.advance(skipped);
-            even = song.runs_evenly();
+            even = song.runs_evenly(first, frames);
             if starting {
                 // A sweep that starts is where the song is, with no glide to it.
                 self.phaser.locate(song.cycles_at(first));
@@ -467,10 +469,10 @@ impl<F: Float> Processor<F> for PhaserProcessor<F> {
         }
     }
 
-    fn wakes(&mut self, _: Frame, _: Samples) -> bool {
+    fn wakes(&mut self, first: Frame, frames: Samples) -> bool {
         match &mut self.rate {
             Source::Cell(_) => false,
-            Source::Song(song) => song.published() || song.written(),
+            Source::Song(song) => song.wakes(first, frames),
         }
     }
 }

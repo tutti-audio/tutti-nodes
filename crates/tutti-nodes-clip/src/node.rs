@@ -47,10 +47,15 @@ use tutti_timeline::Transport;
 /// transport, seek, report each clip's reading, and play when the locate says to roll. From the
 /// frame playback rolls on, the output does not depend on how long that took.
 ///
-/// A clip reads nothing ahead of a queued start or seek
-/// ([`Transport::pending_jump`](tutti_timeline::Transport::pending_jump)): its audio is in
-/// memory, and it composes from the snapshot that applies it. So a tempo map or a loop queued
-/// on the same frame, which only that snapshot shows, is what it plays from that frame.
+/// While the transport is stopped, the reading is of the place it plays from next: where a queued
+/// change starts it, or where the last one queued leaves it.
+///
+/// # A queued change
+///
+/// A clip follows each change queued on the transport
+/// ([`Transport::next_change`](tutti_timeline::Transport::next_change)) on its frame, wherever in
+/// a block that is. One published after the clip has composed that frame, which is up to 64
+/// frames ahead of what it has output, is faded in from the next block on.
 ///
 /// # Latency and idle
 ///

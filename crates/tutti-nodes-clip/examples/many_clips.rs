@@ -190,8 +190,10 @@ impl App {
         if let Some(region) = transport.loop_region() {
             jump_to(frame_of(region.get().start));
         }
-        if let Some(jump) = transport.pending_jump() {
-            jump_to(frame_of(jump.beat));
+        // So are the places its queued changes take it to.
+        let queued = transport.spans(Frame::new(self.now as u64)..Frame::new(u64::MAX));
+        for (span, transport) in queued.skip(1) {
+            jump_to(frame_of(transport.position_at(span.start).beat));
         }
         match self.intent {
             Some(Intent::Once { place, .. }) => jump_to(place),

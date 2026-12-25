@@ -2379,6 +2379,7 @@ dependencies = [
 name = "tutti-nodes-contract"
 version = "0.1.0"
 dependencies = [
+ "arc-lend",
  "assert_no_alloc",
  "flush-denormals",
  "rubato",
@@ -3461,7 +3462,7 @@ dependencies = [
 [[package]]
 name = "tutti-timeline"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-timeline?rev=a84ad5de96d760e70e3e4e28fb35a820daad839f#a84ad5de96d760e70e3e4e28fb35a820daad839f"
+source = "git+https://github.com/tutti-audio/tutti-timeline?rev=b02a448a6c51e29065b6b04c12c78cdf02230d4f#b02a448a6c51e29065b6b04c12c78cdf02230d4f"
 dependencies = [
  "arrayvec",
  "libm",

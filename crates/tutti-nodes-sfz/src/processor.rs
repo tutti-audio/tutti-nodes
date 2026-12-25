@@ -573,8 +573,10 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
     }
 
     fn transport_at(&mut self, frame: u64) -> Option<Transport> {
-        self.transport.as_mut()?.read(|transport| {
-            let position = transport?.position_at(Frame::new(frame));
+        let at = Frame::new(frame);
+        let only = at..at + Samples::new(1);
+        self.transport.as_mut()?.read(only, |transport| {
+            let position = transport?.at(at).position_at(at);
             Some(Transport {
                 tempo: position.tempo,
                 position: position.beat,

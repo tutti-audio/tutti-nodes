@@ -113,6 +113,28 @@ fn a_synced_echo_is_the_beats_later_by_the_tempo_map() {
 }
 
 #[test]
+fn a_chord_on_the_frame_of_an_echo_leaves_the_echo_on_it() {
+    let map = TempoMap::constant(Bpm::new(120.0).unwrap());
+    let transport = playing(stopped(map, MeterMap::default()), 0, 0.0);
+    let mut delay = delay(1, 1.0, 64);
+    // The echo of 60 is due on frame 24 000, on which two notes start.
+    let chord = [
+        (24_000, on(64)),
+        (24_000, on(67)),
+        (24_100, off(64)),
+        (24_100, off(67)),
+    ];
+    let events: Vec<_> = [(0, on(60)), (100, off(60))]
+        .into_iter()
+        .chain(chord)
+        .collect();
+    let out = render(&mut delay, &Timing::beats(1.0, transport), &events, 60_000);
+    let on_beat: Vec<_> = ons(&out).into_iter().filter(|o| o.0 == 24_000).collect();
+    assert_eq!(on_beat, [(24_000, 64), (24_000, 67), (24_000, 60)]);
+    no_stuck_note(&out);
+}
+
+#[test]
 fn a_full_queue_refuses_and_counts() {
     // Room for three echoes: six events.
     let mut full = delay(3, 1.0, 6);

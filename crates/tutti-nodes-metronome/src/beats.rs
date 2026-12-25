@@ -50,7 +50,7 @@ pub(crate) fn beats(
 }
 
 /// Calls `on_beat` for each frame of `first..end` with a click, in order: the beats of `count_in`
-/// on the frames the transport does not move, then the beats of the song.
+/// on the frames the transport does not move, and the beats of the song.
 pub(crate) fn clicks(
     transport: &Transport,
     count_in: Option<CountIn>,
@@ -58,12 +58,16 @@ pub(crate) fn clicks(
     end: Frame,
     mut on_beat: impl FnMut(Frame, ClickKind),
 ) {
-    if let Some(count_in) = count_in {
-        let until = match transport.playback() {
-            Playback::Playing { since, .. } => end.min(since),
-            Playback::Stopped { .. } => end,
-        };
-        count_in.beats(transport, first, until, &mut on_beat);
+    for (span, now) in transport.spans(first..end) {
+        if let Some(count_in) = count_in {
+            let until = match now.playback() {
+                Playback::Playing { since, .. } => span.end.min(since),
+                Playback::Stopped { .. } => span.end,
+            };
+            // It counts at the tempo and the meter of the place the song starts from.
+            let song = transport.at(count_in.play_at);
+            count_in.beats(song, span.start, until, &mut on_beat);
+        }
+        beats(now, span.start, span.end, &mut on_beat);
     }
-    beats(transport, first, end, on_beat);
 }

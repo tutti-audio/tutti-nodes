@@ -239,9 +239,11 @@ impl MidiDelay {
         end: u64,
         emit: &mut dyn FnMut(Frame, Ump) -> bool,
     ) {
-        let Some(last) = end.checked_sub(1) else {
+        // What is due on the clock's own frame goes out with the frames after it.
+        if end <= self.clock.frame() {
             return;
-        };
+        }
+        let last = end - 1;
         let reach = self.clock.time(transport, last) + tolerance(one_frame(transport, last));
         while let Some((due, echo)) = self.queue.pop_before(Due(reach)) {
             let at = self.clock.frame_of(transport, due.0, last);

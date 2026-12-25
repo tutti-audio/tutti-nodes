@@ -37,6 +37,7 @@ tutti-graph.workspace = true
 assert_no_alloc.workspace = true
 # The transports of the songs a synced node is tested under.
 tutti-timeline.workspace = true
+arc-lend.workspace = true
 tutti-tempo.workspace = true
 tutti-music.workspace = true
 

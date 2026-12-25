@@ -354,7 +354,7 @@ fn a_transport_of_another_rate_is_counted() {
     near(rig.play(100, &[on(0, 60)])[99], level(0.5));
     transport.publish(at(SampleRate::HZ_44100));
     rig.play(100, &[on(0, 60)]);
-    assert_ne!(rig.handle.other_rate(), Losses::refused(0));
+    assert_ne!(rig.handle.transport_losses(), Losses::refused(0));
 }
 
 #[test]

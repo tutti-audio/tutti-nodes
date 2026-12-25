@@ -17,10 +17,11 @@
 
 use crate::handle::Prepared;
 use crate::material::Material;
-use crate::place::{State, next_sound, place, place_after, place_from};
+use crate::place::{State, next_sound, place, place_from};
 use crate::processor::{AHEAD, Block, Engine, Roll, Side};
 use crate::settings::{FASTEST, VocoderSettings, detector_span};
 use crate::value::ClipMap;
+use core::ops::Range;
 use tutti_buffers::{ChannelCount, Float, Planes, PlanesMut};
 use tutti_dsp_sample::{Interpolation, PlaybackPosition};
 use tutti_dsp_stft::{FftFloat, PlacedVocoder, TransientDetector, Transients};
@@ -70,15 +71,8 @@ enum Stage {
 enum Anchor {
     /// The roll of a transport that stands on this beat, whenever it comes.
     Standing(Beat),
-    /// The frame a rolling transport rolled from.
+    /// The frame a transport rolls from, now or by a queued change.
     Rolled(Roll),
-    /// The roll a queued seek will make, counting from the same frame: how many seeks it will
-    /// have had is not known before it applies.
-    Queued {
-        since: Frame,
-        /// The frame the seek applies on.
-        at: Frame,
-    },
 }
 
 /// The frames a priming under a bridge takes each hop: more than the one of a priming ahead,
@@ -101,8 +95,27 @@ struct Bridge {
     /// The place the source was read from before it was moved to the path's, and the index of the
     /// move: the two are crossfaded over [`AHEAD`] frames from there.
     left: Option<(i64, i64, i64)>,
+    /// The index it started on, where nothing else crossfades onto it: what the vocoder went on to
+    /// is faded out over [`AHEAD`] frames from there.
+    after: Option<i64>,
     /// The clip was laid elsewhere on the timeline: the source read is placed on the path at once.
     relaid: bool,
+}
+
+impl Bridge {
+    /// Reads the source from the path's place on, `position` at `index`. It is crossfaded there,
+    /// unless the voice does so, as `spliced` says. One in the middle of a crossfade stays where it
+    /// is: it is near the path.
+    fn place(&mut self, index: i64, position: i128, spliced: bool) {
+        if !spliced {
+            let fades = |from: Option<i64>| from.is_some_and(|from| index < from + AHEAD as i64);
+            if fades(self.left.map(|left| left.2)) {
+                return;
+            }
+            self.left = Some((self.from, self.position, index));
+        }
+        (self.from, self.position) = (index, (position >> 32) as i64);
+    }
 }
 
 /// The gain of the side a crossfade goes to, at `at` of one that starts at `from`: linear, the
@@ -133,33 +146,58 @@ impl<F: Float, A> Path<'_, F, A> {
         let since = match self.anchor {
             Anchor::Standing(_) => Frame::ZERO,
             Anchor::Rolled(roll) => roll.since,
-            Anchor::Queued { since, .. } => since,
         };
         Frame::new(since.get().saturating_add_signed(index))
     }
 
+    /// Writes to `states` the path from `index` on. The path of a roll is nowhere before the roll
+    /// and after it.
     fn place(&self, index: i64, states: &mut [State], hint: &mut usize) {
         let index = index.max(0) as u64;
         match self.anchor {
             Anchor::Standing(beat) => {
-                place_from(self.transport, self.clip, beat, index, states, hint);
+                let last = self.transport.at(Frame::new(u64::MAX));
+                place_from(last, self.clip, beat, index, states, hint);
             }
             Anchor::Rolled(roll) => {
                 let from = Frame::new(roll.since.get().saturating_add(index));
                 place(self.transport, Some(self.clip), from, states, hint);
-            }
-            Anchor::Queued { since, at } => {
-                let from = Frame::new(since.get().saturating_add(index));
-                // Before the seek applies, the path after it is nowhere.
-                let before = (at.get().saturating_sub(from.get()) as usize).min(states.len());
-                states[..before].fill(State::default());
-                let rest = &mut states[before..];
-                if !rest.is_empty() {
-                    let from = from + Samples::new(before);
-                    place_after(self.transport, self.clip, from, rest, hint);
+                let to = from + Samples::new(states.len());
+                for (span, now) in self.transport.spans(from..to) {
+                    if Roll::of(now) != Some(roll) {
+                        let at = |frame: Frame| (frame.get() - from.get()) as usize;
+                        states[at(span.start)..at(span.end)].fill(State::default());
+                    }
                 }
             }
         }
+    }
+}
+
+impl<'a, F: Float, A> Path<'a, F, A> {
+    /// The queued changes on the indices `span` that the path jumps at, for frames of `grid`: their
+    /// length and the hop between them. The path of a transport that stands has none.
+    fn queued_jumps<'h>(
+        self,
+        span: Range<i64>,
+        (length, hop): (usize, usize),
+        hint: &'h mut usize,
+    ) -> impl Iterator<Item = Jump> + use<'a, 'h, F, A> {
+        let since = match self.anchor {
+            Anchor::Standing(_) => None,
+            Anchor::Rolled(roll) => Some(roll.since.get() as i64),
+        };
+        let frames = self.frame(span.start - 1)..self.frame(span.end.max(span.start));
+        let changes = self.transport.spans(frames).skip(1);
+        changes.filter_map(move |(change, _)| {
+            let at = change.start.get() as i64 - since?;
+            let mut sides = [State::default(); 2];
+            self.place(at - 1, &mut sides, hint);
+            let [prior, next] = &sides;
+            let map = self.clip.map.as_ref();
+            let jumps = prior.sounds && next.sounds && jumps(prior, next, map, length, hop);
+            jumps.then_some(Jump { at, sides })
+        })
     }
 }
 
@@ -168,9 +206,9 @@ pub(crate) struct Vocoded<F: Float + FftFloat> {
     heads: [Head<F>; 2],
     /// The head whose side sounds, or is primed to.
     now: usize,
-    /// The index the other head was switched away from at: it has the frames before it, which
-    /// may be composed again.
-    switched: Option<i64>,
+    /// The output frame the other head was switched away from at: it has the frames before it,
+    /// which may be composed again.
+    switched: Option<Frame>,
     /// The index of the jump ahead that the other head is primed for.
     prepared: Option<i64>,
     /// None until the path is looked along again: at the start, and after a change.
@@ -179,6 +217,7 @@ pub(crate) struct Vocoded<F: Float + FftFloat> {
     ahead: u64,
     /// A change took the path where the vocoder's frames cannot follow: they are bridged to it.
     moved: bool,
+    length: usize,
     hop: usize,
     /// The frames from a hop edge of the node to its own.
     offset: u64,
@@ -188,6 +227,8 @@ pub(crate) struct Vocoded<F: Float + FftFloat> {
     /// The positions a bridge reads, and the frames of the place it was moved from.
     bridged: Box<[PlaybackPosition]>,
     left: Box<[F]>,
+    /// The frames a vocoder went on to under the start of a bridge.
+    after: Box<[F]>,
     /// Whether what comes next has been looked for.
     aimed: bool,
     /// Of the path the scout looks along.
@@ -200,19 +241,59 @@ fn detects<F: Float, A>(clip: &Prepared<F, A>) -> bool {
     clip.reach.is_some_and(|reach| reach.detects)
 }
 
-/// Whether the position, on `line` with `prior` the frame before, jumps onto `state` at `index`.
-fn jumps_off(prior: &State, line: &Line, state: &State, index: i64, map: Option<&ClipMap>) -> bool {
+/// Whether frames `hop` apart, of `length` frames, follow a path moved under them by `moved` source
+/// frames, at a speed of `step` since: whether the next one's step is at most a window and a frame
+/// forward, and goes back no further than a hop, which is waited out.
+fn follows(moved: f64, step: f64, length: usize, hop: usize) -> bool {
+    let next = moved + step * hop as f64;
+    // A frame of room for the rounding of both positions.
+    next <= (length + 2) as f64 && next >= -(hop as f64)
+}
+
+/// Whether `next`, the frame after `prior`, is another side for frames `hop` apart of `length`
+/// frames: another roll, or a jump of the position. A queued change of the tempo, the meter or the
+/// loop that moves it by little is followed.
+fn jumps(prior: &State, next: &State, map: Option<&ClipMap>, length: usize, hop: usize) -> bool {
+    let followed = || {
+        prior
+            .moved_to(next)
+            .is_some_and(|moved| follows(moved, next.step / COUNTS, length, hop))
+    };
+    (prior.sounds && next.sounds && next.located) || (prior.jumps_to(next, map) && !followed())
+}
+
+/// Whether the position, on `line` with `prior` the frame before, jumps onto `state` at `index`,
+/// for frames `hop` apart of `length` frames.
+fn jumps_off(
+    prior: &State,
+    line: &Line,
+    state: &State,
+    index: i64,
+    map: Option<&ClipMap>,
+    (length, hop): (usize, usize),
+) -> bool {
     state.sounds
         && if prior.sounds {
-            prior.jumps_to(state, map)
+            jumps(prior, state, map, length, hop)
         } else {
             (state.position as f64 / COUNTS - line.at(index)).abs() > 1.0
         }
 }
 
+/// A jump a head's path comes to.
+#[derive(Clone, Copy)]
+struct Jump {
+    /// The first index of the new side.
+    at: i64,
+    /// The states of the path before it and on it.
+    sides: [State; 2],
+}
+
 /// The path looked along for where it next jumps, ahead of the frames.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 struct Scout {
+    /// The path it looks along.
+    anchor: Anchor,
     /// The last index looked at, the state there and the line it is on.
     index: i64,
     state: State,
@@ -299,7 +380,7 @@ struct Head<F: Float + FftFloat> {
     state: State,
     line: Line,
     /// The index at which the path was seen to jump from that line.
-    jumps_at: Option<i64>,
+    jump: Option<Jump>,
     /// The position stated for the last frame.
     stated: Option<i64>,
     /// The source frames changes have moved the path under the clip by, past what the frames
@@ -347,7 +428,7 @@ impl<F: Float + FftFloat> Head<F> {
             walked: 0,
             state: State::default(),
             line: Line::default(),
-            jumps_at: None,
+            jump: None,
             stated: None,
             drift: 0.0,
             scanned: 0,
@@ -375,7 +456,7 @@ impl<F: Float + FftFloat> Head<F> {
         let mut state = [State::default()];
         path.place(index, &mut state, &mut self.hint);
         let [state] = state;
-        let other = index < self.first || self.jumps_at.is_some_and(|at| index >= at);
+        let other = index < self.first || self.is_past_jump(index);
         if state.sounds && index >= 0 && !other {
             (state.position as f64 / COUNTS, state.step / COUNTS)
         } else {
@@ -405,7 +486,7 @@ impl<F: Float + FftFloat> Head<F> {
         (self.first, self.first_position) = (index, state.position);
         (self.low, self.high) = (index, index);
         (self.walked, self.state, self.line) = (index, state, Line::of(index, &state));
-        (self.stated, self.jumps_at, self.drift) = (None, None, 0.0);
+        (self.stated, self.jump, self.drift) = (None, None, 0.0);
         self.vocoder.start(index);
         self.look(looks && detects(path.clip));
         // The detector reads to what the last frame of the priming asks for before any runs.
@@ -438,6 +519,9 @@ impl<F: Float + FftFloat> Head<F> {
     /// The source frame the detector reads to before the frame centred on `centre` runs.
     fn needs<A>(&mut self, path: Path<'_, F, A>, centre: i64) -> i64 {
         let margin = self.margin();
+        if self.jump.is_none() {
+            self.look_for_jump(path, self.walked, centre + margin);
+        }
         let (here, _) = self.probe(path, centre);
         let (there, _) = self.probe(path, centre + margin);
         self.ahead = (centre + margin, there.round() as i64);
@@ -514,32 +598,89 @@ impl<F: Float + FftFloat> Head<F> {
         index
     }
 
+    /// Whether `index` is on the new side of the jump the path comes to.
+    fn is_past_jump(&self, index: i64) -> bool {
+        self.jump.is_some_and(|jump| index >= jump.at)
+    }
+
     /// Takes a change that moved the path under the clip by `moved` source frames, at a speed of
-    /// `step` since. Whether the frames can still follow it: whether the next one's step, with all
-    /// that has moved since the last was placed, is at most a window and a frame forward, and
-    /// goes back no further than a hop, which is waited out.
+    /// `step` since. Whether the frames can still follow it, with all that has moved since the last
+    /// was placed: one they cannot is not counted in.
     fn moves(&mut self, moved: f64, step: f64) -> bool {
-        self.drift += moved;
-        let next = self.drift + step * self.hop as f64;
-        // A frame of room for the rounding of both positions.
-        next <= (self.length + 2) as f64 && next >= -(self.hop as f64)
+        let drift = self.drift + moved;
+        let followed = follows(drift, step, self.length, self.hop);
+        if followed {
+            self.drift = drift;
+        }
+        followed
+    }
+
+    /// Looks for the first queued change after index `from`, as far as `to`, that the path jumps at.
+    fn look_for_jump<A>(&mut self, path: Path<'_, F, A>, from: i64, to: i64) {
+        let grid = (self.length, self.hop);
+        let from = from.max(self.first);
+        self.jump = path
+            .queued_jumps(from + 1..to + 1, grid, &mut self.hint)
+            .next();
+    }
+
+    /// Looks again for the jump the path comes to, after a change from index `from` on. One whose
+    /// two sides are what they were is kept.
+    fn look_again<A>(&mut self, path: Path<'_, F, A>, from: i64) {
+        if let Some(jump) = self.jump {
+            let mut sides = [State::default(); 2];
+            path.place(jump.at - 1, &mut sides, &mut self.hint);
+            let same = |(now, then): (&State, &State)| now.sounds_as(then);
+            if sides.iter().zip(&jump.sides).all(same) {
+                // One queued before it comes first.
+                let to = jump.at - 1;
+                self.look_for_jump(path, from, to);
+                self.jump = self.jump.or(Some(jump));
+                return;
+            }
+        }
+        // As far as the path was walked, and as the detector was told of it.
+        let to = self.ahead.0.max(self.walked + 1);
+        self.look_for_jump(path, from, to);
+        // The walk goes on from what the path is now where it got to, if that is no new side.
+        if self.is_past_jump(self.walked) {
+            return;
+        }
+        let mut state = [State::default()];
+        path.place(self.walked, &mut state, &mut self.hint);
+        [self.state] = state;
+        if self.state.sounds {
+            self.line = Line::of(self.walked, &self.state);
+        }
     }
 
     /// Walks the path to `centre`. A jump on the way is not taken: from there the line runs on,
-    /// which is the old side of it, and `jumps_at` says where.
+    /// which is the old side of it, and `jump` says where.
     fn walk<A>(&mut self, path: Path<'_, F, A>, centre: i64) {
         let map = path.clip.map.as_ref();
         // Bounded by the hop: a start leaves `walked` at the first output, before which the
         // first centres lie, and every frame after takes the centre a hop on, whatever index a
         // render asks for ([`goes_on`](Self::goes_on) lets it run a margin of frames to it).
-        while self.walked < centre && self.jumps_at.is_none() {
-            let len = ((centre - self.walked) as usize).min(CHUNK - 1);
+        loop {
+            let end = self.jump.map_or(centre, |jump| centre.min(jump.at - 1));
+            if self.walked >= end {
+                return;
+            }
+            let len = ((end - self.walked) as usize).min(CHUNK - 1);
             path.place(self.walked + 1, &mut self.states[..len], &mut self.hint);
             for k in 0..len {
                 let state = self.states[k];
                 let index = self.walked + 1 + k as i64;
-                if jumps_off(&self.state, &self.line, &state, index, map) {
-                    self.jumps_at = Some(index);
+                let grid = (self.length, self.hop);
+                let step = state.step / COUNTS;
+                let moved = self.state.moved_to(&state);
+                if jumps_off(&self.state, &self.line, &state, index, map, grid)
+                    || moved.is_some_and(|moved| !self.moves(moved, step))
+                {
+                    self.jump = Some(Jump {
+                        at: index,
+                        sides: [self.state, state],
+                    });
                     self.walked = index - 1;
                     return;
                 }
@@ -561,7 +702,7 @@ impl<F: Float + FftFloat> Head<F> {
         self.walk(source.path, centre);
         let path = self.line.at(centre).round() as i64;
         // A path behind what was stated is waited for. One more than a window and a frame past
-        // it cannot be stated: a change that takes it there is bridged before a frame is placed.
+        // it cannot be stated: changes that take it there are bridged.
         let position = self
             .stated
             .map_or(path, |last| path.clamp(last, last + self.length as i64 + 1));
@@ -663,6 +804,36 @@ impl<F: Float + FftFloat> Head<F> {
         }
     }
 
+    /// Writes to `out` the [`AHEAD`] frames from `index` on that the vocoder goes on to on the path it
+    /// was on. Whether it was sounding there.
+    fn keep_on<M: Material<F>>(
+        &mut self,
+        source: &mut Source<'_, '_, F, M>,
+        index: i64,
+        out: &mut [F],
+    ) -> bool {
+        let sounded = self.stage == Stage::Primed
+            && self.anchor == source.path.anchor
+            && self.first < index
+            && (self.low..=self.high).contains(&index);
+        if !sounded {
+            return false;
+        }
+        self.make(source, index + AHEAD as i64);
+        for (c, plane) in out.as_chunks_mut::<AHEAD>().0.iter_mut().enumerate() {
+            let ring = &self.raw[c * self.capacity..(c + 1) * self.capacity];
+            for (k, sample) in plane.iter_mut().enumerate() {
+                let at = index + k as i64;
+                *sample = if (self.low..self.high).contains(&at) {
+                    ring[at.rem_euclid(self.capacity as i64) as usize]
+                } else {
+                    F::ZERO
+                };
+            }
+        }
+        true
+    }
+
     /// Runs frames until what is made reaches `end`.
     fn make<M: Material<F>>(&mut self, source: &mut Source<'_, '_, F, M>, end: i64) {
         // Each turn finishes a hop, but for the first few after a start.
@@ -736,12 +907,14 @@ impl<F: Float + FftFloat> Vocoded<F> {
             ahead: settings.reach(true).lead as u64 + 2 * hop as u64,
             moved: false,
             hint: 0,
+            length,
             hop,
             offset: settings.offset().frames(Samples::new(hop)).get() as u64,
             bridge_frames: (over.div_ceil(BRIDGE_STEPS) * hop) as i64,
             bridge: None,
             bridged: vec![PlaybackPosition::default(); AHEAD + 1].into_boxed_slice(),
             left: vec![F::ZERO; AHEAD * channels.count()].into_boxed_slice(),
+            after: vec![F::ZERO; AHEAD * channels.count()].into_boxed_slice(),
             aimed: false,
             late,
         }
@@ -764,25 +937,20 @@ impl<F: Float + FftFloat> Vocoded<F> {
         (self.scout, self.moved, self.aimed) = (None, false, false);
     }
 
-    /// Where the spare is primed for the jump onto `index`, where the path of `anchor` reads
-    /// `position`, it takes over from there.
-    fn switch(&mut self, anchor: Anchor, index: i64, position: i128) {
+    /// Where the spare is primed for the jump onto `index`, the output frame `frame`, where the path
+    /// of `anchor` reads `position`, it takes over from there.
+    fn switch(&mut self, anchor: Anchor, index: i64, frame: Frame, position: i128) {
         if self.prepared != Some(index) {
             return;
         }
         let spare = self.spare();
-        let same_roll = match (spare.anchor, anchor) {
-            (Anchor::Queued { since, .. }, Anchor::Rolled(roll)) => since == roll.since,
-            (was, now) => was == now,
-        };
         if spare.stage == Stage::Primed
-            && same_roll
+            && spare.anchor == anchor
             && spare.first == index
             && (position - spare.first_position).unsigned_abs() < (1u128 << 32)
         {
-            spare.anchor = anchor;
             self.now ^= 1;
-            self.switched = Some(index);
+            self.switched = Some(frame);
             (self.prepared, self.bridge) = (None, None);
             self.moved = false;
         }
@@ -792,9 +960,9 @@ impl<F: Float + FftFloat> Vocoded<F> {
     /// the vocoder takes over.
     fn start_bridge<A>(&mut self, path: Path<'_, F, A>, index: i64, position: i128) {
         let join = index + self.bridge_frames;
-        // A vocoder that took over shortly before a wrap would be left there unprimed for it:
+        // A vocoder that took over shortly before a jump would be left there unprimed for it:
         // the bridge goes on instead.
-        let short = self.wraps_soon_after(path.transport, path.frame(join));
+        let short = self.jumps_soon_after(path, join);
         let head = self.head();
         let primes = !short && head.aim(path, join, false);
         head.anchor = path.anchor;
@@ -806,21 +974,24 @@ impl<F: Float + FftFloat> Vocoded<F> {
             next: (index, position),
             join: primes.then_some(join),
             left: None,
+            after: None,
             relaid: false,
         });
         self.late.add(Losses::lost(1));
     }
 
-    /// Whether playback wraps after `frame` sooner than a priming takes. It asks of the path: a
-    /// loop that is set and that playback is past, or far from, answers no.
-    fn wraps_soon_after(&self, transport: &Transport, frame: Frame) -> bool {
-        let from = frame + Samples::new(1);
-        let to = from + Samples::new(self.ahead as usize);
-        transport.jumps_between(from, to).total() > 0
-    }
-
-    fn anchor_of(transport: &Transport) -> Option<(Anchor, u64)> {
-        Roll::of(transport).map(|roll| (Anchor::Rolled(roll), roll.since.get()))
+    /// Whether the path jumps after `index` sooner than a priming takes: playback wraps, or a queued
+    /// change moves it. It asks of the path: a loop that is set and that playback is past, or far
+    /// from, answers no.
+    fn jumps_soon_after<A>(&mut self, path: Path<'_, F, A>, index: i64) -> bool {
+        let (from, to) = (index + 1, index + 1 + self.ahead as i64);
+        let mut spans = path.transport.spans(path.frame(from)..path.frame(to));
+        let grid = (self.length, self.hop);
+        spans.any(|(span, now)| now.jumps_between(span.start, span.end).total() > 0)
+            || path
+                .queued_jumps(from..to, grid, &mut self.hint)
+                .next()
+                .is_some()
     }
 
     /// Writes to `out` the source read at unit step from `from`, an index and the source frame
@@ -872,46 +1043,43 @@ impl<F: Float + FftFloat> Vocoded<F> {
         block: &Block<'_, F, M::Audio>,
         clip: &Prepared<F, M::Audio>,
     ) -> bool {
-        let Some((anchor, roll)) = Self::anchor_of(block.transport) else {
+        let next = block.from + block.frames;
+        let now = block.transport.at(next);
+        let Some(roll) = Roll::of(now) else {
             return false;
         };
-        let next = block.from + block.frames;
+        let anchor = Anchor::Rolled(roll);
         // The first index not composed for good: those from it on are composed ahead.
-        let emitted = next.get() as i64 - roll as i64;
+        let emitted = next.get() as i64 - roll.since.get() as i64;
         let composed = emitted + AHEAD as i64;
         let horizon = composed + self.ahead as i64;
         // The spare has the frames before a switch until they are out.
-        if self.switched.is_some_and(|at| emitted < at) {
+        if self.switched.is_some_and(|at| next < at) {
             return false;
         }
         self.switched = None;
         if self.prepared.is_some_and(|at| at < emitted) {
             self.prepared = None;
         }
-        let queued = block
-            .transport
-            .pending_jump()
-            .filter(|jump| jump.rolls)
-            .and_then(|jump| jump.frame)
-            .filter(|&at| at >= next)
-            .map(|at| {
-                let since = Frame::new(roll);
-                let index = at.get() as i64 - roll as i64;
-                (Anchor::Queued { since, at }, index)
-            })
-            .filter(|&(_, index)| index <= horizon);
+        // Past the horizon nothing is prepared.
+        let end = Frame::new(roll.since.get().saturating_add_signed(horizon + 1));
+        let queued = self.queued_jump(block, clip, roll, next..end);
         let path = Path {
             transport: block.transport,
             clip,
             anchor,
         };
         // A clip that is silent is primed for what comes by where it next sounds.
-        // A path jumps of itself at a loop's wrap or at a jump of the time map, and nowhere else.
-        let may_jump = block.transport.loop_region().is_some() || warps(clip);
+        // Between the queued changes a path jumps at a loop's wrap or at a jump of the time map,
+        // and nowhere else.
+        let may_jump = now.loop_region().is_some() || warps(clip);
         let looks = may_jump && !block.free;
         let found = match looks {
             true => self.scout(path, composed, horizon, block.frames),
-            false => None,
+            false => {
+                self.scout = None;
+                None
+            }
         };
         let target = match (queued, found) {
             (Some((after, seek)), found) if found.is_none_or(|at| seek <= at) => {
@@ -933,6 +1101,7 @@ impl<F: Float + FftFloat> Vocoded<F> {
         let kept = before == Some(index)
             && spare.stage != Stage::Idle
             && spare.transients == detects
+            && (spare.anchor == anchor || block.published)
             && (!block.published || {
                 let (position, _) = spare.probe(path, index);
                 (position - spare.first_position as f64 / COUNTS).abs() < 1.0
@@ -949,6 +1118,44 @@ impl<F: Float + FftFloat> Vocoded<F> {
         priming && block.free
     }
 
+    /// The first change queued in `frames`, from where `roll` is in force, that the path jumps at:
+    /// its index and what it counts from. None where a stop comes first: what a start after it
+    /// brings is primed for once the transport stands.
+    fn queued_jump<A>(
+        &mut self,
+        block: &Block<'_, F, A>,
+        clip: &Prepared<F, A>,
+        roll: Roll,
+        frames: Range<Frame>,
+    ) -> Option<(Anchor, i64)> {
+        let from = frames.start;
+        let path = Path {
+            transport: block.transport,
+            clip,
+            anchor: Anchor::Rolled(roll),
+        };
+        for (span, then) in block.transport.spans(frames).skip(1) {
+            let at = span.start;
+            let index = at.get() as i64 - roll.since.get() as i64;
+            let then = Roll::of(then)?;
+            if then == roll {
+                let grid = (self.length, self.hop);
+                let mut here = path.queued_jumps(index..index + 1, grid, &mut self.hint);
+                if here.next().is_some() {
+                    return Some((path.anchor, index));
+                }
+                continue;
+            }
+            // The other head of a silent clip is primed for its next sound, whichever roll that
+            // is of.
+            let sounds_before =
+                || next_sound(block.transport, clip, from).is_some_and(|(sounds, _)| sounds < at);
+            let seeks = then.since == roll.since && (!block.free || sounds_before());
+            return seeks.then_some((Anchor::Rolled(then), index));
+        }
+        None
+    }
+
     /// The index of the first jump of the path after `composed`, as far as `horizon`, looked for
     /// after a block of `frames` frames.
     fn scout<A>(
@@ -958,7 +1165,7 @@ impl<F: Float + FftFloat> Vocoded<F> {
         horizon: i64,
         frames: Samples,
     ) -> Option<i64> {
-        let mut scout = match self.scout {
+        let mut scout = match self.scout.filter(|scout| scout.anchor == path.anchor) {
             Some(mut scout) => {
                 // Past the jump found, it looks on from there.
                 if scout.found.is_some_and(|at| at < composed) {
@@ -974,6 +1181,7 @@ impl<F: Float + FftFloat> Vocoded<F> {
                 path.place(index, &mut state, &mut self.hint);
                 let [state] = state;
                 Scout {
+                    anchor: path.anchor,
                     index,
                     state,
                     line: Line::of(index, &state),
@@ -993,8 +1201,9 @@ impl<F: Float + FftFloat> Vocoded<F> {
             for state in &states[..len] {
                 let index = scout.index + 1;
                 scout.index = index;
+                let grid = (self.length, self.hop);
                 let jumps =
-                    scout.sounded && jumps_off(&scout.state, &scout.line, state, index, map);
+                    scout.sounded && jumps_off(&scout.state, &scout.line, state, index, map, grid);
                 if state.sounds {
                     scout.line = Line::of(index, state);
                     scout.sounded = true;
@@ -1010,28 +1219,28 @@ impl<F: Float + FftFloat> Vocoded<F> {
         scout.found
     }
 
-    /// The next index the clip sounds at from a transport that is not rolling yet or from
-    /// `after` on one that is.
+    /// The next index the clip sounds at from `after` on, by the transport and its queued changes.
+    /// Where it sounds nowhere and the transport comes to stand, the one it sounds at if it plays
+    /// from there.
     fn target<A>(
         transport: &Transport,
         clip: &Prepared<F, A>,
         after: Frame,
     ) -> Option<(Anchor, i64)> {
-        match transport.playback() {
-            Playback::Playing { .. } => {
-                let (anchor, roll) = Self::anchor_of(transport)?;
-                let sounds = next_sound(transport, clip, after)?;
-                Some((anchor, sounds.get().saturating_sub(roll) as i64))
-            }
-            Playback::Stopped { beat } => {
-                let view = transport.tempo_map().view(transport.rate());
-                let mut view = view;
-                let now = view.seconds_at(beat).get();
-                let start = view.seconds_at(clip.start).get();
-                let frames = ((start - now) * transport.rate().get() - 1e-6).ceil();
-                Some((Anchor::Standing(beat), frames.max(0.0) as i64))
-            }
+        if let Some((sounds, now)) = next_sound(transport, clip, after) {
+            let roll = Roll::of(now)?;
+            let index = sounds.get().saturating_sub(roll.since.get()) as i64;
+            return Some((Anchor::Rolled(roll), index));
         }
+        let last = transport.at(Frame::new(u64::MAX));
+        let Playback::Stopped { beat } = last.playback() else {
+            return None;
+        };
+        let mut view = last.tempo_map().view(last.rate());
+        let now = view.seconds_at(beat).get();
+        let start = view.seconds_at(clip.start).get();
+        let frames = ((start - now) * last.rate().get() - 1e-6).ceil();
+        Some((Anchor::Standing(beat), frames.max(0.0) as i64))
     }
 
     /// The hop edges of the node's own grid that a block crosses.
@@ -1048,30 +1257,60 @@ where
 {
     const BOUND_TO_A_ROLL: bool = true;
 
-    fn jumps(&self, prior: &State, next: &State, map: Option<&ClipMap>) -> bool {
+    fn jumps(&self, prior: &State, next: &State, map: Option<&ClipMap>, at: Frame) -> bool {
         // A vocoder's side ends at every jump: the frames after it are another vocoder's, or
-        // the source's under a bridge.
-        prior.jumps_to(next, map)
+        // the source's under a bridge. So it does where small moves add up to one.
+        let head = &self.heads[self.now];
+        let added_up = || match (head.anchor, head.jump) {
+            (Anchor::Rolled(roll), Some(jump)) => {
+                at.get() as i64 - roll.since.get() as i64 == jump.at
+            }
+            _ => false,
+        };
+        jumps(prior, next, map, self.length, self.hop) || prior.sounds && next.sounds && added_up()
     }
 
-    fn changed(&mut self, transport: &Transport, from: Frame, then: &State, now: &State) {
-        // What was taken over for a jump that has not come out is looked at anew: the frames
-        // before it are the other head's again.
-        if let (Some(at), Some((_, roll))) = (self.switched, Self::anchor_of(transport))
-            && (from.get() as i64 - roll as i64) < at
-        {
-            self.now ^= 1;
-            self.prepared = Some(at);
-            self.switched = None;
-        }
+    fn changed(
+        &mut self,
+        transport: &Transport,
+        clip: Option<&Prepared<F, M::Audio>>,
+        from: Frame,
+        then: &State,
+        now: &State,
+    ) {
         for head in &mut self.heads {
-            head.jumps_at = None;
+            let anchor = head.anchor;
+            match (clip, anchor) {
+                (Some(clip), Anchor::Rolled(roll)) => {
+                    let path = Path {
+                        transport,
+                        clip,
+                        anchor,
+                    };
+                    head.look_again(path, from.get() as i64 - roll.since.get() as i64);
+                }
+                _ => head.jump = None,
+            }
         }
-        if then.sounds && now.sounds {
+        // One that is where it was has moved nothing.
+        if then.sounds && now.sounds && !then.reads_as(now) {
             let moved = (now.position - then.position) as f64 / COUNTS;
-            if !self.head().moves(moved, now.step / COUNTS) {
+            // The frame is of the head from before a jump that has not come out.
+            let before = self.switched.is_some_and(|at| from < at);
+            let head = &mut self.heads[self.now ^ usize::from(before)];
+            if !head.moves(moved, now.step / COUNTS) {
                 self.moved = true;
             }
+        }
+    }
+
+    fn composes_again(&mut self, from: Frame) {
+        // What was taken over for a jump that has not come out is looked at anew: the frames
+        // before it are the other head's again.
+        if self.switched.is_some_and(|at| from < at) {
+            self.prepared = Some(self.head().first);
+            self.now ^= 1;
+            self.switched = None;
         }
     }
 
@@ -1101,10 +1340,11 @@ where
         let len = side.positions.len() - 1;
         missing[..len].fill(false);
         let silence = |out: &mut [F]| out[..width * len].fill(F::ZERO);
-        let Some((anchor, roll)) = Self::anchor_of(side.transport) else {
+        let Some(roll) = side.roll else {
             return silence(out);
         };
-        let index = side.first.get() as i64 - roll as i64;
+        let anchor = Anchor::Rolled(roll);
+        let index = side.first.get() as i64 - roll.since.get() as i64;
         let mut source = Source {
             material,
             path: Path {
@@ -1115,24 +1355,36 @@ where
         };
         let position = side.positions[0].get();
         if !side.run_on {
-            self.switch(anchor, index, position);
+            self.switch(anchor, index, side.first, position);
         }
         // The frames before a switch are the other head's, and so is what is run on from it.
         let now = match self.switched {
-            Some(at) if index < at || side.run_on && index == at => self.now ^ 1,
+            Some(at) if side.first < at || side.run_on && side.first == at => self.now ^ 1,
             _ => self.now,
         };
         let current = now == self.now;
         // A bridge in hand goes on for its roll. Past where the vocoder took over, and past what
         // may be composed again, it is done; so it is once the vocoder has taken over where the
-        // path moves, which is then a move of the vocoder's and starts a bridge of its own.
-        let over = AHEAD as i64 * if self.moved && current { 1 } else { 3 };
+        // path moves, which is then a move of the vocoder's and starts a bridge of its own. One
+        // the voice crossfades away from is done with the vocoder still fading in.
+        let moved = self.moved || self.heads[now].is_past_jump(index);
+        let over = AHEAD as i64
+            * match (current && !side.run_on, side.spliced, moved) {
+                (true, true, _) => 0,
+                (true, false, true) => 1,
+                _ => 3,
+            };
         let done = |join: i64| index >= join + over;
         self.bridge = self
             .bridge
             .filter(|bridge| bridge.anchor == anchor && !bridge.join.is_some_and(done));
         if let Some(mut bridge) = self.bridge.filter(|_| !side.run_on && current) {
-            self.moved = false;
+            // A move while the vocoder fades in is its own, once it has.
+            let taken_over = bridge.join.is_some_and(|join| index >= join);
+            self.moved &= taken_over;
+            if side.spliced {
+                (bridge.left, bridge.after) = (None, None);
+            }
             let (next, expected) = bridge.next;
             // Frames composed again are a change's. The source is not placed anew for each, as
             // changes closer than a splice is long would leave nothing but splices, at neither
@@ -1153,31 +1405,35 @@ where
             let again = index != next || jumped || bridge.relaid;
             if jumped || before || bridge.relaid || index < next && spent {
                 bridge.relaid = false;
-                (bridge.from, bridge.position) = (index, (position >> 32) as i64);
+                bridge.place(index, position, side.spliced);
             }
             self.bridge = Some(bridge);
             // Where the path moved what it primes for, it primes anew.
             let moved = again
+                && !taken_over
                 && bridge.join.is_some_and(|join| {
                     let head = self.head();
+                    if head.is_past_jump(index) {
+                        return true;
+                    }
                     let (there, _) = head.probe(source.path, join);
                     (there - head.first_position as f64 / COUNTS).abs() > 1.0
                 });
             if moved {
                 let join = index + self.bridge_frames;
-                bridge.join = (!self.wraps_soon_after(side.transport, source.path.frame(join))
+                bridge.join = (!self.jumps_soon_after(source.path, join)
                     && self.heads[now].aim(source.path, join, false))
                 .then_some(join);
                 self.heads[now].anchor = anchor;
                 self.bridge = Some(bridge);
             }
-            // No wrap comes soon any more: the loop is off, or longer, or past.
+            // No jump comes soon any more: the loop is off, or longer, or past, or a change is.
             let join = index + self.bridge_frames;
             if bridge.join.is_none()
-                && !self.wraps_soon_after(side.transport, source.path.frame(join))
+                && !self.jumps_soon_after(source.path, join)
                 && self.heads[now].probe_sounds(source.path, join)
             {
-                (bridge.from, bridge.position) = (index, (position >> 32) as i64);
+                bridge.place(index, position, false);
                 bridge.join = self.heads[now]
                     .aim(source.path, join, false)
                     .then_some(join);
@@ -1188,7 +1444,7 @@ where
         let follows = head.stage == Stage::Primed
             && head.goes_on(anchor, index, position)
             && !(current && !side.run_on && self.moved)
-            && (side.run_on || head.jumps_at.is_none_or(|at| index < at));
+            && (side.run_on || !head.is_past_jump(index));
         if self.bridge.is_none() || !current {
             if follows {
                 head.anchor = anchor;
@@ -1196,7 +1452,11 @@ where
                 // A run on is of frames the vocoder has made: without them it is silent.
                 return silence(out);
             } else {
+                let after = !side.spliced && head.keep_on(&mut source, index, &mut self.after);
                 self.start_bridge(source.path, index, position);
+                if let Some(bridge) = self.bridge.as_mut().filter(|_| after) {
+                    bridge.after = Some(index);
+                }
             }
         }
         self.aimed = false;
@@ -1226,8 +1486,7 @@ where
                 bridge.join = self.heads[now]
                     .aim(source.path, further, false)
                     .then_some(further);
-                bridge.left = Some((bridge.from, bridge.position, index));
-                (bridge.from, bridge.position) = (index, (position >> 32) as i64);
+                bridge.place(index, position, false);
                 self.heads[now].anchor = anchor;
                 self.bridge = Some(bridge);
             }
@@ -1277,6 +1536,16 @@ where
                             let new = ring[at.rem_euclid(stride as i64) as usize];
                             *sample += (new - *sample) * F::from_design(gain);
                         }
+                    }
+                }
+            }
+            if let Some(from) = bridge.after {
+                let begun = usize::try_from(index - from).unwrap_or(AHEAD).min(AHEAD);
+                let old = self.after.as_chunks::<AHEAD>().0.iter();
+                for (old, new) in old.zip(out.chunks_exact_mut(len)) {
+                    for (k, (old, new)) in old[begun..].iter().zip(new).enumerate() {
+                        let gain = faded(index + k as i64, from);
+                        *new = *old + (*new - *old) * F::from_design(gain);
                     }
                 }
             }
@@ -1374,9 +1643,5 @@ where
 
     fn clear(&mut self) {
         self.drop_all();
-    }
-
-    fn notice(&self) -> u64 {
-        self.ahead + AHEAD as u64
     }
 }

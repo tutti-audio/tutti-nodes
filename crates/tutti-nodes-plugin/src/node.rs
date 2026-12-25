@@ -45,7 +45,8 @@ use crate::song::transport_at;
 /// # Details
 ///
 /// - The plugin is told the position, tempo and loop of the transport at the start of each block, and whether the
-///   host records ([`with_recording`](Self::with_recording)).
+///   host records ([`with_recording`](Self::with_recording)). A block with queued transport changes inside is
+///   given to the plugin in one more call for each, so it is told each change on its frame.
 /// - The node has the latency the plugin gave when it was activated. When a plugin's latency changes it asks for a
 ///   restart: activate it again and add a new node.
 /// - An Audio Unit takes 32-bit samples only, so it runs in a graph of `f32`.
@@ -56,12 +57,13 @@ use crate::song::transport_at;
 ///
 /// `prepare` refuses a transport that counts frames at another rate than the graph's
 /// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
-/// [`other_rate`](PluginReadings::other_rate) and not followed. While it is, the plugin is told that the song is
+/// [`transport_losses`](PluginReadings::transport_losses) and not followed. While it is, the plugin is told that the song is
 /// stopped at the place and tempo it was last told: its sound goes on and its synced parts keep their time.
 ///
-/// A transport change is exact only when it takes effect at least the graph's output latency after the next block; one
-/// that takes effect sooner is heard from the node's next output frame, and a beat before that frame (the downbeat of a
-/// Play included) is not given.
+/// Each change queued on the transport ([`Transport::next_change`]) is followed on its frame. One published after the
+/// node rendered that frame is followed from the next one, a beat between them not given, and is counted in
+/// [`transport_losses`](PluginReadings::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
+/// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
 #[derive(Debug)]
 pub struct PluginNode<P> {
     /// Taken by the first `prepare`.
@@ -308,11 +310,11 @@ impl<F: Float, P: Hosted<F>> Node<F> for PluginNode<P> {
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         self.check(cx).map_err(PrepareError::failed)?;
         // Before the processor is taken: a refusal leaves the node to be prepared again.
-        let other_rate = self.readings.other_rate.clone();
-        let mut transport =
-            SyncedTransport::new(&self.transport, other_rate, cx).map_err(PrepareError::failed)?;
-        let told = transport.read(|song| {
-            song.map(|song| transport_at(song, Frame::ZERO, false))
+        let transport_losses = self.readings.transport_losses.clone();
+        let mut transport = SyncedTransport::new(&self.transport, transport_losses, cx)
+            .map_err(PrepareError::failed)?;
+        let told = transport.read(Frame::ZERO..Frame::ZERO, |song| {
+            song.map(|song| transport_at(song.at(Frame::ZERO), Frame::ZERO, false))
                 .unwrap_or_default()
         });
         let processor = self

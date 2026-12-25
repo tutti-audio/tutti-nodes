@@ -1,7 +1,10 @@
 //! A transport at another rate than the graph's: refused at `prepare`, and one published later is
 //! counted and not followed, the LFO running on as it was and the automation holding its value.
 
-use tutti_nodes_contract::{assert_near, refuses_the_other_rate, rendered_publishing, song_at};
+use tutti_nodes_contract::{
+    assert_near, queued_changes_sound_on_their_frames, refuses_the_other_rate, rendered_publishing,
+    song_at,
+};
 use tutti_nodes_modulation::tutti_timeline::Transport;
 use tutti_nodes_modulation::{
     Automation, Breakpoint, BreakpointCurve, Law, Lfo, LfoWave, Publisher,
@@ -52,7 +55,7 @@ fn a_later_one_is_counted_and_the_lfo_runs_on_at_the_speed_it_had() {
                 transport.publish(song_at(150.0, SampleRate::HZ_48000));
             }
         });
-        (wave, controls.other_rate.get())
+        (wave, controls.transport_losses.get())
     };
     let (want, none) = render(false);
     let (got, one) = render(true);
@@ -74,7 +77,7 @@ fn a_later_one_is_counted_and_the_automation_holds_the_value_it_had() {
             transport.publish(song_at(120.0, SampleRate::HZ_48000));
         }
     });
-    assert_eq!(controls.other_rate.get(), Losses::refused(1));
+    assert_eq!(controls.transport_losses.get(), Losses::refused(1));
     let at = |frame: u64| frame as f64 / 96_000.0;
     for (frame, &got) in (0..).zip(&out) {
         let want = if (OTHER..AGAIN).contains(&frame) {
@@ -84,4 +87,12 @@ fn a_later_one_is_counted_and_the_automation_holds_the_value_it_had() {
         };
         assert_near(got, want, 1e-9, &format!("frame {frame}"));
     }
+}
+
+#[test]
+fn a_queued_change_of_the_song_sounds_on_its_frame() {
+    queued_changes_sound_on_their_frames(false, |transport| lfo(transport).0);
+    queued_changes_sound_on_their_frames(false, |transport| {
+        Automation::<f64>::new(transport, rise()).0
+    });
 }

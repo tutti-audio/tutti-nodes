@@ -2,12 +2,13 @@
 //! clip, so that what a frame reads does not depend on where blocks are cut.
 
 use crate::handle::Prepared;
+use crate::processor::Roll;
 use crate::value::ClipMap;
 use tutti_buffers::Float;
 use tutti_dsp_sample::{ReadRate, SampleReader};
 use tutti_timeline::tutti_tempo::TempoView;
 use tutti_timeline::{Run, TimeAxis, TimeMap, Transport};
-use tutti_units::{Beat, BeatDuration, Frame, ReadPosition, Seconds};
+use tutti_units::{Beat, BeatDuration, Frame, ReadPosition, Samples, Seconds};
 
 /// The output frames a segment of a time map lasts at the least.
 pub(crate) const SHORTEST_SEGMENT: f64 = 64.0;
@@ -44,6 +45,10 @@ pub(crate) struct State {
     pub(crate) missed: bool,
     /// Whether the transport's position jumps onto this frame.
     jumped: bool,
+    /// Whether a queued change of the transport takes effect on this frame.
+    changed: bool,
+    /// Whether that change starts, stops or moves the transport.
+    pub(crate) located: bool,
     /// The segment of the time map in force.
     segment: u32,
     /// The position read, in counts of `2^-32` source frames from the sample's first frame in
@@ -102,15 +107,39 @@ impl State {
                 Some(ClipMap::Beats(map)) => (from + 1..=to).any(|i| map.jumps_at(i)),
                 None => false,
             };
-        mapped || (next.jumped && self.run_on(1).abs_diff(next.position) > SAME)
+        mapped || ((next.jumped || next.changed) && self.run_on(1).abs_diff(next.position) > SAME)
+    }
+
+    /// The source frames by which a change of the transport that moves nothing on purpose, of its
+    /// tempo, meter or loop, takes the path of this frame elsewhere at `next`, the frame after it.
+    /// `None` where no such change takes effect.
+    #[cfg(feature = "fft")]
+    pub(crate) fn moved_to(&self, next: &Self) -> Option<f64> {
+        let moves = self.sounds && next.sounds && next.changed && !next.located && !next.jumped;
+        moves.then(|| (next.position - self.run_on(1)) as f64 / COUNTS)
     }
 }
 
-/// The first output frame from `at` on at which `clip` may sound under a rolling `transport`:
-/// `at` itself inside its window with its audio not run out, else where playback next gets into
-/// the window, at the clip's start or by a loop's wrap onto a beat inside it. `None` where it never
-/// does. A queued start or seek is not looked at: the transport that applies it is another one.
-pub(crate) fn next_sound<F: Float, A>(
+/// The first output frame from `at` on at which `clip` may sound, and the transport in force there,
+/// its queued changes taken as they come. `None` where it never does.
+pub(crate) fn next_sound<'a, F: Float, A>(
+    transport: &'a Transport,
+    clip: &Prepared<F, A>,
+    at: Frame,
+) -> Option<(Frame, &'a Transport)> {
+    transport
+        .spans(at..Frame::new(u64::MAX))
+        .filter(|(_, now)| now.roll_frame().is_some())
+        .find_map(|(span, now)| {
+            let sounds = next_sound_under(now, clip, span.start)?;
+            (sounds < span.end).then_some((sounds, now))
+        })
+}
+
+/// The first output frame from `at` on at which `clip` may sound under a rolling `transport` with
+/// nothing queued: `at` itself inside its window with its audio not run out, else where playback
+/// next gets into the window, at the clip's start or by a loop's wrap onto a beat inside it.
+fn next_sound_under<F: Float, A>(
     transport: &Transport,
     clip: &Prepared<F, A>,
     at: Frame,
@@ -136,7 +165,7 @@ pub(crate) fn next_sound<F: Float, A>(
 /// segment of a map that does not turn back.
 fn spent<F: Float, A>(transport: &Transport, clip: &Prepared<F, A>, at: Frame) -> bool {
     let mut state = [State::default()];
-    place(transport, Some(clip), at, &mut state, &mut 0);
+    place_under(transport, Some(clip), at, &mut state, &mut 0);
     let [state] = state;
     let last = match &clip.map {
         None => 0,
@@ -190,7 +219,8 @@ where
     (index, segment.source_at(x).get(), slope)
 }
 
-/// Writes to `states` what `clip` is at each frame from `from` on, under `transport`.
+/// Writes to `states` what `clip` is at each frame from `from` on, under the transport in force
+/// there.
 pub(crate) fn place<F: Float, A>(
     transport: &Transport,
     clip: Option<&Prepared<F, A>>,
@@ -198,32 +228,26 @@ pub(crate) fn place<F: Float, A>(
     states: &mut [State],
     hint: &mut usize,
 ) {
-    place_by(transport, clip, from, states, hint, None);
+    let mut prior = transport.at(Frame::new(from.get().saturating_sub(1)));
+    let index = |frame: Frame| (frame.get() - from.get()) as usize;
+    for (span, now) in transport.spans(from..from + Samples::new(states.len())) {
+        let states = &mut states[index(span.start)..index(span.end)];
+        place_under(now, clip, span.start, states, hint);
+        if !core::ptr::eq(prior, now) {
+            states[0].changed = true;
+            states[0].located = Roll::of(prior) != Roll::of(now);
+        }
+        prior = now;
+    }
 }
 
-/// [`place`] as it will be once the queued seek of `transport` has applied, on a frame not after
-/// `from`.
-#[cfg(feature = "fft")]
-pub(crate) fn place_after<F: Float, A>(
-    transport: &Transport,
-    clip: &Prepared<F, A>,
-    from: Frame,
-    states: &mut [State],
-    hint: &mut usize,
-) {
-    // Nothing is queued once it has applied, and then nothing is placed.
-    states.fill(State::default());
-    place_by(transport, Some(clip), from, states, hint, Some(from));
-}
-
-/// [`place`], by the runs after the queued seek where `after` is the first frame asked for.
-fn place_by<F: Float, A>(
+/// [`place`] under `transport` as if nothing were queued.
+fn place_under<F: Float, A>(
     transport: &Transport,
     clip: Option<&Prepared<F, A>>,
     from: Frame,
     states: &mut [State],
     hint: &mut usize,
-    after: Option<Frame>,
 ) {
     let mut view = transport.tempo_map().view(transport.rate());
     let grid = transport.roll_frame().map_or(0, Frame::get);
@@ -238,11 +262,7 @@ fn place_by<F: Float, A>(
             grid - (grid - frame - 1) / CELL * CELL
         };
         let cell = Frame::new(next.saturating_sub(CELL));
-        let runs = match after {
-            None => Some(transport.runs(cell..Frame::new(next))),
-            Some(first) => transport.runs_after_jump(cell.max(first)..Frame::new(next)),
-        };
-        for run in runs.into_iter().flatten() {
+        for run in transport.runs(cell..Frame::new(next)) {
             let frames = run.frames();
             let begin = frames.start.get().max(frame);
             let stop = frames.end.get().min(end);

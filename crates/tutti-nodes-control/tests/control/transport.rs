@@ -7,7 +7,7 @@ use tutti_nodes_control::SyncedTransport;
 use tutti_nodes_control::{transport_grid_cycles, transport_grid_position};
 use tutti_rt_metrics::SharedCounter;
 use tutti_tempo::TempoMap;
-use tutti_timeline::{GridPosition, Playback, Transport};
+use tutti_timeline::{At, Command, GridPosition, Machine, Playback, Transport};
 use tutti_units::Losses;
 use tutti_units::{Beat, BeatDuration, Bpm, Frame, Hz, SampleRate, Samples};
 
@@ -101,7 +101,7 @@ fn a_transport_of_another_rate_is_counted_once_a_publication_and_not_given() {
     let mut cx = PrepareContext::new(&config, &mut collector);
     let count = SharedCounter::new();
     let mut synced = SyncedTransport::new(&publisher, count.clone(), &mut cx).unwrap();
-    let mut given = || synced.read(|transport| transport.map(Transport::rate));
+    let mut given = || synced.read(Frame::ZERO..Frame::new(64), |t| t.map(Transport::rate));
     for refused in 1..=2 {
         publisher.publish(at(SampleRate::HZ_44100));
         assert_eq!([given(), given()], [None, None]);
@@ -110,4 +110,71 @@ fn a_transport_of_another_rate_is_counted_once_a_publication_and_not_given() {
     publisher.publish(at(SampleRate::HZ_48000));
     assert_eq!(given(), Some(SampleRate::HZ_48000));
     assert_eq!(count.get(), Losses::refused(2));
+}
+
+/// A stopped song at 48 kHz, and the reader of it with its count.
+fn synced(transport: &Transport) -> (Publisher<Transport>, SyncedTransport, SharedCounter<Losses>) {
+    let publisher = Publisher::new(transport.clone());
+    let (config, mut collector) = (RenderConfig::default(), Collector::new());
+    let mut cx = PrepareContext::new(&config, &mut collector);
+    let count = SharedCounter::new();
+    let synced = SyncedTransport::new(&publisher, count.clone(), &mut cx).unwrap();
+    (publisher, synced, count)
+}
+
+#[test]
+fn a_change_published_after_its_frame_was_rendered_is_counted_once() {
+    let mut machine = Machine::new(transport(Playback::Stopped { beat: Beat::ZERO }));
+    let (publisher, mut synced, count) = synced(machine.transport());
+    let block = |start| Frame::new(start)..Frame::new(start + 100);
+    synced.read(block(0), |_| ());
+    let at = |frame| At::Frame(Frame::new(frame));
+    // Frames 0 to 99 are rendered: a play on 100 is in time, and one on 50 is not.
+    for (on, lost) in [(100, 0), (150, 1)] {
+        let command = match on {
+            100 => Command::Play { at: at(on) },
+            _ => Command::Seek {
+                to: Beat::new(8.0),
+                at: at(on),
+            },
+        };
+        machine.command(command, Frame::ZERO).unwrap();
+        if on == 150 {
+            // The node went on before this one came.
+            synced.read(block(100), |_| ());
+        }
+        publisher.publish(machine.transport().clone());
+        synced.read(block(on.max(100) / 100 * 100), |_| ());
+        synced.read(block(200), |_| ());
+        assert_eq!(count.get(), Losses::lost(lost), "the change on {on}");
+        // That the past is forgotten is no change.
+        machine.advance(Frame::new(on)).unwrap();
+        publisher.publish(machine.transport().clone());
+        synced.read(block(200), |_| ());
+        assert_eq!(
+            count.get(),
+            Losses::lost(lost),
+            "the change on {on}, forgotten"
+        );
+    }
+}
+
+#[test]
+fn a_skipped_node_wakes_in_the_block_of_a_queued_change() {
+    let mut machine = Machine::new(transport(Playback::Stopped { beat: Beat::ZERO }));
+    let play = Command::Play {
+        at: At::Frame(Frame::new(250)),
+    };
+    machine.command(play, Frame::ZERO).unwrap();
+    let (publisher, mut synced, count) = synced(machine.transport());
+    let mut wakes = |start| synced.wakes(Frame::new(start), Samples::new(100));
+    assert_eq!(
+        [0, 100, 200, 300].map(&mut wakes),
+        [false, false, true, true]
+    );
+    synced.read(Frame::new(300)..Frame::new(400), |_| ());
+    assert!(!synced.wakes(Frame::new(400), Samples::new(100)));
+    publisher.publish(machine.transport().clone());
+    assert!(synced.wakes(Frame::new(500), Samples::new(100)));
+    assert_eq!(count.get(), Losses::ZERO);
 }

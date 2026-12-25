@@ -11,7 +11,7 @@ use tutti_dsp_splice::{Entry, Splice};
 use tutti_graph_node::{AudioOutput, Io, Processor};
 use tutti_rt_metrics::{CounterWriter, GaugeWriter};
 use tutti_rt_seqlock::Generation;
-use tutti_timeline::{Locates, Playback, Transport};
+use tutti_timeline::{Locates, Transport};
 use tutti_units::{Frame, Losses, SampleRate, Samples};
 
 /// The frames composed ahead of what is emitted, and the most composed in one piece: the old side
@@ -21,8 +21,8 @@ pub(crate) const AHEAD: usize = crate::CLIP_FADE.get();
 /// What the frames of a clip's sides are made of: the source read along the clip's path
 /// ([`Direct`]), or a vocoder over it.
 pub(crate) trait Engine<F: Float, M: Material<F>>: Send + 'static {
-    /// Whether `next`, the frame after `prior`, is another side.
-    fn jumps(&self, prior: &State, next: &State, map: Option<&ClipMap>) -> bool;
+    /// Whether `next`, the output frame `at` after `prior`, is another side.
+    fn jumps(&self, prior: &State, next: &State, map: Option<&ClipMap>, at: Frame) -> bool;
 
     /// Whether the frames composed ahead are of one signal with those that follow only while
     /// both are of the same output frames of the same roll: a signal made over time, as a
@@ -31,7 +31,19 @@ pub(crate) trait Engine<F: Float, M: Material<F>>: Send + 'static {
 
     /// The next frame to emit, at the output frame `from`, was composed as `then` and is `now`
     /// under `transport`.
-    fn changed(&mut self, _transport: &Transport, _from: Frame, _then: &State, _now: &State) {}
+    fn changed(
+        &mut self,
+        _transport: &Transport,
+        _clip: Option<&Prepared<F, M::Audio>>,
+        _from: Frame,
+        _then: &State,
+        _now: &State,
+    ) {
+    }
+
+    /// The frames from the output frame `from` on that were composed are not kept, and are composed
+    /// again.
+    fn composes_again(&mut self, _from: Frame) {}
 
     /// The output frames of a sounding clip no longer go on from those composed: a seek of a
     /// rolling transport, or a change of the graph's latency.
@@ -61,12 +73,6 @@ pub(crate) trait Engine<F: Float, M: Material<F>>: Send + 'static {
 
     /// Forgets everything, as before the first block.
     fn clear(&mut self) {}
-
-    /// The frames before a queued seek applies that [`advance`](Self::advance) wants to be
-    /// called from, to get ready for it.
-    fn notice(&self) -> u64 {
-        0
-    }
 }
 
 /// Which roll of a transport an output frame is of. Its output frames count from the frame it
@@ -97,9 +103,14 @@ impl Roll {
 )]
 pub(crate) struct Side<'a, F: Float, A> {
     pub(crate) transport: &'a Transport,
+    /// The roll its frames are of: for the old side of a jump, the one before it.
+    pub(crate) roll: Option<Roll>,
     pub(crate) clip: &'a Prepared<F, A>,
     /// Whether it is the old side of a jump, run on past the clip's window and region.
     pub(crate) run_on: bool,
+    /// Whether the voice crossfades onto it from its first frame on. Where it does not, its frames
+    /// go on from those rendered before with no step.
+    pub(crate) spliced: bool,
     /// The output frame of its first frame.
     pub(crate) first: Frame,
     /// The path's position at each frame, and one past them.
@@ -129,7 +140,7 @@ pub(crate) struct Direct;
 impl<F: Float, M: Material<F>> Engine<F, M> for Direct {
     const BOUND_TO_A_ROLL: bool = false;
 
-    fn jumps(&self, prior: &State, next: &State, map: Option<&ClipMap>) -> bool {
+    fn jumps(&self, prior: &State, next: &State, map: Option<&ClipMap>, _at: Frame) -> bool {
         prior.jumps_to(next, map)
     }
 
@@ -180,6 +191,8 @@ pub(crate) struct Voice<F: Float> {
     /// What the next frame to emit was composed for: the roll of its transport, and its output
     /// frame.
     composed_for: (Option<Roll>, Frame),
+    /// The roll of the last frame ahead.
+    composed_to: Option<Roll>,
     /// The last frame composed.
     prior: State,
     /// Whether the next frame composed was joined already.
@@ -239,6 +252,7 @@ impl<F: Float> Voice<F> {
             ready_states: [State::default(); AHEAD],
             ready_len: 0,
             composed_for: (None, Frame::ZERO),
+            composed_to: None,
             prior: State::default(),
             joined: false,
             tail: 0,
@@ -294,12 +308,19 @@ impl<F: Float> Voice<F> {
         if let Some(clip) = clip {
             material.mark(clip, &mut self.states[..len]);
         }
-        engine.changed(transport, from, &self.ready_states[0], &self.states[0]);
-        let elsewhere = E::BOUND_TO_A_ROLL && self.composed_for != (Roll::of(transport), from);
-        if elsewhere && self.ready_states[0].sounds {
-            engine.broken();
-        }
-        let broken = replaced || elsewhere;
+        engine.changed(
+            transport,
+            clip,
+            from,
+            &self.ready_states[0],
+            &self.states[0],
+        );
+        let elsewhere =
+            E::BOUND_TO_A_ROLL && self.composed_for != (Roll::of(transport.at(from)), from);
+        // A seek onto the place playback is on moves nothing, and is of another roll.
+        let last = Frame::new(from.get() + len as u64 - 1);
+        let reseeks = E::BOUND_TO_A_ROLL && self.composed_to != Roll::of(transport.at(last));
+        let broken = replaced || elsewhere || reseeks;
         let same = !broken
             && self.states[..len]
                 .iter()
@@ -315,6 +336,10 @@ impl<F: Float> Voice<F> {
             self.ready_states[..len].copy_from_slice(&self.states[..len]);
             self.prior = self.states[len - 1];
             return;
+        }
+        engine.composes_again(from);
+        if elsewhere && self.ready_states[0].sounds {
+            engine.broken();
         }
         // Frames not composed are silence.
         for c in 0..self.channels.count() {
@@ -372,10 +397,11 @@ impl<F: Float> Voice<F> {
         }
         let map = clip.and_then(|clip| clip.map.as_ref());
         let mut done = 0;
+        let mut spliced = self.joined;
         for at in 0..frames {
             let state = self.states[at];
             let joined = std::mem::take(&mut self.joined);
-            if !joined && engine.jumps(&self.prior, &state, map) {
+            if !joined && engine.jumps(&self.prior, &state, map, from + Samples::new(at)) {
                 self.stretch(
                     material,
                     engine,
@@ -384,9 +410,9 @@ impl<F: Float> Voice<F> {
                     from,
                     done..at,
                     frames,
-                    true,
+                    (spliced, true),
                 );
-                done = at;
+                (done, spliced) = (at, true);
                 self.run_on(material, engine, transport, clip, from + Samples::new(at));
                 self.join(Old::Path, state.starts_the_sample());
             }
@@ -399,7 +425,8 @@ impl<F: Float> Voice<F> {
             self.states[at].missed = state.absent && self.tail == 0;
             self.tail = self.tail.saturating_sub(1);
         }
-        let jumps = engine.jumps(&self.states[frames - 1], &self.states[frames], map);
+        let (last, next) = (&self.states[frames - 1], &self.states[frames]);
+        let jumps = engine.jumps(last, next, map, from + Samples::new(frames));
         self.stretch(
             material,
             engine,
@@ -408,12 +435,13 @@ impl<F: Float> Voice<F> {
             from,
             done..frames,
             frames,
-            jumps,
+            (spliced, jumps),
         );
     }
 
     /// Renders the frames `span` of a piece of `frames` frames, which have one side, and passes
-    /// them through the splice. `ends` says that the side does not go on to the state after.
+    /// them through the splice. `spliced` says that the splice takes them as a new side, and `ends` that the
+    /// side does not go on to the state after.
     #[expect(
         clippy::too_many_arguments,
         reason = "the material, the engine and what they render are borrowed apart"
@@ -427,7 +455,7 @@ impl<F: Float> Voice<F> {
         from: Frame,
         span: std::ops::Range<usize>,
         frames: usize,
-        ends: bool,
+        (spliced, ends): (bool, bool),
     ) {
         let len = span.len();
         if len == 0 {
@@ -446,11 +474,14 @@ impl<F: Float> Voice<F> {
                     self.states[span.end].position
                 };
                 self.positions[len] = PlaybackPosition::new(goes);
+                let first = from + Samples::new(span.start);
                 let side = Side {
                     transport,
+                    roll: Roll::of(transport.at(first)),
                     clip,
                     run_on: false,
-                    first: from + Samples::new(span.start),
+                    spliced,
+                    first,
                     positions: &self.positions[..=len],
                 };
                 engine.render(material, side, &mut self.side, &mut self.missing);
@@ -494,10 +525,13 @@ impl<F: Float> Voice<F> {
         for (k, position) in self.positions.iter_mut().enumerate() {
             *position = PlaybackPosition::new(prior.run_on(k + 1));
         }
+        let last = Frame::new(from.get().saturating_sub(1));
         let side = Side {
             transport,
+            roll: Roll::of(transport.at(last)),
             clip,
             run_on: true,
+            spliced: false,
             first: from,
             positions: &self.positions,
         };
@@ -556,7 +590,8 @@ impl<F: Float> Voice<F> {
             silenced.count(&self.states[..len]);
             done += len;
         }
-        self.composed_for = (Roll::of(transport), Frame::new(from + frames as u64));
+        let next = Frame::new(from + frames as u64);
+        self.composed_for = (Roll::of(transport.at(next)), next);
         let len = AHEAD - self.ready_len;
         if len > 0 {
             let at = from + frames as u64 + self.ready_len as u64;
@@ -568,6 +603,8 @@ impl<F: Float> Voice<F> {
             self.ready_states[self.ready_len..].copy_from_slice(&self.states[..len]);
             self.ready_len = AHEAD;
         }
+        let last = Frame::new(next.get() + AHEAD as u64 - 1);
+        self.composed_to = Roll::of(transport.at(last));
         silenced
     }
 }
@@ -610,39 +647,44 @@ impl Sleep {
         output_frame < self.since || self.until.is_some_and(|until| until.get() < end)
     }
 
-    /// How long a node may sleep, rolling under `transport`, after a block of `frames` frames at
-    /// `from` with silence composed ahead of it: `None` where the clip is, or is about to be,
-    /// where it may sound, or a queued seek is about to be `notice` frames off.
-    fn rolling<F: Float, A>(
+    /// How long a node may sleep under `transport` after a block of `frames` frames at `from` with
+    /// silence composed ahead of it: `None` where the clip is, or is about to be, where it may
+    /// sound.
+    fn after<F: Float, A>(
         transport: &Transport,
         clip: Option<&Prepared<F, A>>,
         lead: u64,
-        notice: u64,
         from: Frame,
         frames: Samples,
     ) -> Option<Self> {
         let next = from + frames;
+        let now = transport.at(next);
+        if now.roll_frame().is_none() && now.next_change().is_none() {
+            return Some(Self::UNTIL_NEWS);
+        }
         // The frames before this one are composed, and silent.
         let composed = next + Samples::new(AHEAD);
-        let sounds = clip
-            .and_then(|clip| next_sound(transport, clip, composed))
-            .map(|sounds| sounds.get().saturating_sub(lead));
-        // One already past was got ready for, or will not be.
-        let seek = transport
-            .pending_jump()
-            .filter(|jump| notice > 0 && clip.is_some() && jump.rolls)
-            .and_then(|jump| jump.frame)
-            .filter(|&frame| frame.get() > next.get().saturating_add(notice))
-            .map(|frame| frame.get() - notice);
-        let until = match sounds.into_iter().chain(seek).min() {
-            Some(until) => {
-                let until = Frame::new(until);
+        let until = match clip.and_then(|clip| next_sound(transport, clip, composed)) {
+            Some((sounds, _)) => {
+                // One already past was got ready for, or will not be.
+                let until = Frame::new(sounds.get().saturating_sub(lead));
                 (until >= next).then_some(Some(until))?
             }
             None => None,
         };
         Some(Self { since: from, until })
     }
+}
+
+/// The transport a clip at `frame` gets ready for: the one in force there while it rolls, and while
+/// it is stopped the one that starts next. Where none does, that is the last one queued: a later
+/// play starts from its place.
+pub(crate) fn prepares_for(transport: &Transport, frame: Frame) -> &Transport {
+    let end = Frame::new(u64::MAX);
+    let mut rolls = transport.spans(frame..end).map(|(_, now)| now);
+    rolls
+        .find(|now| now.roll_frame().is_some())
+        .unwrap_or_else(|| transport.at(end))
 }
 
 /// The processor of a [`Clip`](crate::Clip).
@@ -681,7 +723,8 @@ impl<F: Float, M: Material<F>, E: Engine<F, M>> Processor<F> for ClipProcessor<F
         });
         let published = transport.seq() != self.transport_seen || value.seq() != self.value_seen;
         (self.transport_seen, self.value_seen) = (transport.seq(), value.seq());
-        let stopped = matches!(transport.playback(), Playback::Stopped { .. });
+        let next = from + frames;
+        let stopped = transport.at(next).roll_frame().is_none();
         let mut out = io.audio_output(self.output);
         if transport.rate() != self.rate {
             for c in 0..out.channels().count() {
@@ -694,7 +737,7 @@ impl<F: Float, M: Material<F>, E: Engine<F, M>> Processor<F> for ClipProcessor<F
             self.engine.clear();
             self.prepared.set(0);
             self.applied.set(value.generation);
-            if stopped {
+            if stopped && transport.at(next).next_change().is_none() {
                 self.sleep = Sleep::UNTIL_NEWS;
                 io.report_idle();
             }
@@ -752,20 +795,17 @@ impl<F: Float, M: Material<F>, E: Engine<F, M>> Processor<F> for ClipProcessor<F
                 || self
                     .material
                     .ready(&transport, value.generation, stopped, starved));
-        let count = transport.locates().get().wrapping_add(1);
-        self.prepared.set(if ready { count } else { 0 });
+        let count = prepares_for(&transport, next).locates().get();
+        self.prepared
+            .set(if ready { count.wrapping_add(1) } else { 0 });
         self.applied.set(value.generation);
-        self.material.emitted(from + frames);
+        self.material.emitted(next);
         // The frames ahead are silence, and a stopped transport gives no more sound; a rolling one
         // gives none before what `next_sound` says. A clip that is not prepared yet goes on
         // looking for its pages.
         if ready && self.voice.quiet >= AHEAD {
-            let sleep = if stopped {
-                Some(Sleep::UNTIL_NEWS)
-            } else {
-                let (lead, notice) = (self.material.lead(), self.engine.notice());
-                Sleep::rolling(&transport, clip, lead, notice, from, frames)
-            };
+            let lead = self.material.lead();
+            let sleep = Sleep::after(&transport, clip, lead, from, frames);
             if let Some(sleep) = sleep {
                 self.sleep = sleep;
                 self.voice.clear();

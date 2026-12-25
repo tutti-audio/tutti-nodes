@@ -194,7 +194,7 @@ pub(crate) struct Readings {
     pub(crate) unvoiced: SharedCounter<Losses>,
     pub(crate) stolen: SharedCounter<Losses>,
     pub(crate) overflows: SharedCounter<Losses>,
-    pub(crate) other_rate: SharedCounter<Losses>,
+    pub(crate) transport_losses: SharedCounter<Losses>,
 }
 
 impl<F> fmt::Debug for SfzNode<F> {
@@ -254,7 +254,7 @@ impl<F: Float> SfzNode<F> {
             unvoiced: SharedCounter::new(),
             stolen: SharedCounter::new(),
             overflows: SharedCounter::new(),
-            other_rate: SharedCounter::new(),
+            transport_losses: SharedCounter::new(),
         };
         let level = Param::new(level);
         let version = Version::new(Arc::clone(&loaded), config.seed, &set);
@@ -426,10 +426,11 @@ impl<F: Float> SfzHandle<F> {
         self.readings.overflows.get()
     }
 
-    /// The publications of the transport at another rate than the graph's, which the node did
-    /// not follow.
-    pub fn other_rate(&self) -> Losses {
-        self.readings.other_rate.get()
+    /// The changes of the transport published after the node rendered their frame, as `lost`, and the
+    /// publications of one at another rate than the graph's, which the node did not follow, as
+    /// `refused`.
+    pub fn transport_losses(&self) -> Losses {
+        self.readings.transport_losses.get()
     }
 }
 
@@ -455,7 +456,7 @@ impl<F: Float + SamplePoint<F>> Node<F> for SfzNode<F> {
             .transport
             .as_ref()
             .map(|transport| {
-                SyncedTransport::new(transport, self.readings.other_rate.clone(), cx)
+                SyncedTransport::new(transport, self.readings.transport_losses.clone(), cx)
                     .map_err(|e| PrepareError::Failed(Box::new(e)))
             })
             .transpose()?;

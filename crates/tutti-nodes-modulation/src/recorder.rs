@@ -25,10 +25,10 @@ const CHUNK: usize = 512;
 ///
 /// # The transport to give
 ///
-/// `drain` reads a frame's beat from the transport it is given, so it must be the one the frames
-/// were rendered under: drain before publishing another. Frames from before the frame a playing
-/// transport counts from (`Playback::Playing::since`), which were rendered under one before it, and
-/// frames drained under a stopped transport give no point.
+/// `drain` reads a frame's beat from the transport it is given, with the changes queued in it, so it
+/// must be the one the frames were rendered under: drain before publishing another. Frames from
+/// before the frame a playing transport counts from (`Playback::Playing::since`), which were
+/// rendered under one before it, and frames a stopped transport is in force on give no point.
 ///
 /// Nothing here is for the audio thread: the tap's node does the realtime part.
 ///
@@ -113,29 +113,26 @@ impl<F: Float> AutomationRecorder<F> {
     /// Empties the ring, appending to `points` those of the frames read, in the order of their
     /// frames. It never waits.
     pub fn drain(&mut self, transport: &Transport, points: &mut Vec<Breakpoint>) {
-        let since = match transport.playback() {
-            Playback::Playing { since, .. } => Some(since.get()),
-            Playback::Stopped { .. } => None,
-        };
         while let Ok(into) = PlanesMut::new(&mut self.chunk, ChannelCount::MONO)
             && let Pull::Ready(span) = self.reader.pull(into)
         {
-            let Some(since) = since else {
-                continue;
-            };
-            let start = span.start.get();
-            let end = start + span.frames.get() as u64;
-            let mut frame = start.max(since).next_multiple_of(self.every);
-            while frame < end {
-                let value = self.chunk[(frame - start) as usize].to_f64();
-                if value.is_finite() {
-                    points.push(Breakpoint {
-                        at: transport.position_at(Frame::new(frame)).beat,
-                        value,
-                        to_next: Law::Linear,
-                    });
+            let start = span.start;
+            for (frames, now) in transport.spans(start..start + span.frames) {
+                let Playback::Playing { since, .. } = now.playback() else {
+                    continue;
+                };
+                let mut frame = frames.start.max(since).get().next_multiple_of(self.every);
+                while frame < frames.end.get() {
+                    let value = self.chunk[(frame - start.get()) as usize].to_f64();
+                    if value.is_finite() {
+                        points.push(Breakpoint {
+                            at: now.position_at(Frame::new(frame)).beat,
+                            value,
+                            to_next: Law::Linear,
+                        });
+                    }
+                    frame += self.every;
                 }
-                frame += self.every;
             }
         }
     }

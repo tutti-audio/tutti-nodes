@@ -22,11 +22,14 @@ const A_YEAR: Duration = Duration::from_secs(365 * 24 * 60 * 60);
 
 /// A block for the plugin, but for what was pushed.
 #[derive(Debug)]
-pub struct Block {
+pub struct Block<'a> {
     pub(crate) frames: Samples,
     pub(crate) steady_time: Frame,
     pub(crate) transport: Transport,
     pub(crate) limit: Duration,
+    /// When the wait for the plugin ends, set by the first call of the node's block: the calls of one block share the
+    /// limit.
+    pub(crate) deadline: &'a mut Option<Instant>,
 }
 
 /// Why there is no block.
@@ -57,7 +60,7 @@ pub trait Hosted<F: Float>: sealed::Sealed + Send + 'static {
     #[doc(hidden)]
     fn run<'c>(
         &mut self,
-        block: Block,
+        block: Block<'_>,
         inputs: &[Planes<'c, F>],
         outputs: &mut [PlanesMut<'c, F>],
         out: &mut Output,
@@ -87,7 +90,7 @@ impl<F: Float> Hosted<F> for in_process::Processor<F> {
 
     fn run<'c>(
         &mut self,
-        block: Block,
+        block: Block<'_>,
         inputs: &[Planes<'c, F>],
         outputs: &mut [PlanesMut<'c, F>],
         out: &mut Output,
@@ -129,13 +132,15 @@ impl<F: Float> Hosted<F> for server::Processor<F> {
 
     fn run<'c>(
         &mut self,
-        block: Block,
+        block: Block<'_>,
         inputs: &[Planes<'c, F>],
         outputs: &mut [PlanesMut<'c, F>],
         out: &mut Output,
     ) -> Result<ProcessStatus, BlockLost> {
-        let now = Instant::now();
-        let deadline = now.checked_add(block.limit).unwrap_or(now + A_YEAR);
+        let deadline = *block.deadline.get_or_insert_with(|| {
+            let now = Instant::now();
+            now.checked_add(block.limit).unwrap_or(now + A_YEAR)
+        });
         let process = Process::new(block.frames)
             .steady_time(block.steady_time)
             .transport(block.transport)

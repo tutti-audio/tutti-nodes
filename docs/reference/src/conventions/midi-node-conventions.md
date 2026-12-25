@@ -626,9 +626,10 @@ the step before, without drift. Two steps shall be at least `MIN_STEP` frames ap
 `two_steps_are_at_least_the_smallest_distance_apart`; (`tutti-nodes-midi`):
 `a_synced_arpeggiator_in_a_graph_steps_on_the_transports_grid`.
 
-<a id="m43"></a>**M43.** A synced node shall read the transport at its output frame.
+<a id="m43"></a>**M43.** A synced node shall read the transport at its output frame, and follow a change queued on it on its frame ([N129](node-conventions.md#n129)).
 
-*Test* (`tutti-nodes-midi`): `a_synced_node_reads_the_transport_at_its_output_frame`.
+*Test* (`tutti-nodes-midi`): `a_synced_node_reads_the_transport_at_its_output_frame`;
+`a_queued_change_of_the_song_is_sent_on_its_frame`.
 
 <a id="m44"></a>**M44.** An arpeggiator shall play the keys that are down, those a pedal keeps among them, in its pattern's order over
 its octaves, each note for the gate's fraction of its step. A latched chord shall stay until another starts. All Notes Off,

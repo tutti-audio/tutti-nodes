@@ -46,16 +46,21 @@ pub(crate) struct Place {
     pub(crate) jumped: bool,
 }
 
+/// The block of `frame` alone.
+fn only(frame: Frame) -> Range<Frame> {
+    frame..frame + Samples::new(1)
+}
+
 impl Song {
     pub(crate) fn new(
         transport: &Publisher<Transport>,
         division: Param<BeatDuration>,
-        other_rate: SharedCounter<Losses>,
+        transport_losses: SharedCounter<Losses>,
         cx: &mut PrepareContext<'_>,
     ) -> Result<Self, TransportRateError> {
         let rate = cx.config().sample_rate();
         Ok(Self {
-            transport: SyncedTransport::new(transport, other_rate, cx)?,
+            transport: SyncedTransport::new(transport, transport_losses, cx)?,
             division,
             length: None,
             lock: SongLock::new(),
@@ -67,7 +72,7 @@ impl Song {
     /// Whether the cell holds another length than the one last read, which wakes a skipped node:
     /// the node keeps the length it has read until the next grid point, so it has to be called
     /// where the cell is written.
-    pub(crate) fn written(&self) -> bool {
+    fn written(&self) -> bool {
         self.length
             .is_some_and(|read| read.get().to_bits() != self.division.load().get().to_bits())
     }
@@ -79,8 +84,8 @@ impl Song {
     pub(crate) fn rate_at(&mut self, frame: Frame, on_grid: bool) -> Hz {
         let length = self.length(on_grid);
         let tempo_rate = &mut self.tempo_rate;
-        self.transport.read(|transport| {
-            let Some(transport) = transport else {
+        self.transport.read(only(frame), |transport| {
+            let Some(transport) = transport.map(|transport| transport.at(frame)) else {
                 return *tempo_rate;
             };
             *tempo_rate = if transport_grid_position(transport, length, frame).is_none() {
@@ -92,26 +97,31 @@ impl Song {
         })
     }
 
-    /// Whether the transport was published since it was last read.
-    pub(crate) fn published(&mut self) -> bool {
-        self.transport.written()
+    /// Whether a skipped node has to be called for the block of `frames` frames at `first`: the
+    /// transport changed or the cell was written.
+    pub(crate) fn wakes(&mut self, first: Frame, frames: Samples) -> bool {
+        self.transport.wakes(first, frames) || self.written()
     }
 
-    /// Whether the node may be skipped: see [`transport_runs_evenly`]. A wave that follows no
+    /// Whether the node may be skipped after the `frames` frames at `first`: see
+    /// [`transport_runs_evenly`]. A wave that follows no
     /// transport runs on evenly.
-    pub(crate) fn runs_evenly(&mut self) -> bool {
-        self.transport
-            .read(|transport| transport.is_none_or(transport_runs_evenly))
+    pub(crate) fn runs_evenly(&mut self, first: Frame, frames: Samples) -> bool {
+        let last = first + Samples::new(frames.get() - 1);
+        self.transport.read(first..first + frames, |transport| {
+            transport.is_none_or(|transport| transport_runs_evenly(transport.at(last)))
+        })
     }
 
     /// The cycles that have passed at `frame`, for a sweep that starts there.
     pub(crate) fn cycles_at(&mut self, frame: Frame) -> f64 {
         let length = self.length(true);
         let lock = &self.lock;
-        self.transport.read(|transport| match transport {
-            Some(transport) => transport_grid_cycles(transport, length, frame).0,
-            None => lock.reached().unwrap_or(0.0),
-        })
+        self.transport
+            .read(only(frame), |transport| match transport {
+                Some(transport) => transport_grid_cycles(transport.at(frame), length, frame).0,
+                None => lock.reached().unwrap_or(0.0),
+            })
     }
 
     /// The sweep ran `frames` frames without the node being called.
@@ -137,11 +147,13 @@ impl Song {
     ) {
         let length = self.length(cell.on_grid);
         let (lock, rate) = (&mut self.lock, self.rate.get());
-        self.transport.read(|transport| match transport {
+        let at = |frame: usize| first + Samples::new(frame);
+        let block = at(cell.range.start)..at(cell.range.end);
+        self.transport.read(block, |transport| match transport {
             Some(transport) => {
                 for frame in cell.range.clone() {
-                    let at = Frame::new(first.get() + frame as u64);
-                    let (cycles, speed) = transport_grid_cycles(transport, length, at);
+                    let at = at(frame);
+                    let (cycles, speed) = transport_grid_cycles(transport.at(at), length, at);
                     let speed = speed.get();
                     let jumped = lock.follow(cycles, speed / rate);
                     each(

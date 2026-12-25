@@ -29,9 +29,10 @@ pub struct MetronomeControls {
     /// The count-in before the transport's play start, `None` for none: publishing `None` calls
     /// one off.
     pub count_in: Publisher<Option<CountIn>>,
-    /// The publications of a transport at another rate than the graph's, which the node did not
-    /// follow (`refused`): [`SyncedTransport`].
-    pub other_rate: SharedCounter<Losses>,
+    /// The transport changes published after the node rendered their frame (`lost`), and the
+    /// publications at another rate than the graph's, which the node did not follow
+    /// (`refused`): [`SyncedTransport`].
+    pub transport_losses: SharedCounter<Losses>,
 }
 
 impl MetronomeControls {
@@ -64,18 +65,19 @@ impl MetronomeControls {
 ///
 /// The latency is none. The node reports idle once the transport has been stopped with no count-in to come, and the
 /// level's input silent, for the length of a click, and a publication of the transport or of the
-/// count-in wakes it (`Processor::wakes`). While the transport plays it never reports.
+/// count-in, or a queued change of the transport, wakes it (`Processor::wakes`). While the transport plays it never reports.
 ///
 /// # The transport's rate
 ///
 /// `prepare` refuses a transport that counts frames at another rate than the graph's
 /// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
-/// [`other_rate`](MetronomeControls::other_rate) and not followed. While it is, the node gives no clicks, those of a
+/// [`transport_losses`](MetronomeControls::transport_losses) and not followed. While it is, the node gives no clicks, those of a
 /// count-in included, and a click that is sounding rings to its end: no click is better than one off the beat.
 ///
-/// A transport change is exact only when it takes effect at least the graph's output latency after the next block; one
-/// that takes effect sooner is heard from the node's next output frame, and a beat before that frame (the downbeat of a
-/// Play included) is not given.
+/// Each change queued on the transport ([`Transport::next_change`]) is followed on its frame. One published after the
+/// node rendered that frame is followed from the next one, a beat between them not given, and is counted in
+/// [`transport_losses`](MetronomeControls::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
+/// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
 ///
 /// # Example
 ///
@@ -109,7 +111,7 @@ pub struct Metronome<F> {
     clicks: ClickControls,
     level: Param<Db>,
     count_in: Publisher<Option<CountIn>>,
-    other_rate: SharedCounter<Losses>,
+    transport_losses: SharedCounter<Losses>,
     float: PhantomData<fn() -> F>,
 }
 
@@ -121,14 +123,14 @@ impl<F: Float> Metronome<F> {
         let controls = MetronomeControls {
             level: Param::new(Db::new(0.0)),
             count_in: Publisher::new(None),
-            other_rate: SharedCounter::new(),
+            transport_losses: SharedCounter::new(),
         };
         let node = Self {
             transport: transport.clone(),
             clicks: ClickControls::DEFAULT,
             level: controls.level.clone(),
             count_in: controls.count_in.clone(),
-            other_rate: controls.other_rate.clone(),
+            transport_losses: controls.transport_losses.clone(),
             float: PhantomData,
         };
         (node, controls)
@@ -170,7 +172,7 @@ impl<F: Float> Node<F> for Metronome<F> {
         let designed = level.value();
         let processor = MetronomeProcessor {
             click,
-            transport: SyncedTransport::new(&self.transport, self.other_rate.clone(), cx)
+            transport: SyncedTransport::new(&self.transport, self.transport_losses.clone(), cx)
                 .map_err(PrepareError::failed)?,
             count_in: Published::new(&self.count_in, cx),
             length: self
@@ -228,14 +230,17 @@ impl<F: Float> Processor<F> for MetronomeProcessor {
         // The clicks first, each begun on the frame of its beat, then the level over them.
         let mut written = 0;
         let click = &mut self.click;
-        self.transport.read(|transport| {
+        let end = first + frames;
+        self.transport.read(first..end, |transport| {
             // With no transport to follow there are no beats, of a count-in either: a click that
             // is sounding rings to its end.
             let Some(transport) = transport else {
                 return;
             };
-            let end = Frame::new(first.get() + frames.get() as u64);
-            coming = matches!(transport.playback(), Playback::Playing { .. })
+            // One given in this block sounds past its end, also where the transport stops in it.
+            let plays = |now: &Transport| matches!(now.playback(), Playback::Playing { .. });
+            coming = transport.spans(first..end).any(|(_, now)| plays(now))
+                || plays(transport.at(end))
                 || count_in.is_some_and(|count_in| count_in.play_at > first);
             if adding {
                 // The click still sounding here, if one is: the last to start within its length.
@@ -279,7 +284,7 @@ impl<F: Float> Processor<F> for MetronomeProcessor {
         }
     }
 
-    fn wakes(&mut self, _: Frame, _: Samples) -> bool {
-        self.transport.written() || self.count_in.written()
+    fn wakes(&mut self, first: Frame, frames: Samples) -> bool {
+        self.transport.wakes(first, frames) || self.count_in.written()
     }
 }

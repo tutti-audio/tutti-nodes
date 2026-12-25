@@ -717,7 +717,7 @@ that of the new position, exactly, once it has run. A channel a spread puts ahea
 input and no rate cell, and its constructor shall take no rate: the length of a cycle is the only rate of a synced node, and a
 rate that was taken and not read would say otherwise (`SweptDelay::synced` takes a `SyncedSweep`). Its length shall be read on the grid, and a write to it shall wake a skipped node (N8). A synced vibrato's depth shall be the one
 that gives its swing (N24) at the rate `tempo / (60 * length)` hertz of the tempo in force, playing or stopped, taken on the grid;
-A publication shall wake a synced node when it is skipped, and under a tempo map or a meter that changes, or a loop, it shall
+A publication, and a change queued in the block, shall wake a synced node when it is skipped, and under a tempo map or a meter that changes, or a loop, it shall
 not be skipped while the transport plays (N102). Each free node is unchanged.
 
 *Test* (`tutti-nodes-control`): `a_playing_transports_place_is_the_frames_and_whole_on_a_lines_frame`;
@@ -2099,11 +2099,15 @@ shall a sample rate, a render mode or a longer block than the plugin was activat
 
 <a id="n125"></a>**N125.** The node shall tell the plugin the transport as it is at the first frame of the block at the graph's output, and a steady time that
 never goes back: a block starts at the output frame, or where the block before it ended when that is later.
+A block shall be cut into one call before each queued change of the transport and one from it, so that the plugin is told each
+change on its frame, with the events and the parameter points of the block at their frames all the same; the calls of one block share
+the limit of a plugin in a server (N122).
 The node shall tell the plugin that the host records while the value the app hands it (`with_recording`) is on, at the
 start of a block, whether the song plays or not, and that it does not when it is handed none; a write of that value shall
 wake the node.
 
-*Test* (`tutti-nodes-plugin`): `the_plugin_is_told_the_transport`; `the_steady_time_never_goes_back`;
+*Test* (`tutti-nodes-plugin`): `the_plugin_is_told_the_transport`; `a_queued_change_is_told_on_its_frame`;
+`a_block_takes_a_full_queue_of_changes`; `the_steady_time_never_goes_back`;
 `the_plugin_is_told_that_the_host_records`; `one_recording_value_reaches_every_node`;
 `a_write_of_recording_wakes_a_plugin_at_rest`.
 
@@ -2116,5 +2120,19 @@ room in `input_lost` or `output_lost`.
 `the_plugins_events_reach_the_graph`; `what_the_plugin_sounds_is_released`; `messages_without_an_event_are_counted`;
 `messages_of_other_groups_are_counted`; `a_note_down_in_one_of_two_groups_is_down`;
 `a_note_off_without_room_is_sent_later`.
+
+<a id="n129"></a>**N129.** A synced node shall follow each change queued on the transport on its frame: a start, a stop, a seek, a tempo, a meter and a
+loop, wherever in a block it falls and however far latency compensation has the node run ahead, with the output it gives when the
+change is published on the first frame of a block. It reads the transport with `SyncedTransport` and takes the one in force on each
+frame. A change published after the node rendered its frame shall be followed from the next frame and counted once as lost.
+
+*Test* (`tutti-nodes-contract`): `queued_changes_are_on_their_frames_in_a_graph_with_latency`;
+(`tutti-nodes-control`): `a_change_published_after_its_frame_was_rendered_is_counted_once`;
+`a_skipped_node_wakes_in_the_block_of_a_queued_change`; (`tutti-nodes-delay`, `tutti-nodes-modulator`, `tutti-nodes-modulation`,
+`tutti-nodes-metronome`): `a_queued_change_of_the_song_sounds_on_its_frame`; (`tutti-nodes-midi`):
+`a_queued_change_of_the_song_is_sent_on_its_frame`; (`tutti-nodes-clip`):
+`a_clip_plays_a_queued_song_as_one_made_as_it_comes`; `a_streamed_clip_loads_a_queued_song_ahead`;
+`a_queued_tempo_is_followed_or_primed_for`; `a_queued_seek_inside_a_block_is_primed_for`;
+`a_queued_stop_fades_and_the_start_after_it_is_primed_for`; `a_block_takes_a_full_queue`.
 
 [R13 and R17 of the graph reference]: https://github.com/tutti-audio/tutti-graph/blob/main/docs/reference/src/requirements/nodes-wires.md

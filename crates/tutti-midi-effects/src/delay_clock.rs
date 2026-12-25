@@ -62,6 +62,11 @@ impl DelayClock {
         };
     }
 
+    /// The frame the clock is on.
+    pub(crate) fn frame(&self) -> u64 {
+        self.at
+    }
+
     /// The next jump before `to`, if there is one.
     pub(crate) fn jump_before(&self, to: u64) -> Option<u64> {
         self.next_jump.filter(|&jump| jump < to)

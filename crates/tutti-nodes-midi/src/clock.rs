@@ -2,6 +2,7 @@
 //! transport.
 
 use arc_lend::Publisher;
+use core::ops::Range;
 use tutti_graph_node::PrepareContext;
 use tutti_midi_effects::{DelayTiming, StepTiming};
 use tutti_nodes_control::{SyncedTransport, TransportRateError};
@@ -9,7 +10,7 @@ use tutti_param::Param;
 use tutti_rt_metrics::SharedCounter;
 use tutti_timeline::Transport;
 use tutti_timeline::tutti_tempo::TempoMap;
-use tutti_units::{BeatDuration, Bpm, Hz, Losses, SampleRate, Samples, Seconds};
+use tutti_units::{BeatDuration, Bpm, Frame, Hz, Losses, SampleRate, Samples, Seconds};
 
 /// What an [`Arpeggiator`](crate::Arpeggiator) or a [`NoteRepeat`](crate::NoteRepeat) counts its
 /// steps by.
@@ -88,7 +89,7 @@ impl<T: FreeSetting> Clock<T> {
     /// The reader of `source`, built on the control side.
     pub(crate) fn new(
         source: &Source<T>,
-        other_rate: &SharedCounter<Losses>,
+        transport_losses: &SharedCounter<Losses>,
         cx: &mut PrepareContext<'_>,
     ) -> Result<Self, TransportRateError> {
         let sample_rate = cx.config().sample_rate();
@@ -99,7 +100,7 @@ impl<T: FreeSetting> Clock<T> {
                 sample_rate,
             },
             Source::Synced(transport, division) => Self::Synced {
-                transport: SyncedTransport::new(transport, other_rate.clone(), cx)?,
+                transport: SyncedTransport::new(transport, transport_losses.clone(), cx)?,
                 stopped: Box::new(stopped_transport(cx)),
                 last: division.load().get(),
                 division: division.clone(),
@@ -107,8 +108,9 @@ impl<T: FreeSetting> Clock<T> {
         })
     }
 
-    /// Whether the setting or the transport was written since the last read.
-    pub(crate) fn written(&mut self) -> bool {
+    /// Whether a skipped node has to be called for the block of `frames` frames at `first`: the
+    /// setting was written or the transport changed.
+    pub(crate) fn wakes(&mut self, first: Frame, frames: Samples) -> bool {
         match self {
             Self::Free { setting, last, .. } => setting.load().number().to_bits() != last.to_bits(),
             Self::Synced {
@@ -116,14 +118,20 @@ impl<T: FreeSetting> Clock<T> {
                 division,
                 last,
                 ..
-            } => transport.written() || division.load().get().to_bits() != last.to_bits(),
+            } => {
+                transport.wakes(first, frames) || division.load().get().to_bits() != last.to_bits()
+            }
         }
     }
 }
 
 impl Clock<Hz> {
-    /// Calls `with` with the step timing in force now.
-    pub(crate) fn steps<R>(&mut self, with: impl FnOnce(StepTiming<'_>) -> R) -> R {
+    /// Calls `with` with the step timing to render `block` by, which [`step_spans`] cuts.
+    pub(crate) fn steps<R>(
+        &mut self,
+        block: Range<Frame>,
+        with: impl FnOnce(StepTiming<'_>) -> R,
+    ) -> R {
         match self {
             Self::Free {
                 setting,
@@ -145,7 +153,7 @@ impl Clock<Hz> {
             } => {
                 let division = division.load();
                 *last = division.get();
-                transport.read(|transport| {
+                transport.read(block, |transport| {
                     with(StepTiming::Synced {
                         transport: transport.unwrap_or(stopped),
                         division,
@@ -157,8 +165,12 @@ impl Clock<Hz> {
 }
 
 impl Clock<Seconds> {
-    /// Calls `with` with the delay timing in force now.
-    pub(crate) fn delay<R>(&mut self, with: impl FnOnce(DelayTiming<'_>) -> R) -> R {
+    /// Calls `with` with the delay timing to render `block` by, which [`delay_spans`] cuts.
+    pub(crate) fn delay<R>(
+        &mut self,
+        block: Range<Frame>,
+        with: impl FnOnce(DelayTiming<'_>) -> R,
+    ) -> R {
         match self {
             Self::Free {
                 setting,
@@ -180,7 +192,7 @@ impl Clock<Seconds> {
             } => {
                 let interval = division.load();
                 *last = interval.get();
-                transport.read(|transport| {
+                transport.read(block, |transport| {
                     with(DelayTiming::Synced {
                         transport: transport.unwrap_or(stopped),
                         interval,
@@ -189,4 +201,55 @@ impl Clock<Seconds> {
             }
         }
     }
+}
+
+/// The frames of `block` cut where the transport of `timing` changes, each piece with the timing in
+/// force over it.
+pub(crate) fn step_spans(
+    timing: StepTiming<'_>,
+    block: Range<Frame>,
+) -> impl Iterator<Item = (Range<Frame>, StepTiming<'_>)> {
+    let (free, synced) = match timing {
+        StepTiming::Synced {
+            transport,
+            division,
+        } => {
+            let synced = move |transport| StepTiming::Synced {
+                transport,
+                division,
+            };
+            let spans = transport.spans(block);
+            (
+                None,
+                Some(spans.map(move |(span, now)| (span, synced(now)))),
+            )
+        }
+        free => (Some((block, free)), None),
+    };
+    free.into_iter().chain(synced.into_iter().flatten())
+}
+
+/// As [`step_spans`], for the timing of a delay.
+pub(crate) fn delay_spans(
+    timing: DelayTiming<'_>,
+    block: Range<Frame>,
+) -> impl Iterator<Item = (Range<Frame>, DelayTiming<'_>)> {
+    let (free, synced) = match timing {
+        DelayTiming::Synced {
+            transport,
+            interval,
+        } => {
+            let synced = move |transport| DelayTiming::Synced {
+                transport,
+                interval,
+            };
+            let spans = transport.spans(block);
+            (
+                None,
+                Some(spans.map(move |(span, now)| (span, synced(now)))),
+            )
+        }
+        free => (Some((block, free)), None),
+    };
+    free.into_iter().chain(synced.into_iter().flatten())
 }

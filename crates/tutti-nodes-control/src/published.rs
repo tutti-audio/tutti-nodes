@@ -1,10 +1,11 @@
 //! [`Published`], [`SyncedTransport`], [`transport_grid_position`] and [`transport_grid_cycles`].
 
 use arc_lend::{Publisher, Reader};
+use core::ops::Range;
 use tutti_graph_node::PrepareContext;
 use tutti_rt_metrics::SharedCounter;
 use tutti_timeline::{GridPosition, Playback, Transport};
-use tutti_units::{BeatDuration, Frame, Hz, Losses, SampleRate};
+use tutti_units::{BeatDuration, Frame, Hz, Losses, SampleRate, Samples};
 
 /// The reader of a value published through an [`arc_lend::Publisher`], and the publication it read
 /// last: how a processor reads a setting that is no number, or the transport of a synced node, and
@@ -83,18 +84,25 @@ pub struct TransportRateError {
 /// The transport of a synced node, which the node follows only while it counts frames at the
 /// graph's rate.
 ///
-/// A transport's positions are read at a frame of the graph, so one that counts frames at another
-/// rate gives a wrong beat and a wrong tempo with nothing to tell it by (at 44.1 kHz in a 48 kHz
-/// graph the song runs about 9 % fast). [`new`](Self::new) refuses such a transport. One published
-/// later is added to `other_rate` as one publication refused, and [`read`](Self::read) gives
-/// `None` until a transport at the graph's rate is published: what the node does then is in its
-/// own documentation. A publication that another replaced before the node read it is not counted.
-///
 /// A node reads the transport at its output frame, which latency compensation puts ahead of the
-/// block being rendered. So a transport change is exact only when it takes effect at least the
-/// graph's output latency after the next block; one that takes effect sooner is heard from the
-/// node's next output frame, and a beat before that frame (the downbeat of a Play included) is
-/// not given.
+/// block being rendered, by another distance for each node. A [`Transport`] says when the changes
+/// queued after it come, so a node [reads](Self::read) the block it is to render, takes the
+/// transport in force on each frame ([`Transport::at`], or [`Transport::spans`] over the block),
+/// and changes on the frame every other node changes on. An app gives its
+/// [`Machine`](tutti_timeline::Machine) each command with the first frame no node has rendered: the
+/// frames rendered, and the graph's output latency after them.
+///
+/// Two things are counted in the `losses` it is built with:
+///
+/// - as lost, each change published after the node rendered its frame. The node takes it on from
+///   its next frame, and a beat before that frame (the downbeat of a Play included) is not given.
+///   Under a tempo from outside, which is known only as it comes, every change is one. The changes
+///   are those a [`Machine`](tutti_timeline::Machine) made: a transport made by hand counts none.
+/// - as refused, each publication of a transport at another rate. Its positions would be read at
+///   frames that are not its own (at 44.1 kHz in a 48 kHz graph the song runs about 9 % fast).
+///   [`new`](Self::new) refuses such a transport, and [`read`](Self::read) gives `None` until one at
+///   the graph's rate is published: what the node does then is in its own documentation. A
+///   publication that another replaced before the node read it is not counted.
 ///
 /// ```
 /// use arc_lend::{Collector, Publisher};
@@ -104,7 +112,7 @@ pub struct TransportRateError {
 /// use tutti_rt_metrics::SharedCounter;
 /// use tutti_tempo::TempoMap;
 /// use tutti_timeline::Transport;
-/// use tutti_units::{Bpm, Losses, SampleRate, Samples};
+/// use tutti_units::{Bpm, Frame, Losses, SampleRate, Samples};
 ///
 /// let at = |rate| {
 ///     let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
@@ -113,11 +121,12 @@ pub struct TransportRateError {
 /// let publisher = Publisher::new(at(SampleRate::HZ_48000));
 /// let (config, mut collector) = (RenderConfig::default(), Collector::new());
 /// let mut cx = PrepareContext::new(&config, &mut collector);
-/// let other_rate = SharedCounter::new();
-/// let mut synced = SyncedTransport::new(&publisher, other_rate.clone(), &mut cx)?;
+/// let losses = SharedCounter::new();
+/// let mut synced = SyncedTransport::new(&publisher, losses.clone(), &mut cx)?;
 /// publisher.publish(at(SampleRate::HZ_44100));
-/// assert!(synced.read(|transport| transport.is_none()));
-/// assert_eq!(other_rate.get(), Losses::refused(1));
+/// let block = Frame::ZERO..Frame::new(512);
+/// assert!(synced.read(block, |transport| transport.is_none()));
+/// assert_eq!(losses.get(), Losses::refused(1));
 /// # Ok::<(), tutti_nodes_control::TransportRateError>(())
 /// ```
 #[derive(Debug)]
@@ -125,12 +134,23 @@ pub struct SyncedTransport {
     published: Published<Transport>,
     /// The graph's.
     rate: SampleRate,
-    other_rate: SharedCounter<Losses>,
+    losses: SharedCounter<Losses>,
+    /// The end of the block read last, or 0 when none was followed: the frames before it are
+    /// rendered.
+    rendered: Frame,
+    /// The changes that had come by then.
+    changes: u64,
+}
+
+/// The transport in force on the last frame before `end`.
+fn before(transport: &Transport, end: Frame) -> &Transport {
+    transport.at(Frame::new(end.get().saturating_sub(1)))
 }
 
 impl SyncedTransport {
     /// Reads the transport of `publisher`, as [`Published::new`] does, for a node of the graph `cx`
-    /// prepares, and counts in `other_rate` what it does not follow. It is called from `prepare`.
+    /// prepares, and counts in `losses` what the node does not follow, or not in time. It is called
+    /// from `prepare`.
     ///
     /// # Errors
     ///
@@ -138,7 +158,7 @@ impl SyncedTransport {
     /// the graph's.
     pub fn new(
         publisher: &Publisher<Transport>,
-        other_rate: SharedCounter<Losses>,
+        losses: SharedCounter<Losses>,
         cx: &mut PrepareContext<'_>,
     ) -> Result<Self, TransportRateError> {
         let rate = cx.config().sample_rate();
@@ -153,28 +173,62 @@ impl SyncedTransport {
         Ok(Self {
             published,
             rate,
-            other_rate,
+            losses,
+            rendered: Frame::ZERO,
+            changes: 0,
         })
     }
 
-    /// Calls `with` with the transport published last, or with `None` when it counts frames at
-    /// another rate than the graph's.
-    pub fn read<R>(&mut self, with: impl FnOnce(Option<&Transport>) -> R) -> R {
+    /// Calls `with` with the transport published last, to render the frames of `block` by, or with
+    /// `None` when it counts frames at another rate than the graph's. An empty `block` renders
+    /// nothing: a node reads what it starts with from `prepare` by one.
+    ///
+    /// The transport is the one in force before the first change still queued: the one on a frame of
+    /// `block` is [`Transport::at`] of it.
+    pub fn read<R>(
+        &mut self,
+        block: Range<Frame>,
+        with: impl FnOnce(Option<&Transport>) -> R,
+    ) -> R {
         let loan = self.published.reader.lend();
         let new = loan.seq() != self.published.seen;
         self.published.seen = loan.seq();
-        if loan.rate() == self.rate {
-            return with(Some(&loan));
+        if loan.rate() != self.rate {
+            if new {
+                self.losses.add(Losses::refused(1));
+            }
+            self.rendered = Frame::ZERO;
+            return with(None);
         }
-        if new {
-            self.other_rate.add(Losses::refused(1));
+        if new && self.rendered > Frame::ZERO {
+            let changes = before(&loan, self.rendered).change_count();
+            self.losses
+                .add(Losses::lost(changes.saturating_sub(self.changes)));
         }
-        with(None)
+        if block.start < block.end {
+            self.rendered = block.end;
+        }
+        self.changes = before(&loan, self.rendered).change_count();
+        with(Some(&loan))
     }
 
-    /// Whether a transport was published since the last [`read`](Self::read).
-    pub fn written(&mut self) -> bool {
-        self.published.written()
+    /// Whether a skipped node has to be called for the block of `frames` frames at `first`, as
+    /// [`Processor::wakes`](tutti_graph_node::Processor::wakes) is asked: a transport was published
+    /// since the last [`read`](Self::read), or a queued change comes before the block ends.
+    pub fn wakes(&mut self, first: Frame, frames: Samples) -> bool {
+        let loan = self.published.reader.lend();
+        if loan.seq() != self.published.seen {
+            return true;
+        }
+        if loan.rate() != self.rate {
+            return false;
+        }
+        let end = first + frames;
+        if before(&loan, end).change_count() != self.changes {
+            return true;
+        }
+        self.rendered = end;
+        false
     }
 }
 

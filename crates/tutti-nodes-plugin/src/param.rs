@@ -52,15 +52,16 @@ impl ParamControl {
         self.offset = None;
     }
 
-    /// Pushes what changed at `frame`. A change the plugin refuses is tried again at the next point.
+    /// Pushes what changed at `frame` of the inputs, for the frame `at` of the plugin's call. A change the plugin refuses
+    /// is tried again at the next point.
     pub(crate) fn push<F: Float>(
         &mut self,
         plugin: &mut impl Hosted<F>,
         inputs: &AudioInputs<'_, '_, F>,
         frame: usize,
+        at: Samples,
     ) {
         let id = self.id;
-        let at = Samples::new(frame);
         let value = if self.modulatable {
             self.control.value()
         } else {

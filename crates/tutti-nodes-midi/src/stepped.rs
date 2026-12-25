@@ -12,7 +12,7 @@ use tutti_midi_effects::{Counts, MIN_STEP, StepTiming};
 use tutti_ump::Ump;
 use tutti_units::{Frame, Hz, Samples};
 
-use crate::clock::Clock;
+use crate::clock::{Clock, step_spans};
 use crate::events::each_event;
 use crate::notes::MOST_NOTES;
 use crate::readings::NoteReadings;
@@ -122,19 +122,32 @@ impl<F: Float, E: Stepped> Processor<F> for Steps<E> {
             ..
         } = self;
         let start = io.output_frame();
-        let end = Frame::new(start.get().saturating_add(io.block_frames().get() as u64));
+        let block = start..start + io.block_frames();
         effect.read_settings();
-        let idle = clock.steps(|timing| {
-            let mut out = io.event_output(*output);
-            effect.begin(start..end, timing, &mut write(&mut out, start));
-            each_event(io, *input, *output, |offset, packet, out| {
-                let at = Frame::new(start.get().saturating_add(offset.get() as u64));
+        let idle = clock.steps(block.clone(), |timing| {
+            // The spans of the block not begun yet. One is ended where the next begins, before what
+            // comes in on that frame.
+            let mut spans = step_spans(timing, block.clone()).peekable();
+            let mut now = timing;
+            let mut to_frame = |effect: &mut E, at: Frame, out: &mut EventWriter<'_>| {
                 let mut emit = write(out, start);
-                effect.advance(at, timing, &mut emit);
-                effect.receive(at, packet, &mut emit);
+                while let Some((span, timing)) = spans.next_if(|(span, _)| span.start <= at) {
+                    if span.start > start {
+                        effect.advance(span.start, now, &mut emit);
+                    }
+                    now = timing;
+                    effect.begin(span, now, &mut emit);
+                }
+                effect.advance(at, now, &mut emit);
+                now
+            };
+            to_frame(effect, start, &mut io.event_output(*output));
+            each_event(io, *input, *output, |offset, packet, out| {
+                let at = start + offset;
+                to_frame(effect, at, out);
+                effect.receive(at, packet, &mut write(out, start));
             });
-            let mut out = io.event_output(*output);
-            effect.advance(end, timing, &mut write(&mut out, start));
+            let timing = to_frame(effect, block.end, &mut io.event_output(*output));
             effect.is_idle(timing)
         });
         self.readings.add(self.effect.counts(), &mut self.seen);
@@ -154,7 +167,7 @@ impl<F: Float, E: Stepped> Processor<F> for Steps<E> {
             .releases(&mut |packet| events.push_at(Samples::ZERO, packet).is_ok());
     }
 
-    fn wakes(&mut self, _: Frame, _: Samples) -> bool {
-        self.clock.written() || self.effect.written()
+    fn wakes(&mut self, first: Frame, frames: Samples) -> bool {
+        self.clock.wakes(first, frames) || self.effect.written()
     }
 }

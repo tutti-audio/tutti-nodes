@@ -2,7 +2,9 @@
 
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Alignment, Arrival, AudioInput, OutputFrame, RenderConfig};
-use tutti_nodes_modulation::tutti_timeline::{LoopRegion, Playback, Transport};
+use tutti_nodes_modulation::tutti_timeline::{
+    At, Command, LoopRegion, Machine, Playback, StopMode, Transport,
+};
 use tutti_nodes_modulation::{AutomationRecorder, Breakpoint, Law};
 use tutti_nodes_tap::AudioTap;
 use tutti_tempo::TempoMap;
@@ -181,4 +183,45 @@ fn the_frames_a_full_ring_refuses_are_counted() {
     let mut points = Vec::new();
     recorder.drain(&playing(0, 0.0), &mut points);
     assert_eq!(points.len(), 5);
+}
+
+/// The frames under a queued stop give no point, and those under the start and the seek after it give
+/// the beats of theirs.
+#[test]
+fn queued_changes_are_taken_on_their_frames() {
+    let mut machine = Machine::new(playing(0, 0.0));
+    let at = |frame| At::Frame(Frame::new(frame));
+    for command in [
+        Command::Stop {
+            mode: StopMode::Pause,
+            at: at(250),
+        },
+        Command::Play { at: at(650) },
+        Command::Seek {
+            to: Beat::new(4.0),
+            at: at(800),
+        },
+    ] {
+        machine.command(command, Frame::ZERO).unwrap();
+    }
+    let (tap, mut recorder) = AutomationRecorder::<f64>::new(Samples::new(4096), Samples::new(100));
+    let mut feed = Feed::new(tap);
+    feed.block(|frame| frame as f64);
+    feed.block(|frame| frame as f64);
+    let mut points = Vec::new();
+    recorder.drain(machine.transport(), &mut points);
+    let beats = [0.0, 100.0, 200.0, 300.0]; // The song stands from frame 250 to 650.
+    let want = [
+        (0.0, beats[0]),
+        (100.0, beats[1]),
+        (200.0, beats[2]),
+        (700.0, beats[3]),
+        (800.0, 4.0 * BEAT),
+        (900.0, 4.0 * BEAT + 100.0),
+    ];
+    assert_eq!(points.len(), want.len(), "{points:?}");
+    for (point, (value, beat)) in points.iter().zip(want) {
+        assert_eq!(point.value, value);
+        assert!((point.at.get() - beat / BEAT).abs() < 1e-9, "{point:?}");
+    }
 }

@@ -63,9 +63,10 @@ pub struct SyncedVibratoControls {
     /// The beats of one cycle of the swing: 1 is a quarter note. A length that is not above zero
     /// and finite holds the sweep at the start of its first cycle with no depth.
     pub division: Param<BeatDuration>,
-    /// The publications of a transport at another rate than the graph's, which the node did not
-    /// follow (`refused`): [`SyncedTransport`](tutti_nodes_control::SyncedTransport).
-    pub other_rate: SharedCounter<Losses>,
+    /// The transport changes published after the node rendered their frame (`lost`), and the
+    /// publications at another rate than the graph's, which the node did not follow
+    /// (`refused`): [`SyncedTransport`](tutti_nodes_control::SyncedTransport).
+    pub transport_losses: SharedCounter<Losses>,
 }
 
 /// A vibrato over tutti-dsp-time-varying-delay: the signal alone, delayed by a time that an
@@ -145,13 +146,14 @@ pub struct SyncedVibratoControls {
 ///
 /// `prepare` refuses a transport that counts frames at another rate than the graph's
 /// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
-/// [`other_rate`](SyncedVibratoControls::other_rate) and not followed. While it is, the swing runs on at the speed it
+/// [`transport_losses`](SyncedVibratoControls::transport_losses) and not followed. While it is, the swing runs on at the speed it
 /// had, as it would if the tempo stayed, and it is put back on the song when a transport at the graph's rate is
 /// published: the tone goes on with no step or stop.
 ///
-/// A transport change is exact only when it takes effect at least the graph's output latency after the next block; one
-/// that takes effect sooner is heard from the node's next output frame, and a beat before that frame (the downbeat of a
-/// Play included) is not given.
+/// Each change queued on the transport ([`Transport::next_change`]) is followed on its frame. One published after the
+/// node rendered that frame is followed from the next one, a beat between them not given, and is counted in
+/// [`transport_losses`](SyncedVibratoControls::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
+/// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
 ///
 /// # Example
 ///
@@ -250,7 +252,7 @@ impl<F: Float> Vibrato<F> {
             centre: Param::new(centre),
             swing: Param::new(swing),
             division: Param::new(division),
-            other_rate: SharedCounter::new(),
+            transport_losses: SharedCounter::new(),
         };
         let node = Self {
             map,
@@ -259,7 +261,7 @@ impl<F: Float> Vibrato<F> {
             rate: Rate::Beats(
                 transport.clone(),
                 controls.division.clone(),
-                controls.other_rate.clone(),
+                controls.transport_losses.clone(),
             ),
             float: PhantomData,
         };
@@ -309,8 +311,8 @@ impl<F: Float> Node<F> for Vibrato<F> {
                 Offset::Octaves,
                 Hz::new(0.0)..=MAX_RATE,
             ),
-            Rate::Beats(transport, division, other_rate) => {
-                let song = Song::new(transport, division.clone(), other_rate.clone(), cx)
+            Rate::Beats(transport, division, transport_losses) => {
+                let song = Song::new(transport, division.clone(), transport_losses.clone(), cx)
                     .map_err(PrepareError::failed)?;
                 let out = ports.audio_output(self.map);
                 // The first call takes the cells and the tempo at once, so the depth here is of no
@@ -558,12 +560,14 @@ impl<F: Float> Processor<F> for SyncedVibratoProcessor<F> {
         // A block with no point of the grid leaves the aim at the tempo of an earlier publication,
         // which skipped frames would run at, and a tempo that moves along the song moves the depth
         // with no publication: either way the node is to be called again.
+        let last = first + Samples::new(frames.get() - 1);
         let now = [
             self.centre.value(),
             self.swing.value(),
-            self.song.rate_at(first, false).get(),
+            self.song.rate_at(last, false).get(),
         ];
-        self.stale = !self.song.runs_evenly() || self.designed != DesignedValues::new(now);
+        self.stale =
+            !self.song.runs_evenly(first, frames) || self.designed != DesignedValues::new(now);
         if self.idle.rest_runner(
             quiet,
             frames,
@@ -575,7 +579,7 @@ impl<F: Float> Processor<F> for SyncedVibratoProcessor<F> {
         }
     }
 
-    fn wakes(&mut self, _: Frame, _: Samples) -> bool {
-        self.song.published() || self.song.written() || self.stale
+    fn wakes(&mut self, first: Frame, frames: Samples) -> bool {
+        self.song.wakes(first, frames) || self.stale
     }
 }

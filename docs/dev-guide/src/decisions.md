@@ -895,3 +895,21 @@ workspace holds one revision of each dependency. Where the design was silent:
   hundred frames a plan costs more than the read of a page.
 - **`with_notify` is a publication the node reads,** so the feeder can be given a notifier after the node has gone to
   the graph.
+
+## 2026-12-25: the changes queued on a transport
+
+Latency compensation has nodes render frames ahead of the graph's output, each by its own distance, so a transport published
+for the next block replaced the one in force too early for one node and too late for another.
+
+- **A `Transport` carries the changes queued after it,** and a node takes the one in force on each frame, so all change on one
+  frame. `SyncedTransport::read` is given the block, and `wakes` answers for a change queued in it.
+- **An app gives a command with the first frame no node has rendered.** A later publication is followed late and counted as
+  lost in `transport_losses`, which `other_rate` became.
+- **The plugin node cuts its call at each change.** A plugin takes one transport a call.
+- **A clip reads the queued changes too.** This replaces "a clip does not read the transport's pending jump", "a memory clip
+  reads nothing from a pending start or jump" and "a queued start or seek is read ahead from `Transport::pending_jump`":
+  every kind of change is read ahead now, by one path.
+- **`prepared` of a stopped clip is about the roll it gets ready for:** the locate count of the first queued transport that
+  plays, or of the last one queued where none does.
+- **A stretched clip follows a queued tempo that moves its path by no more than its frames can,** a window forward and a hop
+  back, and primes its other vocoder for a longer move.

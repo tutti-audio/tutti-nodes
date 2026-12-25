@@ -1,5 +1,6 @@
 //! What the node does in a block.
 
+use std::ops::Range;
 use std::time::Duration;
 
 use arrayvec::ArrayVec;
@@ -8,9 +9,11 @@ use tutti_graph_node::{
     AudioInput, AudioOutput, EventOutput, EventWriter, Io, MAX_PORTS_PER_KIND, Processor,
 };
 use tutti_nodes_control::{Grid, Published, Setting, SyncedTransport};
+use tutti_plugin::web_time::Instant;
 use tutti_plugin::{Output, Transport as PluginTransport};
 use tutti_rt_metrics::SharedCounter;
 use tutti_rt_slot::SlotReceiver;
+use tutti_timeline::Machine;
 use tutti_units::{Frame, Losses, Samples, Tail};
 
 use crate::controls::PluginReadings;
@@ -84,97 +87,183 @@ fn add(counter: &SharedCounter<Losses>, now: Losses, seen: &mut Losses) {
     }
 }
 
-impl<F: Float, P: Hosted<F>> Processor<F> for PluginBlock<P> {
-    fn process(&mut self, io: &mut Io<'_, '_, F>) {
-        let frames = io.block_frames();
-        let start = io.output_frame();
+/// The most calls of the plugin a block is cut into: one before the queued changes of a transport and one from each.
+const MAX_CALLS: usize = Machine::CAPACITY + 1;
+
+/// A stretch of a block with one transport, which is one call of the plugin.
+struct Call {
+    /// The frames in the block.
+    span: Range<usize>,
+    transport: PluginTransport,
+}
+
+impl<P> PluginBlock<P> {
+    /// Cuts the block of `frames` frames at `start` where the transport changes.
+    fn calls(&mut self, start: Frame, frames: Samples) -> ArrayVec<Call, MAX_CALLS> {
         let recording = self.recording.value();
         let told = &mut self.told;
-        let transport = self.transport.read(|song| match song {
-            Some(song) => {
-                *told = transport_at(song, start, recording);
-                *told
-            }
-            // No transport to follow: the plugin keeps the last place and tempo, stopped.
-            None => PluginTransport {
-                playing: false,
-                recording,
-                ..*told
-            },
-        });
-        let playing = transport.playing;
-        self.rest.set_tail(self.notices.read(|&tail| tail));
+        self.transport
+            .read(start..start + frames, |song| match song {
+                Some(song) => {
+                    let offset = |frame: Frame| (frame.get() - start.get()) as usize;
+                    let spans = song.spans(start..start + frames);
+                    spans
+                        .map(|(span, song)| {
+                            *told = transport_at(song, span.start, recording);
+                            Call {
+                                span: offset(span.start)..offset(span.end),
+                                transport: *told,
+                            }
+                        })
+                        .collect()
+                }
+                // No transport to follow: the plugin keeps the last place and tempo, stopped.
+                None => {
+                    let transport = PluginTransport {
+                        playing: false,
+                        recording,
+                        ..*told
+                    };
+                    let span = 0..frames.get();
+                    [Call { span, transport }].into_iter().collect()
+                }
+            })
+    }
 
-        let silent = |&port: &AudioInput| io.audio_input_is_silent(port);
-        let sound = !self.audio_inputs.iter().all(silent);
-        let steady_time = self.steady_time.max(start);
-        self.steady_time = Frame::new(steady_time.get().saturating_add(frames.get() as u64));
-
-        let Some(plugin) = self.plugin.receive(|_| {}, |_, _| {}) else {
-            for &port in &self.audio_outputs {
-                io.silence_audio_output(port);
-            }
-            return;
+    /// Calls the plugin for one stretch of the block at `start`, and returns whether it may rest after it. `sound` says
+    /// that there is sound at an audio input. A call that gave no block sets `lost`.
+    fn call<F: Float>(
+        &mut self,
+        io: &mut Io<'_, '_, F>,
+        start: Frame,
+        call: Call,
+        sound: bool,
+        deadline: &mut Option<Instant>,
+        lost: &mut bool,
+    ) -> bool
+    where
+        P: Hosted<F>,
+    {
+        let Call { span, transport } = call;
+        let frames = Samples::new(span.len());
+        let first = start + Samples::new(span.start);
+        let steady_time = self.steady_time.max(first);
+        self.steady_time = steady_time + frames;
+        let Some(plugin) = self.plugin.get_mut() else {
+            return false;
         };
-        let events = self.events_in.push(plugin, io);
+        let place = |at: Samples| Samples::new(at.get() - span.start);
+        let events = self.events_in.push(plugin, io, &span, place);
 
         let (inputs, mut outputs) = io.audio();
-        self.params.iter_mut().for_each(ParamControl::begin_block);
-        for cell in Grid::new(GRID).cells(start, frames) {
+        for cell in Grid::new(GRID).cells(first, frames) {
+            let at = cell.range.start;
             for param in &mut self.params {
                 if cell.on_grid || param.is_unsent() {
-                    param.push(plugin, &inputs, cell.range.start);
+                    param.push(plugin, &inputs, span.start + at, Samples::new(at));
                 }
             }
         }
         // The control inputs come after the plugin's own.
         let plugin_inputs = inputs.iter().take(self.audio_inputs.len());
-        let audio_in: ArrayVec<Planes<'_, F>, MAX_PORTS_PER_KIND> =
-            plugin_inputs.map(|(_, planes)| planes).collect();
-        let mut audio_out: ArrayVec<PlanesMut<'_, F>, MAX_PORTS_PER_KIND> =
+        let audio_in: ArrayVec<Planes<'_, F>, MAX_PORTS_PER_KIND> = plugin_inputs
+            .map(|(_, planes)| planes.slice(span.clone()))
+            .collect();
+        let mut whole: ArrayVec<PlanesMut<'_, F>, MAX_PORTS_PER_KIND> =
             outputs.iter_mut().map(|(_, planes)| planes).collect();
+        let mut audio_out: ArrayVec<PlanesMut<'_, F>, MAX_PORTS_PER_KIND> = whole
+            .iter_mut()
+            .map(|planes| planes.slice_mut(span.clone()))
+            .collect();
         let block = Block {
             frames,
             steady_time,
             transport,
             limit: self.limit,
+            deadline,
         };
         let ran = plugin.run(block, &audio_in, &mut audio_out, &mut self.output);
-        let is_silent = |out: &PlanesMut<'_, F>| {
-            let planes = out.as_planes();
-            planes
-                .iter()
-                .all(|plane| plane.iter().all(|&x| x == F::ZERO))
-        };
-        let silent: ArrayVec<bool, MAX_PORTS_PER_KIND> = audio_out
-            .iter()
-            .map(|out| ran.is_err() || is_silent(out))
-            .collect();
-        drop(audio_out);
-        for (&port, _) in self
-            .audio_outputs
-            .iter()
-            .zip(&silent)
-            .filter(|(_, silent)| **silent)
-        {
-            io.silence_audio_output(port);
+        if ran.is_err() {
+            audio_out.iter_mut().for_each(PlanesMut::silence);
         }
+        let output_silent = audio_out.iter().all(is_silent);
+        drop(audio_out);
+        drop(whole);
 
+        *lost = ran.is_err();
         if ran == Err(BlockLost::Refused) {
             self.events_in.clear();
             self.params.iter_mut().for_each(ParamControl::forget);
             self.events_out.end_notes();
         }
-        let sent = self.events_out.write(&self.output, io);
-        self.count();
-        let idle = self.rest.count_block(BlockSeen {
+        let sent = self
+            .events_out
+            .write(&self.output, io, Samples::new(span.start));
+        self.rest.count_block(BlockSeen {
             status: ran.ok(),
             frames,
             input_silent: !sound && !events,
-            output_silent: silent.iter().all(|&silent| silent) && !sent,
+            output_silent: output_silent && !sent,
             has_notes: self.events_in.has_notes() || self.events_out.has_notes(),
-            playing,
-        });
+            playing: transport.playing,
+        })
+    }
+}
+
+impl<P> PluginBlock<P> {
+    /// Leaves the frames `span` of the block silent, in place of a call of a plugin that gave nothing for the one before.
+    /// Their events go to the plugin at the start of the next block, and what a control input does by then.
+    fn put_off<F: Float>(&mut self, io: &mut Io<'_, '_, F>, span: &Range<usize>)
+    where
+        P: Hosted<F>,
+    {
+        if let Some(plugin) = self.plugin.get_mut() {
+            self.events_in.push(plugin, io, span, |_| Samples::ZERO);
+        }
+        let (_, mut outputs) = io.audio();
+        for (_, mut planes) in outputs.iter_mut() {
+            planes.slice_mut(span.clone()).silence();
+        }
+    }
+}
+
+/// Whether every sample is zero.
+fn is_silent<F: Float>(planes: &PlanesMut<'_, F>) -> bool {
+    planes
+        .iter()
+        .all(|plane| plane.iter().all(|&x| x == F::ZERO))
+}
+
+impl<F: Float, P: Hosted<F>> Processor<F> for PluginBlock<P> {
+    fn process(&mut self, io: &mut Io<'_, '_, F>) {
+        let start = io.output_frame();
+        let calls = self.calls(start, io.block_frames());
+        self.rest.set_tail(self.notices.read(|&tail| tail));
+        let silent = |&port: &AudioInput| io.audio_input_is_silent(port);
+        let sound = !self.audio_inputs.iter().all(silent);
+        if self.plugin.receive(|_| {}, |_, _| {}).is_none() {
+            for &port in &self.audio_outputs {
+                io.silence_audio_output(port);
+            }
+            return;
+        }
+        self.params.iter_mut().for_each(ParamControl::begin_block);
+        let mut deadline = None;
+        let (mut idle, mut lost) = (false, false);
+        for call in calls {
+            if lost {
+                // It has something to do: what was put off.
+                self.put_off(io, &call.span);
+            } else {
+                idle = self.call(io, start, call, sound, &mut deadline, &mut lost);
+            }
+        }
+        for &port in &self.audio_outputs {
+            if is_silent(&io.audio_output(port)) {
+                io.silence_audio_output(port);
+            }
+        }
+        self.count();
         if idle {
             io.report_idle();
         }
@@ -191,8 +280,8 @@ impl<F: Float, P: Hosted<F>> Processor<F> for PluginBlock<P> {
         self.events_out.release(port, events);
     }
 
-    fn wakes(&mut self, _: Frame, _: Samples) -> bool {
-        self.transport.written()
+    fn wakes(&mut self, first: Frame, frames: Samples) -> bool {
+        self.transport.wakes(first, frames)
             || self.notices.written()
             || self.plugin.get_mut().is_some_and(P::has_pending)
     }

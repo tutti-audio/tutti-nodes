@@ -14,9 +14,10 @@ use tutti_nodes_clip::{
     ClipAudio, ClipError, ClipMap, Publisher, StretchedClip, StretchedClipHandle,
     StretchedClipValue, VocoderSettings,
 };
+use tutti_tempo::TempoMap;
 use tutti_timeline::{At, Command, StopMode};
 use tutti_timeline::{SecondsPerSecond, Segment, TimeMap, Transport};
-use tutti_units::{Beat, BeatDuration, Frame, SampleRate, Samples, Seconds};
+use tutti_units::{Beat, BeatDuration, Bpm, Frame, SampleRate, Samples, Seconds};
 
 type Stretched = Rig<f32, StretchedClipHandle<f32>>;
 
@@ -1457,5 +1458,411 @@ fn a_clip_is_stretched_again_after_a_short_loop() {
         rig.command(loop_of(None));
         rig.to(9_984 + 8_000);
         lands(rig.mono_out(), 9_984 + 4_000, &format!("speed {rate}"));
+    }
+}
+
+/// Queues `commands`, publishes them once, and renders to frame `to` in blocks that a change falls
+/// inside of. Returns the bridges since.
+fn bridges_of(rig: &mut Stretched, commands: Vec<Command>, to: usize) -> u64 {
+    let before = rig.handle.late_primings().lost;
+    let now = Frame::new(rig.output_frame() as u64);
+    for command in commands {
+        rig.machine.command(command, now).unwrap();
+    }
+    rig.transport.publish(rig.machine.transport().clone());
+    rig.uncut_to(to, 384);
+    rig.handle.late_primings().lost - before
+}
+
+fn at(frame: usize) -> At {
+    At::Frame(Frame::new(frame as u64))
+}
+
+fn tempo_at(bpm: f64, frame: usize) -> Command {
+    Command::Tempo {
+        map: TempoMap::constant(Bpm::new(bpm).unwrap()),
+        at: at(frame),
+    }
+}
+
+/// A queued tempo that moves the path a little is followed with no bridge, told of long before
+/// its frame or once the frames there are made. One that moves it far is primed for when it is
+/// known ahead, and bridged when it is not.
+#[test]
+fn a_queued_tempo_is_followed_or_primed_for() {
+    let change = 20_010;
+    // The seconds before the playhead are 121 / 120 and 90 / 120 of what they were.
+    for (bpm, notice, bridges) in [
+        (121.0, 9_000, 0),
+        (121.0, 100, 0),
+        (90.0, 9_000, 0),
+        (90.0, 100, 1),
+    ] {
+        let moved = (change as f64 * 120.0 / bpm) as usize;
+        let click = move |n: usize| f64::from(u8::from(n == moved + 4_000)) * 0.8;
+        let mut rig = rig(playing(0, 0.0), value(click, 0.0));
+        rig.to(change - notice);
+        let got = bridges_of(&mut rig, vec![tempo_at(bpm, change)], change + 8_000);
+        assert_eq!(got, bridges, "{bpm} told {notice} ahead");
+        let context = format!("{bpm} told {notice} ahead");
+        lands(rig.mono_out(), change + 4_000, &context);
+    }
+}
+
+/// A tempo queued on a tone leaves no step.
+#[test]
+fn a_queued_tempo_leaves_no_step() {
+    for (bpm, notice) in [(121.0, 9_000), (121.0, 100), (90.0, 9_000), (90.0, 100)] {
+        let mut rig = rig(playing(0, 0.0), value(tone, 0.0));
+        rig.to(20_010 - notice);
+        bridges_of(&mut rig, vec![tempo_at(bpm, 20_010)], 30_000);
+        assert!(
+            largest_step(rig.mono_out()) < STEP,
+            "{bpm} told {notice} ahead"
+        );
+    }
+}
+
+/// A seek inside a block is primed for, though it goes to the place the position is on.
+#[test]
+fn a_queued_seek_inside_a_block_is_primed_for() {
+    let change = 20_010;
+    for target in [30_000, change] {
+        let click = move |n: usize| f64::from(u8::from(n == target + 4_000)) * 0.8;
+        let mut rig = rig(playing(0, 0.0), value(click, 0.0));
+        rig.to(5_000);
+        let seek = Command::Seek {
+            to: Beat::new(target as f64 / BEAT as f64),
+            at: at(change),
+        };
+        assert_eq!(bridges_of(&mut rig, vec![seek], change + 8_000), 0);
+        lands(rig.mono_out(), change + 4_000, "after the seek");
+    }
+}
+
+/// A stop fades the frames it cuts, and a start after it is primed for: both inside blocks, and
+/// with no more published. The loop's wraps after it are primed for too.
+#[test]
+fn a_queued_stop_fades_and_the_start_after_it_is_primed_for() {
+    let (stop, start) = (20_010, 30_010);
+    let mut rig = rig(playing(0, 0.0), value(rough, 0.0));
+    rig.to(5_000);
+    let region = tutti_timeline::LoopRegion::new(Beat::new(0.0), Beat::new(0.5)).unwrap();
+    let commands = vec![
+        Command::Stop {
+            at: at(stop),
+            mode: StopMode::Stop,
+        },
+        Command::Loop {
+            region: Some(region),
+            at: at(start),
+        },
+        Command::Play { at: at(start) },
+    ];
+    assert_eq!(bridges_of(&mut rig, commands, start + 28_000), 0);
+    let out = rig.mono_out();
+    near(out, stop..stop + 64, 2e-3, |n| tail(rough(n), n - stop));
+    near(out, stop + 64..start, 1e-12, |_| 0.0);
+    // The start and the wraps are those of a clip that stood there and is started on the frame.
+    let mut live = self::rig(looped(stopped(0.0), 0.0, 0.5), value(rough, 0.0));
+    live.to(start);
+    live.play();
+    live.to(start + 28_000);
+    assert_eq!(live.handle.late_primings().lost, 0);
+    near(out, start..start + 28_000, 1e-6, |n| live.mono_out()[n]);
+}
+
+/// A full queue in one block, and in the block after nothing of it is left over.
+#[test]
+fn a_block_takes_a_full_queue() {
+    let mut rig = rig(playing(0, 0.0), value(tone, 0.0));
+    rig.to(5_000);
+    let seeks = (0..tutti_timeline::Machine::CAPACITY).map(|k| Command::Seek {
+        to: Beat::new((k % 5) as f64 / 8.0),
+        at: at(5_010 + 10 * k),
+    });
+    bridges_of(&mut rig, seeks.collect(), 12_000);
+    let last = tutti_timeline::Machine::CAPACITY - 1;
+    let from = 5_010 + 10 * last;
+    let target = last % 5 * BEAT / 8;
+    near(rig.mono_out(), from + 3_000..from + 6_000, 0.05, |n| {
+        tone(n - from + target)
+    });
+}
+
+/// A tempo queued with a seek that is bridged, wherever it falls in the bridge or after it, leaves
+/// no step.
+#[test]
+fn a_queued_tempo_in_or_after_a_bridge_leaves_no_step() {
+    let seek_on = 13_609;
+    for bpm in [108.0, 90.0] {
+        for gap in (100..2_000).step_by(20) {
+            let mut rig = rig(playing(0, 0.0), value(tone, 0.0));
+            rig.to(seek_on);
+            let seek = Command::Seek {
+                to: Beat::new(1.191),
+                at: at(seek_on),
+            };
+            bridges_of(&mut rig, vec![seek, tempo_at(bpm, seek_on + gap)], 20_000);
+            let step = largest_step(rig.mono_out());
+            assert!(step < STEP, "{bpm} after {gap} frames: {step}");
+        }
+    }
+}
+
+/// What a machine publishes as changes pass says nothing new: a jump the vocoder has come to
+/// stays one.
+#[test]
+fn a_transport_published_again_leaves_a_queued_jump() {
+    for gap in (100..2_000).step_by(20) {
+        let start = 12_516;
+        let mut rig = rig(stopped(0.0), value(tone, 0.25));
+        let commands = [
+            Command::Seek {
+                to: Beat::new(0.764),
+                at: at(5_135),
+            },
+            Command::Play { at: at(start) },
+            tempo_at(140.0, start + gap),
+        ];
+        for command in commands {
+            rig.machine.command(command, Frame::ZERO).unwrap();
+        }
+        rig.transport.publish(rig.machine.transport().clone());
+        while rig.frame() < 20_000 {
+            let now = Frame::new(rig.frame() as u64);
+            if let Some(transport) = rig.machine.advance(now) {
+                rig.transport.publish(transport.clone());
+            }
+            rig.uncut_to(rig.frame() + 1, 384);
+        }
+        let step = largest_step(&rig.mono_out()[start + 64..]);
+        assert!(step < STEP, "after {gap} frames: {step}");
+    }
+}
+
+/// A seek is primed for though a tempo is queued to come within what the priming reads.
+#[test]
+fn a_tempo_queued_after_a_queued_seek_leaves_it_primed_for() {
+    for gap in [500, 951, 2_000, 20_000] {
+        let seek_on = 13_609;
+        let mut rig = rig(playing(0, 0.0), value(tone, 0.0));
+        rig.to(5_000);
+        let seek = Command::Seek {
+            to: Beat::new(1.191),
+            at: at(seek_on),
+        };
+        let commands = vec![seek, tempo_at(108.0, seek_on + gap)];
+        assert_eq!(bridges_of(&mut rig, commands, seek_on + 100), 0, "{gap}");
+    }
+}
+
+/// Tempos queued close to each other, each of which the vocoder could follow, are bridged where
+/// they add up to more, as those that come unannounced are.
+#[test]
+fn small_queued_tempos_that_add_up_are_bridged() {
+    let tempos = || (0..16).map(|k| (119.0 - k as f64, 30_000 + 70 * k));
+    let mut told = rig(playing(0, 0.0), value(tone, 0.0));
+    told.to(29_000);
+    let commands = tempos().map(|(bpm, on)| tempo_at(bpm, on)).collect();
+    let bridged = bridges_of(&mut told, commands, 34_000);
+    let mut live = rig(playing(0, 0.0), value(tone, 0.0));
+    live.to(29_000);
+    let before = live.handle.late_primings().lost;
+    for (bpm, on) in tempos() {
+        live.to(on);
+        live.command(tempo(bpm));
+    }
+    live.to(34_000);
+    assert_eq!(bridged, live.handle.late_primings().lost - before);
+    assert!(bridged > 0);
+    assert!(largest_step(told.mono_out()) < STEP);
+}
+
+/// A bridge that goes on for a jump that comes soon is moved to the path's place, once the jump is
+/// near, with no step.
+#[test]
+fn a_bridge_that_waited_for_a_queued_jump_moves_with_no_step() {
+    let mut rig = rig(stopped(0.0), value(tone, 0.25));
+    let commands = vec![
+        Command::Play { at: at(123) },
+        tempo_at(111.0, 359),
+        Command::Stop {
+            at: at(16_887),
+            mode: StopMode::Pause,
+        },
+        Command::Play { at: at(18_886) },
+        tempo_at(113.0, 20_214),
+        tempo_at(135.0, 23_120),
+    ];
+    bridges_of(&mut rig, commands, 24_000);
+    let step = largest_step(&rig.mono_out()[19_000..]);
+    assert!(step < STEP, "{step}");
+}
+
+/// A tempo the vocoder could follow, told a little ahead of its frame, moves what a bridge reads
+/// with no step.
+#[test]
+fn a_small_tempo_told_in_a_bridge_leaves_no_step() {
+    let seek_on = 10_226;
+    for bpm in [119.0, 121.0, 122.0] {
+        for gap in (100..1_200).step_by(20) {
+            let mut rig = rig(playing(0, 0.0), value(tone, 0.0));
+            rig.to(seek_on);
+            rig.seek(1.0);
+            rig.to(seek_on + gap - 64);
+            bridges_of(&mut rig, vec![tempo_at(bpm, seek_on + gap)], 14_000);
+            let step = largest_step(rig.mono_out());
+            assert!(step < STEP, "{bpm} after {gap} frames: {step}");
+        }
+    }
+}
+
+/// The transport published again as it is, under a bridge and after a tempo that was followed in
+/// it, changes nothing.
+#[test]
+fn a_transport_published_again_leaves_a_bridge() {
+    let audio = ClipAudio::Float(audio(100_000, 1, |n, _| tone(n) as f32));
+    let layout = SampleLayout::new(audio.frames()).unwrap();
+    let value = StretchedClipValue::new(audio, layout, Beat::new(0.0));
+    for after in [64, 384] {
+        let mut rig = rig(stopped(0.0), value.clone());
+        rig.to(470);
+        rig.play();
+        rig.to(40_109);
+        rig.seek(1.965);
+        rig.to(40_924);
+        rig.command(tempo(132.0));
+        rig.to(40_924 + after);
+        let same = rig.machine.transport().clone();
+        rig.transport.publish(same);
+        rig.to(45_000);
+        let step = largest_step(&rig.mono_out()[1_000..]);
+        assert!(step < STEP, "again after {after} frames: {step}");
+    }
+}
+
+/// A seek onto the place playback is on, told of a little ahead under a bridge, leaves no step.
+#[test]
+fn a_seek_in_place_told_in_a_bridge_leaves_no_step() {
+    let on = 28_000;
+    for seek_on in (on + 10..on + 700).step_by(30) {
+        let half = value(tone, 0.0).with_map(speed(0.5));
+        let mut rig = rig(playing(0, 0.0), half);
+        rig.to(on - 400);
+        rig.seek(0.5);
+        rig.to(seek_on - 54);
+        let seek = Command::Seek {
+            to: rig
+                .machine
+                .transport()
+                .position_at(Frame::new(seek_on as u64))
+                .beat,
+            at: at(seek_on),
+        };
+        bridges_of(&mut rig, vec![seek], on + 5_000);
+        let step = largest_step(rig.mono_out());
+        assert!(step < STEP, "on {seek_on}: {step}");
+    }
+}
+
+/// A queued seek taken over for in the frames composed ahead stays so when the transport is
+/// published again as it is: not a bit differs.
+#[test]
+fn a_transport_published_again_leaves_a_jump_taken_over_for() {
+    let change = 20_010;
+    let render = |again: Option<usize>| {
+        let mut rig = rig(playing(0, 0.0), value(rough, 0.0));
+        rig.to(5_000);
+        let seek = Command::Seek {
+            to: Beat::new(0.25),
+            at: at(change),
+        };
+        bridges_of(&mut rig, vec![seek], change - 90);
+        for on in change - 90..change + 90 {
+            if again == Some(on) {
+                let same = rig.machine.transport().clone();
+                rig.transport.publish(same);
+            }
+            rig.uncut_to(on + 1, 1);
+        }
+        rig.uncut_to(change + 4_000, 64);
+        rig.mono_out().to_vec()
+    };
+    let want = render(None);
+    for on in [change - 80, change - 40, change - 1, change + 20] {
+        assert!(render(Some(on)) == want, "again on {on}");
+    }
+}
+
+/// Renders blocks of `block` frames, the last shorter, up to `to`, and is the frame there.
+fn go(rig: &mut Stretched, to: usize, block: usize) -> Frame {
+    while rig.frame() < to {
+        let frames = (to - rig.frame()).min(block);
+        rig.uncut_to(rig.frame() + 1, frames);
+    }
+    Frame::new(to as u64)
+}
+
+/// A change told of just after the vocoder has taken over from a bridge does not start that bridge
+/// again.
+#[test]
+fn a_tempo_told_as_a_bridge_ends_leaves_no_step() {
+    for last in [106.0, 122.0, 132.0] {
+        for told in 19_920..19_945 {
+            let mut rig = rig(stopped(0.0), value(tone, 0.0));
+            let seek = Command::Seek {
+                to: Beat::new(0.245),
+                at: at(18_862),
+            };
+            for (on, command) in [
+                (16_145, Command::Play { at: at(16_209) }),
+                (18_861, seek),
+                (19_177, tempo_at(119.0, 19_180)),
+                (19_228, tempo_at(118.5, 19_710)),
+                (told, tempo_at(last, 19_996)),
+            ] {
+                let now = go(&mut rig, on, 64);
+                rig.machine.command(command, now).unwrap();
+                rig.transport.publish(rig.machine.transport().clone());
+            }
+            go(&mut rig, 24_000, 64);
+            let step = largest_step(rig.mono_out());
+            assert!(step < STEP, "{last} told on {told}: {step}");
+        }
+    }
+}
+
+/// A queued stop that is taken back leaves nothing of it, whatever is published after.
+#[test]
+fn a_queued_stop_taken_back_leaves_no_step() {
+    fn tell(rig: &mut Stretched, command: Command, on: usize) {
+        let now = go(rig, on, 384);
+        rig.machine.advance(now);
+        rig.machine.command(command, now).unwrap();
+        rig.transport.publish(rig.machine.transport().clone());
+    }
+    for later in (300..380).step_by(8) {
+        let mut rig = rig(stopped(0.0), value(tone, 0.0));
+        tell(&mut rig, Command::Play { at: at(23_967) }, 23_949);
+        let stop = Command::Stop {
+            at: at(25_257),
+            mode: StopMode::Pause,
+        };
+        tell(&mut rig, stop, 24_376);
+        tell(&mut rig, tempo_at(102.0, 24_846), 24_846);
+        let now = go(&mut rig, 24_924, 384);
+        rig.machine.advance(now);
+        let kept = rig.machine.transport().at(now).clone();
+        rig.publish(tutti_timeline::Machine::new(kept).transport().clone());
+        let on = 24_924 + later;
+        let nothing = Command::Loop {
+            region: None,
+            at: at(on),
+        };
+        tell(&mut rig, nothing, on);
+        go(&mut rig, 29_000, 384);
+        let step = largest_step(&rig.mono_out()[24_100..]);
+        assert!(step < STEP, "{later} frames after: {step}");
     }
 }

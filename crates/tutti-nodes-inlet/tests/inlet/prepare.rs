@@ -7,7 +7,7 @@ use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_inlet::{EventInlet, FollowingInlet, Inlet, InletError};
 use tutti_units::{Frame, SampleRate, Samples};
 
-fn other_rate() -> RenderConfig {
+fn transport_losses() -> RenderConfig {
     RenderConfig::new(
         SampleRate::HZ_44100,
         config(64).max_block(),
@@ -18,7 +18,7 @@ fn other_rate() -> RenderConfig {
 #[test]
 fn a_graph_at_another_rate_is_refused_by_name_with_both_rates() {
     let (mut plain, _writer) = Inlet::<f32>::new(ChannelMap::MONO, Samples::new(64), RATE);
-    let error = refusal(prepare_alone(&mut plain, &other_rate()));
+    let error = refusal(prepare_alone(&mut plain, &transport_losses()));
     assert_eq!(
         error,
         InletError::RateMismatch {
@@ -35,7 +35,10 @@ fn a_graph_at_another_rate_is_refused_by_name_with_both_rates() {
         RATE,
         Samples::new(256),
     );
-    assert_eq!(refusal(prepare_alone(&mut following, &other_rate())), error);
+    assert_eq!(
+        refusal(prepare_alone(&mut following, &transport_losses())),
+        error
+    );
 }
 
 /// The ring must hold the target 300, the resampler's delay of 32 and the input of a block of 64
@@ -119,7 +122,7 @@ fn a_following_inlet_prepares_again_with_a_new_block_size() {
     // A rate that no longer matches is still refused on the second prepare.
     drop(again);
     assert!(matches!(
-        refusal(prepare_alone(&mut inlet, &other_rate())),
+        refusal(prepare_alone(&mut inlet, &transport_losses())),
         InletError::RateMismatch { .. }
     ));
 }

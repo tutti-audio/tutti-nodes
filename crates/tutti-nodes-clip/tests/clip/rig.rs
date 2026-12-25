@@ -315,6 +315,14 @@ impl<F: Float, H> Rig<F, H> {
         }
     }
 
+    /// Blocks of `frames` frames, up to frame `to` or a block past it, over what is published
+    /// already: a queued command takes effect inside a block, and nothing is said of it.
+    pub(crate) fn uncut_to(&mut self, to: usize, frames: usize) {
+        while self.frame() < to {
+            self.render(Frame::new(self.output_frame() as u64), frames);
+        }
+    }
+
     fn render(&mut self, at: Frame, frames: usize) {
         let follows = self.next;
         self.next = Some(at + Samples::new(frames));
