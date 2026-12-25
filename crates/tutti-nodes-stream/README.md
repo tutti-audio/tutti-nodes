@@ -8,6 +8,19 @@ Recorded audio for the players of the tutti graph. It holds no node.
 | `MemorySource<S>` | A `ClipSource` over an `AudioBuf` it shares. |
 | `ClipSink<F>` | Where converted audio goes. An `AudioBuf` is the sink in memory. |
 | `Conversion<F, S, K>` | One source written to one sink at the sink's sample rate, once, by the app. |
+| `WavSource`, `AiffSource`, `FlacSource`, `Mp3Source`, `VorbisSource` | A `ClipSource` over a file in any seekable reader, each behind the feature of its format (`wav`, `aiff`, `flac`, `mp3`, `vorbis`; none by default). |
+
+## Files
+
+The app opens the file and names the format; nothing here opens a path or guesses a format.
+
+- Integer samples are read by full scale, as `f32` or `f64`.
+- Floats are not converted between widths. A 32-bit float WAV or AIFF file, and every MP3 and Ogg Vorbis file, whose
+  decoders compute in `f32`, feeds no `f64` source; a 64-bit float file feeds no `f32` one.
+- A file that states no length is refused: a truncated WAV, AIFF, MP3 or Vorbis file states none. A truncated FLAC
+  file states its length, so it is read up to the fault, where the read fails.
+- A read that fails keeps the frames before it, and `position` says how many they are.
+- `with_reader` opens another source of the same file without reading its header or indexing it again.
 
 A clip plays audio at the session's sample rate. A source at another rate is converted before it plays, so that playing reads
 it frame for frame:

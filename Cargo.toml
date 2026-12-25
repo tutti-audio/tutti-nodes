@@ -64,6 +64,12 @@ tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "2a0
 # `slot`: the pair that hands a tap's writing end to its processor and back.
 tutti-rt-slot = { git = "https://github.com/tutti-audio/tutti-rt", rev = "ce1b7eaa24a8c130eb4c9379bbd4d802224ac524", version = "0.1.0" }
 # The SoundFont bank and the voice that sounds one of its regions, the parser of the file, and the files the tests build.
+# The audio formats a clip is streamed from. One revision: `tutti-soundfont` pins it for `tutti-vorbis`.
+tutti-aiff = { git = "https://github.com/tutti-audio/tutti-audio-formats", rev = "73bfbf997013c0e69008ae692468bc2a91a03800", version = "0.1.0" }
+tutti-flac = { git = "https://github.com/tutti-audio/tutti-audio-formats", rev = "73bfbf997013c0e69008ae692468bc2a91a03800", version = "0.1.0" }
+tutti-mp3 = { git = "https://github.com/tutti-audio/tutti-audio-formats", rev = "73bfbf997013c0e69008ae692468bc2a91a03800", version = "0.1.0" }
+tutti-vorbis = { git = "https://github.com/tutti-audio/tutti-audio-formats", rev = "73bfbf997013c0e69008ae692468bc2a91a03800", version = "0.1.0" }
+tutti-wav = { git = "https://github.com/tutti-audio/tutti-audio-formats", rev = "73bfbf997013c0e69008ae692468bc2a91a03800", version = "0.1.0" }
 tutti-soundfont = { git = "https://github.com/tutti-audio/tutti-soundfont", rev = "2de03bce8a18b28fd71f088a20ec3deee1697d66", version = "0.1.0" }
 tutti-soundfont-file = { git = "https://github.com/tutti-audio/tutti-soundfont", rev = "2de03bce8a18b28fd71f088a20ec3deee1697d66", version = "0.1.0" }
 tutti-soundfont-file-testing = { git = "https://github.com/tutti-audio/tutti-soundfont", rev = "2de03bce8a18b28fd71f088a20ec3deee1697d66", version = "0.0.0" }

@@ -48,7 +48,7 @@ allow-git = [
     "https://github.com/tutti-audio/tutti-dsp",
     "https://github.com/tutti-audio/tutti-timeline",
     "https://github.com/tutti-audio/tutti-soundfont",
-    # `tutti-vorbis`, for the `sf3` feature of `tutti-soundfont`.
+    # The decoders `tutti-nodes-stream` adapts, and `tutti-vorbis` for the `sf3` feature of `tutti-soundfont`.
     "https://github.com/tutti-audio/tutti-audio-formats",
     "https://github.com/tutti-audio/tutti-plugin",
     "https://github.com/tutti-audio/tutti-plugin-formats",

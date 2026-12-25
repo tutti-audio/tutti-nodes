@@ -53,6 +53,8 @@ jobs:
       - run: cargo clippy --workspace --all-targets --no-default-features --locked
       - run: cargo nextest run --workspace --no-default-features --locked --no-tests=pass
       - run: cargo test --workspace --no-default-features --doc --locked
+      # Each adapter of `tutti-nodes-stream` builds with its own format's feature alone.
+      - run: for f in aiff flac mp3 vorbis wav; do cargo clippy -p tutti-nodes-stream --no-default-features --features $f --locked || exit 1; done
       - run: cargo doc --workspace --no-deps --all-features --locked
         env:
           RUSTDOCFLAGS: -D warnings

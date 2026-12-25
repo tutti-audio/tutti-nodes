@@ -838,3 +838,14 @@ design was silent, the plainest option was taken:
 
 `Handoff` moved from `tutti-nodes-tap`, where only the taps used it, since the streamed clip's rings and pages need it
 too. It is refused with the named `ProcessorAlive`, which a tap's `prepare` passes on as its cause.
+
+## 2026-12-25: the sources over files
+
+`tutti-nodes-stream` adapts the decoders of tutti-audio-formats, pinned at the revision `tutti-soundfont` pins, since the
+workspace holds one revision of each dependency. Where the design was silent:
+
+- **A source over a WAV or AIFF file takes its float as a parameter** (`WavSource<F, R>`), so that a float file of the
+  other width is refused when it is opened. FLAC's source reads as either float, and MP3's and Vorbis's as `f32` only,
+  so their types say it.
+- **One refusal type, `OpenError<E>`:** the decoder's error, no stated length, or samples the source does not read.
+- **A read gives the decoder's own error,** and a view of another width than the file's is refused by the decoder.

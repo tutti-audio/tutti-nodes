@@ -3,7 +3,7 @@ name = "tutti-nodes-stream"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Recorded audio for the players of the tutti graph: the ClipSource trait, a source over audio in memory, and the one-time conversion of a source to the session's sample rate"
+description = "Recorded audio for the players of the tutti graph: the ClipSource trait, sources over audio in memory and over WAV, AIFF, FLAC, MP3 and Ogg Vorbis files, and the one-time conversion of a source to the session's sample rate"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -27,6 +27,21 @@ tutti-buffers = { workspace = true, features = ["audioadapter"] }
 rubato = { workspace = true, features = ["fft_resampler"] }
 # The `Error` derive of the error types.
 thiserror.workspace = true
+
+# The decoders the adapters wrap, each behind the feature of its format.
+tutti-aiff = { workspace = true, optional = true }
+tutti-flac = { workspace = true, optional = true }
+tutti-mp3 = { workspace = true, optional = true }
+tutti-vorbis = { workspace = true, optional = true }
+tutti-wav = { workspace = true, optional = true }
+
+[features]
+# One adapter each; none by default.
+aiff = ["dep:tutti-aiff"]
+flac = ["dep:tutti-flac"]
+mp3 = ["dep:tutti-mp3"]
+vorbis = ["dep:tutti-vorbis"]
+wav = ["dep:tutti-wav"]
 
 [dev-dependencies]
 # The `Error` derive of the errors the tests' source and sink give.
