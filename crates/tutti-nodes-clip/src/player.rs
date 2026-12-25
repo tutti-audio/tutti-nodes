@@ -435,7 +435,7 @@ impl<F: Float + SamplePoint<F>> Sound<F> {
         self.tail = self.tail.saturating_sub(len);
     }
 
-    /// The reader has ended: its old side reads on through the file from where it stopped.
+    /// Drops the reader: the old side reads on through the file from where it stopped.
     fn finish(&mut self, loaded: &Loaded<F>) {
         let Some(reader) = self.reader.take() else {
             return;
@@ -481,8 +481,10 @@ impl<F: Float + SamplePoint<F>> Sound<F> {
                 self.channels,
                 side,
             );
-            let ended = reader.is_ended();
-            // The piece ends where the reader does, so that the jump is there.
+            // A read shorter than asked for ends the sound, as the reader's end does: each turn
+            // of this loop moves on or drops the reader, whatever a read answers.
+            let over = reader.is_ended() || played < len;
+            // The piece ends where the read does, so that the jump is there.
             if played < len {
                 for c in 1..width {
                     side.copy_within(c * len..c * len + played, c * played);
@@ -494,7 +496,7 @@ impl<F: Float + SamplePoint<F>> Sound<F> {
             if played > 0 {
                 self.compose(played, at, out);
             }
-            if ended {
+            if over {
                 self.finish(loaded);
             }
             at += played;
