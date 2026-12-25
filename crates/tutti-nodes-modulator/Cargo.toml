@@ -29,8 +29,6 @@ tutti-nodes-idle.workspace = true
 tutti-graph-node.workspace = true
 # `Hz`, `Bipolar`, `Samples` and `Tail`.
 tutti-units = { workspace = true, features = ["metrics"] }
-# `SharedCounter`, the count a synced node's handle reads.
-tutti-rt-metrics.workspace = true
 # `Param`, the cell of each control.
 tutti-param.workspace = true
 # The transport a synced tremolo or auto-pan reads; `Transport` is in the public API.
@@ -45,6 +43,8 @@ tutti-dsp-modulator.workspace = true
 tutti-dsp-oscillator.workspace = true
 
 [dev-dependencies]
+# `SharedCounter`, the count a synced node's handle reads.
+tutti-rt-metrics.workspace = true
 # The checks every node passes.
 tutti-nodes-contract = { path = "../../testing/tutti-nodes-contract" }
 # The allocation gate: the test binary installs `AllocDisabler`.

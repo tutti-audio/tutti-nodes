@@ -11,7 +11,6 @@ compile_error!(
 mod auto_pan;
 mod ring;
 mod shifter;
-mod sync;
 mod tremolo;
 
 /// The cell a synced node reads its transport from.

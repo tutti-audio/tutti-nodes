@@ -1,7 +1,6 @@
 //! The chorus and the flanger: a delay line read at a delay an oscillator sweeps.
 
 use crate::GRID;
-use crate::sync::{Rate, Song};
 use arc_lend::Publisher;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
@@ -13,6 +12,7 @@ use tutti_dsp_time_varying_delay::{
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
+use tutti_nodes_control::sync::{Rate, Song};
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, TransportReadings, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
@@ -509,7 +509,7 @@ impl<F: Float> Processor<F> for SweptDelayProcessor<F> {
                         // The sweep is where the song is at every frame, and glides to a place the
                         // song jumps to.
                         let [a, b, _, c] = *aimed;
-                        let values = [a, b, place.speed, c];
+                        let values = [a, b, place.speed.get(), c];
                         if designed.update(values) {
                             *aimed = values;
                             delay.retarget(&aim(values));

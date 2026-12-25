@@ -1,7 +1,6 @@
 //! The phaser: a chain of all-pass sections whose break frequency an oscillator sweeps.
 
 use crate::GRID;
-use crate::sync::{Rate, Song};
 use arc_lend::Publisher;
 use core::marker::PhantomData;
 use core::num::NonZeroUsize;
@@ -13,6 +12,7 @@ use tutti_dsp_time_varying_delay::{
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
+use tutti_nodes_control::sync::{Rate, Song};
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, TransportReadings, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
@@ -428,7 +428,7 @@ impl<F: Float> Processor<F> for PhaserProcessor<F> {
                         // The sweep is where the song is at every frame, and glides to a place the
                         // song jumps to.
                         let [_, depth, feedback] = *aimed;
-                        let values = [place.speed, depth, feedback];
+                        let values = [place.speed.get(), depth, feedback];
                         if designed.update(values) {
                             *aimed = values;
                             phaser.retarget(&aim(values));

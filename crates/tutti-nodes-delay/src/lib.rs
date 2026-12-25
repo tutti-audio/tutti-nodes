@@ -11,7 +11,6 @@ compile_error!(
 mod feedback;
 mod phaser;
 mod swept;
-mod sync;
 mod vibrato;
 
 /// The cell a synced node reads its transport from.

@@ -17,6 +17,7 @@ mod ports;
 mod published;
 mod setting;
 mod song_lock;
+pub mod sync;
 
 pub use control::Control;
 pub use designed_values::DesignedValues;
