@@ -12,6 +12,7 @@ use crate::sinks::{
     audio_tap, event_tap, feedback_send, level_meter, loudness_meter, stereo_meter, true_peak_meter,
 };
 use core::num::NonZeroUsize;
+use std::borrow::Cow;
 use std::sync::Arc;
 use tutti_buffers::{
     AmbisonicFormat, AmbisonicOrder, AudioBuf, ChannelCount, ChannelIndex, ChannelMap, Interleaved,
@@ -83,6 +84,7 @@ use tutti_nodes_resonator::{
 #[cfg(feature = "fft")]
 use tutti_nodes_reverb::{ConvolutionReverb, PitchShift, Shimmer};
 use tutti_nodes_reverb::{Decorrelator, EarlyReflections, Fdn, Freeverb, Plate, Spring};
+use tutti_nodes_sfz::{LoadSfz, LoadedSfz, SfzConfig, SfzNode};
 use tutti_nodes_soundfont::{LoadBank, SoundFontPatch, SoundFontVoice, soundfont_instrument};
 use tutti_nodes_spatial::{
     AmbisonicDecoder, AmbisonicEncoder, AmbisonicRotator, Conversion, Decoding, Distance, Fold,
@@ -100,6 +102,7 @@ use tutti_nodes_synthesis::{
     OperatorFrequency, OperatorSpec, Partial, Partials, PulseCount, Vosim,
 };
 use tutti_nodes_tap::{AudioTap, EventTap};
+use tutti_sfz_file::{Limits, NoIncludes};
 use tutti_ump::{Group, Ump, sysex7};
 #[cfg(feature = "fft")]
 use tutti_units::Semitones;
@@ -1221,6 +1224,12 @@ fn instruments() {
         with: |i: tutti_nodes_contract::Instance<F>| i.with_events(0, instrument_phrase()),
         release: Release::Nothing("its event output carries replies and no note"),
     }
+    row! {
+        node: SfzNode<F>,
+        spec: no_impulse("SFZ instrument", 0, 0, "events in"),
+        make: SfzNode::new(sine_sfz(), SfzConfig::default()).0,
+        with: |i: tutti_nodes_contract::Instance<F>| i.with_events(0, instrument_phrase()),
+    }
 }
 
 /// [`phrase`] with a Bulk Tuning Dump Request to all devices every 700 frames, so that an
@@ -1237,6 +1246,23 @@ fn instrument_phrase() -> Vec<Timed<Ump>> {
     }));
     events.sort_by_key(|event| event.offset);
     events
+}
+
+/// An instrument of one generator, a sine, which asks for no file.
+fn sine_sfz<F: tutti_buffers::Float>() -> std::sync::Arc<LoadedSfz<F>> {
+    let text = b"<region> sample=*sine ampeg_release=0.1";
+    let sfz = tutti_sfz_file::parse(text, &mut NoIncludes, &Limits::default()).expect("parses");
+    LoadSfz::new(sfz, NoFiles).run().expect("an instrument")
+}
+
+struct NoFiles;
+
+impl tutti_sfz::SampleSource for NoFiles {
+    type Error = std::io::Error;
+
+    fn sample(&mut self, _: &tutti_sfz_file::Text) -> Result<Cow<'_, [u8]>, Self::Error> {
+        Err(std::io::ErrorKind::NotFound.into())
+    }
 }
 
 /// The testing crate's sound bank, one preset on one sample, looped.

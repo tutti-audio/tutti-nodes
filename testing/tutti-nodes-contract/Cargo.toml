@@ -67,6 +67,10 @@ tutti-nodes-midi = { path = "../../crates/tutti-nodes-midi" }
 tutti-nodes-cv = { path = "../../crates/tutti-nodes-cv" }
 tutti-nodes-instrument = { path = "../../crates/tutti-nodes-instrument" }
 tutti-nodes-soundfont = { path = "../../crates/tutti-nodes-soundfont" }
+tutti-nodes-sfz = { path = "../../crates/tutti-nodes-sfz" }
+# The text the SFZ instrument plays, parsed, and the trait its samples would come by.
+tutti-sfz.workspace = true
+tutti-sfz-file.workspace = true
 # The bank the SoundFont instrument plays, and the builder of its bytes.
 tutti-soundfont-file-testing.workspace = true
 tutti-soundfont.workspace = true

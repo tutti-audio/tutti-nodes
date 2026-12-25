@@ -36,7 +36,7 @@ unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 # The units, the buffers, the MIDI spec types, the runtime crates, the denormal control, the graph,
-# the DSP and the SoundFont crates come from the tutti-audio organisation's repositories, pinned by revision in
+# the DSP, the SoundFont and the SFZ crates come from the tutti-audio organisation's repositories, pinned by revision in
 # Cargo.toml, until they are on crates.io.
 allow-git = [
     "https://github.com/tutti-audio/tutti-units",
@@ -48,6 +48,7 @@ allow-git = [
     "https://github.com/tutti-audio/tutti-dsp",
     "https://github.com/tutti-audio/tutti-timeline",
     "https://github.com/tutti-audio/tutti-soundfont",
+    "https://github.com/tutti-audio/tutti-sfz",
     # The decoders `tutti-nodes-stream` adapts, and `tutti-vorbis` for the `sf3` feature of `tutti-soundfont`.
     "https://github.com/tutti-audio/tutti-audio-formats",
     "https://github.com/tutti-audio/tutti-plugin",

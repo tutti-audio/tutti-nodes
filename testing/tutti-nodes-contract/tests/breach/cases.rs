@@ -2,6 +2,7 @@
 
 use crate::rig::{Case, Made, Signal, assert_honest, case, plain, render, stopped};
 use core::num::NonZeroUsize;
+use std::borrow::Cow;
 use std::sync::Arc;
 use tutti_buffers::{
     AmbisonicFormat, AmbisonicOrder, ChannelCount, ChannelIndex, ChannelMap, Planes, SoundSystem,
@@ -54,6 +55,7 @@ use tutti_nodes_resonator::{
 #[cfg(feature = "fft")]
 use tutti_nodes_reverb::ConvolutionReverb;
 use tutti_nodes_reverb::{Decorrelator, EarlyReflections, Fdn, Freeverb, Plate, Spring};
+use tutti_nodes_sfz::{LoadSfz, LoadedSfz, SfzConfig, SfzNode};
 use tutti_nodes_soundfont::{LoadBank, soundfont_instrument};
 use tutti_nodes_spatial::{
     AmbisonicDecoder, AmbisonicEncoder, AmbisonicRotator, Conversion, Decoding, Distance, Fold,
@@ -66,6 +68,7 @@ use tutti_nodes_spectral::{
     Bin, ColumnCount, CrossSynthesizer, Denoiser, HopSize, Hpss, HpssConfig, Lifter, NoiseProfile,
     PitchShifter, SpectralSubtraction, WindowLength,
 };
+use tutti_sfz_file::{Limits, NoIncludes};
 #[cfg(feature = "fft")]
 use tutti_units::Semitones;
 use tutti_units::{
@@ -795,7 +798,36 @@ fn instruments() {
                 message(41_000, note_off(81)),
             ],
         },
+        Case {
+            // Idle until its first note and again once the release has ended.
+            name: "SFZ instrument",
+            make: Box::new(|| plain(SfzNode::new(sine_sfz(), SfzConfig::default()).0)),
+            signals: Vec::new(),
+            events: vec![
+                message(10, note_on(69, u16::MAX)),
+                message(2_000, note_off(69)),
+                message(40_000, note_on(81, u16::MAX)),
+                message(41_000, note_off(81)),
+            ],
+        },
     ]);
+}
+
+/// An instrument of one generator, a sine, which asks for no file.
+fn sine_sfz<F: tutti_buffers::Float>() -> std::sync::Arc<LoadedSfz<F>> {
+    let text = b"<region> sample=*sine ampeg_release=0.1";
+    let sfz = tutti_sfz_file::parse(text, &mut NoIncludes, &Limits::default()).expect("parses");
+    LoadSfz::new(sfz, NoFiles).run().expect("an instrument")
+}
+
+struct NoFiles;
+
+impl tutti_sfz::SampleSource for NoFiles {
+    type Error = std::io::Error;
+
+    fn sample(&mut self, _: &tutti_sfz_file::Text) -> Result<Cow<'_, [u8]>, Self::Error> {
+        Err(std::io::ErrorKind::NotFound.into())
+    }
 }
 
 /// The testing crate's sound bank, one preset on one sample, looped.

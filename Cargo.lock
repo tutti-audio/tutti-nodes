@@ -2445,11 +2445,14 @@ dependencies = [
  "tutti-nodes-oscillator",
  "tutti-nodes-resonator",
  "tutti-nodes-reverb",
+ "tutti-nodes-sfz",
  "tutti-nodes-soundfont",
  "tutti-nodes-spatial",
  "tutti-nodes-spectral",
  "tutti-nodes-synthesis",
  "tutti-nodes-tap",
+ "tutti-sfz",
+ "tutti-sfz-file",
  "tutti-soundfont",
  "tutti-soundfont-file-testing",
  "tutti-tempo",
@@ -2890,6 +2893,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-nodes-sfz"
+version = "0.1.0"
+dependencies = [
+ "arc-lend",
+ "assert_no_alloc",
+ "criterion",
+ "thiserror",
+ "tutti-buffers",
+ "tutti-dsp-sample",
+ "tutti-events",
+ "tutti-graph-node",
+ "tutti-midi1",
+ "tutti-music",
+ "tutti-nodes-contract",
+ "tutti-nodes-control",
+ "tutti-nodes-cut",
+ "tutti-rt-metrics",
+ "tutti-sfz",
+ "tutti-sfz-file",
+ "tutti-tempo",
+ "tutti-timeline",
+ "tutti-ump",
+ "tutti-units",
+ "tutti-universal-sysex",
+ "tutti-voice-allocation",
+]
+
+[[package]]
 name = "tutti-nodes-soundfont"
 version = "0.1.0"
 dependencies = [
@@ -3318,6 +3349,43 @@ dependencies = [
  "crossbeam-utils",
  "loom",
  "tutti-rt-scope",
+]
+
+[[package]]
+name = "tutti-sfz"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-sfz?rev=7056d6936a579f79fc1ca13f1a8464f3d3545fd1#7056d6936a579f79fc1ca13f1a8464f3d3545fd1"
+dependencies = [
+ "thiserror",
+ "tutti-aiff",
+ "tutti-buffers",
+ "tutti-dsp-interpolation",
+ "tutti-dsp-noise",
+ "tutti-dsp-nonlinear",
+ "tutti-dsp-oscillator",
+ "tutti-dsp-quantization",
+ "tutti-dsp-sample",
+ "tutti-dsp-section",
+ "tutti-dsp-spatial",
+ "tutti-dsp-synthesis",
+ "tutti-dsp-window",
+ "tutti-flac",
+ "tutti-midi1",
+ "tutti-mp3",
+ "tutti-sfz-file",
+ "tutti-units",
+ "tutti-vorbis",
+ "tutti-wav",
+]
+
+[[package]]
+name = "tutti-sfz-file"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-sfz?rev=7056d6936a579f79fc1ca13f1a8464f3d3545fd1#7056d6936a579f79fc1ca13f1a8464f3d3545fd1"
+dependencies = [
+ "thiserror",
+ "tutti-midi1",
+ "tutti-units",
 ]
 
 [[package]]

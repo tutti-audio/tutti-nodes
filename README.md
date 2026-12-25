@@ -21,8 +21,8 @@ crate is:
 
 - `tutti-nodes-<what>` is a node family, one crate each, or one of the three crates with no node that the families share
   (`tutti-nodes-control`, `tutti-nodes-cut`, `tutti-nodes-idle`). `tutti-nodes-stream` has no node either: it is the recorded audio the
-  players share. `tutti-nodes-cv`, `tutti-nodes-midi`, `tutti-nodes-instrument` and
-  `tutti-nodes-soundfont` are the families whose nodes read what a MIDI packet says.
+  players share. `tutti-nodes-cv`, `tutti-nodes-midi`, `tutti-nodes-instrument`,
+  `tutti-nodes-sfz` and `tutti-nodes-soundfont` are the families whose nodes read what a MIDI packet says.
 - `tutti-midi-effects` and `tutti-voice-allocation` are pure crates, with no node and nothing of the graph: the
   algorithms of the MIDI effects and the voices of a note-driven instrument.
 
@@ -59,6 +59,7 @@ Levels are computed from the normal and build dependencies, optional ones includ
 | 0 | [`tutti-midi-effects`](crates/tutti-midi-effects) | MIDI to MIDI: `Transpose`, `ChannelMap`, `MidiFilter` and `VelocityLaw`, and the `NoteLedger` under them, which keeps each Note Off with its Note On and each per-note message with its note; `Arpeggiator`, `NoteRepeat` and `MidiDelay`, free or on the beat of a `tutti-timeline` transport; `ClockOut`, such a transport as MIDI Beat Clock and its messages; `ClipPlayer`, a clip of events placed in beats. No node and no dependency on the graph; `no_std`. |
 | 1 | [`tutti-nodes-cv`](crates/tutti-nodes-cv) | MIDI to control signals: `NoteToCv`, the notes of an event input as gate, trigger, pitch and velocity; `ControllersToCv`, its controllers, bend, pressure and per-note expression as signals. |
 | 1 | [`tutti-nodes-instrument`](crates/tutti-nodes-instrument) | Instruments: `Instrument`, the notes of an event input on voices of an `InstrumentVoice` over `tutti-voice-allocation`, in stereo, with its sends and Master Volume and Balance; `ChannelStrip`, General MIDI 2's Volume, Expression, Pan and sends for a voice of one signal; `SynthVoice`, a sawtooth, low-pass and envelope voice, and `MelodicPatch`. |
+| 1 | [`tutti-nodes-sfz`](crates/tutti-nodes-sfz) | An SFZ instrument: `SfzNode`, the notes of an event input played by the regions of an SFZ file on voices of `tutti-sfz`, in stereo, and `LoadSfz`, which makes a parsed file and its samples ready. |
 | 2 | [`tutti-nodes-soundfont`](crates/tutti-nodes-soundfont) | A SoundFont instrument: `soundfont_instrument`, the `Instrument` over the regions of a `tutti-soundfont` bank, with `SoundFontPatch`, `SoundFontVoice`, `LoadBank` and `Banks`, which gives a playing one another bank. |
 | 1 | [`tutti-nodes-midi`](crates/tutti-nodes-midi) | MIDI to MIDI nodes: `Transpose`, `ChannelMap`, `MidiFilter` and `VelocityCurve` over `tutti-midi-effects`, each packet kept in its protocol, `Arpeggiator`, `NoteRepeat` and `MidiDelay`, free or synced to a published transport, `ClockOut`, the transport as MIDI Beat Clock, Start, Stop, Continue and Song Position Pointer, `ClipPlayer`, a clip played under it, and `ToMidi2` and `ToMidi1`, the Default Translations of M2-104 Appendix D. |
 

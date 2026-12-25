@@ -1,0 +1,19 @@
+#![doc = include_str!("../README.md")]
+#![forbid(unsafe_code)]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+
+#[cfg(not(target_has_atomic = "64"))]
+compile_error!(
+    "tutti-nodes-sfz needs native 64-bit atomics: it is a graph node, whose readings \
+     cross threads. The pure form is tutti-sfz's selector and voice."
+);
+
+mod channel;
+mod load;
+mod node;
+mod pool;
+mod processor;
+
+pub use load::{LoadError, LoadSfz, LoadedSfz};
+pub use node::{SfzConfig, SfzHandle, SfzNode};
+pub use processor::CUT_FADE;

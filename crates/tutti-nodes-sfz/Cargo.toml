@@ -1,0 +1,84 @@
+[package]
+name = "tutti-nodes-sfz"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "An SFZ instrument for the tutti graph: an event input's notes played by the regions of an SFZ file"
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["audio", "midi", "sfz", "sampler", "instrument"]
+categories = ["multimedia::audio"]
+exclude.workspace = true
+
+[package.metadata.tutti]
+# `tutti-graph-node` needs std (`PrepareError::Failed` boxes a `std::error::Error`).
+std-only = true
+
+[features]
+# The sample formats a load decodes, none by default: `tutti-sfz`'s features of the same names.
+decode-wav = ["tutti-sfz/decode-wav"]
+decode-aiff = ["tutti-sfz/decode-aiff"]
+decode-flac = ["tutti-sfz/decode-flac"]
+decode-vorbis = ["tutti-sfz/decode-vorbis"]
+decode-mp3 = ["tutti-sfz/decode-mp3"]
+
+[lints]
+workspace = true
+
+[dependencies]
+# `Bank`, `Selector` and `Voice`: what an SFZ instrument sounds.
+tutti-sfz.workspace = true
+# The parsed text a bank is made from.
+tutti-sfz-file.workspace = true
+# `SamplePoint`, the floats a voice reads samples into.
+tutti-dsp-sample.workspace = true
+# `Node`, `Processor`, `Declaration` and `Io`.
+tutti-graph-node.workspace = true
+# `Ports`, and the transport a synced node reads.
+tutti-nodes-control.workspace = true
+# `CutFade`, the fade of a voice silenced at once.
+tutti-nodes-cut.workspace = true
+# The edge of an event input.
+tutti-voice-allocation.workspace = true
+# `Transport`, the song the tempo and the place are read from.
+tutti-timeline.workspace = true
+arc-lend.workspace = true
+# The messages an instrument reads.
+tutti-ump.workspace = true
+tutti-midi1.workspace = true
+tutti-universal-sysex.workspace = true
+# `SampleRate`, `Losses` and the other quantities.
+tutti-units = { workspace = true, features = ["metrics"] }
+# The readings the node's handle answers.
+tutti-rt-metrics.workspace = true
+# `ChannelMap` and `Float`.
+tutti-buffers.workspace = true
+# The `Error` derive of the loading error.
+thiserror.workspace = true
+
+[dev-dependencies]
+tutti-graph-node = { workspace = true, features = ["testing"] }
+# The checks every node passes, and what a MIDI node's test adds (`midi`).
+tutti-nodes-contract = { path = "../../testing/tutti-nodes-contract" }
+# `Timed`, an event at a frame.
+tutti-events.workspace = true
+# The allocation gate: the test binary installs `AllocDisabler`.
+assert_no_alloc.workspace = true
+# The transport and the maps of the songs the tests play under.
+tutti-tempo.workspace = true
+tutti-music.workspace = true
+criterion.workspace = true
+
+[[test]]
+name = "sfz"
+path = "tests/sfz/main.rs"
+required-features = ["decode-wav"]
+
+[[bench]]
+name = "notes"
+harness = false
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

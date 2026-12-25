@@ -1,0 +1,246 @@
+//! Instruments over sample files of constants and ramps, and the rig that plays them.
+
+use core::num::NonZeroUsize;
+use std::borrow::Cow;
+use std::f64::consts::FRAC_PI_4;
+use std::sync::Arc;
+
+use assert_no_alloc::assert_no_alloc;
+use tutti_events::Timed;
+use tutti_graph_node::testing::NodeRig;
+use tutti_graph_node::{Alignment, Arrival, AudioOutput, EventInput, OutputFrame, RenderConfig};
+use tutti_nodes_contract::midi::{first_address, midi1_ump, midi2_ump, note_number, timed};
+use tutti_nodes_sfz::{LoadSfz, LoadedSfz, SfzConfig, SfzHandle, SfzNode};
+use tutti_sfz::SampleSource;
+use tutti_sfz_file::{Limits, NoIncludes, Text};
+use tutti_ump::midi1::channel_voice;
+use tutti_ump::midi1::control_change::ControllerNumber;
+use tutti_ump::midi1::{MidiChannel, U7};
+use tutti_ump::midi2::{Attribute, ChannelVoice, Velocity};
+use tutti_ump::{Address, Group, Ump, sysex7};
+use tutti_units::{Frame, Samples};
+
+pub(crate) const RATE: u32 = 48_000;
+
+/// Long enough that no test reaches the end of a sample.
+const LENGTH: usize = 96_000;
+
+/// A WAV file of 32-bit float frames at [`RATE`], mono.
+fn wav(frames: impl ExactSizeIterator<Item = f32>) -> Vec<u8> {
+    fn chunk(out: &mut Vec<u8>, id: &[u8; 4], body: &[u8]) {
+        out.extend_from_slice(id);
+        out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        out.extend_from_slice(body);
+    }
+    let mut body = b"WAVE".to_vec();
+    let mut fmt = Vec::new();
+    for half in [3_u16, 1] {
+        fmt.extend_from_slice(&half.to_le_bytes());
+    }
+    fmt.extend_from_slice(&RATE.to_le_bytes());
+    fmt.extend_from_slice(&(RATE * 4).to_le_bytes());
+    for half in [4_u16, 32] {
+        fmt.extend_from_slice(&half.to_le_bytes());
+    }
+    chunk(&mut body, b"fmt ", &fmt);
+    let data: Vec<u8> = frames.flat_map(f32::to_le_bytes).collect();
+    chunk(&mut body, b"data", &data);
+    let mut file = Vec::new();
+    chunk(&mut file, b"RIFF", &body);
+    file
+}
+
+/// The sample files the tests name: `cN.wav` is `N` tenths all through, and `ramp.wav` has
+/// frame `i` at `i / 100000`.
+struct Files;
+
+#[derive(Debug, thiserror::Error)]
+#[error("no such file")]
+struct NoFile;
+
+impl SampleSource for Files {
+    type Error = NoFile;
+
+    fn sample(&mut self, path: &Text) -> Result<Cow<'_, [u8]>, NoFile> {
+        let path = path.as_bytes();
+        if path == b"ramp.wav" {
+            return Ok(wav((0..LENGTH).map(|i| i as f32 / 100_000.0)).into());
+        }
+        match path {
+            [b'c', tenths @ b'0'..=b'9', b'.', b'w', b'a', b'v'] => {
+                let value = f32::from(tenths - b'0') / 10.0;
+                Ok(wav((0..LENGTH).map(|_| value)).into())
+            }
+            _ => Err(NoFile),
+        }
+    }
+}
+
+pub(crate) fn loaded<F: tutti_buffers::Float>(text: &str) -> Arc<LoadedSfz<F>> {
+    let sfz = tutti_sfz_file::parse(text.as_bytes(), &mut NoIncludes, &Limits::default())
+        .expect("a text that parses");
+    let loaded = LoadSfz::new(sfz, Files).run().expect("an instrument");
+    assert_eq!(loaded.bank().skipped(), [], "{text}");
+    loaded
+}
+
+/// What one channel of the node's output is for a voice of a mono sample of `value` at
+/// `amp_veltrack=0`: CC 7 at 100 multiplies by its square, and `pan_law=mma` puts the centre
+/// at a quarter of a turn's cosine.
+pub(crate) fn level(value: f64) -> f64 {
+    value * (100.0_f64 / 127.0).powi(2) * FRAC_PI_4.cos()
+}
+
+pub(crate) fn config(voices: usize) -> SfzConfig {
+    SfzConfig {
+        voices: NonZeroUsize::new(voices).expect("some voices"),
+        ..SfzConfig::default()
+    }
+}
+
+/// A node, its handle and the frame it has rendered to.
+pub(crate) struct Rig {
+    rig: NodeRig<f64>,
+    events: EventInput,
+    output: AudioOutput,
+    frame: u64,
+    pub(crate) handle: SfzHandle<f64>,
+}
+
+impl Rig {
+    pub(crate) fn new(text: &str, config: SfzConfig) -> Self {
+        let (node, handle) = SfzNode::new(loaded::<f64>(text), config);
+        Self::of(node, handle)
+    }
+
+    pub(crate) fn of(mut node: SfzNode<f64>, handle: SfzHandle<f64>) -> Self {
+        let rig = NodeRig::prepare(&mut node, RenderConfig::default()).expect("the node prepares");
+        let declaration = rig.declaration();
+        let [events] = declaration.event_inputs().indices().expect("one input");
+        let [output] = declaration.audio_outputs().indices().expect("one output");
+        Self {
+            rig,
+            events,
+            output,
+            frame: 0,
+            handle,
+        }
+    }
+
+    /// The left output of the next `frames` frames in blocks of `block`, given `events`, whose
+    /// frames count from the first of the run. Every block is rendered under
+    /// `assert_no_alloc`, and both sides must be equal.
+    pub(crate) fn play_in(
+        &mut self,
+        block: usize,
+        frames: usize,
+        events: &[Timed<Ump>],
+    ) -> Vec<f64> {
+        let mut out = Vec::with_capacity(frames);
+        let start = self.frame;
+        while out.len() < frames {
+            let length = block.min(frames - out.len());
+            let from = out.len();
+            let slots = self.rig.event_input_mut(self.events);
+            slots.clear();
+            let mut slots = slots.events_mut(Samples::new(length));
+            for event in events {
+                let at = event.offset.get();
+                if (from..from + length).contains(&at) {
+                    slots
+                        .push(Timed {
+                            offset: Samples::new(at - from),
+                            value: event.value,
+                        })
+                        .expect("room for the block's events");
+                }
+            }
+            let output = OutputFrame::new(
+                Frame::new(start + from as u64),
+                Alignment::new(Samples::ZERO),
+                Arrival::new(Samples::ZERO),
+            );
+            let rig = &mut self.rig;
+            assert_no_alloc(|| rig.run(Samples::new(length), output)).expect("a block");
+            let planes = self.rig.audio_output(self.output);
+            let (left, right) = (planes.plane(0), planes.plane(1));
+            for (l, r) in left.iter().zip(right) {
+                assert!((l - r).abs() < 1e-12, "{l} and {r} at frame {}", out.len());
+                out.push(*l);
+            }
+        }
+        self.frame += frames as u64;
+        out
+    }
+
+    pub(crate) fn play(&mut self, frames: usize, events: &[Timed<Ump>]) -> Vec<f64> {
+        self.play_in(256, frames, events)
+    }
+}
+
+#[track_caller]
+pub(crate) fn near(value: f64, wanted: f64) {
+    assert!((value - wanted).abs() < 1e-6, "{value} for {wanted}");
+}
+
+fn address(channel: u8) -> Address {
+    Address {
+        group: Group::MIN,
+        channel: MidiChannel::new(channel).expect("a channel"),
+    }
+}
+
+/// A MIDI 2.0 Note On on the first channel, at `velocity` of 127.
+pub(crate) fn on(frame: u64, key: u8) -> Timed<Ump> {
+    on_channel(frame, 0, key)
+}
+
+pub(crate) fn on_channel(frame: u64, channel: u8, key: u8) -> Timed<Ump> {
+    let message = ChannelVoice::NoteOn {
+        note: note_number(key),
+        velocity: Velocity::CENTER,
+        attribute: Attribute::NoAttributeData,
+    };
+    timed(frame, midi2_ump(address(channel), message))
+}
+
+pub(crate) fn off(frame: u64, key: u8) -> Timed<Ump> {
+    let message = tutti_nodes_contract::midi::note_off(key);
+    timed(frame, midi2_ump(first_address(), message))
+}
+
+pub(crate) fn off_channel(channel: u8, key: u8) -> Timed<Ump> {
+    let message = tutti_nodes_contract::midi::note_off(key);
+    timed(0, midi2_ump(address(channel), message))
+}
+
+/// A MIDI 1.0 Control Change on `channel`, at frame 0.
+pub(crate) fn on_channel_control(channel: u8, number: u8, value: u8) -> Timed<Ump> {
+    let message = channel_voice::Message::ControlChange {
+        controller: ControllerNumber::new(number).expect("a controller"),
+        value: U7::new(value).expect("seven bits"),
+    };
+    timed(0, midi1_ump(address(channel), message))
+}
+
+/// A MIDI 1.0 message on the first channel.
+pub(crate) fn midi1(frame: u64, message: channel_voice::Message) -> Timed<Ump> {
+    timed(frame, midi1_ump(first_address(), message))
+}
+
+pub(crate) fn control(frame: u64, number: u8, value: u8) -> Timed<Ump> {
+    midi1(
+        frame,
+        channel_voice::Message::ControlChange {
+            controller: ControllerNumber::new(number).expect("a controller"),
+            value: U7::new(value).expect("seven bits"),
+        },
+    )
+}
+
+/// The SysEx7 packets of `bytes`, all at `frame`.
+pub(crate) fn sysex(frame: u64, bytes: &[u8]) -> Vec<Timed<Ump>> {
+    let message = sysex7::Message::try_from(bytes).expect("a System Exclusive message");
+    let packets = message.packets(Group::MIN);
+    packets.map(|packet| timed(frame, packet)).collect()
+}
