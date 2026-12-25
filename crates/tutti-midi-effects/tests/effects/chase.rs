@@ -157,6 +157,14 @@ fn retune(group: u8, program: u8, key: u8, semitone: u8) -> Vec<Ump> {
     )
 }
 
+/// A Real Time Single Note Tuning Change of 127 keys of tuning program `program`: what returns
+/// it and what sets it again are each a dump of the program.
+fn retune_all(program: u8) -> Vec<Ump> {
+    let mut payload = vec![0x7F, 0x7F, 0x08, 0x02, program, 127];
+    payload.extend((0..127).flat_map(|key| [key, 126 - key, 0x40, 0]));
+    exclusive(0, &payload)
+}
+
 fn master_volume(group: u8, value: u8) -> Vec<Ump> {
     exclusive(group, &[0x7F, 0x7F, 0x04, 0x01, 0, value])
 }
@@ -440,11 +448,7 @@ fn tunings() -> ClipTimeline {
     let mut packets = Vec::new();
     for program in 1..=127 {
         let beat = f64::from(program) / 1_000.0;
-        packets.extend(
-            retune(0, program, program, 64)
-                .into_iter()
-                .map(|p| (beat, p)),
-        );
+        packets.extend(retune_all(program).into_iter().map(|p| (beat, p)));
     }
     packets.extend([
         (0.2, control(7, 80)),
@@ -462,7 +466,7 @@ fn notes_wait_for_the_tunings_their_channels_selected_and_not_for_the_others() {
     let clip = tunings();
     let mut player = player();
     // All of it is played, then playback goes back to the note: what was given is returned and
-    // the status sent, about 9 000 packets.
+    // the status sent, about 17 000 packets.
     let end = 3 * BEAT;
     let mut out = play_from(&mut player, &clip, &[(0, rolling())], 0, end, 256);
     let before = out.len();
@@ -470,7 +474,7 @@ fn notes_wait_for_the_tunings_their_channels_selected_and_not_for_the_others() {
     out.extend(with_room(&mut player, &clip, &back, end..end + BEAT));
     let sent = &out[before..];
     let note = sent.iter().position(|s| s.1 == on(60)).unwrap();
-    assert!(sent.len() > 8_000, "{} sent", sent.len());
+    assert!(sent.len() > 16_000, "{} sent, note {note}", sent.len());
     assert!(note < sent.len() / 4, "the note was packet {note}");
 
     let straight = from_the_start(&clip, 2 * BEAT + BEAT / 2);
