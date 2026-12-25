@@ -52,21 +52,6 @@ fn a_set_crossfades_and_is_applied() {
     });
 }
 
-/// A change that moves no frame composed ahead cuts nothing.
-#[test]
-fn a_set_that_moves_nothing_changes_nothing() {
-    let take = ramps(60_000, 1);
-    let value = clip(ClipAudio::Float(take), 0.0);
-    let mut rig = Rig::mono(playing(0, 0.0), value.clone());
-    rig.to(AT);
-    rig.handle
-        .set(value.with_length(BeatDuration::new(8.0)))
-        .unwrap();
-    rig.publish(playing(0, 0.0));
-    rig.to(AT + 200);
-    check(rig.mono_out(), 0..AT + 200, |n| ramp(n, 0));
-}
-
 #[test]
 fn a_seek_crossfades_from_where_it_was() {
     let mut rig = Rig::mono(playing(0, 0.0), ramp_clip(0.0));

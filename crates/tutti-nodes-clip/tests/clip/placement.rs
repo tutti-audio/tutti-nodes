@@ -5,8 +5,9 @@ use std::sync::Arc;
 use tutti_buffers::{ChannelMap, I24};
 use tutti_dsp_sample::{Direction, Loop, LoopMode, SampleLayout};
 use tutti_nodes_clip::{ClipAudio, ClipValue};
-use tutti_timeline::{SecondsPerBeat, SecondsPerSecond, Segment, TimeMap};
-use tutti_units::{Beat, BeatDuration, Samples, Seconds};
+use tutti_tempo::{TempoMap, TempoPoint, Transition};
+use tutti_timeline::{SecondsPerBeat, SecondsPerSecond, Segment, TimeMap, Transport};
+use tutti_units::{Beat, BeatDuration, Bpm, Samples, Seconds};
 
 fn seconds_map(segments: &[(f64, f64, f64)]) -> TimeMap<Seconds> {
     TimeMap::new(segments.iter().map(|&(start, source, slope)| Segment {
@@ -183,33 +184,30 @@ fn both_widths_and_every_format_read_the_samples() {
     }
 }
 
-/// Seeks, wraps, a value set and tempo ramps, rendered in other blocks, give the same bits: in a
-/// ramp a beat is on a line between two places, which must not move with the block.
+/// A tempo that ramps from 60 to 240 BPM over the first beat, played from frame `since`.
+fn ramping(since: usize) -> Transport {
+    let point = |beat: f64, bpm: f64, transition| TempoPoint {
+        beat: Beat::new(beat),
+        tempo: Bpm::new(bpm).unwrap(),
+        transition,
+    };
+    let tempo = TempoMap::new([
+        point(0.0, 60.0, Transition::RampBeats { end: None }),
+        point(1.0, 240.0, Transition::Step),
+    ])
+    .unwrap();
+    Transport::new(tempo, Default::default(), RATE, Samples::new(512))
+        .with_playback(rolls(since, 0.0))
+        .unwrap()
+}
+
+/// A tempo ramp rendered in other blocks gives the same bits: in a ramp a beat is on a line
+/// between two places, which must not move with the block.
 #[test]
 fn no_output_frame_depends_on_where_blocks_are_cut() {
-    use tutti_tempo::{TempoMap, TempoPoint, Transition};
-    use tutti_units::Bpm;
-    let ramping = || {
-        let tempo = TempoMap::new([
-            TempoPoint {
-                beat: Beat::new(0.0),
-                tempo: Bpm::new(60.0).unwrap(),
-                transition: Transition::RampBeats { end: None },
-            },
-            TempoPoint {
-                beat: Beat::new(1.0),
-                tempo: Bpm::new(240.0).unwrap(),
-                transition: Transition::Step,
-            },
-        ])
-        .unwrap();
-        tutti_timeline::Transport::new(tempo, Default::default(), RATE, Samples::new(512))
-            .with_playback(rolls(0, 0.0))
-            .unwrap()
-    };
     let render = |blocks: &[usize]| {
         let value = ramp_clip(0.0).with_map(beat_map(0.3));
-        let mut rig = Rig::mono(ramping(), value);
+        let mut rig = Rig::mono(ramping(0), value);
         let mut sizes = blocks.iter().copied().cycle();
         while rig.frame() < 9_000 {
             let size = sizes.next().unwrap().min(9_000 - rig.frame());
@@ -224,4 +222,24 @@ fn no_output_frame_depends_on_where_blocks_are_cut() {
         assert_eq!(differs, None, "blocks of {blocks:?}");
     }
     assert!(whole[8_000] > 0.0);
+}
+
+/// How long the transport stood stopped before a play changes nothing from the roll frame on,
+/// in a tempo ramp too, whose frames are cut in a grid from that frame.
+#[test]
+fn the_output_does_not_depend_on_how_long_the_transport_was_stopped() {
+    let render = |stopped_blocks: usize| {
+        let value = ramp_clip(0.0).with_map(beat_map(0.3));
+        let mut rig = Rig::mono(stopped(0.0), value);
+        for _ in 0..stopped_blocks {
+            rig.block(17);
+        }
+        let roll = rig.frame();
+        rig.publish(ramping(roll));
+        rig.to(roll + 3_000);
+        rig.mono_out()[roll..].to_vec()
+    };
+    let (once, long) = (render(1), render(100));
+    assert!(once[2_000] > 0.0);
+    assert_eq!(once.iter().zip(&long).position(|(a, b)| a != b), None);
 }
