@@ -1,0 +1,67 @@
+[package]
+name = "tutti-nodes-clip"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "A clip node for the tutti graph: audio in memory placed on the transport through a time map, read by tutti-dsp-sample and declicked by tutti-dsp-splice"
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["audio", "clip", "timeline", "daw", "node"]
+categories = ["multimedia::audio"]
+exclude.workspace = true
+
+[package.metadata.tutti]
+# `tutti-graph-node` needs std (`PrepareError::Failed` boxes a `std::error::Error`).
+std-only = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# `SampleReader`, the layout of a clip's audio and the band limit of its sinc; in the public API.
+tutti-dsp-sample.workspace = true
+# `Splice`: the two sides of a jump, joined.
+tutti-dsp-splice.workspace = true
+# `WindowedSinc` and its window: the kernel of the sinc.
+tutti-dsp-interpolation.workspace = true
+tutti-dsp-window.workspace = true
+# `Node`, `Processor`, `Declaration` and `Io`.
+tutti-graph-node.workspace = true
+# The transport a clip follows and its time maps; `Transport` and `TimeMap` are in the public API.
+tutti-timeline.workspace = true
+# `Beat`, `BeatDuration`, `SampleRate`, `Samples` and `Losses`.
+tutti-units = { workspace = true, features = ["metrics"] }
+# `AudioBuf`, `ChannelMap` and `Float`; in the public API.
+tutti-buffers.workspace = true
+# The cells a transport and a clip are published through; `Publisher` is in the public API.
+arc-lend.workspace = true
+# `Gauge` and `Counter`: the readings a handle takes.
+tutti-rt-metrics.workspace = true
+# `Generation`: which `set` a node has applied; in the public API.
+tutti-rt-seqlock.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+# The graph the removal and latency tests render.
+tutti-graph.workspace = true
+tutti-graph-node = { workspace = true, features = ["testing"] }
+# The tempo maps the transports of the tests are built from.
+tutti-tempo.workspace = true
+tutti-music.workspace = true
+# The allocation gate: the test binary installs `AllocDisabler`.
+assert_no_alloc.workspace = true
+# The cost of a block of many clips.
+criterion.workspace = true
+
+[[test]]
+name = "clip"
+path = "tests/clip/main.rs"
+
+[[bench]]
+name = "clips"
+harness = false
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

@@ -1,0 +1,12 @@
+//! The tests of the clip node. The audio of every test is a ramp, or another signal the test
+//! computes, so what a frame reads is checked against a figure worked out here.
+
+#[global_allocator]
+static ALLOC: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
+
+mod graph;
+mod placement;
+mod refusals;
+mod rig;
+mod sinc;
+mod splices;

@@ -14,17 +14,19 @@ use crate::sinks::{
 use core::num::NonZeroUsize;
 use std::sync::Arc;
 use tutti_buffers::{
-    AmbisonicFormat, AmbisonicOrder, ChannelCount, ChannelIndex, ChannelMap, Interleaved, Planes,
-    PlanesBuf, SoundSystem,
+    AmbisonicFormat, AmbisonicOrder, AudioBuf, ChannelCount, ChannelIndex, ChannelMap, Interleaved,
+    Planes, PlanesBuf, SoundSystem,
 };
 use tutti_dsp_delay_line::DelayTime;
 use tutti_dsp_fir::OversamplingFactor;
 use tutti_dsp_nonlinear::{Curve, SecondOrderCurve, Waveshape};
 use tutti_dsp_recursive_design::{CutAlignment, CutDesign, FilterType, Order};
 use tutti_dsp_reverb::{MaxDecay, Tap, VelvetDensity, VelvetLength};
+use tutti_dsp_sample::SampleLayout;
 use tutti_dsp_spatial::{DistanceDesign, SpeakerLayout};
 use tutti_dsp_time_varying_delay::SweepRange;
 use tutti_events::Timed;
+use tutti_nodes_clip::{Clip, ClipAudio, ClipValue};
 use tutti_nodes_contract::Source;
 use tutti_nodes_contract::midi::{
     control_change, first_address, midi1_ump, midi2_ump, note_number, note_off, note_on,
@@ -732,6 +734,24 @@ fn modulation() {
         node: Metronome<F>,
         spec: no_impulse("metronome", 0, 0, "a generator"),
         make: Metronome::new(&Publisher::new(Song::Lines.transport())).0,
+    }
+    row! {
+        node: Clip<F>,
+        spec: no_impulse("clip", 0, 0, "a generator"),
+        make: {
+            let transport = Publisher::new(Song::Lines.transport());
+            let (node, mut handle) =
+                Clip::<F>::new(&tutti_graph_node::RenderConfig::default(), STEREO, &transport);
+            let samples = vec![<F as tutti_buffers::Float>::from_f32(0.25); 2_000];
+            let take = Arc::new(AudioBuf::from_planes(
+                SampleRate::HZ_48000,
+                Planes::new(&samples, ChannelCount::STEREO).expect("planes"),
+            ));
+            let layout = SampleLayout::new(take.frames()).expect("a layout");
+            let value = ClipValue::new(ClipAudio::Float(take), layout, Beat::new(0.01));
+            handle.set(value).expect("a clip");
+            node
+        },
     }
 }
 

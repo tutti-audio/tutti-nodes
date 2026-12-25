@@ -1,0 +1,87 @@
+//! [`ClipError`].
+
+use tutti_buffers::ChannelCount;
+use tutti_dsp_sample::BandLimitError;
+use tutti_units::{BeatDuration, SampleRate, SampleSpan, Samples};
+
+/// Why a clip was refused, by [`ClipHandle::set`](crate::ClipHandle::set), a
+/// [fork](crate::ClipHandle::fork) or `prepare`. A refused value changes nothing.
+#[derive(Clone, Copy, Debug, PartialEq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ClipError {
+    /// The audio has another width than the node's port, which is fixed at `prepare`.
+    #[error("audio of {audio:?} of audio cannot play on a port of {port:?}")]
+    Width {
+        /// The audio's width.
+        audio: ChannelCount,
+        /// The port's.
+        port: ChannelCount,
+    },
+    /// The audio is not at the session's rate. Convert it first.
+    #[error("audio at {audio:?} cannot play in a session at {session:?}")]
+    Rate {
+        /// The audio's rate.
+        audio: SampleRate,
+        /// The session's.
+        session: SampleRate,
+    },
+    /// The transport published is at another rate than the node was built for.
+    #[error("the transport is at {transport:?} and the session at {session:?}")]
+    TransportRate {
+        /// The transport's rate.
+        transport: SampleRate,
+        /// The session's.
+        session: SampleRate,
+    },
+    /// The layout is of a sample of another length than the audio.
+    #[error("a layout of {layout} frames does not fit audio of {audio}")]
+    Layout {
+        /// The length the layout was built for.
+        layout: Samples,
+        /// The audio's.
+        audio: Samples,
+    },
+    /// The layout's loop ends on a release, and nothing releases a clip.
+    #[error("a clip has no release to end an until-release loop")]
+    UntilRelease,
+    /// The start is not a finite beat.
+    #[error("the start of a clip is a finite beat")]
+    Start,
+    /// The length is not above zero and finite.
+    #[error("a clip cannot be {length:?} long")]
+    Length {
+        /// The length given.
+        length: BeatDuration,
+    },
+    /// A segment of the time map reads at a speed outside
+    /// [`ReadRate`](tutti_dsp_sample::ReadRate)'s range.
+    #[error("segment {segment} of the time map reads {rate} source frames a frame")]
+    Speed {
+        /// The segment, counted from 0.
+        segment: usize,
+        /// The source frames it reads for each output frame.
+        rate: f64,
+    },
+    /// A segment of the time map lasts less than 64 output frames.
+    #[error("segment {segment} of the time map lasts {frames:?} frames, under 64")]
+    ShortSegment {
+        /// The segment, counted from 0.
+        segment: usize,
+        /// The output frames it lasts.
+        frames: SampleSpan,
+    },
+    /// The sinc kernel of the clip's speed could not be built.
+    #[error("the sinc of a clip could not be built: {0}")]
+    BandLimit(#[from] BandLimitError),
+    /// `prepare` was given another rate than the node was built for.
+    #[error("a clip built for {built:?} cannot be prepared at {prepared:?}")]
+    PreparedRate {
+        /// The rate `prepare` was given.
+        prepared: SampleRate,
+        /// The rate of the configuration the node was built with.
+        built: SampleRate,
+    },
+    /// `prepare` was called while the processor of an earlier `prepare` is alive.
+    #[error("a clip has one processor at a time, and one is still alive")]
+    InUse,
+}

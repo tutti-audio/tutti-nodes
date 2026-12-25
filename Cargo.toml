@@ -85,6 +85,10 @@ tutti-dsp-delay-line = { git = "https://github.com/tutti-audio/tutti-dsp", rev =
 tutti-dsp-reverb = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "de1de460e32bfb25f0401c4f932b2c9c663f1430", version = "0.1.0" }
 tutti-dsp-time-varying-delay = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "de1de460e32bfb25f0401c4f932b2c9c663f1430", version = "0.1.0" }
 tutti-dsp-interpolation = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "de1de460e32bfb25f0401c4f932b2c9c663f1430", version = "0.1.0" }
+# The reader of a clip's audio, the joining of the two sides of a jump, and the window of the sinc kernel.
+tutti-dsp-sample = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "de1de460e32bfb25f0401c4f932b2c9c663f1430", version = "0.1.0" }
+tutti-dsp-splice = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "de1de460e32bfb25f0401c4f932b2c9c663f1430", version = "0.1.0" }
+tutti-dsp-window = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "de1de460e32bfb25f0401c4f932b2c9c663f1430", version = "0.1.0" }
 tutti-dsp-oscillator = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "de1de460e32bfb25f0401c4f932b2c9c663f1430", version = "0.1.0" }
 tutti-dsp-nonlinear = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "de1de460e32bfb25f0401c4f932b2c9c663f1430", version = "0.1.0" }
 tutti-dsp-quantization = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "de1de460e32bfb25f0401c4f932b2c9c663f1430", version = "0.1.0" }
@@ -123,6 +127,8 @@ tutti-rt-request-flags = { git = "https://github.com/tutti-audio/tutti-rt", rev 
 bytemuck = { version = "1.16", features = ["derive"] }
 # The denormal flush the renderer runs every node under; the contract runs a node under it too.
 flush-denormals = { git = "https://github.com/tutti-audio/flush-denormals", rev = "b438703814f8e762ef4a953408e132473f42f267", version = "0.1.0" }
+# The benches of the per-block paths that state a cost.
+criterion = "0.8.2"
 # The allocation gate of the per-block paths: a test binary installs `AllocDisabler`.
 assert_no_alloc = { version = "1.1.2", default-features = false }
 

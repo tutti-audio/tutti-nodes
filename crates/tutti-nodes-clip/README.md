@@ -1,0 +1,44 @@
+# tutti-nodes-clip
+
+A clip node for the tutti graph: audio in memory placed on the transport.
+
+`Clip<F>` plays a `ClipValue`: audio at the session's rate (float, or 16-, 24- or 32-bit integers), the `SampleLayout` of `tutti-dsp-sample` it is read by, the beat it starts on, its length and its time map. Its `ClipHandle` sets the value; `set` refuses, by name, what the node cannot play, and returns a `Generation` that `applied` reaches once the node renders from it.
+
+The place in the source is a function of the transport and the value:
+
+- Without a map the clip plays at its own speed from the region's start. A `TimeMap<Seconds>` states the speed against the clock of the tempo map, a `TimeMap<Beat>` against its beats, so the clip follows the tempo and can be warped. Speed and pitch move together.
+- A start between two frames is the next one, so a clip at speed 1 reads its samples exactly.
+- A clip sounds only while the transport rolls.
+
+Above speed 1 the default cubic folds; `ClipInterpolation::Sinc` band-limits.
+
+Nothing is cut hard. A stop, a start, a seek, a loop's wrap, a jump of the map, an end of the window or the region, a `set` and a change of the graph's latency each crossfade over 64 frames (`tutti-dsp-splice`), and a side that starts on the sample's first frame enters at full.
+
+`ClipHandle::fork` gives a second node with the same value, for a bounce while the first plays.
+
+```rust
+use std::sync::Arc;
+use tutti_buffers::{AudioBuf, ChannelMap};
+use tutti_dsp_sample::SampleLayout;
+use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::RenderConfig;
+use tutti_nodes_clip::tutti_timeline::Transport;
+use tutti_nodes_clip::{Clip, ClipAudio, ClipValue, Publisher};
+use tutti_tempo::TempoMap;
+use tutti_units::{Beat, Bpm, SampleRate, Samples};
+
+let config = RenderConfig::default();
+let transport = Publisher::new(Transport::new(
+    TempoMap::constant(Bpm::new(120.0).unwrap()),
+    Default::default(),
+    SampleRate::HZ_48000,
+    Samples::new(512),
+));
+let (mut clip, mut handle) = Clip::<f32>::new(&config, ChannelMap::MONO, &transport);
+let take = Arc::new(AudioBuf::from_mono(SampleRate::HZ_48000, &[0.5f32; 48_000]));
+let layout = SampleLayout::new(take.frames())?;
+handle.set(ClipValue::new(ClipAudio::Float(take), layout, Beat::new(4.0)))?;
+let (declaration, _processor) = prepare_alone(&mut clip, &config)?;
+assert_eq!(declaration.audio_outputs().len(), 1);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```

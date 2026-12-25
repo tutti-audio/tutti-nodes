@@ -1,0 +1,426 @@
+//! The audio side: places the clip, reads it, and joins the two sides of every jump.
+
+use crate::handle::{Prepared, Stored};
+use crate::place::{State, place};
+use arc_lend::Reader;
+use tutti_buffers::{ChannelCount, Float, Planes, PlanesMut};
+use tutti_dsp_sample::{Interpolation, PlaybackPosition, SamplePoint, SampleReader};
+use tutti_dsp_splice::{Entry, FADE_LENGTH, Splice};
+use tutti_graph_node::{AudioOutput, Io, Processor};
+use tutti_rt_metrics::{CounterWriter, GaugeWriter};
+use tutti_rt_seqlock::Generation;
+use tutti_timeline::{Playback, Transport};
+use tutti_units::{Frame, Losses, SampleRate};
+
+/// The frames composed ahead of what is emitted, and the most composed in one piece: the old side
+/// of a jump the node did not see coming is these frames.
+const AHEAD: usize = FADE_LENGTH.get();
+
+/// Where the old side of a jump is read from.
+#[derive(Clone, Copy)]
+enum Old {
+    Ahead,
+    Path,
+}
+
+/// The frames composed ahead, the splice they went through, and the buffers of a piece.
+///
+/// Every buffer of samples is planar: one channel's frames after another's, at the stride of the
+/// frames it is used at.
+pub(crate) struct Voice<F: Float> {
+    channels: ChannelCount,
+    splice: Splice<F>,
+    /// The next `ready_len` frames to emit, at a stride of [`AHEAD`].
+    ready: Box<[F]>,
+    ready_states: [State; AHEAD],
+    ready_len: usize,
+    /// The last frame composed.
+    prior: State,
+    /// Whether the next frame composed was joined already.
+    joined: bool,
+    /// The frames from the next one to compose that a tail reaches.
+    tail: usize,
+    /// The frames composed last that are exact silence.
+    quiet: usize,
+    segment: usize,
+    /// One state past a piece: where its path goes.
+    states: [State; AHEAD + 1],
+    positions: [PlaybackPosition; AHEAD + 1],
+    missing: [bool; AHEAD],
+    /// A stretch of the side being composed, and what the splice made of it.
+    side: Box<[F]>,
+    spliced: Box<[F]>,
+    /// The piece composed.
+    piece: Box<[F]>,
+}
+
+/// Reads `positions.len() - 1` frames of `clip` through `reader` into `out`.
+fn read<F: Float + SamplePoint<F>>(
+    clip: &Prepared<F>,
+    reader: &SampleReader,
+    positions: &[PlaybackPosition],
+    channels: ChannelCount,
+    out: &mut [F],
+    missing: &mut [bool],
+) {
+    let frames = positions.len() - 1;
+    let interpolation = match &clip.band {
+        Some(band) => Interpolation::Sinc(band),
+        None => Interpolation::CubicHermite,
+    };
+    let out = &mut out[..channels.count() * frames];
+    let done = PlanesMut::new(out, channels).is_ok_and(|mut planes| {
+        clip.audio
+            .read_along(
+                reader,
+                interpolation,
+                positions,
+                &mut planes,
+                &mut missing[..frames],
+            )
+            .is_ok()
+    });
+    // `set` checks the audio against the layout and the port, so no read is refused.
+    if !done {
+        out.fill(F::ZERO);
+    }
+}
+
+impl<F: Float + SamplePoint<F>> Voice<F> {
+    pub(crate) fn new(channels: ChannelCount) -> Self {
+        let buffer = || vec![F::ZERO; channels.count() * AHEAD].into_boxed_slice();
+        Self {
+            channels,
+            splice: Splice::new(channels),
+            ready: buffer(),
+            ready_states: [State::default(); AHEAD],
+            ready_len: 0,
+            prior: State::default(),
+            joined: false,
+            tail: 0,
+            quiet: 0,
+            segment: 0,
+            states: [State::default(); AHEAD + 1],
+            positions: [PlaybackPosition::default(); AHEAD + 1],
+            missing: [false; AHEAD],
+            side: buffer(),
+            spliced: buffer(),
+            piece: buffer(),
+        }
+    }
+
+    /// Forgets what is ahead, as before the first block.
+    fn clear(&mut self) {
+        self.splice.clear();
+        self.ready_len = 0;
+        self.prior = State::default();
+        self.joined = false;
+        self.tail = 0;
+        self.quiet = 0;
+    }
+
+    /// Compares the frames ahead with what `transport` and `clip` give them now. Where they
+    /// differ, or `replaced` says the audio or its reading did, the frames ahead become the old
+    /// side of a jump and are composed again.
+    fn check(
+        &mut self,
+        transport: &Transport,
+        clip: Option<&Prepared<F>>,
+        from: Frame,
+        replaced: bool,
+    ) {
+        let len = self.ready_len;
+        if len == 0 {
+            return;
+        }
+        place(
+            transport,
+            clip,
+            from,
+            &mut self.states[..len],
+            &mut self.segment,
+        );
+        let same = !replaced
+            && self.states[..len]
+                .iter()
+                .zip(&self.ready_states[..len])
+                .all(|(now, then)| now.sounds_as(then));
+        if same {
+            self.ready_states[..len].copy_from_slice(&self.states[..len]);
+            self.prior = self.states[len - 1];
+            return;
+        }
+        // Frames not composed are silence.
+        for c in 0..self.channels.count() {
+            self.ready[c * AHEAD + len..(c + 1) * AHEAD].fill(F::ZERO);
+        }
+        let silent = self.ready.iter().all(|sample| *sample == F::ZERO);
+        let new = self.states[0];
+        self.splice.clear();
+        self.tail = 0;
+        if new.sounds || !silent {
+            self.join(Old::Ahead, &new);
+        }
+        self.joined = true;
+        self.ready_len = 0;
+    }
+
+    /// Hands an old side to the splice, for a new side that starts as `new`: the frames ahead
+    /// for a jump found after they were composed, or the path just run on in `side`.
+    fn join(&mut self, old: Old, new: &State) {
+        let entry = if new.starts_the_sample() {
+            Entry::Full
+        } else {
+            Entry::Faded
+        };
+        let old = match old {
+            Old::Ahead => &self.ready,
+            Old::Path => &self.side,
+        };
+        // The buffer is of the splice's width and of its length, which it refuses nothing of.
+        if let Ok(old) = Planes::new(old, self.channels) {
+            let _ = self.splice.jump(old, entry);
+        }
+        self.tail = AHEAD;
+    }
+
+    /// Composes `frames` frames from `from`, at most [`AHEAD`], into `self.piece`, their states
+    /// into `self.states`.
+    fn compose(
+        &mut self,
+        transport: &Transport,
+        clip: Option<&Prepared<F>>,
+        from: Frame,
+        frames: usize,
+    ) {
+        place(
+            transport,
+            clip,
+            from,
+            &mut self.states[..=frames],
+            &mut self.segment,
+        );
+        let map = clip.and_then(|clip| clip.map.as_ref());
+        let mut done = 0;
+        for at in 0..frames {
+            let state = self.states[at];
+            let joined = std::mem::take(&mut self.joined);
+            if !joined && self.prior.jumps_to(&state, map) {
+                self.stretch(clip, done..at, frames, true);
+                done = at;
+                self.run_on(clip);
+                self.join(Old::Path, &state);
+            }
+            self.prior = state;
+            if state.sounds || self.tail > 0 {
+                self.quiet = 0;
+            } else {
+                self.quiet = self.quiet.saturating_add(1);
+            }
+            self.tail = self.tail.saturating_sub(1);
+        }
+        let jumps = self.states[frames - 1].jumps_to(&self.states[frames], map);
+        self.stretch(clip, done..frames, frames, jumps);
+    }
+
+    /// Renders the frames `span` of a piece of `frames` frames, which have one side, and passes
+    /// them through the splice. `ends` says that the side does not go on to the state after.
+    fn stretch(
+        &mut self,
+        clip: Option<&Prepared<F>>,
+        span: std::ops::Range<usize>,
+        frames: usize,
+        ends: bool,
+    ) {
+        let len = span.len();
+        if len == 0 {
+            return;
+        }
+        let (channels, width) = (self.channels, self.channels.count());
+        let last = self.states[span.end - 1];
+        match clip.filter(|_| last.sounds) {
+            Some(clip) => {
+                for (position, state) in self.positions.iter_mut().zip(&self.states[span.clone()]) {
+                    *position = PlaybackPosition::new(state.position);
+                }
+                let goes = if ends {
+                    last.run_on(1)
+                } else {
+                    self.states[span.end].position
+                };
+                self.positions[len] = PlaybackPosition::new(goes);
+                read(
+                    clip,
+                    &clip.reader,
+                    &self.positions[..=len],
+                    channels,
+                    &mut self.side,
+                    &mut self.missing,
+                );
+            }
+            None => self.side[..width * len].fill(F::ZERO),
+        }
+        let side = Planes::new(&self.side[..width * len], channels);
+        let out = PlanesMut::new(&mut self.spliced[..width * len], channels);
+        // Both are of the splice's width and of one length, which it refuses nothing of.
+        if let (Ok(side), Ok(mut out)) = (side, out) {
+            let _ = self.splice.compose(side, &mut out);
+        }
+        for c in 0..width {
+            self.piece[c * frames + span.start..c * frames + span.end]
+                .copy_from_slice(&self.spliced[c * len..(c + 1) * len]);
+        }
+    }
+
+    /// Writes to `self.side` the path of the last frame composed run on for [`AHEAD`] frames: past
+    /// the clip's window and its region's end, and silence where it did not sound.
+    fn run_on(&mut self, clip: Option<&Prepared<F>>) {
+        let prior = self.prior;
+        let Some(clip) = clip.filter(|_| prior.sounds) else {
+            self.side.fill(F::ZERO);
+            return;
+        };
+        for (k, position) in self.positions.iter_mut().enumerate() {
+            *position = PlaybackPosition::new(prior.run_on(k + 1));
+        }
+        read(
+            clip,
+            &clip.run_on,
+            &self.positions,
+            self.channels,
+            &mut self.side,
+            &mut self.missing,
+        );
+    }
+
+    /// Writes the next block to `out` and composes the frames after it. Returns the frames of the
+    /// block left silent because their segment was refused.
+    fn block(
+        &mut self,
+        transport: &Transport,
+        clip: Option<&Prepared<F>>,
+        from: Frame,
+        out: &mut PlanesMut<'_, F>,
+    ) -> usize {
+        let frames = out.frames().get();
+        let width = self.channels.count();
+        let from = from.get();
+        let taken = frames.min(self.ready_len);
+        let mut refused = self.ready_states[..taken]
+            .iter()
+            .filter(|s| s.refused)
+            .count();
+        for c in 0..width {
+            out.plane_mut(c)[..taken].copy_from_slice(&self.ready[c * AHEAD..][..taken]);
+            self.ready
+                .copy_within(c * AHEAD + taken..c * AHEAD + self.ready_len, c * AHEAD);
+        }
+        self.ready_states.copy_within(taken..self.ready_len, 0);
+        self.ready_len -= taken;
+        let mut done = taken;
+        while done < frames {
+            let len = AHEAD.min(frames - done);
+            self.compose(transport, clip, Frame::new(from + done as u64), len);
+            for c in 0..width {
+                out.plane_mut(c)[done..done + len].copy_from_slice(&self.piece[c * len..][..len]);
+            }
+            refused += self.states[..len].iter().filter(|s| s.refused).count();
+            done += len;
+        }
+        let len = AHEAD - self.ready_len;
+        if len > 0 {
+            let at = from + frames as u64 + self.ready_len as u64;
+            self.compose(transport, clip, Frame::new(at), len);
+            for c in 0..width {
+                self.ready[c * AHEAD + self.ready_len..(c + 1) * AHEAD]
+                    .copy_from_slice(&self.piece[c * len..][..len]);
+            }
+            self.ready_states[self.ready_len..].copy_from_slice(&self.states[..len]);
+            self.ready_len = AHEAD;
+        }
+        refused
+    }
+}
+
+/// The processor of a [`Clip`](crate::Clip).
+pub(crate) struct ClipProcessor<F: Float> {
+    pub(crate) output: AudioOutput,
+    pub(crate) rate: SampleRate,
+    pub(crate) transport: Reader<Transport>,
+    pub(crate) transport_seen: u64,
+    pub(crate) values: Reader<Stored<F>>,
+    pub(crate) value_seen: u64,
+    /// The `content` of the value composed from last.
+    pub(crate) content: u64,
+    pub(crate) voice: Voice<F>,
+    pub(crate) applied: GaugeWriter<Generation>,
+    pub(crate) out_of_range: CounterWriter<Losses>,
+    pub(crate) other_rate: CounterWriter<Losses>,
+}
+
+impl<F: Float + SamplePoint<F>> Processor<F> for ClipProcessor<F> {
+    fn process(&mut self, io: &mut Io<'_, '_, F>) {
+        let from = io.output_frame();
+        let follows = io.output_follows_on();
+        let frames = io.block_frames();
+        let transport = self.transport.lend();
+        let value = self.values.lend();
+        let published = transport.seq() != self.transport_seen || value.seq() != self.value_seen;
+        (self.transport_seen, self.value_seen) = (transport.seq(), value.seq());
+        let stopped = matches!(transport.playback(), Playback::Stopped { .. });
+        let mut out = io.audio_output(self.output);
+        if transport.rate() != self.rate {
+            for c in 0..out.channels().count() {
+                out.plane_mut(c).fill(F::ZERO);
+            }
+            if !stopped {
+                self.other_rate.add(Losses::lost(frames.get() as u64));
+            }
+            self.voice.clear();
+            self.applied.set(value.generation);
+            if stopped {
+                io.report_idle();
+            }
+            return;
+        }
+        let clip = value.clip.as_ref();
+        let replaced = value.content != self.content;
+        self.content = value.content;
+        if published || !follows {
+            self.voice.check(&transport, clip, from, replaced);
+        }
+        let refused = self.voice.block(&transport, clip, from, &mut out);
+        if refused > 0 {
+            self.out_of_range.add(Losses::lost(refused as u64));
+        }
+        self.applied.set(value.generation);
+        // The frames ahead are silence, and a stopped transport gives no more sound.
+        if stopped && self.voice.quiet >= AHEAD {
+            self.voice.clear();
+            io.report_idle();
+        }
+    }
+
+    fn end(&mut self, io: &mut Io<'_, '_, F>) {
+        let mut out = io.audio_output(self.output);
+        let frames = out.frames().get();
+        let faded = frames.min(self.voice.ready_len);
+        for c in 0..out.channels().count() {
+            let ready = &self.voice.ready[c * AHEAD..];
+            let plane = out.plane_mut(c);
+            for (k, sample) in plane.iter_mut().enumerate() {
+                *sample = if k < faded {
+                    let gain = (faded - k) as f64 / faded as f64;
+                    F::from_design(gain) * ready[k]
+                } else {
+                    F::ZERO
+                };
+            }
+        }
+    }
+
+    fn wakes(&mut self) -> bool {
+        self.transport.lend().seq() != self.transport_seen
+            || self.values.lend().seq() != self.value_seen
+    }
+}

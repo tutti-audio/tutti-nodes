@@ -47,6 +47,8 @@ tutti-nodes-dynamics = { path = "../../crates/tutti-nodes-dynamics" }
 tutti-nodes-filter = { path = "../../crates/tutti-nodes-filter" }
 tutti-nodes-gain = { path = "../../crates/tutti-nodes-gain" }
 tutti-nodes-metronome = { path = "../../crates/tutti-nodes-metronome" }
+tutti-nodes-clip = { path = "../../crates/tutti-nodes-clip" }
+tutti-dsp-sample.workspace = true
 tutti-nodes-modulation = { path = "../../crates/tutti-nodes-modulation" }
 tutti-nodes-modulator = { path = "../../crates/tutti-nodes-modulator" }
 tutti-nodes-oscillator = { path = "../../crates/tutti-nodes-oscillator" }

@@ -2,6 +2,7 @@
 
 use tutti_buffers::{AtomicSample, Float};
 use tutti_dsp_fir::FftFloat;
+use tutti_dsp_sample::SamplePoint;
 use tutti_graph_node::{Node, RenderConfig};
 #[cfg(feature = "fft")]
 use tutti_nodes_contract::impulse_on_output_is_centred_on_latency;
@@ -17,9 +18,12 @@ use tutti_nodes_inlet::Resamplable;
 use tutti_ump::Ump;
 
 /// A width every node of the repository is built at.
-pub(crate) trait Width: Float + AtomicSample + FftFloat + Resamplable {}
+pub(crate) trait Width:
+    Float + AtomicSample + FftFloat + Resamplable + SamplePoint<Self>
+{
+}
 
-impl<F: Float + AtomicSample + FftFloat + Resamplable> Width for F {}
+impl<F: Float + AtomicSample + FftFloat + Resamplable + SamplePoint<F>> Width for F {}
 
 /// How the delay of an impulse through a node is read.
 #[derive(Clone, Copy, Debug)]

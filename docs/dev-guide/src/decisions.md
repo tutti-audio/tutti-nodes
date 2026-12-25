@@ -771,3 +771,17 @@ silent, the plainest option was taken:
   offline, so the delay costs nothing, and the passband is flat to 0.99 of the lower Nyquist frequency.
 - **A ratio that needs a block of more than 2^22 frames is refused,** as is a rate with a part of a hertz: the resampler
   takes whole rates, and its block grows with the ratio's terms.
+
+## 2026-12-25: what a clip does where the design of the player is silent
+
+`tutti-nodes-clip` has `Clip` and `ClipHandle`. Where the design was silent, the plainest option was taken:
+
+- **The value is `ClipValue`,** since `Clip` is the node. With no map it plays at its own speed from the region's start.
+- **A start and an end are the first frame at or after their beats,** counted from the engine's frames in each lap of a
+  loop, so a clip at speed 1 reads its samples exactly on every lap and two clips that split a take leave no gap. A
+  seconds map so moves by whole frames under a tempo edit.
+- **A sinc is built to the next power of two** at or above the fastest speed of the clip when it is set, from 2 to 512,
+  with a half-width of 8, so that a tempo change within that bound stays band-limited.
+- **A side that starts at or before source time 0 enters at full.**
+- **A clip does not read the transport's pending jump.** Its frames composed ahead are not yet emitted when the snapshot
+  of the frame arrives, so a scheduled start or seek is composed again and lands on its frame.
