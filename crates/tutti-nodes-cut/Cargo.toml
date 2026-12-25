@@ -1,0 +1,33 @@
+[package]
+name = "tutti-nodes-cut"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "The fade of a voice an instrument node cuts at once: the frames it would still have given, falling to silence, fades that overlap summed"
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["audio", "dsp", "node", "declick", "no_std"]
+categories = ["multimedia::audio", "no-std"]
+exclude.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# `Float`, the sample of the planes.
+tutti-buffers.workspace = true
+# `Samples`, the length of a fade.
+tutti-units.workspace = true
+
+[dev-dependencies]
+# The allocation gate: the test binary installs `AllocDisabler`.
+assert_no_alloc.workspace = true
+
+[[test]]
+name = "cut_fade"
+path = "tests/cut_fade/main.rs"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

@@ -2046,6 +2046,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-nodes-cut"
+version = "0.1.0"
+dependencies = [
+ "assert_no_alloc",
+ "tutti-buffers",
+ "tutti-units",
+]
+
+[[package]]
 name = "tutti-nodes-cv"
 version = "0.1.0"
 dependencies = [
@@ -2212,6 +2221,7 @@ dependencies = [
  "tutti-graph-node",
  "tutti-nodes-contract",
  "tutti-nodes-control",
+ "tutti-nodes-cut",
  "tutti-param",
  "tutti-rt-metrics",
  "tutti-ump",

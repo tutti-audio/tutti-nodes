@@ -10,10 +10,10 @@ compile_error!(
 
 mod channel;
 mod effects;
-mod fade;
 mod instrument;
 mod modulation;
 mod patch;
+mod played;
 mod strip;
 mod synth;
 mod voice;

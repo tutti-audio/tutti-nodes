@@ -40,6 +40,7 @@ debug_assert_with_mut_call = "warn"
 [workspace.dependencies]
 # The crates of this repository that another crate depends on, by the level they sit at (see the README).
 tutti-nodes-control = { path = "crates/tutti-nodes-control", version = "0.1.0" }
+tutti-nodes-cut = { path = "crates/tutti-nodes-cut", version = "0.1.0" }
 tutti-nodes-idle = { path = "crates/tutti-nodes-idle", version = "0.1.0" }
 tutti-nodes-tap = { path = "crates/tutti-nodes-tap", version = "0.1.0" }
 tutti-nodes-convolution = { path = "crates/tutti-nodes-convolution", version = "0.1.0" }

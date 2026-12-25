@@ -19,8 +19,8 @@ In the stack, these crates depend on tutti-graph (the node interface), tutti-dsp
 Every crate is a directory of `crates/` named after it, and `testing/` holds what is never published. A name says what a
 crate is:
 
-- `tutti-nodes-<what>` is a node family, one crate each, or one of the two crates with no node that the families share
-  (`tutti-nodes-control`, `tutti-nodes-idle`). `tutti-nodes-stream` has no node either: it is the recorded audio the
+- `tutti-nodes-<what>` is a node family, one crate each, or one of the three crates with no node that the families share
+  (`tutti-nodes-control`, `tutti-nodes-cut`, `tutti-nodes-idle`). `tutti-nodes-stream` has no node either: it is the recorded audio the
   players share. `tutti-nodes-cv`, `tutti-nodes-midi`, `tutti-nodes-instrument` and
   `tutti-nodes-soundfont` are the families whose nodes read what a MIDI packet says.
 - `tutti-midi-effects` and `tutti-voice-allocation` are pure crates, with no node and nothing of the graph: the
@@ -31,6 +31,7 @@ Levels are computed from the dependencies a crate always has (a crate is one abo
 | Level | Crate | What it is |
 |---|---|---|
 | 0 | [`tutti-nodes-control`](crates/tutti-nodes-control) | `Control`: a cell, the control input that moves it on the node's `Declaration` and the range it stays in; `Control::modulation`, the input as a signal a dsp runner takes; `Grid`, the frames a control is read at, anchored to the output frame; `DesignedValues`, the values a design was last made for. std; depends on the node interface. |
+| 0 | [`tutti-nodes-cut`](crates/tutti-nodes-cut) | `CutFade`: the frames a voice cut at once would still have given, falling to silence, fades that overlap summed. No node; `no_std`. |
 | 0 | [`tutti-nodes-idle`](crates/tutti-nodes-idle) | `Idle` and `RingOut`: count silent input frames against a `Tail`, say when a node may report idle and clear its state in that call, keep the report through the calls it skips and say how many frames were skipped. `no_std`. |
 | 1 | [`tutti-nodes-plugin`](crates/tutti-nodes-plugin) | `PluginNode`, a CLAP, VST 3 or Audio Unit plugin of `tutti-plugin` as a node, in the app's process or in a server the audio thread waits for up to a limit the app sets: its audio and event ports, its MIDI both ways, the transport it is told, a control input for any of its parameters, and its processor given back when the graph drops the node. std; empty on `wasm32`. |
 | 0 | [`tutti-nodes-inlet`](crates/tutti-nodes-inlet) | `Inlet`, the frames a producer writes into a ring played bit for bit; `FollowingInlet`, the same for a producer whose clock drifts, read through a sinc resampler (`rubato`) that a PI loop on the ring's fill steers within 1000 ppm; `EventInlet`, events placed at their frames. Each returns a writer for the producer; the following inlet also returns its readings (ratio, fill, losses, lead). std. |
@@ -67,7 +68,7 @@ Levels are computed from the dependencies a crate always has (a crate is one abo
 tutti-nodes is a set of crates in levels. A crate depends only on crates at a lower level, never on one beside it or above it.
 
 - **A level is computed from the dependencies:** a crate with no required dependency on another crate here is level 0, and any other is one above the highest crate it requires.
-- **A level-0 crate is a concept that several families share,** or a family that requires no other crate here. `tutti-nodes-control` is the rule for a control and its input, `tutti-nodes-idle` the rule for an idle report and `tutti-nodes-stream` the sources of recorded audio and their conversion to the session's rate; each is one concept, and none holds a node.
+- **A level-0 crate is a concept that several families share,** or a family that requires no other crate here. `tutti-nodes-control` is the rule for a control and its input, `tutti-nodes-cut` the fade of a voice cut at once, `tutti-nodes-idle` the rule for an idle report and `tutti-nodes-stream` the sources of recorded audio and their conversion to the session's rate; each is one concept, and none holds a node.
 - **A family crate holds the nodes over one area of tutti-dsp**, and no family depends on another family. `tutti-nodes-soundfont` is of the instrument family: a patch and a voice for `tutti-nodes-instrument`'s `Instrument`.
 - **No crate is a bag.** There is no `core`, `common` or `util` crate, and no crate only re-exports the others.
 - **A node crate holds adapters only.** The figure a design is built from (a coefficient, a tail) is the dsp crate's; the node clamps a control to the range it can play and nothing else.
@@ -80,7 +81,7 @@ A control of a node is a `tutti_param::Param<U>` cell that the node owns and an 
 
 Every dependency is declared once, in the root `[workspace.dependencies]`. `tutti-units`, `tutti-buffers`, `tutti-graph-node` (and `tutti-graph`, a dev-dependency of the feedback tests), `tutti-rt-metrics`, the `tutti-dsp` crates, the `tutti-midi-spec` crates (`tutti-ump`, and the receivers of the voice allocation) and `flush-denormals` are git dependencies pinned by full revision until they are on crates.io, and crates.io refuses a crate with a git dependency, so these crates are published after them (release-plz publishes in dependency order). Every repository of the build takes the same revision of each upstream, the one tutti-graph and tutti-dsp build against, or the types of the node interface do not unify.
 
-`tutti-nodes-idle`, `tutti-voice-allocation` and `tutti-midi-effects` are `no_std` and build for `x86_64-unknown-none` and for `thumbv7em-none-eabihf`, a target with no 64-bit atomics. `tutti-nodes-control` and the node crates need `std`, because the node interface does (`PrepareError::Failed` boxes a `std::error::Error`). Every crate builds for `wasm32-unknown-unknown`. CI checks the three targets.
+`tutti-nodes-cut`, `tutti-nodes-idle`, `tutti-voice-allocation` and `tutti-midi-effects` are `no_std` and build for `x86_64-unknown-none` and for `thumbv7em-none-eabihf`, a target with no 64-bit atomics. `tutti-nodes-control` and the node crates need `std`, because the node interface does (`PrepareError::Failed` boxes a `std::error::Error`). Every crate builds for `wasm32-unknown-unknown`. CI checks the three targets.
 
 ## Minimum Rust version
 

@@ -12,6 +12,7 @@ use tutti_graph_node::{
     PrepareError, Processor, RelativeRate,
 };
 use tutti_nodes_control::{Control, Ports};
+use tutti_nodes_cut::CutFade;
 use tutti_param::Param;
 use tutti_rt_metrics::SharedCounter;
 use tutti_ump::midi1::MidiChannel;
@@ -23,9 +24,9 @@ use tutti_voice_allocation::{
 
 use crate::channel::VoiceChannel;
 use crate::effects::{self, EFFECT_OUTPUTS};
-use crate::fade::{Fade, Played};
 use crate::modulation::Modulation;
 use crate::patch::{InstrumentPatch, PatchReader};
+use crate::played::Played;
 use crate::voice::{InstrumentVoice, VoiceOutputs};
 
 /// How long the gains of a sounding note take to reach what a Master Volume or Balance message
@@ -294,7 +295,7 @@ impl<F: Float, V: InstrumentVoice, P: InstrumentPatch<V>> Node<F> for Instrument
             table,
             note: core::array::from_fn(|_| vec![F::ZERO; span]),
             heard_as,
-            fade: Fade::new(CUT_FADE),
+            fade: CutFade::new(CUT_FADE),
             mix: core::array::from_fn(|_| vec![F::ZERO; block]),
             settings,
             setting: [F::ZERO; EFFECT_OUTPUTS],
@@ -330,7 +331,7 @@ struct Core<F, V: InstrumentVoice> {
     /// Each channel's state when it was last read for its notes, which a fade renders with.
     heard_as: [ControllerState; CHANNELS],
     /// The notes silenced at once, still fading out.
-    fade: Fade<F, PLANES>,
+    fade: CutFade<F, PLANES>,
     /// The voices summed on each plane of the outputs, before the level.
     mix: [Vec<F>; PLANES],
     /// The control outputs of the effect settings.
@@ -542,7 +543,7 @@ fn render_voice<'a, F: Float, V: InstrumentVoice>(
 /// Adds the note `played` sounds to the fades, as its channel had it and at the gain it has,
 /// before its voice is taken from it. A note that gave no frame has nothing to fade.
 fn fade_out<F: Float, V: InstrumentVoice>(
-    fade: &mut Fade<F, PLANES>,
+    fade: &mut CutFade<F, PLANES>,
     note: &mut [Vec<F>; PLANES],
     sounding: &[Modulation; CHANNELS],
     heard_as: &[ControllerState; CHANNELS],

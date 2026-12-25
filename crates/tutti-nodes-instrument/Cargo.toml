@@ -32,6 +32,8 @@ tutti-ump.workspace = true
 tutti-graph-node.workspace = true
 # `Control` and `Ports`: the level cell and its control input.
 tutti-nodes-control.workspace = true
+# `CutFade`, the fade of a note silenced at once.
+tutti-nodes-cut.workspace = true
 # `Ramp`, the straight line a channel's gain takes, and `Offset`, how a control input moves the level.
 tutti-dsp-interpolation.workspace = true
 # The constant-power law of RP-036, which places a channel's voices.

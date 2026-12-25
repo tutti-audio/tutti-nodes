@@ -1,6 +1,5 @@
-//! What the instrument keeps with each voice, and the fade of a note silenced at once.
+//! What the instrument keeps with each voice.
 
-use tutti_buffers::Float;
 use tutti_dsp_interpolation::Ramp;
 use tutti_general_midi::key_based_instrument_control::Controls;
 use tutti_ump::midi1::channel_voice::NoteNumber;
@@ -99,71 +98,5 @@ impl<V: NoteVoice> NoteVoice for Played<V> {
 
     fn level(&self) -> Amplitude {
         self.voice.level()
-    }
-}
-
-/// The frames still to come of the notes silenced at once, on `N` outputs: a ring as long
-/// as one fade, in which fades that overlap are summed.
-#[derive(Debug)]
-pub(crate) struct Fade<F, const N: usize> {
-    planes: [Vec<F>; N],
-    /// The frame of the ring that comes out next.
-    at: usize,
-    /// The frames from there that hold a fade.
-    left: usize,
-}
-
-impl<F: Float, const N: usize> Fade<F, N> {
-    /// An empty ring of `frames` frames.
-    pub(crate) fn new(frames: Samples) -> Self {
-        Self {
-            planes: core::array::from_fn(|_| vec![F::ZERO; frames.get()]),
-            at: 0,
-            left: 0,
-        }
-    }
-
-    /// Adds `note`, one fade long on each output, from the next frame on: it falls in a straight
-    /// line to silence, at the gain `gain` gives its output at each frame.
-    pub(crate) fn add(&mut self, note: [&[F]; N], gain: impl Fn(usize, usize) -> f64) {
-        let length = self.planes.first().map_or(0, Vec::len);
-        for (output, (plane, note)) in self.planes.iter_mut().zip(note).enumerate() {
-            for (frame, &sample) in note.iter().take(length).enumerate() {
-                let fall = (length - frame) as f64 / length as f64;
-                let index = (self.at + frame) % length;
-                plane[index] += sample * F::from_design(gain(output, frame) * fall);
-            }
-        }
-        self.left = length;
-    }
-
-    /// Adds the next frames of the fades to `outputs`, as many as the first of them holds.
-    pub(crate) fn mix_into(&mut self, mut outputs: [&mut [F]; N]) {
-        let asked = outputs.first().map_or(0, |output| output.len());
-        let frames = asked.min(self.left);
-        for (plane, output) in self.planes.iter_mut().zip(&mut outputs) {
-            let length = plane.len();
-            for (frame, sample) in output.iter_mut().take(frames).enumerate() {
-                let index = (self.at + frame) % length;
-                *sample += core::mem::replace(&mut plane[index], F::ZERO);
-            }
-        }
-        if frames > 0 {
-            self.at = (self.at + frames) % self.planes.first().map_or(1, Vec::len);
-            self.left -= frames;
-        }
-    }
-
-    /// Whether no fade is to come.
-    pub(crate) fn is_empty(&self) -> bool {
-        self.left == 0
-    }
-
-    /// Drops every fade.
-    pub(crate) fn clear(&mut self) {
-        for plane in &mut self.planes {
-            plane.fill(F::ZERO);
-        }
-        self.left = 0;
     }
 }

@@ -3,6 +3,7 @@
 | Level | Crate | Depends on (of this repository) |
 |---|---|---|
 | 0 | `tutti-nodes-control` | none (std; depends on `tutti-graph-node`) |
+| 0 | `tutti-nodes-cut` | none (`no_std`) |
 | 0 | `tutti-nodes-idle` | none (`no_std`) |
 | 0 | `tutti-nodes-tap` | none (std; depends on `tutti-graph-node`) |
 | 1 | `tutti-nodes-filter` | `-control`, `-idle` |
@@ -27,7 +28,7 @@
 | 1 | `tutti-nodes-plugin` | `-control`, `-idle` (`tutti-plugin` from outside) |
 | 1 | `tutti-nodes-cv` | `-control`, `-idle` |
 | 0 | `tutti-midi-effects` | none (`no_std`; `tutti-timeline` from outside) |
-| 1 | `tutti-nodes-instrument` | `-control`, `tutti-voice-allocation` |
+| 1 | `tutti-nodes-instrument` | `-control`, `-cut`, `tutti-voice-allocation` |
 | 2 | `tutti-nodes-soundfont` | `tutti-nodes-instrument`, `tutti-voice-allocation` (`tutti-soundfont` from outside) |
 | 1 | `tutti-nodes-midi` | `-control`, `tutti-midi-effects` |
 | | `tutti-nodes-contract` (`testing/`, never published) | none; dev-dependency of every node crate |
@@ -38,8 +39,8 @@ that `tutti-nodes-instrument`'s `Instrument` plays a SoundFont bank with, so it 
 an instrument without SoundFonts builds no bank code.
 
 Every crate is a directory of `crates/` named after it, which the workspace's `members` glob finds, and `testing/` holds
-what is never published. A node family is one crate, `tutti-nodes-<what>`, and so are the two crates with no node that the
-families share (`tutti-nodes-control`, `tutti-nodes-idle`). A crate with no node and nothing of the graph, which a node
+what is never published. A node family is one crate, `tutti-nodes-<what>`, and so are the crates with no node that the
+families share (`tutti-nodes-control`, `tutti-nodes-cut`, `tutti-nodes-idle`). A crate with no node and nothing of the graph, which a node
 crate adapts, is named for what it does (`tutti-midi-effects`, `tutti-voice-allocation`).
 
 A node crate holds adapters. It owns the cells of its controls, reads its ports through `Io`, calls a runner of tutti-dsp
@@ -53,6 +54,9 @@ because a `Control` adds a port to a `Declaration` and reads an `AudioInputs`. `
 and `Idle`, the rule that clears the node's state in the call that reports, keeps the report against a tail that grows after it and says how many frames the renderer skipped; `rest` clears in every call that reports, and `rest_runner` clears once and reports as well when the dsp runner says it is at rest (`is_at_rest`); it takes the block's length and whether it was
 quiet, never an `Io`, so it stays `no_std`, depends on `tutti-units` only and builds for `x86_64-unknown-none`. A node crate
 reports idle on its own `Io`.
+
+`tutti-nodes-cut` is `CutFade`, the fade of a voice an instrument cuts at once. It is a crate of its own: a fade is no
+control, and `tutti-voice-allocation`, which says which voice is cut, renders no audio.
 
 A MIDI node crate holds adapters too: it turns an event input into what a node driven by signals, or a plugin, takes.
 Which voice a note takes is `tutti-voice-allocation`'s, here; the note and channel rules are the receivers' and the
