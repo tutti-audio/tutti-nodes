@@ -96,17 +96,11 @@ a node; each is a change to the crate named.
 - **A cascade's tail is loose.** The bound of a `Series` is a product of its sections' weights: up to 3 times the ring-out of
   the worst input for a Butterworth cascade up to order 16, and 9 times for 31 third-octave peaking bands of 12 dB, so a node
   over one is called for longer than it needs.
-- **`DynamicEq` and `EnvelopeFilter` count nothing for the state an earlier design left.** While their coefficients move they
-  answer `Tail::Unknown`, and at arrival the figure of the design in force (with the movement still to come to rest), with no
-  term for what the states took from the design before. `Filter`, `SeriesFilter`, `Crossover` and so `Multiband` count it.
 - **The dynamics runners have no tail under offsets.** After a call in which an offset moved a control they state
   `Tail::Unknown`, because the offsets set the knee and the times frame by frame and no figure of the controls bounds them.
   A node asks the tail after a call of offsets of zero, and then reads the controls' figure.
 - **`NestedAllPass::tail` is rendered and measured.** The figure is read off a render of the structure and a measured bound, not
   proven.
-- **Not every dynamics runner's tail is checked against a resumed output.** Each runner's tail is tested against its gain or
-  envelope on silence. A signal resumed after the tail, compared with a runner that rested, is tested for `Dynamics` and
-  `DynamicEq` alone, not for `Gate`, `Leveller`, `Limiter`, `TransientShaper`, `EnvelopeFilter` or `Multiband`.
 - **A Thiran all-pass of order 16 never reaches exact rest.** It can sustain rounding noise near 1e-17, so
   `ThiranAllPass::is_at_rest` can stay `false` for ever and a node over it reports by its tail alone.
 
