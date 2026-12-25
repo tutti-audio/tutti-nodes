@@ -91,7 +91,7 @@ impl FollowReadings {
 /// [`Inlet`](crate::Inlet) or runs it dry. This node reads its ring through a sinc resampler
 /// whose ratio a PI loop on the ring's fill steers every block, holding the fill at a target: the
 /// resampler absorbs the drift and no frame is dropped or repeated. It corrects drift only. The
-/// ratio stays within the [`ClockRatio`] band, 1000 ppm either way (a drift of up to about 880 ppm is followed with the loop's model, see [`FillController`]), and the producer's nominal
+/// ratio stays within the [`ClockRatio`] band, 1000 ppm either way (a drift of up to about 810 ppm is followed with the loop's model, see [`FillController`]), and the producer's nominal
 /// rate is the graph's: a graph prepared at another rate is refused, with
 /// [`InletError::RateMismatch`].
 ///
@@ -101,19 +101,28 @@ impl FollowReadings {
 ///
 /// # The loop
 ///
-/// The loop is a [`FillController`] at the graph's rate: critically damped, its natural frequency
-/// the [`with_bandwidth`](Self::with_bandwidth) (0.05 Hz by default), so a producer `d` fast moves the fill
-/// at most `d / (e w)` frames off the target and the fill is within 1% of that peak after `8 / w`,
-/// the controller's documentation has the model. The ratio the loop converges at is `1 + d`; read it
-/// from [`FollowReadings::ratio`].
+/// The loop is a [`FillController`] at the graph's rate: a low-pass on the fill's error and a
+/// critically damped PI loop, its natural frequency the
+/// [`with_bandwidth`](Self::with_bandwidth) (0.05 Hz by default), so a producer `d` fast moves the
+/// fill at most `0.452 d / w` frames off the target and the fill is within 1% of that peak after
+/// `8 / w`, the controller's documentation has the model. The ratio the loop converges at is
+/// `1 + d`; read it from [`FollowReadings::ratio`].
 ///
 /// # Block length
 ///
-/// The loop reads the fill once a block, at its start. A producer's pushes arrive between blocks,
-/// so a read at the same place of every block is what keeps the push's sawtooth out of the ratio,
-/// and the output depends on where the stream is cut. At equal rates, with the fill on its target,
-/// the ratio is 1 and every cut gives the same bits; with a drifting producer two cuts read the
-/// stream within a frame of each other.
+/// The loop reads the fill once a block, at its start, so the output depends on where the stream
+/// is cut. At equal rates, with the fill on its target, the ratio is 1 and every cut gives the same
+/// bits; with a drifting producer two cuts read the stream within a frame of each other.
+///
+/// # Pushes and the ratio
+///
+/// The low-pass takes the sawtooth of a producer's pushes out of the ratio: at the default
+/// bandwidth a producer level with the graph that pushes up to 2048 frames at a time swings it by
+/// under 10 ppm (0.02 cent). A producer whose clock drifts, or whose pushes are near a whole ratio
+/// of the blocks' length, also beats against the blocks, and the slow sawtooth that leaves in the
+/// fill passes the low-pass: several hundred ppm at 500 ppm of drift in blocks of 64 frames, about
+/// 1000 ppm where pushes and blocks are of one length. The controller's documentation has the
+/// figures and why no filter of the fill removes it.
 ///
 /// # Starting
 ///
@@ -130,9 +139,10 @@ impl FollowReadings {
 /// stream chopped for as long as the loop takes to fill the ring. The new start empties the
 /// resampler, whose window would otherwise join frames from both sides of the gap. The loop keeps
 /// its integral: what it has learned is the producer's clock, which a gap does not change. While
-/// the ring runs out before the gap the loop reads an error it did not cause, and that moves the
-/// integral by at most `w^2 T^2 / 2` for a target `T` and a natural frequency `w` in radians per
-/// frame (90 ppm at 2048 frames and the default bandwidth), which the loop unlearns in play.
+/// the ring runs out before the gap the loop reads an error it did not cause, of which the low-pass
+/// has passed little on by the gap, and the new start forgets the rest: the integral moves by about
+/// `100 (w T)^4 / 24` for a target `T` and a natural frequency `w` in radians per frame where that
+/// is small, under 1 ppm at 2048 frames and the default bandwidth.
 ///
 /// # Latency and the lead
 ///
@@ -141,7 +151,12 @@ impl FollowReadings {
 /// run it dry; the two make [`FollowReadings::lead`], a reading of how far behind its producer the
 /// output plays. The ring is read a block at a time, so it cannot be kept under what a block
 /// reads: a `target` below the largest block at the top of the band, and two frames, is raised to
-/// that. A target under the producer's push and a block runs dry between pushes. A source with no input has nothing to align a latency to, and a declared one
+/// that. A target under the producer's push and a block runs dry between pushes.
+///
+/// A start is at the top of the sawtooth of pushes, so the mean fill is half a push under the
+/// target, and the loop raises it over the next seconds: the lead grows by up to half a push `P`,
+/// with the ratio at the slow end of the band while the difference is large (1000 ppm, for
+/// `500 P` frames: 11 seconds for pushes of 1024 at 48 kHz). A source with no input has nothing to align a latency to, and a declared one
 /// would delay every parallel path of the mix for a live input.
 ///
 /// # Positions
@@ -425,6 +440,7 @@ impl<F: Float + rubato::Sample> FollowProcessor<F> {
             self.ring.taken += older as u64;
         }
         self.cursor = Cursor::new(self.ring.taken);
+        self.controller.resume();
         self.state = State::Playing;
         Some(target)
     }

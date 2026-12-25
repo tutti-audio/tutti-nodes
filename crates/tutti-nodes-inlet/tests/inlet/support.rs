@@ -81,3 +81,31 @@ pub(crate) fn ramp<F: Float>(from: usize, frames: usize) -> Vec<F> {
 pub(crate) fn mono<F: Float>(samples: &[F]) -> Interleaved<'_, F> {
     Interleaved::new(samples, ChannelMap::MONO.channels()).unwrap()
 }
+
+/// The loop's response to a producer `d` fast, at `theta = w t`: the fill's error in units of
+/// `d / w` frames, and the part of `d` that the ratio has reached. It is the model of
+/// `FillController`'s documentation: the four roots of `x^2 (1 + x / 10)^2 + 2 x + 1`, with their
+/// residues `(1 + x / 10)^2 / q'(x)`.
+pub(crate) fn response(theta: f64) -> (f64, f64) {
+    // The real roots and their residues.
+    let real = [
+        (-0.727_559_717_153_345_7, 1.014_992_878_409_242),
+        (-13.744_576_237_846_221, -0.008_762_288_534_336_4),
+    ];
+    let (mut error, mut slope) = (0.0, 0.0);
+    for (x, r) in real {
+        error += r * f64::exp(x * theta);
+        slope += r * x * f64::exp(x * theta);
+    }
+    // The pair `a +- b j`, with residues `c +- e j`: twice the real part of one.
+    let (a, b): (f64, f64) = (-2.763_932_022_500_213_7, 1.536_450_381_560_655_2);
+    let (c, e): (f64, f64) = (-0.503_115_294_937_451_1, 0.378_508_468_149_553_86);
+    let (sin, cos) = (b * theta).sin_cos();
+    let decay = (a * theta).exp();
+    error += 2.0 * decay * (c * cos - e * sin);
+    slope += 2.0 * decay * ((c * a - e * b) * cos - (e * a + c * b) * sin);
+    (error, 1.0 - slope)
+}
+
+/// The peak of the error of [`response`], in units of `d / w` frames, and the `w t` it is at.
+pub(crate) const PEAK: (f64, f64) = (0.452_1, 0.824);

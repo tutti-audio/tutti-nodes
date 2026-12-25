@@ -4,8 +4,8 @@
 //!
 //! A producer's clock is a count of frames pushed per block, so no test reads a clock.
 
-use crate::support::{RATE, Rig, mono, ramp};
-use std::f64::consts::{E, TAU};
+use crate::support::{PEAK, RATE, Rig, mono, ramp, response};
+use std::f64::consts::TAU;
 use tutti_buffers::{ChannelCount, ChannelMap, Interleaved};
 use tutti_nodes_contract::tone;
 use tutti_nodes_inlet::{
@@ -87,7 +87,7 @@ fn silence(_: usize) -> f64 {
 }
 
 /// The loop's response, in frames and in ratio, against the model of `FillController`: a producer
-/// `d` fast moves the fill off the target by `d t e^(-w t)` frames, peak `d / (e w)` at `t = 1 / w`,
+/// `d` fast moves the fill off the target as [`response`] says, peak `0.452 d / w` at `t = 0.82 / w`,
 /// and the ratio approaches `1 + d`. At 1 Hz (`w = 2 pi / 48000`) the loop converges within `8 / w`,
 /// 61 000 frames, a thousand blocks of 64; the window is the thousand after 1500.
 ///
@@ -101,7 +101,7 @@ fn follows(drift_ppm: f64) {
     let d = drift_ppm * 1e-6;
     let w = TAU / RATE.get();
     let mut bench = Bench::new(drift_ppm, LoopBandwidth::MAX, &silence);
-    let peak = d.abs() / (E * w);
+    let peak = d.abs() * PEAK.0 / w;
     let (converge, window) = (1500, 1000);
     let (mut widest, mut ratio_sum, mut fill_sum) = (0.0f64, 0.0, 0.0);
     let mut losses_after_converging = Losses::ZERO;
@@ -118,7 +118,7 @@ fn follows(drift_ppm: f64) {
         let error = fill - TARGET as f64;
         // The model's error at the block, with the quantisation allowance.
         let t = (k * BLOCK) as f64;
-        let model = d * t * (-w * t).exp();
+        let model = response(w * t).0 * d / w;
         assert!(
             (error - model).abs() <= 4.0,
             "{drift_ppm} ppm, block {k}: the fill is {error} frames off the target, the model {model}"
@@ -267,7 +267,8 @@ fn the_following_inlet_declares_no_latency_and_its_lead_is_the_reading() {
 }
 
 /// A 1 kHz sine of amplitude 1 in the graph's time (the producer's frame `n` is sampled at
-/// `n / (1 + d)` graph frames), 50 ppm either way off: after the loop has converged the output is
+/// `n / (1 + d)` graph frames), 50 ppm either way off, followed at the default bandwidth: after the
+/// loop has converged, 30 000 blocks, the output is
 /// that sine, 0.001 from amplitude 1 and within 5e-8 cycles per frame (2.4 mHz, 2.4 ppm) of 1 kHz, measured from
 /// the phase moved over 4800 frames between two windows of 100 cycles.
 #[test]
@@ -276,9 +277,9 @@ fn a_sine_passes_at_its_own_frequency_whichever_way_the_producer_drifts() {
     for ppm in [50.0, -50.0] {
         let d = ppm * 1e-6;
         let signal = move |n: usize| (TAU * cycles * n as f64 / (1.0 + d)).sin();
-        let mut bench = Bench::new(ppm, LoopBandwidth::MAX, &signal);
+        let mut bench = Bench::new(ppm, LoopBandwidth::DEFAULT, &signal);
         let mut out = Vec::new();
-        for _ in 0..4000 {
+        for _ in 0..30_000 {
             out.extend(bench.step(&signal).0);
         }
         let window = 4800;
@@ -454,6 +455,76 @@ fn the_lead_holds_from_the_first_block_within_a_push() {
         );
         assert_eq!(inlet.readings.losses(), Losses::ZERO, "{drift_ppm} ppm");
     }
+}
+
+/// A 1 kHz sine pushed 1024 frames at a time, level with the graph, comes out without the
+/// warble of its pushes. A ratio that swings by less than 10 ppm peak to peak at the rate of the
+/// pushes, `f = 48000 / 1024` = 46.875 Hz, modulates the phase of 1 kHz by at most
+/// `1000 * 5e-6 / f` radians, so each first sideband is under half that, 5.4e-5 of the carrier
+/// (-85 dB). Without the low-pass on the fill the ratio swings by the whole band and the sideband is
+/// 1e-2. The window holds whole cycles of the carrier and of every sideband.
+#[test]
+fn a_sine_pushed_in_blocks_of_1024_has_no_sidebands_of_the_pushes() {
+    const PUSH: usize = 1024;
+    let cycles = 1000.0 / RATE.get();
+    let push_cycles = 1.0 / PUSH as f64;
+    let window = 48 * PUSH;
+    let mut inlet = Following::new(4096, BLOCK);
+    let (mut written, mut out) = (0, Vec::with_capacity(window));
+    // 100 s, past where the loop has taken the mean of the sawtooth to the target.
+    let blocks = 75_000;
+    for k in 0..blocks {
+        while written < 4096 + k * BLOCK + 1 {
+            let frames: Vec<f64> = (written..written + PUSH)
+                .map(|n| (TAU * cycles * n as f64).sin())
+                .collect();
+            inlet.writer.push(mono(&frames)).expect("the ring has room");
+            written += PUSH;
+        }
+        let block = inlet.rig.block(BLOCK).remove(0);
+        if k >= blocks - window / BLOCK {
+            out.extend(block);
+        }
+    }
+    assert_eq!(inlet.readings.losses(), Losses::ZERO);
+    let (carrier, _) = tone(&out, cycles, 0, window);
+    let bound = 1000.0 * 5e-6 / (RATE.get() / PUSH as f64) / 2.0;
+    for k in 1..=8 {
+        for side in [-1.0, 1.0] {
+            let at = cycles + side * f64::from(k) * push_cycles;
+            let (amplitude, _) = tone(&out, at, 0, window);
+            assert!(
+                amplitude / carrier < bound,
+                "sideband {side} {k}: {} of {bound}",
+                amplitude / carrier
+            );
+        }
+    }
+}
+
+/// The frames a ring runs out by before a gap are no drift: the low-pass has passed little of them
+/// on when the gap comes and forgets them at the new start, so the ratio after it is off by under
+/// 1 ppm of what it was (the fill read without the low-pass moves the loop's integral by 90 ppm).
+#[test]
+fn a_gap_hardly_moves_what_the_loop_learned() {
+    let mut inlet = Following::new(2048, BLOCK);
+    inlet.push(2048 + 1, 0.0);
+    for _ in 0..1000 {
+        inlet.rig.block(BLOCK);
+        inlet.push(BLOCK, 0.0);
+    }
+    let before = inlet.readings.ratio().to_ppm();
+    for _ in 0..100 {
+        inlet.rig.block(BLOCK);
+    }
+    assert!(inlet.readings.losses().lost > 0, "the ring did not run dry");
+    inlet.push(2048 + 1, 0.0);
+    inlet.rig.block(BLOCK);
+    let after = inlet.readings.ratio().to_ppm();
+    assert!(
+        (after - before).abs() < 1.0,
+        "the ratio was {before} ppm and is {after}"
+    );
 }
 
 /// A following inlet of a mono ring of 16 384 frames, prepared for blocks of `block`.

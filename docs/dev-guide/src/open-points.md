@@ -122,11 +122,20 @@ a node; each is a change to the crate named.
   64-tap sinc and delays its input by 31 (the first call takes a frame more input than it gives); the inlet states 31 as `OUTPUT_DELAY` (a reading in the lead, no declared latency) and
   counts the frame in the ring it needs. Its ratio is output over input, the inverse of the inlet's `ClockRatio`.
 - **A drift of exactly 1000 ppm cannot be corrected inside a band of 1000 ppm.** The loop's ratio overshoots `1 + d` by up
-  to 13.5% of `d`, so a producer more than 880 ppm off leaves the loop's model; one past 1000 ppm pins the ratio.
+  to 22% of `d`, so a producer more than 810 ppm off leaves the loop's model; one past 1000 ppm pins the ratio.
 - **The following inlet's output depends on where the blocks are cut.** The ratio follows the fill once per block, so it is
   not given `output_does_not_depend_on_the_cut`; its own tests give the same bits at equal rates and positions within a
-  frame for a drifting producer. A ratio read on a fixed grid of frames would not depend on the cut, but would read the
-  sawtooth of a producer's pushes within a block as error.
+  frame for a drifting producer.
+- **The beat of pushes against blocks still moves the following inlet's ratio.** The loop reads the fill in whole pushes at
+  the start of a block, so a producer's push is seen at the next block start. Where the producer's clock drifts, or the
+  lengths are near a whole ratio, the block that sees each push moves slowly through the pattern, and the fill carries a
+  sawtooth at the drift's rate, as deep as a block or a push, which the low-pass on the fill passes: about 450 ppm peak to
+  peak at 500 ppm of drift in blocks of 64 frames, about 1100 ppm where pushes and blocks are of one length. The cure is
+  to time both sides finer than a block, as Adriaensen does ("Controlling adaptive resampling", 2012, section 3.1): the
+  writer would take each push's capture time, the node would need the time of its block in the same clock (the driver's
+  callback time, which `tutti-graph` does not pass to a node, or a clock read on the audio thread), a delay-locked loop
+  ("Using a DLL to filter time", 2005) would smooth each side's times into a count of frames at any instant, and the error
+  would be the difference of the two counts. That is a change of the writer's push and of what a node is told.
 - **The wavetable's step is made for every frame a control input moves.** `WavetableStep::new` takes a frequency and a position
   and chooses the levels and the waveforms with a `log2`, and the oscillator takes one step a sample, so a frequency or a
   position control input at audio rate costs a `log2` a frame; the dsp offers no cheaper update of a step for a new frequency

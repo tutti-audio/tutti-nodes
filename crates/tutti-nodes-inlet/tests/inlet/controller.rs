@@ -2,7 +2,7 @@
 //!
 //! The producer is a count of frames written per block, so no test reads a clock.
 
-use crate::support::RATE;
+use crate::support::{PEAK, RATE, response};
 use tutti_nodes_inlet::{ClockRatio, FillController, LoopBandwidth};
 use tutti_test_support::range_contract::{RangeContract, check_range_contract};
 use tutti_units::{Hz, Samples};
@@ -40,34 +40,33 @@ fn simulate(
         .collect()
 }
 
-/// A producer `d` fast from a fill at target: the loop's error is `e(t) = d t e^(-w t)` and
-/// its ratio `1 + d (1 - (1 - w t) e^(-w t))`, `t` in frames. The fill is whole frames, so
-/// it differs from `e` by under 1 and the ratio by under `kp = 2 w` for the proportional term
-/// and `w` for the sum, which a frame of error moves by `w^2 B` a block over a time constant
-/// `1 / (w B)` blocks; the block-step integration adds under `2 w B` of the peak
-/// `d / (e w)` (0.02 frames at 50 ppm). The fill never leaves the ring (0, 1024), and after
-/// `8 / w` (25 s at the default) it is within a frame of the target and the ratio within
-/// `kp + w` of `1 + d`. The drifts are inside the band even at the ratio's overshoot (880 ppm).
+/// A producer `d` fast from a fill at target: the loop's error and ratio are the model's
+/// ([`response`]). The fill is whole frames, so it differs from the model by under 1 and the ratio
+/// by under `kp = 2 w` for the proportional term and `w` for the sum, which a frame of error moves
+/// by `w^2 B` a block over a time constant `1 / (w B)` blocks; the block-step integration and the
+/// low-pass stepped once a block add under `10 w B` of the peak. The fill never leaves the ring
+/// (0, 1024), and after `8 / w` (25 s at the default) it is within a frame of the target and the
+/// ratio within `kp + w` of `1 + d`. The drifts are inside the band even at the ratio's overshoot
+/// (810 ppm).
 #[test]
-fn the_fill_and_the_ratio_follow_the_critically_damped_response() {
+fn the_fill_and_the_ratio_follow_the_models_response() {
     let w = natural_frequency(LoopBandwidth::DEFAULT.get());
     for drift in [50e-6, -50e-6, 800e-6, -800e-6] {
         let mut c = FillController::new(Samples::new(TARGET), RATE);
         let trace = simulate(&mut c, drift, 8000, BLOCK);
-        let peak = drift.abs() / (std::f64::consts::E * w);
+        let peak = drift.abs() * PEAK.0 / w;
         let converged = (8.0 / w / BLOCK as f64).ceil() as usize;
         for (k, &(fill, ratio)) in trace.iter().enumerate() {
             let t = (k * BLOCK) as f64;
-            let decay = (-w * t).exp();
-            let error = drift * t * decay;
-            let want = 1.0 + drift * (1.0 - (1.0 - w * t) * decay);
+            let (error, reached) = response(w * t);
+            let (error, want) = (error * drift / w, 1.0 + drift * reached);
             let got = fill as f64 - TARGET as f64;
             assert!(
-                (got - error).abs() <= 1.0 + 2.0 * w * BLOCK as f64 * peak,
+                (got - error).abs() <= 1.0 + 10.0 * w * BLOCK as f64 * peak,
                 "drift {drift}, block {k}: error {got} vs {error}"
             );
             assert!(
-                (ratio - want).abs() <= 3.0 * w + 2.0 * w * BLOCK as f64 * drift.abs(),
+                (ratio - want).abs() <= 3.0 * w + 10.0 * w * BLOCK as f64 * drift.abs(),
                 "drift {drift}, block {k}: ratio {ratio} vs {want}"
             );
             if k >= converged {
@@ -81,11 +80,11 @@ fn the_fill_and_the_ratio_follow_the_critically_damped_response() {
     }
 }
 
-/// The peak error is `d / (e w)` frames and the time to it `1 / w`, so a bandwidth a tenth as
-/// wide has a peak ten times as high: the default's 2.8 frames at 50 ppm, 28 frames at
+/// The peak error is `0.452 d / w` frames and the time to it `0.82 / w`, so a bandwidth a tenth
+/// as wide has a peak ten times as high: the default's 3.5 frames at 50 ppm, 35 frames at
 /// 0.005 Hz (the larger errors dwarf the frame of quantisation).
 #[test]
-fn the_peak_error_is_the_drift_over_e_times_the_bandwidth() {
+fn the_peak_error_is_the_drift_over_the_bandwidth_times_the_models_figure() {
     let drift = 50e-6;
     for bandwidth in [0.005, 0.05, 0.5] {
         let bandwidth = LoopBandwidth::new(Hz::new(bandwidth)).unwrap();
@@ -97,45 +96,55 @@ fn the_peak_error_is_the_drift_over_e_times_the_bandwidth() {
             .enumerate()
             .map(|(k, t)| (k, t.0 as f64 - TARGET as f64))
             .fold((0, f64::MIN), |m, x| if x.1 > m.1 { x } else { m });
-        let peak = drift / (std::f64::consts::E * w);
+        let peak = drift * PEAK.0 / w;
         assert!(
             (top - peak).abs() <= 1.0 + 0.02 * peak,
             "{bandwidth:?}: peak {top} vs {peak}"
         );
         let when = at as f64 * BLOCK as f64 * w;
         assert!(
-            (when - 1.0).abs() <= 0.1 + 2.0 / peak,
+            (when - PEAK.1).abs() <= 0.1 + 2.0 / peak,
             "{bandwidth:?}: at {when} time constants"
         );
     }
 }
 
 /// An error that no ratio in the band can undo holds the ratio at the end of the band and the
-/// sum at the band's width (0.001), so a fill that then falls to 50 under the target reads the
-/// closed form `1 + 0.001 - 2 w 50 - w^2 B 50` (proportional term and one block's integration),
-/// not the end of the band a sum grown to 0.9 by 2000 blocks would hold. A fill on target with
-/// nothing learned is exactly unity.
+/// sum at the band's width (0.001). Once the low-pass has forgotten that error (a fill on target
+/// for a time) a fill 50 under the target reads, `n` blocks later, the closed form
+/// `1 + 0.001 - 2 w 50 - w^2 B 50 (n - 2 (1 - a) / a)`: the proportional term, and `n` blocks
+/// of integration less the delay of the two poles, each moving by `a = 1 - e^(-10 w B)` a block.
+/// A sum grown to 0.9 by 2000 blocks would read the end of the band instead. A fill on target
+/// with nothing learned is exactly unity.
 #[test]
 fn the_ratio_stays_inside_the_band_and_does_not_wind_up() {
     let block = Samples::new(BLOCK);
     let w = natural_frequency(LoopBandwidth::DEFAULT.get());
-    let mut c = FillController::new(Samples::new(TARGET), RATE);
-    assert_eq!(c.observe(Samples::new(TARGET), block), ClockRatio::UNITY);
-    for _ in 0..2000 {
-        assert_eq!(c.observe(Samples::new(1_000_000), block), ClockRatio::MAX);
+    let a = 1.0 - (-10.0 * w * BLOCK as f64).exp();
+    let n = 1000;
+    let moved = 2.0 * w * 50.0 + w * w * BLOCK as f64 * 50.0 * (f64::from(n) - 2.0 * (1.0 - a) / a);
+    let run = |c: &mut FillController, fill: usize, blocks: i32| {
+        (0..blocks).fold(ClockRatio::UNITY, |_, _| {
+            c.observe(Samples::new(fill), block)
+        })
+    };
+    let target = 1_000_000;
+    for (far, band, side) in [
+        (2 * target, ClockRatio::MAX, -1.0),
+        (0, ClockRatio::MIN, 1.0),
+    ] {
+        let mut c = FillController::new(Samples::new(target), RATE);
+        assert_eq!(run(&mut c, target, 1), ClockRatio::UNITY);
+        assert_eq!(run(&mut c, far, 2000), band);
+        let kept = run(&mut c, target, 2000).get();
+        assert!((kept - band.get()).abs() < 1e-12, "{kept}");
+        let fill = if side < 0.0 { target - 50 } else { target + 50 };
+        let back = run(&mut c, fill, n).get();
+        let want = band.get() + side * moved;
+        assert!((back - want).abs() < 1e-9, "{back} vs {want}");
+        c.reset();
+        assert_eq!(run(&mut c, target, 1), ClockRatio::UNITY);
     }
-    let back = c.observe(Samples::new(TARGET - 50), block).get();
-    let want = ClockRatio::MAX.get() - 2.0 * w * 50.0 - w * w * BLOCK as f64 * 50.0;
-    assert!((back - want).abs() < 1e-12, "{back} vs {want}");
-    let mut low = FillController::new(Samples::new(1_000_000), RATE);
-    for _ in 0..2000 {
-        assert_eq!(low.observe(Samples::new(0), block), ClockRatio::MIN);
-    }
-    let back = low.observe(Samples::new(1_000_000 + 50), block).get();
-    let want = ClockRatio::MIN.get() + 2.0 * w * 50.0 + w * w * BLOCK as f64 * 50.0;
-    assert!((back - want).abs() < 1e-12, "{back} vs {want}");
-    c.reset();
-    assert_eq!(c.observe(Samples::new(TARGET), block), ClockRatio::UNITY);
 }
 
 /// A bandwidth is `0.001..=1` Hz, refusing NaN and everything outside it.
@@ -181,5 +190,58 @@ fn a_long_block_does_not_destabilise_the_loop() {
             (ratio - 1.00005).abs() <= 2.0 * 0.25 / 48_000.0 * 2.0,
             "{ratio}"
         );
+    }
+}
+
+/// The ratio's swing, peak to peak in ppm, over the last 50 of 150 seconds: a producer `drift`
+/// fast that pushes `push` frames whenever it has made them, read in blocks of 64 at the default
+/// bandwidth. The fill starts on its target.
+fn swing(push: usize, drift: f64) -> f64 {
+    const READ: usize = 64;
+    const GOAL: usize = 4096;
+    let mut c = FillController::new(Samples::new(GOAL), RATE);
+    let (mut read, mut low, mut high) = (0.0f64, f64::MAX, f64::MIN);
+    let blocks = 150 * 48_000 / READ;
+    for k in 0..blocks {
+        let made = (k * READ) as f64 * (1.0 + drift);
+        let pushed = GOAL + push * (made / push as f64) as usize;
+        let fill = pushed - read as usize;
+        let ratio = c.observe(Samples::new(fill), Samples::new(READ));
+        read += ratio.get() * READ as f64;
+        if k >= blocks / 3 * 2 {
+            low = low.min(ratio.to_ppm());
+            high = high.max(ratio.to_ppm());
+        }
+    }
+    high - low
+}
+
+/// Level with the graph, the fill steps by each push, and the low-pass keeps the ratio within
+/// 10 ppm peak to peak (0.02 cent) for pushes of up to 2048 frames, where the fill read without it
+/// swings the ratio by the whole band.
+#[test]
+fn the_ratio_hardly_moves_with_the_producers_pushes() {
+    for push in [64, 128, 256, 512, 1024, 2048] {
+        let ppm = swing(push, 0.0);
+        assert!(ppm < 10.0, "pushes of {push}: {ppm} ppm");
+    }
+}
+
+/// A producer 500 ppm off pushes in a pattern that beats against the blocks at `d / 64` cycles a
+/// frame, 0.375 Hz, a sawtooth of a block in the fill that is slower than the low-pass: the ratio
+/// swings by up to 470 ppm whatever the push, which adds at most 20 ppm to what pushes of a block
+/// do.
+#[test]
+fn a_drifting_producer_leaves_only_the_beat_of_pushes_and_blocks() {
+    for drift in [500e-6, -500e-6] {
+        let beat = swing(64, drift);
+        assert!((400.0..500.0).contains(&beat), "{drift}: {beat} ppm");
+        for push in [128, 256, 512, 1024, 2048] {
+            let ppm = swing(push, drift);
+            assert!(
+                (ppm - beat).abs() < 20.0,
+                "{drift}, pushes of {push}: {ppm} ppm against {beat}"
+            );
+        }
     }
 }

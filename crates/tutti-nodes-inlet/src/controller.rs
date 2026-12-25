@@ -28,6 +28,11 @@ impl ClockRatio {
     }
 }
 
+/// The corner of each pole of the low-pass on the error, in natural frequencies of the loop.
+/// Ten leaves the loop's poles real or well damped and takes the sawtooth of 2048-frame pushes
+/// at 48 kHz under 10 ppm at the default bandwidth; twice that would leave it at 31 ppm.
+const FILTER_CORNER: f64 = 10.0;
+
 /// The most a block may span of the loop's time constant: `w B` is kept to at most this,
 /// so the integration step stays small against the loop's own time.
 const MAX_STEP: f64 = 0.25;
@@ -67,24 +72,57 @@ impl Default for LoopBandwidth {
 /// `r = 1 + u`, with
 ///
 /// ```text
-/// u = kp e + ki * (sum of e over the frames so far)
+/// v = e through two one-pole low-passes, each with its corner at 10 w
+/// u = kp v + ki * (sum of v over the frames so far)
 /// ```
 ///
-/// which gives `e'' + kp e' + ki e = 0`: a second-order loop with natural frequency
-/// `w = 2 pi bandwidth / rate` radians per frame and damping 1 (critically damped) for
-/// `kp = 2 w` and `ki = w^2`. A block of `B` frames adds `ki B e` to the sum once. After the
-/// ratio is steady the loop forgets its start: `e(t) = d t e^(-w t)` for a producer
-/// that starts `d` fast (peak `d / (e w)` frames at `t = 1 / w`, 2.8 frames for 50 ppm at
-/// 48 kHz and the default bandwidth), and the ratio approaches `1 + d` as
-/// `1 + d (1 - (1 - w t) e^(-w t))`. The time constant is `1 / w`, 3.2 seconds by default,
-/// and the error is under 1% of its peak after `8 / w`.
+/// where `w = 2 pi bandwidth / rate` radians per frame is the loop's natural frequency,
+/// `kp = 2 w` and `ki = w^2`: a critically damped second-order loop, behind a filter fast enough
+/// not to move it far. A block of `B` frames moves each pole by `1 - e^(-10 w B)` of its distance
+/// and adds `ki B v` to the sum. The form is Fons Adriaensen's for adaptive resampling
+/// ("Controlling adaptive resampling", Linux Audio Conference 2012, section 3.3, and
+/// zita-ajbridge's `Jackclient::setloop`), with the filter's corner at half the figure used there.
 ///
-/// The ratio overshoots `1 + d` by up to `d e^-2` (13.5% of `d`, at `w t = 2`), so a producer
-/// that drifts by more than 880 ppm drives the ratio into the end of the [`ClockRatio`] band
-/// and the response is no longer the one above.
+/// # Response
 ///
-/// The fill is a whole number of frames, so the error is read to within a frame and the
-/// ratio carries `kp` of dither (13 ppm at the default); the sum averages it out.
+/// With `x = s / w`, the error of a producer that starts `d` fast is `E = d (1 + x / 10)^2 /
+/// (w^2 q(x))`, `q(x) = x^2 (1 + x / 10)^2 + 2 x + 1`, so `e(t) = (d / w) * sum of
+/// R e^(x w t)` over the four roots `x` of `q`, with `R = (1 + x / 10)^2 / q'(x)`:
+///
+/// | root `x` | `R` |
+/// |---|---|
+/// | -0.727560 | 1.014993 |
+/// | -2.763932 +- 1.536450 j | -0.503115 +- 0.378508 j |
+/// | -13.744576 | -0.008762 |
+///
+/// The error peaks at `0.452 d / w` frames at `w t = 0.82` (3.5 frames for 50 ppm at 48 kHz and
+/// the default bandwidth), is under 1% of that after `8 / w`, and the ratio approaches `1 + d`,
+/// overshooting it by up to 22% of `d`. So a producer that drifts by more than 810 ppm drives the
+/// ratio into the end of the [`ClockRatio`] band and the response is no longer the one above. The
+/// time constant is `1 / w`, 3.2 seconds by default.
+///
+/// # What the fill's steps do to the ratio
+///
+/// The fill is read in whole frames at the start of a block, so it steps: by a frame as the
+/// resampler reads, and by the whole of a producer's push when one arrives. The filter's corner,
+/// 0.5 Hz at the default, takes out the steps that come faster than that: the sawtooth of pushes
+/// of up to 2048 frames at 48 kHz (23 Hz and up) swings the ratio by under 10 ppm peak to peak,
+/// where the fill read without the filter swings it by the whole band.
+///
+/// It cannot take out a slow beat. A push is seen at the first block that starts after it, so
+/// where the producer's clock drifts against the graph's, or its pushes and the blocks have
+/// lengths near a whole ratio, the block in which pushes are seen moves through the pattern
+/// slowly and the fill carries a second sawtooth, as deep as the block (or the difference of the
+/// lengths, up to a whole push where they are equal) and as slow as the drift. The ratio swings
+/// with it: several hundred ppm for a producer 500 ppm off in blocks of 64 frames, and 1000 ppm
+/// and more where pushes and blocks are of one length. No filter of the fill removes it; it needs
+/// the times of the pushes, finer than a block, which this controller is not given.
+///
+/// The bandwidth moves the filter with it, and the pushes get through a wider loop: level with the
+/// graph in blocks of 64, pushes of 1024 frames swing the ratio by 1 ppm at 0.05 Hz, 60 ppm at
+/// 0.2 Hz and nearly half the band at 0.5 Hz; at 1 Hz pushes of 512 frames swing it by half the
+/// band and pushes of 1024 by the whole of it. A bandwidth below the default has the swing under
+/// 1 ppm.
 ///
 /// # Range
 ///
@@ -112,9 +150,11 @@ pub struct FillController {
     target: Samples,
     rate: SampleRate,
     bandwidth: LoopBandwidth,
-    /// `ki` times the error summed over the frames so far: the ratio offset the loop has
-    /// learned, dimensionless.
+    /// `ki` times the filtered error summed over the frames so far: the ratio offset the loop
+    /// has learned, dimensionless.
     integral: f64,
+    /// The error behind the first and the second pole of the low-pass, frames.
+    filtered: [f64; 2],
 }
 
 impl FillController {
@@ -127,6 +167,7 @@ impl FillController {
             rate,
             bandwidth: LoopBandwidth::DEFAULT,
             integral: 0.0,
+            filtered: [0.0; 2],
         }
     }
 
@@ -147,6 +188,13 @@ impl FillController {
     /// with the fill at target.
     pub fn reset(&mut self) {
         self.integral = 0.0;
+        self.resume();
+    }
+
+    /// Forgets the errors in the low-pass and keeps what the loop learned, for a fill that was
+    /// set on its target after a gap.
+    pub(crate) fn resume(&mut self) {
+        self.filtered = [0.0; 2];
     }
 
     /// The ratio to read the next block at, given the `fill` observed and the `block` of
@@ -164,6 +212,11 @@ impl FillController {
             .to_radians_per_frame(self.rate)
             .get()
             .min(MAX_STEP / span.max(1.0));
+        let pole = -(-FILTER_CORNER * omega * span).exp_m1();
+        let [first, second] = &mut self.filtered;
+        *first += pole * (error - *first);
+        *second += pole * (*first - *second);
+        let error = *second;
         let limit = ClockRatio::MAX.get() - 1.0;
         self.integral = (self.integral + omega * omega * span * error).clamp(-limit, limit);
         let ratio = 1.0 + 2.0 * omega * error + self.integral;
