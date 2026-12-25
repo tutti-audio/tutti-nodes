@@ -1,5 +1,6 @@
 //! [`ClipValue`]: what a clip plays and where on the transport it plays it.
 
+use crate::level::ClipFade;
 use core::fmt;
 use std::sync::Arc;
 use tutti_buffers::{AudioBuf, ChannelCount, Float, I24, PlanesMut};
@@ -7,7 +8,7 @@ use tutti_dsp_sample::{
     Direction, Interpolation, PlaybackPosition, ReadError, SampleLayout, SamplePoint, SampleReader,
 };
 use tutti_timeline::TimeMap;
-use tutti_units::{Beat, BeatDuration, SampleRate, Samples, Seconds};
+use tutti_units::{Beat, BeatDuration, Gain, SampleRate, Samples, Seconds};
 
 /// The audio a clip plays, shared: a trim of a take is another [`ClipValue`] over the same audio.
 ///
@@ -144,11 +145,17 @@ pub enum ClipInterpolation {
 }
 
 /// What a clip plays, and where on the transport: audio, the layout it is read by, the beat it
-/// starts on, its length, and its time map.
+/// starts on, its length, its time map, its gain and its fades.
 ///
 /// Without a [map](Self::with_map) the clip plays at its own speed from the region's start,
 /// whatever the tempo. Without a [length](Self::with_length) it has no end: it goes on for as long
 /// as the layout sounds.
+///
+/// Each frame is its sample times the [gain](Self::with_gain) times the
+/// [fade-in](Self::with_fade_in) and the [fade-out](Self::with_fade_out) at its place from the
+/// clip's start and end, so a seek, a wrap and an offline render give the same figures. Fades
+/// that overlap multiply. Two clips with a linear fade-out and a linear fade-in over the same
+/// frames sum to one.
 ///
 /// # Examples
 ///
@@ -185,6 +192,9 @@ pub struct ClipValue<F: Float> {
     pub(crate) length: Option<BeatDuration>,
     pub(crate) map: Option<ClipMap>,
     pub(crate) interpolation: ClipInterpolation,
+    pub(crate) gain: Gain,
+    pub(crate) fade_in: Option<ClipFade>,
+    pub(crate) fade_out: Option<ClipFade>,
 }
 
 impl<F: Float> Clone for ClipValue<F> {
@@ -196,6 +206,9 @@ impl<F: Float> Clone for ClipValue<F> {
             length: self.length,
             map: self.map.clone(),
             interpolation: self.interpolation,
+            gain: self.gain,
+            fade_in: self.fade_in,
+            fade_out: self.fade_out,
         }
     }
 }
@@ -211,6 +224,9 @@ impl<F: Float> ClipValue<F> {
             length: None,
             map: None,
             interpolation: ClipInterpolation::default(),
+            gain: Gain::UNITY,
+            fade_in: None,
+            fade_out: None,
         }
     }
 
@@ -233,6 +249,46 @@ impl<F: Float> ClipValue<F> {
     pub fn with_interpolation(mut self, interpolation: ClipInterpolation) -> Self {
         self.interpolation = interpolation;
         self
+    }
+
+    /// Multiplies every frame by `gain`.
+    #[must_use]
+    pub fn with_gain(mut self, gain: Gain) -> Self {
+        self.gain = gain;
+        self
+    }
+
+    /// Fades in from the clip's first frame.
+    #[must_use]
+    pub fn with_fade_in(mut self, fade: ClipFade) -> Self {
+        self.fade_in = Some(fade);
+        self
+    }
+
+    /// Fades out to the clip's end, which a [length](Self::with_length) states: a clip without
+    /// one has no end to fade to, and [`set`](crate::ClipHandle::set) refuses it.
+    #[must_use]
+    pub fn with_fade_out(mut self, fade: ClipFade) -> Self {
+        self.fade_out = Some(fade);
+        self
+    }
+
+    /// The gain.
+    #[must_use]
+    pub fn gain(&self) -> Gain {
+        self.gain
+    }
+
+    /// The fade-in, if any.
+    #[must_use]
+    pub fn fade_in(&self) -> Option<ClipFade> {
+        self.fade_in
+    }
+
+    /// The fade-out, if any.
+    #[must_use]
+    pub fn fade_out(&self) -> Option<ClipFade> {
+        self.fade_out
     }
 
     /// The audio.

@@ -785,3 +785,12 @@ silent, the plainest option was taken:
 - **A side that starts at or before source time 0 enters at full.**
 - **A clip does not read the transport's pending jump.** Its frames composed ahead are not yet emitted when the snapshot
   of the frame arrives, so a scheduled start or seek is composed again and lands on its frame.
+
+## 2026-12-25: a clip's gain and fades where the design of the player is silent
+
+- **A fade's curve is the level from silence.** A fade-in runs it forward from the clip's first frame, a fade-out backward to
+  silence on its end, so a linear pair over the same frames sums to one.
+- **A fade-out needs a length.** A clip without one ends where its layout does, which a map can put anywhere, so `set`
+  refuses it.
+- **A change of level starts no new side.** A `set` of the gain or a fade crossfades even on the sample's first frame,
+  where a side that starts there would enter at full.

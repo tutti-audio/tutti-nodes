@@ -1,6 +1,7 @@
 //! [`ClipHandle`]: the control side of a clip node.
 
 use crate::error::ClipError;
+use crate::level::Level;
 use crate::node::Clip;
 use crate::place::{SHORTEST_SEGMENT, beat_segment_frames};
 use crate::value::{ClipAudio, ClipInterpolation, ClipMap, ClipValue};
@@ -45,6 +46,7 @@ pub(crate) struct Prepared<F: Float> {
     /// The source time of the region's start, which a clip with no map starts at.
     pub(crate) origin: f64,
     pub(crate) band: Option<Arc<BandLimit<F>>>,
+    pub(crate) level: Level,
 }
 
 /// The control side of a [`Clip`] node: it sets what the node plays.
@@ -130,7 +132,8 @@ impl<F: Float> ClipHandle<F> {
     ///
     /// [`ClipError`]: another width than the port's; audio or a published transport at another
     /// rate than the session's; a layout that does not fit the audio, or loops until a release; a
-    /// start or a length that is not a finite one; or a segment of the map that reads at a speed
+    /// start or a length that is not a finite one; a gain or a
+    /// fade's length that is not finite, or a fade-out on a clip with no length; or a segment of the map that reads at a speed
     /// out of range or lasts under 64 output frames. A beat map is measured under the tempo map
     /// published now: a later tempo change that takes a segment out of range leaves its frames
     /// silent and counted in [`out_of_range`](Self::out_of_range).
@@ -234,6 +237,18 @@ impl<F: Float> ClipHandle<F> {
         {
             return Err(ClipError::Length { length });
         }
+        if !value.gain.get().is_finite() {
+            return Err(ClipError::Gain);
+        }
+        for fade in [value.fade_in, value.fade_out].into_iter().flatten() {
+            let length = fade.length;
+            if !(length.get() >= 0.0 && length.get().is_finite()) {
+                return Err(ClipError::FadeLength { length });
+            }
+        }
+        if value.fade_out.is_some() && value.length.is_none() {
+            return Err(ClipError::FadeOutWithoutEnd);
+        }
         let fastest = fastest_speed(value, &transport)?;
         let band = match value.interpolation {
             ClipInterpolation::Cubic => None,
@@ -256,6 +271,7 @@ impl<F: Float> ClipHandle<F> {
             map: value.map.clone(),
             origin: value.region_start(),
             band,
+            level: Level::new(value.gain, value.fade_in, value.fade_out, session.get()),
         })
     }
 

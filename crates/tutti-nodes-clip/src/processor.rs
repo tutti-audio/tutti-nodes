@@ -156,23 +156,22 @@ impl<F: Float + SamplePoint<F>> Voice<F> {
         }
         let silent = self.ready.iter().all(|sample| *sample == F::ZERO);
         let new = self.states[0];
+        // A change that leaves the place read, such as of the gain, starts no new side.
+        let starts = !self.ready_states[0].reads_as(&new) && new.starts_the_sample();
         self.splice.clear();
         self.tail = 0;
         if new.sounds || !silent {
-            self.join(Old::Ahead, &new);
+            self.join(Old::Ahead, starts);
         }
         self.joined = true;
         self.ready_len = 0;
     }
 
-    /// Hands an old side to the splice, for a new side that starts as `new`: the frames ahead
-    /// for a jump found after they were composed, or the path just run on in `side`.
-    fn join(&mut self, old: Old, new: &State) {
-        let entry = if new.starts_the_sample() {
-            Entry::Full
-        } else {
-            Entry::Faded
-        };
+    /// Hands an old side to the splice: the frames ahead for a jump found after they were
+    /// composed, or the path just run on in `side`. `starts` says that the new side starts on
+    /// its material's first frame, where it enters at full.
+    fn join(&mut self, old: Old, starts: bool) {
+        let entry = if starts { Entry::Full } else { Entry::Faded };
         let old = match old {
             Old::Ahead => &self.ready,
             Old::Path => &self.side,
@@ -209,7 +208,7 @@ impl<F: Float + SamplePoint<F>> Voice<F> {
                 self.stretch(clip, done..at, frames, true);
                 done = at;
                 self.run_on(clip);
-                self.join(Old::Path, &state);
+                self.join(Old::Path, state.starts_the_sample());
             }
             self.prior = state;
             if state.sounds || self.tail > 0 {
@@ -257,6 +256,12 @@ impl<F: Float + SamplePoint<F>> Voice<F> {
                     &mut self.side,
                     &mut self.missing,
                 );
+                let states = &self.states[span.clone()];
+                for plane in self.side.chunks_exact_mut(len).take(width) {
+                    for (sample, state) in plane.iter_mut().zip(states) {
+                        *sample *= F::from_design(state.level);
+                    }
+                }
             }
             None => self.side[..width * len].fill(F::ZERO),
         }
@@ -291,6 +296,17 @@ impl<F: Float + SamplePoint<F>> Voice<F> {
             &mut self.side,
             &mut self.missing,
         );
+        // The level goes on by the place in the window too.
+        for plane in self.side.as_chunks_mut::<AHEAD>().0 {
+            for (k, sample) in plane.iter_mut().enumerate() {
+                let on = k as i64 + 1;
+                let level = clip.level.at(
+                    prior.since.saturating_add(on),
+                    prior.until.saturating_sub(on),
+                );
+                *sample *= F::from_design(level);
+            }
+        }
     }
 
     /// Writes the next block to `out` and composes the frames after it. Returns the frames of the

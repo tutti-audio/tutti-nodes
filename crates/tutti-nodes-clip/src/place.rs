@@ -25,6 +25,9 @@ const SAME: u128 = (COUNTS / 1000.0) as u128;
 /// A position this close to a whole frame, in frames, is that frame.
 const WHOLE: f64 = 1.0 / 65_536.0;
 
+/// Factors closer than this are one: what rounding moves.
+const LEVEL: f64 = 1e-6;
+
 /// How far, in frames, a place may fall short of a frame and still be on it.
 const ON_FRAME: f64 = 1e-6;
 
@@ -44,6 +47,12 @@ pub(crate) struct State {
     pub(crate) position: i128,
     /// The counts the position moves by to the next frame.
     pub(crate) step: f64,
+    /// The frames from the clip's first frame to this one.
+    pub(crate) since: i64,
+    /// The frames from this one to the clip's end, past any a clip without one reaches.
+    pub(crate) until: i64,
+    /// The factor on what is read: the clip's gain and fades here.
+    pub(crate) level: f64,
 }
 
 impl State {
@@ -60,7 +69,12 @@ impl State {
     /// Whether `other` sounds as this does.
     pub(crate) fn sounds_as(&self, other: &Self) -> bool {
         self.sounds == other.sounds
-            && (!self.sounds || self.position.abs_diff(other.position) <= SAME)
+            && (!self.sounds || (self.reads_as(other) && (self.level - other.level).abs() <= LEVEL))
+    }
+
+    /// Whether both read the same place of the source.
+    pub(crate) fn reads_as(&self, other: &Self) -> bool {
+        self.sounds && other.sounds && self.position.abs_diff(other.position) <= SAME
     }
 
     /// Whether `next`, the frame after this one, is another side: the clip starts or stops
@@ -224,6 +238,9 @@ fn place_stretch<F: Float>(
         if (at - at.round()).abs() < WHOLE {
             at = at.round();
         }
+        state.since = after.saturating_sub(opens);
+        state.until = closes.saturating_sub(after);
+        state.level = clip.level.at(state.since, state.until);
         state.segment = segment as u32;
         state.position = (at * COUNTS).round() as i128;
         state.step = rate_of(slope, per_frame, rate) * COUNTS;

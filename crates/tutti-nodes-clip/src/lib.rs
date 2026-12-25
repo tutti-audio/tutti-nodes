@@ -12,6 +12,7 @@ compile_error!(
 
 mod error;
 mod handle;
+mod level;
 mod node;
 mod place;
 mod processor;
@@ -19,11 +20,14 @@ mod value;
 
 pub use error::ClipError;
 pub use handle::ClipHandle;
+pub use level::ClipFade;
 pub use node::Clip;
 pub use value::{ClipAudio, ClipInterpolation, ClipMap, ClipValue};
 
 /// The cell a clip reads its transport from.
 pub use arc_lend::Publisher;
+/// The curves of a clip's fades.
+pub use tutti_dsp_interpolation;
 /// The layout of a clip's audio.
 pub use tutti_dsp_sample;
 /// Which [`set`](ClipHandle::set) a clip has applied.

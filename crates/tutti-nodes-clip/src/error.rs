@@ -2,7 +2,7 @@
 
 use tutti_buffers::ChannelCount;
 use tutti_dsp_sample::BandLimitError;
-use tutti_units::{BeatDuration, SampleRate, SampleSpan, Samples};
+use tutti_units::{BeatDuration, SampleRate, SampleSpan, Samples, Seconds};
 
 /// Why a clip was refused, by [`ClipHandle::set`](crate::ClipHandle::set), a
 /// [fork](crate::ClipHandle::fork) or `prepare`. A refused value changes nothing.
@@ -53,6 +53,18 @@ pub enum ClipError {
         /// The length given.
         length: BeatDuration,
     },
+    /// The gain is not a finite one.
+    #[error("the gain of a clip is finite")]
+    Gain,
+    /// A fade's length is not finite and zero or longer.
+    #[error("a fade cannot be {length:?} long")]
+    FadeLength {
+        /// The length given.
+        length: Seconds,
+    },
+    /// A fade-out on a clip with no length, which has no end to fade to.
+    #[error("a clip with no length has no end to fade out to")]
+    FadeOutWithoutEnd,
     /// A segment of the time map reads at a speed outside
     /// [`ReadRate`](tutti_dsp_sample::ReadRate)'s range.
     #[error("segment {segment} of the time map reads {rate} source frames a frame")]

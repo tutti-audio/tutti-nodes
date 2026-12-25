@@ -10,6 +10,8 @@ The place in the source is a function of the transport and the value:
 - A start between two frames is the next one, so a clip at speed 1 reads its samples exactly.
 - A clip sounds only while the transport rolls.
 
+`with_gain`, `with_fade_in` and `with_fade_out` scale what is read. A fade is a length in seconds and a `Law` of `tutti-dsp-interpolation`, and each frame's factor is a function of its place in the clip.
+
 Above speed 1 the default cubic folds; `ClipInterpolation::Sinc` band-limits.
 
 Nothing is cut hard. A stop, a start, a seek, a loop's wrap, a jump of the map, an end of the window or the region, a `set` and a change of the graph's latency each crossfade over 64 frames (`tutti-dsp-splice`), and a side that starts on the sample's first frame enters at full.
