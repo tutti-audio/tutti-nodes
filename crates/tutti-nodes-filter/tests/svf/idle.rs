@@ -47,7 +47,7 @@ fn the_output_is_the_dsp_filters_until_the_ring_out_is_over_and_exact_zero_after
     let mut left_out: f64 = 0.0;
     for (index, node_block) in heard.iter().enumerate() {
         let input = vec![if index < loud { 1.0 } else { 0.0 }; BLOCK];
-        let mut want = vec![0.0; BLOCK];
+        let mut want = vec![0.0_f64; BLOCK];
         let mut block = Block::new(
             Planes::new(&input, ChannelCount::MONO).unwrap(),
             PlanesMut::new(&mut want, ChannelCount::MONO).unwrap(),
