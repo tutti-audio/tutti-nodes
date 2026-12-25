@@ -1607,13 +1607,23 @@ resampler's own ratio is its inverse.
 <a id="n73"></a>**N73.** The following inlet shall declare no latency: a source has no input to align, and a declared latency would delay every parallel path of the mix for a live input. The resampler's delay at the nominal rate (31 frames, `OUTPUT_DELAY`) and the target fill make the lead, `target + OUTPUT_DELAY`, which is a reading. At
 equal rates the output shall be the input delayed by `OUTPUT_DELAY` (within 5e-3 for a signal inside the sinc's passband),
 and a sine shall come out at its own frequency whichever way the producer drifts (within 5e-8 cycles per frame at 1 kHz after
-the loop converges). The ring shall hold the target, the resampler's delay and the input one block of the largest length reads at
-the top of the band, or `prepare` refuses it (N71). A block's missing input shall be fed to the resampler as silence and each
-missing frame counted, and a block shall not allocate, the resampler being built in `prepare`.
+the loop converges). A target under the largest block at the top of the band and two frames shall be raised to that. The ring
+shall hold the target, the resampler's delay and the input one block of the largest length reads at
+the top of the band, or `prepare` refuses it (N71).
+
+The inlet shall play silence, and count nothing, until the ring has the target and the frame the resampler takes ahead; it
+shall then drop the older frames, so that the output is the lead behind the newest frame from its first frame. From then the
+distance at the start of a block shall be within the producer's largest push of the lead. A block's missing input shall be
+fed to the resampler as silence and each missing frame counted; the inlet shall then wait for the target again, count every
+frame of silence until it plays, and start with an empty resampler and the integral its loop had. A block shall not
+allocate, the resampler being built in `prepare`.
 
 *Test* (`tutti-nodes-inlet`): `the_following_inlet_declares_no_latency_and_its_lead_is_the_reading`; `the_lead_is_the_target_and_the_resamplers_delay`;
 `equal_rates_give_the_input_delayed_by_the_output_delay`; `a_sine_passes_at_its_own_frequency_whichever_way_the_producer_drifts`;
-`an_empty_ring_counts_every_frame_the_resampler_took_as_silence`; `a_short_ring_counts_exactly_the_frames_it_lacked`;
+`nothing_plays_and_nothing_is_lost_until_the_ring_has_the_target`; `a_start_plays_the_targets_distance_behind_the_newest_frame`;
+`the_lead_holds_from_the_first_block_within_a_push`; `a_target_under_a_block_is_raised_to_it`;
+`a_ring_that_ran_dry_counts_every_frame_until_it_plays_again`; `a_new_start_empties_the_resamplers_window`;
+`a_new_start_keeps_the_ratio_the_loop_learned`;
 `the_writer_of_a_following_inlet_refuses_a_push_the_ring_cannot_hold`;
 `a_block_allocates_nothing_while_the_ratio_moves_and_the_ring_runs_dry`; `the_following_inlet_passes_the_checks_at_f32_mono`;
 `the_following_inlet_passes_the_checks_at_f64_stereo`; `the_following_inlet_plays_the_same_stream_at_both_widths`.

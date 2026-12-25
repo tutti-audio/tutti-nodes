@@ -19,8 +19,8 @@ const TARGET: usize = 512;
 const CAPACITY: usize = 4096;
 
 /// A following inlet at 48 kHz over a mono ring, prepared for blocks of `BLOCK`, with the ring
-/// holding `TARGET - BLOCK` frames of `signal` to start: the first block's push makes the fill the
-/// target.
+/// holding `TARGET - BLOCK + 1` frames of `signal` to start: the first block's push makes the fill
+/// the target and the frame the resampler takes ahead.
 struct Bench {
     rig: Rig<f64>,
     writer: InletWriter<f64>,
@@ -51,9 +51,9 @@ impl Bench {
             written: 0,
             drift: drift_ppm * 1e-6,
             rendered: 0,
-            start: TARGET - BLOCK,
+            start: TARGET - BLOCK + 1,
         };
-        bench.push_to(TARGET - BLOCK, signal);
+        bench.push_to(TARGET - BLOCK + 1, signal);
         bench
     }
 
@@ -225,15 +225,10 @@ fn equal_rates_give_the_input_delayed_by_the_output_delay() {
             .sum()
     };
     let mut bench = Bench::new(0.0, LoopBandwidth::DEFAULT, &signal);
-    // The first block's window takes one frame more than the block; a frame more in the ring keeps
-    // the fill on the target from the second block on.
-    bench.start += 1;
-    assert!(bench.push_to(bench.start, &signal));
     let mut out = Vec::new();
     for _ in 0..200 {
         out.extend(bench.step(&signal).0);
-        // The resampler holds one frame the ring does not, so the loop sees an error of a frame
-        // at most and the ratio stays within 20 ppm of unity (the first block reads a frame over target: 2 w).
+        // The fill is the target at the start of every block, so the ratio stays on unity.
         assert!(bench.readings.ratio().to_ppm().abs() < 20.0);
     }
     let delay = OUTPUT_DELAY.get();
@@ -303,53 +298,192 @@ fn a_sine_passes_at_its_own_frequency_whichever_way_the_producer_drifts() {
     }
 }
 
-/// An empty ring at a target of 0 holds the ratio at 1, so the resampler takes `BLOCK` frames of
-/// silence for each block after its first, which takes a frame or two more to fill its window, and
-/// every frame it takes is counted.
+/// Until the ring has the target and the frame the resampler takes ahead the output is silence,
+/// the ratio is unity and nothing is counted, however long it takes.
 #[test]
-fn an_empty_ring_counts_every_frame_the_resampler_took_as_silence() {
-    let (mut node, writer, readings) = FollowingInlet::<f32>::new(
-        ChannelMap::MONO,
-        Samples::new(CAPACITY),
-        RATE,
-        Samples::ZERO,
-    );
-    let mut rig = Rig::new(&mut node, BLOCK);
-    assert_eq!(rig.block(BLOCK)[0], [0.0; BLOCK]);
-    let first = readings.losses().lost;
-    assert!(
-        (BLOCK as u64..=BLOCK as u64 + 2).contains(&first),
-        "the first block took {first} frames"
-    );
-    for k in 2..8 {
-        rig.block(BLOCK);
-        assert_eq!(
-            readings.losses(),
-            Losses::lost(first + ((k - 1) * BLOCK) as u64)
-        );
+fn nothing_plays_and_nothing_is_lost_until_the_ring_has_the_target() {
+    let mut inlet = Following::new(TARGET, BLOCK);
+    inlet.push(TARGET, 0.5);
+    for _ in 0..1000 {
+        assert_eq!(inlet.rig.block(BLOCK)[0], [0.0; BLOCK]);
     }
-    assert_eq!(writer.losses(), readings.losses());
+    assert_eq!(inlet.readings.fill(), Samples::new(TARGET));
+    assert_eq!(inlet.readings.ratio(), ClockRatio::UNITY);
+    assert_eq!(inlet.readings.losses(), Losses::ZERO);
+    inlet.push(1, 0.5);
+    let out = inlet.rig.block(BLOCK).remove(0);
+    assert!(out[BLOCK - 1] > 0.4, "the inlet did not start: {out:?}");
 }
 
-/// A ring holding 40 frames at a target of 40 reads at 1: the first block takes the 40 and counts
-/// the rest of the `BLOCK` frames and the one or two its window needs.
+/// A ring with more than the target when the node starts is read from the target's distance behind
+/// the newest frame: of 3000 frames of a ramp at a target of 512, output frame `m` is frame
+/// `3000 - 513 + m - 31`, within the frame that the sinc's ripple on a value of 3000 allows. The
+/// older frames are no loss.
 #[test]
-fn a_short_ring_counts_exactly_the_frames_it_lacked() {
-    let (mut node, mut writer, readings) = FollowingInlet::<f32>::new(
-        ChannelMap::MONO,
-        Samples::new(CAPACITY),
-        RATE,
-        Samples::new(40),
-    );
-    let mut rig = Rig::new(&mut node, BLOCK);
-    writer.push(mono(&ramp::<f32>(0, 40))).unwrap();
-    rig.block(BLOCK);
-    assert_eq!(readings.fill(), Samples::new(40));
-    let lost = readings.losses().lost;
-    assert!(
-        (BLOCK as u64 - 40..=BLOCK as u64 - 40 + 2).contains(&lost),
-        "the block lacked {lost} frames"
-    );
+fn a_start_plays_the_targets_distance_behind_the_newest_frame() {
+    let mut inlet = Following::new(TARGET, BLOCK);
+    inlet.writer.push(mono(&ramp::<f64>(0, 3000))).unwrap();
+    let mut out = inlet.rig.block(BLOCK).remove(0);
+    assert_eq!(inlet.readings.fill(), Samples::new(TARGET));
+    for _ in 0..4 {
+        out.extend(inlet.rig.block(BLOCK).remove(0));
+    }
+    let first = 3000.0 - (TARGET + 1) as f64 - 31.0;
+    // From frame 64 the window has only frames of the ramp.
+    for (m, got) in out.iter().enumerate().skip(64) {
+        let want = first + m as f64;
+        assert!((got - want).abs() < 1.0, "frame {m} is {got}, not {want}");
+    }
+    assert_eq!(inlet.readings.losses(), Losses::ZERO);
+}
+
+/// A producer that stops runs the ring dry. The block that finds too few frames counts what it
+/// lacked, every block of silence from then counts whole, a ring under the target does not play,
+/// and the block that finds the target counts nothing more.
+#[test]
+fn a_ring_that_ran_dry_counts_every_frame_until_it_plays_again() {
+    let mut inlet = Following::new(TARGET, BLOCK);
+    // 513 frames are one read of 65 and seven of 64; 60 more are 4 short of a ninth.
+    inlet.push(TARGET + 1, 1.0);
+    inlet.rig.block(BLOCK);
+    inlet.push(60, 1.0);
+    for _ in 0..7 {
+        inlet.rig.block(BLOCK);
+    }
+    assert_eq!(inlet.readings.losses(), Losses::ZERO);
+    inlet.rig.block(BLOCK);
+    assert_eq!(inlet.readings.losses(), Losses::lost(4));
+    for k in 1..=5 {
+        assert_eq!(inlet.rig.block(BLOCK)[0], [0.0; BLOCK]);
+        assert_eq!(inlet.readings.losses(), Losses::lost(4 + k * BLOCK as u64));
+    }
+    inlet.push(TARGET, 1.0);
+    assert_eq!(inlet.rig.block(BLOCK)[0], [0.0; BLOCK]);
+    let lost = Losses::lost(4 + 6 * BLOCK as u64);
+    assert_eq!(inlet.readings.losses(), lost);
+    inlet.push(1, 1.0);
+    assert!(inlet.rig.block(BLOCK)[0][BLOCK - 1] > 0.9);
+    assert_eq!(inlet.readings.losses(), lost);
+    assert_eq!(inlet.writer.losses(), lost);
+}
+
+/// A start after the ring ran dry reads none of what the resampler's window had: after a signal of
+/// 1 that ran out 4 frames short of a block, a ring of zeros plays zeros.
+#[test]
+fn a_new_start_empties_the_resamplers_window() {
+    let mut inlet = Following::new(TARGET, BLOCK);
+    inlet.push(TARGET + 1, 1.0);
+    inlet.rig.block(BLOCK);
+    inlet.push(60, 1.0);
+    for _ in 0..8 {
+        inlet.rig.block(BLOCK);
+    }
+    assert_eq!(inlet.readings.losses(), Losses::lost(4));
+    inlet.push(TARGET + 1, 0.0);
+    for _ in 0..4 {
+        assert_eq!(inlet.rig.block(BLOCK)[0], [0.0; BLOCK]);
+    }
+}
+
+/// A gap does not change the producer's clock: the loop keeps what it learned of it, and the first
+/// block after the gap reads at the drift again, within 100 ppm, not at unity.
+#[test]
+fn a_new_start_keeps_the_ratio_the_loop_learned() {
+    // At the default bandwidth, where running dry moves the integral by under 6 ppm at this target.
+    let mut bench = Bench::new(500.0, LoopBandwidth::DEFAULT, &silence);
+    for _ in 0..30_000 {
+        bench.step(&silence);
+    }
+    for _ in 0..20 {
+        bench.rig.block(BLOCK);
+    }
+    assert!(bench.readings.losses().lost > 0, "the ring did not run dry");
+    assert!(bench.push_to(bench.written + TARGET + 1, &silence));
+    bench.rig.block(BLOCK);
+    assert_eq!(bench.readings.fill(), Samples::new(TARGET));
+    let ppm = bench.readings.ratio().to_ppm();
+    assert!((ppm - 500.0).abs() < 100.0, "the ratio is {ppm} ppm");
+}
+
+/// A target under what a block reads cannot be kept: it is raised to the block at the top of the
+/// band and two frames (67 for 64), which the lead states, and a producer of a block at a time is
+/// then played without a loss.
+#[test]
+fn a_target_under_a_block_is_raised_to_it() {
+    let mut inlet = Following::new(0, BLOCK);
+    assert_eq!(inlet.readings.lead(), Samples::new(67) + OUTPUT_DELAY);
+    inlet.push(67 + 1 - BLOCK, 0.5);
+    for _ in 0..500 {
+        inlet.push(BLOCK, 0.5);
+        assert!(inlet.rig.block(BLOCK)[0][BLOCK - 1] > 0.4);
+    }
+    assert_eq!(inlet.readings.losses(), Losses::ZERO);
+}
+
+/// A producer of 1024 frames a push against blocks of 64, fast, level and slow by 800 ppm: from
+/// the first block that plays, the distance from the newest frame to the output at the start of a
+/// block (the fill and the delay) is within one push of the lead.
+#[test]
+fn the_lead_holds_from_the_first_block_within_a_push() {
+    const PUSH: usize = 1024;
+    const GOAL: usize = 2048;
+    for drift_ppm in [-800.0, 0.0, 800.0] {
+        let mut inlet = Following::new(GOAL, BLOCK);
+        let drift = drift_ppm * 1e-6;
+        let (mut written, mut first, mut widest) = (0, None, 0);
+        // 100 s, past where the loop has brought the mean of the sawtooth to the target.
+        for k in 0..75_000 {
+            let due = (k as f64 * BLOCK as f64 * (1.0 + drift)) as usize;
+            while written < due + PUSH {
+                inlet.push(PUSH, 0.0);
+                written += PUSH;
+            }
+            inlet.rig.block(BLOCK);
+            if first.is_none() && inlet.readings.fill() == Samples::new(GOAL) {
+                first = Some(k);
+            }
+            if first.is_some() {
+                let distance = inlet.readings.fill() + OUTPUT_DELAY;
+                widest = widest.max(distance.get().abs_diff(inlet.readings.lead().get()));
+            }
+        }
+        assert!(first.is_some_and(|k| k < 40), "{drift_ppm} ppm: {first:?}");
+        assert!(
+            widest <= PUSH,
+            "{drift_ppm} ppm: the lead was {widest} frames off"
+        );
+        assert_eq!(inlet.readings.losses(), Losses::ZERO, "{drift_ppm} ppm");
+    }
+}
+
+/// A following inlet of a mono ring of 16 384 frames, prepared for blocks of `block`.
+struct Following {
+    rig: Rig<f64>,
+    writer: InletWriter<f64>,
+    readings: FollowReadings,
+}
+
+impl Following {
+    fn new(target: usize, block: usize) -> Self {
+        let (mut node, writer, readings) = FollowingInlet::<f64>::new(
+            ChannelMap::MONO,
+            Samples::new(16_384),
+            RATE,
+            Samples::new(target),
+        );
+        Self {
+            rig: Rig::new(&mut node, block),
+            writer,
+            readings,
+        }
+    }
+
+    /// Writes `frames` frames of `value`.
+    fn push(&mut self, frames: usize, value: f64) {
+        self.writer
+            .push(mono(&vec![value; frames]))
+            .expect("the ring has room");
+    }
 }
 
 /// A push the ring cannot hold is refused whole and the frames come back.
@@ -411,8 +545,7 @@ const LONGEST: usize = 256;
 
 /// The first `frames` frames a following inlet at 1 Hz plays of `signal`, in blocks of `block`,
 /// for a producer `drift_ppm` fast whose frames do not follow the blocks: at the block that starts
-/// at the graph frame `n` it has written `TARGET + floor(n (1 + d))` of them, and one more after
-/// the first block, which the resampler's first call takes over its length.
+/// at the graph frame `n` it has written `TARGET + 1 + floor(n (1 + d))` of them.
 fn cut(drift_ppm: f64, block: usize, frames: usize, signal: &dyn Fn(usize) -> f64) -> Vec<f64> {
     let (node, mut writer, readings) = FollowingInlet::<f64>::new(
         ChannelMap::MONO,
@@ -426,7 +559,7 @@ fn cut(drift_ppm: f64, block: usize, frames: usize, signal: &dyn Fn(usize) -> f6
     let mut played = Vec::with_capacity(frames + block);
     while played.len() < frames {
         let n = played.len();
-        let total = TARGET + (n as f64 * (1.0 + drift)).floor() as usize + usize::from(n > 0);
+        let total = TARGET + 1 + (n as f64 * (1.0 + drift)).floor() as usize;
         let new: Vec<f64> = (written..total).map(signal).collect();
         writer.push(mono(&new)).expect("the ring has room");
         written = total;
