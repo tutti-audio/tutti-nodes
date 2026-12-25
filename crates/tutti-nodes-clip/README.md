@@ -45,18 +45,19 @@ sleeping clip costs about 0.07 µs a block, and a commit grows with the graph, a
 clips in it, 13 ms with 3 000 and 93 ms with 10 000 (`--bench tracks -- clips 0 <clips>`, the same machine).
 [`examples/many_clips.rs`](examples/many_clips.rs) is that app, over a loop, a queued seek and a far one.
 
-`StretchedClip<F>` (feature `fft`, which needs `std`) is a clip whose pitch is kept at any speed from a quarter to four:
-it reads its audio through the phase vocoder of `tutti-dsp-stft`, which keeps transients whole, and it has no latency.
-It plays a `StretchedClipValue` and is otherwise as `Clip`. Its `VocoderSettings` take a required `HopOffset`, which
-says where in each hop the vocoder works: number the clips and spread them, or they all work in one block. Before it
-first sounds it primes, a step a hop: put it in the graph `VocoderSettings::lead` frames ahead, about 4 000 at the
-default window of 1 024. One that comes later is bridged: the source plays at its own pitch, attacks whole, until the
-vocoder has primed, and `StretchedClipHandle::late_primings` counts it. A locate then a roll loses nothing. A clip has
-a second vocoder for the jumps of the position known that far ahead, a queued seek, a loop's wrap and a jump of the
-map, which are spliced with nothing lost; a seek for the next block, or a loop shorter than the lead, is bridged.
-Transpose with a pitch shifter after the node. `StretchedStreamedClip<F>` is the same over a source read a page at a time, with a `StreamedClip`'s feeder,
-cues and `missing`: it keeps the pages its vocoder reads about the path, plans at least a priming ahead whatever the
-lookahead, and with its pages in renders what a `StretchedClip` of the same audio renders, bit for bit.
+`StretchedClip<F>` (feature `fft`, which needs `std`) is a clip whose pitch is kept at any speed from a quarter to
+four: it reads its audio through the phase vocoder of `tutti-dsp-stft`, which keeps transients whole, and it has no
+latency. It plays a `StretchedClipValue` and is otherwise as `Clip`. Its `VocoderSettings` take a required
+`HopOffset`, which says where in each hop the vocoder works: number the clips and spread them, or they all work in one
+block. Before it first sounds it primes, a step a hop: put it in the graph `VocoderSettings::lead` frames ahead, about
+4 000 at the default window of 1 024. One that comes later is bridged: the source plays at its own pitch, attacks
+whole, until the vocoder has primed, and `StretchedClipHandle::late_primings` counts it. A locate then a roll loses
+nothing. A clip has a second vocoder for the jumps of the position known that far ahead, a queued seek, a loop's wrap
+and a jump of the map, which are spliced with nothing lost; a seek for the next block, or a loop shorter than the lead
+while playback wraps in it, is bridged. Transpose with a pitch shifter after the node. `StretchedStreamedClip<F>` is
+the same over a source read a page at a time, with a `StreamedClip`'s feeder, cues and `missing`: it keeps the pages
+its vocoder reads about the path, plans at least a priming ahead whatever the lookahead, and with its pages in renders
+what a `StretchedClip` of the same audio renders, bit for bit.
 
 `Player<F>` previews a `PlayerValue`, audio and its layout, off the transport: a trigger input starts it on the frame it rises, a release input lets go of a loop until release, and its speed is its `PlayerHandle`'s cell moved by a control input in octaves. It integrates its position, so the speed can be modulated at audio rate. A retrigger, a `set` and the end of the region crossfade over 64 frames, `PlayerHandle::is_playing` says whether a sound is playing, and it idles once it has ended. It renders no frames ahead of its inputs.
 

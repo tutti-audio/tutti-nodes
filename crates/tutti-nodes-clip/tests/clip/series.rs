@@ -69,7 +69,7 @@ fn series<H>(rig: &mut Rig<f32, H>, seed: u64, set: impl Fn(&mut H, Place)) -> (
     for event in 0..120 {
         let from = rig.frame();
         let at = rig.output_frame();
-        let what = match random.below(12) {
+        let what = match random.below(13) {
             0 => {
                 since = at;
                 rig.seek(beat_of(&mut random));
@@ -198,6 +198,29 @@ fn series<H>(rig: &mut Rig<f32, H>, seed: u64, set: impl Fn(&mut H, Place)) -> (
                 }
                 rig.to(rig.frame() + random.below(ahead + 3_000) as usize);
                 "queued seek"
+            }
+            11 => {
+                // A loop shorter than a priming where the playhead is not: beats ahead of it,
+                // or behind it.
+                let here = rig
+                    .transport
+                    .current()
+                    .position_at(Frame::new(at as u64))
+                    .beat
+                    .get();
+                let ahead = random.below(3) > 0;
+                let from = if ahead {
+                    here + 0.5 + random.below(2_000) as f64 / 1_000.0
+                } else {
+                    (here - 0.5).max(0.0)
+                };
+                let length = 0.03 + random.below(100) as f64 / 1_000.0;
+                looping = true;
+                rig.command(Command::Loop {
+                    region: Some(region(from, from + length)),
+                    at: At::NextBlock,
+                });
+                "short loop away"
             }
             _ => {
                 let back = (rig.output_frame() - since).min(5_000) as u64;

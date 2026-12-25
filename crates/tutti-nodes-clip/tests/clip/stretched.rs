@@ -951,3 +951,94 @@ fn jumps_closer_than_a_priming_are_joined() {
         assert!(largest_step(rig.mono_out()) < STEP);
     }
 }
+
+/// A clip at `rate` rolling from beat 0 with a click at source frame `click`, and a loop of 600
+/// frames from frame `region` set once it sounds.
+fn with_a_short_loop(rate: f64, click: usize, region: usize) -> Stretched {
+    let at = move |n: usize| f64::from(u8::from(n == click)) * 0.8;
+    let mut rig = rig(playing(0, 0.0), value(at, 0.0).with_map(speed(rate)));
+    rig.to(3_008);
+    let beat = |frame: usize| frame as f64 / BEAT as f64;
+    rig.command(loop_of(Some((beat(region), beat(region + 600)))));
+    rig
+}
+
+/// A loop shorter than a priming that the position never wraps from, being past it, changes
+/// nothing: a seek there is bridged and then stretched.
+#[test]
+fn a_seek_past_a_short_loop_is_stretched() {
+    for rate in [0.5, 2.0] {
+        // 4 000 source frames past the target of the seek.
+        let click = (12_000.0 * rate) as usize + 4_000;
+        let mut rig = with_a_short_loop(rate, click, 1_000);
+        rig.to(4_992);
+        let before = rig.handle.late_primings().lost;
+        rig.seek(12_000.0 / BEAT as f64);
+        rig.to(4_992 + 12_000);
+        assert_eq!(rig.handle.late_primings().lost, before + 1, "speed {rate}");
+        let frame = 4_992 + (4_000.0 / rate) as usize;
+        lands(rig.mono_out(), frame, &format!("speed {rate}"));
+    }
+}
+
+/// A seek to a place long before a short loop is stretched until the loop, which is bridged as
+/// one.
+#[test]
+fn a_seek_well_before_a_short_loop_is_stretched_until_it() {
+    for rate in [0.5, 2.0] {
+        let click = (8_000.0 * rate) as usize + 4_000;
+        let mut rig = with_a_short_loop(rate, click, 18_000);
+        rig.to(4_992);
+        let before = rig.handle.late_primings().lost;
+        rig.seek(8_000.0 / BEAT as f64);
+        // The loop's start is 10 000 frames on.
+        // Short of the loop's first wrap.
+        rig.to(4_992 + 10_000);
+        assert_eq!(rig.handle.late_primings().lost, before + 1, "speed {rate}");
+        let frame = 4_992 + (4_000.0 / rate) as usize;
+        rig.to(4_992 + 10_000 + 6_000);
+        lands(rig.mono_out(), frame, &format!("speed {rate}"));
+        assert_eq!(rig.handle.late_primings().lost, before + 2, "speed {rate}");
+    }
+}
+
+/// A jump of the time map outside a short loop is primed for.
+#[test]
+fn a_map_jump_past_a_short_loop_is_primed_for() {
+    let jumps = 20_000;
+    for rate in [0.5, 1.5] {
+        let segment = |start: usize, source: usize| Segment {
+            start: Seconds::new(start as f64 / 48_000.0),
+            source: Seconds::new(source as f64 / 48_000.0),
+            slope: SecondsPerSecond::new(rate).unwrap(),
+        };
+        let map: TimeMap<Seconds> = TimeMap::new([segment(0, 0), segment(jumps, 30_000)]).unwrap();
+        // 3 000 source frames past the place jumped to.
+        let click = |n: usize| f64::from(u8::from(n == 33_000)) * 0.8;
+        let mut rig = rig(playing(0, 0.0), value(click, 0.0).with_map(map));
+        rig.to(3_008);
+        let beat = |frame: usize| frame as f64 / BEAT as f64;
+        rig.command(loop_of(Some((beat(1_000), beat(1_600)))));
+        rig.to(5_000);
+        let before = rig.handle.late_primings().lost;
+        rig.to(jumps + 12_000);
+        assert_eq!(rig.handle.late_primings().lost, before, "speed {rate}");
+        let frame = jumps + (3_000.0 / rate) as usize;
+        lands(rig.mono_out(), frame, &format!("speed {rate}"));
+    }
+}
+
+/// A clip bridged in a short loop is stretched again once the loop is off.
+#[test]
+fn a_clip_is_stretched_again_after_a_short_loop() {
+    for rate in [0.5, 2.0] {
+        // The loop wraps from 6 600 to 6 000, so by 9 984 the position is on 6 384, and on
+        // 10 384 four thousand frames later.
+        let click = (10_384.0 * rate) as usize;
+        let mut rig = with_a_short_loop(rate, click, 6_000);
+        rig.to(9_984);
+        rig.command(loop_of(None));
+        rig.to(9_984 + 8_000);
+        lands(rig.mono_out(), 9_984 + 4_000, &format!("speed {rate}"));
+    }
+}

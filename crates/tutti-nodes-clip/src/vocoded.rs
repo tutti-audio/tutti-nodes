@@ -126,6 +126,16 @@ impl<F: Float, A> Clone for Path<'_, F, A> {
 impl<F: Float, A> Copy for Path<'_, F, A> {}
 
 impl<F: Float, A> Path<'_, F, A> {
+    /// The output frame of `index`, where the anchor is of a roll.
+    fn frame(&self, index: i64) -> Frame {
+        let since = match self.anchor {
+            Anchor::Standing(_) => Frame::ZERO,
+            Anchor::Rolled(roll) => roll.since,
+            Anchor::Queued { since, .. } => since,
+        };
+        Frame::new(since.get().saturating_add_signed(index))
+    }
+
     fn place(&self, index: i64, states: &mut [State], hint: &mut usize) {
         let index = index.max(0) as u64;
         match self.anchor {
@@ -770,9 +780,9 @@ impl<F: Float + FftFloat> Vocoded<F> {
     /// the vocoder takes over.
     fn start_bridge<A>(&mut self, path: Path<'_, F, A>, index: i64, position: i128) {
         let join = index + self.bridge_frames;
-        // A vocoder that took over in a loop too short to be primed for would be left at the
-        // next wrap: the bridge goes on instead.
-        let short = self.wraps_sooner_than_primed(path.transport);
+        // A vocoder that took over shortly before a wrap would be left there unprimed for it:
+        // the bridge goes on instead.
+        let short = self.wraps_soon_after(path.transport, path.frame(join));
         let head = self.head();
         let primes = !short && head.aim(path, join, false);
         head.anchor = path.anchor;
@@ -788,14 +798,12 @@ impl<F: Float + FftFloat> Vocoded<F> {
         self.late.add(Losses::lost(1));
     }
 
-    /// Whether `transport` loops a region shorter than a priming ahead takes.
-    fn wraps_sooner_than_primed(&self, transport: &Transport) -> bool {
-        transport.loop_region().is_some_and(|region| {
-            let mut view = transport.tempo_map().view(transport.rate());
-            let seconds =
-                view.seconds_at(region.end()).get() - view.seconds_at(region.start()).get();
-            seconds * transport.rate().get() < self.ahead as f64
-        })
+    /// Whether playback wraps after `frame` sooner than a priming takes. It asks of the path: a
+    /// loop that is set and that playback is past, or far from, answers no.
+    fn wraps_soon_after(&self, transport: &Transport, frame: Frame) -> bool {
+        let from = frame + Samples::new(1);
+        let to = from + Samples::new(self.ahead as usize);
+        transport.jumps_between(from, to).total() > 0
     }
 
     fn anchor_of(transport: &Transport) -> Option<(Anchor, u64)> {
@@ -887,7 +895,7 @@ impl<F: Float + FftFloat> Vocoded<F> {
         // A clip that is silent is primed for what comes by where it next sounds.
         // A path jumps of itself at a loop's wrap or at a jump of the time map, and nowhere else.
         let may_jump = block.transport.loop_region().is_some() || warps(clip);
-        let looks = may_jump && !block.free && !self.wraps_sooner_than_primed(block.transport);
+        let looks = may_jump && !block.free;
         let found = match looks {
             true => self.scout(path, composed, horizon, block.frames),
             false => None,
@@ -1121,10 +1129,10 @@ where
                     self.start_bridge(source.path, index, position);
                 }
             }
-            // The loop that was too short to take over in is one no longer.
+            // No wrap comes soon any more: the loop is off, or longer, or past.
             let join = index + self.bridge_frames;
             if bridge.join.is_none()
-                && !self.wraps_sooner_than_primed(side.transport)
+                && !self.wraps_soon_after(side.transport, source.path.frame(join))
                 && self.heads[now].probe_sounds(source.path, join)
             {
                 (bridge.from, bridge.position) = (index, (position >> 32) as i64);

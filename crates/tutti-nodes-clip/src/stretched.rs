@@ -216,10 +216,14 @@ impl Counts {
 /// on the frame of the jump as [`Clip`](crate::Clip) splices it: no bridge, and no attack lost.
 /// Priming takes [`lead`](VocoderSettings::lead) frames of blocks, so a jump known later than
 /// that, as a seek for the next block, or one that follows another sooner, as jumps of a map
-/// closer than the lead, is bridged as above. A loop shorter than the lead is bridged for as long
-/// as it lasts: it plays the source at unit step, not stretched. So is a change that moves what
-/// is read now by more than a hop bridged: the clip moved under the playhead, or a tempo map
-/// that moves it.
+/// closer than the lead, is bridged as above. Where playback wraps sooner than a priming takes,
+/// as in a loop shorter than the lead, the bridge goes on: the source plays at unit step, not
+/// stretched, until playback is out of it. So is a change that moves what is read now by more
+/// than a hop bridged: the clip moved under the playhead, or a tempo map that moves it.
+///
+/// A jump of the time map is a segment that does not start where the one before it ended in the
+/// source. A warp marker that only changes the speed is no jump: it is stretched through, with no
+/// second vocoder and no bridge, however close the markers are.
 ///
 /// The second vocoder has buffers of its own from the start, whether or not a jump ever comes, and
 /// works only while it primes: a clip that primes for a jump costs about two while it does.
