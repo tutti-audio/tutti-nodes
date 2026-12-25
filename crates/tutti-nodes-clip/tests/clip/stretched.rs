@@ -11,8 +11,8 @@ use tutti_nodes_clip::tutti_dsp_stft::{
     ColaGeometry, HopOffset, HopSize, StftGeometry, Transients, WindowLength,
 };
 use tutti_nodes_clip::{
-    ClipAudio, ClipError, Publisher, StretchedClip, StretchedClipHandle, StretchedClipValue,
-    VocoderSettings,
+    ClipAudio, ClipError, ClipMap, Publisher, StretchedClip, StretchedClipHandle,
+    StretchedClipValue, VocoderSettings,
 };
 use tutti_timeline::{At, Command, StopMode};
 use tutti_timeline::{SecondsPerSecond, Segment, TimeMap, Transport};
@@ -354,15 +354,116 @@ fn a_new_tempo_from_the_playhead_primes_nothing() {
 
 /// A tempo of 120 BPM up to `beat` and of `bpm` from there, at once.
 fn tempo_from(beat: f64, bpm: f64) -> Command {
+    tempo_points(&[(0.0, 120.0), (beat, bpm)])
+}
+
+/// A tempo that steps to each of `points`, a beat and its beats a minute, at once.
+fn tempo_points(points: &[(f64, f64)]) -> Command {
     use tutti_tempo::{TempoMap, TempoPoint, Transition};
-    let point = |beat: f64, bpm: f64| TempoPoint {
+    let points = points.iter().map(|&(beat, bpm)| TempoPoint {
         beat: Beat::new(beat),
         tempo: tutti_units::Bpm::new(bpm).unwrap(),
         transition: Transition::Step,
-    };
+    });
     Command::Tempo {
-        map: TempoMap::new([point(0.0, 120.0), point(beat, bpm)]).unwrap(),
+        map: TempoMap::new(points.collect::<Vec<_>>()).unwrap(),
         at: At::NextBlock,
+    }
+}
+
+/// A tone of 480 Hz, a period of 100 frames: no vocoder hop or move of the tests below is a whole
+/// number of its periods by construction.
+fn slow_tone(n: usize) -> f64 {
+    0.5 * (n as f64 * std::f64::consts::TAU / 100.0).sin()
+}
+
+/// From frame `from` on, `out` is a tone of [`slow_tone`]'s pitch and level with no step.
+#[track_caller]
+fn keeps_the_tone(out: &[f64], from: usize) {
+    let out = &out[from..];
+    assert!(largest_step(out) < 0.04, "{}", largest_step(out));
+    let periods = out
+        .windows(2)
+        .filter(|pair| pair[0] < 0.0 && pair[1] >= 0.0)
+        .count();
+    assert!(periods.abs_diff(out.len() / 100) <= 1, "{periods} periods");
+    for (at, part) in out.as_chunks::<128>().0.iter().enumerate() {
+        let peak = part.iter().fold(0.0f64, |peak, x| peak.max(x.abs()));
+        assert!(peak > 0.45, "a peak of {peak} at {}", from + 128 * at);
+    }
+}
+
+/// A clip of [`slow_tone`] on beat 0 under `map`, playing from beat 32 at 120 BPM, after its
+/// first 20 000 frames.
+fn dragged(map: impl Into<ClipMap>) -> Stretched {
+    let audio = ClipAudio::Float(audio(2_000_000, 1, |n, _| slow_tone(n) as f32));
+    let layout = SampleLayout::new(audio.frames()).unwrap();
+    let value = StretchedClipValue::new(audio, layout, Beat::new(0.0)).with_map(map);
+    let mut rig = rig(playing(0, 32.0), value);
+    rig.to(20_000);
+    rig
+}
+
+/// A tempo dragged, new at every block, that moves what is read by less than a hop a block and
+/// keeps the path's advance over a hop within a window: the vocoder follows it, forward and back,
+/// slow and fast, with nothing bridged.
+#[test]
+fn a_tempo_drag_is_followed_without_a_bridge() {
+    // The speed of the clip, and the source frames a block's change moves what is read by.
+    for (rate, moved) in [(0.5, 16.0), (0.5, 200.0), (2.0, 16.0), (2.0, 100.0)] {
+        let mut rig = dragged(speed(rate));
+        let late = rig.handle.late_primings();
+        let mut bpm = 120.0;
+        for block in 0..400 {
+            // Down the tempo for half of the drag, which reads further on, and up again.
+            let moved = if block < 200 { moved } else { -moved };
+            let now = Frame::new(rig.frame() as u64);
+            let beat = rig.transport.current().position_at(now).beat.get();
+            // The clip is in seconds: what is read is its speed times the seconds to the beat.
+            let source = rate * beat * 2_880_000.0 / bpm;
+            bpm = rate * beat * 2_880_000.0 / (source + moved);
+            rig.command(tempo(bpm));
+            rig.block(64);
+        }
+        assert_eq!(rig.handle.late_primings(), late, "{rate} {moved}");
+        keeps_the_tone(rig.mono_out(), 20_000);
+    }
+}
+
+/// A tempo dragged that moves nothing read now is never bridged: a clip in beats under any
+/// tempo, and a clip in seconds under a drag of a tempo point ahead of the playhead or of points
+/// put at it.
+#[test]
+fn a_tempo_drag_that_moves_nothing_read_bridges_nothing() {
+    // 120 up to 140 beats a minute and back, a block at a time.
+    let bpm = |block: usize| 140.0 - (block as f64 - 200.0).abs() / 10.0;
+    for slope in [0.25, 1.0] {
+        let mut rig = dragged(beat_map(slope));
+        let late = rig.handle.late_primings();
+        for block in 0..400 {
+            rig.command(tempo(bpm(block)));
+            rig.block(64);
+        }
+        assert_eq!(rig.handle.late_primings(), late, "beats at {slope}");
+        keeps_the_tone(rig.mono_out(), 20_000);
+    }
+    for at_the_playhead in [false, true] {
+        let mut rig = dragged(speed(0.5));
+        let late = rig.handle.late_primings();
+        let mut points = vec![(0.0, 120.0)];
+        for block in 0..400 {
+            if at_the_playhead {
+                let now = Frame::new(rig.frame() as u64);
+                let beat = rig.transport.current().position_at(now).beat.get();
+                points.push((beat, bpm(block)));
+                rig.command(tempo_points(&points));
+            } else {
+                rig.command(tempo_points(&[(0.0, 120.0), (100.0, bpm(block))]));
+            }
+            rig.block(64);
+        }
+        assert_eq!(rig.handle.late_primings(), late, "{at_the_playhead}");
+        keeps_the_tone(rig.mono_out(), 20_000);
     }
 }
 
