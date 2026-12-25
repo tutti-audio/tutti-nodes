@@ -221,17 +221,19 @@ fn script(loud: usize, silent: usize, control: Source) -> Vec<Step> {
 
 #[test]
 fn the_shaper_is_skipped_once_its_slow_envelope_has_run_out() {
-    // The slow envelope of 1440 frames to 120 dB down takes ceil(ln(1e6) * 1440) = 19 896 frames and
-    // one more: 312 blocks of 64. The 400 silent blocks after the 312th are skipped.
+    // The envelopes are counted to the floor times the fast pole's first step, 1 - e^(-1/48),
+    // over the gain's slope and lift with amounts of 6 dB, 6 ln 10 / 20 and 6 dB: 156.5 dB down,
+    // which the slow envelope of 1440 frames takes 25 947 frames to fall: 406 blocks of 64. The
+    // 500 silent blocks after the 406th are skipped.
     let (skipped, reported) = idle_of(
         shaper::<f64>(6.0, 6.0).0,
         SHAPE,
-        &script(8, 400, Source::Silence),
+        &script(8, 500, Source::Silence),
     );
     assert_eq!(reported, 1, "one call reports");
     assert!(
-        (87..=89).contains(&skipped),
-        "{skipped} blocks skipped, want 88"
+        (93..=95).contains(&skipped),
+        "{skipped} blocks skipped, want 94"
     );
 }
 

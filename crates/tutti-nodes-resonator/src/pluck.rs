@@ -7,7 +7,7 @@ use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_waveguide::{
     DecayStretch, DynamicsBandwidth, Inharmonicity, KarplusStrong, KarplusStrongControls,
-    LowestPitch,
+    LowestPitch, StringLoss,
 };
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, DesignedValues, Ports};
@@ -175,7 +175,7 @@ impl<F: Float> Pluck<F> {
         KarplusStrongControls {
             frequency: Hz::new(frequency),
             decay: Some(Seconds::new(decay)),
-            stretch: DecayStretch::new(stretch).unwrap_or(DecayStretch::AVERAGE),
+            loss: StringLoss::Average(DecayStretch::new(stretch).unwrap_or(DecayStretch::AVERAGE)),
             dynamics: self.dynamics,
             inharmonicity: self.inharmonicity,
         }

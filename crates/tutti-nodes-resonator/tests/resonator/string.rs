@@ -418,6 +418,7 @@ fn a_pitch_written_to_a_ringing_string_glides_to_it_over_the_grid() {
     let mut controls = dsp::KarplusStrongControls {
         frequency: Hz::new(220.0),
         decay: Some(Seconds::new(1.0)),
+        loss: dsp::StringLoss::Average(dsp::DecayStretch::AVERAGE),
         ..dsp::KarplusStrongControls::DEFAULT
     };
     string.retarget(&controls);
@@ -436,6 +437,7 @@ fn a_pitch_written_to_a_ringing_string_glides_to_it_over_the_grid() {
     let mut controls = dsp::WaveguideControls {
         frequency: Hz::new(220.0),
         decay: Some(Seconds::new(1.0)),
+        loss: dsp::StringLoss::Average(dsp::DecayStretch::AVERAGE),
         ..dsp::WaveguideControls::DEFAULT
     };
     string.retarget(&controls);
