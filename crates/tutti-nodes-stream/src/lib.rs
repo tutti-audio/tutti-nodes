@@ -20,6 +20,8 @@ mod source;
 mod vorbis;
 #[cfg(feature = "wav")]
 mod wav;
+#[cfg(feature = "wav")]
+mod wav_sink;
 
 #[cfg(feature = "aiff")]
 pub use aiff::AiffSource;
@@ -37,6 +39,8 @@ pub use source::ClipSource;
 pub use vorbis::VorbisSource;
 #[cfg(feature = "wav")]
 pub use wav::WavSource;
+#[cfg(feature = "wav")]
+pub use wav_sink::WavSink;
 
 /// The decoder of AIFF files, whose errors [`AiffSource`] gives.
 #[cfg(feature = "aiff")]

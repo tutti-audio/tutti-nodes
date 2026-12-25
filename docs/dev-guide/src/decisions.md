@@ -849,3 +849,5 @@ workspace holds one revision of each dependency. Where the design was silent:
   so their types say it.
 - **One refusal type, `OpenError<E>`:** the decoder's error, no stated length, or samples the source does not read.
 - **A read gives the decoder's own error,** and a view of another width than the file's is refused by the decoder.
+
+- **The converted copy on disk is a float WAV** (`WavSink`), written as RF64 past 4 GiB.

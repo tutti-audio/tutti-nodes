@@ -14,10 +14,12 @@ use std::io::{self, Cursor, Read, Seek, SeekFrom};
 use std::rc::Rc;
 
 use tutti_buffers::{
-    AudioBuf, ChannelCount, Float, I24, InterleavedMut, Planes, Sample, SampleFormat,
+    AudioBuf, ChannelCount, ChannelMap, Float, I24, InterleavedMut, Origin, Planes, Sample,
+    SampleFormat, SignalSpec,
 };
 use tutti_nodes_stream::{
-    AiffSource, ClipSource, FlacSource, Mp3Source, OpenError, VorbisSource, WavSource,
+    AiffSource, ClipSource, Conversion, FlacSource, MemorySource, Mp3Source, OpenError,
+    Resamplable, VorbisSource, WavSink, WavSource,
 };
 use tutti_units::{Frame, SampleRate, Samples};
 
@@ -364,6 +366,44 @@ fn a_reader_that_fails_mid_stream_keeps_the_frames_before() {
     one("vorbis", file, &whole, |reader| {
         VorbisSource::new(reader).unwrap()
     });
+}
+
+/// The copy converted to the session's rate, written to a file and streamed back, is the copy
+/// converted into memory, bit for bit.
+#[test]
+fn a_converted_file_streams_back_what_was_converted() {
+    fn one<F: Float + Resamplable + tutti_nodes_stream::tutti_wav::WavSample>() {
+        let file: AudioBuf<F> = audio::<F>();
+        let spec = SignalSpec::new(ChannelMap::STEREO, SampleRate::HZ_96000);
+        let memory = Conversion::<F, _, _>::new(
+            MemorySource::new(file.clone()),
+            AudioBuf::with_spec(spec, Origin::Guessed),
+        )
+        .unwrap()
+        .run()
+        .unwrap();
+        let sink = WavSink::<F, _>::new(Cursor::new(Vec::new()), spec).unwrap();
+        let written = Conversion::<F, _, _>::new(MemorySource::new(file), sink)
+            .unwrap()
+            .run()
+            .unwrap()
+            .finish()
+            .unwrap()
+            .into_inner();
+        // EBU Tech 3306: a file that can become RF64 keeps a `JUNK` chunk first, where its
+        // `ds64` chunk goes once it passes 4 GiB.
+        assert_eq!(&written[12..16], b"JUNK");
+        let source = WavSource::<F, _>::new(Cursor::new(written)).unwrap();
+        assert_eq!(source.spec(), spec);
+        assert_eq!(source.frames(), memory.frames());
+        let want: Vec<F> = (0..memory.frames().get())
+            .flat_map(|n| (0..2).map(move |c| (n, c)))
+            .map(|(n, c)| memory.as_planes().plane(c)[n])
+            .collect();
+        assert!(read_all(source) == want);
+    }
+    one::<f32>();
+    one::<f64>();
 }
 
 #[test]

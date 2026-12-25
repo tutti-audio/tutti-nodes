@@ -6,7 +6,7 @@ Recorded audio for the players of the tutti graph. It holds no node.
 |---|---|
 | `ClipSource<F>` | Recorded audio of a stated length, read by position: a spec, a length, a seek and a read into interleaved frames. |
 | `MemorySource<S>` | A `ClipSource` over an `AudioBuf` it shares. |
-| `ClipSink<F>` | Where converted audio goes. An `AudioBuf` is the sink in memory. |
+| `ClipSink<F>` | Where converted audio goes. An `AudioBuf` is the sink in memory, `WavSink` (feature `wav`) the one over a file. |
 | `Conversion<F, S, K>` | One source written to one sink at the sink's sample rate, once, by the app. |
 | `WavSource`, `AiffSource`, `FlacSource`, `Mp3Source`, `VorbisSource` | A `ClipSource` over a file in any seekable reader, each behind the feature of its format (`wav`, `aiff`, `flac`, `mp3`, `vorbis`; none by default). |
 
@@ -21,6 +21,9 @@ The app opens the file and names the format; nothing here opens a path or guesse
   file states its length, so it is read up to the fault, where the read fails.
 - A read that fails keeps the frames before it, and `position` says how many they are.
 - `with_reader` opens another source of the same file without reading its header or indexing it again.
+
+`WavSink` is the sink over a file: the copy converted to the session's rate is written to a float WAV and streamed by a
+`WavSource` of the same float, frame for frame. `finish` writes its header.
 
 A clip plays audio at the session's sample rate. A source at another rate is converted before it plays, so that playing reads
 it frame for frame:
