@@ -377,6 +377,104 @@ fn slow_tone(n: usize) -> f64 {
     0.5 * (n as f64 * std::f64::consts::TAU / 100.0).sin()
 }
 
+/// The source frame a sweep is at its middle frequency on, for a clip in seconds at `rate`: where
+/// the clips below are after their first 20 000 frames.
+fn middle(rate: f64) -> f64 {
+    rate * 788_000.0
+}
+
+/// A tone whose frequency, in cycles a source frame, rises by 4e-7 a frame through 0.05 at
+/// `middle`: its pitch says where in the source it is.
+fn sweep(middle: f64, n: usize) -> f64 {
+    let at = n as f64 - middle;
+    0.5 * (std::f64::consts::TAU * (0.05 * at + 2e-7 * at * at)).sin()
+}
+
+/// The source frame heard over the 1024 frames of `out` about `at`, by the middle one of the
+/// periods there, so that a splice among them is not heard as a pitch.
+#[track_caller]
+fn heard(out: &[f64], at: usize, middle: f64) -> f64 {
+    let part = &out[at - 512..at + 512];
+    let crossings: Vec<f64> = part
+        .windows(2)
+        .enumerate()
+        .filter(|(_, pair)| pair[0] < 0.0 && pair[1] >= 0.0)
+        .map(|(n, pair)| n as f64 + pair[0] / (pair[0] - pair[1]))
+        .collect();
+    let mut periods: Vec<f64> = crossings.windows(2).map(|two| two[1] - two[0]).collect();
+    periods.sort_by(f64::total_cmp);
+    middle + (1.0 / periods[periods.len() / 2] - 0.05) / 4e-7
+}
+
+/// A clip of [`sweep`] on beat 0 in seconds at `rate`, playing from beat 32 at 120 BPM, after its
+/// first 20 000 frames.
+fn swept(rate: f64) -> Stretched {
+    let audio = ClipAudio::Float(audio(4_000_000, 1, |n, _| sweep(middle(rate), n) as f32));
+    let layout = SampleLayout::new(audio.frames()).unwrap();
+    let value = StretchedClipValue::new(audio, layout, Beat::new(0.0)).with_map(speed(rate));
+    let mut rig = rig(playing(0, 32.0), value);
+    rig.to(20_000);
+    rig
+}
+
+/// Changes the tempo of `rig`, a clip in seconds at `rate`, so that what is read now moves by
+/// `moved` source frames, and returns the source frame read now under it.
+fn drag(rig: &mut Stretched, rate: f64, bpm: &mut f64, moved: f64) -> f64 {
+    let now = Frame::new(rig.frame() as u64);
+    let beat = rig.transport.current().position_at(now).beat.get();
+    let source = rate * beat * 2_880_000.0 / *bpm + moved;
+    *bpm = rate * beat * 2_880_000.0 / source;
+    rig.command(tempo(*bpm));
+    source
+}
+
+/// What is heard of a clip of [`sweep`] under a tempo dragged, new at every block of 64, down for
+/// half of 400 blocks and up again: it keeps its level with no step, and every 1024 frames what is
+/// heard is within `near` source frames of what is read. Then the drag ends, and two bridges'
+/// lengths on it is within 500 frames of the path and nothing bridges any more. Returns the
+/// bridges the drag made.
+#[track_caller]
+fn heard_through_a_drag(rate: f64, moved: f64, near: f64) -> u64 {
+    let mut rig = swept(rate);
+    let late = rig.handle.late_primings().lost;
+    let (mut bpm, mut read) = (120.0, Vec::new());
+    for block in 0..400 {
+        let moved = if block < 200 { moved } else { -moved };
+        read.push(drag(&mut rig, rate, &mut bpm, moved));
+        rig.block(64);
+    }
+    let bridges = rig.handle.late_primings().lost - late;
+    // The path at the drag's end, which it goes on from at its speed.
+    let end = read[399] + 64.0 * rate * 120.0 / bpm;
+    let ended = rig.frame();
+    rig.to(ended + 2 * BRIDGE + 1024);
+    let at_rest = rig.handle.late_primings();
+    rig.to(ended + 2 * BRIDGE + 4096);
+    assert_eq!(rig.handle.late_primings(), at_rest, "{rate} {moved}");
+    let out = rig.mono_out();
+    assert!(
+        largest_step(out) < 0.35,
+        "{rate} {moved}: {}",
+        largest_step(out)
+    );
+    for (at, part) in out[20_000..].as_chunks::<256>().0.iter().enumerate() {
+        let peak = part.iter().fold(0.0f64, |peak, x| peak.max(x.abs()));
+        assert!(peak > 0.45, "{rate} {moved}: a peak of {peak} at {at}");
+    }
+    for block in (8..392).step_by(16) {
+        let at = 20_000 + 64 * block;
+        let off = heard(out, at, middle(rate)) - read[block];
+        assert!(off.abs() < near, "{rate} {moved}: {off} off at {at}");
+    }
+    let since = 2 * BRIDGE + 2048;
+    let off = heard(out, ended + since, middle(rate)) - (end + since as f64 * rate * 120.0 / bpm);
+    assert!(
+        off.abs() < 500.0,
+        "{rate} {moved}: {off} off after the drag"
+    );
+    bridges
+}
+
 /// From frame `from` on, `out` is a tone of [`slow_tone`]'s pitch and level with no step.
 #[track_caller]
 fn keeps_the_tone(out: &[f64], from: usize) {
@@ -430,6 +528,18 @@ fn a_tempo_drag_is_followed_without_a_bridge() {
     }
 }
 
+/// A tempo dragged that moves what is read by more than a hop at every block is bridged: the
+/// source is heard at its own pitch and level, no further from the path than a bridge's length
+/// covers at its speed, and it is stretched again within two bridges' lengths of the drag's end.
+#[test]
+fn a_drag_past_what_a_vocoder_follows_is_heard_as_the_source_on_its_path() {
+    for (rate, moved) in [(0.5, 300.0), (1.0, 300.0), (2.0, 300.0)] {
+        let ceiling = BRIDGE as f64 * f64::max(rate, 1.0);
+        let bridges = heard_through_a_drag(rate, moved, ceiling + 1500.0);
+        assert!(bridges > 0, "{rate} {moved}");
+    }
+}
+
 /// A tempo dragged that moves nothing read now is never bridged: a clip in beats under any
 /// tempo, and a clip in seconds under a drag of a tempo point ahead of the playhead or of points
 /// put at it.
@@ -464,6 +574,190 @@ fn a_tempo_drag_that_moves_nothing_read_bridges_nothing() {
         }
         assert_eq!(rig.handle.late_primings(), late, "{at_the_playhead}");
         keeps_the_tone(rig.mono_out(), 20_000);
+    }
+}
+
+/// A quiet tone with an attack of 32 frames at each of `attacks`.
+fn struck(attacks: &[usize], n: usize) -> f64 {
+    if attacks.iter().any(|&at| (at..at + 32).contains(&n)) {
+        if n % 8 < 4 { 0.9 } else { -0.9 }
+    } else {
+        slow_tone(n) / 5.0
+    }
+}
+
+/// A tempo's beats a minute at `block` of a drag that goes to and fro: under a clip in seconds at
+/// speed 2 and beat 32, each change moves what is read by 1 024 source frames, which no vocoder
+/// follows.
+fn to_and_fro(block: usize) -> f64 {
+    if block.is_multiple_of(2) {
+        120.0
+    } else {
+        120.08
+    }
+}
+
+/// A clip of [`struck`] at speed 2 in seconds, playing from beat 32, after 20 000 frames and 9
+/// blocks of [`to_and_fro`], so that it is bridged.
+fn struck_in_a_drag(attacks: Vec<usize>) -> (Stretched, ClipAudio<f32>) {
+    let audio = ClipAudio::Float(audio(4_000_000, 1, |n, _| struck(&attacks, n) as f32));
+    let layout = SampleLayout::new(audio.frames()).unwrap();
+    let value = StretchedClipValue::new(audio.clone(), layout, Beat::new(0.0)).with_map(speed(2.0));
+    let mut rig = rig(playing(0, 32.0), value);
+    rig.to(20_000);
+    let late = rig.handle.late_primings().lost;
+    for block in 0..9 {
+        rig.command(tempo(to_and_fro(block)));
+        rig.block(64);
+    }
+    assert!(
+        rig.handle.late_primings().lost > late,
+        "bridged by the drag"
+    );
+    (rig, audio)
+}
+
+/// The attack at source frame `target` is read whole from output frame `on`: the source was read
+/// from its place on the path there, at unit step.
+#[track_caller]
+fn whole(rig: &Stretched, attacks: &[usize], on: usize, target: usize) {
+    near(rig.mono_out(), on - 4..on + 36, 1e-6, |n| {
+        struck(attacks, target + n - on)
+    });
+}
+
+/// A seek inside a drag, and a second one a block later, each have the source read from their own
+/// target at once, the drag going on: the attack 100 frames past it is whole and on its frame.
+#[test]
+fn a_seek_inside_a_drag_is_read_from_its_target_at_once() {
+    let attacks = vec![400_000, 900_000];
+    let (mut rig, _) = struck_in_a_drag(attacks.clone());
+    let mut on = Vec::new();
+    for (block, &target) in attacks.iter().enumerate() {
+        let bpm = to_and_fro(block);
+        rig.command(tempo(bpm));
+        on.push(rig.frame() + 100);
+        // Half a source frame on, so that the frame read is not a rounding's.
+        rig.seek((target as f64 - 99.5) * bpm / (2.0 * 2_880_000.0));
+        rig.block(64);
+    }
+    // The first target's attack is past the second seek: only the second is heard to its end.
+    for block in 0..4 {
+        rig.command(tempo(to_and_fro(block)));
+        rig.block(64);
+    }
+    whole(&rig, &attacks, on[1], attacks[1]);
+
+    let (mut rig, _) = struck_in_a_drag(attacks.clone());
+    rig.command(tempo(120.0));
+    let on = rig.frame() + 100;
+    rig.seek((attacks[0] as f64 - 99.5) * 120.0 / (2.0 * 2_880_000.0));
+    rig.block(64);
+    for block in 1..4 {
+        rig.command(tempo(to_and_fro(block)));
+        rig.block(64);
+    }
+    whole(&rig, &attacks, on, attacks[0]);
+}
+
+/// A seek queued inside a drag, further ahead than a priming takes, is read from its target on its
+/// frame.
+#[test]
+fn a_queued_seek_inside_a_drag_is_read_from_its_target() {
+    let attacks = vec![400_000];
+    let (mut rig, _) = struck_in_a_drag(attacks.clone());
+    let at = rig.frame() + 128 * 64;
+    rig.command(tempo(120.0));
+    rig.command(Command::Seek {
+        to: Beat::new((attacks[0] as f64 - 99.5) / 48_000.0),
+        at: At::Frame(Frame::new(at as u64)),
+    });
+    for block in 0..126 {
+        rig.command(tempo(to_and_fro(block)));
+        rig.block(64);
+    }
+    // The drag rests on the tempo the target was placed at for the last blocks before it.
+    rig.command(tempo(120.0));
+    rig.to(at + 2_048);
+    whole(&rig, &attacks, at + 100, attacks[0]);
+}
+
+/// A loop's wraps inside a drag, of a loop whose length is less than a drag may lag, have the
+/// source read from the loop's start on the wrap's frame.
+#[test]
+fn a_wrap_inside_a_drag_is_read_from_the_loops_start_at_once() {
+    // 600 output frames, 1 200 source frames, ahead of the playhead.
+    let (from, to) = (33.0, 33.025);
+    let target = (from * 48_000.0) as usize + 100;
+    let attacks = vec![target];
+    let (mut rig, _) = struck_in_a_drag(attacks.clone());
+    rig.command(loop_of(Some((from, to))));
+    let mut wraps = Vec::new();
+    for block in 0..500 {
+        let start = rig.frame();
+        let beat = rig
+            .transport
+            .current()
+            .position_at(Frame::new(start as u64))
+            .beat
+            .get();
+        // The tempo the loop's start is read at is one the attack was placed for.
+        let nears = beat + 128.0 / BEAT as f64 >= to;
+        rig.command(tempo(if nears { 120.0 } else { to_and_fro(block) }));
+        let now = |n: usize| {
+            rig.transport
+                .current()
+                .position_at(Frame::new(n as u64))
+                .beat
+                .get()
+        };
+        wraps.extend((start + 1..start + 64).filter(|&n| now(n) < now(n - 1)));
+        rig.block(64);
+    }
+    assert!(wraps.len() > 4, "{wraps:?}");
+    for on in wraps {
+        whole(&rig, &attacks, on + 100, target);
+    }
+}
+
+/// A clip moved inside a drag, by less than a drag may lag, is read from where it now lies at
+/// once, whenever in the drag it is moved.
+#[test]
+fn a_clip_moved_inside_a_drag_is_read_from_its_new_place_at_once() {
+    // The move, 300 source frames on.
+    let start = -300.0 / 48_000.0;
+    for phase in 0..12 {
+        // Where in the source the clip so moved reads 100 frames after the move.
+        let drag = |rig: &mut Stretched| {
+            for block in 9..9 + 2 * phase {
+                rig.command(tempo(to_and_fro(block)));
+                rig.block(64);
+            }
+            rig.command(tempo(120.0));
+        };
+        let (mut probe, _) = struck_in_a_drag(Vec::new());
+        drag(&mut probe);
+        let now = Frame::new(probe.frame() as u64);
+        let beat = probe.transport.current().position_at(now).beat.get();
+        let attacks = vec![((beat - start) * 2.0 * 24_000.0) as usize + 100];
+
+        let (mut rig, audio) = struck_in_a_drag(attacks.clone());
+        drag(&mut rig);
+        let on = rig.frame() + 100;
+        let layout = SampleLayout::new(audio.frames()).unwrap();
+        let moved = StretchedClipValue::new(audio, layout, Beat::new(start)).with_map(speed(2.0));
+        rig.handle.set(moved).unwrap();
+        rig.block(64);
+        for block in 1..4 {
+            rig.command(tempo(to_and_fro(block)));
+            rig.block(64);
+        }
+        // To within a source frame: the place in the source is a rounding's to that.
+        let out = rig.mono_out();
+        let read = (attacks[0] - 1..=attacks[0] + 1).any(|target| {
+            (on - 4..on + 36).all(|n| (out[n] - struck(&attacks, target + n - on)).abs() < 1e-6)
+        });
+        assert!(read, "phase {phase}: {:?}", &out[on - 4..on + 4]);
     }
 }
 

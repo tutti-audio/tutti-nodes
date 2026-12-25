@@ -40,6 +40,9 @@ pub(crate) trait Engine<F: Float, M: Material<F>>: Send + 'static {
     /// The audio, its layout or its reading is not what it was.
     fn replaced(&mut self) {}
 
+    /// The clip's start or time map is not what it was.
+    fn relaid(&mut self) {}
+
     /// Writes to `out` the frames of a side: `positions.len() - 1` of them, the first at the
     /// output frame `side.first`.
     fn render(
@@ -654,6 +657,8 @@ pub(crate) struct ClipProcessor<F: Float, M: Material<F>, E: Engine<F, M> = Dire
     pub(crate) value_seen: u64,
     /// The `content` of the value composed from last.
     pub(crate) content: u64,
+    /// The `place` of that value.
+    pub(crate) place: u64,
     pub(crate) voice: Voice<F>,
     pub(crate) applied: GaugeWriter<Generation>,
     pub(crate) out_of_range: CounterWriter<Losses>,
@@ -700,6 +705,10 @@ impl<F: Float, M: Material<F>, E: Engine<F, M>> Processor<F> for ClipProcessor<F
         self.content = value.content;
         if replaced {
             self.engine.replaced();
+        }
+        if value.place != self.place {
+            self.place = value.place;
+            self.engine.relaid();
         }
         if published || !follows || self.voice.starved() {
             self.voice.check(

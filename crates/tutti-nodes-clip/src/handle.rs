@@ -35,6 +35,8 @@ pub(crate) struct Stored<F: Float, A = ClipAudio<F>> {
     pub(crate) generation: Generation,
     /// Moves when the audio, the layout or the interpolation does.
     pub(crate) content: u64,
+    /// Moves when the clip's start or time map does: what is read where on the timeline.
+    pub(crate) place: u64,
     pub(crate) clip: Option<Prepared<F, A>>,
 }
 
@@ -98,6 +100,16 @@ impl Reading {
     };
 }
 
+/// Whether two values' time maps are one: the same points, shared.
+fn same_map(a: Option<&ClipMap>, b: Option<&ClipMap>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(ClipMap::Seconds(a)), Some(ClipMap::Seconds(b))) => Arc::ptr_eq(a, b),
+        (Some(ClipMap::Beats(a)), Some(ClipMap::Beats(b))) => Arc::ptr_eq(a, b),
+        _ => false,
+    }
+}
+
 /// A [`ClipValue`] with what the control side builds from it.
 pub(crate) struct Prepared<F: Float, A = ClipAudio<F>> {
     pub(crate) audio: A,
@@ -147,6 +159,7 @@ pub struct ClipHandle<F: Float, A = ClipAudio<F>> {
     rate: SampleRate,
     current: Option<ClipValue<F, A>>,
     content: u64,
+    place: u64,
     issued: Generation,
     band: Option<Arc<BandLimit<F>>>,
     applied: Gauge<Generation>,
@@ -195,6 +208,7 @@ impl<F: Float, A: Send + Sync + 'static> ClipHandle<F, A> {
         let values = Publisher::new(Stored {
             generation: Generation::new(0),
             content: 0,
+            place: 0,
             clip: None,
         });
         // Each processor reopens the writers.
@@ -220,6 +234,7 @@ impl<F: Float, A: Send + Sync + 'static> ClipHandle<F, A> {
             rate,
             current: None,
             content: 0,
+            place: 0,
             issued: Generation::new(0),
             band: None,
             applied,
@@ -278,11 +293,15 @@ impl<F: Float, A: Send + Sync + 'static> ClipHandle<F, A> {
         changed: bool,
     ) -> Generation {
         self.content += u64::from(changed);
+        self.place += u64::from(self.current.as_ref().is_some_and(|old| {
+            old.start != value.start || !same_map(old.map.as_ref(), value.map.as_ref())
+        }));
         self.issued = Generation::new(self.issued.get().wrapping_add(1));
         self.band.clone_from(&prepared.band);
         self.values.publish(Stored {
             generation: self.issued,
             content: self.content,
+            place: self.place,
             clip: Some(prepared),
         });
         self.current = Some(value);

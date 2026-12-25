@@ -168,9 +168,9 @@ impl<F: Float, A: Send + Sync + 'static> Shared<F, A> {
         let mut transport = cx.reader(&self.transport);
         let mut values = cx.reader(&self.values);
         let transport_seen = transport.lend().seq();
-        let (value_seen, content) = {
+        let (value_seen, content, place) = {
             let value = values.lend();
-            (value.seq(), value.content)
+            (value.seq(), value.content, value.place)
         };
         let processor = ClipProcessor {
             engine,
@@ -181,6 +181,7 @@ impl<F: Float, A: Send + Sync + 'static> Shared<F, A> {
             values,
             value_seen,
             content,
+            place,
             material,
             voice: Voice::new(self.channels.channels()),
             applied,

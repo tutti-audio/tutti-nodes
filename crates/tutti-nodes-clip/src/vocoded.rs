@@ -101,6 +101,8 @@ struct Bridge {
     /// The place the source was read from before it was moved to the path's, and the index of the
     /// move: the two are crossfaded over [`AHEAD`] frames from there.
     left: Option<(i64, i64, i64)>,
+    /// The clip was laid elsewhere on the timeline: the source read is placed on the path at once.
+    relaid: bool,
 }
 
 /// The gain of the side a crossfade goes to, at `at` of one that starts at `from`: linear, the
@@ -794,6 +796,7 @@ impl<F: Float + FftFloat> Vocoded<F> {
             next: (index, position),
             join: primes.then_some(join),
             left: None,
+            relaid: false,
         });
         self.late.add(Losses::lost(1));
     }
@@ -1060,6 +1063,12 @@ where
         }
     }
 
+    fn relaid(&mut self) {
+        if let Some(bridge) = &mut self.bridge {
+            bridge.relaid = true;
+        }
+    }
+
     fn broken(&mut self) {
         self.head().stage = Stage::Idle;
         (self.switched, self.bridge) = (None, None);
@@ -1111,23 +1120,44 @@ where
             .bridge
             .filter(|bridge| bridge.anchor == anchor && !bridge.join.is_some_and(done));
         if let Some(mut bridge) = self.bridge.filter(|_| !side.run_on && current) {
-            // Composed where it did not leave off, or with the path moved there (a wrap, a jump
-            // of the map, a change composed again): it goes on from the path's place.
-            // A move of the path is followed by going on from the path's place.
             self.moved = false;
             let (next, expected) = bridge.next;
-            if index != next || (position - expected).unsigned_abs() > 1u128 << 32 {
+            // Frames composed again are a change's. The source is not placed anew for each, as
+            // changes closer than a splice is long would leave nothing but splices, at neither
+            // the source's pitch nor its level. It reads on from its place until it has for a
+            // bridge's length, or the path is further from it than it covers in one, and in one
+            // at unit step where it is slower.
+            let lag = (position >> 32) as i64 - (bridge.position + index - bridge.from);
+            let speed =
+                (side.positions[len].get() - position).unsigned_abs() as f64 / COUNTS / len as f64;
+            let spent = index >= bridge.from + self.bridge_frames
+                || lag.unsigned_abs() > (self.bridge_frames as f64 * speed.max(1.0)) as u64;
+            // Composed past where it left off, or with the path jumped there: a wrap, a jump of
+            // the map.
+            let jumped =
+                index > next || index == next && (position - expected).unsigned_abs() > 1u128 << 32;
+            // Nor has a place frames from before it was placed: after a wrap, say.
+            let before = index < bridge.from;
+            let again = index != next || jumped || bridge.relaid;
+            if jumped || before || bridge.relaid || index < next && spent {
+                bridge.relaid = false;
                 (bridge.from, bridge.position) = (index, (position >> 32) as i64);
-                self.bridge = Some(bridge);
-                // Where the path moved what it primes for, it primes anew.
-                let moved = bridge.join.is_some_and(|join| {
+            }
+            self.bridge = Some(bridge);
+            // Where the path moved what it primes for, it primes anew.
+            let moved = again
+                && bridge.join.is_some_and(|join| {
                     let head = self.head();
                     let (there, _) = head.probe(source.path, join);
                     (there - head.first_position as f64 / COUNTS).abs() > 1.0
                 });
-                if moved {
-                    self.start_bridge(source.path, index, position);
-                }
+            if moved {
+                let join = index + self.bridge_frames;
+                bridge.join = (!self.wraps_soon_after(side.transport, source.path.frame(join))
+                    && self.heads[now].aim(source.path, join, false))
+                .then_some(join);
+                self.heads[now].anchor = anchor;
+                self.bridge = Some(bridge);
             }
             // No wrap comes soon any more: the loop is off, or longer, or past.
             let join = index + self.bridge_frames;
