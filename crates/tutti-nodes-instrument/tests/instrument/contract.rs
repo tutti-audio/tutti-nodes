@@ -1,5 +1,6 @@
 //! The checks of `tutti-nodes-contract`, with events.
 
+use crate::strip::Sides;
 use crate::support::{
     BLOCK, Level, One, SHAPE, control, instrument, off, on, real_time, rules, streams, sysex,
 };
@@ -62,7 +63,14 @@ fn played_stealing<F: Float>() -> Instance<F> {
     Instance::new(node).with_events(0, phrase())
 }
 
+/// The same phrase on voices of two sides, so the strip's stereo law runs.
+fn played_sides<F: Float>() -> Instance<F> {
+    let node = Instrument::new(rules(4), One, Sides::new(0.5, -0.25)).0;
+    Instance::new(node).with_events(0, phrase())
+}
+
 fn every_width<F: Float>() {
+    checks(played_sides::<F>);
     checks(played_stealing::<F>);
     checks(played::<F>);
     checks(played_synth::<F>);

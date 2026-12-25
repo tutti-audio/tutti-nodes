@@ -1,5 +1,6 @@
 //! [`ChannelStrip`], General MIDI 2's level, pan and send laws for a voice of one signal.
 
+use core::f64::consts::SQRT_2;
 use tutti_buffers::Float;
 use tutti_dsp_interpolation::Ramp;
 use tutti_dsp_spatial::{PanLaw, pan_gains};
@@ -11,8 +12,8 @@ use crate::channel::VoiceChannel;
 use crate::instrument::GAIN_RAMP;
 use crate::voice::VoiceOutputs;
 
-/// General MIDI 2's channel laws, for a voice that renders one signal and has no level, pan or
-/// sends of its own. [`SynthVoice`](crate::SynthVoice) is one.
+/// General MIDI 2's channel laws, for a voice that renders one signal, or a stereo one, and has
+/// no level, pan or sends of its own. [`SynthVoice`](crate::SynthVoice) is one.
 ///
 /// # Laws
 ///
@@ -24,6 +25,17 @@ use crate::voice::VoiceOutputs;
 ///
 /// A change reaches a sounding note's gains in a straight line over [`GAIN_RAMP`]; a new note
 /// is at them at once. Master Volume and the level cell are the instrument's, over every voice.
+///
+/// # A stereo voice
+///
+/// [`apply_stereo`](Self::apply_stereo) is for a voice whose own sound has a left and a right,
+/// with each of its parts placed by RP-036's law, so that a part in the middle has `cos(pi/4)` of
+/// its amplitude on each side. Each side is scaled by `sqrt(2)` times the law's gain for it at
+/// the channel's position: `sqrt(2) cos` on the left, `sqrt(2) sin` on the right. In the middle
+/// both are 1, so a centred part comes out as [`apply`](Self::apply) gives that of one signal.
+/// The channel's Pan moves the balance of the two sides and mixes neither into the other: at an
+/// end of its travel the far side is silent and the near one is `sqrt(2)` of what the voice gave
+/// it. A send is its side of the main output times the level.
 ///
 /// # Keys of a Rhythm Channel
 ///
@@ -77,14 +89,8 @@ impl ChannelStrip {
     /// Takes the voice's next frames from the left plane of the main output, and writes them to
     /// all six planes at the gains of `channel`.
     pub fn apply<F: Float>(&mut self, channel: &VoiceChannel<'_>, out: &mut VoiceOutputs<'_, F>) {
-        for (ramp, target) in self.gains.iter_mut().zip(targets(channel)) {
-            ramp.retarget(target);
-            if self.fresh {
-                ramp.jump_to_target();
-            }
-        }
         let frames = out.len();
-        self.fresh &= frames == 0;
+        self.aim(channel, frames);
         let [left, right, reverb, chorus] = self
             .gains
             .each_mut()
@@ -128,6 +134,63 @@ impl ChannelStrip {
         for sample in source {
             *sample *= gain;
         }
+    }
+
+    /// Takes the voice's next frames from both planes of the main output, a stereo signal as
+    /// [A stereo voice](Self#a-stereo-voice) has it, and writes them to all six planes at the
+    /// gains of `channel`.
+    pub fn apply_stereo<F: Float>(
+        &mut self,
+        channel: &VoiceChannel<'_>,
+        out: &mut VoiceOutputs<'_, F>,
+    ) {
+        let frames = out.len();
+        self.aim(channel, frames);
+        let [left, right, reverb, chorus] = self
+            .gains
+            .each_mut()
+            .map(|ramp| ramp.block(Samples::new(frames)));
+        let moving = [&left, &right, &reverb, &chorus]
+            .iter()
+            .fold(0, |most, ramp| most.max(ramp.blended().get()))
+            .min(frames);
+        let [main_left, main_right] = &mut out.main;
+        let [reverb_left, reverb_right] = &mut out.reverb;
+        let [chorus_left, chorus_right] = &mut out.chorus;
+        for (side, main, to_reverb, to_chorus) in [
+            (&left, main_left, reverb_left, chorus_left),
+            (&right, main_right, reverb_right, chorus_right),
+        ] {
+            let main = &mut main[..frames];
+            for (frame, sample) in main[..moving].iter_mut().enumerate() {
+                *sample *= F::from_design(SQRT_2 * side.value_at(frame));
+                to_reverb[frame] = *sample * F::from_design(reverb.value_at(frame));
+                to_chorus[frame] = *sample * F::from_design(chorus.value_at(frame));
+            }
+            let gain = F::from_design(SQRT_2 * side.target());
+            let reverb = F::from_design(reverb.target());
+            let chorus = F::from_design(chorus.target());
+            let sends = to_reverb[moving..frames]
+                .iter_mut()
+                .zip(&mut to_chorus[moving..frames]);
+            for (sample, (to_reverb, to_chorus)) in main[moving..].iter_mut().zip(sends) {
+                *sample *= gain;
+                *to_reverb = *sample * reverb;
+                *to_chorus = *sample * chorus;
+            }
+        }
+    }
+
+    /// Aims the gains at what `channel` gives, at once for a note that has given no frame, and
+    /// counts the `frames` about to be written.
+    fn aim(&mut self, channel: &VoiceChannel<'_>, frames: usize) {
+        for (ramp, target) in self.gains.iter_mut().zip(targets(channel)) {
+            ramp.retarget(target);
+            if self.fresh {
+                ramp.jump_to_target();
+            }
+        }
+        self.fresh &= frames == 0;
     }
 }
 

@@ -13,6 +13,7 @@ mod keys;
 mod lfo;
 mod replies;
 mod sound;
+mod strip;
 mod support;
 mod synth;
 mod tuning;

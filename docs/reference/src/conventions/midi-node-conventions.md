@@ -329,6 +329,14 @@ as M15 to M17 say: each silences its voices or releases them at its own frame.
 
 *Test*: `system_reset_and_general_midi_system_on_silence_the_voices`; `an_active_sensing_timeout_releases_at_its_frame`.
 
+<a id="m102"></a>**M102.** `ChannelStrip::apply_stereo` shall scale the left side of a voice's signal by `sqrt(2)` times RP-036's
+gain for the left at the channel's position and the right side likewise, with the channel's level as M36 has it, and each
+send from its own side. A voice places its parts by RP-036, so a centred part comes out as that of one signal.
+
+*Test* (`tutti-nodes-instrument`): `a_centred_part_of_a_stereo_voice_comes_out_as_one_signal_does`;
+`a_stereo_voice_is_scaled_side_by_side_by_level_pan_and_sends`;
+`a_pan_sent_under_a_stereo_note_moves_in_a_straight_line`.
+
 <a id="m96"></a>**M96.** An instrument whose rules let the damper take a releasing note again (`VoiceConfig::redamper`, General MIDI 2
 section 3.3.7) shall have its voices catch such a note at the damper's frame: one above its sustain level decays from the
 level it is at to that level and holds, a `SynthVoice` by `Envelope::recapture` and a `SoundFontVoice` by `Voice::recapture`,
