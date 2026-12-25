@@ -78,6 +78,11 @@ pub struct SfzConfig {
     pub zones: Option<Zones>,
     /// What the random numbers of the file (`lorand`, `amp_random` and the like) follow from.
     pub seed: u64,
+    /// The tuning the node starts in: a key sounds at the pitch its word names, and a key whose
+    /// word is "no change" at equal temperament with A4 at 440 Hz; none, and every key in equal
+    /// temperament, unless said otherwise. [Tuning](SfzNode#tuning) says what keeps it and what
+    /// replaces it. A table is built from pitches by [`KeyTable::from_pitches`].
+    pub tuning: Option<KeyTable>,
 }
 
 impl Default for SfzConfig {
@@ -89,6 +94,7 @@ impl Default for SfzConfig {
             device: DeviceId::DEFAULT,
             zones: None,
             seed: 0,
+            tuning: None,
         }
     }
 }
@@ -121,10 +127,10 @@ impl Default for SfzConfig {
 ///
 /// # Tuning
 ///
-/// The node starts in equal temperament with A4 at 440 Hz, or in the table
-/// [`with_tuning`](Self::with_tuning) gives it, and the MIDI Tuning Standard's messages change it
-/// while it plays. The given table is tuning program 0 of bank 0, and every `prepare` stores it
-/// anew. A System Reset puts it there again and has every channel play it. A General MIDI System
+/// The node starts in equal temperament with A4 at 440 Hz, or in the table of
+/// [`SfzConfig::tuning`], and the MIDI Tuning Standard's messages change it while it plays. The
+/// configured table is tuning program 0 of bank 0, and every `prepare` stores it anew. An
+/// instrument set later plays it too, and so does a [`fork`](SfzHandle::fork). A System Reset puts it there again and has every channel play it. A General MIDI System
 /// On or Off puts every channel in equal temperament, as General MIDI 2 asks of its initial
 /// status, and keeps the programs: a channel plays the table again once it selects it (RPN
 /// 00/03, value 0), or once a message stores into program 0. A message that stores into program
@@ -197,7 +203,6 @@ pub struct SfzNode<F> {
     /// Moves when the app sets a controller.
     set: Gauge<u64>,
     transport: Option<Publisher<Transport>>,
-    tuning: Option<KeyTable>,
     readings: SfzReadings,
 }
 
@@ -302,20 +307,9 @@ impl<F: Float> SfzNode<F> {
             level,
             set: read,
             transport: None,
-            tuning: None,
             readings,
         };
         (node, handle)
-    }
-
-    /// The node starting in the tuning `table`: a key sounds at the pitch its word names, and a
-    /// key whose word is "no change" at equal temperament with A4 at 440 Hz.
-    /// [Tuning](Self#tuning) says what keeps it and what replaces it. A table is built from
-    /// pitches by [`KeyTable::from_pitches`].
-    #[must_use]
-    pub fn with_tuning(mut self, table: KeyTable) -> Self {
-        self.tuning = Some(table);
-        self
     }
 
     /// The node reading the tempo and the song position of `transport`.
@@ -379,10 +373,8 @@ impl<F: Float> SfzHandle<F> {
     /// Another node with what this handle has set now, for a render of its own, such as a
     /// bounce while this one plays: the instrument set last, the config, the level and the
     /// instrument's own controllers. It has heard no message. A later call on either handle
-    /// does not reach the other. The transport and the tuning are given to it by
-    /// [`with_transport`](SfzNode::with_transport) and
-    /// [`with_tuning`](SfzNode::with_tuning): a render without its tuning plays equal
-    /// temperament.
+    /// does not reach the other. The transport is given to it by
+    /// [`with_transport`](SfzNode::with_transport).
     #[must_use]
     pub fn fork(&self) -> (SfzNode<F>, Self) {
         SfzNode::build(
@@ -492,7 +484,6 @@ impl<F: Float + SamplePoint<F>> Node<F> for SfzNode<F> {
             level,
             outputs,
             set: self.set.clone(),
-            tuning: self.tuning,
             transport,
             sounding: self.readings.sounding.reopen(),
             readings: self.readings.clone(),

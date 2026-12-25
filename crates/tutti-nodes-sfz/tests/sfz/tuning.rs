@@ -8,7 +8,7 @@ use tutti_graph_node::testing::prepare_alone;
 use tutti_midi1::U14;
 use tutti_midi1::channel_voice::{self, NoteNumber};
 use tutti_midi1::system::{self, RealTime};
-use tutti_nodes_sfz::SfzNode;
+use tutti_nodes_sfz::{SfzConfig, SfzNode};
 use tutti_ump::midi2::{
     Attribute, BendValue, ChannelVoice, ControlValue, PerNoteManagement, Pitch,
     RegisteredPerNoteController, Velocity,
@@ -314,8 +314,11 @@ fn a_new_files_records_are_not_an_old_notes() {
 fn built_with_a_tuning() -> Rig {
     let text = "<region> sample=ramp.wav lokey=0 hikey=127 pitch_keycenter=60 amp_veltrack=0";
     let table = KeyTable::from_pitches(|key| (key.get() == 60).then(|| Semitones::new(62.0)));
-    let (node, handle) = SfzNode::new(loaded::<f64>(text), config(8));
-    let mut node = node.with_tuning(table.unwrap());
+    let config = SfzConfig {
+        tuning: table.ok(),
+        ..config(8)
+    };
+    let (mut node, handle) = SfzNode::new(loaded::<f64>(text), config);
     // A first processor, gone before the one that plays.
     drop(prepare_alone::<f64>(&mut node, &RenderConfig::default()).expect("the node prepares"));
     Rig::of(node, handle)
@@ -351,4 +354,23 @@ fn a_general_midi_system_on_is_equal_temperament_until_the_tuning_is_selected() 
     events.extend(rpn(3, 0));
     events.push(on(0, 60));
     is(cents(&mut built_with_a_tuning(), &events), 200.0);
+}
+
+/// A bounce is a fork: it plays at the tuning its node was built with.
+#[test]
+fn a_fork_keeps_the_tuning() {
+    let (node, handle) = built_with_a_tuning().handle.fork();
+    is(cents(&mut Rig::of(node, handle), &[on(0, 60)]), 200.0);
+}
+
+/// An instrument set later plays at the tuning too.
+#[test]
+fn a_new_instrument_keeps_the_tuning() {
+    let text = "<region> sample=ramp.wav lokey=0 hikey=127 pitch_keycenter=60 amp_veltrack=0";
+    let mut rig = built_with_a_tuning();
+    rig.play(100, &[]);
+    let _waiting = rig.handle.set(loaded(text));
+    rig.play(100, &[]);
+    drop(rig.handle.collect());
+    is(cents(&mut rig, &[on(0, 60)]), 200.0);
 }

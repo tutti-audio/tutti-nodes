@@ -892,9 +892,10 @@ for the next block replaced the one in force too early for one node and too late
 
 ## 2026-12-26: the tuning an instrument is built with
 
-- **It is part of the construction** (`Instrument::with_tuning`, `SfzNode::with_tuning`), stored as program 0 of bank 0
+- **It is part of the construction** (`Instrument::with_tuning`, `SfzConfig::tuning`), stored as program 0 of bank 0
   at every `prepare`: a dump alone would be lost at each new rate or device, and a render without it would play equal
-  temperament without a word.
+  temperament without a word. For the same reason `SfzHandle::fork`, which carries the config, carries it, so a bounce
+  plays it.
 - **A System Reset returns to it,** as MIDI 1.0 returns a device to its power-up status. The allocator's reset keeps
   the programs and has every channel play equal temperament, so the table is stored again, which ends that.
 - **A General MIDI System message gives equal temperament,** which is General MIDI 2's initial status; the table stays

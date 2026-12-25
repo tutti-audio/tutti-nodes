@@ -358,7 +358,8 @@ block shall be counted and not answered at all.
 `the_replies_of_a_block_are_counted_across_the_calls_it_lies_in`.
 
 <a id="m101"></a>**M101.** An instrument, and an `SfzNode`, shall start in the tuning it was built with
-(`with_tuning`), stored as tuning program 0 of bank 0 at every `prepare`. A System Reset shall put it there again, with
+(`Instrument::with_tuning`, `SfzConfig::tuning`), stored as tuning program 0 of bank 0 at every `prepare`; a fork of an
+`SfzNode` and an instrument set on it later keep it. A System Reset shall put it there again, with
 every channel playing it. A General MIDI System message leaves every channel in equal temperament (General MIDI 2 section
 4.9) with the programs kept, until a channel selects a tuning or a message stores into program 0 of bank 0.
 
@@ -366,7 +367,7 @@ every channel playing it. A General MIDI System message leaves every channel in 
 `the_tuning_built_in_is_there_at_a_second_prepare`; `a_real_time_change_moves_a_sounding_note_off_the_tuning_built_in`;
 `a_system_reset_brings_back_the_tuning_built_in`;
 `a_general_midi_system_on_is_equal_temperament_until_the_tuning_is_selected`; (`tutti-nodes-sfz`):
-`a_node_built_with_a_tuning_reads_its_file_at_it`.
+`a_node_built_with_a_tuning_reads_its_file_at_it`; `a_fork_keeps_the_tuning`; `a_new_instrument_keeps_the_tuning`.
 
 <a id="m38"></a>**M38.** An instrument shall report idle only in a block no voice sounded in and that it ends with no voice. A
 voice that gives silence keeps the node awake.

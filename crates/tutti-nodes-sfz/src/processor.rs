@@ -28,7 +28,6 @@ use tutti_units::{
 use tutti_universal_sysex::Recipient;
 use tutti_universal_sysex::Universal;
 use tutti_universal_sysex::device_control::{self, master::Master};
-use tutti_universal_sysex::tuning::KeyTable;
 use tutti_universal_sysex::universal::{NonRealTime, RealTime};
 use tutti_voice_allocation::{FrameClock, Input, InputReader};
 
@@ -187,8 +186,6 @@ pub(crate) struct Parts<F> {
     pub(crate) outputs: Box<[AudioOutput]>,
     /// Moves when the app sets a controller.
     pub(crate) set: Gauge<u64>,
-    /// The tuning the node was built with.
-    pub(crate) tuning: Option<KeyTable>,
     pub(crate) transport: Option<SyncedTransport>,
     pub(crate) sounding: Option<GaugeWriter<u32>>,
     pub(crate) readings: SfzReadings,
@@ -373,7 +370,6 @@ impl<F: Float + SamplePoint<F>> SfzProcessor<F> {
             level,
             outputs,
             set,
-            tuning,
             transport,
             sounding,
             readings,
@@ -413,7 +409,7 @@ impl<F: Float + SamplePoint<F>> SfzProcessor<F> {
             touched: [0; 16],
             down: [0; 16],
             tuner: Tuner::new(config.group, config.device, pool_size, config.zones)
-                .with_built_in(tuning),
+                .with_built_in(config.tuning),
             voices: Voices {
                 pool,
                 fades: (0..config.outputs.get() + SENDS)
