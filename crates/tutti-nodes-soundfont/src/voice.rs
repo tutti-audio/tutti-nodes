@@ -171,12 +171,13 @@ impl Note {
 /// | 75 | `decayVolEnv` | as 72 |
 /// | 76 | `freqVibLFO` | `1200 x` cents: twice or half the rate |
 /// | 77 | `vibLfoToPitch` | `50 x` cents; a depth taken down stops at none |
-/// | 78 | `delayVibLFO` | `4250 x` timecents |
+/// | 78 | `delayVibLFO` | `4250 x` timecents below the middle, `2 x` seconds added above it |
 ///
 /// Each is added where SoundFont's NRPN offsets are, so the two share the generator's NRPN
 /// range and then its own (sections 9.6.3 and 10.5). A time that is instant stays so, and a
-/// cutoff at the top of its range does not rise. CC 78 scales the delay the region has: one with
-/// none, 1 ms by default, stays short of 12 ms.
+/// cutoff at the top of its range does not rise. Below the middle CC 78 scales the delay the region
+/// has; above it the controller adds a time, so it delays a region with none by as much
+/// ([`Mix::vibrato_delay`]), and a change moves the start of a vibrato that has not started.
 ///
 /// A controller that a modulator of the note's region reads, as a source or as an amount's, is
 /// the bank's: the region gets no offset for that one. A Rhythm Channel gets none
@@ -335,6 +336,7 @@ fn mix(controls: Controls, modulation: &Modulation) -> Mix {
         chorus: send(controls.chorus_send),
         cutoff: modulation.filter_cutoff,
         vibrato: modulation.routed_lfo_pitch,
+        // The voice adds its own, which counts frames at its rate.
         vibrato_delay: Samples::ZERO,
         filter_sweep: modulation.lfo_filter,
         tremolo: Db::new(half),
@@ -454,12 +456,18 @@ impl InstrumentVoice for SoundFontVoice {
         };
         self.start_waiting(channel, bank);
         let offsets = self.offsets(channel, bank);
+        let later = Offsets::later(channel.modulation.sound, self.named);
+        // `as` saturates, and neither factor is negative.
+        let later = Samples::new((later.get() * self.rate.get()).round() as usize);
         let pitch = Cents::new(100.0 * channel.modulation.bend.get());
         self.voice.render(
             bank,
             &unrouted(channel, offsets),
             pitch,
-            mix(channel.key_controls, &channel.modulation),
+            Mix {
+                vibrato_delay: later,
+                ..mix(channel.key_controls, &channel.modulation)
+            },
             Outputs {
                 dry: out.main,
                 reverb: out.reverb,

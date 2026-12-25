@@ -7,7 +7,7 @@ use tutti_nodes_instrument::SoundControllers;
 use tutti_soundfont::{ChannelInputs, NoteSources, Region};
 use tutti_soundfont_file::{SourceController, ValueGenerator};
 use tutti_ump::midi1::{U7, U14};
-use tutti_units::Bipolar;
+use tutti_units::{Bipolar, Seconds};
 
 /// The first Sound Controller.
 const FIRST: u8 = 71;
@@ -28,9 +28,13 @@ const RATE: f64 = 1_200.0;
 /// How far CC 77 moves `vibLfoToPitch`, in cents.
 const DEPTH: f64 = 50.0;
 
-/// How far CC 78 moves `delayVibLFO`, in timecents: the range SoundFont's NRPN has for it
-/// (SoundFont 2.04 section 9.6.3).
+/// How far CC 78 below the middle moves `delayVibLFO`, in timecents: the range SoundFont's NRPN
+/// has for it (SoundFont 2.04 section 9.6.3).
 const DELAY: f64 = 4_250.0;
+
+/// The time CC 78 at the top adds to the vibrato's delay: an offset in timecents only scales the
+/// region's, which by default is 1 ms.
+const LATER: Seconds = Seconds::new(2.0);
 
 /// The Sound Controllers that the modulators of a region read, a bit each from CC 71.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -115,8 +119,14 @@ impl Offsets {
             decay: of(75, sound.decay, TIME),
             rate: of(76, sound.vibrato_rate, RATE),
             depth: of(77, sound.vibrato_depth, DEPTH),
-            delay: of(78, sound.vibrato_delay, DELAY),
+            delay: of(78, sound.vibrato_delay, DELAY).min(0),
         }
+    }
+
+    /// The time CC 78 above the middle adds to the vibrato's delay for a region whose bank maps
+    /// `named`.
+    pub(crate) fn later(sound: SoundControllers, named: Named) -> Seconds {
+        Seconds::new(LATER.get() * named.unnamed(78, sound.vibrato_delay).max(0.0))
     }
 
     /// The offset of `generator`.

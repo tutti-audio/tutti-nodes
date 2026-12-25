@@ -12,9 +12,6 @@ a node; each is a change to the crate named.
 
 ## Instruments
 
-- **Vibrato Delay (CC 78) can only scale a region's delay** (M90): a region with none, 1 ms by default, stays short of
-  12 ms. A delay in seconds beside the region's needs a field of `tutti-soundfont`'s `Mix`.
-
 - **`PianoNote`'s decay times and bridge do not follow its pitch.** Their cells start at a piano's figures for the pitch
   the node is built with; a pitch written later leaves them, since a cell cannot say that it was not written.
 

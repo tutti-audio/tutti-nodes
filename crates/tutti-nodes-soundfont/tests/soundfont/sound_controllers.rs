@@ -87,12 +87,49 @@ fn the_vibrato_rate_control_is_an_offset_of_the_lfos_rate() {
 }
 
 #[test]
-fn the_vibrato_delay_control_scales_the_lfos_delay() {
-    // -6000 timecents is 31 ms, and 4250 more 365 ms.
+fn the_vibrato_delay_control_below_the_middle_scales_the_lfos_delay() {
+    // -6000 timecents is 31 ms, and 4250 fewer 2.7 ms.
     let depth = amount(VIB_LFO_TO_PITCH, 100);
     let base = [depth, amount(DELAY_VIB_LFO, -6_000)];
-    let stated = [depth, amount(DELAY_VIB_LFO, -1_750)];
-    assert_offset(SINE, 78, 127, &base, &stated);
+    let stated = [depth, amount(DELAY_VIB_LFO, -10_250)];
+    assert_offset(SINE, 78, 0, &base, &stated);
+}
+
+/// The frames CC 78 at 96 adds, `2 x 32 / 63` seconds at 48 kHz.
+const ADDED: usize = 48_762;
+
+/// The note of a region with the default delay, 47 frames, under `events`, over the blocks that
+/// reach past [`ADDED`], beside the same note with no vibrato.
+fn late(generators: &[Generator], events: &[Timed<Ump>]) -> [Vec<f64>; 2] {
+    let mut with = vec![amount(VIB_LFO_TO_PITCH, 100)];
+    with.extend_from_slice(generators);
+    let with = left(zone((0, 127), SINE, &with), events.to_vec(), 900);
+    let still = left(zone((0, 127), SINE, &[]), events.to_vec(), 900);
+    [with, still]
+}
+
+#[test]
+fn the_vibrato_delay_control_above_the_middle_adds_a_time() {
+    let [got, still] = late(&[], &[control(0, 78, 96)]);
+    let before = most_apart(&got[..ADDED], &still[..ADDED]);
+    assert!(before < 1e-9, "no vibrato before the added time: {before}");
+    let after = most_apart(&got[ADDED..ADDED + 6_000], &still[ADDED..ADDED + 6_000]);
+    assert!(after > 0.01, "and then the vibrato: {after}");
+}
+
+#[test]
+fn a_bank_that_reads_the_vibrato_delay_control_gets_no_added_time() {
+    // A modulator from CC 78 that moves nothing: the controller is the bank's.
+    let reads = modulator(controller(78), DELAY_VIB_LFO, 0);
+    let mut zone = zone((0, 127), SINE, &[amount(VIB_LFO_TO_PITCH, 100)]);
+    zone.modulators.push(reads);
+    let got = left(zone, vec![control(0, 78, 96)], 100);
+    let [_, still] = late(&[], &[]);
+    let apart = most_apart(&got, &still[..got.len()]);
+    assert!(
+        apart > 0.01,
+        "the vibrato starts at the region's own delay: {apart}"
+    );
 }
 
 #[test]

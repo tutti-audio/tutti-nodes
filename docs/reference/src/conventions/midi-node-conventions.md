@@ -532,13 +532,16 @@ pitch and the note's tuning, so the pitch wheel bends once.
 shall each be an offset of a generator of the note's region, `x` being -1 at the value 0, 0 at 64 and 1 at 127:
 `initialFilterQ` by `240.8 x` centibels (71), `releaseVolEnv`, `attackVolEnv` and `decayVolEnv` by `4800 x` timecents
 (72, 73, 75), `initialFilterFc` by `4800 x` cents (74), `freqVibLFO` by `1200 x` cents (76), `vibLfoToPitch` by `50 x`
-cents with a depth taken down stopping at none (77), and `delayVibLFO` by `4250 x` timecents (78). A controller that a
+cents with a depth taken down stopping at none (77), and `delayVibLFO` by `4250 x` timecents below the middle (78). Above
+it CC 78 shall add `2 x` seconds to the delay, as `SynthVoice` does (M86), since an offset in timecents only scales it; the
+vibrato of a note that has started shall be left as it is. A controller that a
 modulator of the region reads shall be left to the bank, and no offset given for it. A routed controller and a Rhythm
 Channel shall give none. The specification says which way each moves the sound and leaves the figures to the instrument.
 
 *Test* (`tutti-nodes-soundfont`): `brightness_is_an_offset_of_the_initial_cutoff`;
 `harmonic_content_is_an_offset_of_the_resonance`; `the_vibrato_rate_control_is_an_offset_of_the_lfos_rate`;
-`the_vibrato_delay_control_scales_the_lfos_delay`; `the_vibrato_depth_control_adds_50_cents_and_takes_down_to_none`;
+`the_vibrato_delay_control_below_the_middle_scales_the_lfos_delay`;
+`the_vibrato_delay_control_above_the_middle_adds_a_time`; `a_bank_that_reads_the_vibrato_delay_control_gets_no_added_time`; `the_vibrato_depth_control_adds_50_cents_and_takes_down_to_none`;
 `the_attack_time_control_scales_the_attack_by_sixteen`; `the_release_time_control_scales_the_release_by_sixteen`;
 `the_decay_time_control_scales_the_decay_by_sixteen`; `a_controller_the_banks_modulators_read_is_left_to_them`;
 `a_routed_sound_controller_moves_no_generator`.
