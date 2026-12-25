@@ -5,7 +5,7 @@ use crate::material::{Material, drain_then_borrow};
 use crate::place::{State, place};
 use arc_lend::Reader;
 use tutti_buffers::{ChannelCount, Float, Planes, PlanesMut};
-use tutti_dsp_sample::{Interpolation, PlaybackPosition, SampleReader};
+use tutti_dsp_sample::{PlaybackPosition, SampleReader};
 use tutti_dsp_splice::{Entry, FADE_LENGTH, Splice};
 use tutti_graph_node::{AudioOutput, Io, Processor};
 use tutti_rt_metrics::{CounterWriter, GaugeWriter};
@@ -66,10 +66,7 @@ fn read<F: Float, M: Material<F>>(
     missing: &mut [bool],
 ) {
     let frames = positions.len() - 1;
-    let interpolation = match &clip.band {
-        Some(band) => Interpolation::Sinc(band),
-        None => Interpolation::CubicHermite,
-    };
+    let interpolation = clip.interpolation();
     let out = &mut out[..channels.count() * frames];
     let done = PlanesMut::new(out, channels).is_ok_and(|mut planes| {
         material.read_along(
@@ -120,13 +117,19 @@ impl<F: Float> Voice<F> {
         self.quiet = 0;
     }
 
+    /// Whether a frame composed ahead waits for its pages.
+    fn starved(&self) -> bool {
+        self.ready_states[..self.ready_len].iter().any(|s| s.absent)
+    }
+
     /// Compares the frames ahead with what `transport` and `clip` give them now. Where they
     /// differ, or `replaced` says the audio or its reading did, the frames ahead become the old
     /// side of a jump and are composed again.
-    fn check<A>(
+    fn check<M: Material<F>>(
         &mut self,
+        material: &mut M,
         transport: &Transport,
-        clip: Option<&Prepared<F, A>>,
+        clip: Option<&Prepared<F, M::Audio>>,
         from: Frame,
         replaced: bool,
     ) {
@@ -141,12 +144,19 @@ impl<F: Float> Voice<F> {
             &mut self.states[..len],
             &mut self.segment,
         );
+        if let Some(clip) = clip {
+            material.mark(clip, &mut self.states[..len]);
+        }
         let same = !replaced
             && self.states[..len]
                 .iter()
                 .zip(&self.ready_states[..len])
                 .all(|(now, then)| now.sounds_as(then));
         if same {
+            // What was composed is kept, and so is what it counts as.
+            for (now, then) in self.states[..len].iter_mut().zip(&self.ready_states) {
+                now.missed = then.missed;
+            }
             self.ready_states[..len].copy_from_slice(&self.states[..len]);
             self.prior = self.states[len - 1];
             return;
@@ -201,6 +211,9 @@ impl<F: Float> Voice<F> {
             &mut self.states[..=frames],
             &mut self.segment,
         );
+        if let Some(clip) = clip {
+            material.mark(clip, &mut self.states[..=frames]);
+        }
         let map = clip.and_then(|clip| clip.map.as_ref());
         let mut done = 0;
         for at in 0..frames {
@@ -218,6 +231,7 @@ impl<F: Float> Voice<F> {
             } else {
                 self.quiet = self.quiet.saturating_add(1);
             }
+            self.states[at].missed = state.absent && self.tail == 0;
             self.tail = self.tail.saturating_sub(1);
         }
         let jumps = self.states[frames - 1].jumps_to(&self.states[frames], map);
@@ -315,7 +329,7 @@ impl<F: Float> Voice<F> {
     }
 
     /// Writes the next block to `out` and composes the frames after it. Returns the frames of the
-    /// block left silent because their segment was refused.
+    /// block left silent because their segment was refused, and those because pages were not in.
     fn block<M: Material<F>>(
         &mut self,
         material: &mut M,
@@ -323,15 +337,13 @@ impl<F: Float> Voice<F> {
         clip: Option<&Prepared<F, M::Audio>>,
         from: Frame,
         out: &mut PlanesMut<'_, F>,
-    ) -> usize {
+    ) -> Silenced {
         let frames = out.frames().get();
         let width = self.channels.count();
         let from = from.get();
         let taken = frames.min(self.ready_len);
-        let mut refused = self.ready_states[..taken]
-            .iter()
-            .filter(|s| s.refused)
-            .count();
+        let mut silenced = Silenced::default();
+        silenced.count(&self.ready_states[..taken]);
         for c in 0..width {
             out.plane_mut(c)[..taken].copy_from_slice(&self.ready[c * AHEAD..][..taken]);
             self.ready
@@ -352,7 +364,7 @@ impl<F: Float> Voice<F> {
             for c in 0..width {
                 out.plane_mut(c)[done..done + len].copy_from_slice(&self.piece[c * len..][..len]);
             }
-            refused += self.states[..len].iter().filter(|s| s.refused).count();
+            silenced.count(&self.states[..len]);
             done += len;
         }
         let len = AHEAD - self.ready_len;
@@ -366,7 +378,22 @@ impl<F: Float> Voice<F> {
             self.ready_states[self.ready_len..].copy_from_slice(&self.states[..len]);
             self.ready_len = AHEAD;
         }
-        refused
+        silenced
+    }
+}
+
+/// The frames of a block left silent for a cause the node counts.
+#[derive(Clone, Copy, Debug, Default)]
+struct Silenced {
+    refused: usize,
+    missed: usize,
+}
+
+impl Silenced {
+    /// Adds those of `states`, the states of frames emitted.
+    fn count(&mut self, states: &[State]) {
+        self.refused += states.iter().filter(|s| s.refused).count();
+        self.missed += states.iter().filter(|s| s.missed).count();
     }
 }
 
@@ -421,14 +448,18 @@ impl<F: Float, M: Material<F>> Processor<F> for ClipProcessor<F, M> {
         let clip = value.clip.as_ref();
         let replaced = value.content != self.content;
         self.content = value.content;
-        if published || !follows {
-            self.voice.check(&transport, clip, from, replaced);
+        if published || !follows || self.voice.starved() {
+            self.voice
+                .check(&mut self.material, &transport, clip, from, replaced);
         }
-        let refused = self
+        let silenced = self
             .voice
             .block(&mut self.material, &transport, clip, from, &mut out);
-        if refused > 0 {
-            self.out_of_range.add(Losses::lost(refused as u64));
+        if silenced.refused > 0 {
+            self.out_of_range.add(Losses::lost(silenced.refused as u64));
+        }
+        if silenced.missed > 0 {
+            self.material.missed(silenced.missed);
         }
         // A memory clip has all it reads, so it can play the position of this snapshot, which is
         // what its handle reads here. The count goes out before the generation that `prepared`

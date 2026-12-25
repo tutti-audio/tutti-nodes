@@ -878,3 +878,15 @@ workspace holds one revision of each dependency. Where the design was silent:
 - **Stopped, the feeder plans as though the transport played** from the beat it is stopped on.
 - **A plan is bounded** at 8 192 pieces, and `Filled::within` says how far it got.
 - **A lookahead that is not finite and zero or longer is refused**; a long one keeps at most the source's pages.
+
+## 2026-12-25: a streamed clip without its pages
+
+- **A frame is there only with the 64 after it.** A gap is so seen while the old side can still be read, and it is a
+  jump to silence for the splice, as an end is; an arrival is a jump from silence.
+- **`missing` counts silent frames,** as they are emitted: those with a fade over them are heard and not counted.
+- **A frame composed ahead without its pages is composed again** when they arrive, as for any change.
+- **A queued start or seek is read ahead** from `Transport::pending_jump`, as the path that plays from it.
+- **The feeder keeps its plan** while the transport, the value and the window stay. Under a transport loop of a few
+  hundred frames a plan costs more than the read of a page.
+- **`with_notify` is a publication the node reads,** so the feeder can be given a notifier after the node has gone to
+  the graph.

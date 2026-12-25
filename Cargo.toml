@@ -130,6 +130,7 @@ tutti-dsp-analysis = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "
 # The cells a count leaves the audio thread in (`Gauge`) and the request an app raises to clear a meter. Pinned to the revision
 # `tutti-graph` takes.
 tutti-rt-metrics = { git = "https://github.com/tutti-audio/tutti-rt", rev = "ce1b7eaa24a8c130eb4c9379bbd4d802224ac524", version = "0.1.0" }
+tutti-rt-notify = { git = "https://github.com/tutti-audio/tutti-rt", rev = "ce1b7eaa24a8c130eb4c9379bbd4d802224ac524", version = "0.1.0" }
 # `SeqLockWriter`, the cell a meter writes a reading and its frame in.
 tutti-rt-seqlock = { git = "https://github.com/tutti-audio/tutti-rt", rev = "ce1b7eaa24a8c130eb4c9379bbd4d802224ac524", version = "0.1.0" }
 tutti-rt-request-flags = { git = "https://github.com/tutti-audio/tutti-rt", rev = "ce1b7eaa24a8c130eb4c9379bbd4d802224ac524", version = "0.1.0" }

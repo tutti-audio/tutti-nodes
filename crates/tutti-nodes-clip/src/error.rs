@@ -97,6 +97,14 @@ pub enum ClipError {
         /// The lookahead given.
         lookahead: Seconds,
     },
+    /// A fork was given a source of another length than the clip's.
+    #[error("a source of {frames:?} frames is not the one of {expected:?} the clip plays")]
+    OtherSource {
+        /// The frames of the source given.
+        frames: Samples,
+        /// The frames of the clip's source.
+        expected: Samples,
+    },
     /// The source cannot be paged.
     #[error("the source cannot be paged: {0}")]
     Pages(#[from] ShapeError),

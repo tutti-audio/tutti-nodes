@@ -3,13 +3,21 @@
 //! Both are read by the same [`read_along`](SampleReader::read_along) through the same processor,
 //! so a clip over pages with every page in renders what a clip over memory renders.
 
+use crate::handle::Prepared;
+use crate::place::{State, path_rate};
+use crate::processor::AHEAD;
 use crate::value::ClipAudio;
+use arc_lend::Reader;
+use core::ops::Range;
 use tutti_buffers::{Float, PlanesMut};
 use tutti_dsp_sample::{Interpolation, PlaybackPosition, SamplePoint, SampleReader};
 use tutti_nodes_stream::Pages;
-use tutti_rt_metrics::GaugeWriter;
+use tutti_nodes_stream::tutti_dsp_paging::Slots;
+use tutti_nodes_stream::tutti_dsp_sample::FrameAccess;
+use tutti_rt_metrics::{CounterWriter, GaugeWriter};
+use tutti_rt_notify::Notifier;
 use tutti_rt_slot::SlotReceiver;
-use tutti_units::Frame;
+use tutti_units::{Frame, Losses, Samples};
 
 /// Something that frames arrive in from another thread.
 pub(crate) trait Drain {
@@ -34,6 +42,13 @@ pub(crate) fn drain_then_borrow<D: Drain + ?Sized, T>(
 pub(crate) trait Material<F: Float>: Drain + Send + 'static {
     /// The audio a value of the clip holds.
     type Audio: Send + Sync + 'static;
+
+    /// Makes silent, as absent, each of `states` whose frames, with those its path runs on to,
+    /// are not all there to read.
+    fn mark(&mut self, _clip: &Prepared<F, Self::Audio>, _states: &mut [State]) {}
+
+    /// Says that `frames` frames of a block were silent for want of pages.
+    fn missed(&mut self, _frames: usize) {}
 
     /// Says that the block ended before the output frame `next`.
     fn emitted(&mut self, _next: Frame) {}
@@ -88,6 +103,11 @@ pub(crate) struct Paged<F: Float> {
     /// One past the output frame the node is at, or 0 before its first block: what the feeder
     /// plans from while the transport rolls.
     pub(crate) at: GaugeWriter<u64>,
+    /// The frames of a page.
+    pub(crate) page: usize,
+    pub(crate) missing: CounterWriter<Losses>,
+    /// Who to tell of missing frames.
+    pub(crate) notify: Reader<Option<Notifier>>,
 }
 
 impl<F: Float> Paged<F> {
@@ -107,6 +127,45 @@ impl<F: Float> Drain for Paged<F> {
 
 impl<F: Float + SamplePoint<F>> Material<F> for Paged<F> {
     type Audio = crate::Streamed;
+
+    fn mark(&mut self, clip: &Prepared<F, crate::Streamed>, states: &mut [State]) {
+        let page = self.page;
+        let pages = self.pages();
+        let there = |from: i128, to: i128, step: f64| {
+            let path = PlaybackPosition::new(from.min(to))..=PlaybackPosition::new(from.max(to));
+            let spans = clip
+                .run_on
+                .touched(path, clip.interpolation(), path_rate(step));
+            pages.as_ref().is_some_and(|pages| {
+                spans
+                    .as_slice()
+                    .iter()
+                    .all(|span| present(pages.slots(), page, span))
+            })
+        };
+        // In one go first, which is all a clip with its pages in asks for.
+        let whole = states
+            .iter()
+            .filter(|state| state.sounds)
+            .map(|state| (state.position, state.run_on(AHEAD), state.step.abs()))
+            .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1), a.2.max(b.2)));
+        if whole.is_none_or(|(from, to, step)| there(from, to, step)) {
+            return;
+        }
+        for state in states.iter_mut().filter(|state| state.sounds) {
+            if !there(state.position, state.run_on(AHEAD), state.step) {
+                state.sounds = false;
+                state.absent = true;
+            }
+        }
+    }
+
+    fn missed(&mut self, frames: usize) {
+        self.missing.add(Losses::lost(frames as u64));
+        if let Some(notifier) = self.notify.lend().as_ref() {
+            notifier.notify();
+        }
+    }
 
     fn emitted(&mut self, next: Frame) {
         self.at.set(next.get().saturating_add(1));
@@ -131,6 +190,20 @@ impl<F: Float + SamplePoint<F>> Material<F> for Paged<F> {
                 .is_ok()
         })
     }
+}
+
+/// Whether every frame of `span` is in the slots, whose pages are `page` frames long. A page
+/// holds its frames from its first, so the last of the span's in it stands for them.
+fn present<F: Float>(slots: &Slots<F>, page: usize, span: &Range<Samples>) -> bool {
+    let (mut from, end) = (span.start.get(), span.end.get());
+    while from < end {
+        let last = end.min((from / page + 1).saturating_mul(page)) - 1;
+        if slots.get(0, last).is_none() {
+            return false;
+        }
+        from = last + 1;
+    }
+    true
 }
 
 #[cfg(test)]

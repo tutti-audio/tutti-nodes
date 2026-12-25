@@ -2397,6 +2397,7 @@ dependencies = [
  "tutti-nodes-stream",
  "tutti-param",
  "tutti-rt-metrics",
+ "tutti-rt-notify",
  "tutti-rt-seqlock",
  "tutti-rt-slot",
  "tutti-tempo",
@@ -3260,6 +3261,15 @@ source = "git+https://github.com/tutti-audio/tutti-rt?rev=ce1b7eaa24a8c130eb4c93
 dependencies = [
  "atomic",
  "bytemuck",
+ "loom",
+ "tutti-rt-scope",
+]
+
+[[package]]
+name = "tutti-rt-notify"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-rt?rev=ce1b7eaa24a8c130eb4c9379bbd4d802224ac524#ce1b7eaa24a8c130eb4c9379bbd4d802224ac524"
+dependencies = [
  "loom",
  "tutti-rt-scope",
 ]

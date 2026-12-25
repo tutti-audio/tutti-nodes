@@ -10,7 +10,7 @@ use tutti_dsp_sample::{Direction, Loop, LoopMode, ReadRate, SampleLayout};
 use tutti_graph::{Graph, NodeKey, Port, Wire};
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Alignment, Arrival, AudioOutput, OutputFrame, PrepareError, RenderConfig};
-use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
+use tutti_nodes_clip::tutti_nodes_stream::{ClipSource, MemorySource};
 use tutti_nodes_clip::{
     Clip, ClipAudio, ClipError, ClipFade, ClipFeeder, ClipInterpolation, ClipMap, ClipValue,
     FeedError, Filled, Publisher, StreamCapacity, StreamedClip, StreamedClipHandle,
@@ -18,11 +18,11 @@ use tutti_nodes_clip::{
 use tutti_timeline::{SecondsPerSecond, Segment, TimeMap, Transport};
 use tutti_units::{Beat, BeatDuration, Frame, Gain, SampleRate, Samples, Seconds};
 
-const FRAMES: usize = 8_000;
+pub(crate) const FRAMES: usize = 8_000;
 
-type Source = MemorySource<f32>;
+pub(crate) type Source = MemorySource<f32>;
 
-fn capacity(page: usize) -> StreamCapacity {
+pub(crate) fn capacity(page: usize) -> StreamCapacity {
     StreamCapacity {
         page: NonZeroUsize::new(page).unwrap(),
         ..StreamCapacity::default()
@@ -114,23 +114,23 @@ fn ramp_frames(frames: std::ops::Range<usize>) -> Vec<f32> {
 }
 
 /// A streamed clip node, its handle and its feeder, over `take`.
-struct Streaming {
-    node: StreamedClip<f32>,
-    handle: StreamedClipHandle<f32>,
-    feeder: ClipFeeder<f32, Source>,
-    transport: Publisher<Transport>,
+pub(crate) struct Streaming<S: ClipSource<f32> = Source> {
+    pub(crate) node: StreamedClip<f32>,
+    pub(crate) handle: StreamedClipHandle<f32>,
+    pub(crate) feeder: ClipFeeder<f32, S>,
+    pub(crate) transport: Publisher<Transport>,
 }
 
 fn streaming(channels: ChannelMap, source: Source, page: usize, at: Transport) -> Streaming {
     streaming_with(channels, source, capacity(page), at)
 }
 
-fn streaming_with(
+pub(crate) fn streaming_with<S: ClipSource<f32>>(
     channels: ChannelMap,
-    source: Source,
+    source: S,
     capacity: StreamCapacity,
     at: Transport,
-) -> Streaming {
+) -> Streaming<S> {
     let transport = Publisher::new(at);
     let (node, handle, feeder) = StreamedClip::<f32>::new(
         &RenderConfig::default(),
@@ -149,7 +149,7 @@ fn streaming_with(
 }
 
 /// Fills until nothing more is sent.
-fn load(feeder: &mut ClipFeeder<f32, Source>) {
+pub(crate) fn load<S: ClipSource<f32>>(feeder: &mut ClipFeeder<f32, S>) {
     for _ in 0..FRAMES {
         if !matches!(feeder.fill().unwrap(), Filled::Read { .. }) {
             return;
@@ -159,14 +159,14 @@ fn load(feeder: &mut ClipFeeder<f32, Source>) {
 }
 
 /// A node being rendered, block by block.
-struct Rendering {
-    rig: NodeRig<f32>,
+pub(crate) struct Rendering {
+    pub(crate) rig: NodeRig<f32>,
     port: AudioOutput,
-    out: Vec<Vec<f32>>,
+    pub(crate) out: Vec<Vec<f32>>,
 }
 
 impl Rendering {
-    fn over(node: &mut impl tutti_graph_node::Node<f32>) -> Self {
+    pub(crate) fn over(node: &mut impl tutti_graph_node::Node<f32>) -> Self {
         let rig = NodeRig::prepare(node, RenderConfig::default()).unwrap();
         let [port] = rig.declaration().audio_outputs().indices().unwrap();
         let width = 2;
@@ -177,11 +177,11 @@ impl Rendering {
         }
     }
 
-    fn frame(&self) -> usize {
+    pub(crate) fn frame(&self) -> usize {
         self.out[0].len()
     }
 
-    fn block(&mut self, frames: usize) {
+    pub(crate) fn block(&mut self, frames: usize) {
         let at = Frame::new(self.frame() as u64);
         let follows = (self.frame() > 0).then_some(at);
         let output = OutputFrame::new(at, Alignment::ZERO, Arrival::ZERO).following(follows);
@@ -528,10 +528,10 @@ fn a_source_or_a_value_the_node_cannot_play_is_refused_by_name() {
 }
 
 /// A take far longer than the lookahead.
-const LONG: usize = 200_000;
+pub(crate) const LONG: usize = 200_000;
 
 /// Pages of 1024 frames and a lookahead of 50 ms: 7 slots for a take of 196 pages.
-fn short_sighted() -> StreamCapacity {
+pub(crate) fn short_sighted() -> StreamCapacity {
     StreamCapacity {
         lookahead: Seconds::new(0.05),
         ..capacity(1_024)

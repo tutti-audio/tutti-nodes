@@ -126,7 +126,7 @@ impl<F: Float + SamplePoint<F>> Node<F> for Clip<F> {
         &mut self,
         cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        self.shared.prepare(cx, || Ok(Memory))
+        self.shared.prepare(cx, |_| Ok(Memory))
     }
 }
 
@@ -136,7 +136,7 @@ impl<F: Float, A: Send + Sync + 'static> Shared<F, A> {
     pub(crate) fn prepare<M: Material<F, Audio = A>>(
         &mut self,
         cx: &mut PrepareContext<'_>,
-        material: impl FnOnce() -> Result<M, ClipError>,
+        material: impl FnOnce(&mut PrepareContext<'_>) -> Result<M, ClipError>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let prepared = cx.config().sample_rate();
         if prepared != self.rate {
@@ -155,7 +155,7 @@ impl<F: Float, A: Send + Sync + 'static> Shared<F, A> {
         else {
             return Err(PrepareError::failed(ClipError::InUse));
         };
-        let material = material().map_err(PrepareError::failed)?;
+        let material = material(cx).map_err(PrepareError::failed)?;
         // A processor that has not rendered is prepared for nothing, whatever the one before
         // was.
         located.set(0);

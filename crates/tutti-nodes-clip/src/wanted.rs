@@ -6,14 +6,14 @@
 //! a line, so one place of the clip states the interval the whole piece reads.
 
 use crate::handle::Prepared;
-use crate::place::{State, next_cut, place};
+use crate::place::{State, next_cut, path_rate, place};
 use crate::processor::AHEAD;
 use crate::value::Streamed;
 use core::ops::Range;
 use tutti_buffers::Float;
-use tutti_dsp_sample::{Interpolation, PlaybackPosition, ReadRate, SampleReader};
+use tutti_dsp_sample::PlaybackPosition;
 use tutti_timeline::Transport;
-use tutti_units::{Frame, ReadPosition, Samples};
+use tutti_units::{Frame, Samples};
 
 /// The pieces one plan looks at, at the most: under a short transport loop or a long tempo ramp
 /// a very long lookahead is cut into more than are worth planning.
@@ -73,21 +73,14 @@ fn piece<F: Float>(
     if !state.sounds {
         return;
     }
-    let step = state.step.abs();
     let at = |steps: f64| {
         PlaybackPosition::new(state.position.saturating_add((state.step * steps) as i128))
     };
-    let rate = ReadRate::clamped(step / ReadPosition::COUNTS_PER_FRAME);
-    let mut add = |reader: &SampleReader, from: f64, to: f64| {
-        let interpolation = match &clip.band {
-            Some(band) => Interpolation::Sinc(band),
-            None => Interpolation::CubicHermite,
-        };
-        let touched = reader.touched(at(from)..=at(to), interpolation, rate);
-        spans.extend_from_slice(touched.as_slice());
-    };
-    // A step each side, for what rounding moves.
-    let frames = frames as f64;
-    add(&clip.reader, -1.0, frames);
-    add(&clip.run_on, frames - 1.0, frames + AHEAD as f64);
+    // A step each side, for what rounding moves. The reader that runs on reads all that the
+    // clip's does, and on past the region's end.
+    let path = at(-1.0)..=at(frames as f64 + AHEAD as f64);
+    let touched = clip
+        .run_on
+        .touched(path, clip.interpolation(), path_rate(state.step));
+    spans.extend_from_slice(touched.as_slice());
 }

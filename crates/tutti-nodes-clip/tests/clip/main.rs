@@ -13,4 +13,5 @@ mod refusals;
 mod rig;
 mod sinc;
 mod splices;
+mod starved;
 mod streamed;

@@ -38,6 +38,10 @@ pub(crate) struct State {
     pub(crate) sounds: bool,
     /// Whether it is silent because its segment is out of range or short under the tempo.
     pub(crate) refused: bool,
+    /// Whether it is silent because the pages it reads, or runs on to, are not in.
+    pub(crate) absent: bool,
+    /// Whether it is a frame to count as missing: absent, with no old side fading over it.
+    pub(crate) missed: bool,
     /// Whether the transport's position jumps onto this frame.
     jumped: bool,
     /// The segment of the time map in force.
@@ -100,6 +104,11 @@ impl State {
             };
         mapped || (next.jumped && self.run_on(1).abs_diff(next.position) > SAME)
     }
+}
+
+/// The read rate of a path that moves `step` counts a frame.
+pub(crate) fn path_rate(step: f64) -> ReadRate {
+    ReadRate::clamped(step.abs() / COUNTS)
 }
 
 /// The source frames read for each output frame by a segment of `slope` over an axis that moves

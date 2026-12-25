@@ -44,6 +44,7 @@ tutti-buffers.workspace = true
 arc-lend.workspace = true
 # `Gauge` and `Counter`: the readings a handle takes.
 tutti-rt-metrics.workspace = true
+tutti-rt-notify.workspace = true
 # `Generation`: which `set` a node has applied; in the public API.
 tutti-rt-seqlock.workspace = true
 thiserror.workspace = true

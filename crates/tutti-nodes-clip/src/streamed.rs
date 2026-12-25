@@ -2,8 +2,8 @@
 //! loads its pages.
 
 use crate::error::ClipError;
-use crate::handle::Stored;
 use crate::handle::{ClipHandle, Shared, SourceBounds, StreamedClipHandle};
+use crate::handle::{Prepared, Stored};
 use crate::material::Paged;
 use crate::processor::AHEAD;
 use crate::value::Streamed;
@@ -18,11 +18,14 @@ use tutti_dsp_sample::{ReadRate, SamplePoint};
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor, RenderConfig};
 use tutti_nodes_control::Handoff;
 use tutti_nodes_stream::tutti_dsp_paging::Refused;
-use tutti_nodes_stream::{ClipSource, FeedError, Feeder, Filled as Sent, Pages, Wanted};
-use tutti_rt_metrics::{Gauge, gauge};
+use tutti_nodes_stream::{
+    ClipSource, Fault, FeedError, Feeder, Filled as Sent, Pages, SourcePanicked, Wanted,
+};
+use tutti_rt_metrics::{Counter, Gauge, counter, gauge};
+use tutti_rt_notify::Notifier;
 use tutti_rt_seqlock::Generation;
 use tutti_timeline::{Playback, Transport};
-use tutti_units::{Frame, SampleRate, Samples, Seconds};
+use tutti_units::{Frame, Losses, SampleRate, Samples, Seconds};
 
 /// The output frames planned beyond the lookahead: what a node composes past its block, what it
 /// runs on past a jump, and one more such piece.
@@ -78,9 +81,14 @@ impl StreamCapacity {
 ///
 /// The source is read a page at a time by the [`ClipFeeder`], off the audio thread, which loads
 /// what the transport will read within the capacity's lookahead: what follows the node while the
-/// transport rolls, its loop and the jumps of the map with it, and what a play would read while it
-/// is stopped. A clip further off than that holds no pages. A frame whose page is not in is
-/// silent, so a seek to where nothing is loaded is silent until the pages arrive.
+/// transport rolls, its loop, a queued start or seek and the jumps of the map with it, and what a
+/// play would read while it is stopped. A clip further off than that holds no pages.
+///
+/// A frame is played only where its page is in, with those of the 64 frames after it: what plays
+/// into a gap fades out ahead of it, and what arrives fades in. The frames silent for want of
+/// pages are counted, as [`StreamedClipHandle::missing`] reads them; those a fade is over are
+/// not. A source that fails leaves the pages from there absent, and
+/// [`ClipFeeder::fault`] says how it failed.
 ///
 /// # Ports
 ///
@@ -142,6 +150,10 @@ pub struct StreamedClip<F: Float> {
     pages: Handoff<Pages<F>>,
     /// Where the node is, which its processor writes.
     at: Gauge<u64>,
+    /// The frames silent for want of pages, which its processor counts.
+    missing: Counter<Losses>,
+    notify: Publisher<Option<Notifier>>,
+    page: usize,
 }
 
 impl<F: Float> fmt::Debug for StreamedClip<F> {
@@ -192,6 +204,8 @@ impl<F: Float> StreamedClip<F> {
         let (shared, handle) = ClipHandle::pair(config, channels, transport);
         // Each processor reopens the writer.
         let (_, at) = gauge(0);
+        let (_, missing) = counter();
+        let notify = Publisher::new(None);
         let feeder = ClipFeeder {
             feeder,
             transport: shared.transport.clone(),
@@ -200,19 +214,24 @@ impl<F: Float> StreamedClip<F> {
             window: capacity.window(session.get()),
             rate: session,
             spans: Vec::new(),
+            window_of_spans: (None, 0),
             planned: None,
             covered: None,
+            notify: notify.clone(),
         };
         let node = Self {
             shared,
             pages: Handoff::new(pages),
             at,
+            missing: missing.clone(),
+            notify,
+            page: capacity.page.get(),
         };
         let bounds = SourceBounds {
             frames,
             most: capacity.max_speed,
         };
-        let handle = StreamedClipHandle::new(handle, bounds);
+        let handle = StreamedClipHandle::new(handle, bounds, capacity, missing);
         Ok((node, handle, feeder))
     }
 }
@@ -222,12 +241,21 @@ impl<F: Float + SamplePoint<F>> Node<F> for StreamedClip<F> {
         &mut self,
         cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let (pages, at) = (&mut self.pages, &mut self.at);
-        self.shared.prepare(cx, || {
+        let (pages, at, page) = (&mut self.pages, &mut self.at, self.page);
+        let (missing, notify) = (&mut self.missing, &self.notify);
+        self.shared.prepare(cx, |cx| {
             let at = at.reopen().ok_or(ClipError::InUse)?;
+            let missing = missing.reopen().ok_or(ClipError::InUse)?;
+            let notify = cx.reader(notify);
             // The pages go on as they are: the feeder's table of them stays true.
             let pages = pages.lend(|_| {}).map_err(|_| ClipError::InUse)?;
-            Ok(Paged { pages, at })
+            Ok(Paged {
+                pages,
+                at,
+                page,
+                missing,
+                notify,
+            })
         })
     }
 }
@@ -267,7 +295,11 @@ pub enum Filled {
 ///
 /// The app runs it: it starts no thread, and each [`fill`](Self::fill) is one bounded step, at
 /// most one page read. It reads the transport and the value the node reads, and where the node
-/// is, so it needs no word of a seek or a `set`.
+/// is, so it needs no word of a seek or a `set`. It keeps its plan while the transport, the value
+/// and the frames it covers are what they were, so the calls between two blocks plan once.
+///
+/// An offline render fills until [`Filled::Ready`] before each block, and has succeeded only if no
+/// feeder faulted and [`StreamedClipHandle::missing`] did not rise.
 pub struct ClipFeeder<F: Float, T: ClipSource<F>> {
     feeder: Feeder<F, T>,
     transport: Publisher<Transport>,
@@ -277,11 +309,17 @@ pub struct ClipFeeder<F: Float, T: ClipSource<F>> {
     /// The output frames planned ahead.
     window: u64,
     rate: SampleRate,
+    /// The source frames of the plan made last, in the order they are needed.
     spans: Vec<Range<Samples>>,
+    /// The frame that plan starts at, where its spans depend on it, and how far it got from
+    /// there.
+    window_of_spans: (Option<u64>, u64),
     /// The transport and the value planned from last.
     planned: Option<(Arc<Transport>, Generation)>,
     /// The output frame up to which everything wanted has been sent, under `planned`.
     covered: Option<u64>,
+    /// Who the node tells of missing frames.
+    notify: Publisher<Option<Notifier>>,
 }
 
 impl<F: Float, T: ClipSource<F>> fmt::Debug for ClipFeeder<F, T> {
@@ -291,6 +329,52 @@ impl<F: Float, T: ClipSource<F>> fmt::Debug for ClipFeeder<F, T> {
 }
 
 impl<F: Float, T: ClipSource<F>> ClipFeeder<F, T> {
+    /// Fills `self.spans` with what the node reads from the output frame `from` on, and returns
+    /// the frame the plan got to.
+    fn plan(
+        &mut self,
+        transport: &Transport,
+        clip: Option<&Prepared<F, Streamed>>,
+        from: u64,
+    ) -> u64 {
+        self.spans.clear();
+        let to = from.saturating_add(self.window);
+        let Some(clip) = clip.filter(|_| transport.rate() == self.rate) else {
+            return to;
+        };
+        // What a play would read is planned as though a stopped transport played from here. Its
+        // beat is finite, so it can.
+        let rolls = match transport.playback() {
+            Playback::Playing { .. } => None,
+            Playback::Stopped { beat } => {
+                let since = Frame::new(from);
+                let playing = Playback::Playing { since, from: beat };
+                transport.clone().with_playback(playing).ok()
+            }
+        };
+        let played = rolls.as_ref().unwrap_or(transport);
+        // A start or a seek queued for a frame within the window: the path as it is up to that
+        // frame, and from there on as it will be.
+        let jump = transport
+            .pending_jump()
+            .and_then(|jump| Some((jump.frame?.get().max(from), jump.beat)))
+            .filter(|(frame, _)| *frame < to);
+        let before = jump.map_or(to, |(frame, _)| frame);
+        let reached = wanted(played, clip, from..before, &mut self.spans);
+        match jump {
+            Some((frame, beat)) if reached == before => {
+                let since = Frame::new(frame);
+                let playing = Playback::Playing { since, from: beat };
+                // The beat of a queued jump is finite.
+                match transport.clone().with_playback(playing) {
+                    Ok(after) => wanted(&after, clip, frame..to, &mut self.spans),
+                    Err(_) => reached,
+                }
+            }
+            _ => reached,
+        }
+    }
+
     /// One step towards having what the lookahead reads in the node's slots: at most one page
     /// read and sent.
     ///
@@ -313,26 +397,22 @@ impl<F: Float, T: ClipSource<F>> ClipFeeder<F, T> {
         if !same {
             self.covered = None;
         }
-        // While the transport rolls the node says where it is; stopped, what a play would read
-        // is planned as though it played from here.
+        // While the transport rolls the node says where it is.
         let node = self.at.get().saturating_sub(1);
-        let (from, rolls) = match transport.playback() {
-            Playback::Playing { since, .. } => (node.max(since.get()), None),
-            Playback::Stopped { beat } => {
-                let since = Frame::new(node);
-                let playing = Playback::Playing { since, from: beat };
-                // A stopped transport's beat is finite, so it can play from it.
-                (node, (*transport).clone().with_playback(playing).ok())
-            }
+        let from = match transport.playback() {
+            Playback::Playing { since, .. } => node.max(since.get()),
+            Playback::Stopped { .. } => node,
         };
-        let mut to = from.saturating_add(self.window);
-        self.spans.clear();
-        if let Some(clip) = &value.clip
-            && transport.rate() == self.rate
-        {
-            let played = rolls.as_ref().unwrap_or(&transport);
-            to = wanted(played, clip, from..to, &mut self.spans);
+        // The plan is kept while the transport, the value and the window stay. Stopped with
+        // nothing queued, it reads the same from any frame.
+        let start = (matches!(transport.playback(), Playback::Playing { .. })
+            || transport.pending_jump().is_some())
+        .then_some(from);
+        if !same || self.window_of_spans.0 != start {
+            let to = self.plan(&transport, value.clip.as_ref(), from);
+            self.window_of_spans = (start, to - from);
         }
+        let to = from.saturating_add(self.window_of_spans.1);
         self.planned = Some((transport, value.generation));
         let mut spans = Wanted::new(&self.spans);
         let sent = self.feeder.fill(&mut spans, &mut [])?;
@@ -352,6 +432,31 @@ impl<F: Float, T: ClipSource<F>> ClipFeeder<F, T> {
                 refused,
             },
         })
+    }
+
+    /// Has the node notify `notifier` after each block with a frame silent for want of pages, for
+    /// an app that would rather be woken than call [`fill`](Self::fill) more often. It is late by
+    /// that block at the least: after a seek or a `set` of its own, an app calls `fill` at once.
+    #[must_use]
+    pub fn with_notify(self, notifier: Notifier) -> Self {
+        self.notify.publish(Some(notifier));
+        self
+    }
+
+    /// How the source failed, while it stands: every [`fill`](Self::fill) answers
+    /// [`FeedError::Faulted`] until [`retry`](Self::retry).
+    #[must_use]
+    pub fn fault(&self) -> Option<&Fault<T::Error>> {
+        self.feeder.fault()
+    }
+
+    /// As [`Feeder::retry`].
+    ///
+    /// # Errors
+    ///
+    /// [`SourcePanicked`] after a panic, which stands for good.
+    pub fn retry(&mut self) -> Result<(), SourcePanicked> {
+        self.feeder.retry()
     }
 
     /// The page buffers alive now, as [`Feeder::buffers`] counts them: none for a clip further

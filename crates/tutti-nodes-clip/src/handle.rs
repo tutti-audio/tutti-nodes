@@ -4,15 +4,19 @@ use crate::error::ClipError;
 use crate::level::Level;
 use crate::node::Clip;
 use crate::place::{SHORTEST_SEGMENT, beat_segment_frames};
+use crate::streamed::{ClipFeeder, StreamCapacity, StreamedClip};
 use crate::value::{ClipAudio, ClipInterpolation, ClipMap, ClipValue, Streamed};
 use arc_lend::Publisher;
 use core::fmt;
 use std::sync::Arc;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::WindowedSinc;
-use tutti_dsp_sample::{BandLimit, Direction, LoopMode, ReadRate, SampleReader};
+use tutti_dsp_sample::{
+    BandLimit, Direction, Interpolation, LoopMode, ReadRate, SamplePoint, SampleReader,
+};
 use tutti_dsp_window::CosineWindow;
 use tutti_graph_node::RenderConfig;
+use tutti_nodes_stream::ClipSource;
 use tutti_rt_metrics::{Counter, Gauge, counter, gauge};
 use tutti_rt_seqlock::Generation;
 use tutti_timeline::tutti_tempo::{TempoMap, TempoView, Transition};
@@ -47,6 +51,16 @@ pub(crate) struct Prepared<F: Float, A = ClipAudio<F>> {
     pub(crate) origin: f64,
     pub(crate) band: Option<Arc<BandLimit<F>>>,
     pub(crate) level: Level,
+}
+
+impl<F: Float, A> Prepared<F, A> {
+    /// What the clip is read by.
+    pub(crate) fn interpolation(&self) -> Interpolation<'_, F> {
+        match &self.band {
+            Some(band) => Interpolation::Sinc(band),
+            None => Interpolation::CubicHermite,
+        }
+    }
 }
 
 /// The control side of a [`Clip`] node: it sets what the node plays. Its parts are also what a
@@ -354,13 +368,15 @@ pub(crate) struct SourceBounds {
     pub(crate) most: ReadRate,
 }
 
-/// The control side of a [`StreamedClip`](crate::StreamedClip) node: it sets what the node
+/// The control side of a [`StreamedClip`] node: it sets what the node
 /// plays.
 ///
 /// As [`ClipHandle`], for a value that holds no audio.
 pub struct StreamedClipHandle<F: Float> {
     handle: ClipHandle<F, Streamed>,
     source: SourceBounds,
+    capacity: StreamCapacity,
+    missing: Counter<Losses>,
 }
 
 impl<F: Float> fmt::Debug for StreamedClipHandle<F> {
@@ -370,8 +386,59 @@ impl<F: Float> fmt::Debug for StreamedClipHandle<F> {
 }
 
 impl<F: Float> StreamedClipHandle<F> {
-    pub(crate) fn new(handle: ClipHandle<F, Streamed>, source: SourceBounds) -> Self {
-        Self { handle, source }
+    pub(crate) fn new(
+        handle: ClipHandle<F, Streamed>,
+        source: SourceBounds,
+        capacity: StreamCapacity,
+        missing: Counter<Losses>,
+    ) -> Self {
+        Self {
+            handle,
+            source,
+            capacity,
+            missing,
+        }
+    }
+
+    /// The frames left silent because their pages were not in: a seek to where nothing was
+    /// loaded, a source too slow, or one that failed.
+    #[must_use]
+    pub fn missing(&self) -> Losses {
+        self.missing.get()
+    }
+
+    /// Another streamed clip node with the value set here now, over `source`, for a render of its
+    /// own under `transport`, such as a bounce while this one plays: a node, its handle and its
+    /// feeder, with the capacity of this one. A later [`set`](Self::set) on either handle does not
+    /// reach the other.
+    ///
+    /// # Errors
+    ///
+    /// [`ClipError`] as [`StreamedClip::new`](crate::StreamedClip::new) and [`set`](Self::set)
+    /// give it, and a `source` of another length than this one's.
+    pub fn fork<T: ClipSource<F>>(
+        &self,
+        config: &RenderConfig,
+        transport: &Publisher<Transport>,
+        source: T,
+    ) -> Result<(StreamedClip<F>, Self, ClipFeeder<F, T>), ClipError>
+    where
+        F: SamplePoint<F>,
+    {
+        let frames = self.source.frames;
+        if source.frames() != frames {
+            return Err(ClipError::OtherSource {
+                frames: source.frames(),
+                expected: frames,
+            });
+        }
+        let channels = self.handle.channels;
+        let (node, mut handle, feeder) =
+            StreamedClip::new(config, channels, transport, source, self.capacity)?;
+        if let Some(value) = &self.handle.current {
+            handle.set(value.clone())?;
+        }
+        Ok((node, handle, feeder))
     }
 
     /// As [`ClipHandle::set`], for the source's audio.
