@@ -16,7 +16,7 @@ use tutti_graph_node::RenderConfig;
 use tutti_rt_metrics::{Counter, Gauge, counter, gauge};
 use tutti_rt_seqlock::Generation;
 use tutti_timeline::tutti_tempo::{TempoMap, TempoView, Transition};
-use tutti_timeline::{TimeMap, Transport};
+use tutti_timeline::{Locates, TimeMap, Transport};
 use tutti_units::{Beat, BeatDuration, Losses, SampleRate, SampleSpan, Seconds};
 
 /// The zero crossings of the sinc each side.
@@ -67,6 +67,8 @@ pub struct ClipHandle<F: Float> {
     applied: Gauge<Generation>,
     out_of_range: Counter<Losses>,
     other_rate: Counter<Losses>,
+    /// One past the locate count the node is prepared for, or 0 for none.
+    prepared: Gauge<u64>,
 }
 
 impl<F: Float> fmt::Debug for ClipHandle<F> {
@@ -96,6 +98,7 @@ impl<F: Float> ClipHandle<F> {
         let (_, applied) = gauge(Generation::new(0));
         let (_, out_of_range) = counter();
         let (_, other_rate) = counter();
+        let (_, prepared) = gauge(0);
         let rate = config.sample_rate();
         let node = Clip {
             rate,
@@ -105,6 +108,7 @@ impl<F: Float> ClipHandle<F> {
             applied: applied.clone(),
             out_of_range: out_of_range.clone(),
             other_rate: other_rate.clone(),
+            prepared: prepared.clone(),
         };
         let handle = Self {
             values,
@@ -118,6 +122,7 @@ impl<F: Float> ClipHandle<F> {
             applied,
             out_of_range,
             other_rate,
+            prepared,
         };
         (node, handle)
     }
@@ -131,12 +136,12 @@ impl<F: Float> ClipHandle<F> {
     /// # Errors
     ///
     /// [`ClipError`]: another width than the port's; audio or a published transport at another
-    /// rate than the session's; a layout that does not fit the audio, or loops until a release; a
-    /// start or a length that is not a finite one; a gain or a
-    /// fade's length that is not finite, or a fade-out on a clip with no length; or a segment of the map that reads at a speed
-    /// out of range or lasts under 64 output frames. A beat map is measured under the tempo map
-    /// published now: a later tempo change that takes a segment out of range leaves its frames
-    /// silent and counted in [`out_of_range`](Self::out_of_range).
+    /// rate than the session's; a layout that does not fit the audio, or loops until a release;
+    /// a start or a length that is not a finite one; a gain or a fade's length that is not
+    /// finite, or a fade-out on a clip with no length; or a segment of the map that reads at a
+    /// speed out of range or lasts under 64 output frames. A beat map is measured under the
+    /// tempo map published now: a later tempo change that takes a segment out of range leaves
+    /// its frames silent and counted in [`out_of_range`](Self::out_of_range).
     pub fn set(&mut self, value: ClipValue<F>) -> Result<Generation, ClipError> {
         let prepared = self.prepare(&value)?;
         let changed = self.current.as_ref().is_none_or(|current| {
@@ -162,6 +167,24 @@ impl<F: Float> ClipHandle<F> {
     #[must_use]
     pub fn applied(&self) -> Generation {
         self.applied.get()
+    }
+
+    /// The [locate count](Transport::locates) the node is prepared for, in the shape
+    /// [`Locate::report`](tutti_timeline::Locate::report) takes: `None` while the value of the
+    /// last [`set`](Self::set) is not [applied](Self::applied), before the node has rendered,
+    /// and under a transport of another rate than the session's.
+    ///
+    /// The audio of a clip is in memory, so it is prepared for a position from the block in
+    /// which it reads the transport on it: a locate waits one block for it, and a skipped node
+    /// wakes for that block.
+    #[must_use]
+    pub fn prepared(&self) -> Option<Locates> {
+        // The node writes this before the generation, so once that has reached the set in
+        // force, the count read here was written under that set.
+        if !self.applied().has_reached(self.issued) {
+            return None;
+        }
+        self.prepared.get().checked_sub(1).map(Locates::new)
     }
 
     /// The frames left silent because a tempo change took a segment of a beat map out of the

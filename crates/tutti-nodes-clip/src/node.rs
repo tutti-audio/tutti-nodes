@@ -42,6 +42,17 @@ use tutti_units::{Losses, SampleRate};
 /// the transport at those frames is known. A node removed from a graph fades as much as its last
 /// block has room for.
 ///
+/// # Locate
+///
+/// [`ClipHandle::prepared`] is what a [`Locate`](tutti_timeline::Locate) waits on: stop the
+/// transport, seek, report each clip's reading, and play when the locate says to roll. From the
+/// frame playback rolls on, the output does not depend on how long that took.
+///
+/// A clip reads nothing ahead of a queued start or seek
+/// ([`Transport::pending_jump`](tutti_timeline::Transport::pending_jump)): its audio is in
+/// memory, and it composes from the snapshot that applies it. So a tempo map or a loop queued
+/// on the same frame, which only that snapshot shows, is what it plays from that frame.
+///
 /// # Latency and idle
 ///
 /// No latency. It reports idle once the transport is stopped and the fade is done, and wakes for
@@ -92,6 +103,7 @@ pub struct Clip<F: Float> {
     pub(crate) applied: Gauge<Generation>,
     pub(crate) out_of_range: Counter<Losses>,
     pub(crate) other_rate: Counter<Losses>,
+    pub(crate) prepared: Gauge<u64>,
 }
 
 impl<F: Float> fmt::Debug for Clip<F> {
@@ -132,10 +144,15 @@ impl<F: Float + SamplePoint<F>> Node<F> for Clip<F> {
             self.applied.reopen(),
             self.out_of_range.reopen(),
             self.other_rate.reopen(),
+            self.prepared.reopen(),
         );
-        let (Some(applied), Some(out_of_range), Some(other_rate)) = writers else {
+        let (Some(applied), Some(out_of_range), Some(other_rate), Some(mut located)) = writers
+        else {
             return Err(PrepareError::failed(ClipError::InUse));
         };
+        // A processor that has not rendered is prepared for nothing, whatever the one before
+        // was.
+        located.set(0);
         let mut declaration = Declaration::new();
         let output = declaration.audio_output(self.channels);
         declaration.set_final_call(FixedRate::ZERO);
@@ -158,6 +175,7 @@ impl<F: Float + SamplePoint<F>> Node<F> for Clip<F> {
             applied,
             out_of_range,
             other_rate,
+            prepared: located,
         };
         Ok((declaration, Box::new(processor)))
     }

@@ -5,9 +5,8 @@ use std::sync::Arc;
 use tutti_buffers::{ChannelMap, I24};
 use tutti_dsp_sample::{Direction, Loop, LoopMode, SampleLayout};
 use tutti_nodes_clip::{ClipAudio, ClipValue};
-use tutti_tempo::{TempoMap, TempoPoint, Transition};
-use tutti_timeline::{SecondsPerBeat, SecondsPerSecond, Segment, TimeMap, Transport};
-use tutti_units::{Beat, BeatDuration, Bpm, Samples, Seconds};
+use tutti_timeline::{SecondsPerSecond, Segment, TimeMap, Transport};
+use tutti_units::{Beat, BeatDuration, Samples, Seconds};
 
 fn seconds_map(segments: &[(f64, f64, f64)]) -> TimeMap<Seconds> {
     TimeMap::new(segments.iter().map(|&(start, source, slope)| Segment {
@@ -15,15 +14,6 @@ fn seconds_map(segments: &[(f64, f64, f64)]) -> TimeMap<Seconds> {
         source: Seconds::new(source),
         slope: SecondsPerSecond::new(slope).unwrap(),
     }))
-    .unwrap()
-}
-
-fn beat_map(slope: f64) -> TimeMap<Beat> {
-    TimeMap::new([Segment {
-        start: BeatDuration::new(0.0),
-        source: Seconds::new(0.0),
-        slope: SecondsPerBeat::new(slope).unwrap(),
-    }])
     .unwrap()
 }
 
@@ -184,21 +174,9 @@ fn both_widths_and_every_format_read_the_samples() {
     }
 }
 
-/// A tempo that ramps from 60 to 240 BPM over the first beat, played from frame `since`.
+/// The ramped transport, played from frame `since`.
 fn ramping(since: usize) -> Transport {
-    let point = |beat: f64, bpm: f64, transition| TempoPoint {
-        beat: Beat::new(beat),
-        tempo: Bpm::new(bpm).unwrap(),
-        transition,
-    };
-    let tempo = TempoMap::new([
-        point(0.0, 60.0, Transition::RampBeats { end: None }),
-        point(1.0, 240.0, Transition::Step),
-    ])
-    .unwrap();
-    Transport::new(tempo, Default::default(), RATE, Samples::new(512))
-        .with_playback(rolls(since, 0.0))
-        .unwrap()
+    ramped().with_playback(rolls(since, 0.0)).unwrap()
 }
 
 /// A tempo ramp rendered in other blocks gives the same bits: in a ramp a beat is on a line

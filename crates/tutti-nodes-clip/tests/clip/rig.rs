@@ -9,9 +9,9 @@ use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Alignment, Arrival, AudioOutput, OutputFrame, RenderConfig};
 use tutti_music::MeterMap;
 use tutti_nodes_clip::{Clip, ClipAudio, ClipHandle, ClipValue, Publisher};
-use tutti_tempo::TempoMap;
-use tutti_timeline::{LoopRegion, Playback, Transport};
-use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
+use tutti_tempo::{TempoMap, TempoPoint, Transition};
+use tutti_timeline::{LoopRegion, Playback, SecondsPerBeat, Segment, TimeMap, Transport};
+use tutti_units::{Beat, BeatDuration, Bpm, Frame, SampleRate, Samples, Seconds};
 
 pub(crate) const RATE: SampleRate = SampleRate::HZ_48000;
 
@@ -48,6 +48,31 @@ pub(crate) fn transport(bpm: f64, playback: Playback) -> Transport {
         Samples::new(512),
     )
     .with_playback(playback)
+    .unwrap()
+}
+
+/// A stopped transport on beat 0 whose tempo ramps from 60 to 240 BPM over the first beat.
+pub(crate) fn ramped() -> Transport {
+    let point = |beat: f64, bpm: f64, transition| TempoPoint {
+        beat: Beat::new(beat),
+        tempo: Bpm::new(bpm).unwrap(),
+        transition,
+    };
+    let tempo = TempoMap::new([
+        point(0.0, 60.0, Transition::RampBeats { end: None }),
+        point(1.0, 240.0, Transition::Step),
+    ])
+    .unwrap();
+    Transport::new(tempo, MeterMap::default(), RATE, Samples::new(512))
+}
+
+/// One segment from source time 0, `slope` seconds of source a beat.
+pub(crate) fn beat_map(slope: f64) -> TimeMap<Beat> {
+    TimeMap::new([Segment {
+        start: BeatDuration::new(0.0),
+        source: Seconds::new(0.0),
+        slope: SecondsPerBeat::new(slope).unwrap(),
+    }])
     .unwrap()
 }
 

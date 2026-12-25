@@ -372,6 +372,10 @@ pub(crate) struct ClipProcessor<F: Float> {
     pub(crate) applied: GaugeWriter<Generation>,
     pub(crate) out_of_range: CounterWriter<Losses>,
     pub(crate) other_rate: CounterWriter<Losses>,
+    /// One past the locate count prepared for, or 0: see [`ClipHandle::prepared`].
+    ///
+    /// [`ClipHandle::prepared`]: crate::ClipHandle::prepared
+    pub(crate) prepared: GaugeWriter<u64>,
 }
 
 impl<F: Float + SamplePoint<F>> Processor<F> for ClipProcessor<F> {
@@ -393,6 +397,7 @@ impl<F: Float + SamplePoint<F>> Processor<F> for ClipProcessor<F> {
                 self.other_rate.add(Losses::lost(frames.get() as u64));
             }
             self.voice.clear();
+            self.prepared.set(0);
             self.applied.set(value.generation);
             if stopped {
                 io.report_idle();
@@ -409,6 +414,9 @@ impl<F: Float + SamplePoint<F>> Processor<F> for ClipProcessor<F> {
         if refused > 0 {
             self.out_of_range.add(Losses::lost(refused as u64));
         }
+        // The audio is in memory: the position of this snapshot is one the node can play. The
+        // count goes out before the generation, which `prepared` reads first.
+        self.prepared.set(transport.locates().get().wrapping_add(1));
         self.applied.set(value.generation);
         // The frames ahead are silence, and a stopped transport gives no more sound.
         if stopped && self.voice.quiet >= AHEAD {

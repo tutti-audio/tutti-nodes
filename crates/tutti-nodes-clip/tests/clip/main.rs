@@ -6,6 +6,7 @@ static ALLOC: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
 mod fades;
 mod graph;
+mod locate;
 mod placement;
 mod refusals;
 mod rig;

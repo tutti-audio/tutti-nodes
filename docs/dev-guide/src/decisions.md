@@ -794,3 +794,13 @@ silent, the plainest option was taken:
   refuses it.
 - **A change of level starts no new side.** A `set` of the gain or a fade crossfades even on the sample's first frame,
   where a side that starts there would enter at full.
+
+## 2026-12-25: what a memory clip reports to a locate
+
+`ClipHandle::prepared` is the locate count of the transport the node rendered under last, once the value of the last `set`
+is applied. The audio is in memory, so there is nothing to read ahead:
+
+- **A memory clip reads nothing from a pending start or jump.** It composes from the snapshot that applies it, so a tempo
+  map or a loop queued on the same frame is what it plays, and no preparation can be stale.
+- **A transport of another rate prepares nothing,** so a locate over such a clip ends on its bound.
+- **A clip has no `missing` count:** it is never unprepared once it has rendered.
