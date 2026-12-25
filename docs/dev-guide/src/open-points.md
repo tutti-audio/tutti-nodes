@@ -7,8 +7,8 @@ a node; each is a change to the crate named.
 
 - **`Source::Constant(f64::INFINITY)` through `Real::from_design` becomes `f64::MAX`**, which is documented but easy to
   miss when a test feeds a non-finite block (`Float::from_f32` keeps an infinity).
-- **A node is not told that it is bypassed**, so a node that keeps notes sounding goes on sounding them behind a bypass:
-  the app ends them with an All Notes Off first.
+- **A node is not told that it is bypassed.** This is a limit by design: the app builds a bypass from gain and mix nodes,
+  and sends All Notes Off before it bypasses a node that keeps notes, which would otherwise go on sounding them.
 
 ## Instruments
 
@@ -78,8 +78,8 @@ a node; each is a change to the crate named.
   state left by the design before would let the count be kept.
 - **The resonators ask for what they store on a slow clock.** `tail_now` reads every stored frame, so a node asks at most
   once a largest block (N127) and reports idle up to two of them after the sound is under the floor.
-- **The graph has no per-block tail.** The split `tutti-graph` has no `Io::report_tail`, so a node can only report idle
-  (`Io::report_idle`): the figure `tail_now` answers is used as yes or no, and nothing downstream learns how long a
+- **The graph has no per-block tail.** This is a limit by design: a node sleeps by its own tail. It reports only that it is
+  idle (`Io::report_idle`), so the figure `tail_now` answers is used as yes or no, and nothing downstream learns how long a
   ring-out has left.
 - **A string on a glide has no proven tail.** `KarplusStrong`, `WaveguideString` and `BowedString` answer `Tail::Unknown` until the
   glide has reached its target, because the loop changes in time and the lemma for a fixed loop does not cover it.
