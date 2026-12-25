@@ -192,6 +192,15 @@ impl<F: Float, T: ClipSource<F>> Feeder<F, T> {
         self.buffers
     }
 
+    /// Whether every page with a frame of `frames` has been sent to the [`Pages`], which have it
+    /// once they have [drained](Pages::drain) it: [`Planner::sent`]. A page on its way out is not
+    /// sent, nor is one the source gave only part of. An empty range is sent, and frames past the
+    /// source's end do not count.
+    #[must_use]
+    pub fn sent(&self, frames: Range<Samples>) -> bool {
+        self.planner.sent(frames)
+    }
+
     /// How the source failed, while it stands.
     #[must_use]
     pub fn fault(&self) -> Option<&Fault<T::Error>> {

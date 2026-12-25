@@ -6,7 +6,9 @@ use crate::streamed::*;
 use tutti_buffers::ChannelMap;
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
-use tutti_nodes_clip::{ClipError, Filled, Pin, Publisher, StreamCapacity, StreamedClip, Target};
+use tutti_nodes_clip::{
+    ClipError, Cover, Filled, Pin, Publisher, StreamCapacity, StreamedClip, Target,
+};
 use tutti_timeline::{
     At, Command, Machine, Playback, SecondsPerSecond, Segment, TimeMap, Transport,
 };
@@ -221,9 +223,14 @@ fn jump_to(cues: usize, fills: Option<usize>, beat: f64) -> u64 {
     let mut out = Rendering::over(&mut streamed.node);
     run(&mut out, &mut streamed, 1_024, false);
     assert_eq!(streamed.handle.missing().lost, 0);
+    let covered = streamed.feeder.covers(Beat::new(beat));
     streamed.transport.publish(playing(1_024, beat));
     run(&mut out, &mut streamed, 3_072, false);
-    streamed.handle.missing().lost
+    let missed = streamed.handle.missing().lost;
+    // What `covers` said before the jump is what the jump then found.
+    let found = if missed == 0 { Cover::Hit } else { Cover::Miss };
+    assert_eq!(covered, found, "{missed} frames missed");
+    missed
 }
 
 /// A jump to a cue far from the playhead misses nothing, where without the cue it does.
@@ -397,4 +404,40 @@ fn a_default_clip_has_the_buffers_its_capacity_states() {
     let cued = buffers(playing(0, 0.0), 2);
     assert!((alone.0 + 12..=alone.0 + 16).contains(&cued.0), "{cued:?}");
     assert!(cued.1 <= 47, "{cued:?}");
+}
+
+/// `covers` reads what has been sent: a place not loaded is a miss, a kept target and what is about
+/// to sound are hits, and a place where the clip does not sound is neither.
+#[test]
+fn covers_answers_from_what_has_been_sent() {
+    let source = MemorySource::new(ramps(LONG, 1));
+    let mut streamed = streaming_with(ChannelMap::MONO, source, cueing(1), playing(0, 0.0));
+    let covers = |streamed: &Streaming, beat: f64| streamed.feeder.covers(Beat::new(beat));
+    // No value, so nothing sounds anywhere.
+    assert_eq!(covers(&streamed, 4.0), Cover::Silent);
+    streamed.handle.set(whole(LONG)).unwrap();
+    streamed.handle.set_cues(&[Beat::new(4.0)]).unwrap();
+    assert_eq!(covers(&streamed, 0.0), Cover::Miss);
+    assert_eq!(covers(&streamed, 4.0), Cover::Miss);
+    load(&mut streamed.feeder);
+    assert_eq!(covers(&streamed, 0.0), Cover::Hit);
+    assert_eq!(covers(&streamed, 4.0), Cover::Hit);
+    assert_eq!(covers(&streamed, 6.0), Cover::Miss);
+    assert_eq!(covers(&streamed, -8.0), Cover::Silent);
+    assert_eq!(covers(&streamed, f64::NAN), Cover::Silent);
+}
+
+/// A place whose margin reads more than one stretch of the source is a hit only with all of them
+/// sent: across the wrap of a loop, the loop's start is kept and the end before it is not loaded.
+#[test]
+fn covers_needs_every_stretch_the_margin_reads() {
+    let source = MemorySource::new(ramps(LONG, 1));
+    let at = looped(playing(0, 0.0), 4.0, 8.0);
+    let mut streamed = streaming_with(ChannelMap::MONO, source, cueing(0), at);
+    streamed.handle.set(whole(LONG)).unwrap();
+    load(&mut streamed.feeder);
+    let covers = |beat: f64| streamed.feeder.covers(Beat::new(beat));
+    assert_eq!(covers(4.0), Cover::Hit);
+    // 480 frames before the wrap, well within the margin.
+    assert_eq!(covers(7.98), Cover::Miss);
 }

@@ -52,6 +52,18 @@ pub enum Target {
     },
 }
 
+/// Whether a jump of playback to a beat would find its pages: what [`ClipFeeder::covers`]
+/// answers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cover {
+    /// Every page its margin reads is in the node's slots or on its way there.
+    Hit,
+    /// A page its margin reads has not been sent.
+    Miss,
+    /// The clip does not sound within the margin from there.
+    Silent,
+}
+
 /// What a node needs in its slots to be prepared for a stopped transport.
 #[derive(Debug)]
 pub(crate) struct Needed {
@@ -485,15 +497,50 @@ impl<F: Float, T: ClipSource<F>> ClipFeeder<F, T> {
             .enumerate()
             .map(|(place, beat)| (Target::Cue { of, place }, *beat));
         for (target, beat) in [loop_start, jump].into_iter().flatten().chain(cues) {
-            // What plays from there, as a transport that had just come to it. The beats of a
-            // loop, of a queued jump and of a cue are finite.
-            let since = Frame::ZERO;
-            let playing = Playback::Playing { since, from: beat };
-            let mut spans = Vec::new();
-            if let Ok(there) = transport.clone().with_playback(playing) {
-                wanted(&there, clip, 0..self.kept, &mut spans);
-            }
-            self.targets.push((target, spans));
+            self.targets
+                .push((target, self.margin_from(transport, clip, beat)));
+        }
+    }
+
+    /// The source frames `clip` reads in the margin from `beat`: what plays from there, as a
+    /// transport that had just come to it. Empty for a beat that is not finite.
+    fn margin_from(
+        &self,
+        transport: &Transport,
+        clip: &Prepared<F, Streamed>,
+        beat: Beat,
+    ) -> Vec<Range<Samples>> {
+        let since = Frame::ZERO;
+        let playing = Playback::Playing { since, from: beat };
+        let mut spans = Vec::new();
+        if let Ok(there) = transport.clone().with_playback(playing) {
+            wanted(&there, clip, 0..self.kept, &mut spans);
+        }
+        spans
+    }
+
+    /// Whether playback that jumped to `beat` now would find what it reads in the margin from
+    /// there, under the transport and the value the handle and the app have set: from what
+    /// [`fill`](Self::fill) has sent, wherever it was sent for. A [`Target`] that is
+    /// [kept](Pin::Kept) is a [`Cover::Hit`] once a `fill` has answered [`Filled::Ready`].
+    ///
+    /// It is the margin's reading, as [`targets`](Self::targets) is: what follows the margin is
+    /// the lookahead's to load. A beat that is not finite is [`Cover::Silent`]. The node has a
+    /// page that was sent once it has rendered a block.
+    #[must_use]
+    pub fn covers(&self, beat: Beat) -> Cover {
+        let transport = self.transport.current();
+        let value = self.values.current();
+        let spans = match value.clip.as_ref() {
+            Some(clip) if transport.rate() == self.rate => self.margin_from(&transport, clip, beat),
+            _ => Vec::new(),
+        };
+        if spans.is_empty() {
+            Cover::Silent
+        } else if spans.into_iter().all(|span| self.feeder.sent(span)) {
+            Cover::Hit
+        } else {
+            Cover::Miss
         }
     }
 

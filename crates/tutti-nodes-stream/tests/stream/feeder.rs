@@ -320,3 +320,18 @@ fn a_feeder_can_move_to_another_thread() {
     sent::<Feeder<f32, MemorySource<f32>>>();
     sent::<Pages<f32>>();
 }
+
+/// A page is sent from the step that reads it, before the reading side has it, and no longer once
+/// the step that takes its slot has been made.
+#[test]
+fn sent_says_which_frames_are_in_the_slots_or_on_their_way() {
+    let (mut feeder, mut pages, _) = pair(2, 0);
+    assert!(!feeder.sent(Samples::ZERO..Samples::new(16)));
+    send_all(&mut feeder, &span(0..32));
+    assert!(feeder.sent(Samples::ZERO..Samples::new(32)));
+    assert!(!feeder.sent(Samples::ZERO..Samples::new(33)));
+    drain(&mut pages);
+    load_all(&mut feeder, &mut pages, &span(64..96));
+    assert!(feeder.sent(Samples::new(64)..Samples::new(96)));
+    assert!(!feeder.sent(Samples::ZERO..Samples::new(16)));
+}
