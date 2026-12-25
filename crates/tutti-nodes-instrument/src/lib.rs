@@ -9,13 +9,18 @@ compile_error!(
 );
 
 mod channel;
+mod channel_ramps;
 mod effects;
+mod envelope;
 mod instrument;
+mod level;
 mod modulation;
 mod patch;
+mod pitch;
 mod played;
 mod strip;
 mod synth;
+mod vibrato;
 mod voice;
 
 pub use channel::VoiceChannel;
