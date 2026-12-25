@@ -17,44 +17,50 @@ const FRAMES: usize = 24_000;
 const LATENCY: usize = 240;
 
 /// A start, a tempo, a seek with a loop, a stop and a start again, none on the edge of a block.
-fn changes() -> Vec<(u64, Command)> {
-    let at = |frame| At::Frame(Frame::new(frame));
+const OFF_THE_EDGE: [u64; 5] = [1_001, 5_003, 9_007, 17_011, 20_011];
+/// The same, each on the first frame of a block, and so on that of the output's.
+const ON_THE_EDGE: [u64; 5] = [1_024, 5_056, 9_024, 17_024, 20_032];
+
+/// The changes, on the frames `on`.
+fn changes(on: [u64; 5]) -> Vec<(u64, Command)> {
+    let at = |k: usize| At::Frame(Frame::new(on[k]));
     let map = TempoMap::constant(Bpm::new(90.0).unwrap());
     let region = LoopRegion::new(Beat::new(2.0), Beat::new(2.125)).unwrap();
     let to = Beat::new(2.0625);
     let mode = StopMode::Pause;
     vec![
-        (1_001, Command::Play { at: at(1_001) }),
-        (5_003, Command::Tempo { map, at: at(5_003) }),
-        (9_007, Command::Seek { to, at: at(9_007) }),
+        (on[0], Command::Play { at: at(0) }),
+        (on[1], Command::Tempo { map, at: at(1) }),
+        (on[2], Command::Seek { to, at: at(2) }),
         (
-            9_007,
+            on[2],
             Command::Loop {
                 region: Some(region),
-                at: at(9_007),
+                at: at(2),
             },
         ),
-        (
-            17_011,
-            Command::Stop {
-                mode,
-                at: at(17_011),
-            },
-        ),
-        (20_011, Command::Play { at: at(20_011) }),
+        (on[3], Command::Stop { mode, at: at(3) }),
+        (on[4], Command::Play { at: at(4) }),
     ]
 }
 
-/// The beat of the song at `frame`, from the changes by hand: 24 000 frames a beat, then 32 000.
-fn beat(frame: usize) -> f64 {
-    let lap = |from: f64, frames: usize| (from + frames as f64 / 32_000.0) % 0.125;
-    match frame {
-        ..1_001 => 0.0,
-        1_001..5_003 => (frame - 1_001) as f64 / 24_000.0,
-        5_003..9_007 => 4_002.0 / 24_000.0 + (frame - 5_003) as f64 / 32_000.0,
-        9_007..17_011 => 2.0 + lap(0.0625, frame - 9_007),
-        17_011..20_011 => 2.0 + lap(0.0625, 17_011 - 9_007),
-        _ => 2.0 + lap(0.0625, 17_011 - 9_007 + frame - 20_011),
+/// The beat of the song at `frame`, from the changes on the frames `on` by hand: 24 000 frames a
+/// beat, then 32 000.
+fn beat(on: [u64; 5], frame: usize) -> f64 {
+    let [play, tempo, seek, stop, again] = on.map(|on| on as usize);
+    let lap = |frames: usize| 2.0 + (0.0625 + frames as f64 / 32_000.0) % 0.125;
+    if frame < play {
+        0.0
+    } else if frame < tempo {
+        (frame - play) as f64 / 24_000.0
+    } else if frame < seek {
+        (tempo - play) as f64 / 24_000.0 + (frame - tempo) as f64 / 32_000.0
+    } else if frame < stop {
+        lap(frame - seek)
+    } else if frame < again {
+        lap(stop - seek)
+    } else {
+        lap(stop - seek + frame - again)
     }
 }
 
@@ -71,7 +77,7 @@ enum Given {
 
 /// The place of the song as an automation gives it, through a limiter that has it rendered ahead,
 /// and the same through a tremolo after the limiter, which is not; and the changes lost.
-fn rendered(given: Given) -> ([Vec<f64>; 2], Losses) {
+fn rendered(on: [u64; 5], given: Given) -> ([Vec<f64>; 2], Losses) {
     let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
     let rate = SampleRate::HZ_48000;
     let mut machine = Machine::new(Transport::new(
@@ -81,7 +87,7 @@ fn rendered(given: Given) -> ([Vec<f64>; 2], Losses) {
         Samples::new(BLOCK),
     ));
     let transport = Publisher::new(machine.transport().clone());
-    let mut waiting = changes();
+    let mut waiting = changes(on);
     let give = |machine: &mut Machine, from: usize, due: &[(u64, Command)]| {
         for (_, command) in due {
             machine
@@ -171,7 +177,10 @@ fn rendered(given: Given) -> ([Vec<f64>; 2], Losses) {
             k += 1;
         });
         // The past is forgotten, which changes nothing.
-        if machine.advance(Frame::new(start as u64)).is_some() {
+        if machine
+            .advance(Frame::new((start + BLOCK) as u64))
+            .is_some()
+        {
             transport.publish(machine.transport().clone());
         }
     }
@@ -184,23 +193,25 @@ fn rendered(given: Given) -> ([Vec<f64>; 2], Losses) {
 
 #[test]
 fn queued_changes_are_on_their_frames_in_a_graph_with_latency() {
-    let (before, lost) = rendered(Given::Before);
-    assert_eq!(lost, Losses::ZERO);
-    for (frame, &got) in before[0].iter().enumerate().skip(LATENCY) {
-        let want = beat(frame) / 16.0;
+    for on in [OFF_THE_EDGE, ON_THE_EDGE] {
+        let (before, lost) = rendered(on, Given::Before);
+        assert_eq!(lost, Losses::ZERO, "{on:?}");
+        for (frame, &got) in before[0].iter().enumerate().skip(LATENCY) {
+            let want = beat(on, frame) / 16.0;
+            assert!(
+                (got - want).abs() < 1e-9,
+                "{on:?}, frame {frame}: {got}, not {want}"
+            );
+        }
+        let (in_time, lost) = rendered(on, Given::InTime);
+        assert_eq!(lost, Losses::ZERO, "{on:?}");
         assert!(
-            (got - want).abs() < 1e-9,
-            "frame {frame}: {got}, not {want}"
+            in_time == before,
+            "{on:?}: given in time, the song is the one known from the start"
         );
+        // Without the latency in the count, the automation has rendered past every change.
+        let (late, lost) = rendered(on, Given::Late);
+        assert!(late != before);
+        assert!(lost.lost >= 5, "{lost:?}");
     }
-    let (in_time, lost) = rendered(Given::InTime);
-    assert_eq!(lost, Losses::ZERO);
-    assert!(
-        in_time == before,
-        "given in time, the song is the one known from the start"
-    );
-    // Without the latency in the count, the automation has rendered past every change.
-    let (late, lost) = rendered(Given::Late);
-    assert!(late != before);
-    assert!(lost.lost >= 5, "{lost:?}");
 }

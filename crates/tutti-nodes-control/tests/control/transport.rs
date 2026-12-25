@@ -159,6 +159,34 @@ fn a_change_published_after_its_frame_was_rendered_is_counted_once() {
     }
 }
 
+/// An app that gives a command from the frames rendered, and then forgets what is before them, as it
+/// does after every block: a change on the first frame of the next one is in time. One a block late
+/// is lost, also when it is forgotten at once.
+#[test]
+fn a_change_on_the_first_frame_not_rendered_is_in_time() {
+    const BLOCK: u64 = 480;
+    for (given, on, lost) in [
+        (BLOCK, At::NextBlock, 0),
+        (BLOCK, At::Frame(Frame::new(BLOCK)), 0),
+        (0, At::Frame(Frame::new(2 * BLOCK)), 0),
+        (0, At::NextBlock, 1),
+        (0, At::Frame(Frame::new(BLOCK - 1)), 1),
+    ] {
+        let mut machine = Machine::new(transport(Playback::Stopped { beat: Beat::ZERO }));
+        let (publisher, mut synced, count) = synced(machine.transport());
+        synced.read(Frame::ZERO..Frame::new(BLOCK), |_| ());
+        machine
+            .command(Command::Play { at: on }, Frame::new(given))
+            .unwrap();
+        for start in [BLOCK, 2 * BLOCK, 3 * BLOCK] {
+            machine.advance(Frame::new(start));
+            publisher.publish(machine.transport().clone());
+            synced.read(Frame::new(start)..Frame::new(start + BLOCK), |_| ());
+        }
+        assert_eq!(count.get(), Losses::lost(lost), "{on:?} from {given}");
+    }
+}
+
 #[test]
 fn a_skipped_node_wakes_in_the_block_of_a_queued_change() {
     let mut machine = Machine::new(transport(Playback::Stopped { beat: Beat::ZERO }));

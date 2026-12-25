@@ -138,13 +138,8 @@ pub struct SyncedTransport {
     /// The end of the block read last, or 0 when none was followed: the frames before it are
     /// rendered.
     rendered: Frame,
-    /// The changes that had come by then.
+    /// The changes that come before it.
     changes: u64,
-}
-
-/// The transport in force on the last frame before `end`.
-fn before(transport: &Transport, end: Frame) -> &Transport {
-    transport.at(Frame::new(end.get().saturating_sub(1)))
 }
 
 impl SyncedTransport {
@@ -201,14 +196,14 @@ impl SyncedTransport {
             return with(None);
         }
         if new && self.rendered > Frame::ZERO {
-            let changes = before(&loan, self.rendered).change_count();
+            let changes = loan.changes_before(self.rendered);
             self.losses
                 .add(Losses::lost(changes.saturating_sub(self.changes)));
         }
         if block.start < block.end {
             self.rendered = block.end;
         }
-        self.changes = before(&loan, self.rendered).change_count();
+        self.changes = loan.changes_before(self.rendered);
         with(Some(&loan))
     }
 
@@ -224,7 +219,7 @@ impl SyncedTransport {
             return false;
         }
         let end = first + frames;
-        if before(&loan, end).change_count() != self.changes {
+        if loan.changes_before(end) != self.changes {
             return true;
         }
         self.rendered = end;
