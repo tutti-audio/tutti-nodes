@@ -53,7 +53,7 @@ use crate::ledger::{Counts, NoteLedger, Unmoved};
 ///   pieces of
 ///   [`chase_pieces`](tutti_general_midi::receiver::Receiver::chase_pieces): the System
 ///   message, each tuning program by itself, 68 packets at the most, and every other setting in
-///   one, which is not split. A Group's chase
+///   one, which is not split and is 11 437 packets at the most. A Group's chase
 ///   reads the status at the checkpoint before the position, then the clip's events since, which
 ///   are at most 1 024 steps or one for each message of that status over all Groups, whichever
 ///   is more. So **the chase is done in the call of the jump**, and the notes of the new
@@ -163,10 +163,12 @@ impl ClipPlayer {
     /// [`counts`](Self::counts)' refused messages. It allocates: what follows is what the room
     /// costs.
     ///
-    /// - **Memory**: 512 bytes a program, and 16 for each packet of the most one chase is,
-    ///   [`chase_messages`](tutti_general_midi::receiver::Receiver::chase_messages) and
-    ///   [`chase_return_messages`](tutti_general_midi::receiver::Receiver::chase_return_messages):
-    ///   about 33,000 packets with the default of 128 programs, and 2,244,000 with 16,384.
+    /// - **Memory**: 512 bytes a program. A chase is written a piece at a time, so the room
+    ///   for what is yet to be sent is that of the largest piece whatever the room for tunings:
+    ///   11,506 packets of 16 bytes, the
+    ///   [`chase_messages`](tutti_general_midi::receiver::Receiver::chase_messages) of a
+    ///   receiver with room for one tuning program. A piece is one program, 68 packets at the
+    ///   most, or settings that receiver has all of.
     /// - **Time**: each chase of a Group looks at every program, and writes those the clip
     ///   changed, 68 packets each, over the calls ([`ClipPlayer`], "A long chase").
     #[must_use]

@@ -4,25 +4,42 @@ use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 
 use assert_no_alloc::assert_no_alloc;
-use tutti_general_midi::receiver::{Config, Receiver};
+use tutti_general_midi::receiver::{Config, Piece, Receiver};
+use tutti_general_midi::{chorus, reverb, slot_path};
 use tutti_midi_effects::tutti_midi_file::clip::{ConfigurationHeader, SequenceData, Timeline};
 use tutti_midi_effects::tutti_midi_file::smf::track::{Event, Track};
 use tutti_midi_effects::tutti_midi_file::{Clip, Tick};
 use tutti_midi_effects::tutti_timeline::{Command, Machine, StopMode, Transport};
 use tutti_midi_effects::{ClipPlayer, ClipTimeline, ClipTimelineError};
 use tutti_midi1::channel_voice;
+use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::control_change::ControllerNumber;
+use tutti_midi1::data_types::U28;
+use tutti_midi1::parameter_number::Nrpn;
 use tutti_midi1::parameter_number::Rpn;
 use tutti_midi1::{MidiChannel, U7, U14};
 use tutti_music::MeterMap;
 use tutti_tempo::{TempoMap, TempoPoint};
-use tutti_ump::midi2::{ChannelVoice, ControlValue, Velocity};
+use tutti_ump::midi2::{Bank, BendValue, ChannelVoice, ControlValue, Velocity};
+use tutti_ump::reserved::MaybeReserved;
 use tutti_ump::utility::TicksPerQuarterNote;
 use tutti_ump::{Address, Form, Group, Message, Ump, sysex7};
 use tutti_units::{Beat, Bpm, Frame, Semitones};
-use tutti_universal_sysex::tuning::{Capacity, NonRealTime as Dumps, RealTime as Tuning};
+use tutti_universal_sysex::controller_destination_setting::{
+    ControlSource, ControllerNumber as Routed, Destination, Message as Setting,
+};
+use tutti_universal_sysex::device_control::Message as DeviceControl;
+use tutti_universal_sysex::device_control::global_parameter_control::{
+    Message as GlobalParameters, Parameter, ParameterIdWidth, ValueWidth,
+};
+use tutti_universal_sysex::key_based_instrument_control::{
+    Control, ControllerNumber as KeyController, Message as KeyMessage,
+};
+use tutti_universal_sysex::tuning::{
+    Capacity, Count, NonRealTime as Dumps, Offsets, RealTime as Tuning, ScaleOctave,
+};
 use tutti_universal_sysex::universal::{self, NonRealTime, RealTime};
-use tutti_universal_sysex::{DeviceId, Universal};
+use tutti_universal_sysex::{Addressed, DeviceId, Recipient, Universal};
 
 use crate::common::{control, midi1, midi2, note, off, on};
 use crate::player::*;
@@ -945,4 +962,207 @@ fn a_jump_elsewhere_part_way_through_the_settings_returns_what_was_sent() {
     );
     let heard = told(out.iter().map(|sent| sent.1));
     assert_eq!(whole_chase(&heard), whole_chase(&told([])));
+}
+
+/// The SysEx7 packets of `message` to `to`.
+fn universal_packets(to: Recipient, message: Universal) -> Vec<Ump> {
+    let addressed = Addressed {
+        device_id: to,
+        message,
+    };
+    let payload = addressed.payload();
+    let payload = sysex7::Payload::from(payload.as_slice());
+    sysex7::Packets::from_payload(Group::MIN, payload).collect()
+}
+
+/// A MIDI 2.0 clip that sets on beat 1 everything a General MIDI 2 receiver keeps but the tuning
+/// programs: on 16 Channels, each a Rhythm Channel, every controller, registered parameter and
+/// SoundFont generator, a Scale/Octave Tuning of its own, both Controller Destination Settings
+/// and the Key-Based Instrument Controls of every key; and the effects and Master settings.
+fn everything() -> Vec<Ump> {
+    let word = |value: u32| ControlValue::new(value);
+    let number = |n: u8| U7::new(n).unwrap();
+    let address = |channel| Address {
+        group: Group::MIN,
+        channel,
+    };
+    // The Drum Sets first: a Melody Channel takes no Key-Based Instrument Control.
+    let mut packets: Vec<Ump> = MidiChannel::all()
+        .map(|channel| {
+            let drum_set = ChannelVoice::ProgramChange {
+                program: number(1),
+                bank: Some(Bank {
+                    msb: number(120),
+                    lsb: number(0),
+                }),
+            };
+            Ump::from(Message::midi2(address(channel), drum_set))
+        })
+        .collect();
+    let mut voices = Vec::new();
+    for channel in MidiChannel::all() {
+        let mut send =
+            |voice: ChannelVoice| voices.push(Ump::from(Message::midi2(address(channel), voice)));
+        for controller in (1..=119).chain([126]) {
+            if matches!(controller, 6 | 32 | 38 | 96..=101) {
+                continue;
+            }
+            send(ChannelVoice::ControlChange {
+                controller: ControllerNumber::new(controller).unwrap(),
+                value: word(0x2345_6789),
+            });
+        }
+        for bank in [0, 0x3D] {
+            for index in 0..=8 {
+                send(ChannelVoice::RegisteredController {
+                    controller: Rpn::new(number(bank), number(index)),
+                    value: word(0x0600_0000),
+                });
+            }
+        }
+        for index in 0..100 {
+            send(ChannelVoice::AssignableController {
+                controller: Nrpn::new(number(120), number(index)),
+                value: word(0x8100_0000),
+            });
+        }
+        send(ChannelVoice::ChannelPressure(word(0x4000_0000)));
+        send(ChannelVoice::PitchBend(BendValue::new(0x9000_0000)));
+    }
+
+    let mut universal = |to: Recipient, message: Universal| {
+        packets.extend(universal_packets(to, message));
+    };
+    let device = |message| Universal::RealTime(RealTime::DeviceControl(message));
+    for to in [Recipient::AllCall, Recipient::Device(DeviceId::DEFAULT)] {
+        universal(
+            to,
+            device(DeviceControl::MasterVolume(U14::new(9_000).unwrap())),
+        );
+        universal(
+            to,
+            device(DeviceControl::MasterBalance(U14::new(100).unwrap())),
+        );
+    }
+    let fine = DeviceControl::MasterFineTuning(U14::new(9_000).unwrap());
+    universal(Recipient::AllCall, device(fine));
+    let coarse = DeviceControl::MasterCoarseTuning(number(70));
+    universal(Recipient::AllCall, device(coarse));
+    for (slot, parameters) in [
+        (
+            slot_path::reverb(),
+            &[(reverb::TYPE, 0), (reverb::TIME, 9)][..],
+        ),
+        (
+            slot_path::chorus(),
+            &[
+                (chorus::TYPE, 0),
+                (chorus::MOD_RATE, 9),
+                (chorus::MOD_DEPTH, 9),
+                (chorus::FEEDBACK, 9),
+                (chorus::SEND_TO_REVERB, 9),
+            ][..],
+        ),
+    ] {
+        let width = (
+            ParameterIdWidth::new(1).unwrap(),
+            ValueWidth::new(1).unwrap(),
+        );
+        let message = parameters.iter().fold(
+            GlobalParameters::new(slot, width.0, width.1),
+            |message, &(id, value)| {
+                let parameter = Parameter {
+                    id: U28::new(id).unwrap(),
+                    value: U28::new(value).unwrap(),
+                };
+                message.with_parameter(parameter).unwrap()
+            },
+        );
+        universal(
+            Recipient::AllCall,
+            device(DeviceControl::GlobalParameterControl(message)),
+        );
+    }
+    for channel in MidiChannel::all() {
+        // A tuning of its own, so no two Channels share a message.
+        let offsets = [U14::new(100 + u16::from(channel.get())).unwrap(); 12];
+        let octave = ScaleOctave {
+            channels: [channel].into_iter().collect(),
+            offsets: Offsets(offsets),
+        };
+        let octave = Dumps::ScaleOctaveTuning2Byte(octave);
+        universal(
+            Recipient::AllCall,
+            Universal::NonRealTime(NonRealTime::MidiTuningStandard(octave)),
+        );
+        let sources = [
+            ControlSource::ChannelPressure,
+            ControlSource::ControlChange(Routed::new(16).unwrap()),
+        ];
+        for source in sources {
+            let message = (0..6).fold(Setting::new(source, channel), |message, parameter| {
+                let destination = Destination {
+                    parameter: MaybeReserved::from_raw(parameter),
+                    range: number(0x50),
+                };
+                message.with_destination(destination).unwrap()
+            });
+            universal(
+                Recipient::AllCall,
+                Universal::RealTime(RealTime::ControllerDestinationSetting(message)),
+            );
+        }
+        for key in 0..128 {
+            let empty = KeyMessage::new(channel, NoteNumber::new(key).unwrap());
+            let message = [7, 10, 91, 93]
+                .into_iter()
+                .fold(empty, |message, controller| {
+                    let control = Control {
+                        controller: KeyController::new(controller).unwrap(),
+                        value: number(1),
+                    };
+                    message.with_control(control).unwrap()
+                });
+            universal(
+                Recipient::AllCall,
+                Universal::RealTime(RealTime::KeyBasedInstrumentControl(message)),
+            );
+        }
+    }
+    // The controllers last, so that the player reads them from the clip itself: a status told
+    // by a checkpoint says a controller's position in fewer messages.
+    packets.extend(voices);
+    packets
+}
+
+#[test]
+fn a_chase_of_every_setting_there_is_has_room_for_its_pieces() {
+    let packets = everything();
+    let timed: Vec<(f64, Ump)> = packets.iter().map(|&packet| (1.0, packet)).collect();
+    let clip = clip(&timed);
+    let transport = playing(stopped(tempo(120.0), MeterMap::default()), 0, 2.0);
+    let reference = told(packets.iter().copied());
+    let want = whole_chase(&reference);
+
+    // The bound of a piece: a whole chase with room for one tuning program.
+    let one = Capacity::new(Count::new(1).unwrap(), Count::new(1).unwrap());
+    let bound = Receiver::<u32>::chase_messages(one);
+    let mut settings = 0;
+    reference.chase_piece(Piece::Settings, |_| settings += 1);
+    assert!(
+        settings > 8_000 && settings <= bound,
+        "{settings} of {bound}"
+    );
+
+    // Its program selections go first.
+    let mut player = player();
+    let mut out = Vec::new();
+    for n in 0..100 {
+        let from = n * BLOCK;
+        let transports = [(0, transport.clone())];
+        let call = play_from(&mut player, &clip, &transports, from, from + BLOCK, BLOCK);
+        out.extend(call.iter().map(|sent| sent.1));
+    }
+    assert_eq!(out.len(), 16 + want.len(), "of {settings} in the settings");
+    assert!(out[16..] == want[..]);
 }

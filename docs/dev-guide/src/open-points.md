@@ -22,7 +22,8 @@ a node; each is a change to the crate named.
   writes about as many packets, so a status of more than some 2 000 messages, as a clip that stores many tuning
   programs has, sends its chase and the notes from the new position some calls after the jump, and the tuning programs
   nothing has selected some calls after those. The settings of a chase that are no tuning program are one piece of
-  `chase_pieces` and are written in one call: 1 846 packets and some 80 µs with every controller of 16 Channels set.
+  `chase_pieces` and are written in one call: 1 846 packets and some 80 µs with every controller of 16 Channels set,
+  and some 10 200 packets and 0.4 ms with every setting a receiver keeps.
 - **`ClockOut`'s grid is the meter's.** `next_grid_frame` counts its lines from the meter change in force, so under a
   signature with 64ths or finer, whose changes fall between two Clocks, the Clocks leave the 24ths of beat 0.
 

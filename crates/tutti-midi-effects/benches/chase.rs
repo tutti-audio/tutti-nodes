@@ -12,7 +12,8 @@
 //! common clip, 0.8 ms for the 16 Groups and 0.2 ms for the tuning programs, against the
 //! 5.3 ms a block of 256 frames lasts at 48 kHz. A call writes 4 096 packets of the tuning
 //! programs' returns and chase and the rest of one program. The Settings piece, 1 846 packets,
-//! takes 80 µs.
+//! takes 80 µs; with every setting a receiver keeps, the Key-Based Instrument Controls of every
+//! key among them, it is some 10 200 packets and takes 0.4 ms.
 
 use std::hint::black_box;
 use std::num::NonZeroUsize;

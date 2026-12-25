@@ -14,7 +14,7 @@ use tutti_midi1::{MidiChannel, U7, U14, channel_voice};
 use tutti_ump::midi2::{BendValue, ChannelVoice, ControlValue};
 use tutti_ump::translation::Translation;
 use tutti_ump::{Address, Form, Group, Message, Ump, byte_stream, soundfont_nrpn};
-use tutti_universal_sysex::tuning::Capacity;
+use tutti_universal_sysex::tuning::{Capacity, Count};
 
 use crate::clip::ClipTimeline;
 use crate::index::{of_group, place};
@@ -370,11 +370,16 @@ pub(crate) struct Chase {
     outbox: Outbox,
 }
 
-/// The most packets one Group's returns, program selections and chase are.
-fn capacity(tuning: Capacity) -> usize {
-    Receiver::<u32>::chase_return_messages(tuning)
-        + Receiver::<u32>::chase_messages(tuning)
-        + CHANNELS * 8
+/// The room of the outbox, which holds one piece of a chase or of its returns, the program
+/// selections, or what selects the parameters again.
+///
+/// No piece is more than a whole chase, or whole returns, of a receiver with room for one tuning
+/// program, whatever the room for tunings: a piece is one program, at most 68 packets, or
+/// settings that such a receiver has all of. The selections are at most 5 messages a Channel
+/// and the parameters 3, both far under either.
+fn capacity() -> usize {
+    const ONE: Capacity = Capacity::new(Count::new(1).unwrap(), Count::new(1).unwrap());
+    Receiver::<u32>::chase_messages(ONE).max(Receiver::<u32>::chase_return_messages(ONE))
 }
 
 /// Whether `packet`, an event of the clip, may depend on a tuning program that is yet to be
@@ -421,7 +426,7 @@ impl Chase {
             before: None,
             tail: Tail::default(),
             outbox: Outbox {
-                packets: Vec::with_capacity(capacity(tuning)),
+                packets: Vec::with_capacity(capacity()),
                 at: 0,
                 part: 0,
                 open: false,
