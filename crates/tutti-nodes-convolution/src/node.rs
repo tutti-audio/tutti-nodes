@@ -27,7 +27,7 @@ use tutti_units::{Frame, Samples, Tail};
 /// # The response
 ///
 /// The node is made on an [`ImpulseResponse`] and moves to the ones its [`ResponseHandle`]
-/// publishes. The graph must run at the response's rate: `prepare` refuses another, and nothing is
+/// sets. The graph must run at the response's rate: `prepare` refuses another, and nothing is
 /// resampled.
 ///
 /// # Latency, tail and idle
@@ -37,7 +37,7 @@ use tutti_units::{Frame, Samples, Tail};
 /// 120 dB has run, the longer of the two while it fades, and clears its state in that call. It does
 /// not report during a fade.
 ///
-/// A publish wakes a node that reported idle. A response taken once the one in force has rung out
+/// A set wakes a node that reported idle. A response taken once the one in force has rung out
 /// starts from silence, with no fade (see [`ResponseHandle`]). The first call after a skip moves the convolver on
 /// by the frames skipped, so its partitions stay where those of a convolver that ran the silence
 /// are. A block with a NaN or an infinity in its input is passed on and the state cleared after it.
@@ -58,9 +58,9 @@ use tutti_units::{Frame, Samples, Tail};
 ///     Convolver::<f32>::new(ChannelMap::STEREO, response(&[1.0, 0.5])?, Swap::default())?;
 /// let (declaration, _processor) = prepare_alone(&mut node, &RenderConfig::default())?;
 /// assert!(declaration.latency().is_zero());
-/// let published = handle.publish(response(&[0.5])?)?;
+/// let set = handle.set(response(&[0.5])?)?;
 /// // Applied once the node has been called and the fade has ended.
-/// assert!(!handle.applied().has_reached(published));
+/// assert!(!handle.applied().has_reached(set));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
@@ -70,7 +70,7 @@ pub struct Convolver<F: Float + FftFloat> {
 }
 
 impl<F: Float + FftFloat> Convolver<F> {
-    /// A convolver over a signal of `map`, on `response`, and the handle that publishes new ones.
+    /// A convolver over a signal of `map`, on `response`, and the handle that sets new ones.
     ///
     /// # Errors
     ///
@@ -140,7 +140,7 @@ pub struct MatrixConvolver<F: Float + FftFloat> {
 
 impl<F: Float + FftFloat> MatrixConvolver<F> {
     /// A matrix convolver from a signal of `input` to one of `output`, on `response`, and the handle
-    /// that publishes new ones.
+    /// that sets new ones.
     ///
     /// # Errors
     ///

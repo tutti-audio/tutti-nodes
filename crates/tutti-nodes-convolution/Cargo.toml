@@ -35,10 +35,14 @@ tutti-dsp-fir = { workspace = true, features = ["fft"] }
 arc-lend.workspace = true
 # `Gauge`: the generation the processor has applied.
 tutti-rt-metrics.workspace = true
-# `Generation`: the count of publishes.
+# `Generation`: the count of the responses set.
 tutti-rt-seqlock.workspace = true
 # The `Error` derive of the error types.
 thiserror.workspace = true
+
+# The model of the swap of a response, under `--cfg loom`.
+[target.'cfg(loom)'.dependencies]
+loom = "0.7.3"
 
 [dev-dependencies]
 # The checks every node passes.
@@ -54,10 +58,6 @@ tutti-dsp-fir = { workspace = true, features = ["fft"] }
 # The graph whose `reclaim` frees the old response a block still borrowed. No loom model runs it.
 [target.'cfg(not(loom))'.dev-dependencies]
 tutti-graph.workspace = true
-
-# The model of the swap of a response, under `--cfg loom`.
-[target.'cfg(loom)'.dev-dependencies]
-loom = "0.7.3"
 
 [[test]]
 name = "convolution"
