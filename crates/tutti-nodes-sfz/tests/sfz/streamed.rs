@@ -7,6 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use assert_no_alloc::assert_no_alloc;
+#[cfg(any(feature = "decode-flac", feature = "decode-vorbis"))]
+use tutti_buffers::AudioBuf;
 use tutti_buffers::{Float, MaxBlock};
 use tutti_events::Timed;
 use tutti_graph_node::testing::NodeRig;
@@ -86,6 +88,19 @@ impl SampleSource for Disk {
             b"short16.wav" => wav16((0..length).map(|i| (noise(i + 7) * 60_000.0) as i16)),
             b"ramp.wav" => wav((0..length).map(|i| i as f32 / 100_000.0)),
             b"c5.wav" => wav((0..length).map(|_| 0.5)),
+            #[cfg(feature = "decode-flac")]
+            b"noise.flac" => {
+                let frames: Vec<i16> = (0..length).map(|i| (noise(i) * 60_000.0) as i16).collect();
+                let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &frames);
+                tutti_flac::encode(&audio).map_err(|_| NoFile)?
+            }
+            #[cfg(feature = "decode-vorbis")]
+            b"noise.ogg" => {
+                let frames: Vec<f32> = (0..length).map(noise).collect();
+                let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &frames);
+                let quality = tutti_vorbis::Quality::new(0.5).ok_or(NoFile)?;
+                tutti_vorbis::encode(&audio, quality).map_err(|_| NoFile)?
+            }
             _ => return Err(NoFile),
         };
         Ok(Cursor::new(file))
@@ -309,6 +324,35 @@ fn streamed_is_whole_bit_for_bit() {
         case::<f32>(opcodes, 67, 512);
     }
     case::<f64>(cases[0], 72, 1);
+}
+
+/// A compressed file is read a page at a time too, by two voices at places far apart in it,
+/// which take turns at its one reader.
+#[cfg(any(feature = "decode-flac", feature = "decode-vorbis"))]
+#[test]
+fn a_compressed_file_is_whole_bit_for_bit_at_two_places() {
+    let files = [
+        #[cfg(feature = "decode-flac")]
+        "noise.flac",
+        #[cfg(feature = "decode-vorbis")]
+        "noise.ogg",
+    ];
+    for file in files {
+        let text = format!(
+            "<global> amp_veltrack=0 pan_law=mma <region> key=60 pitch_keycenter=60 sample={file} \
+             <region> key=62 pitch_keycenter=62 sample={file} offset=48000"
+        );
+        let disk = Disk::default();
+        let events = [on(0, 60), on(0, 62)];
+        let mut live = Played::<f64>::fed(streamed(&text, &disk), SfzConfig::default());
+        let mut reference = Played::<f64>::new(whole(&text), SfzConfig::default());
+        same(
+            &live.play(512, 44_000, &events),
+            &reference.play(512, 44_000, &events),
+            file,
+        );
+        assert_eq!(live.missing(), 0, "{file}");
+    }
 }
 
 /// With the feeder never run a note sounds from its first frame for the lead, at the highest key

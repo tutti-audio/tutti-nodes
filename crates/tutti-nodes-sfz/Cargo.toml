@@ -85,6 +85,9 @@ tutti-rt-seqlock.workspace = true
 serde = { workspace = true, optional = true }
 
 [dev-dependencies]
+# Encode the compressed files the streaming tests read.
+tutti-flac.workspace = true
+tutti-vorbis.workspace = true
 # The `serde` feature's tests.
 serde_json.workspace = true
 tutti-graph-node = { workspace = true, features = ["testing"] }

@@ -2940,6 +2940,7 @@ dependencies = [
  "tutti-dsp-interpolation",
  "tutti-dsp-sample",
  "tutti-events",
+ "tutti-flac",
  "tutti-general-midi",
  "tutti-graph",
  "tutti-graph-node",
@@ -2967,6 +2968,7 @@ dependencies = [
  "tutti-units",
  "tutti-universal-sysex",
  "tutti-voice-allocation",
+ "tutti-vorbis",
 ]
 
 [[package]]
