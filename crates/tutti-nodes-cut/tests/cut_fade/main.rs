@@ -71,3 +71,18 @@ fn clear_drops_every_fade() {
     fade.mix_into([&mut out]);
     assert_eq!(out, [0.0; 4]);
 }
+
+/// A frame the call passes is over on every channel: one given a shorter slice than the first
+/// loses what it had no room for, and no later fade hears it.
+#[test]
+fn a_shorter_channel_leaves_nothing_in_the_fade() {
+    let mut fade = CutFade::<f64, 2>::new(Samples::new(4));
+    fade.add([&[1.0; 4], &[1.0; 4]], |_, _| 1.0);
+    fade.mix_into([&mut [0.0; 4], &mut [0.0; 2]]);
+    assert!(fade.is_empty());
+
+    fade.add([&[0.0; 4], &[0.0; 4]], |_, _| 1.0);
+    let (mut left, mut right) = ([0.0; 4], [0.0; 4]);
+    fade.mix_into([&mut left, &mut right]);
+    assert_eq!((left, right), ([0.0; 4], [0.0; 4]));
+}

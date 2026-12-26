@@ -192,8 +192,9 @@ impl<F: Float, const N: usize> CutFade<F, N> {
 
     /// Adds the next frames of the fades to `outputs`, one slice for each channel.
     ///
-    /// The number of frames is the length of the first slice, so give slices of one length. What is
-    /// in the slices is kept and added to.
+    /// The number of frames is the length of the first slice, so give slices of one length. A
+    /// channel with a shorter one loses the rest of those frames. What is in the slices is kept and
+    /// added to.
     ///
     /// # Examples
     ///
@@ -216,9 +217,12 @@ impl<F: Float, const N: usize> CutFade<F, N> {
         let frames = asked.min(self.left);
         for (plane, output) in self.planes.iter_mut().zip(&mut outputs) {
             let length = plane.len();
-            for (frame, sample) in output.iter_mut().take(frames).enumerate() {
+            for frame in 0..frames {
                 let index = (self.at + frame) % length;
-                *sample += core::mem::replace(&mut plane[index], F::ZERO);
+                let faded = core::mem::replace(&mut plane[index], F::ZERO);
+                if let Some(sample) = output.get_mut(frame) {
+                    *sample += faded;
+                }
             }
         }
         if frames > 0 {
