@@ -3,7 +3,7 @@ name = "tutti-nodes-delay"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Delay nodes for the tutti graph: a feedback delay, a chorus, a flanger, a vibrato and a phaser over tutti-dsp-delay-line and tutti-dsp-time-varying-delay, each control a cell and a control input"
+description = "Echo and movement effects for an audio graph: delay, chorus, flanger, vibrato and phaser"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -60,6 +60,9 @@ tutti-graph-node = { workspace = true, features = ["testing"] }
 # The tempo maps the transports of the tests are built from, and the note values of a synced delay.
 tutti-tempo.workspace = true
 tutti-music.workspace = true
+# The examples play a tone through a graph.
+tutti-graph.workspace = true
+tutti-nodes-oscillator = { path = "../tutti-nodes-oscillator" }
 
 [[test]]
 name = "delay"

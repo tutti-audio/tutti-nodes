@@ -22,127 +22,122 @@ use tutti_units::{BeatDuration, Feedback, Frame, Hz, Normalized, Phase, Samples,
 /// The fastest sweep the rate control allows.
 const MAX_RATE: Hz = Hz::new(20.0);
 
-/// The cells an app writes to move a [`Phaser`]; clones share the cells.
+/// The knobs of a [`Phaser`]: rate, depth and feedback.
 ///
-/// The rate is clamped to `0..=20` Hz, the depth to `0..=1` and the feedback to `0..=0.99`, where
-/// the phaser reads them, after the control input has moved them; a cell keeps what was written.
+/// Clones are the same knobs. A knob keeps what you wrote. The node limits it, after adding the
+/// control input, when it reads it.
 #[derive(Clone, Debug, Controls)]
 pub struct PhaserControls {
-    /// How fast the notches sweep. A control input moves it in octaves: +1 doubles it.
+    /// How many times a second the notches sweep up and down, from 0 to 20 Hz.
+    ///
+    /// The control input moves it in octaves: +1 doubles it.
     pub rate: Param<Hz>,
-    /// How much of the sweep range the break frequency covers: 1 sweeps all of it and 0 parks it at
-    /// the bottom. A control input adds to it.
+    /// How much of the frequency range the sweep covers: 1 all of it, 0 none, at the bottom.
+    ///
+    /// The control input adds to it.
     pub depth: Param<Normalized>,
-    /// How much of the chain's output recirculates into its input, which deepens and sharpens the
-    /// notches. A control input adds to it.
+    /// How much of the output goes back into the input, from 0 to 0.99. More makes the notches
+    /// sharper.
+    ///
+    /// The control input adds to it.
     pub feedback: Param<Feedback>,
 }
 
-/// The cells an app writes to move a [`Phaser`] made [`synced`](Phaser::synced); clones share the
-/// cells.
+/// The knobs of a [`Phaser`] made with [`synced`](Phaser::synced).
+///
+/// Clones are the same knobs.
 #[derive(Clone, Debug, Controls)]
 pub struct SyncedPhaserControls {
-    /// The beats of one cycle of the sweep: 1 is a quarter note. A length that is not above zero
-    /// and finite holds the sweep at the start of its first cycle.
+    /// The length of one cycle of the sweep in beats: 1 is a quarter note.
+    ///
+    /// A length that is not above zero and finite holds the sweep at the start of its first cycle.
     pub division: Param<BeatDuration>,
-    /// As [`PhaserControls::depth`].
+    /// How much of the range the sweep covers, as [`PhaserControls::depth`].
     pub depth: Param<Normalized>,
-    /// As [`PhaserControls::feedback`].
+    /// How much of the output goes back, as [`PhaserControls::feedback`].
     pub feedback: Param<Feedback>,
-    /// What the app reads of the node.
+    /// What the node reports about its transport.
     #[controls(skip)]
     pub readings: TransportReadings,
 }
 
-/// A phaser over tutti-dsp-time-varying-delay: on each channel a chain of first-order all-pass
-/// sections `(c + z^-1) / (1 + c z^-1)` at one break frequency that an oscillator sweeps across a
-/// [`SweepRange`], with the chain's output fed back into its input.
+/// A phaser: a swirling sound made by notches that sweep up and down the spectrum.
 ///
-/// One all-pass has gain 1 at every frequency and a phase that falls from 0 at DC to a half turn at
-/// Nyquist (a quarter turn at its break frequency), so a chain of `N` stages falls `N` half turns,
-/// and the sum of the chain's output with the direct signal has a notch wherever that phase passes
-/// an odd multiple of a half turn: `N / 2` of them (rounded down), at the frequencies `f` with
-/// `tan(pi f / fs) = g tan((2 m + 1) pi / (2 N))` for `m = 0, 1, ..` and `g = tan(pi f_break /
-/// fs)`. Two stages put the one notch at the break frequency itself. The output is the chain's, the wet signal: the sum with the
-/// direct signal is the graph's mix.
+/// The signal passes through a chain of *all-pass* filters. Such a filter keeps every frequency as
+/// loud as it was and only shifts its timing. Mixed with the original in the graph, some
+/// frequencies cancel, and a slow wave moves those notches.
 ///
-/// The break frequency at frame `n` is `min + (max - min) * depth * (1 + sin(2 pi (rate n / fs +
-/// c * spread))) / 2` on channel `c`, with the oscillator at phase 0 at frame 0 of the graph's
-/// outputs. The stage is the dsp's orthogonal form, which is lossless however the coefficient
-/// moves, so the sweep and the feedback cannot overflow.
+/// The output is the chain's alone, so on its own a phaser is barely audible.
 ///
-/// # Ports
+/// # Examples
 ///
-/// The declaration is, in this order:
-///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio input 1: the rate control input, mono, an offset in octaves;
-/// 3. audio input 2: the depth control input, mono, an offset added to the depth;
-/// 4. audio input 3: the feedback control input, mono, an offset added to the feedback;
-/// 5. audio output 0: the chain's output, of the signal's map.
-///
-/// A control input left unwired reads silence, which moves nothing.
-///
-/// # Controls
-///
-/// The sweep range and the number of stages are chosen when the node is built. The top of the range
-/// is kept at 0.9 of the Nyquist frequency of the sample rate the node is prepared for
-/// (`SweepRange::ceiling`), where a stage's delay stays bounded, and the bottom under the top.
-///
-/// The phaser is aimed at every frame that is a multiple of [`GRID`] (counted from frame 0 of the
-/// graph's outputs, so the output does not depend on where the blocks were cut), at the value each
-/// control has at that frame. The depth and the feedback reach it in [`GRID`] frames; the rate keeps
-/// the oscillator's phase. The design is made again only when a value it is made from moved.
-///
-/// # Latency, tail and idle
-///
-/// The latency is none: the sweep is the effect. With the signal and the three control inputs
-/// silent the node reports idle when the phaser's tail to 120 dB down has run (`Phaser::tail` at
-/// `Idle::FLOOR`, finite at every feedback), clearing the chains in that call, or when every chain
-/// is exactly at rest (`Phaser::is_at_rest`), clearing nothing, whichever comes first. With blocks
-/// under [`GRID`] frames the node also waits for a point of the grid to aim at the cells again after
-/// a control input moved the aim. A write to a cell wakes a skipped node
-/// (`Processor::wakes`), which moves the oscillator and the ramps on by the frames skipped
-/// (`Phaser::advance`), on the values it had, before it reads the cell: from that call on it plays
-/// as a node called all along does, so a written rate applies from its own block. A node first
-/// called past frame 0 of the graph's outputs takes its cells at once and the frames before it as
-/// skipped.
-///
-/// # The transport's rate
-///
-/// `prepare` refuses a transport that counts frames at another rate than the graph's
-/// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
-/// [`transport_losses`](TransportReadings::transport_losses) and not followed. While it is, the sweep runs on at the speed it
-/// had, as it would if the tempo stayed, and it is put back on the song when a transport at the graph's rate is
-/// published: the tone goes on with no step or stop.
-///
-/// Each change queued on the transport ([`Transport::next_change`](tutti_timeline::Transport::next_change)) is followed on its frame. One published after the
-/// node rendered that frame is followed from the next one, a beat between them not given, and is counted in
-/// [`transport_losses`](TransportReadings::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
-/// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
-///
-/// # Example
+/// An all-pass chain keeps the level of a steady signal. Feedback of one half doubles it, as
+/// `1 / (1 - feedback)`:
 ///
 /// ```
 /// use core::num::NonZeroUsize;
 /// use tutti_buffers::ChannelMap;
 /// use tutti_dsp_time_varying_delay::SweepRange;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_delay::Phaser;
-/// use tutti_units::{Feedback, Hz};
+/// use tutti_units::Normalized;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (mut phaser, controls) = Phaser::<f32>::new(
-///     ChannelMap::STEREO,
-///     NonZeroUsize::new(4).unwrap(),
-///     SweepRange::DEFAULT,
-/// );
-/// controls.rate.store(Hz::new(0.5));
-/// controls.feedback.store(Feedback::new(0.7).unwrap());
-/// let (declaration, _processor) = prepare_alone(&mut phaser, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 4);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// let stages = NonZeroUsize::new(4).unwrap();
+/// let (mut phaser, knobs) =
+///     Phaser::<f32>::new(ChannelMap::MONO, stages, SweepRange::DEFAULT);
+/// knobs.depth.store(Normalized::NEUTRAL); // hold the notches still
+///
+/// let mut rig = NodeRig::prepare(&mut phaser, RenderConfig::default())?;
+/// let [signal, ..] = rig.declaration().audio_inputs().indices::<4>()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// for block in 0..8 {
+///     rig.audio_input_mut(signal).plane_mut(0).fill(0.25);
+///     # let start = OutputFrame::new(Frame::new(block * 512), Alignment::ZERO, Arrival::ZERO);
+///     rig.run(Samples::new(512), start)?;
+/// }
+///
+/// // The feedback starts at one half.
+/// assert!((rig.audio_output(out).plane(0)[511] - 0.5).abs() < 1e-3);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to the constructor |
+/// | audio input 1 | the rate control input, mono: octaves to move (not on a synced node) |
+/// | audio input 2 | the depth control input, mono: what to add |
+/// | audio input 3 | the feedback control input, mono: what to add |
+/// | audio output 0 | the chain's output, with the signal's channels |
+///
+/// # Choosing the settings
+///
+/// The number of stages and the frequency range are chosen when the node is built. `N` stages mixed
+/// with the original give `N / 2` notches, rounded down. The top of the range is kept at 0.9 of
+/// half the sample rate or below.
+///
+/// The node looks at its controls, inputs included, every 16 frames. The depth and the feedback
+/// reach a new value in 16 frames. A new rate keeps the sweep where it is in its cycle.
+///
+/// # Algorithm
+///
+/// Each stage is a first-order all-pass, `(c + z⁻¹) / (1 + c z⁻¹)`, in an orthogonal form that
+/// stays lossless while `c` moves. So the sweep and the feedback cannot overflow.
+///
+/// A stage's phase falls from 0 at 0 Hz to half a turn at half the sample rate, and is a quarter
+/// turn at its break frequency. The notches are where the chain's phase is an odd number of half
+/// turns: `tan(π f / fs) = tan(π f_break / fs) * tan((2m + 1) π / 2N)`. Two stages put their one
+/// notch at the break frequency.
+///
+/// At frame `n` the break frequency of channel `c` is
+/// `min + (max - min) * depth * (1 + sin(2π (rate * n / fs + c * spread))) / 2`.
+///
+/// # Latency, tail and idle
+///
+/// The node has no latency: the sweep is the effect. It rests once every input is silent and the
+/// chain is 120 dB down, or exactly empty. See [Resting and skipping](crate#resting-and-skipping).
 #[derive(Debug)]
 pub struct Phaser<F> {
     map: ChannelMap,
@@ -156,9 +151,25 @@ pub struct Phaser<F> {
 }
 
 impl<F: Float> Phaser<F> {
-    /// A phaser over `map` of `stages` all-pass sections sweeping `range`, at the dsp's gentle
-    /// default (0.3 Hz, half depth, half feedback) and the cells that move them, with the channels'
-    /// oscillators in phase.
+    /// Creates a phaser of `stages` all-pass filters sweeping `range`, and its knobs.
+    ///
+    /// It starts gently: 0.3 Hz, half depth, half feedback. All channels sweep together; see
+    /// [`with_spread`](Self::with_spread).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use core::num::NonZeroUsize;
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_dsp_time_varying_delay::SweepRange;
+    /// use tutti_nodes_delay::Phaser;
+    /// use tutti_units::Hz;
+    ///
+    /// let stages = NonZeroUsize::new(4).unwrap();
+    /// let (_node, knobs) = Phaser::<f32>::new(ChannelMap::MONO, stages, SweepRange::DEFAULT);
+    /// knobs.rate.store(Hz::new(0.5)); // once every two seconds
+    /// assert_eq!(knobs.rate.load(), Hz::new(0.5));
+    /// ```
     #[must_use]
     pub fn new(map: ChannelMap, stages: NonZeroUsize, range: SweepRange) -> (Self, PhaserControls) {
         let start = DesignControls::DEFAULT;
@@ -180,15 +191,18 @@ impl<F: Float> Phaser<F> {
         (node, controls)
     }
 
-    /// A phaser as [`new`](Self::new) builds one, whose oscillators are locked to the song position
-    /// of `transport`, a cycle every `division` beats, and the cells that move it.
+    /// Creates a phaser locked to a song, one sweep every `division` beats, and its knobs.
+    ///
+    /// The sweep stands still while the transport is stopped, and glides when the song jumps.
+    ///
+    /// # Examples
+    ///
+    /// A sweep every two bars of 4/4, eight beats:
     ///
     /// ```
     /// use core::num::NonZeroUsize;
     /// use tutti_buffers::ChannelMap;
     /// use tutti_dsp_time_varying_delay::SweepRange;
-    /// use tutti_graph_node::testing::prepare_alone;
-    /// use tutti_graph_node::RenderConfig;
     /// use tutti_nodes_delay::tutti_timeline::Transport;
     /// use tutti_nodes_delay::{Phaser, Publisher};
     /// use tutti_tempo::TempoMap;
@@ -200,17 +214,15 @@ impl<F: Float> Phaser<F> {
     ///     SampleRate::HZ_48000,
     ///     Samples::new(512),
     /// ));
-    /// let (mut phaser, controls) = Phaser::<f32>::synced(
+    /// let stages = NonZeroUsize::new(4).unwrap();
+    /// let (_node, knobs) = Phaser::<f32>::synced(
     ///     ChannelMap::STEREO,
-    ///     NonZeroUsize::new(4).unwrap(),
+    ///     stages,
     ///     SweepRange::DEFAULT,
     ///     &transport,
-    ///     BeatDuration::new(4.0),
+    ///     BeatDuration::new(8.0),
     /// );
-    /// controls.division.store(BeatDuration::new(8.0));
-    /// let (declaration, _processor) = prepare_alone(&mut phaser, &RenderConfig::default())?;
-    /// assert_eq!(declaration.audio_inputs().len(), 3);
-    /// # Ok::<(), tutti_graph_node::PrepareError>(())
+    /// assert_eq!(knobs.division.load(), BeatDuration::new(8.0));
     /// ```
     #[must_use]
     pub fn synced(
@@ -244,8 +256,24 @@ impl<F: Float> Phaser<F> {
         (node, controls)
     }
 
-    /// The phaser with channel `c`'s oscillator `c * spread` cycles ahead of channel 0's: a quarter
-    /// cycle makes a stereo phaser wide.
+    /// Sets each channel's sweep `spread` cycles ahead of the one before.
+    ///
+    /// A quarter cycle makes a stereo phaser sound wide.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use core::num::NonZeroUsize;
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_dsp_time_varying_delay::SweepRange;
+    /// use tutti_nodes_delay::Phaser;
+    /// use tutti_units::Phase;
+    ///
+    /// let stages = NonZeroUsize::new(4).unwrap();
+    /// let (node, _knobs) = Phaser::<f32>::new(ChannelMap::STEREO, stages, SweepRange::DEFAULT);
+    /// let wide = node.with_spread(Phase::new(0.25).unwrap());
+    /// # let _ = wide;
+    /// ```
     #[must_use]
     pub const fn with_spread(mut self, spread: Phase) -> Self {
         self.spread = spread;

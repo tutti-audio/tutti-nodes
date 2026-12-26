@@ -23,49 +23,57 @@ use tutti_units::{BeatDuration, Feedback, Frame, Hz, Phase, Samples, Seconds, Ta
 /// cycle a frame; a sweep is slow, and this is a node's limit and not the dsp's.
 pub(crate) const MAX_RATE: Hz = Hz::new(20.0);
 
-/// The cells an app writes to move a [`SweptDelay`]; clones share the cells.
+/// The knobs of a [`SweptDelay`]: centre, depth, rate and feedback.
 ///
-/// The centre and the depth are clamped to `0..=longest` (the longest delay the node was built
-/// with), the rate to `0..=20` Hz and the feedback to `0..=0.99` where the delay reads them; a cell
-/// keeps what was written. What a control input adds is clamped by the delay: the centre and the
-/// depth into the line, the feedback into `0..=0.99`, and the rate under half a cycle a frame.
+/// Clones are the same knobs. A knob keeps what you wrote, and the node limits it when it reads it.
+/// What a control input adds is limited too.
 #[derive(Clone, Debug, Controls)]
 pub struct SweptDelayControls {
-    /// The delay the sweep is centred on. A control input adds seconds, frame by frame.
+    /// The delay the sweep moves around, from 0 to the node's longest delay.
+    ///
+    /// The control input adds seconds.
     pub centre: Param<Seconds>,
-    /// How far the delay moves either side of the centre, a time and not a fraction of it. A
-    /// control input adds seconds, frame by frame.
+    /// How far the delay moves either side of the centre, as a time, from 0 to the longest delay.
+    ///
+    /// The control input adds seconds.
     pub depth: Param<Seconds>,
-    /// How fast the delay sweeps. A control input moves it in octaves, frame by frame: +1 doubles
-    /// it.
+    /// How many times a second the delay goes round, from 0 to 20 Hz.
+    ///
+    /// The control input moves it in octaves: +1 doubles it.
     pub rate: Param<Hz>,
-    /// How much of the delayed signal recirculates into the line. A control input adds to it, frame
-    /// by frame.
+    /// How much of the delayed signal goes back into the delay, from 0 to 0.99.
+    ///
+    /// The control input adds to it.
     pub feedback: Param<Feedback>,
 }
 
-/// The numbers a [`synced`](SweptDelay::synced) swept delay starts at: a [`Sweep`] without its
-/// rate, which a synced node does not have. The length of its cycle, in beats, is its rate.
+/// The starting settings of a synced [`SweptDelay`]: centre, depth and feedback.
+///
+/// It has no rate. A synced sweep's rate is the length of its cycle in beats.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SyncedSweep {
-    /// The delay the sweep is centred on.
+    /// The delay the sweep moves around.
     pub centre: Seconds,
     /// How far the delay moves either side of the centre.
     pub depth: Seconds,
-    /// How much of the delayed signal recirculates into the line.
+    /// How much of the delayed signal goes back into the delay.
     pub feedback: Feedback,
 }
 
 impl SyncedSweep {
-    /// The centre, the depth and the feedback of the dsp's `Sweep::CHORUS`.
+    /// A chorus: 10 ms swept by 5 ms, feedback 0.3.
+    ///
+    /// The numbers are those of `Sweep::CHORUS` in `tutti-dsp-time-varying-delay`.
     pub const CHORUS: Self = Self {
         centre: Sweep::CHORUS.centre,
         depth: Sweep::CHORUS.depth,
         feedback: Sweep::CHORUS.feedback,
     };
 
-    /// The centre, the depth and the feedback of the dsp's `Sweep::FLANGER`.
+    /// A flanger: 1 ms swept by 0.9 ms, feedback 0.7.
+    ///
+    /// The numbers are those of `Sweep::FLANGER` in `tutti-dsp-time-varying-delay`.
     pub const FLANGER: Self = Self {
         centre: Sweep::FLANGER.centre,
         depth: Sweep::FLANGER.depth,
@@ -73,115 +81,106 @@ impl SyncedSweep {
     };
 }
 
-/// The cells an app writes to move a [`SweptDelay`] made [`synced`](SweptDelay::synced); clones
-/// share the cells.
+/// The knobs of a [`SweptDelay`] made with [`synced`](SweptDelay::synced).
+///
+/// Clones are the same knobs.
 #[derive(Clone, Debug, Controls)]
 pub struct SyncedSweptDelayControls {
-    /// As [`SweptDelayControls::centre`].
+    /// The delay the sweep moves around, as [`SweptDelayControls::centre`].
     pub centre: Param<Seconds>,
-    /// As [`SweptDelayControls::depth`].
+    /// How far the delay moves, as [`SweptDelayControls::depth`].
     pub depth: Param<Seconds>,
-    /// The beats of one cycle of the sweep: 1 is a quarter note. A length that is not above zero
-    /// and finite holds the sweep at the start of its first cycle.
+    /// The length of one cycle of the sweep in beats: 1 is a quarter note.
+    ///
+    /// A length that is not above zero and finite holds the sweep at the start of its first cycle.
     pub division: Param<BeatDuration>,
-    /// As [`SweptDelayControls::feedback`].
+    /// How much of the delayed signal goes back, as [`SweptDelayControls::feedback`].
     pub feedback: Param<Feedback>,
-    /// What the app reads of the node.
+    /// What the node reports about its transport.
     #[controls(skip)]
     pub readings: TransportReadings,
 }
 
-/// A delay line read at a delay that an oscillator sweeps, over tutti-dsp-time-varying-delay: a
-/// chorus or a flanger, of a width chosen when it is built.
+/// A chorus or a flanger: a short delay that a slow wave keeps longer and shorter.
 ///
-/// A chorus and a flanger are one structure with different numbers, so they are two constructors
-/// of one type, [`chorus`](Self::chorus) and [`flanger`](Self::flanger), and [`new`](Self::new)
-/// takes any numbers. The delay at frame `n` is `centre + depth * sin(2 pi (rate n / fs + c *
-/// spread))` on channel `c`, with the oscillator at phase 0 at frame 0 of the graph's outputs.
+/// A delay that moves bends the pitch of the copy a little. Mixed with the original, a delay around
+/// 10 ms sounds like a second player (chorus). Around 1 ms it sounds like a jet passing (flanger).
+/// The two are one machine with different numbers: see [`chorus`](Self::chorus) and
+/// [`flanger`](Self::flanger), or give your own to [`new`](Self::new).
 ///
-/// The output is the delayed signal alone, the wet signal: the sum with the direct signal that
-/// makes a chorus or a flanger is the graph's mix.
+/// The output is the delayed copy alone. Mix it with the original in the graph.
 ///
-/// # Ports
+/// # Examples
 ///
-/// The declaration is, in this order:
-///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to the constructor;
-/// 2. audio input 1: the centre control input, mono, an offset in seconds;
-/// 3. audio input 2: the depth control input, mono, an offset in seconds;
-/// 4. audio input 3: the rate control input, mono, an offset in octaves;
-/// 5. audio input 4: the feedback control input, mono, an offset added to the feedback;
-/// 6. audio output 0: the delayed signal, of the signal's map.
-///
-/// A control input left unwired reads silence, which moves nothing.
-///
-/// # Controls
-///
-/// The line is built in `prepare` for the `longest` delay the node was built with: the centre and
-/// the depth each range over `0..=longest`, and a read past the line reads its end. The chorus
-/// ([`chorus`](Self::chorus)) holds 50 ms and the flanger ([`flanger`](Self::flanger)) 10 ms.
-///
-/// The delay is aimed at the four cells at every frame that is a multiple of [`GRID`] (counted from
-/// frame 0 of the graph's outputs, so the output does not depend on where the blocks were cut), and
-/// the design is made again only when a cell moved. A centre or a depth written to a cell moves at
-/// no more than the dsp's `DELAY_SLEW`, an eighth of a frame of delay per frame, because a delay
-/// that moves bends the pitch it reads; the oscillator itself is the effect and is not limited. A
-/// rate written to the cell keeps the oscillator's phase, and a feedback reaches its value in
-/// [`GRID`] frames.
-///
-/// A control input is read at every frame and added to the value its cell has ramped to at that
-/// frame ([`Control::modulation`](tutti_nodes_control::Control::modulation), the dsp's
-/// `ModulatedDelaySignals`): it is never ramped, so a source at audio rate moves the read at audio
-/// rate and a jump in the input is a jump of the delay. The oscillator's phase at a frame is the sum
-/// of the steps of the frames before it. A frame that is not finite moves nothing.
-///
-/// # Latency, tail and idle
-///
-/// The latency is none: the sweep is the effect and not processing delay. With the signal and all
-/// four control inputs silent the node reports idle when the dsp's tail (`ModulatedDelay::tail`
-/// to `Idle::FLOOR`, 120 dB down) has run, clearing the line in that call, or when the line is
-/// exactly at rest (`ModulatedDelay::is_at_rest`), clearing nothing, whichever comes first. The
-/// figure is finite at every feedback. A cubic read past a feedback of 0.75 is limited by the dsp
-/// so that the loop cannot grow, and its figure is several times that of a lower one, so there the
-/// exact check reports first. What the line already carries was fed round at the feedback of then:
-/// after the feedback is lowered, by its cell or by a control input that drove it, the figure stays
-/// that of the higher one until the line is silent. The
-/// oscillator runs with the frames: a write to a cell wakes a skipped node (`Processor::wakes`),
-/// which moves the oscillator and the ramps on by the frames skipped (`ModulatedDelay::advance`),
-/// on the values it had, before it reads the cell. From that call on it plays as a node called all
-/// along does, so a written rate applies from its own block. A node first called past frame 0 of
-/// the graph's outputs takes its cells at once and the frames before it as skipped, so its
-/// oscillator is where it would be had the node been there from frame 0.
-///
-/// # The transport's rate
-///
-/// `prepare` refuses a transport that counts frames at another rate than the graph's
-/// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
-/// [`transport_losses`](TransportReadings::transport_losses) and not followed. While it is, the sweep runs on at the speed
-/// it had, as it would if the tempo stayed, and it is put back on the song when a transport at the graph's rate is
-/// published: the tone goes on with no step or stop.
-///
-/// Each change queued on the transport ([`Transport::next_change`](tutti_timeline::Transport::next_change)) is followed on its frame. One published after the
-/// node rendered that frame is followed from the next one, a beat between them not given, and is counted in
-/// [`transport_losses`](TransportReadings::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
-/// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
-///
-/// # Example
+/// A chorus on a steady signal, with its feedback off. Nothing comes out until the delay, between 5
+/// and 15 ms, has passed:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_delay::SweptDelay;
-/// use tutti_units::{Hz, Seconds};
+/// use tutti_units::Feedback;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (mut chorus, controls) = SweptDelay::<f32>::chorus(ChannelMap::STEREO);
-/// controls.rate.store(Hz::new(0.8));
-/// controls.depth.store(Seconds::new(0.003));
-/// let (declaration, _processor) = prepare_alone(&mut chorus, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 5);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// let (mut chorus, knobs) = SweptDelay::<f32>::chorus(ChannelMap::MONO);
+/// knobs.feedback.store(Feedback::NEUTRAL);
+///
+/// let mut rig = NodeRig::prepare(&mut chorus, RenderConfig::default())?;
+/// let [signal, ..] = rig.declaration().audio_inputs().indices::<5>()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(signal).plane_mut(0).fill(1.0);
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(512), start)?;
+///
+/// let heard = rig.audio_output(out).plane(0);
+/// assert!(heard[..240].iter().all(|&y| y == 0.0));
+/// assert!((heard[511] - 1.0).abs() < 1e-3);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to the constructor |
+/// | audio input 1 | the centre control input, mono: seconds to add |
+/// | audio input 2 | the depth control input, mono: seconds to add |
+/// | audio input 3 | the rate control input, mono: octaves to move (not on a synced node) |
+/// | audio input 4 | the feedback control input, mono: what to add |
+/// | audio output 0 | the delayed signal, with the signal's channels |
+///
+/// A synced node has no rate input, so it has one input fewer.
+///
+/// # How long the delay can be
+///
+/// The longest delay is chosen when the node is built: 50 ms for [`chorus`](Self::chorus), 10 ms
+/// for [`flanger`](Self::flanger). The centre and the depth each go up to it, and a read past it
+/// reads its end.
+///
+/// The delay is read between samples with a cubic (Hermite) curve.
+///
+/// # Changing the settings
+///
+/// A new centre or depth glides, by at most an eighth of a frame of delay for each frame. A new
+/// feedback arrives in 16 frames. A new rate keeps the LFO where it is in its cycle.
+///
+/// The control inputs are not glided. A fast signal there moves the delay as fast, and a jump there
+/// is a jump of the delay.
+///
+/// # The wave
+///
+/// At frame `n` of the graph's output, channel `c` is delayed by
+/// `centre + depth * sin(2π (rate * n / fs + c * spread))`, where `fs` is the sample rate. The wave
+/// starts at frame 0 of the graph, also for a node added later.
+///
+/// # Latency, tail and idle
+///
+/// The node has no latency: the sweep is the effect. It rests once every input is silent and what
+/// feeds back is 120 dB down, or once nothing at all is left in it. See
+/// [Resting and skipping](crate#resting-and-skipping).
+///
+/// After the feedback is lowered the tail stays the longer one until the delay is silent. Above a
+/// feedback of 0.75 the delay is limited so that it cannot grow.
 #[derive(Debug)]
 pub struct SweptDelay<F> {
     map: ChannelMap,
@@ -195,9 +194,29 @@ pub struct SweptDelay<F> {
 }
 
 impl<F: Float> SweptDelay<F> {
-    /// A swept delay over `map` that holds up to `longest`, at the numbers of `sweep`, whose
-    /// channel `c` has its oscillator `c * spread` cycles ahead of channel 0's, and the cells that
-    /// move them. The delay reads with a cubic Hermite interpolation.
+    /// Creates a swept delay with the settings of `sweep`, and its knobs.
+    ///
+    /// `longest` is the longest delay it can reach. `spread` sets each channel's wave that many
+    /// cycles ahead of the one before, which makes a stereo effect wide.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_dsp_delay_line::DelayTime;
+    /// use tutti_dsp_time_varying_delay::Sweep;
+    /// use tutti_nodes_delay::SweptDelay;
+    /// use tutti_units::{Phase, Seconds};
+    ///
+    /// // A chorus with room for 100 ms, left and right a quarter cycle apart.
+    /// let (_node, knobs) = SweptDelay::<f32>::new(
+    ///     ChannelMap::STEREO,
+    ///     DelayTime::new(Seconds::new(0.1)).unwrap(),
+    ///     Sweep::CHORUS,
+    ///     Phase::new(0.25).unwrap(),
+    /// );
+    /// assert_eq!(knobs.centre.load(), Sweep::CHORUS.centre);
+    /// ```
     #[must_use]
     pub fn new(
         map: ChannelMap,
@@ -224,8 +243,21 @@ impl<F: Float> SweptDelay<F> {
         (node, controls)
     }
 
-    /// A chorus over `map`: a line of 50 ms swept around 10 ms by 5 ms at 1 Hz with a feedback of
-    /// 0.3 (the dsp's `Sweep::CHORUS`), the channels a quarter cycle apart.
+    /// Creates a chorus, and its knobs.
+    ///
+    /// It sweeps 10 ms by 5 ms once a second, with a feedback of 0.3, and its channels are a
+    /// quarter cycle apart.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_nodes_delay::SweptDelay;
+    /// use tutti_units::Seconds;
+    ///
+    /// let (_node, knobs) = SweptDelay::<f32>::chorus(ChannelMap::STEREO);
+    /// assert_eq!(knobs.centre.load(), Seconds::new(0.01));
+    /// ```
     #[must_use]
     pub fn chorus(map: ChannelMap) -> (Self, SweptDelayControls) {
         const LONGEST: DelayTime = DelayTime::new(Seconds::new(0.05)).unwrap();
@@ -233,8 +265,21 @@ impl<F: Float> SweptDelay<F> {
         Self::new(map, LONGEST, Sweep::CHORUS, SPREAD)
     }
 
-    /// A flanger over `map`: a line of 10 ms swept around 1 ms by 0.9 ms at 0.5 Hz with a feedback
-    /// of 0.7 (the dsp's `Sweep::FLANGER`), the channels half a cycle apart.
+    /// Creates a flanger, and its knobs.
+    ///
+    /// It sweeps 1 ms by 0.9 ms once every two seconds, with a feedback of 0.7, and its channels
+    /// are half a cycle apart.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_nodes_delay::SweptDelay;
+    /// use tutti_units::Seconds;
+    ///
+    /// let (_node, knobs) = SweptDelay::<f32>::flanger(ChannelMap::STEREO);
+    /// assert_eq!(knobs.centre.load(), Seconds::new(0.001));
+    /// ```
     #[must_use]
     pub fn flanger(map: ChannelMap) -> (Self, SweptDelayControls) {
         const LONGEST: DelayTime = DelayTime::new(Seconds::new(0.01)).unwrap();
@@ -242,18 +287,19 @@ impl<F: Float> SweptDelay<F> {
         Self::new(map, LONGEST, Sweep::FLANGER, SPREAD)
     }
 
-    /// A swept delay as [`new`](Self::new) builds one, whose oscillator is locked to the song
-    /// position of `transport`, a cycle every `division` beats, and the cells that move it.
+    /// Creates a swept delay locked to a song, one cycle every `division` beats, and its knobs.
     ///
-    /// Where a free node takes a rate in hertz, a synced node takes the length of a cycle, and
-    /// that is its only rate: at a tempo of `bpm` the sweep goes `bpm / (60 * division)` cycles a
-    /// second.
+    /// The other arguments are those of [`new`](Self::new). The sweep is where the song says it is
+    /// at every frame, so it stands still while the transport is stopped. A jump of the song
+    /// glides.
+    ///
+    /// # Examples
+    ///
+    /// A chorus that goes round once a bar of 4/4, four beats:
     ///
     /// ```
     /// use tutti_buffers::ChannelMap;
     /// use tutti_dsp_delay_line::DelayTime;
-    /// use tutti_graph_node::testing::prepare_alone;
-    /// use tutti_graph_node::RenderConfig;
     /// use tutti_nodes_delay::tutti_timeline::Transport;
     /// use tutti_nodes_delay::{Publisher, SweptDelay, SyncedSweep};
     /// use tutti_tempo::TempoMap;
@@ -265,18 +311,15 @@ impl<F: Float> SweptDelay<F> {
     ///     SampleRate::HZ_48000,
     ///     Samples::new(512),
     /// ));
-    /// let (mut chorus, controls) = SweptDelay::<f32>::synced(
+    /// let (_node, knobs) = SweptDelay::<f32>::synced(
     ///     ChannelMap::STEREO,
     ///     DelayTime::new(Seconds::new(0.05)).unwrap(),
     ///     SyncedSweep::CHORUS,
     ///     Phase::new(0.25).unwrap(),
     ///     &transport,
-    ///     BeatDuration::new(2.0),
+    ///     BeatDuration::new(4.0),
     /// );
-    /// controls.division.store(BeatDuration::new(4.0));
-    /// let (declaration, _processor) = prepare_alone(&mut chorus, &RenderConfig::default())?;
-    /// assert_eq!(declaration.audio_inputs().len(), 4);
-    /// # Ok::<(), tutti_graph_node::PrepareError>(())
+    /// assert_eq!(knobs.division.load(), BeatDuration::new(4.0));
     /// ```
     #[must_use]
     pub fn synced(

@@ -33,146 +33,132 @@ const MAX_SWING: Cents = Cents::new(100.0);
 /// The fastest rate.
 const MAX_RATE: Hz = Hz::new(20.0);
 
-/// The cells an app writes to move a [`Vibrato`]; clones share the cells.
+/// The knobs of a [`Vibrato`]: centre, swing and rate.
 ///
-/// The centre is clamped to `0..=30` ms, the swing to `0..=100` cents and the rate to `0..=20` Hz
-/// where the delay reads them; a cell keeps what was written. What a control input adds is bounded
-/// by the delay alone: the centre and the depth stay inside the 50 ms line, a swing or a rate under
-/// zero is zero, and the rate stays under half a cycle a frame.
+/// Clones are the same knobs. A knob keeps what you wrote, and the node limits it when it reads it.
+///
+/// What a control input adds is limited by the delay alone. The delay stays within 50 ms, and a
+/// swing or a rate under zero counts as zero.
 #[derive(Clone, Debug, Controls)]
 pub struct VibratoControls {
-    /// The delay the sweep is centred on. A control input adds seconds, frame by frame.
+    /// The delay the sweep moves around, from 0 to 30 ms.
+    ///
+    /// The control input adds seconds.
     pub centre: Param<Seconds>,
-    /// The peak rise of the pitch, which sets how far the delay moves either side of the centre.
-    /// A control input adds cents, frame by frame.
+    /// How far the pitch rises at its highest, from 0 to 100 cents (a semitone).
+    ///
+    /// The control input adds cents.
     pub swing: Param<Cents>,
-    /// How fast the pitch swings. A control input moves it in octaves, frame by frame: +1 doubles
-    /// it.
+    /// How many times a second the pitch goes round, from 0 to 20 Hz.
+    ///
+    /// The control input moves it in octaves: +1 doubles it.
     pub rate: Param<Hz>,
 }
 
-/// The cells an app writes to move a [`Vibrato`] made [`synced`](Vibrato::synced); clones share
-/// the cells.
+/// The knobs of a [`Vibrato`] made with [`synced`](Vibrato::synced).
+///
+/// Clones are the same knobs.
 #[derive(Clone, Debug, Controls)]
 pub struct SyncedVibratoControls {
-    /// As [`VibratoControls::centre`].
+    /// The delay the sweep moves around, as [`VibratoControls::centre`].
     pub centre: Param<Seconds>,
-    /// As [`VibratoControls::swing`].
+    /// How far the pitch rises, as [`VibratoControls::swing`].
     pub swing: Param<Cents>,
-    /// The beats of one cycle of the swing: 1 is a quarter note. A length that is not above zero
-    /// and finite holds the sweep at the start of its first cycle with no depth.
+    /// The length of one cycle of the pitch in beats: 1 is a quarter note.
+    ///
+    /// A length that is not above zero and finite holds the sweep at the start of its first cycle,
+    /// with no movement.
     pub division: Param<BeatDuration>,
-    /// What the app reads of the node.
+    /// What the node reports about its transport.
     #[controls(skip)]
     pub readings: TransportReadings,
 }
 
-/// A vibrato over tutti-dsp-time-varying-delay: the signal alone, delayed by a time that an
-/// oscillator sweeps, so that its pitch swings, with no feedback.
+/// A vibrato: makes the pitch of a sound waver up and down.
 ///
-/// A delay `d(t)` reads the input at the rate `1 - d'(t)`, so the sweep `centre + D sin(2 pi r t)`
-/// swings the pitch between `1 +- 2 pi r D`, and the depth `D` is the one that gives the pitch
-/// the peak rise `swing`: `D = (2^(swing / 1200) - 1) / (2 pi rate)` (the dsp's `Sweep::vibrato`).
-/// The node therefore has a swing in cents where [`SweptDelay`](crate::SweptDelay) has a depth in
-/// seconds, and no feedback, which makes it a type of its own. The channels share one oscillator
-/// phase, because a swing that moved between channels would be a chorus.
+/// It delays the signal by a time that a slow wave keeps longer and shorter, which bends the pitch.
+/// You set how far the pitch goes, in *cents* (hundredths of a semitone), and the node works out
+/// how far the delay has to move.
 ///
-/// The output is the delayed signal alone; a vibrato is wet only. The centre should be at least
-/// the depth, or the bottom of the sweep is flat and the pitch at its peak distorted.
+/// The output is the wavering copy alone, with no feedback. All channels waver together.
 ///
-/// # Ports
+/// # Examples
 ///
-/// The declaration is, in this order:
-///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio input 1: the centre control input, mono, an offset in seconds;
-/// 3. audio input 2: the swing control input, mono, an offset in cents;
-/// 4. audio input 3: the rate control input, mono, an offset in octaves;
-/// 5. audio output 0: the delayed signal, of the signal's map.
-///
-/// A control input left unwired reads silence, which moves nothing.
-///
-/// # Controls
-///
-/// The line is built in `prepare` for 50 ms. The centre ranges over `0..=30` ms, the swing over
-/// `0..=100` cents and the rate over `0..=20` Hz; a swing of zero or a rate of zero is a plain delay
-/// at the centre. The depth of a swing at a slow rate is large (100 cents at 0.5 Hz is 19 ms), and
-/// the dsp keeps the sweep inside the line, so under about 0.5 Hz a swing of 100 cents is less
-/// than it says.
-///
-/// The delay is aimed at the three cells at every frame that is a multiple of [`GRID`], counted
-/// from frame 0 of the graph's outputs, and the design is made again only when a cell moved. A
-/// centre, or the depth of a swing and a rate, written to a cell moves at no more than the dsp's
-/// `DELAY_SLEW`, an eighth of a frame of delay per frame; the oscillator itself is the effect and is
-/// not limited.
-///
-/// A control input is read at every frame and added to its cell's value
-/// ([`Control::modulation`](tutti_nodes_control::Control::modulation), the dsp's `VibratoSignals`):
-/// it is never ramped. The depth of a frame is the one that the swing and the rate of that frame
-/// give, so the pitch keeps the swing it is told while the rate moves, and the oscillator's phase at
-/// a frame is the sum of the steps of the frames before it. A frame that is not finite moves
-/// nothing.
-///
-/// # Tempo sync
-///
-/// A node made [`synced`](Self::synced) takes no rate: its cycle is
-/// [`division`](SyncedVibratoControls::division) beats of the published transport, as the other
-/// synced nodes of this crate have it. It has no rate cell and no rate control input, so its ports
-/// are the signal, the centre and the swing inputs and the output. The oscillator follows the song
-/// at the frames its output comes out at ([`Io::output_frame`]): a cycle starts on each line of the
-/// transport's grid of that length, it is at the song's position at every frame (the dsp's
-/// `follow`), and it stands while the transport is stopped. A seek, a loop wrap, a meter change that
-/// moves the grid or a written length puts it on the new position with the dsp's `locate`, which
-/// glides there with no step. The depth is the one that gives the swing at the rate the tempo makes of the length,
-/// `tempo / (60 * division)` hertz: the tempo and the length are taken at the points of the control
-/// grid, and the depth moves to a new one at no more than `DELAY_SLEW`, as a written swing does. A
-/// stopped transport has the depth of the tempo where it stands. A publication wakes a skipped node,
-/// and under a tempo map or a meter that changes, or a loop, the node is not skipped while the
-/// transport plays.
-///
-/// # Latency, tail and idle
-///
-/// The latency is none: the sweep is the effect and not processing delay. The node reports idle
-/// when the three control inputs and the signal are silent and the dsp's tail (`Vibrato::tail` to
-/// `Idle::FLOOR`, 120 dB down) has run or the line is exactly at rest (`Vibrato::is_at_rest`),
-/// whichever comes first. A write to a cell wakes a skipped node, which moves its oscillator on by
-/// the frames skipped before it reads the cell, as [`SweptDelay`](crate::SweptDelay) does. The
-/// oscillator is at phase 0 at frame 0 of the graph's outputs: a node first called past it takes
-/// the frames before as skipped.
-///
-/// # The transport's rate
-///
-/// `prepare` refuses a transport that counts frames at another rate than the graph's
-/// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
-/// [`transport_losses`](TransportReadings::transport_losses) and not followed. While it is, the swing runs on at the speed it
-/// had, as it would if the tempo stayed, and it is put back on the song when a transport at the graph's rate is
-/// published: the tone goes on with no step or stop.
-///
-/// Each change queued on the transport ([`Transport::next_change`](tutti_timeline::Transport::next_change)) is followed on its frame. One published after the
-/// node rendered that frame is followed from the next one, a beat between them not given, and is counted in
-/// [`transport_losses`](TransportReadings::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
-/// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
-///
-/// # Example
+/// With no swing, a vibrato is a plain delay at its centre, here 2 ms or 96 frames:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_delay::Vibrato;
 /// use tutti_units::{Cents, Hz, Seconds};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (mut vibrato, controls) = Vibrato::<f32>::new(
-///     ChannelMap::STEREO,
+/// let (mut vibrato, _knobs) = Vibrato::<f32>::new(
+///     ChannelMap::MONO,
 ///     Seconds::new(0.002),
-///     Cents::new(50.0),
+///     Cents::new(0.0),
 ///     Hz::new(5.0),
 /// );
-/// controls.swing.store(Cents::new(30.0));
-/// let (declaration, _processor) = prepare_alone(&mut vibrato, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 4);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+///
+/// let mut rig = NodeRig::prepare(&mut vibrato, RenderConfig::default())?;
+/// let [signal, ..] = rig.declaration().audio_inputs().indices::<4>()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(signal).plane_mut(0).fill(1.0);
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(512), start)?;
+///
+/// let heard = rig.audio_output(out).plane(0);
+/// assert!(heard[..90].iter().all(|&y| y == 0.0));
+/// assert!((heard[200] - 1.0).abs() < 1e-3);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to the constructor |
+/// | audio input 1 | the centre control input, mono: seconds to add |
+/// | audio input 2 | the swing control input, mono: cents to add |
+/// | audio input 3 | the rate control input, mono: octaves to move (not on a synced node) |
+/// | audio output 0 | the delayed signal, with the signal's channels |
+///
+/// # Choosing the settings
+///
+/// Keep the centre at least as long as the depth, the distance the delay moves to each side.
+/// Otherwise the bottom of the sweep is cut flat and the pitch is distorted.
+///
+/// The depth is `(2^(swing / 1200) - 1) / (2π rate)` seconds, so a slow vibrato needs a long one:
+/// 100 cents at 0.5 Hz needs 19 ms. The delay line holds 50 ms, so under about 0.5 Hz a swing of
+/// 100 cents comes out smaller.
+///
+/// A swing or a rate of zero leaves a plain delay at the centre.
+///
+/// # Changing the settings
+///
+/// The node looks at its knobs every 16 frames. A new centre, swing or rate glides, by at most an
+/// eighth of a frame of delay for each frame.
+///
+/// The control inputs are not glided. The depth follows the swing and the rate of each frame, so
+/// the pitch keeps its swing while the rate moves.
+///
+/// # Following a song
+///
+/// A node made with [`synced`](Self::synced) has no rate: a cycle is
+/// [`division`](SyncedVibratoControls::division) beats long, starting on each such line of the
+/// song. It stands still while the transport is stopped. A jump of the song, or a new length,
+/// glides.
+///
+/// The depth is worked out from the rate the tempo gives, `tempo / (60 * division)` hertz. It moves
+/// to a new tempo by the same limited glide.
+///
+/// A published transport wakes a skipped node. Under a changing tempo or meter, or a loop, the node
+/// is not skipped while the transport plays.
+///
+/// # Latency, tail and idle
+///
+/// The node has no latency: the sweep is the effect. It rests once every input is silent and the
+/// delay line has emptied. See [Resting and skipping](crate#resting-and-skipping).
 #[derive(Debug)]
 pub struct Vibrato<F> {
     map: ChannelMap,
@@ -183,8 +169,24 @@ pub struct Vibrato<F> {
 }
 
 impl<F: Float> Vibrato<F> {
-    /// A vibrato over `map` around `centre`, of the pitch swing `swing` at `rate`, and the cells
-    /// that move them.
+    /// Creates a vibrato around the delay `centre` that swings by `swing` at `rate`, and its knobs.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_nodes_delay::Vibrato;
+    /// use tutti_units::{Cents, Hz, Seconds};
+    ///
+    /// let (_node, knobs) = Vibrato::<f32>::new(
+    ///     ChannelMap::STEREO,
+    ///     Seconds::new(0.005),
+    ///     Cents::new(50.0), // half a semitone
+    ///     Hz::new(5.0),
+    /// );
+    /// knobs.swing.store(Cents::new(30.0));
+    /// assert_eq!(knobs.swing.load(), Cents::new(30.0));
+    /// ```
     #[must_use]
     pub fn new(
         map: ChannelMap,
@@ -207,14 +209,14 @@ impl<F: Float> Vibrato<F> {
         (node, controls)
     }
 
-    /// A vibrato over `map` around `centre`, of the pitch swing `swing`, whose oscillator is locked
-    /// to the song position of `transport`, a cycle every `division` beats, and the cells that move
-    /// it.
+    /// Creates a vibrato locked to a song, one cycle every `division` beats, and its knobs.
+    ///
+    /// # Examples
+    ///
+    /// A cycle every eighth note:
     ///
     /// ```
     /// use tutti_buffers::ChannelMap;
-    /// use tutti_graph_node::testing::prepare_alone;
-    /// use tutti_graph_node::RenderConfig;
     /// use tutti_nodes_delay::tutti_timeline::Transport;
     /// use tutti_nodes_delay::{Publisher, Vibrato};
     /// use tutti_tempo::TempoMap;
@@ -226,17 +228,14 @@ impl<F: Float> Vibrato<F> {
     ///     SampleRate::HZ_48000,
     ///     Samples::new(512),
     /// ));
-    /// let (mut vibrato, controls) = Vibrato::<f32>::synced(
+    /// let (_node, knobs) = Vibrato::<f32>::synced(
     ///     ChannelMap::STEREO,
     ///     Seconds::new(0.005),
     ///     Cents::new(30.0),
     ///     &transport,
-    ///     BeatDuration::new(0.25),
+    ///     BeatDuration::new(0.5),
     /// );
-    /// controls.division.store(BeatDuration::new(0.5));
-    /// let (declaration, _processor) = prepare_alone(&mut vibrato, &RenderConfig::default())?;
-    /// assert_eq!(declaration.audio_inputs().len(), 3);
-    /// # Ok::<(), tutti_graph_node::PrepareError>(())
+    /// assert_eq!(knobs.division.load(), BeatDuration::new(0.5));
     /// ```
     #[must_use]
     pub fn synced(

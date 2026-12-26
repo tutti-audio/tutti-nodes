@@ -20,145 +20,129 @@ use tutti_rt_metrics::SharedCounter;
 use tutti_timeline::{Playback, Transport};
 use tutti_units::{Bpm, Feedback, Frame, Losses, Samples, Seconds, Tail};
 
-/// The frames between two reads of the controls: the length of the dsp's feedback ramps and
-/// the step of the control grid.
+/// The number of frames between two looks at the controls, 16.
 pub const GRID: usize = 16;
 
-/// The cells an app writes to move a [`FeedbackDelay`]; clones share the cells.
+/// The knobs of a [`FeedbackDelay`]: the delay time and the feedback.
 ///
-/// The time is clamped to `0..=max_delay` (the longest delay the node was built with) and the
-/// feedback to `0..=0.99` where the delay reads them; a cell keeps what was written. What a control
-/// input adds is clamped by the delay: the time into the line and the feedback into `0..=0.99`.
+/// Clones are the same knobs, so any thread can have them. A knob keeps what you wrote. The node
+/// limits it to its range when it reads it.
 #[derive(Clone, Debug, Controls)]
 pub struct FeedbackDelayControls {
-    /// The delay in seconds. A control input adds seconds, frame by frame.
+    /// The delay time in seconds, from 0 to the node's `max_delay`.
+    ///
+    /// The control input adds seconds.
     pub time: Param<Seconds>,
-    /// How much of the delayed signal recirculates into the line. A control input adds to it, frame
-    /// by frame.
+    /// How much of each echo goes round again, from 0 (one echo) to 0.99 (a very slow fade).
+    ///
+    /// The control input adds to it.
     pub feedback: Param<Feedback>,
 }
 
-/// The cells an app writes to move a [`FeedbackDelay`] made [`synced`](FeedbackDelay::synced);
-/// clones share the cells. Its time is its note at the transport's tempo and has no cell.
+/// The knobs of a [`FeedbackDelay`] made with [`synced`](FeedbackDelay::synced).
+///
+/// There is no time knob: the time is the note given to the node, at the transport's tempo. Clones
+/// are the same knobs.
 #[derive(Clone, Debug, Controls)]
 pub struct SyncedFeedbackDelayControls {
-    /// As [`FeedbackDelayControls::feedback`].
+    /// How much of each echo goes round again, as [`FeedbackDelayControls::feedback`].
     pub feedback: Param<Feedback>,
-    /// What the app reads of the node.
+    /// What the node reports about its transport.
     #[controls(skip)]
     pub readings: TransportReadings,
 }
 
-/// A feedback delay over tutti-dsp-delay-line, of a width and a longest delay chosen when it is
-/// built.
+/// An echo: plays its input again after a delay, and again, a little quieter each time.
 ///
-/// Each channel is its own line: channel `c` of the input feeds channel `c` of the output, and no
-/// channel feeds another. The output is the delayed signal alone, the wet signal: the blend with
-/// the dry input is the graph's mix. The time is either seconds in a cell ([`new`](Self::new)) or a
-/// note value at the tempo of a published transport ([`synced`](Self::synced)).
+/// The *delay time* sets how far apart the echoes are. The *feedback* sets how much of each echo
+/// goes round again. Each channel has a delay of its own, and none feeds another. The output holds
+/// only the echoes.
 ///
-/// An impulse that enters at frame `n` leaves at frame `n + d` with the time `d` in frames, and
-/// its echo `k` (counting the first as 0) leaves at `n + (k + 1) d` with amplitude `feedback^k`.
+/// The time is a number of seconds ([`new`](Self::new)) or a note at a song's tempo
+/// ([`synced`](Self::synced)).
 ///
-/// # Ports
+/// # Examples
 ///
-/// The declaration is, in this order:
-///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio input 1: the time control input, mono, an offset in seconds;
-/// 3. audio input 2: the feedback control input, mono, an offset added to the feedback;
-/// 4. audio output 0: the delayed signal, of the signal's map.
-///
-/// A control input left unwired reads silence, which moves nothing. A synced delay has no time
-/// control input: its ports are the signal, the feedback control input and the delayed signal.
-///
-/// # Tempo sync
-///
-/// A delay made [`synced`](Self::synced) is as long as its note ([`NoteTimes`], one for every
-/// channel or one each) at the tempo of the transport at the frame it comes out at
-/// ([`Io::output_frame`]): the dsp's `DelaySync::Synced`. A note longer than `max_delay` reads the
-/// longest delay. The tempo is read at the points of the control grid, playing or stopped, and a
-/// new one moves the time as a written time does: it glides at `DELAY_SLEW`, so a tempo change
-/// bends the pitch of what is read and does not click. A node's first call takes the tempo at
-/// once.
-///
-/// The tail of a synced delay is that of the longest delay its line holds (`Delay::tail`), so a
-/// `max_delay` near the notes used reports idle sooner. A publication wakes a skipped node. A tempo map
-/// that changes along the song moves the time with no publication, so under such a map a synced
-/// delay is never skipped while the transport plays (`Processor::wakes` answers `true`).
-///
-/// # Controls
-///
-/// The line is built in `prepare` for the longest delay the time control allows, which is the
-/// `max_delay` given to [`new`](Self::new): the time ranges over `0..=max_delay` (above 0 and at
-/// most 10 s, [`DelayTime`]), and a line of that many frames per channel is allocated at the sample
-/// rate prepared for. The feedback ranges over `0..=0.99`.
-///
-/// The delay is aimed at the two cells at every frame that is a multiple of [`GRID`] (counted from
-/// frame 0 of the graph's outputs, so the output does not depend on where the blocks were cut),
-/// and the design is made again only when a cell moved. The feedback reaches the cell's value in
-/// [`GRID`] frames. The time moves there at no more than the dsp's `DELAY_SLEW` (an eighth of a
-/// frame of delay per frame), because a delay that moves bends the pitch of what it reads: a time
-/// written to a cell glides to its value and does not jump.
-///
-/// With both control inputs silent a delay timed in seconds reads its cells once a block, at its
-/// first such frame, so a write made while a block renders is heard from the next one on.
-///
-/// A control input is read at every frame and added to the value the cell has ramped to at that
-/// frame ([`Control::modulation`](tutti_nodes_control::Control::modulation), the dsp's
-/// `DelaySignals`): it is never ramped, so a source at audio rate moves the read at audio rate and
-/// a jump in the input is a jump of the delay. A frame that is not finite moves nothing.
-///
-/// # Latency, tail and idle
-///
-/// The latency is none: the echo is the effect and not processing delay. With the signal and both
-/// control inputs silent the node reports idle when the delay's tail to 120 dB down has run
-/// (`Delay::tail` at `Idle::FLOOR`, which follows the controls), clearing the lines in that call,
-/// or when the dsp's exact check says every line is at rest (`Delay::is_at_rest`), clearing
-/// nothing, whichever comes first. The read is linear, so the figure is finite at every setting.
-/// After the feedback is lowered the figure stays that of the higher one until the lines are
-/// silent, since what they carry was fed round at it.
-/// While a control input is not zero it is the ceiling, that of the longest line at a feedback of
-/// 0.99, and once the inputs are zero again the passes are counted at the greatest feedback they
-/// reached until the lines are at rest. The calls the renderer then skips and calls that would
-/// have delayed silence give the same bits. A write to a cell wakes a skipped node (`Processor::wakes`), which
-/// moves the ramps on by the frames skipped (`Delay::advance`) before it reads the cell, so from
-/// that call on it plays as a node called all along does: a written time glides and a written
-/// feedback ramps. A node first called past frame 0 of the graph's outputs takes its cells at once.
-///
-/// # The transport's rate
-///
-/// `prepare` refuses a transport that counts frames at another rate than the graph's
-/// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
-/// [`transport_losses`](TransportReadings::transport_losses) and not followed. While it is, a synced delay keeps the
-/// tempo it last read, so the echoes go on at their time: a change of time would bend the pitch of what they carry.
-///
-/// Each change queued on the transport ([`Transport::next_change`]) is followed on its frame. One published after the
-/// node rendered that frame is followed from the next one, a beat between them not given, and is counted in
-/// [`transport_losses`](TransportReadings::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
-/// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
-///
-/// # Example
+/// One click in, and its echoes 240 frames (5 ms) apart, each half as loud. The node runs alone
+/// here, without a graph:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
 /// use tutti_dsp_delay_line::DelayTime;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_delay::FeedbackDelay;
 /// use tutti_units::{Feedback, Seconds};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (mut delay, controls) = FeedbackDelay::<f32>::new(
-///     ChannelMap::STEREO,
-///     DelayTime::new(Seconds::new(2.0)).unwrap(),
-///     Seconds::new(0.25),
+/// let (mut echo, _knobs) = FeedbackDelay::<f32>::new(
+///     ChannelMap::MONO,
+///     DelayTime::new(Seconds::new(1.0)).unwrap(),
+///     Seconds::new(0.005),
 ///     Feedback::new(0.5).unwrap(),
 /// );
-/// controls.time.store(Seconds::new(0.5));
-/// let (declaration, _processor) = prepare_alone(&mut delay, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 3);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+///
+/// let mut rig = NodeRig::prepare(&mut echo, RenderConfig::default())?;
+/// let [signal, _time, _feedback] = rig.declaration().audio_inputs().indices()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(signal).plane_mut(0)[0] = 1.0; // the click
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(512), start)?;
+///
+/// let heard = rig.audio_output(out).plane(0);
+/// assert_eq!(heard[0], 0.0); // the click itself is not in the output
+/// assert!((heard[240] - 1.0).abs() < 1e-3);
+/// assert!((heard[480] - 0.5).abs() < 1e-3);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// The [crate page](crate#in-time-with-a-song) has one in a graph, in time with a song.
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to the constructor |
+/// | audio input 1 | the time control input, mono: seconds to add (not on a synced delay) |
+/// | audio input 2 | the feedback control input, mono: what to add to the feedback |
+/// | audio output 0 | the echoes, with the signal's channels |
+///
+/// A synced delay has three ports: the signal, the feedback input and the echoes.
+///
+/// # How long the delay can be
+///
+/// `max_delay` is chosen when the node is built, up to 10 seconds. The node allocates that much
+/// memory for each channel when the graph prepares it.
+///
+/// # Changing the time
+///
+/// A new time is reached by a glide, at most an eighth of a frame of delay for each frame. So the
+/// pitch of the echoes bends while it moves, and nothing clicks. A new feedback arrives in 16
+/// frames.
+///
+/// A value on the time control input is not glided: a fast signal there moves the delay as fast.
+///
+/// # Following a tempo
+///
+/// A synced delay reads the tempo at the frame its output is heard, whether the transport plays or
+/// is stopped. A new tempo glides the time. A note longer than `max_delay` gives `max_delay`.
+///
+/// While the transport's rate is wrong (see [Following a transport](crate#following-a-transport))
+/// the delay keeps the last tempo it read.
+///
+/// A synced delay is woken by each published transport. Under a tempo map that changes along the
+/// song it is never skipped while the transport plays.
+///
+/// # Latency, tail and idle
+///
+/// The node has no latency: the echo is the effect. It rests once the input is silent and the
+/// echoes are 120 dB down, or once nothing at all is left in it.
+///
+/// The tail grows with the time and the feedback. After the feedback is turned down it stays the
+/// longer one until the echoes are gone. While a control input is not zero it is counted as the
+/// longest there can be.
+///
+/// A synced delay counts its tail from `max_delay`, so a `max_delay` close to the notes you use
+/// lets it rest sooner.
 #[derive(Debug)]
 pub struct FeedbackDelay<F> {
     map: ChannelMap,
@@ -169,8 +153,27 @@ pub struct FeedbackDelay<F> {
 }
 
 impl<F: Float> FeedbackDelay<F> {
-    /// A feedback delay over `map` that holds up to `max_delay`, at `time` and `feedback`, and the
-    /// cells that move them.
+    /// Creates a delay of `time`, which can be moved up to `max_delay`, and its knobs.
+    ///
+    /// Every channel of `map` gets a delay line of its own.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_dsp_delay_line::DelayTime;
+    /// use tutti_nodes_delay::FeedbackDelay;
+    /// use tutti_units::{Feedback, Seconds};
+    ///
+    /// let (_node, knobs) = FeedbackDelay::<f32>::new(
+    ///     ChannelMap::STEREO,
+    ///     DelayTime::new(Seconds::new(2.0)).unwrap(),
+    ///     Seconds::new(0.25),
+    ///     Feedback::new(0.5).unwrap(),
+    /// );
+    /// knobs.time.store(Seconds::new(0.5)); // half a second between echoes
+    /// assert_eq!(knobs.time.load(), Seconds::new(0.5));
+    /// ```
     #[must_use]
     pub fn new(
         map: ChannelMap,
@@ -192,18 +195,27 @@ impl<F: Float> FeedbackDelay<F> {
         (node, controls)
     }
 
-    /// A feedback delay over `map` that holds up to `max_delay`, as long as `notes` at the tempo of
-    /// `transport`, at `feedback`, and the cell that moves the feedback.
+    /// Creates a delay as long as `notes` at the tempo of `transport`, and its knobs.
+    ///
+    /// `notes` is one note for every channel, or one for each. See
+    /// [In time with a song](crate#in-time-with-a-song) for one that plays.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DelayLayoutError`] if `notes` holds a note for each channel and their number is
+    /// not the number of channels of `map`.
+    ///
+    /// # Examples
+    ///
+    /// A stereo delay whose left echoes are a quarter note apart and whose right ones an eighth:
     ///
     /// ```
     /// use tutti_buffers::ChannelMap;
     /// use tutti_dsp_delay_line::{DelayTime, NoteTimes};
-    /// use tutti_graph_node::testing::prepare_alone;
-    /// use tutti_graph_node::RenderConfig;
+    /// use tutti_music::{NoteDuration, NoteValue};
     /// use tutti_nodes_delay::tutti_timeline::Transport;
     /// use tutti_nodes_delay::{FeedbackDelay, Publisher};
     /// use tutti_tempo::TempoMap;
-    /// use tutti_music::NoteDuration;
     /// use tutti_units::{Bpm, Feedback, SampleRate, Samples, Seconds};
     ///
     /// let transport = Publisher::new(Transport::new(
@@ -212,23 +224,26 @@ impl<F: Float> FeedbackDelay<F> {
     ///     SampleRate::HZ_48000,
     ///     Samples::new(512),
     /// ));
-    /// let (mut delay, controls) = FeedbackDelay::<f32>::synced(
+    /// let eighth = NoteDuration::new(NoteValue::EIGHTH);
+    /// let notes = NoteTimes::try_from([NoteDuration::QUARTER, eighth].as_slice())?;
+    /// let longest = DelayTime::new(Seconds::new(2.0)).unwrap();
+    /// let feedback = Feedback::new(0.5).unwrap();
+    ///
+    /// let stereo = FeedbackDelay::<f32>::synced(
     ///     ChannelMap::STEREO,
-    ///     DelayTime::new(Seconds::new(2.0)).unwrap(),
+    ///     longest,
     ///     &transport,
-    ///     NoteTimes::linked(NoteDuration::QUARTER),
-    ///     Feedback::new(0.5).unwrap(),
-    /// )?;
-    /// controls.feedback.store(Feedback::new(0.7).unwrap());
-    /// let (declaration, _processor) = prepare_alone(&mut delay, &RenderConfig::default())?;
-    /// assert_eq!(declaration.audio_inputs().len(), 2);
+    ///     notes,
+    ///     feedback,
+    /// );
+    /// assert!(stereo.is_ok());
+    ///
+    /// // Two notes do not fit one channel.
+    /// let mono =
+    ///     FeedbackDelay::<f32>::synced(ChannelMap::MONO, longest, &transport, notes, feedback);
+    /// assert!(mono.is_err());
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    ///
-    /// # Errors
-    ///
-    /// [`DelayLayoutError`] when `notes` holds a note for each channel and their number is not the
-    /// width of `map`.
     pub fn synced(
         map: ChannelMap,
         max_delay: DelayTime,
