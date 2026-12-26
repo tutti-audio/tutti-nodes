@@ -12,6 +12,8 @@ use crate::step::StepTiming;
 use crate::stepper::{Choose, Stepper};
 
 /// The settings of a [`NoteRepeat`].
+///
+/// See [`NoteRepeat`] for an example.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
@@ -28,12 +30,42 @@ impl Default for RepeatSettings {
     }
 }
 
-/// Strikes every key of one Group that is down again at each step.
+/// Strikes every key of one Group that is down again at each step, as a drum machine does.
 ///
-/// The set of keys, the steps, the gate, the jumps and stops of the transport and what goes through
-/// are [`Arpeggiator`](crate::Arpeggiator)'s, without a latch: free, the first step is at the
-/// frame of the first key, and a key added later sounds from the next step on. It is driven the
-/// same way, and allocates nothing after [`new`](Self::new).
+/// The set of keys, the steps, the gate, the jumps and stops of the transport, and what goes
+/// through are those of [`Arpeggiator`](crate::Arpeggiator), without a latch. It is driven the same
+/// way, and allocates nothing after [`new`](Self::new).
+///
+/// Free, the first step is at the frame of the first key. A key added later sounds from the next
+/// step on.
+///
+/// # Examples
+///
+/// One key, 8 strikes a second, each note a quarter of a step long:
+///
+/// ```
+/// use tutti_midi_effects::{NoteRepeat, RepeatSettings, StepTiming};
+/// use tutti_ump::Group;
+/// use tutti_units::{Frame, Hz, Normalized, SampleRate};
+/// # use tutti_ump::Ump;
+/// # // A MIDI 1.0 Note On and Note Off of channel 1.
+/// # let on = |key: u32| Ump::masked([0x2090_0064 | key << 8, 0, 0, 0]);
+/// # let off = |key: u32| Ump::masked([0x2080_0040 | key << 8, 0, 0, 0]);
+///
+/// let timing = StepTiming::Free { rate: Hz::new(8.0), sample_rate: SampleRate::HZ_48000 };
+/// let mut repeat = NoteRepeat::new(Group::MIN, 16);
+/// repeat.set_settings(RepeatSettings { gate: Normalized::clamped(0.25) });
+/// let mut frames = Vec::new();
+/// let mut emit = |at: Frame, _: Ump| {
+///     frames.push(at.get());
+///     true
+/// };
+/// let span = Frame::ZERO..Frame::new(12_000);
+/// repeat.begin(span.clone(), timing, &mut emit);
+/// repeat.receive(Frame::ZERO, on(36), &mut emit);
+/// repeat.advance(span.end, timing, &mut emit);
+/// assert_eq!(frames, [0, 1_500, 6_000, 7_500]); // on, off, on, off
+/// ```
 #[derive(Debug)]
 pub struct NoteRepeat {
     stepper: Stepper,
@@ -50,8 +82,21 @@ impl Choose for All {
 }
 
 impl NoteRepeat {
-    /// A repeat of the keys of `group` that keeps `capacity` of them, with the default settings.
+    /// Returns a repeat of the keys of `group` that keeps `capacity` of them, with the default
+    /// settings.
+    ///
     /// Past the capacity the oldest key is dropped and counted.
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_effects::{NoteRepeat, StepTiming};
+    /// use tutti_ump::Group;
+    /// use tutti_units::{Hz, SampleRate};
+    ///
+    /// let timing = StepTiming::Free { rate: Hz::new(8.0), sample_rate: SampleRate::HZ_48000 };
+    /// let repeat = NoteRepeat::new(Group::MIN, 16);
+    /// assert!(repeat.is_idle(timing));
+    /// ```
     #[must_use]
     pub fn new(group: Group, capacity: usize) -> Self {
         Self {
@@ -61,11 +106,23 @@ impl NoteRepeat {
     }
 
     /// Sets the settings of the steps from now on.
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_effects::{NoteRepeat, RepeatSettings};
+    /// use tutti_ump::Group;
+    /// use tutti_units::Normalized;
+    ///
+    /// let mut repeat = NoteRepeat::new(Group::MIN, 16);
+    /// repeat.set_settings(RepeatSettings { gate: Normalized::clamped(0.9) });
+    /// ```
     pub fn set_settings(&mut self, settings: RepeatSettings) {
         self.gate = settings.gate;
     }
 
     /// Starts the frames of `span`: reads the transport's jumps and whether it plays.
+    ///
+    /// See [`NoteRepeat`] for an example.
     pub fn begin(
         &mut self,
         span: Range<Frame>,
@@ -75,7 +132,9 @@ impl NoteRepeat {
         self.stepper.begin(span, timing, &mut emit);
     }
 
-    /// Plays what falls before `to`.
+    /// Plays what falls before the frame `to`.
+    ///
+    /// See [`NoteRepeat`] for an example.
     pub fn advance(
         &mut self,
         to: Frame,
@@ -87,29 +146,36 @@ impl NoteRepeat {
     }
 
     /// Reads the packet at frame `at`.
+    ///
+    /// See [`NoteRepeat`] for an example.
     pub fn receive(&mut self, at: Frame, packet: Ump, mut emit: impl FnMut(Frame, Ump) -> bool) {
         self.stepper.receive(at, packet, &mut emit);
     }
 
-    /// Whether nothing is sounding or still to come until a key or the transport changes.
+    /// Returns whether nothing sounds or is to come until a key or the transport changes.
+    ///
+    /// See [`Arpeggiator::is_idle`](crate::Arpeggiator::is_idle) for an example.
     #[must_use]
     pub fn is_idle(&self, timing: StepTiming<'_>) -> bool {
         self.stepper.is_idle(timing)
     }
 
-    /// Gives `emit` what ends every note sounding, those made and those passed through, and
-    /// changes nothing: see [`NoteLedger::releases`](crate::NoteLedger::releases).
+    /// Gives `emit` what ends every note sounding, those made and those passed through.
+    ///
+    /// The repeat does not change (see [`NoteLedger::releases`](crate::NoteLedger::releases)).
+    ///
+    /// See [`Arpeggiator::releases`](crate::Arpeggiator::releases) for an example.
     pub fn releases(&self, mut emit: impl FnMut(Ump) -> bool) {
         self.stepper.releases(&mut emit);
     }
 
-    /// The most messages [`releases`](Self::releases) gives.
+    /// Returns the most messages [`releases`](Self::releases) gives.
     #[must_use]
     pub fn max_releases(&self) -> usize {
         self.stepper.max_releases()
     }
 
-    /// What was refused, dropped or sent late so far.
+    /// Returns what was refused, dropped or sent late so far.
     #[must_use]
     pub fn counts(&self) -> Counts {
         self.stepper.counts()

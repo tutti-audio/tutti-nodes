@@ -5,14 +5,17 @@ use core::ops::Range;
 use tutti_timeline::{Playback, Transport};
 use tutti_units::{BeatDuration, Frame, Hz, SampleRate};
 
-/// The fewest frames between two steps of a [`StepClock`], which bounds the steps of a block. A
-/// faster rate, or a shorter beat division, steps at this distance.
+/// The fewest frames between two steps of a [`StepClock`], which bounds the steps of a block.
+///
+/// A faster rate, or a shorter beat division, steps at this distance.
 pub const MIN_STEP: u64 = 64;
 
 /// A step this far past a frame is on it.
 const TOLERANCE: f64 = 1e-6;
 
 /// What the steps of a [`StepClock`] are counted by.
+///
+/// See [`StepClock`] for an example.
 #[derive(Clone, Copy, Debug)]
 pub enum StepTiming<'a> {
     /// A rate in steps a second, at the rate of the frames.
@@ -32,7 +35,17 @@ pub enum StepTiming<'a> {
 }
 
 impl StepTiming<'_> {
-    /// Whether steps come: always when free, and while the transport plays when synced.
+    /// Returns whether steps come: always when free, and while the transport plays when synced.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_effects::StepTiming;
+    /// use tutti_units::{Hz, SampleRate};
+    ///
+    /// let free = StepTiming::Free { rate: Hz::new(8.0), sample_rate: SampleRate::HZ_48000 };
+    /// assert!(free.is_running());
+    /// ```
     #[must_use]
     pub fn is_running(&self) -> bool {
         match self {
@@ -49,20 +62,28 @@ impl StepTiming<'_> {
 pub struct Step {
     /// The frame it falls on.
     pub at: Frame,
-    /// Its place in the sequence: when free, the number of steps since the clock was
-    /// [restarted](StepClock::restart); when synced, the number of its grid line counted from
-    /// beat 0, so that one place in the song has one index wherever playback came from.
+    /// Its place in the sequence.
+    ///
+    /// When free, the number of steps since the clock was [restarted](StepClock::restart). When
+    /// synced, the number of its grid line counted from beat 0, so one place in the song has one
+    /// index wherever playback came from.
     pub index: i64,
     /// The frames to the step after it, as the rate or the transport has them now.
     pub length: u64,
 }
 
-/// The steps of a span of frames, one at a time.
+/// Gives the frames of the steps of an arpeggiator or a note repeat, one at a time.
 ///
-/// Free, the first step is on the frame the clock was restarted at, and each one after it a period
-/// later, in fractions of a frame, so the rate does not drift. Synced, the steps are the frames of
-/// [`Transport::next_grid_frame`]. Either way two steps are at least [`MIN_STEP`] frames apart,
-/// so a span of `n` frames holds at most `n / MIN_STEP + 1` steps.
+/// A *frame* is one sample time of the audio. Free, the first step is on the frame the clock was
+/// restarted at, and each one after it a period later, in fractions of a frame, so the rate does
+/// not drift. Synced, the steps are the frames of [`Transport::next_grid_frame`].
+///
+/// Either way two steps are at least [`MIN_STEP`] frames apart, so a span of `n` frames has at most
+/// `n / MIN_STEP + 1` steps.
+///
+/// # Examples
+///
+/// A hundred steps a second at 48 kHz is one every 480 frames:
 ///
 /// ```
 /// use tutti_midi_effects::{StepClock, StepTiming};
@@ -90,7 +111,18 @@ pub struct StepClock {
 }
 
 impl StepClock {
-    /// A clock with no step behind it.
+    /// Returns a clock with no step behind it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_effects::{StepClock, StepTiming};
+    /// use tutti_units::{Frame, Hz, SampleRate};
+    ///
+    /// let timing = StepTiming::Free { rate: Hz::new(8.0), sample_rate: SampleRate::HZ_48000 };
+    /// let first = StepClock::new().next_step(timing, Frame::new(100)..Frame::new(200)).unwrap();
+    /// assert_eq!((first.at.get(), first.index, first.length), (100, 0, 6_000));
+    /// ```
     #[must_use]
     pub const fn new() -> Self {
         Self {
@@ -101,21 +133,38 @@ impl StepClock {
         }
     }
 
-    /// Starts the free sequence again, its step 0 at `at`, or at the start of the next span asked
-    /// about. A synced clock takes its places from the transport and does not change.
+    /// Starts the free sequence again, with its step 0 at `at`.
+    ///
+    /// With `None`, step 0 is at the start of the next span asked about. A synced clock takes its
+    /// places from the transport and does not change.
+    ///
+    /// See [`StepClock`] for an example.
     pub fn restart(&mut self, at: Option<Frame>) {
         self.anchor = at;
         self.last = None;
         self.taken = 0;
     }
 
-    /// Forgets the step before, after a jump of the transport: the grid line the position jumped
-    /// to is a step however close the last one was.
+    /// Forgets the step before, after a jump of the transport.
+    ///
+    /// The grid line that the position jumped to is then a step, however close the last one was.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_effects::StepClock;
+    ///
+    /// let mut clock = StepClock::new();
+    /// // The transport has jumped: the next grid line is a step, however close.
+    /// clock.jumped();
+    /// ```
     pub fn jumped(&mut self) {
         self.last_line = None;
     }
 
-    /// The first step in `span` that has not been given, or `None` when `span` has no more.
+    /// Returns the first step in `span` not given yet, or `None` when `span` has no more.
+    ///
+    /// See [`StepClock`] for an example.
     pub fn next_step(&mut self, timing: StepTiming<'_>, span: Range<Frame>) -> Option<Step> {
         match timing {
             StepTiming::Free { rate, sample_rate } => self.free(rate, sample_rate, span),

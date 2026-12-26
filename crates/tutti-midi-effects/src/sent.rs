@@ -23,34 +23,40 @@ struct Sounding {
     silenced: bool,
 }
 
-/// The notes sounding after a stream of packets that is passed on as it is: what a sender keeps to
-/// end them when its receiver goes away, or it does.
+/// Remembers which notes sound after a stream of packets that you pass on as it is.
 ///
-/// Unlike a [`NoteLedger`](crate::NoteLedger) it changes nothing: each packet given to
-/// [`send`](Self::send) is offered to the output as it is, a Note Off that matches no Note On too.
-/// What the output takes is kept: a Note On starts a note, and a Note Off ends the oldest note of
-/// its number, Group and channel. A System Reset the output takes ends every note of its Group.
+/// Use it to end them when the receiver goes away, or you do. Unlike a
+/// [`NoteLedger`](crate::NoteLedger) it changes nothing: [`send`](Self::send) offers each packet to
+/// the output as it is, a Note Off that matches no Note On too.
 ///
-/// **After All Notes Off or All Sound Off** (controllers 120 and 123 to 127) a note is still kept,
+/// It keeps what the output takes. A Note On starts a note, and a Note Off ends the oldest note of
+/// its number, Group and channel. A System Reset that the output takes ends every note of its
+/// Group.
+///
+/// After All Notes Off or All Sound Off (controllers 120 and 123 to 127) a note is still kept,
 /// since neither replaces its Note Off (MIDI 1.0 Detailed Specification 4.2.1, "Mode Messages as
-/// All Notes Off Messages"), but its place goes to a new note when there is no other.
+/// All Notes Off Messages"). Its place goes to a new note when there is no other.
 ///
-/// A Note On past the capacity is refused: it is not offered to the output, as nothing could end
-/// it. After [`new`](Self::new) nothing allocates, and every loop is bounded by the capacity.
+/// A Note On past the capacity is refused and not offered to the output, as nothing could end it.
+/// After [`new`](Self::new) nothing allocates, and every loop is bounded by the capacity.
+///
+/// # Examples
 ///
 /// ```
 /// use tutti_midi_effects::SentNotes;
-/// use tutti_ump::Ump;
+/// # use tutti_ump::Ump;
+/// # // A MIDI 1.0 Note On and Note Off of channel 1.
+/// # let on = |key: u32| Ump::masked([0x2090_0064 | key << 8, 0, 0, 0]);
+/// # let off = |key: u32| Ump::masked([0x2080_0040 | key << 8, 0, 0, 0]);
 ///
 /// let mut sent = SentNotes::new(16);
-/// // A MIDI 1.0 Note On of key 60 goes out.
-/// assert!(sent.send(Ump::masked([0x2090_3C64, 0, 0, 0]), |_| true));
-/// let mut offs = Vec::new();
-/// sent.releases(|off| {
-///     offs.push(off);
+/// assert!(sent.send(on(60), |_| true));
+/// let mut ends = Vec::new();
+/// sent.releases(|packet| {
+///     ends.push(packet);
 ///     true
 /// });
-/// assert_eq!(offs, [Ump::masked([0x2080_3C40, 0, 0, 0])]);
+/// assert_eq!(ends, [off(60)]);
 /// ```
 #[derive(Debug)]
 pub struct SentNotes {
@@ -61,7 +67,10 @@ pub struct SentNotes {
 }
 
 impl SentNotes {
-    /// A record of at most `capacity` notes sounding at once.
+    /// Returns a record of at most `capacity` notes sounding at once. It allocates here and nowhere
+    /// else.
+    ///
+    /// See [`SentNotes`] for an example.
     #[must_use]
     pub fn new(capacity: usize) -> Self {
         Self {
@@ -71,15 +80,33 @@ impl SentNotes {
         }
     }
 
-    /// The most notes it keeps.
+    /// Returns the most notes it keeps.
     #[must_use]
     pub fn capacity(&self) -> usize {
         self.capacity
     }
 
-    /// Offers `packet` to `emit`, which answers whether it took it, and keeps what it starts or
-    /// ends. Returns `false` for a packet that did not go out: one `emit` did not take, or a Note
-    /// On past the capacity.
+    /// Offers `packet` to `emit`, which returns whether it took it, and keeps what it starts or
+    /// ends.
+    ///
+    /// Returns `false` for a packet that did not go out: one `emit` did not take, or a Note On past
+    /// the capacity.
+    /// # Examples
+    ///
+    /// A record of one note refuses a second:
+    ///
+    /// ```
+    /// use tutti_midi_effects::SentNotes;
+    /// # use tutti_ump::Ump;
+    /// # // A MIDI 1.0 Note On and Note Off of channel 1.
+    /// # let on = |key: u32| Ump::masked([0x2090_0064 | key << 8, 0, 0, 0]);
+    /// # let off = |key: u32| Ump::masked([0x2080_0040 | key << 8, 0, 0, 0]);
+    ///
+    /// let mut sent = SentNotes::new(1);
+    /// assert!(sent.send(on(60), |_| true));
+    /// assert!(!sent.send(on(64), |_| panic!("not offered")));
+    /// assert_eq!(sent.capacity(), 1);
+    /// ```
     #[must_use]
     pub fn send(&mut self, packet: Ump, emit: impl FnOnce(Ump) -> bool) -> bool {
         let Ok(message) = packet.decode() else {
@@ -143,11 +170,14 @@ impl SentNotes {
         }
     }
 
-    /// Gives `emit` what ends every note sounding, and changes nothing: a Note Off for each in
-    /// the protocol of its Note On, oldest first, and then what lifts each pedal the output took
-    /// and was left down that keeps notes sounding, as
-    /// [`NoteLedger::releases`](crate::NoteLedger::releases) says. There are at most
-    /// [`max_releases`](Self::max_releases) messages. What `emit` does not take is not sent again.
+    /// Gives `emit` what ends every note sounding, and changes nothing.
+    ///
+    /// That is a Note Off for each, in the protocol of its Note On, oldest first. Then comes what
+    /// lifts each pedal that the output took and was left down, as
+    /// [`NoteLedger::releases`](crate::NoteLedger::releases) says. What `emit` does not take is not
+    /// sent again.
+    ///
+    /// See [`SentNotes`] for an example.
     pub fn releases(&self, mut emit: impl FnMut(Ump) -> bool) {
         for on in &self.notes {
             emit(on.off);
@@ -155,7 +185,7 @@ impl SentNotes {
         self.pedals.lift(&mut emit);
     }
 
-    /// The most messages [`releases`](Self::releases) gives.
+    /// Returns the most messages [`releases`](Self::releases) gives.
     #[must_use]
     pub fn max_releases(&self) -> usize {
         self.capacity + Pedals::MOST_LIFTS

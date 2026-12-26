@@ -9,6 +9,8 @@ use tutti_units::{Bipolar, Gain, Real, Velocity};
 ///
 /// Below 1 the curve raises soft notes, above 1 it lowers them, and 1 keeps every velocity.
 ///
+/// # Examples
+///
 /// ```
 /// use tutti_midi_effects::Exponent;
 ///
@@ -23,7 +25,9 @@ impl Exponent {
     /// The exponent that keeps every velocity.
     pub const ONE: Self = Self(1.0);
 
-    /// The exponent `value`, or `None` for one that is not finite and above 0.
+    /// Returns the exponent `value`, or `None` if it is not finite and above 0.
+    ///
+    /// See [`Exponent`] for an example.
     #[must_use]
     pub const fn new(value: f64) -> Option<Self> {
         if value > 0.0 && value < f64::INFINITY {
@@ -33,7 +37,9 @@ impl Exponent {
         }
     }
 
-    /// The number.
+    /// Returns the number.
+    ///
+    /// See [`Exponent`] for an example.
     #[must_use]
     pub const fn get(self) -> f64 {
         self.0
@@ -63,21 +69,30 @@ impl<'de> serde::Deserialize<'de> for Exponent {
 
 /// What the velocity of each Note On becomes.
 ///
-/// The law reads the velocity as a fraction of full scale, `0..=1`, of the 7 bits of a MIDI 1.0
-/// Note On or the 16 bits of a MIDI 2.0 one, and the result, kept inside `0..=1`, is written in
-/// the same width. A packet keeps its protocol, and every message but a Note On passes as it is,
-/// a Note Off and its release velocity too.
+/// The *velocity* of a note says how hard its key was struck. Use a law to make a keyboard feel
+/// heavier or lighter.
 ///
-/// - **A MIDI 1.0 Note On never becomes velocity 0**, which would be a Note Off (MIDI 1.0
-///   Detailed Specification, page 10): the least it becomes is 1.
-/// - **A MIDI 1.0 Note On at velocity 0 is a Note Off**, and passes as it is.
-/// - **A MIDI 2.0 Note On at velocity 0 is a Note On** (M2-104 section 7.4.2): the law applies to
-///   it, and it may stay 0 or become it. A translator to MIDI 1.0 writes such a velocity as 1.
+/// The law reads the velocity as a fraction of full scale, 0 to 1: of the 7 bits of a MIDI 1.0 Note
+/// On, or the 16 bits of a MIDI 2.0 one. The result, kept inside 0 to 1, is written in the same
+/// width. A result that is not a number (a [`Gain`] of NaN) leaves the velocity as it was.
 ///
-/// A High Resolution Velocity Prefix (CC 88) is a Control Change and passes as it is: the law
-/// reads and writes the 7 bits of the Note On.
+/// A packet keeps its protocol. Every message but a Note On passes as it is, a Note Off and its
+/// release velocity too.
 ///
-/// A result that is not a number (a [`Gain`] of NaN) leaves the velocity as it was.
+/// # Velocity 0
+///
+/// - A MIDI 1.0 Note On never becomes velocity 0, which would be a Note Off (MIDI 1.0 Detailed
+///   Specification, page 10): the least it becomes is 1.
+/// - A MIDI 1.0 Note On at velocity 0 is a Note Off, and passes as it is.
+/// - A MIDI 2.0 Note On at velocity 0 is a Note On (M2-104 section 7.4.2): the law applies to it,
+///   and it may stay 0 or become it. A translator to MIDI 1.0 writes such a velocity as 1.
+///
+/// A High Resolution Velocity Prefix (CC 88) is a Control Change and passes as it is: the law reads
+/// and writes the 7 bits of the Note On.
+///
+/// # Examples
+///
+/// Half as hard. The last byte of each packet is the velocity, here 100 and then 1:
 ///
 /// ```
 /// use tutti_midi_effects::VelocityLaw;
@@ -85,7 +100,6 @@ impl<'de> serde::Deserialize<'de> for Exponent {
 /// use tutti_units::Gain;
 ///
 /// let half = VelocityLaw::Scale(Gain::new(0.5));
-/// // A MIDI 1.0 Note On of velocity 100, and one of velocity 1.
 /// assert_eq!(half.apply(Ump::masked([0x2090_3C64, 0, 0, 0])), Ump::masked([0x2090_3C32, 0, 0, 0]));
 /// assert_eq!(half.apply(Ump::masked([0x2090_3C01, 0, 0, 0])), Ump::masked([0x2090_3C01, 0, 0, 0]));
 /// ```
@@ -110,7 +124,11 @@ impl Default for VelocityLaw {
 }
 
 impl VelocityLaw {
-    /// The packet with the velocity of its Note On moved by the law; any other packet as it is.
+    /// Returns the packet with the velocity of its Note On moved by the law.
+    ///
+    /// Any other packet comes back as it is.
+    ///
+    /// See [`VelocityLaw`] for an example.
     #[must_use]
     pub fn apply(&self, packet: Ump) -> Ump {
         match packet.decode() {

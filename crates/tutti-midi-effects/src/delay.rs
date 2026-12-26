@@ -17,6 +17,10 @@ use crate::velocity::VelocityLaw;
 pub const MAX_REPEATS: u8 = 16;
 
 /// How far apart the echoes of a [`MidiDelay`] are.
+///
+/// A delay is driven with one kind of timing for its whole life: free or synced.
+///
+/// See [`MidiDelay`] for an example.
 #[derive(Clone, Copy, Debug)]
 pub enum DelayTiming<'a> {
     /// A time, at the rate of the frames.
@@ -83,6 +87,16 @@ impl DelayTiming<'_> {
 }
 
 /// The settings of a [`MidiDelay`].
+///
+/// # Examples
+///
+/// ```
+/// use tutti_midi_effects::{DelaySettings, MidiDelay};
+/// use tutti_units::Normalized;
+///
+/// let mut delay = MidiDelay::new(16, 256);
+/// delay.set_settings(DelaySettings { repeats: 5, decay: Normalized::clamped(0.5) });
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
@@ -122,30 +136,79 @@ struct Sounding {
     echoes: u8,
 }
 
-/// Sends what it is given, and each note again at an interval, weaker each time.
+/// Plays each note again after a time, weaker each time: an echo for notes.
 ///
-/// - **The input goes through** as it is, at its frame.
-/// - **A free delay** keeps each echo at its frame.
-/// - **A synced delay** keeps each echo as the beats still to pass until it sounds, and the tempo
-///   map turns them into frames as they pass: a change of tempo, on the map or published, moves
-///   every echo to come, and its Note Off with it. The beats passed are not the song position, so
-///   a seek or a loop wrap moves nothing and each echo still gets its Note Off. While the
-///   position does not move (the transport stopped, or before the frame playback counts from)
-///   they pass at the tempo of that position: a note played while stopped is echoed at it. A
-///   seek or wrap between two tempos takes the one of the frame before it for that one frame.
-/// - **An echo** of a Note On is scheduled when it arrives, with the interval, the count and the
-///   decay of that frame (in seconds or in beats); a MIDI 1.0 echo never becomes velocity 0. Its
-///   Note Off follows when the input's arrives, as long after the echo's Note On as the input's was
-///   after its own, so every echo has the note's gate. Other messages are not echoed.
-/// - **Echoes of one key that overlap** end together, with one Note Off for each
-///   ([`NoteLedger`]'s rule).
-/// - **The queue has a fixed capacity.** An echo is taken only with room for its Note Off too;
-///   one refused is counted.
-/// - **All Notes Off, All Sound Off and System Reset** drop the echoes to come for their channel
-///   or Group and end the sounding ones. **A stop** of the transport does so for all.
+/// The input goes through as it is, at its frame. Drive it as you drive an
+/// [`Arpeggiator`](crate::Arpeggiator): [`begin`](Self::begin), then
+/// [`advance`](Self::advance) and [`receive`](Self::receive) for each packet, then `advance`. After
+/// [`new`](Self::new) nothing allocates.
 ///
-/// It is driven as [`Arpeggiator`](crate::Arpeggiator) is, with one kind of timing for its life:
-/// free or synced. A musical delay is not latency. After [`new`](Self::new) nothing allocates.
+/// A musical delay is not processing latency.
+///
+/// # Echoes
+///
+/// An echo is scheduled when its Note On arrives, with the interval, the count and the decay of
+/// that frame. A MIDI 1.0 echo never becomes velocity 0. Other messages are not echoed.
+///
+/// An echo's Note Off follows when the input's arrives, as long after the echo's Note On as the
+/// input's was after its own, so every echo has the note's length. Echoes of one key that overlap
+/// end together, with one Note Off for each ([`NoteLedger`]'s rule).
+///
+/// The queue has a fixed capacity. An echo is taken only with room for its Note Off too, and a
+/// refused one is counted.
+///
+/// # Free and synced
+///
+/// A free delay keeps each echo at its frame.
+///
+/// A synced delay keeps each echo as the beats still to pass until it sounds. The tempo map turns
+/// them into frames as they pass. So a change of tempo, on the map or published, moves every echo
+/// to come, and its Note Off with it.
+///
+/// Those beats are not the song position, so a seek or a loop wrap moves nothing, and each echo
+/// still gets its Note Off. While the position does not move (the transport stopped, or before the
+/// frame playback counts from), they pass at the tempo of that position: a note played while
+/// stopped is echoed at it. A seek or a wrap between two tempos takes the one of the frame before
+/// it for that one frame.
+///
+/// # What ends echoes
+///
+/// All Notes Off, All Sound Off and System Reset drop the echoes to come for their channel or
+/// Group, and end the sounding ones. A stop of the transport does so for all.
+///
+/// # Examples
+///
+/// Three echoes of a short note, 10 ms (480 frames at 48 kHz) apart:
+///
+/// ```
+/// use tutti_midi_effects::{DelayTiming, MidiDelay};
+/// use tutti_units::{Frame, SampleRate, Seconds};
+/// # use tutti_ump::Ump;
+/// # // A MIDI 1.0 Note On and Note Off of channel 1.
+/// # let on = |key: u32| Ump::masked([0x2090_0064 | key << 8, 0, 0, 0]);
+/// # let off = |key: u32| Ump::masked([0x2080_0040 | key << 8, 0, 0, 0]);
+///
+/// let timing = DelayTiming::Free {
+///     interval: Seconds::new(0.01),
+///     sample_rate: SampleRate::HZ_48000,
+/// };
+/// let mut delay = MidiDelay::new(16, 256);
+/// let mut starts = Vec::new();
+/// let mut emit = |at: Frame, packet: Ump| {
+///     if packet.words()[0] >> 20 & 0xF == 9 {
+///         starts.push(at.get()); // a Note On
+///     }
+///     true
+/// };
+/// let span = Frame::ZERO..Frame::new(2_000);
+/// delay.begin(span.clone(), timing, &mut emit);
+/// delay.receive(Frame::ZERO, on(60), timing, &mut emit);
+/// delay.advance(Frame::new(240), timing, &mut emit);
+/// delay.receive(Frame::new(240), off(60), timing, &mut emit);
+/// delay.advance(span.end, timing, &mut emit);
+/// assert_eq!(starts, [0, 480, 960, 1_440]);
+/// assert!(delay.is_idle());
+/// ```
 #[derive(Debug)]
 pub struct MidiDelay {
     through: NoteLedger,
@@ -164,8 +227,19 @@ pub struct MidiDelay {
 }
 
 impl MidiDelay {
-    /// A delay that keeps `notes` input notes at once and `capacity` events of echoes to come,
-    /// two for each echo.
+    /// Returns a delay that keeps `notes` input notes at once and `capacity` events of echoes to
+    /// come.
+    ///
+    /// Each echo takes two events: its Note On and its Note Off.
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_effects::MidiDelay;
+    ///
+    /// let delay = MidiDelay::new(16, 256);
+    /// assert!(delay.is_idle());
+    /// assert_eq!(delay.counts(), Default::default());
+    /// ```
     #[must_use]
     pub fn new(notes: usize, capacity: usize) -> Self {
         Self {
@@ -183,11 +257,15 @@ impl MidiDelay {
     }
 
     /// Sets the settings of the notes that arrive from now on.
+    ///
+    /// See [`DelaySettings`] for an example.
     pub fn set_settings(&mut self, settings: DelaySettings) {
         self.settings = settings;
     }
 
     /// Starts the frames of `span`: a transport that stopped since the last one ends the echoes.
+    ///
+    /// See [`MidiDelay`] for an example.
     pub fn begin(
         &mut self,
         span: Range<Frame>,
@@ -211,6 +289,8 @@ impl MidiDelay {
     }
 
     /// Sends the echoes due before the frame `to`.
+    ///
+    /// See [`MidiDelay`] for an example.
     pub fn advance(
         &mut self,
         to: Frame,
@@ -259,6 +339,8 @@ impl MidiDelay {
     }
 
     /// Reads the packet at frame `at`.
+    ///
+    /// See [`MidiDelay`] for an example.
     pub fn receive(
         &mut self,
         at: Frame,
@@ -295,7 +377,7 @@ impl MidiDelay {
         }
     }
 
-    /// Whether no echo is to come or sounding and no Note Off is still to be sent.
+    /// Returns whether no echo is to come or sounding and no Note Off is still to be sent.
     #[must_use]
     pub fn is_idle(&self) -> bool {
         self.queue.is_empty()
@@ -304,22 +386,36 @@ impl MidiDelay {
             && self.echoes.pending_offs() == 0
     }
 
-    /// Gives `emit` what ends every note sounding, those made and those passed through, and
-    /// changes nothing: see [`NoteLedger::releases`](crate::NoteLedger::releases). An echo still
-    /// to come was not sent and has none.
+    /// Gives `emit` what ends every note sounding, those made and those passed through.
+    ///
+    /// The delay does not change (see [`NoteLedger::releases`](crate::NoteLedger::releases)). An
+    /// echo still to come was not sent and has none.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_effects::MidiDelay;
+    ///
+    /// let mut ends = 0;
+    /// MidiDelay::new(16, 256).releases(|_| {
+    ///     ends += 1;
+    ///     true
+    /// });
+    /// assert_eq!(ends, 0); // nothing sounds
+    /// ```
     pub fn releases(&self, mut emit: impl FnMut(Ump) -> bool) {
         // The echoes have no pedal: what goes through does, and its lifts come last.
         self.echoes.releases(&mut emit);
         self.through.releases(emit);
     }
 
-    /// The most messages [`releases`](Self::releases) gives.
+    /// Returns the most messages [`releases`](Self::releases) gives.
     #[must_use]
     pub fn max_releases(&self) -> usize {
         self.through.max_releases() + self.echoes.max_releases()
     }
 
-    /// What was refused, dropped or sent late so far. A refused echo is a refused note.
+    /// Returns what was refused, dropped or sent late so far. A refused echo is a refused note.
     #[must_use]
     pub fn counts(&self) -> Counts {
         let mut counts = self.through.counts().plus(self.echoes.counts());

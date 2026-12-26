@@ -17,28 +17,59 @@ pub(crate) struct Unmoved;
 
 impl NoteMap for Unmoved {}
 
-/// Where an effect sends a channel and a note: the settings of an effect, as the ledger reads
-/// them.
+/// Where an effect sends a channel and a note: its settings, as [`NoteLedger`] reads them.
 ///
-/// The ledger asks when a note starts and keeps the answer, so a map that changes between two
-/// calls does not move the end of a note that is already sounding.
+/// The ledger asks when a note starts and keeps the answer. So a map that changes between two calls
+/// does not move the end of a note that already sounds. Every method has a default that changes
+/// nothing.
+///
+/// See [`NoteEffect`](crate::NoteEffect) for an example.
 pub trait NoteMap {
-    /// The Group and channel a channel voice message of `from` goes to, or `None` to drop it.
+    /// Returns the Group and channel that a channel voice message of `from` goes to, or `None` to
+    /// drop it.
+    ///
+    /// See [`NoteEffect`](crate::NoteEffect) for an example.
     fn address(&self, from: Address) -> Option<Address> {
         Some(from)
     }
 
-    /// The note number that `note` of `from` becomes, or `None` to drop the note and its
-    /// per-note messages. A pitch the note is told (the Pitch 7.9 attribute, Registered Per-Note
-    /// Controller #3) moves as far as the number does.
+    /// Returns the note number that `note` of `from` becomes, or `None` to drop the note and its
+    /// per-note messages.
+    ///
+    /// A pitch the note is told (the Pitch 7.9 attribute, Registered Per-Note Controller #3) moves
+    /// as far as the number does.
+    ///
+    /// See [`NoteEffect`](crate::NoteEffect) for an example.
     fn note(&self, from: Address, note: NoteNumber) -> Option<NoteNumber> {
         let _ = from;
         Some(note)
     }
 
-    /// Whether a message that has a Group goes on at all: `false` drops it. It is not asked
-    /// about a Note Off, which follows its Note On, nor about Utility and UMP Stream messages,
-    /// which have no Group and always pass.
+    /// Returns whether a message that has a Group goes on at all: `false` drops it.
+    ///
+    /// It is not asked about a Note Off, which follows its Note On. Utility and UMP Stream messages
+    /// have no Group and always pass.
+    ///
+    /// # Examples
+    ///
+    /// A map that drops all but the first Group:
+    ///
+    /// ```
+    /// use tutti_midi_effects::NoteMap;
+    /// use tutti_ump::{Group, Message, Ump};
+    /// use tutti_midi1::system::{Message as System, RealTime};
+    ///
+    /// struct FirstGroup;
+    ///
+    /// impl NoteMap for FirstGroup {
+    ///     fn keeps(&self, message: &Message) -> bool {
+    ///         matches!(message, Message::System(Group::MIN, _))
+    ///     }
+    /// }
+    ///
+    /// let tick = Message::System(Group::MIN, System::RealTime(RealTime::TimingClock));
+    /// assert!(FirstGroup.keeps(&tick));
+    /// ```
     fn keeps(&self, message: &Message) -> bool {
         let _ = message;
         true
@@ -46,6 +77,20 @@ pub trait NoteMap {
 }
 
 /// What a ledger refused, dropped or sent late since it was made. Every count saturates.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_midi_effects::{Transpose, Transposition};
+/// # use tutti_ump::Ump;
+/// # // A MIDI 1.0 Note On and Note Off of channel 1.
+/// # let on = |key: u32| Ump::masked([0x2090_0064 | key << 8, 0, 0, 0]);
+/// # let off = |key: u32| Ump::masked([0x2080_0040 | key << 8, 0, 0, 0]);
+///
+/// let mut transpose = Transpose::new(64, Transposition(127));
+/// transpose.receive(on(60), |_| true); // no note 187
+/// assert_eq!(transpose.counts().dropped_notes, 1);
+/// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Counts {
     /// Note Ons not sent: the ledger was full, the output refused the packet, or the output
@@ -134,30 +179,68 @@ impl Entry {
 
 /// The notes of an input, and the output note each one is sounding.
 ///
-/// [`receive`](Self::receive) takes one packet, rewrites it as a [`NoteMap`] says and gives the
-/// result to `emit`, which answers whether it took the packet: a node's event output, at the
-/// frame of the packet, or a `Vec` in a test. Both protocols are rewritten in place: a MIDI 1.0
-/// packet stays a MIDI 1.0 packet.
+/// It is what every effect that moves notes is built on. [`receive`](Self::receive) takes one
+/// packet, rewrites it as a [`NoteMap`] says, and gives the result to `emit`. `emit` returns
+/// whether it took the packet: a node's event output, or a `Vec` in a test.
 ///
-/// - **A Note Off ends exactly what its Note On started**, whatever the map says by then. Two Note
-///   Ons of one input note are ended oldest first.
-/// - **Two input notes on one output note are counted.** Each Note On is sent. The Note Offs are
-///   sent when the last of the input notes ends, one for each Note On, as MIDI 1.0 asks of a
-///   transmitter (Detailed Specification 4.2.1, page A-3, "Assignment of Note On/Off Commands").
-/// - **A refused Note Off is kept** and sent by a later [`flush`](Self::flush), and before any new
-///   Note On of its output note.
-/// - **Per-note messages follow their note:** Polyphonic Pressure, Per-Note Pitch Bend, the
-///   Registered and Assignable Per-Note Controllers, Per-Note Management (M2-104 section 7.4)
-///   and Portamento Control (CC 84), which names a key. A note number with no note of the ledger
-///   goes where the map sends it now, as these may be sent ahead of their Note On.
-/// - **All Notes Off** (controllers 123 to 127), All Sound Off (120) and System Reset end what
-///   the ledger sounds for their channel or Group, with a Note Off for each.
+/// Both protocols are rewritten in place: a MIDI 1.0 packet stays a MIDI 1.0 packet. Most programs
+/// use [`NoteEffect`](crate::NoteEffect), which keeps a ledger and its map together.
 ///
-/// The capacity is the number of Note Ons the ledger can keep at once: those of notes that are
-/// down, dropped ones included, and those whose Note Off is not yet sent. A Note On past it is
-/// refused and counted, and its Note Off then matches nothing. After [`new`](Self::new) nothing
-/// allocates, and every loop is bounded by the capacity (a search of the capacity for each kept
-/// note at the most).
+/// # Note Offs
+///
+/// A Note Off ends what its Note On started, whatever the map says by then. Two Note Ons of one
+/// input note are ended oldest first.
+///
+/// Two input notes may land on one output note. Each Note On is sent, and the collision is counted.
+/// The Note Offs are sent when the last of the input notes ends, one for each Note On, as MIDI 1.0
+/// asks of a sender (Detailed Specification 4.2.1, page A-3, "Assignment of Note On/Off Commands").
+///
+/// A refused Note Off is kept. A later [`flush`](Self::flush) sends it, and it goes before any new
+/// Note On of its output note.
+///
+/// All Notes Off (controllers 123 to 127), All Sound Off (120) and System Reset end what the ledger
+/// sounds for their channel or Group, with a Note Off for each.
+///
+/// # Per-note messages
+///
+/// Messages about one note follow that note:
+///
+/// - Polyphonic Pressure and Per-Note Pitch Bend.
+/// - The Registered and Assignable Per-Note Controllers and Per-Note Management (M2-104 section
+///   7.4).
+/// - Portamento Control (CC 84), which names a key.
+///
+/// A note number with no note of the ledger goes where the map sends it now, as these may be sent
+/// ahead of their Note On.
+///
+/// # Capacity and cost
+///
+/// The capacity is the number of Note Ons the ledger can keep at once. That counts notes that are
+/// down, dropped ones included, and notes whose Note Off is not yet sent. A Note On past it is
+/// refused and counted, and its Note Off then matches nothing.
+///
+/// After [`new`](Self::new) nothing allocates. Every loop is bounded by the capacity (at most a
+/// search of the capacity for each kept note).
+///
+/// # Examples
+///
+/// ```
+/// use tutti_midi_effects::{NoteLedger, Transposition};
+/// # use tutti_ump::Ump;
+/// # // A MIDI 1.0 Note On and Note Off of channel 1.
+/// # let on = |key: u32| Ump::masked([0x2090_0064 | key << 8, 0, 0, 0]);
+/// # let off = |key: u32| Ump::masked([0x2080_0040 | key << 8, 0, 0, 0]);
+///
+/// let mut ledger = NoteLedger::new(8);
+/// let mut out = Vec::new();
+/// let mut emit = |packet| {
+///     out.push(packet);
+///     true
+/// };
+/// ledger.receive(on(60), &Transposition(2), &mut emit);
+/// ledger.receive(off(60), &Transposition(5), &mut emit);
+/// assert_eq!(out, [on(62), off(62)]); // the second map does not move the end
+/// ```
 #[derive(Debug)]
 pub struct NoteLedger {
     /// Oldest first. Never longer than `capacity`.
@@ -169,7 +252,16 @@ pub struct NoteLedger {
 }
 
 impl NoteLedger {
-    /// An empty ledger of `capacity` notes.
+    /// Returns an empty ledger that keeps `capacity` notes. It allocates here and nowhere else.
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_effects::NoteLedger;
+    ///
+    /// let ledger = NoteLedger::new(8);
+    /// assert_eq!(ledger.pending_offs(), 0);
+    /// assert!(ledger.max_releases() >= 8);
+    /// ```
     #[must_use]
     pub fn new(capacity: usize) -> Self {
         Self {
@@ -186,17 +278,43 @@ impl NoteLedger {
         self.counts
     }
 
-    /// Gives `emit` what ends every note the output has sounding from this ledger, and leaves the
-    /// ledger as it is: a receiver that goes away, or a node that does, is told what to end.
+    /// Gives `emit` what ends every note that the output has sounding from this ledger.
     ///
-    /// First a Note Off for each note the output was given a Note On of and no Note Off, those
-    /// still to be sent included; then, for each pedal the output took and was left down, a
-    /// Control Change of value 0 on its Channel, in its protocol: the damper (CC 64),
-    /// Sostenuto (CC 66) and Hold 2 (CC 69), which keep a note sounding past its Note Off. A
-    /// pedal that never went through the ledger is not touched. The Note Offs come first, as a
-    /// player lets the keys go before the foot: the pedals then end at once what they kept, the
-    /// notes of earlier Note Offs too. There are at most
-    /// [`max_releases`](Self::max_releases) messages. What `emit` does not take is not counted.
+    /// Use it when a receiver goes away, or a node does. The ledger itself does not change, and
+    /// what `emit` does not take is not counted. There are at most
+    /// [`max_releases`](Self::max_releases) messages.
+    ///
+    /// # What is sent
+    ///
+    /// First, a Note Off for each note the output was given a Note On of and no Note Off, those
+    /// still to be sent included.
+    ///
+    /// Then, for each pedal that the output took and was left down, a Control Change of value 0 on
+    /// its channel, in its protocol: the damper (CC 64), Sostenuto (CC 66) and Hold 2 (CC 69).
+    /// These keep a note sounding past its Note Off. A pedal that never went through the ledger is
+    /// not touched.
+    ///
+    /// The Note Offs come first, as a player lets the keys go before the foot. The pedals then end
+    /// at once what they kept, the notes of earlier Note Offs too.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_effects::{NoteLedger, Transposition};
+    /// # use tutti_ump::Ump;
+    /// # // A MIDI 1.0 Note On and Note Off of channel 1.
+    /// # let on = |key: u32| Ump::masked([0x2090_0064 | key << 8, 0, 0, 0]);
+    /// # let off = |key: u32| Ump::masked([0x2080_0040 | key << 8, 0, 0, 0]);
+    ///
+    /// let mut ledger = NoteLedger::new(8);
+    /// ledger.receive(on(60), &Transposition(0), |_| true);
+    /// let mut ends = Vec::new();
+    /// ledger.releases(|packet| {
+    ///     ends.push(packet);
+    ///     true
+    /// });
+    /// assert_eq!(ends, [off(60)]);
+    /// ```
     pub fn releases(&self, mut emit: impl FnMut(Ump) -> bool) {
         for sent in self.entries.iter().filter_map(|e| e.sent) {
             emit(sent.off);
@@ -204,7 +322,7 @@ impl NoteLedger {
         self.pedals.lift(&mut emit);
     }
 
-    /// The most messages [`releases`](Self::releases) gives.
+    /// Returns the most messages [`releases`](Self::releases) gives.
     #[must_use]
     pub fn max_releases(&self) -> usize {
         self.capacity + Pedals::MOST_LIFTS
@@ -216,26 +334,85 @@ impl NoteLedger {
         self.pedals.sent(packet);
     }
 
-    /// The Note Offs that a [`flush`](Self::flush) would send. A node with some is not idle.
+    /// Returns how many Note Offs a [`flush`](Self::flush) would send.
+    ///
+    /// A node with some is not idle.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_effects::{NoteLedger, Transposition};
+    /// # use tutti_ump::Ump;
+    /// # // A MIDI 1.0 Note On and Note Off of channel 1.
+    /// # let on = |key: u32| Ump::masked([0x2090_0064 | key << 8, 0, 0, 0]);
+    /// # let off = |key: u32| Ump::masked([0x2080_0040 | key << 8, 0, 0, 0]);
+    ///
+    /// let mut ledger = NoteLedger::new(8);
+    /// ledger.receive(on(60), &Transposition(0), |_| true);
+    /// ledger.receive(off(60), &Transposition(0), |_| false);
+    /// assert_eq!(ledger.pending_offs(), 1);
+    /// ```
     #[must_use]
     pub fn pending_offs(&self) -> usize {
         self.entries.iter().filter(|e| e.is_due()).count()
     }
 
-    /// Sends the Note Offs that were refused, oldest first. A node calls it at the start of each
+    /// Sends the Note Offs that `emit` refused, oldest first. A node calls it at the start of each
     /// block.
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_effects::{NoteLedger, Transposition};
+    /// # use tutti_ump::Ump;
+    /// # // A MIDI 1.0 Note On and Note Off of channel 1.
+    /// # let on = |key: u32| Ump::masked([0x2090_0064 | key << 8, 0, 0, 0]);
+    /// # let off = |key: u32| Ump::masked([0x2080_0040 | key << 8, 0, 0, 0]);
+    ///
+    /// let mut ledger = NoteLedger::new(8);
+    /// ledger.receive(on(60), &Transposition(0), |_| true);
+    /// ledger.receive(off(60), &Transposition(0), |_| false); // the output is full
+    /// let mut out = Vec::new();
+    /// ledger.flush(|packet| {
+    ///     out.push(packet);
+    ///     true
+    /// });
+    /// assert_eq!(out, [off(60)]);
+    /// ```
     pub fn flush(&mut self, mut emit: impl FnMut(Ump) -> bool) {
         self.send_offs(&mut emit);
     }
 
-    /// Ends every note the ledger sounds, with a Note Off for each: before a node is bypassed.
-    /// One the output refuses is kept, as ever. It lifts no pedal.
+    /// Ends every note the ledger sounds, with a Note Off for each: call it before you bypass a
+    /// node.
+    ///
+    /// A Note Off that the output refuses is kept, as ever. No pedal is lifted.
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_effects::{NoteLedger, Transposition};
+    /// # use tutti_ump::Ump;
+    /// # // A MIDI 1.0 Note On and Note Off of channel 1.
+    /// # let on = |key: u32| Ump::masked([0x2090_0064 | key << 8, 0, 0, 0]);
+    /// # let off = |key: u32| Ump::masked([0x2080_0040 | key << 8, 0, 0, 0]);
+    ///
+    /// let mut ledger = NoteLedger::new(8);
+    /// ledger.receive(on(60), &Transposition(0), |_| true);
+    /// let mut out = Vec::new();
+    /// ledger.release_all(|packet| {
+    ///     out.push(packet);
+    ///     true
+    /// });
+    /// assert_eq!(out, [off(60)]);
+    /// ledger.release_all(|_| panic!("nothing is left to end"));
+    /// ```
     pub fn release_all(&mut self, mut emit: impl FnMut(Ump) -> bool) {
         self.release(|_| true);
         self.send_offs(&mut emit);
     }
 
-    /// Reads one packet and emits what it becomes under `map`.
+    /// Reads one packet and gives what it becomes under `map` to `emit`.
+    ///
+    /// See [`NoteLedger`] for an example.
     pub fn receive<M: NoteMap + ?Sized>(
         &mut self,
         packet: Ump,

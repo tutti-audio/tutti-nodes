@@ -9,36 +9,59 @@ use tutti_ump::{Address, Group, Message};
 use crate::effect::NoteEffect;
 use crate::ledger::NoteMap;
 
-/// Keeps what a [`Pass`] names and drops the rest.
+/// Keeps the messages that a [`Pass`] names and drops the rest.
 ///
-/// A keyboard split is two filters on one input, each with its own keys. A note is filtered
-/// with its per-note messages, and by what the filter kept when it started: a filter that
-/// changes while a note sounds still passes its Note Off. A note the filter drops takes a place
-/// in the [`NoteLedger`](crate::NoteLedger) until its Note Off, and is counted in
-/// [`Counts::dropped_notes`](crate::Counts::dropped_notes). Utility and UMP Stream messages have
-/// no Group and always pass.
+/// This is a [`NoteEffect`] whose settings are a [`Pass`]. A keyboard split is two filters on one
+/// input, each with its own keys.
+///
+/// # Notes
+///
+/// A note is filtered with its per-note messages, by what the filter kept when it started: a filter
+/// that changes while a note sounds still passes its Note Off.
+///
+/// A dropped note takes a place in the [`NoteLedger`](crate::NoteLedger) until its Note Off, and is
+/// counted in [`Counts::dropped_notes`](crate::Counts::dropped_notes). Utility and UMP Stream
+/// messages have no Group and always pass.
+///
+/// # Examples
+///
+/// The right hand of a split, from middle C (note 60) up:
 ///
 /// ```
 /// use tutti_midi_effects::{MidiFilter, Pass};
 /// use tutti_midi1::channel_voice::NoteNumber;
-/// use tutti_ump::Ump;
+/// # use tutti_ump::Ump;
+/// # // A MIDI 1.0 Note On and Note Off of channel 1.
+/// # let on = |key: u32| Ump::masked([0x2090_0064 | key << 8, 0, 0, 0]);
+/// # let off = |key: u32| Ump::masked([0x2080_0040 | key << 8, 0, 0, 0]);
 ///
-/// // The keys from C4 up: the right hand of a split.
 /// let right = Pass { low: NoteNumber::new(60).unwrap(), ..Pass::default() };
 /// let mut filter = MidiFilter::new(64, right);
 /// let mut out = Vec::new();
-/// for word in [0x2090_3064, 0x2090_4064] {
-///     filter.receive(Ump::masked([word, 0, 0, 0]), |packet| {
+/// for packet in [on(48), on(64)] {
+///     filter.receive(packet, |packet| {
 ///         out.push(packet);
 ///         true
 ///     });
 /// }
-/// assert_eq!(out, [Ump::masked([0x2090_4064, 0, 0, 0])]);
+/// assert_eq!(out, [on(64)]);
 /// ```
 pub type MidiFilter = NoteEffect<Pass>;
 
-/// A kind of message a [`Pass`] keeps or drops, by the message that carries it: in MIDI 1.0 a
-/// registered parameter is Control Changes, and so is `Control` here.
+/// A kind of message that a [`Pass`] keeps or drops.
+///
+/// A kind goes by the message that carries it. In MIDI 1.0 a registered parameter is sent as
+/// Control Changes, so it counts as [`Control`](Self::Control).
+///
+/// # Examples
+///
+/// ```
+/// use tutti_midi_effects::{Kind, Pass, Set};
+///
+/// let notes_only = Pass { kinds: [Kind::Note].into_iter().collect::<Set<Kind>>(), ..Pass::default() };
+/// assert!(notes_only.kinds.contains(Kind::Note));
+/// assert!(!notes_only.kinds.contains(Kind::PitchBend));
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -134,6 +157,8 @@ impl Slot for Kind {
 }
 
 /// What a [`MidiFilter`] keeps, its settings. The default keeps everything.
+///
+/// See [`MidiFilter`] for an example.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]

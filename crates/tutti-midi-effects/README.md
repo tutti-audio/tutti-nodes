@@ -1,41 +1,52 @@
 # tutti-midi-effects
 
-[![crates.io](https://img.shields.io/crates/v/tutti-midi-effects.svg)](https://crates.io/crates/tutti-midi-effects)
-[![docs.rs](https://docs.rs/tutti-midi-effects/badge.svg)](https://docs.rs/tutti-midi-effects)
-[![license](https://img.shields.io/crates/l/tutti-midi-effects.svg)](#license)
+[![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
+[![rust 1.100+](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml)
 
-MIDI effects: Universal MIDI Packets in, packets out, with the MIDI 1.0 and MIDI 2.0 channel voice messages each kept in their own protocol. `Transpose` moves notes by semitones, `ChannelMap` moves Groups and channels, `MidiFilter` keeps messages by Group, channel, kind and key range, and `VelocityLaw` moves the velocity of each Note On. Under them is the `NoteLedger`, which remembers the output note of every sounding input note: a Note Off ends what its Note On started, although a setting changed in between, and the per-note messages (Polyphonic Pressure, Per-Note Pitch Bend, the per-note controllers and management, Portamento Control) follow their note.
+MIDI effects without an audio graph: give them packets, read the packets that come out.
 
-A `Scheduler` keeps events to come by frame, in a fixed capacity, for the effects that send them later.
+- Transpose, move channels, filter and shape how hard keys feel.
+- Arpeggiate, repeat and echo notes, at your own speed or in time with a song.
+- Play clips, and send clock and time code.
+- No allocation once made, `no_std`, no threads.
 
-Three effects play in time. `Arpeggiator` plays the keys that are down one by one and `NoteRepeat` strikes them all again, at the steps of a `StepClock`: a rate in hertz, or the grid lines of a [`tutti-timeline`](https://github.com/tutti-audio/tutti-timeline) `Transport`, where step `k` is on grid line `k`. `MidiDelay` sends each note again at an interval in seconds or beats. Each note one of them makes has exactly one Note Off, through a seek, a loop wrap and a stop. They are given a span of frames at a time and the transport in force for it.
+For the same effects as nodes of a graph, see [`tutti-nodes-midi`](https://github.com/tutti-audio/tutti-nodes/tree/main/crates/tutti-nodes-midi).
 
-`ClockOut` sends such a transport as MIDI Beat Clock, Start, Stop, Continue and Song Position Pointer, and `MtcOut` as MIDI Time Code. `ClipPlayer` plays a `ClipTimeline`, made from a `tutti-midi-file` timeline, under one: a seek or a loop wrap ends the sounding notes and chases the settings of the new position, of every Group, with the General MIDI 2 receiver, and a stop ends all notes.
+## Example
 
-An effect reads one packet at a time and gives its output to a closure, which answers whether it took the packet, so a refusal is known at once: a refused Note Off is kept and sent later, and everything refused or dropped is counted. After construction nothing allocates. It is `no_std` with `alloc`, makes no sound and starts no thread. It builds for `thumbv7em-none-eabihf`, a target with no 64-bit atomics and no std.
+```toml
+[dependencies]
+tutti-midi-effects = { git = "https://github.com/tutti-audio/tutti-nodes" }
+tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "d361eac8f261bba60dfaf7f31cbbe60b7934d824" }
+```
+
+Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.
+
+A transposer moves a Note On up seven semitones:
 
 ```rust
 use tutti_midi_effects::{Transpose, Transposition};
 use tutti_ump::Ump;
 
-let mut transpose = Transpose::new(64, Transposition(7));
-let mut out = Vec::new();
-// A MIDI 1.0 Note On of note 60.
-transpose.receive(Ump::masked([0x2090_3C64, 0, 0, 0]), |packet| {
-    out.push(packet);
-    true
-});
-assert_eq!(out, [Ump::masked([0x2090_4364, 0, 0, 0])]);
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut transpose = Transpose::new(64, Transposition(7));
+    let mut out = Vec::new();
+    // A MIDI 1.0 Note On of note 60 (hex 3C) on the first channel.
+    transpose.receive(Ump::masked([0x2090_3C64, 0, 0, 0]), |packet| {
+        out.push(packet);
+        true
+    });
+    assert_eq!(out, [Ump::masked([0x2090_4364, 0, 0, 0])]); // note 67
+    Ok(())
+}
 ```
 
-The `serde` feature, which enables no `std`, adds `Serialize` and `Deserialize` to the settings an app saves: `ArpSettings` and its `Pattern`, `DelaySettings`, `RepeatSettings`, `Routes`, `Pass` and its `Kind`, `Transposition`, and `VelocityLaw` with its `Exponent`.
+The [documentation of the crate](https://github.com/tutti-audio/tutti-nodes/blob/main/crates/tutti-midi-effects/src/lib.rs) says which effect to use for what. Build it with `cargo doc --open -p tutti-midi-effects`.
 
-It is no node and takes nothing of the tutti graph. Part of [tutti-nodes](https://github.com/tutti-audio/tutti-nodes).
+The `serde` feature saves the settings of the effects. The crate is `no_std` with `alloc`, and needs Rust 1.100 or later; that minimum is raised only in a minor release.
 
 ## License
 
-Licensed under either of Apache License, Version 2.0 or MIT license at your option.
+Licensed under either of [Apache License, Version 2.0](https://github.com/tutti-audio/tutti-nodes/blob/main/LICENSE-APACHE) or [MIT license](https://github.com/tutti-audio/tutti-nodes/blob/main/LICENSE-MIT) at your option.
 
-Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion
-in this crate by you, as defined in the Apache-2.0 license, shall be dual licensed as above,
-without any additional terms or conditions.
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in these crates by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

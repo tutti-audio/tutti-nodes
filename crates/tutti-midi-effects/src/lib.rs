@@ -1,26 +1,72 @@
-#![doc = include_str!("../README.md")]
+//! MIDI effects without an audio graph: give them packets, read the packets that come out.
 //!
-//! # Items
+//! MIDI messages say what a player did: which key, how hard, when it came up. Here they travel as
+//! *Universal MIDI Packets*, one to four 32-bit words ([`Ump`](tutti_ump::Ump)). A *note* has a
+//! *number* (60 is middle C), a *velocity* (how hard it was struck) and a *channel* (one of 16).
 //!
-//! - [`Transpose`]: every note moved by a number of semitones, its settings a
-//!   [`Transposition`].
-//! - [`ChannelMap`]: Groups and channels moved, by a table of [`Routes`].
-//! - [`MidiFilter`]: the Groups, channels, kinds of message ([`Kind`]) and keys a [`Pass`]
-//!   keeps.
-//! - [`VelocityLaw`]: what the velocity of each Note On becomes, an [`Exponent`] among its laws.
-//! - [`NoteEffect`]: what such an effect is: a ledger and the map that is its settings.
-//! - [`NoteLedger`] and [`NoteMap`]: what every effect that moves notes is built on. The map says
-//!   where a channel and a note go; the ledger remembers where each sounding note went.
-//! - [`Counts`]: what an effect refused, dropped or had to send late.
-//! - [`SentNotes`]: the notes a stream passed on as it is has sounding, to end them by.
-//! - [`Scheduler`]: events to come, by frame, for an effect that sends them later.
-//! - [`Arpeggiator`] and [`NoteRepeat`]: the keys that are down played one by one, or all again, at
-//!   the steps of a [`StepClock`], free or on the grid of a
-//!   [`Transport`](tutti_timeline::Transport).
-//! - [`MidiDelay`]: each note again at an interval, weaker each time.
-//! - [`ClockOut`]: MIDI Beat Clock, Start, Stop, Continue and Song Position Pointer of a transport.
-//! - [`MtcOut`]: MIDI Time Code of a transport.
-//! - [`ClipPlayer`]: the events of a [`ClipTimeline`], placed in beats, played under a transport.
+//! # Examples
+//!
+//! A transposer moves a Note On up seven semitones:
+//!
+//! ```
+//! use tutti_midi_effects::{Transpose, Transposition};
+//! use tutti_ump::Ump;
+//!
+//! let mut transpose = Transpose::new(64, Transposition(7));
+//! let mut out = Vec::new();
+//! // A MIDI 1.0 Note On of note 60 (hex 3C) on the first channel.
+//! transpose.receive(Ump::masked([0x2090_3C64, 0, 0, 0]), |packet| {
+//!     out.push(packet);
+//!     true
+//! });
+//! assert_eq!(out, [Ump::masked([0x2090_4364, 0, 0, 0])]); // note 67
+//! ```
+//!
+//! # Which effect?
+//!
+//! To change what comes in, one packet at a time:
+//!
+//! - [`Transpose`]: move notes up or down.
+//! - [`ChannelMap`]: move Groups and channels, by a table of [`Routes`].
+//! - [`MidiFilter`]: keep what a [`Pass`] names, such as one hand of a split.
+//! - [`VelocityLaw`]: make a keyboard feel heavier or lighter.
+//!
+//! To play in time, over spans of *frames* (sample times):
+//!
+//! - [`Arpeggiator`]: play the keys that are down one after another.
+//! - [`NoteRepeat`]: strike them all again at each step.
+//! - [`MidiDelay`]: echo each note, weaker each time.
+//! - [`ClipPlayer`]: play a clip of a song.
+//! - [`ClockOut`]: send the song's beat to other devices.
+//! - [`MtcOut`]: send the song's time code.
+//!
+//! The timed effects read a [`Transport`](tutti_timeline::Transport) where they follow a song. A
+//! *transport* is its play, stop and position.
+//!
+//! To build your own: [`NoteEffect`] with a [`NoteMap`], a [`NoteLedger`], [`SentNotes`], a
+//! [`StepClock`] and a [`Scheduler`].
+//!
+//! # What every effect does
+//!
+//! An effect gives its output to a closure, `emit`, which returns whether it took the packet. So a
+//! refusal is known at once: a refused Note Off is kept and sent later, and what is refused or
+//! dropped is counted ([`Counts`]).
+//!
+//! A setting may change while a note sounds, and a Note Off still ends what its Note On started.
+//! Messages about one note (pressure, per-note pitch bend and controllers) follow their note. Each
+//! packet keeps its version of MIDI, 1.0 or 2.0.
+//!
+//! After an effect is made it does not allocate, so it can work on the audio thread. It makes no
+//! sound and starts no thread.
+//!
+//! # Crate features
+//!
+//! - `serde`: `Serialize` and `Deserialize` for the settings an app saves: [`ArpSettings`] and its
+//!   [`Pattern`], [`DelaySettings`], [`RepeatSettings`], [`Routes`], [`Pass`] and its [`Kind`],
+//!   [`Transposition`], and [`VelocityLaw`] with its [`Exponent`]. It enables no `std`.
+//!
+//! The crate is `no_std` with `alloc`. It also builds for `thumbv7em-none-eabihf`, a target with
+//! no 64-bit atomics.
 
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
@@ -66,8 +112,9 @@ pub use schedule::{Scheduler, SchedulerFull};
 pub use sent::SentNotes;
 pub use step::{MIN_STEP, Step, StepClock, StepTiming};
 pub use transpose::{Transpose, Transposition};
-/// The set of Groups, channels or kinds a [`Pass`] names.
+/// Clips and MIDI files, whose timelines a [`ClipTimeline`] is made from.
 pub use tutti_midi_file;
+/// The set of Groups, channels or kinds a [`Pass`] names.
 pub use tutti_midi_set::Set;
 /// The playback state a synced effect reads.
 pub use tutti_timeline;
@@ -93,3 +140,7 @@ const _: () = {
     shared_between_threads::<ClipTimeline>();
     shared_between_threads::<ClipPlayer>();
 };
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

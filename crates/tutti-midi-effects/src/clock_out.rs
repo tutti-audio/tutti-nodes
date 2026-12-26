@@ -20,12 +20,14 @@ const PER_MIDI_BEAT: i64 = 6;
 /// What a [`ClockOut`] could not send. Both counts saturate.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ClockCounts {
-    /// Messages the output refused. A refused Stop, Start, Continue or Song Position Pointer is
-    /// sent again. A refused Timing Clock is not: the receivers are told the place on the next
-    /// quarter note.
+    /// Messages the output refused.
+    ///
+    /// A refused Stop, Start, Continue or Song Position Pointer is sent again. A refused Timing
+    /// Clock is not: the receivers are told the place on the next quarter note.
     pub refused: u64,
-    /// Starts of playback at a position past the last one a Song Position Pointer names (16 383
-    /// sixteenths): nothing is sent until the next jump or stop.
+    /// Starts of playback past the last position a Song Position Pointer names (16 383 sixteenths).
+    ///
+    /// Nothing is sent until the next jump or stop.
     pub unplaced: u64,
 }
 
@@ -39,60 +41,75 @@ enum State {
     Unplaced,
 }
 
-/// Sends a transport as the System Real Time and System Common messages of MIDI 1.0 (Detailed
-/// Specification 4.2.1), which a UMP carries as they are (M2-104 section 7.6, Message Type 1).
+/// Sends the song's position to other devices as MIDI Beat Clock, so that they play in time.
+///
+/// *Beat Clock* is a tick 24 times each quarter note, with Start, Stop, Continue and Song Position
+/// Pointer (where in the song). These are the System Real Time and System Common messages of MIDI
+/// 1.0 (Detailed Specification 4.2.1), which a UMP carries as they are (M2-104 section 7.6).
+///
+/// Give [`process`](Self::process) the spans of frames in order, each with the transport in force
+/// for it. The effect keeps nothing of the frames.
+///
+/// # Ticks
 ///
 /// While the transport plays, a Timing Clock goes out on the frame of each 24th of a beat of the
-/// song, counted from beat 0 whatever the meter, as [`Transport::next_frame_at`] gives it, so it
-/// follows tempo changes and loop wraps. No Clock is sent while the transport is stopped.
+/// song. They are counted from beat 0 whatever the meter, as [`Transport::next_frame_at`] gives
+/// them, so they follow tempo changes and loop wraps. None is sent while the transport is stopped.
 ///
-/// - **Play** from a position sends a Song Position Pointer and a Continue, or a Start alone at
-///   beat 0 or before it, since "The Start message (FAH), is treated by MIDI as if it were a
+/// # What a change sends
+///
+/// - Play from a position sends a Song Position Pointer and a Continue. At beat 0 or before it, it
+///   sends a Start alone, since "The Start message (FAH), is treated by MIDI as if it were a
 ///   command comprised of a Song Position Pointer value of 0 plus a continue message".
-/// - **A position between sixteenths** has no pointer: the pointer names the next sixteenth, and
-///   the Clocks start when playback reaches it, so a receiver stays in phase. A receiver does not
-///   move before the first Clock after a Start or Continue (p.30).
-/// - **The first Clock** after a Start or Continue is at least 1 ms after it, as the specification
-///   recommends (p.30): on a position, that one Clock is late by up to 1 ms.
-/// - **A seek or a loop wrap** sends Stop, then as play does, on the frame of the jump: a Song
+/// - A position between sixteenths has no pointer: the pointer names the next sixteenth, and the
+///   Clocks start when playback reaches it, so a receiver stays in phase. A receiver does not move
+///   before the first Clock after a Start or Continue (p.30).
+/// - The first Clock after a Start or Continue is at least 1 ms after it, as the specification
+///   recommends (p.30). On a position, that one Clock is late by up to 1 ms.
+/// - A seek or a loop wrap sends Stop on the frame of the jump, then does as play does. A Song
 ///   Position Pointer "may only be sent when the system is not playing" (p.29).
-/// - **Stop** sends Stop.
+/// - Stop sends Stop.
+///
+/// Before beat 0 the Start goes out at once, and the Clocks from beat 0.
 ///
 /// # The receivers' count
 ///
-/// A receiver follows the song by counting Clocks from the place it was last pointed at, so a
-/// Clock it does not get leaves it behind for good. Where that count is not the song's, the Clocks
-/// go on with the song, and on the next line of a quarter note the effect sends Stop, a Song
-/// Position Pointer, which names that line, and a Continue: the Clock of the line then follows 1 ms
-/// late, as the first after any Continue (p.30). A receiver that is off is so set right within a
-/// beat, and is told no more than once a beat however often the place moves, as under a dragged
-/// tempo. The count is off after:
+/// A receiver follows the song by counting Clocks from the place it was last pointed at. So a Clock
+/// it does not get leaves it behind for good.
 ///
-/// - a line's Clock that did not go out: frames passed over, a span that starts past the end of
-///   the last one, as where a graph's latency grows; a new tempo that moves the song on; a Clock
-///   the output refused;
-/// - a move back of more than a quarter note with no jump, as of a new tempo. A shorter one is
+/// Where its count is not the song's, the Clocks go on with the song. On the next line of a quarter
+/// note the effect sends Stop, a Song Position Pointer that names that line, and a Continue. The
+/// Clock of the line then follows 1 ms late, as the first after any Continue (p.30). So a receiver
+/// that is off is set right within a beat, and is told no more than once a beat, as under a dragged
+/// tempo.
+///
+/// The count is off after:
+///
+/// - A line's Clock that did not go out: frames passed over (a span that starts past the end of the
+///   last one, as where a graph's latency grows), a new tempo that moves the song on, or a Clock
+///   the output refused.
+/// - A move back of more than a quarter note with no jump, as of a new tempo. A shorter one is
 ///   waited out: no Clock goes out until the song is where the receivers are, and nothing else is
 ///   sent.
 ///
 /// A seek, a loop wrap, a stop and a play point the receivers anew.
 ///
-/// Before beat 0 the Start goes out at once and the Clocks from beat 0.
+/// # Examples
 ///
-/// The effect keeps nothing of the frames: give [`process`](Self::process) the spans in order, each
-/// with the transport in force for it.
+/// A playing transport sends Start, then ticks:
 ///
 /// ```
 /// use tutti_midi_effects::ClockOut;
-/// use tutti_midi_effects::tutti_timeline::{Playback, Transport};
-/// use tutti_tempo::TempoMap;
 /// use tutti_ump::Group;
-/// use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
+/// # use tutti_midi_effects::tutti_timeline::{Playback, Transport};
+/// # use tutti_tempo::TempoMap;
+/// # use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
+/// // `transport` plays at 120 beats a minute from beat 0, at 48 kHz.
+/// # let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
+/// # let playing = Playback::Playing { since: Frame::ZERO, from: Beat::ZERO };
+/// # let transport = Transport::new(tempo, Default::default(), SampleRate::HZ_48000, Samples::new(512))
+/// #     .with_playback(playing)?;
 ///
-/// let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
-/// let playing = Playback::Playing { since: Frame::ZERO, from: Beat::ZERO };
-/// let transport = Transport::new(tempo, Default::default(), SampleRate::HZ_48000, Samples::new(512))
-///     .with_playback(playing)?;
 /// let mut clock = ClockOut::new(Group::MIN);
 /// let mut frames = Vec::new();
 /// clock.process(&transport, Frame::ZERO..Frame::new(2_001), |at, _| {
@@ -124,7 +141,30 @@ pub struct ClockOut {
 }
 
 impl ClockOut {
-    /// A clock that sends on `group`.
+    /// Returns a clock that sends on `group`.
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_midi_effects::ClockOut;
+    /// # use tutti_ump::Group;
+    /// # use tutti_midi_effects::tutti_timeline::{Playback, Transport};
+    /// # use tutti_tempo::TempoMap;
+    /// # use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
+    /// // `transport` plays at 120 beats a minute from beat 0, at 48 kHz.
+    /// # let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
+    /// # let playing = Playback::Playing { since: Frame::ZERO, from: Beat::ZERO };
+    /// # let transport = Transport::new(tempo, Default::default(), SampleRate::HZ_48000, Samples::new(512))
+    /// #     .with_playback(playing)?;
+    ///
+    /// let mut clock = ClockOut::new(Group::new(2).unwrap());
+    /// let mut groups = Vec::new();
+    /// clock.process(&transport, Frame::ZERO..Frame::new(64), |_, packet| {
+    ///     groups.push(packet.words()[0] >> 24 & 0xF);
+    ///     true
+    /// });
+    /// assert!(groups.iter().all(|&group| group == 2));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[must_use]
     pub fn new(group: Group) -> Self {
         Self {
@@ -140,15 +180,59 @@ impl ClockOut {
         }
     }
 
-    /// What was not sent so far.
+    /// Returns what was not sent so far.
+    ///
+    /// # Examples
+    ///
+    /// A refused message is counted:
+    ///
+    /// ```
+    /// # use tutti_midi_effects::ClockOut;
+    /// # use tutti_ump::Group;
+    /// # use tutti_midi_effects::tutti_timeline::{Playback, Transport};
+    /// # use tutti_tempo::TempoMap;
+    /// # use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
+    /// // `transport` plays at 120 beats a minute from beat 0, at 48 kHz.
+    /// # let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
+    /// # let playing = Playback::Playing { since: Frame::ZERO, from: Beat::ZERO };
+    /// # let transport = Transport::new(tempo, Default::default(), SampleRate::HZ_48000, Samples::new(512))
+    /// #     .with_playback(playing)?;
+    ///
+    /// let mut clock = ClockOut::new(Group::MIN);
+    /// clock.process(&transport, Frame::ZERO..Frame::new(64), |_, _| false);
+    /// assert!(clock.counts().refused > 0);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[must_use]
     pub fn counts(&self) -> ClockCounts {
         self.counts
     }
 
-    /// The Stop that ends what the receivers were told: `Some` while they were told to play, a
-    /// Stop the output refused included. It changes nothing: it is for a receiver that goes away,
-    /// or a sender that does.
+    /// Returns the Stop that ends what the receivers were told, if there is one.
+    ///
+    /// It is `Some` while they were told to play, a Stop that the output refused included. Nothing
+    /// changes: it is for a receiver that goes away, or a sender that does.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_midi_effects::ClockOut;
+    /// # use tutti_ump::Group;
+    /// # use tutti_midi_effects::tutti_timeline::{Playback, Transport};
+    /// # use tutti_tempo::TempoMap;
+    /// # use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
+    /// // `transport` plays at 120 beats a minute from beat 0, at 48 kHz.
+    /// # let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
+    /// # let playing = Playback::Playing { since: Frame::ZERO, from: Beat::ZERO };
+    /// # let transport = Transport::new(tempo, Default::default(), SampleRate::HZ_48000, Samples::new(512))
+    /// #     .with_playback(playing)?;
+    ///
+    /// let mut clock = ClockOut::new(Group::MIN);
+    /// assert_eq!(clock.final_stop(), None); // the receivers were told nothing
+    /// clock.process(&transport, Frame::ZERO..Frame::new(64), |_, _| true);
+    /// assert!(clock.final_stop().is_some()); // they were told to play
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[must_use]
     pub fn final_stop(&self) -> Option<Ump> {
         (self.state == State::Rolling || self.stop_due).then(|| {
@@ -159,7 +243,25 @@ impl ClockOut {
         })
     }
 
-    /// Whether nothing is to be sent until `transport` changes.
+    /// Returns whether nothing is to be sent until `transport` changes.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_effects::ClockOut;
+    /// use tutti_ump::Group;
+    /// # use tutti_midi_effects::tutti_timeline::{Playback, Transport};
+    /// # use tutti_tempo::TempoMap;
+    /// # use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
+    /// // `transport` plays at 120 beats a minute from beat 0, at 48 kHz.
+    /// # let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
+    /// # let playing = Playback::Playing { since: Frame::ZERO, from: Beat::ZERO };
+    /// # let transport = Transport::new(tempo, Default::default(), SampleRate::HZ_48000, Samples::new(512))
+    /// #     .with_playback(playing)?;
+    ///
+    /// assert!(!ClockOut::new(Group::MIN).is_idle(&transport)); // it is playing
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[must_use]
     pub fn is_idle(&self, transport: &Transport) -> bool {
         matches!(transport.playback(), Playback::Stopped { .. })
@@ -168,8 +270,12 @@ impl ClockOut {
     }
 
     /// Gives `emit` the messages of the frames of `span` under `transport`, in the order of their
-    /// frames; `emit` answers whether it took the packet. It takes a number of steps of the order
-    /// of the frames of the span at the most.
+    /// frames.
+    ///
+    /// `emit` returns whether it took the packet. A call takes at most a number of steps of the
+    /// order of the frames of the span.
+    ///
+    /// See [`ClockOut`] for an example.
     pub fn process(
         &mut self,
         transport: &Transport,

@@ -26,11 +26,12 @@ const ON: f64 = 1e-6;
 /// The SysEx7 packets of a Full Message: its eight bytes, six to a packet.
 type Full = [Ump; 2];
 
-/// What a [`MtcOut`] could not send. The count saturates.
+/// What an [`MtcOut`] could not send. The count saturates.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MtcCounts {
-    /// Packets the output refused. A refused Full Message or NAK is sent again; a refused
-    /// Quarter Frame is not.
+    /// Packets the output refused.
+    ///
+    /// A refused Full Message or NAK is sent again. A refused Quarter Frame is not.
     pub refused: u64,
 }
 
@@ -46,59 +47,77 @@ enum State {
     },
 }
 
-/// Sends a transport as MIDI Time Code (MIDI 1.0 Detailed Specification 4.2.1, "MIDI Time
-/// Code"; RP-004 and RP-008), as UMP System Common and System Exclusive messages.
+/// Sends the song's time to other devices as MIDI Time Code, so that they play or record in step.
 ///
-/// The time code of a song position is the time code at beat 0, the `origin`, plus the seconds
-/// the tempo map takes from beat 0 to the position. `origin` gives the frame rate too: 24, 25,
-/// 29.97 drop or 30 frames a second. Nothing else defines the time sent.
+/// *Time code* counts hours, minutes, seconds and frames of film or video. It goes out as Quarter
+/// Frame messages (a quarter of a time code frame each) and Full Messages (a whole position at
+/// once). The rules are those of the MIDI 1.0 Detailed Specification 4.2.1, "MIDI Time Code",
+/// RP-004 and RP-008. The messages are UMP System Common and System Exclusive.
 ///
-/// - **Quarter Frames** go out while the transport plays, each on the first frame of the audio at
-///   or after its quarter of a time code frame. F1 0X is on the boundary of the frame it states
-///   (RP-004 p.3), and a cycle starts only an even number of frames after `00:00:00:00`, so the
-///   frame it states is even at 24 and 30 frames (p.4).
-/// - **29.97 drop** counts its frames at 30000/1001 a second and its labels skip frames 0 and 1
-///   of each minute but every tenth. Past 24 hours the time code wraps to `00:00:00:00`.
-/// - **Before `00:00:00:00`**, which a position before beat 0 is when `origin` is small, nothing
-///   is sent; Quarter Frames begin at zero.
-/// - **Play** sends a Full Message of the position, unless the receivers were last left there,
-///   and Quarter Frames from the next cycle boundary. A play before the NAK of a stop has gone
-///   drops it: to the receivers time never stopped.
-/// - **Stop** ends the Quarter Frames at once, part way through a cycle if it is one: a finished
-///   cycle would state time that never played (p.3, a Quarter Frame is sent on the boundary of
-///   its time). A NAK follows, "tape has stopped" (p.4). A Full Message follows the NAK when the
-///   stop moved the position.
-/// - **A seek while stopped** sends a Full Message of the new position once the transport shows
-///   it (pp.3 and 5). Nothing else is sent while stopped.
-/// - **A seek or a loop wrap while playing** sends a Full Message on the frame of the jump, and
-///   Quarter Frames from the next cycle boundary.
-/// - **A new tempo map** that moves the time of the position by more than one time code frame is
-///   as a seek. A smaller move shifts the Quarter Frames with it, and none goes twice.
+/// Give [`process`](Self::process) the spans of frames in order, each with the transport in force
+/// for it. The effect keeps nothing of the frames.
 ///
-/// The NAK is `F0 7E 7F 7E 00 F7`, the Universal Non-Real Time handshake (M1 p.36) to all
-/// devices with packet number 0. RP-004 asks for "a NAK" and gives no bytes: that this is it is
-/// our reading. A device in the middle of a Sample Dump could read it as a request to send
-/// packet 0 again.
+/// # The time sent
 ///
-/// A transport that follows an external source is not one to send time code from: its tempo map
-/// is the song's at another speed, so its seconds are not the song's seconds. An app that follows
-/// time code and has to pass it on passes on what it receives.
+/// The time code of a song position is the time code at beat 0, the `origin`, plus the seconds the
+/// tempo map takes from beat 0 to the position. `origin` gives the frame rate too: 24, 25, 29.97
+/// drop or 30 frames a second. Nothing else defines the time sent.
 ///
-/// The effect keeps nothing of the frames: give [`process`](Self::process) the spans in order,
-/// each with the transport in force for it.
+/// 29.97 drop counts its frames at 30000/1001 a second, and its labels skip frames 0 and 1 of each
+/// minute but every tenth. Past 24 hours the time code wraps to `00:00:00:00`.
+///
+/// Before `00:00:00:00`, where a position before beat 0 may be when `origin` is small, nothing is
+/// sent. Quarter Frames begin at zero.
+///
+/// # Quarter Frames
+///
+/// They go out while the transport plays, each on the first audio frame at or after its quarter of
+/// a time code frame. F1 0X is on the boundary of the frame it states (RP-004 p.3). A cycle starts
+/// only an even number of frames after `00:00:00:00`, so the frame it states is even at 24 and 30
+/// frames (p.4).
+///
+/// # What a change sends
+///
+/// - Play sends a Full Message of the position, unless the receivers were last left there, and
+///   Quarter Frames from the next cycle boundary. A play before the NAK of a stop has gone drops
+///   that NAK: to the receivers, time never stopped.
+/// - Stop ends the Quarter Frames at once, part way through a cycle if need be: a finished cycle
+///   would state time that never played (p.3). A NAK follows, "tape has stopped" (p.4). A Full
+///   Message follows the NAK when the stop moved the position.
+/// - A seek while stopped sends a Full Message of the new position once the transport shows it
+///   (pp.3 and 5). Nothing else is sent while stopped.
+/// - A seek or a loop wrap while playing sends a Full Message on the frame of the jump, and Quarter
+///   Frames from the next cycle boundary.
+/// - A new tempo map that moves the time of the position by more than one time code frame counts as
+///   a seek. A smaller move shifts the Quarter Frames with it, and none goes twice.
+///
+/// The NAK is `F0 7E 7F 7E 00 F7`: the Universal Non-Real Time handshake (M1 p.36), to all devices,
+/// with packet number 0. RP-004 asks for "a NAK" and gives no bytes, so this is our reading. A
+/// device in the middle of a Sample Dump could read it as a request to send packet 0 again.
+///
+/// # Following an outside source
+///
+/// Do not send time code from a transport that follows an outside source. Its tempo map is the
+/// song's at another speed, so its seconds are not the song's seconds. To pass time code on, pass
+/// on what you receive.
+///
+/// # Examples
+///
+/// A Full Message of two packets, then a Quarter Frame every 480 frames:
 ///
 /// ```
 /// use tutti_midi_effects::MtcOut;
-/// use tutti_midi_effects::tutti_timeline::{Playback, Transport};
 /// use tutti_midi_effects::tutti_universal_sysex::mtc::{Labels, Rate, TimeCode};
-/// use tutti_tempo::TempoMap;
 /// use tutti_ump::Group;
-/// use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
+/// # use tutti_midi_effects::tutti_timeline::{Playback, Transport};
+/// # use tutti_tempo::TempoMap;
+/// # use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
+/// // `transport` plays at 120 beats a minute from beat 0, at 48 kHz.
+/// # let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
+/// # let playing = Playback::Playing { since: Frame::ZERO, from: Beat::ZERO };
+/// # let transport = Transport::new(tempo, Default::default(), SampleRate::HZ_48000, Samples::new(512))
+/// #     .with_playback(playing)?;
 ///
-/// let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
-/// let playing = Playback::Playing { since: Frame::ZERO, from: Beat::ZERO };
-/// let transport = Transport::new(tempo, Default::default(), SampleRate::HZ_48000, Samples::new(512))
-///     .with_playback(playing)?;
 /// let labels = Labels { hours: 1, minutes: 0, seconds: 0, frames: 0 };
 /// let origin = TimeCode::new(Rate::Fps25, labels).unwrap();
 /// let mut mtc = MtcOut::new(Group::MIN, origin);
@@ -107,7 +126,6 @@ enum State {
 ///     frames.push(at.get());
 ///     true
 /// });
-/// // The two packets of the Full Message, then a Quarter Frame every 480 frames.
 /// assert_eq!(frames, [0, 0, 0, 480, 960]);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
@@ -136,7 +154,10 @@ pub struct MtcOut {
 }
 
 impl MtcOut {
-    /// A sender on `group` of time code that reads `origin` at beat 0, at the rate of `origin`.
+    /// Returns a sender on `group` of time code that reads `origin` at beat 0, at the rate of
+    /// `origin`.
+    ///
+    /// See [`MtcOut`] for an example.
     #[must_use]
     pub fn new(group: Group, origin: TimeCode) -> Self {
         Self {
@@ -155,15 +176,53 @@ impl MtcOut {
         }
     }
 
-    /// What was not sent so far.
+    /// Returns what was not sent so far.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_midi_effects::MtcOut;
+    /// # use tutti_midi_effects::tutti_universal_sysex::mtc::{Labels, Rate, TimeCode};
+    /// # use tutti_ump::Group;
+    /// # let labels = Labels { hours: 0, minutes: 0, seconds: 0, frames: 0 };
+    /// # let origin = TimeCode::new(Rate::Fps30, labels).unwrap();
+    /// # use tutti_midi_effects::tutti_timeline::{Playback, Transport};
+    /// # use tutti_tempo::TempoMap;
+    /// # use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
+    /// // `transport` plays at 120 beats a minute from beat 0, at 48 kHz.
+    /// # let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
+    /// # let playing = Playback::Playing { since: Frame::ZERO, from: Beat::ZERO };
+    /// # let transport = Transport::new(tempo, Default::default(), SampleRate::HZ_48000, Samples::new(512))
+    /// #     .with_playback(playing)?;
+    ///
+    /// let mut mtc = MtcOut::new(Group::MIN, origin);
+    /// mtc.process(&transport, Frame::ZERO..Frame::new(64), |_, _| false);
+    /// assert!(mtc.counts().refused > 0);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[must_use]
     pub fn counts(&self) -> MtcCounts {
         self.counts
     }
 
-    /// Gives `emit` what ends what the receivers were told, and changes nothing: the rest of a
-    /// Full Message part way sent, and the NAK while they were told that time is running or one
-    /// is still to be sent. It is for a receiver that goes away, or a sender that does.
+    /// Gives `emit` what ends what the receivers were told, and changes nothing.
+    ///
+    /// That is the rest of a Full Message part way sent, and the NAK while they were told that time
+    /// runs or one is still to be sent. It is for a receiver that goes away, or a sender that does.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_effects::MtcOut;
+    /// use tutti_midi_effects::tutti_universal_sysex::mtc::{Labels, Rate, TimeCode};
+    /// use tutti_ump::Group;
+    ///
+    /// let labels = Labels { hours: 0, minutes: 0, seconds: 0, frames: 0 };
+    /// let origin = TimeCode::new(Rate::Fps30, labels).unwrap();
+    /// let mut ends = 0;
+    /// MtcOut::new(Group::MIN, origin).final_messages(|_| ends += 1);
+    /// assert_eq!(ends, 0); // the receivers were told nothing
+    /// ```
     pub fn final_messages(&self, mut emit: impl FnMut(Ump)) {
         if let Some(tail) = self.tail {
             emit(tail);
@@ -175,7 +234,28 @@ impl MtcOut {
         }
     }
 
-    /// Whether nothing is to be sent until `transport` changes.
+    /// Returns whether nothing is to be sent until `transport` changes.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_effects::MtcOut;
+    /// use tutti_midi_effects::tutti_universal_sysex::mtc::{Labels, Rate, TimeCode};
+    /// use tutti_ump::Group;
+    /// # use tutti_midi_effects::tutti_timeline::{Playback, Transport};
+    /// # use tutti_tempo::TempoMap;
+    /// # use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
+    /// // `transport` plays at 120 beats a minute from beat 0, at 48 kHz.
+    /// # let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
+    /// # let playing = Playback::Playing { since: Frame::ZERO, from: Beat::ZERO };
+    /// # let transport = Transport::new(tempo, Default::default(), SampleRate::HZ_48000, Samples::new(512))
+    /// #     .with_playback(playing)?;
+    ///
+    /// let labels = Labels { hours: 0, minutes: 0, seconds: 0, frames: 0 };
+    /// let origin = TimeCode::new(Rate::Fps30, labels).unwrap();
+    /// assert!(!MtcOut::new(Group::MIN, origin).is_idle(&transport)); // it is playing
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[must_use]
     pub fn is_idle(&self, transport: &Transport) -> bool {
         matches!(transport.playback(), Playback::Stopped { .. })
@@ -186,9 +266,30 @@ impl MtcOut {
             && self.full.is_none()
     }
 
-    /// Stops, for a sender that has no transport to follow for now: what a stop sends goes, and
-    /// the next [`process`](Self::process) that plays says where it is anew. Call it again for
-    /// each span without a transport, so that what was refused goes.
+    /// Stops, for a sender that has no transport to follow for now.
+    ///
+    /// What a stop sends goes out, and the next [`process`](Self::process) that plays says anew
+    /// where the song is. Call it again for each span without a transport, so that what was refused
+    /// goes.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_effects::MtcOut;
+    /// use tutti_midi_effects::tutti_universal_sysex::mtc::{Labels, Rate, TimeCode};
+    /// use tutti_ump::Group;
+    /// use tutti_units::Frame;
+    ///
+    /// let labels = Labels { hours: 0, minutes: 0, seconds: 0, frames: 0 };
+    /// let origin = TimeCode::new(Rate::Fps30, labels).unwrap();
+    /// let mut mtc = MtcOut::new(Group::MIN, origin);
+    /// let mut sent = 0;
+    /// mtc.halt(Frame::ZERO, |_, _| {
+    ///     sent += 1;
+    ///     true
+    /// });
+    /// assert_eq!(sent, 0); // nothing was running
+    /// ```
     pub fn halt(&mut self, at: Frame, mut emit: impl FnMut(Frame, Ump) -> bool) {
         self.stop();
         self.locates = None;
@@ -198,8 +299,11 @@ impl MtcOut {
     }
 
     /// Gives `emit` the messages of the frames of `span` under `transport`, in the order of their
-    /// frames; `emit` answers whether it took the packet. It takes a number of steps of the order
-    /// of the frames of the span at the most.
+    /// frames.
+    ///
+    /// `emit` returns whether it took the packet.
+    ///
+    /// See [`MtcOut`] for an example.
     pub fn process(
         &mut self,
         transport: &Transport,

@@ -6,7 +6,7 @@ use core::fmt;
 
 use tutti_units::{Frame, Losses};
 
-/// An event a full [`Scheduler`] gave back.
+/// The event that a full [`Scheduler`] gave back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SchedulerFull<T>(
     /// The event that was not taken.
@@ -50,14 +50,17 @@ impl<T, K: Ord + Copy> PartialEq for Pending<T, K> {
 
 impl<T, K: Ord + Copy> Eq for Pending<T, K> {}
 
-/// A queue of a fixed capacity of events to come, each at a [`Frame`]: the echoes of a delay, the
-/// gates of an arpeggiator.
+/// A queue of events to come, each due at a [`Frame`], with a fixed capacity.
 ///
-/// `K` is what an event's time is counted in: [`Frame`]s unless said otherwise.
+/// The echoes of a [`MidiDelay`](crate::MidiDelay) wait in one. A *frame* is one sample time of the
+/// audio, so at 48 kHz there are 48 000 a second. `K` is what an event's time is counted in,
+/// [`Frame`]s unless you say otherwise.
 ///
-/// Events come out by frame, and those of one frame in the order they were pushed. After
-/// [`new`](Self::new) nothing allocates; a push or a pop takes a number of steps logarithmic in
-/// the number of events kept.
+/// Events come out by frame, and those of one frame in the order you pushed them. After
+/// [`new`](Self::new) nothing allocates. A push or a pop takes a number of steps logarithmic in the
+/// number of events kept.
+///
+/// # Examples
 ///
 /// ```
 /// use tutti_midi_effects::{Scheduler, SchedulerFull};
@@ -82,7 +85,9 @@ pub struct Scheduler<T, K = Frame> {
 }
 
 impl<T, K: Ord + Copy> Scheduler<T, K> {
-    /// An empty scheduler of `capacity` events.
+    /// Returns an empty scheduler of `capacity` events. It allocates here and nowhere else.
+    ///
+    /// See [`Scheduler`] for an example.
     #[must_use]
     pub fn new(capacity: usize) -> Self {
         Self {
@@ -99,6 +104,17 @@ impl<T, K: Ord + Copy> Scheduler<T, K> {
     ///
     /// [`SchedulerFull`], with the event, when the scheduler keeps its capacity already. The
     /// refusal is counted.
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_effects::Scheduler;
+    /// use tutti_units::{Frame, Losses};
+    ///
+    /// let mut scheduler = Scheduler::new(1);
+    /// assert!(scheduler.push(Frame::new(5), 'a').is_ok());
+    /// assert!(scheduler.push(Frame::new(6), 'b').is_err());
+    /// assert_eq!(scheduler.losses(), Losses::refused(1));
+    /// ```
     pub fn push(&mut self, at: K, event: T) -> Result<(), SchedulerFull<T>> {
         if self.pending.len() >= self.capacity {
             self.losses += Losses::refused(1);
@@ -111,8 +127,20 @@ impl<T, K: Ord + Copy> Scheduler<T, K> {
         Ok(())
     }
 
-    /// Takes the next event due before the frame `end`, the first frame past a block, with the
-    /// frame it was due at: one that was due before the block comes out too.
+    /// Takes the next event due before the frame `end`, with the frame it was due at.
+    ///
+    /// `end` is the first frame past a block. An event that was due before the block comes out too.
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_effects::Scheduler;
+    /// use tutti_units::Frame;
+    ///
+    /// let mut scheduler = Scheduler::new(4);
+    /// scheduler.push(Frame::new(100), 'a').unwrap();
+    /// assert_eq!(scheduler.pop_before(Frame::new(100)), None);
+    /// assert_eq!(scheduler.pop_before(Frame::new(101)), Some((Frame::new(100), 'a')));
+    /// ```
     pub fn pop_before(&mut self, end: K) -> Option<(K, T)> {
         if self.pending.peek()?.at >= end {
             return None;
@@ -120,31 +148,44 @@ impl<T, K: Ord + Copy> Scheduler<T, K> {
         self.pending.pop().map(|p| (p.at, p.event))
     }
 
-    /// The frame of the next event, or `None` when there is none.
+    /// Returns the frame of the next event, or `None` when there is none.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_effects::Scheduler;
+    /// use tutti_units::Frame;
+    ///
+    /// let mut scheduler = Scheduler::new(4);
+    /// scheduler.push(Frame::new(9), 'b').unwrap();
+    /// scheduler.push(Frame::new(3), 'a').unwrap();
+    /// assert_eq!(scheduler.next_frame(), Some(Frame::new(3)));
+    /// assert_eq!((scheduler.len(), scheduler.capacity()), (2, 4));
+    /// ```
     #[must_use]
     pub fn next_frame(&self) -> Option<K> {
         self.pending.peek().map(|p| p.at)
     }
 
-    /// The events kept.
+    /// Returns how many events it keeps.
     #[must_use]
     pub fn len(&self) -> usize {
         self.pending.len()
     }
 
-    /// Whether there is no event.
+    /// Returns whether there is no event.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.pending.is_empty()
     }
 
-    /// The most events it keeps.
+    /// Returns the most events it keeps.
     #[must_use]
     pub fn capacity(&self) -> usize {
         self.capacity
     }
 
-    /// The events refused so far.
+    /// Returns how many events it has refused so far.
     #[must_use]
     pub fn losses(&self) -> Losses {
         self.losses
@@ -157,6 +198,18 @@ impl<T, K: Ord + Copy> Scheduler<T, K> {
     }
 
     /// Forgets every event.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_effects::Scheduler;
+    /// use tutti_units::Frame;
+    ///
+    /// let mut scheduler = Scheduler::new(4);
+    /// scheduler.push(Frame::new(3), 'a').unwrap();
+    /// scheduler.clear();
+    /// assert!(scheduler.is_empty());
+    /// ```
     pub fn clear(&mut self) {
         self.pending.clear();
     }

@@ -19,6 +19,8 @@ pub const MAX_OCTAVES: u8 = 8;
 ///
 /// Over more than one octave the keys are played octave by octave: all of them, then all of them
 /// twelve semitones up, and so on.
+///
+/// See [`ArpSettings`] for an example.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Pattern {
@@ -36,6 +38,17 @@ pub enum Pattern {
 }
 
 /// The settings of an [`Arpeggiator`].
+///
+/// # Examples
+///
+/// ```
+/// use tutti_midi_effects::{ArpSettings, Arpeggiator, Pattern};
+/// use tutti_ump::Group;
+///
+/// let settings = ArpSettings { pattern: Pattern::UpDown, octaves: 2, ..ArpSettings::default() };
+/// let mut arp = Arpeggiator::new(Group::MIN, 16, 1);
+/// arp.set_settings(settings);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
@@ -62,25 +75,65 @@ impl Default for ArpSettings {
     }
 }
 
-/// Plays the keys of one Group one at a time, a step each.
+/// Plays the keys of one Group that are down one after another: hold a chord and hear it broken up.
 ///
-/// - **The set** is the keys down and those the Damper or Sostenuto pedal keeps. The pedals
-///   are read and not sent on. All Notes Off, All Sound Off and System Reset empty it, the latch
-///   with it, and end the sounding note.
-/// - **Latched**, a chord stays when its keys are up; a key struck when none is down starts a new
-///   one.
-/// - **Steps** are a [`StepClock`](crate::StepClock)'s. Free, the first is at the frame of the
-///   first key and the sequence starts again with each new set. Synced, step `k` of the pattern
-///   is on grid line `k`, so after a seek or a loop wrap it goes on from the new position; the
-///   sounding note ends at the jump, and at a stop.
-/// - **Each note** has the channel, velocity and protocol of its key, and exactly one Note Off.
-///   A note past 127 is left out of the octaves.
-/// - **Everything else** goes through: other messages of the Group, and every other Group.
+/// Each key is a *step* of a [`StepClock`](crate::StepClock): at a rate of your choosing, or on the
+/// beats of a transport. Each note has the channel, velocity and protocol of its key, and exactly
+/// one Note Off. A note past 127 is left out of the octaves. Every other message of the Group, and
+/// every other Group, goes through.
 ///
-/// A span is given as [`begin`](Self::begin), then for each input event in order an
-/// [`advance`](Self::advance) to its frame and a [`receive`](Self::receive), then an `advance` to
-/// the end. `emit` answers whether it took the packet; its frames never go backwards. After
-/// [`new`](Self::new) nothing allocates.
+/// # Driving it
+///
+/// Audio is made in *spans* of frames (sample times). For each span call [`begin`](Self::begin).
+/// Then, for each input packet in order, call [`advance`](Self::advance) to its frame and
+/// [`receive`](Self::receive). Then call `advance` to the end of the span.
+///
+/// Each call takes `emit`, which returns whether it took the packet. Its frames never go backwards.
+/// After [`new`](Self::new) nothing allocates.
+///
+/// # Which keys play
+///
+/// The *set* is the keys down, and those the Damper or Sostenuto pedal keeps. The pedals are read
+/// and not sent on. All Notes Off, All Sound Off and System Reset empty the set, the latch with it,
+/// and end the sounding note.
+///
+/// With the latch on, a chord stays when its keys are up. A key struck when none is down starts a
+/// new chord.
+///
+/// # Timing
+///
+/// Free, the first step is at the frame of the first key, and the sequence starts again with each
+/// new set. Synced, step `k` of the pattern is on grid line `k`, so after a seek or a loop wrap it
+/// goes on from the new position. The sounding note ends at a jump, and at a stop.
+///
+/// # Examples
+///
+/// Two keys at 8 steps a second, each note half a step long:
+///
+/// ```
+/// use tutti_midi_effects::{Arpeggiator, StepTiming};
+/// use tutti_ump::Group;
+/// use tutti_units::{Frame, Hz, SampleRate};
+/// # use tutti_ump::Ump;
+/// # // A MIDI 1.0 Note On and Note Off of channel 1.
+/// # let on = |key: u32| Ump::masked([0x2090_0064 | key << 8, 0, 0, 0]);
+/// # let off = |key: u32| Ump::masked([0x2080_0040 | key << 8, 0, 0, 0]);
+///
+/// let timing = StepTiming::Free { rate: Hz::new(8.0), sample_rate: SampleRate::HZ_48000 };
+/// let mut arp = Arpeggiator::new(Group::MIN, 16, 1);
+/// let mut out = Vec::new();
+/// let mut emit = |at: Frame, packet: Ump| {
+///     out.push((at.get(), packet.words()[0] >> 8 & 0x7F));
+///     true
+/// };
+/// let span = Frame::ZERO..Frame::new(12_000);
+/// arp.begin(span.clone(), timing, &mut emit);
+/// arp.receive(Frame::ZERO, on(60), &mut emit);
+/// arp.receive(Frame::ZERO, on(64), &mut emit);
+/// arp.advance(span.end, timing, &mut emit);
+/// // (frame, key): each key's Note On, then its Note Off.
+/// assert_eq!(out, [(0, 60), (3_000, 60), (6_000, 64), (9_000, 64)]);
+/// ```
 #[derive(Debug)]
 pub struct Arpeggiator {
     stepper: Stepper,
@@ -98,9 +151,12 @@ struct Order {
 }
 
 impl Arpeggiator {
-    /// An arpeggiator of the keys of `group` that keeps `capacity` of them, with the default
-    /// settings; `seed` fixes the [`Pattern::Random`] sequence. Past the capacity the oldest key
-    /// is dropped and counted.
+    /// Returns an arpeggiator of the keys of `group` that keeps `capacity` of them.
+    ///
+    /// It has the default settings, and `seed` fixes the sequence of [`Pattern::Random`]. Past the
+    /// capacity the oldest key is dropped and counted.
+    ///
+    /// See [`Arpeggiator`] for an example.
     #[must_use]
     pub fn new(group: Group, capacity: usize, seed: u64) -> Self {
         let settings = ArpSettings::default();
@@ -117,6 +173,8 @@ impl Arpeggiator {
     }
 
     /// Sets the settings of the steps from now on.
+    ///
+    /// See [`ArpSettings`] for an example.
     pub fn set_settings(&mut self, settings: ArpSettings) {
         self.order.pattern = settings.pattern;
         self.order.octaves = settings.octaves.clamp(1, MAX_OCTAVES);
@@ -125,6 +183,8 @@ impl Arpeggiator {
     }
 
     /// Starts the frames of `span`: reads the transport's jumps and whether it plays.
+    ///
+    /// See [`Arpeggiator`] for an example.
     pub fn begin(
         &mut self,
         span: Range<Frame>,
@@ -134,7 +194,9 @@ impl Arpeggiator {
         self.stepper.begin(span, timing, &mut emit);
     }
 
-    /// Plays what falls before `to`.
+    /// Plays what falls before the frame `to`.
+    ///
+    /// See [`Arpeggiator`] for an example.
     pub fn advance(
         &mut self,
         to: Frame,
@@ -146,29 +208,76 @@ impl Arpeggiator {
     }
 
     /// Reads the packet at frame `at`.
+    ///
+    /// See [`Arpeggiator`] for an example.
     pub fn receive(&mut self, at: Frame, packet: Ump, mut emit: impl FnMut(Frame, Ump) -> bool) {
         self.stepper.receive(at, packet, &mut emit);
     }
 
-    /// Whether nothing is sounding or still to come until a key or the transport changes.
+    /// Returns whether nothing sounds or is to come until a key or the transport changes.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_effects::{Arpeggiator, StepTiming};
+    /// use tutti_ump::Group;
+    /// use tutti_units::{Hz, SampleRate};
+    ///
+    /// let timing = StepTiming::Free { rate: Hz::new(8.0), sample_rate: SampleRate::HZ_48000 };
+    /// assert!(Arpeggiator::new(Group::MIN, 16, 1).is_idle(timing)); // no key is down
+    /// ```
     #[must_use]
     pub fn is_idle(&self, timing: StepTiming<'_>) -> bool {
         self.stepper.is_idle(timing)
     }
 
-    /// Gives `emit` what ends every note sounding, those made and those passed through, and
-    /// changes nothing: see [`NoteLedger::releases`](crate::NoteLedger::releases).
+    /// Gives `emit` what ends every note sounding, those made and those passed through.
+    ///
+    /// The arpeggiator does not change (see [`NoteLedger::releases`](crate::NoteLedger::releases)).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_effects::Arpeggiator;
+    /// use tutti_ump::Group;
+    ///
+    /// let mut ends = 0;
+    /// Arpeggiator::new(Group::MIN, 16, 1).releases(|_| {
+    ///     ends += 1;
+    ///     true
+    /// });
+    /// assert_eq!(ends, 0); // nothing sounds
+    /// ```
     pub fn releases(&self, mut emit: impl FnMut(Ump) -> bool) {
         self.stepper.releases(&mut emit);
     }
 
-    /// The most messages [`releases`](Self::releases) gives.
+    /// Returns the most messages [`releases`](Self::releases) gives.
     #[must_use]
     pub fn max_releases(&self) -> usize {
         self.stepper.max_releases()
     }
 
-    /// What was refused, dropped or sent late so far.
+    /// Returns what was refused, dropped or sent late so far.
+    ///
+    /// # Examples
+    ///
+    /// A second key in an arpeggiator of one key drops the first:
+    ///
+    /// ```
+    /// use tutti_midi_effects::Arpeggiator;
+    /// use tutti_ump::Group;
+    /// use tutti_units::Frame;
+    /// # use tutti_ump::Ump;
+    /// # // A MIDI 1.0 Note On and Note Off of channel 1.
+    /// # let on = |key: u32| Ump::masked([0x2090_0064 | key << 8, 0, 0, 0]);
+    /// # let off = |key: u32| Ump::masked([0x2080_0040 | key << 8, 0, 0, 0]);
+    ///
+    /// let mut arp = Arpeggiator::new(Group::MIN, 1, 1);
+    /// arp.receive(Frame::ZERO, on(60), |_, _| true);
+    /// arp.receive(Frame::ZERO, on(64), |_, _| true);
+    /// assert_ne!(arp.counts(), Default::default());
+    /// ```
     #[must_use]
     pub fn counts(&self) -> Counts {
         self.stepper.counts()

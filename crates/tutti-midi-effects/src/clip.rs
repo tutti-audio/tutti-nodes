@@ -14,37 +14,45 @@ use tutti_units::Beat;
 
 use crate::index::Index;
 
-/// The packets of a `tutti-midi-file` timeline, checked and put in order: what a
-/// [`ClipPlayer`](crate::ClipPlayer) plays and what an app publishes to it.
+/// The packets of a clip, checked and put in order: what a [`ClipPlayer`](crate::ClipPlayer) plays.
 ///
-/// It is made from the timeline of a [`Clip`](tutti_midi_file::Clip)
-/// ([`clip::Timeline`]) or of a Standard MIDI File's sequence
-/// ([`smf::timeline::Timeline`]), and nothing in it changes. A timeline is not published as it
-/// is, because its packets are a public `Vec`: nothing keeps them in the order of their beats,
-/// which the player searches, nor finite, nor few enough to read on the audio thread after a
-/// seek. Its `unknown` and `dropped` events are not played.
+/// A *clip* is a part of a song, with each packet placed on a beat. Make one from the timeline of a
+/// [`Clip`](tutti_midi_file::Clip) ([`clip::Timeline`]) or of a Standard MIDI File's sequence
+/// ([`smf::timeline::Timeline`]). Nothing in it changes. Its `unknown` and `dropped` events are not
+/// played.
 ///
-/// To place a clip later in the song, add the beat it stands at to each packet's beat first.
+/// A file's timeline is not played as it is, because its packets are a public `Vec`. Nothing keeps
+/// them in the order of their beats, which the player searches, or finite, or few enough to read on
+/// the audio thread after a seek.
+///
+/// To place a clip later in the song, first add the beat it stands at to each packet's beat.
+///
+/// # Making one costs time
+///
+/// Making one also works out what a player needs to jump in it: the Groups it uses, what its
+/// messages set, and at places along it the status they give. So a jump reads a bounded number of
+/// events. That allocates, and for a long clip takes time in proportion to it. Make a clip off the
+/// audio thread.
+///
+/// # Examples
+///
+/// The packets come out in the order of their beats:
 ///
 /// ```
 /// use tutti_midi_effects::ClipTimeline;
 /// use tutti_midi_effects::tutti_midi_file::clip::Timeline;
-/// use tutti_ump::Ump;
 /// use tutti_units::Beat;
+/// # use tutti_ump::Ump;
+/// # // A MIDI 1.0 Note On and Note Off of channel 1.
+/// # let on = |key: u32| Ump::masked([0x2090_0064 | key << 8, 0, 0, 0]);
+/// # let off = |key: u32| Ump::masked([0x2080_0040 | key << 8, 0, 0, 0]);
 ///
-/// let on = Ump::masked([0x2090_3C64, 0, 0, 0]);
-/// let off = Ump::masked([0x2080_3C40, 0, 0, 0]);
 /// let mut timeline = Timeline::default();
-/// timeline.packets = vec![(Beat::new(1.0), off), (Beat::ZERO, on)];
+/// timeline.packets = vec![(Beat::new(1.0), off(60)), (Beat::ZERO, on(60))];
 /// let clip = ClipTimeline::try_from(&timeline)?;
-/// assert_eq!(clip.packets(), [(Beat::ZERO, on), (Beat::new(1.0), off)]);
+/// assert_eq!(clip.packets(), [(Beat::ZERO, on(60)), (Beat::new(1.0), off(60))]);
 /// # Ok::<(), tutti_midi_effects::ClipTimelineError>(())
 /// ```
-///
-/// Making one also works out what a [`ClipPlayer`](crate::ClipPlayer) needs to jump in it: the
-/// Groups it uses, what its messages set, and at places along it the status they give, so that a
-/// jump reads a bounded number of events. That allocates, and for a long clip takes time in
-/// proportion to it: make a clip off the audio thread.
 #[derive(Clone, Default)]
 pub struct ClipTimeline {
     packets: Box<[(Beat, Ump)]>,
@@ -72,12 +80,23 @@ impl PartialEq for ClipTimeline {
 }
 
 impl ClipTimeline {
-    /// The most packets of one clip. A seek reads the packets before the new position on the
-    /// audio thread, [`ClipPlayer::CHASE_STEPS`](crate::ClipPlayer::CHASE_STEPS) steps of it a
-    /// call, so this bounds the calls a seek takes.
+    /// The most packets of one clip.
+    ///
+    /// A seek reads the packets before the new position on the audio thread,
+    /// [`ClipPlayer::CHASE_STEPS`](crate::ClipPlayer::CHASE_STEPS) steps of it a call, so this
+    /// bounds the calls a seek takes.
     pub const CAPACITY: usize = 1 << 16;
 
-    /// The packets, in the order they are played.
+    /// Returns the packets, in the order they are played.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_effects::ClipTimeline;
+    ///
+    /// assert!(ClipTimeline::default().packets().is_empty());
+    /// assert_eq!(ClipTimeline::CAPACITY, 65_536);
+    /// ```
     #[must_use]
     pub fn packets(&self) -> &[(Beat, Ump)] {
         &self.packets
@@ -165,7 +184,24 @@ impl TryFrom<&smf::timeline::Timeline> for ClipTimeline {
     }
 }
 
-/// Why a timeline is no [`ClipTimeline`].
+/// Why a timeline cannot be made into a [`ClipTimeline`].
+///
+/// # Examples
+///
+/// ```
+/// use tutti_midi_effects::{ClipTimeline, ClipTimelineError};
+/// use tutti_midi_effects::tutti_midi_file::clip::Timeline;
+/// use tutti_units::Beat;
+/// # use tutti_ump::Ump;
+/// # // A MIDI 1.0 Note On and Note Off of channel 1.
+/// # let on = |key: u32| Ump::masked([0x2090_0064 | key << 8, 0, 0, 0]);
+/// # let off = |key: u32| Ump::masked([0x2080_0040 | key << 8, 0, 0, 0]);
+///
+/// let mut timeline = Timeline::default();
+/// timeline.packets = vec![(Beat::new(f64::NAN), on(60))];
+/// let refused = ClipTimeline::try_from(&timeline);
+/// assert!(matches!(refused, Err(ClipTimelineError::NotFinite(_))));
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ClipTimelineError {
     /// A packet's beat is NaN or infinite.
