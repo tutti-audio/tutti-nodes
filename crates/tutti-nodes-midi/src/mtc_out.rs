@@ -5,8 +5,8 @@ use tutti_graph_node::{
     Declaration, EventOutput, EventWriter, FixedRate, Io, Node, PrepareContext, PrepareError,
     Processor, RelativeRate,
 };
+use tutti_midi_effects::MtcCounts;
 use tutti_midi_effects::tutti_universal_sysex::mtc::TimeCode;
-use tutti_midi_effects::{MIN_STEP, MtcCounts};
 use tutti_rt_metrics::{SharedCounter, SharedCounterWriter, shared_counter};
 use tutti_ump::Group;
 use tutti_units::{Frame, Losses, Samples};
@@ -15,12 +15,6 @@ use crate::clock::stopped_transport;
 use crate::stepped::{releases, write};
 use tutti_nodes_control::{SyncedTransport, TransportSource};
 use tutti_timeline::Transport;
-
-/// The Full Messages and the NAK of a block, beside its Quarter Frames.
-const BESIDE: u64 = 8;
-
-/// The messages of a final call: the rest of a Full Message and the NAK.
-const FINAL: usize = 2;
 
 /// Sends the song's time to other devices as MIDI Time Code, so that they play or record in step.
 ///
@@ -186,14 +180,15 @@ impl<F: Float> Node<F> for MtcOut {
         &mut self,
         cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let events = (cx.config().max_block().get() as u64).div_ceil(MIN_STEP) + BESIDE;
+        let block = Samples::new(cx.config().max_block().get());
+        let events = tutti_midi_effects::MtcOut::max_output(block);
         let rate = u32::try_from(events)
             .ok()
             .and_then(FixedRate::new)
             .unwrap_or(FixedRate::MAX);
         let mut ports = Declaration::new();
         let output = ports.event_output(RelativeRate::new(rate));
-        ports.set_final_call(releases(FINAL));
+        ports.set_final_call(releases(tutti_midi_effects::MtcOut::max_releases()));
         let processor = MtcOutProcessor {
             output,
             effect: tutti_midi_effects::MtcOut::new(self.group, self.origin),

@@ -227,6 +227,9 @@ pub struct MidiDelay {
 }
 
 impl MidiDelay {
+    /// The most messages one packet read brings out, at once or later: itself and its echoes.
+    pub const MAX_OUTPUT_PER_INPUT: u32 = 1 + MAX_REPEATS as u32;
+
     /// Returns a delay that keeps `notes` input notes at once and `capacity` events of echoes to
     /// come.
     ///
@@ -407,6 +410,28 @@ impl MidiDelay {
         // The echoes have no pedal: what goes through does, and its lifts come last.
         self.echoes.releases(&mut emit);
         self.through.releases(emit);
+    }
+
+    /// Returns the room an output needs for a window beside what the window's own packets bring
+    /// out ([`MAX_OUTPUT_PER_INPUT`](Self::MAX_OUTPUT_PER_INPUT) each).
+    ///
+    /// That is the echoes waiting from before, the sounding echoes one All Notes Off ends, and
+    /// the Note Offs passing through that the output refused before.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_effects::MidiDelay;
+    ///
+    /// // 16 notes passing through, 100 echoes waiting and 100 sounding.
+    /// assert_eq!(MidiDelay::new(16, 100).max_output(), 216);
+    /// ```
+    #[must_use]
+    pub fn max_output(&self) -> usize {
+        self.queue
+            .capacity()
+            .saturating_add(self.echoes.max_output())
+            .saturating_add(self.through.max_output())
     }
 
     /// Returns the most messages [`releases`](Self::releases) gives.

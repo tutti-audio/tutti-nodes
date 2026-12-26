@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 use core::ops::Range;
 
 use tutti_ump::{Group, Ump};
-use tutti_units::{Frame, Normalized};
+use tutti_units::{Frame, Normalized, Samples};
 
 use crate::keys::Strike;
 use crate::ledger::Counts;
@@ -167,6 +167,26 @@ impl NoteRepeat {
     /// See [`Arpeggiator::releases`](crate::Arpeggiator::releases) for an example.
     pub fn releases(&self, mut emit: impl FnMut(Ump) -> bool) {
         self.stepper.releases(&mut emit);
+    }
+
+    /// Returns the room an output needs beside one message for each packet read, over a window
+    /// of `frames`: a Note On and a Note Off for each key at each step the window can hold, and
+    /// the Note Offs of the notes that sound or pass through.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_effects::NoteRepeat;
+    /// use tutti_ump::Group;
+    /// use tutti_units::Samples;
+    ///
+    /// // At most 102 steps in 6 400 frames, 8 keys, and 128 notes passing through.
+    /// let repeat = NoteRepeat::new(Group::MIN, 8);
+    /// assert_eq!(repeat.max_output(Samples::new(6_400)), 2 * 8 * 102 + 8 + 128);
+    /// ```
+    #[must_use]
+    pub fn max_output(&self, frames: Samples) -> usize {
+        self.stepper.max_output(frames, self.stepper.max_keys())
     }
 
     /// Returns the most messages [`releases`](Self::releases) gives.

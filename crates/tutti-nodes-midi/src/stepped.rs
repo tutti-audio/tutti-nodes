@@ -9,7 +9,7 @@ use tutti_graph_node::{
     Declaration, EventInput, EventOutput, EventWriter, FixedRate, Io, Processor, RelativeRate,
     RenderConfig,
 };
-use tutti_midi_effects::{Counts, MIN_STEP, StepTiming};
+use tutti_midi_effects::{Counts, StepTiming};
 use tutti_ump::Ump;
 use tutti_units::{Frame, Hz, Samples};
 
@@ -40,30 +40,25 @@ pub(crate) trait Stepped: Send + 'static {
     fn counts(&self) -> Counts;
     /// The Note Offs of what sounds, leaving it as it is.
     fn releases(&self, emit: &mut dyn FnMut(Ump) -> bool);
+    /// The room of an output beside one message for each packet read, over a window of
+    /// `frames`.
+    fn max_output(&self, frames: Samples) -> usize;
     /// The most messages [`releases`](Self::releases) gives.
     fn max_releases(&self) -> usize;
 }
 
-/// The ports and the processor of a node that plays in steps, keeping `keys` keys and
-/// sounding at most `notes` notes a step.
+/// The ports and the processor of a node that plays in steps.
 ///
-/// The output's rate is one event for each event of the input, and on top of that a Note On and a
-/// Note Off for each note of each step a window can hold, and the Note Offs of what sounds and
-/// what passes through.
+/// The output's rate is one event for each event of the input, and on top of that what the
+/// effect says a window can hold ([`Stepped::max_output`]).
 pub(crate) fn prepare<F: Float, E: Stepped>(
     config: &RenderConfig,
-    keys: usize,
-    notes: usize,
     effect: E,
     clock: Clock<Hz>,
     readings: NoteCounters,
 ) -> (Declaration, Box<dyn Processor<F>>) {
-    let block = config.max_block().get() as u64;
-    let steps = block.div_ceil(MIN_STEP) + 2;
-    let events = steps
-        .saturating_mul(2 * notes as u64)
-        .saturating_add((keys + crate::NOTES) as u64)
-        .min(MOST_NOTES as u64);
+    let block = Samples::new(config.max_block().get());
+    let events = effect.max_output(block).min(MOST_NOTES);
     let rate = u32::try_from(events)
         .ok()
         .and_then(FixedRate::new)

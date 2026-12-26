@@ -9,11 +9,11 @@ use tutti_midi1::{channel_voice, system};
 use tutti_timeline::{Run, RunCursor, Runs};
 use tutti_ump::midi2::ChannelVoice;
 use tutti_ump::{Address, Group, Message, Ump};
-use tutti_units::{Frame, Normalized};
+use tutti_units::{Frame, Normalized, Samples};
 
 use crate::keys::{Keys, Strength, Strike};
 use crate::ledger::{Counts, NoteLedger, Unmoved, ends_all_notes};
-use crate::step::{StepClock, StepTiming};
+use crate::step::{MIN_STEP, StepClock, StepTiming};
 
 /// The notes passing through that are kept at once, those of other Groups.
 const THROUGH: usize = 128;
@@ -189,6 +189,24 @@ impl Stepper {
         // The notes made have no pedal: what goes through does, and its lifts come last.
         self.made.releases(&mut *emit);
         self.through.releases(emit);
+    }
+
+    /// The most keys that are down at once.
+    pub(crate) fn max_keys(&self) -> usize {
+        self.made.max_output()
+    }
+
+    /// The room of an output beside one message for each packet read, over a window of `frames`
+    /// whose steps sound at most `a_step` notes each.
+    pub(crate) fn max_output(&self, frames: Samples, a_step: usize) -> usize {
+        // A window of `n` frames has at most `n / MIN_STEP + 1` steps, and a step before it may
+        // end inside.
+        let steps = (frames.get() as u64).div_ceil(MIN_STEP).saturating_add(2);
+        usize::try_from(steps)
+            .unwrap_or(usize::MAX)
+            .saturating_mul(2 * a_step)
+            .saturating_add(self.made.max_output())
+            .saturating_add(self.through.max_output())
     }
 
     /// The most messages [`releases`](Self::releases) gives.

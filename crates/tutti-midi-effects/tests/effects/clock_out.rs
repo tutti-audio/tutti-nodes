@@ -7,7 +7,7 @@ use tutti_midi1::system::{Common, Message as System, RealTime};
 use tutti_music::{MeterChange, MeterMap, TimeSignature};
 use tutti_tempo::{TempoMap, TempoPoint};
 use tutti_ump::{Group, Message, Ump};
-use tutti_units::{Beat, Bpm, Frame};
+use tutti_units::{Beat, Bpm, Frame, Samples};
 
 use crate::player::*;
 
@@ -529,4 +529,24 @@ fn a_clock_has_a_final_stop_only_while_its_receivers_are_told_to_play() {
     assert_eq!(clock.final_stop(), stop);
     render(&mut clock, &[(0, halted)], 768, 1_024, BLOCK);
     assert_eq!(clock.final_stop(), None);
+}
+
+/// At 1875 beats a minute and 48 kHz a Timing Clock is 64 frames, the fastest the room of
+/// [`ClockOut::max_output`] is for: a window of that tempo fits it, its start included.
+#[test]
+fn a_window_at_1875_beats_a_minute_fits_the_output_room() {
+    let fast = playing(stopped(tempo(1875.0), MeterMap::default()), 0, 0.0);
+    let out = render(
+        &mut ClockOut::new(Group::MIN),
+        &[(0, fast)],
+        0,
+        6_400,
+        6_400,
+    );
+    assert_eq!(out.iter().filter(|sent| sent.1 == Sent::Clock).count(), 100);
+    assert!(
+        out.len() <= ClockOut::max_output(Samples::new(6_400)),
+        "{}",
+        out.len()
+    );
 }

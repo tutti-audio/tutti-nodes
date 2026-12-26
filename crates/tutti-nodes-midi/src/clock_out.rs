@@ -5,7 +5,7 @@ use tutti_graph_node::{
     Declaration, EventOutput, EventWriter, FixedRate, Io, Node, PrepareContext, PrepareError,
     Processor, RelativeRate,
 };
-use tutti_midi_effects::{ClockCounts, MIN_STEP};
+use tutti_midi_effects::ClockCounts;
 use tutti_rt_metrics::{SharedCounter, SharedCounterWriter, shared_counter};
 use tutti_ump::Group;
 use tutti_units::{Frame, Losses, Samples};
@@ -14,9 +14,6 @@ use crate::clock::stopped_transport;
 use crate::stepped::{releases, write};
 use tutti_nodes_control::{SyncedTransport, TransportSource};
 use tutti_timeline::Transport;
-
-/// The messages of a jump and of a start, beside the Clocks of a block.
-const BESIDE: u64 = 8;
 
 /// Sends the song's position to other devices as MIDI Beat Clock, so that they play in time.
 ///
@@ -201,7 +198,8 @@ impl<F: Float> Node<F> for ClockOut {
         &mut self,
         cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let events = (cx.config().max_block().get() as u64).div_ceil(MIN_STEP) + BESIDE;
+        let block = Samples::new(cx.config().max_block().get());
+        let events = tutti_midi_effects::ClockOut::max_output(block);
         let rate = u32::try_from(events)
             .ok()
             .and_then(FixedRate::new)
@@ -209,7 +207,7 @@ impl<F: Float> Node<F> for ClockOut {
         let mut ports = Declaration::new();
         let output = ports.event_output(RelativeRate::new(rate));
         // One Stop, over a removed wire and at the end.
-        ports.set_final_call(releases(1));
+        ports.set_final_call(releases(tutti_midi_effects::ClockOut::max_releases()));
         let processor = ClockOutProcessor {
             output,
             effect: tutti_midi_effects::ClockOut::new(self.group),

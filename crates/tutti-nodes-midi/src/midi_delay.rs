@@ -6,7 +6,7 @@ use tutti_graph_node::{
     Declaration, EventInput, EventOutput, EventWriter, FixedRate, Io, Node, PrepareContext,
     PrepareError, Processor, RelativeRate,
 };
-use tutti_midi_effects::{Counts, DelaySettings, MAX_REPEATS};
+use tutti_midi_effects::{Counts, DelaySettings};
 use tutti_nodes_control::TransportSource;
 use tutti_param::{Controls, Param};
 use tutti_rt_metrics::{SharedCounter, SharedCounterWriter, shared_counter};
@@ -227,17 +227,15 @@ impl<F: Float> Node<F> for MidiDelay {
         cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let capacity = self.capacity.min(MOST_NOTES);
-        // What a window can hold beside the echoes of its own input: the queue, the sounding
-        // echoes one All Notes Off ends, and the Note Offs passing through that were refused.
-        let kept = u32::try_from((2 * capacity + NOTES).min(MOST_NOTES))
+        let effect = tutti_midi_effects::MidiDelay::new(NOTES, capacity);
+        let kept = u32::try_from(effect.max_output().min(MOST_NOTES))
             .ok()
             .and_then(FixedRate::new)
             .unwrap_or(FixedRate::MAX);
         let mut ports = Declaration::new();
         let input = ports.event_input();
-        let factor = 1 + u32::from(MAX_REPEATS);
+        let factor = tutti_midi_effects::MidiDelay::MAX_OUTPUT_PER_INPUT;
         let output = ports.event_output(RelativeRate::new(kept).with_term(input, factor));
-        let effect = tutti_midi_effects::MidiDelay::new(NOTES, capacity);
         ports.set_final_call(releases(effect.max_releases()));
         let processor = Delay {
             input,

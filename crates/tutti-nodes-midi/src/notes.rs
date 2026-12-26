@@ -38,14 +38,14 @@ pub(crate) fn prepare<F: Float, S: Settings>(
     readings: NoteCounters,
 ) -> (Declaration, Box<dyn Processor<F>>) {
     let capacity = capacity.min(MOST_NOTES);
-    let kept = u32::try_from(capacity)
+    let ledger = NoteLedger::new(capacity);
+    let kept = u32::try_from(ledger.max_output())
         .ok()
         .and_then(FixedRate::new)
         .unwrap_or(FixedRate::ZERO);
     let mut ports = Declaration::new();
     let input = ports.event_input();
     let output = ports.event_output(RelativeRate::new(kept).with_term(input, 1));
-    let ledger = NoteLedger::new(capacity);
     ports.set_final_call(releases(ledger.max_releases()));
     let processor = Notes {
         input,

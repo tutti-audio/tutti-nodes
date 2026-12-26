@@ -322,6 +322,21 @@ impl NoteLedger {
         self.pedals.lift(&mut emit);
     }
 
+    /// Returns the room an output needs beside one message for each packet read: the notes the
+    /// ledger keeps, since one All Notes Off ends them all, a Note Off for each.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_effects::NoteLedger;
+    ///
+    /// assert_eq!(NoteLedger::new(64).max_output(), 64);
+    /// ```
+    #[must_use]
+    pub fn max_output(&self) -> usize {
+        self.capacity
+    }
+
     /// Returns the most messages [`releases`](Self::releases) gives.
     #[must_use]
     pub fn max_releases(&self) -> usize {

@@ -7,10 +7,12 @@ use tutti_midi1::system::{Common, Message as System, MessageType};
 use tutti_music::SmpteFrameRate;
 use tutti_timeline::{Locates, Playback, RunCursor, Transport};
 use tutti_ump::{Group, Message, Ump, sysex7};
-use tutti_units::{Frame, Seconds};
+use tutti_units::{Frame, Samples, Seconds};
 use tutti_universal_sysex::mtc::{self, TimeCode};
 use tutti_universal_sysex::sample_dump::{self, Handshake, HandshakeFlag};
 use tutti_universal_sysex::{Addressed, Recipient, Universal, universal};
+
+use crate::step::MIN_STEP;
 
 /// The Quarter Frames of a time code frame (MIDI 1.0 Detailed Specification 4.2.1, "MIDI Time
 /// Code").
@@ -18,6 +20,9 @@ const QUARTERS: f64 = 4.0;
 
 /// The Quarter Frames of a cycle, which states one time and takes two frames.
 const CYCLE: i64 = 8;
+
+/// The Full Messages and the NAK of a window, beside its Quarter Frames.
+const BESIDE: u64 = 8;
 
 /// The part of a time code frame by which a time is read as on a boundary, so that the rounding
 /// of a sum of seconds does not move it past.
@@ -174,6 +179,34 @@ impl MtcOut {
             running: false,
             counts: MtcCounts::default(),
         }
+    }
+
+    /// Returns the room an output needs for what [`process`](Self::process) gives over a window
+    /// of `frames`.
+    ///
+    /// That is one Quarter Frame each [`MIN_STEP`] frames, and eight messages for Full Messages
+    /// and the NAK. A message past the room you make is refused and counted
+    /// ([`MtcCounts::refused`]).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_effects::MtcOut;
+    /// use tutti_units::Samples;
+    ///
+    /// assert_eq!(MtcOut::max_output(Samples::new(6_400)), 100 + 8);
+    /// ```
+    #[must_use]
+    pub fn max_output(frames: Samples) -> usize {
+        let quarters = (frames.get() as u64).div_ceil(MIN_STEP);
+        usize::try_from(quarters.saturating_add(BESIDE)).unwrap_or(usize::MAX)
+    }
+
+    /// Returns the most messages [`final_messages`](Self::final_messages) gives: the rest of a
+    /// Full Message and the NAK.
+    #[must_use]
+    pub const fn max_releases() -> usize {
+        2
     }
 
     /// Returns what was not sent so far.

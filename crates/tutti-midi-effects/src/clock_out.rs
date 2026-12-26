@@ -5,7 +5,9 @@ use core::ops::Range;
 use tutti_midi1::system::{Common, Message as System, RealTime};
 use tutti_timeline::{Playback, Run, RunCursor, Transport};
 use tutti_ump::{Group, Message, Ump};
-use tutti_units::{Beat, Frame};
+use tutti_units::{Beat, Frame, Samples};
+
+use crate::step::MIN_STEP;
 
 /// The Timing Clocks of a quarter note (MIDI 1.0 Detailed Specification 4.2.1, "System Real Time
 /// Messages").
@@ -16,6 +18,9 @@ const PER_QUARTER: i64 = System::TIMING_CLOCKS_PER_QUARTER_NOTE as i64;
 
 /// The Timing Clocks of one MIDI beat, a sixteenth note (the same, "Song Position Pointer").
 const PER_MIDI_BEAT: i64 = 6;
+
+/// The messages of a jump and of a start, beside the Clocks of a window.
+const BESIDE: u64 = 8;
 
 /// What a [`ClockOut`] could not send. Both counts saturate.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -178,6 +183,33 @@ impl ClockOut {
             stop_due: false,
             counts: ClockCounts::default(),
         }
+    }
+
+    /// Returns the room an output needs for what [`process`](Self::process) gives over a window
+    /// of `frames`.
+    ///
+    /// That is one Timing Clock each [`MIN_STEP`] frames, enough for tempos up to 1875 beats a
+    /// minute at 48 kHz, and eight messages for jumps and starts. A message past the room you
+    /// make is refused and counted ([`ClockCounts::refused`]).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_effects::ClockOut;
+    /// use tutti_units::Samples;
+    ///
+    /// assert_eq!(ClockOut::max_output(Samples::new(6_400)), 100 + 8);
+    /// ```
+    #[must_use]
+    pub fn max_output(frames: Samples) -> usize {
+        let clocks = (frames.get() as u64).div_ceil(MIN_STEP);
+        usize::try_from(clocks.saturating_add(BESIDE)).unwrap_or(usize::MAX)
+    }
+
+    /// Returns the most messages [`final_stop`](Self::final_stop) gives.
+    #[must_use]
+    pub const fn max_releases() -> usize {
+        1
     }
 
     /// Returns what was not sent so far.

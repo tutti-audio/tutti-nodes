@@ -10,7 +10,7 @@ use tutti_nodes_control::TransportSource;
 use tutti_param::{Controls, Param};
 use tutti_rt_metrics::{SharedCounter, SharedCounterWriter, shared_counter};
 use tutti_ump::{Group, Ump};
-use tutti_units::{BeatDuration, Frame, Hz, Losses, Normalized};
+use tutti_units::{BeatDuration, Frame, Hz, Losses, Normalized, Samples};
 
 use crate::KEY_CAPACITY;
 use crate::clock::{Clock, Source, StepControl};
@@ -211,8 +211,6 @@ impl<F: Float> Node<F> for NoteRepeat {
         effect.read_settings();
         Ok(stepped::prepare(
             config,
-            self.keys,
-            self.keys.max(1),
             effect,
             Clock::new(&self.source, &self.transport_losses, cx).map_err(PrepareError::failed)?,
             self.counters.clone(),
@@ -267,6 +265,10 @@ impl Stepped for Repeat {
 
     fn releases(&self, emit: &mut dyn FnMut(Ump) -> bool) {
         self.effect.releases(emit);
+    }
+
+    fn max_output(&self, frames: Samples) -> usize {
+        self.effect.max_output(frames)
     }
 
     fn max_releases(&self) -> usize {
