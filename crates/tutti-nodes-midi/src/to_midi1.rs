@@ -6,7 +6,7 @@ use tutti_graph_node::{
     PrepareError, Processor, RelativeRate,
 };
 use tutti_midi_effects::SentNotes;
-use tutti_rt_metrics::SharedCounter;
+use tutti_rt_metrics::{SharedCounter, SharedCounterWriter, shared_counter};
 use tutti_ump::translation::Translation;
 use tutti_ump::{Message, Ump, byte_stream};
 use tutti_units::Losses;
@@ -103,7 +103,7 @@ const MOST_MESSAGES: u32 = 4;
 pub struct ToMidi1 {
     extremes: Translation,
     capacity: usize,
-    readings: ToMidi1Readings,
+    counters: ToMidi1Counters,
 }
 
 /// The counts of a [`ToMidi1`]. Each counts from when the node was made, and a clone reads the same
@@ -116,6 +116,13 @@ pub struct ToMidi1Readings {
     pub losses: SharedCounter<Losses>,
 }
 
+/// What the node adds to: the writers behind a [`ToMidi1Readings`].
+#[derive(Clone, Debug)]
+struct ToMidi1Counters {
+    untranslatable: SharedCounterWriter<Losses>,
+    losses: SharedCounterWriter<Losses>,
+}
+
 impl ToMidi1 {
     /// Creates a node that writes the smallest and largest MIDI 1.0 values as `extremes` says
     /// (M2-104 Appendix D.1.5), and its counts.
@@ -123,14 +130,20 @@ impl ToMidi1 {
     /// See [`ToMidi1`] for an example.
     #[must_use]
     pub fn new(extremes: Translation) -> (Self, ToMidi1Readings) {
+        let (untranslatable_writer, untranslatable) = shared_counter();
+        let (losses_writer, losses) = shared_counter();
+        let counters = ToMidi1Counters {
+            untranslatable: untranslatable_writer,
+            losses: losses_writer,
+        };
         let readings = ToMidi1Readings {
-            untranslatable: SharedCounter::new(),
-            losses: SharedCounter::new(),
+            untranslatable,
+            losses,
         };
         let node = Self {
             extremes,
             capacity: NOTES,
-            readings: readings.clone(),
+            counters,
         };
         (node, readings)
     }
@@ -160,7 +173,7 @@ impl<F: Float> Node<F> for ToMidi1 {
             output,
             extremes: self.extremes,
             sent,
-            readings: self.readings.clone(),
+            counters: self.counters.clone(),
         };
         Ok((ports, Box::new(processor)))
     }
@@ -171,7 +184,7 @@ struct ToMidi1Processor {
     output: EventOutput,
     extremes: Translation,
     sent: SentNotes,
-    readings: ToMidi1Readings,
+    counters: ToMidi1Counters,
 }
 
 impl<F: Float> Processor<F> for ToMidi1Processor {
@@ -200,12 +213,12 @@ impl<F: Float> Processor<F> for ToMidi1Processor {
             }
         });
         if untranslatable > 0 {
-            self.readings
+            self.counters
                 .untranslatable
                 .add(Losses::refused(untranslatable));
         }
         if refused > 0 {
-            self.readings.losses.add(Losses::refused(refused));
+            self.counters.losses.add(Losses::refused(refused));
         }
         io.report_idle();
     }

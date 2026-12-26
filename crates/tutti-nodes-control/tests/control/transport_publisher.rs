@@ -5,7 +5,7 @@ use assert_no_alloc::assert_no_alloc;
 use tutti_graph_node::{PrepareContext, RenderConfig};
 use tutti_music::MeterMap;
 use tutti_nodes_control::{SyncedTransport, TransportPublisher};
-use tutti_rt_metrics::SharedCounter;
+use tutti_rt_metrics::{SharedCounter, shared_counter};
 use tutti_tempo::TempoMap;
 use tutti_timeline::{At, Command, CommandResult, StopMode, Transport};
 use tutti_units::{Beat, Bpm, Frame, Losses, SampleRate, Samples};
@@ -31,8 +31,8 @@ impl Rig {
         let transport = TransportPublisher::new(stopped());
         let (config, mut collector) = (RenderConfig::default(), Collector::new());
         let mut cx = PrepareContext::new(&config, &mut collector);
-        let losses = SharedCounter::new();
-        let node = SyncedTransport::new(&transport, losses.clone(), &mut cx).unwrap();
+        let (counter, losses) = shared_counter();
+        let node = SyncedTransport::new(&transport, counter, &mut cx).unwrap();
         Self {
             transport,
             node,

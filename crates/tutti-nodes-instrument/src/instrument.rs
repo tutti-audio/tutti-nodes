@@ -15,7 +15,7 @@ use tutti_graph_node::{
 use tutti_nodes_control::{Control, Ports};
 use tutti_nodes_cut::CutFade;
 use tutti_param::{Controls, Param};
-use tutti_rt_metrics::SharedCounter;
+use tutti_rt_metrics::{SharedCounter, SharedCounterWriter, shared_counter};
 use tutti_ump::midi1::{MidiChannel, U7};
 use tutti_ump::{Form, Group, Ump, sysex7};
 use tutti_units::{Amplitude, Frame, Losses, Samples, Seconds};
@@ -304,8 +304,8 @@ pub struct Instrument<V, P> {
     group: Group,
     channel: Option<MidiChannel>,
     tuning: Option<KeyTable>,
-    unsent_replies: SharedCounter<Losses>,
-    missing: SharedCounter<Losses>,
+    unsent_replies: SharedCounterWriter<Losses>,
+    missing: SharedCounterWriter<Losses>,
 }
 
 impl<V, P> fmt::Debug for Instrument<V, P> {
@@ -341,11 +341,13 @@ impl<V: InstrumentVoice, P: InstrumentPatch<V>> Instrument<V, P> {
     /// ```
     #[must_use]
     pub fn new(rules: VoiceConfig, patch: P, voice: V) -> (Self, InstrumentControls) {
+        let (unsent_writer, unsent_replies) = shared_counter();
+        let (missing_writer, missing) = shared_counter();
         let controls = InstrumentControls {
             level: Param::new(Amplitude::UNITY),
             readings: InstrumentReadings {
-                unsent_replies: SharedCounter::new(),
-                missing: SharedCounter::new(),
+                unsent_replies,
+                missing,
             },
         };
         let node = Self {
@@ -356,8 +358,8 @@ impl<V: InstrumentVoice, P: InstrumentPatch<V>> Instrument<V, P> {
             group: Group::MIN,
             channel: None,
             tuning: None,
-            unsent_replies: controls.readings.unsent_replies.clone(),
-            missing: controls.readings.missing.clone(),
+            unsent_replies: unsent_writer,
+            missing: missing_writer,
         };
         (node, controls)
     }
@@ -541,8 +543,8 @@ struct Core<F, V: InstrumentVoice> {
     /// The graph's largest block, the span the replies are counted over.
     window: u64,
     group: Group,
-    unsent_replies: SharedCounter<Losses>,
-    missing: SharedCounter<Losses>,
+    unsent_replies: SharedCounterWriter<Losses>,
+    missing: SharedCounterWriter<Losses>,
     float: PhantomData<fn() -> F>,
 }
 

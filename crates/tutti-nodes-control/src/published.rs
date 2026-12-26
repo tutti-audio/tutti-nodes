@@ -6,19 +6,42 @@ use core::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tutti_graph_node::PrepareContext;
-use tutti_rt_metrics::SharedCounter;
+use tutti_rt_metrics::{SharedCounter, SharedCounterWriter, shared_counter};
 use tutti_rt_seqlock::{Attempt, SeqLockReader};
 use tutti_timeline::{GridPosition, HostSnapshot, HostTransport, Playback, Transport};
 use tutti_units::{BeatDuration, Frame, Hz, Losses, SampleRate, Samples};
 
 /// What your program can read back from a node that follows a transport. Clones share the counts.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct TransportReadings {
     /// What the node did not follow since it was built.
     ///
     /// A change that arrived too late is counted as *lost*, and a transport at the wrong sample
     /// rate as *refused*. See [`SyncedTransport`].
     pub transport_losses: SharedCounter<Losses>,
+}
+
+impl TransportReadings {
+    /// Creates the counts of a new node, and the writer the node counts with.
+    ///
+    /// Give the writer to [`SyncedTransport::new`] or [`Song::new`](crate::sync::Song::new), and
+    /// the readings to your program.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_control::TransportReadings;
+    /// use tutti_units::Losses;
+    ///
+    /// let (counter, readings) = TransportReadings::new();
+    /// counter.add(Losses::refused(1));
+    /// assert_eq!(readings.transport_losses.get(), Losses::refused(1));
+    /// ```
+    #[must_use]
+    pub fn new() -> (SharedCounterWriter<Losses>, Self) {
+        let (writer, transport_losses) = shared_counter();
+        (writer, Self { transport_losses })
+    }
 }
 
 /// A processor's side of a value your program changes, one too big for a knob, such as a table.
@@ -236,7 +259,7 @@ pub struct TransportRateError {
 /// use tutti_graph_node::{PrepareContext, RenderConfig};
 /// use tutti_music::MeterMap;
 /// use tutti_nodes_control::SyncedTransport;
-/// use tutti_rt_metrics::SharedCounter;
+/// use tutti_rt_metrics::shared_counter;
 /// use tutti_tempo::TempoMap;
 /// use tutti_timeline::Transport;
 /// use tutti_units::{Bpm, Frame, Losses, SampleRate, Samples};
@@ -248,8 +271,8 @@ pub struct TransportRateError {
 /// let publisher = Publisher::new(at(SampleRate::HZ_48000));
 /// # let (config, mut collector) = (RenderConfig::default(), Collector::new());
 /// # let mut cx = PrepareContext::new(&config, &mut collector);
-/// let losses = SharedCounter::new();
-/// let mut synced = SyncedTransport::new(&publisher, losses.clone(), &mut cx)?;
+/// let (counter, losses) = shared_counter();
+/// let mut synced = SyncedTransport::new(&publisher, counter, &mut cx)?;
 /// let block = Frame::ZERO..Frame::new(512);
 /// assert!(synced.read(block.clone(), |transport| transport.is_some()));
 ///
@@ -263,7 +286,7 @@ pub struct SyncedTransport {
     reading: Reading,
     /// The graph's.
     rate: SampleRate,
-    losses: SharedCounter<Losses>,
+    losses: SharedCounterWriter<Losses>,
     /// The end of the block read last, or 0 when none was followed: the frames before it are
     /// rendered.
     rendered: Frame,
@@ -342,7 +365,7 @@ impl SyncedTransport {
     /// See [`SyncedTransport`] for an example.
     pub fn new(
         transport: impl Into<TransportSource>,
-        losses: SharedCounter<Losses>,
+        losses: SharedCounterWriter<Losses>,
         cx: &mut PrepareContext<'_>,
     ) -> Result<Self, TransportRateError> {
         let rate = cx.config().sample_rate();

@@ -6,7 +6,7 @@ use assert_no_alloc::assert_no_alloc;
 use tutti_graph_node::{PrepareContext, RenderConfig};
 use tutti_music::TimeSignature;
 use tutti_nodes_control::{HostTransportWriter, SyncedTransport};
-use tutti_rt_metrics::SharedCounter;
+use tutti_rt_metrics::{SharedCounter, shared_counter};
 use tutti_timeline::{HostPosition, LoopRegion, Transport};
 use tutti_units::{Beat, Bpm, Frame, Losses, SampleRate, Samples};
 
@@ -17,8 +17,8 @@ fn synced() -> (HostTransportWriter, SyncedTransport, SharedCounter<Losses>) {
     let writer = HostTransportWriter::new(SampleRate::HZ_48000, Samples::new(512));
     let (config, mut collector) = (RenderConfig::default(), Collector::new());
     let mut cx = PrepareContext::new(&config, &mut collector);
-    let losses = SharedCounter::new();
-    let synced = SyncedTransport::new(writer.source(), losses.clone(), &mut cx).unwrap();
+    let (counter, losses) = shared_counter();
+    let synced = SyncedTransport::new(writer.source(), counter, &mut cx).unwrap();
     (writer, synced, losses)
 }
 
@@ -138,7 +138,7 @@ fn a_host_transport_of_another_rate_is_refused() {
     let writer = HostTransportWriter::new(SampleRate::HZ_44100, Samples::new(512));
     let (config, mut collector) = (RenderConfig::default(), Collector::new());
     let mut cx = PrepareContext::new(&config, &mut collector);
-    let error = SyncedTransport::new(writer.source(), SharedCounter::new(), &mut cx).unwrap_err();
+    let error = SyncedTransport::new(writer.source(), shared_counter().0, &mut cx).unwrap_err();
     assert_eq!(error.transport, SampleRate::HZ_44100);
 }
 
@@ -149,7 +149,7 @@ fn a_reader_that_missed_blocks_catches_up() {
     let (config, mut collector) = (RenderConfig::default(), Collector::new());
     let mut cx = PrepareContext::new(&config, &mut collector);
     let [mut often, mut seldom] = [(); 2]
-        .map(|()| SyncedTransport::new(writer.source(), SharedCounter::new(), &mut cx).unwrap());
+        .map(|()| SyncedTransport::new(writer.source(), shared_counter().0, &mut cx).unwrap());
     let mut host = writer;
     let whole = |synced: &mut SyncedTransport, block: u64| -> Transport {
         let start = Frame::new(block * BLOCK);

@@ -226,9 +226,10 @@ impl<F: Float> Tremolo<F> {
         division: BeatDuration,
         depth: Bipolar,
     ) -> (Self, SyncedTremoloControls) {
+        let (transport_losses, readings) = TransportReadings::new();
         let controls = SyncedTremoloControls {
             division: Param::new(division),
-            readings: TransportReadings::default(),
+            readings,
             depth: Param::new(depth),
         };
         let node = Self {
@@ -237,7 +238,7 @@ impl<F: Float> Tremolo<F> {
             rate: Rate::Beats(
                 transport.into(),
                 controls.division.clone(),
-                controls.readings.transport_losses.clone(),
+                transport_losses,
             ),
             depth: controls.depth.clone(),
             float: PhantomData,

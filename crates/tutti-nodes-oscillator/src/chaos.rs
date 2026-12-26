@@ -9,7 +9,7 @@ use tutti_graph_node::{
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_param::{Controls, Param, ParamValue};
-use tutti_rt_metrics::SharedCounter;
+use tutti_rt_metrics::{SharedCounter, SharedCounterWriter, shared_counter};
 use tutti_units::{Amplitude, Losses, Quantity};
 
 /// The frames between two reads of the coefficients.
@@ -79,7 +79,7 @@ pub struct ChaosControls {
 /// What has gone wrong in a [`Chaos`] node, as counts.
 ///
 /// Clones share the counts.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct ChaosReadings {
     /// Counts since the node was made. They only grow.
     ///
@@ -488,7 +488,7 @@ struct Orbit<F: Float> {
     designed: DesignedValues<COEFFICIENTS>,
     /// The resets already counted.
     resets: u64,
-    losses: SharedCounter<Losses>,
+    losses: SharedCounterWriter<Losses>,
 }
 
 impl<F: Float> Orbit<F> {
@@ -577,7 +577,8 @@ impl<F: Float> Orbit<F> {
 #[derive(Debug)]
 pub struct Chaos<F: Float> {
     built: Built<F>,
-    controls: ChaosControls,
+    amplitude: Param<Amplitude>,
+    losses: SharedCounterWriter<Losses>,
 }
 
 impl<F: Float> Chaos<F> {
@@ -606,14 +607,16 @@ impl<F: Float> Chaos<F> {
     #[must_use]
     pub fn new(system: ChaosSystem, amplitude: Amplitude) -> Option<(Self, ChaosControls)> {
         let built = Built::new(system)?;
+        let (losses_writer, losses) = shared_counter();
         let controls = ChaosControls {
             amplitude: Param::new(amplitude),
             coefficients: built.cells(),
-            readings: ChaosReadings::default(),
+            readings: ChaosReadings { losses },
         };
         let node = Self {
             built,
-            controls: controls.clone(),
+            amplitude: controls.amplitude.clone(),
+            losses: losses_writer,
         };
         Some((node, controls))
     }
@@ -625,7 +628,7 @@ impl<F: Float> Node<F> for Chaos<F> {
         _: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Ports::new();
-        let amplitude = amplitude_control(&mut ports, self.controls.amplitude.clone());
+        let amplitude = amplitude_control(&mut ports, self.amplitude.clone());
         let steered = self.built.steered(&mut ports);
         let out = ports.audio_output(ChannelMap::MONO);
         let mut orbit = Orbit {
@@ -633,7 +636,7 @@ impl<F: Float> Node<F> for Chaos<F> {
             // No coefficient is NaN, so the first aim is made.
             designed: DesignedValues::new([f64::NAN; COEFFICIENTS]),
             resets: 0,
-            losses: self.controls.readings.losses.clone(),
+            losses: self.losses.clone(),
         };
         let values = orbit.steered.values(None);
         orbit.aim(values);

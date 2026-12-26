@@ -31,7 +31,7 @@ use crate::TransportSource;
 /// use tutti_graph_node::{PrepareContext, RenderConfig};
 /// use tutti_music::MeterMap;
 /// use tutti_nodes_control::{SyncedTransport, TransportPublisher};
-/// use tutti_rt_metrics::SharedCounter;
+/// use tutti_rt_metrics::shared_counter;
 /// use tutti_tempo::TempoMap;
 /// use tutti_timeline::{At, Command, Transport};
 /// use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
@@ -42,7 +42,8 @@ use crate::TransportSource;
 /// # let (config, mut collector) = (RenderConfig::default(), Collector::new());
 /// # let mut cx = PrepareContext::new(&config, &mut collector);
 /// // In the node's `prepare`.
-/// let mut node = SyncedTransport::new(&transport, SharedCounter::new(), &mut cx)?;
+/// let (counter, _losses) = shared_counter();
+/// let mut node = SyncedTransport::new(&transport, counter, &mut cx)?;
 ///
 /// // In your program: play from frame 0, of which no node has computed any yet.
 /// transport.command(Command::Play { at: At::NextBlock }, Frame::ZERO)?;

@@ -4,7 +4,7 @@ use std::fmt;
 
 use arc_lend::Publisher;
 use tutti_plugin::Notice;
-use tutti_rt_metrics::SharedCounter;
+use tutti_rt_metrics::{SharedCounter, SharedCounterWriter, shared_counter};
 use tutti_rt_slot::SlotSender;
 use tutti_units::{Losses, Tail};
 
@@ -69,15 +69,39 @@ pub struct PluginReadings {
     pub transport_losses: SharedCounter<Losses>,
 }
 
+/// What the node and its processors add to: the writers behind a [`PluginReadings`].
+#[derive(Clone, Debug)]
+pub(crate) struct PluginCounters {
+    pub(crate) blocks_lost: SharedCounterWriter<Losses>,
+    pub(crate) input_lost: SharedCounterWriter<Losses>,
+    pub(crate) output_lost: SharedCounterWriter<Losses>,
+    pub(crate) unsupported: SharedCounterWriter<Losses>,
+    pub(crate) transport_losses: SharedCounterWriter<Losses>,
+}
+
 impl PluginReadings {
-    pub(crate) fn new() -> Self {
-        Self {
-            blocks_lost: SharedCounter::new(),
-            input_lost: SharedCounter::new(),
-            output_lost: SharedCounter::new(),
-            unsupported: SharedCounter::new(),
-            transport_losses: SharedCounter::new(),
-        }
+    /// The counts of a new node, and the writers it counts with.
+    pub(crate) fn new() -> (PluginCounters, Self) {
+        let (blocks_lost_writer, blocks_lost) = shared_counter();
+        let (input_lost_writer, input_lost) = shared_counter();
+        let (output_lost_writer, output_lost) = shared_counter();
+        let (unsupported_writer, unsupported) = shared_counter();
+        let (transport_losses_writer, transport_losses) = shared_counter();
+        let counters = PluginCounters {
+            blocks_lost: blocks_lost_writer,
+            input_lost: input_lost_writer,
+            output_lost: output_lost_writer,
+            unsupported: unsupported_writer,
+            transport_losses: transport_losses_writer,
+        };
+        let readings = Self {
+            blocks_lost,
+            input_lost,
+            output_lost,
+            unsupported,
+            transport_losses,
+        };
+        (counters, readings)
     }
 }
 

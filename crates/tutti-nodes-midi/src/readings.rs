@@ -1,7 +1,7 @@
 //! What the handle of a node reads: the counts of what did not come out as it went in.
 
 use tutti_midi_effects::Counts;
-use tutti_rt_metrics::SharedCounter;
+use tutti_rt_metrics::{SharedCounter, SharedCounterWriter, shared_counter};
 use tutti_units::Losses;
 
 /// The counts of a node that keeps track of notes, such as [`Transpose`](crate::Transpose).
@@ -18,15 +18,35 @@ pub struct NoteReadings {
     pub unmatched_note_offs: SharedCounter<Losses>,
 }
 
-impl NoteReadings {
-    pub(crate) fn new() -> Self {
-        Self {
-            losses: SharedCounter::new(),
-            unmapped: SharedCounter::new(),
-            unmatched_note_offs: SharedCounter::new(),
-        }
-    }
+/// What a node adds to: the writers behind a [`NoteReadings`].
+#[derive(Clone, Debug)]
+pub(crate) struct NoteCounters {
+    losses: SharedCounterWriter<Losses>,
+    unmapped: SharedCounterWriter<Losses>,
+    unmatched_note_offs: SharedCounterWriter<Losses>,
+}
 
+impl NoteReadings {
+    /// The counts of a new node, and the writers the node counts with.
+    pub(crate) fn new() -> (NoteCounters, Self) {
+        let (losses_writer, losses) = shared_counter();
+        let (unmapped_writer, unmapped) = shared_counter();
+        let (offs_writer, unmatched_note_offs) = shared_counter();
+        let counters = NoteCounters {
+            losses: losses_writer,
+            unmapped: unmapped_writer,
+            unmatched_note_offs: offs_writer,
+        };
+        let readings = Self {
+            losses,
+            unmapped,
+            unmatched_note_offs,
+        };
+        (counters, readings)
+    }
+}
+
+impl NoteCounters {
     /// Adds what `now` counts past `seen`, and keeps `now` in `seen`.
     pub(crate) fn add(&self, now: Counts, seen: &mut Counts) {
         if now == *seen {

@@ -4,7 +4,7 @@
 use core::fmt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use tutti_buffers::{AtomicSample, AtomicSamples, Float};
-use tutti_rt_metrics::SharedCounter;
+use tutti_rt_metrics::{SharedCounter, SharedCounterWriter, shared_counter};
 use tutti_units::Losses;
 
 /// The delay of a loop is shorter than the longest block its graph computes.
@@ -92,7 +92,7 @@ pub(crate) struct Ring<F: Float + AtomicSample> {
     sent: AtomicU64,
     /// Frames the return has been called for, published at the end of each block.
     returned: AtomicU64,
-    lost: SharedCounter<Losses>,
+    lost: SharedCounterWriter<Losses>,
     /// Whether the processor of each half's last `prepare` is alive: send, return.
     alive: [AtomicBool; 2],
 }
@@ -126,7 +126,7 @@ impl<F: Float + AtomicSample> Ring<F> {
             delay,
             sent: AtomicU64::new(0),
             returned: AtomicU64::new(0),
-            lost: SharedCounter::new(),
+            lost: shared_counter().0,
             alive: [AtomicBool::new(false), AtomicBool::new(false)],
         }
     }
@@ -136,7 +136,7 @@ impl<F: Float + AtomicSample> Ring<F> {
     }
 
     pub(crate) fn losses(&self) -> SharedCounter<Losses> {
-        self.lost.clone()
+        self.lost.reader().clone()
     }
 
     /// Takes the half back for a processor and starts it over: it has been called for no frames.

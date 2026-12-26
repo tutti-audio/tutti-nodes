@@ -1,5 +1,6 @@
 //! [`Transpose`].
 
+use crate::readings::{NoteCounters, NoteReadings};
 use tutti_buffers::Float;
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_midi_effects::Transposition;
@@ -8,7 +9,6 @@ use tutti_units::Semitones;
 
 use crate::NOTES;
 use crate::notes::{self, Settings};
-use crate::readings::NoteReadings;
 
 /// Moves every note up or down by a number of semitones (the steps of a piano keyboard).
 ///
@@ -88,7 +88,7 @@ use crate::readings::NoteReadings;
 pub struct Transpose {
     semitones: Param<Semitones>,
     capacity: usize,
-    readings: NoteReadings,
+    counters: NoteCounters,
 }
 
 /// The settings and counts of a [`Transpose`].
@@ -116,14 +116,15 @@ impl Transpose {
     /// ```
     #[must_use]
     pub fn new(semitones: Semitones) -> (Self, TransposeControls) {
+        let (counters, readings) = NoteReadings::new();
         let node = Self {
             semitones: Param::new(semitones),
             capacity: NOTES,
-            readings: NoteReadings::new(),
+            counters,
         };
         let controls = TransposeControls {
             semitones: node.semitones.clone(),
-            readings: node.readings.clone(),
+            readings,
         };
         (node, controls)
     }
@@ -199,7 +200,7 @@ impl<F: Float> Node<F> for Transpose {
             last: self.semitones.load().get(),
             cell: self.semitones.clone(),
         };
-        Ok(notes::prepare(self.capacity, shift, self.readings.clone()))
+        Ok(notes::prepare(self.capacity, shift, self.counters.clone()))
     }
 }
 

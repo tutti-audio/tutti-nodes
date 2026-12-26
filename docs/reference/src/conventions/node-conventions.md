@@ -1686,11 +1686,11 @@ bits on one thread and on many.
 `the_two_halves_called_at_once_on_two_threads_play_the_same_bits`;
 `loops_render_the_same_bits_on_one_participant_and_on_many`.
 
-<a id="n55"></a>**N55.** A half that finds the other called a different number of times, or for a different
-block length, shall count the frames of the block as lost (`Losses::lost` of a cumulative
-`SharedCounter<Losses>`, which both halves add to) and go on without waiting: the return writes silence and the
-send writes nothing. A pair called in step loses nothing, a non-finite sample is passed on once and kept
-nowhere, and neither half allocates.
+<a id="n55"></a>**N55.** A half that finds the other called a different number of times, or for a
+different block length, shall count the frames of the block as lost (`Losses::lost` of a cumulative
+count that both halves add to through a `SharedCounterWriter<Losses>`) and go on without waiting:
+the return writes silence and the send writes nothing. A pair called in step loses nothing, a
+non-finite sample is passed on once and kept nowhere, and neither half allocates.
 
 *Test* (`tutti-nodes-feedback`): `a_pair_called_in_step_over_many_blocks_loses_nothing`;
 `a_return_called_more_often_than_its_send_plays_silence_and_counts_the_frames`;

@@ -11,12 +11,12 @@ use tutti_graph_node::{
 use tutti_nodes_control::{Choice, Grid, Published, SyncedTransport};
 use tutti_plugin::web_time::Instant;
 use tutti_plugin::{Output, Transport as PluginTransport};
-use tutti_rt_metrics::SharedCounter;
+use tutti_rt_metrics::SharedCounterWriter;
 use tutti_rt_slot::SlotReceiver;
 use tutti_timeline::Machine;
 use tutti_units::{Frame, Losses, Samples, Tail};
 
-use crate::controls::PluginReadings;
+use crate::controls::PluginCounters;
 use crate::events_in::EventsIn;
 use crate::events_out::EventsOut;
 use crate::hosted::{Block, BlockLost, Hosted};
@@ -45,7 +45,7 @@ pub(crate) struct PluginBlock<P> {
     /// latency falls, and a plugin's steady time never does.
     pub(crate) steady_time: Frame,
     pub(crate) rest: Rest,
-    pub(crate) readings: PluginReadings,
+    pub(crate) counters: PluginCounters,
     pub(crate) seen: Seen,
 }
 
@@ -69,17 +69,17 @@ impl<P> PluginBlock<P> {
         let counts = plugin.counts();
         let input = counts.input_events_lost + counts.input_params_lost + self.events_in.losses();
         let output = counts.output_lost + self.events_out.losses();
-        let (readings, seen) = (&self.readings, &mut self.seen);
-        add(&readings.blocks_lost, counts.blocks_lost, &mut seen.blocks);
-        add(&readings.input_lost, input, &mut seen.input);
-        add(&readings.output_lost, output, &mut seen.output);
+        let (counters, seen) = (&self.counters, &mut self.seen);
+        add(&counters.blocks_lost, counts.blocks_lost, &mut seen.blocks);
+        add(&counters.input_lost, input, &mut seen.input);
+        add(&counters.output_lost, output, &mut seen.output);
         let unsupported = self.events_in.unsupported();
-        add(&readings.unsupported, unsupported, &mut seen.unsupported);
+        add(&counters.unsupported, unsupported, &mut seen.unsupported);
     }
 }
 
 /// Adds what `now` counts past `seen` to `counter`.
-fn add(counter: &SharedCounter<Losses>, now: Losses, seen: &mut Losses) {
+fn add(counter: &SharedCounterWriter<Losses>, now: Losses, seen: &mut Losses) {
     if now != *seen {
         counter.add(now.saturating_sub(*seen));
         *seen = now;

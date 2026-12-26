@@ -1,18 +1,18 @@
 //! [`Arpeggiator`].
 
+use crate::readings::{NoteCounters, NoteReadings};
 use core::ops::Range;
 
 use tutti_buffers::Float;
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_midi_effects::{ArpSettings, Counts, Pattern, StepTiming};
 use tutti_param::{Controls, Param};
-use tutti_rt_metrics::SharedCounter;
+use tutti_rt_metrics::{SharedCounter, SharedCounterWriter, shared_counter};
 use tutti_ump::{Group, Ump};
 use tutti_units::{BeatDuration, Frame, Hz, Losses, Normalized};
 
 use crate::KEY_CAPACITY;
 use crate::clock::{Clock, Source, StepControl};
-use crate::readings::NoteReadings;
 use crate::stepped::{self, Stepped};
 use tutti_nodes_control::{Published, Setting, TransportSource};
 
@@ -99,7 +99,8 @@ pub struct Arpeggiator {
     seed: u64,
     group: Group,
     keys: usize,
-    readings: ArpeggiatorReadings,
+    counters: NoteCounters,
+    transport_losses: SharedCounterWriter<Losses>,
 }
 
 /// The counts of an [`Arpeggiator`]. A clone reads the same counts.
@@ -199,6 +200,12 @@ impl Arpeggiator {
 
     fn new(source: Source<Hz>, step: StepControl, seed: u64) -> (Self, ArpeggiatorControls) {
         let settings = ArpSettings::default();
+        let (counters, notes) = NoteReadings::new();
+        let (transport_losses, transport_count) = shared_counter();
+        let readings = ArpeggiatorReadings {
+            notes,
+            transport_losses: transport_count,
+        };
         let node = Self {
             source,
             pattern: Setting::new(settings.pattern),
@@ -208,10 +215,8 @@ impl Arpeggiator {
             seed,
             group: Group::MIN,
             keys: KEY_CAPACITY,
-            readings: ArpeggiatorReadings {
-                notes: NoteReadings::new(),
-                transport_losses: SharedCounter::new(),
-            },
+            counters,
+            transport_losses,
         };
         let controls = ArpeggiatorControls {
             step,
@@ -219,7 +224,7 @@ impl Arpeggiator {
             octaves: node.octaves.clone(),
             gate: node.gate.clone(),
             latch: node.latch.clone(),
-            readings: node.readings.clone(),
+            readings,
         };
         (node, controls)
     }
@@ -280,9 +285,8 @@ impl<F: Float> Node<F> for Arpeggiator {
             self.keys,
             1,
             effect,
-            Clock::new(&self.source, &self.readings.transport_losses, cx)
-                .map_err(PrepareError::failed)?,
-            self.readings.notes.clone(),
+            Clock::new(&self.source, &self.transport_losses, cx).map_err(PrepareError::failed)?,
+            self.counters.clone(),
         ))
     }
 }

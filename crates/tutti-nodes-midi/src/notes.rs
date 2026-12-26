@@ -1,5 +1,6 @@
 //! The processor of the nodes that keep notes: a [`NoteLedger`] and where its settings are read.
 
+use crate::readings::NoteCounters;
 use tutti_buffers::Float;
 use tutti_graph_node::{
     Declaration, EventInput, EventOutput, EventWriter, FixedRate, Io, Processor, RelativeRate,
@@ -8,7 +9,6 @@ use tutti_midi_effects::{Counts, NoteLedger, NoteMap};
 use tutti_units::{Frame, Samples};
 
 use crate::events::each_event;
-use crate::readings::NoteReadings;
 use crate::stepped::releases;
 
 /// The most notes a ledger is made for, which is the largest rate an output can declare.
@@ -35,7 +35,7 @@ pub(crate) trait Settings: Send + 'static {
 pub(crate) fn prepare<F: Float, S: Settings>(
     capacity: usize,
     settings: S,
-    readings: NoteReadings,
+    readings: NoteCounters,
 ) -> (Declaration, Box<dyn Processor<F>>) {
     let capacity = capacity.min(MOST_NOTES);
     let kept = u32::try_from(capacity)
@@ -63,7 +63,7 @@ struct Notes<S> {
     output: EventOutput,
     ledger: NoteLedger,
     settings: S,
-    readings: NoteReadings,
+    readings: NoteCounters,
     /// The ledger's counts as the readings have them.
     seen: Counts,
 }

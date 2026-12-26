@@ -7,7 +7,7 @@ use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_idle::Idle;
-use tutti_rt_metrics::SharedCounter;
+use tutti_rt_metrics::{SharedCounter, SharedCounterWriter, shared_counter};
 use tutti_units::{Samples, Tail};
 
 /// The most frames the node hands the dsp quantizer in one call, the length of its interleaved
@@ -17,7 +17,7 @@ const CHUNK: usize = 64;
 /// What a [`Quantizer`] reports.
 ///
 /// Clones share the counts, so any thread can read them.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct QuantizerReadings {
     /// The number of samples, over all channels, that were too loud for the format and were
     /// clipped.
@@ -96,7 +96,7 @@ pub struct Quantizer<F, I = i16> {
     dither: Option<dsp::DitherShape>,
     seed: u64,
     shaping: Option<dsp::NoiseShaping>,
-    readings: QuantizerReadings,
+    clipped: SharedCounterWriter<Samples>,
     types: PhantomData<fn() -> (F, I)>,
 }
 
@@ -111,16 +111,16 @@ impl<F: Float, I: Sample + Send + 'static> Quantizer<F, I> {
         dither: Option<dsp::DitherShape>,
         seed: u64,
     ) -> (Self, QuantizerReadings) {
-        let readings = QuantizerReadings::default();
+        let (clipped_writer, clipped) = shared_counter();
         let node = Self {
             map,
             dither,
             seed,
             shaping: None,
-            readings: readings.clone(),
+            clipped: clipped_writer,
             types: PhantomData,
         };
-        (node, readings)
+        (node, QuantizerReadings { clipped })
     }
 
     /// Adds noise shaping: the rounding error is fed back through a filter that moves it in pitch.
@@ -166,7 +166,7 @@ impl<F: Float, I: Sample + Send + 'static> Node<F> for Quantizer<F, I> {
             input: vec![F::ZERO; width.count() * CHUNK],
             output: vec![I::SILENCE; width.count() * CHUNK],
             width,
-            clipped: self.readings.clipped.clone(),
+            clipped: self.clipped.clone(),
             signal,
             out,
         };
@@ -182,7 +182,7 @@ struct QuantizerProcessor<F: Float, I> {
     /// One chunk of the quantized signal, interleaved.
     output: Vec<I>,
     width: ChannelCount,
-    clipped: SharedCounter<Samples>,
+    clipped: SharedCounterWriter<Samples>,
     signal: AudioInput,
     out: AudioOutput,
 }

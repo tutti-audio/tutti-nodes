@@ -1,5 +1,6 @@
 //! [`ClipPlayer`].
 
+use crate::readings::{NoteCounters, NoteReadings};
 use tutti_buffers::Float;
 use tutti_graph_node::{
     Declaration, EventOutput, EventWriter, FixedRate, Io, Node, PrepareContext, PrepareError,
@@ -10,11 +11,10 @@ use tutti_param::Controls;
 use tutti_units::{Frame, Losses, Samples};
 
 use crate::clock::stopped_transport;
-use crate::readings::NoteReadings;
 use crate::stepped::{releases, write};
 use crate::{CLIP_EVENTS, NOTES};
 use tutti_nodes_control::{Published, Setting, SyncedTransport, TransportSource};
-use tutti_rt_metrics::SharedCounter;
+use tutti_rt_metrics::{SharedCounter, SharedCounterWriter, shared_counter};
 use tutti_timeline::Transport;
 
 /// Plays a clip, a part of a song with its notes placed on beats, in time with a transport.
@@ -109,7 +109,8 @@ pub struct ClipPlayer {
     tuning: Capacity,
     notes: usize,
     events: u32,
-    readings: ClipPlayerReadings,
+    counters: NoteCounters,
+    transport_losses: SharedCounterWriter<Losses>,
 }
 
 /// The counts of a [`ClipPlayer`]. A clone reads the same counts.
@@ -147,20 +148,24 @@ impl ClipPlayer {
         transport: impl Into<TransportSource>,
         clip: ClipTimeline,
     ) -> (Self, ClipPlayerControls) {
+        let (counters, notes) = NoteReadings::new();
+        let (transport_losses, transport_count) = shared_counter();
+        let readings = ClipPlayerReadings {
+            notes,
+            transport_losses: transport_count,
+        };
         let node = Self {
             transport: transport.into(),
             clip: Setting::new(clip),
             tuning: Capacity::DEFAULT,
             notes: NOTES,
             events: CLIP_EVENTS,
-            readings: ClipPlayerReadings {
-                notes: NoteReadings::new(),
-                transport_losses: SharedCounter::new(),
-            },
+            counters,
+            transport_losses,
         };
         let controls = ClipPlayerControls {
             clip: node.clip.clone(),
-            readings: node.readings.clone(),
+            readings,
         };
         (node, controls)
     }
@@ -270,15 +275,11 @@ impl<F: Float> Node<F> for ClipPlayer {
         let processor = ClipPlayerProcessor {
             output,
             effect,
-            transport: SyncedTransport::new(
-                &self.transport,
-                self.readings.transport_losses.clone(),
-                cx,
-            )
-            .map_err(PrepareError::failed)?,
+            transport: SyncedTransport::new(&self.transport, self.transport_losses.clone(), cx)
+                .map_err(PrepareError::failed)?,
             stopped: Box::new(stopped_transport(cx)),
             clip: self.clip.reader(cx),
-            readings: self.readings.notes.clone(),
+            readings: self.counters.clone(),
             seen: Counts::default(),
         };
         Ok((ports, Box::new(processor)))
@@ -292,7 +293,7 @@ struct ClipPlayerProcessor {
     /// What the effect reads while the transport is at another rate than the graph's.
     stopped: Box<Transport>,
     clip: Published<ClipTimeline>,
-    readings: NoteReadings,
+    readings: NoteCounters,
     seen: Counts,
 }
 

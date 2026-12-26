@@ -6,7 +6,7 @@ use tutti_buffers::Float;
 use tutti_dsp_sample::SamplePoint;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::{MidiChannel, U7};
-use tutti_rt_metrics::SharedCounter;
+use tutti_rt_metrics::SharedCounterWriter;
 use tutti_sfz::{
     Bank, Inputs, InstrumentState, NoteRecord, Orders, SincTables, SoundingVoice, Strike, Voice,
     VoiceSettings, Window, World,
@@ -267,7 +267,7 @@ pub(crate) struct Carry<'a, F: Float> {
     /// Whether the file is one a newer file has taken over from: it starts nothing a
     /// controller asks for, only what the end of a note does.
     pub(crate) former: bool,
-    pub(crate) unvoiced: &'a SharedCounter<Losses>,
+    pub(crate) unvoiced: &'a SharedCounterWriter<Losses>,
 }
 
 impl<F: Float + SamplePoint<F>> Carry<'_, F> {

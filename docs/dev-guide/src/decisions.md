@@ -315,7 +315,7 @@ for "none".
   seen. The loudness and true-peak meters have no control input, having no value an app moves.
 - **`tutti-dsp-analysis` is used for `stereo_reading` only.** Its other analyses run offline over a buffer, with an
   allocation, an FFT or a long window.
-- **Every loss count is `Losses`** (*owner*). The feedback pair counts frames in a `SharedCounter<Losses>`, because both
+- **Every loss count is `Losses`** (*owner*). The feedback pair counts frames through a `SharedCounterWriter<Losses>`, because both
   halves add; a half that finds the other out of step adds the frames of its own block.
 - **`Handoff`, which lends a value to each processor in turn, is in `tutti-nodes-control`**, since the taps and the
   streamed clip both need it. It refuses with `ProcessorAlive`.

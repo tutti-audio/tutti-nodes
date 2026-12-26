@@ -15,7 +15,7 @@ use tutti_nodes_control::{
 };
 use tutti_nodes_idle::Idle;
 use tutti_param::{Controls, Param};
-use tutti_rt_metrics::SharedCounter;
+use tutti_rt_metrics::SharedCounterWriter;
 use tutti_timeline::{Playback, Transport};
 use tutti_units::{Db, Frame, Losses, Samples, Tail};
 
@@ -143,7 +143,7 @@ pub struct Metronome<F> {
     clicks: ClickControls,
     level: Param<Db>,
     count_in: Setting<Option<CountIn>>,
-    transport_losses: SharedCounter<Losses>,
+    transport_losses: SharedCounterWriter<Losses>,
     float: PhantomData<fn() -> F>,
 }
 
@@ -172,17 +172,18 @@ impl<F: Float> Metronome<F> {
     /// ```
     #[must_use]
     pub fn new(transport: impl Into<TransportSource>) -> (Self, MetronomeControls) {
+        let (transport_losses, readings) = TransportReadings::new();
         let controls = MetronomeControls {
             level: Param::new(Db::new(0.0)),
             count_in: Setting::new(None),
-            readings: TransportReadings::default(),
+            readings,
         };
         let node = Self {
             transport: transport.into(),
             clicks: ClickControls::DEFAULT,
             level: controls.level.clone(),
             count_in: controls.count_in.clone(),
-            transport_losses: controls.readings.transport_losses.clone(),
+            transport_losses,
             float: PhantomData,
         };
         (node, controls)

@@ -1,5 +1,6 @@
 //! [`NoteRepeat`].
 
+use crate::readings::{NoteCounters, NoteReadings};
 use core::ops::Range;
 
 use tutti_buffers::Float;
@@ -7,13 +8,12 @@ use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processo
 use tutti_midi_effects::{Counts, RepeatSettings, StepTiming};
 use tutti_nodes_control::TransportSource;
 use tutti_param::{Controls, Param};
-use tutti_rt_metrics::SharedCounter;
+use tutti_rt_metrics::{SharedCounter, SharedCounterWriter, shared_counter};
 use tutti_ump::{Group, Ump};
 use tutti_units::{BeatDuration, Frame, Hz, Losses, Normalized};
 
 use crate::KEY_CAPACITY;
 use crate::clock::{Clock, Source, StepControl};
-use crate::readings::NoteReadings;
 use crate::stepped::{self, Stepped};
 
 /// Strikes every key that is down again and again, as a drum machine's note repeat does.
@@ -84,7 +84,8 @@ pub struct NoteRepeat {
     gate: Param<Normalized>,
     group: Group,
     keys: usize,
-    readings: NoteRepeatReadings,
+    counters: NoteCounters,
+    transport_losses: SharedCounterWriter<Losses>,
 }
 
 /// The counts of a [`NoteRepeat`]. A clone reads the same counts.
@@ -155,20 +156,24 @@ impl NoteRepeat {
     }
 
     fn new(source: Source<Hz>, step: StepControl) -> (Self, NoteRepeatControls) {
+        let (counters, notes) = NoteReadings::new();
+        let (transport_losses, transport_count) = shared_counter();
+        let readings = NoteRepeatReadings {
+            notes,
+            transport_losses: transport_count,
+        };
         let node = Self {
             source,
             gate: Param::new(RepeatSettings::default().gate),
             group: Group::MIN,
             keys: KEY_CAPACITY,
-            readings: NoteRepeatReadings {
-                notes: NoteReadings::new(),
-                transport_losses: SharedCounter::new(),
-            },
+            counters,
+            transport_losses,
         };
         let controls = NoteRepeatControls {
             step,
             gate: node.gate.clone(),
-            readings: node.readings.clone(),
+            readings,
         };
         (node, controls)
     }
@@ -209,9 +214,8 @@ impl<F: Float> Node<F> for NoteRepeat {
             self.keys,
             self.keys.max(1),
             effect,
-            Clock::new(&self.source, &self.readings.transport_losses, cx)
-                .map_err(PrepareError::failed)?,
-            self.readings.notes.clone(),
+            Clock::new(&self.source, &self.transport_losses, cx).map_err(PrepareError::failed)?,
+            self.counters.clone(),
         ))
     }
 }

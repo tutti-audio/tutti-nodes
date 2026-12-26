@@ -1,5 +1,6 @@
 //! [`MidiDelay`].
 
+use crate::readings::{NoteCounters, NoteReadings};
 use tutti_buffers::Float;
 use tutti_graph_node::{
     Declaration, EventInput, EventOutput, EventWriter, FixedRate, Io, Node, PrepareContext,
@@ -8,14 +9,13 @@ use tutti_graph_node::{
 use tutti_midi_effects::{Counts, DelaySettings, MAX_REPEATS};
 use tutti_nodes_control::TransportSource;
 use tutti_param::{Controls, Param};
-use tutti_rt_metrics::SharedCounter;
+use tutti_rt_metrics::{SharedCounter, SharedCounterWriter, shared_counter};
 use tutti_units::{BeatDuration, Frame, Losses, Normalized, Samples, Seconds};
 
 use crate::NOTES;
 use crate::clock::{Clock, IntervalControl, Source, delay_spans};
 use crate::events::each_event;
 use crate::notes::MOST_NOTES;
-use crate::readings::NoteReadings;
 use crate::stepped::{releases, write};
 
 /// The events of echoes still to come that a [`MidiDelay`] keeps, unless made with another number.
@@ -100,7 +100,8 @@ pub struct MidiDelay {
     repeats: Param<u8>,
     decay: Param<Normalized>,
     capacity: usize,
-    readings: MidiDelayReadings,
+    counters: NoteCounters,
+    transport_losses: SharedCounterWriter<Losses>,
 }
 
 /// The counts of a [`MidiDelay`]. A clone reads the same counts.
@@ -177,21 +178,25 @@ impl MidiDelay {
 
     fn new(source: Source<Seconds>, interval: IntervalControl) -> (Self, MidiDelayControls) {
         let settings = DelaySettings::default();
+        let (counters, notes) = NoteReadings::new();
+        let (transport_losses, transport_count) = shared_counter();
+        let readings = MidiDelayReadings {
+            notes,
+            transport_losses: transport_count,
+        };
         let node = Self {
             source,
             repeats: Param::new(settings.repeats),
             decay: Param::new(settings.decay),
             capacity: ECHO_EVENTS,
-            readings: MidiDelayReadings {
-                notes: NoteReadings::new(),
-                transport_losses: SharedCounter::new(),
-            },
+            counters,
+            transport_losses,
         };
         let controls = MidiDelayControls {
             interval,
             repeats: node.repeats.clone(),
             decay: node.decay.clone(),
-            readings: node.readings.clone(),
+            readings,
         };
         (node, controls)
     }
@@ -238,12 +243,12 @@ impl<F: Float> Node<F> for MidiDelay {
             input,
             output,
             effect,
-            clock: Clock::new(&self.source, &self.readings.transport_losses, cx)
+            clock: Clock::new(&self.source, &self.transport_losses, cx)
                 .map_err(PrepareError::failed)?,
             repeats: self.repeats.clone(),
             decay: self.decay.clone(),
             settings: DelaySettings::default(),
-            readings: self.readings.notes.clone(),
+            readings: self.counters.clone(),
             seen: Counts::default(),
         };
         Ok((ports, Box::new(processor)))
@@ -259,7 +264,7 @@ struct Delay {
     decay: Param<Normalized>,
     /// The settings last read.
     settings: DelaySettings,
-    readings: NoteReadings,
+    readings: NoteCounters,
     seen: Counts,
 }
 

@@ -16,7 +16,7 @@ use tutti_nodes_control::{
 };
 use tutti_nodes_idle::Idle;
 use tutti_param::{Controls, Param};
-use tutti_rt_metrics::SharedCounter;
+use tutti_rt_metrics::SharedCounterWriter;
 use tutti_timeline::{Playback, Transport};
 use tutti_units::{Bpm, Feedback, Frame, Losses, Samples, Seconds, Tail};
 
@@ -257,18 +257,15 @@ impl<F: Float> FeedbackDelay<F> {
         feedback: Feedback,
     ) -> Result<(Self, SyncedFeedbackDelayControls), DelayLayoutError> {
         DelayLayout::new(map.channels(), max_delay).with_notes(notes)?;
+        let (transport_losses, readings) = TransportReadings::new();
         let controls = SyncedFeedbackDelayControls {
             feedback: Param::new(feedback),
-            readings: TransportReadings::default(),
+            readings,
         };
         let node = Self {
             map,
             max_delay,
-            time: Time::Notes(
-                Box::new(notes),
-                transport.into(),
-                controls.readings.transport_losses.clone(),
-            ),
+            time: Time::Notes(Box::new(notes), transport.into(), transport_losses),
             feedback: controls.feedback.clone(),
             float: PhantomData,
         };
@@ -281,7 +278,7 @@ impl<F: Float> FeedbackDelay<F> {
 enum Time {
     Seconds(Param<Seconds>),
     /// The notes are boxed: they hold one for every channel there can be.
-    Notes(Box<NoteTimes>, TransportSource, SharedCounter<Losses>),
+    Notes(Box<NoteTimes>, TransportSource, SharedCounterWriter<Losses>),
 }
 
 /// What the time of a processor is read from.

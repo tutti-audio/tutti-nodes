@@ -245,11 +245,12 @@ impl<F: Float> Vibrato<F> {
         transport: impl Into<TransportSource>,
         division: BeatDuration,
     ) -> (Self, SyncedVibratoControls) {
+        let (transport_losses, readings) = TransportReadings::new();
         let controls = SyncedVibratoControls {
             centre: Param::new(centre),
             swing: Param::new(swing),
             division: Param::new(division),
-            readings: TransportReadings::default(),
+            readings,
         };
         let node = Self {
             map,
@@ -258,7 +259,7 @@ impl<F: Float> Vibrato<F> {
             rate: Rate::Beats(
                 transport.into(),
                 controls.division.clone(),
-                controls.readings.transport_losses.clone(),
+                transport_losses,
             ),
             float: PhantomData,
         };

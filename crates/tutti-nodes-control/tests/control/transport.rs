@@ -5,7 +5,7 @@ use tutti_graph_node::{PrepareContext, RenderConfig};
 use tutti_music::MeterMap;
 use tutti_nodes_control::SyncedTransport;
 use tutti_nodes_control::{transport_grid_cycles, transport_grid_position};
-use tutti_rt_metrics::SharedCounter;
+use tutti_rt_metrics::{SharedCounter, shared_counter};
 use tutti_tempo::TempoMap;
 use tutti_timeline::{At, Command, GridPosition, Machine, Playback, Transport};
 use tutti_units::Losses;
@@ -99,8 +99,8 @@ fn a_transport_of_another_rate_is_counted_once_a_publication_and_not_given() {
     let publisher = Publisher::new(at(SampleRate::HZ_48000));
     let (config, mut collector) = (RenderConfig::default(), Collector::new());
     let mut cx = PrepareContext::new(&config, &mut collector);
-    let count = SharedCounter::new();
-    let mut synced = SyncedTransport::new(&publisher, count.clone(), &mut cx).unwrap();
+    let (counter, count) = shared_counter();
+    let mut synced = SyncedTransport::new(&publisher, counter, &mut cx).unwrap();
     let mut given = || {
         synced.read(Frame::ZERO..Frame::new(64), |t| {
             t.map(Transport::sample_rate)
@@ -121,8 +121,8 @@ fn synced(transport: &Transport) -> (Publisher<Transport>, SyncedTransport, Shar
     let publisher = Publisher::new(transport.clone());
     let (config, mut collector) = (RenderConfig::default(), Collector::new());
     let mut cx = PrepareContext::new(&config, &mut collector);
-    let count = SharedCounter::new();
-    let synced = SyncedTransport::new(&publisher, count.clone(), &mut cx).unwrap();
+    let (counter, count) = shared_counter();
+    let synced = SyncedTransport::new(&publisher, counter, &mut cx).unwrap();
     (publisher, synced, count)
 }
 

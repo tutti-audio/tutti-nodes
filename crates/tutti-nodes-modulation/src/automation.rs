@@ -10,7 +10,7 @@ use tutti_nodes_control::{
     Ports, Published, Setting, SyncedTransport, TransportReadings, TransportSource,
 };
 use tutti_param::Controls;
-use tutti_rt_metrics::SharedCounter;
+use tutti_rt_metrics::SharedCounterWriter;
 use tutti_timeline::Playback;
 use tutti_units::{Frame, Losses, Samples};
 
@@ -115,7 +115,7 @@ pub struct AutomationControls {
 pub struct Automation<F> {
     transport: TransportSource,
     curve: Setting<BreakpointCurve>,
-    transport_losses: SharedCounter<Losses>,
+    transport_losses: SharedCounterWriter<Losses>,
     float: PhantomData<fn() -> F>,
 }
 
@@ -146,14 +146,15 @@ impl<F: Float> Automation<F> {
         transport: impl Into<TransportSource>,
         curve: BreakpointCurve,
     ) -> (Self, AutomationControls) {
+        let (transport_losses, readings) = TransportReadings::new();
         let controls = AutomationControls {
             curve: Setting::new(curve),
-            readings: TransportReadings::default(),
+            readings,
         };
         let node = Self {
             transport: transport.into(),
             curve: controls.curve.clone(),
-            transport_losses: controls.readings.transport_losses.clone(),
+            transport_losses,
             float: PhantomData,
         };
         (node, controls)

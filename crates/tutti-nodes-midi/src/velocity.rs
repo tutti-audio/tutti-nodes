@@ -7,7 +7,7 @@ use tutti_graph_node::{
 };
 use tutti_midi_effects::{SentNotes, VelocityLaw};
 use tutti_param::Controls;
-use tutti_rt_metrics::SharedCounter;
+use tutti_rt_metrics::{SharedCounter, SharedCounterWriter, shared_counter};
 use tutti_units::{Frame, Losses, Samples};
 
 use crate::NOTES;
@@ -93,7 +93,7 @@ use tutti_nodes_control::{Published, Setting};
 pub struct VelocityCurve {
     law: Setting<VelocityLaw>,
     capacity: usize,
-    readings: VelocityCurveReadings,
+    losses: SharedCounterWriter<Losses>,
 }
 
 /// The counts of a [`VelocityCurve`]. A clone reads the same count.
@@ -131,16 +131,15 @@ impl VelocityCurve {
     /// ```
     #[must_use]
     pub fn new(law: VelocityLaw) -> (Self, VelocityCurveControls) {
+        let (losses_writer, losses) = shared_counter();
         let node = Self {
             law: Setting::new(law),
             capacity: NOTES,
-            readings: VelocityCurveReadings {
-                losses: SharedCounter::new(),
-            },
+            losses: losses_writer,
         };
         let controls = VelocityCurveControls {
             law: node.law.clone(),
-            readings: node.readings.clone(),
+            readings: VelocityCurveReadings { losses },
         };
         (node, controls)
     }
@@ -169,7 +168,7 @@ impl<F: Float> Node<F> for VelocityCurve {
             output,
             law: self.law.reader(cx),
             sent,
-            losses: self.readings.losses.clone(),
+            losses: self.losses.clone(),
         };
         Ok((ports, Box::new(processor)))
     }
@@ -180,7 +179,7 @@ struct VelocityProcessor {
     output: EventOutput,
     law: Published<VelocityLaw>,
     sent: SentNotes,
-    losses: SharedCounter<Losses>,
+    losses: SharedCounterWriter<Losses>,
 }
 
 impl<F: Float> Processor<F> for VelocityProcessor {

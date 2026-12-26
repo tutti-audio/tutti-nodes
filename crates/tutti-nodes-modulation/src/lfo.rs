@@ -13,7 +13,7 @@ use tutti_nodes_control::{
     transport_grid_cycles,
 };
 use tutti_param::{Controls, Param};
-use tutti_rt_metrics::SharedCounter;
+use tutti_rt_metrics::SharedCounterWriter;
 use tutti_timeline::Playback;
 use tutti_units::{BeatDuration, Frame, Hz, Losses, SampleRate, Samples};
 
@@ -201,16 +201,17 @@ impl<F: Float> Lfo<F> {
         transport: impl Into<TransportSource>,
         division: BeatDuration,
     ) -> (Self, SyncedLfoControls) {
+        let (transport_losses, readings) = TransportReadings::new();
         let controls = SyncedLfoControls {
             division: Param::new(division),
-            readings: TransportReadings::default(),
+            readings,
         };
         let node = Self {
             wave,
             rate: Rate::Beats(
                 transport.into(),
                 controls.division.clone(),
-                controls.readings.transport_losses.clone(),
+                transport_losses,
             ),
             float: PhantomData,
         };
@@ -222,7 +223,11 @@ impl<F: Float> Lfo<F> {
 #[derive(Debug)]
 enum Rate {
     Hertz(Param<Hz>),
-    Beats(TransportSource, Param<BeatDuration>, SharedCounter<Losses>),
+    Beats(
+        TransportSource,
+        Param<BeatDuration>,
+        SharedCounterWriter<Losses>,
+    ),
 }
 
 impl<F: Float> Node<F> for Lfo<F> {

@@ -11,7 +11,7 @@ use crate::{
 use core::ops::Range;
 use tutti_graph_node::PrepareContext;
 use tutti_param::Param;
-use tutti_rt_metrics::SharedCounter;
+use tutti_rt_metrics::SharedCounterWriter;
 use tutti_units::{BeatDuration, Frame, Hz, Losses, SampleRate, Samples};
 
 /// Where the speed of a wave or sweep comes from.
@@ -22,7 +22,11 @@ pub enum Rate {
     /// A transport, a knob for the beats in a cycle, and the count of what the node did not follow.
     ///
     /// [`Song::new`] takes the three.
-    Beats(TransportSource, Param<BeatDuration>, SharedCounter<Losses>),
+    Beats(
+        TransportSource,
+        Param<BeatDuration>,
+        SharedCounterWriter<Losses>,
+    ),
 }
 
 /// The song position from which a synced processor places its wave or sweep.
@@ -37,7 +41,7 @@ pub enum Rate {
 /// use tutti_music::MeterMap;
 /// use tutti_nodes_control::{GridCell, sync::Song};
 /// use tutti_param::Param;
-/// use tutti_rt_metrics::SharedCounter;
+/// use tutti_rt_metrics::shared_counter;
 /// use tutti_tempo::TempoMap;
 /// use tutti_timeline::{Playback, Transport};
 /// use tutti_units::{Beat, BeatDuration, Bpm, Frame, Hz, SampleRate, Samples};
@@ -50,7 +54,8 @@ pub enum Rate {
 /// # let (config, mut collector) = (RenderConfig::default(), Collector::new());
 /// # let mut cx = PrepareContext::new(&config, &mut collector);
 /// let beats = Param::new(BeatDuration::new(1.0));
-/// let mut song = Song::new(&publisher, beats, SharedCounter::new(), &mut cx)?;
+/// let (counter, _losses) = shared_counter();
+/// let mut song = Song::new(&publisher, beats, counter, &mut cx)?;
 ///
 /// assert_eq!(song.cycles_at(Frame::new(36_000)), 1.5);
 /// assert_eq!(song.rate_at(Frame::new(36_000), true), Hz::new(2.0));
@@ -106,7 +111,7 @@ impl Song {
     pub fn new(
         transport: impl Into<TransportSource>,
         division: Param<BeatDuration>,
-        transport_losses: SharedCounter<Losses>,
+        transport_losses: SharedCounterWriter<Losses>,
         cx: &mut PrepareContext<'_>,
     ) -> Result<Self, TransportRateError> {
         let rate = cx.config().sample_rate();

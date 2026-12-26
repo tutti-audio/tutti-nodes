@@ -6,7 +6,7 @@ use tutti_graph_node::PrepareContext;
 use tutti_midi_effects::{DelayTiming, StepTiming};
 use tutti_nodes_control::{SyncedTransport, TransportRateError, TransportSource};
 use tutti_param::{Controls, Param};
-use tutti_rt_metrics::SharedCounter;
+use tutti_rt_metrics::SharedCounterWriter;
 use tutti_timeline::Transport;
 use tutti_timeline::tutti_tempo::TempoMap;
 use tutti_units::{BeatDuration, Bpm, Frame, Hz, Losses, SampleRate, Samples, Seconds};
@@ -89,7 +89,7 @@ impl<T: FreeSetting> Clock<T> {
     /// The reader of `source`, built on the control side.
     pub(crate) fn new(
         source: &Source<T>,
-        transport_losses: &SharedCounter<Losses>,
+        transport_losses: &SharedCounterWriter<Losses>,
         cx: &mut PrepareContext<'_>,
     ) -> Result<Self, TransportRateError> {
         let sample_rate = cx.config().sample_rate();

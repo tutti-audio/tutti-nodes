@@ -13,7 +13,9 @@ use tutti_nodes_control::{
     Control, PlaceSource, Ports, ReaderInUse, Replacer, SyncedTransport, TransportSource,
 };
 use tutti_param::{Controls, Param};
-use tutti_rt_metrics::{Gauge, GaugeWriter, SharedCounter, gauge};
+use tutti_rt_metrics::{
+    Gauge, GaugeWriter, SharedCounter, SharedCounterWriter, gauge, shared_counter,
+};
 use tutti_rt_seqlock::Generation;
 use tutti_sfz::ControllerError;
 use tutti_sfz_file::SourceNumber;
@@ -358,7 +360,9 @@ pub struct SfzNode<F> {
     /// Moves when the app sets a controller.
     set: Gauge<u64>,
     transport: Option<TransportSource>,
-    readings: SfzReadings,
+    /// The number of voices playing; each processor writes it through its own writer.
+    sounding: Gauge<u32>,
+    counters: SfzCounters,
     stream: NodeStream,
 }
 
@@ -384,6 +388,16 @@ pub struct SfzReadings {
     /// The output frames a voice of a streamed instrument played without its recording because a
     /// page was late: those it faded out over, and silence, counted as `lost`.
     pub missing: SharedCounter<Losses>,
+}
+
+/// What a processor adds to: the writers behind the counts of a [`SfzReadings`].
+#[derive(Debug, Clone)]
+pub(crate) struct SfzCounters {
+    pub(crate) unvoiced: SharedCounterWriter<Losses>,
+    pub(crate) stolen: SharedCounterWriter<Losses>,
+    pub(crate) overflows: SharedCounterWriter<Losses>,
+    pub(crate) transport_losses: SharedCounterWriter<Losses>,
+    pub(crate) missing: SharedCounterWriter<Losses>,
 }
 
 impl<F> fmt::Debug for SfzNode<F> {
@@ -459,13 +473,25 @@ impl<F: Float> SfzNode<F> {
     ) -> (Self, SfzHandle<F>) {
         // The processor takes the writer when it is made.
         let (_, sounding) = gauge(0_u32);
+        let (unvoiced_writer, unvoiced) = shared_counter();
+        let (stolen_writer, stolen) = shared_counter();
+        let (overflows_writer, overflows) = shared_counter();
+        let (transport_losses_writer, transport_losses) = shared_counter();
+        let (missing_writer, missing) = shared_counter();
+        let counters = SfzCounters {
+            unvoiced: unvoiced_writer,
+            stolen: stolen_writer,
+            overflows: overflows_writer,
+            transport_losses: transport_losses_writer,
+            missing: missing_writer,
+        };
         let readings = SfzReadings {
             sounding,
-            unvoiced: SharedCounter::new(),
-            stolen: SharedCounter::new(),
-            overflows: SharedCounter::new(),
-            transport_losses: SharedCounter::new(),
-            missing: SharedCounter::new(),
+            unvoiced,
+            stolen,
+            overflows,
+            transport_losses,
+            missing,
         };
         let level = Param::new(level);
         let version = Version::new(Arc::clone(&loaded), config.seed, &set);
@@ -490,7 +516,8 @@ impl<F: Float> SfzNode<F> {
             level,
             set: read,
             transport: None,
-            readings,
+            sounding: readings.sounding,
+            counters,
             stream: node_stream,
         };
         (node, handle)
@@ -832,7 +859,7 @@ impl<F: Float + SamplePoint<F>> Node<F> for SfzNode<F> {
             .transport
             .as_ref()
             .map(|transport| {
-                SyncedTransport::new(transport, self.readings.transport_losses.clone(), cx)
+                SyncedTransport::new(transport, self.counters.transport_losses.clone(), cx)
                     .map_err(|e| PrepareError::Failed(Box::new(e)))
             })
             .transpose()?;
@@ -855,8 +882,8 @@ impl<F: Float + SamplePoint<F>> Node<F> for SfzNode<F> {
             outputs,
             set: self.set.clone(),
             transport,
-            sounding: self.readings.sounding.reopen(),
-            readings: self.readings.clone(),
+            sounding: self.sounding.reopen(),
+            counters: self.counters.clone(),
             paging,
         })
         .ok_or_else(|| PrepareError::Failed(Box::new(ReaderInUse)))?;

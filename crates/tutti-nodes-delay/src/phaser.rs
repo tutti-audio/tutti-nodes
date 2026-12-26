@@ -232,10 +232,11 @@ impl<F: Float> Phaser<F> {
         transport: impl Into<TransportSource>,
         division: BeatDuration,
     ) -> (Self, SyncedPhaserControls) {
+        let (transport_losses, readings) = TransportReadings::new();
         let start = DesignControls::DEFAULT;
         let controls = SyncedPhaserControls {
             division: Param::new(division),
-            readings: TransportReadings::default(),
+            readings,
             depth: Param::new(start.depth),
             feedback: Param::new(start.feedback),
         };
@@ -247,7 +248,7 @@ impl<F: Float> Phaser<F> {
             rate: Rate::Beats(
                 transport.into(),
                 controls.division.clone(),
-                controls.readings.transport_losses.clone(),
+                transport_losses,
             ),
             depth: controls.depth.clone(),
             feedback: controls.feedback.clone(),

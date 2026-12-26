@@ -1,6 +1,7 @@
 //! The processor of the nodes that play in steps: an effect of `tutti-midi-effects` driven by the
 //! events of a block and the frames between them.
 
+use crate::readings::NoteCounters;
 use core::ops::Range;
 
 use tutti_buffers::Float;
@@ -15,7 +16,6 @@ use tutti_units::{Frame, Hz, Samples};
 use crate::clock::{Clock, step_spans};
 use crate::events::each_event;
 use crate::notes::MOST_NOTES;
-use crate::readings::NoteReadings;
 
 /// An effect that plays in steps, with its settings.
 pub(crate) trait Stepped: Send + 'static {
@@ -56,7 +56,7 @@ pub(crate) fn prepare<F: Float, E: Stepped>(
     notes: usize,
     effect: E,
     clock: Clock<Hz>,
-    readings: NoteReadings,
+    readings: NoteCounters,
 ) -> (Declaration, Box<dyn Processor<F>>) {
     let block = config.max_block().get() as u64;
     let steps = block.div_ceil(MIN_STEP) + 2;
@@ -88,7 +88,7 @@ struct Steps<E> {
     output: EventOutput,
     effect: E,
     clock: Clock<Hz>,
-    readings: NoteReadings,
+    readings: NoteCounters,
     seen: Counts,
 }
 

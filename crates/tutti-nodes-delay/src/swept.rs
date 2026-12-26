@@ -330,11 +330,12 @@ impl<F: Float> SweptDelay<F> {
         transport: impl Into<TransportSource>,
         division: BeatDuration,
     ) -> (Self, SyncedSweptDelayControls) {
+        let (transport_losses, readings) = TransportReadings::new();
         let controls = SyncedSweptDelayControls {
             centre: Param::new(sweep.centre),
             depth: Param::new(sweep.depth),
             division: Param::new(division),
-            readings: TransportReadings::default(),
+            readings,
             feedback: Param::new(sweep.feedback),
         };
         let node = Self {
@@ -346,7 +347,7 @@ impl<F: Float> SweptDelay<F> {
             rate: Rate::Beats(
                 transport.into(),
                 controls.division.clone(),
-                controls.readings.transport_losses.clone(),
+                transport_losses,
             ),
             feedback: controls.feedback.clone(),
             float: PhantomData,

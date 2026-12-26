@@ -1,5 +1,6 @@
 //! [`MidiFilter`].
 
+use crate::readings::{NoteCounters, NoteReadings};
 use tutti_buffers::Float;
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_midi_effects::Pass;
@@ -7,7 +8,6 @@ use tutti_param::Controls;
 
 use crate::NOTES;
 use crate::notes::{self, Settings};
-use crate::readings::NoteReadings;
 use tutti_nodes_control::{Published, Setting};
 
 /// Keeps the messages that a [`Pass`] names and drops the rest.
@@ -88,7 +88,7 @@ use tutti_nodes_control::{Published, Setting};
 pub struct MidiFilter {
     pass: Setting<Pass>,
     capacity: usize,
-    readings: NoteReadings,
+    counters: NoteCounters,
 }
 
 /// The settings and counts of a [`MidiFilter`].
@@ -118,14 +118,15 @@ impl MidiFilter {
     /// ```
     #[must_use]
     pub fn new(pass: Pass) -> (Self, MidiFilterControls) {
+        let (counters, readings) = NoteReadings::new();
         let node = Self {
             pass: Setting::new(pass),
             capacity: NOTES,
-            readings: NoteReadings::new(),
+            counters,
         };
         let controls = MidiFilterControls {
             pass: node.pass.clone(),
-            readings: node.readings.clone(),
+            readings,
         };
         (node, controls)
     }
@@ -147,7 +148,7 @@ impl<F: Float> Node<F> for MidiFilter {
         cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let lent = self.pass.reader(cx);
-        Ok(notes::prepare(self.capacity, lent, self.readings.clone()))
+        Ok(notes::prepare(self.capacity, lent, self.counters.clone()))
     }
 }
 

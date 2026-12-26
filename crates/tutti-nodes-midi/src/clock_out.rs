@@ -6,7 +6,7 @@ use tutti_graph_node::{
     Processor, RelativeRate,
 };
 use tutti_midi_effects::{ClockCounts, MIN_STEP};
-use tutti_rt_metrics::SharedCounter;
+use tutti_rt_metrics::{SharedCounter, SharedCounterWriter, shared_counter};
 use tutti_ump::Group;
 use tutti_units::{Frame, Losses, Samples};
 
@@ -115,7 +115,7 @@ const BESIDE: u64 = 8;
 pub struct ClockOut {
     transport: TransportSource,
     group: Group,
-    readings: ClockOutReadings,
+    counters: ClockOutCounters,
 }
 
 /// The counts of a [`ClockOut`]. Each counts from when the node was made, and a clone reads the
@@ -132,21 +132,37 @@ pub struct ClockOutReadings {
     pub transport_losses: SharedCounter<Losses>,
 }
 
+/// What the node adds to: the writers behind a [`ClockOutReadings`].
+#[derive(Clone, Debug)]
+struct ClockOutCounters {
+    losses: SharedCounterWriter<Losses>,
+    unplaced: SharedCounterWriter<Losses>,
+    transport_losses: SharedCounterWriter<Losses>,
+}
+
 impl ClockOut {
     /// Creates a node that sends what `transport` publishes, on the first Group, and its counts.
     ///
     /// See [`ClockOut`] for an example.
     #[must_use]
     pub fn new(transport: impl Into<TransportSource>) -> (Self, ClockOutReadings) {
+        let (losses_writer, losses) = shared_counter();
+        let (unplaced_writer, unplaced) = shared_counter();
+        let (transport_losses_writer, transport_losses) = shared_counter();
+        let counters = ClockOutCounters {
+            losses: losses_writer,
+            unplaced: unplaced_writer,
+            transport_losses: transport_losses_writer,
+        };
         let readings = ClockOutReadings {
-            losses: SharedCounter::new(),
-            unplaced: SharedCounter::new(),
-            transport_losses: SharedCounter::new(),
+            losses,
+            unplaced,
+            transport_losses,
         };
         let node = Self {
             transport: transport.into(),
             group: Group::MIN,
-            readings: readings.clone(),
+            counters,
         };
         (node, readings)
     }
@@ -199,12 +215,12 @@ impl<F: Float> Node<F> for ClockOut {
             effect: tutti_midi_effects::ClockOut::new(self.group),
             transport: SyncedTransport::new(
                 &self.transport,
-                self.readings.transport_losses.clone(),
+                self.counters.transport_losses.clone(),
                 cx,
             )
             .map_err(PrepareError::failed)?,
             stopped: Box::new(stopped_transport(cx)),
-            readings: self.readings.clone(),
+            counters: self.counters.clone(),
             seen: ClockCounts::default(),
         };
         Ok((ports, Box::new(processor)))
@@ -217,7 +233,7 @@ struct ClockOutProcessor {
     transport: SyncedTransport,
     /// What the effect reads while the transport is at another rate than the graph's.
     stopped: Box<Transport>,
-    readings: ClockOutReadings,
+    counters: ClockOutCounters,
     seen: ClockCounts,
 }
 
@@ -238,10 +254,10 @@ impl<F: Float> Processor<F> for ClockOutProcessor {
         });
         let now = self.effect.counts();
         if now != self.seen {
-            self.readings
+            self.counters
                 .losses
                 .add(Losses::refused(now.refused - self.seen.refused));
-            self.readings
+            self.counters
                 .unplaced
                 .add(Losses::lost(now.unplaced - self.seen.unplaced));
             self.seen = now;

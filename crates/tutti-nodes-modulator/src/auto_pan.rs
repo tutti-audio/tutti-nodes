@@ -198,9 +198,10 @@ impl<F: Float> AutoPan<F> {
         division: BeatDuration,
         depth: Bipolar,
     ) -> (Self, SyncedAutoPanControls) {
+        let (transport_losses, readings) = TransportReadings::new();
         let controls = SyncedAutoPanControls {
             division: Param::new(division),
-            readings: TransportReadings::default(),
+            readings,
             depth: Param::new(depth),
         };
         let node = Self {
@@ -208,7 +209,7 @@ impl<F: Float> AutoPan<F> {
             rate: Rate::Beats(
                 transport.into(),
                 controls.division.clone(),
-                controls.readings.transport_losses.clone(),
+                transport_losses,
             ),
             depth: controls.depth.clone(),
             float: PhantomData,

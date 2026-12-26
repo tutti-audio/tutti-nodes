@@ -1,5 +1,6 @@
 //! [`ChannelMap`].
 
+use crate::readings::{NoteCounters, NoteReadings};
 use tutti_buffers::Float;
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_midi_effects::Routes;
@@ -7,7 +8,6 @@ use tutti_param::Controls;
 
 use crate::NOTES;
 use crate::notes::{self, Settings};
-use crate::readings::NoteReadings;
 use tutti_nodes_control::{Published, Setting};
 
 /// Moves messages from one Group and channel to another.
@@ -89,7 +89,7 @@ use tutti_nodes_control::{Published, Setting};
 pub struct ChannelMap {
     routes: Setting<Routes>,
     capacity: usize,
-    readings: NoteReadings,
+    counters: NoteCounters,
 }
 
 /// The settings and counts of a [`ChannelMap`].
@@ -119,14 +119,15 @@ impl ChannelMap {
     /// ```
     #[must_use]
     pub fn new(routes: Routes) -> (Self, ChannelMapControls) {
+        let (counters, readings) = NoteReadings::new();
         let node = Self {
             routes: Setting::new(routes),
             capacity: NOTES,
-            readings: NoteReadings::new(),
+            counters,
         };
         let controls = ChannelMapControls {
             routes: node.routes.clone(),
-            readings: node.readings.clone(),
+            readings,
         };
         (node, controls)
     }
@@ -148,7 +149,7 @@ impl<F: Float> Node<F> for ChannelMap {
         cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let lent = self.routes.reader(cx);
-        Ok(notes::prepare(self.capacity, lent, self.readings.clone()))
+        Ok(notes::prepare(self.capacity, lent, self.counters.clone()))
     }
 }
 

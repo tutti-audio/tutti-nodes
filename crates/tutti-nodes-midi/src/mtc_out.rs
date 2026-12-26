@@ -7,7 +7,7 @@ use tutti_graph_node::{
 };
 use tutti_midi_effects::tutti_universal_sysex::mtc::TimeCode;
 use tutti_midi_effects::{MIN_STEP, MtcCounts};
-use tutti_rt_metrics::SharedCounter;
+use tutti_rt_metrics::{SharedCounter, SharedCounterWriter, shared_counter};
 use tutti_ump::Group;
 use tutti_units::{Frame, Losses, Samples};
 
@@ -122,7 +122,7 @@ pub struct MtcOut {
     transport: TransportSource,
     origin: TimeCode,
     group: Group,
-    readings: MtcOutReadings,
+    counters: MtcOutCounters,
 }
 
 /// The counts of an [`MtcOut`]. Each counts from when the node was made, and a clone reads the same
@@ -137,6 +137,13 @@ pub struct MtcOutReadings {
     pub transport_losses: SharedCounter<Losses>,
 }
 
+/// What the node adds to: the writers behind a [`MtcOutReadings`].
+#[derive(Clone, Debug)]
+struct MtcOutCounters {
+    losses: SharedCounterWriter<Losses>,
+    transport_losses: SharedCounterWriter<Losses>,
+}
+
 impl MtcOut {
     /// Creates a node that sends the time code of what `transport` publishes, on the first Group.
     ///
@@ -145,15 +152,21 @@ impl MtcOut {
     /// See [`MtcOut`] for an example.
     #[must_use]
     pub fn new(transport: impl Into<TransportSource>, origin: TimeCode) -> (Self, MtcOutReadings) {
+        let (losses_writer, losses) = shared_counter();
+        let (transport_losses_writer, transport_losses) = shared_counter();
+        let counters = MtcOutCounters {
+            losses: losses_writer,
+            transport_losses: transport_losses_writer,
+        };
         let readings = MtcOutReadings {
-            losses: SharedCounter::new(),
-            transport_losses: SharedCounter::new(),
+            losses,
+            transport_losses,
         };
         let node = Self {
             transport: transport.into(),
             origin,
             group: Group::MIN,
-            readings: readings.clone(),
+            counters,
         };
         (node, readings)
     }
@@ -186,12 +199,12 @@ impl<F: Float> Node<F> for MtcOut {
             effect: tutti_midi_effects::MtcOut::new(self.group, self.origin),
             transport: SyncedTransport::new(
                 &self.transport,
-                self.readings.transport_losses.clone(),
+                self.counters.transport_losses.clone(),
                 cx,
             )
             .map_err(PrepareError::failed)?,
             stopped: Box::new(stopped_transport(cx)),
-            readings: self.readings.clone(),
+            counters: self.counters.clone(),
             seen: MtcCounts::default(),
         };
         Ok((ports, Box::new(processor)))
@@ -204,7 +217,7 @@ struct MtcOutProcessor {
     transport: SyncedTransport,
     /// What the effect is idle by while the transport is at another rate than the graph's.
     stopped: Box<Transport>,
-    readings: MtcOutReadings,
+    counters: MtcOutCounters,
     seen: MtcCounts,
 }
 
@@ -232,7 +245,7 @@ impl<F: Float> Processor<F> for MtcOutProcessor {
         });
         let now = self.effect.counts();
         if now != self.seen {
-            self.readings
+            self.counters
                 .losses
                 .add(Losses::refused(now.refused - self.seen.refused));
             self.seen = now;

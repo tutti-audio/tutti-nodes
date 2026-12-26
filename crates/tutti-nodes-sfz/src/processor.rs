@@ -34,7 +34,7 @@ use tutti_voice_allocation::{FrameClock, Input, InputReader};
 use crate::bus::{BUSES, Buses, SENDS};
 use crate::channel::{Channel, Surroundings};
 use crate::load::LoadedSfz;
-use crate::node::{SfzConfig, SfzReadings};
+use crate::node::{SfzConfig, SfzCounters};
 use crate::pool::{Carry, Pool, Slot, Sounding, Sources, Strikes, pool_size};
 use crate::room::Room;
 use crate::stream::{Paging, Reading, is_streamed};
@@ -193,7 +193,7 @@ pub(crate) struct Parts<F> {
     pub(crate) set: Gauge<u64>,
     pub(crate) transport: Option<SyncedTransport>,
     pub(crate) sounding: Option<GaugeWriter<u32>>,
-    pub(crate) readings: SfzReadings,
+    pub(crate) counters: SfzCounters,
     pub(crate) paging: Paging,
 }
 
@@ -240,7 +240,7 @@ struct Engine<F: Float> {
     transport: Option<SyncedTransport>,
     mix: Buses<F>,
     sounding: Option<GaugeWriter<u32>>,
-    readings: SfzReadings,
+    counters: SfzCounters,
     paging: Paging,
     /// A window with no page.
     bare: Window,
@@ -394,7 +394,7 @@ impl<F: Float + SamplePoint<F>> SfzProcessor<F> {
             set,
             transport,
             sounding,
-            readings,
+            counters,
             paging,
         } = parts;
         let voices = config.voices.get();
@@ -446,7 +446,7 @@ impl<F: Float + SamplePoint<F>> SfzProcessor<F> {
             transport,
             mix: Buses::new(config.outputs, block),
             sounding,
-            readings,
+            counters,
             paging,
             bare: Window::new(),
         };
@@ -664,7 +664,7 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
             loaded: file.loaded,
             place,
             former: which == Which::Former,
-            unvoiced: &self.readings.unvoiced,
+            unvoiced: &self.counters.unvoiced,
         };
         call(&mut file.audio.selector, file.loaded, &world, &mut carry);
     }
@@ -706,7 +706,7 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
             };
             if let Some(victim) = victim {
                 self.cut(victim, files, frame);
-                self.readings.stolen.add(Losses::evicted(1));
+                self.counters.stolen.add(Losses::evicted(1));
             }
             let free = |pool: &Pool<F>| pool.slots.iter().position(|s| s.sounding.is_none());
             // With every voice busy, one of those fading is over sooner than it would be.
@@ -714,10 +714,10 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
                 && let Some(victim) = self.voices.pool.first_to_go(Sounding::is_off)
             {
                 self.cut(victim, files, frame);
-                self.readings.stolen.add(Losses::evicted(1));
+                self.counters.stolen.add(Losses::evicted(1));
             }
             let Some(slot) = free(&self.voices.pool) else {
-                self.readings.unvoiced.add(Losses::refused(1));
+                self.counters.unvoiced.add(Losses::refused(1));
                 continue;
             };
             let channel = pending.strike.note.channel;
@@ -1386,7 +1386,7 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
             let missing = slot.voice.missing().get();
             if missing > slot.counted {
                 let late = (missing - slot.counted) as u64;
-                self.readings.missing.add(Losses::lost(late));
+                self.counters.missing.add(Losses::lost(late));
                 slot.counted = missing;
             }
         }
@@ -1406,7 +1406,7 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         {
             let overflows = file.audio.selector.overflows();
             if overflows > file.audio.overflows {
-                self.readings
+                self.counters
                     .overflows
                     .add(Losses::refused(overflows - file.audio.overflows));
                 file.audio.overflows = overflows;

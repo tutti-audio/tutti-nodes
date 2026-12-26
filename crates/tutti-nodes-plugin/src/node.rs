@@ -21,7 +21,7 @@ use tutti_ump::function_block::GroupsSpanned;
 use tutti_units::{Frame, Normalized, Semitones};
 
 use crate::block::PluginBlock;
-use crate::controls::{PluginControls, PluginReadings};
+use crate::controls::{PluginControls, PluginCounters, PluginReadings};
 use crate::events_in::EventsIn;
 use crate::events_out::EventsOut;
 use crate::hosted::Hosted;
@@ -123,7 +123,7 @@ pub struct PluginNode<P> {
     transport: TransportSource,
     recording: Param<bool>,
     notices: Publisher<tutti_units::Tail>,
-    readings: PluginReadings,
+    counters: PluginCounters,
     params: Vec<(ParamId, Param<Normalized>)>,
     groups: GroupsSpanned,
     bend_range: Semitones,
@@ -260,9 +260,8 @@ impl<P: Send> PluginNode<P> {
         let sent = sender.send(processor);
         debug_assert!(sent.is_ok(), "a new slot is empty");
         let notices = Publisher::new(activation.tail());
-        let readings = PluginReadings::new();
-        let controls =
-            PluginControls::new(sender, notices.clone(), activation.tail(), readings.clone());
+        let (counters, readings) = PluginReadings::new();
+        let controls = PluginControls::new(sender, notices.clone(), activation.tail(), readings);
         let node = Self {
             processor: Some(receiver),
             limit,
@@ -273,7 +272,7 @@ impl<P: Send> PluginNode<P> {
             transport: transport.into(),
             recording: Param::new(false),
             notices,
-            readings,
+            counters,
             params: Vec::new(),
             groups: GroupsSpanned::MIN,
             bend_range: Semitones::new(48.0),
@@ -416,7 +415,7 @@ impl<F: Float, P: Hosted<F>> Node<F> for PluginNode<P> {
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         self.check(cx).map_err(PrepareError::failed)?;
         // Before the processor is taken: a refusal leaves the node to be prepared again.
-        let transport_losses = self.readings.transport_losses.clone();
+        let transport_losses = self.counters.transport_losses.clone();
         let mut transport = SyncedTransport::new(&self.transport, transport_losses, cx)
             .map_err(PrepareError::failed)?;
         let told = transport.read(Frame::ZERO..Frame::ZERO, |song| {
@@ -486,7 +485,7 @@ impl<F: Float, P: Hosted<F>> Node<F> for PluginNode<P> {
                 has_event_output,
                 self.activation.tail(),
             ),
-            readings: self.readings.clone(),
+            counters: self.counters.clone(),
             seen: crate::block::Seen::default(),
         };
         Ok(ports.finish(block))

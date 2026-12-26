@@ -6,7 +6,7 @@ use tutti_graph_node::{
     PrepareError, Processor, RelativeRate,
 };
 use tutti_midi_effects::SentNotes;
-use tutti_rt_metrics::SharedCounter;
+use tutti_rt_metrics::{SharedCounter, SharedCounterWriter, shared_counter};
 use tutti_ump::midi1::channel_voice;
 use tutti_ump::midi1::control_change::ControllerNumber;
 use tutti_ump::translation::Translator;
@@ -108,7 +108,7 @@ const CHANNELS: u32 = 256;
 pub struct ToMidi2 {
     timeout: Seconds,
     capacity: usize,
-    readings: ToMidi2Readings,
+    losses: SharedCounterWriter<Losses>,
 }
 
 /// The counts of a [`ToMidi2`]. A clone reads the same count.
@@ -127,13 +127,12 @@ impl ToMidi2 {
     /// See [`ToMidi2`] for an example.
     #[must_use]
     pub fn new(timeout: Seconds) -> (Self, ToMidi2Readings) {
-        let readings = ToMidi2Readings {
-            losses: SharedCounter::new(),
-        };
+        let (losses_writer, losses) = shared_counter();
+        let readings = ToMidi2Readings { losses };
         let node = Self {
             timeout,
             capacity: NOTES,
-            readings: readings.clone(),
+            losses: losses_writer,
         };
         (node, readings)
     }
@@ -171,7 +170,7 @@ impl<F: Float> Node<F> for ToMidi2 {
                 timeout: timeout.max(1),
             },
             sent,
-            losses: self.readings.losses.clone(),
+            losses: self.losses.clone(),
             seen: Losses::ZERO,
         };
         Ok((ports, Box::new(processor)))
@@ -247,7 +246,7 @@ struct ToMidi2Processor {
     translator: Box<Translator>,
     pending: Pending,
     sent: SentNotes,
-    losses: SharedCounter<Losses>,
+    losses: SharedCounterWriter<Losses>,
     /// The translator's count as the handle has it.
     seen: Losses,
 }
