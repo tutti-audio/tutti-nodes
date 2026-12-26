@@ -3,12 +3,11 @@
 use crate::rig::*;
 use crate::starved::*;
 use crate::streamed::*;
+use arc_lend::Publisher;
 use tutti_buffers::ChannelMap;
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
-use tutti_nodes_clip::{
-    ClipError, Cover, Filled, Pin, Publisher, StreamCapacity, StreamedClip, Target,
-};
+use tutti_nodes_clip::{ClipError, Cover, Filled, Pin, StreamCapacity, StreamedClip, Target};
 use tutti_timeline::{At, Command, Machine, SecondsPerSecond, Segment, TimeMap, Transport};
 use tutti_units::{Beat, Frame, Seconds};
 

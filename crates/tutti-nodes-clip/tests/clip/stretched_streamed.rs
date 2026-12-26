@@ -4,6 +4,7 @@
 
 use crate::rig::*;
 use crate::streamed::{capacity, load};
+use arc_lend::Publisher;
 use std::sync::Arc;
 use tutti_buffers::{AudioBuf, ChannelMap};
 use tutti_dsp_sample::{ReadRate, SampleLayout};
@@ -11,8 +12,8 @@ use tutti_graph_node::RenderConfig;
 use tutti_nodes_clip::tutti_dsp_stft::HopOffset;
 use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
 use tutti_nodes_clip::{
-    ClipAudio, ClipFeeder, Publisher, StreamCapacity, StretchedClip, StretchedClipHandle,
-    StretchedClipValue, StretchedStreamedClip, StretchedStreamedClipHandle, VocoderSettings,
+    ClipAudio, ClipFeeder, StreamCapacity, StretchedClip, StretchedClipHandle, StretchedClipValue,
+    StretchedStreamedClip, StretchedStreamedClipHandle, VocoderSettings,
 };
 use tutti_timeline::{SecondsPerSecond, Segment, TimeMap, Transport};
 use tutti_units::{Beat, Samples, Seconds};

@@ -1,13 +1,14 @@
 //! The node in a graph: a change of latency, a removal, and idling.
 
 use crate::rig::*;
+use arc_lend::Publisher;
 use assert_no_alloc::assert_no_alloc;
 use tutti_buffers::{ChannelMap, MaxBlock};
 use tutti_graph::{Graph, NodeKey, Port, Renderer, Wire};
 use tutti_graph_node::{
     Declaration, Io, Node, PrepareContext, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_clip::{Clip, Publisher};
+use tutti_nodes_clip::Clip;
 use tutti_units::{Latency, Samples};
 
 const BLOCK: usize = 512;

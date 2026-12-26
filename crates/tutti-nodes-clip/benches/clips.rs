@@ -1,6 +1,7 @@
 //! The cost of one block of 100 playing clips, stereo, at speed 2: cubic and sinc; and of 64-frame
 //! blocks of 100 clips through a warp map with a marker every 64 frames.
 
+use arc_lend::Publisher;
 use criterion::{Criterion, criterion_group, criterion_main};
 use std::hint::black_box;
 use std::sync::Arc;
@@ -8,7 +9,7 @@ use tutti_buffers::{AudioBuf, ChannelCount, ChannelMap, Planes};
 use tutti_dsp_sample::{Loop, LoopMode, SampleLayout};
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig};
-use tutti_nodes_clip::{Clip, ClipAudio, ClipInterpolation, ClipMap, ClipValue, Publisher};
+use tutti_nodes_clip::{Clip, ClipAudio, ClipInterpolation, ClipMap, ClipValue};
 use tutti_tempo::TempoMap;
 use tutti_timeline::{Playback, SecondsPerSecond, Segment, TimeMap, Transport};
 use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples, Seconds};

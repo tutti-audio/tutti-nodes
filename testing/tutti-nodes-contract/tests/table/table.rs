@@ -11,6 +11,7 @@ use crate::row::{Release, centre, group_delay, no_impulse, onset, row};
 use crate::sinks::{
     audio_tap, event_tap, feedback_send, level_meter, loudness_meter, stereo_meter, true_peak_meter,
 };
+use arc_lend::Publisher;
 use core::num::NonZeroUsize;
 use std::sync::Arc;
 use tutti_buffers::{
@@ -45,7 +46,7 @@ use tutti_nodes_convolution::{
     Convolver, Head, ImpulseResponse, MatrixConvolver, MatrixImpulseResponse, Partitioning, Swap,
 };
 use tutti_nodes_cv::{ControllersToCv, NoteToCv, PolyToCv, Signal as CvSignal};
-use tutti_nodes_delay::{FeedbackDelay, Phaser, Publisher, SweptDelay, Vibrato};
+use tutti_nodes_delay::{FeedbackDelay, Phaser, SweptDelay, Vibrato};
 use tutti_nodes_distortion::{
     BitCrusher, DiodeClipper, Hysteresis, Quantizer, TubeStage, Waveshaper,
 };

@@ -45,17 +45,17 @@ use crate::song::transport_at;
 /// use tutti_nodes_plugin::tutti_plugin::param::Param;
 /// use tutti_nodes_plugin::tutti_plugin::ump::function_block::GroupsSpanned;
 /// use tutti_nodes_plugin::tutti_timeline::Transport;
-/// use tutti_nodes_plugin::{PluginControls, PluginNode, Publisher};
+/// use tutti_nodes_plugin::{PluginControls, PluginNode, TransportPublisher};
 /// use tutti_units::Semitones;
 ///
 /// fn make(
 ///     processor: Processor<f32>,
 ///     controller: &Controller,
 ///     setup: &Setup,
-///     transport: &Publisher<Transport>,
+///     transport: &TransportPublisher,
 ///     recording: &Param<bool>, // one value for all your plugin nodes
 /// ) -> (PluginNode<Processor<f32>>, PluginControls<Processor<f32>>) {
-///     let (node, controls) = PluginNode::new(processor, controller, setup, transport);
+///     let (node, controls) = PluginNode::new(processor, controller, setup, transport.source());
 ///     let node = node
 ///         .with_recording(recording)
 ///         .with_groups(GroupsSpanned::MIN)
@@ -216,17 +216,17 @@ impl<F: Float> PluginNode<server::Processor<F>> {
     /// use tutti_nodes_plugin::tutti_plugin::Setup;
     /// use tutti_nodes_plugin::tutti_plugin::server::{Controller, Processor};
     /// use tutti_nodes_plugin::tutti_timeline::Transport;
-    /// use tutti_nodes_plugin::{PluginControls, PluginNode, Publisher};
+    /// use tutti_nodes_plugin::{PluginControls, PluginNode, TransportPublisher};
     ///
     /// fn make(
     ///     processor: Processor<f32>,
     ///     controller: &Controller,
     ///     setup: &Setup,
-    ///     transport: &Publisher<Transport>,
+    ///     transport: &TransportPublisher,
     /// ) -> (PluginNode<Processor<f32>>, PluginControls<Processor<f32>>) {
     ///     // A block of 512 frames at 48 kHz lasts about 10.7 ms.
     ///     let limit = Duration::from_millis(5);
-    ///     PluginNode::in_server(processor, controller, setup, transport, limit)
+    ///     PluginNode::in_server(processor, controller, setup, transport.source(), limit)
     /// }
     /// ```
     #[must_use]

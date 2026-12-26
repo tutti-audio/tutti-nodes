@@ -1,15 +1,14 @@
 //! A transport at another rate than the graph's: refused at `prepare`, and one published later is
 //! counted and not followed, the node doing what it does at a stop.
 
+use arc_lend::Publisher;
 use tutti_graph_node::Node;
 use tutti_nodes_contract::{
     heard_publishing, queued_changes_are_sent_on_their_frames, refuses_the_other_rate, song_at,
 };
 use tutti_nodes_midi::tutti_timeline::{Playback, Transport};
 use tutti_nodes_midi::tutti_universal_sysex::mtc::{Rate, TimeCode};
-use tutti_nodes_midi::{
-    Arpeggiator, ClipPlayer, ClockOut, MidiDelay, MtcOut, NoteRepeat, Publisher,
-};
+use tutti_nodes_midi::{Arpeggiator, ClipPlayer, ClockOut, MidiDelay, MtcOut, NoteRepeat};
 use tutti_rt_metrics::SharedCounter;
 use tutti_ump::Ump;
 use tutti_units::{Beat, BeatDuration, Losses, SampleRate};

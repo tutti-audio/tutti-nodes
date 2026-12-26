@@ -1,6 +1,7 @@
 //! A transport at another rate than the graph's: refused at `prepare`, and one published later is
 //! counted and not followed, the sweep or the time running on as it was.
 
+use arc_lend::Publisher;
 use core::num::NonZeroUsize;
 
 use tutti_buffers::ChannelMap;
@@ -13,7 +14,7 @@ use tutti_nodes_contract::{
     song_at,
 };
 use tutti_nodes_delay::tutti_timeline::Transport;
-use tutti_nodes_delay::{FeedbackDelay, Phaser, Publisher, SweptDelay, SyncedSweep, Vibrato};
+use tutti_nodes_delay::{FeedbackDelay, Phaser, SweptDelay, SyncedSweep, Vibrato};
 use tutti_rt_metrics::SharedCounter;
 use tutti_units::{BeatDuration, Cents, Feedback, Losses, Phase, SampleRate, Seconds};
 

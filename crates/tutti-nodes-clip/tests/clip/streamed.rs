@@ -2,6 +2,7 @@
 //! renders, and its pages belong to the node.
 
 use crate::rig::*;
+use arc_lend::Publisher;
 use assert_no_alloc::assert_no_alloc;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -14,7 +15,7 @@ use tutti_nodes_clip::Generation;
 use tutti_nodes_clip::tutti_nodes_stream::{ClipSource, MemorySource};
 use tutti_nodes_clip::{
     Clip, ClipAudio, ClipError, ClipFade, ClipFeeder, ClipInterpolation, ClipMap, ClipValue,
-    FeedError, Filled, Publisher, StreamCapacity, StreamedClip, StreamedClipHandle,
+    FeedError, Filled, StreamCapacity, StreamedClip, StreamedClipHandle,
 };
 use tutti_timeline::{Command, Machine, SecondsPerSecond, Segment, TimeMap, Transport};
 use tutti_units::{Beat, BeatDuration, Frame, Gain, SampleRate, Samples, Seconds};

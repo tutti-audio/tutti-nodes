@@ -37,8 +37,6 @@ tutti-units = { workspace = true, features = ["metrics"] }
 tutti-param.workspace = true
 # The transport a synced tremolo or auto-pan reads; `Transport` is in the public API.
 tutti-timeline.workspace = true
-# The cell a transport is published through; `Publisher` is in the public API.
-arc-lend.workspace = true
 # `ChannelMap` and `Float`: the width of the node and the sample format it modulates.
 tutti-buffers.workspace = true
 # `Tremolo`, `AutoPan`, `RingModulator` and `FrequencyShifter`, and their controls.
@@ -47,6 +45,8 @@ tutti-dsp-modulator.workspace = true
 tutti-dsp-oscillator.workspace = true
 
 [dev-dependencies]
+# The publisher of a transport the tests publish on purpose.
+arc-lend.workspace = true
 # The `serde` feature's tests.
 serde.workspace = true
 serde_json.workspace = true

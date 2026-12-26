@@ -1,11 +1,12 @@
 //! The nodes that play in time, under a published transport.
 
+use arc_lend::Publisher;
 use tutti_events::Timed;
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig};
 use tutti_nodes_control::HostTransportWriter;
 use tutti_nodes_midi::tutti_timeline::{HostPosition, LoopRegion, Playback, Transport};
-use tutti_nodes_midi::{Arpeggiator, MidiDelay, NoteRepeat, Publisher};
+use tutti_nodes_midi::{Arpeggiator, MidiDelay, NoteRepeat};
 use tutti_tempo::TempoMap;
 use tutti_units::{Beat, BeatDuration, Bpm, Frame, Hz, SampleRate, Samples, Seconds};
 

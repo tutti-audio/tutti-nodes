@@ -1,6 +1,7 @@
 //! The synced tremolo and auto-pan: the phase of the song position under constructed transports, and
 //! the free nodes against the dsp's runners.
 
+use arc_lend::Publisher;
 use std::f64::consts::{FRAC_PI_4, TAU};
 use tutti_graph_node::testing::prepare_alone;
 
@@ -15,7 +16,7 @@ use tutti_nodes_contract::{
     sound_between_silences, writes_every_output_sample,
 };
 use tutti_nodes_modulator::tutti_timeline::Transport;
-use tutti_nodes_modulator::{AutoPan, LfoWave, Publisher, Tremolo};
+use tutti_nodes_modulator::{AutoPan, LfoWave, Tremolo};
 use tutti_units::{BeatDuration, Bipolar, Hz, SampleRate, Samples};
 
 /// The frames of a block of the renders here, off the control grid.

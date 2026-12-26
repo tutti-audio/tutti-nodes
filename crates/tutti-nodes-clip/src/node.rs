@@ -5,14 +5,13 @@ use crate::handle::{ClipHandle, Shared};
 use crate::material::{Material, Memory};
 use crate::processor::{ClipProcessor, Direct, Engine, Sleep, Voice};
 use crate::value::ClipAudio;
-use arc_lend::Publisher;
 use core::fmt;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_sample::SamplePoint;
 use tutti_graph_node::{
     Declaration, FixedRate, Node, PrepareContext, PrepareError, Processor, RenderConfig,
 };
-use tutti_timeline::Transport;
+use tutti_nodes_control::PublishedTransport;
 
 /// A piece of audio in memory, placed on the timeline.
 ///
@@ -27,7 +26,7 @@ use tutti_timeline::Transport;
 /// use std::sync::Arc;
 /// use tutti_buffers::{AudioBuf, ChannelMap};
 /// use tutti_dsp_sample::SampleLayout;
-/// use tutti_nodes_clip::{Clip, ClipAudio, ClipValue, Publisher};
+/// use tutti_nodes_clip::{Clip, ClipAudio, ClipValue, TransportPublisher};
 /// use tutti_nodes_clip::tutti_timeline::{Playback, Transport};
 /// use tutti_tempo::TempoMap;
 /// use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
@@ -42,7 +41,7 @@ use tutti_timeline::Transport;
 ///     Samples::new(512),
 /// )
 /// .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::ZERO })?;
-/// let transport = Publisher::new(transport);
+/// let transport = TransportPublisher::new(transport);
 ///
 /// let (mut clip, mut handle) = Clip::<f32>::new(&config, ChannelMap::MONO, &transport);
 /// let take = Arc::new(AudioBuf::from_mono(SampleRate::HZ_48000, &[0.5f32; 100]));
@@ -138,7 +137,7 @@ impl<F: Float> Clip<F> {
     pub fn new(
         config: &RenderConfig,
         channels: ChannelMap,
-        transport: &Publisher<Transport>,
+        transport: impl Into<PublishedTransport>,
     ) -> (Self, ClipHandle<F>) {
         let (shared, handle) = ClipHandle::pair(config, channels, transport);
         (Self { shared }, handle)
@@ -187,7 +186,7 @@ impl<F: Float, A: Send + Sync + 'static> Shared<F, A> {
         let mut declaration = Declaration::new();
         let output = declaration.audio_output(self.channels);
         declaration.set_final_call(FixedRate::ZERO);
-        let mut transport = cx.reader(&self.transport);
+        let mut transport = self.transport.reader(cx);
         let mut values = cx.reader(&self.values);
         let transport_seen = transport.lend().seq();
         let (value_seen, content, place) = {

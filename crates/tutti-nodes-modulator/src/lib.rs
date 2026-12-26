@@ -109,8 +109,6 @@ mod ring;
 mod shifter;
 mod tremolo;
 
-/// The handle you publish a song's [`Transport`](tutti_timeline::Transport) through.
-pub use arc_lend::Publisher;
 pub use auto_pan::{AutoPan, AutoPanControls, SyncedAutoPanControls};
 pub use ring::{RingModulator, RingModulatorControls};
 pub use shifter::{FrequencyShifter, FrequencyShifterControls};
@@ -127,6 +125,8 @@ pub use tutti_dsp_oscillator::PulseWidth;
 pub use tutti_graph_node;
 /// The control inputs of a node and the transport it follows, re-exported.
 pub use tutti_nodes_control;
+/// Plays, stops and moves through the song the synced nodes follow.
+pub use tutti_nodes_control::TransportPublisher;
 /// Why adding a synced node fails, where its transport comes from, and what it reports.
 pub use tutti_nodes_control::{TransportRateError, TransportReadings, TransportSource};
 /// The parameter values behind the knobs of a node, re-exported.

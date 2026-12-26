@@ -2,9 +2,10 @@
 //! makes the transports, as an app's would. At 120 BPM a beat is 24 000 frames.
 
 use crate::rig::*;
+use arc_lend::Publisher;
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::NodeRig;
-use tutti_nodes_clip::{Clip, ClipValue, Publisher};
+use tutti_nodes_clip::{Clip, ClipValue};
 use tutti_tempo::TempoMap;
 use tutti_timeline::{At, Command, Locate, Machine, Roll};
 use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};

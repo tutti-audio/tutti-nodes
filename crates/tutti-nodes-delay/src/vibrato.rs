@@ -218,11 +218,11 @@ impl<F: Float> Vibrato<F> {
     /// ```
     /// use tutti_buffers::ChannelMap;
     /// use tutti_nodes_delay::tutti_timeline::Transport;
-    /// use tutti_nodes_delay::{Publisher, Vibrato};
+    /// use tutti_nodes_delay::{TransportPublisher, Vibrato};
     /// use tutti_tempo::TempoMap;
     /// use tutti_units::{BeatDuration, Bpm, Cents, SampleRate, Samples, Seconds};
     ///
-    /// let transport = Publisher::new(Transport::new(
+    /// let transport = TransportPublisher::new(Transport::new(
     ///     TempoMap::constant(Bpm::new(120.0).unwrap()),
     ///     Default::default(),
     ///     SampleRate::HZ_48000,
@@ -232,7 +232,7 @@ impl<F: Float> Vibrato<F> {
     ///     ChannelMap::STEREO,
     ///     Seconds::new(0.005),
     ///     Cents::new(30.0),
-    ///     &transport,
+    ///     transport.source(),
     ///     BeatDuration::new(0.5),
     /// );
     /// assert_eq!(knobs.division.load(), BeatDuration::new(0.5));

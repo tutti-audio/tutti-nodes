@@ -23,11 +23,11 @@ use tutti_buffers::{AudioBuf, ChannelMap, Interleaved, MaxBlock, Planes, PlanesM
 use tutti_dsp_sample::SampleLayout;
 use tutti_graph::{Graph, NodeKey, Port, Renderer, Wire};
 use tutti_graph_node::{AudioInput, RenderConfig};
-use tutti_nodes_clip::{Clip, ClipAudio, ClipValue, Publisher};
+use tutti_nodes_clip::{Clip, ClipAudio, ClipValue, TransportPublisher};
 use tutti_nodes_inlet::{Inlet, InletWriter};
 use tutti_nodes_tap::{AudioTap, AudioTapReader, Pull};
 use tutti_tempo::TempoMap;
-use tutti_timeline::{At, Command, LoopRegion, Machine, StopMode, Transport};
+use tutti_timeline::{At, Command, LoopRegion, StopMode, Transport};
 use tutti_units::{Beat, Bpm, Frame, Losses, SampleRate, Samples};
 
 pub(crate) const BLOCK: usize = 512;
@@ -144,7 +144,7 @@ pub(crate) fn record_and_play(ring: Samples, drain_every: usize) -> Result<Playe
     app.send(Command::Play { at: At::NextBlock })?;
 
     // The punches, asked of the transport that will be recorded over.
-    let transport = app.machine.transport().clone();
+    let transport = app.transport.transport().clone();
     let from = transport
         .next_frame_at(IN, Frame::new(app.now))
         .ok_or("no punch in")?;
@@ -206,8 +206,7 @@ struct App {
     speaker: Port<AudioInput>,
     /// Stands for the device's input: the app pushes what arrives, block by block.
     input: InletWriter<f32>,
-    machine: Machine,
-    transport: Publisher<Transport>,
+    transport: TransportPublisher,
     /// The output frames rendered.
     now: u64,
     out: Vec<[f32; 2]>,
@@ -245,21 +244,18 @@ impl App {
             renderer: parts.renderer,
             speaker,
             input,
-            transport: Publisher::new(transport.clone()),
-            machine: Machine::new(transport),
+            transport: TransportPublisher::new(transport),
             now: 0,
             out: Vec::new(),
         };
         Ok((app, reader))
     }
 
-    /// Sends a command, applies it on the frame of the next block, and publishes the transport.
+    /// Sends a command and applies it on the frame of the next block.
     fn send(&mut self, command: Command) -> Result<(), Box<dyn Error>> {
         let now = Frame::new(self.now);
-        self.machine.command(command, now)?;
-        if let Some(transport) = self.machine.advance(now) {
-            self.transport.publish(transport.clone());
-        }
+        self.transport.command(command, now)?;
+        self.transport.advance(now);
         Ok(())
     }
 

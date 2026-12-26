@@ -13,6 +13,7 @@
 //! with `clips` separates what an idle node costs from what a sounding one does) or `stopped`
 //! (the 1 000 clips on a stopped transport, each skipped after it is asked whether it wakes).
 
+use arc_lend::Publisher;
 use std::hint::black_box;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -25,7 +26,7 @@ use tutti_graph::{Graph, NodeKey, Port, Renderer, Wire};
 use tutti_graph_node::{AudioInput, RenderConfig};
 use tutti_nodes_clip::tutti_nodes_stream::{ClipSource, MemorySource};
 use tutti_nodes_clip::{
-    ClipFeeder, ClipValue, Filled, Publisher, StreamCapacity, StreamedClip, StreamedClipHandle,
+    ClipFeeder, ClipValue, Filled, StreamCapacity, StreamedClip, StreamedClipHandle,
 };
 use tutti_tempo::TempoMap;
 use tutti_timeline::{Playback, Transport};

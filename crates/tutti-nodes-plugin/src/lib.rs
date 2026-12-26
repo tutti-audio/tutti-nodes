@@ -20,7 +20,7 @@
 //! use tutti_nodes_plugin::tutti_timeline::Transport;
 //! use tutti_nodes_plugin::tutti_timeline::tutti_tempo::TempoMap;
 //! use tutti_nodes_plugin::tutti_units::{Amplitude, Bpm, Hz};
-//! use tutti_nodes_plugin::{PluginNode, Publisher};
+//! use tutti_nodes_plugin::{PluginNode, TransportPublisher};
 //!
 //! fn main() -> Result<(), Box<dyn std::error::Error>> {
 //!     let config = RenderConfig::default(); // as the graph: 48 kHz, blocks of 512
@@ -42,13 +42,14 @@
 //!     let (mut controller, processor) = plugin.activate::<f32>(setup.clone())?;
 //!
 //!     // Make the node. A plugin is told the tempo and the position of the song.
-//!     let transport = Publisher::new(Transport::new(
+//!     let transport = TransportPublisher::new(Transport::new(
 //!         TempoMap::constant(Bpm::new(120.0).ok_or("a tempo")?),
 //!         Default::default(),
 //!         config.sample_rate(),
 //!         config.max_block().samples(),
 //!     ));
-//!     let (mut node, mut controls) = PluginNode::new(processor, &controller, &setup, &transport);
+//!     let source = transport.source();
+//!     let (mut node, mut controls) = PluginNode::new(processor, &controller, &setup, source);
 //!     let knob_input = node.add_control(knob, &value)?;
 //!
 //!     // Add it, a slow wave and a speaker to the graph, and wire them.
@@ -107,7 +108,7 @@
 //! use tutti_nodes_plugin::tutti_plugin::Setup;
 //! use tutti_nodes_plugin::tutti_plugin::in_process::{Controller, Processor};
 //! use tutti_nodes_plugin::tutti_timeline::Transport;
-//! use tutti_nodes_plugin::{PluginControls, PluginNode, Publisher};
+//! use tutti_nodes_plugin::{PluginControls, PluginNode, TransportPublisher};
 //!
 //! type Made = (Controller, PluginNode<Processor<f32>>, PluginControls<Processor<f32>>);
 //!
@@ -115,7 +116,7 @@
 //!     controller: Controller,
 //!     processor: Processor<f32>, // from `PluginControls::take_back`
 //!     setup: &Setup,
-//!     transport: &Publisher<Transport>,
+//!     transport: &TransportPublisher,
 //! ) -> Result<Made, Box<dyn std::error::Error>> {
 //!     let stopped = controller.deactivate(processor)?;
 //!     let (mut controller, processor) = stopped.plugin.activate::<f32>(setup.clone())?;
@@ -123,7 +124,7 @@
 //!     for (id, value) in stopped.pending {
 //!         controller.set(id, value)?;
 //!     }
-//!     let (node, controls) = PluginNode::new(processor, &controller, setup, transport);
+//!     let (node, controls) = PluginNode::new(processor, &controller, setup, transport.source());
 //!     // Add the node to the graph, wire it as the old one was, and commit. The graph then
 //!     // knows the new latency.
 //!     Ok((controller, node, controls))
@@ -134,46 +135,40 @@
 //!
 //! # Playing the song
 //!
-//! A *transport* says whether the song plays, where it is and how fast. To line up nodes with
-//! different latencies, the graph renders some of them ahead. So give each transport command the
-//! first frame that no node has rendered yet, and publish the result.
+//! A *transport* says whether the song plays, where it is and how fast. You change it through a
+//! [`TransportPublisher`]. To line up nodes with different latencies, the graph renders some of
+//! them ahead, so give the publisher the graph's latency, and each command the frames rendered.
 //!
-//! Also tell the `Machine`, now and then, how far the graph has rendered. It then forgets the
-//! commands that are done and has room for new ones:
+//! Call [`advance`](TransportPublisher::advance) now and then. It ends the commands that are done
+//! and makes room for new ones:
 //!
 //! ```
-//! use tutti_nodes_plugin::Publisher;
-//! use tutti_nodes_plugin::tutti_timeline::{At, Command, CommandError, Machine, Transport};
+//! use tutti_nodes_plugin::TransportPublisher;
+//! use tutti_nodes_plugin::tutti_timeline::{At, Command, CommandError};
 //! use tutti_units::{Frame, Samples};
 //!
 //! /// `rendered` is the count of frames the graph has rendered, `latency` is
 //! /// `Graph::output_latency`, and `spare` is what the audio thread may render before it sees
 //! /// the change: a block or two.
 //! fn play(
-//!     machine: &mut Machine,
-//!     transport: &Publisher<Transport>,
+//!     transport: &mut TransportPublisher,
 //!     rendered: Frame,
 //!     latency: Samples,
 //!     spare: Samples,
 //! ) -> Result<(), CommandError> {
-//!     let from = rendered + latency + spare;
-//!     let queued = machine.command(Command::Play { at: At::NextBlock }, from)?;
-//!     if let Some(changed) = queued.transport {
-//!         transport.publish(changed.clone());
-//!     }
+//!     transport.set_latency(latency);
+//!     transport.command(Command::Play { at: At::NextBlock }, rendered + spare)?;
 //!     Ok(())
 //! }
 //!
 //! /// Call this now and then, such as once a frame of your window.
-//! fn update(machine: &mut Machine, transport: &Publisher<Transport>, rendered: Frame) {
-//!     if let Some(changed) = machine.advance(rendered) {
-//!         transport.publish(changed.clone());
-//!     }
+//! fn update(transport: &mut TransportPublisher, rendered: Frame) {
+//!     transport.advance(rendered);
 //! }
 //! ```
 //!
-//! Every node then starts on the same frame. If you publish too late, a node that was already past
-//! the frame joins in as soon as it can, and counts it in
+//! Every node then starts on the same frame. If a command comes too late, a node that was already
+//! past the frame joins in as soon as it can, and counts it in
 //! [`transport_losses`](PluginReadings::transport_losses).
 //!
 //! # Platform support
@@ -211,8 +206,6 @@ pub use controls::{PluginControls, PluginReadings};
 pub use hosted::Hosted;
 pub use node::{AddControlError, PluginNode};
 
-/// The cell a node reads its transport from.
-pub use arc_lend::Publisher;
 /// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
 pub use tutti_buffers;
 /// The node side of the audio graph: the `Node` trait and what a node is prepared with,
@@ -220,6 +213,8 @@ pub use tutti_buffers;
 pub use tutti_graph_node;
 /// The control inputs of a node and the transport it follows, re-exported.
 pub use tutti_nodes_control;
+/// Plays, stops and moves through the song the synced nodes follow.
+pub use tutti_nodes_control::TransportPublisher;
 /// Why `prepare` refuses a synced node's transport.
 pub use tutti_nodes_control::{TransportRateError, TransportSource};
 /// The parameter values behind the knobs of a node, re-exported.

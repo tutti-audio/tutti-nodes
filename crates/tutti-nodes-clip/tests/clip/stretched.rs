@@ -2,6 +2,7 @@
 //! 120 BPM a beat is 24 000 frames.
 
 use crate::rig::*;
+use arc_lend::Publisher;
 use std::sync::Arc;
 use tutti_buffers::ChannelMap;
 use tutti_dsp_sample::SampleLayout;
@@ -11,8 +12,8 @@ use tutti_nodes_clip::tutti_dsp_stft::{
     ColaGeometry, HopOffset, HopSize, StftGeometry, Transients, WindowLength,
 };
 use tutti_nodes_clip::{
-    ClipAudio, ClipError, ClipMap, Publisher, StretchedClip, StretchedClipHandle,
-    StretchedClipValue, VocoderSettings,
+    ClipAudio, ClipError, ClipMap, StretchedClip, StretchedClipHandle, StretchedClipValue,
+    VocoderSettings,
 };
 use tutti_tempo::TempoMap;
 use tutti_timeline::{At, Command, StopMode};

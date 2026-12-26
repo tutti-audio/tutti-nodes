@@ -60,8 +60,8 @@
 //! # In time with a song
 //!
 //! A delay can be a note long instead of a number of seconds. It then follows the *transport*: the
-//! tempo and play position of a song, from the crate `tutti-timeline`. You publish the transport,
-//! and publish it again when the tempo changes.
+//! tempo and play position of a song, from the crate `tutti-timeline`. You change it through a
+//! [`TransportPublisher`].
 //!
 //! At 120 beats per minute a quarter note lasts half a second, 24000 frames:
 //!
@@ -70,14 +70,14 @@
 //! use tutti_graph::{Graph, NodeKey, Port, Samples, Wire};
 //! use tutti_music::NoteDuration;
 //! use tutti_nodes_delay::tutti_timeline::Transport;
-//! use tutti_nodes_delay::{DelayTime, FeedbackDelay, NoteTimes, Publisher};
+//! use tutti_nodes_delay::{DelayTime, FeedbackDelay, NoteTimes, TransportPublisher};
 //! use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
 //! use tutti_tempo::TempoMap;
 //! use tutti_units::{Amplitude, Bpm, Feedback, Hz, SampleRate, Seconds};
 //!
 //! // The song: 120 BPM from start to end. You keep the publisher.
 //! let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
-//! let transport = Publisher::new(Transport::new(
+//! let transport = TransportPublisher::new(Transport::new(
 //!     tempo,
 //!     Default::default(), // the meter: 4/4
 //!     SampleRate::HZ_48000,
@@ -87,7 +87,7 @@
 //! let (echo, _knobs) = FeedbackDelay::<f32>::synced(
 //!     ChannelMap::MONO,
 //!     DelayTime::new(Seconds::new(2.0)).unwrap(),
-//!     &transport,
+//!     transport.source(),
 //!     NoteTimes::linked(NoteDuration::QUARTER),
 //!     Feedback::new(0.5).unwrap(), // each repeat half as loud
 //! )?;
@@ -193,8 +193,6 @@ mod phaser;
 mod swept;
 mod vibrato;
 
-/// The handle through which you give a synced node its transport, and later publish a new one.
-pub use arc_lend::Publisher;
 pub use feedback::{FeedbackDelay, FeedbackDelayControls, GRID, SyncedFeedbackDelayControls};
 pub use phaser::{Phaser, PhaserControls, SyncedPhaserControls};
 pub use swept::{SweptDelay, SweptDelayControls, SyncedSweep, SyncedSweptDelayControls};
@@ -213,6 +211,8 @@ pub use tutti_dsp_time_varying_delay::{Sweep, SweepRange};
 pub use tutti_graph_node;
 /// The control inputs of a node and the transport it follows, re-exported.
 pub use tutti_nodes_control;
+/// Plays, stops and moves through the song the synced nodes follow.
+pub use tutti_nodes_control::TransportPublisher;
 /// What a synced node is given its transport with, what it counts, and why it refuses one.
 pub use tutti_nodes_control::{TransportRateError, TransportReadings, TransportSource};
 /// The parameter values behind the knobs of a node, re-exported.

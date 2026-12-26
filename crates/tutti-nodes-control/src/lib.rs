@@ -101,6 +101,7 @@
 //!
 //! For a node that follows a song's tempo and position (a *transport*):
 //!
+//! - [`TransportPublisher`]: play, stop and move through the song from your program.
 //! - [`TransportSource`]: where the transport comes from, your program or a plugin host.
 //! - [`SyncedTransport`]: the transport as a node reads it.
 //! - [`sync`]: the position of a wave or sweep that is either free or locked to the song.
@@ -166,6 +167,7 @@ mod published;
 mod setting;
 mod song_lock;
 pub mod sync;
+mod transport_publisher;
 mod transport_source;
 
 pub use choice::Choice;
@@ -181,6 +183,7 @@ pub use published::{
 };
 pub use setting::Setting;
 pub use song_lock::{SongLock, transport_runs_evenly};
+pub use transport_publisher::{PublishedTransport, TransportPublisher};
 pub use transport_source::{HostTransportWriter, TransportSource};
 /// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
 pub use tutti_buffers;

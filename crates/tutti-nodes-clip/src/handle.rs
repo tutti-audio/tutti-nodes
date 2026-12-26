@@ -17,6 +17,7 @@ use tutti_dsp_sample::{
 };
 use tutti_dsp_window::CosineWindow;
 use tutti_graph_node::RenderConfig;
+use tutti_nodes_control::PublishedTransport;
 use tutti_nodes_stream::ClipSource;
 use tutti_rt_metrics::{Counter, Gauge, counter, gauge};
 use tutti_rt_seqlock::Generation;
@@ -187,7 +188,7 @@ pub struct ClipHandle<F: Float, A = ClipAudio<F>> {
     /// What the app reads of the node.
     pub readings: ClipReadings,
     values: Publisher<Stored<F, A>>,
-    transport: Publisher<Transport>,
+    transport: PublishedTransport,
     channels: ChannelMap,
     rate: SampleRate,
     current: Option<ClipValue<F, A>>,
@@ -204,7 +205,7 @@ pub struct ClipHandle<F: Float, A = ClipAudio<F>> {
 pub(crate) struct Shared<F: Float, A> {
     pub(crate) rate: SampleRate,
     pub(crate) channels: ChannelMap,
-    pub(crate) transport: Publisher<Transport>,
+    pub(crate) transport: PublishedTransport,
     pub(crate) values: Publisher<Stored<F, A>>,
     pub(crate) applied: Gauge<Generation>,
     pub(crate) out_of_range: Counter<Losses>,
@@ -234,8 +235,9 @@ impl<F: Float, A: Send + Sync + 'static> ClipHandle<F, A> {
     pub(crate) fn pair(
         config: &RenderConfig,
         channels: ChannelMap,
-        transport: &Publisher<Transport>,
+        transport: impl Into<PublishedTransport>,
     ) -> (Shared<F, A>, Self) {
+        let transport = transport.into();
         let values = Publisher::new(Stored {
             generation: Generation::new(0),
             content: 0,
@@ -260,7 +262,7 @@ impl<F: Float, A: Send + Sync + 'static> ClipHandle<F, A> {
         };
         let handle = Self {
             values,
-            transport: transport.clone(),
+            transport,
             channels,
             rate,
             current: None,
@@ -455,11 +457,11 @@ impl<F: Float> ClipHandle<F> {
     /// use tutti_dsp_sample::SampleLayout;
     /// use tutti_graph_node::RenderConfig;
     /// use tutti_nodes_clip::tutti_timeline::Transport;
-    /// use tutti_nodes_clip::{Clip, ClipAudio, ClipError, ClipFade, ClipValue, Publisher};
+    /// use tutti_nodes_clip::{Clip, ClipAudio, ClipError, ClipFade, ClipValue, TransportPublisher};
     /// use tutti_tempo::TempoMap;
     /// use tutti_units::{Beat, Bpm, SampleRate, Samples, Seconds};
     ///
-    /// let transport = Publisher::new(Transport::new(
+    /// let transport = TransportPublisher::new(Transport::new(
     ///     TempoMap::constant(Bpm::new(120.0).unwrap()),
     ///     Default::default(),
     ///     SampleRate::HZ_48000,
@@ -522,11 +524,11 @@ impl<F: Float> ClipHandle<F> {
     /// ```
     /// # use tutti_graph_node::RenderConfig;
     /// # use tutti_nodes_clip::tutti_timeline::Transport;
-    /// # use tutti_nodes_clip::{Clip, ClipError, ClipHandle, Publisher};
+    /// # use tutti_nodes_clip::{Clip, ClipError, ClipHandle, TransportPublisher};
     /// /// A second node for the export, which follows a transport of its own.
     /// fn for_export(
     ///     handle: &ClipHandle<f32>,
-    ///     transport: &Publisher<Transport>,
+    ///     transport: &TransportPublisher,
     /// ) -> Result<(Clip<f32>, ClipHandle<f32>), ClipError> {
     ///     handle.fork(&RenderConfig::default(), transport)
     /// }
@@ -534,7 +536,7 @@ impl<F: Float> ClipHandle<F> {
     pub fn fork(
         &self,
         config: &RenderConfig,
-        transport: &Publisher<Transport>,
+        transport: impl Into<PublishedTransport>,
     ) -> Result<(Clip<F>, Self), ClipError> {
         let (node, mut handle) = Clip::new(config, self.channels, transport);
         if let Some(value) = &self.current {
@@ -664,11 +666,11 @@ impl<F: Float> StreamedClipHandle<F> {
     /// # use tutti_graph_node::RenderConfig;
     /// # use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
     /// # use tutti_nodes_clip::tutti_timeline::Transport;
-    /// # use tutti_nodes_clip::{ClipError, Publisher, StreamedClipHandle, StreamedParts};
+    /// # use tutti_nodes_clip::{ClipError, TransportPublisher, StreamedClipHandle, StreamedParts};
     /// /// A second stream of the same recording, for an export.
     /// fn for_export(
     ///     handle: &StreamedClipHandle<f32>,
-    ///     transport: &Publisher<Transport>,
+    ///     transport: &TransportPublisher,
     ///     source: MemorySource,
     /// ) -> Result<StreamedParts<f32, MemorySource>, ClipError> {
     ///     handle.fork(&RenderConfig::default(), transport, source)
@@ -677,7 +679,7 @@ impl<F: Float> StreamedClipHandle<F> {
     pub fn fork<T: ClipSource<F>>(
         &self,
         config: &RenderConfig,
-        transport: &Publisher<Transport>,
+        transport: impl Into<PublishedTransport>,
         source: T,
     ) -> Result<StreamedParts<F, T>, ClipError>
     where

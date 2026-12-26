@@ -3,6 +3,7 @@
 
 use crate::rig::*;
 use crate::streamed::*;
+use arc_lend::Publisher;
 use std::future::Future;
 use std::num::NonZeroUsize;
 use std::pin::pin;
@@ -13,7 +14,7 @@ use tutti_buffers::{ChannelMap, InterleavedMut, SignalSpec};
 use tutti_dsp_sample::{Direction, SampleLayout};
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_clip::tutti_nodes_stream::{ClipSource, MemorySource};
-use tutti_nodes_clip::{ClipError, ClipValue, Fault, FeedError, Filled, Publisher, StreamCapacity};
+use tutti_nodes_clip::{ClipError, ClipValue, Fault, FeedError, Filled, StreamCapacity};
 use tutti_rt_notify::Notifiers;
 use tutti_timeline::{At, Command, Machine, Transport};
 use tutti_units::{Beat, Frame, Samples, Seconds};

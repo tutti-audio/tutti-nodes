@@ -97,8 +97,8 @@ impl MetronomeControls {
 ///
 /// ```
 /// use core::num::NonZeroU32;
-/// use tutti_nodes_metronome::tutti_timeline::{Playback, Transport};
-/// use tutti_nodes_metronome::{CountIn, Metronome, Publisher};
+/// use tutti_nodes_metronome::tutti_timeline::{At, Command, Transport};
+/// use tutti_nodes_metronome::{CountIn, Metronome, TransportPublisher};
 /// use tutti_tempo::TempoMap;
 /// use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
 /// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
@@ -109,16 +109,14 @@ impl MetronomeControls {
 ///     SampleRate::HZ_48000,
 ///     Samples::new(512),
 /// );
-/// let publisher = Publisher::new(stopped.clone());
-/// let (mut metronome, controls) = Metronome::<f32>::new(&publisher);
+/// let mut transport = TransportPublisher::new(stopped.clone());
+/// let (mut metronome, controls) = Metronome::<f32>::new(transport.source());
 ///
 /// // Count one bar in, and start the song when it ends.
 /// let bars = NonZeroU32::MIN;
 /// let play_at = Frame::new(CountIn::length(&stopped, bars).unwrap().get() as u64);
 /// controls.count_in.set(Some(CountIn { play_at, bars }));
-/// publisher.publish(
-///     stopped.with_playback(Playback::Playing { since: play_at, from: Beat::new(0.0) })?,
-/// );
+/// transport.command(Command::Play { at: At::Frame(play_at) }, Frame::ZERO)?;
 ///
 /// let mut rig = NodeRig::prepare(&mut metronome, RenderConfig::default())?;
 /// let [_level] = rig.declaration().audio_inputs().indices()?;
@@ -158,17 +156,17 @@ impl<F: Float> Metronome<F> {
     ///
     /// ```
     /// use tutti_nodes_metronome::tutti_timeline::Transport;
-    /// use tutti_nodes_metronome::{Metronome, Publisher};
+    /// use tutti_nodes_metronome::{Metronome, TransportPublisher};
     /// use tutti_tempo::TempoMap;
     /// use tutti_units::{Bpm, Db, SampleRate, Samples};
     ///
-    /// let transport = Publisher::new(Transport::new(
+    /// let transport = TransportPublisher::new(Transport::new(
     ///     TempoMap::constant(Bpm::new(90.0).unwrap()),
     ///     Default::default(),
     ///     SampleRate::HZ_48000,
     ///     Samples::new(512),
     /// ));
-    /// let (_node, controls) = Metronome::<f32>::new(&transport);
+    /// let (_node, controls) = Metronome::<f32>::new(transport.source());
     /// assert_eq!(controls.level.load(), Db::new(0.0));
     /// controls.level.store(Db::new(-12.0)); // quieter
     /// ```
@@ -198,18 +196,18 @@ impl<F: Float> Metronome<F> {
     ///
     /// ```
     /// use tutti_nodes_metronome::tutti_timeline::Transport;
-    /// use tutti_nodes_metronome::{ClickControls, Metronome, Publisher};
+    /// use tutti_nodes_metronome::{ClickControls, Metronome, TransportPublisher};
     /// use tutti_tempo::TempoMap;
     /// use tutti_units::{Bpm, SampleRate, Samples, Seconds};
     ///
-    /// let transport = Publisher::new(Transport::new(
+    /// let transport = TransportPublisher::new(Transport::new(
     ///     TempoMap::constant(Bpm::new(90.0).unwrap()),
     ///     Default::default(),
     ///     SampleRate::HZ_48000,
     ///     Samples::new(512),
     /// ));
     /// let clicks = ClickControls { length: Seconds::new(0.05), ..ClickControls::DEFAULT };
-    /// let node = Metronome::<f32>::new(&transport).0.with_clicks(clicks);
+    /// let node = Metronome::<f32>::new(transport.source()).0.with_clicks(clicks);
     /// ```
     #[must_use]
     pub fn with_clicks(mut self, clicks: ClickControls) -> Self {

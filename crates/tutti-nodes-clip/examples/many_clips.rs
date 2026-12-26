@@ -34,11 +34,11 @@ use tutti_graph::{Generation, Graph, NodeKey, Port, Renderer, Wire};
 use tutti_graph_node::{AudioInput, RenderConfig};
 use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
 use tutti_nodes_clip::{
-    CLIP_FADE, ClipFeeder, ClipValue, Filled, Publisher, StreamCapacity, StreamedClip,
-    StreamedClipHandle,
+    CLIP_FADE, ClipFeeder, ClipValue, Filled, StreamCapacity, StreamedClip, StreamedClipHandle,
+    TransportPublisher,
 };
 use tutti_tempo::TempoMap;
-use tutti_timeline::{At, Command, Locate, LoopRegion, Machine, StopMode, Transport};
+use tutti_timeline::{At, Command, Locate, LoopRegion, StopMode, Transport};
 use tutti_units::{Beat, BeatDuration, Bpm, Frame, Gain, SampleRate, Samples};
 
 const RATE: usize = 48_000;
@@ -116,8 +116,9 @@ struct App {
     graph: Graph<f32>,
     renderer: Renderer<f32>,
     speaker: Port<AudioInput>,
-    machine: Machine,
-    transport: Publisher<Transport>,
+    transport: TransportPublisher,
+    /// Each command sent, with the frame it was sent at.
+    commands: Vec<(usize, Command)>,
     /// The output frames rendered, which the app counts: they are the transport's clock.
     now: usize,
     live: BTreeMap<usize, Live>,
@@ -150,8 +151,8 @@ impl App {
             graph,
             renderer: parts.renderer,
             speaker,
-            transport: Publisher::new(transport.clone()),
-            machine: Machine::new(transport),
+            transport: TransportPublisher::new(transport),
+            commands: Vec::new(),
             now: 0,
             live: BTreeMap::new(),
             sent: None,
@@ -161,28 +162,23 @@ impl App {
         })
     }
 
-    /// Sends `command` to the transport at the frame the app is on, and publishes what it makes
-    /// of the transport.
+    /// Sends `command` to the transport at the frame the app is on.
     fn send(&mut self, command: Command) -> Result<(), Box<dyn Error>> {
-        let now = Frame::new(self.now as u64);
-        if let Some(transport) = self.machine.command(command, now)?.transport {
-            self.transport.publish(transport.clone());
-        }
+        self.commands.push((self.now, command.clone()));
+        self.transport
+            .command(command, Frame::new(self.now as u64))?;
         Ok(())
     }
 
-    /// Applies what is due, so that the next block reads it.
+    /// Ends the commands that are due.
     fn advance(&mut self) {
-        let now = Frame::new(self.now as u64);
-        if let Some(transport) = self.machine.advance(now) {
-            self.transport.publish(transport.clone());
-        }
+        self.transport.advance(Frame::new(self.now as u64));
     }
 
     /// The stretches of the song playback can reach from here within `ahead` frames: around the
     /// playhead, and from every place it can jump to.
     fn places(&self, behind: usize, ahead: usize) -> Vec<(usize, usize)> {
-        let transport = self.machine.transport();
+        let transport = self.transport.transport();
         let playhead = frame_of(transport.position_at(Frame::new(self.now as u64)).beat);
         let mut places = vec![(playhead.saturating_sub(behind), playhead + ahead)];
         let mut jump_to = |frame: usize| places.push((frame, frame + ahead));
@@ -327,7 +323,7 @@ impl App {
                     at: At::NextBlock,
                 })?;
                 self.advance();
-                let count = self.machine.transport().locates();
+                let count = self.transport.transport().locates();
                 let now = Frame::new(self.now as u64);
                 // The bound is for a source that never delivers; these are all in memory.
                 let bound = Some(Samples::new(RATE));
@@ -366,7 +362,7 @@ impl App {
     fn render(&mut self, block: usize, out: &mut Vec<f32>) {
         let now = self.now as u64;
         let frames = self
-            .machine
+            .transport
             .deadline()
             .map(|due| due.get().saturating_sub(now) as usize)
             .filter(|&frames| frames > 0)
@@ -449,8 +445,10 @@ struct Rendered {
     out: Vec<f32>,
     /// The most clips that were in the graph at once.
     most: usize,
-    /// The transport of each block the script changed it on, with the block's first frame.
-    transports: Vec<(usize, Arc<Transport>)>,
+    /// The commands the script sent, with the frame of each.
+    commands: Vec<(usize, Command)>,
+    /// The transport at the end.
+    transport: Transport,
     missing: u64,
     /// The blocks rendered with a clip not yet in the graph that could be needed within the
     /// lookahead.
@@ -462,8 +460,6 @@ fn render_near() -> Result<Rendered, Box<dyn Error>> {
     let mut app = App::new(song())?;
     let mut out = Vec::new();
     let mut most = 0;
-    let mut transports = Vec::new();
-    let mut published = app.transport.current();
     let mut late = 0;
     while app.now < OUTPUT {
         let now = app.now;
@@ -474,11 +470,6 @@ fn render_near() -> Result<Rendered, Box<dyn Error>> {
         app.feed()?;
         app.roll()?;
         app.advance();
-        let current = app.transport.current();
-        if !Arc::ptr_eq(&current, &published) {
-            transports.push((app.now, Arc::clone(&current)));
-            published = current;
-        }
         most = most.max(app.live.len());
         // An intent's place counts from when its command is sent.
         late += usize::from(app.intent.is_none() && !app.in_time());
@@ -491,17 +482,15 @@ fn render_near() -> Result<Rendered, Box<dyn Error>> {
         missing: app.missing(),
         out,
         most,
-        transports,
+        transport: app.transport.transport().clone(),
+        commands: app.commands,
         late,
     })
 }
 
-/// The same blocks of the same transports, with every clip of the song in the graph from the
+/// The same commands on the same frames, with every clip of the song in the graph from the
 /// start.
-fn render_all(
-    transports: &[(usize, Arc<Transport>)],
-    lengths: usize,
-) -> Result<Rendered, Box<dyn Error>> {
+fn render_all(commands: &[(usize, Command)], lengths: usize) -> Result<Rendered, Box<dyn Error>> {
     let mut app = App::new(song())?;
     for index in 0..app.clips.len() {
         let clip = app.add(index)?;
@@ -509,11 +498,12 @@ fn render_all(
     }
     app.graph.commit()?;
     let mut out = Vec::new();
-    let mut next = transports.iter().peekable();
+    let mut next = commands.iter().peekable();
     while app.now < lengths {
         let mut end = BLOCK;
-        if let Some((_, transport)) = next.next_if(|(at, _)| *at == app.now) {
-            app.transport.publish(Transport::clone(transport));
+        while let Some((_, command)) = next.next_if(|(at, _)| *at == app.now) {
+            app.advance();
+            app.send(command.clone())?;
         }
         if let Some((at, _)) = next.peek() {
             end = end.min(at - app.now);
@@ -528,7 +518,8 @@ fn render_all(
         missing: app.missing(),
         out,
         most: app.live.len(),
-        transports: Vec::new(),
+        transport: app.transport.transport().clone(),
+        commands: app.commands,
         late: 0,
     })
 }
@@ -536,13 +527,14 @@ fn render_all(
 fn main() -> Result<(), Box<dyn Error>> {
     let near = render_near()?;
     println!(
-        "{CLIPS} clips, {} frames rendered, at most {} in the graph, {} frames missing, {} blocks with a clip late",
+        "{CLIPS} clips, {} frames rendered, at most {} in the graph, {} frames missing, {} blocks with a clip late, {} seeks",
         near.out.len(),
         near.most,
         near.missing,
         near.late,
+        near.transport.locates().get(),
     );
-    let all = render_all(&near.transports, near.out.len())?;
+    let all = render_all(&near.commands, near.out.len())?;
     let same = near
         .out
         .iter()
@@ -564,7 +556,7 @@ mod tests {
     #[test]
     fn the_clips_near_the_playhead_render_what_all_of_them_render() {
         let near = render_near().expect("a render");
-        let all = render_all(&near.transports, near.out.len()).expect("a render");
+        let all = render_all(&near.commands, near.out.len()).expect("a render");
         assert_eq!((near.missing, all.missing), (0, 0));
         assert_eq!(
             near.late, 0,
@@ -581,7 +573,7 @@ mod tests {
 
         // The script did what it says: two seeks moved the position, the loop wrapped between
         // them, and every half second but the locate's is heard.
-        let (_, last) = near.transports.last().expect("a transport");
+        let last = &near.transport;
         assert_eq!(last.locates().get(), 2);
         assert!(last.loop_region().is_some());
         let silent: Vec<usize> = near

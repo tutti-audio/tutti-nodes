@@ -35,7 +35,7 @@ use tutti_nodes_plugin::tutti_plugin::{Host, Layout, MainThreadMarker, Setup};
 use tutti_nodes_plugin::tutti_timeline::Transport;
 use tutti_nodes_plugin::tutti_timeline::tutti_tempo::TempoMap;
 use tutti_nodes_plugin::tutti_units::{Amplitude, Bpm, Hz};
-use tutti_nodes_plugin::{PluginNode, Publisher};
+use tutti_nodes_plugin::{PluginNode, TransportPublisher};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config = RenderConfig::default(); // as the graph: 48 kHz, blocks of 512
@@ -57,13 +57,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (mut controller, processor) = plugin.activate::<f32>(setup.clone())?;
 
     // Make the node. A plugin is told the tempo and the position of the song.
-    let transport = Publisher::new(Transport::new(
+    let transport = TransportPublisher::new(Transport::new(
         TempoMap::constant(Bpm::new(120.0).ok_or("a tempo")?),
         Default::default(),
         config.sample_rate(),
         config.max_block().samples(),
     ));
-    let (mut node, mut controls) = PluginNode::new(processor, &controller, &setup, &transport);
+    let source = transport.source();
+    let (mut node, mut controls) = PluginNode::new(processor, &controller, &setup, source);
     let knob_input = node.add_control(knob, &value)?;
 
     // Add it, a slow wave and a speaker to the graph, and wire them.

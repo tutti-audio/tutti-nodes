@@ -1,5 +1,6 @@
 //! The app of the cases: the main thread, and the plugins it loaded.
 
+use arc_lend::Publisher;
 use std::collections::HashMap;
 use std::fmt;
 use std::num::NonZeroU32;
@@ -19,7 +20,7 @@ use tutti_nodes_plugin::tutti_plugin::{
     ProcessMode, Setup, State, StatePurpose, in_process, server,
 };
 use tutti_nodes_plugin::tutti_timeline::Transport;
-use tutti_nodes_plugin::{AddControlError, PluginControls, PluginNode, PluginReadings, Publisher};
+use tutti_nodes_plugin::{AddControlError, PluginControls, PluginNode, PluginReadings};
 use tutti_param::Param;
 use tutti_shared_plugin::transcript::{self, Saved};
 use tutti_ump::function_block::GroupsSpanned;

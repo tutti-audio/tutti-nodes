@@ -186,7 +186,7 @@ impl<F: Float> Tremolo<F> {
     /// ```
     /// use tutti_buffers::ChannelMap;
     /// use tutti_nodes_modulator::tutti_timeline::{Playback, Transport};
-    /// use tutti_nodes_modulator::{LfoWave, Publisher, Tremolo};
+    /// use tutti_nodes_modulator::{LfoWave, TransportPublisher, Tremolo};
     /// use tutti_tempo::TempoMap;
     /// use tutti_units::{Beat, BeatDuration, Bipolar, Bpm, SampleRate};
     /// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
@@ -200,11 +200,11 @@ impl<F: Float> Tremolo<F> {
     ///     Samples::new(512),
     /// )
     /// .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::ZERO })?;
-    /// let transport = Publisher::new(song);
+    /// let transport = TransportPublisher::new(song);
     /// let (mut tremolo, _controls) = Tremolo::<f32>::synced(
     ///     ChannelMap::MONO,
     ///     LfoWave::Sine,
-    ///     &transport,
+    ///     transport.source(),
     ///     BeatDuration::new(1.0),
     ///     Bipolar::MAX,
     /// );

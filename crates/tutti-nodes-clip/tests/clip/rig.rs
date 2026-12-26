@@ -1,6 +1,7 @@
 //! A clip node driven block by block, the transports and audio it is given, and the figures the
 //! tests expect.
 
+use arc_lend::Publisher;
 use assert_no_alloc::assert_no_alloc;
 use std::sync::Arc;
 use tutti_buffers::{AudioBuf, ChannelCount, ChannelMap, Float, Planes};
@@ -8,7 +9,7 @@ use tutti_dsp_sample::{SampleLayout, SamplePoint};
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Alignment, Arrival, AudioOutput, Node, OutputFrame, RenderConfig};
 use tutti_music::MeterMap;
-use tutti_nodes_clip::{Clip, ClipAudio, ClipHandle, ClipValue, Publisher};
+use tutti_nodes_clip::{Clip, ClipAudio, ClipHandle, ClipValue};
 use tutti_tempo::{TempoMap, TempoPoint, Transition};
 use tutti_timeline::{
     At, Command, LoopRegion, Machine, Playback, SecondsPerBeat, Segment, StopMode, TimeMap,

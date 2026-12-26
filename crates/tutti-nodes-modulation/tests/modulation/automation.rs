@@ -1,6 +1,7 @@
 //! The automation node: each frame's value under constructed transports against the figures of the
 //! curve's laws, a published curve, idle, and the checks every node passes.
 
+use arc_lend::Publisher;
 use tutti_buffers::Float;
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig};
@@ -9,7 +10,7 @@ use tutti_nodes_contract::{
     process_does_not_allocate, writes_every_output_sample,
 };
 use tutti_nodes_modulation::tutti_timeline::{LoopRegion, Playback, Transport};
-use tutti_nodes_modulation::{Automation, Breakpoint, BreakpointCurve, Curvature, Law, Publisher};
+use tutti_nodes_modulation::{Automation, Breakpoint, BreakpointCurve, Curvature, Law};
 use tutti_tempo::{TempoMap, TempoPoint};
 use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
 

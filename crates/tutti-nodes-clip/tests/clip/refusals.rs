@@ -2,11 +2,12 @@
 //! rate leaves silent and counted.
 
 use crate::rig::*;
+use arc_lend::Publisher;
 use tutti_buffers::{AudioBuf, ChannelCount, ChannelMap};
 use tutti_dsp_sample::{Loop, LoopMode, SampleLayout};
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{PrepareError, RenderConfig, RenderMode};
-use tutti_nodes_clip::{Clip, ClipAudio, ClipError, ClipValue, Publisher};
+use tutti_nodes_clip::{Clip, ClipAudio, ClipError, ClipValue};
 use tutti_timeline::{SecondsPerBeat, SecondsPerSecond, Segment, TimeMap, Transport};
 use tutti_units::{Beat, BeatDuration, Losses, SampleRate, Samples, Seconds};
 

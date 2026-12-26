@@ -275,9 +275,9 @@ impl ClipAudioOf {
 fn stretched(seed: u64, tones: &tutti_nodes_clip::ClipAudio<f32>) -> (f64, String) {
     use tutti_graph_node::RenderConfig;
     use tutti_nodes_clip::tutti_dsp_stft::HopOffset;
-    use tutti_nodes_clip::{Publisher, StretchedClip, StretchedClipValue, VocoderSettings};
+    use tutti_nodes_clip::{StretchedClip, StretchedClipValue, VocoderSettings};
 
-    let transport = Publisher::new(stopped(0.0));
+    let transport = arc_lend::Publisher::new(stopped(0.0));
     let (mut node, handle) = StretchedClip::new(
         &RenderConfig::default(),
         ChannelMap::MONO,

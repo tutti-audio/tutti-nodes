@@ -1,6 +1,7 @@
 //! The synced swept delay and phaser: the phase of the song position under constructed transports,
 //! and the free nodes' checks on the synced ones.
 
+use arc_lend::Publisher;
 use core::num::NonZeroUsize;
 use std::f64::consts::TAU;
 
@@ -18,7 +19,7 @@ use tutti_nodes_contract::{
     writes_every_output_sample,
 };
 use tutti_nodes_delay::tutti_timeline::{Playback, Transport};
-use tutti_nodes_delay::{Phaser, Publisher, SweptDelay, SyncedSweep, Vibrato};
+use tutti_nodes_delay::{Phaser, SweptDelay, SyncedSweep, Vibrato};
 use tutti_tempo::{TempoMap, TempoPoint};
 use tutti_units::{
     Beat, BeatDuration, Bpm, Cents, Feedback, Frame, Hz, Phase, SampleRate, Samples, Seconds,

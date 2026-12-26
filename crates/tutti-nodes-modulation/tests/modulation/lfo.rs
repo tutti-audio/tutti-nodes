@@ -1,5 +1,6 @@
 //! The LFO: its waves at stated frames, its phase, its rate and the checks every node passes.
 
+use arc_lend::Publisher;
 use std::f64::consts::TAU;
 use tutti_buffers::{Float, MaxBlock};
 use tutti_graph_node::testing::prepare_alone;
@@ -12,7 +13,7 @@ use tutti_nodes_contract::{
     process_does_not_allocate, render_honouring_idle, script, silent_control_equals_cell,
     write_while_skipped_is_heard, writes_every_output_sample,
 };
-use tutti_nodes_modulation::{Lfo, LfoControls, LfoWave, Publisher};
+use tutti_nodes_modulation::{Lfo, LfoControls, LfoWave};
 use tutti_units::{BeatDuration, Hz, SampleRate, Samples};
 
 /// The rate control input and no signal.

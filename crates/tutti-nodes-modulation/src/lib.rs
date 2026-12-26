@@ -142,8 +142,6 @@ mod follower;
 mod lfo;
 mod recorder;
 
-/// The handle you publish a song's [`Transport`](tutti_timeline::Transport) through.
-pub use arc_lend::Publisher;
 pub use automation::{Automation, AutomationControls};
 pub use envelope::{Envelope, EnvelopeControls, MAX_STAGE_TIME};
 pub use follower::{EnvelopeFollower, EnvelopeFollowerControls};
@@ -173,6 +171,8 @@ pub use tutti_graph_node;
 pub use tutti_nodes_control;
 /// A value your program sets and a node takes, as in the controls of a node.
 pub use tutti_nodes_control::Setting;
+/// Plays, stops and moves through the song the synced nodes follow.
+pub use tutti_nodes_control::TransportPublisher;
 /// Why adding a synced node fails, where its transport comes from, and what it reports.
 pub use tutti_nodes_control::{TransportRateError, TransportReadings, TransportSource};
 /// The [`AudioTap`](tutti_nodes_tap::AudioTap) whose audio a recorder reads, re-exported.

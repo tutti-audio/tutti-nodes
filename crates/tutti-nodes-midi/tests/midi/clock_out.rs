@@ -1,5 +1,6 @@
 //! `ClockOut`: the contract, and what a published transport gives in a graph.
 
+use arc_lend::Publisher;
 use tutti_buffers::Float;
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig};
@@ -8,8 +9,8 @@ use tutti_nodes_contract::{
     Instance, SkipWrite, events_stay_within_the_declared_rate, f32_agrees_with_f64,
     output_does_not_depend_on_the_cut, process_does_not_allocate, write_while_skipped_is_heard,
 };
+use tutti_nodes_midi::ClockOut;
 use tutti_nodes_midi::tutti_timeline::{Playback, Transport};
-use tutti_nodes_midi::{ClockOut, Publisher};
 use tutti_tempo::TempoMap;
 use tutti_ump::midi1::U14;
 use tutti_ump::midi1::system::{Common, Message as System, RealTime};

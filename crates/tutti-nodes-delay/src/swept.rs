@@ -301,11 +301,11 @@ impl<F: Float> SweptDelay<F> {
     /// use tutti_buffers::ChannelMap;
     /// use tutti_dsp_delay_line::DelayTime;
     /// use tutti_nodes_delay::tutti_timeline::Transport;
-    /// use tutti_nodes_delay::{Publisher, SweptDelay, SyncedSweep};
+    /// use tutti_nodes_delay::{TransportPublisher, SweptDelay, SyncedSweep};
     /// use tutti_tempo::TempoMap;
     /// use tutti_units::{BeatDuration, Bpm, Phase, SampleRate, Samples, Seconds};
     ///
-    /// let transport = Publisher::new(Transport::new(
+    /// let transport = TransportPublisher::new(Transport::new(
     ///     TempoMap::constant(Bpm::new(120.0).unwrap()),
     ///     Default::default(),
     ///     SampleRate::HZ_48000,
@@ -316,7 +316,7 @@ impl<F: Float> SweptDelay<F> {
     ///     DelayTime::new(Seconds::new(0.05)).unwrap(),
     ///     SyncedSweep::CHORUS,
     ///     Phase::new(0.25).unwrap(),
-    ///     &transport,
+    ///     transport.source(),
     ///     BeatDuration::new(4.0),
     /// );
     /// assert_eq!(knobs.division.load(), BeatDuration::new(4.0));

@@ -292,7 +292,7 @@ fn a_removed_clip_fades_over_its_last_block() {
 #[test]
 fn a_fork_does_not_follow_a_later_set() {
     let mut rig = Rig::mono(playing(0, 0.0), ramp_clip(0.0));
-    let transport = tutti_nodes_clip::Publisher::new(playing(0, 1.0));
+    let transport = arc_lend::Publisher::new(playing(0, 1.0));
     let (mut node, handle): (Clip<f32>, _) = rig
         .handle
         .fork(&RenderConfig::default(), &transport)

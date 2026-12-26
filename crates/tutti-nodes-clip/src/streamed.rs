@@ -17,6 +17,7 @@ use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_sample::{ReadRate, SamplePoint};
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor, RenderConfig};
 use tutti_nodes_control::Handoff;
+use tutti_nodes_control::PublishedTransport;
 use tutti_nodes_stream::tutti_dsp_paging::Refused;
 use tutti_nodes_stream::{
     ClipSource, Fault, FeedError, Feeder, Filled as Sent, Pages, SourcePanicked, Wanted,
@@ -217,7 +218,7 @@ impl StreamCapacity {
 /// use tutti_dsp_sample::SampleLayout;
 /// use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
 /// use tutti_nodes_clip::tutti_timeline::{Playback, Transport};
-/// use tutti_nodes_clip::{ClipValue, Filled, Publisher, StreamCapacity, StreamedClip};
+/// use tutti_nodes_clip::{ClipValue, Filled, TransportPublisher, StreamCapacity, StreamedClip};
 /// use tutti_tempo::TempoMap;
 /// use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
 /// # use tutti_graph_node::testing::NodeRig;
@@ -231,7 +232,7 @@ impl StreamCapacity {
 ///     Samples::new(512),
 /// )
 /// .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::ZERO })?;
-/// let transport = Publisher::new(transport);
+/// let transport = TransportPublisher::new(transport);
 ///
 /// let source = MemorySource::new(AudioBuf::from_mono(SampleRate::HZ_48000, &[0.5f32; 100]));
 /// let (mut clip, mut handle, mut feeder) = StreamedClip::<f32>::new(
@@ -339,7 +340,7 @@ impl<F: Float> StreamedClip<F> {
     pub fn new<T: ClipSource<F>>(
         config: &RenderConfig,
         channels: ChannelMap,
-        transport: &Publisher<Transport>,
+        transport: impl Into<PublishedTransport>,
         source: T,
         capacity: StreamCapacity,
     ) -> Result<StreamedParts<F, T>, ClipError> {
@@ -350,7 +351,7 @@ impl<F: Float> StreamedClip<F> {
     pub(crate) fn reading<T: ClipSource<F>>(
         config: &RenderConfig,
         channels: ChannelMap,
-        transport: &Publisher<Transport>,
+        transport: impl Into<PublishedTransport>,
         source: T,
         capacity: StreamCapacity,
         reach: Option<Reach>,
@@ -528,7 +529,7 @@ pub enum Filled {
 /// use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
 /// use tutti_nodes_clip::tutti_timeline::{Playback, Transport};
 /// use tutti_nodes_clip::{
-///     ClipValue, Cover, Filled, Pin, Publisher, StreamCapacity, StreamedClip, Target,
+///     ClipValue, Cover, Filled, Pin, TransportPublisher, StreamCapacity, StreamedClip, Target,
 /// };
 /// use tutti_tempo::TempoMap;
 /// use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
@@ -540,7 +541,7 @@ pub enum Filled {
 ///     Samples::new(512),
 /// )
 /// .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::ZERO })?;
-/// let transport = Publisher::new(transport);
+/// let transport = TransportPublisher::new(transport);
 /// let source = MemorySource::new(AudioBuf::from_mono(SampleRate::HZ_48000, &vec![0.0f32; 480_000]));
 /// let capacity = StreamCapacity { cues: 1, ..StreamCapacity::default() };
 /// let (_clip, mut handle, mut feeder) = StreamedClip::<f32>::new(
@@ -578,7 +579,7 @@ pub enum Filled {
 /// not rise.
 pub struct ClipFeeder<F: Float, T: ClipSource<F>> {
     feeder: Feeder<F, T>,
-    transport: Publisher<Transport>,
+    transport: PublishedTransport,
     values: Publisher<Stored<F, Streamed>>,
     cues: Publisher<Cues>,
     /// Where the node is: see [`Paged`].

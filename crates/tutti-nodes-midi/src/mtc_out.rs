@@ -98,7 +98,7 @@ const FINAL: usize = 2;
 /// #     }
 /// #     Ok(heard)
 /// # }
-/// # use tutti_nodes_midi::Publisher;
+/// # use tutti_nodes_midi::TransportPublisher;
 /// # use tutti_nodes_midi::tutti_timeline::{Playback, Transport};
 /// # use tutti_tempo::TempoMap;
 /// # use tutti_units::{Beat, Bpm, SampleRate};
@@ -107,12 +107,12 @@ const FINAL: usize = 2;
 /// let transport = Transport::new(tempo, Default::default(), SampleRate::HZ_48000, Samples::new(512))
 ///     .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::ZERO })
 ///     .unwrap();
-/// let session = Publisher::new(transport);
+/// let session = TransportPublisher::new(transport);
 ///
 /// // Beat 0 is one hour.
 /// let labels = Labels { hours: 1, minutes: 0, seconds: 0, frames: 0 };
 /// let origin = TimeCode::new(Rate::Fps25, labels).unwrap();
-/// let (mut node, _readings) = MtcOut::new(&session, origin);
+/// let (mut node, _readings) = MtcOut::new(session.source(), origin);
 /// let heard = play(&mut node, &[], 1)?;
 /// assert!(matches!(heard[0].1.decode(), Ok(Message::SysEx7(..))));
 /// # Ok::<(), Box<dyn std::error::Error>>(())

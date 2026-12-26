@@ -23,8 +23,8 @@ use tutti_units::{Frame, Samples};
 ///
 /// ```
 /// use core::num::NonZeroU32;
-/// use tutti_nodes_metronome::tutti_timeline::Transport;
-/// use tutti_nodes_metronome::{CountIn, Metronome, Publisher};
+/// use tutti_nodes_metronome::tutti_timeline::{At, Command, Transport};
+/// use tutti_nodes_metronome::{CountIn, Metronome, TransportPublisher};
 /// use tutti_tempo::TempoMap;
 /// use tutti_units::{Bpm, Frame, SampleRate, Samples};
 ///
@@ -39,12 +39,13 @@ use tutti_units::{Frame, Samples};
 /// let length = CountIn::length(&transport, bars).unwrap();
 /// assert_eq!(length, Samples::new(192_000));
 ///
-/// let publisher = Publisher::new(transport);
-/// let (_node, controls) = Metronome::<f32>::new(&publisher);
+/// let mut song = TransportPublisher::new(transport);
+/// let (_node, controls) = Metronome::<f32>::new(song.source());
 /// let now = Frame::new(1_000); // the next frame to be rendered
 /// let play_at = Frame::new(now.get() + length.get() as u64);
 /// controls.count_in.set(Some(CountIn { play_at, bars }));
-/// // Then publish a transport that plays from `play_at`.
+/// song.command(Command::Play { at: At::Frame(play_at) }, now)?;
+/// # Ok::<(), tutti_nodes_metronome::tutti_timeline::CommandError>(())
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CountIn {

@@ -82,7 +82,7 @@ use tutti_timeline::Transport;
 /// #     }
 /// #     Ok(heard)
 /// # }
-/// # use tutti_nodes_midi::Publisher;
+/// # use tutti_nodes_midi::TransportPublisher;
 /// # use tutti_nodes_midi::tutti_timeline::{Playback, Transport};
 /// # use tutti_tempo::TempoMap;
 /// # use tutti_units::{Beat, Bpm, SampleRate};
@@ -91,13 +91,13 @@ use tutti_timeline::Transport;
 /// let transport = Transport::new(tempo, Default::default(), SampleRate::HZ_48000, Samples::new(512))
 ///     .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::ZERO })
 ///     .unwrap();
-/// let session = Publisher::new(transport);
+/// let session = TransportPublisher::new(transport);
 ///
 /// let mut timeline = Timeline::default();
 /// timeline.packets = vec![(Beat::ZERO, note_on(60))];
 /// let clip = ClipTimeline::try_from(&timeline)?;
 ///
-/// let (mut node, _controls) = ClipPlayer::new(&session, clip);
+/// let (mut node, _controls) = ClipPlayer::new(session.source(), clip);
 /// let heard = play(&mut node, &[], 1)?;
 /// assert_eq!(started(&heard), [(0, 60)]);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
@@ -176,7 +176,7 @@ impl ClipPlayer {
     /// ```
     /// use tutti_nodes_midi::{Capacity, ClipPlayer, ClipTimeline, Count};
     /// use tutti_units::{Frame, Samples};
-    /// # use tutti_nodes_midi::Publisher;
+    /// # use tutti_nodes_midi::TransportPublisher;
     /// # use tutti_nodes_midi::tutti_timeline::{Playback, Transport};
     /// # use tutti_tempo::TempoMap;
     /// # use tutti_units::{Beat, Bpm, SampleRate};
@@ -185,9 +185,9 @@ impl ClipPlayer {
     /// let transport = Transport::new(tempo, Default::default(), SampleRate::HZ_48000, Samples::new(512))
     ///     .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::ZERO })
     ///     .unwrap();
-    /// let session = Publisher::new(transport);
+    /// let session = TransportPublisher::new(transport);
     ///
-    /// let (node, _controls) = ClipPlayer::new(&session, ClipTimeline::default());
+    /// let (node, _controls) = ClipPlayer::new(session.source(), ClipTimeline::default());
     /// let room = Capacity::new(Count::new(2).unwrap(), Count::new(128).unwrap());
     /// let node = node.with_tuning(room);
     /// ```
@@ -204,7 +204,7 @@ impl ClipPlayer {
     /// ```
     /// use tutti_nodes_midi::{ClipPlayer, ClipTimeline};
     /// use tutti_units::{Frame, Samples};
-    /// # use tutti_nodes_midi::Publisher;
+    /// # use tutti_nodes_midi::TransportPublisher;
     /// # use tutti_nodes_midi::tutti_timeline::{Playback, Transport};
     /// # use tutti_tempo::TempoMap;
     /// # use tutti_units::{Beat, Bpm, SampleRate};
@@ -213,9 +213,9 @@ impl ClipPlayer {
     /// let transport = Transport::new(tempo, Default::default(), SampleRate::HZ_48000, Samples::new(512))
     ///     .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::ZERO })
     ///     .unwrap();
-    /// let session = Publisher::new(transport);
+    /// let session = TransportPublisher::new(transport);
     ///
-    /// let (node, _controls) = ClipPlayer::new(&session, ClipTimeline::default());
+    /// let (node, _controls) = ClipPlayer::new(session.source(), ClipTimeline::default());
     /// let node = node.with_capacity(32);
     /// ```
     #[must_use]
@@ -232,7 +232,7 @@ impl ClipPlayer {
     /// ```
     /// use tutti_nodes_midi::{ClipPlayer, ClipTimeline};
     /// use tutti_units::{Frame, Samples};
-    /// # use tutti_nodes_midi::Publisher;
+    /// # use tutti_nodes_midi::TransportPublisher;
     /// # use tutti_nodes_midi::tutti_timeline::{Playback, Transport};
     /// # use tutti_tempo::TempoMap;
     /// # use tutti_units::{Beat, Bpm, SampleRate};
@@ -241,9 +241,9 @@ impl ClipPlayer {
     /// let transport = Transport::new(tempo, Default::default(), SampleRate::HZ_48000, Samples::new(512))
     ///     .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::ZERO })
     ///     .unwrap();
-    /// let session = Publisher::new(transport);
+    /// let session = TransportPublisher::new(transport);
     ///
-    /// let (node, _controls) = ClipPlayer::new(&session, ClipTimeline::default());
+    /// let (node, _controls) = ClipPlayer::new(session.source(), ClipTimeline::default());
     /// let node = node.with_events(4096);
     /// ```
     #[must_use]

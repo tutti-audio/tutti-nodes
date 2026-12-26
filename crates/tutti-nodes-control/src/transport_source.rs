@@ -7,7 +7,8 @@ use tutti_units::{Frame, SampleRate, Samples};
 
 /// Where a synced node gets its transport: from your program, or from a plugin host.
 ///
-/// Your program has a [`Machine`](tutti_timeline::Machine) and publishes each transport it makes
+/// Your program changes the song through a [`TransportPublisher`](crate::TransportPublisher). One
+/// that runs a [`Machine`](tutti_timeline::Machine) itself publishes each transport it makes
 /// through a [`Publisher`]. A graph inside a plugin follows its host, through a
 /// [`HostTransportWriter`]. Clones give the same transport.
 ///

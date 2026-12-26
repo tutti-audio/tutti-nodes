@@ -1,5 +1,6 @@
 //! `ClipPlayer`: the contract, and what a published transport and clip give in a graph.
 
+use arc_lend::Publisher;
 use tutti_buffers::Float;
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig};
@@ -10,7 +11,7 @@ use tutti_nodes_contract::{
 };
 use tutti_nodes_midi::tutti_midi_file::clip::Timeline;
 use tutti_nodes_midi::tutti_timeline::Playback;
-use tutti_nodes_midi::{Capacity, ClipPlayer, ClipTimeline, Count, Publisher};
+use tutti_nodes_midi::{Capacity, ClipPlayer, ClipTimeline, Count};
 use tutti_ump::{Group, Ump, sysex7};
 use tutti_units::{Beat, Frame, Samples};
 

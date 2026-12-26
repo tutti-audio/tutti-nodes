@@ -17,7 +17,7 @@
 //! use tutti_nodes_clip::tutti_timeline::tutti_tempo::TempoMap;
 //! use tutti_nodes_clip::tutti_timeline::{Playback, Transport};
 //! use tutti_nodes_clip::tutti_units::{Beat, Bpm, Frame, SampleRate};
-//! use tutti_nodes_clip::{Clip, ClipAudio, ClipValue, Publisher, SampleLayout};
+//! use tutti_nodes_clip::{Clip, ClipAudio, ClipValue, TransportPublisher, SampleLayout};
 //!
 //! let config = RenderConfig::default(); // as the graph: 48 kHz
 //! let parts = Graph::<f32>::builder().build()?;
@@ -31,7 +31,7 @@
 //!     Samples::new(512),
 //! )
 //! .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::ZERO })?;
-//! let transport = Publisher::new(transport);
+//! let transport = TransportPublisher::new(transport);
 //!
 //! // The node goes into the graph. You keep the handle, which says what it plays.
 //! let (clip, mut handle) = Clip::<f32>::new(&config, ChannelMap::MONO, &transport);
@@ -176,8 +176,6 @@ pub use value::{ClipAudio, ClipInterpolation, ClipMap, ClipValue, Streamed};
 /// frame it was wanted at.
 pub const CLIP_FADE: tutti_units::Samples = tutti_dsp_splice::FADE_LENGTH;
 
-/// The handle a clip reads its transport through; a program publishes each new transport here.
-pub use arc_lend::Publisher;
 /// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
 pub use tutti_buffers;
 /// The curves of a clip's fades.
@@ -204,6 +202,10 @@ pub use tutti_dsp_window::{CosineWindow, KaiserBeta, KaiserWindow};
 /// The node side of the audio graph: the `Node` trait and what a node is prepared with,
 /// re-exported.
 pub use tutti_graph_node;
+/// The transport a clip reads, to read only.
+pub use tutti_nodes_control::PublishedTransport;
+/// Plays, stops and moves through the song the synced nodes follow.
+pub use tutti_nodes_control::TransportPublisher;
 /// The source a streamed clip reads, and what its feeder answers.
 pub use tutti_nodes_stream;
 /// The parameter values behind the knobs of a node, re-exported.

@@ -159,8 +159,9 @@ impl<F: Float> Lfo<F> {
 
     /// Creates an LFO in time with a song, one cycle every `division` beats, and its knob.
     ///
-    /// `transport` is a [`Publisher`](crate::Publisher) of the song's transport, or another
-    /// [`TransportSource`]. See [Following a song](Self#following-a-song).
+    /// `transport` is the [`source`](crate::TransportPublisher::source) of a
+    /// [`TransportPublisher`](crate::TransportPublisher), or another [`TransportSource`]. See
+    /// [Following a song](Self#following-a-song).
     ///
     /// # Examples
     ///
@@ -169,7 +170,7 @@ impl<F: Float> Lfo<F> {
     ///
     /// ```
     /// use tutti_nodes_modulation::tutti_timeline::{Playback, Transport};
-    /// use tutti_nodes_modulation::{Lfo, LfoWave, Publisher};
+    /// use tutti_nodes_modulation::{Lfo, LfoWave, TransportPublisher};
     /// use tutti_tempo::TempoMap;
     /// use tutti_units::{Beat, BeatDuration, Bpm, SampleRate};
     /// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
@@ -183,9 +184,9 @@ impl<F: Float> Lfo<F> {
     ///     Samples::new(512),
     /// )
     /// .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::ZERO })?;
-    /// let transport = Publisher::new(song);
+    /// let transport = TransportPublisher::new(song);
     /// let one_beat = BeatDuration::new(1.0);
-    /// let (mut lfo, _controls) = Lfo::<f32>::synced(LfoWave::Sine, &transport, one_beat);
+    /// let (mut lfo, _controls) = Lfo::<f32>::synced(LfoWave::Sine, transport.source(), one_beat);
     ///
     /// let mut rig = NodeRig::prepare(&mut lfo, RenderConfig::default())?;
     /// let [out] = rig.declaration().audio_outputs().indices()?;

@@ -92,7 +92,7 @@ const BESIDE: u64 = 8;
 /// #     }
 /// #     Ok(heard)
 /// # }
-/// # use tutti_nodes_midi::Publisher;
+/// # use tutti_nodes_midi::TransportPublisher;
 /// # use tutti_nodes_midi::tutti_timeline::{Playback, Transport};
 /// # use tutti_tempo::TempoMap;
 /// # use tutti_units::{Beat, Bpm, SampleRate};
@@ -101,9 +101,9 @@ const BESIDE: u64 = 8;
 /// let transport = Transport::new(tempo, Default::default(), SampleRate::HZ_48000, Samples::new(512))
 ///     .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::ZERO })
 ///     .unwrap();
-/// let session = Publisher::new(transport);
+/// let session = TransportPublisher::new(transport);
 ///
-/// let (mut node, _readings) = ClockOut::new(&session);
+/// let (mut node, _readings) = ClockOut::new(session.source());
 /// let heard = play(&mut node, &[], 1)?;
 /// assert!(heard.iter().any(|(_, packet)| matches!(
 ///     packet.decode(),
@@ -159,7 +159,7 @@ impl ClockOut {
     /// use tutti_nodes_midi::ClockOut;
     /// use tutti_ump::Group;
     /// use tutti_units::{Frame, Samples};
-    /// # use tutti_nodes_midi::Publisher;
+    /// # use tutti_nodes_midi::TransportPublisher;
     /// # use tutti_nodes_midi::tutti_timeline::{Playback, Transport};
     /// # use tutti_tempo::TempoMap;
     /// # use tutti_units::{Beat, Bpm, SampleRate};
@@ -168,9 +168,9 @@ impl ClockOut {
     /// let transport = Transport::new(tempo, Default::default(), SampleRate::HZ_48000, Samples::new(512))
     ///     .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::ZERO })
     ///     .unwrap();
-    /// let session = Publisher::new(transport);
+    /// let session = TransportPublisher::new(transport);
     ///
-    /// let (node, _readings) = ClockOut::new(&session);
+    /// let (node, _readings) = ClockOut::new(session.source());
     /// let node = node.with_group(Group::new(1).unwrap());
     /// ```
     #[must_use]

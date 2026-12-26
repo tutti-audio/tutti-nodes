@@ -35,8 +35,6 @@ tutti-units = { workspace = true, features = ["metrics"] }
 tutti-rt-metrics.workspace = true
 # The transport a synced delay reads; `Transport` is in the public API.
 tutti-timeline.workspace = true
-# The cell a transport is published through; `Publisher` is in the public API.
-arc-lend.workspace = true
 # `Param`, the cell of each control.
 tutti-param.workspace = true
 # `ChannelMap` and `Float`: the width of the node and the sample format it delays.
@@ -50,6 +48,8 @@ tutti-dsp-time-varying-delay.workspace = true
 serde = { workspace = true, optional = true }
 
 [dev-dependencies]
+# The publisher of a transport the tests publish on purpose.
+arc-lend.workspace = true
 # The `serde` feature's tests.
 serde_json.workspace = true
 # The checks every node passes.

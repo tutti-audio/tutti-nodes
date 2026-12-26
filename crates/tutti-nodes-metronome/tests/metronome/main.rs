@@ -4,6 +4,7 @@
 //!
 //! The binary installs `AllocDisabler`, so the allocation check aborts on an allocation in `process`.
 
+use arc_lend::Publisher;
 use assert_no_alloc::AllocDisabler;
 use core::num::NonZeroU32;
 use tutti_buffers::Float;
@@ -18,7 +19,7 @@ use tutti_nodes_contract::{
     render_honouring_idle, script, silent_control_equals_cell, writes_every_output_sample,
 };
 use tutti_nodes_metronome::tutti_timeline::{LoopRegion, Playback, Transport};
-use tutti_nodes_metronome::{ClickControls, CountIn, Metronome, MetronomeControls, Publisher};
+use tutti_nodes_metronome::{ClickControls, CountIn, Metronome, MetronomeControls};
 use tutti_tempo::{TempoMap, TempoPoint};
 use tutti_units::{Beat, Bpm, Db, Frame, SampleRate, Samples};
 

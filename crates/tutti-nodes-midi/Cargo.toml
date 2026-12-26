@@ -37,12 +37,12 @@ tutti-param.workspace = true
 tutti-buffers.workspace = true
 # `Timed`, an event at a frame of a block.
 tutti-events.workspace = true
-# The cell a setting that is no number reaches the audio thread through; `Publisher` is in the public API.
-arc-lend.workspace = true
 # `SharedCounter`, the counts a node's handle reads.
 tutti-rt-metrics.workspace = true
 
 [dev-dependencies]
+# The publisher of a transport the tests publish on purpose.
+arc-lend.workspace = true
 tutti-graph-node = { workspace = true, features = ["testing"] }
 # The tempo and meter maps the transports of the tests are built from.
 tutti-tempo.workspace = true

@@ -209,9 +209,10 @@ pub struct TransportRateError {
 ///
 /// # When your program changes the transport
 ///
-/// A node may be asked for frames ahead of what is heard, to make up for latency. So give a
-/// [`Machine`](tutti_timeline::Machine) each command with the first frame no node has computed yet:
-/// the frames rendered, plus the graph's output latency.
+/// A node may be asked for frames ahead of what is heard, to make up for latency. So a command
+/// takes effect no earlier than the first frame no node has computed yet: the frames rendered,
+/// plus the graph's output latency. A [`TransportPublisher`](crate::TransportPublisher) adds the
+/// latency for you.
 ///
 /// # What is counted
 ///

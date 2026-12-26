@@ -214,11 +214,11 @@ impl<F: Float> FeedbackDelay<F> {
     /// use tutti_dsp_delay_line::{DelayTime, NoteTimes};
     /// use tutti_music::{NoteDuration, NoteValue};
     /// use tutti_nodes_delay::tutti_timeline::Transport;
-    /// use tutti_nodes_delay::{FeedbackDelay, Publisher};
+    /// use tutti_nodes_delay::{FeedbackDelay, TransportPublisher};
     /// use tutti_tempo::TempoMap;
     /// use tutti_units::{Bpm, Feedback, SampleRate, Samples, Seconds};
     ///
-    /// let transport = Publisher::new(Transport::new(
+    /// let transport = TransportPublisher::new(Transport::new(
     ///     TempoMap::constant(Bpm::new(120.0).unwrap()),
     ///     Default::default(),
     ///     SampleRate::HZ_48000,
@@ -232,7 +232,7 @@ impl<F: Float> FeedbackDelay<F> {
     /// let stereo = FeedbackDelay::<f32>::synced(
     ///     ChannelMap::STEREO,
     ///     longest,
-    ///     &transport,
+    ///     transport.source(),
     ///     notes,
     ///     feedback,
     /// );
@@ -240,7 +240,13 @@ impl<F: Float> FeedbackDelay<F> {
     ///
     /// // Two notes do not fit one channel.
     /// let mono =
-    ///     FeedbackDelay::<f32>::synced(ChannelMap::MONO, longest, &transport, notes, feedback);
+    ///     FeedbackDelay::<f32>::synced(
+    ///         ChannelMap::MONO,
+    ///         longest,
+    ///         transport.source(),
+    ///         notes,
+    ///         feedback,
+    ///     );
     /// assert!(mono.is_err());
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```

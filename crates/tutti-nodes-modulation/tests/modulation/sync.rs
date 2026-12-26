@@ -1,5 +1,6 @@
 //! The synced LFO: the phase of the song position under constructed transports.
 
+use arc_lend::Publisher;
 use std::f64::consts::TAU;
 use tutti_graph_node::testing::prepare_alone;
 
@@ -12,7 +13,7 @@ use tutti_nodes_contract::{
     process_does_not_allocate, writes_every_output_sample,
 };
 use tutti_nodes_modulation::tutti_timeline::{LoopRegion, Playback, Transport};
-use tutti_nodes_modulation::{Lfo, LfoWave, Publisher};
+use tutti_nodes_modulation::{Lfo, LfoWave};
 use tutti_tempo::{TempoMap, TempoPoint};
 use tutti_units::{Beat, BeatDuration, Bpm, Frame, SampleRate, Samples};
 

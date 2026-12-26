@@ -1,6 +1,7 @@
 //! A transport at another rate than the graph's: refused at `prepare`, and one published later is
 //! counted and not followed, the wave running on as it was.
 
+use arc_lend::Publisher;
 use tutti_buffers::ChannelMap;
 use tutti_graph_node::Node;
 use tutti_nodes_contract::{
@@ -8,7 +9,7 @@ use tutti_nodes_contract::{
     song_at,
 };
 use tutti_nodes_modulator::tutti_timeline::Transport;
-use tutti_nodes_modulator::{AutoPan, LfoWave, Publisher, Tremolo};
+use tutti_nodes_modulator::{AutoPan, LfoWave, Tremolo};
 use tutti_rt_metrics::SharedCounter;
 use tutti_units::{BeatDuration, Bipolar, Losses, SampleRate};
 

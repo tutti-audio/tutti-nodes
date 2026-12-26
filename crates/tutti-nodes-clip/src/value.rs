@@ -217,7 +217,9 @@ pub enum ClipInterpolation {
 /// use tutti_dsp_sample::SampleLayout;
 /// use tutti_nodes_clip::tutti_timeline::{SecondsPerSecond, Segment, TimeMap};
 /// use tutti_nodes_clip::tutti_timeline::{Playback, Transport};
-/// use tutti_nodes_clip::{Clip, ClipAudio, ClipFade, ClipInterpolation, ClipValue, Publisher};
+/// use tutti_nodes_clip::{
+///     Clip, ClipAudio, ClipFade, ClipInterpolation, ClipValue, TransportPublisher,
+/// };
 /// use tutti_tempo::TempoMap;
 /// use tutti_units::{Beat, BeatDuration, Bpm, Frame, Gain, SampleRate, Samples, Seconds};
 /// # use tutti_graph_node::testing::NodeRig;
@@ -253,7 +255,7 @@ pub enum ClipInterpolation {
 /// #     Samples::new(512),
 /// # )
 /// # .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::ZERO })?;
-/// # let transport = Publisher::new(transport);
+/// # let transport = TransportPublisher::new(transport);
 /// let (mut clip, mut handle) = Clip::<f32>::new(&config, ChannelMap::MONO, &transport);
 /// handle.set(value)?;
 /// # let mut rig = NodeRig::prepare(&mut clip, config)?;

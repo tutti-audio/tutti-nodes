@@ -1,5 +1,6 @@
 //! What each node that keeps notes gives over a removed wire and when it is removed.
 
+use arc_lend::Publisher;
 use tutti_buffers::MaxBlock;
 use tutti_graph::{Graph, NodeKey, Port, Wire};
 use tutti_graph_node::Node;
@@ -12,8 +13,7 @@ use tutti_nodes_midi::tutti_timeline::{Playback, Transport};
 use tutti_nodes_midi::tutti_universal_sysex::mtc::{Rate, TimeCode};
 use tutti_nodes_midi::{
     Arpeggiator, ChannelMap, ClipPlayer, ClipTimeline, ClockOut, MidiDelay, MidiFilter, MtcOut,
-    NoteRepeat, Pass, Publisher, Routes, ToMidi1, ToMidi2, Translation, Transpose, VelocityCurve,
-    VelocityLaw,
+    NoteRepeat, Pass, Routes, ToMidi1, ToMidi2, Translation, Transpose, VelocityCurve, VelocityLaw,
 };
 use tutti_nodes_tap::{EventTap, Pull};
 use tutti_tempo::TempoMap;

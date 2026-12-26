@@ -5,7 +5,8 @@
 //!
 //! It follows a *transport*: the record of where the song is, whether it is playing, how fast (the
 //! *tempo*) and how the beats group into bars (the *meter*). The crate `tutti-timeline` defines
-//! it, and your program publishes it.
+//! it, and your program changes it through a
+//! [`TransportPublisher`].
 //!
 //! # Examples
 //!
@@ -16,7 +17,7 @@
 //! use tutti_nodes_metronome::tutti_timeline::tutti_tempo::TempoMap;
 //! use tutti_nodes_metronome::tutti_timeline::{Playback, Transport};
 //! use tutti_nodes_metronome::tutti_units::{Beat, Bpm, Frame, SampleRate};
-//! use tutti_nodes_metronome::{Metronome, Publisher};
+//! use tutti_nodes_metronome::{Metronome, TransportPublisher};
 //!
 //! // A song at 120 BPM in 4/4, playing from its start.
 //! let song = Transport::new(
@@ -26,12 +27,12 @@
 //!     Samples::new(512),
 //! )
 //! .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::new(0.0) })?;
-//! let transport = Publisher::new(song);
+//! let transport = TransportPublisher::new(song);
 //!
 //! let parts = Graph::<f32>::builder().build()?;
 //! let (mut graph, mut renderer) = (parts.graph, parts.renderer);
 //!
-//! let (metronome, _controls) = Metronome::<f32>::new(&transport);
+//! let (metronome, _controls) = Metronome::<f32>::new(transport.source());
 //! let key = NodeKey::new(1);
 //! let [out] = graph.add(key, metronome)?.audio_outputs().indices()?;
 //! let speaker = graph.add_output(NodeKey::new(2), ChannelMap::MONO)?;
@@ -62,8 +63,9 @@
 //!
 //! # Where the beats come from
 //!
-//! [`Metronome::new`] takes a [`Publisher`] of transports, which you send a new transport through
-//! when the tempo changes or the user presses play. Inside a plugin, give it the source of a
+//! [`Metronome::new`] takes the [`source`](TransportPublisher::source) of a
+//! [`TransportPublisher`], which you send a command when the tempo changes or the user presses
+//! play. Inside a plugin, give it the source of a
 //! `HostTransportWriter` from `tutti-nodes-control` instead, which follows the host.
 //!
 //! # Types from other crates
@@ -96,8 +98,6 @@ mod metronome;
 pub use count_in::CountIn;
 pub use metronome::{Metronome, MetronomeControls};
 
-/// The sender a program publishes transports through.
-pub use arc_lend::Publisher;
 /// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
 pub use tutti_buffers;
 /// The sounds of the clicks, re-exported.
@@ -111,6 +111,8 @@ pub use tutti_graph_node;
 pub use tutti_nodes_control;
 /// A value your program sets and a node takes, as in the controls of a node.
 pub use tutti_nodes_control::Setting;
+/// Plays, stops and moves through the song the synced nodes follow.
+pub use tutti_nodes_control::TransportPublisher;
 /// The transport a metronome follows, its readings and the error of a transport at another rate.
 pub use tutti_nodes_control::{TransportRateError, TransportReadings, TransportSource};
 /// The parameter values behind the knobs of a node, re-exported.

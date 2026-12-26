@@ -84,7 +84,7 @@ pub struct AutomationControls {
 ///
 /// ```
 /// use tutti_nodes_modulation::tutti_timeline::{Playback, Transport};
-/// use tutti_nodes_modulation::{Automation, Breakpoint, BreakpointCurve, Law, Publisher};
+/// use tutti_nodes_modulation::{Automation, Breakpoint, BreakpointCurve, Law, TransportPublisher};
 /// use tutti_tempo::TempoMap;
 /// use tutti_units::{Beat, Bpm, SampleRate};
 /// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
@@ -97,11 +97,11 @@ pub struct AutomationControls {
 ///     Samples::new(512),
 /// )
 /// .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::ZERO })?;
-/// let transport = Publisher::new(song);
+/// let transport = TransportPublisher::new(song);
 ///
 /// let point = |at, value| Breakpoint { at: Beat::new(at), value, to_next: Law::Linear };
 /// let rise = BreakpointCurve::try_from(vec![point(0.0, 0.0), point(4.0, 1.0)])?;
-/// let (mut automation, _controls) = Automation::<f32>::new(&transport, rise);
+/// let (mut automation, _controls) = Automation::<f32>::new(transport.source(), rise);
 ///
 /// let mut rig = NodeRig::prepare(&mut automation, RenderConfig::default())?;
 /// let [out] = rig.declaration().audio_outputs().indices()?;
@@ -128,17 +128,18 @@ impl<F: Float> Automation<F> {
     ///
     /// ```
     /// use tutti_nodes_modulation::tutti_timeline::Transport;
-    /// use tutti_nodes_modulation::{Automation, BreakpointCurve, Publisher};
+    /// use tutti_nodes_modulation::{Automation, BreakpointCurve, TransportPublisher};
     /// use tutti_tempo::TempoMap;
     /// use tutti_units::{Bpm, SampleRate, Samples};
     ///
-    /// let transport = Publisher::new(Transport::new(
+    /// let transport = TransportPublisher::new(Transport::new(
     ///     TempoMap::constant(Bpm::new(120.0).unwrap()),
     ///     Default::default(),
     ///     SampleRate::HZ_48000,
     ///     Samples::new(512),
     /// ));
-    /// let (_node, controls) = Automation::<f32>::new(&transport, BreakpointCurve::default());
+    /// let curve = BreakpointCurve::default();
+    /// let (_node, controls) = Automation::<f32>::new(transport.source(), curve);
     /// controls.curve.set(BreakpointCurve::default());
     /// ```
     #[must_use]

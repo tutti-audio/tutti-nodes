@@ -1,6 +1,7 @@
 //! The synced feedback delay: as long as its note at the transport's tempo, gliding to a new one, and
 //! the contract of every node under a published transport.
 
+use arc_lend::Publisher;
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
 use tutti_dsp_delay_line::{DelayTime, NoteTimes};
 use tutti_graph_node::testing::NodeRig;
@@ -12,8 +13,8 @@ use tutti_nodes_contract::{
     non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
     silent_control_equals_cell, write_while_skipped_is_heard, writes_every_output_sample,
 };
+use tutti_nodes_delay::FeedbackDelay;
 use tutti_nodes_delay::tutti_timeline::{Playback, Transport};
-use tutti_nodes_delay::{FeedbackDelay, Publisher};
 use tutti_tempo::{TempoMap, TempoPoint};
 use tutti_units::{Beat, Bpm, Feedback, Frame, SampleRate, Samples, Seconds};
 

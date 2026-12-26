@@ -1,14 +1,13 @@
 //! A transport at another rate than the graph's: refused at `prepare`, and one published later is
 //! counted and not followed, the LFO running on as it was and the automation holding its value.
 
+use arc_lend::Publisher;
 use tutti_nodes_contract::{
     assert_near, queued_changes_sound_on_their_frames, refuses_the_other_rate, rendered_publishing,
     song_at,
 };
 use tutti_nodes_modulation::tutti_timeline::Transport;
-use tutti_nodes_modulation::{
-    Automation, Breakpoint, BreakpointCurve, Law, Lfo, LfoWave, Publisher,
-};
+use tutti_nodes_modulation::{Automation, Breakpoint, BreakpointCurve, Law, Lfo, LfoWave};
 use tutti_units::{Beat, BeatDuration, Losses, SampleRate};
 
 const FRAMES: u64 = 60_000;

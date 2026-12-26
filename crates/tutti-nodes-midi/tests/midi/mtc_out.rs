@@ -1,5 +1,6 @@
 //! `MtcOut`: the contract, and what a published transport gives in a graph.
 
+use arc_lend::Publisher;
 use tutti_buffers::Float;
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::midi::EVENTS_ONLY;
@@ -8,8 +9,8 @@ use tutti_nodes_contract::{
     output_does_not_depend_on_the_cut, process_does_not_allocate, song_at,
     write_while_skipped_is_heard,
 };
+use tutti_nodes_midi::MtcOut;
 use tutti_nodes_midi::tutti_universal_sysex::mtc::{Rate, TimeCode};
-use tutti_nodes_midi::{MtcOut, Publisher};
 use tutti_ump::midi1::system::{Common, Message as System};
 use tutti_ump::{Form, Message, Ump};
 use tutti_units::SampleRate;

@@ -39,14 +39,14 @@ tutti-units = { workspace = true, features = ["metrics"] }
 tutti-rt-metrics.workspace = true
 # The transport the beats come from; `Transport` is in the public API.
 tutti-timeline.workspace = true
-# The cell a transport is published through; `Publisher` is in the public API.
-arc-lend.workspace = true
 # `Param`, the cell of the level.
 tutti-param.workspace = true
 # `ChannelMap` and `Float`: the mono output and the sample format.
 tutti-buffers.workspace = true
 
 [dev-dependencies]
+# The publisher of a transport the tests publish on purpose.
+arc-lend.workspace = true
 # The `serde` feature's tests.
 serde.workspace = true
 serde_json.workspace = true

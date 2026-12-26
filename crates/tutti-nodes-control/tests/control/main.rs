@@ -14,6 +14,7 @@ mod run;
 mod setting;
 mod song_lock;
 mod transport;
+mod transport_publisher;
 
 #[global_allocator]
 static ALLOCATOR: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;

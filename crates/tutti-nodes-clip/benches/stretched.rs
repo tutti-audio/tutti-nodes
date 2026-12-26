@@ -16,6 +16,7 @@
 //! renders [`StretchedClip`]s of the take in memory, which have their audio wherever they are
 //! moved to.
 
+use arc_lend::Publisher;
 use std::hint::black_box;
 use std::sync::Arc;
 use std::time::Instant;
@@ -26,8 +27,8 @@ use tutti_graph_node::RenderConfig;
 use tutti_nodes_clip::tutti_dsp_stft::HopOffset;
 use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
 use tutti_nodes_clip::{
-    ClipAudio, ClipFeeder, ClipValue, Filled, Publisher, StreamCapacity, StreamedClip,
-    StretchedClip, StretchedClipValue, StretchedStreamedClip, VocoderSettings,
+    ClipAudio, ClipFeeder, ClipValue, Filled, StreamCapacity, StreamedClip, StretchedClip,
+    StretchedClipValue, StretchedStreamedClip, VocoderSettings,
 };
 use tutti_tempo::TempoMap;
 use tutti_timeline::{

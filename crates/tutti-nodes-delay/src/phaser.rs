@@ -204,11 +204,11 @@ impl<F: Float> Phaser<F> {
     /// use tutti_buffers::ChannelMap;
     /// use tutti_dsp_time_varying_delay::SweepRange;
     /// use tutti_nodes_delay::tutti_timeline::Transport;
-    /// use tutti_nodes_delay::{Phaser, Publisher};
+    /// use tutti_nodes_delay::{Phaser, TransportPublisher};
     /// use tutti_tempo::TempoMap;
     /// use tutti_units::{BeatDuration, Bpm, SampleRate, Samples};
     ///
-    /// let transport = Publisher::new(Transport::new(
+    /// let transport = TransportPublisher::new(Transport::new(
     ///     TempoMap::constant(Bpm::new(120.0).unwrap()),
     ///     Default::default(),
     ///     SampleRate::HZ_48000,
@@ -219,7 +219,7 @@ impl<F: Float> Phaser<F> {
     ///     ChannelMap::STEREO,
     ///     stages,
     ///     SweepRange::DEFAULT,
-    ///     &transport,
+    ///     transport.source(),
     ///     BeatDuration::new(8.0),
     /// );
     /// assert_eq!(knobs.division.load(), BeatDuration::new(8.0));

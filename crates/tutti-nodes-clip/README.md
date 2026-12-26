@@ -31,7 +31,7 @@ use tutti_nodes_clip::tutti_graph_node::RenderConfig;
 use tutti_nodes_clip::tutti_timeline::tutti_tempo::TempoMap;
 use tutti_nodes_clip::tutti_timeline::{Playback, Transport};
 use tutti_nodes_clip::tutti_units::{Beat, Bpm, Frame, SampleRate};
-use tutti_nodes_clip::{Clip, ClipAudio, ClipValue, Publisher, SampleLayout};
+use tutti_nodes_clip::{Clip, ClipAudio, ClipValue, TransportPublisher, SampleLayout};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config = RenderConfig::default(); // as the graph: 48 kHz
@@ -46,7 +46,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Samples::new(512),
     )
     .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::ZERO })?;
-    let transport = Publisher::new(transport);
+    let transport = TransportPublisher::new(transport);
 
     // The node goes into the graph. You keep the handle, which says what it plays.
     let (clip, mut handle) = Clip::<f32>::new(&config, ChannelMap::MONO, &transport);

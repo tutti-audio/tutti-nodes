@@ -2662,6 +2662,14 @@ rendered its frame shall be followed from the next frame and counted once as los
 `a_queued_tempo_is_followed_or_primed_for`; `a_queued_seek_inside_a_block_is_primed_for`;
 `a_queued_stop_fades_and_the_start_after_it_is_primed_for`; `a_block_takes_a_full_queue`.
 
+<a id="n132"></a>**N132.** `TransportPublisher` shall publish every transport its `Machine` returns, from a command
+and from `advance`, and shall let no command take effect before the frame the caller can still reach
+plus the latency it was given.
+
+*Test* (`tutti-nodes-control`): `a_command_reaches_a_synced_node_without_another_call`;
+`latency_moves_the_first_frame_a_command_can_reach`; `a_queued_command_is_ended_and_published_by_advance`;
+`what_a_node_reads_follows_each_change_the_machine_returns`.
+
 <a id="n130"></a>**N130.** A synced node shall take its transport as an `impl Into<TransportSource>` and follow
 either kind: one an app publishes, or one the host of the graph dictates block by block (`HostTransportWriter`),
 as a plugin's does.

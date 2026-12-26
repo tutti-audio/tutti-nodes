@@ -29,7 +29,7 @@ use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
 use tutti_nodes_metronome::tutti_timeline::tutti_tempo::TempoMap;
 use tutti_nodes_metronome::tutti_timeline::{Playback, Transport};
 use tutti_nodes_metronome::tutti_units::{Beat, Bpm, Frame, SampleRate};
-use tutti_nodes_metronome::{Metronome, Publisher};
+use tutti_nodes_metronome::{Metronome, TransportPublisher};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // A song at 120 BPM in 4/4, playing from its start.
@@ -40,12 +40,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Samples::new(512),
     )
     .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::new(0.0) })?;
-    let transport = Publisher::new(song);
+    let transport = TransportPublisher::new(song);
 
     let parts = Graph::<f32>::builder().build()?;
     let (mut graph, mut renderer) = (parts.graph, parts.renderer);
 
-    let (metronome, _controls) = Metronome::<f32>::new(&transport);
+    let (metronome, _controls) = Metronome::<f32>::new(transport.source());
     let key = NodeKey::new(1);
     let [out] = graph.add(key, metronome)?.audio_outputs().indices()?;
     let speaker = graph.add_output(NodeKey::new(2), ChannelMap::MONO)?;

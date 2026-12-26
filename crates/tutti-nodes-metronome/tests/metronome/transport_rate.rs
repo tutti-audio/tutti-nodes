@@ -1,11 +1,12 @@
 //! A transport at another rate than the graph's: refused at `prepare`, and one published later is
 //! counted and not followed, with no click for as long as it is in force.
 
+use arc_lend::Publisher;
 use tutti_nodes_contract::{
     queued_changes_sound_on_their_frames, refuses_the_other_rate, rendered_publishing, song_at,
 };
+use tutti_nodes_metronome::Metronome;
 use tutti_nodes_metronome::tutti_timeline::{At, Command, Machine, Playback, StopMode};
-use tutti_nodes_metronome::{Metronome, Publisher};
 use tutti_units::{Beat, Frame, Losses, SampleRate};
 
 const FRAMES: u64 = 120_000;

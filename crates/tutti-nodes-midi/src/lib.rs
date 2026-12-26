@@ -98,7 +98,7 @@
 //!
 //! A *transport* is the play, stop and position of a song, from the crate `tutti-timeline`. The
 //! synced forms of [`Arpeggiator`], [`NoteRepeat`] and [`MidiDelay`], and [`ClipPlayer`],
-//! [`ClockOut`] and [`MtcOut`], read one that you publish.
+//! [`ClockOut`] and [`MtcOut`], read one that you change through a [`TransportPublisher`].
 //!
 //! The transport must count frames at the graph's sample rate. `prepare` refuses another one with
 //! [`TransportRateError`], and one published later is not followed, and counted. Each node's page
@@ -107,9 +107,8 @@
 //! A change queued on the transport
 //! ([`Transport::next_change`](tutti_timeline::Transport::next_change)) takes effect on its frame.
 //! A change published after the node rendered that frame takes effect from the next one, skipping
-//! a beat, and counts as lost. So give
-//! [`Machine::command`](tutti_timeline::Machine::command) the first frame no node has rendered: the
-//! frames rendered, plus the graph's output latency.
+//! a beat, and counts as lost. So give [`TransportPublisher::command`] the frames rendered, and
+//! [`TransportPublisher::set_latency`] the graph's output latency.
 //!
 //! The nodes need the standard library and 64-bit atomics.
 //!
@@ -170,8 +169,6 @@ pub use to_midi2::{ToMidi2, ToMidi2Readings};
 pub use transpose::{Transpose, TransposeControls};
 pub use velocity::{VelocityCurve, VelocityCurveControls, VelocityCurveReadings};
 
-/// Changes a setting that is not a number, while the node plays.
-pub use arc_lend::Publisher;
 /// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
 pub use tutti_buffers;
 /// The node side of the audio graph: the `Node` trait and what a node is prepared with,
@@ -192,6 +189,8 @@ pub use tutti_midi_effects::{
 pub use tutti_nodes_control;
 /// A value your program sets and a node takes, as in the controls of a node.
 pub use tutti_nodes_control::Setting;
+/// Plays, stops and moves through the song the synced nodes follow.
+pub use tutti_nodes_control::TransportPublisher;
 /// The transport a synced node reads, and why `prepare` refuses one.
 pub use tutti_nodes_control::{TransportRateError, TransportSource};
 /// The parameter values behind the knobs of a node, re-exported.

@@ -128,7 +128,7 @@ impl NoteRepeat {
     /// ```
     /// use tutti_nodes_midi::{NoteRepeat, StepControl};
     /// use tutti_units::{BeatDuration, Frame, Samples};
-    /// # use tutti_nodes_midi::Publisher;
+    /// # use tutti_nodes_midi::TransportPublisher;
     /// # use tutti_nodes_midi::tutti_timeline::{Playback, Transport};
     /// # use tutti_tempo::TempoMap;
     /// # use tutti_units::{Beat, Bpm, SampleRate};
@@ -137,9 +137,9 @@ impl NoteRepeat {
     /// let transport = Transport::new(tempo, Default::default(), SampleRate::HZ_48000, Samples::new(512))
     ///     .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::ZERO })
     ///     .unwrap();
-    /// let session = Publisher::new(transport);
+    /// let session = TransportPublisher::new(transport);
     ///
-    /// let (_node, controls) = NoteRepeat::synced(&session, BeatDuration::new(0.25));
+    /// let (_node, controls) = NoteRepeat::synced(session.source(), BeatDuration::new(0.25));
     /// assert!(matches!(controls.step, StepControl::Division(_)));
     /// ```
     #[must_use]
