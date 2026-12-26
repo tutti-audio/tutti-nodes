@@ -1,7 +1,7 @@
 //! The checks of a sink, against sinks that break one rule each and against one that breaks none.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_node::{
     AudioInput, Declaration, Io, Node, PrepareContext, PrepareError, Processor, RenderConfig,
@@ -11,6 +11,7 @@ use tutti_nodes_contract::{
     idle_reports_keep_the_readings, non_finite_input_leaves_readings_finite,
     readings_do_not_depend_on_the_cut, sound_between_silences, standard_script,
 };
+use tutti_rt_lock::Mutex;
 
 const SHAPE: Shape = Shape {
     signals: 1,

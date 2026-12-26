@@ -60,6 +60,8 @@ tutti-param = { git = "https://github.com/tutti-audio/tutti-units", rev = "c0a95
 # `Ump`, the event a tap copies out and a MIDI node reads, and the MIDI types of its settings.
 tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "f971c440e8c5b229c47446e01cf4187564dc42ff", version = "0.1.0", default-features = false }
 # `slot`: the pair that hands a tap's writing end to its processor and back.
+# `Mutex`, which catches a wait on the audio thread.
+tutti-rt-lock = { git = "https://github.com/tutti-audio/tutti-rt", rev = "5b010a9393c2a2ab08aeb6a7004058f0e3c5358f", version = "0.1.0" }
 # `Fuse`: a source that panics is not read again.
 tutti-rt-panic = { git = "https://github.com/tutti-audio/tutti-rt", rev = "5b010a9393c2a2ab08aeb6a7004058f0e3c5358f", version = "0.1.0" }
 tutti-rt-slot = { git = "https://github.com/tutti-audio/tutti-rt", rev = "5b010a9393c2a2ab08aeb6a7004058f0e3c5358f", version = "0.1.0" }

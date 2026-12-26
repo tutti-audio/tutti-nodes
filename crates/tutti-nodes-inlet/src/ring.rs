@@ -4,8 +4,9 @@ use crate::position::{PositionWriter, positions};
 use crate::{InletPositions, PushError, WidthMismatch};
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::ops::{Deref, DerefMut};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use tutti_buffers::{ChannelCount, ChannelMap, Float, Interleaved, Planes, PlanesMut};
+use tutti_rt_lock::Mutex;
 use tutti_rt_metrics::Counter;
 use tutti_units::{Losses, SampleRate, SampleSpan, Samples};
 
@@ -277,11 +278,7 @@ impl<T> Home<T> {
 
     /// The value, on loan until the loan is dropped; `None` while a previous loan is alive.
     pub(crate) fn lend(&self) -> Option<Loan<T>> {
-        let value = self
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()?;
+        let value = self.0.lock().take()?;
         Some(Loan {
             value: Some(value),
             home: Arc::clone(&self.0),
@@ -317,6 +314,6 @@ impl<T> DerefMut for Loan<T> {
 impl<T> Drop for Loan<T> {
     fn drop(&mut self) {
         let value = self.value.take();
-        *self.home.lock().unwrap_or_else(PoisonError::into_inner) = value;
+        *self.home.lock() = value;
     }
 }

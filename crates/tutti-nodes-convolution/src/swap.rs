@@ -11,16 +11,18 @@ use loom::sync::{
     atomic::{AtomicU8, Ordering},
 };
 use std::fmt;
-use std::sync::{Arc, PoisonError};
+use std::sync::Arc;
 #[cfg(not(loom))]
 use std::sync::{
-    Mutex, MutexGuard,
+    MutexGuard,
     atomic::{AtomicU8, Ordering},
 };
 use tutti_buffers::{Block, ChannelCount};
 use tutti_dsp_fir::{ConvolveError, ResponseRefused};
 use tutti_graph_node::{PrepareContext, PrepareError};
 use tutti_nodes_idle::Idle;
+#[cfg(not(loom))]
+use tutti_rt_lock::Mutex;
 use tutti_rt_metrics::{Gauge, GaugeWriter, gauge};
 use tutti_rt_seqlock::Generation;
 use tutti_units::{Db, Latency, Samples, Seconds, Tail};
@@ -250,7 +252,11 @@ impl<R: Response> fmt::Debug for ResponseHandle<R> {
 
 impl<R: Response> ResponseHandle<R> {
     fn lock_issued(&self) -> MutexGuard<'_, Generation> {
-        self.issued.lock().unwrap_or_else(PoisonError::into_inner)
+        let issued = self.issued.lock();
+        // Loom has a lock of its own, which can be poisoned like std's.
+        #[cfg(loom)]
+        let issued = issued.unwrap_or_else(std::sync::PoisonError::into_inner);
+        issued
     }
 
     /// Sets the response the node is to move to, and returns its [`Generation`].

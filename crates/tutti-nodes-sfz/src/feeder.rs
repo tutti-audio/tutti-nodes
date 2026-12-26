@@ -5,13 +5,14 @@ use core::fmt;
 use core::num::NonZeroUsize;
 use core::ops::Range;
 use core::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use tutti_buffers::{Float, SampleFormat};
 use tutti_nodes_stream::tutti_dsp_paging::WindowFilling;
 use tutti_nodes_stream::{
     Fault, FeedError, SourcePanicked, VoiceFeeder, VoiceFilled, VoicePages, VoiceSource,
 };
+use tutti_rt_lock::Mutex;
 use tutti_sfz::{
     Bank, OpenSampleError, PagedSample, Playhead, ReadRate, ReadSeek, SampleFile, SampleId,
     StreamSettings, TouchedSpans,
@@ -67,7 +68,7 @@ impl Instruments {
 
     /// Changes the list, on the control side.
     pub(crate) fn change(&self, change: impl FnOnce(&mut Vec<Arc<dyn Instrument>>)) {
-        let mut list = self.list.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut list = self.list.lock();
         change(&mut list);
         self.changes.fetch_add(1, Ordering::Release);
     }
@@ -116,8 +117,7 @@ impl VoiceSource for SfzSource {
             return false;
         }
         let list = self.instruments.list.lock();
-        self.list
-            .clone_from(&list.unwrap_or_else(PoisonError::into_inner));
+        self.list.clone_from(&list);
         self.seen = changes;
         true
     }

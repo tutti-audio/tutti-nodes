@@ -19,6 +19,8 @@ std-only = true
 workspace = true
 
 [dependencies]
+# The lock of what the handle and the node share.
+tutti-rt-lock.workspace = true
 # `Offset`, how a control input moves a control, and `Modulation`, the input as a runner takes it.
 tutti-dsp-interpolation.workspace = true
 # `AudioInput`, `AudioInputs` and `Declaration`: the control input a control declares and reads.
