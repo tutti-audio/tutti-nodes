@@ -1,4 +1,4 @@
-//! [`ControllersToCv`]: controllers, bend, pressure and per-note expression as signals.
+//! [`ControllersToCv`]: knobs, wheels and pressure as signals.
 
 use tutti_buffers::{ChannelMap, Float};
 use tutti_general_midi::pan;
@@ -22,76 +22,104 @@ use crate::voice::{Expression, Filter, Heard, Voice, events_at};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Signal {
-    /// A Control Change of the channel, `0..=1`.
+    /// A *controller* (a numbered knob, slider or pedal; MIDI's Control Change), 0 to 1.
     ///
-    /// Modulation (1), Channel Volume (7), Expression (11) and Pan (10, `-1..=1` by RP-036) are
-    /// read from the channel's `ControllerState`: they start at General MIDI's defaults, take
-    /// their LSB controller, and keep the resolution their messages carried, the 32 bits of a
-    /// MIDI 2.0 value. Any other controller is 0 until sent, then its value over full scale.
+    /// Modulation (1), volume (7), expression (11) and pan (10, -1 to 1 by RP-036) start at General
+    /// MIDI's defaults, take their fine-control partner and keep the full resolution their messages
+    /// carried. Any other controller is 0 until it is sent.
     Controller(ControllerNumber),
-    /// The channel's pitch bend and channel tuning and the device's Master Tuning, in octaves,
-    /// the bend over the range RPN 0 gives.
+    /// The pitch wheel and tuning of the channel, plus the device's master tuning, in octaves.
+    ///
+    /// The wheel's range is the one the channel set (Registered Parameter 0).
     PitchBend,
-    /// Channel Pressure, `0..=1`.
+    /// Channel Pressure: how hard keys are pushed after they are down, for the whole channel, 0 to
+    /// 1.
     ChannelPressure,
-    /// Polyphonic Pressure of the note playing, `0..=1`.
+    /// Polyphonic Pressure of the note playing: the same, for that key alone, 0 to 1.
     NotePressure,
-    /// A Registered Per-Note Controller of the note playing, `0..=1`.
+    /// A numbered MIDI 2.0 controller of the note playing (Registered Per-Note Controller), 0 to 1.
     NoteController(RegisteredPerNoteController),
-    /// An Assignable Per-Note Controller of the note playing, by its index, `0..=1`.
+    /// A free MIDI 2.0 controller of the note playing (Assignable Per-Note Controller), by its
+    /// number, 0 to 1.
     NoteAssignable(u8),
 }
 
 /// A [`Signal`] that no message could move.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error, Hash)]
 pub enum SignalError {
-    /// The controller carries no value of its own: part of a parameter or bank sequence (0, 6,
-    /// 32, 38, 98 to 101), or a Channel Mode message (120 to 127).
+    /// The controller carries no value of its own.
+    ///
+    /// Controllers 0, 6, 32, 38 and 98 to 101 are parts of a longer message, and 120 to 127 are
+    /// commands to the channel.
     #[error("controller {} carries no value", .0.get())]
     NotAValue(ControllerNumber),
-    /// Registered Per-Note Controller 3 is a pitch, which `NoteToCv` plays.
+    /// Registered Per-Note Controller 3 is a pitch: use [`NoteToCv`](crate::NoteToCv) for it.
     #[error("the per-note pitch is NoteToCv's")]
     Pitch,
 }
 
-/// Plays the controllers of an event input as signals, one mono output for each [`Signal`], in the
-/// order given.
+/// Turns knobs, wheels and pressure into signals, one mono output for each [`Signal`].
 ///
-/// Each output changes at the frame of the message that changes it and stays there; nothing is
-/// smoothed. A per-note signal is of the note a [`NoteToCv`](crate::NoteToCv) on the same Group
-/// and channel plays, or played last. It goes back to 0 at a new note, then takes what the new
-/// note's number was told. Reset All Controllers returns what RP-015 names.
+/// The outputs are in the order you gave. Each changes at the frame of its message and stays
+/// there: nothing is smoothed, so follow it with a smoother if a step would click.
 ///
-/// Without a channel, a message of any channel of the Group moves its output, and the last one
-/// stands.
+/// A *per-note* signal follows the note that a [`NoteToCv`](crate::NoteToCv) on the same Group and
+/// channel plays or played last. It returns to 0 at a new note and then takes what that note was
+/// told. Reset All Controllers returns what RP-015 names.
 ///
-/// The node reports idle while no value moves, naming each output that is not zero
-/// ([`Io::rest_audio`](tutti_graph_node::Io::rest_audio)), and, with such an output, while no time
-/// of Active Sensing runs.
+/// Without [`with_channel`](Self::with_channel), a message on any channel moves its output, and the
+/// last one stays.
+///
+/// # Ports
+///
+/// One event input, then one mono audio output for each signal.
+///
+/// # Latency, tail and idle
+///
+/// No latency and no tail. It rests while no value moves, and names each output that is not zero
+/// ([`Io::rest_audio`](tutti_graph_node::Io::rest_audio)). With such an output it does not rest
+/// while Active Sensing is counting time.
 ///
 /// # System messages
 ///
-/// The messages of the node's Group beside the channel's, whatever its channel:
+/// - **Universal System Exclusive** to its device number or to all devices: master tuning moves
+///   [`Signal::PitchBend`]. A tuning dump request gets no answer, and Master Volume and Balance
+///   move no signal.
+/// - **General MIDI System On and Off**, and **System Reset**, return every output to what a new
+///   node has.
+/// - **Active Sensing**: once one has arrived, more than 330 ms with no message of the Group
+///   releases the note and lifts the pedals (MIDI 1.0 p.32), so no earlier key is returned to.
+///   The outputs stay. Time is counted in output frames.
 ///
-/// - **Universal System Exclusive** to its device ID or to all devices, as the allocator's
-///   `apply_universal` reads it: Master Fine and Coarse Tuning move [`Signal::PitchBend`]. A
-///   Bulk Tuning Dump Request is not answered, and Master Volume and Balance move no signal.
-/// - **GM System On, Level 2 System On and GM System Off**, and **System Reset**, return every
-///   output to what a new node has.
-/// - **Active Sensing**: after one, more than 330 ms with no message of the Group releases the
-///   note and lifts the pedals (MIDI 1.0 p.32), so no key is returned to afterwards. The
-///   outputs stay. The time is that of the output frames at the graph's sample rate.
+/// # Examples
+///
+/// Controller 74, "brightness", at full:
 ///
 /// ```
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_cv::{ControllersToCv, Signal};
 /// use tutti_ump::midi1::control_change::ControllerNumber;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_ump::midi1::{MidiChannel, channel_voice::NoteNumber};
+/// # use tutti_ump::midi2::{ChannelVoice, ControlValue, Velocity};
+/// # use tutti_ump::{Message, Ump};
+/// # use tutti_units::{Frame, Samples};
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// # let packet = |message| Ump::from(Message::midi2(MidiChannel::MIN, message));
+/// # let at = |frame, value| tutti_events::Timed { offset: Samples::new(frame), value };
+/// # let note_on = |key| packet(ChannelVoice::note_on(NoteNumber::new(key).unwrap(), Velocity::MAX));
 ///
 /// let brightness = ControllerNumber::new(74).unwrap();
-/// let mut node = ControllersToCv::new([Signal::Controller(brightness), Signal::PitchBend])?;
-/// let (declaration, _processor) = prepare_alone::<f32>(&mut node, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_outputs().len(), 2);
+/// let mut node = ControllersToCv::new([Signal::Controller(brightness)])?;
+/// let mut rig = NodeRig::<f32>::prepare(&mut node, RenderConfig::default())?;
+/// let [events] = rig.declaration().event_inputs().indices()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+///
+/// let turn = packet(ChannelVoice::control_change(brightness, ControlValue::MAX));
+/// rig.event_input_mut(events).events_mut(Samples::new(64)).push(at(8, turn))?;
+/// rig.run(Samples::new(64), start)?;
+///
+/// assert_eq!(rig.audio_output(out).plane(0)[7], 0.0);
+/// assert_eq!(rig.audio_output(out).plane(0)[8], 1.0);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Clone, Debug)]
@@ -101,11 +129,23 @@ pub struct ControllersToCv {
 }
 
 impl ControllersToCv {
-    /// A node with one output for each of `signals`.
+    /// Creates a node with one output for each of `signals`.
     ///
     /// # Errors
     ///
-    /// [`SignalError`] for a signal no message could move.
+    /// Returns [`SignalError`] for a signal that no message could move.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_cv::{ControllersToCv, Signal, SignalError};
+    /// use tutti_ump::midi1::control_change::ControllerNumber;
+    ///
+    /// // Controller 6 is Data Entry, part of a longer message.
+    /// let data_entry = ControllerNumber::new(6).unwrap();
+    /// let refused = ControllersToCv::new([Signal::Controller(data_entry)]);
+    /// assert_eq!(refused.err(), Some(SignalError::NotAValue(data_entry)));
+    /// ```
     pub fn new(signals: impl IntoIterator<Item = Signal>) -> Result<Self, SignalError> {
         let signals: Vec<_> = signals.into_iter().collect();
         for &signal in &signals {
@@ -128,22 +168,51 @@ impl ControllersToCv {
         })
     }
 
-    /// The node reading the messages of `group` (the first Group without this).
+    /// Returns the node reading the messages of `group`, instead of the first one.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_cv::{ControllersToCv, Signal};
+    /// use tutti_ump::Group;
+    ///
+    /// let node = ControllersToCv::new([Signal::PitchBend])?.with_group(Group::new(1).unwrap());
+    /// # Ok::<(), tutti_nodes_cv::SignalError>(())
+    /// ```
     #[must_use]
     pub fn with_group(mut self, group: Group) -> Self {
         self.filter.group = group;
         self
     }
 
-    /// The node answering to `device` in Universal System Exclusive messages, besides All Call
-    /// ([`DeviceId::DEFAULT`] without this).
+    /// Returns the node answering to device number `device`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_cv::{ControllersToCv, Signal};
+    /// use tutti_voice_allocation::DeviceId;
+    ///
+    /// let node = ControllersToCv::new([Signal::PitchBend])?.with_device(DeviceId::new(3).unwrap());
+    /// # Ok::<(), tutti_nodes_cv::SignalError>(())
+    /// ```
     #[must_use]
     pub fn with_device(mut self, device: DeviceId) -> Self {
         self.filter.device = device;
         self
     }
 
-    /// The node reading the messages of `channel` alone.
+    /// Returns the node reading the messages of `channel` alone.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_cv::{ControllersToCv, Signal};
+    /// use tutti_ump::midi1::MidiChannel;
+    ///
+    /// let node = ControllersToCv::new([Signal::PitchBend])?.with_channel(MidiChannel::MIN);
+    /// # Ok::<(), tutti_nodes_cv::SignalError>(())
+    /// ```
     #[must_use]
     pub fn with_channel(mut self, channel: MidiChannel) -> Self {
         self.filter.channel = Some(channel);

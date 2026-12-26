@@ -1,4 +1,4 @@
-//! [`PolyToCv`]: notes as the gate, pitch, velocity and pressure signals of several voices.
+//! [`PolyToCv`]: the notes of several voices as signals.
 
 use core::num::NonZeroUsize;
 use tutti_buffers::{ChannelMap, Float};
@@ -17,59 +17,88 @@ use crate::controllers_to_cv::fraction;
 use crate::note_to_cv::fill;
 use crate::voice::{Expression, Filter, Heard, Ramp, Slots, Struck, Voice, events_at};
 
-/// The most voices a [`PolyToCv`] has: four outputs each are the 64 audio outputs a node may
-/// declare.
+/// The most voices a [`PolyToCv`] has: with four outputs each, 64 audio outputs, the most a node
+/// can have.
 pub const MAX_VOICES: usize = 16;
 
 /// The outputs of one voice.
 const SIGNALS: usize = 4;
 
 /// The error of [`PolyToCv::new`]: more voices than [`MAX_VOICES`].
+///
+/// It holds the number you asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("{0} voices are more than the {MAX_VOICES} a node has outputs for")]
 pub struct TooManyVoices(pub usize);
 
-/// Plays the notes of an event input as the control signals of several voices:
-/// `tutti-voice-allocation`'s `VoiceAllocator` with as many voices as the node is made with.
+/// Turns notes into the signals of a synthesizer with several voices.
 ///
-/// The ports are one event input and four mono outputs for each voice, the first voice's four
-/// first:
+/// Each *voice* plays one note and has its own gate, pitch, velocity and pressure signals, so you
+/// can wire one oscillator and envelope to each.
 ///
-/// 1. **gate**: 1 while the voice's note is on (its key, or a pedal that keeps it), else 0.
-/// 2. **pitch**: octaves above the reference note, with the channel's bend and tuning, the
-///    note's per-note pitch and the glide. It stays where it was after the gate falls.
-/// 3. **velocity**: the note's, `0..=1`, kept until the voice's next note.
-/// 4. **pressure**: the note's Polyphonic Pressure, `0..=1`, 0 at a new note until its number
-///    is told one. Channel Pressure is not part of it, but in an MPE zone, where the
-///    allocator's per-note pressure is the Member and Manager Channels' together.
+/// Which voice plays which note follows the voice allocator. A key struck again releases its
+/// earlier note, and pedals act as on any instrument. A voice with no note is used first. When all
+/// are busy, the one released longest ago goes, and else one chosen by the node's [`Steal`] rule
+/// (the oldest, unless [`with_steal`](Self::with_steal) says otherwise). With [`Steal::Never`] a
+/// new note is dropped while every gate is up, and a released voice is free.
 ///
-/// Every output changes at the frame of the event that changes it, with one exception: a new
-/// note on a voice whose gate is 1 gives the gate 0 for that one frame and 1 from the next, so
-/// that what follows the gate attacks again. The node has no trigger output.
+/// # Ports
 ///
-/// Which voice plays which note is the allocator's: a key struck again releases the earlier
-/// note of it, the pedals and Portamento Control act as they do on any instrument, and when
-/// every voice is taken, the one released longest ago gives way, else one by the node's
-/// [`Steal`] rule (the oldest, unless [`with_steal`](Self::with_steal) says otherwise). A voice
-/// that plays no note yet is used first. Under [`Steal::Never`] a new note is dropped while
-/// every gate is up, a released voice is free, and its note hears no later per-note message once
-/// another note is struck.
+/// One event input, then four mono outputs for each voice, the first voice's first:
 ///
-/// The node reads the system messages of its Group as [`NoteToCv`](crate::NoteToCv) does, for
-/// every voice. It reports idle while no glide runs, naming each output
-/// that is not zero, and, with such an output, while no time of Active Sensing runs.
+/// | Port | Carries |
+/// |---|---|
+/// | audio output 4v + 0 | gate of voice v: 1 while its note is on |
+/// | audio output 4v + 1 | pitch: octaves above the reference note |
+/// | audio output 4v + 2 | velocity: 0 to 1 |
+/// | audio output 4v + 3 | pressure: how hard the key is pushed after it is down, 0 to 1 |
+///
+/// The pitch is as in [`NoteToCv`](crate::NoteToCv). The pressure is the note's own (Polyphonic
+/// Pressure) and starts at 0. Channel Pressure is not part of it, except in an MPE zone (where
+/// each note has a channel of its own).
+///
+/// A new note on a voice whose gate is 1 drops the gate for that one frame, so that what follows
+/// the gate starts again. There is no trigger output.
+///
+/// # Latency, tail and idle
+///
+/// No latency and no tail. It rests as [`NoteToCv`](crate::NoteToCv) does, for every voice, and it
+/// reads the same [system messages](crate::NoteToCv#system-messages). With [`Steal::Never`], a
+/// released voice hears no more per-note messages once another note is struck.
+///
+/// # Examples
+///
+/// Two keys, two voices:
 ///
 /// ```
 /// use core::num::NonZeroUsize;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_cv::PolyToCv;
-/// use tutti_ump::midi1::channel_voice::NoteNumber;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_ump::midi1::{MidiChannel, channel_voice::NoteNumber};
+/// # use tutti_ump::midi2::{ChannelVoice, ControlValue, Velocity};
+/// # use tutti_ump::{Message, Ump};
+/// # use tutti_units::{Frame, Samples};
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// # let packet = |message| Ump::from(Message::midi2(MidiChannel::MIN, message));
+/// # let at = |frame, value| tutti_events::Timed { offset: Samples::new(frame), value };
+/// # let note_on = |key| packet(ChannelVoice::note_on(NoteNumber::new(key).unwrap(), Velocity::MAX));
 ///
-/// let a4 = NoteNumber::new(69).unwrap();
-/// let mut node = PolyToCv::new(NonZeroUsize::new(4).unwrap(), a4)?;
-/// let (declaration, _processor) = prepare_alone::<f32>(&mut node, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_outputs().len(), 16);
+/// let two = NonZeroUsize::new(2).unwrap();
+/// let mut node = PolyToCv::new(two, NoteNumber::new(69).unwrap())?;
+/// let mut rig = NodeRig::<f32>::prepare(&mut node, RenderConfig::default())?;
+/// let [events] = rig.declaration().event_inputs().indices()?;
+/// let [gate_1, pitch_1, _, _, gate_2, pitch_2, _, _] =
+///     rig.declaration().audio_outputs().indices()?;
+///
+/// let mut input = rig.event_input_mut(events).events_mut(Samples::new(64));
+/// input.push(at(0, note_on(69)))?;
+/// input.push(at(0, note_on(81)))?;
+/// rig.run(Samples::new(64), start)?;
+///
+/// assert_eq!(rig.audio_output(gate_1).plane(0)[0], 1.0);
+/// assert_eq!(rig.audio_output(gate_2).plane(0)[0], 1.0);
+/// assert_eq!(rig.audio_output(pitch_1).plane(0)[0], 0.0);
+/// assert_eq!(rig.audio_output(pitch_2).plane(0)[0], 1.0); // an octave up
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Clone, Copy, Debug)]
@@ -81,11 +110,23 @@ pub struct PolyToCv {
 }
 
 impl PolyToCv {
-    /// A node of `voices` voices with `reference` as the note of pitch 0.
+    /// Creates a node of `voices` voices with `reference` as the note of pitch 0.
     ///
     /// # Errors
     ///
-    /// [`TooManyVoices`] past [`MAX_VOICES`].
+    /// Returns [`TooManyVoices`] if `voices` is more than [`MAX_VOICES`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use core::num::NonZeroUsize;
+    /// use tutti_nodes_cv::{MAX_VOICES, PolyToCv, TooManyVoices};
+    /// use tutti_ump::midi1::channel_voice::NoteNumber;
+    ///
+    /// let too_many = NonZeroUsize::new(MAX_VOICES + 1).unwrap();
+    /// let refused = PolyToCv::new(too_many, NoteNumber::new(69).unwrap());
+    /// assert_eq!(refused.err(), Some(TooManyVoices(17)));
+    /// ```
     pub fn new(voices: NonZeroUsize, reference: NoteNumber) -> Result<Self, TooManyVoices> {
         if voices.get() > MAX_VOICES {
             return Err(TooManyVoices(voices.get()));
@@ -98,30 +139,47 @@ impl PolyToCv {
         })
     }
 
-    /// The node with `steal` as the rule for which sounding voice gives way.
+    /// Returns the node with `steal` as the rule for which sounding voice gives way.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use core::num::NonZeroUsize;
+    /// use tutti_nodes_cv::PolyToCv;
+    /// use tutti_ump::midi1::channel_voice::NoteNumber;
+    /// use tutti_voice_allocation::{Order, Steal};
+    ///
+    /// let four = NonZeroUsize::new(4).unwrap();
+    /// let node = PolyToCv::new(four, NoteNumber::new(69).unwrap())?.with_steal(Steal::By(Order::Newest));
+    /// # Ok::<(), tutti_nodes_cv::TooManyVoices>(())
+    /// ```
     #[must_use]
     pub const fn with_steal(mut self, steal: Steal) -> Self {
         self.steal = steal;
         self
     }
 
-    /// The node reading the messages of `group` (the first Group without this).
+    /// Returns the node reading the messages of `group`, instead of the first one.
+    ///
+    /// See [`NoteToCv::with_group`](crate::NoteToCv::with_group) for an example.
     #[must_use]
     pub const fn with_group(mut self, group: Group) -> Self {
         self.filter.group = group;
         self
     }
 
-    /// The node answering to `device` in Universal System Exclusive messages, besides All Call
-    /// ([`DeviceId::DEFAULT`] without this).
+    /// Returns the node answering to device number `device`.
+    ///
+    /// See [`NoteToCv::with_device`](crate::NoteToCv::with_device) for an example.
     #[must_use]
     pub const fn with_device(mut self, device: DeviceId) -> Self {
         self.filter.device = device;
         self
     }
 
-    /// The node reading the messages of `channel` alone. Without this it reads every channel of
-    /// its Group.
+    /// Returns the node reading the messages of `channel` alone, instead of every channel.
+    ///
+    /// See [`NoteToCv::with_channel`](crate::NoteToCv::with_channel) for an example.
     #[must_use]
     pub const fn with_channel(mut self, channel: MidiChannel) -> Self {
         self.filter.channel = Some(channel);

@@ -14,61 +14,99 @@ use tutti_voice_allocation::{DeviceId, Mode};
 
 use crate::voice::{Filter, Heard, Ramp, Voice, events_at};
 
-/// Plays the notes of an event input as control signals: `tutti-voice-allocation`'s
-/// `VoiceAllocator` with one voice.
+/// Turns the notes of a keyboard or sequence into the four signals of a one-voice synthesizer.
 ///
-/// The ports are one event input and four mono outputs, in this order:
+/// A *note* is a key pressed and later let go. It has a note number (which key: 60 is middle C)
+/// and a velocity (how hard it was struck). A *signal* here is a mono audio wire that other nodes
+/// read, one value for each frame.
 ///
-/// 1. **gate**: 1 while the note is on (a key, or a pedal that keeps it), else 0.
-/// 2. **trigger**: 1 for the one frame a note starts with an attack (the allocator's `Start`), else 0. A
-///    legato move to another key gives none.
-/// 3. **pitch**: octaves above the reference note, with the channel's bend and tuning, the note's
-///    per-note pitch and the glide. It stays where it was after the gate falls.
-/// 4. **velocity**: the last note's, `0..=1`, kept until the next note.
+/// One note plays at a time. Which one plays follows
+/// [`tutti_voice_allocation`](https://github.com/tutti-audio/tutti-nodes/tree/main/crates/tutti-voice-allocation),
+/// so pedals, legato, pitch bend and per-note pitch act as they do on an instrument. A MIDI 1.0
+/// message is read as its MIDI 2.0 form.
 ///
-/// Every output changes at the frame of the event that changes it.
+/// # Choosing
 ///
-/// The pitch is what an oscillator's frequency input adds to its cell in octaves: set the cell to
-/// the frequency the reference note has in the app's tuning (440 Hz for Note Number 69).
+/// [`mono`](Self::mono) starts every new note with an *attack* (a fresh start of its sound), and
+/// [`legato`](Self::legato) moves the pitch without one while another key is down.
 ///
-/// Glide is MIDI's alone: Portamento Time (CC 5 and 37), Portamento On (CC 65) and Portamento
-/// Control (CC 84), as the allocator reads them. The pitch leaves the source key at the note's
-/// frame and reaches the note's own after the glide's time, linearly in octaves.
+/// The pitch signal counts octaves above the *reference note*. Set your oscillator to the
+/// frequency of that note, such as 440 Hz for note 69, and wire the pitch to its frequency input.
 ///
-/// The node reports idle while no glide runs, naming each output that is not zero
-/// ([`Io::rest_audio`](tutti_graph_node::Io::rest_audio)): after a note the velocity stays. With
-/// such an output it does not report while a time of Active Sensing runs.
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | event input 0 | MIDI packets |
+/// | audio output 0 | gate: 1 while the note is on (key or pedal), else 0 |
+/// | audio output 1 | trigger: 1 for the one frame a note starts with an attack, else 0 |
+/// | audio output 2 | pitch: octaves above the reference note |
+/// | audio output 3 | velocity: the last note's, 0 to 1 |
+///
+/// Every output changes at the frame of the event that changes it. The pitch includes the
+/// channel's bend and tuning, the note's per-note pitch and any glide, and stays where it was
+/// after the gate falls. The velocity is kept until the next note.
+///
+/// # Glide
+///
+/// The pitch can slide from one key to the next. Only MIDI asks for it: Portamento Time (Control
+/// Change 5 and 37), Portamento On (65) and Portamento Control (84). The slide is linear in
+/// octaves and takes the glide's time.
+///
+/// # Latency, tail and idle
+///
+/// No latency and no tail. It rests while no glide is under way, and names each output that is not
+/// zero ([`Io::rest_audio`](tutti_graph_node::Io::rest_audio)): after a note the velocity stays.
+/// With such an output it does not rest while Active Sensing is counting time.
 ///
 /// # System messages
 ///
-/// The messages of the node's Group beside the notes, whatever its channel:
+/// The node also reads these messages of its Group, whatever their channel:
 ///
-/// - **Universal System Exclusive** to its device ID or to all devices, as the allocator's
-///   `apply_universal` reads it. Master Fine and Coarse Tuning and the MIDI Tuning Standard move
-///   the pitch. A Bulk Tuning Dump Request is not answered (the node has no event output), and
-///   Master Volume and Balance move no signal.
-/// - **GM System On, Level 2 System On and GM System Off** drop the gate and put the
-///   controllers and the tuning in their initial state; the velocity stays. System On leaves
-///   every channel polyphonic and Channel 10 a Rhythm Channel (General MIDI 2 sections 2.5 and
-///   4.9), so until a System Off the voice goes to the latest note and none is returned to,
-///   with an attack at each, in a legato node too.
-/// - **Active Sensing**: after one, more than 330 ms with no message of the Group releases the
-///   note and lifts the pedals (MIDI 1.0 p.32). The time is that of the output frames at the
-///   graph's sample rate.
-/// - **System Reset** returns the node to what a new one is: every output zero.
+/// - **Universal System Exclusive**, to its device number or to all devices. Master tuning and the
+///   MIDI Tuning Standard move the pitch. A tuning dump request gets no answer, and Master Volume
+///   and Balance move no signal.
+/// - **General MIDI System On and Off** drop the gate and reset controllers and tuning; the
+///   velocity stays. System On leaves every channel polyphonic and Channel 10 a drum channel
+///   (General MIDI 2 sections 2.5 and 4.9). So until a System Off, the latest note plays, each
+///   with an attack, and no earlier key is returned to, also in a legato node.
+/// - **Active Sensing** (a device's sign of life): once one has arrived, more than 330 ms with no
+///   message of the Group releases the note and lifts the pedals (MIDI 1.0 p.32). Time is counted
+///   in output frames.
+/// - **System Reset** returns the node to its start: every output is zero.
+///
+/// # Examples
+///
+/// Note 81 is an octave above the reference, and its gate opens at its frame:
 ///
 /// ```
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_cv::NoteToCv;
-/// use tutti_ump::midi1::{MidiChannel, channel_voice::NoteNumber};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_ump::midi1::{MidiChannel, channel_voice::NoteNumber};
+/// # use tutti_ump::midi2::{ChannelVoice, ControlValue, Velocity};
+/// # use tutti_ump::{Message, Ump};
+/// # use tutti_units::{Frame, Samples};
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// # let packet = |message| Ump::from(Message::midi2(MidiChannel::MIN, message));
+/// # let at = |frame, value| tutti_events::Timed { offset: Samples::new(frame), value };
+/// # let note_on = |key| packet(ChannelVoice::note_on(NoteNumber::new(key).unwrap(), Velocity::MAX));
 ///
-/// let a4 = NoteNumber::new(69).unwrap();
-/// let mut node = NoteToCv::legato(a4).with_channel(MidiChannel::MIN);
-/// let (declaration, _processor) = prepare_alone::<f32>(&mut node, &RenderConfig::default())?;
-/// assert_eq!(declaration.event_inputs().len(), 1);
-/// assert_eq!(declaration.audio_outputs().len(), 4);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// let mut node = NoteToCv::mono(NoteNumber::new(69).unwrap());
+/// let mut rig = NodeRig::<f32>::prepare(&mut node, RenderConfig::default())?;
+/// let [events] = rig.declaration().event_inputs().indices()?;
+/// let [gate, trigger, pitch, velocity] = rig.declaration().audio_outputs().indices()?;
+///
+/// let mut input = rig.event_input_mut(events).events_mut(Samples::new(64));
+/// input.push(at(10, note_on(81)))?;
+/// rig.run(Samples::new(64), start)?;
+///
+/// assert_eq!(rig.audio_output(gate).plane(0)[9], 0.0);
+/// assert_eq!(rig.audio_output(gate).plane(0)[10], 1.0);
+/// assert_eq!(rig.audio_output(trigger).plane(0)[10], 1.0);
+/// assert_eq!(rig.audio_output(trigger).plane(0)[11], 0.0);
+/// assert_eq!(rig.audio_output(pitch).plane(0)[10], 1.0); // one octave
+/// assert_eq!(rig.audio_output(velocity).plane(0)[10], 1.0);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Clone, Copy, Debug)]
 pub struct NoteToCv {
@@ -86,37 +124,84 @@ impl NoteToCv {
         }
     }
 
-    /// A node whose every new note starts with an attack, with `reference` as the note of pitch 0.
+    /// Creates a node where every new note starts with an attack, with `reference` as pitch 0.
+    ///
     /// A key let go while others are down returns to the latest of them, with an attack.
+    ///
+    /// See [`NoteToCv`] for an example.
     #[must_use]
     pub fn mono(reference: NoteNumber) -> Self {
         Self::new(reference, Mode::Mono)
     }
 
-    /// A node that moves to a key struck while another is down without an attack, with
-    /// `reference` as the note of pitch 0.
+    /// Creates a node that moves to a new key without an attack while another is down.
+    ///
+    /// `reference` is the note of pitch 0.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_cv::NoteToCv;
+    /// use tutti_ump::midi1::channel_voice::NoteNumber;
+    ///
+    /// let node = NoteToCv::legato(NoteNumber::new(69).unwrap());
+    /// ```
     #[must_use]
     pub fn legato(reference: NoteNumber) -> Self {
         Self::new(reference, Mode::Legato)
     }
 
-    /// The node reading the messages of `group` (the first Group without this).
+    /// Returns the node reading the messages of `group`, instead of the first one.
+    ///
+    /// A *Group* is one of 16 cables that MIDI packets travel on.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_cv::NoteToCv;
+    /// use tutti_ump::Group;
+    /// use tutti_ump::midi1::channel_voice::NoteNumber;
+    ///
+    /// let node = NoteToCv::mono(NoteNumber::new(69).unwrap()).with_group(Group::new(1).unwrap());
+    /// ```
     #[must_use]
     pub const fn with_group(mut self, group: Group) -> Self {
         self.filter.group = group;
         self
     }
 
-    /// The node answering to `device` in Universal System Exclusive messages, besides All Call
-    /// ([`DeviceId::DEFAULT`] without this).
+    /// Returns the node answering to device number `device` in Universal System Exclusive messages.
+    ///
+    /// Messages to all devices are read in any case. The default is [`DeviceId::DEFAULT`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_cv::NoteToCv;
+    /// use tutti_ump::midi1::channel_voice::NoteNumber;
+    /// use tutti_voice_allocation::DeviceId;
+    ///
+    /// let node = NoteToCv::mono(NoteNumber::new(69).unwrap()).with_device(DeviceId::new(3).unwrap());
+    /// ```
     #[must_use]
     pub const fn with_device(mut self, device: DeviceId) -> Self {
         self.filter.device = device;
         self
     }
 
-    /// The node reading the messages of `channel` alone. Without this it reads every channel of
-    /// its Group, and the last note of any of them takes the voice.
+    /// Returns the node reading the messages of `channel` alone.
+    ///
+    /// A *channel* is one of 16 parts on a Group. Without this, every channel is read and the last
+    /// note of any of them takes the voice.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_cv::NoteToCv;
+    /// use tutti_ump::midi1::{MidiChannel, channel_voice::NoteNumber};
+    ///
+    /// let node = NoteToCv::mono(NoteNumber::new(69).unwrap()).with_channel(MidiChannel::MIN);
+    /// ```
     #[must_use]
     pub const fn with_channel(mut self, channel: MidiChannel) -> Self {
         self.filter.channel = Some(channel);

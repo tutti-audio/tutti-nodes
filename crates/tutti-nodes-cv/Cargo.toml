@@ -3,7 +3,7 @@ name = "tutti-nodes-cv"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "MIDI to control signals for the tutti graph: nodes that play notes as gate, trigger, pitch and velocity, and controllers as signals"
+description = "Play a synthesizer from MIDI: nodes that turn notes and knobs into gate, pitch and control signals"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -55,6 +55,9 @@ tutti-nodes-contract = { path = "../../testing/tutti-nodes-contract" }
 tutti-events.workspace = true
 # The allocation gate: the test binary installs `AllocDisabler`.
 assert_no_alloc.workspace = true
+# The examples play notes into a graph.
+tutti-graph.workspace = true
+tutti-nodes-inlet = { path = "../tutti-nodes-inlet" }
 
 [[test]]
 name = "cv"
