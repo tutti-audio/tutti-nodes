@@ -322,6 +322,13 @@ impl<V: NoteVoice, L: Layout> VoiceTable<V, L> {
         self.active.iter().map(|s| &s.voice)
     }
 
+    /// Every voice the table has, the sounding ones first and then the idle ones: for what each
+    /// is given whether it sounds or not, such as what it reads from.
+    pub fn voices_mut(&mut self) -> impl Iterator<Item = &mut V> {
+        let sounding = self.active.iter_mut().map(|slot| &mut slot.voice);
+        sounding.chain(&mut self.free)
+    }
+
     /// Calls `keep` on each sounding voice, with the allocator's state to
     /// render it by, and returns the ones it answers `false` for to the free
     /// list, the others in order.

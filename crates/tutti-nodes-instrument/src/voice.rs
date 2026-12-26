@@ -1,7 +1,7 @@
 //! [`InstrumentVoice`], what an [`Instrument`](crate::Instrument) asks of its voices.
 
 use tutti_buffers::Float;
-use tutti_units::SampleRate;
+use tutti_units::{SampleRate, Samples};
 use tutti_voice_allocation::NoteVoice;
 
 use crate::channel::VoiceChannel;
@@ -126,6 +126,21 @@ impl<F> VoiceOutputs<'_, F> {
 pub trait InstrumentVoice: NoteVoice + Clone + Send + 'static {
     /// Sets the sample rate the voice renders at, and leaves it at rest.
     fn prepare(&mut self, rate: SampleRate);
+
+    /// Gives the voice its number among the instrument's voices, `0..polyphony`, once, after
+    /// [`prepare`](Self::prepare) and on the same thread: what a [`VoiceFeed`](crate::VoiceFeed)
+    /// knows it by. A voice that reads nothing fed ignores it.
+    fn number(&mut self, number: usize) {
+        let _ = number;
+    }
+
+    /// The frames the voice has given without what it reads, since it was made: a count that only
+    /// grows, which the instrument adds to
+    /// [`InstrumentReadings::missing`](crate::InstrumentReadings::missing). Zero for a voice
+    /// that is never late.
+    fn missing(&self) -> Samples {
+        Samples::ZERO
+    }
 
     /// Writes the note's next [`out.len()`](VoiceOutputs::len) frames to `out`, as `channel`
     /// and `context` have them. The frames do not depend on how they are cut into calls. A voice

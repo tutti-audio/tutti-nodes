@@ -31,7 +31,7 @@ pub use instrument::{
     REPLIES_PER_BLOCK,
 };
 pub use modulation::{Modulation, SoundControllers};
-pub use patch::{InstrumentPatch, PatchReader};
+pub use patch::{InstrumentPatch, PatchReader, VoiceFeed};
 pub use strip::ChannelStrip;
 pub use subtractive::{
     EnvelopeControls, LadderCells, LadderFilter, LadderSaturation, LadderType, LfoShape,

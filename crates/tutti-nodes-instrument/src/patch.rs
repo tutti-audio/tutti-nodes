@@ -32,11 +32,40 @@ pub trait InstrumentPatch<V: InstrumentVoice>: Send + 'static {
     ) -> Result<Self::Reader, PrepareError>;
 }
 
+/// What the processor's side of a patch gives the voices while a block renders, for voices that
+/// read something that is neither their note nor the context: pages of a sample that arrive as
+/// the node plays. `()` gives nothing. No method may allocate, free, lock or wait, except where
+/// a node renders offline.
+pub trait VoiceFeed<V> {
+    /// The most frames that render between two calls of [`before`](Self::before), `None` for a
+    /// whole span between two events. The voices' output does not depend on it.
+    fn piece(&self) -> Option<NonZeroUsize> {
+        None
+    }
+
+    /// Called before frames render, with every voice of the instrument, sounding or not.
+    fn before(&mut self, voices: &mut dyn Iterator<Item = &mut V>) {
+        let _ = voices;
+    }
+
+    /// Calls `render` once, with `voice`: what the voice reads for that span, and only for it,
+    /// is given here and taken back.
+    fn around(&mut self, voice: &mut V, render: &mut dyn FnMut(&mut V)) {
+        render(voice);
+    }
+}
+
+impl<V> VoiceFeed<V> for () {}
+
 /// The processor's side of an [`InstrumentPatch`]. No method may allocate, free, lock or wait.
 pub trait PatchReader<V: InstrumentVoice>: Send + 'static {
-    /// Calls `block` once, with the patch that starts this block's notes and the context its
-    /// voices read. Both are one reading: a voice the patch starts reads that context.
-    fn read<R>(&mut self, block: impl FnOnce(&dyn Patch, &V::Context) -> R) -> R;
+    /// Calls `block` once, with the patch that starts this block's notes, the context its voices
+    /// read, and what feeds them. Patch and context are one reading: a voice the patch starts
+    /// reads that context.
+    fn read<R>(
+        &mut self,
+        block: impl FnOnce(&dyn Patch, &V::Context, &mut dyn VoiceFeed<V>) -> R,
+    ) -> R;
 
     /// Told after each block the voices that sound a note, at most as many as the polyphony: what
     /// of the context is still read.
@@ -72,7 +101,7 @@ where
     V: InstrumentVoice + NoteVoice<Context = ()>,
     P: Patch + Send + 'static,
 {
-    fn read<R>(&mut self, block: impl FnOnce(&dyn Patch, &()) -> R) -> R {
-        block(self, &())
+    fn read<R>(&mut self, block: impl FnOnce(&dyn Patch, &(), &mut dyn VoiceFeed<V>) -> R) -> R {
+        block(self, &(), &mut ())
     }
 }

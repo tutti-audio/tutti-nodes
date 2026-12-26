@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use tutti_graph_node::{PrepareContext, PrepareError};
 use tutti_nodes_control::{PlaceReader, PlaceSource, PlaceTable, Replacer};
-use tutti_nodes_instrument::{InstrumentControls, InstrumentReadings, PatchReader};
+use tutti_nodes_instrument::{InstrumentControls, InstrumentReadings, PatchReader, VoiceFeed};
 use tutti_param::{Controls, Param};
 use tutti_rt_seqlock::Generation;
 use tutti_soundfont::Bank;
@@ -146,8 +146,12 @@ impl fmt::Debug for BankReader {
 }
 
 impl PatchReader<SoundFontVoice> for BankReader {
-    fn read<R>(&mut self, block: impl FnOnce(&dyn Patch, &BankTable) -> R) -> R {
-        self.places.read(|table| block(&NewNotes(table), table))
+    fn read<R>(
+        &mut self,
+        block: impl FnOnce(&dyn Patch, &BankTable, &mut dyn VoiceFeed<SoundFontVoice>) -> R,
+    ) -> R {
+        self.places
+            .read(|table| block(&NewNotes(table), table, &mut ()))
     }
 
     fn report<'a>(&mut self, voices: impl Iterator<Item = &'a SoundFontVoice>) {

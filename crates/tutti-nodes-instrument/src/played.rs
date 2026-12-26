@@ -23,6 +23,8 @@ pub(crate) struct Played<V> {
     /// it renders with.
     pub(crate) key_controls: Controls,
     pub(crate) key_pan: Option<U7>,
+    /// The voice's [`missing`](crate::InstrumentVoice::missing) as last added to the node's.
+    pub(crate) missing: Samples,
 }
 
 impl<V> Played<V> {
@@ -36,6 +38,7 @@ impl<V> Played<V> {
             master: core::array::from_fn(|_| Ramp::new(0.0).with_steps(ramp)),
             key_controls: Controls::PRESET,
             key_pan: None,
+            missing: Samples::ZERO,
         }
     }
 

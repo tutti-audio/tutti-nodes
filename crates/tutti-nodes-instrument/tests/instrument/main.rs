@@ -8,6 +8,7 @@ static ALLOC: AllocDisabler = AllocDisabler;
 mod contract;
 mod destinations;
 mod effects;
+mod fed;
 mod host;
 mod keys;
 mod lfo;
