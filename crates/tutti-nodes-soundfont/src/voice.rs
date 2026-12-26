@@ -6,6 +6,7 @@ use tutti_general_midi::pan::stereo_position_from_steps;
 use tutti_nodes_instrument::{InstrumentVoice, Modulation, VoiceChannel, VoiceOutputs};
 use tutti_soundfont::{
     Bank, ChannelInputs, Glide, Mix, NoteSources, Outputs, RegionId, Strike, Voice, VoiceSettings,
+    Window,
 };
 use tutti_soundfont_file::{SourceController, ValueGenerator};
 use tutti_ump::midi1::channel_voice::NoteNumber;
@@ -462,8 +463,11 @@ impl InstrumentVoice for SoundFontVoice {
         // `as` saturates, and neither factor is negative.
         let later = Samples::new((later.get() * self.rate.get()).round() as usize);
         let pitch = Cents::new(100.0 * channel.modulation.bend.get());
+        // The node does not stream: a voice reads what its bank keeps in memory.
+        let bare = Window::new();
         self.voice.render(
             bank,
+            [&bare, &bare],
             &unrouted(channel, offsets),
             pitch,
             Mix {
