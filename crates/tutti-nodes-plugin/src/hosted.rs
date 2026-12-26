@@ -27,8 +27,8 @@ pub struct Block<'a> {
     pub(crate) steady_time: Frame,
     pub(crate) transport: Transport,
     pub(crate) limit: Duration,
-    /// When the wait for the plugin ends, set by the first call of the node's block: the calls of one block share the
-    /// limit.
+    /// When the wait for the plugin ends, set by the first call of the node's block: the calls of
+    /// one block share the limit.
     pub(crate) deadline: &'a mut Option<Instant>,
 }
 
@@ -41,7 +41,10 @@ pub enum BlockLost {
     Late,
 }
 
-/// The processor of a plugin whose samples are `F`: [`in_process::Processor`] or [`server::Processor`].
+/// The processor of a plugin whose samples are `F`.
+///
+/// It is implemented for [`in_process::Processor`] and [`server::Processor`], and cannot be
+/// implemented outside this crate.
 pub trait Hosted<F: Float>: sealed::Sealed + Send + 'static {
     /// Pushes an event for the next block; a refusal is in [`counts`](Self::counts).
     #[doc(hidden)]
@@ -56,7 +59,8 @@ pub trait Hosted<F: Float>: sealed::Sealed + Send + 'static {
     fn has_pending(&mut self) -> bool;
     #[doc(hidden)]
     fn counts(&self) -> ProcessorCounts;
-    /// Runs a block of what was pushed. On an error the outputs hold nothing of meaning, and `out` holds nothing.
+    /// Runs a block of what was pushed. On an error the outputs hold nothing of meaning, and `out`
+    /// holds nothing.
     #[doc(hidden)]
     fn run<'c>(
         &mut self,

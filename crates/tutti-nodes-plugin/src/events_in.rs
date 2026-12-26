@@ -126,8 +126,8 @@ impl EventsIn {
         }
     }
 
-    /// Pushes the events in the frames `span` of the block to `plugin`, those of all ports in one order of time, each at
-    /// the frame `place` gives for its own. Returns whether there was one.
+    /// Pushes the events in the frames `span` of the block to `plugin`, those of all ports in one
+    /// order of time, each at the frame `place` gives for its own. Returns whether there was one.
     pub(crate) fn push<F: Float>(
         &mut self,
         plugin: &mut impl Hosted<F>,

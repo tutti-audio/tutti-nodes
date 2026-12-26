@@ -41,8 +41,8 @@ pub(crate) struct PluginBlock<P> {
     /// Whether the host records.
     pub(crate) recording: Setting<bool>,
     pub(crate) notices: Published<Tail>,
-    /// Where the next block starts at the earliest. The graph's own frame goes back when its latency falls, and a
-    /// plugin's steady time never does.
+    /// Where the next block starts at the earliest. The graph's own frame goes back when its
+    /// latency falls, and a plugin's steady time never does.
     pub(crate) steady_time: Frame,
     pub(crate) rest: Rest,
     pub(crate) readings: PluginReadings,
@@ -86,7 +86,8 @@ fn add(counter: &SharedCounter<Losses>, now: Losses, seen: &mut Losses) {
     }
 }
 
-/// The most calls of the plugin a block is cut into: one before the queued changes of a transport and one from each.
+/// The most calls of the plugin a block is cut into: one before the queued changes of a transport
+/// and one from each.
 const MAX_CALLS: usize = Machine::CAPACITY + 1;
 
 /// A stretch of a block with one transport, which is one call of the plugin.
@@ -129,8 +130,9 @@ impl<P> PluginBlock<P> {
             })
     }
 
-    /// Calls the plugin for one stretch of the block at `start`, and returns whether it may rest after it. `sound` says
-    /// that there is sound at an audio input. A call that gave no block sets `lost`.
+    /// Calls the plugin for one stretch of the block at `start`, and returns whether it may rest
+    /// after it. `sound` says that there is sound at an audio input. A call that gave no block sets
+    /// `lost`.
     fn call<F: Float>(
         &mut self,
         io: &mut Io<'_, '_, F>,
@@ -210,8 +212,9 @@ impl<P> PluginBlock<P> {
 }
 
 impl<P> PluginBlock<P> {
-    /// Leaves the frames `span` of the block silent, in place of a call of a plugin that gave nothing for the one before.
-    /// Their events go to the plugin at the start of the next block, and what a control input does by then.
+    /// Leaves the frames `span` of the block silent, in place of a call of a plugin that gave
+    /// nothing for the one before. Their events go to the plugin at the start of the next block,
+    /// and what a control input does by then.
     fn put_off<F: Float>(&mut self, io: &mut Io<'_, '_, F>, span: &Range<usize>)
     where
         P: Hosted<F>,

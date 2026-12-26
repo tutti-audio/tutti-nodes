@@ -3,7 +3,7 @@ name = "tutti-nodes-plugin"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "A node for the tutti graph that runs a CLAP, VST 3 or Audio Unit plugin, in the app's process or in a server, with a control input for any of its parameters"
+description = "Runs a CLAP, VST 3 or Audio Unit plugin as a node of an audio graph"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -61,6 +61,9 @@ assert_no_alloc.workspace = true
 # The tests without a harness: the main thread is the plugins'.
 libtest-mimic.workspace = true
 tempfile.workspace = true
+# The examples wire a plugin into a graph and move a parameter with a slow wave.
+tutti-graph.workspace = true
+tutti-nodes-oscillator = { path = "../tutti-nodes-oscillator" }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 # The run loop that brings an Audio Unit.

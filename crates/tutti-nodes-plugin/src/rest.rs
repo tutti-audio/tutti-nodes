@@ -21,14 +21,15 @@ pub(crate) struct BlockSeen {
 
 /// Decides when the plugin has nothing to do.
 ///
-/// A CLAP plugin says so itself, with the status of each block. A VST 3 plugin and an Audio Unit have their
-/// tail alone: they rest when that has passed since the last input. One with no audio input may play by the transport,
-/// as a drum machine does, and nothing it says tells that from an instrument at rest: it is called for as long as the
-/// song plays. If it sends events too, it may have a note to send later, as a note delay does, and its tail is of sound
-/// alone: it is always called.
+/// A CLAP plugin says so itself, with the status of each block. A VST 3 plugin and an Audio Unit
+/// have their tail alone: they rest when that has passed since the last input. One with no audio
+/// input may play by the transport, as a drum machine does, and nothing it says tells that from an
+/// instrument at rest: it is called for as long as the song plays. If it sends events too, it may
+/// have a note to send later, as a note delay does, and its tail is of sound alone: it is always
+/// called.
 ///
-/// Whatever the plugin says, it is called while there is a sound in its output, since the output of a node at rest is
-/// silence.
+/// Whatever the plugin says, it is called while there is a sound in its output, since the output of
+/// a node at rest is silence.
 #[derive(Debug)]
 pub(crate) struct Rest {
     format: Format,

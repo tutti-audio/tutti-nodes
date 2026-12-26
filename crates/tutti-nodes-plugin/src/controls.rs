@@ -9,6 +9,36 @@ use tutti_rt_slot::SlotSender;
 use tutti_units::{Losses, Tail};
 
 /// What you keep of a [`PluginNode`](crate::PluginNode) while it is in the graph.
+///
+/// Use it to pass the plugin's notices to the node, to read what was lost, and to get the plugin's
+/// processor back when the node is gone.
+///
+/// # Examples
+///
+/// Now and then on the main thread, pass on the notices. After the node is removed, take the plugin
+/// back:
+///
+/// ```no_run
+/// use tutti_nodes_plugin::PluginControls;
+/// use tutti_nodes_plugin::tutti_plugin::in_process::{Controller, Processor};
+///
+/// fn idle(controller: &mut Controller, controls: &mut PluginControls<Processor<f32>>) {
+///     for notice in controller.take_notices() {
+///         controls.notice(&notice);
+///     }
+/// }
+///
+/// // After `graph.remove(key)`, `graph.commit()`, a rendered block and `graph.reclaim()`.
+/// fn close(
+///     controller: Controller,
+///     mut controls: PluginControls<Processor<f32>>,
+/// ) -> Result<(), Box<dyn std::error::Error>> {
+///     if let Some(processor) = controls.take_back() {
+///         controller.deactivate(processor)?;
+///     }
+///     Ok(())
+/// }
+/// ```
 pub struct PluginControls<P> {
     processor: SlotSender<P>,
     /// Published for each notice, with the plugin's tail.
@@ -18,9 +48,10 @@ pub struct PluginControls<P> {
     pub readings: PluginReadings,
 }
 
-/// Counts of what was lost since the node was made. A clone reads the same counts.
+/// Counts of what was lost since the node was made.
 ///
-/// The details are in the processor's own counts, once you have it [back](PluginControls::take_back).
+/// A clone reads the same counts. The details are in the processor's own counts, once you have it
+/// [back](PluginControls::take_back).
 #[derive(Clone, Debug)]
 pub struct PluginReadings {
     /// Blocks that were silent because the plugin failed them or, in a server, was late.
@@ -29,8 +60,8 @@ pub struct PluginReadings {
     pub input_lost: SharedCounter<Losses>,
     /// Events the plugin sent that the graph did not get.
     pub output_lost: SharedCounter<Losses>,
-    /// MIDI messages that plugins have no event for, such as clock messages, and those of a group the node does not
-    /// take.
+    /// MIDI messages that plugins have no event for, such as clock messages, and those of a group
+    /// the node does not take.
     pub unsupported: SharedCounter<Losses>,
     /// The transport changes published after the node rendered their frame (`lost`), and the
     /// publications at another rate than the graph's, which the node did not follow
@@ -65,11 +96,18 @@ impl<P> PluginControls<P> {
         }
     }
 
-    /// Tells the node about a notice of the plugin. Call it with every one of `Controller::take_notices`.
+    /// Tells the node about a notice of the plugin.
     ///
-    /// The node takes a new [tail](Notice::TailChanged) from it, and calls the plugin again if it was resting, which is
-    /// what [`ProcessRequested`](Notice::ProcessRequested) and [`FlushRequested`](Notice::FlushRequested) ask for.
-    /// Everything else a notice asks of you stays yours.
+    /// Call it with every one that `Controller::take_notices` returns. The node takes a new
+    /// [tail](Notice::TailChanged) from it (how long the plugin keeps sounding after its input
+    /// stops). It also calls a resting plugin again, which is what
+    /// [`ProcessRequested`](Notice::ProcessRequested) and
+    /// [`FlushRequested`](Notice::FlushRequested) ask for. Everything else a notice asks of you
+    /// stays yours.
+    ///
+    /// # Examples
+    ///
+    /// See the [type's example](PluginControls#examples).
     pub fn notice(&mut self, notice: &Notice) {
         if let Notice::TailChanged(tail) = notice {
             self.tail = *tail;
@@ -79,8 +117,12 @@ impl<P> PluginControls<P> {
 
     /// Returns the plugin's processor once the node is gone, to deactivate the plugin with.
     ///
-    /// `None` while the node still has it. Remove the node, commit, and let the audio thread take the change; the
-    /// graph drops the node when it reclaims it.
+    /// Returns `None` while the node still has it. Remove the node, commit, and let the audio
+    /// thread take the change. The graph drops the node when it reclaims it.
+    ///
+    /// # Examples
+    ///
+    /// See the [type's example](PluginControls#examples).
     pub fn take_back(&mut self) -> Option<P> {
         self.processor
             .take_back()

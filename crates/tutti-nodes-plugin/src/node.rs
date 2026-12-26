@@ -31,38 +31,85 @@ use crate::song::transport_at;
 
 /// A node that runs a CLAP or VST 3 plugin or, on macOS, an Audio Unit.
 ///
-/// `P` is the plugin's processor: [`in_process::Processor`] for a plugin in your app
-/// ([`new`](Self::new)), or [`server::Processor`] for one in another process
+/// `P` is the plugin's *processor*, the part that makes its audio: [`in_process::Processor`] for a
+/// plugin in your program ([`new`](Self::new)), or [`server::Processor`] for one in another process
 /// ([`in_server`](Self::in_server)). Both make the same node.
+///
+/// # Examples
+///
+/// Make a node, and set it up before it goes into the graph:
+///
+/// ```no_run
+/// use tutti_nodes_plugin::tutti_plugin::Setup;
+/// use tutti_nodes_plugin::tutti_plugin::in_process::{Controller, Processor};
+/// use tutti_nodes_plugin::tutti_plugin::param::Param;
+/// use tutti_nodes_plugin::tutti_plugin::ump::function_block::GroupsSpanned;
+/// use tutti_nodes_plugin::tutti_timeline::Transport;
+/// use tutti_nodes_plugin::{PluginControls, PluginNode, Publisher};
+/// use tutti_units::Semitones;
+///
+/// fn make(
+///     processor: Processor<f32>,
+///     controller: &Controller,
+///     setup: &Setup,
+///     transport: &Publisher<Transport>,
+///     recording: &Param<bool>, // one value for all your plugin nodes
+/// ) -> (PluginNode<Processor<f32>>, PluginControls<Processor<f32>>) {
+///     let (node, controls) = PluginNode::new(processor, controller, setup, transport);
+///     let node = node
+///         .with_recording(recording)
+///         .with_groups(GroupsSpanned::MIN)
+///         .with_bend_range(Semitones::new(12.0));
+///     (node, controls)
+/// }
+/// ```
+///
+/// The [crate page](crate#examples) loads a plugin and wires the node.
 ///
 /// # Ports
 ///
-/// - Audio: one port for each audio port that is on in the [`Setup`]'s layout, in the plugin's order.
-/// - After the audio inputs, one mono control input for each [`add_control`](Self::add_control).
-/// - Events: one port for each event port of the plugin.
+/// | Port | Carries |
+/// |---|---|
+/// | audio inputs | one for each audio input port that is on in the [`Setup`]'s layout, in the plugin's order |
+/// | audio inputs after those | a mono control input for each [`add_control`](Self::add_control) |
+/// | audio outputs | one for each audio output port that is on, in the plugin's order |
+/// | event inputs and outputs | one for each event port of the plugin |
 ///
-/// # Details
+/// # Latency, tail and idle
 ///
-/// - The plugin is told the position, tempo and loop of the transport at the start of each block, and whether the
-///   host records ([`with_recording`](Self::with_recording)). A block with queued transport changes inside is
-///   given to the plugin in one more call for each, so it is told each change on its frame.
-/// - The node has the latency the plugin gave when it was activated. When a plugin's latency changes it asks for a
-///   restart: activate it again and add a new node.
-/// - An Audio Unit takes 32-bit samples only, so it runs in a graph of `f32`.
-/// - A block the plugin fails is silent, and counted in [`PluginReadings::blocks_lost`].
-/// - A plugin that has nothing to do is not called until there is something for it: sound, an event, a value or a notice.
+/// The node has the latency the plugin gave when it was activated. When a plugin's latency changes
+/// it asks for a restart: activate it again and add a new node.
+///
+/// A plugin that has nothing to do is not called until there is something for it: sound, an event,
+/// a value or a notice.
+///
+/// # What the plugin is told
+///
+/// The plugin is told the position, tempo and loop of the transport at the start of each block, and
+/// whether you record ([`with_recording`](Self::with_recording)). A block with queued transport
+/// changes inside is given to the plugin in one more call for each change, so it is told each on
+/// its frame.
+///
+/// # Samples and failures
+///
+/// An Audio Unit takes 32-bit samples only, so it runs in a graph of `f32`. A block the plugin
+/// fails is silent, and counted in [`PluginReadings::blocks_lost`].
 ///
 /// # The transport's rate
 ///
-/// `prepare` refuses a transport that counts frames at another rate than the graph's
-/// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
-/// [`transport_losses`](PluginReadings::transport_losses) and not followed. While it is, the plugin is told that the song is
-/// stopped at the place and tempo it was last told: its sound goes on and its synced parts keep their time.
+/// `prepare` refuses a transport that counts frames at another sample rate than the graph's
+/// ([`TransportRateError`](crate::TransportRateError)). One published later is counted in
+/// [`transport_losses`](PluginReadings::transport_losses) and not followed. While it is, the plugin
+/// is told that the song is stopped at the place and tempo it was last told: its sound goes on and
+/// its synced parts keep their time.
 ///
-/// Each change queued on the transport ([`Transport::next_change`](tutti_timeline::Transport::next_change)) is followed on its frame. One published after the
-/// node rendered that frame is followed from the next one, a beat between them not given, and is counted in
-/// [`transport_losses`](PluginReadings::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
-/// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
+/// Each change queued on the transport
+/// ([`Transport::next_change`](tutti_timeline::Transport::next_change)) is followed on its frame.
+/// One published after the node rendered that frame is followed from the next one. The plugin is
+/// not told the beats in between, and the change is counted in
+/// [`transport_losses`](PluginReadings::transport_losses) as lost. So give
+/// [`Machine::command`](tutti_timeline::Machine::command) the first frame no node has rendered: the
+/// frames rendered, and the graph's output latency after them.
 #[derive(Debug)]
 pub struct PluginNode<P> {
     /// Taken by the first `prepare`.
@@ -82,7 +129,7 @@ pub struct PluginNode<P> {
     bend_range: Semitones,
 }
 
-/// Why a parameter cannot have a control input.
+/// The reason a parameter cannot have a control input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 #[non_exhaustive]
 pub enum AddControlError {
@@ -118,10 +165,15 @@ enum SetupError {
 impl<F: Float> PluginNode<in_process::Processor<F>> {
     /// Creates a node for a plugin in your own process, and the controls you keep.
     ///
-    /// `controller` is what activating the plugin gave with `processor`, and `setup` is what you activated it with.
+    /// `controller` is what activating the plugin gave with `processor`, and `setup` is what you
+    /// activated it with.
     ///
-    /// A plugin cannot make audio on the thread that loaded it, so render the graph on another one, also when you
-    /// export a song.
+    /// A plugin cannot make audio on the thread that loaded it. So render the graph on another
+    /// thread, also when you export a song.
+    ///
+    /// # Examples
+    ///
+    /// See the [crate page](crate#examples).
     #[must_use]
     pub fn new(
         processor: in_process::Processor<F>,
@@ -147,12 +199,36 @@ impl<F: Float> PluginNode<in_process::Processor<F>> {
 impl<F: Float> PluginNode<server::Processor<F>> {
     /// Creates a node for a plugin in a [`Server`](server::Server), and the controls you keep.
     ///
-    /// The audio thread waits for the plugin's block, `limit` at most. A block that is not there by then is silent and
-    /// counted in [`PluginReadings::blocks_lost`], and so are the next ones until the plugin is done with it.
+    /// The audio thread waits for the plugin's block, `limit` at most. A block that is not there by
+    /// then is silent and counted in [`PluginReadings::blocks_lost`], and so are the next ones
+    /// until the plugin is done with it.
     ///
-    /// While playing, choose a `limit` well below the length of a block: the rest of the graph needs time too. Several
-    /// servers one after another can each take their limit. To export a song, choose one that only a plugin that hangs
-    /// runs out, such as ten seconds.
+    /// While playing, choose a `limit` well below the length of a block: the rest of the graph
+    /// needs time too. Several servers one after another can each take their limit. To export a
+    /// song, choose one that only a plugin that hangs runs out, such as ten seconds.
+    ///
+    /// # Examples
+    ///
+    /// Give a plugin in a server half of each block to answer:
+    ///
+    /// ```no_run
+    /// use std::time::Duration;
+    /// use tutti_nodes_plugin::tutti_plugin::Setup;
+    /// use tutti_nodes_plugin::tutti_plugin::server::{Controller, Processor};
+    /// use tutti_nodes_plugin::tutti_timeline::Transport;
+    /// use tutti_nodes_plugin::{PluginControls, PluginNode, Publisher};
+    ///
+    /// fn make(
+    ///     processor: Processor<f32>,
+    ///     controller: &Controller,
+    ///     setup: &Setup,
+    ///     transport: &Publisher<Transport>,
+    /// ) -> (PluginNode<Processor<f32>>, PluginControls<Processor<f32>>) {
+    ///     // A block of 512 frames at 48 kHz lasts about 10.7 ms.
+    ///     let limit = Duration::from_millis(5);
+    ///     PluginNode::in_server(processor, controller, setup, transport, limit)
+    /// }
+    /// ```
     #[must_use]
     pub fn in_server(
         processor: server::Processor<F>,
@@ -207,26 +283,34 @@ impl<P: Send> PluginNode<P> {
 }
 
 impl<P> PluginNode<P> {
-    /// Gives a parameter of the plugin a value you write and a control input, and returns the input's port.
+    /// Gives a parameter of the plugin a value you write and a control input, and returns the
+    /// input's port.
     ///
-    /// The parameter is `value` plus the signal at the input, where 1 is the parameter's whole range. With nothing
-    /// connected it is `value`. The signal is read every 16 frames.
+    /// A *parameter* is one knob of the plugin. It becomes `value` plus the signal at the input,
+    /// where 1 is the parameter's whole range. With nothing connected it is `value`. The signal is
+    /// read every 16 frames.
     ///
-    /// From then on write `value` to change the parameter, and not `Controller::set`. Use the parameter's current value
-    /// to begin with: the plugin is given `value` in the first block. If your user moves the parameter in the plugin's
-    /// window, or the plugin loads a preset, the plugin's own value changes and `value` does not, so store the new one.
+    /// From then on write `value` to change the parameter, not `Controller::set`. Start with the
+    /// parameter's current value: the plugin is given `value` in the first block. If your user
+    /// moves the parameter in the plugin's window, or the plugin loads a preset, the plugin's own
+    /// value changes and `value` does not, so store the new one.
     ///
-    /// A CLAP parameter that can be modulated gets the signal as modulation: its value, and what the plugin shows and
-    /// saves, stay `value`.
+    /// A CLAP parameter that can be modulated gets the signal as modulation: its value, and what
+    /// the plugin shows and saves, stay `value`.
     ///
     /// Give each parameter a `value` of its own. The label of the input, by which
-    /// [`control_label`](tutti_nodes_control::control_label) finds it, is that of `value`, and only the first of two
-    /// inputs with one label is found.
+    /// [`control_label`](tutti_nodes_control::control_label) finds it, is that of `value`, and only
+    /// the first of two inputs with one label is found.
     ///
     /// # Errors
     ///
-    /// The node is as it was. The plugin does not let the parameter be automated or modulated, the parameter has a
-    /// control input already, or the node has no input left.
+    /// Returns [`AddControlError`] if the plugin does not let the parameter be automated or
+    /// modulated, if the parameter has a control input already, or if the node has no input left.
+    /// The node is then as it was.
+    ///
+    /// # Examples
+    ///
+    /// See the [crate page](crate#examples).
     pub fn add_control(
         &mut self,
         id: ParamId,
@@ -253,34 +337,53 @@ impl<P> PluginNode<P> {
         Ok(ports.audio_input(ChannelMap::MONO))
     }
 
-    /// Tells the plugin that the host records while `recording` is on. Without this the plugin is told it does not.
+    /// Tells the plugin that you record while `recording` is on.
     ///
-    /// Hand the same value to every plugin node, as you hand each the same transport: the node keeps a clone, which
-    /// shares it, so one write reaches every plugin, and a node made while it is on reads on. A write is taken at the
-    /// start of the next block and calls a plugin that rests.
+    /// Without this the plugin is told you do not. Give the same value to every plugin node: each
+    /// keeps a clone, which shares it, so one write reaches every plugin. A write is taken at the
+    /// start of the next block and calls a plugin that rests. A node made while it is on reads on.
     ///
-    /// The plugin is told what the value says whether the song plays or not. VST 3 (`ivstprocesscontext.h`) has
-    /// `kPlaying`, "currently playing", and `kRecording`, "currently recording", as two bits of
-    /// `ProcessContext::state`, and CLAP (`events.h`) has `CLAP_TRANSPORT_IS_PLAYING` and
-    /// `CLAP_TRANSPORT_IS_RECORDING` as two of `clap_transport_flags`; neither header makes one depend on the other.
-    /// So turn it off when your take ends, a stop included.
+    /// The plugin is told what the value says whether the song plays or not. So turn it off when
+    /// your take ends, a stop included.
+    ///
+    /// # Examples
+    ///
+    /// See the [type's example](PluginNode#examples).
+    ///
+    /// # Specification
+    ///
+    /// VST 3 (`ivstprocesscontext.h`) has `kPlaying`, "currently playing", and `kRecording`,
+    /// "currently recording", as two bits of `ProcessContext::state`. CLAP (`events.h`) has
+    /// `CLAP_TRANSPORT_IS_PLAYING` and `CLAP_TRANSPORT_IS_RECORDING` as two of
+    /// `clap_transport_flags`. Neither header makes one depend on the other.
     #[must_use]
     pub fn with_recording(mut self, recording: &Param<bool>) -> Self {
         self.recording = recording.clone();
         self
     }
 
-    /// Takes MIDI from the first `groups` groups of each event input. The default is the first group alone.
+    /// Takes MIDI from the first `groups` groups of each event input.
     ///
-    /// A plugin has no groups: channel 1 of each is channel 1 of the plugin. Messages of other groups are counted in
-    /// [`PluginReadings::unsupported`]. Each group takes a few hundred KiB.
+    /// MIDI 2.0 has 16 *groups* of 16 channels each. The default is the first group alone. A plugin
+    /// has no groups: channel 1 of each group is channel 1 of the plugin. Messages of other groups
+    /// are counted in [`PluginReadings::unsupported`]. Each group takes a few hundred KiB.
+    ///
+    /// # Examples
+    ///
+    /// See the [type's example](PluginNode#examples).
     #[must_use]
     pub fn with_groups(mut self, groups: GroupsSpanned) -> Self {
         self.groups = groups;
         self
     }
 
-    /// Sets how far a full per-note pitch bend moves a note, until a message sets it. The default is 48 semitones.
+    /// Sets how far a full per-note pitch bend moves a note, until a message sets it.
+    ///
+    /// The default is 48 semitones.
+    ///
+    /// # Examples
+    ///
+    /// See the [type's example](PluginNode#examples).
     #[must_use]
     pub fn with_bend_range(mut self, range: Semitones) -> Self {
         self.bend_range = range;

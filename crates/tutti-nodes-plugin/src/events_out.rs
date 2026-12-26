@@ -117,15 +117,17 @@ impl EventsOut {
         }
     }
 
-    /// Ends every note, after the plugin was reset: [`write`](Self::write) sends the note-offs, as the ports have room.
+    /// Ends every note, after the plugin was reset: [`write`](Self::write) sends the note-offs, as
+    /// the ports have room.
     pub(crate) fn end_notes(&mut self) {
         for note in &mut self.sounding.notes {
             note.over = true;
         }
     }
 
-    /// Writes the note-offs that are due, and the events of `output`, to the ports they are of. The plugin's call began at
-    /// the frame `start` of the block. Returns whether there was one, or a note-off is still due.
+    /// Writes the note-offs that are due, and the events of `output`, to the ports they are of. The
+    /// plugin's call began at the frame `start` of the block. Returns whether there was one, or a
+    /// note-off is still due.
     pub(crate) fn write<F: Float>(
         &mut self,
         output: &Output,

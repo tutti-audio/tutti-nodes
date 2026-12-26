@@ -35,8 +35,8 @@ impl ParamControl {
         }
     }
 
-    /// Has a modulation sent again in this block: a plugin may drop it when it takes a preset or a state, and does not
-    /// say so.
+    /// Has a modulation sent again in this block: a plugin may drop it when it takes a preset or a
+    /// state, and does not say so.
     pub(crate) fn begin_block(&mut self) {
         self.offset = self.offset.filter(|&offset| offset == Bipolar::default());
     }
@@ -52,8 +52,8 @@ impl ParamControl {
         self.offset = None;
     }
 
-    /// Pushes what changed at `frame` of the inputs, for the frame `at` of the plugin's call. A change the plugin refuses
-    /// is tried again at the next point.
+    /// Pushes what changed at `frame` of the inputs, for the frame `at` of the plugin's call. A
+    /// change the plugin refuses is tried again at the next point.
     pub(crate) fn push<F: Float>(
         &mut self,
         plugin: &mut impl Hosted<F>,
