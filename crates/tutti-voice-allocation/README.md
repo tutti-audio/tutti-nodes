@@ -1,16 +1,31 @@
 # tutti-voice-allocation
 
-[![crates.io](https://img.shields.io/crates/v/tutti-voice-allocation.svg)](https://crates.io/crates/tutti-voice-allocation)
-[![docs.rs](https://docs.rs/tutti-voice-allocation/badge.svg)](https://docs.rs/tutti-voice-allocation)
-[![license](https://img.shields.io/crates/l/tutti-voice-allocation.svg)](#license)
+[![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
+[![rust 1.100+](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml)
 
-The note logic of an instrument: what a synthesizer or a sampler does with each MIDI message before it makes sound. A `VoiceAllocator` reads a channel voice message and answers with commands: start a voice (stealing one when all are busy), release it, cut it, or move its pitch. It reads the pedals, the channel controllers and registered parameters, the MIDI 2.0 per-note controllers, the MIDI Tuning Standard and the Universal System Exclusive messages an instrument hears, and follows General MIDI 2 on Rhythm Channels and System On and Off, through `tutti_general_midi::mpe::Receiver`. In an MPE zone each note is told its own pitch, pressure and third dimension; a silence after Active Sensing releases every voice, by the times the caller passes. A patch is told each note's program, bank and channel role, and the General MIDI 2 readings an instrument applies itself (the reverb and chorus parameters, Controller Destination Setting, Key-Based Instrument Control) are read from the allocator. The other direction, what an MPE output sends, is `tutti_mpe::sender::Sender`.
+The part of a synthesizer that decides, for each key you press, which of its sounds to start, stop or bend.
 
-It makes no sound, has no audio and starts no thread, and after construction it allocates nothing. It is `no_std` with `alloc`. It builds for `thumbv7em-none-eabihf`, a target with no 64-bit atomics and no std.
+- Plays many notes at once, or one note that slurs from key to key.
+- Chooses which sound to give up when it runs out.
+- Follows the pedals, pitch wheel, tunings and MPE controllers.
+
+It makes no sound itself: your instrument does that.
+
+## Example
+
+```toml
+[dependencies]
+tutti-voice-allocation = { git = "https://github.com/tutti-audio/tutti-nodes" }
+tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "d361eac8f261bba60dfaf7f31cbbe60b7934d824" }
+```
+
+Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.
+
+A note is pressed, and the allocator says which *voice* (one sound) to start:
 
 ```rust
-use tutti_midi1::{MidiChannel, channel_voice::NoteNumber};
-use tutti_ump::midi2::{Attribute, ChannelVoice, Velocity};
+use tutti_ump::midi1::{MidiChannel, channel_voice::NoteNumber};
+use tutti_ump::midi2::{ChannelVoice, Velocity};
 use tutti_voice_allocation::{Patch, Strike, VoiceAllocator, VoiceCommand, VoiceConfig, VoiceSpec};
 
 /// An instrument that sounds one voice for each note.
@@ -22,26 +37,25 @@ impl Patch for OneVoice {
     }
 }
 
-let mut allocator = VoiceAllocator::new(VoiceConfig::default());
-let note_on = ChannelVoice::NoteOn {
-    note: NoteNumber::new(60).unwrap(),
-    velocity: Velocity::CENTER,
-    attribute: Attribute::NoAttributeData,
-};
-// The closure answers the envelope level of a sounding voice; there is none yet.
-let commands = allocator.receive(MidiChannel::MIN, note_on, &OneVoice, |_| None);
-assert!(matches!(commands, [VoiceCommand::Start { .. }]));
+fn main() {
+    let mut allocator = VoiceAllocator::new(VoiceConfig::default());
+
+    // Note number 60 is middle C.
+    let middle_c = NoteNumber::new(60).unwrap();
+    let note_on = ChannelVoice::note_on(middle_c, Velocity::CENTER);
+
+    // The closure says how loud each sounding voice is. There is none yet.
+    let commands = allocator.receive(MidiChannel::MIN, note_on, &OneVoice, |_| None);
+    assert!(matches!(commands, [VoiceCommand::Start { .. }]));
+}
 ```
 
-It is no node and takes nothing of the tutti graph. Part of [tutti-nodes](https://github.com/tutti-audio/tutti-nodes).
+The [documentation of the crate](https://github.com/tutti-audio/tutti-nodes/blob/main/crates/tutti-voice-allocation/src/lib.rs) starts from packets and says which type does what. Build it with `cargo doc --open -p tutti-voice-allocation`.
 
-The `serde` feature, which enables no `std`, adds `Serialize` and `Deserialize` to `VoiceConfig` and the rules it names:
-`Mode`, `Retrigger`, `Order` and `Steal`.
+The optional `serde` feature saves and loads the settings. The crate is `no_std` (it needs `alloc`) and needs Rust 1.100 or later; that minimum is raised only in a minor release.
 
 ## License
 
-Licensed under either of Apache License, Version 2.0 or MIT license at your option.
+Licensed under either of [Apache License, Version 2.0](https://github.com/tutti-audio/tutti-nodes/blob/main/LICENSE-APACHE) or [MIT license](https://github.com/tutti-audio/tutti-nodes/blob/main/LICENSE-MIT) at your option.
 
-Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion
-in this crate by you, as defined in the Apache-2.0 license, shall be dual licensed as above,
-without any additional terms or conditions.
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in these crates by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

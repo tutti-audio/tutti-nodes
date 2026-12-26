@@ -197,7 +197,46 @@ struct Takeover {
     source: Option<NoteNumber>,
 }
 
-/// The note logic, under the zones' rules `L`. See the module docs.
+/// Decides which voices to start, release and move for each MIDI message.
+///
+/// It reads one channel message at a time and returns [`VoiceCommand`]s. It makes no sound and
+/// keeps no voices: you keep them, and carry out the commands. If you would rather have the
+/// voices kept for you, use [`VoiceTable`](crate::VoiceTable).
+///
+/// One allocator serves the 16 channels of one Group (M2-104 section 2.1.2). After it is created
+/// it never allocates. The type parameter `L` is the rules of its MPE zones, which is MPE 1.1
+/// unless you choose otherwise.
+///
+/// # Examples
+///
+/// A key goes down and comes up again:
+///
+/// ```
+/// # use core::num::NonZeroUsize;
+/// # use tutti_midi1::{MidiChannel, channel_voice::NoteNumber};
+/// # use tutti_ump::midi2::{ChannelVoice, Velocity};
+/// # use tutti_voice_allocation::*;
+/// # struct One;
+/// # impl Patch for One {
+/// #     fn voices(&self, _: Strike, spec: &mut dyn FnMut(VoiceSpec)) {
+/// #         spec(VoiceSpec { group: None, scope: 0, tag: 0 });
+/// #     }
+/// # }
+/// # let note = |key| NoteNumber::new(key).unwrap();
+/// # let on = |key| ChannelVoice::note_on(note(key), Velocity::CENTER);
+/// # let off = |key| ChannelVoice::note_off(note(key), Velocity::CENTER);
+/// let mut allocator = VoiceAllocator::new(VoiceConfig::default());
+/// let channel = MidiChannel::MIN;
+///
+/// // No voice sounds yet, so the closure has nothing to report.
+/// let commands = allocator.receive(channel, on(60), &One, |_| None);
+/// let [VoiceCommand::Start { id, .. }] = *commands else { unreachable!() };
+///
+/// // The key comes up, and the same voice is released.
+/// let level = |_| Some(tutti_units::Amplitude::UNITY);
+/// let commands = allocator.receive(channel, off(60), &One, level);
+/// assert!(matches!(*commands, [VoiceCommand::Release { id: released, .. }] if released == id));
+/// ```
 #[derive(Debug)]
 pub struct VoiceAllocator<L = Zones> {
     rules: VoiceConfig,
@@ -265,16 +304,28 @@ impl<L: Layout> Clone for VoiceAllocator<L> {
 }
 
 impl VoiceAllocator {
-    /// A core for `rules`, in no zone, whose zones are MPE 1.1's. Allocates its
-    /// tables; `receive` never does.
+    /// Creates an allocator for `rules`, with no MPE zone.
+    ///
+    /// This allocates its tables. [`receive`](Self::receive) never allocates.
+    ///
+    /// See [`VoiceAllocator`] for an example.
     #[must_use]
     pub fn new(rules: VoiceConfig) -> Self {
         Self::with_layout(rules, None)
     }
 
-    /// The most packets [`chase`](Self::chase) writes of a core with room for `tuning`
-    /// ([`VoiceConfig::tuning`]), under any zones' rules
-    /// ([`Receiver::chase_messages`](tutti_general_midi::mpe::Receiver::chase_messages)).
+    /// Returns the most packets that [`chase`](Self::chase) writes.
+    ///
+    /// `tuning` is the [`VoiceConfig::tuning`] of the allocator. Use it to size a queue.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_voice_allocation::{Capacity, VoiceAllocator};
+    ///
+    /// let room = VoiceAllocator::chase_messages(Capacity::DEFAULT);
+    /// assert!(room > 0);
+    /// ```
     #[must_use]
     pub const fn chase_messages(tuning: Capacity) -> usize {
         Receiver::<NoteId, Zones>::chase_messages(tuning)
@@ -282,12 +333,27 @@ impl VoiceAllocator {
 }
 
 impl<L: Layout> VoiceAllocator<L> {
-    /// A core for `rules` with `layout` as the zones its instrument configures,
-    /// `None` for no zone: [`new`](VoiceAllocator::new) for other zones' rules
-    /// than MPE 1.1's, such as the MIDI-CI MPE Profile's, or for an instrument
-    /// that is in MPE mode from power-up (M1-100 section 2.2.2).
-    /// [`reset`](Self::reset) returns to these zones. Allocates its tables;
-    /// `receive` never does.
+    /// Creates an allocator for `rules` whose MPE zones start as `layout`.
+    ///
+    /// A *zone* is MPE's set of channels that one controller uses, one channel for each note. Use
+    /// this for zones that follow other rules than MPE 1.1, such as those of the MIDI-CI MPE
+    /// Profile, or for an instrument that is in MPE mode from power-up (M1-100 section 2.2.2).
+    /// [`reset`](Self::reset) returns to these zones. This allocates; [`receive`](Self::receive)
+    /// does not.
+    ///
+    /// # Examples
+    ///
+    /// A Lower Zone with three member channels:
+    ///
+    /// ```
+    /// use tutti_mpe::zone::{Configuration, Kind, MemberCount};
+    /// use tutti_voice_allocation::{VoiceAllocator, VoiceConfig, Zones};
+    ///
+    /// let count = MemberCount::new(3).unwrap();
+    /// let zones = Zones::from_zone(Configuration::new(Kind::Lower, count).into());
+    /// let allocator = VoiceAllocator::with_layout(VoiceConfig::default(), Some(zones));
+    /// assert_eq!(allocator.layout(), Some(&zones));
+    /// ```
     #[must_use]
     pub fn with_layout(rules: VoiceConfig, layout: Option<L>) -> Self {
         let polyphony = rules.polyphony.get();
@@ -313,15 +379,14 @@ impl<L: Layout> VoiceAllocator<L> {
         }
     }
 
-    /// Forgets every note, pedal, controller, bend, key that is down and per-note
-    /// controller, returns to the zones [`with_layout`](Self::with_layout) was
-    /// given (none after [`new`](VoiceAllocator::new)), whatever an MPE
-    /// Configuration Message or [`set_layout`](Self::set_layout) has changed
-    /// since, returns each channel to its role and mode in the
-    /// instrument's own mode, forgets the Active Sensing, and returns the Master
-    /// Volume, Balance and Tuning to their defaults: a fresh start, which keeps the
-    /// tuning programs. No command is returned; the instrument returns its pitches
-    /// to centre. Ids are not reused.
+    /// Returns the allocator to its power-up condition.
+    ///
+    /// Every note, pedal, controller, pitch bend and per-note controller is forgotten, the Master
+    /// Volume, Balance and Tuning return to their defaults, and Active Sensing is forgotten. The
+    /// MPE zones return to those given to [`with_layout`](Self::with_layout). The stored tuning
+    /// programs are kept, and voice ids are not reused.
+    ///
+    /// No command is returned. Silence your voices and return their pitch to the centre yourself.
     pub fn reset(&mut self) {
         self.notes.clear();
         self.receiver.reset();
@@ -329,11 +394,10 @@ impl<L: Layout> VoiceAllocator<L> {
         self.sensing = Monitor::new();
     }
 
-    /// Forgets every note, pedal and key that is down, and keeps the channels'
-    /// controllers and the per-note controllers: a channel's wheel, sensitivity
-    /// and modulation, and what a Note Number was told, are controller state,
-    /// which outlives its notes.
-    /// No command is returned; the instrument ends its voices.
+    /// Forgets every note, pedal and key that is down, and keeps the controllers.
+    ///
+    /// Pitch bend, sensitivity, modulation and per-note values survive, because they are settings
+    /// of the channel. No command is returned: end your voices yourself.
     pub fn forget_notes(&mut self) {
         self.notes.clear();
         self.receiver.forget_notes();
@@ -387,23 +451,64 @@ impl<L: Layout> VoiceAllocator<L> {
         }
     }
 
-    /// Reads one message on `channel`, with `level` to ask about the voices
-    /// that exist (the envelope level of a voice, `None` when it has ended), and
-    /// returns what to do. The slice is valid until the next call.
+    /// Reads one channel message and returns what your instrument must do.
+    ///
+    /// `patch` says which voices a note starts. `level` says how loud a voice is now, or `None`
+    /// once it has ended. It is only asked on a Note On or Note Off, so a command may name a voice
+    /// that has ended since the last note. Ignore it. The returned slice is valid until the next
+    /// call.
+    ///
+    /// A Note On with velocity 0 is still a Note On, at velocity 1 (M2-104 section 7.4.2). In MIDI
+    /// 1.0 it means Note Off; [`translate`](Self::translate) reads it that way.
     ///
     /// # Registered parameters
     ///
-    /// A Registered Controller sets the channel's pitch bend sensitivity (RPN
-    /// 0), Channel Fine and Coarse Tuning (1 and 2), Tuning Program and Bank
-    /// Select (3 and 4) and Modulation Depth Range (5). A Relative Registered
-    /// Controller (M2-104 section 7.4.8) adds its two's complement delta to the
-    /// value the channel holds for one of those and then takes the same path as
-    /// an absolute one. The sum saturates at the ends of the 32-bit word, which
-    /// the specification leaves open, so a nudge up from the top stays at the
-    /// top. Any other parameter and every Relative Assignable Controller have no
-    /// value here to add to and are ignored, and Data Increment and Decrement
-    /// (CC 96 and 97) are not read: a MIDI 1.0 input's are
-    /// [`translate`](Self::translate)'s.
+    /// A *registered parameter* is a numbered setting that MIDI defines. A Registered Controller
+    /// sets the channel's pitch bend range (parameter 0), fine and coarse tuning (1 and 2), tuning
+    /// program and bank (3 and 4) and modulation depth range (5).
+    ///
+    /// A Relative Registered Controller (M2-104 section 7.4.8) adds a signed step to one of these.
+    /// The sum stops at the ends of the 32-bit word, a case the specification leaves open. Other
+    /// parameters and relative Assignable Controllers are ignored. Data Increment and Decrement
+    /// (Control Change 96 and 97) are read by [`translate`](Self::translate), not here.
+    ///
+    /// # Examples
+    ///
+    /// With Portamento on, a second note slides from the first:
+    ///
+    /// ```
+    /// # use core::num::NonZeroUsize;
+    /// # use tutti_midi1::{MidiChannel, channel_voice::NoteNumber};
+    /// # use tutti_ump::midi2::{ChannelVoice, Velocity};
+    /// # use tutti_voice_allocation::*;
+    /// # struct One;
+    /// # impl Patch for One {
+    /// #     fn voices(&self, _: Strike, spec: &mut dyn FnMut(VoiceSpec)) {
+    /// #         spec(VoiceSpec { group: None, scope: 0, tag: 0 });
+    /// #     }
+    /// # }
+    /// # let note = |key| NoteNumber::new(key).unwrap();
+    /// # let on = |key| ChannelVoice::note_on(note(key), Velocity::CENTER);
+    /// # let off = |key| ChannelVoice::note_off(note(key), Velocity::CENTER);
+    /// use tutti_midi1::control_change::ControllerNumber;
+    /// use tutti_ump::midi2::ControlValue;
+    ///
+    /// let mut allocator = VoiceAllocator::new(VoiceConfig::default());
+    /// let channel = MidiChannel::MIN;
+    /// let level = |_| Some(tutti_units::Amplitude::UNITY);
+    ///
+    /// // Control Change 65 switches Portamento on.
+    /// let portamento = ChannelVoice::control_change(ControllerNumber::new(65).unwrap(), ControlValue::MAX);
+    /// allocator.receive(channel, portamento, &One, level);
+    ///
+    /// allocator.receive(channel, on(60), &One, level);
+    /// let commands = allocator.receive(channel, on(72), &One, level);
+    /// let glide = commands.iter().find_map(|command| match command {
+    ///     VoiceCommand::Start { glide, .. } => *glide,
+    ///     _ => None,
+    /// });
+    /// assert_eq!(glide.map(|glide| glide.from), Some(note(60)));
+    /// ```
     pub fn receive<P: Patch + ?Sized>(
         &mut self,
         channel: MidiChannel,

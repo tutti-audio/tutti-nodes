@@ -3,10 +3,34 @@
 use super::*;
 
 impl<L: Layout> VoiceAllocator<L> {
-    /// Where `channel`'s pitch stands now: its wheel over its sensitivity, and
-    /// the device's master tuning. What the last
-    /// [`VoiceCommand::Retune`] for it said. Zero for a channel of a zone, whose
-    /// notes are each told their whole pitch.
+    /// Returns how far `channel`'s pitch is from its keys, in semitones.
+    ///
+    /// It is the pitch wheel times its range, plus the device's master tuning, as the last
+    /// [`VoiceCommand::Retune`] said. It is zero for a channel of an MPE zone, whose notes are each
+    /// told their whole pitch.
+    ///
+    /// # Examples
+    ///
+    /// A full pitch bend, with a range of 2 semitones:
+    ///
+    /// ```
+    /// use tutti_midi1::MidiChannel;
+    /// use tutti_ump::midi2::{BendValue, ChannelVoice};
+    /// # use tutti_voice_allocation::*;
+    /// # struct One;
+    /// # impl Patch for One {
+    /// #     fn voices(&self, _: Strike, spec: &mut dyn FnMut(VoiceSpec)) {
+    /// #         spec(VoiceSpec { group: None, scope: 0, tag: 0 });
+    /// #     }
+    /// # }
+    ///
+    /// let mut allocator = VoiceAllocator::new(VoiceConfig::default());
+    /// assert_eq!(allocator.channel_pitch(MidiChannel::MIN).get(), 0.0);
+    ///
+    /// let bend = ChannelVoice::PitchBend(BendValue::MAX);
+    /// allocator.receive(MidiChannel::MIN, bend, &One, |_| None);
+    /// assert!((allocator.channel_pitch(MidiChannel::MIN).get() - 2.0).abs() < 1e-6);
+    /// ```
     #[must_use]
     pub fn channel_pitch(&self, channel: MidiChannel) -> Semitones {
         if self.manager_of(channel).is_some() {
@@ -35,46 +59,80 @@ impl<L: Layout> VoiceAllocator<L> {
             .unwrap_or(Semitones::new(0.0))
     }
 
-    /// Reads one Universal System Exclusive message the instrument heard
-    /// ([`Reader`](tutti_universal_sysex::universal::Reader) says who it was
-    /// for), and returns what to do and what to send back. The commands are
-    /// valid until the next call.
+    /// Reads one Universal System Exclusive message and returns what to do and what to send back.
     ///
-    /// - **Master Volume and Balance** (M1 p.57) change the
-    ///   [`master`](Self::master) levels, which the instrument applies to its output; no
-    ///   command.
-    /// - **Master Fine and Coarse Tuning** (CA-025) move every channel's pitch:
-    ///   a [`VoiceCommand::Retune`] for each channel but the Rhythm Channels.
-    /// - **General MIDI System On, Level 2 System On and System Off** (M1 p.52,
-    ///   GM2 section 4.9): all
-    ///   currently sounding notes mute ([`VoiceCommand::Cut`] for each voice, the releasing
-    ///   ones too),
-    ///   and the device returns to its initial status: each channel's
-    ///   controllers back to their defaults ([`INITIAL_VALUES`], which is
-    ///   RP-015's reset and more: volume 100, pan centre, no registered
-    ///   parameter kept), the pedals up, the keys that are down forgotten, and the master
-    ///   tuning, volume and balance sent to all devices back to their defaults (those sent to
-    ///   this device's own ID are its knob's and stay). On
-    ///   is General MIDI's initial status: every channel polyphonic (GM2 section
-    ///   2.5), a wheel that spans 2 semitones (RP-003) and Channel 10 the Rhythm
-    ///   Channel. Off is the instrument's
-    ///   own mode, the
-    ///   [`VoiceConfig::mode`], [`VoiceConfig::bend_range`] and
-    ///   [`VoiceConfig::rhythm_channels`] it was built with. A [`VoiceCommand::Retune`] follows
-    ///   for every channel.
-    /// - **The MIDI Tuning Standard** (`08`; tables: [`Capacity`]): a Single Note
-    ///   Tuning Change and a dump store into the tuning program they name (bank 0 when
-    ///   the message has no bank byte); a real-time change (and Scale/Octave Tuning, per
-    ///   channel mask) answers a [`VoiceCommand::Tune`] for each sounding note whose key now
-    ///   sounds elsewhere, a non-real-time one and a dump tell no voice. A program or bank
-    ///   the core has no room for is ignored and counted ([`losses`](Self::losses)).
-    ///   A Bulk Tuning Dump Request for this device ([`VoiceConfig::device`]) or all devices
-    ///   is answered by [`Response::reply`], the dump for the instrument to send.
-    /// - **The effects, Controller Destination Setting and Key-Based Instrument
-    ///   Control** are kept; a destination that moves a channel's pitch sends its
+    /// These are messages that MIDI defines for all makers, such as Master Volume and General MIDI
+    /// System On. An [`InputReader`](crate::InputReader) finds them and says which are for this
+    /// device. The commands are valid until the next call.
+    ///
+    /// # What each message does
+    ///
+    /// - **Master Volume and Balance** (M1 p.57) change the [`master`](Self::master) levels, which
+    ///   you apply to your output. No command.
+    /// - **Master Fine and Coarse Tuning** (CA-025) move every channel's pitch: a
+    ///   [`VoiceCommand::Retune`] for each channel except the Rhythm Channels.
+    /// - **General MIDI System On, Level 2 System On and System Off** (M1 p.52, GM2 section 4.9)
+    ///   mute every note with [`VoiceCommand::Cut`], releasing ones too, and return the device to
+    ///   its start. See below.
+    /// - **The MIDI Tuning Standard** stores tables of pitches in the tuning programs. See below.
+    /// - **The effects, Controller Destination Setting and Key-Based Instrument Control** are kept
+    ///   for you to read. A destination that moves a channel's pitch sends a
     ///   [`VoiceCommand::Retune`].
-    /// - Identity Request and Reply are the device inquiry's (M1 p.40), a message
-    ///   on a wire the instrument does not own: no command.
+    /// - **Identity Request and Reply** (M1 p.40) get no command.
+    ///
+    /// # General MIDI System messages
+    ///
+    /// Controllers return to their defaults (volume 100, pan centre, no registered parameter), the
+    /// pedals come up, and keys that are down are forgotten. Master tuning, volume and balance that
+    /// were sent to all devices return to their defaults; those sent to this device's own number
+    /// stay.
+    ///
+    /// System On is General MIDI's start: every channel polyphonic (GM2 section 2.5), a pitch bend
+    /// range of 2 semitones (RP-003) and Channel 10 the only Rhythm Channel. System Off is your own
+    /// start: [`VoiceConfig::mode`], [`VoiceConfig::bend_range`] and
+    /// [`VoiceConfig::rhythm_channels`]. A [`VoiceCommand::Retune`] follows for every channel.
+    ///
+    /// # Tuning messages
+    ///
+    /// A single-note change or a dump stores into the tuning program it names (bank 0 if it names
+    /// no bank). A real-time change, and Scale/Octave Tuning, send a [`VoiceCommand::Tune`] to each
+    /// sounding note that now sounds elsewhere. A change that is not real-time, and a dump, tell no
+    /// voice. A program or bank that there is no room for is ignored and counted in
+    /// [`losses`](Self::losses). A dump request for this device or all devices is answered in
+    /// [`Response::reply`].
+    ///
+    /// # Examples
+    ///
+    /// General MIDI System On mutes a sounding note:
+    ///
+    /// ```
+    /// # use core::num::NonZeroUsize;
+    /// # use tutti_midi1::{MidiChannel, channel_voice::NoteNumber};
+    /// # use tutti_ump::midi2::{ChannelVoice, Velocity};
+    /// # use tutti_voice_allocation::*;
+    /// # struct One;
+    /// # impl Patch for One {
+    /// #     fn voices(&self, _: Strike, spec: &mut dyn FnMut(VoiceSpec)) {
+    /// #         spec(VoiceSpec { group: None, scope: 0, tag: 0 });
+    /// #     }
+    /// # }
+    /// # let note = |key| NoteNumber::new(key).unwrap();
+    /// # let on = |key| ChannelVoice::note_on(note(key), Velocity::CENTER);
+    /// # let off = |key| ChannelVoice::note_off(note(key), Velocity::CENTER);
+    /// use tutti_universal_sysex::universal::NonRealTime;
+    /// use tutti_universal_sysex::{Addressed, Recipient, Universal, gm};
+    ///
+    /// let mut allocator = VoiceAllocator::new(VoiceConfig::default());
+    /// let started = allocator.receive(MidiChannel::MIN, on(60), &One, |_| None);
+    /// let [VoiceCommand::Start { id, .. }] = *started else { unreachable!() };
+    ///
+    /// let reset = Addressed {
+    ///     device_id: Recipient::AllCall,
+    ///     message: Universal::NonRealTime(NonRealTime::GeneralMidi(gm::Mode::SystemOn)),
+    /// };
+    /// let response = allocator.apply_universal(reset);
+    /// assert!(response.commands.contains(&VoiceCommand::Cut(id)));
+    /// ```
     pub fn apply_universal(&mut self, heard: Addressed) -> Response<'_> {
         self.begin();
         let response = self.receiver.receive_universal(heard);
@@ -88,15 +146,33 @@ impl<L: Layout> VoiceAllocator<L> {
         }
     }
 
-    /// Stores `table` as tuning program `program` of `bank`, replacing what it
-    /// stored, without changing a sounding note (the instrument's initial tunings,
-    /// or a host's; the messages that store one are
-    /// [`apply_universal`](Self::apply_universal)'s).
+    /// Stores `table` as tuning program `program` of `bank`, without moving any sounding note.
+    ///
+    /// Use it to load tunings when the instrument is built. Tuning messages are handled by
+    /// [`apply_universal`](Self::apply_universal).
     ///
     /// # Errors
     ///
-    /// [`NoSuchTuning`] when the core has no such bank or program
-    /// ([`VoiceConfig::tuning`]); it is not counted, the caller has it.
+    /// Returns [`NoSuchTuning`] if there is no such bank or program
+    /// ([`VoiceConfig::tuning`]). It is not counted in [`losses`](Self::losses).
+    ///
+    /// # Examples
+    ///
+    /// The default room is one bank of 128 programs:
+    ///
+    /// ```
+    /// use tutti_midi1::U7;
+    /// use tutti_universal_sysex::tuning::KeyTable;
+    /// use tutti_voice_allocation::{VoiceAllocator, VoiceConfig};
+    ///
+    /// let mut allocator = VoiceAllocator::new(VoiceConfig::default());
+    /// let table = KeyTable::equal_temperament();
+    ///
+    /// assert!(allocator.store_tuning(U7::MIN, U7::MIN, table).is_ok());
+    /// assert_eq!(allocator.tuning(U7::MIN, U7::MIN), Some(&table));
+    /// // There is no second bank.
+    /// assert!(allocator.store_tuning(U7::new(1).unwrap(), U7::MIN, table).is_err());
+    /// ```
     pub fn store_tuning(
         &mut self,
         bank: U7,
@@ -106,29 +182,28 @@ impl<L: Layout> VoiceAllocator<L> {
         self.receiver.set_table(bank, program, table)
     }
 
-    /// The table of tuning program `program` of `bank`, if the core has it.
+    /// Returns the table of tuning program `program` of `bank`, if there is room for it.
+    ///
+    /// See [`store_tuning`](Self::store_tuning) for an example.
     #[must_use]
     pub fn tuning(&self, bank: U7, program: U7) -> Option<&KeyTable> {
         self.universal().tuning().table(bank, program)
     }
 
-    /// What the core could not keep, cumulative: the tuning messages
-    /// [refused](Losses::refused) for a bank or program it has no room for,
-    /// which changed nothing (a dump, a Single Note Tuning Change, or a Tuning
-    /// Bank or Program Select; MTS: such a message is ignored), and the per-note
-    /// values and notes [evicted](Losses::evicted) from a full table
-    /// ([`Receiver::losses`](tutti_general_midi::mpe::Receiver::losses)).
+    /// Returns how much the allocator could not keep, as a count that only grows.
+    ///
+    /// *Refused* counts tuning messages for a bank or program it has no room for, which changed
+    /// nothing. *Evicted* counts per-note values and notes dropped from a full table.
     #[must_use]
     pub fn losses(&self) -> Losses {
         self.receiver.losses()
     }
 
-    /// The Master Volume, Balance and Tuning the Universal messages set, for
-    /// this device and for all of them (M1 p.57, CA-025). The tuning already
-    /// moves the voices. The volume and the balance are the instrument's to
-    /// apply to its output: the volume by General MIDI 2's law
-    /// ([`tutti_general_midi::master::gain`]), the balance by the curve of
-    /// [`tutti_general_midi::master::side_gains`].
+    /// Returns the Master Volume, Balance and Tuning that Universal messages set.
+    ///
+    /// The tuning already moves the voices. Apply the volume and balance to your output, by General
+    /// MIDI 2's law ([`tutti_general_midi::master::gain`]) and by
+    /// [`tutti_general_midi::master::side_gains`] (M1 p.57, CA-025).
     #[must_use]
     pub fn master(&self) -> &Master {
         self.universal().master()

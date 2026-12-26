@@ -2,135 +2,164 @@
 
 use super::*;
 
-/// How many voices sound for a channel.
+/// How many notes a channel sounds at once.
+///
+/// See [`VoiceConfig::mono`] and [`VoiceConfig::legato`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Mode {
-    /// Any number, up to the polyphony.
+    /// As many as the polyphony allows.
     Poly,
-    /// One note for each channel: a new key takes over the voices the channel
-    /// has, with a new attack. M1 p.22 asks a Mono channel to play legato; this
-    /// is for an instrument that chooses to retrigger.
+    /// One note on each channel; a new key restarts the sound.
+    ///
+    /// M1 p.22 asks a Mono channel to play legato; this is for an instrument that chooses to
+    /// restart. When the sounding key comes up while others are down, the most recent of those
+    /// sounds again.
     Mono,
-    /// One note for each channel: a new key while one is down moves the voices
-    /// to the new key without a new attack.
+    /// One note on each channel; a new key while one is down moves the sound without restarting it.
+    ///
+    /// When the sounding key comes up while others are down, the sound moves back to the most
+    /// recent of them.
     Legato,
 }
 
-/// What a key struck again does while an earlier strike of it sounds.
+/// What happens when a key is struck again while its earlier note still sounds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Retrigger {
-    /// Releases the earlier strike's voices at once, whatever holds them.
+    /// The earlier note's voices are released at once, even if a pedal kept them.
     Replace,
-    /// Leaves them sounding. Each Note Off then ends one strike, the oldest
-    /// first.
+    /// The earlier note keeps sounding. Each Note Off then ends one note, the oldest first.
     Layer,
 }
 
-/// How a voice is chosen to give way when every slot is taken. A voice already
-/// released always goes before any one still kept open; among released voices the quietest
-/// goes first. A strike never takes a voice it started itself.
+/// Which voice is stolen when all of them are busy.
+///
+/// A voice that is already released goes first, the quietest one first. A note never takes a
+/// voice that it started itself.
+///
+/// See [`VoiceConfig::with_steal`] for an example.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Order {
-    /// The one started longest ago.
+    /// The voice started longest ago.
     Oldest,
-    /// The one started last.
+    /// The voice started last.
     Newest,
-    /// The one with the lowest envelope level.
+    /// The voice with the lowest envelope level (the loudness curve of the note).
     Quietest,
-    /// The highest key.
+    /// The voice of the highest key.
     HighestNote,
-    /// The lowest key.
+    /// The voice of the lowest key.
     LowestNote,
 }
 
-/// What happens to a note when no slot is free.
+/// What happens to a new note when no voice is free.
+///
+/// See [`VoiceConfig::with_steal`] for an example.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Steal {
-    /// The note is dropped; nothing sounding is disturbed.
+    /// The new note is dropped and nothing that sounds is touched.
     Never,
-    /// A sounding voice gives way, by [`Order`].
+    /// A sounding voice is stolen, chosen by the [`Order`].
     By(Order),
 }
 
-/// The declared differences between instruments.
+/// The settings in which one instrument differs from another.
 ///
-/// With `serde`, a field left out is that of [`VoiceConfig::default`].
+/// Start from [`poly`](Self::poly), [`mono`](Self::mono) or [`legato`](Self::legato) and change
+/// what you need with the `with_` methods. With the `serde` feature, a field missing from saved
+/// data takes its value from [`VoiceConfig::default`].
+///
+/// # Examples
+///
+/// A drum machine of 16 voices that drops new notes when full:
+///
+/// ```
+/// use core::num::NonZeroUsize;
+/// use tutti_voice_allocation::{Steal, VoiceConfig};
+///
+/// let rules = VoiceConfig::poly(NonZeroUsize::new(16).unwrap())
+///     .with_steal(Steal::Never)
+///     .with_exclusive_groups(true);
+/// assert_eq!(rules.polyphony.get(), 16);
+/// assert_eq!(rules.steal, Steal::Never);
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
 pub struct VoiceConfig {
-    /// Poly, mono or legato: each channel's mode until a Mono or Poly Mode On
-    /// (CC 126, 127) moves it. A channel a Mono Mode On made monophonic plays
-    /// legato, unless this is [`Mode::Mono`].
+    /// How each channel starts: poly, mono or legato.
+    ///
+    /// A Mono or Poly Mode On message (Control Change 126 and 127) changes a channel's mode. A
+    /// channel that such a message makes monophonic plays legato, unless this is [`Mode::Mono`].
     pub mode: Mode,
-    /// A key struck again.
+    /// What a key struck again does.
     pub retrigger: Retrigger,
-    /// The most voices sounding at once.
+    /// The most voices that sound at once.
     pub polyphony: NonZeroUsize,
-    /// Who gives way when that is reached.
+    /// What gives way when all voices are busy.
     pub steal: Steal,
-    /// Whether a voice with a group number ends the others of its group and
-    /// scope (see [`VoiceSpec`]). The exclusive percussion groups of General
-    /// MIDI 2 on a Rhythm Channel apply whatever this is
+    /// Whether a voice with a [group](VoiceSpec::group) ends the others of that group.
+    ///
+    /// The General MIDI 2 drum groups on a Rhythm Channel work whatever this is
     /// ([`rhythm_channels`](Self::rhythm_channels)).
     pub exclusive_groups: bool,
-    /// Whether CC 66 holds the notes sounding when it goes down.
+    /// Whether Control Change 66 is the *sostenuto* pedal.
+    ///
+    /// It keeps the notes that sound when the pedal goes down, and no later ones.
     pub sostenuto: bool,
-    /// Whether the damper pressed after a Note Off takes the releasing voice
-    /// again (GM2 section 3.3.7: pianos and related timbres). Off by default;
-    /// a Rhythm Channel ignoring the damper never does. Which voices are of
-    /// such a timbre is the patch's to know.
+    /// Whether pressing the sustain pedal after a Note Off catches the fading voice.
+    ///
+    /// Pianos and similar sounds do this (General MIDI 2 section 3.3.7). It is off by default. A
+    /// Rhythm Channel that ignores the sustain pedal never does it. Which voices are of such a
+    /// sound is for your [`Patch`] to know.
     pub redamper: bool,
-    /// What a full pitch bend spans on a channel until RPN 0 says otherwise.
+    /// How far a full pitch bend moves the pitch, until the channel sets its own.
+    ///
+    /// The channel does that with Registered Parameter 0.
     pub bend_range: Semitones,
-    /// What a full Per-Note Pitch Bend spans on a channel until RPN 0/7 says
-    /// otherwise (M2-104 section 7.4.13 gives no default).
+    /// How far a full per-note pitch bend moves one note, until the channel sets its own.
+    ///
+    /// The channel does that with Registered Parameter 0/7. M2-104 section 7.4.13 gives no default.
     pub per_note_bend_range: Semitones,
-    /// The Rhythm Channels of the instrument's own mode (GM2 section 2.4),
-    /// which the instrument marks: each key is a different sound there. On one:
+    /// The Rhythm Channels, where each key is a different drum (General MIDI 2 section 2.4).
     ///
-    /// - a Note Off is ignored, but for the keys of the Drum Set the channel's
-    ///   Program Change chose that General MIDI 2 names
-    ///   ([`tutti_general_midi::percussion`], section 2.8.1);
-    /// - a note of an exclusive percussion group of that Drum Set (the hi-hats,
-    ///   the triangles) cuts the group's sounding notes before it starts
-    ///   ([`VoiceCommand::Cut`], section 2.8.1). A patch names a
-    ///   [group](VoiceSpec::group) only for what it adds to these;
-    /// - the channel stays polyphonic (Mode 4 is for Melody Channels, section
-    ///   2.5);
-    /// - no key or master tuning moves a note (CA-025 asks that the message not
-    ///   shift MIDI notes for key-based instruments; GM2 sections 4.2, 4.3 and
-    ///   4.7);
-    /// - with [`recommended_ignores`](Self::recommended_ignores), more.
+    /// On such a channel:
     ///
-    /// A Program Change with Bank 78H or 79H switches a channel of
-    /// [`switchable_channels`](Self::switchable_channels) between Rhythm and
-    /// Melody, which a [`VoiceCommand::Role`] tells. A General MIDI System On makes Channel 10
-    /// the one Rhythm Channel (section 4.9), whatever these are; System Off
-    /// returns to these.
+    /// - A Note Off is ignored, except for the keys that General MIDI 2 names for the channel's
+    ///   drum set (section 2.8.1, [`tutti_general_midi::percussion`]).
+    /// - A drum of an exclusive group (the hi-hats, the triangles) cuts the group's sounding notes
+    ///   before it starts (section 2.8.1). A patch only names a [group](VoiceSpec::group) for
+    ///   groups of its own.
+    /// - The channel stays polyphonic: Mode 4 is for Melody Channels (section 2.5).
+    /// - No tuning message moves a note (CA-025; GM2 sections 4.2, 4.3 and 4.7).
+    /// - With [`recommended_ignores`](Self::recommended_ignores), more is ignored.
+    ///
+    /// A Program Change with Bank 78H or 79H switches a
+    /// [switchable channel](Self::switchable_channels) between Rhythm and Melody, and a
+    /// [`VoiceCommand::Role`] tells you. General MIDI System On makes Channel 10 the only Rhythm
+    /// Channel (section 4.9), and System Off returns to these channels.
     pub rhythm_channels: Set<MidiChannel>,
-    /// The channels a Program Change with Bank 78H or 79H switches between
-    /// Rhythm and Melody (GM2 section 3.3.1): Channels 10 and 11 unless the
-    /// instrument says otherwise. Any other channel keeps the role its mode
-    /// gives it.
+    /// The channels that a Program Change can switch between Rhythm and Melody.
+    ///
+    /// These are Channels 10 and 11 unless you say otherwise (General MIDI 2 section 3.3.1). Any
+    /// other channel keeps the role its mode gives it.
     pub switchable_channels: Set<MidiChannel>,
-    /// Whether Rhythm Channels also ignore what GM2 recommends they not respond
-    /// to: the damper, Portamento On/Off, Sostenuto, Soft, the Sound
-    /// Controllers, Modulation Depth, Pitch Bend and Channel Pressure, and RPN
-    /// 0, 1, 2 and 5 (sections 3.3, 3.4, 3.6 and 3.7). On by default. The Soft
-    /// pedal and the Sound Controllers are the instrument's to apply: it asks
-    /// [`VoiceAllocator::ignores`] first.
+    /// Whether Rhythm Channels also ignore what General MIDI 2 recommends they ignore.
+    ///
+    /// That is the sustain, sostenuto and soft pedals, portamento, the sound controllers,
+    /// modulation, pitch bend, channel pressure, and Registered Parameters 0, 1, 2 and 5 (sections
+    /// 3.3, 3.4, 3.6 and 3.7). It is on by default. The soft pedal and the sound controllers are
+    /// yours to apply, so ask [`VoiceAllocator::ignores`] first.
     pub recommended_ignores: bool,
-    /// How many tuning banks and programs the core holds for the MIDI Tuning
-    /// Standard.
+    /// How many tuning banks and programs the allocator can store (MIDI Tuning Standard).
     pub tuning: Capacity,
-    /// The device's own Device ID, which a dump request for it names and its
-    /// reply carries: the one the instrument's
-    /// [`Reader`](tutti_universal_sysex::universal::Reader) reads for.
+    /// The device number of this instrument.
+    ///
+    /// A request for a tuning dump names it, and the reply carries it. Give your
+    /// [`Reader`](tutti_universal_sysex::universal::Reader) the same one.
     pub device: DeviceId,
 }
 
@@ -139,15 +168,25 @@ pub(super) const CHANNELS_10_AND_11: Set<MidiChannel> =
     Set::from_bits(0b0000_0110_0000_0000).unwrap();
 
 impl VoiceConfig {
-    /// The polyphony of [`VoiceConfig::default`], [`mono`](Self::mono) and
-    /// [`legato`](Self::legato): enough for a monophonic note's layers.
+    /// The polyphony of [`default`](Self::default), [`mono`](Self::mono) and
+    /// [`legato`](Self::legato): 8, enough for the layers of one note.
     pub const DEFAULT_POLYPHONY: NonZeroUsize = NonZeroUsize::new(8).unwrap();
 
-    /// A polyphonic instrument of `polyphony` voices: a struck key again
-    /// replaces its voice ([`Retrigger::Replace`]), the oldest voice gives way
-    /// when the pool is full, there are no exclusive groups, CC 66 is the
-    /// sostenuto, and a full bend spans General MIDI's 2 semitones (a per-note
-    /// one 48).
+    /// Creates the settings of an instrument that plays up to `polyphony` voices.
+    ///
+    /// A key struck again replaces its voice, and the oldest voice is stolen when all are busy.
+    /// There are no exclusive groups, Control Change 66 is the sostenuto, a full pitch bend spans 2
+    /// semitones and a full per-note bend 48.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use core::num::NonZeroUsize;
+    /// use tutti_voice_allocation::{Mode, Order, Steal, VoiceConfig};
+    ///
+    /// let rules = VoiceConfig::poly(NonZeroUsize::new(32).unwrap());
+    /// assert_eq!((rules.mode, rules.steal), (Mode::Poly, Steal::By(Order::Oldest)));
+    /// ```
     #[must_use]
     pub const fn poly(polyphony: NonZeroUsize) -> Self {
         Self {
@@ -168,110 +207,271 @@ impl VoiceConfig {
         }
     }
 
-    /// [`poly`](Self::poly) in [`Mode::Mono`], with
-    /// [`DEFAULT_POLYPHONY`](Self::DEFAULT_POLYPHONY) for a monophonic note's
-    /// layers.
+    /// Creates the settings of a one-note synthesizer: [`poly`](Self::poly) in [`Mode::Mono`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_voice_allocation::{Mode, VoiceConfig};
+    ///
+    /// assert_eq!(VoiceConfig::mono().mode, Mode::Mono);
+    /// assert_eq!(VoiceConfig::mono().polyphony, VoiceConfig::DEFAULT_POLYPHONY);
+    /// ```
     #[must_use]
     pub const fn mono() -> Self {
         Self::poly(Self::DEFAULT_POLYPHONY).with_mode(Mode::Mono)
     }
 
-    /// [`poly`](Self::poly) in [`Mode::Legato`], with
-    /// [`DEFAULT_POLYPHONY`](Self::DEFAULT_POLYPHONY).
+    /// Creates the settings of a one-note synthesizer that slurs: [`poly`](Self::poly) in
+    /// [`Mode::Legato`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_voice_allocation::{Mode, VoiceConfig};
+    ///
+    /// assert_eq!(VoiceConfig::legato().mode, Mode::Legato);
+    /// ```
     #[must_use]
     pub const fn legato() -> Self {
         Self::poly(Self::DEFAULT_POLYPHONY).with_mode(Mode::Legato)
     }
 
-    /// These rules with `mode`.
+    /// Returns these settings with `mode`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_voice_allocation::{Mode, VoiceConfig};
+    ///
+    /// let rules = VoiceConfig::default().with_mode(Mode::Legato);
+    /// assert_eq!(rules.mode, Mode::Legato);
+    /// ```
     #[must_use]
     pub const fn with_mode(mut self, mode: Mode) -> Self {
         self.mode = mode;
         self
     }
 
-    /// These rules with `retrigger`.
+    /// Returns these settings with `retrigger`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_voice_allocation::{Retrigger, VoiceConfig};
+    ///
+    /// let rules = VoiceConfig::default().with_retrigger(Retrigger::Layer);
+    /// assert_eq!(rules.retrigger, Retrigger::Layer);
+    /// ```
     #[must_use]
     pub const fn with_retrigger(mut self, retrigger: Retrigger) -> Self {
         self.retrigger = retrigger;
         self
     }
 
-    /// These rules with `polyphony` voices.
+    /// Returns these settings with `polyphony` voices.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use core::num::NonZeroUsize;
+    /// use tutti_voice_allocation::VoiceConfig;
+    ///
+    /// let rules = VoiceConfig::mono().with_polyphony(NonZeroUsize::new(2).unwrap());
+    /// assert_eq!(rules.polyphony.get(), 2);
+    /// ```
     #[must_use]
     pub const fn with_polyphony(mut self, polyphony: NonZeroUsize) -> Self {
         self.polyphony = polyphony;
         self
     }
 
-    /// These rules with `steal`.
+    /// Returns these settings with `steal`.
+    ///
+    /// # Examples
+    ///
+    /// One voice, and a second note that is dropped:
+    ///
+    /// ```
+    /// # use core::num::NonZeroUsize;
+    /// # use tutti_midi1::{MidiChannel, channel_voice::NoteNumber};
+    /// # use tutti_ump::midi2::{ChannelVoice, Velocity};
+    /// # use tutti_voice_allocation::*;
+    /// # struct One;
+    /// # impl Patch for One {
+    /// #     fn voices(&self, _: Strike, spec: &mut dyn FnMut(VoiceSpec)) {
+    /// #         spec(VoiceSpec { group: None, scope: 0, tag: 0 });
+    /// #     }
+    /// # }
+    /// # let note = |key| NoteNumber::new(key).unwrap();
+    /// # let on = |key| ChannelVoice::note_on(note(key), Velocity::CENTER);
+    /// # let off = |key| ChannelVoice::note_off(note(key), Velocity::CENTER);
+    /// let rules = VoiceConfig::poly(NonZeroUsize::MIN).with_steal(Steal::Never);
+    /// let mut allocator = VoiceAllocator::new(rules);
+    /// let channel = MidiChannel::MIN;
+    /// assert_eq!(allocator.receive(channel, on(60), &One, |_| None).len(), 1);
+    ///
+    /// // The first voice still sounds, so there is no room for another.
+    /// let level = |_| Some(tutti_units::Amplitude::UNITY);
+    /// assert!(allocator.receive(channel, on(64), &One, level).is_empty());
+    /// ```
     #[must_use]
     pub const fn with_steal(mut self, steal: Steal) -> Self {
         self.steal = steal;
         self
     }
 
-    /// These rules with exclusive groups on or off.
+    /// Returns these settings with exclusive groups on or off.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_voice_allocation::VoiceConfig;
+    ///
+    /// assert!(VoiceConfig::default().with_exclusive_groups(true).exclusive_groups);
+    /// ```
     #[must_use]
     pub const fn with_exclusive_groups(mut self, on: bool) -> Self {
         self.exclusive_groups = on;
         self
     }
 
-    /// These rules with re-damper, or not: the damper pressed after a Note Off
-    /// catches the releasing voice ([`VoiceCommand::Recapture`]).
+    /// Returns these settings with re-damper on or off (see [`redamper`](Self::redamper)).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_voice_allocation::VoiceConfig;
+    ///
+    /// assert!(VoiceConfig::default().with_redamper(true).redamper);
+    /// ```
     #[must_use]
     pub const fn with_redamper(mut self, on: bool) -> Self {
         self.redamper = on;
         self
     }
 
-    /// These rules with CC 66 as the sostenuto, or not.
+    /// Returns these settings with the sostenuto pedal on or off.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_voice_allocation::VoiceConfig;
+    ///
+    /// assert!(!VoiceConfig::default().with_sostenuto(false).sostenuto);
+    /// ```
     #[must_use]
     pub const fn with_sostenuto(mut self, on: bool) -> Self {
         self.sostenuto = on;
         self
     }
 
-    /// These rules with `range` as what a full pitch bend spans.
+    /// Returns these settings with a full pitch bend that spans `range`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_units::Semitones;
+    /// use tutti_voice_allocation::VoiceConfig;
+    ///
+    /// let rules = VoiceConfig::default().with_bend_range(Semitones::new(12.0));
+    /// assert_eq!(rules.bend_range, Semitones::new(12.0));
+    /// ```
+    ///
+    /// See [`VoiceAllocator::channel_pitch`] for the effect on a note.
     #[must_use]
     pub const fn with_bend_range(mut self, range: Semitones) -> Self {
         self.bend_range = range;
         self
     }
 
-    /// These rules with `range` as what a full Per-Note Pitch Bend spans.
+    /// Returns these settings with a full per-note pitch bend that spans `range`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_units::Semitones;
+    /// use tutti_voice_allocation::VoiceConfig;
+    ///
+    /// let rules = VoiceConfig::default().with_per_note_bend_range(Semitones::new(24.0));
+    /// assert_eq!(rules.per_note_bend_range, Semitones::new(24.0));
+    /// ```
     #[must_use]
     pub const fn with_per_note_bend_range(mut self, range: Semitones) -> Self {
         self.per_note_bend_range = range;
         self
     }
 
-    /// These rules with `channels` as the Rhythm Channels
-    /// ([`VoiceConfig::rhythm_channels`]).
+    /// Returns these settings with `channels` as the Rhythm Channels.
+    ///
+    /// See [`rhythm_channels`](Self::rhythm_channels).
+    ///
+    /// # Examples
+    ///
+    /// Channel 10 plays drums:
+    ///
+    /// ```
+    /// use tutti_midi_set::Set;
+    /// use tutti_midi1::MidiChannel;
+    /// use tutti_voice_allocation::VoiceConfig;
+    ///
+    /// // Channels count from 0 here, so channel 10 is number 9.
+    /// let drums: Set<MidiChannel> = MidiChannel::new(9).into_iter().collect();
+    /// let rules = VoiceConfig::default().with_rhythm_channels(drums);
+    /// assert_eq!(rules.rhythm_channels, drums);
+    /// ```
     #[must_use]
     pub const fn with_rhythm_channels(mut self, channels: Set<MidiChannel>) -> Self {
         self.rhythm_channels = channels;
         self
     }
 
-    /// These rules with `channels` switchable between Rhythm and Melody
-    /// ([`VoiceConfig::switchable_channels`]).
+    /// Returns these settings with `channels` switchable between Rhythm and Melody.
+    ///
+    /// See [`switchable_channels`](Self::switchable_channels).
+    ///
+    /// # Examples
+    ///
+    /// No channel can be switched:
+    ///
+    /// ```
+    /// use tutti_midi_set::Set;
+    /// use tutti_voice_allocation::VoiceConfig;
+    ///
+    /// let rules = VoiceConfig::default().with_switchable_channels(Set::EMPTY);
+    /// assert_eq!(rules.switchable_channels, Set::EMPTY);
+    /// ```
     #[must_use]
     pub const fn with_switchable_channels(mut self, channels: Set<MidiChannel>) -> Self {
         self.switchable_channels = channels;
         self
     }
 
-    /// These rules for the device `device`.
+    /// Returns these settings for the device numbered `device`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_voice_allocation::{DeviceId, VoiceConfig};
+    ///
+    /// let device = DeviceId::new(3).unwrap();
+    /// assert_eq!(VoiceConfig::default().with_device(device).device, device);
+    /// ```
     #[must_use]
     pub const fn with_device(mut self, device: DeviceId) -> Self {
         self.device = device;
         self
     }
 
-    /// These rules with Rhythm Channels ignoring what GM2 only recommends they
-    /// ignore, or not ([`VoiceConfig::recommended_ignores`]).
+    /// Returns these settings with [`recommended_ignores`](Self::recommended_ignores) on or off.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_voice_allocation::VoiceConfig;
+    ///
+    /// assert!(!VoiceConfig::default().with_recommended_ignores(false).recommended_ignores);
+    /// ```
     #[must_use]
     pub const fn with_recommended_ignores(mut self, on: bool) -> Self {
         self.recommended_ignores = on;
@@ -280,7 +480,16 @@ impl VoiceConfig {
 }
 
 impl VoiceConfig {
-    /// These rules with room for `capacity` tuning programs.
+    /// Returns these settings with room for `capacity` tuning banks and programs.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_voice_allocation::{Capacity, Count, VoiceConfig};
+    ///
+    /// let capacity = Capacity::new(Count::new(2).unwrap(), Count::new(16).unwrap());
+    /// assert_eq!(VoiceConfig::default().with_tuning_capacity(capacity).tuning, capacity);
+    /// ```
     #[must_use]
     pub const fn with_tuning_capacity(mut self, capacity: Capacity) -> Self {
         self.tuning = capacity;
@@ -289,7 +498,7 @@ impl VoiceConfig {
 }
 
 impl Default for VoiceConfig {
-    /// [`VoiceConfig::poly`] of [`DEFAULT_POLYPHONY`](VoiceConfig::DEFAULT_POLYPHONY) voices.
+    /// [`VoiceConfig::poly`] with [`DEFAULT_POLYPHONY`](VoiceConfig::DEFAULT_POLYPHONY) voices.
     fn default() -> Self {
         Self::poly(Self::DEFAULT_POLYPHONY)
     }

@@ -1,57 +1,79 @@
-#![doc = include_str!("../README.md")]
+//! Decides what a synthesizer or sampler does with each note, before it makes any sound.
 //!
-//! # Items
+//! Instruments are played with MIDI messages. A *note* has a *note number* (which key: 60 is
+//! middle C) and a *velocity* (how hard the key was struck), and it arrives on one of 16
+//! *channels*. Each message can travel as a *Universal MIDI Packet* (UMP): one to four 32-bit
+//! words.
 //!
-//! What a note-driven instrument decides before it makes sound, as one pure
-//! step.
+//! An instrument can only make so many sounds at once. Each sound being made is a *voice*. This
+//! crate reads the messages and answers with commands: start a voice, let it go, cut it off,
+//! move its pitch. Your instrument keeps the voices and makes the sound.
 //!
-//! [`VoiceAllocator::receive`] reads one channel voice message and the voices that now
-//! exist and returns the [`VoiceCommand`]s the instrument must carry out: start a
-//! voice (taking over another's slot when none is free), release one, cut one,
-//! move a channel's pitch. It renders no audio, owns no voice and allocates
-//! nothing after [`VoiceAllocator::new`]. What differs between instruments is a value
-//! of [`VoiceConfig`] and a [`Patch`]; the logic is the same for all of them. The
-//! instrument keeps its voices and its render, and does what the commands say.
+//! # Examples
 //!
-//! - [`VoiceAllocator`]: the note logic.
-//! - [`VoiceConfig`]: the declared differences ([`Mode`], [`Retrigger`], [`Steal`],
-//!   the polyphony).
-//! - [`Patch`]: what a note becomes, told its [`Strike`]: key, velocity, program, bank and
-//!   role.
-//! - The General MIDI 2 readings an instrument applies itself:
-//!   [`VoiceAllocator::program`], [`reverb`](VoiceAllocator::reverb),
-//!   [`chorus`](VoiceAllocator::chorus),
-//!   [`controller_destinations`](VoiceAllocator::controller_destinations),
-//!   [`key_controls`](VoiceAllocator::key_controls) and [`key_pan`](VoiceAllocator::key_pan).
-//! - [`ControllerState`]: what a channel has been told apart from its notes (the
-//!   continuous controllers at the resolution their messages carried, pressure,
-//!   the wheel and tuning, the Modulation Depth Range), one for each channel, read
-//!   from [`VoiceAllocator::channel`]. Legato, portamento and Portamento Control are
-//!   the note logic's and reach the instrument as a [`Glide`] on a [`VoiceCommand`].
-//! - [`VoiceAllocator::apply_universal`]: the Universal System Exclusive messages an
-//!   instrument reads (Master Volume and Balance, Master Fine and Coarse
-//!   Tuning, General MIDI System On, Level 2 System On and Off, and the MIDI Tuning
-//!   Standard, whose dump requests it answers with a [`Response::reply`]), read by
-//!   [`Reader`](tutti_universal_sysex::universal::Reader) at the
-//!   instrument's edge; [`VoiceAllocator::master`] is the levels they set. The MIDI Tuning Standard
-//!   rides the same door: the tuning programs ([`Capacity`]), RPN 3 and 4 and
-//!   Scale/Octave Tuning reach a voice as the key's tuning (`VoiceCommand::Start`'s `tune`,
-//!   [`VoiceCommand::Tune`]).
-//! - [`VoiceAllocator::set_layout`], [`Zones`] and [`Scope`]: MPE zones, whose
-//!   notes are each told their pitch, pressure and third dimension.
-//! - [`VoiceAllocator::on_timeout`]: Active Sensing, over the caller's [`Instant`]s.
-//! - [`VoiceTable`]: the voices an instrument sounds ([`NoteVoice`]), in the slots
-//!   the allocator decides, with its commands carried out in order.
-//! - [`InputReader`] and [`FrameClock`]: the edge of an event input, which tells an instrument
-//!   which packets are its Group's and what each is, and the time of a frame for Active Sensing.
-//! - [`Holds`]: the note gate (key, sustain, sostenuto) of
-//!   [`VoiceAllocator::holds`].
-//! - [`Phase`]: what keeps a voice open.
-//! - [`NoteId`]: the id a strike takes, which the channel note receiver
-//!   ([`tutti_general_midi::mpe::Receiver`]) knows its note, per-note values and
-//!   key tuning by.
-//! - [`Role`]: whether a channel is a Melody or a Rhythm Channel
-//!   ([`VoiceAllocator::role`]).
+//! A packet comes in, and the allocator says which voice to start:
+//!
+//! ```
+//! use tutti_midi1::{MidiChannel, channel_voice::NoteNumber};
+//! use tutti_ump::midi2::{ChannelVoice, Velocity};
+//! use tutti_ump::{Group, Message, Ump};
+//! use tutti_voice_allocation::{
+//!     DeviceId, Input, InputReader, Patch, Strike, VoiceAllocator, VoiceCommand, VoiceConfig,
+//!     VoiceSpec,
+//! };
+//!
+//! // Your instrument says which voices a note starts: here, one.
+//! struct OneVoice;
+//! impl Patch for OneVoice {
+//!     fn voices(&self, _: Strike, spec: &mut dyn FnMut(VoiceSpec)) {
+//!         spec(VoiceSpec { group: None, scope: 0, tag: 0 });
+//!     }
+//! }
+//!
+//! let mut reader = InputReader::new(Group::MIN, DeviceId::DEFAULT);
+//! let mut allocator = VoiceAllocator::new(VoiceConfig::default());
+//!
+//! // A packet that says: middle C was pressed.
+//! let middle_c = NoteNumber::new(60).unwrap();
+//! let note_on = ChannelVoice::note_on(middle_c, Velocity::CENTER);
+//! let packet = Ump::from(Message::midi2(MidiChannel::MIN, note_on));
+//!
+//! let Some(Input::Midi2(channel, message)) = reader.read(packet) else { unreachable!() };
+//! // The closure says how loud each voice is. There is none yet.
+//! let commands = allocator.receive(channel, message, &OneVoice, |_| None);
+//! let [VoiceCommand::Start { key, .. }] = *commands else { unreachable!() };
+//! assert_eq!(key, middle_c);
+//! ```
+//!
+//! # What do you need?
+//!
+//! - **To decide what to do with each note**, use [`VoiceAllocator`].
+//! - **To have your voices kept for you**, use a [`VoiceTable`] and implement [`NoteVoice`].
+//! - **To choose how your instrument behaves** (polyphony, mono, stealing), use a
+//!   [`VoiceConfig`].
+//! - **To choose the sounds of a note**, implement [`Patch`].
+//! - **To read packets**, use an [`InputReader`].
+//! - **To follow a device that goes quiet**, use
+//!   [`receive_active_sensing`](VoiceAllocator::receive_active_sensing), with a [`FrameClock`]
+//!   for the times.
+//!
+//! # What it understands
+//!
+//! Besides notes it reads the pedals, the other controllers, the registered parameters, MIDI
+//! 2.0's per-note controllers, the MIDI Tuning Standard and the standard System Exclusive
+//! messages of General MIDI 2. In an *MPE zone*, where each note has a channel of its own, each
+//! note is told its own pitch, pressure and third dimension.
+//!
+//! Where MIDI 1.0 says nothing, the crate chooses, and the choice is a setting:
+//! [`Retrigger`] for a key struck again, [`Steal`] for when every voice is busy, and [`Mode`]
+//! for one-note instruments.
+//!
+//! # Crate features
+//!
+//! - `serde` (off by default): `Serialize` and `Deserialize` for [`VoiceConfig`] and the
+//!   settings in it. It does not need `std`.
+//!
+//! The crate is `no_std` with `alloc`, and nothing allocates after an allocator or table is made.
 
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
@@ -87,6 +109,10 @@ pub use voicing::{
     Glide, Mode, Order, Patch, Response, Retrigger, Steal, Strike, VoiceAllocator, VoiceCommand,
     VoiceConfig, VoiceId, VoiceSpec,
 };
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
 
 // An instrument moves its allocator to the thread that renders.
 const _: () = {

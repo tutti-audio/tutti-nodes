@@ -1,9 +1,4 @@
-//! The voices an instrument sounds, in the slots the note logic decides.
-//!
-//! [`VoiceTable`] owns a [`VoiceAllocator`] and the voices it commands. A message
-//! goes in; the allocator's [`VoiceCommand`]s are carried out, in order, on
-//! the slots, which a [`NoteVoice`] fills. The table is sized at construction
-//! to the polyphony and never allocates afterwards.
+//! The voices an instrument sounds, in the places the allocator decides.
 
 use alloc::vec::Vec;
 
@@ -19,38 +14,43 @@ use crate::{
     VoiceSpec, Zones,
 };
 
-/// What a voice is told when a note starts it: [`VoiceCommand::Start`] without
-/// the slot bookkeeping.
+/// What a voice is told when a note starts it.
+///
+/// It is [`VoiceCommand::Start`] without the ids. See [`VoiceTable`] for an example.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NoteStart {
-    /// Its channel.
+    /// The note's channel.
     pub channel: MidiChannel,
-    /// Its key.
+    /// The note number: which key.
     pub key: NoteNumber,
     /// How far the key sounds from its equal-tempered pitch.
     pub tune: Semitones,
-    /// The strike's velocity, at least 1.
+    /// How hard the key was struck, at least 1.
     pub velocity: Velocity,
     /// What the patch said.
     pub spec: VoiceSpec,
-    /// The glide it starts with, if any.
+    /// The slide it starts with, if any.
     pub glide: Option<Glide>,
 }
 
-/// A voice a note plays: what [`VoiceTable`] asks of its voices.
+/// One voice of your instrument, as a [`VoiceTable`] drives it.
 ///
-/// A voice is built once, idle, and reused: `start` makes it sound a note
-/// again. No method may allocate on the audio thread.
+/// A voice is built once, idle, and used again and again. No method may allocate if you call the
+/// table from the audio thread.
+///
+/// See [`VoiceTable`] for an example.
 pub trait NoteVoice {
-    /// What `start` reads besides the note (a SoundFont for a sampler's
-    /// voices, `()` for none).
+    /// What [`start`](Self::start) needs besides the note, such as the sounds of a sampler.
+    ///
+    /// Use `()` if it needs nothing.
     type Context: ?Sized;
 
-    /// Begins `note`, from the top of its envelope.
+    /// Starts playing `note` from the beginning of its envelope.
     fn start(&mut self, note: &NoteStart, context: &Self::Context);
 
-    /// Moves to a new key without a new attack (legato, or Portamento Control). A
-    /// voice that is releasing leaves its release.
+    /// Moves to a new key without restarting the sound.
+    ///
+    /// A voice that was releasing comes back.
     fn retarget(
         &mut self,
         key: NoteNumber,
@@ -59,27 +59,27 @@ pub trait NoteVoice {
         glide: Option<Glide>,
     );
 
-    /// Moves the key's tuning off equal temperament, with no new attack.
+    /// Changes how far the key is from equal temperament, without restarting.
     fn tune(&mut self, tune: Semitones);
 
     /// Lets the note go into its release.
     fn release(&mut self, velocity: Velocity);
 
-    /// Lets the note go into a short release of the voice's own choosing,
-    /// whatever keeps it open.
+    /// Lets the note go into a short release that you choose.
     fn damp(&mut self);
 
-    /// The damper caught a releasing voice (see [`VoiceCommand::Recapture`]).
-    /// A voice with no sustain level to return to ignores it.
+    /// Returns a releasing voice to its sustain, as the sustain pedal asks.
+    ///
+    /// See [`VoiceCommand::Recapture`]. A voice with no sustain level ignores it.
     fn recapture(&mut self) {}
 
-    /// A per-note controller took a value. A voice without them ignores it.
+    /// Takes a value of a per-note controller. A voice without them ignores it.
     fn control(&mut self, _control: NoteControl) {}
 
-    /// The per-note controllers return to their defaults.
+    /// Returns the per-note controllers to their defaults.
     fn reset_controls(&mut self) {}
 
-    /// The envelope level now: what the allocator's quietest steal asks.
+    /// Returns how loud the voice is now, for stealing the quietest one.
     fn level(&self) -> Amplitude;
 }
 
@@ -90,11 +90,53 @@ struct Slot<V> {
     voice: V,
 }
 
-/// The voices of an instrument and the [`VoiceAllocator`] that commands them.
+/// A fixed set of voices and the [`VoiceAllocator`] that commands them.
 ///
-/// `active` is in id order (the order the voices started, which the
-/// allocator's ids follow), `free` holds the idle rest. Both are sized to the
-/// polyphony at construction, so nothing here allocates afterwards.
+/// Give it messages and it starts, releases and cuts the right voices for you. It keeps as many
+/// voices as the polyphony and never allocates after it is made. Sounding voices are kept in the
+/// order they started.
+///
+/// # Examples
+///
+/// Two voices; two notes are played and one let go:
+///
+/// ```
+/// # use tutti_midi1::{MidiChannel, channel_voice::NoteNumber};
+/// # use tutti_ump::midi2::{ChannelVoice, Velocity};
+/// # use tutti_units::{Amplitude, Semitones};
+/// # use tutti_voice_allocation::*;
+/// # struct One;
+/// # impl Patch for One {
+/// #     fn voices(&self, _: Strike, spec: &mut dyn FnMut(VoiceSpec)) {
+/// #         spec(VoiceSpec { group: None, scope: 0, tag: 0 });
+/// #     }
+/// # }
+/// # #[derive(Default)]
+/// # struct Beep { key: Option<NoteNumber>, released: bool }
+/// # impl NoteVoice for Beep {
+/// #     type Context = ();
+/// #     fn start(&mut self, note: &NoteStart, _: &()) { (self.key, self.released) = (Some(note.key), false); }
+/// #     fn retarget(&mut self, key: NoteNumber, _: Semitones, _: Velocity, _: Option<Glide>) { self.key = Some(key); }
+/// #     fn tune(&mut self, _: Semitones) {}
+/// #     fn release(&mut self, _: Velocity) { self.released = true; }
+/// #     fn damp(&mut self) { self.released = true; }
+/// #     fn level(&self) -> Amplitude { Amplitude::UNITY }
+/// # }
+/// # let on = |key| ChannelVoice::note_on(NoteNumber::new(key).unwrap(), Velocity::CENTER);
+/// # let channel = MidiChannel::MIN;
+/// use core::num::NonZeroUsize;
+///
+/// let rules = VoiceConfig::poly(NonZeroUsize::new(2).unwrap());
+/// let mut table = VoiceTable::new(rules, Beep::default);
+///
+/// table.receive(channel, on(60), &One, &());
+/// table.receive(channel, on(64), &One, &());
+/// assert_eq!(table.len(), 2);
+///
+/// let off = ChannelVoice::note_off(NoteNumber::new(60).unwrap(), Velocity::CENTER);
+/// table.receive(channel, off, &One, &());
+/// assert_eq!(table.iter().filter(|voice| voice.released).count(), 1);
+/// ```
 #[derive(Debug)]
 pub struct VoiceTable<V: NoteVoice, L = Zones> {
     allocator: VoiceAllocator<L>,
@@ -121,16 +163,50 @@ impl<V: NoteVoice + Clone, L: Layout> Clone for VoiceTable<V, L> {
 }
 
 impl<V: NoteVoice> VoiceTable<V> {
-    /// A table of `rules.polyphony` idle voices, each made by `voice`, in no
-    /// zone, whose zones are MPE 1.1's.
+    /// Creates a table of `rules.polyphony` idle voices, each made by `voice`, with no MPE zone.
+    ///
+    /// See [`VoiceTable`] for an example.
     pub fn new(rules: VoiceConfig, voice: impl FnMut() -> V) -> Self {
         Self::with_layout(rules, None, voice)
     }
 }
 
 impl<V: NoteVoice, L: Layout> VoiceTable<V, L> {
-    /// [`new`](VoiceTable::new) with `layout` as the zones, under their rules
-    /// ([`VoiceAllocator::with_layout`]).
+    /// Creates a table whose MPE zones start as `layout`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_midi1::{MidiChannel, channel_voice::NoteNumber};
+    /// # use tutti_ump::midi2::{ChannelVoice, Velocity};
+    /// # use tutti_units::{Amplitude, Semitones};
+    /// # use tutti_voice_allocation::*;
+    /// # struct One;
+    /// # impl Patch for One {
+    /// #     fn voices(&self, _: Strike, spec: &mut dyn FnMut(VoiceSpec)) {
+    /// #         spec(VoiceSpec { group: None, scope: 0, tag: 0 });
+    /// #     }
+    /// # }
+    /// # #[derive(Default)]
+    /// # struct Beep { key: Option<NoteNumber>, released: bool }
+    /// # impl NoteVoice for Beep {
+    /// #     type Context = ();
+    /// #     fn start(&mut self, note: &NoteStart, _: &()) { (self.key, self.released) = (Some(note.key), false); }
+    /// #     fn retarget(&mut self, key: NoteNumber, _: Semitones, _: Velocity, _: Option<Glide>) { self.key = Some(key); }
+    /// #     fn tune(&mut self, _: Semitones) {}
+    /// #     fn release(&mut self, _: Velocity) { self.released = true; }
+    /// #     fn damp(&mut self) { self.released = true; }
+    /// #     fn level(&self) -> Amplitude { Amplitude::UNITY }
+    /// # }
+    /// # let on = |key| ChannelVoice::note_on(NoteNumber::new(key).unwrap(), Velocity::CENTER);
+    /// # let channel = MidiChannel::MIN;
+    /// use tutti_mpe::zone::{Configuration, Kind, MemberCount};
+    ///
+    /// let count = MemberCount::new(3).unwrap();
+    /// let zones = Zones::from_zone(Configuration::new(Kind::Lower, count).into());
+    /// let table = VoiceTable::with_layout(VoiceConfig::default(), Some(zones), Beep::default);
+    /// assert_eq!(table.allocator().layout(), Some(&zones));
+    /// ```
     pub fn with_layout(
         rules: VoiceConfig,
         layout: Option<L>,
@@ -147,23 +223,57 @@ impl<V: NoteVoice, L: Layout> VoiceTable<V, L> {
         }
     }
 
-    /// The note logic, for its channel state.
+    /// Returns the allocator, to read its channel state.
     #[must_use]
     pub fn allocator(&self) -> &VoiceAllocator<L> {
         &self.allocator
     }
 
-    /// Forgets every note, pedal and key that is down (see
-    /// [`VoiceAllocator::forget_notes`]), keeping the channels' controllers.
-    /// The sounding voices are the caller's to end: [`clear`](Self::clear) or
-    /// [`release_all`](Self::release_all).
+    /// Forgets every note, pedal and key that is down, and keeps the controllers.
+    ///
+    /// This is [`VoiceAllocator::forget_notes`]. The sounding voices are yours to end, with
+    /// [`clear`](Self::clear) or [`release_all`](Self::release_all).
     pub fn forget_notes(&mut self) {
         self.allocator.forget_notes();
     }
 
-    /// A table of idle voices, each made by `voice`, that keeps this one's
-    /// channel state (controllers, wheels, tunings) and none of its notes.
-    /// The allocator is never moved under sounding voices: the copy has none.
+    /// Creates a table of idle voices with this one's channel settings and none of its notes.
+    ///
+    /// The copy has the same controllers, wheels and tunings. Each of its voices is made by
+    /// `voice`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_midi1::{MidiChannel, channel_voice::NoteNumber};
+    /// # use tutti_ump::midi2::{ChannelVoice, Velocity};
+    /// # use tutti_units::{Amplitude, Semitones};
+    /// # use tutti_voice_allocation::*;
+    /// # struct One;
+    /// # impl Patch for One {
+    /// #     fn voices(&self, _: Strike, spec: &mut dyn FnMut(VoiceSpec)) {
+    /// #         spec(VoiceSpec { group: None, scope: 0, tag: 0 });
+    /// #     }
+    /// # }
+    /// # #[derive(Default)]
+    /// # struct Beep { key: Option<NoteNumber>, released: bool }
+    /// # impl NoteVoice for Beep {
+    /// #     type Context = ();
+    /// #     fn start(&mut self, note: &NoteStart, _: &()) { (self.key, self.released) = (Some(note.key), false); }
+    /// #     fn retarget(&mut self, key: NoteNumber, _: Semitones, _: Velocity, _: Option<Glide>) { self.key = Some(key); }
+    /// #     fn tune(&mut self, _: Semitones) {}
+    /// #     fn release(&mut self, _: Velocity) { self.released = true; }
+    /// #     fn damp(&mut self) { self.released = true; }
+    /// #     fn level(&self) -> Amplitude { Amplitude::UNITY }
+    /// # }
+    /// # let on = |key| ChannelVoice::note_on(NoteNumber::new(key).unwrap(), Velocity::CENTER);
+    /// # let channel = MidiChannel::MIN;
+    /// let mut table = VoiceTable::new(VoiceConfig::default(), Beep::default);
+    /// table.receive(channel, on(60), &One, &());
+    ///
+    /// let copy = table.fork(Beep::default);
+    /// assert_eq!((table.len(), copy.len()), (1, 0));
+    /// ```
     #[must_use]
     pub fn fork(&self, mut voice: impl FnMut() -> V) -> Self {
         let mut copy = Self {
@@ -177,8 +287,9 @@ impl<V: NoteVoice, L: Layout> VoiceTable<V, L> {
         copy
     }
 
-    /// Hands one channel voice message to the allocator and carries out what
-    /// it says.
+    /// Reads one channel message and carries out what the allocator says.
+    ///
+    /// See [`VoiceTable`] for an example.
     pub fn receive<P: Patch + ?Sized>(
         &mut self,
         channel: MidiChannel,
@@ -189,11 +300,49 @@ impl<V: NoteVoice, L: Layout> VoiceTable<V, L> {
         self.receive_silencing(channel, message, patch, context, |_| {});
     }
 
-    /// [`receive`](Self::receive), telling `silenced` of each sounding voice taken from its note
-    /// at once: by a new note that steals it, before that voice's [`start`](NoteVoice::start),
-    /// or by a [`VoiceCommand::Cut`] (All Sound Off, a note of its exclusive percussion group, a
-    /// General MIDI System message). It is the last moment the note can still be rendered, to
-    /// fade it out. A voice that ended before is not told.
+    /// Reads one channel message, and tells `silenced` of each voice that is taken from its note.
+    ///
+    /// `silenced` gets each voice that a new note steals, before its [`start`](NoteVoice::start),
+    /// and each voice that is cut. This is the last moment its note can still be heard, so fade it
+    /// out here. A voice that had already ended is not given.
+    ///
+    /// # Examples
+    ///
+    /// With one voice, a second note takes it:
+    ///
+    /// ```
+    /// # use tutti_midi1::{MidiChannel, channel_voice::NoteNumber};
+    /// # use tutti_ump::midi2::{ChannelVoice, Velocity};
+    /// # use tutti_units::{Amplitude, Semitones};
+    /// # use tutti_voice_allocation::*;
+    /// # struct One;
+    /// # impl Patch for One {
+    /// #     fn voices(&self, _: Strike, spec: &mut dyn FnMut(VoiceSpec)) {
+    /// #         spec(VoiceSpec { group: None, scope: 0, tag: 0 });
+    /// #     }
+    /// # }
+    /// # #[derive(Default)]
+    /// # struct Beep { key: Option<NoteNumber>, released: bool }
+    /// # impl NoteVoice for Beep {
+    /// #     type Context = ();
+    /// #     fn start(&mut self, note: &NoteStart, _: &()) { (self.key, self.released) = (Some(note.key), false); }
+    /// #     fn retarget(&mut self, key: NoteNumber, _: Semitones, _: Velocity, _: Option<Glide>) { self.key = Some(key); }
+    /// #     fn tune(&mut self, _: Semitones) {}
+    /// #     fn release(&mut self, _: Velocity) { self.released = true; }
+    /// #     fn damp(&mut self) { self.released = true; }
+    /// #     fn level(&self) -> Amplitude { Amplitude::UNITY }
+    /// # }
+    /// # let on = |key| ChannelVoice::note_on(NoteNumber::new(key).unwrap(), Velocity::CENTER);
+    /// # let channel = MidiChannel::MIN;
+    /// use core::num::NonZeroUsize;
+    ///
+    /// let mut table = VoiceTable::new(VoiceConfig::poly(NonZeroUsize::MIN), Beep::default);
+    /// table.receive(channel, on(60), &One, &());
+    ///
+    /// let mut taken = None;
+    /// table.receive_silencing(channel, on(64), &One, &(), |voice| taken = voice.key);
+    /// assert_eq!(taken, NoteNumber::new(60));
+    /// ```
     pub fn receive_silencing<P: Patch + ?Sized>(
         &mut self,
         channel: MidiChannel,
@@ -215,8 +364,9 @@ impl<V: NoteVoice, L: Layout> VoiceTable<V, L> {
         );
     }
 
-    /// Reads a MIDI 1.0 Channel Voice message as the MIDI 2.0 one [`receive`](Self::receive)
-    /// takes ([`VoiceAllocator::translate`]).
+    /// Reads a MIDI 1.0 channel message as the MIDI 2.0 one that [`receive`](Self::receive) takes.
+    ///
+    /// This is [`VoiceAllocator::translate`]; see there for an example.
     pub fn translate(
         &mut self,
         channel: MidiChannel,
@@ -225,23 +375,66 @@ impl<V: NoteVoice, L: Layout> VoiceTable<V, L> {
         self.allocator.translate(channel, message)
     }
 
-    /// Silences every voice at once and returns the allocator to its power-up condition
-    /// ([`VoiceAllocator::reset`]), as a System Reset asks.
+    /// Silences every voice and returns the allocator to its power-up condition.
+    ///
+    /// Do this on a System Reset. See [`VoiceAllocator::reset`].
     pub fn reset(&mut self) {
         self.clear();
         self.allocator.reset();
     }
 
-    /// Hands a Universal System Exclusive message to the allocator and carries
-    /// out what it says. Returns the message for the caller to send back
-    /// ([`Response::reply`](crate::Response::reply)).
+    /// Carries out a Universal System Exclusive message and returns the reply to send, if any.
+    ///
+    /// See [`VoiceAllocator::apply_universal`] for what each message does.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_midi1::{MidiChannel, channel_voice::NoteNumber};
+    /// # use tutti_ump::midi2::{ChannelVoice, Velocity};
+    /// # use tutti_units::{Amplitude, Semitones};
+    /// # use tutti_voice_allocation::*;
+    /// # struct One;
+    /// # impl Patch for One {
+    /// #     fn voices(&self, _: Strike, spec: &mut dyn FnMut(VoiceSpec)) {
+    /// #         spec(VoiceSpec { group: None, scope: 0, tag: 0 });
+    /// #     }
+    /// # }
+    /// # #[derive(Default)]
+    /// # struct Beep { key: Option<NoteNumber>, released: bool }
+    /// # impl NoteVoice for Beep {
+    /// #     type Context = ();
+    /// #     fn start(&mut self, note: &NoteStart, _: &()) { (self.key, self.released) = (Some(note.key), false); }
+    /// #     fn retarget(&mut self, key: NoteNumber, _: Semitones, _: Velocity, _: Option<Glide>) { self.key = Some(key); }
+    /// #     fn tune(&mut self, _: Semitones) {}
+    /// #     fn release(&mut self, _: Velocity) { self.released = true; }
+    /// #     fn damp(&mut self) { self.released = true; }
+    /// #     fn level(&self) -> Amplitude { Amplitude::UNITY }
+    /// # }
+    /// # let on = |key| ChannelVoice::note_on(NoteNumber::new(key).unwrap(), Velocity::CENTER);
+    /// # let channel = MidiChannel::MIN;
+    /// use tutti_universal_sysex::universal::NonRealTime;
+    /// use tutti_universal_sysex::{Addressed, Recipient, Universal, gm};
+    ///
+    /// let mut table = VoiceTable::new(VoiceConfig::default(), Beep::default);
+    /// table.receive(channel, on(60), &One, &());
+    ///
+    /// let reset = Addressed {
+    ///     device_id: Recipient::AllCall,
+    ///     message: Universal::NonRealTime(NonRealTime::GeneralMidi(gm::Mode::SystemOn)),
+    /// };
+    /// assert!(table.apply_universal(reset, &()).is_none());
+    /// assert!(table.is_empty());
+    /// ```
     pub fn apply_universal(&mut self, heard: Addressed, context: &V::Context) -> Option<Addressed> {
         self.apply_universal_silencing(heard, context, |_| {})
     }
 
-    /// [`apply_universal`](Self::apply_universal), telling `silenced` of each voice the message
-    /// cuts, as [`receive_silencing`](Self::receive_silencing) does: a General MIDI System
-    /// message mutes every note (General MIDI 2 section 4.9).
+    /// Carries out a Universal message, and tells `silenced` of each voice it cuts.
+    ///
+    /// A General MIDI System message mutes every note (General MIDI 2 section 4.9). This is
+    /// [`apply_universal`](Self::apply_universal) with the hook of
+    /// [`receive_silencing`](Self::receive_silencing); see those for examples.
     pub fn apply_universal_silencing(
         &mut self,
         heard: Addressed,
@@ -259,13 +452,12 @@ impl<V: NoteVoice, L: Layout> VoiceTable<V, L> {
         response.reply
     }
 
-    /// Stores `table` as tuning program `program` of `bank`, without changing a sounding
-    /// note: the tunings an instrument is built with
-    /// ([`VoiceAllocator::store_tuning`]).
+    /// Stores `table` as tuning program `program` of `bank`, without moving any sounding note.
     ///
     /// # Errors
     ///
-    /// [`NoSuchTuning`] when the core has no such bank or program.
+    /// Returns [`NoSuchTuning`] if there is no such bank or program. See
+    /// [`VoiceAllocator::store_tuning`] for an example.
     pub fn store_tuning(
         &mut self,
         bank: U7,
@@ -275,63 +467,106 @@ impl<V: NoteVoice, L: Layout> VoiceTable<V, L> {
         self.allocator.store_tuning(bank, program, table)
     }
 
-    /// Takes `layout` as the zones and carries out what the allocator says
-    /// ([`VoiceAllocator::set_layout`]).
+    /// Sets the MPE zones and carries out what the allocator says.
+    ///
+    /// See [`VoiceAllocator::set_layout`] for an example.
     pub fn set_layout(&mut self, layout: Option<L>, context: &V::Context) {
         let commands = self.allocator.set_layout(layout);
         execute(&mut self.active, &mut self.free, commands, context);
     }
 
-    /// An Active Sensing arrived at `now`
-    /// ([`VoiceAllocator::receive_active_sensing`]).
+    /// Notes an Active Sensing message at `now`, and carries out what the allocator says.
+    ///
+    /// See [`VoiceAllocator::receive_active_sensing`] for an example.
     pub fn receive_active_sensing(&mut self, now: Instant, context: &V::Context) {
         let commands = self.allocator.receive_active_sensing(now);
         execute(&mut self.active, &mut self.free, commands, context);
     }
 
-    /// Any other input arrived at `now` ([`VoiceAllocator::receive_other`]).
+    /// Notes other input at `now`, and carries out what the allocator says.
+    ///
+    /// See [`VoiceAllocator::receive_active_sensing`] for an example.
     pub fn receive_other(&mut self, now: Instant, context: &V::Context) {
         let commands = self.allocator.receive_other(now);
         execute(&mut self.active, &mut self.free, commands, context);
     }
 
-    /// Releases every voice when the input has been silent too long at `now`
-    /// ([`VoiceAllocator::on_timeout`], at
-    /// [`deadline`](VoiceAllocator::deadline)).
+    /// Releases every voice if the input has been silent too long at `now`.
+    ///
+    /// Call it at [`deadline`](VoiceAllocator::deadline). See
+    /// [`VoiceAllocator::receive_active_sensing`] for an example.
     pub fn on_timeout(&mut self, now: Instant, context: &V::Context) {
         let commands = self.allocator.on_timeout(now);
         execute(&mut self.active, &mut self.free, commands, context);
     }
 
-    /// Whether no voice is sounding.
+    /// Returns `true` if no voice is sounding.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.active.is_empty()
     }
 
-    /// How many voices are sounding.
+    /// Returns how many voices are sounding.
     #[must_use]
     pub fn len(&self) -> usize {
         self.active.len()
     }
 
-    /// The sounding voices, in the order they started.
+    /// Returns the sounding voices, in the order they started.
     pub fn iter(
         &self,
     ) -> impl DoubleEndedIterator<Item = &V> + ExactSizeIterator + core::iter::FusedIterator {
         self.active.iter().map(|s| &s.voice)
     }
 
-    /// Every voice the table has, the sounding ones first and then the idle ones: for what each
-    /// is given whether it sounds or not, such as what it reads from.
+    /// Returns every voice of the table, the sounding ones first.
+    ///
+    /// Use it to give each voice something whether it sounds or not, such as the sounds it reads.
     pub fn voices_mut(&mut self) -> impl Iterator<Item = &mut V> {
         let sounding = self.active.iter_mut().map(|slot| &mut slot.voice);
         sounding.chain(&mut self.free)
     }
 
-    /// Calls `keep` on each sounding voice, with the allocator's state to
-    /// render it by, and returns the ones it answers `false` for to the free
-    /// list, the others in order.
+    /// Keeps the sounding voices for which `keep` answers `true` and frees the others.
+    ///
+    /// `keep` also gets the allocator, to render the voice by. Call it for each block of sound, and
+    /// answer `false` once a voice has finished. The others stay in order.
+    ///
+    /// # Examples
+    ///
+    /// Free the released voices:
+    ///
+    /// ```
+    /// # use tutti_midi1::{MidiChannel, channel_voice::NoteNumber};
+    /// # use tutti_ump::midi2::{ChannelVoice, Velocity};
+    /// # use tutti_units::{Amplitude, Semitones};
+    /// # use tutti_voice_allocation::*;
+    /// # struct One;
+    /// # impl Patch for One {
+    /// #     fn voices(&self, _: Strike, spec: &mut dyn FnMut(VoiceSpec)) {
+    /// #         spec(VoiceSpec { group: None, scope: 0, tag: 0 });
+    /// #     }
+    /// # }
+    /// # #[derive(Default)]
+    /// # struct Beep { key: Option<NoteNumber>, released: bool }
+    /// # impl NoteVoice for Beep {
+    /// #     type Context = ();
+    /// #     fn start(&mut self, note: &NoteStart, _: &()) { (self.key, self.released) = (Some(note.key), false); }
+    /// #     fn retarget(&mut self, key: NoteNumber, _: Semitones, _: Velocity, _: Option<Glide>) { self.key = Some(key); }
+    /// #     fn tune(&mut self, _: Semitones) {}
+    /// #     fn release(&mut self, _: Velocity) { self.released = true; }
+    /// #     fn damp(&mut self) { self.released = true; }
+    /// #     fn level(&self) -> Amplitude { Amplitude::UNITY }
+    /// # }
+    /// # let on = |key| ChannelVoice::note_on(NoteNumber::new(key).unwrap(), Velocity::CENTER);
+    /// # let channel = MidiChannel::MIN;
+    /// let mut table = VoiceTable::new(VoiceConfig::default(), Beep::default);
+    /// table.receive(channel, on(60), &One, &());
+    /// table.release_all();
+    ///
+    /// table.retain(|voice, _allocator| !voice.released);
+    /// assert!(table.is_empty());
+    /// ```
     pub fn retain(&mut self, mut keep: impl FnMut(&mut V, &VoiceAllocator<L>) -> bool) {
         let mut i = 0;
         while i < self.active.len() {
@@ -344,7 +579,9 @@ impl<V: NoteVoice, L: Layout> VoiceTable<V, L> {
         }
     }
 
-    /// Lets every voice go into its release, whatever keeps it open.
+    /// Lets every voice go into its release, whatever kept it sounding.
+    ///
+    /// See [`retain`](Self::retain) for an example.
     pub fn release_all(&mut self) {
         for slot in &mut self.active {
             slot.voice.release(Velocity::CENTER);
@@ -352,6 +589,38 @@ impl<V: NoteVoice, L: Layout> VoiceTable<V, L> {
     }
 
     /// Silences every voice at once.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_midi1::{MidiChannel, channel_voice::NoteNumber};
+    /// # use tutti_ump::midi2::{ChannelVoice, Velocity};
+    /// # use tutti_units::{Amplitude, Semitones};
+    /// # use tutti_voice_allocation::*;
+    /// # struct One;
+    /// # impl Patch for One {
+    /// #     fn voices(&self, _: Strike, spec: &mut dyn FnMut(VoiceSpec)) {
+    /// #         spec(VoiceSpec { group: None, scope: 0, tag: 0 });
+    /// #     }
+    /// # }
+    /// # #[derive(Default)]
+    /// # struct Beep { key: Option<NoteNumber>, released: bool }
+    /// # impl NoteVoice for Beep {
+    /// #     type Context = ();
+    /// #     fn start(&mut self, note: &NoteStart, _: &()) { (self.key, self.released) = (Some(note.key), false); }
+    /// #     fn retarget(&mut self, key: NoteNumber, _: Semitones, _: Velocity, _: Option<Glide>) { self.key = Some(key); }
+    /// #     fn tune(&mut self, _: Semitones) {}
+    /// #     fn release(&mut self, _: Velocity) { self.released = true; }
+    /// #     fn damp(&mut self) { self.released = true; }
+    /// #     fn level(&self) -> Amplitude { Amplitude::UNITY }
+    /// # }
+    /// # let on = |key| ChannelVoice::note_on(NoteNumber::new(key).unwrap(), Velocity::CENTER);
+    /// # let channel = MidiChannel::MIN;
+    /// let mut table = VoiceTable::new(VoiceConfig::default(), Beep::default);
+    /// table.receive(channel, on(60), &One, &());
+    /// table.clear();
+    /// assert!(table.is_empty());
+    /// ```
     pub fn clear(&mut self) {
         while let Some(slot) = self.active.pop() {
             self.free.push(slot.voice);

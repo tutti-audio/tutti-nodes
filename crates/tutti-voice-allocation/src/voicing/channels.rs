@@ -3,39 +3,93 @@
 use super::*;
 
 impl<L: Layout> VoiceAllocator<L> {
-    /// Whether `channel` is a Melody or a Rhythm Channel now.
+    /// Returns whether `channel` is a Melody or a Rhythm Channel now.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_set::Set;
+    /// use tutti_midi1::MidiChannel;
+    /// use tutti_voice_allocation::{Role, VoiceAllocator, VoiceConfig};
+    ///
+    /// let drums = MidiChannel::new(9).unwrap(); // Channel 10
+    /// let channels: Set<MidiChannel> = [drums].into_iter().collect();
+    /// let allocator = VoiceAllocator::new(VoiceConfig::default().with_rhythm_channels(channels));
+    ///
+    /// assert_eq!(allocator.role(drums), Role::Rhythm);
+    /// assert_eq!(allocator.role(MidiChannel::MIN), Role::Melody);
+    /// ```
     #[must_use]
     pub fn role(&self, channel: MidiChannel) -> Role {
         self.receiver.general_midi().role(channel)
     }
 
-    /// The bank and program `channel` plays (General MIDI 2 sections 3.2 and 3.3.1): program 0
-    /// of the channel's role's bank until a Program Change, which a Bank Select (CC 0, CC 32)
-    /// reaches with it. A Program Change releases no sounding note.
+    /// Returns the bank and program that `channel` plays.
+    ///
+    /// A *program* is which sound, such as a piano or an organ. Before any Program Change it is
+    /// program 0 of the bank of the channel's role. A Bank Select (Control Change 0 and 32) takes
+    /// effect with the next Program Change. A Program Change releases no sounding note (General
+    /// MIDI 2 sections 3.2 and 3.3.1).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi1::{MidiChannel, U7};
+    /// use tutti_ump::midi2::ChannelVoice;
+    /// # use tutti_voice_allocation::*;
+    /// # struct One;
+    /// # impl Patch for One {
+    /// #     fn voices(&self, _: Strike, spec: &mut dyn FnMut(VoiceSpec)) {
+    /// #         spec(VoiceSpec { group: None, scope: 0, tag: 0 });
+    /// #     }
+    /// # }
+    ///
+    /// let mut allocator = VoiceAllocator::new(VoiceConfig::default());
+    /// let organ = U7::new(19).unwrap();
+    /// let change = ChannelVoice::ProgramChange { program: organ, bank: None };
+    /// allocator.receive(MidiChannel::MIN, change, &One, |_| None);
+    /// assert_eq!(allocator.program(MidiChannel::MIN).number, organ);
+    /// ```
     #[must_use]
     pub fn program(&self, channel: MidiChannel) -> Program {
         self.receiver.general_midi().program(channel)
     }
 
-    /// The Reverb's type and time, as Global Parameter Control set them (General MIDI 2
-    /// section 4.4). The instrument applies them to its own effect.
+    /// Returns the reverb's type and time, as set by Global Parameter Control.
+    ///
+    /// Apply them to your own reverb (General MIDI 2 section 4.4).
     #[must_use]
     pub fn reverb(&self) -> reverb::Parameters {
         self.receiver.general_midi().reverb()
     }
 
-    /// The Chorus's parameters, as Global Parameter Control set them (General MIDI 2 section
-    /// 4.5). The instrument applies them to its own effect.
+    /// Returns the chorus's settings, as set by Global Parameter Control.
+    ///
+    /// Apply them to your own chorus (General MIDI 2 section 4.5).
     #[must_use]
     pub fn chorus(&self) -> chorus::Parameters {
         self.receiver.general_midi().chorus()
     }
 
-    /// What Controller Destination Setting routes the Channel Pressure and one Control Change of
-    /// `channel` to, with where that controller is (General MIDI 2 section 4.6): nothing on a
-    /// Rhythm Channel that ignores it. The pitch it adds is already in
-    /// [`channel_pitch`](Self::channel_pitch); the filter, amplitude and LFO ranges are the
-    /// instrument's to apply.
+    /// Returns what the channel pressure and one other controller of `channel` are sent to.
+    ///
+    /// A device can ask that they move the pitch, filter, loudness or vibrato (Controller
+    /// Destination Setting, General MIDI 2 section 4.6), with where the controller is now. A Rhythm
+    /// Channel that ignores it has nothing. The pitch part is already in
+    /// [`channel_pitch`](Self::channel_pitch); the filter, amplitude and LFO (slow wobble) ranges
+    /// are yours to apply.
+    ///
+    /// # Examples
+    ///
+    /// Nothing is routed until a message asks for it:
+    ///
+    /// ```
+    /// use tutti_midi1::MidiChannel;
+    /// use tutti_voice_allocation::{Routing, VoiceAllocator, VoiceConfig};
+    ///
+    /// let allocator = VoiceAllocator::new(VoiceConfig::default());
+    /// assert_eq!(allocator.controller_destinations(MidiChannel::MIN), Routing::default());
+    /// ```
     #[must_use]
     pub fn controller_destinations(&self, channel: MidiChannel) -> Routing {
         self.receiver
@@ -43,31 +97,79 @@ impl<L: Layout> VoiceAllocator<L> {
             .controller_destinations(channel)
     }
 
-    /// What Key-Based Instrument Control set of `key` of `channel` (General MIDI 2 section
-    /// 4.8): [`Controls::PRESET`] where nothing was set, and on a Melody Channel that ignores it.
+    /// Returns what Key-Based Instrument Control set for `key` of `channel`.
+    ///
+    /// This message changes one drum's volume, pan and so on (General MIDI 2 section 4.8). The
+    /// result is [`Controls::PRESET`] where nothing was set, and on a Melody Channel.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi1::{MidiChannel, channel_voice::NoteNumber};
+    /// use tutti_voice_allocation::{Controls, VoiceAllocator, VoiceConfig};
+    ///
+    /// let allocator = VoiceAllocator::new(VoiceConfig::default());
+    /// let snare = NoteNumber::new(38).unwrap();
+    /// assert_eq!(allocator.key_controls(MidiChannel::MIN, snare), Controls::PRESET);
+    /// ```
     #[must_use]
     pub fn key_controls(&self, channel: MidiChannel, key: NoteNumber) -> Controls {
         self.receiver.general_midi().key_controls(channel, key)
     }
 
-    /// The Pan of `key` of the Rhythm Channel `channel`: what a Key-Based Instrument Control
-    /// gave it, else its Drum Set's preset. `None` on a Melody Channel, and for a key that
-    /// sounds nothing and was given none (General MIDI 2 sections 3.3.5 and 4.8).
+    /// Returns where `key` of the Rhythm Channel `channel` sits between left and right.
+    ///
+    /// It is the pan that Key-Based Instrument Control gave the key, or else the drum set's own. It
+    /// is `None` on a Melody Channel, and for a key that sounds nothing and was given none (General
+    /// MIDI 2 sections 3.3.5 and 4.8).
+    ///
+    /// # Examples
+    ///
+    /// A Melody Channel has no pan for each key:
+    ///
+    /// ```
+    /// use tutti_midi1::{MidiChannel, channel_voice::NoteNumber};
+    /// use tutti_voice_allocation::{VoiceAllocator, VoiceConfig};
+    ///
+    /// let allocator = VoiceAllocator::new(VoiceConfig::default());
+    /// let key = NoteNumber::new(38).unwrap();
+    /// assert_eq!(allocator.key_pan(MidiChannel::MIN, key), None);
+    /// ```
     #[must_use]
     pub fn key_pan(&self, channel: MidiChannel, key: NoteNumber) -> Option<U7> {
         self.receiver.general_midi().key_pan(channel, key)
     }
 
-    /// Whether `channel` is a Rhythm Channel that does not respond to `message`
-    /// ([`VoiceConfig::recommended_ignores`]). [`receive`](Self::receive) drops these
-    /// itself; an instrument that applies a message the core keeps nothing of,
-    /// the Soft pedal or a Sound Controller (CC 67, 71 to 78), asks here first.
+    /// Returns whether `channel` is a Rhythm Channel that does not respond to `message`.
+    ///
+    /// [`receive`](Self::receive) already drops these. Ask here before you apply a message that the
+    /// allocator does not keep, such as the soft pedal or a sound controller (Control Change 67 and
+    /// 71 to 78). See [`VoiceConfig::recommended_ignores`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_set::Set;
+    /// use tutti_midi1::{MidiChannel, control_change::ControllerNumber};
+    /// use tutti_ump::midi2::{ChannelVoice, ControlValue};
+    /// use tutti_voice_allocation::{VoiceAllocator, VoiceConfig};
+    ///
+    /// let drums = MidiChannel::new(9).unwrap();
+    /// let channels: Set<MidiChannel> = [drums].into_iter().collect();
+    /// let allocator = VoiceAllocator::new(VoiceConfig::default().with_rhythm_channels(channels));
+    ///
+    /// let soft_pedal = ChannelVoice::control_change(ControllerNumber::new(67).unwrap(), ControlValue::MAX);
+    /// assert!(allocator.ignores(drums, &soft_pedal));
+    /// assert!(!allocator.ignores(MidiChannel::MIN, &soft_pedal));
+    /// ```
     #[must_use]
     pub fn ignores(&self, channel: MidiChannel, message: &ChannelVoice) -> bool {
         self.receiver.general_midi().ignores(channel, message)
     }
 
-    /// Every channel's [`ControllerState`], by channel number.
+    /// Returns the [`ControllerState`] of all 16 channels, by channel number.
+    ///
+    /// See [`channel`](Self::channel) for one of them.
     #[must_use]
     pub fn channels(&self) -> [ControllerState; CHANNELS] {
         let mut channels = [*self.channel(MidiChannel::MIN); CHANNELS];
@@ -77,18 +179,43 @@ impl<L: Layout> VoiceAllocator<L> {
         channels
     }
 
-    /// What `channel` has been told apart from its notes: its controllers,
-    /// pressure, pitch wheel and tuning. The
-    /// instrument reads the ones it renders (modulation, volume, pan,
-    /// expression) from it when it makes a block.
+    /// Returns what `channel` has been told apart from its notes.
+    ///
+    /// That is its controllers, pressure, pitch wheel and tuning. Read the ones you apply, such as
+    /// volume, pan and modulation, when you make a block of sound.
+    ///
+    /// # Examples
+    ///
+    /// Volume starts at General MIDI's 100:
+    ///
+    /// ```
+    /// use tutti_midi1::{MidiChannel, control_change::ControllerNumber};
+    /// use tutti_ump::midi2::{ChannelVoice, ControlValue};
+    /// # use tutti_voice_allocation::*;
+    /// # struct One;
+    /// # impl Patch for One {
+    /// #     fn voices(&self, _: Strike, spec: &mut dyn FnMut(VoiceSpec)) {
+    /// #         spec(VoiceSpec { group: None, scope: 0, tag: 0 });
+    /// #     }
+    /// # }
+    ///
+    /// let mut allocator = VoiceAllocator::new(VoiceConfig::default());
+    /// let volume = ControllerNumber::new(7).unwrap();
+    /// let change = ChannelVoice::control_change(volume, ControlValue::MAX);
+    /// allocator.receive(MidiChannel::MIN, change, &One, |_| None);
+    /// assert_eq!(allocator.channel(MidiChannel::MIN).controller(volume), ControlValue::MAX);
+    /// ```
     #[must_use]
     pub fn channel(&self, channel: MidiChannel) -> &ControllerState {
         self.channel_voice().channel(channel)
     }
 
-    /// What holds `id` open, if it is a voice the core knows and has not
-    /// released (nothing keeps a released note open; its [`phase`](Self::phase)
-    /// says so).
+    /// Returns what keeps the voice `id` sounding, such as its key or a pedal.
+    ///
+    /// Returns `None` for a voice the allocator does not know or has released; see
+    /// [`phase`](Self::phase).
+    ///
+    /// See [`phase`](Self::phase) for an example.
     #[must_use]
     pub fn holds(&self, id: VoiceId) -> Option<Holds> {
         self.note(id)
@@ -96,7 +223,48 @@ impl<L: Layout> VoiceAllocator<L> {
             .map(|n| self.gate(n.note))
     }
 
-    /// What holds `id` open or whether it is released, if the core knows it.
+    /// Returns whether the voice `id` is down, kept by a pedal, or releasing.
+    ///
+    /// Returns `None` for a voice the allocator does not know.
+    ///
+    /// # Examples
+    ///
+    /// A sustain pedal keeps a note after its key comes up:
+    ///
+    /// ```
+    /// # use core::num::NonZeroUsize;
+    /// # use tutti_midi1::{MidiChannel, channel_voice::NoteNumber};
+    /// # use tutti_ump::midi2::{ChannelVoice, Velocity};
+    /// # use tutti_voice_allocation::*;
+    /// # struct One;
+    /// # impl Patch for One {
+    /// #     fn voices(&self, _: Strike, spec: &mut dyn FnMut(VoiceSpec)) {
+    /// #         spec(VoiceSpec { group: None, scope: 0, tag: 0 });
+    /// #     }
+    /// # }
+    /// # let note = |key| NoteNumber::new(key).unwrap();
+    /// # let on = |key| ChannelVoice::note_on(note(key), Velocity::CENTER);
+    /// # let off = |key| ChannelVoice::note_off(note(key), Velocity::CENTER);
+    /// use tutti_midi1::control_change::ControllerNumber;
+    /// use tutti_ump::midi2::ControlValue;
+    ///
+    /// let mut allocator = VoiceAllocator::new(VoiceConfig::default());
+    /// let channel = MidiChannel::MIN;
+    /// let level = |_| Some(tutti_units::Amplitude::UNITY);
+    ///
+    /// // Control Change 64 is the sustain pedal.
+    /// let pedal = ChannelVoice::control_change(ControllerNumber::new(64).unwrap(), ControlValue::MAX);
+    /// allocator.receive(channel, pedal, &One, level);
+    ///
+    /// let [VoiceCommand::Start { id, .. }] = *allocator.receive(channel, on(60), &One, level) else {
+    ///     unreachable!()
+    /// };
+    /// assert_eq!(allocator.phase(id), Some(Phase::Key));
+    ///
+    /// allocator.receive(channel, off(60), &One, level);
+    /// assert_eq!(allocator.phase(id), Some(Phase::Pedal));
+    /// assert!(allocator.holds(id).is_some_and(|holds| !holds.is_key_down()));
+    /// ```
     #[must_use]
     pub fn phase(&self, id: VoiceId) -> Option<Phase> {
         self.note(id).map(|n| {

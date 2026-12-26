@@ -3,28 +3,78 @@
 use super::*;
 
 impl<L: Layout> VoiceAllocator<L> {
-    /// The zones in force, with the Pitch Bend Sensitivities the messages have
-    /// set, or `None` for no zone.
+    /// Returns the MPE zones in force, or `None` for no zone.
+    ///
+    /// See [`with_layout`](Self::with_layout) for an example.
     #[must_use]
     pub fn layout(&self) -> Option<&L> {
         self.receiver.zones().layout()
     }
 
-    /// The channels the message of the last [`receive`](Self::receive) reaches:
-    /// [`Scope::Conventional`] for a channel in no zone, [`Scope::Zone`] for a
-    /// Manager Channel's (every channel whose [`layout`](Self::layout) gives
-    /// that Manager), [`Scope::Member`] for a Member Channel's own, and `None`
-    /// when the zone ignores it. An instrument that applies a message itself, a
-    /// Program Change or a controller of its own, applies it to these.
+    /// Returns which channels the last [`receive`](Self::receive) message reaches.
+    ///
+    /// A message on a zone's *Manager Channel* (the channel that speaks for the whole zone) reaches
+    /// every channel of the zone. Use this to apply a message of your own, such as a Program
+    /// Change, to the right channels.
+    ///
+    /// - [`Scope::Conventional`]: a channel in no zone.
+    /// - [`Scope::Zone`]: the whole zone of a Manager Channel.
+    /// - [`Scope::Member`]: one member channel.
+    /// - `None`: the zone ignores the message.
+    ///
+    /// # Examples
+    ///
+    /// A channel in no zone:
+    ///
+    /// ```
+    /// use tutti_midi1::MidiChannel;
+    /// use tutti_ump::midi2::{BendValue, ChannelVoice};
+    /// use tutti_voice_allocation::Scope;
+    /// # use tutti_voice_allocation::*;
+    /// # struct One;
+    /// # impl Patch for One {
+    /// #     fn voices(&self, _: Strike, spec: &mut dyn FnMut(VoiceSpec)) {
+    /// #         spec(VoiceSpec { group: None, scope: 0, tag: 0 });
+    /// #     }
+    /// # }
+    ///
+    /// let mut allocator = VoiceAllocator::new(VoiceConfig::default());
+    /// let bend = ChannelVoice::PitchBend(BendValue::CENTER);
+    /// allocator.receive(MidiChannel::MIN, bend, &One, |_| None);
+    /// assert_eq!(allocator.scope(), Some(Scope::Conventional));
+    /// ```
     #[must_use]
     pub fn scope(&self) -> Option<Scope> {
         self.scope
     }
 
-    /// Takes `layout` as the zones, `None` for no zone: what the instrument
-    /// configured, or what the MPE Profile enabled. The voices of each channel
-    /// that enters or leaves a zone, or moves to another, are cut, and its pitch
-    /// told. The slice is valid until the next call.
+    /// Sets the MPE zones, `None` for no zone, and returns what to do.
+    ///
+    /// Use it for zones your instrument configures or that the MPE Profile enabled. The MPE
+    /// Configuration Message does this through [`receive`](Self::receive). The voices of each
+    /// channel that joins, leaves or changes zone are cut, and their pitch is told. The slice is
+    /// valid until the next call.
+    ///
+    /// In a zone, each note has its own channel, and its pitch, pressure and third dimension come
+    /// as [`VoiceCommand::Control`]s. They replace the key and its tuning, so the channel's
+    /// [`channel_pitch`](Self::channel_pitch) is zero.
+    ///
+    /// # Examples
+    ///
+    /// Entering a zone tells the pitch of each channel it takes:
+    ///
+    /// ```
+    /// use tutti_mpe::zone::{Configuration, Kind, MemberCount};
+    /// use tutti_voice_allocation::{VoiceAllocator, VoiceCommand, VoiceConfig, Zones};
+    ///
+    /// let mut allocator = VoiceAllocator::new(VoiceConfig::default());
+    /// let count = MemberCount::new(3).unwrap();
+    /// let zones = Zones::from_zone(Configuration::new(Kind::Lower, count).into());
+    ///
+    /// let commands = allocator.set_layout(Some(zones));
+    /// assert!(commands.iter().any(|c| matches!(c, VoiceCommand::Retune { .. })));
+    /// assert_eq!(allocator.layout(), Some(&zones));
+    /// ```
     pub fn set_layout(&mut self, layout: Option<L>) -> &[VoiceCommand] {
         self.begin();
         let before = self.managers();
