@@ -3,7 +3,7 @@ name = "tutti-nodes-cut"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "The fade of a voice an instrument node cuts at once: the frames it would still have given, falling to silence, fades that overlap summed"
+description = "Stops a sound at once without a click, by fading out what it would have played next"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -23,6 +23,8 @@ tutti-units.workspace = true
 [dev-dependencies]
 # The allocation gate: the test binary installs `AllocDisabler`.
 assert_no_alloc.workspace = true
+# The example node, and the rig that runs it alone.
+tutti-graph-node = { workspace = true, features = ["testing"] }
 
 [[test]]
 name = "cut_fade"

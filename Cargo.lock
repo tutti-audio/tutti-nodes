@@ -2508,6 +2508,7 @@ version = "0.1.0"
 dependencies = [
  "assert_no_alloc",
  "tutti-buffers",
+ "tutti-graph-node",
  "tutti-units",
 ]
 
