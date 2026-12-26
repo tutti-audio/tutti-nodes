@@ -1,7 +1,7 @@
 //! The feedback delay node.
 
 use core::marker::PhantomData;
-use tutti_buffers::{ChannelMap, Float};
+use tutti_buffers::{ChannelCount, ChannelMap, Float, MAX_CHANNELS};
 use tutti_dsp_delay_line::{
     Delay, DelayControls, DelayLayout, DelayLayoutError, DelaySignals, DelaySync, DelayTime,
     NoteTimes,
@@ -79,7 +79,7 @@ pub struct SyncedFeedbackDelayControls {
 ///     DelayTime::new(Seconds::new(1.0)).unwrap(),
 ///     Seconds::new(0.005),
 ///     Feedback::new(0.5).unwrap(),
-/// );
+/// )?;
 ///
 /// let mut rig = NodeRig::prepare(&mut echo, RenderConfig::default())?;
 /// let [signal, _time, _feedback] = rig.declaration().audio_inputs().indices()?;
@@ -157,6 +157,11 @@ impl<F: Float> FeedbackDelay<F> {
     ///
     /// Every channel of `map` gets a delay line of its own.
     ///
+    /// # Errors
+    ///
+    /// Returns [`FeedbackDelayError::Width`] if `map` has more than
+    /// [`MAX_CHANNELS`] channels.
+    ///
     /// # Examples
     ///
     /// ```
@@ -170,17 +175,18 @@ impl<F: Float> FeedbackDelay<F> {
     ///     DelayTime::new(Seconds::new(2.0)).unwrap(),
     ///     Seconds::new(0.25),
     ///     Feedback::new(0.5).unwrap(),
-    /// );
+    /// )?;
     /// knobs.time.store(Seconds::new(0.5)); // half a second between echoes
     /// assert_eq!(knobs.time.load(), Seconds::new(0.5));
+    /// # Ok::<(), tutti_nodes_delay::FeedbackDelayError>(())
     /// ```
-    #[must_use]
     pub fn new(
         map: ChannelMap,
         max_delay: DelayTime,
         time: Seconds,
         feedback: Feedback,
-    ) -> (Self, FeedbackDelayControls) {
+    ) -> Result<(Self, FeedbackDelayControls), FeedbackDelayError> {
+        check_width(map)?;
         let controls = FeedbackDelayControls {
             time: Param::new(time),
             feedback: Param::new(feedback),
@@ -192,7 +198,7 @@ impl<F: Float> FeedbackDelay<F> {
             feedback: controls.feedback.clone(),
             float: PhantomData,
         };
-        (node, controls)
+        Ok((node, controls))
     }
 
     /// Creates a delay as long as `notes` at the tempo of `transport`, and its knobs.
@@ -202,7 +208,8 @@ impl<F: Float> FeedbackDelay<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`DelayLayoutError`] if `notes` holds a note for each channel and their number is
+    /// Returns [`FeedbackDelayError::Width`] as [`new`](Self::new) does, and
+    /// [`FeedbackDelayError::Layout`] if `notes` holds a note for each channel and their number is
     /// not the number of channels of `map`.
     ///
     /// # Examples
@@ -255,7 +262,8 @@ impl<F: Float> FeedbackDelay<F> {
         transport: impl Into<TransportSource>,
         notes: NoteTimes,
         feedback: Feedback,
-    ) -> Result<(Self, SyncedFeedbackDelayControls), DelayLayoutError> {
+    ) -> Result<(Self, SyncedFeedbackDelayControls), FeedbackDelayError> {
+        check_width(map)?;
         DelayLayout::new(map.channels(), max_delay).with_notes(notes)?;
         let (transport_losses, readings) = TransportReadings::new();
         let controls = SyncedFeedbackDelayControls {
@@ -271,6 +279,30 @@ impl<F: Float> FeedbackDelay<F> {
         };
         Ok((node, controls))
     }
+}
+
+/// Why a [`FeedbackDelay`] could not be made.
+#[derive(Clone, Copy, Debug, PartialEq, thiserror::Error)]
+#[non_exhaustive]
+pub enum FeedbackDelayError {
+    /// The delay would have more than [`MAX_CHANNELS`] channels.
+    #[error("a feedback delay has at most {MAX_CHANNELS} channels, not {channels:?}")]
+    Width {
+        /// The channels of the map given.
+        channels: ChannelCount,
+    },
+    /// The notes do not fit the delay.
+    #[error(transparent)]
+    Layout(#[from] DelayLayoutError),
+}
+
+/// Refuses a map the delay has no room for.
+fn check_width(map: ChannelMap) -> Result<(), FeedbackDelayError> {
+    let channels = map.channels();
+    if channels.count() > MAX_CHANNELS {
+        return Err(FeedbackDelayError::Width { channels });
+    }
+    Ok(())
 }
 
 /// What the time of a node is given by.

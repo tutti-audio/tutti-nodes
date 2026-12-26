@@ -99,6 +99,7 @@ fn delay() -> (FeedbackDelay<f64>, FeedbackDelayControls) {
         Seconds::new(0.003),
         Feedback::new(0.3).unwrap(),
     )
+    .expect("a delay")
 }
 
 /// A chorus around 2 ms, so that it rings out in the silence.

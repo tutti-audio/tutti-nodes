@@ -229,7 +229,9 @@ fn idle_nodes(c: &mut Criterion) {
     idle(c, "delay", || {
         let longest = DelayTime::new(Seconds::new(1.0)).expect("a time");
         let time = Seconds::new(0.25);
-        FeedbackDelay::new(ChannelMap::STEREO, longest, time, Feedback::NEUTRAL).0
+        FeedbackDelay::new(ChannelMap::STEREO, longest, time, Feedback::NEUTRAL)
+            .expect("a delay")
+            .0
     });
     idle(c, "freeverb", || Freeverb::new(ChannelMap::STEREO).0);
 }
@@ -438,7 +440,9 @@ fn delays(c: &mut Criterion) {
     let (zeros, offsets) = (vec![0.0f32; LONGEST], moving());
     for frames in SIZES {
         rows(c, "delay", frames, 1, || {
-            FeedbackDelay::new(ChannelMap::STEREO, longest, time, feedback).0
+            FeedbackDelay::new(ChannelMap::STEREO, longest, time, feedback)
+                .expect("a delay")
+                .0
         });
         rows(c, "chorus", frames, 1, || {
             SweptDelay::chorus(ChannelMap::STEREO).0

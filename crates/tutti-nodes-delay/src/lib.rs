@@ -29,7 +29,7 @@
 //!     longest,
 //!     Seconds::new(0.01),
 //!     Feedback::NEUTRAL,
-//! );
+//! )?;
 //!
 //! // Add the two nodes and a speaker, each under a key you choose.
 //! let (tone_key, echo_key) = (NodeKey::new(1), NodeKey::new(2));
@@ -193,7 +193,9 @@ mod phaser;
 mod swept;
 mod vibrato;
 
-pub use feedback::{FeedbackDelay, FeedbackDelayControls, GRID, SyncedFeedbackDelayControls};
+pub use feedback::{
+    FeedbackDelay, FeedbackDelayControls, FeedbackDelayError, GRID, SyncedFeedbackDelayControls,
+};
 pub use phaser::{Phaser, PhaserControls, SyncedPhaserControls};
 pub use swept::{SweptDelay, SweptDelayControls, SyncedSweep, SyncedSweptDelayControls};
 /// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.

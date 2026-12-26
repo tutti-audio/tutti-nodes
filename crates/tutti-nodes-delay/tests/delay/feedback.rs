@@ -3,7 +3,7 @@
 
 use crate::support::{RATE, assert_near, channel, loudest, played, played_unwired, script};
 use std::f64::consts::TAU;
-use tutti_buffers::{ChannelMap, Float, MaxBlock};
+use tutti_buffers::{ChannelCount, ChannelMap, Float, MAX_CHANNELS, MaxBlock};
 use tutti_dsp_delay_line::DelayTime;
 use tutti_graph_node::testing::prepare_alone;
 use tutti_graph_node::{RenderConfig, RenderMode};
@@ -12,7 +12,7 @@ use tutti_nodes_contract::{
     non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
     render_honouring_idle, silent_control_equals_cell, writes_every_output_sample,
 };
-use tutti_nodes_delay::{FeedbackDelay, FeedbackDelayControls};
+use tutti_nodes_delay::{FeedbackDelay, FeedbackDelayControls, FeedbackDelayError};
 use tutti_units::{Feedback, SampleRate, Samples, Seconds};
 
 /// One signal input and the time and the feedback control inputs.
@@ -33,6 +33,7 @@ fn delay<F: Float>(
         Seconds::new(frames / RATE),
         Feedback::new(feedback).unwrap(),
     )
+    .expect("a delay")
 }
 
 /// The output of a mono delay over `blocks` blocks of 64 frames of `signal`.
@@ -64,7 +65,8 @@ fn each_channel_is_its_own_line() {
         DelayTime::new(Seconds::new(2.0)).unwrap(),
         Seconds::new(100.0 / RATE),
         Feedback::new(0.5).unwrap(),
-    );
+    )
+    .expect("a delay");
     let out = played(
         Instance::new(node),
         SHAPE,
@@ -113,7 +115,8 @@ fn a_time_above_the_longest_reads_as_the_longest() {
         DelayTime::new(Seconds::new(0.1)).unwrap(),
         Seconds::new(5.0),
         Feedback::NEUTRAL,
-    );
+    )
+    .expect("a delay");
     let out = played_unwired(
         node,
         SHAPE,
@@ -296,7 +299,8 @@ fn the_ports_are_the_signal_then_the_time_input_then_the_feedback_input_then_the
         DelayTime::new(Seconds::new(1.0)).unwrap(),
         Seconds::new(0.1),
         Feedback::NEUTRAL,
-    );
+    )
+    .expect("a delay");
     let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     let maps: Vec<_> = declaration
         .audio_inputs()
@@ -352,7 +356,8 @@ fn moving<F: Float>(map: ChannelMap) -> Instance<F> {
         DelayTime::new(Seconds::new(0.5)).unwrap(),
         Seconds::new(0.01),
         Feedback::new(0.5).unwrap(),
-    );
+    )
+    .expect("a delay");
     Instance::new(node).with_tweak(move |block| {
         controls
             .time
@@ -555,7 +560,8 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
                     DelayTime::new(Seconds::new(1.0)).unwrap(),
                     Seconds::new(frames / RATE),
                     Feedback::new(0.4).unwrap(),
-                );
+                )
+                .expect("a delay");
                 Instance::new(node)
             },
             SHAPE,
@@ -627,5 +633,27 @@ fn a_time_written_while_the_delay_is_skipped_is_heard_in_full_from_the_first_cal
         1.0,
         1e-12,
         "the impulse at the written delay",
+    );
+}
+
+/// A delay keeps one time ramp for each channel of [`MAX_CHANNELS`], so a wider one is refused
+/// where it is made.
+#[test]
+fn a_delay_wider_than_the_most_channels_is_refused_where_it_is_made() {
+    let make = |width: u16| {
+        FeedbackDelay::<f32>::new(
+            ChannelMap::default_for(ChannelCount::from_count(width)),
+            DelayTime::new(Seconds::new(1.0)).unwrap(),
+            Seconds::new(0.1),
+            Feedback::NEUTRAL,
+        )
+        .map(|_| ())
+    };
+    let most = u16::try_from(MAX_CHANNELS).unwrap();
+    assert_eq!(make(most), Ok(()));
+    let width = ChannelCount::from_count(most + 1);
+    assert_eq!(
+        make(most + 1),
+        Err(FeedbackDelayError::Width { channels: width })
     );
 }

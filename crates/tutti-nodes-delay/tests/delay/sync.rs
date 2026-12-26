@@ -205,7 +205,8 @@ fn a_time_cell_written_before_the_first_call_still_glides_from_the_built_time() 
         DelayTime::new(Seconds::new(2.0)).unwrap(),
         Seconds::new(1_000.0 / 48_000.0),
         Feedback::NEUTRAL,
-    );
+    )
+    .expect("a delay");
     let mut written = false;
     let got = delays(node, 0, 0, 40 * BLOCK, |_| {
         if !written {

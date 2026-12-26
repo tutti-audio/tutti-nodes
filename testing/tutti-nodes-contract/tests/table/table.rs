@@ -212,7 +212,7 @@ fn delays() {
         spec: no_impulse("feedback delay", 1, 0, "its only path is the delay, which is musical"),
         make: {
             let half = Feedback::new(0.5).expect("a feedback");
-            FeedbackDelay::new(STEREO, DelayTime::new(Seconds::new(0.1)).expect("a delay"), Seconds::new(0.01), half).0
+            FeedbackDelay::new(STEREO, DelayTime::new(Seconds::new(0.1)).expect("a delay"), Seconds::new(0.01), half).expect("a delay").0
         },
     }
     row! {

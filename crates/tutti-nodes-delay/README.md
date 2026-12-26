@@ -43,7 +43,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         longest,
         Seconds::new(0.01),
         Feedback::NEUTRAL,
-    );
+    )?;
 
     // Add the two nodes and a speaker, each under a key you choose.
     let (tone_key, echo_key) = (NodeKey::new(1), NodeKey::new(2));

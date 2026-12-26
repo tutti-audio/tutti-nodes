@@ -135,7 +135,11 @@ fn delays() {
         one("feedback delay", || {
             let longest = DelayTime::new(Seconds::new(0.1)).expect("a delay");
             let half = Feedback::new(0.5).expect("a feedback");
-            plain(FeedbackDelay::<f32>::new(stereo(), longest, Seconds::new(0.01), half).0)
+            plain(
+                FeedbackDelay::<f32>::new(stereo(), longest, Seconds::new(0.01), half)
+                    .expect("a delay")
+                    .0,
+            )
         }),
         one("phaser", || {
             let stages = NonZeroUsize::new(4).expect("four");

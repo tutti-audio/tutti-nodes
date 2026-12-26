@@ -233,7 +233,8 @@ fn add_effect(
                 DelayTime::new(Seconds::new(1.0)).ok_or("a delay time")?,
                 time,
                 Feedback::new(rest).ok_or("a feedback")?,
-            );
+            )
+            .expect("a delay");
             let declaration = build.graph.add(key, delay)?;
             let [signal, _, feedback] = declaration.audio_inputs().indices()?;
             let [out] = declaration.audio_outputs().indices()?;
