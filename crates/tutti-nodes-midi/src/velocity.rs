@@ -1,6 +1,5 @@
 //! [`VelocityCurve`].
 
-use arc_lend::Publisher;
 use tutti_buffers::Float;
 use tutti_graph_node::{
     Declaration, EventInput, EventOutput, EventWriter, FixedRate, Io, Node, PrepareContext,
@@ -14,7 +13,7 @@ use tutti_units::{Frame, Losses, Samples};
 use crate::NOTES;
 use crate::events::each_event;
 use crate::sent::{keep_for, releases};
-use tutti_nodes_control::Published;
+use tutti_nodes_control::{Published, Setting};
 
 /// Changes how hard every Note On says its key was struck.
 ///
@@ -92,7 +91,7 @@ use tutti_nodes_control::Published;
 /// ```
 #[derive(Debug)]
 pub struct VelocityCurve {
-    law: Publisher<VelocityLaw>,
+    law: Setting<VelocityLaw>,
     capacity: usize,
     readings: VelocityCurveReadings,
 }
@@ -110,9 +109,9 @@ pub struct VelocityCurveReadings {
 pub struct VelocityCurveControls {
     /// The law for the Note Ons from the next call on.
     ///
-    /// Publishing allocates and frees, so do not do it on the audio thread.
+    /// Setting it allocates and frees, so do not do that on the audio thread.
     #[controls(skip)]
-    pub law: Publisher<VelocityLaw>,
+    pub law: Setting<VelocityLaw>,
     /// The counts of the node.
     #[controls(skip)]
     pub readings: VelocityCurveReadings,
@@ -128,12 +127,12 @@ impl VelocityCurve {
     /// use tutti_units::Gain;
     ///
     /// let (_node, controls) = VelocityCurve::new(VelocityLaw::default());
-    /// controls.law.publish(VelocityLaw::Scale(Gain::new(0.5)));
+    /// controls.law.set(VelocityLaw::Scale(Gain::new(0.5)));
     /// ```
     #[must_use]
     pub fn new(law: VelocityLaw) -> (Self, VelocityCurveControls) {
         let node = Self {
-            law: Publisher::new(law),
+            law: Setting::new(law),
             capacity: NOTES,
             readings: VelocityCurveReadings {
                 losses: SharedCounter::new(),
@@ -168,7 +167,7 @@ impl<F: Float> Node<F> for VelocityCurve {
         let processor = VelocityProcessor {
             input,
             output,
-            law: Published::new(&self.law, cx),
+            law: self.law.reader(cx),
             sent,
             losses: self.readings.losses.clone(),
         };

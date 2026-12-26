@@ -48,7 +48,7 @@ fn a_note_keeps_its_route_in_a_graph_and_its_messages_go_with_it() {
     let mut chain = Chain::new(vec![Box::new(node)], 64);
     chain.send(1, on(60, 100));
     assert_eq!(chain.render(1), [(1, moved(3, on_voice(60)))]);
-    controls.routes.publish(to(9));
+    controls.routes.set(to(9));
     let pressure = channel_voice::Message::PolyphonicKeyPressure {
         note: note_number(60),
         pressure: seven(50),
@@ -89,7 +89,7 @@ fn a_filter_passes_the_note_off_of_a_note_it_kept_in_a_graph() {
     chain.send(1, on(64, 100));
     chain.send(2, on(40, 100));
     assert_eq!(chain.render(1), [(1, on(64, 100))]);
-    controls.pass.publish(above(100));
+    controls.pass.set(above(100));
     chain.send(600, off(64));
     chain.send(601, off(40));
     chain.send(602, on(64, 100));
@@ -100,7 +100,7 @@ fn a_filter_passes_the_note_off_of_a_note_it_kept_in_a_graph() {
         kinds: Set::from_iter([Kind::Note]),
         ..Pass::default()
     };
-    controls.pass.publish(none);
+    controls.pass.set(none);
     chain.send(1_100, cc(1, 5));
     chain.send(1_101, on(64, 100));
     assert_eq!(chain.render(1), [(1_101, on(64, 100))]);
@@ -108,7 +108,7 @@ fn a_filter_passes_the_note_off_of_a_note_it_kept_in_a_graph() {
         channels: Set::from_iter([MidiChannel::new(1).unwrap()]),
         ..Pass::default()
     };
-    controls.pass.publish(elsewhere);
+    controls.pass.set(elsewhere);
     chain.send(1_600, on(70, 100));
     assert_eq!(chain.render(1), []);
 }
@@ -177,7 +177,7 @@ fn a_velocity_curve_keeps_each_protocol_to_its_meaning_of_zero() {
     );
     controls
         .law
-        .publish(VelocityLaw::Fixed(Velocity::new(1.0).unwrap()));
+        .set(VelocityLaw::Fixed(Velocity::new(1.0).unwrap()));
     chain.send(1_000, on2(61, 0));
     assert_eq!(chain.render(1), [(1_000, on2(61, u16::MAX))]);
     assert_eq!(controls.readings.losses.get(), Losses::ZERO);

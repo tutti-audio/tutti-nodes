@@ -85,7 +85,7 @@ fn a_published_clip_is_swapped_in_a_graph_and_a_stop_ends_its_notes() {
     assert_eq!(chain.render(4), [(0, on(60))]);
     // Frame 2 048: the note of the first clip ends, and the second one plays from here.
     let second = at_beats([(0.125, on(64))]);
-    controls.clip.publish(second);
+    controls.clip.set(second);
     let heard = chain.render(6);
     let ends: Vec<u64> = heard
         .iter()

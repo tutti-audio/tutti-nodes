@@ -76,7 +76,7 @@
 //! # Settings
 //!
 //! A node's `new` returns the node and its controls (or its counts). Store a value in a control
-//! from any thread. A setting that is not a number is a [`Publisher`]: publishing allocates, so do
+//! from any thread. A setting that is not a number is a [`Setting`]: setting it allocates, so do
 //! it off the audio thread. Every node reads its settings at the start of each call. No node has a
 //! control input.
 //!
@@ -190,6 +190,8 @@ pub use tutti_midi_effects::{
 };
 /// The control inputs of a node and the transport it follows, re-exported.
 pub use tutti_nodes_control;
+/// A value your program sets and a node takes, as in the controls of a node.
+pub use tutti_nodes_control::Setting;
 /// The transport a synced node reads, and why `prepare` refuses one.
 pub use tutti_nodes_control::{TransportRateError, TransportSource};
 /// The parameter values behind the knobs of a node, re-exported.

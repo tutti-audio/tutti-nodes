@@ -2,7 +2,6 @@
 
 use crate::beats::clicks;
 use crate::count_in::CountIn;
-use arc_lend::Publisher;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::{Offset, Ramp};
@@ -11,7 +10,7 @@ use tutti_graph_node::{
     AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{
-    Control, DesignedValues, Grid, Ports, Published, SyncedTransport, TransportReadings,
+    Control, DesignedValues, Grid, Ports, Published, Setting, SyncedTransport, TransportReadings,
     TransportSource,
 };
 use tutti_nodes_idle::Idle;
@@ -32,10 +31,10 @@ pub struct MetronomeControls {
     ///
     /// 0 dB plays the clicks as [`ClickControls`] sets them.
     pub level: Param<Db>,
-    /// The count-in before the song. Publish `Some` to count, and `None` to call it off. See
+    /// The count-in before the song. Set `Some` to count, and `None` to call it off. See
     /// [`CountIn`].
     #[controls(skip)]
-    pub count_in: Publisher<Option<CountIn>>,
+    pub count_in: Setting<Option<CountIn>>,
     /// What the node reports about following the transport. See
     /// [Falling behind the transport](Metronome#falling-behind-the-transport).
     #[controls(skip)]
@@ -116,7 +115,7 @@ impl MetronomeControls {
 /// // Count one bar in, and start the song when it ends.
 /// let bars = NonZeroU32::MIN;
 /// let play_at = Frame::new(CountIn::length(&stopped, bars).unwrap().get() as u64);
-/// controls.count_in.publish(Some(CountIn { play_at, bars }));
+/// controls.count_in.set(Some(CountIn { play_at, bars }));
 /// publisher.publish(
 ///     stopped.with_playback(Playback::Playing { since: play_at, from: Beat::new(0.0) })?,
 /// );
@@ -145,7 +144,7 @@ pub struct Metronome<F> {
     transport: TransportSource,
     clicks: ClickControls,
     level: Param<Db>,
-    count_in: Publisher<Option<CountIn>>,
+    count_in: Setting<Option<CountIn>>,
     transport_losses: SharedCounter<Losses>,
     float: PhantomData<fn() -> F>,
 }
@@ -177,7 +176,7 @@ impl<F: Float> Metronome<F> {
     pub fn new(transport: impl Into<TransportSource>) -> (Self, MetronomeControls) {
         let controls = MetronomeControls {
             level: Param::new(Db::new(0.0)),
-            count_in: Publisher::new(None),
+            count_in: Setting::new(None),
             readings: TransportReadings::default(),
         };
         let node = Self {
@@ -249,7 +248,7 @@ impl<F: Float> Node<F> for Metronome<F> {
             click,
             transport: SyncedTransport::new(&self.transport, self.transport_losses.clone(), cx)
                 .map_err(PrepareError::failed)?,
-            count_in: Published::new(&self.count_in, cx),
+            count_in: self.count_in.reader(cx),
             length: self
                 .clicks
                 .length

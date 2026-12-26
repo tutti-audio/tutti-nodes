@@ -194,7 +194,7 @@ fn a_published_curve_is_played_from_the_next_call() {
     let (out, _) = render_skipping(node, 4000, |start| {
         if start == 2000 {
             // Fewer points than the one before, so the place in that one is past its end.
-            controls.curve.publish(curve(&[(0.0, 7.0, Law::Linear)]));
+            controls.curve.set(curve(&[(0.0, 7.0, Law::Linear)]));
         }
     });
     assert_near(out[1999], -1.0 + 1999.0 / BEAT as f64, 1e-9, "before");
@@ -212,10 +212,10 @@ fn a_stopped_node_at_zero_is_skipped_and_a_publication_wakes_it() {
     let (node, controls) = Automation::new(&transport, late_rise());
     let (out, skipped) = render_skipping(node, 6000, |start| {
         if start == 1500 {
-            controls.curve.publish(curve(&[(0.0, 2.0, Law::Linear)]));
+            controls.curve.set(curve(&[(0.0, 2.0, Law::Linear)]));
         }
         if start == 2500 {
-            controls.curve.publish(late_rise());
+            controls.curve.set(late_rise());
         }
         if start == 3500 {
             transport.publish(stopped_at(1.5));
@@ -308,4 +308,26 @@ fn the_automation_passes_the_checks() {
     process_does_not_allocate(instance::<f32>, SHAPE, config);
     process_does_not_allocate(instance::<f64>, SHAPE, config);
     f32_agrees_with_f64(instance::<f32>, instance::<f64>, SHAPE, config, 1e-6);
+}
+
+#[test]
+fn a_curve_is_pending_until_a_block_has_read_it() {
+    let (mut node, controls) = Automation::<f64>::new(
+        Publisher::new(stopped_at(0.0)),
+        curve(&[(0.0, 1.0, Law::Linear)]),
+    );
+    let before = controls.curve.set(curve(&[(0.0, 2.0, Law::Linear)]));
+    let mut rig = NodeRig::prepare(&mut node, RenderConfig::default()).unwrap();
+    // `prepare` looks at the curve for the value it starts from.
+    assert!(!controls.curve.applied().has_reached(before));
+    let mut block = |number: u64| {
+        let at = OutputFrame::new(Frame::new(64 * number), Alignment::ZERO, Arrival::ZERO);
+        assert_no_alloc::assert_no_alloc(|| rig.run(Samples::new(64), at)).unwrap();
+    };
+    block(0);
+    assert!(controls.curve.applied().has_reached(before));
+    let after = controls.curve.set(curve(&[(0.0, 3.0, Law::Linear)]));
+    assert!(!controls.curve.applied().has_reached(after));
+    block(1);
+    assert!(controls.curve.applied().has_reached(after));
 }

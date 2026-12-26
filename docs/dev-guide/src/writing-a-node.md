@@ -29,12 +29,13 @@ first, then control inputs, then outputs.
 
 - `Control::declare(&mut ports, cell, offset, range)` adds a control input for a cell. `offset` says how the
   input adds to the value (`Linear`, `Octaves` or `Decibels`), and `range` is what the node can play.
-- `ports.setting(cell)` is for a choice or a switch, which has no input.
+- `ports.choice(cell)` is for a choice or a switch, which has no input.
 - `ports.finish(processor)` wraps the processor so that a write to any cell wakes a sleeping node. There is no
   other way from a `Ports` to a processor.
 
 Allocate every buffer here. A published value (a transport, a curve, a response) gets its reader here too,
-through `Published::new` or `PrepareContext::reader` (N110).
+through `Published::new`, `Setting::reader` or `PrepareContext::reader` (N110). A value the app changes
+and wants to see taken, too big for a cell, is a `Setting` (N131).
 
 ## `process`: one block
 

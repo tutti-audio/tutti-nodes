@@ -12,6 +12,7 @@ mod graph;
 mod mtc_out;
 mod rate;
 mod release;
+mod settings;
 mod support;
 mod time;
 mod translation;

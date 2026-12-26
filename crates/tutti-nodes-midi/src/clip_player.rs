@@ -1,6 +1,5 @@
 //! [`ClipPlayer`].
 
-use arc_lend::Publisher;
 use tutti_buffers::Float;
 use tutti_graph_node::{
     Declaration, EventOutput, EventWriter, FixedRate, Io, Node, PrepareContext, PrepareError,
@@ -14,7 +13,7 @@ use crate::clock::stopped_transport;
 use crate::readings::NoteReadings;
 use crate::stepped::{releases, write};
 use crate::{CLIP_EVENTS, NOTES};
-use tutti_nodes_control::{Published, SyncedTransport, TransportSource};
+use tutti_nodes_control::{Published, Setting, SyncedTransport, TransportSource};
 use tutti_rt_metrics::SharedCounter;
 use tutti_timeline::Transport;
 
@@ -22,7 +21,7 @@ use tutti_timeline::Transport;
 ///
 /// This is [`tutti_midi_effects::ClipPlayer`] as a node; see there for what an event, a seek, a
 /// loop wrap, another clip and a stop send. Each event comes out on the frame of its beat. A clip
-/// published over the one playing is swapped whole at the start of the next call.
+/// set over the one playing is swapped whole at the start of the next call.
 ///
 /// While the transport is at another rate than the graph (see
 /// [Following a transport](crate#following-a-transport)), the node ends what it sounds, and finds
@@ -106,7 +105,7 @@ use tutti_timeline::Transport;
 #[derive(Debug)]
 pub struct ClipPlayer {
     transport: TransportSource,
-    clip: Publisher<ClipTimeline>,
+    clip: Setting<ClipTimeline>,
     tuning: Capacity,
     notes: usize,
     events: u32,
@@ -131,9 +130,9 @@ pub struct ClipPlayerReadings {
 pub struct ClipPlayerControls {
     /// The clip played.
     ///
-    /// Publishing allocates and frees, so do not do it on the audio thread.
+    /// Setting it allocates and frees, so do not do that on the audio thread.
     #[controls(skip)]
-    pub clip: Publisher<ClipTimeline>,
+    pub clip: Setting<ClipTimeline>,
     /// The counts of the node.
     #[controls(skip)]
     pub readings: ClipPlayerReadings,
@@ -150,7 +149,7 @@ impl ClipPlayer {
     ) -> (Self, ClipPlayerControls) {
         let node = Self {
             transport: transport.into(),
-            clip: Publisher::new(clip),
+            clip: Setting::new(clip),
             tuning: Capacity::DEFAULT,
             notes: NOTES,
             events: CLIP_EVENTS,
@@ -278,7 +277,7 @@ impl<F: Float> Node<F> for ClipPlayer {
             )
             .map_err(PrepareError::failed)?,
             stopped: Box::new(stopped_transport(cx)),
-            clip: Published::new(&self.clip, cx),
+            clip: self.clip.reader(cx),
             readings: self.readings.notes.clone(),
             seen: Counts::default(),
         };
@@ -309,10 +308,10 @@ impl<F: Float> Processor<F> for ClipPlayerProcessor {
             clip,
             ..
         } = self;
-        if clip.written() {
-            effect.clip_replaced();
-        }
-        let idle = clip.read(|clip| {
+        let idle = clip.read_new(|clip, new| {
+            if new {
+                effect.clip_replaced();
+            }
             transport.read(block.clone(), |transport| {
                 let transport = transport.unwrap_or(stopped);
                 let mut out = io.event_output(*output);

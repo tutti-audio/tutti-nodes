@@ -171,6 +171,8 @@ pub use tutti_dsp_synthesis::{EnvelopeCurve, EnvelopePace};
 pub use tutti_graph_node;
 /// The control inputs of a node and the transport it follows, re-exported.
 pub use tutti_nodes_control;
+/// A value your program sets and a node takes, as in the controls of a node.
+pub use tutti_nodes_control::Setting;
 /// Why adding a synced node fails, where its transport comes from, and what it reports.
 pub use tutti_nodes_control::{TransportRateError, TransportReadings, TransportSource};
 /// The [`AudioTap`](tutti_nodes_tap::AudioTap) whose audio a recorder reads, re-exported.

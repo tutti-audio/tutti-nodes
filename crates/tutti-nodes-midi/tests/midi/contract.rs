@@ -98,14 +98,14 @@ fn node<F: Float>(which: Which, events: Vec<Timed<Ump>>) -> Made<F> {
             let write = move || {
                 controls
                     .routes
-                    .publish(Routes::identity().with(channel(0), channel(5)));
+                    .set(Routes::identity().with(channel(0), channel(5)));
             };
             Made::written(with(node, events), write)
         }
         Which::MidiFilter => {
             let (node, controls) = MidiFilter::new(Pass::default());
             let write = move || {
-                controls.pass.publish(Pass {
+                controls.pass.set(Pass {
                     low: note_number(100),
                     ..Pass::default()
                 });
@@ -114,7 +114,9 @@ fn node<F: Float>(which: Which, events: Vec<Timed<Ump>>) -> Made<F> {
         }
         Which::VelocityCurve => {
             let (node, controls) = VelocityCurve::new(VelocityLaw::default());
-            let write = move || controls.law.publish(VelocityLaw::Scale(Gain::new(0.5)));
+            let write = move || {
+                controls.law.set(VelocityLaw::Scale(Gain::new(0.5)));
+            };
             Made::written(with(node, events), write)
         }
         Which::ToMidi1 => Made::fixed(with(ToMidi1::new(Translation::Default).0, events)),

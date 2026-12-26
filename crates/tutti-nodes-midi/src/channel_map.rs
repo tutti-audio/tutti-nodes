@@ -1,6 +1,5 @@
 //! [`ChannelMap`].
 
-use arc_lend::Publisher;
 use tutti_buffers::Float;
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_midi_effects::Routes;
@@ -9,7 +8,7 @@ use tutti_param::Controls;
 use crate::NOTES;
 use crate::notes::{self, Settings};
 use crate::readings::NoteReadings;
-use tutti_nodes_control::Published;
+use tutti_nodes_control::{Published, Setting};
 
 /// Moves messages from one Group and channel to another.
 ///
@@ -88,7 +87,7 @@ use tutti_nodes_control::Published;
 /// ```
 #[derive(Debug)]
 pub struct ChannelMap {
-    routes: Publisher<Routes>,
+    routes: Setting<Routes>,
     capacity: usize,
     readings: NoteReadings,
 }
@@ -98,9 +97,9 @@ pub struct ChannelMap {
 pub struct ChannelMapControls {
     /// The routes for what comes from the next call on.
     ///
-    /// Publishing allocates and frees, so do not do it on the audio thread.
+    /// Setting it allocates and frees, so do not do that on the audio thread.
     #[controls(skip)]
-    pub routes: Publisher<Routes>,
+    pub routes: Setting<Routes>,
     /// What the node refused, dropped and could not match.
     #[controls(skip)]
     pub readings: NoteReadings,
@@ -115,13 +114,13 @@ impl ChannelMap {
     /// use tutti_nodes_midi::{ChannelMap, Routes};
     ///
     /// let (_node, controls) = ChannelMap::new(Routes::identity());
-    /// // Publishing allocates: call it off the audio thread.
-    /// controls.routes.publish(Routes::identity());
+    /// // Setting it allocates: do that off the audio thread.
+    /// controls.routes.set(Routes::identity());
     /// ```
     #[must_use]
     pub fn new(routes: Routes) -> (Self, ChannelMapControls) {
         let node = Self {
-            routes: Publisher::new(routes),
+            routes: Setting::new(routes),
             capacity: NOTES,
             readings: NoteReadings::new(),
         };
@@ -148,7 +147,7 @@ impl<F: Float> Node<F> for ChannelMap {
         &mut self,
         cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let lent = Published::new(&self.routes, cx);
+        let lent = self.routes.reader(cx);
         Ok(notes::prepare(self.capacity, lent, self.readings.clone()))
     }
 }

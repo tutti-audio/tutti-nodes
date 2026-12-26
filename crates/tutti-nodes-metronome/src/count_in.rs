@@ -43,7 +43,7 @@ use tutti_units::{Frame, Samples};
 /// let (_node, controls) = Metronome::<f32>::new(&publisher);
 /// let now = Frame::new(1_000); // the next frame to be rendered
 /// let play_at = Frame::new(now.get() + length.get() as u64);
-/// controls.count_in.publish(Some(CountIn { play_at, bars }));
+/// controls.count_in.set(Some(CountIn { play_at, bars }));
 /// // Then publish a transport that plays from `play_at`.
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

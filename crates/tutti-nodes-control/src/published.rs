@@ -3,6 +3,8 @@
 use crate::transport_source::{Source, TransportSource};
 use arc_lend::{Publisher, Reader};
 use core::ops::Range;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tutti_graph_node::PrepareContext;
 use tutti_rt_metrics::SharedCounter;
 use tutti_rt_seqlock::{Attempt, SeqLockReader};
@@ -19,10 +21,14 @@ pub struct TransportReadings {
     pub transport_losses: SharedCounter<Losses>,
 }
 
-/// Reads a setting your program publishes, one too big for a knob, such as a table.
+/// A processor's side of a value your program changes, one too big for a knob, such as a table.
 ///
-/// Your program sends a new value with a [`Publisher`], and the processor reads it here without
-/// locking. The graph frees the old values later, off the audio thread.
+/// The processor reads the newest value here without locking. The graph frees the old values
+/// later, off the audio thread.
+///
+/// For a value your program sets, get one from [`Setting::reader`](crate::Setting::reader): the
+/// setting then tells your program what was taken. [`new`](Self::new) reads a plain
+/// [`Publisher`], which tells nothing back.
 ///
 /// # Examples
 ///
@@ -46,6 +52,16 @@ pub struct TransportReadings {
 pub struct Published<T> {
     reader: Reader<T>,
     seen: u64,
+    /// Where to note what is read, for the reader of a setting.
+    note: Option<Note>,
+}
+
+/// What the reader of a [`Setting`](crate::Setting) tells the setting.
+struct Note {
+    /// The highest publish number any processor of the setting has taken.
+    taken: Arc<AtomicU64>,
+    /// The highest one this reader has noted.
+    noted: u64,
 }
 
 impl<T> core::fmt::Debug for Published<T> {
@@ -66,21 +82,105 @@ impl<T: Send + Sync + 'static> Published<T> {
     pub fn new(publisher: &Publisher<T>, cx: &mut PrepareContext<'_>) -> Self {
         let mut reader = cx.reader(publisher);
         let seen = reader.lend().seq();
-        Self { reader, seen }
+        Self {
+            reader,
+            seen,
+            note: None,
+        }
+    }
+
+    /// A reader of `publisher` that notes in `taken` the number of what it reads.
+    pub(crate) fn noting(
+        publisher: &Publisher<T>,
+        cx: &mut PrepareContext<'_>,
+        taken: Arc<AtomicU64>,
+    ) -> Self {
+        let note = Some(Note { taken, noted: 0 });
+        Self {
+            note,
+            ..Self::new(publisher, cx)
+        }
     }
 
     /// Calls `with` with the value published last, and returns its result.
     ///
     /// See [`Published`] for an example.
     pub fn read<R>(&mut self, with: impl FnOnce(&T) -> R) -> R {
-        let loan = self.reader.lend();
-        self.seen = loan.seq();
-        with(&loan)
+        self.read_new(|value, _| with(value))
     }
 
-    /// Returns whether a value was published since the last [`read`](Self::read).
+    /// Does what [`read`](Self::read) does, and also tells `with` whether the value is new.
+    ///
+    /// It is new if it was published since the last `read`. Use this when a new value needs more
+    /// work than reading it: a check with [`written`](Self::written) before `read` can miss a value
+    /// published between the two.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use arc_lend::{Collector, Publisher};
+    /// # use tutti_graph_node::{PrepareContext, RenderConfig};
+    /// use tutti_nodes_control::Published;
+    ///
+    /// let publisher = Publisher::new(1);
+    /// # let (config, mut collector) = (RenderConfig::default(), Collector::new());
+    /// # let mut cx = PrepareContext::new(&config, &mut collector);
+    /// let mut reader = Published::new(&publisher, &mut cx);
+    /// publisher.publish(2);
+    /// assert_eq!(reader.read_new(|value, new| (*value, new)), (2, true));
+    /// assert_eq!(reader.read_new(|value, new| (*value, new)), (2, false));
+    /// ```
+    pub fn read_new<R>(&mut self, with: impl FnOnce(&T, bool) -> R) -> R {
+        let loan = self.reader.lend();
+        let seq = loan.seq();
+        let new = seq != self.seen;
+        self.seen = seq;
+        let result = with(&loan, new);
+        // After `with`: the value is taken once it has been used.
+        if let Some(note) = &mut self.note
+            && seq > note.noted
+        {
+            note.noted = seq;
+            note.taken.fetch_max(seq, Ordering::Release);
+        }
+        result
+    }
+
+    /// Calls `with` with the value published last, without taking it.
+    ///
+    /// For `prepare`, to work out what a processor starts from. No block has used the value, so
+    /// [`Setting::applied`](crate::Setting::applied) does not move and
+    /// [`written`](Self::written) answers as before.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use arc_lend::Collector;
+    /// # use tutti_graph_node::{PrepareContext, RenderConfig};
+    /// use tutti_nodes_control::Setting;
+    ///
+    /// let setting = Setting::new(1);
+    /// let number = setting.set(2);
+    /// # let (config, mut collector) = (RenderConfig::default(), Collector::new());
+    /// # let mut cx = PrepareContext::new(&config, &mut collector);
+    /// let mut reader = setting.reader(&mut cx);
+    /// assert_eq!(reader.peek(|value| *value), 2);
+    /// assert!(!setting.applied().has_reached(number));
+    /// ```
+    pub fn peek<R>(&mut self, with: impl FnOnce(&T) -> R) -> R {
+        with(&self.reader.lend())
+    }
+
+    /// Returns whether there is a value to [`read`](Self::read): one published since the last
+    /// read, or for the reader of a [`Setting`](crate::Setting) one set before the processor was
+    /// made and not read yet.
+    ///
+    /// Return this from the processor's `wakes`.
+    ///
+    /// See [`Published`] for an example.
     pub fn written(&mut self) -> bool {
-        self.reader.lend().seq() != self.seen
+        let seq = self.reader.lend().seq();
+        seq != self.seen || self.note.as_ref().is_some_and(|note| seq > note.noted)
     }
 }
 
@@ -188,12 +288,7 @@ impl Reading {
     /// call.
     fn read<R>(&mut self, with: impl FnOnce(&Transport, bool) -> R) -> R {
         match self {
-            Self::Published(published) => {
-                let loan = published.reader.lend();
-                let new = loan.seq() != published.seen;
-                published.seen = loan.seq();
-                with(&loan, new)
-            }
+            Self::Published(published) => published.read_new(with),
             Self::Host {
                 snapshots,
                 seen,

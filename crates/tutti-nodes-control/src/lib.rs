@@ -107,7 +107,9 @@
 //!
 //! For what a node shares with your program:
 //!
-//! - [`Published`]: a setting that is more than a number, such as a table.
+//! - [`Setting`]: a value that is more than a number, such as a table, which your program sets and
+//!   can see taken.
+//! - [`Published`]: a processor's side of it.
 //! - [`PlaceSource`]: replace what the notes of an instrument sound while they play.
 //! - [`Handoff`]: keep one value, such as a queue, across a node's restarts.
 //!
@@ -161,6 +163,7 @@ mod handoff;
 mod places;
 mod ports;
 mod published;
+mod setting;
 mod song_lock;
 pub mod sync;
 mod transport_source;
@@ -176,6 +179,7 @@ pub use published::{
     Published, SyncedTransport, TransportRateError, TransportReadings, transport_grid_cycles,
     transport_grid_position,
 };
+pub use setting::Setting;
 pub use song_lock::{SongLock, transport_runs_evenly};
 pub use transport_source::{HostTransportWriter, TransportSource};
 /// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.

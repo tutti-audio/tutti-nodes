@@ -1,28 +1,29 @@
 //! The automation node.
 
-use arc_lend::Publisher;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::BreakpointCurve;
 use tutti_graph_node::{
     AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
-use tutti_nodes_control::{Ports, Published, SyncedTransport, TransportReadings, TransportSource};
+use tutti_nodes_control::{
+    Ports, Published, Setting, SyncedTransport, TransportReadings, TransportSource,
+};
 use tutti_param::Controls;
 use tutti_rt_metrics::SharedCounter;
 use tutti_timeline::Playback;
 use tutti_units::{Frame, Losses, Samples};
 
-/// The handle of an [`Automation`]: publishes a new curve while the song plays.
+/// The handle of an [`Automation`]: sets a new curve while the song plays.
 ///
 /// Clones are the same handle.
 #[derive(Clone, Debug, Controls)]
 pub struct AutomationControls {
-    /// The curve played. One you publish replaces it whole, from the next block.
+    /// The curve played. One you set replaces it whole, from the next block.
     ///
-    /// Publishing allocates and frees memory, so do not call it on the audio thread.
+    /// Setting it allocates and frees memory, so do not do that on the audio thread.
     #[controls(skip)]
-    pub curve: Publisher<BreakpointCurve>,
+    pub curve: Setting<BreakpointCurve>,
     /// What the node counts, to read from your program.
     #[controls(skip)]
     pub readings: TransportReadings,
@@ -113,7 +114,7 @@ pub struct AutomationControls {
 #[derive(Debug)]
 pub struct Automation<F> {
     transport: TransportSource,
-    curve: Publisher<BreakpointCurve>,
+    curve: Setting<BreakpointCurve>,
     transport_losses: SharedCounter<Losses>,
     float: PhantomData<fn() -> F>,
 }
@@ -138,7 +139,7 @@ impl<F: Float> Automation<F> {
     ///     Samples::new(512),
     /// ));
     /// let (_node, controls) = Automation::<f32>::new(&transport, BreakpointCurve::default());
-    /// controls.curve.publish(BreakpointCurve::default());
+    /// controls.curve.set(BreakpointCurve::default());
     /// ```
     #[must_use]
     pub fn new(
@@ -146,7 +147,7 @@ impl<F: Float> Automation<F> {
         curve: BreakpointCurve,
     ) -> (Self, AutomationControls) {
         let controls = AutomationControls {
-            curve: Publisher::new(curve),
+            curve: Setting::new(curve),
             readings: TransportReadings::default(),
         };
         let node = Self {
@@ -169,12 +170,12 @@ impl<F: Float> Node<F> for Automation<F> {
         let mut transport =
             SyncedTransport::new(&self.transport, self.transport_losses.clone(), cx)
                 .map_err(PrepareError::failed)?;
-        let mut curve = Published::new(&self.curve, cx);
+        let mut curve = self.curve.reader(cx);
         let mut hint = 0;
         let last = transport.read(Frame::ZERO..Frame::ZERO, |transport| {
             transport.map_or(0.0, |transport| {
                 let beat = transport.at(Frame::ZERO).position_at(Frame::ZERO).beat;
-                curve.read(|curve| curve.value_at(beat, &mut hint))
+                curve.peek(|curve| curve.value_at(beat, &mut hint))
             })
         });
         let processor = AutomationProcessor {

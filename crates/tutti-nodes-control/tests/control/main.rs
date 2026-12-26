@@ -1,5 +1,5 @@
 //! A control's reading of its cell and input and the signal it gives a runner, the reading of a choice at analytic
-//! points, the handing of a value to each processor, the grid, the record of the values a design was made for and a transport's place on its grid.
+//! points, a setting from its two sides, the handing of a value to each processor, the grid, the record of the values a design was made for and a transport's place on its grid.
 
 mod choice;
 mod control;
@@ -11,6 +11,7 @@ mod modulation;
 mod places;
 mod ports;
 mod run;
+mod setting;
 mod song_lock;
 mod transport;
 

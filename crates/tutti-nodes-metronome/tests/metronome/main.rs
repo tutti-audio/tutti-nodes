@@ -327,7 +327,7 @@ fn bars(count: u32) -> NonZeroU32 {
 /// A metronome on `song` with `count_in` published.
 fn counting(song: &Publisher<Transport>, count_in: CountIn) -> Metronome<f64> {
     let (node, controls) = Metronome::<f64>::new(song);
-    controls.count_in.publish(Some(count_in));
+    controls.count_in.set(Some(count_in));
     node
 }
 
@@ -407,10 +407,10 @@ fn a_count_in_runs_up_to_a_start_published_ahead_and_none_calls_it_off() {
 
     let song = Publisher::new(stopped_at(0.0));
     let (node, controls) = Metronome::<f64>::new(&song);
-    controls.count_in.publish(Some(count_in));
+    controls.count_in.set(Some(count_in));
     let out = render(node, 6 * BEAT, |frame| {
         if frame == BEAT + 500 {
-            controls.count_in.publish(None);
+            controls.count_in.set(None);
         }
     });
     assert_clicks(&out, &[(0, A), (BEAT, N)]);
@@ -446,7 +446,7 @@ fn a_skipped_metronome_wakes_for_a_count_in() {
     let make = || {
         let (node, controls) = Metronome::<f64>::new(Publisher::new(stopped_at(0.0)));
         Instance::new(node).with_tweak_at(10_000, move || {
-            controls.count_in.publish(Some(CountIn {
+            controls.count_in.set(Some(CountIn {
                 play_at: Frame::new(10_000 + 4 * BEAT),
                 bars: bars(1),
             }));
@@ -465,4 +465,28 @@ fn a_skipped_metronome_wakes_for_a_count_in() {
         "{} blocks skipped",
         honoured.skipped
     );
+}
+
+#[test]
+fn a_count_in_is_pending_until_a_block() {
+    let (mut node, controls) = Metronome::<f64>::new(Publisher::new(stopped_at(0.0)));
+    let count_in = CountIn {
+        play_at: Frame::new(48_000),
+        bars: NonZeroU32::MIN,
+    };
+    let before = controls.count_in.set(Some(count_in));
+    let mut rig = NodeRig::prepare(&mut node, RenderConfig::default()).unwrap();
+    assert!(!controls.count_in.applied().has_reached(before));
+    let level = rig.declaration().audio_inputs().indices::<1>().unwrap()[0];
+    let mut block = |number: u64| {
+        rig.silence_audio_input(level);
+        let at = OutputFrame::new(Frame::new(64 * number), Alignment::ZERO, Arrival::ZERO);
+        assert_no_alloc::assert_no_alloc(|| rig.run(Samples::new(64), at)).unwrap();
+    };
+    block(0);
+    assert!(controls.count_in.applied().has_reached(before));
+    let after = controls.count_in.set(None);
+    assert!(!controls.count_in.applied().has_reached(after));
+    block(1);
+    assert!(controls.count_in.applied().has_reached(after));
 }

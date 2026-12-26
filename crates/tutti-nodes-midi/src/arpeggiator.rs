@@ -2,7 +2,6 @@
 
 use core::ops::Range;
 
-use arc_lend::Publisher;
 use tutti_buffers::Float;
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_midi_effects::{ArpSettings, Counts, Pattern, StepTiming};
@@ -15,7 +14,7 @@ use crate::KEY_CAPACITY;
 use crate::clock::{Clock, Source, StepControl};
 use crate::readings::NoteReadings;
 use crate::stepped::{self, Stepped};
-use tutti_nodes_control::{Published, TransportSource};
+use tutti_nodes_control::{Published, Setting, TransportSource};
 
 /// Plays the keys that are down one after another: hold a chord and hear it broken up.
 ///
@@ -93,7 +92,7 @@ use tutti_nodes_control::{Published, TransportSource};
 #[derive(Debug)]
 pub struct Arpeggiator {
     source: Source<Hz>,
-    pattern: Publisher<Pattern>,
+    pattern: Setting<Pattern>,
     octaves: Param<u8>,
     gate: Param<Normalized>,
     latch: Param<bool>,
@@ -122,9 +121,9 @@ pub struct ArpeggiatorControls {
     pub step: StepControl,
     /// The order of the notes.
     ///
-    /// Publishing allocates and frees, so do not do it on the audio thread.
+    /// Setting it allocates and frees, so do not do that on the audio thread.
     #[controls(skip)]
-    pub pattern: Publisher<Pattern>,
+    pub pattern: Setting<Pattern>,
     /// How many octaves it plays: [`ArpSettings::octaves`].
     pub octaves: Param<u8>,
     /// How long each note is, as a fraction of its step.
@@ -148,7 +147,7 @@ impl Arpeggiator {
     /// use tutti_units::Hz;
     ///
     /// let (_node, controls) = Arpeggiator::free(Hz::new(8.0), 1);
-    /// controls.pattern.publish(Pattern::UpDown);
+    /// controls.pattern.set(Pattern::UpDown);
     /// controls.octaves.store(2);
     /// assert!(matches!(controls.step, StepControl::Rate(_)));
     /// ```
@@ -202,7 +201,7 @@ impl Arpeggiator {
         let settings = ArpSettings::default();
         let node = Self {
             source,
-            pattern: Publisher::new(settings.pattern),
+            pattern: Setting::new(settings.pattern),
             octaves: Param::new(settings.octaves),
             gate: Param::new(settings.gate),
             latch: Param::new(settings.latch),
@@ -267,8 +266,8 @@ impl<F: Float> Node<F> for Arpeggiator {
         cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let config = cx.config();
-        let pattern = Published::new(&self.pattern, cx);
-        let mut effect = Arp {
+        let pattern = self.pattern.reader(cx);
+        let effect = Arp {
             effect: tutti_midi_effects::Arpeggiator::new(self.group, self.keys, self.seed),
             pattern,
             octaves: self.octaves.clone(),
@@ -276,7 +275,6 @@ impl<F: Float> Node<F> for Arpeggiator {
             latch: self.latch.clone(),
             settings: ArpSettings::default(),
         };
-        effect.read_settings();
         Ok(stepped::prepare(
             config,
             self.keys,

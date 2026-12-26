@@ -370,8 +370,8 @@ allocator crate's, and serves the CV nodes and the instrument.
   event in for one out would refuse Note Offs the first time it ended a chord. Two streams can still ask for more;
   what is refused is counted, and a Note Off among it is sent later.
 - **The settings are read at the start of a call**: the grid is for an aimed runner, and an event effect has none. A
-  shift is a `Param`; the routes, the pass and the velocity law are published through `arc_lend`, as each must not be
-  read half written.
+  shift is a `Param`; the routes, the pass and the velocity law are each a `Setting`, as each must not be read half
+  written.
 - **The velocity law has no ledger**, since it moves no note.
 - **`ToMidi1` translates channel voice messages alone.** Every other packet belongs to neither protocol and passes.
 - **The note ledger sends one Note Off for each Note On** (two inputs on one output note are both sent), because MIDI

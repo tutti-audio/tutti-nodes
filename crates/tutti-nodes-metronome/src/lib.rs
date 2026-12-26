@@ -109,6 +109,8 @@ pub use tutti_dsp_synthesis::{ClickControls, ClickTone};
 pub use tutti_graph_node;
 /// The control inputs of a node and the transport it follows, re-exported.
 pub use tutti_nodes_control;
+/// A value your program sets and a node takes, as in the controls of a node.
+pub use tutti_nodes_control::Setting;
 /// The transport a metronome follows, its readings and the error of a transport at another rate.
 pub use tutti_nodes_control::{TransportRateError, TransportReadings, TransportSource};
 /// The parameter values behind the knobs of a node, re-exported.

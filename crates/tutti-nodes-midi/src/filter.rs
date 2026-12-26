@@ -1,6 +1,5 @@
 //! [`MidiFilter`].
 
-use arc_lend::Publisher;
 use tutti_buffers::Float;
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_midi_effects::Pass;
@@ -9,7 +8,7 @@ use tutti_param::Controls;
 use crate::NOTES;
 use crate::notes::{self, Settings};
 use crate::readings::NoteReadings;
-use tutti_nodes_control::Published;
+use tutti_nodes_control::{Published, Setting};
 
 /// Keeps the messages that a [`Pass`] names and drops the rest.
 ///
@@ -87,7 +86,7 @@ use tutti_nodes_control::Published;
 /// ```
 #[derive(Debug)]
 pub struct MidiFilter {
-    pass: Publisher<Pass>,
+    pass: Setting<Pass>,
     capacity: usize,
     readings: NoteReadings,
 }
@@ -97,9 +96,9 @@ pub struct MidiFilter {
 pub struct MidiFilterControls {
     /// What is kept of what comes from the next call on.
     ///
-    /// Publishing allocates and frees, so do not do it on the audio thread.
+    /// Setting it allocates and frees, so do not do that on the audio thread.
     #[controls(skip)]
-    pub pass: Publisher<Pass>,
+    pub pass: Setting<Pass>,
     /// What the node refused, dropped and could not match.
     #[controls(skip)]
     pub readings: NoteReadings,
@@ -114,13 +113,13 @@ impl MidiFilter {
     /// use tutti_nodes_midi::{MidiFilter, Pass};
     ///
     /// let (_node, controls) = MidiFilter::new(Pass::default());
-    /// // Publishing allocates: call it off the audio thread.
-    /// controls.pass.publish(Pass::default());
+    /// // Setting it allocates: do that off the audio thread.
+    /// controls.pass.set(Pass::default());
     /// ```
     #[must_use]
     pub fn new(pass: Pass) -> (Self, MidiFilterControls) {
         let node = Self {
-            pass: Publisher::new(pass),
+            pass: Setting::new(pass),
             capacity: NOTES,
             readings: NoteReadings::new(),
         };
@@ -147,7 +146,7 @@ impl<F: Float> Node<F> for MidiFilter {
         &mut self,
         cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let lent = Published::new(&self.pass, cx);
+        let lent = self.pass.reader(cx);
         Ok(notes::prepare(self.capacity, lent, self.readings.clone()))
     }
 }
