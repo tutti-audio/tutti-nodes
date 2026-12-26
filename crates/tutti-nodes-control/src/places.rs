@@ -258,6 +258,8 @@ impl<T: Send + Sync + 'static> Replacer<T> {
     /// off the audio thread.
     pub fn set(&mut self, value: Arc<T>) -> Generation {
         self.issued = next(self.issued);
+        // A value let go and not yet handed back is kept again.
+        self.gone.retain(|gone| !Arc::ptr_eq(gone, &value));
         if let Some(replaced) = self.waiting.replace(value) {
             let shared = Arc::clone(&self.shared);
             let before = [Some(replaced)];

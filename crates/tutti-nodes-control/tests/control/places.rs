@@ -136,3 +136,26 @@ fn one_reader_at_a_time() {
     assert_eq!(block(&mut reader, &[]).1, 2);
     assert!(!rig.kept(&first));
 }
+
+/// A value let go and set again before it was handed back is kept, so it is not said to be let
+/// go.
+#[test]
+fn a_value_set_again_is_not_handed_back() {
+    let [first, second, third] = [1, 2, 3].map(Arc::new);
+    let mut rig = Rig::new(&first);
+    let mut reader = rig.reader(1).unwrap();
+    block(&mut reader, &[]);
+    rig.replacer.set(Arc::clone(&second));
+    block(&mut reader, &[]);
+    // This set lets the first go.
+    rig.replacer.set(Arc::clone(&third));
+    block(&mut reader, &[]);
+    rig.replacer.set(Arc::clone(&first));
+    let back = rig.replacer.collect();
+    assert!(
+        !back.iter().any(|value| Arc::ptr_eq(value, &first)),
+        "{back:?}"
+    );
+    block(&mut reader, &[]);
+    assert!(rig.kept(&first));
+}
