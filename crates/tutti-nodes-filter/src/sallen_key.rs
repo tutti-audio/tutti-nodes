@@ -9,58 +9,69 @@ use tutti_units::{Drive, Hz, Resonance, SampleRate};
 
 pub use tutti_dsp_analog_filter::{SallenKeyMode, SallenKeySaturation};
 
-/// A two-pole Sallen-Key filter over tutti-dsp-analog-filter, of a response, a saturation model
-/// and a width chosen when it is built.
+/// A two-pole Sallen-Key filter: low-pass, band-pass or high-pass, with an analog character.
+///
+/// It runs the model of `tutti-dsp-analog-filter`. Its slope is gentler than that of a
+/// [`Ladder`](crate::Ladder).
+///
+/// # Choosing the settings
+///
+/// The [`SallenKeyMode`] chooses what it keeps. With the
+/// [`Asinh`](SallenKeySaturation::Asinh) model the feedback weakens at high levels, so the output
+/// stays bounded even as it oscillates.
+///
+/// # How loud it is
+///
+/// For the [`Linear`](SallenKeySaturation::Linear) model, with `k = 2 resonance`, the gain at the
+/// cutoff is `1 / (2 - k)` for all three modes, and a low-pass has the gain 1 at DC. The response
+/// is the bilinear transform of `{1, s, s^2} / (s^2 + (2 - k) s + 1)` for low-pass, band-pass and
+/// high-pass, prewarped at the cutoff. At a resonance of 1 it oscillates by itself.
 ///
 /// # Ports
 ///
-/// The declaration is, in this order:
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
+/// | audio input 1 | the cutoff control input, mono: octaves to add |
+/// | audio input 2 | the resonance control input, mono: what to add to the resonance |
+/// | audio input 3 | the drive control input, mono: what to add to the drive |
+/// | audio output 0 | the filtered signal, with the signal's channels |
 ///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio input 1: the cutoff control input, mono, an offset in octaves;
-/// 3. audio input 2: the resonance control input, mono, an offset added to the resonance;
-/// 4. audio input 3: the drive control input, mono, an offset added to the drive;
-/// 5. audio output 0: the filtered signal, of the signal's map.
+/// # Latency, tail, idle and changing the controls
 ///
-/// A control input left unwired reads silence, which moves nothing.
+/// As for the [`Ladder`](crate::Ladder#latency-tail-and-idle): no latency, the knobs and control
+/// inputs read every 16 frames, and rest once it has rung out.
 ///
-/// # Response
+/// # Examples
 ///
-/// With the [`Linear`](SallenKeySaturation::Linear) model the response is the bilinear image of
-/// `{1, s, s^2} / (s^2 + (2 - k) s + 1)` for the low-pass, the band-pass and the high-pass, with
-/// `k = 2 resonance`, prewarped at the cutoff: each has the gain `1 / (2 - k)` at the cutoff, and
-/// the low-pass `1` at DC. At a resonance of 1 the filter oscillates by itself; with the
-/// [`Asinh`](SallenKeySaturation::Asinh) model the feedback weakens at high levels and the output
-/// stays bounded.
-///
-/// # Controls, latency, tail and idle
-///
-/// As for [`Ladder`](crate::Ladder): the filter is aimed every [`GRID`](crate::GRID) frames, the
-/// latency is none, and the node reports idle once the signal and the control inputs have been
-/// silent for the filter's tail to 120 dB down, or every state is exactly 0. A write to a cell wakes a skipped node
-/// (`Processor::wakes`), so from that call on it plays as a node called all along does. The ranges
-/// are those of [`AnalogControls`].
-///
-/// # Example
+/// A low-pass keeps a constant signal and a high-pass removes it:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_filter::{SallenKey, SallenKeyMode, SallenKeySaturation};
 /// use tutti_units::{Drive, Hz, Resonance};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (mut filter, _controls) = SallenKey::<f32>::new(
-///     ChannelMap::MONO,
-///     SallenKeyMode::BandPass,
-///     SallenKeySaturation::Linear,
-///     Hz::new(800.0),
-///     Resonance::new(0.5).unwrap(),
-///     Drive::UNITY,
-/// );
-/// let (declaration, _processor) = prepare_alone(&mut filter, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 4);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// for (mode, kept) in [(SallenKeyMode::LowPass, 1.0), (SallenKeyMode::HighPass, 0.0)] {
+///     let (mut filter, _controls) = SallenKey::<f32>::new(
+///         ChannelMap::MONO,
+///         mode,
+///         SallenKeySaturation::Linear,
+///         Hz::new(1_000.0),
+///         Resonance::new(0.5).unwrap(),
+///         Drive::UNITY,
+///     );
+///
+///     let mut rig = NodeRig::prepare(&mut filter, RenderConfig::default())?;
+///     let [signal, ..] = rig.declaration().audio_inputs().indices::<4>()?;
+///     let [out] = rig.declaration().audio_outputs().indices()?;
+///     rig.audio_input_mut(signal).plane_mut(0).fill(1.0);
+///     # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+///     rig.run(Samples::new(512), start)?;
+///     assert!((rig.audio_output(out).plane(0)[511] - kept).abs() < 1e-3);
+/// }
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
 pub struct SallenKey<F> {
@@ -72,8 +83,25 @@ pub struct SallenKey<F> {
 }
 
 impl<F: Float> SallenKey<F> {
-    /// A Sallen-Key filter of `mode` and `saturation` over `map`, at `cutoff`, `resonance` and
-    /// `drive`, and the cells that move them.
+    /// Creates a Sallen-Key filter for the channels of `map`, and the knobs that move it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_nodes_filter::{SallenKey, SallenKeyMode, SallenKeySaturation};
+    /// use tutti_units::{Drive, Hz, Resonance};
+    ///
+    /// let (_node, controls) = SallenKey::<f32>::new(
+    ///     ChannelMap::MONO,
+    ///     SallenKeyMode::BandPass,
+    ///     SallenKeySaturation::Linear,
+    ///     Hz::new(800.0),
+    ///     Resonance::new(0.5).unwrap(),
+    ///     Drive::UNITY,
+    /// );
+    /// controls.cutoff.store(Hz::new(1_600.0));
+    /// ```
     #[must_use]
     pub fn new(
         map: ChannelMap,

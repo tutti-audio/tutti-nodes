@@ -11,66 +11,70 @@ use tutti_nodes_control::{Control, Ports};
 use tutti_param::{Controls, Param};
 use tutti_units::{Hz, SampleRate};
 
-/// The cell an app writes to move a [`DcBlocker`]; clones share it.
+/// The knob of a [`DcBlocker`]: its corner frequency.
 ///
-/// The corner is clamped to [`MIN_CUTOFF`](crate::MIN_CUTOFF) up to 0.499 of the sample rate,
-/// where the filter reads it, after the control input has moved it; a cell keeps what was
-/// written.
+/// Clones are the same knob, so any thread can have one. The node limits it to
+/// [`MIN_CUTOFF`](crate::MIN_CUTOFF) up to 0.499 of the sample rate when it reads it.
 #[derive(Clone, Debug, Controls)]
 pub struct DcBlockerControls {
-    /// The corner: a constant input decays with the time constant `1 / (2 pi corner)`. A control
-    /// input moves it in octaves.
+    /// The corner, below which the signal is taken away. A control input moves it in octaves.
+    ///
+    /// A constant input fades away with the time constant `1 / (2 pi corner)`.
     pub corner: Param<Hz>,
 }
 
-/// A DC blocker over tutti-dsp-section's `FirstOrder::dc_blocker`, `(1 - z^-1) / (1 - R z^-1)` with
-/// `R = exp(-2 pi corner / rate)`, of a width chosen when it is built.
+/// Removes a constant offset (*DC*) from a signal, and keeps the sound.
+///
+/// An offset wastes headroom and can click when a sound starts or stops. A low corner, such as
+/// 20 Hz, leaves what you hear almost as it was.
+///
+/// # How loud it is
+///
+/// The gain is 0 at DC and `2 / (1 + R)` at Nyquist, where `R = exp(-2 pi corner / rate)`. For a
+/// corner far below the sample rate it is close to `1 / sqrt 2` (3 dB down) at the corner. The
+/// filter is `(1 - z^-1) / (1 - R z^-1)`, from `tutti-dsp-section`.
 ///
 /// # Ports
 ///
-/// The declaration is, in this order:
-///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio input 1: the corner control input, mono, an offset in octaves;
-/// 3. audio output 0: the filtered signal, of the signal's map.
-///
-/// A control input left unwired reads silence, which moves nothing.
-///
-/// # Response
-///
-/// The gain is 0 at DC, `2 / (1 + R)` at Nyquist and, for a corner far under the rate, close to
-/// `1 / sqrt 2` at the corner; at the frequency `w` (radians a frame) it is
-/// `2 |sin(w / 2)| / sqrt(1 - 2 R cos w + R^2)`.
-///
-/// # Controls
-///
-/// The filter is aimed at every frame that is a multiple of [`GRID`](crate::GRID) (counted from
-/// frame 0 of the graph's outputs, so the output does not depend on where the blocks were cut), at
-/// the corner at that frame, and the dsp ramps its coefficients to it in [`GRID`](crate::GRID)
-/// frames. A control input that is NaN or infinite at that frame moves nothing. The design is made
-/// again only when the corner moved.
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
+/// | audio input 1 | the corner control input, mono: octaves to add |
+/// | audio output 0 | the result, with the signal's channels |
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is none. With the signal and the control input silent for the filter's tail to 120
-/// dB down (`Filter::tail`) the node reports idle and clears the filter's state in that call.
-/// A write to a cell wakes a skipped node (`Processor::wakes`), so from that call on it plays as a
-/// node called all along does.
+/// There is no latency. With its inputs silent it rests once it has rung out, to 120 dB down.
 ///
-/// # Example
+/// # Changing the corner
+///
+/// The knob and the control input are read every [`GRID`](crate::GRID) frames (16), and the filter
+/// glides there over 16 frames.
+///
+/// # Examples
+///
+/// A constant signal fades away:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_filter::DcBlocker;
 /// use tutti_units::Hz;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (mut blocker, controls) = DcBlocker::<f32>::new(ChannelMap::STEREO, Hz::new(20.0));
-/// controls.corner.store(Hz::new(40.0));
-/// let (declaration, _processor) = prepare_alone(&mut blocker, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 2);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// let (mut blocker, _controls) = DcBlocker::<f32>::new(ChannelMap::MONO, Hz::new(100.0));
+///
+/// let mut rig = NodeRig::prepare(&mut blocker, RenderConfig::default())?;
+/// let [signal, _corner] = rig.declaration().audio_inputs().indices()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(signal).plane_mut(0).fill(1.0);
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(512), start)?;
+///
+/// let heard = rig.audio_output(out);
+/// assert!(heard.plane(0)[0] > 0.9); // the step comes through at first
+/// assert!(heard.plane(0)[511].abs() < 0.01); // about 76 samples a time constant
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
 pub struct DcBlocker<F> {
@@ -80,7 +84,18 @@ pub struct DcBlocker<F> {
 }
 
 impl<F: Float> DcBlocker<F> {
-    /// A DC blocker over `map` with its corner at `corner`, and the cell that moves it.
+    /// Creates a DC blocker for the channels of `map`, and the knob of its corner.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_nodes_filter::DcBlocker;
+    /// use tutti_units::Hz;
+    ///
+    /// let (_node, controls) = DcBlocker::<f32>::new(ChannelMap::STEREO, Hz::new(20.0));
+    /// controls.corner.store(Hz::new(40.0));
+    /// ```
     #[must_use]
     pub fn new(map: ChannelMap, corner: Hz) -> (Self, DcBlockerControls) {
         let controls = DcBlockerControls {

@@ -8,78 +8,77 @@ use tutti_dsp_section::{Filter, MAX_GAIN, Svf, SvfCoefficients};
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_units::{Db, Hz, Q, SampleRate};
 
-/// What an [`EqBand`] does to the signal around its frequency.
+/// What an [`EqBand`] changes around its frequency.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum BandShape {
-    /// A bell: the gain at the frequency, 1 far from it.
+    /// A bump or a dip: the gain at the frequency, none far from it.
     Peak,
-    /// A low shelf: the gain below the frequency, half the decibels at it, 1 far above.
+    /// The gain below the frequency, half of it (in decibels) at it, none far above.
     LowShelf,
-    /// A high shelf: the gain above the frequency, half the decibels at it, 1 far below.
+    /// The gain above the frequency, half of it (in decibels) at it, none far below.
     HighShelf,
 }
 
-/// A parametric equalizer band over the state-variable designs of tutti-dsp-section, of a shape
-/// and a width chosen when it is built.
+/// One band of a parametric equalizer: a peak, a low shelf or a high shelf.
+///
+/// Chain several for a full equalizer. The designs are those of the Audio EQ Cookbook, run by
+/// `tutti_dsp_section`. A [`Bell`](crate::Bell) keeps a peak's shape better near the top of the
+/// spectrum, and [`GraphicEq`](crate::GraphicEq) has fixed sliders.
+///
+/// # Choosing the settings
+///
+/// A [`BandShape`] says which part changes. A gain of 0 dB changes nothing. The gain is limited to
+/// 200 dB either way.
 ///
 /// # Ports
 ///
-/// The declaration is, in this order:
-///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio input 1: the frequency control input, mono, an offset in octaves;
-/// 3. audio input 2: the quality factor control input, mono, an offset added to the Q;
-/// 4. audio input 3: the gain control input, mono, an offset added to the gain in decibels;
-/// 5. audio output 0: the equalized signal, of the signal's map.
-///
-/// A control input left unwired reads silence, which moves nothing.
-///
-/// # Response
-///
-/// A [`Peak`](BandShape::Peak) has the gain `gain` at the frequency and 1 at DC; a
-/// [`LowShelf`](BandShape::LowShelf) has the gain at DC and half of it, in decibels, at the
-/// frequency; a [`HighShelf`](BandShape::HighShelf) has 1 at DC and half the decibels at the
-/// frequency. A gain of 0 dB is the identity. The gain control is limited to the dsp's `MAX_GAIN`
-/// (200 dB) either way; the ranges are those of [`EqControls`].
-///
-/// # Controls
-///
-/// The band is aimed at every frame that is a multiple of [`GRID`](crate::GRID) (counted from
-/// frame 0 of the graph's outputs, so the output does not depend on where the blocks were cut), at
-/// the value each control has at that frame, and the dsp ramps to it in [`GRID`](crate::GRID)
-/// frames. A control input that is NaN or infinite at that frame moves nothing. The design is made
-/// again only when a value it is made from moved.
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
+/// | audio input 1 | the frequency control input, mono: octaves to add |
+/// | audio input 2 | the `Q` control input, mono: what to add to `Q` |
+/// | audio input 3 | the gain control input, mono: decibels to add |
+/// | audio output 0 | the equalized signal, with the signal's channels |
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is none. With the signal and the three control inputs silent for the filter's tail
-/// to 120 dB down (`Filter::tail`) the node reports idle and clears the filter's state in that
-/// call.
-/// A write to a cell wakes a skipped node (`Processor::wakes`), so from that call on it plays as a
-/// node called all along does.
+/// There is no latency. With its inputs silent it rests once it has rung out, to 120 dB down.
 ///
-/// # Example
+/// # Changing the controls
+///
+/// Knobs and control inputs are read every [`GRID`](crate::GRID) frames (16), and the filter glides
+/// there over 16 frames.
+///
+/// # Examples
+///
+/// A low shelf of 6 dB doubles a constant signal, which is as low as it gets:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_filter::{BandShape, EqBand};
 /// use tutti_units::{Db, Hz, Q};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (mut band, controls) = EqBand::<f32>::new(
-///     ChannelMap::STEREO,
-///     BandShape::Peak,
+/// let (mut band, _controls) = EqBand::<f32>::new(
+///     ChannelMap::MONO,
+///     BandShape::LowShelf,
 ///     Hz::new(1_000.0),
 ///     Q::BUTTERWORTH,
 ///     Db::new(6.0),
 /// );
-/// controls.gain.store(Db::new(-3.0));
-/// let (declaration, _processor) = prepare_alone(&mut band, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 4);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+///
+/// let mut rig = NodeRig::prepare(&mut band, RenderConfig::default())?;
+/// let [signal, ..] = rig.declaration().audio_inputs().indices::<4>()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(signal).plane_mut(0).fill(1.0);
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(512), start)?;
+/// // 6 dB is a factor of 10^(6/20), about 2.
+/// assert!((rig.audio_output(out).plane(0)[511] - 1.995).abs() < 1e-2);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
 pub struct EqBand<F> {
@@ -90,7 +89,24 @@ pub struct EqBand<F> {
 }
 
 impl<F: Float> EqBand<F> {
-    /// A band of `shape` over `map`, at `frequency`, `q` and `gain`, and the cells that move them.
+    /// Creates a band of `shape` for the channels of `map`, and the knobs that move it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_nodes_filter::{BandShape, EqBand};
+    /// use tutti_units::{Db, Hz, Q};
+    ///
+    /// let (_node, controls) = EqBand::<f32>::new(
+    ///     ChannelMap::STEREO,
+    ///     BandShape::Peak,
+    ///     Hz::new(1_000.0),
+    ///     Q::BUTTERWORTH,
+    ///     Db::new(6.0),
+    /// );
+    /// controls.gain.store(Db::new(-3.0)); // now a gentle cut
+    /// ```
     #[must_use]
     pub fn new(
         map: ChannelMap,

@@ -15,75 +15,76 @@ use tutti_units::{Hz, SampleRate};
 /// The most sections a cut filter has: a Linkwitz-Riley filter of order 32.
 const SECTIONS: usize = 16;
 
-/// The cell an app writes to move a [`Cut`]; clones share it.
+/// The knob of a [`Cut`]: its cutoff.
 ///
-/// The cutoff is clamped to [`MIN_CUTOFF`](crate::MIN_CUTOFF) up to 0.499 of the sample rate,
-/// where the filter reads it, after the control input has moved it; a cell keeps what was
-/// written.
+/// Clones are the same knob, so any thread can have one. The node limits it to
+/// [`MIN_CUTOFF`](crate::MIN_CUTOFF) up to 0.499 of the sample rate when it reads it.
 #[derive(Clone, Debug, Controls)]
 pub struct CutControls {
-    /// The cutoff: the corner of a Butterworth filter, the point where a Linkwitz-Riley filter is
-    /// 6.02 dB down, the passband edge of a Chebyshev I or an elliptic filter and the stopband
-    /// edge of a Chebyshev II filter. A control input moves it in octaves.
+    /// The cutoff. A control input moves it in octaves.
+    ///
+    /// What "cutoff" means depends on the design; see [`Cut`].
     pub cutoff: Param<Hz>,
 }
 
-/// A low-pass or a high-pass of tutti-dsp-recursive-design, of a family, an order and a width
-/// chosen when it is built: Butterworth, Chebyshev I or II, elliptic or Linkwitz-Riley, run as
-/// state-variable sections.
+/// A steep low-pass or high-pass of a textbook design and an order you choose.
+///
+/// A [`CutDesign`] says which way it cuts, which family (Butterworth, Chebyshev I
+/// or II, elliptic or Linkwitz-Riley) and which *order*: the higher, the steeper. The designs are
+/// those of `tutti-dsp-recursive-design`. For a filter you sweep fast, use [`Svf`](crate::Svf).
+///
+/// # What the cutoff means
+///
+/// | Family | gain at the cutoff |
+/// |---|---|
+/// | Butterworth | `1 / sqrt 2`, 3.01 dB down, at any order |
+/// | Linkwitz-Riley | `1 / 2`, 6.02 dB down |
+/// | Chebyshev I, elliptic | the ripple down: the edge of the passband |
+/// | Chebyshev II | the attenuation down: the edge of the stopband |
+///
+/// A low-pass has the gain 1 at DC, except that an even order of Chebyshev I or elliptic is the
+/// ripple down there. A high-pass has none. A Linkwitz-Riley low-pass and high-pass whose
+/// Butterworth half is of even order add back up to a flat level.
 ///
 /// # Ports
 ///
-/// The declaration is, in this order:
-///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio input 1: the cutoff control input, mono, an offset in octaves;
-/// 3. audio output 0: the filtered signal, of the signal's map.
-///
-/// A control input left unwired reads silence, which moves nothing.
-///
-/// # Response
-///
-/// The gain at the cutoff is the design's own: `1 / sqrt 2` (3.01 dB down) for a Butterworth
-/// filter of any order, `1 / 2` (6.02 dB down) for a Linkwitz-Riley filter, the ripple's decibels
-/// down for a Chebyshev I or an elliptic filter, and the attenuation's for a Chebyshev II filter.
-/// A low-pass has the gain 1 at DC (an even order of a Chebyshev I or an elliptic filter, the
-/// ripple down) and a high-pass none. A Linkwitz-Riley low-pass and high-pass of an order whose
-/// Butterworth half is even sum to a flat magnitude.
-///
-/// # Controls
-///
-/// The filter is aimed at every frame that is a multiple of [`GRID`](crate::GRID) (counted from frame 0 of the
-/// graph's outputs, so the output does not depend on where the blocks were cut), at the cutoff at
-/// that frame, and the dsp ramps its sections to it in [`GRID`](crate::GRID) frames. A control input that is
-/// NaN or infinite at that frame moves nothing. The design is made again only when the cutoff
-/// moved.
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
+/// | audio input 1 | the cutoff control input, mono: octaves to add |
+/// | audio output 0 | the filtered signal, with the signal's channels |
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is none. With the signal and the control input silent for the filter's tail to 120
-/// dB down (`SeriesFilter::tail`) the node reports idle and clears the filter's state in that call.
-/// A write to a cell wakes a skipped node (`Processor::wakes`), so from that call on it plays as a
-/// node called all along does.
+/// There is no latency. With its inputs silent it rests once it has rung out, to 120 dB down.
 ///
-/// # Example
+/// # Changing the cutoff
+///
+/// The knob and the control input are read every [`GRID`](crate::GRID) frames (16), and the filter
+/// glides there over 16 frames.
+///
+/// # Examples
+///
+/// A fourth-order Butterworth low-pass keeps a constant signal:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_dsp_recursive_design::{CutAlignment, CutDesign, FilterType, Order};
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
-/// use tutti_nodes_filter::Cut;
+/// use tutti_nodes_filter::{Cut, CutAlignment, CutDesign, FilterType, Order};
 /// use tutti_units::Hz;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let design = CutDesign::new(
-///     FilterType::LowPass,
-///     CutAlignment::Butterworth(Order::new(4).unwrap()),
-/// )?;
-/// let (mut filter, controls) = Cut::<f32>::new(ChannelMap::STEREO, design, Hz::new(2_000.0));
-/// controls.cutoff.store(Hz::new(4_000.0));
-/// let (declaration, _processor) = prepare_alone(&mut filter, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 2);
+/// let four = CutAlignment::Butterworth(Order::new(4).unwrap());
+/// let design = CutDesign::new(FilterType::LowPass, four)?;
+/// let (mut filter, _controls) = Cut::<f32>::new(ChannelMap::MONO, design, Hz::new(2_000.0));
+///
+/// let mut rig = NodeRig::prepare(&mut filter, RenderConfig::default())?;
+/// let [signal, _cutoff] = rig.declaration().audio_inputs().indices()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(signal).plane_mut(0).fill(1.0);
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(512), start)?;
+/// assert!((rig.audio_output(out).plane(0)[511] - 1.0).abs() < 1e-4);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
@@ -95,7 +96,22 @@ pub struct Cut<F> {
 }
 
 impl<F: Float> Cut<F> {
-    /// A cut filter of `design` over `map` at `cutoff`, and the cell that moves it.
+    /// Creates a cut filter of `design` for the channels of `map`, and the knob of its cutoff.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_nodes_filter::{Cut, CutAlignment, CutDesign, FilterType, Order};
+    /// use tutti_units::Hz;
+    ///
+    /// // Rumble removal: a high-pass of order 2 at 80 Hz.
+    /// let two = CutAlignment::Butterworth(Order::new(2).unwrap());
+    /// let design = CutDesign::new(FilterType::HighPass, two)?;
+    /// let (_node, controls) = Cut::<f32>::new(ChannelMap::STEREO, design, Hz::new(80.0));
+    /// controls.cutoff.store(Hz::new(120.0));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[must_use]
     pub fn new(map: ChannelMap, design: CutDesign, cutoff: Hz) -> (Self, CutControls) {
         let controls = CutControls {

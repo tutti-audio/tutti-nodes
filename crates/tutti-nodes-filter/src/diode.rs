@@ -9,61 +9,70 @@ use tutti_units::{Drive, Hz, Resonance, SampleRate};
 
 pub use tutti_dsp_analog_filter::DiodeSaturation;
 
-/// A four-element diode ladder low-pass over tutti-dsp-analog-filter, of a saturation model and a
-/// width chosen when it is built.
+/// The diode ladder: a 24 dB low-pass with the sound of another classic synthesizer circuit.
+///
+/// It has four stages, and runs the model of `tutti-dsp-analog-filter`. Compare it with the
+/// [`Ladder`](crate::Ladder) by ear.
+///
+/// # How loud it is
+///
+/// For the [`Linear`](DiodeSaturation::Linear) model, with `k = 17 resonance`, the gain is
+/// `1 / (1 + k)` at DC and `1 / |(k - 31) - 16 j|` at the cutoff (`j` the imaginary unit). The
+/// response is the bilinear transform of `1 / (8 (1 + s)^4 - 8 (1 + s)^2 + 1 + k)`, prewarped at
+/// the cutoff. At a resonance of 1 it oscillates by itself.
 ///
 /// # Ports
 ///
-/// The declaration is, in this order:
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
+/// | audio input 1 | the cutoff control input, mono: octaves to add |
+/// | audio input 2 | the resonance control input, mono: what to add to the resonance |
+/// | audio input 3 | the drive control input, mono: what to add to the drive |
+/// | audio output 0 | the filtered signal, with the signal's channels |
 ///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio input 1: the cutoff control input, mono, an offset in octaves;
-/// 3. audio input 2: the resonance control input, mono, an offset added to the resonance;
-/// 4. audio input 3: the drive control input, mono, an offset added to the drive;
-/// 5. audio output 0: the filtered signal, of the signal's map.
+/// # Latency, tail and idle
 ///
-/// A control input left unwired reads silence, which moves nothing.
+/// There is no latency. With the [`Linear`](DiodeSaturation::Linear) model it rests once its
+/// inputs have been silent for its tail, to 120 dB down.
 ///
-/// # Response
+/// With [`Tanh`](DiodeSaturation::Tanh) no tail can be predicted, since a loud ring can outlast
+/// the linear one. The node rests only once every value inside it is exactly 0. At a low cutoff and
+/// a high resonance that is slow: at 20 Hz and a resonance of 0.99, about 8.3 million frames in
+/// `f32`, near 3 minutes at 48 kHz. The ring is not cut short.
 ///
-/// With the [`Linear`](DiodeSaturation::Linear) model the response is the bilinear image of the
-/// analog diode ladder `1 / (8 (1 + s)^4 - 8 (1 + s)^2 + 1 + k)` with `k = 17 resonance`,
-/// prewarped at the cutoff: a gain of `1 / (1 + k)` at DC and `1 / |(k - 31) - 16 j|` at the
-/// cutoff. At a resonance of 1 the diode ladder oscillates by itself.
+/// # Changing the controls
 ///
-/// # Controls, latency, tail and idle
+/// Knobs and control inputs are read every [`GRID`](crate::GRID) frames (16), and the filter glides
+/// there over 16 frames.
 ///
-/// The filter is aimed every [`GRID`](crate::GRID) frames and the latency is none. A write to a
-/// cell wakes a skipped node (`Processor::wakes`), so from that call on it plays as a node called
-/// all along does. The ranges are those of [`AnalogControls`].
+/// # Examples
 ///
-/// With the [`Linear`](DiodeSaturation::Linear) model the node reports idle once the signal and the
-/// control inputs have been silent for the filter's tail to 120 dB down. With
-/// [`Tanh`](DiodeSaturation::Tanh) the dsp states no tail, since a loud ring can outlast the linear
-/// figure, and the node reports idle once they are silent and every state is exactly 0. That is
-/// some way past 120 dB down, and at a low cutoff and a high resonance it is slow: at 20 Hz and a
-/// resonance of 0.99, about 8.3 million frames in `f32`, near 3 minutes at 48 kHz. The ring is not
-/// cut.
-///
-/// # Example
+/// A constant signal is at 0 Hz. At a resonance of 0.5, `k` is 8.5:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_filter::{DiodeLadder, DiodeSaturation};
 /// use tutti_units::{Drive, Hz, Resonance};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
 /// let (mut filter, _controls) = DiodeLadder::<f32>::new(
 ///     ChannelMap::MONO,
-///     DiodeSaturation::Tanh,
-///     Hz::new(800.0),
+///     DiodeSaturation::Linear,
+///     Hz::new(5_000.0),
 ///     Resonance::new(0.5).unwrap(),
 ///     Drive::UNITY,
 /// );
-/// let (declaration, _processor) = prepare_alone(&mut filter, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_outputs().len(), 1);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+///
+/// let mut rig = NodeRig::prepare(&mut filter, RenderConfig::default())?;
+/// let [signal, ..] = rig.declaration().audio_inputs().indices::<4>()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(signal).plane_mut(0).fill(1.0);
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(512), start)?;
+/// assert!((rig.audio_output(out).plane(0)[511] - 1.0 / 9.5).abs() < 1e-3);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
 pub struct DiodeLadder<F> {
@@ -74,8 +83,24 @@ pub struct DiodeLadder<F> {
 }
 
 impl<F: Float> DiodeLadder<F> {
-    /// A diode ladder of `saturation` over `map`, at `cutoff`, `resonance` and `drive`, and the
-    /// cells that move them.
+    /// Creates a diode ladder for the channels of `map`, and the knobs that move it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_nodes_filter::{DiodeLadder, DiodeSaturation};
+    /// use tutti_units::{Drive, Hz, Resonance};
+    ///
+    /// let (_node, controls) = DiodeLadder::<f32>::new(
+    ///     ChannelMap::MONO,
+    ///     DiodeSaturation::Tanh,
+    ///     Hz::new(800.0),
+    ///     Resonance::new(0.5).unwrap(),
+    ///     Drive::UNITY,
+    /// );
+    /// controls.drive.store(Drive::new(4.0));
+    /// ```
     #[must_use]
     pub fn new(
         map: ChannelMap,

@@ -16,69 +16,76 @@ pub use tutti_dsp_recursive_design::GraphicBands;
 /// The most bands a graphic equalizer has: the thirty-one of a third-octave bank.
 const MAX_BANDS: usize = 31;
 
-/// The cells an app writes to move a [`GraphicEq`]; clones share the cells.
+/// The sliders of a [`GraphicEq`]: the gain of each band.
 ///
-/// Each gain is clamped to the dsp's `MAX_GAIN` (200 dB) either way, where the filter reads it,
-/// after the control input has moved it; a cell keeps what was written.
+/// Clones are the same sliders, so any thread can have one. The node limits each gain to 200 dB
+/// either way, after the control input has moved it.
 #[derive(Clone, Debug, Controls)]
 pub struct GraphicControls {
-    /// The gain of each band, lowest band first, as many as the bank's
-    /// [`count`](GraphicBands::count). A control input moves it linearly, in decibels.
+    /// The gain of each band in decibels, lowest first, as many as
+    /// [`count`](GraphicBands::count). A control input adds to it.
     pub gains: Box<[Param<Db>]>,
 }
 
-/// A graphic equalizer over tutti-dsp-recursive-design's `GraphicBands`: one peaking bell for each
-/// ISO 266 band of an octave or a third-octave bank, a gain each, of a width and a bank chosen when
-/// it is built.
+/// A graphic equalizer: a slider for each of 10 octave bands or 31 third-octave bands.
+///
+/// The centres are the standard ISO 266 frequencies. Each band is a cookbook bell of the width
+/// [`GraphicBands::q`], run by `tutti-dsp-recursive-design`. For a single adjustable band use
+/// [`EqBand`](crate::EqBand).
+///
+/// # How loud it is
+///
+/// All sliders at 0 dB change nothing, and a band whose centre is not below Nyquist does nothing.
+/// At its centre a band has nearly its own gain while its neighbours are at 0 dB; neighbours add to
+/// it. The gains multiply, so many bands near the 200 dB limit can overflow `f32`, and the output
+/// is then not finite.
 ///
 /// # Ports
 ///
-/// The declaration is, in this order:
-///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio inputs 1 up to the band count: the gain control input of each band, lowest band first,
-///    mono, an offset added to the band's gain in decibels;
-/// 3. audio output 0: the equalized signal, of the signal's map.
-///
-/// A control input left unwired reads silence, which moves nothing.
-///
-/// # Response
-///
-/// Each band is a cookbook bell of the quality factor [`GraphicBands::q`] at its nominal centre;
-/// a bank whose gains are all 0 dB is the identity, and a band whose centre is not below Nyquist
-/// is the identity. At its centre a band whose neighbours are at 0 dB has nearly its gain: the
-/// neighbours' skirts add to it. The bands' gains multiply, so bands at or near `MAX_GAIN`
-/// together can pass `f32`'s range, and an `f32` equalizer's output is then not finite.
-///
-/// # Controls
-///
-/// The bank is aimed at every frame that is a multiple of [`GRID`](crate::GRID) (counted from
-/// frame 0 of the graph's outputs, so the output does not depend on where the blocks were cut), at
-/// the gains each control has at that frame, and the dsp ramps to them in [`GRID`](crate::GRID)
-/// frames. A control input that is NaN or infinite at that frame moves nothing. The design is made
-/// again only when a gain moved.
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
+/// | audio inputs 1 onwards | the gain control input of each band, lowest first, mono: decibels |
+/// | audio output 0 | the equalized signal, with the signal's channels |
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is none. With the signal and every control input silent for the bank's tail to 120
-/// dB down (`Filter::tail`) the node reports idle and clears the filter's state in that call.
-/// A write to a cell wakes a skipped node (`Processor::wakes`), so from that call on it plays as a
-/// node called all along does.
+/// There is no latency. With its inputs silent it rests once it has rung out, to 120 dB down.
 ///
-/// # Example
+/// # Changing the gains
+///
+/// Sliders and control inputs are read every [`GRID`](crate::GRID) frames (16), and the filter
+/// glides there over 16 frames.
+///
+/// # Examples
+///
+/// Raising the 1 kHz slider by 6 dB doubles a 1 kHz tone:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_filter::{GraphicBands, GraphicEq};
 /// use tutti_units::Db;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (mut eq, controls) = GraphicEq::<f32>::new(ChannelMap::STEREO, GraphicBands::Octave);
-/// controls.gains[5].store(Db::new(6.0));
-/// let (declaration, _processor) = prepare_alone(&mut eq, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 1 + 10);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// let (mut eq, controls) = GraphicEq::<f32>::new(ChannelMap::MONO, GraphicBands::Octave);
+/// controls.gains[5].store(Db::new(6.0)); // 31.5, 63, 125, 250, 500, then 1000 Hz
+///
+/// let mut rig = NodeRig::prepare(&mut eq, RenderConfig::default())?;
+/// let signal = rig.declaration().audio_inputs().iter().next().unwrap().0;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// # let mut peak = 0.0f32;
+/// for block in 0..10_u64 {
+///     for (i, x) in rig.audio_input_mut(signal).plane_mut(0).iter_mut().take(480).enumerate() {
+///         *x = (std::f32::consts::TAU * (block * 480 + i as u64) as f32 / 48.0).sin();
+///     }
+///     # let at = OutputFrame::new(Frame::new(block * 480), Alignment::ZERO, Arrival::ZERO);
+///     rig.run(Samples::new(480), at)?;
+///     # if block == 9 { peak = rig.audio_output(out).plane(0)[..480].iter().fold(0.0, |p: f32, y| p.max(y.abs())); }
+/// }
+/// // The loudest sample of the last block.
+/// assert!((peak - 1.995).abs() < 1e-2);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
 pub struct GraphicEq<F> {
@@ -89,8 +96,17 @@ pub struct GraphicEq<F> {
 }
 
 impl<F: Float> GraphicEq<F> {
-    /// A graphic equalizer of `bands` over `map` with every band at 0 dB, and the cells that move
-    /// the gains.
+    /// Creates a graphic equalizer of `bands` for the channels of `map`, all sliders at 0 dB.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_nodes_filter::{GraphicBands, GraphicEq};
+    ///
+    /// let (_node, controls) = GraphicEq::<f32>::new(ChannelMap::STEREO, GraphicBands::ThirdOctave);
+    /// assert_eq!(controls.gains.len(), 31);
+    /// ```
     #[must_use]
     pub fn new(map: ChannelMap, bands: GraphicBands) -> (Self, GraphicControls) {
         let controls = GraphicControls {

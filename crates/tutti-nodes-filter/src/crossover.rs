@@ -17,27 +17,29 @@ use tutti_units::{Hz, SampleRate, Samples, Tail};
 /// How much higher than the split before it a split reads at least: 1 percent.
 const SPACING: f64 = 1.01;
 
-/// The cells an app writes to move a [`Crossover`]; clones share the cells.
+/// The knobs of a [`Crossover`]: the frequency of each split.
 ///
-/// Each split is clamped to [`MIN_CUTOFF`](crate::MIN_CUTOFF) up to 0.499 of the sample rate where
-/// the crossover reads its cell, and then to at least 1 percent above the split before it (a split
-/// that would be lower or the same is read just above it, and splits that would pass the top are read
-/// just below it); a cell keeps what was written. What a control input adds is kept by the dsp runner
-/// in its own domain (`CrossoverDesign::clamped`, which keeps the splits at least 0.1 percent apart).
+/// Clones are the same knobs, so any thread can have one.
+///
+/// The node limits each split to [`MIN_CUTOFF`](crate::MIN_CUTOFF) up to 0.499 of the sample rate,
+/// and keeps each at least 1 percent above the one before. A split that would be too low is read
+/// just above its neighbour, and splits past the top just below it. A knob keeps what you wrote.
 #[derive(Clone, Debug, Controls)]
 pub struct CrossoverControls {
-    /// The frequency of each split, lowest band's edge first. A control input moves it in octaves.
+    /// The frequency of each split, lowest first. A control input moves it in octaves.
+    ///
+    /// What a control input adds keeps the splits at least 0.1 percent apart.
     pub splits: Box<[Param<Hz>]>,
 }
 
-/// What [`Crossover::new`] refuses: a count of splits that does not make two to six bands.
+/// The error of [`Crossover::new`]: not 1 to 5 splits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SplitCountError {
     splits: usize,
 }
 
 impl SplitCountError {
-    /// The count of splits that was refused.
+    /// Returns the number of splits that was refused.
     #[must_use]
     pub const fn splits(&self) -> usize {
         self.splits
@@ -56,67 +58,65 @@ impl fmt::Display for SplitCountError {
 
 impl core::error::Error for SplitCountError {}
 
-/// A Linkwitz-Riley crossover over tutti-dsp-recursive-design: a band tree of two to six bands,
-/// of a width and a band count chosen when it is built.
+/// Splits a signal into two to six bands by frequency, one output for each.
+///
+/// Use it to process the lows, mids and highs apart, as a multiband compressor does. It is a
+/// *Linkwitz-Riley* crossover of order 4 from `tutti-dsp-recursive-design`: the bands add back up
+/// to the same level at every frequency.
+///
+/// # How loud each band is
+///
+/// Each split is a low-pass and a high-pass that are both 6.02 dB down (a gain of 0.5) at the split
+/// and in step there, so they sum to a flat level. Every band also passes through the all-pass of
+/// the splits above it, so all bands together sum flat too. The sum has its phase shifted (an
+/// all-pass), and is not a delayed copy of the input. The lowest band has the gain 1 at DC and the
+/// others none.
 ///
 /// # Ports
 ///
-/// The declaration is, in this order:
+/// With `n` splits there are `n + 1` bands:
 ///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio inputs 1 up to the split count: the control input of each split, lowest first, mono,
-///    an offset in octaves;
-/// 3. audio outputs 0 up to the band count: the band of each output, lowest first, each of the
-///    signal's map.
-///
-/// A control input left unwired reads silence, which moves nothing.
-///
-/// # Response
-///
-/// Each split is a Linkwitz-Riley pair of order 4: a low-pass and a high-pass of two cascaded
-/// second-order Butterworth sections, each 6.02 dB down (a gain of 0.5) at the split and in phase
-/// there, so that the two sum to a flat magnitude. Every band carries the all-pass of the splits
-/// above it, so the bands of the whole crossover sum to a flat magnitude at every frequency (an
-/// all-pass, not a delayed copy). The lowest band has the gain 1 at DC and the others none.
-///
-/// # Controls
-///
-/// The cells are read at every frame that is a multiple of [`GRID`] (counted from frame 0 of the
-/// graph's outputs) and on the first frame of a node added past frame 0, and the dsp moves its splits to a new design
-/// in [`GRID`] frames; the design is made again only when a cell moved. The control inputs go to the
-/// dsp runner (`CrossoverSignals`) and are never ramped: they are read at every 8th frame counted from
-/// the frame the node was built at (frame 0 of the graph's outputs, for a node that was skipped or
-/// added late), so an input acts from the next of those. A frame that is not finite moves nothing, and
-/// the output does not depend on where the blocks were cut.
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
+/// | audio inputs 1 to `n` | the control input of each split, lowest first, mono: octaves |
+/// | audio outputs 0 to `n` | the bands, lowest first, each with the signal's channels |
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is none. With the signal and every control input silent for the longest tail of the
-/// bands, to 120 dB down (`Crossover::tail`, read from the poles of each band's sections, and no
-/// figure while a split moves or a control input moved one in the last call), the node reports idle
-/// and clears the states in that call, and a skipped crossover is moved on by the frames skipped
-/// (`Crossover::advance`). It reports too once the splits have arrived and every state is exactly
-/// 0. A write to a cell wakes a skipped node (`Processor::wakes`), which moves
-/// the crossover on before it reads the cell, so from that call on it plays as a node called all
-/// along does. The bands are written through a scratch buffer of the largest block that
-/// the node allocates when it is prepared.
+/// There is no latency. With its inputs silent it rests once every band has rung out, to 120 dB
+/// down, or once every value inside it is 0. Preparing it allocates a buffer of the largest block.
 ///
-/// # Example
+/// # Changing the splits
+///
+/// The knobs are read every [`GRID`] frames (16), and the splits glide there over 16
+/// frames. The control inputs are read every 8 frames, counted from frame 0 of the graph's outputs,
+/// and do not glide.
+///
+/// # Examples
+///
+/// A constant signal is at 0 Hz, so it comes out of the lowest band only:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_filter::Crossover;
 /// use tutti_units::Hz;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// // Three bands: below 300 Hz, from 300 Hz to 3 kHz and above.
-/// let (mut crossover, controls) =
-///     Crossover::<f32>::new(ChannelMap::STEREO, &[Hz::new(300.0), Hz::new(3_000.0)])?;
-/// controls.splits[1].store(Hz::new(4_000.0));
-/// let (declaration, _processor) = prepare_alone(&mut crossover, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 3);
-/// assert_eq!(declaration.audio_outputs().len(), 3);
+/// // Three bands: below 300 Hz, 300 Hz to 3 kHz, and above.
+/// let (mut crossover, _controls) =
+///     Crossover::<f32>::new(ChannelMap::MONO, &[Hz::new(300.0), Hz::new(3_000.0)])?;
+///
+/// let mut rig = NodeRig::prepare(&mut crossover, RenderConfig::default())?;
+/// let [signal, ..] = rig.declaration().audio_inputs().indices::<3>()?;
+/// let [low, mid, high] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(signal).plane_mut(0).fill(1.0);
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(512), start)?;
+/// for (band, level) in [(low, 1.0), (mid, 0.0), (high, 0.0)] {
+///     assert!((rig.audio_output(band).plane(0)[511] - level).abs() < 1e-3);
+/// }
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
@@ -127,12 +127,25 @@ pub struct Crossover<F> {
 }
 
 impl<F: Float> Crossover<F> {
-    /// A crossover over `map` with a split at each of `frequencies` (one more band than splits), and
-    /// the cells that move them.
+    /// Creates a crossover for the channels of `map`, with a split at each of `frequencies`, and
+    /// the knobs that move them.
     ///
     /// # Errors
     ///
-    /// [`SplitCountError`] for no split or more than five.
+    /// Returns [`SplitCountError`] for no split or more than five.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_nodes_filter::Crossover;
+    /// use tutti_units::Hz;
+    ///
+    /// let (_node, controls) = Crossover::<f32>::new(ChannelMap::STEREO, &[Hz::new(1_000.0)])?;
+    /// controls.splits[0].store(Hz::new(800.0));
+    /// assert!(Crossover::<f32>::new(ChannelMap::STEREO, &[]).is_err());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn new(
         map: ChannelMap,
         frequencies: &[Hz],

@@ -9,68 +9,79 @@ use tutti_units::{Drive, Hz, Resonance, SampleRate};
 
 pub use tutti_dsp_analog_filter::{LadderSaturation, LadderType};
 
-/// A four-stage Moog ladder filter over tutti-dsp-analog-filter, of a tap, a saturation model and
-/// a width chosen when it is built.
+/// The Moog ladder: the classic synthesizer filter, low-pass or high-pass.
+///
+/// It has four stages, and runs the model of `tutti-dsp-analog-filter`. For a filter without
+/// analog character use [`Svf`](crate::Svf).
+///
+/// # Choosing the settings
+///
+/// The [`LadderType`] chooses low-pass or high-pass, 12 or 24 dB an octave. The
+/// [`LadderSaturation`] chooses whether loud signals are rounded off; see its docs.
+///
+/// # How loud it is
+///
+/// These figures are for the [`Linear`](LadderSaturation::Linear) model, with `k = 4 resonance`:
+///
+/// | | gain |
+/// |---|---|
+/// | 24 dB low-pass at DC | `1 / (1 + k)` |
+/// | 24 dB low-pass at the cutoff | `1 / \|4 - k\|` |
+/// | 12 dB low-pass at the cutoff | `0.5 / \|1 - k / 4\|` |
+/// | a high-pass at the cutoff | that of its low-pass, and 0 at DC |
+///
+/// So more resonance makes the low end quieter. The response is the bilinear transform of the
+/// analog ladder `1 / ((1 + s)^4 + k)`, prewarped at the cutoff. The saturating models differ for
+/// a loud signal. At a resonance of 1 it oscillates by itself at the cutoff.
 ///
 /// # Ports
 ///
-/// The declaration is, in this order:
-///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio input 1: the cutoff control input, mono, an offset in octaves;
-/// 3. audio input 2: the resonance control input, mono, an offset added to the resonance;
-/// 4. audio input 3: the drive control input, mono, an offset added to the drive;
-/// 5. audio output 0: the filtered signal, of the signal's map.
-///
-/// A control input left unwired reads silence, which moves nothing.
-///
-/// # Response
-///
-/// With the [`Linear`](LadderSaturation::Linear) model the response is the bilinear image of the
-/// analog ladder `1 / ((1 + s)^4 + k)` with `k = 4 resonance`, prewarped at the cutoff: a 24 dB
-/// low-pass has the gain `1 / |4 - k|` at the cutoff and `1 / (1 + k)` at DC, a 12 dB low-pass
-/// the gain `0.5 / |1 - k / 4|` at the cutoff, and a high-pass the gain of its low-pass at the
-/// cutoff and none at DC. The saturating models differ for a loud signal. At a resonance of 1 the
-/// ladder oscillates by itself at the cutoff.
-///
-/// # Controls
-///
-/// The filter is aimed at every frame that is a multiple of [`GRID`](crate::GRID) (counted from
-/// frame 0 of the graph's outputs, so the output does not depend on where the blocks were cut), at
-/// the value each control has at that frame, and the dsp ramps to it in [`GRID`](crate::GRID)
-/// frames. A control input that is NaN or infinite at that frame moves nothing. The design is made
-/// again only when a value it is made from moved. The ranges are those of [`AnalogControls`].
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
+/// | audio input 1 | the cutoff control input, mono: octaves to add |
+/// | audio input 2 | the resonance control input, mono: what to add to the resonance |
+/// | audio input 3 | the drive control input, mono: what to add to the drive |
+/// | audio output 0 | the filtered signal, with the signal's channels |
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is none. With the signal and the three control inputs silent for the filter's tail
-/// to 120 dB down (`Filter::tail`), or once every state is exactly 0, the node reports idle and
-/// clears the filter's state in that call. A resonance of 1 under the linear model never decays, and the node then never reports
-/// idle.
-/// A write to a cell wakes a skipped node (`Processor::wakes`), so from that call on it plays as a
-/// node called all along does.
+/// There is no latency. With all inputs silent it rests once it has rung out, to 120 dB down or to
+/// exactly 0. At a resonance of 1 in the linear model the ring never ends, so it never rests.
 ///
-/// # Example
+/// # Changing the controls
+///
+/// Knobs and control inputs are read every [`GRID`](crate::GRID) frames (16), and the filter glides
+/// there over 16 frames.
+///
+/// # Examples
+///
+/// A constant signal is at 0 Hz. At a resonance of 0.5, `k` is 2 and a third of it comes through:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_filter::{Ladder, LadderSaturation, LadderType};
 /// use tutti_units::{Drive, Hz, Resonance};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (mut filter, controls) = Ladder::<f32>::new(
-///     ChannelMap::STEREO,
+/// let (mut filter, _controls) = Ladder::<f32>::new(
+///     ChannelMap::MONO,
 ///     LadderType::LP24,
-///     LadderSaturation::PerStage,
+///     LadderSaturation::Linear,
 ///     Hz::new(1_000.0),
 ///     Resonance::new(0.5).unwrap(),
 ///     Drive::UNITY,
 /// );
-/// controls.cutoff.store(Hz::new(2_000.0));
-/// let (declaration, _processor) = prepare_alone(&mut filter, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 4);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+///
+/// let mut rig = NodeRig::prepare(&mut filter, RenderConfig::default())?;
+/// let [signal, ..] = rig.declaration().audio_inputs().indices::<4>()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(signal).plane_mut(0).fill(1.0);
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(512), start)?;
+/// assert!((rig.audio_output(out).plane(0)[511] - 1.0 / 3.0).abs() < 1e-3);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
 pub struct Ladder<F> {
@@ -82,8 +93,26 @@ pub struct Ladder<F> {
 }
 
 impl<F: Float> Ladder<F> {
-    /// A ladder of `ladder_type` and `saturation` over `map`, at `cutoff`, `resonance` and `drive`, and the
-    /// cells that move them.
+    /// Creates a ladder for the channels of `map`, and the knobs that move it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_nodes_filter::{Ladder, LadderSaturation, LadderType};
+    /// use tutti_units::{Drive, Hz, Resonance};
+    ///
+    /// let (_node, controls) = Ladder::<f32>::new(
+    ///     ChannelMap::STEREO,
+    ///     LadderType::LP24,
+    ///     LadderSaturation::PerStage,
+    ///     Hz::new(1_000.0),
+    ///     Resonance::MIN,
+    ///     Drive::UNITY,
+    /// );
+    /// controls.cutoff.store(Hz::new(2_000.0));
+    /// controls.resonance.store(Resonance::new(0.7).unwrap());
+    /// ```
     #[must_use]
     pub fn new(
         map: ChannelMap,

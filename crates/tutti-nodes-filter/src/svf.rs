@@ -15,91 +15,81 @@ use tutti_nodes_idle::Idle;
 use tutti_param::{Controls, Param, Stepped};
 use tutti_units::{Hz, Latency, Q, SampleRate, Samples, Tail};
 
-/// The cells an app writes to move a [`Svf`]; clones share the cells.
+/// The knobs of a [`Svf`]: its cutoff, resonance and response.
 ///
-/// The cutoff is clamped to [`MIN_CUTOFF`](crate::MIN_CUTOFF) up to the upper edge of the dsp
-/// design's `Svf::cutoff_range` at the sample rate, and the resonance to its `Svf::MIN_Q` up to
-/// `Svf::MAX_Q`, where the filter reads them; a cell keeps what was written. What a control input
-/// adds is clamped by the filter to the dsp's own ranges: the resonance to the same one, the cutoff
-/// to `Svf::cutoff_range`, whose lower edge is 1 Hz, so an input may take the cutoff below the 20 Hz
-/// that bounds the cell.
+/// Clones are the same knobs, so any thread can have one.
+///
+/// The node limits the cutoff to [`MIN_CUTOFF`](crate::MIN_CUTOFF) up to 0.499 of the sample rate,
+/// and the resonance to 0.01 up to 1000, when it reads them; a knob keeps what you wrote. A control
+/// input is limited to the same ranges, except that it may take the cutoff down to 1 Hz.
 #[derive(Clone, Debug, Controls)]
 pub struct SvfControls {
-    /// The cutoff or centre frequency. A control input moves it in octaves, frame by frame.
+    /// The cutoff, or the centre of a band. A control input moves it in octaves.
     pub cutoff: Param<Hz>,
-    /// The quality factor. A control input moves it linearly, frame by frame.
+    /// The quality factor, `Q`. A control input adds to it.
     pub resonance: Param<Q>,
-    /// What the filter passes. No control input moves it. A write is taken at the next grid point
-    /// and the filter ramps to the coefficients of the new response in [`GRID`]
-    /// frames, with the state it has: every response is the same state-variable section.
+    /// What the filter keeps. No control input moves it.
+    ///
+    /// A change glides over 16 frames, and the filter keeps its state.
     pub response: Param<Response>,
 }
 
-/// A state-variable filter over tutti-dsp-section's `ModulatedSvf`, of a response and a
-/// width chosen when it is built.
+/// A clean filter for sweeping: low-pass, high-pass, band-pass, notch or all-pass.
+///
+/// It is a *state-variable* filter of 12 dB an octave, the one to try first. It stays well behaved
+/// while its cutoff moves fast. For an analog character use [`Ladder`](crate::Ladder), and for a
+/// steeper cut [`Cut`](crate::Cut). It runs `tutti_dsp_section::ModulatedSvf`.
+///
+/// # Choosing the settings
+///
+/// The [`Response`] is what it keeps. `Q::BUTTERWORTH` (about 0.707) is a flat low-pass with no
+/// peak at the cutoff. A higher `Q` adds a peak there.
 ///
 /// # Ports
 ///
-/// The declaration is, in this order:
-///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio input 1: the cutoff control input, mono, an offset in octaves;
-/// 3. audio input 2: the resonance control input, mono, an offset added to the resonance;
-/// 4. audio output 0: the filtered signal, of the signal's map.
-///
-/// The response is a setting with no control input, since an offset to a choice means nothing.
-/// The signal has a port of its input and one of its output, not an in-place port, because the
-/// dsp filter reads one block and writes another and has no in-place form. A control input left
-/// unwired reads silence, which moves nothing.
-///
-/// # Controls
-///
-/// The filter is aimed at the cells and the response at every frame that is a multiple of
-/// [`GRID`] (counted from frame 0 of the graph's outputs, so the output does not depend
-/// on where the blocks were cut), and ramps there in [`GRID`] frames. A block that
-/// starts between two points begins with a stretch that keeps the aim of the block before. The
-/// design is made again only when a value it is made from moved.
-///
-/// A control input is added to its control's ramped value by the dsp filter
-/// ([`Control::modulation`](tutti_nodes_control::Control::modulation), the dsp's
-/// `ModulatedSvfSignals`) and is never ramped itself. The inputs are read every
-/// [`ModulatedSvf::STRIDE`](tutti_dsp_section::ModulatedSvf::STRIDE) (8) frames, at the frames of
-/// the graph's outputs that are a multiple of it: the offsets of that frame apply up to the next
-/// one, and the frames between are not read. A frame that is not finite moves nothing.
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
+/// | audio input 1 | the cutoff control input, mono: octaves to add |
+/// | audio input 2 | the resonance control input, mono: what to add to `Q` |
+/// | audio output 0 | the filtered signal, with the signal's channels |
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is the dsp filter's (none). With the signal and both control inputs silent the node
-/// reports idle when the filter's tail to 120 dB down (`ModulatedSvf::tail`) has run, clearing the
-/// filter's state in that call, so that the calls the renderer then skips and calls that would have
-/// filtered silence give the same bits, or when every state is exactly 0
-/// (`ModulatedSvf::is_at_rest`), clearing nothing, whichever comes first. The filter states no tail
-/// while it ramps or after a call with an offset on an input. The node stays idle through the silent
-/// calls that follow. A write to a cell wakes a skipped node (`Processor::wakes`), which moves the
-/// filter's count of frames on by the frames skipped (`ModulatedSvf::advance`) before it reads the
-/// cell, so the frames the inputs are read at stay those of the graph, and from that call on it
-/// plays as a node called all along does. A node first called past frame 0 of the graph's outputs
-/// counts the frames before it the same way, and takes its cells at once.
+/// There is no latency. With all inputs silent it rests once it has rung out to 120 dB down, or
+/// once every value inside it is exactly 0. Writing a knob wakes it.
 ///
-/// # Example
+/// # Changing the controls
+///
+/// Knobs are read every [`GRID`] frames (16), and the filter glides there over 16
+/// frames. The control inputs are read every 8 frames, counted from frame 0 of the graph's
+/// outputs: the value of that frame applies up to the next one. They are added to the gliding
+/// value, so they can sweep fast.
+///
+/// # Examples
+///
+/// A constant signal is at 0 Hz, so a low-pass keeps it and a high-pass removes it:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_filter::{Response, Svf};
 /// use tutti_units::{Hz, Q};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (mut filter, controls) = Svf::<f32>::new(
-///     ChannelMap::STEREO,
-///     Response::LowPass,
-///     Hz::new(1_000.0),
-///     Q::BUTTERWORTH,
-/// );
-/// controls.cutoff.store(Hz::new(2_000.0));
-/// let (declaration, _processor) = prepare_alone(&mut filter, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 3);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// for (response, kept) in [(Response::LowPass, 1.0), (Response::HighPass, 0.0)] {
+///     let (mut filter, _controls) =
+///         Svf::<f32>::new(ChannelMap::MONO, response, Hz::new(1_000.0), Q::BUTTERWORTH);
+///
+///     let mut rig = NodeRig::prepare(&mut filter, RenderConfig::default())?;
+///     let [signal, _cutoff, _resonance] = rig.declaration().audio_inputs().indices()?;
+///     let [out] = rig.declaration().audio_outputs().indices()?;
+///     rig.audio_input_mut(signal).plane_mut(0).fill(1.0);
+///     # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+///     rig.run(Samples::new(512), start)?;
+///     assert!((rig.audio_output(out).plane(0)[511] - kept).abs() < 1e-4);
+/// }
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
 pub struct Svf<F> {
@@ -111,8 +101,25 @@ pub struct Svf<F> {
 }
 
 impl<F: Float> Svf<F> {
-    /// A filter of `response` over `map`, at `cutoff` and `resonance`, and the cells that move
-    /// them.
+    /// Creates a filter for the channels of `map`, and the knobs that move it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_nodes_filter::{Response, Svf};
+    /// use tutti_units::{Hz, Q};
+    ///
+    /// let (_node, controls) = Svf::<f32>::new(
+    ///     ChannelMap::STEREO,
+    ///     Response::LowPass,
+    ///     Hz::new(1_000.0),
+    ///     Q::BUTTERWORTH,
+    /// );
+    /// controls.cutoff.store(Hz::new(2_000.0));
+    /// controls.response.store(Response::Notch);
+    /// assert_eq!(controls.response.load(), Response::Notch);
+    /// ```
     #[must_use]
     pub fn new(
         map: ChannelMap,

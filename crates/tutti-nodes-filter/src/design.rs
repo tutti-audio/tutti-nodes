@@ -8,12 +8,14 @@ use tutti_dsp_section::{Series, Svf, SvfCoefficients, SvfShape};
 use tutti_param::Stepped;
 use tutti_units::{Drive, Hz, SampleRate};
 
-/// The frames between two retargets of the filter: the length of the dsp `Filter`'s ramp and the
-/// step of the control grid.
+/// How often, in frames, the nodes read their controls, and how long a filter takes to move: 16.
+///
+/// The frames are counted from frame 0 of the graph's outputs.
 pub const GRID: usize = 16;
 
-/// The lowest cutoff or centre frequency of any filter of this crate, 20 Hz: the bottom of the
-/// audible band. A cutoff control reads a value below it as this one.
+/// The lowest frequency a cutoff or centre can have, 20 Hz: the bottom of what we hear.
+///
+/// A lower value is read as this one.
 pub const MIN_CUTOFF: Hz = Hz::new(20.0);
 
 /// The range of a cutoff or centre control at `rate`: [`MIN_CUTOFF`] up to the highest the dsp's
@@ -27,25 +29,28 @@ pub(crate) fn drive_range() -> RangeInclusive<Drive> {
     MIN_DRIVE..=MAX_DRIVE
 }
 
-/// What the filter passes, a response of the trapezoidal state-variable filter.
+/// What a [`Svf`](crate::Svf) keeps of a signal.
 ///
-/// The cutoff control is the corner of a low-pass or a high-pass and the centre of the others;
-/// the resonance control is the quality factor `Q` of all of them.
+/// The cutoff control sets the corner of a low-pass or high-pass, and the centre of the other
+/// responses. The resonance control is the *quality factor* `Q` of all of them: the higher, the
+/// sharper the peak or the narrower the band.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Stepped)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Response {
-    /// Passes what is below the cutoff (a gain of 1 at DC), 12 dB per octave above it.
+    /// Keeps what is below the cutoff, and falls by 12 dB an octave above it. Gain 1 at DC.
     LowPass,
-    /// Passes what is above the cutoff (a gain of 0 at DC), 12 dB per octave below it.
+    /// Keeps what is above the cutoff, and falls by 12 dB an octave below it. Gain 0 at DC.
     HighPass,
-    /// Passes a band around the centre, with a gain of `1 / Q` at it.
+    /// Keeps a band around the centre, with a gain of 1 at the centre whatever the `Q`.
     BandPass,
-    /// Passes a band around the centre, with a gain of 1 at it whatever the `Q`.
+    /// Keeps a band around the centre, with a gain of `Q` at the centre.
+    ///
+    /// The far sides of the band stay at the same level while `Q` changes, hence the name.
     ConstantSkirtBandPass,
-    /// Stops a band around the centre.
+    /// Removes a narrow band around the centre.
     Notch,
-    /// Passes every frequency at gain 1 and turns the phase around the centre.
+    /// Keeps every frequency at gain 1 and shifts the phase around the centre.
     AllPass,
 }
 

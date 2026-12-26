@@ -10,21 +10,25 @@ use tutti_nodes_control::{Control, Ports};
 use tutti_param::{Controls, Param};
 use tutti_units::{Drive, Hz, Resonance, SampleRate};
 
-/// The cells an app writes to move a [`Ladder`](crate::Ladder), a
-/// [`DiodeLadder`](crate::DiodeLadder) or a [`SallenKey`](crate::SallenKey); clones share the
-/// cells.
+/// The knobs of a [`Ladder`](crate::Ladder), [`DiodeLadder`](crate::DiodeLadder) or
+/// [`SallenKey`](crate::SallenKey): cutoff, resonance and drive.
 ///
-/// The cutoff is clamped to [`MIN_CUTOFF`](crate::MIN_CUTOFF) up to 0.499 of the sample rate, the
-/// resonance to 0 up to 1 and the drive to [`MIN_DRIVE`](crate::MIN_DRIVE) (0) up to [`MAX_DRIVE`](crate::MAX_DRIVE) (1000, 60 dB), where the
-/// filter reads them, after the control input has moved them; a cell keeps what was written.
+/// Clones are the same knobs, so any thread can have one.
+///
+/// The node limits the cutoff to [`MIN_CUTOFF`](crate::MIN_CUTOFF) up to 0.499 of the sample rate,
+/// the resonance to 0 up to 1 and the drive to [`MIN_DRIVE`](crate::MIN_DRIVE) up to
+/// [`MAX_DRIVE`](crate::MAX_DRIVE) (1000, or 60 dB), after the control input has moved them. A knob
+/// keeps what you wrote.
 #[derive(Clone, Debug, Controls)]
 pub struct AnalogControls {
     /// The cutoff. A control input moves it in octaves.
     pub cutoff: Param<Hz>,
-    /// The loop gain as a fraction of the gain at which the circuit oscillates by itself (1). A
-    /// control input moves it linearly.
+    /// How much of the output is fed back, which makes a peak at the cutoff.
+    ///
+    /// At 1 the filter oscillates by itself. A control input adds to it.
     pub resonance: Param<Resonance>,
-    /// The gain into the loop. A control input moves it linearly.
+    /// The gain into the filter, which makes a saturating model distort. A control input adds to
+    /// it.
     pub drive: Param<Drive>,
 }
 

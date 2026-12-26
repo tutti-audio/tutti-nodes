@@ -11,21 +11,20 @@ use tutti_nodes_control::{Control, Ports};
 use tutti_param::{Controls, Param};
 use tutti_units::{Db, Hz, Q, SampleRate};
 
-/// The cells an app writes to move an [`EqBand`](crate::EqBand) or a [`Bell`](crate::Bell);
-/// clones share the cells.
+/// The knobs of an [`EqBand`](crate::EqBand) or a [`Bell`](crate::Bell): frequency, `Q` and gain.
 ///
-/// The frequency is clamped to [`MIN_CUTOFF`](crate::MIN_CUTOFF) up to 0.499 of the sample rate,
-/// the quality factor to `Svf::MIN_Q` up to `Svf::MAX_Q` (0.01 to 1000) and the gain to the range
-/// the node documents, where the band reads them, after the control input has moved them; a cell
-/// keeps what was written.
+/// Clones are the same knobs, so any thread can have one.
+///
+/// The node limits the frequency to [`MIN_CUTOFF`](crate::MIN_CUTOFF) up to 0.499 of the sample
+/// rate, `Q` to 0.01 up to 1000 and the gain to the range its page gives, after the control input
+/// has moved them. A knob keeps what you wrote.
 #[derive(Clone, Debug, Controls)]
 pub struct EqControls {
-    /// The centre of a bell, the corner of a shelf. A control input moves it in octaves.
+    /// The centre of a peak, or the corner of a shelf. A control input moves it in octaves.
     pub frequency: Param<Hz>,
-    /// The quality factor. A control input moves it linearly.
+    /// The *quality factor*: the higher, the narrower the peak. A control input adds to it.
     pub q: Param<Q>,
-    /// The gain at the centre of a bell, the gain of the shelved end. A control input moves it
-    /// linearly, in decibels.
+    /// The boost (positive) or cut (negative) in decibels. A control input adds to it.
     pub gain: Param<Db>,
 }
 

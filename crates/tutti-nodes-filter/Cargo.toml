@@ -3,7 +3,7 @@ name = "tutti-nodes-filter"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Filter nodes for the tutti graph: the state-variable filter, the Moog and diode ladders, the Sallen-Key filter, the cut filters, the equalizers, the crossover, the DC blocker, the comb and the slew, each control a cell and a control input"
+description = "Filter nodes for an audio graph: low-pass and high-pass, analog-style synth filters, equalizers and crossovers"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -57,6 +57,9 @@ tutti-nodes-contract = { path = "../../testing/tutti-nodes-contract" }
 # The allocation gate: the test binary installs `AllocDisabler`.
 assert_no_alloc.workspace = true
 tutti-graph-node = { workspace = true, features = ["testing"] }
+# The examples filter a tone in a graph.
+tutti-graph.workspace = true
+tutti-nodes-oscillator = { path = "../tutti-nodes-oscillator" }
 
 [[test]]
 name = "nodes"

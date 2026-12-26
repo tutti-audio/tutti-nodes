@@ -15,68 +15,72 @@ use tutti_units::{Ballistics, SampleRate, Seconds, Tail};
 
 use crate::design::GRID;
 
-/// The cells an app writes to move a [`Slew`]; clones share the cells.
+/// The knobs of a [`Slew`]: how fast it rises and falls.
 ///
-/// Each time is kept from zero up; zero follows the signal at once.
+/// Clones are the same knobs, so any thread can have one. A time below 0 is read as 0, which
+/// follows the signal at once.
 #[derive(Clone, Debug, Controls)]
 pub struct SlewControls {
-    /// The time constant while the signal is above the output. A control input moves it in
-    /// octaves.
+    /// The time constant while the signal is above the output. A control input moves it in octaves.
     pub rise: Param<Seconds>,
-    /// The time constant while the signal is at or under the output. A control input moves it in
+    /// The time constant while the signal is at or below the output. A control input moves it in
     /// octaves.
     pub fall: Param<Seconds>,
 }
 
-/// A one-pole smoother of a signal with a time constant to rise and another to fall, over
-/// tutti-dsp-dynamics' `Follower`: a slew for a control signal, or a lag for audio. It follows the
-/// signal itself, sign and all, not its level.
+/// Smooths a signal, with one speed for going up and another for going down.
 ///
-/// Each frame the output moves a fixed fraction of the way to the input, so after a time constant it
-/// has covered `1 - 1/e` of the way to a steady input. It is not a rate limiter: the step is
-/// proportional to the distance.
+/// Use it to take the steps out of a control signal, or as a soft lag on audio. It follows the
+/// signal itself, sign and all. To follow how *loud* a signal is, use the `EnvelopeFollower` of
+/// `tutti-nodes-modulation`.
+///
+/// Each sample the output moves a fixed share of the way to the input. After one time constant it
+/// has gone `1 - 1/e`, about 63 %, of the way to a steady input. It is not a limit on the speed:
+/// a longer way is moved faster. It runs `tutti-dsp-dynamics`' `Follower`.
 ///
 /// # Ports
 ///
-/// The declaration is, in this order:
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
+/// | audio input 1 | the rise control input, mono: octaves to add to the time |
+/// | audio input 2 | the fall control input, mono: octaves to add to the time |
+/// | audio output 0 | the smoothed signal, with the signal's channels |
 ///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio input 1: the rise control input, mono, an offset in octaves;
-/// 3. audio input 2: the fall control input, mono, an offset in octaves;
-/// 4. audio output 0: the smoothed signal, of the signal's map.
+/// # Latency, tail and idle
 ///
-/// A control input left unwired reads silence, which moves nothing.
+/// There is no latency. Every channel starts at 0. A sample that is not finite leaves the output
+/// where it was. The node rests once its inputs are silent and the output no longer moves: at 0,
+/// or, under a time so long that each step rounds to nothing, where the sound left it. Writing a
+/// time wakes it.
 ///
-/// # Controls
+/// # Changing the times
 ///
-/// The times are read at every frame that is a multiple of [`GRID`] (counted from
-/// frame 0 of the graph's outputs, so the output does not depend on where the blocks were cut), and
-/// a new time acts at once: the output does not jump, since only its rate changes.
+/// The times are read every [`GRID`] frames (16) and act at once. The output does not
+/// jump, since only its speed changes.
 ///
-/// # Latency and idle
+/// # Examples
 ///
-/// There is no latency. Every channel starts at 0. A frame that is not finite leaves the output
-/// where it was. The node reports idle once the signal and both control inputs are silent and one
-/// frame of silence leaves every channel as it is: at 0, which a falling output comes to when it is
-/// negligibly small, or, under a time so long that its step is 0, where the sound left it, which the
-/// node then names ([`Io::rest_audio`](tutti_graph_node::Io::rest_audio)). A write of a time wakes
-/// it.
-///
-/// # Example
+/// A step up, with a rise time of 1 ms (48 samples):
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_filter::Slew;
 /// use tutti_units::Seconds;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (mut slew, controls) =
+/// let (mut slew, _controls) =
 ///     Slew::<f32>::new(ChannelMap::MONO, Seconds::new(0.001), Seconds::new(0.05));
-/// controls.fall.store(Seconds::new(0.2));
-/// let (declaration, _processor) = prepare_alone(&mut slew, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 3);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+///
+/// let mut rig = NodeRig::prepare(&mut slew, RenderConfig::default())?;
+/// let [signal, ..] = rig.declaration().audio_inputs().indices::<3>()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(signal).plane_mut(0).fill(1.0);
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(64), start)?;
+/// assert!((rig.audio_output(out).plane(0)[47] - 0.632).abs() < 1e-3);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
 pub struct Slew<F> {
@@ -87,7 +91,19 @@ pub struct Slew<F> {
 }
 
 impl<F: Float> Slew<F> {
-    /// A slew of `map` with a rise of `rise` and a fall of `fall`, and the cells that move them.
+    /// Creates a slew for the channels of `map`, and the knobs of its two times.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_nodes_filter::Slew;
+    /// use tutti_units::Seconds;
+    ///
+    /// let (_node, controls) =
+    ///     Slew::<f32>::new(ChannelMap::MONO, Seconds::new(0.001), Seconds::new(0.05));
+    /// controls.fall.store(Seconds::new(0.2)); // let go more slowly
+    /// ```
     #[must_use]
     pub fn new(map: ChannelMap, rise: Seconds, fall: Seconds) -> (Self, SlewControls) {
         let controls = SlewControls {
