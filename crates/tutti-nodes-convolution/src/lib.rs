@@ -27,9 +27,9 @@
 //! let parts = Graph::<f32>::builder().build()?;
 //! let (mut graph, mut renderer) = (parts.graph, parts.renderer);
 //!
-//! // The node goes into the graph, and you keep the handle.
+//! // The node goes into the graph, and you keep its controls.
 //! let (tone, _) = Oscillator::<f32>::new(OscillatorWave::Sine, Hz::new(440.0), Amplitude::UNITY);
-//! let (convolver, mut handle) =
+//! let (convolver, controls) =
 //!     Convolver::<f32>::new(ChannelMap::MONO, response(&[0.5])?, Swap::default())?;
 //!
 //! let (tone_key, conv_key) = (NodeKey::new(1), NodeKey::new(2));
@@ -53,10 +53,10 @@
 //! assert!((loudest(480) - 0.5).abs() < 0.01);
 //!
 //! // From any thread: a new response. The node crossfades to it over 50 ms, 2400 frames.
-//! let set = handle.set(response(&[0.25])?)?;
+//! let set = controls.response.set(response(&[0.25])?)?;
 //! loudest(2_880);
 //! assert!((loudest(480) - 0.25).abs() < 0.01);
-//! assert!(handle.applied().has_reached(set));
+//! assert!(controls.response.applied().has_reached(set));
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
@@ -80,8 +80,8 @@
 //!
 //! # Replacing a response
 //!
-//! A node's [`ResponseHandle`] sets a new response while the node plays. The node crossfades to it,
-//! and the audio thread neither allocates nor frees anything. See [`ResponseHandle`] for when a
+//! [`ConvolverControls::response`] sets a new response while the node plays. The node crossfades to
+//! it, and the audio thread neither allocates nor frees anything. See [`ResponseHandle`] for when a
 //! response counts as applied and when old ones are freed.
 //!
 //! # Resting and skipping
@@ -124,7 +124,7 @@ mod node;
 mod response;
 mod swap;
 
-pub use node::{Convolver, MatrixConvolver};
+pub use node::{Convolver, ConvolverControls, MatrixConvolver};
 pub use response::{
     Head, ImpulseResponse, MatrixImpulseResponse, Partitioning, Response, ResponseError,
 };
@@ -139,16 +139,19 @@ pub use tutti_dsp_fir::{
 /// The node side of the audio graph: the `Node` trait and what a node is prepared with,
 /// re-exported.
 pub use tutti_graph_node;
+/// The trait of [`ConvolverControls`], with which a session keeps the controls of any node,
+/// re-exported.
+pub use tutti_param;
 /// The `Generation` that tells whether a change has reached the audio thread, re-exported.
 pub use tutti_rt_seqlock;
 /// The units, such as hertz or samples, of the values this crate takes and gives, re-exported.
 pub use tutti_units;
 
-// An app sets a response from a thread of its own.
+// An app sets a response from any thread, and a session shares the controls between threads.
 const _: () = {
-    const fn crosses_threads<T: Send>() {}
-    crosses_threads::<ResponseHandle<ImpulseResponse<f32>>>();
-    crosses_threads::<ResponseHandle<MatrixImpulseResponse<f64>>>();
+    const fn is_shared_by_threads<T: Send + Sync>() {}
+    is_shared_by_threads::<ConvolverControls>();
+    is_shared_by_threads::<ConvolverControls<MatrixImpulseResponse<f64>>>();
 };
 
 #[cfg(doctest)]

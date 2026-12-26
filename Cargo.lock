@@ -2498,6 +2498,7 @@ dependencies = [
  "tutti-nodes-control",
  "tutti-nodes-idle",
  "tutti-nodes-oscillator",
+ "tutti-param",
  "tutti-rt-metrics",
  "tutti-rt-seqlock",
  "tutti-units",

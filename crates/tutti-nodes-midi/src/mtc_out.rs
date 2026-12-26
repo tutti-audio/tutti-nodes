@@ -14,6 +14,7 @@ use tutti_units::{Frame, Losses, Samples};
 use crate::clock::stopped_transport;
 use crate::stepped::{releases, write};
 use tutti_nodes_control::{SyncedTransport, TransportSource};
+use tutti_param::Controls;
 use tutti_timeline::Transport;
 
 /// Sends the song's time to other devices as MIDI Time Code, so that they play or record in step.
@@ -121,13 +122,15 @@ pub struct MtcOut {
 
 /// The counts of an [`MtcOut`]. Each counts from when the node was made, and a clone reads the same
 /// count.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct MtcOutReadings {
     /// The messages the output refused: [`MtcCounts::refused`].
+    #[controls(skip)]
     pub losses: SharedCounter<Losses>,
     /// Transport changes the node did not follow.
     ///
     /// As for [`ArpeggiatorReadings`](crate::ArpeggiatorReadings::transport_losses).
+    #[controls(skip)]
     pub transport_losses: SharedCounter<Losses>,
 }
 

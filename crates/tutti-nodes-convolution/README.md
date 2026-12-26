@@ -40,9 +40,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let parts = Graph::<f32>::builder().build()?;
     let (mut graph, mut renderer) = (parts.graph, parts.renderer);
 
-    // The node goes into the graph, and you keep the handle.
+    // The node goes into the graph, and you keep its controls.
     let (tone, _) = Oscillator::<f32>::new(OscillatorWave::Sine, Hz::new(440.0), Amplitude::UNITY);
-    let (convolver, mut handle) =
+    let (convolver, controls) =
         Convolver::<f32>::new(ChannelMap::MONO, response(&[0.5])?, Swap::default())?;
 
     let (tone_key, conv_key) = (NodeKey::new(1), NodeKey::new(2));
@@ -66,10 +66,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!((loudest(480) - 0.5).abs() < 0.01);
 
     // From any thread: a new response. The node crossfades to it over 50 ms, 2400 frames.
-    let set = handle.set(response(&[0.25])?)?;
+    let set = controls.response.set(response(&[0.25])?)?;
     loudest(2_880);
     assert!((loudest(480) - 0.25).abs() < 0.01);
-    assert!(handle.applied().has_reached(set));
+    assert!(controls.response.applied().has_reached(set));
     Ok(())
 }
 ```

@@ -58,8 +58,7 @@ fn every_fade_starts_where_the_last_ended_and_the_newest_response_is_reached() {
             longest: Samples::ZERO,
             fade: Seconds::new(FADE as f64 / 48_000.0),
         };
-        let (mut slot, mut handle) =
-            ResponseSlot::new(ChannelCount::MONO, gain(1.0), swap).unwrap();
+        let (mut slot, handle) = ResponseSlot::new(ChannelCount::MONO, gain(1.0), swap).unwrap();
         let mut runner = slot
             .prepare(&mut PrepareContext::new(
                 &RenderConfig::default(),

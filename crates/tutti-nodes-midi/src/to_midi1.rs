@@ -14,6 +14,7 @@ use tutti_units::Losses;
 use crate::NOTES;
 use crate::events::each_event;
 use crate::sent::{keep_for, releases};
+use tutti_param::Controls;
 
 /// The most MIDI 1.0 messages one MIDI 2.0 message becomes: the four Control Changes of a
 /// Registered or Assignable Controller (M2-104 Appendix D.2.3).
@@ -108,11 +109,13 @@ pub struct ToMidi1 {
 
 /// The counts of a [`ToMidi1`]. Each counts from when the node was made, and a clone reads the same
 /// count.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct ToMidi1Readings {
     /// The messages that have no MIDI 1.0 form, and were not sent.
+    #[controls(skip)]
     pub untranslatable: SharedCounter<Losses>,
     /// The packets the output refused, and the Note Ons past the node's capacity.
+    #[controls(skip)]
     pub losses: SharedCounter<Losses>,
 }
 

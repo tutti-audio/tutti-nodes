@@ -15,12 +15,18 @@ use tutti_nodes_idle::Idle;
 use tutti_param::{Controls, Param};
 use tutti_units::{Db, Frame, Latency, Samples, Seconds, StereoWidth, Tail};
 
-/// The knobs of a `ConvolutionReverb`.
+/// The knobs of a [`ConvolutionReverb`], and the recording of its room.
 ///
 /// Clones are the same knobs. A knob keeps what you wrote. The node limits it to its range when it
 /// reads it.
-#[derive(Clone, Debug, Controls)]
-pub struct ConvolutionReverbControls {
+///
+/// `R` is the kind of recording: an [`ImpulseResponse`] from [`new`](ConvolutionReverb::new), or a
+/// [`MatrixImpulseResponse`] from [`from_matrix`](ConvolutionReverb::from_matrix).
+#[derive(Debug, Controls)]
+pub struct ConvolutionReverbControls<R: Response = ImpulseResponse<f32>> {
+    /// The impulse response that the node plays. See [`ResponseHandle::set`] to replace it.
+    #[controls(skip)]
+    pub response: ResponseHandle<R>,
     /// The gap before the room, 0 to [`MAX_PRE_DELAY`](crate::MAX_PRE_DELAY).
     ///
     /// A control input adds seconds.
@@ -40,11 +46,23 @@ pub struct ConvolutionReverbControls {
     pub dry: Param<Db>,
 }
 
+impl<R: Response> Clone for ConvolutionReverbControls<R> {
+    fn clone(&self) -> Self {
+        Self {
+            response: self.response.clone(),
+            pre_delay: self.pre_delay.clone(),
+            width: self.width.clone(),
+            wet: self.wet.clone(),
+            dry: self.dry.clone(),
+        }
+    }
+}
+
 /// The reverb of a real room, from a recording of how it answers a click.
 ///
 /// That recording is the room's *impulse response*. Convolution plays it back for every sample of
-/// the input. You can replace it while the node plays, through the [`ResponseHandle`] you get with
-/// the node.
+/// the input. You can replace it while the node plays, through
+/// [`ConvolutionReverbControls::response`].
 ///
 /// With an [`ImpulseResponse`] each channel keeps to itself ([`new`](Self::new)). With a
 /// [`MatrixImpulseResponse`] every input reaches every output, for *true stereo* or for a mono
@@ -72,7 +90,7 @@ pub struct ConvolutionReverbControls {
 ///     SampleRate::HZ_48000,
 ///     Partitioning::default(),
 /// )?;
-/// let (mut reverb, _knobs, _handle) =
+/// let (mut reverb, _knobs) =
 ///     ConvolutionReverb::<f32>::new(ChannelMap::MONO, response, Swap::default())?;
 ///
 /// let mut rig = NodeRig::prepare(&mut reverb, RenderConfig::default())?;
@@ -132,21 +150,14 @@ impl<F: Float + FftFloat> ConvolutionReverb<F> {
         map: ChannelMap,
         response: ImpulseResponse<F>,
         swap: Swap,
-    ) -> Result<
-        (
-            Self,
-            ConvolutionReverbControls,
-            ResponseHandle<ImpulseResponse<F>>,
-        ),
-        ResponseError,
-    > {
+    ) -> Result<(Self, ConvolutionReverbControls<ImpulseResponse<F>>), ResponseError> {
         let latency = response.latency();
         Self::build(map, map, latency, response, swap)
     }
 }
 
 impl<F: Float + FftFloat> ConvolutionReverb<F, MatrixImpulseResponse<F>> {
-    /// Creates a reverb from `input` channels to `output` channels, and its knobs and handle.
+    /// Creates a reverb from `input` channels to `output` channels, and its knobs.
     ///
     /// `response` has a path from every input to every output.
     ///
@@ -188,14 +199,7 @@ impl<F: Float + FftFloat> ConvolutionReverb<F, MatrixImpulseResponse<F>> {
         output: ChannelMap,
         response: MatrixImpulseResponse<F>,
         swap: Swap,
-    ) -> Result<
-        (
-            Self,
-            ConvolutionReverbControls,
-            ResponseHandle<MatrixImpulseResponse<F>>,
-        ),
-        ResponseError,
-    > {
+    ) -> Result<(Self, ConvolutionReverbControls<MatrixImpulseResponse<F>>), ResponseError> {
         if response.outputs() != output.channels() {
             return Err(wrong_outputs(output.channels(), response.outputs()));
         }
@@ -222,7 +226,7 @@ impl<F: Float + FftFloat, R: Response<Float = F>> ConvolutionReverb<F, R> {
         latency: Latency,
         response: R,
         swap: Swap,
-    ) -> Result<(Self, ConvolutionReverbControls, ResponseHandle<R>), ResponseError> {
+    ) -> Result<(Self, ConvolutionReverbControls<R>), ResponseError> {
         // The dry signal is not delayed, so the wet one must not be either.
         if latency != Latency::ZERO {
             return Err(ResponseRefused::Latency {
@@ -231,9 +235,10 @@ impl<F: Float + FftFloat, R: Response<Float = F>> ConvolutionReverb<F, R> {
             }
             .into());
         }
-        let (slot, handle) = ResponseSlot::new(input.channels(), response, swap)?;
+        let (slot, response) = ResponseSlot::new(input.channels(), response, swap)?;
         let cells = Cells::new(output.channels().count() == 2);
         let controls = ConvolutionReverbControls {
+            response,
             pre_delay: cells.pre_delay.clone(),
             width: cells.width.clone(),
             wet: cells.wet.clone(),
@@ -246,7 +251,7 @@ impl<F: Float + FftFloat, R: Response<Float = F>> ConvolutionReverb<F, R> {
             dry: controls.dry.clone(),
             slot,
         };
-        Ok((node, controls, handle))
+        Ok((node, controls))
     }
 }
 

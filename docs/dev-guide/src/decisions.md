@@ -30,8 +30,14 @@ of the fields, so renaming a field changes what a saved project calls it.
 ### A node returns itself and one other value (*owner*)
 
 What the app reads (counts, meters) is in that value's public field `readings`; what the app writes stays directly on
-it. A node with nothing to write returns its readings alone. `FollowingInlet` and `Denoiser` return three values on
-purpose: the writer of the one and the profile of the other go to another thread than the readings do.
+it. A node with nothing to write returns its readings alone. The one value derives `Controls`, whatever is in it: a
+session keeps the controls of every node, and asks that of them (*owner*).
+
+- The exceptions return a handle with one owner, such as one end of a queue: the inlets, the taps, the streams, the
+  clips, and the SoundFont and SFZ players.
+  `FollowingInlet` returns its writer and its readings, because the writer goes to another thread.
+- What goes to another thread and can be cloned is no exception, such as the profile of the `Denoiser` and the
+  response of a convolver.
 
 - A bare count of everything a node lost is `losses`, a count of one kind of thing is `<things>_lost`, and a name
   that says which loss it is stays (`transport_losses`, `unplaced`, `unsent_replies`, `out_of_range`, `unmapped`).

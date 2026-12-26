@@ -10,7 +10,27 @@ use tutti_graph_node::{
 };
 use tutti_nodes_control::Ports;
 use tutti_nodes_idle::Idle;
+use tutti_param::Controls;
 use tutti_units::{Frame, Samples, Tail};
+
+/// What a [`Convolver`] or a [`MatrixConvolver`] is changed with. Clones change the same node.
+///
+/// `R` is the kind of response: an [`ImpulseResponse`] for the one, a [`MatrixImpulseResponse`] for
+/// the other.
+#[derive(Debug, Controls)]
+pub struct ConvolverControls<R: Response = ImpulseResponse<f32>> {
+    /// The response that the node plays. See [`ResponseHandle::set`] to replace it.
+    #[controls(skip)]
+    pub response: ResponseHandle<R>,
+}
+
+impl<R: Response> Clone for ConvolverControls<R> {
+    fn clone(&self) -> Self {
+        Self {
+            response: self.response.clone(),
+        }
+    }
+}
 
 /// Plays each channel of a signal through an impulse response: a cabinet, a filter, an equalizer.
 ///
@@ -37,7 +57,7 @@ use tutti_units::{Frame, Samples, Tail};
 ///     SampleRate::HZ_48000,
 ///     Partitioning::default(),
 /// )?;
-/// let (mut node, _handle) =
+/// let (mut node, _controls) =
 ///     Convolver::<f32>::new(ChannelMap::MONO, response, Swap::default())?;
 ///
 /// let mut rig = NodeRig::prepare(&mut node, RenderConfig::default())?;
@@ -76,22 +96,22 @@ pub struct Convolver<F: Float + FftFloat> {
 }
 
 impl<F: Float + FftFloat> Convolver<F> {
-    /// Creates a matrix convolver from `input` channels to `output` channels, and the handle that
-    /// replaces its response.
+    /// Creates a convolver of the channels `map` that plays `response`, and the controls that
+    /// replace it.
     ///
-    /// See [`MatrixConvolver`] for an example.
+    /// See [`Convolver`] for an example.
     ///
     /// # Errors
     ///
-    /// Returns [`ResponseError::Refused`] if the response's inputs and outputs are not those of the
-    /// maps.
+    /// Returns [`ResponseError::Refused`] if the response has another number of channels than
+    /// `map`, unless it has one, which every channel then shares.
     pub fn new(
         map: ChannelMap,
         response: ImpulseResponse<F>,
         swap: Swap,
-    ) -> Result<(Self, ResponseHandle<ImpulseResponse<F>>), ResponseError> {
-        let (slot, handle) = ResponseSlot::new(map.channels(), response, swap)?;
-        Ok((Self { map, slot }, handle))
+    ) -> Result<(Self, ConvolverControls<ImpulseResponse<F>>), ResponseError> {
+        let (slot, response) = ResponseSlot::new(map.channels(), response, swap)?;
+        Ok((Self { map, slot }, ConvolverControls { response }))
     }
 }
 
@@ -130,7 +150,7 @@ impl<F: Float + FftFloat> Node<F> for Convolver<F> {
 ///     SampleRate::HZ_48000,
 ///     Partitioning::default(),
 /// )?;
-/// let (mut node, _handle) = MatrixConvolver::new(
+/// let (mut node, _controls) = MatrixConvolver::new(
 ///     ChannelMap::STEREO,
 ///     ChannelMap::STEREO,
 ///     response,
@@ -166,29 +186,32 @@ pub struct MatrixConvolver<F: Float + FftFloat> {
 }
 
 impl<F: Float + FftFloat> MatrixConvolver<F> {
-    /// A matrix convolver from a signal of `input` to one of `output`, on `response`, and the
-    /// handle that sets new ones.
+    /// Creates a matrix convolver from `input` channels to `output` channels that plays `response`,
+    /// and the controls that replace it.
+    ///
+    /// See [`MatrixConvolver`] for an example.
     ///
     /// # Errors
     ///
-    /// [`ResponseError::Refused`] for a response whose inputs and outputs are not the maps'.
+    /// Returns [`ResponseError::Refused`] if the response's inputs and outputs are not those of the
+    /// maps.
     pub fn new(
         input: ChannelMap,
         output: ChannelMap,
         response: MatrixImpulseResponse<F>,
         swap: Swap,
-    ) -> Result<(Self, ResponseHandle<MatrixImpulseResponse<F>>), ResponseError> {
+    ) -> Result<(Self, ConvolverControls<MatrixImpulseResponse<F>>), ResponseError> {
         if response.outputs() != output.channels() {
             return Err(wrong_width(output.channels(), response.outputs()).into());
         }
-        let (slot, handle) = ResponseSlot::new(input.channels(), response, swap)?;
+        let (slot, response) = ResponseSlot::new(input.channels(), response, swap)?;
         Ok((
             Self {
                 input,
                 output,
                 slot,
             },
-            handle,
+            ConvolverControls { response },
         ))
     }
 }

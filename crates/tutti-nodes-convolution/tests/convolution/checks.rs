@@ -9,7 +9,7 @@ use tutti_nodes_contract::{
     non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
     sound_between_silences, writes_every_output_sample,
 };
-use tutti_nodes_convolution::{Convolver, Head, MatrixConvolver};
+use tutti_nodes_convolution::{Convolver, ConvolverControls, Head, MatrixConvolver};
 
 const SHAPE: Shape = Shape {
     signals: 1,
@@ -44,7 +44,8 @@ fn swapping(period: usize) -> Instance<f64> {
         let h: Vec<f64> = h.iter().map(|t| gain * t).collect();
         response(&[&h], cut(16, Head::Direct))
     };
-    let (node, mut handle) = Convolver::new(ChannelMap::STEREO, new(1.0, &h), swap(0, 40)).unwrap();
+    let (node, ConvolverControls { response: handle }) =
+        Convolver::new(ChannelMap::STEREO, new(1.0, &h), swap(0, 40)).unwrap();
     Instance::new(node).with_tweak(move |block| {
         if block % period == 0 {
             let gain = if block % (2 * period) == 0 { 0.5 } else { -0.5 };
@@ -123,7 +124,7 @@ fn a_fade_does_not_depend_on_the_cut_and_honouring_the_reports_across_one_change
     let config = RenderConfig::default();
     let swapped_at = |frame| {
         let new = response::<f64>(&[&[0.0, -0.5]], cut(16, Head::Direct));
-        let (node, mut handle) = Convolver::new(
+        let (node, ConvolverControls { response: handle }) = Convolver::new(
             ChannelMap::STEREO,
             response(&[&taps()], cut(16, Head::Direct)),
             swap(0, 100),

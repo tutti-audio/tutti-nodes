@@ -6,11 +6,17 @@ use crate::response::Response;
 use crate::response::sealed::Limits;
 use arc_lend::{Publisher, Reader};
 #[cfg(loom)]
-use loom::sync::atomic::{AtomicU8, Ordering};
+use loom::sync::{
+    Mutex, MutexGuard,
+    atomic::{AtomicU8, Ordering},
+};
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 #[cfg(not(loom))]
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{
+    Mutex, MutexGuard,
+    atomic::{AtomicU8, Ordering},
+};
 use tutti_buffers::{Block, ChannelCount};
 use tutti_dsp_fir::{ConvolveError, ResponseRefused};
 use tutti_graph_node::{PrepareContext, PrepareError};
@@ -163,7 +169,7 @@ pub struct RefusedResponse<R: fmt::Debug> {
     pub reason: ResponseRefused,
 }
 
-/// Replaces a node's response while the node plays. It is yours to keep, on any thread.
+/// Replaces a node's response while the node plays. Clones replace the same one, from any thread.
 ///
 /// The node takes a new response at its next block and crossfades to it over [`Swap::fade`]. It
 /// counts as *applied* when the fade has ended.
@@ -180,11 +186,11 @@ pub struct RefusedResponse<R: fmt::Debug> {
 /// let response = |taps: &[f32]| {
 ///     ImpulseResponse::new(&Planes::mono(taps), SampleRate::HZ_48000, Partitioning::default())
 /// };
-/// let (_node, mut handle) =
+/// let (_node, controls) =
 ///     Convolver::<f32>::new(ChannelMap::MONO, response(&[1.0, 0.5])?, Swap::default())?;
 ///
-/// let set = handle.set(response(&[0.5])?)?;
-/// assert!(!handle.applied().has_reached(set)); // no node has played it yet
+/// let set = controls.response.set(response(&[0.5])?)?;
+/// assert!(!controls.response.applied().has_reached(set)); // no node has played it yet
 ///
 /// // Taps made at another sample rate are refused, and given back.
 /// let other = ImpulseResponse::new(
@@ -192,7 +198,7 @@ pub struct RefusedResponse<R: fmt::Debug> {
 ///     SampleRate::HZ_44100,
 ///     Partitioning::default(),
 /// )?;
-/// let refused = handle.set(other);
+/// let refused = controls.response.set(other);
 /// assert!(refused.is_err());
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
@@ -215,20 +221,37 @@ pub struct RefusedResponse<R: fmt::Debug> {
 pub struct ResponseHandle<R: Response> {
     publisher: Publisher<Published<R>>,
     applied: Gauge<Generation>,
-    issued: Generation,
+    /// The generation of the response set last. It is locked while a response is published, which
+    /// builds on the one published before. The audio thread never takes the lock.
+    issued: Arc<Mutex<Generation>>,
     limits: Limits,
+}
+
+impl<R: Response> Clone for ResponseHandle<R> {
+    fn clone(&self) -> Self {
+        Self {
+            publisher: self.publisher.clone(),
+            applied: self.applied.clone(),
+            issued: Arc::clone(&self.issued),
+            limits: self.limits,
+        }
+    }
 }
 
 impl<R: Response> fmt::Debug for ResponseHandle<R> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ResponseHandle")
-            .field("issued", &self.issued)
+            .field("issued", &*self.lock_issued())
             .field("applied", &self.applied.get())
             .finish_non_exhaustive()
     }
 }
 
 impl<R: Response> ResponseHandle<R> {
+    fn lock_issued(&self) -> MutexGuard<'_, Generation> {
+        self.issued.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Sets the response the node is to move to, and returns its [`Generation`].
     ///
     /// A *generation* is a number for one `set`, to compare with [`applied`](Self::applied). It
@@ -239,11 +262,12 @@ impl<R: Response> ResponseHandle<R> {
     ///
     /// Returns [`RefusedResponse`], which holds your response, if the node cannot take it. The node
     /// keeps what it has.
-    pub fn set(&mut self, response: R) -> Result<Generation, RefusedResponse<R>> {
+    pub fn set(&self, response: R) -> Result<Generation, RefusedResponse<R>> {
         if let Err(reason) = response.check(&self.limits) {
             return Err(RefusedResponse { response, reason });
         }
-        let generation = Generation::new(self.issued.get().wrapping_add(1));
+        let mut issued = self.lock_issued();
+        let generation = Generation::new(issued.get().wrapping_add(1));
         let published = self.publisher.current();
         let (outgoing, current) = match &published.next {
             Some(offer) if !offer.withdraw() => (Some(&published.current.response), &offer.issued),
@@ -260,7 +284,7 @@ impl<R: Response> ResponseHandle<R> {
                 generation,
             })),
         });
-        self.issued = generation;
+        *issued = generation;
         Ok(generation)
     }
 
@@ -274,16 +298,18 @@ impl<R: Response> ResponseHandle<R> {
     /// [crate page](crate#examples) has an example with a node that plays.
     #[must_use]
     pub fn applied(&self) -> Generation {
+        // Held until the release is published, so that no `set` comes between.
+        let issued = self.lock_issued();
         let applied = self.applied.get();
-        if applied.has_reached(self.issued) {
+        if applied.has_reached(*issued) {
             self.release_earlier();
         }
         applied
     }
 
     /// Publishes the response in force alone, under its generation, so that the cell stops keeping
-    /// the ones before. The caller has seen it applied: no fade reads another any more. The
-    /// generation is the same, so no processor wakes for it.
+    /// the ones before. The caller has the lock and has seen it applied: no fade reads another any
+    /// more. The generation is the same, so no processor wakes for it.
     fn release_earlier(&self) {
         let published = self.publisher.current();
         if published.outgoing.is_none() && published.next.is_none() {
@@ -311,8 +337,8 @@ impl<R: Response> ResponseHandle<R> {
     ///     SampleRate::HZ_48000,
     ///     Partitioning::default(),
     /// )?;
-    /// let (_node, handle) = Convolver::<f32>::new(ChannelMap::MONO, response, Swap::default())?;
-    /// assert_eq!(handle.current().len(), Samples::new(2));
+    /// let (_node, controls) = Convolver::<f32>::new(ChannelMap::MONO, response, Swap::default())?;
+    /// assert_eq!(controls.response.current().len(), Samples::new(2));
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     #[must_use]
@@ -450,7 +476,7 @@ impl<R: Response> ResponseSlot<R> {
         let handle = ResponseHandle {
             publisher: publisher.clone(),
             applied: applied.clone(),
-            issued: Generation::new(0),
+            issued: Arc::new(Mutex::new(Generation::new(0))),
             limits,
         };
         let slot = Self {

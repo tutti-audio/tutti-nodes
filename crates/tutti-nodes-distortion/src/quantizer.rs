@@ -7,6 +7,7 @@ use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_idle::Idle;
+use tutti_param::Controls;
 use tutti_rt_metrics::{SharedCounter, SharedCounterWriter, shared_counter};
 use tutti_units::{Samples, Tail};
 
@@ -17,12 +18,13 @@ const CHUNK: usize = 64;
 /// What a [`Quantizer`] reports.
 ///
 /// Clones share the counts, so any thread can read them.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct QuantizerReadings {
     /// The number of samples, over all channels, that were too loud for the format and were
     /// clipped.
     ///
     /// It counts since the node was made, and only grows.
+    #[controls(skip)]
     pub clipped: SharedCounter<Samples>,
 }
 

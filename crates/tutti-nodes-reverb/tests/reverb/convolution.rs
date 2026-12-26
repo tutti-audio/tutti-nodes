@@ -52,11 +52,11 @@ fn swap(fade: usize) -> Swap {
     }
 }
 
+type Controls = ConvolutionReverbControls<ImpulseResponse<f64>>;
+
 /// A stereo reverb over `h` and its cells.
-fn reverb(h: &[f64]) -> (ConvolutionReverb<f64>, ConvolutionReverbControls) {
-    let (node, controls, _) =
-        ConvolutionReverb::new(ChannelMap::STEREO, mono_response(h), swap(0)).unwrap();
-    (node, controls)
+fn reverb(h: &[f64]) -> (ConvolutionReverb<f64>, Controls) {
+    ConvolutionReverb::new(ChannelMap::STEREO, mono_response(h), swap(0)).unwrap()
 }
 
 /// The paths of a matrix, `inputs` by `outputs`, each one plane of `h`, input-major.
@@ -149,7 +149,7 @@ fn a_width_still_ramping_at_the_idle_report_has_arrived_after_the_skip() {
             cut(Head::Direct),
         )
         .unwrap();
-        let (mut node, controls, _) = ConvolutionReverb::from_matrix(
+        let (mut node, controls) = ConvolutionReverb::from_matrix(
             ChannelMap::STEREO,
             ChannelMap::STEREO,
             response,
@@ -181,7 +181,7 @@ fn a_width_of_zero_gives_two_channels_alike_and_one_leaves_the_response() {
     let none = taps(8, &[]);
     let at = |width| {
         let response = matrix(2, 2, &[&left, &none, &none, &right]);
-        let (node, controls, _) = ConvolutionReverb::from_matrix(
+        let (node, controls) = ConvolutionReverb::from_matrix(
             ChannelMap::STEREO,
             ChannelMap::STEREO,
             response,
@@ -206,7 +206,7 @@ fn a_width_of_zero_gives_two_channels_alike_and_one_leaves_the_response() {
 fn a_mono_signal_reaches_both_ears_of_a_stereo_room() {
     let (near, far) = (taps(8, &[(1, 1.0)]), taps(8, &[(6, 0.5)]));
     let response = matrix(1, 2, &[&near, &far]);
-    let (node, controls, _) =
+    let (node, controls) =
         ConvolutionReverb::from_matrix(ChannelMap::MONO, ChannelMap::STEREO, response, swap(0))
             .unwrap();
     controls.dry.store(Db::new(0.0));
@@ -224,11 +224,11 @@ fn a_mono_signal_reaches_both_ears_of_a_stereo_room() {
 
 #[test]
 fn a_new_response_is_faded_to_under_the_reverb() {
-    let (node, _, mut handle) =
+    let (node, controls) =
         ConvolutionReverb::new(ChannelMap::STEREO, mono_response(&[1.0]), swap(100)).unwrap();
     let script = vec![Step::new(BLOCK, Source::Constant(1.0), Source::Silence); 5];
     let instance = Instance::new(node).with_tweak_at(2 * BLOCK as u64, move || {
-        handle.set(mono_response(&[0.5])).unwrap();
+        controls.response.set(mono_response(&[0.5])).unwrap();
     });
     let out = channel(&played(instance, SHAPE, &script), BLOCK, 2, 0);
     for (n, &y) in out.iter().enumerate() {
@@ -309,9 +309,10 @@ fn every_write_to_the_convolution_reverb_wakes_it() {
     every_cell_wakes(
         || {
             let h = taps(40, &[(0, 1.0), (39, 0.5)]);
-            let (node, controls, mut handle) =
+            let (node, controls) =
                 ConvolutionReverb::new(ChannelMap::STEREO, mono_response(&h), swap(200)).unwrap();
             let ConvolutionReverbControls {
+                response,
                 pre_delay,
                 width,
                 wet,
@@ -323,7 +324,7 @@ fn every_write_to_the_convolution_reverb_wakes_it() {
                 CellWrite::new("wet", move || wet.store(Db::new(-12.0))),
                 CellWrite::new("dry", move || dry.store(Db::new(-12.0))),
                 CellWrite::new("response", move || {
-                    handle.set(mono_response(&[0.25, 0.0, 0.25])).unwrap();
+                    response.set(mono_response(&[0.25, 0.0, 0.25])).unwrap();
                 }),
             ];
             (Instance::new(node), writes)

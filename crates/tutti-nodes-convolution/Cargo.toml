@@ -29,6 +29,8 @@ tutti-nodes-control.workspace = true
 tutti-nodes-idle.workspace = true
 # `Node`, `Processor`, `Declaration` and `Io`.
 tutti-graph-node.workspace = true
+# `Controls`, which a session asks of what a node returns.
+tutti-param.workspace = true
 # `SampleRate`, `Samples`, `Seconds`, `Latency`, `Tail` and `Db`.
 tutti-units.workspace = true
 # `ChannelCount`, `ChannelMap`, `Planes`, `Block` and `Float`.

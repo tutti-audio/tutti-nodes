@@ -117,7 +117,7 @@ pub use cross_synthesizer::{
     CrossSynthesizer, CrossSynthesizerControls, CrossSynthesizerError, CrossSynthesizerReadings,
 };
 #[cfg(feature = "fft")]
-pub use denoiser::{Denoiser, DenoiserError, NoiseSetting, ProfileCell};
+pub use denoiser::{Denoiser, DenoiserControls, DenoiserError, NoiseSetting, ProfileCell};
 #[cfg(feature = "fft")]
 pub use hpss::{Hpss, HpssControls};
 #[cfg(feature = "fft")]

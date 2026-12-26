@@ -8,7 +8,8 @@ use tutti_nodes_contract::{
     CellWrite, Instance, Shape, SkipWrite, every_cell_wakes, write_while_skipped_is_heard,
 };
 use tutti_nodes_convolution::{
-    Convolver, Head, ImpulseResponse, MatrixConvolver, MatrixImpulseResponse, ResponseHandle,
+    Convolver, ConvolverControls, Head, ImpulseResponse, MatrixConvolver, MatrixImpulseResponse,
+    ResponseHandle,
 };
 
 const SHAPE: Shape = Shape {
@@ -26,7 +27,8 @@ fn mono(head: Head, gain: f64) -> ImpulseResponse<f64> {
 }
 
 fn convolver(head: Head) -> (Convolver<f64>, ResponseHandle<ImpulseResponse<f64>>) {
-    Convolver::new(ChannelMap::MONO, mono(head, 1.0), swap(0, 200)).unwrap()
+    let (node, controls) = Convolver::new(ChannelMap::MONO, mono(head, 1.0), swap(0, 200)).unwrap();
+    (node, controls.response)
 }
 
 fn two_two(gain: f64) -> MatrixImpulseResponse<f64> {
@@ -64,14 +66,14 @@ fn wakes<N: Node<f64> + 'static, W: FnOnce() + 'static>(mut make: impl FnMut() -
 }
 
 fn set(head: Head) -> (Convolver<f64>, impl FnOnce()) {
-    let (node, mut handle) = convolver(head);
+    let (node, handle) = convolver(head);
     (node, move || {
         handle.set(mono(head, 0.25)).unwrap();
     })
 }
 
 fn matrix_published() -> (MatrixConvolver<f64>, impl FnOnce()) {
-    let (node, mut handle) = MatrixConvolver::new(
+    let (node, ConvolverControls { response: handle }) = MatrixConvolver::new(
         ChannelMap::STEREO,
         ChannelMap::STEREO,
         two_two(1.0),
