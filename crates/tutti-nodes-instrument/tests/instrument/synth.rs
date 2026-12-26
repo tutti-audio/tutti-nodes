@@ -457,3 +457,36 @@ fn a_new_note_takes_the_cells_at_once() {
         rendered(&mut fresh, 0.0, 500)
     );
 }
+
+/// A glide starts at the pitch of its source key, also when the note is told a pitch of its own
+/// after it starts, or after it is moved.
+#[test]
+fn a_glide_to_a_told_pitch_starts_at_its_source() {
+    let glide = Glide {
+        from: note_number(57),
+        from_tune: Semitones::new(0.0),
+        time: Seconds::new(2.0),
+    };
+    let told = NoteControl::Pitch(Pitch::from(note_number(72)));
+    // The first 0.1 s, in which the glide goes 0.75 of its 15 semitones, half at the middle.
+    let from_the_source = |voice: &mut SynthVoice| {
+        let heard = frequency(&rendered(voice, 0.0, 4_800));
+        assert!((heard / equal(57.375) - 1.0).abs() < 0.01, "{heard}");
+    };
+    let (mut started, _) = voice(2_000.0);
+    started.start(&note(69, Velocity::MAX, Some(glide)), &());
+    started.control(told);
+    from_the_source(&mut started);
+
+    let (mut moved, _) = voice(2_000.0);
+    moved.start(&note(69, Velocity::MAX, None), &());
+    let _ = rendered(&mut moved, 0.0, 480);
+    moved.retarget(
+        note_number(69),
+        Semitones::new(0.0),
+        Velocity::MAX,
+        Some(glide),
+    );
+    moved.control(told);
+    from_the_source(&mut moved);
+}

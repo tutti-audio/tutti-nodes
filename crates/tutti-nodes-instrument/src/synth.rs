@@ -425,8 +425,8 @@ impl SynthVoice {
         }
         let cutoff = self.cutoff.block(Samples::new(out.len()));
         let resonance = self.resonance.block(Samples::new(out.len()));
-        let gliding = self.pitch.glide.is_moving();
-        let glide = self.pitch.glide.block(Samples::new(out.len()));
+        let gliding = self.pitch.glide().is_moving();
+        let glide = self.pitch.glide().block(Samples::new(out.len()));
         // An LFO is read only where a depth is not 0 or is on its way; it runs on either way.
         let in_use = |depth: &Ramp<f64>| depth.is_moving() || depth.target() != 0.0;
         let channel = &mut self.channel;

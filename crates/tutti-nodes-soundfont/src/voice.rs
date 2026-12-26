@@ -218,7 +218,10 @@ pub struct SoundFontVoice {
     named: Named,
     /// The glide of a note that has been given no span yet: the voice starts with the channel
     /// the first span brings, which the note logic does not have.
-    waiting: Option<Option<Glide>>,
+    waiting: Option<Option<allocation::Glide>>,
+    /// The glide of a move no frame of which has been rendered: where it starts follows what
+    /// the note is told.
+    moved: Option<allocation::Glide>,
     /// The voice's number among the instrument's.
     number: usize,
     /// The frames the notes before this one missed.
@@ -268,6 +271,7 @@ impl SoundFontVoice {
             region: None,
             named: Named::default(),
             waiting: None,
+            moved: None,
             number: 0,
             lost: Samples::ZERO,
             windows: Windows::default(),
@@ -311,6 +315,7 @@ impl SoundFontVoice {
             sample_rate: self.rate,
         });
         self.waiting = None;
+        self.moved = None;
     }
 
     /// Starts the waiting note on the channel `channel` has.
@@ -323,7 +328,7 @@ impl SoundFontVoice {
             key: self.note.pitch.key(),
             velocity: self.note.velocity,
             offset: self.note.offset(),
-            glide,
+            glide: self.note.glide(glide),
         };
         self.named = Named::by(bank.region(region), self.sources());
         let offsets = self.offsets(channel, bank);
@@ -338,6 +343,20 @@ impl SoundFontVoice {
 }
 
 impl SoundFontVoice {
+    /// Gives the voice the note's offset. A move not yet rendered glides anew, from its source
+    /// to where the note now is.
+    fn retune(&mut self) {
+        let offset = self.note.offset();
+        match self.moved {
+            Some(glide) => {
+                let (key, velocity) = (self.note.pitch.key(), self.note.velocity);
+                let glide = self.note.glide(Some(glide));
+                self.voice.retarget(key, velocity, offset, glide);
+            }
+            None => self.voice.tune(offset),
+        }
+    }
+
     /// What the region's modulators may read of the note.
     fn sources(&self) -> NoteSources {
         NoteSources {
@@ -416,7 +435,7 @@ impl NoteVoice for SoundFontVoice {
         self.region = banks
             .get(self.place)
             .and_then(|bank| bank.region_id(note.spec.tag));
-        self.waiting = self.region.map(|_| self.note.glide(note.glide));
+        self.waiting = self.region.map(|_| note.glide);
     }
 
     fn retarget(
@@ -429,10 +448,11 @@ impl NoteVoice for SoundFontVoice {
         self.note.pitch = NotePitch::new(key, tune);
         self.note.velocity = velocity.to_note_on_u7();
         self.note.released = false;
-        let glide = self.note.glide(glide);
         if self.waiting.is_some() {
             self.waiting = Some(glide);
         } else {
+            self.moved = glide;
+            let glide = self.note.glide(glide);
             self.voice
                 .resume(key, self.note.velocity, self.note.offset(), glide);
         }
@@ -440,7 +460,7 @@ impl NoteVoice for SoundFontVoice {
 
     fn tune(&mut self, tune: Semitones) {
         self.note.pitch.tune(tune);
-        self.voice.tune(self.note.offset());
+        self.retune();
     }
 
     fn release(&mut self, _: Velocity) {
@@ -461,7 +481,7 @@ impl NoteVoice for SoundFontVoice {
         match control {
             NoteControl::Pitch(pitch) => {
                 self.note.pitch.tell(pitch.to_semitones());
-                self.voice.tune(self.note.offset());
+                self.retune();
             }
             NoteControl::Pressure(pressure) => {
                 self.note.pressure = pressure.to_u7();
@@ -474,7 +494,7 @@ impl NoteVoice for SoundFontVoice {
     fn reset_controls(&mut self) {
         self.note.pitch.forget();
         self.note.pressure = U7::MIN;
-        self.voice.tune(self.note.offset());
+        self.retune();
         self.voice.set_pressure(U7::MIN);
     }
 
@@ -514,6 +534,7 @@ impl InstrumentVoice for SoundFontVoice {
             return;
         };
         self.start_waiting(channel, bank);
+        self.moved = None;
         let offsets = self.offsets(channel, bank);
         let later = Offsets::later(channel.modulation.sound, self.named);
         // `as` saturates, and neither factor is negative.

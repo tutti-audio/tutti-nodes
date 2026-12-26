@@ -95,8 +95,14 @@ impl NotePitch {
         })
     }
 
-    /// Returns where `glide` starts, from the note's pitch: the glide moves this to zero over
-    /// [`Glide::time`].
+    /// Returns how far from the note's pitch `glide` starts: a voice adds this to the pitch and
+    /// moves it to zero over [`Glide::time`].
+    ///
+    /// A glide starts at the pitch of its source key, whatever pitch the note has. A note may be
+    /// told its own pitch just after it starts or is moved, so take this from the pitch the note
+    /// has when the voice first renders: until then, take it again after
+    /// [`tell`](Self::tell), [`tune`](Self::tune) or [`forget`](Self::forget). What the note is
+    /// told later moves the whole glide.
     #[must_use]
     pub fn glide_offset(&self, glide: Glide) -> Semitones {
         let from = f64::from(glide.from.get()) + glide.from_tune.get();

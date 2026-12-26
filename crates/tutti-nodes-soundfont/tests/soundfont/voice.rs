@@ -1,7 +1,8 @@
 //! What a bank built in code sounds through the instrument.
 
+use tutti_nodes_contract::midi::note_number;
 use tutti_soundfont_file_testing::{Generator, amount, modulator};
-use tutti_ump::midi2::ChannelVoice;
+use tutti_ump::midi2::{Attribute, ChannelVoice, Pitch, Velocity};
 use tutti_voice_allocation::VoiceConfig;
 
 use crate::support::{
@@ -334,4 +335,37 @@ fn a_note_starts_at_the_frame_of_its_event() {
     let [left, ..] = streams(node(bank), [on(at, 60, 127)], 4);
     assert!(left[..at as usize].iter().all(|&y| y == 0.0));
     assert!(left[at as usize] > 0.0, "{}", left[at as usize]);
+}
+
+/// A glide starts at the pitch of its source key, also for a note that carries a pitch of its
+/// own (M2-104 section 7.4.3, Pitch 7.9), whether it starts a voice or moves one.
+#[test]
+fn a_glide_to_a_told_pitch_starts_at_its_source() {
+    let told = |frame| {
+        sent(
+            frame,
+            ChannelVoice::NoteOn {
+                note: note_number(64),
+                velocity: Velocity::MAX,
+                attribute: Attribute::Pitch7_9(Pitch::from(note_number(76))),
+            },
+        )
+    };
+    // Key 60 sounds at 480 Hz. The longest Portamento Time, and a Portamento Control from it.
+    let slow = [control(0, 5, 127), control(0, 84, 60)];
+    let bank = one(vec![zone((0, 127), SINE, &[LEFT])]);
+    let started = [slow[0], slow[1], told(0)];
+    let [left, ..] = streams(node(bank.clone()), started, 100);
+    let heard = frequency(&left[..4_800]);
+    assert!((heard - 480.0).abs() < 10.0, "a started note at {heard}");
+
+    let moved = [
+        on(0, 60, 127),
+        control(640, 5, 127),
+        control(640, 84, 60),
+        told(640),
+    ];
+    let [left, ..] = streams(node(bank), moved, 100);
+    let heard = frequency(&left[640..5_440]);
+    assert!((heard - 480.0).abs() < 10.0, "a moved note at {heard}");
 }

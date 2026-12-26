@@ -892,7 +892,7 @@ impl<F: VoiceFilter> SubtractiveVoice<F> {
     /// Writes a chunk, which ends at the next grid point or before it.
     fn render_chunk<S: Float>(&mut self, bend: f64, left: &mut [S], mut right: Option<&mut [S]>) {
         let frames = Samples::new(left.len());
-        let glide = self.pitch.glide.block(frames);
+        let glide = self.pitch.glide().block(frames);
         let pulse_width_1 = self.cells.pulse_width_1.block(frames);
         let pulse_width_2 = self.cells.pulse_width_2.block(frames);
         let tune_2 = self.cells.tune_2.block(frames);
