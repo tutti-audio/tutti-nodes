@@ -1,18 +1,34 @@
-//! The answer of a read from a tap.
+//! What a read from a tap returns.
 
-/// What a read from a tap's ring answers; a read never waits.
+/// The result of reading a tap: something, nothing yet, or the end.
+///
+/// A read never waits.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_nodes_tap::{EventTap, Pull};
+///
+/// let (tap, mut reader) = EventTap::<f32>::new(16);
+/// // The node is alive and nothing has come yet.
+/// assert_eq!(reader.pull(), Pull::Starved);
+///
+/// // The node is gone, so nothing will come.
+/// drop(tap);
+/// assert_eq!(reader.pull(), Pull::Ended);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Pull<T> {
-    /// A value was read.
+    /// Something was read.
     Ready(T),
-    /// Nothing is in the ring now; the tap's node is still there and more may come.
+    /// Nothing to read now. The tap is still there, so try again later.
     Starved,
-    /// Nothing is in the ring and the tap's node is gone, so nothing more comes.
+    /// Everything has been read and the tap's node no longer exists.
     Ended,
 }
 
 impl<T> Pull<T> {
-    /// The value of a [`Ready`](Self::Ready) answer.
+    /// Returns the value of a [`Ready`](Self::Ready), and `None` otherwise.
     #[must_use]
     pub fn ready(self) -> Option<T> {
         match self {

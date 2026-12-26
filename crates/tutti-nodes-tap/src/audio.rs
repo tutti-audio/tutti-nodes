@@ -1,4 +1,4 @@
-//! The audio tap: a node that copies its input into a ring.
+//! The audio tap: a node that copies its input into a queue.
 
 use crate::Pull;
 use rtrb::{Consumer, Producer, RingBuffer};
@@ -12,66 +12,89 @@ use tutti_rt_metrics::{Counter, CounterWriter, counter};
 use tutti_rt_slot::SlotReceiver;
 use tutti_units::{Frame, Losses, Samples};
 
-/// The spans the ring of a tap holds at once: a span is frames at consecutive output
-/// frames, and a new one starts after a loss or a jump of the output frame.
+/// How many breaks in a recording the tap can note before you read past them.
 ///
-/// A block that would start a span the ring has no room to note is lost whole and counted.
+/// The tap notes where a run of consecutive frames starts. A new run starts after frames are lost
+/// or after the output frame jumps. When 64 such notes are waiting to be read, a block that needs
+/// one more is lost whole, and counted.
 pub const MARKS: usize = 64;
 
-/// Where a span starts: its first frame is the `first_accepted`th frame the tap accepted, and comes out at
-/// output frame `frame`.
+/// Where a span starts: its first frame is the `first_accepted`th frame the tap accepted, and comes
+/// out at output frame `frame`.
 #[derive(Clone, Copy, Debug)]
 struct Mark {
     first_accepted: u64,
     frame: Frame,
 }
 
-/// A tap over audio: the node that copies its input into a ring and has no output, and the
-/// reader that drains the ring.
+/// A recorder: copies the audio wired into it to a queue that your program reads.
 ///
-/// The recorder of a session is this node: every frame it copies is stamped with the output frame
-/// it comes out at, so a recording lands where it was played, and what the ring refused is a gap
-/// the reader reports.
+/// Wire it beside the signal you want, such as whatever feeds the speaker. It has no output, so it
+/// changes nothing that is heard. To record events instead of sound, use
+/// [`EventTap`](crate::EventTap).
+///
+/// Make the queue longer than the longest pause between your reads: one second of frames is a
+/// safe start. A *frame* is one sample of each channel.
 ///
 /// # Ports
 ///
-/// The declaration is one audio input, of the [`ChannelMap`] given to [`new`](Self::new), and
-/// nothing else.
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
 ///
-/// # What the ring holds
+/// It has no audio output.
 ///
-/// Every block's frames are copied in, interleaved, with the output frame the block starts at
-/// ([`Io::output_frame`]). A ring with room for fewer frames than a block holds takes the block's
-/// oldest frames and refuses the newest: the frames of the block from the one that does not fit
-/// to its last are lost, counted in [`AudioTapReader::losses`] as `lost` frames. The block after
-/// them starts a new span, so the reader sees a gap of exactly the frames lost. A jump of the
-/// output frame (a seek) also starts a new span.
+/// # What is recorded
+///
+/// Each frame is copied with its output frame, the position at which the graph plays it.
+///
+/// When the queue has no room for a whole block, the oldest frames that fit are taken and the rest
+/// are lost. The loss is counted in [`AudioTapReader::losses`]. The next [`Span`] you read says how
+/// long the hole is.
+///
+/// A jump of the output frame, as after a seek, starts a new span too.
 ///
 /// # Latency, tail and idle
 ///
-/// The tap adds no latency. It never reports idle: a block the renderer skipped would be a hole in
-/// the recording that nothing marks, and nothing in the ring can wake a skipped tap.
+/// The tap adds no latency and has no tail. It never rests, since a skipped block would be an
+/// unmarked hole in the recording.
 ///
-/// A tap has one processor at a time: `prepare` is refused while the processor of an earlier
-/// `prepare` is alive. Once that processor drops, `prepare` hands the same rings to a new one, the
-/// reader goes on, and the first frames of the new processor start a new span.
+/// # Preparing it again
 ///
-/// # Example
+/// A graph may prepare a node more than once. Preparing fails while the processor from the earlier
+/// time is still alive. After it is gone, the new one writes to the same queue, and the reader
+/// carries on.
+///
+/// # Examples
+///
+/// A queue with room for 4 frames gets a block of 6, here by running the node alone, without a
+/// graph:
 ///
 /// ```
-/// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
-/// use tutti_nodes_tap::AudioTap;
-/// use tutti_units::Samples;
+/// use tutti_buffers::{ChannelMap, PlanesBuf};
+/// use tutti_nodes_tap::{AudioTap, Pull};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (mut tap, reader) = AudioTap::<f32>::new(ChannelMap::STEREO, Samples::new(4096));
-/// let (declaration, _processor) = prepare_alone(&mut tap, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 1);
-/// assert_eq!(declaration.audio_outputs().len(), 0);
-/// assert_eq!(reader.channels().count(), 2);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// let (mut tap, mut reader) = AudioTap::<f32>::new(ChannelMap::MONO, Samples::new(4));
+///
+/// let mut rig = NodeRig::prepare(&mut tap, RenderConfig::default())?;
+/// let [signal] = rig.declaration().audio_inputs().indices()?;
+/// rig.audio_input_mut(signal).plane_mut(0)[..6].copy_from_slice(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(6), start)?;
+///
+/// let mut buffer = PlanesBuf::<f32>::zero(reader.channels(), Samples::new(8));
+/// let Pull::Ready(span) = reader.pull(buffer.as_planes_mut()) else {
+///     panic!("four frames were recorded");
+/// };
+/// assert_eq!(span.start, Frame::ZERO);
+/// assert_eq!(buffer.as_planes().plane(0)[..span.frames.get()], [1.0, 2.0, 3.0, 4.0]);
+/// assert_eq!(reader.losses().lost, 2);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// The [crate page](crate#examples) records a graph while it plays.
 pub struct AudioTap<F: Float> {
     map: ChannelMap,
     writer: Handoff<Writer<F>>,
@@ -86,7 +109,23 @@ impl<F: Float> fmt::Debug for AudioTap<F> {
 }
 
 impl<F: Float> AudioTap<F> {
-    /// A tap over `map` whose ring holds `capacity` frames (at least one), and the reader of it.
+    /// Creates a tap for a signal with the channels of `map`, and its reader.
+    ///
+    /// The queue holds `capacity` frames, and at least one.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_nodes_tap::AudioTap;
+    /// use tutti_units::{Samples, SampleRate, Seconds};
+    ///
+    /// // Room for two seconds of stereo.
+    /// let two_seconds = Seconds::new(2.0).to_samples_ceil(SampleRate::HZ_48000);
+    /// let (_node, reader) = AudioTap::<f32>::new(ChannelMap::STEREO, two_seconds);
+    /// assert_eq!(reader.channels().count(), 2);
+    /// assert_eq!(reader.available(), Samples::ZERO);
+    /// ```
     #[must_use]
     pub fn new(map: ChannelMap, capacity: Samples) -> (Self, AudioTapReader<F>) {
         let channels = map.channels();
@@ -193,19 +232,21 @@ impl<F: Float> Processor<F> for Tap<F> {
     }
 }
 
-/// A stretch of frames read from an [`AudioTapReader`], at consecutive output frames.
+/// Frames that follow each other without a break, read by one call to [`AudioTapReader::pull`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Span {
-    /// The output frame of the span's first frame.
+    /// The output frame of the first frame read.
     pub start: Frame,
-    /// The frames written into the buffer.
+    /// How many frames were written into the buffer.
     pub frames: Samples,
-    /// The output frames between the end of the span before and `start`: the frames the ring
-    /// refused or a jump skipped. Zero for the first span and for one that continues the last.
+    /// The frames missing between the previous span and this one.
+    ///
+    /// They were lost to a full queue or skipped by a jump ahead. It is zero for the first span,
+    /// for a span that carries straight on, and after a jump back.
     pub gap: Samples,
 }
 
-/// The reading end of the ring of an [`AudioTap`]; its reads never wait.
+/// The reading end of an [`AudioTap`]. No call on it waits.
 pub struct AudioTapReader<F: Float> {
     channels: ChannelCount,
     samples: Consumer<F>,
@@ -231,35 +272,52 @@ impl<F: Float> fmt::Debug for AudioTapReader<F> {
 }
 
 impl<F: Float> AudioTapReader<F> {
-    /// The width of the tap, which `into` of [`pull`](Self::pull) has.
+    /// Returns the number of channels recorded, which a buffer given to [`pull`](Self::pull) must
+    /// have.
     #[must_use]
     pub const fn channels(&self) -> ChannelCount {
         self.channels
     }
 
-    /// The frames refused by the full ring since the tap was made, as `lost`: cumulative, never
-    /// reset by a read.
+    /// Returns how many frames were lost to a full queue since the tap was made.
+    ///
+    /// The count is in the `lost` field, only grows, and is not reset by reading it.
     #[must_use]
     pub fn losses(&self) -> Losses {
         self.losses.get()
     }
 
-    /// The frames in the ring now, which a read of a buffer that long takes in one or more spans.
+    /// Returns how many frames are waiting in the queue.
     #[must_use]
     pub fn available(&self) -> Samples {
         self.channels.from_interleaved_len(self.samples.slots())
     }
 
-    /// Copies the oldest frames of the ring into `into`, as many as it has room for and as the
-    /// ring holds up to the end of one span, and answers where they come out.
+    /// Moves the oldest recorded frames into `into`, and says where they belong.
     ///
-    /// A span never crosses a gap: a read that reaches one stops there, and the next read starts
-    /// the span after it, with the gap in [`Span::gap`]. The frames of `into` past the span are
-    /// left as they were.
+    /// It fills at most the length of `into`, and stops at a break in the recording, so one
+    /// [`Span`] never crosses a hole. Call it until it stops returning [`Pull::Ready`]. The rest of
+    /// `into` is left as it was, and an `into` of no frames gets [`Pull::Starved`].
     ///
     /// # Panics
     ///
-    /// If `into` has not the tap's [`channels`](Self::channels).
+    /// Panics if `into` does not have the tap's [`channels`](Self::channels).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::{ChannelMap, PlanesBuf};
+    /// use tutti_nodes_tap::{AudioTap, Pull};
+    /// use tutti_units::Samples;
+    ///
+    /// let (tap, mut reader) = AudioTap::<f32>::new(ChannelMap::MONO, Samples::new(64));
+    /// let mut buffer = PlanesBuf::<f32>::zero(reader.channels(), Samples::new(16));
+    ///
+    /// // Nothing has been played through the tap yet.
+    /// assert_eq!(reader.pull(buffer.as_planes_mut()), Pull::Starved);
+    /// drop(tap);
+    /// assert_eq!(reader.pull(buffer.as_planes_mut()), Pull::Ended);
+    /// ```
     pub fn pull(&mut self, mut into: PlanesMut<'_, F>) -> Pull<Span> {
         assert_eq!(
             into.channels(),

@@ -3,7 +3,7 @@ name = "tutti-nodes-tap"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Tap nodes for the tutti graph: an audio tap and an event tap that copy their input into a ring the app drains, stamping what they copy with its output frame and counting what the ring refuses"
+description = "Taps for an audio graph: record a signal, or read its events, outside the audio thread"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -46,6 +46,9 @@ assert_no_alloc.workspace = true
 # The rig that runs a node as the renderer does.
 tutti-graph-node = { workspace = true, features = ["testing"] }
 tutti-nodes-contract = { path = "../../testing/tutti-nodes-contract" }
+# The examples record a tone played through a graph.
+tutti-graph.workspace = true
+tutti-nodes-oscillator = { path = "../tutti-nodes-oscillator" }
 
 [[test]]
 name = "tap"
