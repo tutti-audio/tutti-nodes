@@ -368,7 +368,7 @@ impl<F: Float + rubato::Sample> Node<F> for FollowingInlet<F> {
         let target = self.target.max(Samples::new(block_reads));
         let need = target + Samples::new(input_max);
         // A loan that is refused later in this call goes home when it drops.
-        let (Some(consumer), Some(losses), Some(ratio), Some(fill), Some(mut lead)) = (
+        let (Some(mut consumer), Some(losses), Some(ratio), Some(fill), Some(mut lead)) = (
             self.consumer.lend(),
             self.losses.reopen(),
             self.ratio.reopen(),
@@ -384,6 +384,8 @@ impl<F: Float + rubato::Sample> Node<F> for FollowingInlet<F> {
                 have,
             }));
         }
+        // The new resampler starts empty, and nobody knows how long the node was without one.
+        consumer.end_position();
         lead.set((target + OUTPUT_DELAY).get() as u64);
         let mut ports = Declaration::new();
         let out = ports.audio_output(self.map);
@@ -569,10 +571,15 @@ impl<F: Float + rubato::Sample> Processor<F> for FollowProcessor<F> {
                 output: start + Samples::new(offset),
                 input: SampleSpan::clamped(input),
                 ratio,
+                first_input: SampleSpan::clamped(self.cursor.first as f64),
+                end_input: None,
             });
         }
         if ready < need {
-            // The ring is dry: the next start is from an empty window.
+            // The ring is dry: the next start is from an empty window. What this one still has after
+            // the last frame made is never played.
+            let end = (self.cursor.at + self.cursor.step).min(self.ring.taken as f64);
+            self.ring.position.end_at(SampleSpan::clamped(end));
             self.resampler.reset();
             if self.controller.set_point().is_none() {
                 self.cut_short = self.cut_short.saturating_add(1);

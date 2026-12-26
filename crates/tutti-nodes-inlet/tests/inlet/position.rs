@@ -14,7 +14,7 @@ use tutti_nodes_inlet::{
     ClockRatio, FollowReadings, FollowingInlet, Inlet, InletPosition, InletPositions, InletWriter,
     LoopBandwidth,
 };
-use tutti_units::{Frame, Samples};
+use tutti_units::{Frame, SampleSpan, Samples};
 
 const PERIOD: f64 = 4096.0;
 const BLOCK: usize = 64;
@@ -267,4 +267,123 @@ fn a_position_goes_on_counting_when_the_node_is_prepared_again() {
     let pair = positions.latest().unwrap();
     assert_eq!(pair.input.get(), BLOCK as f64);
     assert!(off(&out, 0, pair.input.get()).abs() < 0.01);
+}
+
+fn output_at(positions: &InletPositions, input: f64) -> Option<u64> {
+    let position = positions.latest().expect("a frame has played");
+    position
+        .output_at(SampleSpan::clamped(input))
+        .map(Frame::get)
+}
+
+/// 100 frames play from output frame 64, and the next 128 from 256, after a gap.
+#[test]
+fn the_plain_inlet_finds_no_frame_across_a_gap() {
+    let (mut node, mut writer) =
+        Inlet::<f32>::new(ChannelMap::STEREO, Samples::new(CAPACITY), RATE);
+    let positions = writer.positions();
+    let mut rig = Rig::<f32>::new(&mut node, BLOCK);
+    rig.block(BLOCK);
+    push(&mut writer, 0, 100);
+    rig.block(BLOCK);
+    assert_eq!(output_at(&positions, 0.0), Some(64));
+    // Still in the queue, or not written yet: a guess.
+    assert_eq!(output_at(&positions, 99.0), Some(163));
+    assert_eq!(output_at(&positions, 200.0), Some(264));
+
+    rig.block(BLOCK);
+    assert_eq!(output_at(&positions, 99.0), Some(163));
+    assert_eq!(output_at(&positions, 100.0), None, "the queue ran out");
+    push(&mut writer, 100, 128);
+    assert_eq!(output_at(&positions, 100.0), None, "it has not played yet");
+
+    rig.block(BLOCK);
+    rig.block(BLOCK);
+    assert_eq!(output_at(&positions, 99.0), None, "from before the gap");
+    assert_eq!(output_at(&positions, 100.0), Some(192));
+    assert_eq!(output_at(&positions, 227.0), Some(319));
+}
+
+/// The queue can run out exactly at the end of a block, which only the next one notices.
+#[test]
+fn the_plain_inlet_notices_a_gap_between_two_blocks() {
+    let (mut node, mut writer) =
+        Inlet::<f32>::new(ChannelMap::STEREO, Samples::new(CAPACITY), RATE);
+    let positions = writer.positions();
+    let mut rig = Rig::<f32>::new(&mut node, BLOCK);
+    push(&mut writer, 0, BLOCK);
+    rig.block(BLOCK);
+    assert_eq!(positions.latest().unwrap().end_input, None);
+    rig.block(BLOCK);
+    let end = SampleSpan::clamped(BLOCK as f64);
+    assert_eq!(positions.latest().unwrap().end_input, Some(end));
+}
+
+/// The start skips what is older than the target, and the end is the last frame that is heard:
+/// what the resampler still holds then is not played.
+#[test]
+fn the_following_inlet_finds_only_frames_that_it_played() {
+    let mut inlet = Following::<f64>::new(LoopBandwidth::DEFAULT);
+    inlet.push(3000);
+    let first = (3000 - TARGET - 1) as f64;
+    inlet.block();
+    let start = inlet.positions.latest().unwrap();
+    assert_eq!(start.first_input.get(), first);
+    assert_eq!(output_at(&inlet.positions, first - 1.0), None, "skipped");
+    assert_eq!(output_at(&inlet.positions, first), Some(31));
+
+    inlet.push(60);
+    let mut last_block = inlet.block();
+    while inlet.positions.latest().unwrap().end_input.is_none() {
+        last_block = inlet.block();
+    }
+    // The queue gave its 3,060 frames, and the resampler keeps about 28 of them.
+    let end = inlet.positions.latest().unwrap().end_input.unwrap().get();
+    assert!((end - 3032.0).abs() <= 1.0, "it ends at {end}");
+    assert_eq!(output_at(&inlet.positions, end), None);
+    let (block, block_start) = last_block;
+    let last = output_at(&inlet.positions, end - 1.0).unwrap();
+    assert_eq!(last, block_start + BLOCK as u64 - 1);
+    // Away from the end, where the resampler reads into the silence, the sound is there.
+    let input = end - 41.0;
+    let offset = (output_at(&inlet.positions, input).unwrap() - block_start) as usize;
+    assert!(off(&block, offset, input).abs() < 1.0);
+
+    inlet.push(2000);
+    assert_eq!(output_at(&inlet.positions, 4_600.0), None, "not played yet");
+    inlet.block();
+    assert_eq!(output_at(&inlet.positions, end - 1.0), None);
+    assert!(output_at(&inlet.positions, 4_600.0).is_some());
+}
+
+/// Without a processor the graph can render any number of frames.
+#[test]
+fn a_node_that_is_prepared_again_finds_no_frame_from_before() {
+    let (mut node, mut writer) =
+        Inlet::<f64>::new(ChannelMap::STEREO, Samples::new(CAPACITY), RATE);
+    let positions = writer.positions();
+    push(&mut writer, 0, 2 * BLOCK);
+    Rig::new(&mut node, BLOCK).block(BLOCK);
+    assert_eq!(output_at(&positions, 64.0), Some(64));
+    let mut rig = Rig::new(&mut node, BLOCK);
+    assert_eq!(output_at(&positions, 64.0), None);
+    rig.block(BLOCK);
+    assert_eq!(output_at(&positions, 63.0), None);
+    assert!(output_at(&positions, 64.0).is_some());
+}
+
+#[test]
+fn a_following_inlet_that_is_prepared_again_finds_no_frame_from_before() {
+    let (mut node, mut writer, _readings) = FollowingInlet::<f64>::new(
+        ChannelMap::STEREO,
+        Samples::new(CAPACITY),
+        RATE,
+        Samples::new(TARGET),
+    );
+    let positions = writer.positions();
+    push(&mut writer, 0, TARGET + 1);
+    Rig::new(&mut node, BLOCK).block(BLOCK);
+    assert_eq!(output_at(&positions, 10.0), Some(41));
+    let _rig = Rig::new(&mut node, BLOCK);
+    assert_eq!(output_at(&positions, 400.0), None);
 }

@@ -100,13 +100,17 @@ impl<F: Float> Node<F> for Inlet<F> {
             }));
         }
         // A loan that is refused later in this call goes home when it drops.
-        let (Some(consumer), Some(losses)) = (self.consumer.lend(), self.losses.reopen()) else {
+        let (Some(mut consumer), Some(losses)) = (self.consumer.lend(), self.losses.reopen())
+        else {
             return Err(PrepareError::failed(InletError::AlreadyPrepared));
         };
+        // Nobody knows how long the node was without a processor.
+        consumer.end_position();
         let mut ports = Declaration::new();
         let out = ports.audio_output(self.map);
         let processor = InletProcessor {
             ring: consumer,
+            first_input: None,
             losses,
             width: self.map.channels().count(),
             out,
@@ -117,6 +121,8 @@ impl<F: Float> Node<F> for Inlet<F> {
 
 struct InletProcessor<F: Float> {
     ring: Loan<RingEnd<F>>,
+    /// The first frame played since the queue ran out, `None` while it is empty.
+    first_input: Option<SampleSpan>,
     losses: CounterWriter<Losses>,
     width: usize,
     out: AudioOutput,
@@ -131,12 +137,19 @@ impl<F: Float> Processor<F> for InletProcessor<F> {
         let ready = (ring.consumer.slots() / self.width.max(1)).min(frames);
         pop_into(&mut ring.consumer, &mut out, 0, ready);
         if ready > 0 {
+            let input = SampleSpan::clamped(ring.taken as f64);
             ring.position.set(InletPosition {
                 output: start,
-                input: SampleSpan::clamped(ring.taken as f64),
+                input,
                 ratio: ClockRatio::UNITY,
+                first_input: *self.first_input.get_or_insert(input),
+                end_input: None,
             });
             ring.taken += ready as u64;
+        }
+        if ready < frames {
+            ring.end_position();
+            self.first_input = None;
         }
         for channel in 0..self.width {
             out.plane_mut(channel)[ready..frames].fill(F::SILENCE);
