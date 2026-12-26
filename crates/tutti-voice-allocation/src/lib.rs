@@ -94,12 +94,14 @@ extern crate alloc;
 mod edge;
 mod note_id;
 mod phase;
+mod pitch;
 mod table;
 mod voicing;
 
 pub use edge::{FrameClock, Input, InputReader, Reading};
 pub use note_id::NoteId;
 pub use phase::Phase;
+pub use pitch::NotePitch;
 pub use table::{NoteStart, NoteVoice, VoiceTable};
 /// The General MIDI settings, such as programs and controllers, re-exported.
 pub use tutti_general_midi;
@@ -131,8 +133,8 @@ pub use tutti_universal_sysex::device_control::master::Master;
 pub use tutti_universal_sysex::tuning::{Capacity, Count, NoSuchTuning};
 pub use tutti_universal_sysex::{Addressed, DeviceId};
 pub use voicing::{
-    Glide, Mode, Order, Patch, Response, Retrigger, Steal, Strike, VoiceAllocator, VoiceCommand,
-    VoiceConfig, VoiceId, VoiceSpec,
+    Glide, Mode, Order, Patch, Released, Response, Retrigger, Steal, Strike, VoiceAllocator,
+    VoiceCommand, VoiceConfig, VoiceId, VoiceSpec,
 };
 
 #[cfg(doctest)]

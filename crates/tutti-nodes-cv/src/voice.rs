@@ -8,15 +8,15 @@ use tutti_buffers::Float;
 use tutti_graph_node::{EventInput, Io};
 use tutti_ump::controller_state::ControllerState;
 use tutti_ump::midi1::MidiChannel;
-use tutti_ump::midi1::channel_voice::NoteNumber;
 use tutti_ump::midi2::{ChannelVoice, Velocity};
 use tutti_ump::{Group, Ump};
 use tutti_units::{Amplitude, SampleRate, Samples, Semitones};
 use tutti_universal_sysex::universal;
 use tutti_universal_sysex::{Addressed, Universal};
 use tutti_voice_allocation::{
-    DeviceId, FrameClock, Glide, Input, InputReader, Layout, Mode, NoteControl, Patch, Reading,
-    Steal, Strike, VoiceAllocator, VoiceCommand, VoiceConfig, VoiceId, VoiceSpec,
+    DeviceId, FrameClock, Glide, Input, InputReader, Layout, Mode, NoteControl, NotePitch, Patch,
+    Reading, Released, Steal, Strike, VoiceAllocator, VoiceCommand, VoiceConfig, VoiceId,
+    VoiceSpec,
 };
 
 /// Every note is one voice.
@@ -62,19 +62,14 @@ impl Default for Filter {
 pub(crate) struct Current {
     id: VoiceId,
     pub(crate) channel: MidiChannel,
-    key: NoteNumber,
-    tune: Semitones,
-    /// The note's own pitch in semitones from Note Number 0, when it was told one (a per-note
-    /// bend or pitch, or a Note On attribute).
-    told: Option<f64>,
+    pitch: NotePitch,
     pub(crate) released: bool,
 }
 
 impl Current {
     /// The note's pitch in semitones from Note Number 0, without the channel's bend.
     pub(crate) fn pitch(&self) -> f64 {
-        self.told
-            .unwrap_or_else(|| f64::from(self.key.get()) + self.tune.get())
+        self.pitch.semitones().get()
     }
 }
 
@@ -152,7 +147,7 @@ impl Ramp {
     /// The ramp of `glide`, which starts at output frame `frame` towards `note`.
     pub(crate) fn new(glide: Glide, note: &Current, frame: u64, sample_rate: f64) -> Self {
         Self {
-            offset: f64::from(glide.from.get()) + glide.from_tune.get() - note.pitch(),
+            offset: note.pitch.glide_offset(glide).get(),
             start: frame,
             frames: glide.time.get() * sample_rate,
         }
@@ -180,10 +175,6 @@ pub(crate) trait Notes {
         expression: &mut dyn FnMut(usize, Expression),
     ) -> Option<Struck>;
 
-    /// Takes the tunings off every note: a General MIDI System message, whose muted notes keep
-    /// their pitch outputs.
-    fn untune(&mut self, expression: &mut dyn FnMut(usize, Expression));
-
     /// Forgets every note.
     fn clear(&mut self, expression: &mut dyn FnMut(usize, Expression));
 }
@@ -205,9 +196,7 @@ fn started(command: VoiceCommand) -> Option<(Current, Struck)> {
     let note = Current {
         id,
         channel,
-        key,
-        tune,
-        told: None,
+        pitch: NotePitch::new(key, tune),
         released: false,
     };
     let struck = Struck {
@@ -232,9 +221,10 @@ fn named(command: VoiceCommand) -> Option<VoiceId> {
         | VoiceCommand::ResetControls(id) => Some(id),
         // The channel's bend is read from the allocator, and no node of this crate has programs
         // that a channel's role would change.
-        VoiceCommand::Start { .. } | VoiceCommand::Retune { .. } | VoiceCommand::Role { .. } => {
-            None
-        }
+        VoiceCommand::Start { .. }
+        | VoiceCommand::Retune { .. }
+        | VoiceCommand::Role { .. }
+        | VoiceCommand::Untune => None,
     }
 }
 
@@ -253,9 +243,7 @@ fn apply(
             glide,
             ..
         } => {
-            note.key = key;
-            note.tune = tune;
-            note.told = None;
+            note.pitch = NotePitch::new(key, tune);
             expression(voice, Expression::Clear);
             return Some(Struck {
                 voice,
@@ -268,27 +256,30 @@ fn apply(
             note.released = true;
         }
         VoiceCommand::Recapture(_) => note.released = false,
-        VoiceCommand::Tune { tune, .. } => note.tune = tune,
+        VoiceCommand::Tune { tune, .. } => note.pitch.tune(tune),
         VoiceCommand::Control { control, .. } => {
             if let NoteControl::Pitch(pitch) = control {
-                note.told = Some(pitch.to_semitones().get());
+                note.pitch.tell(pitch.to_semitones());
             } else {
                 expression(voice, Expression::Set(control));
             }
         }
         VoiceCommand::ResetControls(_) => {
-            note.told = None;
+            note.pitch.forget();
             expression(voice, Expression::Clear);
         }
-        VoiceCommand::Start { .. } | VoiceCommand::Retune { .. } | VoiceCommand::Role { .. } => {}
+        VoiceCommand::Start { .. }
+        | VoiceCommand::Retune { .. }
+        | VoiceCommand::Role { .. }
+        | VoiceCommand::Untune => {}
     }
     None
 }
 
 impl Current {
+    /// The note at its key's own pitch, as [`VoiceCommand::Untune`] leaves it.
     fn untune(&mut self) {
-        self.tune = Semitones::new(0.0);
-        self.told = None;
+        self.pitch = NotePitch::new(self.pitch.key(), Semitones::new(0.0));
     }
 }
 
@@ -312,19 +303,17 @@ impl Notes for Option<Current> {
                 *self = Some(note);
                 expression(0, Expression::Clear);
                 struck = Some(start);
+            } else if command == VoiceCommand::Untune {
+                if let Some(note) = self {
+                    note.untune();
+                }
+                expression(0, Expression::Clear);
             } else if let Some(note) = self.as_mut().filter(|note| named(command) == Some(note.id))
             {
                 struck = apply(note, 0, command, expression).or(struck);
             }
         }
         struck
-    }
-
-    fn untune(&mut self, expression: &mut dyn FnMut(usize, Expression)) {
-        if let Some(note) = self {
-            note.untune();
-        }
-        expression(0, Expression::Clear);
     }
 
     fn clear(&mut self, expression: &mut dyn FnMut(usize, Expression)) {
@@ -386,19 +375,12 @@ impl Slots {
 }
 
 impl Notes for Slots {
-    /// A sounding voice is at full level and a released one falls with the time since, so a
-    /// steal takes the voice released longest ago before any other, then by its order.
-    fn level(&self, id: VoiceId, frame: u64) -> Option<Amplitude> {
+    /// A node has no envelope: a voice it has is at full level, and the allocator chooses
+    /// among released ones by when they were released ([`Released::LongestAgo`]).
+    fn level(&self, id: VoiceId, _: u64) -> Option<Amplitude> {
         let slot = &self.voices[self.holder(id)?];
-        if slot.note.is_some_and(|note| note.released) {
-            if self.release_ends {
-                return None;
-            }
-            let since = frame.saturating_sub(slot.released_at) as f64;
-            Some(Amplitude::clamped(1.0 / (2.0 + since)))
-        } else {
-            Some(Amplitude::UNITY)
-        }
+        let ended = self.release_ends && slot.note.is_some_and(|note| note.released);
+        (!ended).then_some(Amplitude::UNITY)
     }
 
     fn follow(
@@ -426,6 +408,15 @@ impl Notes for Slots {
                 }
                 continue;
             }
+            if command == VoiceCommand::Untune {
+                for (voice, slot) in self.voices.iter_mut().enumerate() {
+                    if let Some(note) = &mut slot.note {
+                        note.untune();
+                    }
+                    expression(voice, Expression::Clear);
+                }
+                continue;
+            }
             let Some(voice) = named(command).and_then(|id| self.holder(id)) else {
                 continue;
             };
@@ -443,15 +434,6 @@ impl Notes for Slots {
             }
         }
         struck
-    }
-
-    fn untune(&mut self, expression: &mut dyn FnMut(usize, Expression)) {
-        for (voice, slot) in self.voices.iter_mut().enumerate() {
-            if let Some(note) = &mut slot.note {
-                note.untune();
-            }
-            expression(voice, Expression::Clear);
-        }
     }
 
     fn clear(&mut self, expression: &mut dyn FnMut(usize, Expression)) {
@@ -497,7 +479,9 @@ impl Voice<Slots> {
         filter: Filter,
         sample_rate: SampleRate,
     ) -> Self {
-        let rules = VoiceConfig::poly(voices).with_steal(steal);
+        let rules = VoiceConfig::poly(voices)
+            .with_steal(steal)
+            .with_released(Released::LongestAgo);
         Self::with_notes(rules, filter, sample_rate, Slots::new(voices.get(), steal))
     }
 
@@ -612,11 +596,10 @@ impl<N: Notes> Voice<N> {
         );
         let commands = self.allocator.apply_universal(heard).commands;
         self.notes.follow(commands, frame, expression);
-        if !system_message {
-            return Heard::Universal;
+        if system_message {
+            Heard::SystemMessage
+        } else {
+            Heard::Universal
         }
-        // The muted notes keep their pitch outputs, so take their tuning off too.
-        self.notes.untune(expression);
-        Heard::SystemMessage
     }
 }

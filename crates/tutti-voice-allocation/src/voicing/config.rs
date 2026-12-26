@@ -66,6 +66,20 @@ pub enum Steal {
     By(Order),
 }
 
+/// Which of the released voices (those fading after their key came up) is stolen first.
+///
+/// See [`VoiceConfig::with_released`] for an example.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum Released {
+    /// The voice with the lowest envelope level.
+    #[default]
+    Quietest,
+    /// The voice released longest ago, in the order the messages that released them came. The
+    /// levels are not compared, so an instrument with no envelope of its own needs none.
+    LongestAgo,
+}
+
 /// The settings in which one instrument differs from another.
 ///
 /// Start from [`poly`](Self::poly), [`mono`](Self::mono) or [`legato`](Self::legato) and change
@@ -101,6 +115,9 @@ pub struct VoiceConfig {
     pub polyphony: NonZeroUsize,
     /// What gives way when all voices are busy.
     pub steal: Steal,
+    /// Which released voice gives way, when [`steal`](Self::steal) takes one: a released voice
+    /// is taken before a sounding one.
+    pub released: Released,
     /// Whether a voice with a [group](VoiceSpec::group) ends the others of that group.
     ///
     /// The General MIDI 2 drum groups on a Rhythm Channel work whatever this is
@@ -194,6 +211,7 @@ impl VoiceConfig {
             retrigger: Retrigger::Replace,
             polyphony,
             steal: Steal::By(Order::Oldest),
+            released: Released::Quietest,
             exclusive_groups: false,
             sostenuto: true,
             redamper: false,
@@ -318,6 +336,24 @@ impl VoiceConfig {
     #[must_use]
     pub const fn with_steal(mut self, steal: Steal) -> Self {
         self.steal = steal;
+        self
+    }
+
+    /// Returns these settings with `released` choosing among released voices.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use core::num::NonZeroUsize;
+    /// use tutti_voice_allocation::{Released, VoiceConfig};
+    ///
+    /// let rules = VoiceConfig::poly(NonZeroUsize::new(4).unwrap());
+    /// assert_eq!(rules.released, Released::Quietest);
+    /// assert_eq!(rules.with_released(Released::LongestAgo).released, Released::LongestAgo);
+    /// ```
+    #[must_use]
+    pub const fn with_released(mut self, released: Released) -> Self {
+        self.released = released;
         self
     }
 

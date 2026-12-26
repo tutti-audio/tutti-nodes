@@ -52,5 +52,6 @@ impl<L: Layout> VoiceAllocator<L> {
         for channel in MidiChannel::all() {
             self.retune(channel);
         }
+        self.push(VoiceCommand::Untune);
     }
 }

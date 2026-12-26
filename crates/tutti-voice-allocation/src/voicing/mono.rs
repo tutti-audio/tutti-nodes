@@ -26,10 +26,13 @@ impl<L: Layout> VoiceAllocator<L> {
     /// sounding voice). A damped voice is being ended and is not moved.
     pub(super) fn glide_voices(&mut self, from: NoteId, to: Struck) {
         let of_source = |n: &Note| n.note == from && !n.damped;
-        let open = self.notes.iter().any(|n| of_source(n) && !n.released);
+        let open = self
+            .notes
+            .iter()
+            .any(|n| of_source(n) && n.released.is_none());
         for i in 0..self.notes.len() {
             let n = self.notes[i];
-            if of_source(&n) && !(open && n.released) {
+            if of_source(&n) && !(open && n.released.is_some()) {
                 self.move_voice(i, to);
             }
         }
@@ -41,7 +44,7 @@ impl<L: Layout> VoiceAllocator<L> {
         let tune = self.note_tune(to.id);
         let n = &mut self.notes[i];
         let old = Retired::from_note(n);
-        n.released = false;
+        n.released = None;
         n.recapturable = true;
         n.key = to.key;
         n.strike = self.strike;
@@ -89,7 +92,7 @@ impl<L: Layout> VoiceAllocator<L> {
                 .iter()
                 .enumerate()
                 .filter(|(_, n)| n.channel == channel && n.tag == spec.tag && n.strike != strike)
-                .min_by_key(|(_, n)| (moving_from != Some(n.note), n.released))
+                .min_by_key(|(_, n)| (moving_from != Some(n.note), n.released.is_some()))
                 .map(|(i, _)| i);
             match prior {
                 // Legato moves a voice still open; a Portamento Control moves one
@@ -97,7 +100,8 @@ impl<L: Layout> VoiceAllocator<L> {
                 Some(i)
                     if moving_from.is_some_and(|from| {
                         let n = &self.notes[i];
-                        !n.damped && (n.note == from && !n.released || source == Some(n.key))
+                        !n.damped
+                            && (n.note == from && n.released.is_none() || source == Some(n.key))
                     }) =>
                 {
                     self.move_voice(i, struck);
@@ -110,10 +114,11 @@ impl<L: Layout> VoiceAllocator<L> {
             }
         }
         // Layers the new key lacks go.
+        let release = self.count_release();
         for i in 0..self.notes.len() {
             let n = &mut self.notes[i];
-            if n.channel == channel && n.strike != strike && !n.released {
-                n.released = true;
+            if n.channel == channel && n.strike != strike && n.released.is_none() {
+                n.released = Some(release);
                 n.recapturable = false;
                 let id = n.id;
                 self.push(VoiceCommand::Release {

@@ -138,7 +138,7 @@ mod zones;
 
 pub use command::{Glide, Patch, Response, Strike, VoiceCommand, VoiceId, VoiceSpec};
 use config::receiver_config;
-pub use config::{Mode, Order, Retrigger, Steal, VoiceConfig};
+pub use config::{Mode, Order, Released, Retrigger, Steal, VoiceConfig};
 
 const CHANNELS: usize = 16;
 
@@ -177,7 +177,9 @@ struct Note {
     group: Option<NonZeroU16>,
     scope: u32,
     tag: u32,
-    released: bool,
+    /// Which release of the allocator's let it go, counted up from 1, or `None` while it is
+    /// not released.
+    released: Option<u64>,
     /// Already told to fade quickly: told only once.
     damped: bool,
     /// Whether the damper may take it again: not once a rule of this crate's own
@@ -249,6 +251,8 @@ pub struct VoiceAllocator<L = Zones> {
     notes: Vec<Note>,
     next: u64,
     strike: u64,
+    /// How many releases there have been.
+    releases: u64,
     /// The id the next strike takes.
     minted: NoteId,
     /// The notes whose voices left the table in this step.
@@ -289,6 +293,7 @@ impl<L: Layout> Clone for VoiceAllocator<L> {
             notes,
             next: self.next,
             strike: self.strike,
+            releases: self.releases,
             minted: self.minted,
             retired: Vec::with_capacity(self.retired.capacity()),
             strike_note: self.strike_note,
@@ -366,6 +371,7 @@ impl<L: Layout> VoiceAllocator<L> {
             rules,
             next: 1,
             strike: 0,
+            releases: 0,
             minted: NoteId::FIRST_MINTED,
             retired: Vec::with_capacity(2 * polyphony + MAX_SPECS + 2),
             strike_note: NoteId::default(),
@@ -434,6 +440,12 @@ impl<L: Layout> VoiceAllocator<L> {
             .binary_search_by_key(&id, |n| n.id)
             .ok()
             .map(|i| &self.notes[i])
+    }
+
+    /// The place of a release in the order of releases.
+    fn count_release(&mut self) -> u64 {
+        self.releases += 1;
+        self.releases
     }
 
     fn push(&mut self, c: VoiceCommand) {

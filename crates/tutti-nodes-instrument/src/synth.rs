@@ -18,7 +18,7 @@ use crate::envelope::{NoteEnvelope, Stages, Times};
 use crate::instrument::GAIN_RAMP;
 use crate::level::{tremolo_gain, velocity_gain};
 use crate::modulation::{Modulation, SoundControllers};
-use crate::pitch::{NotePitch, hertz};
+use crate::pitch::{GlidingPitch, hertz};
 use crate::strip::ChannelStrip;
 use crate::vibrato::Vibrato;
 use crate::voice::{InstrumentVoice, VoiceOutputs};
@@ -191,7 +191,7 @@ struct Settings {
 pub struct SynthVoice {
     controls: SynthControls,
     rate: SampleRate,
-    pitch: NotePitch,
+    pitch: GlidingPitch,
     gain: f64,
     oscillator: Oscillator,
     read: Settings,
@@ -263,7 +263,7 @@ impl SynthVoice {
         let read = controls.read();
         let voice = Self {
             rate,
-            pitch: NotePitch::new(),
+            pitch: GlidingPitch::new(),
             gain: 0.0,
             oscillator: Oscillator::new(OscillatorWave::Saw),
             read,

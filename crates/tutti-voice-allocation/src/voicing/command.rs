@@ -205,6 +205,14 @@ pub enum VoiceCommand {
     /// [`RESET_DEADLINE`](tutti_general_midi::system_message::RESET_DEADLINE). On a Rhythm Channel
     /// a drum of the same exclusive group does it too.
     Cut(VoiceId),
+    /// Tells that every tuning was cleared and every voice muted: a General MIDI System message.
+    ///
+    /// It names no voice, and follows the [`Cut`](Self::Cut)s. An output that keeps showing a
+    /// note's pitch after the note ended, such as a control voltage, shows the pitch of its key
+    /// from now on, with the per-note controllers at their defaults. This holds for voices that
+    /// ended before the message too. A voice that fades out as a [`Cut`](Self::Cut) asks need
+    /// not move.
+    Untune,
     /// Lets a voice go into a short release of your own choosing.
     ///
     /// This is what an exclusive group does to its earlier voices (SF2 2.04 section 8.1.2,

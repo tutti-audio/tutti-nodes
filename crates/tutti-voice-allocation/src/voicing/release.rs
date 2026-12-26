@@ -41,10 +41,11 @@ impl<L: Layout> VoiceAllocator<L> {
         match event {
             channel_notes::Event::Release { id, velocity } => {
                 let velocity = velocity.map_or(Velocity::CENTER, |data| data.velocity);
+                let release = self.count_release();
                 for i in 0..self.notes.len() {
                     let n = &mut self.notes[i];
-                    if n.note == id && !n.released {
-                        n.released = true;
+                    if n.note == id && n.released.is_none() {
+                        n.released = Some(release);
                         let id = n.id;
                         self.push(VoiceCommand::Release { id, velocity });
                     }
@@ -54,8 +55,8 @@ impl<L: Layout> VoiceAllocator<L> {
             channel_notes::Event::Recapture(id) => {
                 for i in 0..self.notes.len() {
                     let n = &mut self.notes[i];
-                    if n.note == id && n.released && n.recapturable {
-                        n.released = false;
+                    if n.note == id && n.released.is_some() && n.recapturable {
+                        n.released = None;
                         let id = n.id;
                         self.push(VoiceCommand::Recapture(id));
                     }

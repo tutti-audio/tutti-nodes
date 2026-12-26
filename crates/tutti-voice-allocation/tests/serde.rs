@@ -12,7 +12,7 @@ use tutti_midi1::MidiChannel;
 use tutti_units::Semitones;
 use tutti_universal_sysex::DeviceId;
 use tutti_universal_sysex::tuning::{Capacity, Count};
-use tutti_voice_allocation::{Mode, Order, Retrigger, Steal, VoiceConfig};
+use tutti_voice_allocation::{Mode, Order, Released, Retrigger, Steal, VoiceConfig};
 
 /// `value` writes `json`, and `json` reads back as `value`.
 fn saves_as<T: Serialize + DeserializeOwned + PartialEq + Debug>(value: &T, json: &str) {
@@ -44,6 +44,10 @@ fn each_rule_saves_by_name() {
         &[Steal::Never, Steal::By(Order::Quietest)],
         r#"["Never",{"By":"Quietest"}]"#,
     );
+    saves_as(
+        &[Released::Quietest, Released::LongestAgo],
+        r#"["Quietest","LongestAgo"]"#,
+    );
 }
 
 #[test]
@@ -55,6 +59,7 @@ fn a_voice_config_saves_by_name_and_reads_back() {
         .with_mode(Mode::Legato)
         .with_retrigger(Retrigger::Layer)
         .with_steal(Steal::Never)
+        .with_released(Released::LongestAgo)
         .with_exclusive_groups(true)
         .with_sostenuto(false)
         .with_redamper(true)
@@ -72,7 +77,7 @@ fn a_voice_config_saves_by_name_and_reads_back() {
         &rules,
         concat!(
             r#"{"mode":"Legato","retrigger":"Layer","polyphony":3,"steal":"Never","#,
-            r#""exclusive_groups":true,"sostenuto":false,"redamper":true,"bend_range":12.0,"#,
+            r#""released":"LongestAgo","exclusive_groups":true,"sostenuto":false,"redamper":true,"bend_range":12.0,"#,
             r#""per_note_bend_range":24.0,"rhythm_channels":4,"switchable_channels":0,"#,
             r#""recommended_ignores":false,"tuning":{"banks":2,"programs":64},"device":5}"#,
         ),

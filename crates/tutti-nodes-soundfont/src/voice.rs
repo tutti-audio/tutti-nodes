@@ -15,7 +15,7 @@ use tutti_ump::midi1::{U7, U14};
 use tutti_ump::midi2::Velocity;
 use tutti_units::{Amplitude, Bipolar, Cents, Db, Normalized, SampleRate, Samples, Semitones};
 use tutti_voice_allocation::{
-    self as allocation, ControllerState, NoteControl, NoteStart, NoteVoice,
+    self as allocation, ControllerState, NoteControl, NotePitch, NoteStart, NoteVoice,
 };
 
 use crate::banks::BankTable;
@@ -81,12 +81,8 @@ fn unrouted<'a>(channel: &VoiceChannel<'a>, offsets: Offsets) -> Unrouted<'a> {
 /// What of the note the voice is told, which its [`Voice`] reads when it starts.
 #[derive(Clone, Copy, Debug)]
 struct Note {
-    key: NoteNumber,
+    pitch: NotePitch,
     velocity: U7,
-    /// The key's tuning (MIDI Tuning), in semitones.
-    tune: f64,
-    /// A per-note pitch in semitones, which replaces `key + tune`.
-    told: Option<f64>,
     pressure: U7,
     released: bool,
     damped: bool,
@@ -95,21 +91,14 @@ struct Note {
 impl Note {
     /// What the note's tuning adds to its key's pitch.
     fn offset(&self) -> Cents {
-        let semitones = self
-            .told
-            .map_or(self.tune, |told| told - f64::from(self.key.get()));
-        Cents::new(100.0 * semitones)
+        Cents::new(100.0 * self.pitch.offset().get())
     }
 
     /// `glide` from the pitch the note sounds at.
     fn glide(&self, glide: Option<allocation::Glide>) -> Option<Glide> {
-        glide.map(|glide| {
-            let from = f64::from(glide.from.get()) + glide.from_tune.get();
-            let to = f64::from(self.key.get()) + self.tune;
-            Glide {
-                from: Cents::new(100.0 * (from - to)),
-                time: glide.time,
-            }
+        glide.map(|glide| Glide {
+            from: Cents::new(100.0 * self.pitch.glide_offset(glide).get()),
+            time: glide.time,
         })
     }
 }
@@ -270,10 +259,8 @@ impl SoundFontVoice {
             voice: Voice::new(VoiceSettings { sample_rate: rate }),
             rate,
             note: Note {
-                key: NoteNumber::MIN,
+                pitch: NotePitch::new(NoteNumber::MIN, Semitones::new(0.0)),
                 velocity: U7::MIN,
-                tune: 0.0,
-                told: None,
                 pressure: U7::MIN,
                 released: false,
                 damped: false,
@@ -333,7 +320,7 @@ impl SoundFontVoice {
         };
         let strike = Strike {
             region,
-            key: self.note.key,
+            key: self.note.pitch.key(),
             velocity: self.note.velocity,
             offset: self.note.offset(),
             glide,
@@ -354,7 +341,7 @@ impl SoundFontVoice {
     /// What the region's modulators may read of the note.
     fn sources(&self) -> NoteSources {
         NoteSources {
-            key: self.note.key,
+            key: self.note.pitch.key(),
             velocity: self.note.velocity,
             pressure: self.note.pressure,
         }
@@ -417,10 +404,8 @@ impl NoteVoice for SoundFontVoice {
     fn start(&mut self, note: &NoteStart, banks: &BankTable) {
         self.silence();
         self.note = Note {
-            key: note.key,
+            pitch: NotePitch::new(note.key, note.tune),
             velocity: note.velocity.to_note_on_u7(),
-            tune: note.tune.get(),
-            told: None,
             pressure: U7::MIN,
             released: false,
             damped: false,
@@ -441,9 +426,7 @@ impl NoteVoice for SoundFontVoice {
         velocity: Velocity,
         glide: Option<allocation::Glide>,
     ) {
-        self.note.key = key;
-        self.note.tune = tune.get();
-        self.note.told = None;
+        self.note.pitch = NotePitch::new(key, tune);
         self.note.velocity = velocity.to_note_on_u7();
         self.note.released = false;
         let glide = self.note.glide(glide);
@@ -456,7 +439,7 @@ impl NoteVoice for SoundFontVoice {
     }
 
     fn tune(&mut self, tune: Semitones) {
-        self.note.tune = tune.get();
+        self.note.pitch.tune(tune);
         self.voice.tune(self.note.offset());
     }
 
@@ -477,7 +460,7 @@ impl NoteVoice for SoundFontVoice {
     fn control(&mut self, control: NoteControl) {
         match control {
             NoteControl::Pitch(pitch) => {
-                self.note.told = Some(pitch.to_semitones().get());
+                self.note.pitch.tell(pitch.to_semitones());
                 self.voice.tune(self.note.offset());
             }
             NoteControl::Pressure(pressure) => {
@@ -489,7 +472,7 @@ impl NoteVoice for SoundFontVoice {
     }
 
     fn reset_controls(&mut self) {
-        self.note.told = None;
+        self.note.pitch.forget();
         self.note.pressure = U7::MIN;
         self.voice.tune(self.note.offset());
         self.voice.set_pressure(U7::MIN);

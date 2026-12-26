@@ -122,10 +122,11 @@ impl<L: Layout> VoiceAllocator<L> {
     /// receiver's note, so the next Note Off is for the new one.
     pub(super) fn replace(&mut self, channel: MidiChannel, key: NoteNumber) {
         let new = self.strike_note;
+        let release = self.count_release();
         for i in 0..self.notes.len() {
             let n = &mut self.notes[i];
-            if n.channel == channel && n.key == key && !n.released {
-                n.released = true;
+            if n.channel == channel && n.key == key && n.released.is_none() {
+                n.released = Some(release);
                 n.recapturable = false;
                 let (id, note) = (n.id, n.note);
                 self.receiver.release(note);
@@ -207,6 +208,7 @@ impl<L: Layout> VoiceAllocator<L> {
             return;
         }
         let strike = self.strike;
+        let release = self.count_release();
         for i in 0..self.notes.len() {
             let n = &mut self.notes[i];
             if n.group == spec.group
@@ -216,7 +218,7 @@ impl<L: Layout> VoiceAllocator<L> {
                 && except != Some((n.channel, n.tag))
             {
                 n.damped = true;
-                n.released = true;
+                n.released.get_or_insert(release);
                 n.recapturable = false;
                 let (id, channel, note) = (n.id, n.channel, n.note);
                 self.push(VoiceCommand::Damp(id));
@@ -286,7 +288,7 @@ impl<L: Layout> VoiceAllocator<L> {
             group: spec.group,
             scope: spec.scope,
             tag: spec.tag,
-            released: false,
+            released: None,
             damped: false,
             recapturable: true,
         });
@@ -303,8 +305,8 @@ impl<L: Layout> VoiceAllocator<L> {
     }
 
     /// Who gives way, in one pass over the notes (which are in id order, so the
-    /// first of equals is the oldest): released voices first, the quietest of
-    /// them; then by [`Order`]. A strike's own voices are not candidates.
+    /// first of equals is the oldest): released voices first, by [`Released`];
+    /// then by [`Order`]. A strike's own voices are not candidates.
     pub(super) fn victim(&self, levels: Levels<'_>) -> Option<VoiceId> {
         let Steal::By(order) = self.rules.steal else {
             return None;
@@ -316,10 +318,13 @@ impl<L: Layout> VoiceAllocator<L> {
                 continue;
             }
             let better = best.is_none_or(|(b, bl)| match (n.released, b.released) {
-                (true, false) => true,
-                (false, true) => false,
-                (true, true) => level.total_cmp(&bl).is_lt(),
-                (false, false) => match order {
+                (Some(_), None) => true,
+                (None, Some(_)) => false,
+                (Some(release), Some(best)) => match self.rules.released {
+                    Released::Quietest => level.total_cmp(&bl).is_lt(),
+                    Released::LongestAgo => release < best,
+                },
+                (None, None) => match order {
                     Order::Oldest => false,
                     Order::Newest => true,
                     Order::Quietest => level.total_cmp(&bl).is_lt(),

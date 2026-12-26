@@ -202,6 +202,9 @@ fn a_general_midi_reset_cuts_every_voice_and_retunes_every_channel() {
     assert_eq!(cut, [1, 2]);
     let told: Vec<(u8, f64)> = (0..16).map(|channel| (channel, 0.0)).collect();
     assert_eq!(retunes(&on), told);
+    // After the cuts, once: the tunings are cleared for the voices that ended before too.
+    assert_eq!(on.last(), Some(&VoiceCommand::Untune));
+    assert_eq!(on.iter().filter(|c| **c == VoiceCommand::Untune).count(), 1);
     assert_eq!(core.role(MidiChannel::new(9).unwrap()), Role::Rhythm);
 }
 

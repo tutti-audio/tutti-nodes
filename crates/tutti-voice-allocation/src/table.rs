@@ -734,6 +734,8 @@ fn execute_silencing<V: NoteVoice>(
             // nothing to mirror in a voice. A channel's role is read back the
             // same way (`VoiceAllocator::role`).
             VoiceCommand::Retune { .. } | VoiceCommand::Role { .. } => {}
+            // A voice being cut keeps the pitch it has.
+            VoiceCommand::Untune => {}
         }
     }
 }

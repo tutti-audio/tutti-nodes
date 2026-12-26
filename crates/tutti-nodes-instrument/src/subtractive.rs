@@ -24,7 +24,7 @@ use crate::envelope::{NoteEnvelope, Stages, Times};
 use crate::instrument::GAIN_RAMP;
 use crate::level::{tremolo_gain, velocity_gain};
 use crate::modulation::Modulation;
-use crate::pitch::{NotePitch, hertz};
+use crate::pitch::{GlidingPitch, hertz};
 use crate::strip::ChannelStrip;
 use crate::synth::LFO_RATE;
 use crate::vibrato::Vibrato;
@@ -542,7 +542,7 @@ pub struct SubtractiveVoice<F: VoiceFilter> {
     controls: SubtractiveControls<F>,
     filter: F,
     rate: SampleRate,
-    pitch: NotePitch,
+    pitch: GlidingPitch,
     /// The velocity the note was struck with, from 0 to 1.
     velocity: f64,
     gain: f64,
@@ -653,7 +653,7 @@ impl<F: VoiceFilter> SubtractiveVoice<F> {
         let voice = Self {
             filter,
             rate,
-            pitch: NotePitch::new(),
+            pitch: GlidingPitch::new(),
             velocity: 0.0,
             gain: 0.0,
             unison,

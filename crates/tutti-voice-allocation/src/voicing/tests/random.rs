@@ -249,7 +249,9 @@ fn random_streams_keep_their_invariants() {
                         | VoiceCommand::Control { id, .. }
                         | VoiceCommand::ResetControls(id) => Some(id),
                         VoiceCommand::Start { steal, .. } => steal,
-                        VoiceCommand::Retune { .. } | VoiceCommand::Role { .. } => None,
+                        VoiceCommand::Untune
+                        | VoiceCommand::Retune { .. }
+                        | VoiceCommand::Role { .. } => None,
                     };
                     if let Some(v) = named {
                         assert!(
@@ -294,7 +296,7 @@ fn random_streams_keep_their_invariants() {
                         .core
                         .notes
                         .iter()
-                        .filter(|n| n.channel.get() == channel_number && !n.released)
+                        .filter(|n| n.channel.get() == channel_number && n.released.is_none())
                         .filter(|n| !from_poly[usize::from(channel_number)].contains(&n.id))
                         .collect();
                     let layers_n = if layers { 2 } else { 1 };
@@ -335,9 +337,9 @@ fn random_streams_keep_their_invariants() {
             }
         }
         assert!(
-            s.core.notes.iter().all(|n| n.released),
+            s.core.notes.iter().all(|n| n.released.is_some()),
             "stream {stream}: a note is still unreleased after every key and pedal went: {:?}",
-            s.core.notes.iter().filter(|n| !n.released).count()
+            s.core.notes.iter().filter(|n| n.released.is_none()).count()
         );
     }
 }

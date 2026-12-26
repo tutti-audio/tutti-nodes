@@ -219,7 +219,7 @@ impl<L: Layout> VoiceAllocator<L> {
     #[must_use]
     pub fn holds(&self, id: VoiceId) -> Option<Holds> {
         self.note(id)
-            .filter(|n| !n.released)
+            .filter(|n| n.released.is_none())
             .map(|n| self.gate(n.note))
     }
 
@@ -268,7 +268,7 @@ impl<L: Layout> VoiceAllocator<L> {
     #[must_use]
     pub fn phase(&self, id: VoiceId) -> Option<Phase> {
         self.note(id).map(|n| {
-            if n.released {
+            if n.released.is_some() {
                 Phase::Releasing
             } else if self.gate(n.note).is_key_down() {
                 Phase::Key

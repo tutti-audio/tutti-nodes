@@ -11,7 +11,7 @@ use tutti_ump::midi2::{Attribute, ChannelVoice, ControlValue, Velocity};
 use tutti_units::{Amplitude, Semitones};
 use tutti_universal_sysex::{Addressed, gm};
 use tutti_voice_allocation::{
-    Glide, NoteStart, NoteVoice, Order, Steal, VoiceConfig, VoiceTable, Zones,
+    Glide, NoteStart, NoteVoice, Order, Released, Steal, VoiceConfig, VoiceTable, Zones,
 };
 
 use super::support::{ALL, One, general_midi, note_on};
@@ -115,6 +115,36 @@ fn the_quietest_voice_by_level_gives_way() {
     }
     send(&mut table, note_on(65));
     assert_eq!(keys(&table), [72, 60, 65]);
+}
+
+/// Among released voices, whose levels are their keys, the quietest gives way by default, and
+/// under [`Released::LongestAgo`] the one released first. A released voice goes before a
+/// sounding one either way.
+#[test]
+fn released_voices_give_way_by_level_or_by_release_order() {
+    for (released, left) in [
+        (Released::Quietest, [72, 60, 65]),
+        (Released::LongestAgo, [48, 60, 65]),
+    ] {
+        let rules = VoiceConfig::poly(NonZeroUsize::new(3).unwrap()).with_released(released);
+        let mut table = VoiceTable::new(rules, || Probe {
+            key: 0,
+            starts: 0,
+            released: false,
+        });
+        for key in [72, 48, 60] {
+            send(&mut table, note_on(key));
+        }
+        // 72, the loudest and the oldest, is released before 48, the quietest.
+        send(&mut table, note_off(72));
+        send(&mut table, note_off(48));
+        send(&mut table, note_on(65));
+        let mut sounding = keys(&table);
+        sounding.sort_unstable();
+        let mut left = left;
+        left.sort_unstable();
+        assert_eq!(sounding, left, "{released:?}");
+    }
 }
 
 #[test]
