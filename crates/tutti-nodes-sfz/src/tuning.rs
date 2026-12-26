@@ -8,6 +8,7 @@
 
 use core::num::NonZeroUsize;
 
+use tutti_general_midi::master;
 use tutti_midi1::channel_voice::{self, NoteNumber};
 use tutti_midi1::control_change::ControllerNumber;
 use tutti_midi1::{MidiChannel, U7};
@@ -20,6 +21,7 @@ use tutti_ump::midi2::{Attribute, ChannelVoice, ControlValue};
 use tutti_ump::per_note::{NoteControl, NoteEvent};
 use tutti_ump::receiver as channel_voices;
 use tutti_units::{Cents, Semitones};
+use tutti_universal_sysex::device_control::master::Master;
 use tutti_universal_sysex::receiver::{Config, Event, Receiver};
 use tutti_universal_sysex::tuning::{Capacity, KeyTable};
 use tutti_universal_sysex::{Addressed, DeviceId};
@@ -476,8 +478,19 @@ impl Tuner {
         }
     }
 
+    /// The Master Volume, Balance and Tuning the Universal messages set.
+    pub(crate) fn master(&self) -> &Master {
+        self.receiver.master()
+    }
+
     pub(crate) fn reset(&mut self) {
+        // The device's own Master levels are its knob's, not a status (M1 p.57): the
+        // receiver's reset clears them with the others.
+        let mut master = *self.receiver.master();
+        master::reset_to_initial_status(&mut master);
         self.receiver.reset();
+        // Both have no Master Tuning, so no pitch moves.
+        let _ = self.receiver.set_master(master);
         self.zones.system_reset();
         self.zones.set_layout(self.configured);
         self.stopped.clear();

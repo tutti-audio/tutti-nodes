@@ -11,7 +11,7 @@ use tutti_midi_set::Set;
 use tutti_midi1::active_sensing::Monitor;
 use tutti_midi1::channel_voice::{self, NoteNumber};
 use tutti_midi1::control_change::{ControllerNumber, Stop};
-use tutti_midi1::{MidiChannel, U7, U14, reset_all_controllers};
+use tutti_midi1::{MidiChannel, U7, reset_all_controllers};
 use tutti_mpe::Zones;
 use tutti_nodes_control::{Control, PlaceReader, PlaceTable, SyncedTransport};
 use tutti_nodes_cut::CutFade;
@@ -26,9 +26,8 @@ use tutti_ump::midi2::{ChannelVoice, ControlValue};
 use tutti_units::{
     Amplitude, Bipolar, Frame, Losses, Normalized, RoundFrom, SampleRate, Samples, Seconds,
 };
-use tutti_universal_sysex::Recipient;
 use tutti_universal_sysex::Universal;
-use tutti_universal_sysex::device_control::{self, master::Master};
+use tutti_universal_sysex::device_control;
 use tutti_universal_sysex::universal::{NonRealTime, RealTime};
 use tutti_voice_allocation::{FrameClock, Input, InputReader};
 
@@ -121,8 +120,8 @@ enum Heard {
         zoned: Option<ChannelVoice>,
         tuned: Option<ChannelVoice>,
     },
-    Volume(Recipient, U14),
-    Balance(Recipient, U14),
+    /// Master Volume or Balance, which the tuning's receiver has read.
+    Master,
     /// A General MIDI System message.
     Reset,
     SystemReset,
@@ -204,8 +203,7 @@ struct Engine<F: Float> {
     current: usize,
     /// The place of the file before it, while a voice of that one sounds.
     former: Option<usize>,
-    /// Master Volume and Balance, and the gain they give each side.
-    master: Master,
+    /// The gain Master Volume and Balance give each side.
     sides: [Ramp<f64>; 2],
     input: InputReader,
     clock: FrameClock,
@@ -411,7 +409,6 @@ impl<F: Float + SamplePoint<F>> SfzProcessor<F> {
             taken,
             current,
             former: None,
-            master: Master::new(),
             sides: core::array::from_fn(|_| Ramp::new(1.0).with_steps(ramp)),
             input: InputReader::new(config.group, config.device),
             clock: FrameClock::new(rate),
@@ -582,9 +579,10 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
     /// Has each side ramp to what Master Volume and Balance give it, or be there at once where
     /// nothing sounds.
     fn aim(&mut self) {
-        let volume = master::gain(&self.master).get();
+        let master = self.tuner.master();
+        let volume = master::gain(master).get();
         let silent = self.voices.is_silent();
-        for (ramp, side) in self.sides.iter_mut().zip(master::side_gains(&self.master)) {
+        for (ramp, side) in self.sides.iter_mut().zip(master::side_gains(master)) {
             ramp.retarget(volume * side.get());
             if silent {
                 ramp.jump_to_target();
@@ -1090,7 +1088,6 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         // The selector has the file's values again; what the app set is not a message's to undo.
         file.audio.restore(file.loaded, file.own);
         self.tuner.reset();
-        master::reset_to_initial_status(&mut self.master);
         self.aim();
         *self.channels = [Channel::initial(&file.loaded.bank); 16];
         self.touched = [0; 16];
@@ -1143,15 +1140,10 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
                 self.tuner.hear_universal(*addressed);
                 match addressed.message {
                     Universal::NonRealTime(NonRealTime::GeneralMidi(_)) => Heard::Reset,
-                    Universal::RealTime(RealTime::DeviceControl(message)) => match message {
-                        device_control::Message::MasterVolume(value) => {
-                            Heard::Volume(addressed.device_id, value)
-                        }
-                        device_control::Message::MasterBalance(value) => {
-                            Heard::Balance(addressed.device_id, value)
-                        }
-                        _ => Heard::Nothing,
-                    },
+                    Universal::RealTime(RealTime::DeviceControl(
+                        device_control::Message::MasterVolume(_)
+                        | device_control::Message::MasterBalance(_),
+                    )) => Heard::Master,
                     _ => Heard::Nothing,
                 }
             }
@@ -1183,14 +1175,7 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
                 zoned,
                 tuned,
             } => self.message(files, frame, channel, said, zoned, tuned),
-            Heard::Volume(to, value) => {
-                self.master.set_volume(to, value);
-                self.aim();
-            }
-            Heard::Balance(to, value) => {
-                self.master.set_balance(to, value);
-                self.aim();
-            }
+            Heard::Master => self.aim(),
             Heard::Reset => self.reset(files, frame),
             Heard::SystemReset => {
                 self.reset(files, frame);

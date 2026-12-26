@@ -5,6 +5,7 @@ use tutti_nodes_sfz::{MAX_LEVEL, Outputs, SfzConfig};
 use tutti_ump::midi1::system::{self, RealTime};
 use tutti_ump::{Group, Message};
 use tutti_units::Amplitude;
+use tutti_universal_sysex::DeviceId;
 
 use crate::support::*;
 
@@ -173,5 +174,23 @@ fn a_reset_puts_master_volume_and_balance_back() {
         rig.play(10, &events);
         rig.play(10, &message);
         sends_at(&rig.buses(10, &[on(0, 60)]), 9, 1.0);
+    }
+}
+
+/// A device keeps the volume sent to all devices apart from the one sent to its own number, which
+/// is its knob's: a General MIDI reset returns only the first (MIDI 1.0 p.57).
+#[test]
+fn a_reset_leaves_the_master_volume_of_this_devices_own_number() {
+    let reset = system::Message::RealTime(RealTime::Reset);
+    let reset = tutti_nodes_contract::midi::timed(0, Message::System(Group::MIN, reset).into());
+    let general_midi_on = sysex(0, &[0xF0, 0x7E, 0x7F, 0x09, 0x01, 0xF7]);
+    let own = DeviceId::DEFAULT.get();
+    for message in [vec![reset], general_midi_on] {
+        let mut rig = Rig::new(SENDING, outputs(2));
+        let mut events = sysex(0, &[0xF0, 0x7F, own, 0x04, 0x01, 0x00, 0x40, 0xF7]);
+        events.extend(volume(0, 0x1000));
+        rig.play(10, &events);
+        rig.play(10, &message);
+        sends_at(&rig.buses(10, &[on(0, 60)]), 9, square(0x2000));
     }
 }
