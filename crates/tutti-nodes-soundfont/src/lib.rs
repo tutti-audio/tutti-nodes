@@ -132,15 +132,15 @@
 //! use std::io::Cursor;
 //! use std::sync::Arc;
 //! use tutti_nodes_soundfont::{StreamSettings, VoiceFilled, soundfont_instrument};
-//! use tutti_soundfont::BankLoader;
-//! use tutti_voice_allocation::VoiceConfig;
+//! use tutti_nodes_soundfont::tutti_soundfont::BankLoader;
+//! use tutti_nodes_soundfont::tutti_voice_allocation::VoiceConfig;
 //! # /// The bytes of an `.sf2` file with one preset: a square wave, 440 Hz on A4.
 //! # fn square_wave_file() -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-//! #     use tutti_soundfont_file::{
+//! #     use tutti_nodes_soundfont::tutti_soundfont_file::{
 //! #         Bank, Content, InfoText, Instrument, InstrumentZone, Name, Pcm, Preset, PresetZone,
 //! #         Sample, SampleGenerators, SampleMode,
 //! #     };
-//! #     use tutti_ump::midi1::channel_voice::NoteNumber;
+//! #     use tutti_nodes_soundfont::tutti_ump::midi1::channel_voice::NoteNumber;
 //! #     let mut file = Bank::new(InfoText::new("Squares")?);
 //! #     let points = (0..200).map(|n| if n % 100 < 50 { 8000 } else { -8000 }).collect::<Vec<i16>>();
 //! #     let sample = file.push_sample(Sample {

@@ -66,14 +66,14 @@
 //! At 120 beats per minute a quarter note lasts half a second, 24000 frames:
 //!
 //! ```
-//! use tutti_buffers::ChannelMap;
+//! use tutti_nodes_delay::tutti_buffers::ChannelMap;
 //! use tutti_graph::{Graph, NodeKey, Port, Samples, Wire};
 //! use tutti_music::NoteDuration;
 //! use tutti_nodes_delay::tutti_timeline::Transport;
 //! use tutti_nodes_delay::{DelayTime, FeedbackDelay, NoteTimes, TransportPublisher};
 //! use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
-//! use tutti_tempo::TempoMap;
-//! use tutti_units::{Amplitude, Bpm, Feedback, Hz, SampleRate, Seconds};
+//! use tutti_nodes_delay::tutti_timeline::tutti_tempo::TempoMap;
+//! use tutti_nodes_delay::tutti_units::{Amplitude, Bpm, Feedback, Hz, SampleRate, Seconds};
 //!
 //! // The song: 120 BPM from start to end. You keep the publisher.
 //! let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());

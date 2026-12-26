@@ -94,8 +94,8 @@
 //! use std::fs::File;
 //! use std::path::PathBuf;
 //! use tutti_nodes_sfz::{LoadSfz, LoadedSfz};
-//! use tutti_sfz::SampleSource;
-//! use tutti_sfz_file::{Limits, NoIncludes, Text};
+//! use tutti_nodes_sfz::tutti_sfz::SampleSource;
+//! use tutti_nodes_sfz::tutti_sfz_file::{Limits, NoIncludes, Text};
 //!
 //! struct Folder(PathBuf);
 //!
@@ -110,7 +110,7 @@
 //!
 //! fn load(folder: PathBuf) -> Result<std::sync::Arc<LoadedSfz<f32>>, Box<dyn std::error::Error>> {
 //!     let text = std::fs::read(folder.join("piano.sfz"))?;
-//!     let sfz = tutti_sfz_file::parse(&text, &mut NoIncludes, &Limits::default())?;
+//!     let sfz = tutti_nodes_sfz::tutti_sfz_file::parse(&text, &mut NoIncludes, &Limits::default())?;
 //!     let loaded = LoadSfz::new(sfz, Folder(folder)).run()?;
 //!     // A region whose recording could not be had or decoded is left out, and listed here.
 //!     println!("{:?}", loaded.bank().skipped());
@@ -129,8 +129,8 @@
 //!
 //! ```
 //! use tutti_nodes_sfz::{LoadSfz, SfzConfig, SfzNode, StreamSettings, VoiceFilled};
-//! # use tutti_sfz::SampleSource;
-//! # use tutti_sfz_file::{Limits, NoIncludes, Text};
+//! # use tutti_nodes_sfz::tutti_sfz::SampleSource;
+//! # use tutti_nodes_sfz::tutti_sfz_file::{Limits, NoIncludes, Text};
 //! # #[derive(Clone)]
 //! # struct NoFiles;
 //! # impl SampleSource for NoFiles {
@@ -143,7 +143,7 @@
 //!
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! // The source must be `Clone`, so that another thread can open its files again.
-//! let sfz = tutti_sfz_file::parse(b"<region> sample=*sine", &mut NoIncludes, &Limits::default())?;
+//! let sfz = tutti_nodes_sfz::tutti_sfz_file::parse(b"<region> sample=*sine", &mut NoIncludes, &Limits::default())?;
 //! let loaded = LoadSfz::<f32, _>::new(sfz, NoFiles)
 //!     .streamed(StreamSettings::default())
 //!     .run()?;

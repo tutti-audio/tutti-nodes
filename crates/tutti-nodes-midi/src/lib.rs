@@ -197,6 +197,8 @@ pub use tutti_nodes_control::{TransportRateError, TransportSource};
 pub use tutti_param;
 /// The counters the audio thread writes and your program reads, re-exported.
 pub use tutti_rt_metrics;
+/// The `Generation` that tells whether a change has reached the audio thread, re-exported.
+pub use tutti_rt_seqlock;
 pub use tutti_timeline;
 /// Universal MIDI Packets and the channel and note numbers in them, re-exported.
 pub use tutti_ump;

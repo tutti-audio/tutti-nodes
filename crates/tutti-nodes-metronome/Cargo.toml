@@ -37,6 +37,8 @@ tutti-graph-node.workspace = true
 tutti-units = { workspace = true, features = ["metrics"] }
 # `SharedCounter`, the count a synced node's handle reads.
 tutti-rt-metrics.workspace = true
+# `Generation`, which a `Setting` answers when a value is set; re-exported.
+tutti-rt-seqlock.workspace = true
 # The transport the beats come from; `Transport` is in the public API.
 tutti-timeline.workspace = true
 # `Param`, the cell of the level.

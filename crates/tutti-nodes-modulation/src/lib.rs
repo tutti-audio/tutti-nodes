@@ -179,6 +179,8 @@ pub use tutti_nodes_control::{TransportRateError, TransportReadings, TransportSo
 pub use tutti_nodes_tap;
 /// The parameter values behind the knobs of a node, re-exported.
 pub use tutti_param;
+/// The `Generation` that tells whether a change has reached the audio thread, re-exported.
+pub use tutti_rt_seqlock;
 /// The crate that says where a song is: playing or stopped, at which beat and tempo.
 pub use tutti_timeline;
 /// The units, such as hertz or samples, of the values this crate takes and gives, re-exported.

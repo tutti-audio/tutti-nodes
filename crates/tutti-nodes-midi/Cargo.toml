@@ -39,6 +39,8 @@ tutti-buffers.workspace = true
 tutti-events.workspace = true
 # `SharedCounter`, the counts a node's handle reads.
 tutti-rt-metrics.workspace = true
+# `Generation`, which a `Setting` answers when a value is set; re-exported.
+tutti-rt-seqlock.workspace = true
 
 [dev-dependencies]
 # The publisher of a transport the tests publish on purpose.

@@ -145,7 +145,7 @@
 //! ```
 //! use tutti_nodes_plugin::TransportPublisher;
 //! use tutti_nodes_plugin::tutti_timeline::{At, Command, CommandError};
-//! use tutti_units::{Frame, Samples};
+//! use tutti_nodes_plugin::tutti_units::{Frame, Samples};
 //!
 //! /// `rendered` is the count of frames the graph has rendered, `latency` is
 //! /// `Graph::output_latency`, and `spare` is what the audio thread may render before it sees

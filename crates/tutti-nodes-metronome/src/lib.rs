@@ -117,6 +117,8 @@ pub use tutti_nodes_control::TransportPublisher;
 pub use tutti_nodes_control::{TransportRateError, TransportReadings, TransportSource};
 /// The parameter values behind the knobs of a node, re-exported.
 pub use tutti_param;
+/// The `Generation` that tells whether a change has reached the audio thread, re-exported.
+pub use tutti_rt_seqlock;
 /// The crate of the transport: tempo, meter and playback.
 pub use tutti_timeline;
 /// The units, such as hertz or samples, of the values this crate takes and gives, re-exported.

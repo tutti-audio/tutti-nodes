@@ -49,9 +49,9 @@
 //! is played:
 //!
 //! ```
-//! use tutti_buffers::{AudioBuf, Origin, SignalSpec};
+//! use tutti_nodes_stream::tutti_buffers::{AudioBuf, Origin, SignalSpec};
 //! use tutti_nodes_stream::{Conversion, MemorySource};
-//! use tutti_units::SampleRate;
+//! use tutti_nodes_stream::tutti_units::SampleRate;
 //!
 //! // A tenth of a second at 44.1 kHz becomes a tenth of a second at 48 kHz.
 //! let file = AudioBuf::<f32>::from_mono(SampleRate::HZ_44100, &[0.0; 4_410]);
