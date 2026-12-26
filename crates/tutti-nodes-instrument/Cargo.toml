@@ -3,7 +3,7 @@ name = "tutti-nodes-instrument"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Instruments for the tutti graph: a node that plays an event input's notes on voices, in stereo"
+description = "Synthesizer instruments for an audio graph: MIDI notes in, stereo sound out"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -81,6 +81,9 @@ tutti-music.workspace = true
 assert_no_alloc.workspace = true
 # The voice bench.
 criterion.workspace = true
+# The examples play a note through a graph.
+tutti-graph.workspace = true
+tutti-nodes-inlet = { path = "../tutti-nodes-inlet" }
 
 [[test]]
 name = "instrument"

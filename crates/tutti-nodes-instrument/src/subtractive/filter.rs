@@ -1,5 +1,5 @@
 //! The filters of a [`SubtractiveVoice`](crate::SubtractiveVoice): a kind of filter is a type,
-//! with its own cells and state.
+//! with its own controls and state.
 
 use tutti_dsp_analog_filter::{LadderCoefficients, LadderControls, clamp_drive};
 use tutti_dsp_section::{Section, Svf, SvfCoefficients};
@@ -10,9 +10,10 @@ pub use tutti_dsp_analog_filter::{LadderSaturation, LadderType};
 
 use crate::channel_ramps::q_factor;
 
-/// The filter of a [`SubtractiveVoice`](crate::SubtractiveVoice), fixed for the voice: a change
-/// of kind is another voice, since the two differ in their state and their controls. This trait
-/// is sealed; [`SvfFilter`] and [`LadderFilter`] implement it.
+/// The filter of a [`SubtractiveVoice`](crate::SubtractiveVoice), chosen when the voice is made.
+///
+/// A different kind is another voice, since the two differ in their state and their controls.
+/// [`SvfFilter`] and [`LadderFilter`] implement it. The trait is sealed: you cannot implement it.
 pub trait VoiceFilter: sealed::Filter {}
 
 pub(crate) mod sealed {
@@ -51,7 +52,7 @@ pub(crate) mod sealed {
     }
 }
 
-/// The response of an [`SvfFilter`].
+/// What an [`SvfFilter`] lets through.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Stepped)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -67,21 +68,27 @@ pub enum SvfResponse {
     Notch,
 }
 
-/// The two-pole state variable filter. CC 71 multiplies its quality factor by `16^x`, `x` from
+/// A gentle filter, 12 dB an octave, that can pass low, high, a band, or all but a band.
+///
+/// It is a two-pole state variable filter. CC 71 multiplies its quality factor by `16^x`, `x` from
 /// -1 at the value 0 through 0 at 64 to 1 at 127.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SvfFilter;
 
-/// The cells of an [`SvfFilter`].
+/// The controls of an [`SvfFilter`].
 #[derive(Clone, Debug, Controls)]
 #[non_exhaustive]
 pub struct SvfCells {
-    /// The quality factor; `1 / sqrt(2)`, no peak, at first. It reaches what was written in a
-    /// straight line over [`GAIN_RAMP`](crate::GAIN_RAMP).
+    /// The quality factor, how much the filter rings at the cutoff. `1 / sqrt(2)`, no peak, at
+    /// first.
+    ///
+    /// A new value is reached in a straight line over [`GAIN_RAMP`](crate::GAIN_RAMP).
     pub q: Param<Q>,
-    /// The response; low-pass at first. Every response is the same section, so a change is
-    /// reached in a straight line over [`GAIN_RAMP`](crate::GAIN_RAMP) with the state kept. A
-    /// write during such a change starts when it ends.
+    /// The response, low-pass at first.
+    ///
+    /// All four are one filter, so a change is reached in a straight line over
+    /// [`GAIN_RAMP`](crate::GAIN_RAMP) with the state kept. A change made during another starts
+    /// when it ends.
     pub response: Param<SvfResponse>,
 }
 
@@ -125,25 +132,38 @@ impl sealed::Filter for SvfFilter {
 
 impl VoiceFilter for SvfFilter {}
 
-/// The four-stage ladder with zero-delay feedback, its tap and its saturators fixed for the voice.
+/// The ladder filter of analog synthesizers: four stages with a feedback that can ring.
+///
+/// The feedback is solved with no delay (a zero-delay feedback ladder). Its response and its
+/// saturators (the `tanh` curves that add warmth) are fixed for the voice.
 ///
 /// CC 71 moves the resonance `r` toward its ends: to `r + x (1 - r)` for `x` above 0 and
 /// `r (1 + x)` below, `x` from -1 at the value 0 through 0 at 64 to 1 at 127.
 ///
 /// [`LadderSaturation::PerStage`] costs about an order of magnitude more a frame than
 /// [`LadderSaturation::Input`], the default.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_nodes_instrument::{LadderFilter, LadderSaturation, LadderType};
+///
+/// let filter = LadderFilter::default();
+/// assert_eq!(filter.ladder_type, LadderType::LP24);
+/// assert_eq!(filter.saturation, LadderSaturation::Input);
+/// ```
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
 pub struct LadderFilter {
-    /// The response and its slope: low-pass or high-pass, 12 or 24 dB an octave.
+    /// The response: low-pass or high-pass, 12 or 24 dB an octave.
     pub ladder_type: LadderType,
     /// Where the `tanh` saturators sit.
     pub saturation: LadderSaturation,
 }
 
 impl Default for LadderFilter {
-    /// The 24 dB low-pass with one saturator, on its input.
+    /// Creates the 24 dB low-pass with one saturator, on its input.
     fn default() -> Self {
         Self {
             ladder_type: LadderType::LP24,
@@ -152,16 +172,18 @@ impl Default for LadderFilter {
     }
 }
 
-/// The cells of a [`LadderFilter`].
+/// The controls of a [`LadderFilter`].
 #[derive(Clone, Debug, Controls)]
 #[non_exhaustive]
 pub struct LadderCells {
-    /// The feedback as a part of what makes the ladder oscillate by itself; 0 at first. It
-    /// reaches what was written in a straight line over [`GAIN_RAMP`](crate::GAIN_RAMP).
+    /// The feedback as a part of what makes the ladder ring by itself, 0 at first.
+    ///
+    /// A new value is reached in a straight line over [`GAIN_RAMP`](crate::GAIN_RAMP).
     pub resonance: Param<Resonance>,
-    /// The gain into the loop; 1 at first. It reaches what was written in a straight line over
-    /// [`GAIN_RAMP`](crate::GAIN_RAMP); a value out of the filter's range is moved into it, and
-    /// one that is not a number is 1.
+    /// The gain into the loop, 1 at first.
+    ///
+    /// A new value is reached in a straight line over [`GAIN_RAMP`](crate::GAIN_RAMP). A value out
+    /// of the filter's range is moved into it, and one that is not a number is 1.
     pub drive: Param<Drive>,
 }
 

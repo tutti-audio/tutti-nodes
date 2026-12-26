@@ -11,30 +11,42 @@ pub(crate) const EFFECT_OUTPUTS: usize = 5;
 /// 0.366 Hz, a sweep that stands.
 const STOPPED_OCTAVES: f64 = -64.0;
 
-/// What General MIDI 2 sets the reverb and the chorus to before any Global Parameter Control
-/// message, in the units of the effect nodes' cells.
+/// The reverb and chorus settings before any Global Parameter Control message.
 ///
-/// An [`Instrument`](crate::Instrument) gives what the messages have changed as offsets from
-/// these, so a reverb and a chorus wired to it take their cells from here.
+/// An [`Instrument`](crate::Instrument) sends what the messages have changed as signals that add to
+/// these. So set a reverb's and a chorus's controls to these values, and wire the instrument's
+/// signals to their control inputs. See [Effect settings](crate::Instrument#effect-settings).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EffectSettings {
-    /// The Reverb Time of the Large Hall, 1.82 s: the time in which the low part of the sound
-    /// falls by 60 dB (section 4.4.2). It is the `low` decay of an `Fdn` or the decay of a
-    /// `Plate`.
+    /// The Reverb Time of the Large Hall, 1.82 s: the time in which the low part of the sound falls
+    /// by 60 dB (section 4.4.2).
+    ///
+    /// It is the `low` decay of an `Fdn`, or the decay of a `Plate`.
     pub reverb_time: Seconds,
-    /// The Mod Rate of Chorus 3, 0.366 Hz (sections 4.5.1 and 4.5.2): the rate of a
-    /// `SweptDelay`.
+    /// The Mod Rate of Chorus 3, 0.366 Hz (sections 4.5.1 and 4.5.2): the rate of a `SweptDelay`.
     pub chorus_rate: Hz,
-    /// Half the peak-to-peak Mod Depth of Chorus 3, 3.125 ms (section 4.5.3): the depth of a
-    /// `SweptDelay`, which is how far it moves either side of its centre.
+    /// Half the peak-to-peak Mod Depth of Chorus 3, 3.125 ms (section 4.5.3).
+    ///
+    /// It is the depth of a `SweptDelay`: how far it moves either side of its centre.
     pub chorus_depth: Seconds,
     /// The Feedback of Chorus 3, 6.104 % (section 4.5.4).
     pub chorus_feedback: Feedback,
 }
 
 impl EffectSettings {
-    /// The settings of the initial status: the Large Hall and Chorus 3. The Chorus sends nothing
-    /// to the Reverb then (section 4.5.1).
+    /// Returns the settings of the initial state: the Large Hall reverb and Chorus 3.
+    ///
+    /// The chorus sends nothing to the reverb then (section 4.5.1).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_instrument::EffectSettings;
+    ///
+    /// let initial = EffectSettings::initial();
+    /// assert!((initial.reverb_time.get() - 1.82).abs() < 0.01);
+    /// assert!((initial.chorus_rate.get() - 0.366).abs() < 0.001);
+    /// ```
     #[must_use]
     pub fn initial() -> Self {
         Self::from_parameters(reverb::Parameters::default(), chorus::Parameters::default())

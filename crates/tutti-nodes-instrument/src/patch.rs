@@ -8,23 +8,27 @@ use tutti_voice_allocation::{NoteVoice, Patch};
 
 use crate::voice::InstrumentVoice;
 
-/// What an [`Instrument`](crate::Instrument) of voices `V` is made with: it says which voices a
-/// note starts, and gives the voices their [`Context`](tutti_voice_allocation::NoteVoice::Context).
+/// What says which voices a note starts, and gives those voices what they read besides the note.
 ///
-/// Every [`Patch`] that is `Clone` is one for voices whose context is `()`. A patch whose sound
-/// the control side changes while the node renders implements this itself, as
-/// `tutti-nodes-soundfont`'s does.
+/// That extra data is the voices' [`Context`](tutti_voice_allocation::NoteVoice::Context), such as
+/// a bank of samples.
+///
+/// You rarely implement this. Every [`Patch`] that is `Clone` already is one, for voices whose
+/// context is `()`, such as [`MelodicPatch`](crate::MelodicPatch). Implement it where another
+/// thread changes the sound while the node plays, as `tutti-nodes-soundfont` does.
 pub trait InstrumentPatch<V: InstrumentVoice>: Send + 'static {
-    /// The processor's side of the patch.
+    /// The patch's half on the audio thread.
     type Reader: PatchReader<V>;
 
-    /// The processor's side, for an instrument of `polyphony` voices. It is called from
-    /// `Node::prepare`, so it may allocate, and it builds its readers of published cells through
-    /// `cx`.
+    /// Makes the half of the patch that lives on the audio thread, for `polyphony` voices.
+    ///
+    /// It is called from `Node::prepare`, so it may allocate, and it registers its readers of
+    /// shared data through `cx`. See [`MelodicPatch`](crate::MelodicPatch) for a patch that needs
+    /// none of this.
     ///
     /// # Errors
     ///
-    /// [`PrepareError`], where the patch has no reader to give.
+    /// Returns [`PrepareError`] where the patch has no reader to give.
     fn reader(
         &self,
         cx: &mut PrepareContext<'_>,
@@ -32,24 +36,51 @@ pub trait InstrumentPatch<V: InstrumentVoice>: Send + 'static {
     ) -> Result<Self::Reader, PrepareError>;
 }
 
-/// What the processor's side of a patch gives the voices while a block renders, for voices that
-/// read something that is neither their note nor the context: pages of a sample that arrive as
-/// the node plays. `()` gives nothing. No method may allocate, free, lock or wait, except where
-/// a node renders offline.
+/// What gives voices data that arrives while they play, such as pages of a sample read from disk.
+///
+/// `()` gives nothing, which suits most voices. No method may allocate, free, lock or wait, except
+/// where a node renders offline.
 pub trait VoiceFeed<V> {
-    /// The most frames that render between two calls of [`before`](Self::before), `None` for a
-    /// whole span between two events. The voices' output does not depend on it.
+    /// Returns the most frames to render between two calls of [`before`](Self::before).
+    ///
+    /// `None`, the default, means a whole stretch between two events. The voices' output must not
+    /// depend on it.
     fn piece(&self) -> Option<NonZeroUsize> {
         None
     }
 
-    /// Called before frames render, with every voice of the instrument, sounding or not.
+    /// Called before frames are rendered, with every voice of the instrument, sounding or not.
+    ///
+    /// See [`around`](Self::around) for an example of a feed.
     fn before(&mut self, voices: &mut dyn Iterator<Item = &mut V>) {
         let _ = voices;
     }
 
-    /// Calls `render` once, with `voice`: what the voice reads for that span, and only for it,
-    /// is given here and taken back.
+    /// Calls `render` once, with `voice`.
+    ///
+    /// A feed lends the voice its data for that call only: it gives it before `render` and takes it
+    /// back after.
+    ///
+    /// # Examples
+    ///
+    /// A feed that counts the calls:
+    ///
+    /// ```
+    /// use tutti_nodes_instrument::VoiceFeed;
+    ///
+    /// struct Count(usize);
+    ///
+    /// impl VoiceFeed<u8> for Count {
+    ///     fn around(&mut self, voice: &mut u8, render: &mut dyn FnMut(&mut u8)) {
+    ///         self.0 += 1;
+    ///         render(voice);
+    ///     }
+    /// }
+    ///
+    /// let mut feed = Count(0);
+    /// feed.around(&mut 7, &mut |voice| assert_eq!(*voice, 7));
+    /// assert_eq!(feed.0, 1);
+    /// ```
     fn around(&mut self, voice: &mut V, render: &mut dyn FnMut(&mut V)) {
         render(voice);
     }
@@ -57,18 +88,24 @@ pub trait VoiceFeed<V> {
 
 impl<V> VoiceFeed<V> for () {}
 
-/// The processor's side of an [`InstrumentPatch`]. No method may allocate, free, lock or wait.
+/// The half of an [`InstrumentPatch`] on the audio thread.
+///
+/// No method may allocate, free, lock or wait.
 pub trait PatchReader<V: InstrumentVoice>: Send + 'static {
-    /// Calls `block` once, with the patch that starts this block's notes, the context its voices
-    /// read, and what feeds them. Patch and context are one reading: a voice the patch starts
-    /// reads that context.
+    /// Calls `block` once, with what this block needs: the patch, the context and the feed.
+    ///
+    /// The patch starts this block's notes, the voices read the context, and the feed supplies
+    /// them. Patch and context are one reading: a voice the patch starts reads that context. Every
+    /// `Clone` [`Patch`] implements this with `()` for both; see [`InstrumentPatch`].
     fn read<R>(
         &mut self,
         block: impl FnOnce(&dyn Patch, &V::Context, &mut dyn VoiceFeed<V>) -> R,
     ) -> R;
 
-    /// Told after each block the voices that sound a note, at most as many as the polyphony: what
-    /// of the context is still read.
+    /// Told after each block which voices are sounding a note.
+    ///
+    /// There are at most as many as the polyphony. A reader uses this to know which data is still
+    /// in use.
     fn report<'a>(&mut self, voices: impl Iterator<Item = &'a V>)
     where
         V: 'a,
@@ -76,9 +113,9 @@ pub trait PatchReader<V: InstrumentVoice>: Send + 'static {
         let _ = voices;
     }
 
-    /// Whether the patch or the context changed since the last [`read`](Self::read), so that a
-    /// node that reported idle is to be called
-    /// ([`Processor::wakes`](tutti_graph_node::Processor::wakes)).
+    /// Returns whether the patch or its context changed since the last [`read`](Self::read).
+    ///
+    /// An idle node is then run again ([`Processor::wakes`](tutti_graph_node::Processor::wakes)).
     fn wakes(&mut self) -> bool {
         false
     }

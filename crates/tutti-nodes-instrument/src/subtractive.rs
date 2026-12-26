@@ -56,7 +56,9 @@ const MOST_CENTS: f64 = 1.0e6;
 /// The fastest rate the LFO's cell is read as.
 const MOST_LFO_HERTZ: f64 = 1_000.0;
 
-/// The wave of a [`SubtractiveVoice`]'s LFO, one of the two General MIDI 2 allows for vibrato.
+/// The shape of a [`SubtractiveVoice`]'s LFO, the slow wave that makes its vibrato.
+///
+/// General MIDI 2 allows these two for vibrato.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Stepped)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -68,17 +70,19 @@ pub enum LfoShape {
     Triangle,
 }
 
-/// The cells of one envelope.
+/// The controls of one envelope: how a note's loudness or brightness changes over time.
+///
+/// A [`SubtractiveVoice`] has two, in [`SubtractiveControls`].
 #[derive(Clone, Debug, Controls)]
 #[non_exhaustive]
 pub struct EnvelopeControls {
-    /// The attack time.
+    /// The attack: how long a new note takes to rise.
     pub attack: Param<Seconds>,
     /// The time a fall across the whole scale takes in the decay.
     pub decay: Param<Seconds>,
-    /// The level the envelope keeps while its key is down.
+    /// The level the envelope keeps while the key is down, from 0 to 1.
     pub sustain: Param<Normalized>,
-    /// The time a fall across the whole scale takes in the release.
+    /// The time a fall across the whole scale takes after the key is up.
     pub release: Param<Seconds>,
 }
 
@@ -102,70 +106,79 @@ impl EnvelopeControls {
     }
 }
 
-/// The cells an app writes to move the [`SubtractiveVoice`]s cloned from one; clones share the
-/// cells.
+/// The controls of a [`SubtractiveVoice`], shared by every voice cloned from one.
 ///
-/// A new note takes what the cells say at once. A write moves a sounding note from the next
-/// span its voice renders: a wave fades into the next over [`GAIN_RAMP`], a write during a fade
-/// starting when it ends; the pulse widths, the tuning, the unison, the cutoff, the filter's
-/// cells, the key tracking and the two amounts reach what was written in a straight line over
-/// [`GAIN_RAMP`], and the envelopes take their new times and levels where their stages stand.
-/// The mix and the LFO's depths are reached as the amounts are. A value in cents or hertz that
-/// is not finite is not taken: the one before it stays.
+/// A new note takes the values as they are. A new value moves a sounding note from the next stretch
+/// its voice renders. See [`SubtractiveVoice`] for an example.
+///
+/// # How a sounding note takes a new value
+///
+/// - A wave fades into the next over [`GAIN_RAMP`]. A change made during a fade starts when it
+///   ends.
+/// - The pulse widths, tuning, unison, cutoff, filter controls, key tracking and the two amounts
+///   glide to the new value in a straight line over [`GAIN_RAMP`]. So do the mix levels and the LFO
+///   depths.
+/// - The envelopes take new times and levels where their stages stand.
+///
+/// A value in cents or hertz that is not finite (NaN or an infinity) is not taken: the one before
+/// stays.
 #[derive(Clone, Debug, Controls)]
 #[non_exhaustive]
 pub struct SubtractiveControls<F: VoiceFilter> {
-    /// The first oscillator's wave; a saw at first.
+    /// The first oscillator's wave. A saw at first.
     pub wave_1: Param<Wave>,
-    /// The second oscillator's wave; a saw at first.
+    /// The second oscillator's wave. A saw at first.
     pub wave_2: Param<Wave>,
-    /// The width of the first oscillator's pulse as a part of its cycle; a half at first.
+    /// The part of its cycle that the first oscillator's pulse is high. A half at first.
     pub pulse_width_1: Param<Normalized>,
-    /// The width of the second oscillator's pulse; a half at first.
+    /// The same for the second oscillator. A half at first.
     pub pulse_width_2: Param<Normalized>,
-    /// The second oscillator's pitch over the first's; 0 at first.
+    /// The second oscillator's pitch over the first's, in cents (hundredths of a semitone). 0 at
+    /// first.
     pub tune_2: Param<Cents>,
-    /// How far the highest copy of a unison is from the note, and as far the lowest, from 0 to
-    /// [`Unison::MAX_DETUNE`]; 20 cents at first. A voice of one copy does not read it.
+    /// How far the highest copy of a unison is from the note, and as far the lowest: 0 to
+    /// [`Unison::MAX_DETUNE`], 20 cents at first. A voice of one copy does not read it.
     pub detune: Param<Cents>,
-    /// How wide the copies of a unison stand: 0, all in the middle; 1, from hard left to hard
-    /// right; a half at first.
+    /// How wide the copies of a unison stand: 0 is all in the middle, 1 from hard left to hard
+    /// right. A half at first.
     pub spread: Param<Normalized>,
-    /// The gain of a unison's outer copies against its middle one; 1 at first.
+    /// The gain of a unison's outer copies against its middle one. 1 at first.
     pub blend: Param<Normalized>,
-    /// The cutoff of the filter; 2 kHz at first.
+    /// The cutoff of the filter. 2 kHz at first.
     pub cutoff: Param<Hz>,
-    /// The filter's own cells.
+    /// The filter's own controls.
     pub filter: F::Cells,
-    /// How far the cutoff follows the note's pitch: 0, not at all, at first; 1, a semitone of
-    /// cutoff for a semitone of pitch, about middle C.
+    /// How far the cutoff follows the note's pitch, around middle C: 0 not at all, 1 a semitone for
+    /// a semitone. 0 at first.
     pub key_track: Param<Normalized>,
-    /// How far the filter's envelope moves the cutoff at its full level; 0 at first.
+    /// How far the filter's envelope moves the cutoff at its full level. 0 at first.
     pub envelope_amount: Param<Cents>,
-    /// How far the softest velocity moves the cutoff from where the hardest leaves it: the
-    /// cutoff moves by this times `velocity - 1`, the velocity from 0 to 1; 0 at first.
+    /// How far the softest velocity moves the cutoff from where the hardest leaves it: by this
+    /// times `velocity - 1`, the velocity from 0 to 1. 0 at first.
     pub velocity_amount: Param<Cents>,
     /// How far the note's pressure (Polyphonic Key Pressure, or a Member Channel's Channel
-    /// Pressure) moves the cutoff at its full value; 0 at first.
+    /// Pressure) moves the cutoff at its full value. 0 at first.
     pub pressure_amount: Param<Cents>,
-    /// The first oscillator's level into the filter; 1 at first.
+    /// The first oscillator's level into the filter. 1 at first.
     pub level_1: Param<Normalized>,
-    /// The second oscillator's level into the filter; 0 at first.
+    /// The second oscillator's level into the filter. 0 at first.
     pub level_2: Param<Normalized>,
-    /// The noise's level into the filter; 0 at first. Its colour is the voice's
+    /// The noise's level into the filter. 0 at first. Its colour is the voice's
     /// ([`SubtractiveVoice::with_noise_colour`]).
     pub noise: Param<Normalized>,
-    /// The rate of the LFO; [`LFO_RATE`] at first, from 0 to 1 kHz. CC 76
-    /// moves it from there. A write moves a sounding note's LFO from where it stands.
+    /// The rate of the LFO, [`LFO_RATE`] at first, from 0 to 1 kHz.
+    ///
+    /// CC 76 moves it from there. A new value moves a sounding note's LFO from where it stands.
     pub lfo_rate: Param<Hz>,
-    /// The LFO's wave; a sine at first. A write reaches the notes that start after it.
+    /// The LFO's wave, a sine at first. A new value reaches the notes that start after it.
     pub lfo_wave: Param<LfoShape>,
-    /// How far the LFO moves the cutoff either side; 0 at first. A destination's
-    /// [`lfo_filter`](Modulation::lfo_filter) adds to it.
+    /// How far the LFO moves the cutoff either side, 0 at first.
+    ///
+    /// A destination's [`lfo_filter`](Modulation::lfo_filter) adds to it.
     pub lfo_cutoff: Param<Cents>,
-    /// How far the LFO moves both pulses' widths either side; 0 at first.
+    /// How far the LFO moves both pulses' widths either side. 0 at first.
     pub lfo_pulse_width: Param<Normalized>,
-    /// The envelope of the level: 5 ms, 100 ms, 0.8 and 200 ms at first.
+    /// The envelope of the loudness: 5 ms, 100 ms, 0.8 and 200 ms at first.
     pub amplitude_envelope: EnvelopeControls,
     /// The envelope of the cutoff: 5 ms, 200 ms, 0 and 200 ms at first.
     pub filter_envelope: EnvelopeControls,
@@ -412,42 +425,52 @@ fn between(from: f64, to: f64, frame: usize) -> f64 {
     from + (to - from) * (frame as f64 / GRID as f64)
 }
 
-/// A subtractive voice: two band-limited oscillators, each in the copies of a unison, and noise
-/// through a filter whose cutoff an envelope, the keyboard, the velocity, the channel and the
-/// note's own controllers move, and an envelope for its level.
+/// A synthesizer voice: two oscillators and noise, shaped by a filter and two envelopes.
 ///
-/// The filter is a type, [`SvfFilter`] or [`LadderFilter`], given to [`new`](Self::new); its cells are in
-/// [`SubtractiveControls::filter`]. [`SynthVoice`](crate::SynthVoice) is the small example of a
-/// voice; this one is an instrument's.
+/// An *oscillator* is a repeating wave. A *filter* takes away part of the sound; its *cutoff* is
+/// where. This voice's cutoff moves with an envelope, the key, the velocity, the channel and the
+/// note's own controllers. A second envelope shapes the loudness.
+///
+/// The filter is a type, [`SvfFilter`] or [`LadderFilter`], given to [`new`](Self::new).
+/// [`SynthVoice`](crate::SynthVoice) is the small voice; this one is for making instruments.
+///
+/// # Examples
+///
+/// A note whose filter opens and closes with the envelope:
 ///
 /// ```
-/// use tutti_nodes_instrument::{Instrument, MelodicPatch, SubtractiveVoice, SvfFilter};
+/// use tutti_nodes_instrument::{InstrumentVoice, Modulation, SubtractiveVoice, SvfFilter};
 /// use tutti_units::Cents;
-/// use tutti_voice_allocation::VoiceConfig;
+/// # use tutti_nodes_instrument::{Instrument, MelodicPatch};
+/// # use tutti_voice_allocation::VoiceConfig;
 ///
-/// let (voice, controls) = SubtractiveVoice::new(SvfFilter);
-/// controls.envelope_amount.store(Cents::new(3_600.0));
-/// let (node, _controls) = Instrument::new(VoiceConfig::default(), MelodicPatch, voice);
+/// let (voice, sound) = SubtractiveVoice::new(SvfFilter);
+/// sound.envelope_amount.store(Cents::new(3_600.0)); // three octaves at the peak
+/// let (node, _volume) = Instrument::new(VoiceConfig::default(), MelodicPatch, voice);
 /// # let _ = node;
 /// ```
 ///
+/// Send it notes as on the [crate page](crate#examples).
+///
 /// # Oscillators and unison
 ///
-/// Each oscillator has its own wave, pulse width and level, and the second is
-/// [`tune_2`](SubtractiveControls::tune_2) from the first. A wave is one of [`Wave`]'s, band
-/// limited as [`UnisonOscillator`](tutti_dsp_oscillator::UnisonOscillator) reads them; its pulse
-/// has no mean at any width.
+/// Each oscillator has its own wave, pulse width and level. The second is
+/// [`tune_2`](SubtractiveControls::tune_2) from the first. A wave is one of [`Wave`]'s,
+/// band-limited (no rough aliasing) as [`UnisonOscillator`](tutti_dsp_oscillator::UnisonOscillator)
+/// reads them. The pulse has no mean at any width.
 ///
-/// [`with_unison`](Self::with_unison) gives each oscillator the copies of a [`Unison`]: the law
-/// takes the [`detune`](SubtractiveControls::detune), [`spread`](SubtractiveControls::spread)
-/// and [`blend`](SubtractiveControls::blend) cells, and the constant-power pan law places each
-/// copy. A voice of one copy reads none of the three.
+/// [`with_unison`](Self::with_unison) gives each oscillator several slightly out-of-tune copies, a
+/// [`Unison`], which sounds wider. The [`detune`](SubtractiveControls::detune),
+/// [`spread`](SubtractiveControls::spread) and [`blend`](SubtractiveControls::blend) controls set
+/// them, and the constant-power pan law places each copy. A voice of one copy reads none of the
+/// three.
 ///
 /// One copy starts its cycle where the note starts. More copies start at random places, as the
-/// supersaw of Szabo's thesis does; the place of each follows from the voice's
-/// [seed](Self::with_seed), the note's Channel and key, its count among the voice's notes since
-/// `prepare`, the oscillator and the copy, so the same events from `prepare` give the same bits.
-/// The voices of an instrument are clones of one, so two of them playing the same key as their
+/// supersaw of Szabo's thesis does. Each place follows from the voice's [seed](Self::with_seed),
+/// the note's channel and key, its count among the voice's notes since `prepare`, the oscillator
+/// and the copy. So the same events from `prepare` give the same output.
+///
+/// The voices of an instrument are clones of one. So two of them playing the same key as their
 /// first notes start alike.
 ///
 /// # Pitch and level
@@ -485,23 +508,24 @@ fn between(from: f64, to: f64, frame: usize) -> f64 {
 ///            + lfo * (lfo_cutoff + lfo_filter)) / 1200)
 /// ```
 ///
-/// `pitch` is the note's in semitones without its vibrato; `cc74` is
-/// [`SoundControllers::brightness`](crate::SoundControllers::brightness), from -1 to 1;
-/// `timbre` and `pressure` are the note's own; `filter_cutoff` and `lfo_filter` are the
-/// [`Modulation`]'s.
+/// - `pitch` is the note's pitch in semitones, without its vibrato.
+/// - `cc74` is [`SoundControllers::brightness`](crate::SoundControllers::brightness), from -1 to 1.
+/// - `timbre` and `pressure` are the note's own.
+/// - `filter_cutoff` and `lfo_filter` are the [`Modulation`]'s.
 ///
 /// # The grid
 ///
-/// The filter's envelope, the pitch, the LFO and the cutoff are read every 16 frames counted
-/// from the note's start and reached in a straight line over the next 16, so what a voice
-/// renders does not depend on how its frames are cut into calls, and these lag by 16 frames.
-/// The amplitude envelope moves with every frame, so a note ends at its frame.
+/// The filter's envelope, the pitch, the LFO and the cutoff are read every 16 frames, counted from
+/// the note's start, and reached in a straight line over the next 16. So they lag by 16 frames, and
+/// the output does not depend on how the frames are divided into calls.
+///
+/// The loudness envelope moves at every frame, so a note ends at its frame.
 ///
 /// # Sound Controllers
 ///
 /// As a [`SynthVoice`](crate::SynthVoice) does, with two differences: the times of CC 72, 73 and
 /// 75 move both envelopes, and CC 71 moves the resonance by the filter's own law (see the filter
-/// type). The LFO has the rate and wave of its cells, moved by CC 76 to 78.
+/// type). The LFO has the rate and wave of its controls, moved by CC 76 to 78.
 ///
 /// # Level, pan and sends
 ///
@@ -511,7 +535,7 @@ fn between(from: f64, to: f64, frame: usize) -> f64 {
 ///
 /// # Noise
 ///
-/// Each note has a stream of its own, seeded as its copies' places are. It goes to the middle:
+/// Each note has noise of its own, from the same seed as its copies' places. It goes to the middle:
 /// into both filters of a unison, 3 dB down in each.
 #[derive(Clone, Debug)]
 pub struct SubtractiveVoice<F: VoiceFilter> {
@@ -556,7 +580,20 @@ pub struct SubtractiveVoice<F: VoiceFilter> {
 }
 
 impl<F: VoiceFilter> SubtractiveVoice<F> {
-    /// A voice with `filter`, at rest, and the cells that move it and its clones.
+    /// Creates a voice with `filter`, at rest, and the controls that move it and its clones.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_instrument::{LadderFilter, SubtractiveVoice, Wave};
+    /// use tutti_units::{Cents, Resonance};
+    ///
+    /// let (_voice, sound) = SubtractiveVoice::new(LadderFilter::default());
+    /// sound.wave_2.store(Wave::Pulse);
+    /// sound.tune_2.store(Cents::new(-1200.0)); // an octave below
+    /// sound.filter.resonance.store(Resonance::clamped(0.5));
+    /// assert_eq!(sound.cutoff.load().get(), 2000.0);
+    /// ```
     #[must_use]
     pub fn new(filter: F) -> (Self, SubtractiveControls<F>) {
         let controls = SubtractiveControls {
@@ -646,8 +683,48 @@ impl<F: VoiceFilter> SubtractiveVoice<F> {
         (voice, controls)
     }
 
-    /// The voice with each oscillator in the copies of `unison`; one copy unless said otherwise.
-    /// A voice of more than one is stereo.
+    /// Returns the voice with each oscillator in the copies of `unison`; one copy unless you say.
+    ///
+    /// A voice of more than one copy is stereo.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_instrument::{SubtractiveVoice, SvfFilter, Unison, UnisonCopies};
+    /// # use tutti_nodes_instrument::{InstrumentVoice, Instrument, MelodicPatch};
+    /// # use tutti_voice_allocation::VoiceConfig;
+    /// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+    /// # use tutti_events::Timed;
+    /// # use tutti_ump::midi1::channel_voice::{self, NoteNumber};
+    /// # use tutti_ump::midi1::{MidiChannel, U7};
+    /// # use tutti_ump::{Address, Group, Message, Ump};
+    /// # use tutti_units::{Frame, Samples};
+    /// # type Voice = SubtractiveVoice<SvfFilter>;
+    /// # /// The left and right of one block of A4.
+    /// # fn play(voice: Voice) -> Result<[Vec<f32>; 2], Box<dyn std::error::Error>> {
+    /// #     let (mut node, _) = Instrument::new(VoiceConfig::default(), MelodicPatch, voice);
+    /// #     let mut rig = NodeRig::prepare(&mut node, RenderConfig::default())?;
+    /// #     let [midi] = rig.declaration().event_inputs().indices()?;
+    /// #     let [notes, ..] = rig.declaration().audio_outputs().indices::<8>()?;
+    /// #     let channel = Address { group: Group::MIN, channel: MidiChannel::new(0).unwrap() };
+    /// #     let press = channel_voice::Message::note_on(NoteNumber::new(69).unwrap(), U7::new(100).unwrap());
+    /// #     let value = Ump::from(Message::midi1(channel, press));
+    /// #     let block = Samples::new(512);
+    /// #     rig.event_input_mut(midi).events_mut(block).push(Timed { offset: Samples::ZERO, value })?;
+    /// #     rig.run(block, OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO))?;
+    /// #     let out = rig.audio_output(notes);
+    /// #     Ok([out.plane(0).to_vec(), out.plane(1).to_vec()])
+    /// # }
+    ///
+    /// let (one, _) = SubtractiveVoice::new(SvfFilter);
+    /// let [left, right] = play(one)?;
+    /// assert_eq!(left, right); // one copy sits in the middle
+    ///
+    /// let (seven, _) = SubtractiveVoice::new(SvfFilter);
+    /// let [left, right] = play(seven.with_unison(Unison::even(UnisonCopies::new(7).unwrap())))?;
+    /// assert_ne!(left, right); // seven copies spread out
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[must_use]
     pub fn with_unison(mut self, unison: Unison) -> Self {
         self.unison = unison;
@@ -656,8 +733,47 @@ impl<F: VoiceFilter> SubtractiveVoice<F> {
         self
     }
 
-    /// The voice whose notes' random phases and noise follow from `seed`; 0 unless said
-    /// otherwise.
+    /// Returns the voice with `seed` for its random phases and noise; 0 unless you say.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_instrument::{SubtractiveVoice, SvfFilter};
+    /// use tutti_units::Normalized;
+    /// # use tutti_nodes_instrument::{InstrumentVoice, Instrument, MelodicPatch};
+    /// # use tutti_voice_allocation::VoiceConfig;
+    /// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+    /// # use tutti_events::Timed;
+    /// # use tutti_ump::midi1::channel_voice::{self, NoteNumber};
+    /// # use tutti_ump::midi1::{MidiChannel, U7};
+    /// # use tutti_ump::{Address, Group, Message, Ump};
+    /// # use tutti_units::{Frame, Samples};
+    /// # type Voice = SubtractiveVoice<SvfFilter>;
+    /// # /// The left and right of one block of A4.
+    /// # fn play(voice: Voice) -> Result<[Vec<f32>; 2], Box<dyn std::error::Error>> {
+    /// #     let (mut node, _) = Instrument::new(VoiceConfig::default(), MelodicPatch, voice);
+    /// #     let mut rig = NodeRig::prepare(&mut node, RenderConfig::default())?;
+    /// #     let [midi] = rig.declaration().event_inputs().indices()?;
+    /// #     let [notes, ..] = rig.declaration().audio_outputs().indices::<8>()?;
+    /// #     let channel = Address { group: Group::MIN, channel: MidiChannel::new(0).unwrap() };
+    /// #     let press = channel_voice::Message::note_on(NoteNumber::new(69).unwrap(), U7::new(100).unwrap());
+    /// #     let value = Ump::from(Message::midi1(channel, press));
+    /// #     let block = Samples::new(512);
+    /// #     rig.event_input_mut(midi).events_mut(block).push(Timed { offset: Samples::ZERO, value })?;
+    /// #     rig.run(block, OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO))?;
+    /// #     let out = rig.audio_output(notes);
+    /// #     Ok([out.plane(0).to_vec(), out.plane(1).to_vec()])
+    /// # }
+    ///
+    /// let noisy = |seed| {
+    ///     let (voice, sound) = SubtractiveVoice::new(SvfFilter);
+    ///     sound.noise.store(Normalized::MAX);
+    ///     play(voice.with_seed(seed))
+    /// };
+    /// assert_eq!(noisy(1)?, noisy(1)?); // the same seed, the same sound
+    /// assert_ne!(noisy(1)?, noisy(2)?);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[must_use]
     pub fn with_seed(mut self, seed: u64) -> Self {
         self.seed = seed;
@@ -669,7 +785,21 @@ impl<F: VoiceFilter> SubtractiveVoice<F> {
         self.unison.copies().get() > 1
     }
 
-    /// The voice with noise of `colour`; white unless said otherwise.
+    /// Returns the voice with noise of `colour`; white unless you say.
+    ///
+    /// The noise is heard once the [`noise`](SubtractiveControls::noise) level is above 0.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_instrument::{NoiseColour, SubtractiveVoice, SvfFilter};
+    /// use tutti_units::Normalized;
+    ///
+    /// let (voice, sound) = SubtractiveVoice::new(SvfFilter);
+    /// let _voice = voice.with_noise_colour(NoiseColour::Pink);
+    /// sound.level_1.store(Normalized::MIN); // the oscillator off
+    /// sound.noise.store(Normalized::MAX); // the noise alone
+    /// ```
     #[must_use]
     pub fn with_noise_colour(mut self, colour: NoiseColour) -> Self {
         self.noise_colour = colour;

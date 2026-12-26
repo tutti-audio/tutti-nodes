@@ -1,4 +1,105 @@
-#![doc = include_str!("../README.md")]
+//! Play notes in an audio graph: MIDI goes in, a synthesizer's sound comes out in stereo.
+//!
+//! An audio graph, from the crate `tutti-graph`, is made of *nodes* joined by wires. The node here
+//! is an instrument. It takes MIDI messages in, such as "key 69 went down" (a *Note On*), and makes
+//! the sound of the notes.
+//!
+//! Each sounding note has a *voice* of its own, so an instrument can play chords. The crate brings
+//! two synthesizer voices, and you can write your own.
+//!
+//! # Examples
+//!
+//! Send one Note On into a graph and hear A, 440 Hz. The messages come from your program through an
+//! `EventInlet`, a node of the crate `tutti-nodes-inlet`:
+//!
+//! ```
+//! use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
+//! use tutti_nodes_inlet::EventInlet;
+//! use tutti_nodes_instrument::{Instrument, MelodicPatch, SynthVoice};
+//! use tutti_ump::midi1::channel_voice::{self, NoteNumber};
+//! use tutti_ump::midi1::{MidiChannel, U7};
+//! use tutti_ump::{Address, Group, Message, Ump};
+//! use tutti_units::Frame;
+//! use tutti_voice_allocation::VoiceConfig;
+//!
+//! let parts = Graph::<f32>::builder().build()?;
+//! let (mut graph, mut renderer) = (parts.graph, parts.renderer);
+//!
+//! // The inlet brings your messages into the graph. The instrument plays them.
+//! let (inlet, mut midi) = EventInlet::new(16);
+//! let (voice, _sound) = SynthVoice::new();
+//! let (instrument, _volume) = Instrument::new(VoiceConfig::default(), MelodicPatch, voice);
+//!
+//! let (inlet_key, instrument_key) = (NodeKey::new(1), NodeKey::new(2));
+//! let [midi_out] = graph.add(inlet_key, inlet)?.event_outputs().indices()?;
+//! let ports = graph.add(instrument_key, instrument)?;
+//! let [midi_in] = ports.event_inputs().indices()?;
+//! // The first output is the notes. The other seven feed a reverb and a chorus.
+//! let [notes, ..] = ports.audio_outputs().indices::<8>()?;
+//! let speaker = graph.add_output(NodeKey::new(3), ChannelMap::STEREO)?;
+//!
+//! let from = Port::new(inlet_key, midi_out);
+//! graph.connect(Wire::event(from, Port::new(instrument_key, midi_in)))?;
+//! graph.connect(Wire::audio(Port::new(instrument_key, notes), speaker))?;
+//! graph.commit()?;
+//!
+//! // Press A4 (key 69) at the first frame. A *frame* is one time step of audio.
+//! let channel = Address { group: Group::MIN, channel: MidiChannel::new(0).unwrap() };
+//! let (a4, velocity) = (NoteNumber::new(69).unwrap(), U7::new(100).unwrap());
+//! let press = channel_voice::Message::note_on(a4, velocity);
+//! midi.push(Frame::new(0), Ump::from(Message::midi1(channel, press)))?;
+//!
+//! // On the audio thread: compute one second.
+//! let mut left = Vec::new();
+//! renderer.render(Samples::new(48_000), |_, _, planes| left.extend_from_slice(planes.plane(0)));
+//! let cycles = left.windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count();
+//! assert!((439..=441).contains(&cycles)); // 440 cycles in a second
+//!
+//! // Let the key go. The note fades over its release time and ends.
+//! let lift = channel_voice::Message::note_off(a4, velocity);
+//! midi.push(Frame::new(48_000), Ump::from(Message::midi1(channel, lift)))?;
+//! left.clear();
+//! renderer.render(Samples::new(24_000), |_, _, planes| left.extend_from_slice(planes.plane(0)));
+//! assert!(left[12_000..].iter().all(|&x| x == 0.0));
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
+//! # Which type should you use?
+//!
+//! - [`Instrument`] is the node. It decides which voice plays which note.
+//! - [`SynthVoice`] is a small synthesizer: a sawtooth wave, a filter and an envelope.
+//! - [`SubtractiveVoice`] is a larger one, with two oscillators, noise and a choice of filters.
+//! - [`MelodicPatch`] starts one voice for each note.
+//! - [`InstrumentVoice`] is the trait for a voice of your own.
+//! - [`ChannelStrip`] gives such a voice the volume and pan controls of a MIDI channel.
+//! - [`InstrumentPatch`] says which voices a note starts.
+//!
+//! To play recorded instruments instead, see the crates `tutti-nodes-soundfont` and
+//! `tutti-nodes-sfz`.
+//!
+//! # Changing a control
+//!
+//! Each `new` returns the thing and its controls, such as [`SynthControls`]. Keep the controls, and
+//! store a value in them from any thread. Storing never waits for the audio thread.
+//!
+//! A voice's controls move the notes that are sounding, mostly in a straight line over
+//! [`GAIN_RAMP`], so they do not click. Each voice's page says when a change is heard.
+//!
+//! The instrument's own [`level`](InstrumentControls::level) works differently. It takes a new
+//! value at the next block in one step, with no glide. A signal wired to its control input is added
+//! in decibels, at every frame.
+//!
+//! A MIDI controller, such as the volume of a channel, is a message like a note. It acts from its
+//! frame, and what it does is up to the voice.
+//!
+//! # Crate features
+//!
+//! - `serde` (off by default): `Serialize` and `Deserialize` for what a saved sound of a
+//!   [`SubtractiveVoice`] names: [`Wave`], [`LfoShape`], [`SvfResponse`], [`LadderFilter`],
+//!   [`LadderType`], [`LadderSaturation`], [`NoiseColour`], [`Unison`], and the rules of
+//!   `tutti-voice-allocation`.
+//!
+//! The nodes need the standard library and 64-bit atomics.
 #![forbid(unsafe_code)]
 
 #[cfg(not(target_has_atomic = "64"))]
@@ -40,3 +141,7 @@ pub use subtractive::{
 };
 pub use synth::{DAMP_TIME, LFO_RATE, MelodicPatch, SynthControls, SynthVoice};
 pub use voice::{InstrumentVoice, VoiceOutputs};
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

@@ -17,7 +17,7 @@ pub enum Wave {
     /// A rising sawtooth.
     #[default]
     Saw,
-    /// A pulse of the width the cells say, with its mean removed.
+    /// A pulse of the width the controls set, with its mean removed.
     Pulse,
     /// A triangle.
     Triangle,

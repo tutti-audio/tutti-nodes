@@ -9,16 +9,19 @@ use tutti_voice_allocation::VoiceAllocator;
 /// The Modulation Wheel's controller number.
 const MODULATION_WHEEL: u8 = 1;
 
-/// Where a note's channel has the Sound Controllers, CC 71 to 78 (General MIDI 2 sections
-/// 3.3.11 to 3.3.18, RP-021): each is relative to the sound's preset, 0 at the value 64 for no
-/// change, -1 at 0 and 1 at 127. What each changes, and by how much, is the voice's.
+/// The Sound Controllers of a note's channel, CC 71 to 78 (General MIDI 2 sections 3.3.11 to
+/// 3.3.18, RP-021).
+///
+/// Each is relative to the sound as the voice has it: 0 at the value 64 (no change), -1 at 0 and 1
+/// at
+/// 127. What each changes, and by how much, is up to the voice.
 ///
 /// A controller that Controller Destination Setting routes reads 0 here, since it does only what
 /// that message says (section 4.6.2). So does every one on a Rhythm Channel that does not respond
 /// to them.
 ///
-/// General MIDI 2 system messages and System Reset return them to 0. Reset All Controllers
-/// leaves them (RP-015: "Do NOT reset Sound Controllers (#70-#79)").
+/// General MIDI 2 system messages and System Reset return them to 0. Reset All Controllers leaves
+/// them (RP-015: "Do NOT reset Sound Controllers (#70-#79)").
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SoundControllers {
     /// CC 71, Timbre/Harmonic Intensity: the filter's resonance.
@@ -39,48 +42,67 @@ pub struct SoundControllers {
     pub vibrato_delay: Bipolar,
 }
 
-/// What a note's channel has done to its pitch and timbre, which a voice reads from its
-/// [`VoiceChannel`](crate::VoiceChannel). The default does nothing.
+/// What a note's channel does to its pitch and tone, as a voice reads it from
+/// [`VoiceChannel`](crate::VoiceChannel).
+///
+/// The default does nothing. An *LFO* is a slow wave that moves something, such as the pitch in a
+/// vibrato.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_nodes_instrument::Modulation;
+///
+/// let none = Modulation::default();
+/// assert_eq!(none.bend.get(), 0.0);
+/// assert_eq!(none.amplitude.get(), 1.0);
+/// ```
 ///
 /// # Controller Destination Setting
 ///
-/// General MIDI 2 section 4.6 has a Channel's Channel Pressure (section 4.6.1) and one Control
-/// Change (section 4.6.2) each routed to any of six parameters, with a range for each: what the
-/// source reaches at its full value. The specification gives no law between none and that; it
-/// is linear in the source here, in the parameter's own unit (semitones, cents, percent), as
-/// the allocator takes Pitch Control. Where both sources reach one parameter the two amounts are
-/// added (section 3.7 has the amount added to what the timbre does by itself). Nothing is routed
-/// at first, and a Rhythm Channel that does not respond has nothing.
+/// General MIDI 2 section 4.6 lets a channel route its Channel Pressure (section 4.6.1) and one
+/// Control Change (section 4.6.2) each to any of six parameters. Each has a range: what the source
+/// reaches at its full value.
 ///
-/// A Control Change that a message routes does only what that message says (section 4.6.2), so
-/// a Modulation Wheel routed elsewhere moves no vibrato until another controller takes the
-/// routing.
+/// The specification gives no law between none and that. Here it is linear in the source, in the
+/// parameter's own unit (semitones, cents, percent), as the allocator takes Pitch Control. Where
+/// both sources reach one parameter the two amounts are added (section 3.7 has the amount added to
+/// what the sound does by itself).
+///
+/// Nothing is routed at first, and a Rhythm Channel that does not respond has nothing. A routed
+/// Control Change does only what that message says (section 4.6.2). So a Modulation Wheel routed
+/// elsewhere moves no vibrato until another controller takes the routing.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Modulation {
     /// The channel's pitch: its bend and tuning, and the Pitch Control of its destinations.
     pub bend: Semitones,
-    /// How far the voice's LFO moves the pitch either side: the Modulation Depth (CC 1) over
-    /// the Modulation Depth Range (RPN 5), linear in cents (sections 3.3.2 and 3.4.4), and the
-    /// LFO Pitch Depth of the destinations, up to 600 cents each.
+    /// How far the voice's LFO moves the pitch either side.
+    ///
+    /// It is the Modulation Depth (CC 1) over the Modulation Depth Range (RPN 5), linear in cents
+    /// (hundredths of a semitone; sections 3.3.2 and 3.4.4), plus the LFO Pitch Depth of the
+    /// destinations, up to 600 cents each.
     pub lfo_pitch: Cents,
-    /// The Filter Cutoff Control: how far the cutoff is moved, -9600 to +9450 cents.
+    /// The Filter Cutoff Control: how far the filter's cutoff is moved, -9600 to +9450 cents.
     pub filter_cutoff: Cents,
-    /// The Amplitude Control: the gain on the note, 1 where none, up to 127/64 from one
-    /// source.
+    /// The Amplitude Control: the gain on the note, 1 where none, up to 127/64 from one source.
     pub amplitude: Amplitude,
-    /// The LFO Filter Depth: how far the LFO moves the cutoff either side, up to 2400 cents
-    /// from one source.
+    /// The LFO Filter Depth: how far the LFO moves the cutoff either side, up to 2400 cents from
+    /// one source.
     pub lfo_filter: Cents,
-    /// The LFO Amplitude Depth: the part of the amplitude the LFO takes away at the bottom of
-    /// its wave.
+    /// The LFO Amplitude Depth: the part of the loudness the LFO takes away at the bottom of its
+    /// wave.
     pub lfo_amplitude: Normalized,
     /// The channel's Sound Controllers.
     pub sound: SoundControllers,
     /// The part of [`lfo_pitch`](Self::lfo_pitch) that the destinations give, without the
-    /// Modulation Wheel's vibrato: what a voice adds whose own sound already follows the wheel.
+    /// Modulation Wheel.
+    ///
+    /// A voice whose own sound already follows the wheel adds this one.
     pub routed_lfo_pitch: Cents,
-    /// The Control Change that Controller Destination Setting routes: a voice whose own sound
-    /// reads controllers ends by it what that one had moved before (section 4.6.2).
+    /// The Control Change that Controller Destination Setting routes.
+    ///
+    /// A voice whose own sound reads controllers uses it to end what that one had moved before
+    /// (section 4.6.2).
     pub routed: Option<ControllerNumber>,
 }
 

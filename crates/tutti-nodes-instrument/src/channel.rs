@@ -8,36 +8,43 @@ use tutti_voice_allocation::{ControllerState, VoiceAllocator};
 
 use crate::modulation::Modulation;
 
-/// What a note's channel has been told, which an [`Instrument`](crate::Instrument) gives the
-/// note's voice with each span. A voice reads what it renders from and writes nothing back.
+/// What a note's MIDI channel says, given to the note's voice while it renders.
 ///
-/// The host applies none of it to the voice's output: what a controller does to the sound is the
-/// voice's. A [`ChannelStrip`](crate::ChannelStrip) applies General MIDI 2's level, pan and send
-/// laws for a voice that has none of its own.
+/// A voice reads what it needs and writes nothing back. The instrument applies none of it to the
+/// voice's output: what a controller does to the sound is up to the voice. A
+/// [`ChannelStrip`](crate::ChannelStrip) applies General MIDI 2's volume, pan and send laws for a
+/// voice that has none of its own.
 ///
-/// The note's own values come to the voice through [`NoteVoice`](tutti_voice_allocation::NoteVoice) instead: its
-/// velocity, tuning and per-note controllers, Polyphonic Key Pressure among them.
+/// The note's own values, such as its velocity, tuning and Polyphonic Key Pressure, come through
+/// [`NoteVoice`](tutti_voice_allocation::NoteVoice) instead.
+///
+/// See [`InstrumentVoice`](crate::InstrumentVoice) for an example.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug)]
 pub struct VoiceChannel<'a> {
-    /// The channel's pitch, and what its wheel and Controller Destination Setting route to the
-    /// voice.
+    /// The channel's pitch, and what its wheel and controllers are set to move.
     pub modulation: Modulation,
-    /// The channel's state: every Control Change
-    /// ([`controller`](ControllerState::controller)), Channel Pressure
+    /// The channel's whole state.
+    ///
+    /// That is every Control Change ([`controller`](ControllerState::controller)), Channel Pressure
     /// ([`pressure`](ControllerState::pressure)), the pitch wheel
     /// ([`wheel`](ControllerState::wheel)) and its sensitivity
-    /// ([`bend_range`](ControllerState::bend_range)), and the Assignable Controllers of
-    /// SoundFont's generators ([`assignable`](ControllerState::assignable)). The wheel over its
-    /// sensitivity is already in [`Modulation::bend`].
+    /// ([`bend_range`](ControllerState::bend_range)), and the Assignable Controllers of SoundFont's
+    /// generators ([`assignable`](ControllerState::assignable)).
+    ///
+    /// The wheel, over its sensitivity, is already part of [`Modulation::bend`].
     pub controllers: &'a ControllerState,
-    /// What Key-Based Instrument Control messages have set of the note's key (General MIDI 2
-    /// section 4.8): a value is `Some` only where a message gave it, so a voice whose sound
-    /// has a pan and sends of its own applies these to them.
+    /// What Key-Based Instrument Control messages have set for the note's key (General MIDI 2
+    /// section 4.8).
+    ///
+    /// A value is `Some` only where a message gave it. A voice whose sound has its own pan and
+    /// sends applies these to them.
     pub key_controls: Controls,
-    /// The Pan of the note's key of a Rhythm Channel: what a message gave it, else the preset
-    /// of General MIDI 2's Drum Set (Appendix B), for a voice that plays that sound set. `None`
-    /// on a Melody Channel, and for a key its Drum Set gives no sound and no message a Pan.
+    /// The pan of this drum key, on a Rhythm Channel.
+    ///
+    /// It is what a message gave, else the preset of General MIDI 2's Drum Set (Appendix B), for a
+    /// voice that plays that set of sounds. `None` on a Melody Channel, and for a key with no sound
+    /// in that set and no message.
     pub key_pan: Option<U7>,
 }
 

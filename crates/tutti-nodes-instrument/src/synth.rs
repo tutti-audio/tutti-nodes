@@ -23,35 +23,43 @@ use crate::strip::ChannelStrip;
 use crate::vibrato::Vibrato;
 use crate::voice::{InstrumentVoice, VoiceOutputs};
 
-/// How long a [`SynthVoice`] that is damped (Damper off a key struck again, an exclusive set)
-/// takes to fall, at the longest.
+/// The longest a damped [`SynthVoice`] takes to fall silent, 6 ms.
+///
+/// A note is damped when its key is struck again with the damper off, or by another note of its
+/// exclusive set.
 pub const DAMP_TIME: Seconds = Seconds::new(0.006);
 
-/// The rate of a [`SynthVoice`]'s LFO, 5 Hz. General MIDI 2 names no rate: the vibrato's is
-/// the sound's own (section 3.3.16 moves it from there).
+/// The rate of a [`SynthVoice`]'s LFO, 5 Hz.
+///
+/// General MIDI 2 names no rate: the vibrato's is the sound's own (section 3.3.16 moves it from
+/// there).
 pub const LFO_RATE: Hz = Hz::new(5.0);
 
-/// The cells an app writes to move the [`SynthVoice`]s cloned from one; clones share the cells.
+/// The controls of a [`SynthVoice`], shared by every voice cloned from one.
 ///
-/// A write moves the notes that are sounding, from the next span their voices render (at the
-/// latest the next block). The cutoff and the resonance reach what was written in a straight line
-/// over [`GAIN_RAMP`]. The envelope takes its new times and level where its stage stands: a stage
-/// that is running goes on from the level it is at, a new sustain level is reached by a short
-/// glide, and a damped note stays within [`DAMP_TIME`]. A new note takes what the cells say at
-/// once.
+/// A new value moves the notes that are sounding, from the next stretch their voices render (at the
+/// latest the next block). A new note takes the values as they are.
+///
+/// The cutoff and resonance glide to a new value in a straight line over [`GAIN_RAMP`]. The
+/// envelope takes new times and levels where it stands: a running stage goes on from its current
+/// level, a new sustain level is reached by a short glide, and a damped note stays within
+/// [`DAMP_TIME`].
+///
+/// See [`SynthVoice::new`] for an example.
 #[derive(Clone, Debug, Controls)]
 pub struct SynthControls {
-    /// The cutoff of the low-pass filter; 2 kHz at first.
+    /// The cutoff of the low-pass filter: it lets through what is below. 2 kHz at first.
     pub cutoff: Param<Hz>,
-    /// The quality factor of the filter; `1 / sqrt(2)`, no peak, at first.
+    /// The quality factor of the filter, how much it rings at the cutoff. `1 / sqrt(2)`, no peak,
+    /// at first.
     pub resonance: Param<Q>,
-    /// The attack time; 5 ms at first.
+    /// The attack: how long a new note takes to rise. 5 ms at first.
     pub attack: Param<Seconds>,
-    /// The time a fall across the whole scale takes in the decay; 100 ms at first.
+    /// The time a fall across the whole scale takes in the decay. 100 ms at first.
     pub decay: Param<Seconds>,
-    /// The level the note keeps while its key is down; 0.8 at first.
+    /// The level the note keeps while its key is down, from 0 to 1. 0.8 at first.
     pub sustain: Param<Normalized>,
-    /// The time a fall across the whole scale takes in the release; 200 ms at first.
+    /// The time a fall across the whole scale takes after the key is up. 200 ms at first.
     pub release: Param<Seconds>,
 }
 
@@ -78,16 +86,44 @@ struct Settings {
     stages: Stages,
 }
 
-/// A subtractive voice: a band-limited sawtooth through a low-pass state variable filter, shaped
-/// by an ADSR envelope with straight segments.
+/// A small synthesizer voice: a sawtooth wave, a low-pass filter and an envelope.
 ///
-/// The pitch is equal temperament with A4 (key 69) at 440 Hz, moved by the key's tuning, the
-/// channel's pitch, a glide and the vibrato; a per-note pitch replaces the key and its tuning. The level is
-/// the envelope times the square of the velocity, and a note moved to another key without a new
-/// attack keeps the level of the velocity it was struck with. The damper catching a release
-/// ([`VoiceConfig::redamper`](tutti_voice_allocation::VoiceConfig::redamper)) takes a note that
-/// is above its sustain level back to it: it decays from where it is at its decay's curve and
-/// holds. A note at or under that level, or one that was damped, falls on.
+/// The *envelope* shapes the note's loudness over time: it rises (attack), falls (decay) to a level
+/// kept while the key is down (sustain), and fades once the key is up (release). The segments are
+/// straight lines. The sawtooth is band-limited, so high notes do not sound rough.
+///
+/// Use it to try an instrument. [`SubtractiveVoice`](crate::SubtractiveVoice) is the fuller voice.
+///
+/// # Examples
+///
+/// Play it through an [`Instrument`](crate::Instrument), as on the
+/// [crate page](crate#examples):
+///
+/// ```
+/// use tutti_nodes_instrument::{Instrument, MelodicPatch, SynthVoice};
+/// use tutti_units::Hz;
+/// use tutti_voice_allocation::VoiceConfig;
+///
+/// let (voice, sound) = SynthVoice::new();
+/// sound.cutoff.store(Hz::new(500.0)); // darker
+/// let (node, _volume) = Instrument::new(VoiceConfig::default(), MelodicPatch, voice);
+/// # let _ = node;
+/// ```
+///
+/// [`new`](Self::new) shows a single voice on its own.
+///
+/// # Pitch and loudness
+///
+/// The pitch is equal temperament with A4 (key 69) at 440 Hz. The key's tuning, the channel's
+/// pitch, a glide and the vibrato move it. A per-note pitch replaces the key and its tuning.
+///
+/// The level is the envelope times the square of the velocity (how hard the key was struck). A note
+/// moved to another key without a new attack keeps the level of the velocity it was struck with.
+///
+/// The damper catching a release
+/// ([`VoiceConfig::redamper`](tutti_voice_allocation::VoiceConfig::redamper)) takes a note above
+/// its sustain level back to it: it decays from where it is along its decay curve and stays. A note
+/// at or under that level, or one that was damped, falls on.
 ///
 /// # Level, pan and sends
 ///
@@ -98,29 +134,37 @@ struct Settings {
 /// # Destinations
 ///
 /// Beside the pitch, the voice renders the rest of its channel's [`Modulation`] (General MIDI 2
-/// section 4.6): the cutoff is the cell's moved by [`filter_cutoff`](Modulation::filter_cutoff)
-/// and, either side, by the LFO's [`lfo_filter`](Modulation::lfo_filter); the note's level is
-/// times [`amplitude`](Modulation::amplitude), and the LFO takes
-/// [`lfo_amplitude`](Modulation::lfo_amplitude) of it away at the bottom of its wave and nothing
-/// at the top. A value that changes under a note is reached in a straight line over
-/// [`GAIN_RAMP`].
+/// section 4.6):
+///
+/// - The cutoff is the control's, moved by [`filter_cutoff`](Modulation::filter_cutoff) and,
+///   either side, by the LFO's [`lfo_filter`](Modulation::lfo_filter).
+/// - The level is times [`amplitude`](Modulation::amplitude). The LFO takes
+///   [`lfo_amplitude`](Modulation::lfo_amplitude) of it away at the bottom of its wave and nothing
+///   at the top.
+///
+/// A value that changes under a note is reached in a straight line over [`GAIN_RAMP`].
 ///
 /// # Vibrato
 ///
-/// An LFO moves the pitch either side by [`Modulation::lfo_pitch`] cents (General MIDI 2 section
-/// 3.3.2, Modulation Depth, and section 3.4.4, its range), moved by Vibrato Depth below. It is a
-/// sine, one of the two waves the section allows, so it has no corner; it runs at [`LFO_RATE`],
-/// moved by Vibrato Rate, and starts at zero, rising, with each note, or after its Vibrato Delay.
+/// An *LFO* is a slow wave. One moves the pitch either side by [`Modulation::lfo_pitch`] cents
+/// (General MIDI 2 section 3.3.2, Modulation Depth, and section 3.4.4, its range), moved by Vibrato
+/// Depth below.
+///
+/// It is a sine, one of the two waves the section allows, so it has no corner. It runs at
+/// [`LFO_RATE`], moved by Vibrato Rate, and starts at zero, rising, with each note, or after its
+/// Vibrato Delay. A note moved to another key without a new attack keeps it running.
+///
 /// The one rate is that of the pitch, the filter and the level; the delay holds back the pitch
-/// alone. A note moved to another key without a new attack keeps it running. A depth written
-/// under a note is reached in a straight line over [`GAIN_RAMP`].
+/// alone. A depth changed under a note is reached in a straight line over [`GAIN_RAMP`].
 ///
 /// # Sound Controllers
 ///
-/// The voice responds to CC 71 to 78 ([`Modulation::sound`]), each relative to its own preset,
-/// with `x` from -1 at the value 0 through 0 at 64 to 1 at 127. General MIDI 2 (sections 3.3.11
-/// to 3.3.18, each recommended) says which way each moves the sound and leaves the rest open:
-/// "Exact behavior is left to the manufacturer's discretion". The figures are this voice's.
+/// The voice responds to CC 71 to 78 ([`Modulation::sound`]), each relative to its own settings,
+/// with `x` from -1 at the value 0 through 0 at 64 to 1 at 127.
+///
+/// General MIDI 2 (sections 3.3.11 to 3.3.18, each recommended) says which way each moves the sound
+/// and leaves the rest open: "Exact behavior is left to the manufacturer's discretion". The figures
+/// are this voice's.
 ///
 /// | CC | Moves | By |
 /// |---|---|---|
@@ -134,7 +178,7 @@ struct Settings {
 /// | 78 | the vibrato's delay | `2 x` seconds, no lower than zero |
 ///
 /// - They move a sounding note: the resonance, the cutoff and the depth in a straight line over
-///   [`GAIN_RAMP`], the times as a write to the cells does. MIDI 1.0 (Sound Controllers, p.16)
+///   [`GAIN_RAMP`], the times as a new control value does. MIDI 1.0 (Sound Controllers, p.16)
 ///   allows that for envelope phases already started. The delay is the one the channel had when
 ///   the note began.
 /// - MIDI 1.0 (p.15) has Harmonic Content "treated as an absolute rather than relative value";
@@ -171,7 +215,40 @@ pub struct SynthVoice {
 }
 
 impl SynthVoice {
-    /// A voice at rest, and the cells that move it and its clones.
+    /// Creates a voice at rest, and the controls that move it and its clones.
+    ///
+    /// # Examples
+    ///
+    /// With the sustain at 0, a note dies away by itself while its key is still down:
+    ///
+    /// ```
+    /// use tutti_nodes_instrument::{InstrumentVoice, Modulation, SynthVoice};
+    /// use tutti_units::{Normalized, SampleRate, Semitones};
+    /// use tutti_voice_allocation::{NoteStart, NoteVoice, VoiceSpec};
+    /// # use tutti_ump::midi1::MidiChannel;
+    /// # use tutti_ump::midi1::channel_voice::NoteNumber;
+    /// # use tutti_ump::midi2::Velocity;
+    ///
+    /// let (mut voice, sound) = SynthVoice::new();
+    /// sound.sustain.store(Normalized::MIN);
+    /// voice.prepare(SampleRate::HZ_48000);
+    ///
+    /// // What an instrument does at a Note On.
+    /// let a4 = NoteStart {
+    ///     channel: MidiChannel::new(0).unwrap(),
+    ///     key: NoteNumber::new(69).unwrap(),
+    ///     tune: Semitones::new(0.0),
+    ///     velocity: Velocity::CENTER,
+    ///     spec: VoiceSpec { group: None, scope: 0, tag: 0 },
+    ///     glide: None,
+    /// };
+    /// voice.start(&a4, &());
+    ///
+    /// let mut out = vec![0.0f32; 48_000];
+    /// voice.render_mono(&Modulation::default(), &mut out);
+    /// assert!(out[..480].iter().any(|&x| x != 0.0)); // it starts
+    /// assert!(out[24_000..].iter().all(|&x| x == 0.0)); // and has died by 0.5 s
+    /// ```
     #[must_use]
     pub fn new() -> (Self, SynthControls) {
         let controls = SynthControls {
@@ -331,10 +408,13 @@ impl InstrumentVoice for SynthVoice {
 }
 
 impl SynthVoice {
-    /// Writes the next `out.len()` frames of the voice's one signal, before its
-    /// [`ChannelStrip`], with `modulation` on it: what a voice that places this sound by other
-    /// laws renders. The frames do not depend on how they are cut into calls. A voice at rest
-    /// writes zeros.
+    /// Writes the next `out.len()` frames of the voice's one signal, with `modulation` on it.
+    ///
+    /// This is the sound before its [`ChannelStrip`]. Use it in a voice of your own that places
+    /// this sound by other laws. The frames do not depend on how they are divided into calls. A
+    /// voice at rest writes zeros.
+    ///
+    /// See [`new`](Self::new) for an example.
     pub fn render_mono<F: Float>(&mut self, modulation: &Modulation, out: &mut [F]) {
         let pitch = self.pitch.pitch() + modulation.bend.get();
         let rate = self.rate;
@@ -408,8 +488,24 @@ impl SynthVoice {
     }
 }
 
-/// The patch of a melodic instrument with one kind of voice: each note of a Melody Channel
-/// starts one, and a Rhythm Channel's starts none, since its keys are percussion sounds.
+/// A patch that starts one voice for each note of a Melody Channel.
+///
+/// A Rhythm Channel starts none, since its keys are drum sounds. No channel is one unless
+/// [`VoiceConfig::rhythm_channels`](tutti_voice_allocation::VoiceConfig::rhythm_channels) says so
+/// or a message makes one; a General MIDI System On makes channel 10 one.
+///
+/// # Examples
+///
+/// ```
+/// use core::num::NonZeroUsize;
+/// use tutti_nodes_instrument::{Instrument, MelodicPatch, SynthVoice};
+/// use tutti_voice_allocation::VoiceConfig;
+///
+/// let rules = VoiceConfig::poly(NonZeroUsize::new(4).unwrap());
+/// let (voice, _sound) = SynthVoice::new();
+/// let (node, _volume) = Instrument::new(rules, MelodicPatch, voice);
+/// # let _ = node;
+/// ```
 #[derive(Clone, Copy, Debug, Default)]
 pub struct MelodicPatch;
 

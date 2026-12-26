@@ -32,22 +32,28 @@ use crate::patch::{InstrumentPatch, PatchReader, VoiceFeed};
 use crate::played::Played;
 use crate::voice::{InstrumentVoice, VoiceOutputs};
 
-/// How long the gains of a sounding note take to reach what a Master Volume or Balance message
-/// gives, and,
-/// through a [`ChannelStrip`](crate::ChannelStrip), a Volume, Expression, Pan, send or
-/// Key-Based Instrument Control message.
+/// The time over which a sounding note glides to a new volume or pan, 5 ms.
+///
+/// This covers Master Volume and Master Balance messages. Through a
+/// [`ChannelStrip`](crate::ChannelStrip) it also covers Volume, Expression, Pan, the send levels
+/// and Key-Based Instrument Control.
 pub const GAIN_RAMP: Seconds = Seconds::new(0.005);
 
-/// The frames over which a note silenced at once fades out, one a stolen voice played or one
-/// that is cut: 5.3 ms at 48 kHz, 5.8 ms at 44.1 kHz.
+/// The number of frames over which a note silenced at once fades out.
+///
+/// That is 5.3 ms at 48 kHz and 5.8 ms at 44.1 kHz. See
+/// [Stealing and cuts](Instrument#stealing-and-cuts).
 pub const CUT_FADE: Samples = Samples::new(256);
 
-/// The largest level [`InstrumentControls::level`] plays, a linear gain of one million (120 dB):
-/// a larger one reads as this, so the output of an `f32` graph stays finite.
+/// The highest [`level`](InstrumentControls::level) that is used, a linear gain of one million (120
+/// dB).
+///
+/// A larger value counts as this one, so the output of an `f32` graph stays finite.
 pub const MAX_LEVEL: f64 = 1.0e6;
 
-/// The most replies to Universal System Exclusive messages an [`Instrument`] sends in any span
-/// of the graph's largest block.
+/// The most replies an [`Instrument`] sends in any span as long as the graph's largest block.
+///
+/// The replies answer [Universal System Exclusive](Instrument#replies) requests.
 pub const REPLIES_PER_BLOCK: usize = 4;
 
 /// The SysEx7 packets of the longest reply, a Bulk Tuning Dump with a bank: 407 bytes, six a
@@ -63,179 +69,233 @@ const PLANES: usize = 6;
 /// The stereo pairs among them.
 const OUTPUTS: usize = PLANES / 2;
 
-/// The cells an app writes to move an [`Instrument`]; clones share the cells.
+/// The controls of an [`Instrument`].
+///
+/// Keep them when the node goes into the graph. Clones are the same controls, so any thread can
+/// have one.
 #[derive(Clone, Debug, Controls)]
 pub struct InstrumentControls {
-    /// The gain over the whole output, a linear gain. A control input moves it in decibels, at
-    /// every frame.
+    /// The volume of the whole output, as a linear gain: 1 changes nothing. 1 at first.
+    ///
+    /// A new value is used from the next block, with no glide. A signal on the node's control input
+    /// is added to it in decibels, at every frame; a NaN or an infinity there is ignored.
     pub level: Param<Amplitude>,
-    /// The counts.
+    /// What the instrument has counted.
     #[controls(skip)]
     pub readings: InstrumentReadings,
 }
 
-/// The counts of an [`Instrument`]. Each counts from when the node was made, and a clone reads the
-/// same count.
+/// What an [`Instrument`] has counted.
+///
+/// Each count starts at zero when the node is made and only grows. A clone reads the same counts.
 #[derive(Clone, Debug)]
 pub struct InstrumentReadings {
-    /// The replies not sent, as past [`REPLIES_PER_BLOCK`] (`refused`).
+    /// The replies not sent because [`REPLIES_PER_BLOCK`] had gone out, counted as `refused`.
     pub unsent_replies: SharedCounter<Losses>,
-    /// The frames voices gave without what they read
-    /// ([`InstrumentVoice::missing`]), summed over the voices (`lost`): late pages of a
-    /// streamed bank, for one.
+    /// The frames the voices played without their data, counted as `lost`.
+    ///
+    /// The sum of [`InstrumentVoice::missing`] over the voices. A streamed sample whose page was
+    /// late is one cause.
     pub missing: SharedCounter<Losses>,
 }
 
-/// A polyphonic instrument: notes in, stereo out, with the stereo sends of a reverb and a chorus
-/// and the control signals that set them.
+/// An instrument: MIDI notes in, stereo sound out.
 ///
-/// The notes are `tutti-voice-allocation`'s [`VoiceTable`], so polyphony, stealing, the pedals,
-/// mono and legato, bend, tuning, per-note values and MPE zones are the allocator's and its
-/// receivers' rules, and `P` says which voices a note starts ([`InstrumentPatch`]). `V` is the
-/// voice that sounds one ([`InstrumentVoice`]).
+/// It also gives the stereo feeds of a reverb and a chorus (the *sends*) and the signals that set
+/// those effects.
+///
+/// To make one, choose three things:
+///
+/// - the [`VoiceConfig`], such as how many notes can sound at once (the *polyphony*);
+/// - the *patch* `P`, which says which voices a note starts, such as
+///   [`MelodicPatch`](crate::MelodicPatch) ([`InstrumentPatch`]);
+/// - the *voice* `V`, which makes the sound of one note, such as [`SynthVoice`](crate::SynthVoice)
+///   ([`InstrumentVoice`]).
+///
+/// Which note goes to which voice follows the rules of `tutti-voice-allocation`'s [`VoiceTable`]:
+/// pedals, mono and legato, pitch bend, tuning, per-note values and MPE zones.
 ///
 /// # Ports
 ///
-/// The declaration is, in this order:
+/// | Port | Carries |
+/// |---|---|
+/// | event input 0 | MIDI messages, as packets |
+/// | audio input 0 | the level control input, mono: decibels to add to the level |
+/// | audio output 0 | the notes, stereo |
+/// | audio output 1 | the reverb send, stereo |
+/// | audio output 2 | the chorus send, stereo |
+/// | audio output 3 | the Reverb Time, mono, in seconds to add |
+/// | audio output 4 | the chorus's Mod Rate, mono, in octaves to add |
+/// | audio output 5 | the chorus's Mod Depth, mono, in seconds to add |
+/// | audio output 6 | the chorus's Feedback, mono, to add to the feedback |
+/// | audio output 7 | the chorus's send to the reverb, mono, a linear gain |
+/// | event output 0 | [replies](#replies), as SysEx7 packets on the node's Group |
 ///
-/// 1. event input: the MIDI packets;
-/// 2. audio input 0: the level control input, mono, an offset in decibels;
-/// 3. audio output 0: stereo, the notes;
-/// 4. audio output 1: stereo, the reverb send;
-/// 5. audio output 2: stereo, the chorus send;
-/// 6. audio output 3: mono, the Reverb Time, an offset in seconds;
-/// 7. audio output 4: mono, the chorus's Mod Rate, an offset in octaves;
-/// 8. audio output 5: mono, the chorus's Mod Depth, an offset in seconds;
-/// 9. audio output 6: mono, the chorus's Feedback, an offset added to the feedback;
-/// 10. audio output 7: mono, the chorus's send to the reverb, a linear gain;
-/// 11. event output: the replies, as SysEx7 packets on the node's Group.
+/// # Latency, tail and idle
+///
+/// The node has no latency: a note starts at the exact frame of its Note On. After a Note Off a
+/// note keeps sounding for as long as its voice takes to end.
+///
+/// The node reports idle after a block in which no voice and no fading note sounded and none is
+/// left. Its audio outputs 0 to 2 then stay silent, and each effect signal stays where it is, until
+/// an event arrives. A new level also wakes the node.
+///
+/// # Examples
+///
+/// Run the node alone, with a Note On at frame 100:
+///
+/// ```
+/// use tutti_events::Timed;
+/// use tutti_nodes_instrument::{Instrument, MelodicPatch, SynthVoice};
+/// use tutti_ump::midi1::channel_voice::{self, NoteNumber};
+/// use tutti_ump::midi1::{MidiChannel, U7};
+/// use tutti_ump::{Address, Group, Message, Ump};
+/// use tutti_voice_allocation::VoiceConfig;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
+///
+/// let (voice, _sound) = SynthVoice::new();
+/// let (mut instrument, _volume) = Instrument::new(VoiceConfig::default(), MelodicPatch, voice);
+/// let mut rig = NodeRig::prepare(&mut instrument, RenderConfig::default())?;
+/// let [midi] = rig.declaration().event_inputs().indices()?;
+/// let [notes, reverb, chorus, ..] = rig.declaration().audio_outputs().indices::<8>()?;
+///
+/// let channel = Address { group: Group::MIN, channel: MidiChannel::new(0).unwrap() };
+/// let press = channel_voice::Message::note_on(NoteNumber::new(69).unwrap(), U7::new(100).unwrap());
+/// let note_on = Ump::from(Message::midi1(channel, press));
+/// let block = Samples::new(512);
+/// let at = Samples::new(100);
+/// rig.event_input_mut(midi).events_mut(block).push(Timed { offset: at, value: note_on })?;
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(block, start)?;
+///
+/// let dry = rig.audio_output(notes).plane(0);
+/// assert!(dry[..100].iter().all(|&x| x == 0.0)); // nothing before the Note On
+/// assert!(dry[100..].iter().any(|&x| x != 0.0));
+///
+/// // A channel starts with a reverb send of 40 out of 127, and no chorus send.
+/// let wet = rig.audio_output(reverb).plane(0);
+/// assert!(dry.iter().zip(wet).all(|(&d, &w): (&f32, &f32)| (w - d * 40.0 / 127.0).abs() < 1e-6));
+/// assert!(rig.audio_output(chorus).plane(0).iter().all(|&x| x == 0.0));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+///
+/// The [crate page](crate#examples) has one in a graph.
+///
+/// # Messages it reads
+///
+/// Each message acts from its own frame.
+///
+/// The node reads the channel voice messages of one Group (a set of 16 channels): the first, unless
+/// [`with_group`](Self::with_group) says another. It reads every channel, or one with
+/// [`with_channel`](Self::with_channel). MIDI 2.0 messages are read as they are, and MIDI 1.0 ones
+/// are translated by the allocator's receiver.
+///
+/// Whatever the channel setting, it also reads these from its Group:
+///
+/// - Universal System Exclusive messages to its device ID, or to all devices;
+/// - Active Sensing: after more than 330 ms with no message of the Group, every voice is turned
+///   off, at the first frame past that time;
+/// - System Reset.
 ///
 /// # Tuning
 ///
-/// An instrument starts in equal temperament with A4 (key 69) at 440 Hz (RP-020), or in the
-/// table [`with_tuning`](Self::with_tuning) gives it. The MIDI Tuning Standard's messages on the
-/// event input change it while it plays: a dump stores for the notes to come, and a real-time
-/// change moves the sounding ones too. Rhythm Channels take no key tuning, and Master Tuning
-/// adds on top.
+/// A key starts in equal temperament with A4 (key 69) at 440 Hz (RP-020), or in the table given to
+/// [`with_tuning`](Self::with_tuning).
 ///
-/// The given table is tuning program 0 of bank 0, which every channel plays until it selects
-/// another. It is part of how the instrument is built, so every `prepare` stores it anew, and
-/// what messages stored before is gone.
+/// The MIDI Tuning Standard's messages change the tuning while the instrument plays. A dump stores
+/// a tuning for the notes to come, and a real-time change moves the sounding notes too. Rhythm
+/// Channels (drums) take no key tuning. Master Tuning adds on top.
 ///
-/// - A System Reset returns the instrument to how it was built: program 0 of bank 0 holds the
-///   table again and every channel plays it. Other programs stay as messages left them.
+/// The table given to `with_tuning` is tuning program 0 of bank 0, which every channel plays until
+/// it selects another. Every `prepare` stores it anew, so what messages stored before is gone.
+///
+/// - A System Reset returns to how the instrument was built: program 0 of bank 0 has the table
+///   again and every channel plays it. Other programs stay as messages left them.
 /// - A General MIDI System On or Off puts every channel in equal temperament, as General MIDI 2
 ///   asks of its initial status, and keeps the programs. A channel plays the table again once it
-///   selects it (Tuning Program Select, RPN 00/03, value 0), or once a message stores into
-///   program 0.
-/// - A message that stores into program 0 of bank 0 replaces the table like any other, also one
-///   that returns it to equal temperament, as a clip player does at a jump for a program its
-///   clip stored into.
-///
-/// # Events
-///
-/// Each event acts from its own frame: a note starts at exactly that frame. The node reads the
-/// packets of one Group (the first, unless it is told another): the channel voice messages of
-/// every channel, or of one, in MIDI 2.0 or, translated by the allocator's receiver, MIDI 1.0.
-/// Whatever the channel, it reads the Group's Universal System Exclusive messages (to its device
-/// ID or to all devices), Active Sensing (more than 330 ms with no message of the Group then
-/// turns every voice off, at the first frame past that time) and System Reset.
+///   selects it (Tuning Program Select, RPN 00/03, value 0), or once a message stores into program
+///   0.
+/// - A message that stores into program 0 of bank 0 replaces the table like any other. This
+///   includes one that returns it to equal temperament, as a clip player does at a jump for a
+///   program its clip stored into.
 ///
 /// # Replies
 ///
-/// A Bulk Tuning Dump Request, with or without a bank, to the node's device ID or to all devices
-/// is answered with the dump (MIDI Tuning Updated Specification p.2), from the node's device ID,
-/// on the event output at the request's frame. Every packet of it is at that frame, in order: the
-/// port's rate counts events in a span of the graph's largest block, so a reply of 68 packets
-/// fits whatever that block is, and no reply is left half sent when the next request arrives.
-/// The output carries nothing else.
+/// A Bulk Tuning Dump Request, with or without a bank, to the node's device ID or to all devices is
+/// answered with the dump (MIDI Tuning Updated Specification p.2). The reply goes out on the event
+/// output, from the node's device ID, at the frame of the request. The output carries nothing else.
 ///
-/// At most [`REPLIES_PER_BLOCK`] replies go out in any span of the graph's largest block. A
-/// request past that is not answered, and is counted in
-/// [`InstrumentReadings::unsent_replies`].
+/// All packets of a reply are at that frame, in order. The port's rate counts events in a span of
+/// the graph's largest block, so a reply of 68 packets fits whatever that block is. No reply is
+/// left half sent when the next request arrives.
+///
+/// At most [`REPLIES_PER_BLOCK`] replies go out in any such span. A request past that is not
+/// answered and is counted in [`InstrumentReadings::unsent_replies`].
 ///
 /// # Stealing and cuts
 ///
-/// A note silenced at once falls in a straight line to silence over [`CUT_FADE`] frames from its
-/// message's frame, at the gains its channel had then, so the output does not step:
+/// A note silenced at once fades in a straight line to silence over [`CUT_FADE`] frames, at the
+/// volume and pan its channel had then, so the output does not step. This happens to:
 ///
-/// - the note a new one takes the voice of; the new note starts at its event's frame beside it.
-///   General MIDI 2 asks for 32 voices and says nothing of which gives way or how (section 2.2);
-///   a note heard at its own frame is what every other path of this node does, so the old note
-///   is faded rather than the new one delayed;
-/// - every note of a channel on All Sound Off, whatever its envelope's release is and whatever
-///   pedal keeps it: MIDI 1.0 has the envelopes at zero as soon as possible, and General MIDI 2
-///   has the sound muted as quickly as possible without a click (section 3.5.1);
-/// - a note of a Rhythm Channel that another of its exclusive group mutes, promptly (section
-///   2.8.1);
-/// - every note on GM2 System On or GM1 System On, which mute without a click (section 4.9).
+/// - the note whose voice a new note takes (*stealing*). The new note starts at its own frame,
+///   beside the fading one;
+/// - every note of a channel on All Sound Off, whatever its release time and whatever pedal keeps
+///   it. MIDI 1.0 asks for silence as soon as possible, and General MIDI 2 for no click (section
+///   3.5.1);
+/// - a note of a Rhythm Channel that another of its exclusive group mutes (section 2.8.1);
+/// - every note on GM2 System On or GM1 System On (section 4.9).
 ///
-/// The fading note follows no later message but System Reset, which silences it at once. Its
-/// voice renders the fade with its channel's state and key controls as the note last had them.
-/// A voice silenced before it gave a frame has nothing to fade.
+/// General MIDI 2 asks for 32 voices and does not say which gives way, or how (section 2.2). This
+/// node fades the old note and does not delay the new one, since every note is heard at its own
+/// frame.
 ///
-/// # Level and sends
+/// A fading note follows no later message but System Reset, which silences it at once. Its voice
+/// renders the fade with its channel's state and key controls as the note last had them. A voice
+/// silenced before it gave a frame has nothing to fade.
 ///
-/// Each voice is stereo, and writes what it sends to the reverb and the chorus
-/// ([`InstrumentVoice`]). What its channel's controllers do to the sound is the voice's:
-/// [`SynthVoice`](crate::SynthVoice) places its signal by a
-/// [`ChannelStrip`](crate::ChannelStrip), which has General MIDI 2's Volume, Expression, Pan,
-/// send levels and Key-Based Instrument Control. General MIDI 2 has one reverb and one chorus
-/// for the whole device, so each send output is the sum of what the voices send. The effects
-/// are the graph's nodes, wired after the send outputs.
+/// # Volume, balance and sends
 ///
-/// Master Volume is over every voice's three outputs, by General MIDI 2's square law (section
-/// 4.1). Master Balance (MIDI 1.0 Detailed Specification p.57) is over the left and right of
-/// each of them: below the centre the right side gets quieter and above it the left, by
-/// [`balance_gains`](tutti_general_midi::master::balance_gains), and an end silences the far
-/// side. What an effect carries from one side to the other is the effect's. A change of either
-/// reaches a sounding note in [`GAIN_RAMP`]; a new note is at it at once. The level cell is
-/// over all three outputs too.
+/// Each voice is stereo and writes its own reverb and chorus sends ([`InstrumentVoice`]). What a
+/// channel's controllers do to the sound is up to the voice. [`SynthVoice`](crate::SynthVoice) uses
+/// a [`ChannelStrip`](crate::ChannelStrip), with General MIDI 2's Volume, Expression, Pan, send
+/// levels and Key-Based Instrument Control.
+///
+/// General MIDI 2 has one reverb and one chorus for the whole device, so each send output is the
+/// sum of what the voices send. The effects are other nodes, wired after the send outputs.
+///
+/// Three things act on all three stereo outputs:
+///
+/// - Master Volume, by General MIDI 2's square law (section 4.1).
+/// - Master Balance (MIDI 1.0 Detailed Specification p.57), on left and right: below the centre the
+///   right side gets quieter and above it the left, by
+///   [`balance_gains`](tutti_general_midi::master::balance_gains). An end silences the far side.
+///   What an effect carries from one side to the other is the effect's.
+/// - The [`level`](InstrumentControls::level) control.
+///
+/// A change of Master Volume or Balance reaches a sounding note over [`GAIN_RAMP`]; a new note is
+/// at it at once.
 ///
 /// # Effect settings
 ///
-/// Global Parameter Control (sections 4.4 and 4.5) sets the Reverb's Type and Time and the
-/// Chorus's Type, Mod Rate, Mod Depth, Feedback and Send to Reverb. The node gives them on
-/// outputs 3 to 7, which are wired to the control inputs of the effect nodes: each is what the
-/// messages have changed from the initial status, by the law of the control input it is for, so
-/// the effect's cell is set to [`EffectSettings::initial`](crate::EffectSettings::initial):
+/// Global Parameter Control messages (sections 4.4 and 4.5) set the reverb's Type and Time and the
+/// chorus's Type, Mod Rate, Mod Depth, Feedback and Send to Reverb. The node gives them as signals
+/// on outputs 3 to 7, to wire to the control inputs of effect nodes.
 ///
-/// - output 3 to the `low` decay input of an `Fdn` (or the decay input of a `Plate`), whose
-///   longest decay is at least 9 s;
-/// - outputs 4, 5 and 6 to the rate, depth and feedback inputs of a `SweptDelay`, whose centre is
-///   at least 20 ms where every Mod Depth is to be whole (the depth of value 127 is 20 ms either
-///   side);
-/// - output 7 to the gain input of a `Vca` on the chorus's output, which goes to the reverb's
-///   input beside the reverb send: the graph sums them.
+/// Each signal is what the messages have changed from the initial status, in the unit of the
+/// control input it is for. So set the effect's own control to
+/// [`EffectSettings::initial`](crate::EffectSettings::initial), and wire:
 ///
-/// A Type is heard as the parameters selecting it sets (the specification's names are examples
-/// of designs, not algorithms: section 4.4.1). A value changes at its message's frame, and
-/// GM2 System On, GM1 System On and System Reset return every output to 0.
+/// - output 3 to the `low` decay input of an `Fdn` (or the decay input of a `Plate`), whose longest
+///   decay is at least 9 s;
+/// - outputs 4, 5 and 6 to the rate, depth and feedback inputs of a `SweptDelay`. Its centre is at
+///   least 20 ms where every Mod Depth is to be whole, since value 127 is 20 ms either side;
+/// - output 7 to the gain input of a `Vca` on the chorus's output. That goes to the reverb's input
+///   beside the reverb send, and the graph adds the two.
 ///
-/// # Idle
-///
-/// The node reports idle in a block no voice or fading note sounded in and that it ends with
-/// neither, and names the value each effect setting rests at ([`Io::rest_audio`]). From then on
-/// its sends and its notes read as zeros and its settings as they are, until an event arrives, and
-/// the renderer calls it again for that event. A
-/// write to the level cell wakes nothing: with no voice there is nothing it moves.
-///
-/// ```
-/// use core::num::NonZeroUsize;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
-/// use tutti_nodes_instrument::{Instrument, MelodicPatch, SynthVoice};
-/// use tutti_voice_allocation::VoiceConfig;
-///
-/// let (voice, _voice_controls) = SynthVoice::new();
-/// let rules = VoiceConfig::poly(NonZeroUsize::new(32).unwrap());
-/// let (mut instrument, _controls) = Instrument::new(rules, MelodicPatch, voice);
-/// let (declaration, _processor) =
-///     prepare_alone::<f32>(&mut instrument, &RenderConfig::default())?;
-/// assert_eq!(declaration.event_inputs().len(), 1);
-/// assert_eq!(declaration.audio_outputs().len(), 8);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
-/// ```
+/// A Type is heard as the parameters that selecting it sets: the specification's names are examples
+/// of designs, not algorithms (section 4.4.1). A value changes at its message's frame. GM2 System
+/// On, GM1 System On and System Reset return every signal to 0.
 pub struct Instrument<V, P> {
     rules: VoiceConfig,
     patch: P,
@@ -259,9 +319,26 @@ impl<V, P> fmt::Debug for Instrument<V, P> {
 }
 
 impl<V: InstrumentVoice, P: InstrumentPatch<V>> Instrument<V, P> {
-    /// An instrument of `rules.polyphony` voices like `voice`, which start as `patch` says, at a
-    /// level of 1, and the cells that move it. `rules.device` is the Device ID of its Universal
-    /// System Exclusive messages.
+    /// Creates an instrument, and the controls that move it.
+    ///
+    /// It has `rules.polyphony` voices, each a clone of `voice`, and starts notes as `patch` says.
+    /// Its level is 1. `rules.device` is the device ID of its Universal System Exclusive messages.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use core::num::NonZeroUsize;
+    /// use tutti_nodes_instrument::{Instrument, MelodicPatch, SynthVoice};
+    /// use tutti_units::Amplitude;
+    /// use tutti_voice_allocation::VoiceConfig;
+    ///
+    /// // Eight notes at once, at half volume.
+    /// let rules = VoiceConfig::poly(NonZeroUsize::new(8).unwrap());
+    /// let (voice, _sound) = SynthVoice::new();
+    /// let (_node, volume) = Instrument::new(rules, MelodicPatch, voice);
+    /// volume.level.store(Amplitude::clamped(0.5));
+    /// assert_eq!(volume.readings.unsent_replies.get().total(), 0);
+    /// ```
     #[must_use]
     pub fn new(rules: VoiceConfig, patch: P, voice: V) -> (Self, InstrumentControls) {
         let controls = InstrumentControls {
@@ -285,21 +362,26 @@ impl<V: InstrumentVoice, P: InstrumentPatch<V>> Instrument<V, P> {
         (node, controls)
     }
 
-    /// The instrument reading the messages of `group` (the first Group without this).
+    /// Returns the instrument reading the messages of `group`; without this, the first Group.
+    ///
+    /// See [`with_channel`](Self::with_channel) for an example of the same shape.
     #[must_use]
     pub const fn with_group(mut self, group: Group) -> Self {
         self.group = group;
         self
     }
 
-    /// The instrument starting in the tuning `table`: a key's note sounds at the pitch its word
-    /// names, and a key whose word is "no change" at equal temperament with A4 at 440 Hz.
-    /// [Tuning](Self#tuning) says what keeps it and what replaces it.
+    /// Returns the instrument starting in the tuning `table`.
     ///
-    /// A table is built from pitches by [`KeyTable::from_pitches`], which refuses a pitch no
-    /// word names. Twelve equal steps with A4 at 432 Hz put key 0 below note 0, so such a key
-    /// is given `None` and left at "no change":
+    /// A key sounds at the pitch its entry names. A key whose entry is "no change" sounds at equal
+    /// temperament with A4 at 440 Hz. [Tuning](Self#tuning) says what keeps the table and what
+    /// replaces it.
     ///
+    /// # Examples
+    ///
+    /// Twelve equal steps with A4 at 432 Hz. A table is built from pitches by
+    /// [`KeyTable::from_pitches`], which refuses a pitch no entry can name. Key 0 falls below note
+    /// 0 here, so it is given `None` and stays at "no change":    ///
     /// ```
     /// use core::num::NonZeroUsize;
     /// use tutti_music::{KeyMapping, Temperament};
@@ -329,8 +411,27 @@ impl<V: InstrumentVoice, P: InstrumentPatch<V>> Instrument<V, P> {
         self
     }
 
-    /// The instrument reading the channel voice messages of `channel` alone. Without this it
-    /// plays every channel of its Group.
+    /// Returns the instrument playing the channel voice messages of `channel` alone.
+    ///
+    /// Without this it plays every channel of its Group.
+    ///
+    /// # Examples
+    ///
+    /// One instrument for channel 1, in a second Group:
+    ///
+    /// ```
+    /// use tutti_nodes_instrument::{Instrument, MelodicPatch, SynthVoice};
+    /// use tutti_ump::Group;
+    /// use tutti_ump::midi1::MidiChannel;
+    /// use tutti_voice_allocation::VoiceConfig;
+    ///
+    /// let (voice, _sound) = SynthVoice::new();
+    /// let (node, _volume) = Instrument::new(VoiceConfig::default(), MelodicPatch, voice);
+    /// let node = node
+    ///     .with_group(Group::new(1).unwrap())
+    ///     .with_channel(MidiChannel::new(0).unwrap()); // channel 1, counted from 0
+    /// # let _ = node;
+    /// ```
     #[must_use]
     pub const fn with_channel(mut self, channel: MidiChannel) -> Self {
         self.channel = Some(channel);
@@ -446,8 +547,8 @@ struct Core<F, V: InstrumentVoice> {
 }
 
 impl<F: Float, V: InstrumentVoice> Core<F, V> {
-    /// Aims each note at the Master Volume and Balance, and the control outputs at what the effects have,
-    /// and keeps what each channel and key are now for a fade to render with.
+    /// Aims each note at the Master Volume and Balance, and the control outputs at what the effects
+    /// have, and keeps what each channel and key are now for a fade to render with.
     fn aim(&mut self) {
         let allocator = self.table.allocator();
         self.setting = effects::outputs(allocator.reverb(), allocator.chorus()).map(F::from_design);

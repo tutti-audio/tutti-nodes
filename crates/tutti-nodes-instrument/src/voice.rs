@@ -6,64 +6,48 @@ use tutti_voice_allocation::NoteVoice;
 
 use crate::channel::VoiceChannel;
 
-/// The planes a voice writes its note to, each as long as the span: the left and right of the
-/// main output, of the reverb send and of the chorus send. All are zero when a voice is given
-/// them.
+/// The buffers a voice writes its note to, all as long as the block it is asked for.
+///
+/// Each is a pair, left and right. All are zero when the voice gets them. See [`InstrumentVoice`]
+/// for an example.
 #[derive(Debug)]
 pub struct VoiceOutputs<'a, F> {
     /// The note.
     pub main: [&'a mut [F]; 2],
-    /// What the note sends to the device's reverb.
+    /// What the note sends to the reverb.
     pub reverb: [&'a mut [F]; 2],
-    /// What the note sends to the device's chorus.
+    /// What the note sends to the chorus.
     pub chorus: [&'a mut [F]; 2],
 }
 
 impl<F> VoiceOutputs<'_, F> {
-    /// The frames of the span.
+    /// Returns the number of frames to write.
     #[must_use]
     pub fn len(&self) -> usize {
         self.main[0].len()
     }
 
-    /// Whether the span has no frame.
+    /// Returns whether there is no frame to write.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 }
 
-/// A voice an [`Instrument`](crate::Instrument) renders a span at a time.
+/// A voice: the sound of one note of an [`Instrument`](crate::Instrument).
 ///
-/// The instrument builds `polyphony` voices as clones of the one it is made with, prepares each
-/// for the graph's rate, and reuses them. [`NoteVoice`] is what the note logic tells a voice;
-/// this is what the instrument asks of it to make sound. No method but [`prepare`](Self::prepare)
-/// may allocate, lock or wait.
+/// Implement it to give an instrument a sound of your own. The instrument clones the voice it is
+/// made with, once for each note that can sound at once, prepares each for the graph's sample rate,
+/// and reuses them.
 ///
-/// # Writing a voice
+/// The work is split over two traits. [`NoteVoice`] is what the note logic tells a voice: start,
+/// release, damp. This trait is what makes sound. No method but [`prepare`](Self::prepare) may
+/// allocate, lock or wait.
 ///
-/// - **The note.** [`NoteVoice`] starts, moves, releases and damps it, and gives it its
-///   per-note values. [`NoteVoice::recapture`] is for a voice with a level to return to; the
-///   default ignores it.
-/// - **The context.** [`NoteVoice::Context`] is what the voice reads besides its note, `()` for
-///   none: [`start`](NoteVoice::start) and [`render`](Self::render) are given the block's, which
-///   the instrument's [`InstrumentPatch`](crate::InstrumentPatch) has.
-/// - **The channel.** [`render`](Self::render) is given a [`VoiceChannel`] with each span: the
-///   pitch and modulation the channel gives its notes, its whole
-///   [`ControllerState`](tutti_voice_allocation::ControllerState), and what Key-Based Instrument Control set of
-///   the key. The values hold for the span; a message ends a span, so it is heard from its
-///   frame. A voice smooths what would step.
-/// - **The outputs.** A voice writes its note in stereo and writes its sends, since how much of a
-///   note goes to an effect can be the sound's own. The instrument sums every voice's planes,
-///   applies Master Volume and the level cell to them, and applies nothing else: a controller
-///   the voice does not read does nothing to its sound.
-/// - **The laws.** A voice with one signal and no level, pan or sends of its own keeps a
-///   [`ChannelStrip`](crate::ChannelStrip), writes its signal to `out.main[0]` and calls
-///   [`apply`](crate::ChannelStrip::apply), which gives General MIDI 2's Volume, Expression,
-///   Pan, sends and Key-Based controls.
-/// - **Fades.** A note silenced at once is rendered for [`CUT_FADE`](crate::CUT_FADE) frames
-///   more, which the instrument fades, with its channel's state and key controls as the note
-///   last had them.
+/// # Examples
+///
+/// A voice that gives a constant signal while its key is down. A
+/// [`ChannelStrip`](crate::ChannelStrip) applies the channel's volume and pan:
 ///
 /// ```
 /// use tutti_buffers::Float;
@@ -123,28 +107,61 @@ impl<F> VoiceOutputs<'_, F> {
 ///     }
 /// }
 /// ```
+///
+/// # Writing a voice
+///
+/// **The note.** [`NoteVoice`] starts, moves, releases and damps the voice, and gives it its
+/// per-note values. [`NoteVoice::recapture`] is for a voice with a level to return to; the default
+/// ignores it.
+///
+/// **The context.** [`NoteVoice::Context`] is what the voice reads besides its note, `()` for none.
+/// [`start`](NoteVoice::start) and [`render`](Self::render) get the block's context from the
+/// instrument's [`InstrumentPatch`](crate::InstrumentPatch).
+///
+/// **The channel.** [`render`](Self::render) gets a [`VoiceChannel`] each time: the channel's pitch
+/// and modulation, its whole [`ControllerState`](tutti_voice_allocation::ControllerState), and what
+/// Key-Based Instrument Control set of the key. The values do not change during a call, since a
+/// message ends the stretch being rendered. A voice smooths what would step.
+///
+/// **The outputs.** A voice writes its note and its sends, since how much of a note goes to an
+/// effect can be part of the sound. The instrument adds up the voices, applies Master Volume,
+/// Balance and the level, and nothing else. A controller the voice does not read does nothing.
+///
+/// **The laws.** A voice with one signal and no volume, pan or sends of its own can keep a
+/// [`ChannelStrip`](crate::ChannelStrip), write its signal to `out.main[0]` and call
+/// [`apply`](crate::ChannelStrip::apply).
+///
+/// **Fades.** A note silenced at once is rendered for [`CUT_FADE`](crate::CUT_FADE) frames more,
+/// which the instrument fades, with its channel's state and key controls as the note last had them.
 pub trait InstrumentVoice: NoteVoice + Clone + Send + 'static {
-    /// Sets the sample rate the voice renders at, and leaves it at rest.
+    /// Sets the sample rate to render at, and leaves the voice at rest.
+    ///
+    /// See [`InstrumentVoice`] for an example.
     fn prepare(&mut self, rate: SampleRate);
 
-    /// Gives the voice its number among the instrument's voices, `0..polyphony`, once, after
-    /// [`prepare`](Self::prepare) and on the same thread: what a [`VoiceFeed`](crate::VoiceFeed)
-    /// knows it by. A voice that reads nothing fed ignores it.
+    /// Tells the voice its number among the instrument's voices, from 0.
+    ///
+    /// Called once, after [`prepare`](Self::prepare), on the same thread. A
+    /// [`VoiceFeed`](crate::VoiceFeed) can know a voice by it; a voice that is fed nothing ignores
+    /// it. See [`VoiceFeed`](crate::VoiceFeed) for where it is used.
     fn number(&mut self, number: usize) {
         let _ = number;
     }
 
-    /// The frames the voice has given without what it reads, since it was made: a count that only
-    /// grows, which the instrument adds to
-    /// [`InstrumentReadings::missing`](crate::InstrumentReadings::missing). Zero for a voice
-    /// that is never late.
+    /// Returns how many frames the voice has played without its data since it was made.
+    ///
+    /// The count only grows. The instrument adds it to
+    /// [`InstrumentReadings::missing`](crate::InstrumentReadings::missing). Zero, the default, for
+    /// a voice that is never late.
     fn missing(&self) -> Samples {
         Samples::ZERO
     }
 
-    /// Writes the note's next [`out.len()`](VoiceOutputs::len) frames to `out`, as `channel`
-    /// and `context` have them. The frames do not depend on how they are cut into calls. A voice
-    /// at rest writes zeros, or nothing.
+    /// Writes the next [`out.len()`](VoiceOutputs::len) frames of the note to `out`.
+    ///
+    /// `channel` and `context` are what the channel and the patch say for these frames. The frames
+    /// must not depend on how they are divided into calls. A voice at rest writes zeros, or
+    /// nothing. See [`InstrumentVoice`] for an example.
     fn render<F: Float>(
         &mut self,
         channel: &VoiceChannel<'_>,
@@ -152,7 +169,8 @@ pub trait InstrumentVoice: NoteVoice + Clone + Send + 'static {
         out: VoiceOutputs<'_, F>,
     );
 
-    /// Whether the note has ended: every frame from here on is zero, until the next
-    /// [`start`](NoteVoice::start). The instrument then frees the voice.
+    /// Returns whether the note has ended: every frame from here on is zero.
+    ///
+    /// It stays so until the next [`start`](NoteVoice::start). The instrument then frees the voice.
     fn is_at_rest(&self) -> bool;
 }

@@ -12,46 +12,55 @@ use crate::channel::VoiceChannel;
 use crate::instrument::GAIN_RAMP;
 use crate::voice::VoiceOutputs;
 
-/// General MIDI 2's channel laws, for a voice that renders one signal, or a stereo one, and has
-/// no level, pan or sends of its own. [`SynthVoice`](crate::SynthVoice) is one.
+/// The volume, pan and send controls of a MIDI channel, for a voice that has none of its own.
 ///
-/// # Laws
+/// It takes the voice's signal and writes the six outputs of [`VoiceOutputs`] as the channel's
+/// controllers say. [`SynthVoice`](crate::SynthVoice) uses one. See
+/// [`InstrumentVoice`](crate::InstrumentVoice) for an example.
+///
+/// # What each controller does
+///
+/// General MIDI 2 gives the laws:
 ///
 /// - Volume (CC 7) and Expression (CC 11) each by the square law (sections 3.3.4 and 3.3.6).
 /// - Pan (CC 10) at constant power by RP-036, so a centred signal is `cos(pi/4)` on each side.
-/// - Reverb Send Level (CC 91, section 3.3.19, 40 at first) and Chorus Send Level (CC 93,
-///   section 3.3.20, 0 at first), each linear in amplitude: a send is the signal as the main
-///   output has it, times the level.
+/// - Reverb Send Level (CC 91, section 3.3.19, 40 at first) and Chorus Send Level (CC 93, section
+///   3.3.20, 0 at first), each linear in amplitude: a send is the signal as the main output has it,
+///   times the level.
 ///
-/// A change reaches a sounding note's gains in a straight line over [`GAIN_RAMP`]; a new note
-/// is at them at once. Master Volume and the level cell are the instrument's, over every voice.
+/// A change reaches a sounding note in a straight line over [`GAIN_RAMP`]. A new note is at the
+/// channel's values at once. Master Volume and the level control belong to the instrument, over
+/// every voice.
 ///
 /// # A stereo voice
 ///
-/// [`apply_stereo`](Self::apply_stereo) is for a voice whose own sound has a left and a right,
-/// with each of its parts placed by RP-036's law, so that a part in the middle has `cos(pi/4)` of
-/// its amplitude on each side. Each side is scaled by `sqrt(2)` times the law's gain for it at
-/// the channel's position: `sqrt(2) cos` on the left, `sqrt(2) sin` on the right. In the middle
-/// both are 1, so a centred part comes out as [`apply`](Self::apply) gives that of one signal.
-/// The channel's Pan moves the balance of the two sides and mixes neither into the other: at an
-/// end of its travel the far side is silent and the near one is `sqrt(2)` of what the voice gave
-/// it. A send is its side of the main output times the level.
+/// [`apply_stereo`](Self::apply_stereo) is for a voice whose sound has a left and a right of its
+/// own.
 ///
-/// # Keys of a Rhythm Channel
+/// Each of its parts is placed by RP-036's law, so a part in the middle has `cos(pi/4)` of its
+/// amplitude on each side. Each side is then scaled by `sqrt(2)` times the law's gain at the
+/// channel's position: `sqrt(2) cos` on the left and `sqrt(2) sin` on the right.
 ///
-/// Key-Based Instrument Control (CA-023; General MIDI 2 section 4.8) sets four values of one key
-/// of a Rhythm Channel, and they act on a sounding note too:
+/// In the middle both are 1, so a centred part comes out as [`apply`](Self::apply) gives that of
+/// one signal. The channel's Pan moves the balance of the two sides and mixes neither into the
+/// other. At an end of its travel the far side is silent and the near one is `sqrt(2)` times what
+/// the voice gave. A send is its side of the main output times the level.
 ///
-/// - Volume scales the note by `value / 64`, so 64 is the key as it was.
-/// - Pan places the key; without a message it is the Drum Set's preset (Appendix B). The
-///   channel's Pan moves it from there: the two positions, each from -1 to 1, are added and kept
-///   in that range.
+/// # Drum keys
+///
+/// Key-Based Instrument Control (CA-023; General MIDI 2 section 4.8) sets four values of one key of
+/// a Rhythm Channel. They act on a sounding note too:
+///
+/// - Volume scales the note by `value / 64`, so 64 leaves the key as it was.
+/// - Pan places the key; without a message it is the Drum Set's preset (Appendix B). The channel's
+///   Pan moves it from there: the two positions, each from -1 to 1, are added and kept in that
+///   range.
 /// - Reverb Send and Chorus Send stand for the key's preset send, which here is the whole of the
 ///   channel's level: the send is the channel's level times `value / 127`.
 ///
-/// That the channel's Pan and send levels act over the whole kit, with the key's values inside
-/// them, is this strip's reading: the specification gives the key's values in place of its
-/// presets and names no law for the two together.
+/// The specification gives the key's values in place of its presets and names no law for the two
+/// together. This strip's reading is that the channel's Pan and send levels act over the whole kit,
+/// with the key's values inside them.
 #[derive(Clone, Debug)]
 pub struct ChannelStrip {
     /// The left and right gains of the main output, and the reverb and chorus sends from it.
@@ -61,14 +70,16 @@ pub struct ChannelStrip {
 }
 
 impl Default for ChannelStrip {
-    /// A strip at 48 kHz.
+    /// Creates a strip at 48 kHz.
     fn default() -> Self {
         Self::new(SampleRate::HZ_48000)
     }
 }
 
 impl ChannelStrip {
-    /// A strip that renders at `rate`.
+    /// Creates a strip for a voice that renders at `rate`.
+    ///
+    /// See [`InstrumentVoice`](crate::InstrumentVoice) for an example.
     #[must_use]
     pub fn new(rate: SampleRate) -> Self {
         // `as` saturates, and a rate is positive.
@@ -79,15 +90,18 @@ impl ChannelStrip {
         }
     }
 
-    /// Starts a new note, which is at its channel's gains from its first frame: call it from
-    /// [`NoteVoice::start`](tutti_voice_allocation::NoteVoice::start). A note moved to another key without a new
-    /// attack goes on, so its gains reach the new key's over the ramp.
+    /// Starts a new note, which is at the channel's values from its first frame.
+    ///
+    /// Call it from [`NoteVoice::start`](tutti_voice_allocation::NoteVoice::start). A note moved to
+    /// another key without a new attack keeps going, so it glides to the new key's values.
     pub fn restart(&mut self) {
         self.fresh = true;
     }
 
-    /// Takes the voice's next frames from the left plane of the main output, and writes them to
-    /// all six planes at the gains of `channel`.
+    /// Takes the voice's signal from the left of `out.main`, and writes all six outputs.
+    ///
+    /// The signal is placed by the channel's volume, pan and sends. See
+    /// [`InstrumentVoice`](crate::InstrumentVoice) for an example.
     pub fn apply<F: Float>(&mut self, channel: &VoiceChannel<'_>, out: &mut VoiceOutputs<'_, F>) {
         let frames = out.len();
         self.aim(channel, frames);
@@ -136,9 +150,11 @@ impl ChannelStrip {
         }
     }
 
-    /// Takes the voice's next frames from both planes of the main output, a stereo signal as
-    /// [A stereo voice](Self#a-stereo-voice) has it, and writes them to all six planes at the
-    /// gains of `channel`.
+    /// Takes a stereo signal from `out.main`, and writes all six outputs.
+    ///
+    /// The channel's Pan moves the balance of the two sides, as
+    /// [A stereo voice](Self#a-stereo-voice) says. [`apply`](Self::apply) is for a signal of one
+    /// channel. See [`InstrumentVoice`](crate::InstrumentVoice) for how a voice calls either.
     pub fn apply_stereo<F: Float>(
         &mut self,
         channel: &VoiceChannel<'_>,
