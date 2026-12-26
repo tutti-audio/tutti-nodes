@@ -1,4 +1,4 @@
-//! The declaration of a node being prepared, and the cells its processor reads.
+//! The declaration of a node being prepared, and the knobs its processor reads.
 
 use core::fmt;
 use core::ops::{Deref, DerefMut};
@@ -11,14 +11,13 @@ use tutti_units::{Frame, Samples};
 
 use crate::Setting;
 
-/// The [`Declaration`] of a node being prepared, with the cells its processor reads.
+/// A node's declaration that also remembers its knobs, so that changing one wakes the node.
 ///
-/// A node builds its declaration on this in place of a `Declaration` (it dereferences to one). Every
-/// cell a processor reads is read through a [`Control`](crate::Control) or a [`Setting`], and both
-/// are made here ([`Control::declare`](crate::Control::declare), [`setting`](Self::setting)), so the
-/// set of a node's cells is complete by construction: no node lists them. [`finish`](Self::finish)
-/// gives the processor a [`wakes`](Processor::wakes) that compares each of those cells with the
-/// value the processor last read of it, so a write wakes a node that reported idle.
+/// Build a node's ports on this in place of a `Declaration`, which it dereferences to. Make each
+/// knob with [`Control::declare`](crate::Control::declare) or [`setting`](Self::setting), then end
+/// `prepare` with [`finish`](Self::finish).
+///
+/// # Examples
 ///
 /// ```
 /// use tutti_dsp_interpolation::Offset;
@@ -27,13 +26,11 @@ use crate::Setting;
 /// use tutti_units::Hz;
 ///
 /// let mut ports = Ports::new();
-/// let cutoff = Control::declare(
-///     &mut ports,
-///     Param::new(Hz::new(1_000.0)),
-///     Offset::Octaves,
-///     Hz::new(20.0)..=Hz::new(20_000.0),
-/// );
+/// let range = Hz::new(20.0)..=Hz::new(20_000.0);
+/// let cutoff = Control::declare(&mut ports, Param::new(Hz::new(1_000.0)), Offset::Octaves, range);
 /// let bypass = ports.setting(Param::new(false));
+///
+/// // The control has an input. The switch has none.
 /// assert_eq!(ports.audio_inputs().len(), 1);
 /// # let _ = (cutoff, bypass);
 /// ```
@@ -44,13 +41,17 @@ pub struct Ports {
 }
 
 impl Ports {
-    /// An empty declaration with no cells.
+    /// Creates an empty declaration with no knobs.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// The setting that reads `cell`, a stepped value with no control input.
+    /// Returns a [`Setting`] that reads the knob `cell`, a switch or a choice.
+    ///
+    /// It adds no port.
+    ///
+    /// See [`Setting`] for an example.
     pub fn setting<S: Stepped + Send + Sync + 'static>(&mut self, cell: Param<S>) -> Setting<S> {
         Setting::new(self.read(cell, |value| u64::from(value.to_step())))
     }
@@ -67,14 +68,16 @@ impl Ports {
         read
     }
 
-    /// The declaration and `processor`, boxed, which wakes when a cell of these ports holds a value
-    /// other than the one the processor last read of it, or when `processor` itself says so
-    /// ([`Processor::wakes`]).
+    /// Returns the declaration and the boxed `processor`, ready to return from `prepare`.
     ///
-    /// A processor reads the cells in the calls it applies them in. A cell it has not read since a
-    /// write keeps waking it, which is what a call too short to reach a grid point needs; a
-    /// processor that applies none of a cell's writes in some state (a source at amplitude 0) reads
-    /// the cell there all the same, or it is never skipped again.
+    /// The processor is woken from idle when a knob made on these ports differs from the value last
+    /// read of it, or when its own [`Processor::wakes`] says so.
+    ///
+    /// A knob that was written and not read since keeps waking the node. So a processor reads each
+    /// knob in the calls where it uses it, and also while a new value would change nothing, or it
+    /// never sleeps.
+    ///
+    /// See the [crate page](crate#examples) for an example.
     pub fn finish<F: Float>(
         self,
         processor: impl Processor<F> + 'static,

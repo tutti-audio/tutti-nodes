@@ -3,7 +3,7 @@ name = "tutti-nodes-control"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "How a control input moves a control of a tutti node: a control of a tutti node: a cell an app writes, the control input that moves it, the range it stays in, the grid it is read on and the values the design was last made for"
+description = "Helpers for writing an audio node with knobs that your program and other signals can turn"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -50,6 +50,8 @@ tutti-tempo.workspace = true
 tutti-music.workspace = true
 # The allocation gate: the test binary installs `AllocDisabler`.
 assert_no_alloc.workspace = true
+# The examples run a node in a graph.
+tutti-graph.workspace = true
 
 # The model of the replacement of a value under sounding voices, under `--cfg loom`.
 [target.'cfg(loom)'.dev-dependencies]

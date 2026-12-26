@@ -2467,6 +2467,7 @@ dependencies = [
  "thiserror",
  "tutti-buffers",
  "tutti-dsp-interpolation",
+ "tutti-graph",
  "tutti-graph-node",
  "tutti-music",
  "tutti-param",

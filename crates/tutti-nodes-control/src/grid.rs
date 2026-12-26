@@ -1,53 +1,63 @@
-//! The frames at which a node with a control input reads it.
+//! The frames at which a node reads its controls.
 
 use core::ops::Range;
 use tutti_buffers::{Block, BlockMismatch, Float, Planes, PlanesMut};
 use tutti_units::{Frame, Samples};
 
-/// A control grid: a node reads a control input at every frame that is a multiple of `step`,
-/// counted from frame 0 of the graph's outputs, and not at the first frame of each block.
+/// Tells a node on which frames to read its controls: every `step` frames of the whole stream.
 ///
-/// Where the grid falls therefore depends on the frame (`Io::output_frame`) and never on where
-/// the renderer cut the stream into blocks. A block that starts between two points begins with a
-/// partial cell that keeps the target the previous block's last cell had, so the cells of a stream
-/// are the same whatever the cut.
+/// Use it when a new value is costly to apply, so that reading every frame is too much. A *frame*
+/// is one sample of every channel. The points are counted from the first frame the graph plays, not
+/// from the start of each block. So the output is the same however the stream is cut into blocks.
+///
+/// # Examples
+///
+/// A block of 30 frames that starts on frame 10, read every 16 frames:
 ///
 /// ```
 /// use tutti_nodes_control::Grid;
 /// use tutti_units::{Frame, Samples};
 ///
 /// let cells: Vec<_> = Grid::new(16).cells(Frame::new(10), Samples::new(30)).collect();
-/// assert_eq!(cells[0].range, 0..6);
-/// assert!(!cells[0].on_grid);
-/// assert_eq!(cells[1].range, 6..22);
-/// assert!(cells[1].on_grid);
-/// assert_eq!(cells[2].range, 22..30);
+/// // Frames 10 to 15 come before the next point: keep the value read in the last block.
+/// assert_eq!((cells[0].range.clone(), cells[0].on_grid), (0..6, false));
+/// // Frame 16 is a point, and so is frame 32.
+/// assert_eq!((cells[1].range.clone(), cells[1].on_grid), (6..22, true));
+/// assert_eq!((cells[2].range.clone(), cells[2].on_grid), (22..30, true));
 /// ```
+///
+/// In a processor, `first` is `io.output_frame()` and `frames` is `io.block_frames()`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Grid {
     step: usize,
 }
 
-/// A stretch of a block between two grid points.
+/// A stretch of a block that uses one reading of the controls.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct GridCell {
-    /// The frames of the block the stretch covers.
+    /// The frames of the block the stretch covers, counted from the block's first.
     pub range: Range<usize>,
-    /// Whether the stretch starts on a grid point: the node reads its controls at `range.start`.
+    /// Whether the stretch starts on a point of the grid, so the node reads at `range.start`.
     pub on_grid: bool,
 }
 
-/// What a block's control inputs are doing, which decides how often [`Grid::reads`] has a node read.
+/// Whether any control input of a node has a signal, which changes how often it reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ControlInputs {
-    /// Every control input is silent, so only a write to a cell can move a control.
+    /// Every control input is silent, so only a knob can move a control.
     Silent,
-    /// A control input carries a signal, which may move at every frame.
+    /// A control input has a signal, which may move on every frame.
     Driven,
 }
 
 impl Grid {
-    /// A grid of one point every `step` frames; a `step` of zero is one.
+    /// Creates a grid with a point every `step` frames. A `step` of 0 is taken as 1.
+    ///
+    /// ```
+    /// use tutti_nodes_control::Grid;
+    ///
+    /// assert_eq!(Grid::new(0), Grid::new(1));
+    /// ```
     #[must_use]
     pub const fn new(step: usize) -> Self {
         Self {
@@ -55,7 +65,9 @@ impl Grid {
         }
     }
 
-    /// The stretches of a block of `frames` frames whose first frame is `first`, in order.
+    /// Returns the stretches of a block of `frames` frames whose first frame is `first`, in order.
+    ///
+    /// See [`Grid`] for an example.
     pub fn cells(self, first: Frame, frames: Samples) -> impl Iterator<Item = GridCell> {
         // The step is a usize, so the remainder of the frame by it fits one.
         let into = (first.get() % self.step as u64) as usize;
@@ -74,18 +86,32 @@ impl Grid {
         })
     }
 
-    /// The stretches of [`cells`](Self::cells) for a node that reads its controls at a stretch's
-    /// start, joined where the reads would all answer the same.
+    /// Returns the stretches of a block for a node that reads its controls, joined where it can.
     ///
-    /// With [`ControlInputs::Driven`] these are the cells. With [`ControlInputs::Silent`] nothing
-    /// but a cell can move a control, and a write made while a block renders has no frame of its
-    /// own, so the block is read once, at its first grid point: the frames before that point are
-    /// one stretch, which keeps the earlier target, and the rest of the block is another. A write
-    /// made between blocks is taken at the same frame either way; one made during a block is taken
-    /// by the next block.
+    /// With [`ControlInputs::Driven`] these are the stretches of [`cells`](Self::cells). With
+    /// [`ControlInputs::Silent`] only a knob can move, so the block is read once, at its first
+    /// point.
     ///
-    /// A node whose values move by themselves, as a tempo that follows the song does, passes
-    /// [`ControlInputs::Driven`].
+    /// So a knob stored between two blocks is heard at the next point. A knob stored while a block
+    /// is computed is heard from the next block.
+    ///
+    /// A node whose values move on their own, as with a changing tempo, passes `Driven`.
+    ///
+    /// # Examples
+    ///
+    /// The same 40 frames with silent and with driven inputs:
+    ///
+    /// ```
+    /// use tutti_nodes_control::{ControlInputs, Grid};
+    /// use tutti_units::{Frame, Samples};
+    ///
+    /// let read = |inputs| {
+    ///     let cells = Grid::new(16).reads(Frame::new(10), Samples::new(40), inputs);
+    ///     cells.map(|cell| cell.range).collect::<Vec<_>>()
+    /// };
+    /// assert_eq!(read(ControlInputs::Silent), [0..6, 6..40]);
+    /// assert_eq!(read(ControlInputs::Driven), [0..6, 6..22, 22..38, 38..40]);
+    /// ```
     pub fn reads(
         self,
         first: Frame,
@@ -104,12 +130,42 @@ impl Grid {
     }
 }
 
-/// Runs a processor over the frames `range` of `input` into `output`, and writes silence to those
-/// frames of `output` when the views or the processor refuse them (a width the node's declaration
-/// rules out).
+/// Processes one stretch of a block, and writes silence there if the processing fails.
 ///
-/// A node calls it once per grid cell, so a refusal leaves one silent cell and never an unwritten
-/// sample.
+/// `process` gets the frames `range` of `input` and `output` as one [`Block`]. A node calls this
+/// once for each [`GridCell`], so that no output sample is left unwritten.
+///
+/// Silence is written when the two views do not fit together or `process` returns an error.
+///
+/// # Panics
+///
+/// Panics if `range` is not inside `input` and `output`.
+///
+/// # Examples
+///
+/// Copy the middle of a block, then fail on the same stretch:
+///
+/// ```
+/// use tutti_buffers::{BlockMismatch, ChannelCount, Planes, PlanesMut};
+/// use tutti_nodes_control::run_range;
+///
+/// let input = [1.0f32; 4];
+/// let mut samples = [9.0f32; 4];
+/// let input = Planes::new(&input, ChannelCount::MONO)?;
+/// let mut output = PlanesMut::new(&mut samples, ChannelCount::MONO)?;
+///
+/// run_range(&input, &mut output, 1..3, |block| {
+///     let (from, mut to) = block.split();
+///     to.plane_mut(0).copy_from_slice(from.plane(0));
+///     Ok(())
+/// });
+/// assert_eq!(output.plane_mut(0), [9.0, 1.0, 1.0, 9.0]);
+///
+/// let refused = BlockMismatch::Output { expected: ChannelCount::MONO, found: ChannelCount::STEREO };
+/// run_range(&input, &mut output, 1..3, |_| Err(refused));
+/// assert_eq!(output.plane_mut(0), [9.0, 0.0, 0.0, 9.0]);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn run_range<F: Float>(
     input: &Planes<'_, F>,
     output: &mut PlanesMut<'_, F>,

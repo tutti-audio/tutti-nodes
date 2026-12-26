@@ -1,4 +1,4 @@
-//! [`Published`], [`SyncedTransport`], [`TransportReadings`], [`transport_grid_position`] and [`transport_grid_cycles`].
+//! Reading what your program publishes, and where a node is in a song.
 
 use crate::transport_source::{Source, TransportSource};
 use arc_lend::{Publisher, Reader};
@@ -9,38 +9,39 @@ use tutti_rt_seqlock::{Attempt, SeqLockReader};
 use tutti_timeline::{GridPosition, HostSnapshot, HostTransport, Playback, Transport};
 use tutti_units::{BeatDuration, Frame, Hz, Losses, SampleRate, Samples};
 
-/// What an app reads of a node that follows a transport and counts nothing else. A clone reads the
-/// same counts.
+/// What your program can read back from a node that follows a transport. Clones share the counts.
 #[derive(Clone, Debug, Default)]
 pub struct TransportReadings {
-    /// The transport changes published after the node rendered their frame (`lost`), and the
-    /// publications at another rate than the graph's, which the node did not follow
-    /// (`refused`), since the node was built: [`SyncedTransport`].
+    /// What the node did not follow since it was built.
+    ///
+    /// A change that arrived too late is counted as *lost*, and a transport at the wrong sample
+    /// rate as *refused*. See [`SyncedTransport`].
     pub transport_losses: SharedCounter<Losses>,
 }
 
-/// The reader of a value published through an [`arc_lend::Publisher`], and the publication it read
-/// last: how a processor reads a setting that is no number, or the transport of a synced node, and
-/// tells whether it must wake for a new one.
+/// Reads a setting your program publishes, one too big for a knob, such as a table.
 ///
-/// A node builds it in `Node::prepare`, with [`Published::new`], which names the reader's cell
-/// through [`PrepareContext::reader`], so that the graph frees the cell's old values
-/// ([N110](https://github.com/tutti-audio/tutti-nodes/blob/main/docs/reference/src/conventions/node-conventions.md#n110)).
+/// Your program sends a new value with a [`Publisher`], and the processor reads it here without
+/// locking. The graph frees the old values later, off the audio thread.
+///
+/// # Examples
 ///
 /// ```
 /// use arc_lend::{Collector, Publisher};
 /// use tutti_graph_node::{PrepareContext, RenderConfig};
 /// use tutti_nodes_control::Published;
 ///
-/// let publisher = Publisher::new(1_u32);
-/// let (config, mut collector) = (RenderConfig::default(), Collector::new());
-/// let mut cx = PrepareContext::new(&config, &mut collector);
-/// let mut published = Published::new(&publisher, &mut cx);
-/// assert_eq!(collector.len(), 1);
-/// publisher.publish(2);
-/// assert!(published.written());
-/// assert_eq!(published.read(|value| *value), 2);
-/// assert!(!published.written());
+/// let publisher = Publisher::new(vec![1.0f32, 0.5]);
+/// # let (config, mut collector) = (RenderConfig::default(), Collector::new());
+/// # let mut cx = PrepareContext::new(&config, &mut collector);
+/// // In `prepare`.
+/// let mut table = Published::new(&publisher, &mut cx);
+/// assert!(!table.written());
+///
+/// publisher.publish(vec![0.25]);
+/// assert!(table.written()); // what the processor's `wakes` returns
+/// assert_eq!(table.read(|values| values[0]), 0.25); // in `process`
+/// assert!(!table.written());
 /// ```
 pub struct Published<T> {
     reader: Reader<T>,
@@ -56,8 +57,11 @@ impl<T> core::fmt::Debug for Published<T> {
 }
 
 impl<T: Send + Sync + 'static> Published<T> {
-    /// Reads the cell of `publisher` through a reader `cx` builds, which names the cell. The value
-    /// in force now counts as read. It may allocate, so it is called from `prepare`.
+    /// Creates a reader of `publisher`. The value published now counts as already read.
+    ///
+    /// It may allocate, so call it from `prepare`.
+    ///
+    /// See [`Published`] for an example.
     #[must_use]
     pub fn new(publisher: &Publisher<T>, cx: &mut PrepareContext<'_>) -> Self {
         let mut reader = cx.reader(publisher);
@@ -65,21 +69,24 @@ impl<T: Send + Sync + 'static> Published<T> {
         Self { reader, seen }
     }
 
-    /// Calls `with` with the setting published last.
+    /// Calls `with` with the value published last, and returns its result.
+    ///
+    /// See [`Published`] for an example.
     pub fn read<R>(&mut self, with: impl FnOnce(&T) -> R) -> R {
         let loan = self.reader.lend();
         self.seen = loan.seq();
         with(&loan)
     }
 
-    /// Whether a setting was published since the last [`read`](Self::read).
+    /// Returns whether a value was published since the last [`read`](Self::read).
     pub fn written(&mut self) -> bool {
         self.reader.lend().seq() != self.seen
     }
 }
 
-/// A transport that counts frames at another rate than the graph's: what a synced node's
-/// `prepare` refuses it by.
+/// The transport counts frames at another sample rate than the graph plays at.
+///
+/// `prepare` of a node that follows a transport fails with this.
 #[derive(Clone, Copy, Debug, PartialEq, thiserror::Error)]
 #[error(
     "the transport counts frames at {} Hz and the graph renders at {} Hz",
@@ -87,34 +94,41 @@ impl<T: Send + Sync + 'static> Published<T> {
     graph.get()
 )]
 pub struct TransportRateError {
-    /// The rate of the transport.
+    /// The sample rate of the transport.
     pub transport: SampleRate,
-    /// The rate of the graph.
+    /// The sample rate of the graph.
     pub graph: SampleRate,
 }
 
-/// The transport of a synced node, which the node follows only while it counts frames at the
-/// graph's rate.
+/// The transport of a song as a node reads it: playing or stopped, at what beat and tempo.
 ///
-/// A node reads the transport at its output frame, which latency compensation puts ahead of the
-/// block being rendered, by another distance for each node. A [`Transport`] says when the changes
-/// queued after it come, so a node [reads](Self::read) the block it is to render, takes the
-/// transport in force on each frame ([`Transport::at`], or [`Transport::spans`] over the block),
-/// and changes on the frame every other node changes on. An app gives its
-/// [`Machine`](tutti_timeline::Machine) each command with the first frame no node has rendered: the
-/// frames rendered, and the graph's output latency after them.
+/// A *transport* is the play head of a song. A node that follows one, such as a tempo-synced echo,
+/// keeps this and reads it for each block. It takes the transport in force on each frame with
+/// [`Transport::at`], or [`Transport::spans`] over a block, so that all nodes change on the same
+/// frame.
 ///
-/// Two things are counted in the `losses` it is built with:
+/// # When your program changes the transport
 ///
-/// - as lost, each change published after the node rendered its frame. The node takes it on from
-///   its next frame, and a beat before that frame (the downbeat of a Play included) is not given.
-///   Under a tempo from outside, which is known only as it comes, every change is one. The changes
-///   are those a [`Machine`](tutti_timeline::Machine) made: a transport made by hand counts none.
-/// - as refused, each publication of a transport at another rate. Its positions would be read at
-///   frames that are not its own (at 44.1 kHz in a 48 kHz graph the song runs about 9 % fast).
-///   [`new`](Self::new) refuses such a transport, and [`read`](Self::read) gives `None` until one at
-///   the graph's rate is published: what the node does then is in its own documentation. A
-///   publication that another replaced before the node read it is not counted.
+/// A node may be asked for frames ahead of what is heard, to make up for latency. So give a
+/// [`Machine`](tutti_timeline::Machine) each command with the first frame no node has computed yet:
+/// the frames rendered, plus the graph's output latency.
+///
+/// # What is counted
+///
+/// The `losses` count given to [`new`](Self::new) records two things:
+///
+/// - **Lost:** a change that arrived after the node had computed its frame. The node takes it from
+///   its next frame, and a beat before that frame, such as the downbeat of a Play, is not given.
+///   With a tempo from outside, known only as it comes, every change is lost. A transport made by
+///   hand, not by a `Machine`, counts none.
+/// - **Refused:** a transport published at another sample rate than the graph's. Its positions
+///   would be wrong: at 44.1 kHz in a 48 kHz graph the song runs about 9 % fast.
+///   [`read`](Self::read) gives `None` until a transport at the right rate arrives. A transport
+///   replaced before the node read it is not counted.
+///
+/// # Examples
+///
+/// A transport at the wrong rate is refused and counted:
 ///
 /// ```
 /// use arc_lend::{Collector, Publisher};
@@ -131,12 +145,14 @@ pub struct TransportRateError {
 ///     Transport::new(tempo, MeterMap::default(), rate, Samples::new(512))
 /// };
 /// let publisher = Publisher::new(at(SampleRate::HZ_48000));
-/// let (config, mut collector) = (RenderConfig::default(), Collector::new());
-/// let mut cx = PrepareContext::new(&config, &mut collector);
+/// # let (config, mut collector) = (RenderConfig::default(), Collector::new());
+/// # let mut cx = PrepareContext::new(&config, &mut collector);
 /// let losses = SharedCounter::new();
 /// let mut synced = SyncedTransport::new(&publisher, losses.clone(), &mut cx)?;
-/// publisher.publish(at(SampleRate::HZ_44100));
 /// let block = Frame::ZERO..Frame::new(512);
+/// assert!(synced.read(block.clone(), |transport| transport.is_some()));
+///
+/// publisher.publish(at(SampleRate::HZ_44100));
 /// assert!(synced.read(block, |transport| transport.is_none()));
 /// assert_eq!(losses.get(), Losses::refused(1));
 /// # Ok::<(), tutti_nodes_control::TransportRateError>(())
@@ -168,7 +184,8 @@ enum Reading {
 }
 
 impl Reading {
-    /// Calls `with` with the transport in force, and whether it is another one than in the last call.
+    /// Calls `with` with the transport in force, and whether it is another one than in the last
+    /// call.
     fn read<R>(&mut self, with: impl FnOnce(&Transport, bool) -> R) -> R {
         match self {
             Self::Published(published) => {
@@ -217,13 +234,16 @@ impl Reading {
 }
 
 impl SyncedTransport {
-    /// Reads `transport` for a node of the graph `cx` prepares, and counts in `losses` what the node
-    /// does not follow, or not in time. It is called from `prepare`.
+    /// Reads `transport` for a node of the graph `cx` prepares, counting in `losses`.
+    ///
+    /// Call it from `prepare`.
     ///
     /// # Errors
     ///
-    /// [`TransportRateError`] when the transport in force now counts frames at another rate than
-    /// the graph's.
+    /// Returns [`TransportRateError`] if the transport now counts frames at another sample rate
+    /// than the graph's.
+    ///
+    /// See [`SyncedTransport`] for an example.
     pub fn new(
         transport: impl Into<TransportSource>,
         losses: SharedCounter<Losses>,
@@ -254,12 +274,14 @@ impl SyncedTransport {
         })
     }
 
-    /// Calls `with` with the transport published last, or the host's last, to render the frames of `block` by, or with
-    /// `None` when it counts frames at another rate than the graph's. An empty `block` renders
-    /// nothing: a node reads what it starts with from `prepare` by one.
+    /// Calls `with` with the transport to compute the frames of `block` by.
     ///
-    /// The transport is the one in force before the first change still queued: the one on a frame of
-    /// `block` is [`Transport::at`] of it.
+    /// It is the newest one your program or the host gave. `with` gets `None` if that one has the
+    /// wrong sample rate. The transport on one frame of `block` is [`Transport::at`] of it.
+    ///
+    /// An empty `block` computes nothing: a node reads its starting values in `prepare` that way.
+    ///
+    /// See [`SyncedTransport`] for an example.
     pub fn read<R>(
         &mut self,
         block: Range<Frame>,
@@ -292,9 +314,19 @@ impl SyncedTransport {
         })
     }
 
-    /// Whether a skipped node has to be called for the block of `frames` frames at `first`, as
-    /// [`Processor::wakes`](tutti_graph_node::Processor::wakes) is asked: a transport was published,
-    /// or the host changed its own, since the last [`read`](Self::read), or a queued change comes before the block ends.
+    /// Returns whether a sleeping node must be called for the block of `frames` frames at `first`.
+    ///
+    /// It must when a new transport arrived since the last [`read`](Self::read), or a queued change
+    /// comes before the block ends. Return this from the processor's `wakes`.
+    ///
+    /// ```
+    /// use tutti_nodes_control::SyncedTransport;
+    /// use tutti_units::{Frame, Samples};
+    ///
+    /// fn wakes(transport: &mut SyncedTransport, first: Frame, frames: Samples) -> bool {
+    ///     transport.wakes(first, frames)
+    /// }
+    /// ```
     pub fn wakes(&mut self, first: Frame, frames: Samples) -> bool {
         let Self {
             reading,
@@ -320,12 +352,18 @@ impl SyncedTransport {
     }
 }
 
-/// Where a synced node is on the grid of `grid` at `frame`, or `None` when `grid` is not finite and
-/// longer than zero.
+/// Returns where `frame` falls on a grid of lines `grid` beats apart, such as every beat.
 ///
-/// While playing this is [`Transport::grid_position_at`], whose fraction is exactly 0 on the frame
-/// a line falls on. A stopped transport stays on its beat: the place is that beat's, the same at
-/// every frame.
+/// The result is the number of the last line and how far past it the frame is, from 0 to 1. While
+/// the transport plays, the fraction is exactly 0 on the frame a line falls on. While it is
+/// stopped, the place is that of the beat it stands on, on every frame. It is
+/// [`Transport::grid_position_at`] in the first case.
+///
+/// Returns `None` if `grid` is not finite and above zero.
+///
+/// # Examples
+///
+/// Stopped on beat 2.25, with a line every beat:
 ///
 /// ```
 /// use tutti_music::MeterMap;
@@ -334,16 +372,14 @@ impl SyncedTransport {
 /// use tutti_timeline::{Playback, Transport};
 /// use tutti_units::{Beat, BeatDuration, Bpm, Frame, SampleRate, Samples};
 ///
-/// let stopped = Transport::new(
-///     TempoMap::constant(Bpm::new(120.0).unwrap()),
-///     MeterMap::default(),
-///     SampleRate::HZ_48000,
-///     Samples::new(512),
-/// )
-/// .with_playback(Playback::Stopped { beat: Beat::new(2.25) })
-/// .unwrap();
+/// let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
+/// let stopped = Transport::new(tempo, MeterMap::default(), SampleRate::HZ_48000, Samples::new(512))
+///     .with_playback(Playback::Stopped { beat: Beat::new(2.25) })
+///     .unwrap();
+///
 /// let at = transport_grid_position(&stopped, BeatDuration::new(1.0), Frame::new(48_000)).unwrap();
 /// assert_eq!((at.index, at.fraction), (2, 0.25));
+/// assert!(transport_grid_position(&stopped, BeatDuration::new(0.0), Frame::ZERO).is_none());
 /// ```
 #[must_use]
 pub fn transport_grid_position(
@@ -359,12 +395,17 @@ pub fn transport_grid_position(
     }
 }
 
-/// The cycles of `length` beats that have passed at `frame` on a transport's grid, and the rate they
-/// pass at there: 0 while the transport is stopped.
+/// Returns how many cycles of `length` beats have passed at `frame`, and how fast they pass there.
 ///
-/// A cycle is a span of the grid of `length`: its index is the line in force and the rest the
-/// fraction past it, as [`transport_grid_position`] reads them, so the cycles are whole on a line's
-/// frame. A length that is not above zero and finite has no grid, and no cycle: `(0.0, Hz::ZERO)`.
+/// This is what a tempo-synced wave needs: its position and its speed. The count is
+/// [`transport_grid_position`] as one number, so it is whole on a line's frame. The speed is in
+/// cycles per second, and 0 while the transport is stopped.
+///
+/// A `length` that is not finite and above zero gives `(0.0, Hz::ZERO)`.
+///
+/// # Examples
+///
+/// At 120 beats per minute, a one-beat cycle passes twice a second:
 ///
 /// ```
 /// use tutti_music::MeterMap;
@@ -373,19 +414,14 @@ pub fn transport_grid_position(
 /// use tutti_timeline::{Playback, Transport};
 /// use tutti_units::{Beat, BeatDuration, Bpm, Frame, Hz, SampleRate, Samples};
 ///
-/// let playing = Transport::new(
-///     TempoMap::constant(Bpm::new(120.0).unwrap()),
-///     MeterMap::default(),
-///     SampleRate::HZ_48000,
-///     Samples::new(512),
-/// )
-/// .with_playback(Playback::Playing {
-///     since: Frame::ZERO,
-///     from: Beat::ZERO,
-/// })
-/// .unwrap();
-/// let (cycles, rate) = transport_grid_cycles(&playing, BeatDuration::new(1.0), Frame::new(36_000));
-/// assert_eq!((cycles, rate), (1.5, Hz::new(2.0)));
+/// let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
+/// let playing = Transport::new(tempo, MeterMap::default(), SampleRate::HZ_48000, Samples::new(512))
+///     .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::ZERO })
+///     .unwrap();
+///
+/// // Frame 36 000 is three quarters of a second in: a beat and a half.
+/// let (cycles, speed) = transport_grid_cycles(&playing, BeatDuration::new(1.0), Frame::new(36_000));
+/// assert_eq!((cycles, speed), (1.5, Hz::new(2.0)));
 /// ```
 #[must_use]
 pub fn transport_grid_cycles(

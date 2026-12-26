@@ -1,15 +1,19 @@
-//! [`TransportSource`] and [`HostTransportWriter`].
+//! Where a synced node's transport comes from.
 
 use arc_lend::Publisher;
 use tutti_rt_seqlock::{SeqLockReader, SeqLockWriter};
 use tutti_timeline::{HostPosition, HostSnapshot, HostTransport, Transport};
 use tutti_units::{Frame, SampleRate, Samples};
 
-/// The transport a synced node follows: one an app publishes, or one a host dictates block by block.
+/// Where a synced node gets its transport: from your program, or from a plugin host.
 ///
-/// An app has a [`Machine`](tutti_timeline::Machine) and publishes each transport it makes through
-/// a [`Publisher`]. A graph inside a plugin follows its host, through the source of a
-/// [`HostTransportWriter`]. A synced node takes either, as `impl Into<TransportSource>`:
+/// Your program has a [`Machine`](tutti_timeline::Machine) and publishes each transport it makes
+/// through a [`Publisher`]. A graph inside a plugin follows its host, through a
+/// [`HostTransportWriter`]. Clones give the same transport.
+///
+/// # Examples
+///
+/// A node's constructor takes either one:
 ///
 /// ```
 /// use arc_lend::Publisher;
@@ -31,8 +35,6 @@ use tutti_units::{Frame, SampleRate, Samples};
 /// synced(&publisher);
 /// synced(host.source());
 /// ```
-///
-/// A clone is a source of the same transport.
 #[derive(Clone, Debug)]
 pub struct TransportSource(pub(crate) Source);
 
@@ -42,7 +44,8 @@ pub(crate) enum Source {
     Host(HostSource),
 }
 
-/// The reading end of a [`HostTransportWriter`], and what the transport of each reader is made with.
+/// The reading end of a [`HostTransportWriter`], and what the transport of each reader is made
+/// with.
 #[derive(Clone, Debug)]
 pub(crate) struct HostSource {
     pub(crate) snapshots: SeqLockReader<HostSnapshot>,
@@ -68,17 +71,17 @@ impl From<&Self> for TransportSource {
     }
 }
 
-/// The transport of a graph whose host says where it is at the start of each block, as the host of
-/// a plugin does.
+/// The transport of a graph inside a plugin, whose host says where it is before each block.
 ///
-/// Give the nodes its [`source`](Self::source), and call [`update`](Self::update) with what the
-/// host says before each block is rendered. The nodes follow it in that block, on the audio thread:
-/// nothing is published by another one. [`HostTransport`] says what counts as a jump and what is
-/// not known of a host.
+/// Give the nodes its [`source`](Self::source), and call [`update`](Self::update) before each
+/// block. The nodes follow in that same block, with no other thread involved. [`HostTransport`]
+/// says what counts as a jump, and what a host does not tell.
 ///
-/// A node that latency compensation puts ahead of the block has rendered some of the frames the host
-/// speaks of. It follows the tempo and the loop it was told last there, and takes a change on from
-/// its next frame, which [`SyncedTransport`](crate::SyncedTransport) counts as lost.
+/// A node ahead of the block, to make up for latency, has computed some of the frames the host
+/// speaks of. It takes a change from its next frame, and
+/// [`SyncedTransport`](crate::SyncedTransport) counts it as lost.
+///
+/// # Examples
 ///
 /// ```
 /// use tutti_nodes_control::HostTransportWriter;
@@ -86,17 +89,20 @@ impl From<&Self> for TransportSource {
 /// use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
 ///
 /// let mut transport = HostTransportWriter::new(SampleRate::HZ_48000, Samples::new(512));
-/// let source = transport.source();
-/// // For each block, with the frames rendered before it:
-/// transport.update(
-///     Frame::ZERO,
-///     HostPosition {
-///         playing: true,
-///         beat: Some(Beat::new(8.0)),
-///         tempo: Bpm::new(96.0),
-///         ..HostPosition::default()
-///     },
-/// );
+/// let source = transport.source(); // for the nodes
+///
+/// let playing = HostPosition {
+///     playing: true,
+///     beat: Some(Beat::new(8.0)),
+///     tempo: Bpm::new(120.0),
+///     ..HostPosition::default()
+/// };
+/// // Before the first block: the host started to play.
+/// assert!(transport.update(Frame::ZERO, playing));
+///
+/// // 480 frames later it has played on 0.02 beats, which is no change.
+/// let later = HostPosition { beat: Some(Beat::new(8.02)), ..playing };
+/// assert!(!transport.update(Frame::new(480), later));
 /// # let _ = source;
 /// ```
 #[derive(Debug)]
@@ -106,10 +112,13 @@ pub struct HostTransportWriter {
 }
 
 impl HostTransportWriter {
-    /// Creates a transport stopped on beat 0, for a graph at `rate` whose largest block is `max_block`.
+    /// Creates a transport stopped on beat 0, for a graph at `rate` with blocks of up to
+    /// `max_block`.
     ///
-    /// A node of a graph at another rate refuses it. A `max_block` under the graph's keeps loops that
-    /// go round more than once in a block, which a transport does not follow.
+    /// A node in a graph at another sample rate refuses it. If `max_block` is under the graph's, a
+    /// host's loop may be shorter than a block, which a transport does not follow.
+    ///
+    /// See [`HostTransportWriter`] for an example.
     #[must_use]
     pub fn new(rate: SampleRate, max_block: Samples) -> Self {
         let host = HostTransport::new(rate, max_block);
@@ -118,7 +127,7 @@ impl HostTransportWriter {
         Self { host, snapshots }
     }
 
-    /// The source to give the synced nodes.
+    /// Returns the source to give the synced nodes.
     #[must_use]
     pub fn source(&self) -> TransportSource {
         TransportSource(Source::Host(HostSource {
@@ -128,11 +137,13 @@ impl HostTransportWriter {
         }))
     }
 
-    /// Takes what the host says of the block about to be rendered, whose first frame is `frame` of
-    /// the graph's outputs, and returns whether that changed the transport.
+    /// Takes what the host says of the block that starts on `frame`, and returns whether that
+    /// changed the transport.
     ///
-    /// It allocates nothing and does not wait. A host that plays on changes nothing, so a node that
-    /// is idle stays skipped.
+    /// `frame` counts the graph's output frames and does not go back. It neither allocates nor
+    /// waits. A host that plays on changes nothing, so a sleeping node stays asleep.
+    ///
+    /// See [`HostTransportWriter`] for an example.
     pub fn update(&mut self, frame: Frame, host: HostPosition) -> bool {
         let changed = self.host.update(frame, host);
         if changed {

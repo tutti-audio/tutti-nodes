@@ -1,8 +1,8 @@
-//! What the speed of a wave or a sweep is given by: a cell in hertz, or the song position of a
-//! transport.
+//! The speed of a wave or sweep that runs free, or is locked to a song.
 //!
-//! A node holds a [`Rate`] as it was built, and a processor of a synced one reads the [`Song`] for
-//! the [`Place`] of its wave or sweep on each frame.
+//! An effect such as a tremolo has a slow wave. Its speed is either a number in hertz, or a number
+//! of beats per cycle on a transport. A node keeps a [`Rate`] as it was built, and a synced
+//! processor reads a [`Song`] to get the [`Place`] of its wave on each frame.
 
 use crate::{
     GridCell, SongLock, SyncedTransport, TransportRateError, TransportSource,
@@ -14,17 +14,54 @@ use tutti_param::Param;
 use tutti_rt_metrics::SharedCounter;
 use tutti_units::{BeatDuration, Frame, Hz, Losses, SampleRate, Samples};
 
-/// What the rate of a wave or a sweep is given by.
+/// Where the speed of a wave or sweep comes from.
 #[derive(Debug)]
 pub enum Rate {
-    /// The cell of a speed in hertz.
+    /// A knob in cycles per second.
     Hertz(Param<Hz>),
-    /// The beats of a cycle on a transport: the transport's source, the cell of the beats, and
-    /// the count of what of the transport the node did not follow, which [`Song::new`] takes.
+    /// A transport, a knob for the beats in a cycle, and the count of what the node did not follow.
+    ///
+    /// [`Song::new`] takes the three.
     Beats(TransportSource, Param<BeatDuration>, SharedCounter<Losses>),
 }
 
-/// The song position a synced node reads the place of its wave or sweep from.
+/// The song position from which a synced processor places its wave or sweep.
+///
+/// # Examples
+///
+/// A cycle per beat at 120 beats per minute, so two cycles a second:
+///
+/// ```
+/// use arc_lend::{Collector, Publisher};
+/// use tutti_graph_node::{PrepareContext, RenderConfig};
+/// use tutti_music::MeterMap;
+/// use tutti_nodes_control::{GridCell, sync::Song};
+/// use tutti_param::Param;
+/// use tutti_rt_metrics::SharedCounter;
+/// use tutti_tempo::TempoMap;
+/// use tutti_timeline::{Playback, Transport};
+/// use tutti_units::{Beat, BeatDuration, Bpm, Frame, Hz, SampleRate, Samples};
+///
+/// let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
+/// let playing = Transport::new(tempo, MeterMap::default(), SampleRate::HZ_48000, Samples::new(512))
+///     .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::ZERO })
+///     .unwrap();
+/// let publisher = Publisher::new(playing);
+/// # let (config, mut collector) = (RenderConfig::default(), Collector::new());
+/// # let mut cx = PrepareContext::new(&config, &mut collector);
+/// let beats = Param::new(BeatDuration::new(1.0));
+/// let mut song = Song::new(&publisher, beats, SharedCounter::new(), &mut cx)?;
+///
+/// assert_eq!(song.cycles_at(Frame::new(36_000)), 1.5);
+/// assert_eq!(song.rate_at(Frame::new(36_000), true), Hz::new(2.0));
+///
+/// // Each frame of a stretch: the song's place there.
+/// let cell = GridCell { range: 0..2, on_grid: true };
+/// let mut places = Vec::new();
+/// song.play(Frame::new(24_000), &cell, |_, place| places.push(place.cycles));
+/// assert_eq!(places[0], 1.0);
+/// # Ok::<(), tutti_nodes_control::TransportRateError>(())
+/// ```
 #[derive(Debug)]
 pub struct Song {
     transport: SyncedTransport,
@@ -37,14 +74,14 @@ pub struct Song {
     tempo_rate: Hz,
 }
 
-/// Where the song is at a frame.
+/// Where the song is on one frame.
 #[derive(Clone, Copy, Debug)]
 pub struct Place {
     /// The cycles that have passed there.
     pub cycles: f64,
-    /// The rate the song passes them at: 0 while it is stopped.
+    /// The speed the song passes them at, 0 while it is stopped.
     pub speed: Hz,
-    /// Whether the wave or sweep, run on at the speed of the frame before, is elsewhere.
+    /// Whether the wave, run on at the last frame's speed, is somewhere else.
     pub jumped: bool,
 }
 
@@ -54,14 +91,18 @@ fn only(frame: Frame) -> Range<Frame> {
 }
 
 impl Song {
-    /// Reads the song position of `transport` for a node of the graph `cx` prepares, with cycles
-    /// of the beats in `division`, and counts in `transport_losses` what the node does not follow,
-    /// as [`SyncedTransport::new`] does. It is called from `prepare`.
+    /// Reads the song of `transport`, with `division` beats to a cycle, for the graph `cx`
+    /// prepares.
+    ///
+    /// What the node does not follow is counted in `transport_losses`, as
+    /// [`SyncedTransport::new`] does. Call it from `prepare`.
     ///
     /// # Errors
     ///
-    /// [`TransportRateError`] when the transport in force now counts frames at another rate than
-    /// the graph's.
+    /// Returns [`TransportRateError`] if the transport now counts frames at another sample rate
+    /// than the graph's.
+    ///
+    /// See [`Song`] for an example.
     pub fn new(
         transport: impl Into<TransportSource>,
         division: Param<BeatDuration>,
@@ -87,10 +128,13 @@ impl Song {
             .is_some_and(|read| read.get().to_bits() != self.division.load().get().to_bits())
     }
 
-    /// Returns the cycles a second the song passes while it plays at the tempo in force at
-    /// `frame`: the beats a second there over the length of a cycle, which is read again where `on_grid`. A
-    /// stopped transport has the rate of the place it stands on, so that a depth made from a rate
-    /// is the one of that place. A length with no grid has no cycle and a rate of 0.
+    /// Returns the cycles per second the song passes at the tempo on `frame`.
+    ///
+    /// The beats of a cycle are read from the knob again if `on_grid` is true. A stopped transport
+    /// gives the speed of the tempo where it stands. A cycle length that is not finite and above
+    /// zero gives 0. A transport at the wrong sample rate gives the last answer.
+    ///
+    /// See [`Song`] for an example.
     pub fn rate_at(&mut self, frame: Frame, on_grid: bool) -> Hz {
         let length = self.length(on_grid);
         let tempo_rate = &mut self.tempo_rate;
@@ -107,14 +151,39 @@ impl Song {
         })
     }
 
-    /// Returns whether a skipped node has to be called for the block of `frames` frames at `first`: the
-    /// transport changed or the cell was written.
+    /// Returns whether a sleeping node must be called for the block of `frames` frames at `first`.
+    ///
+    /// It must when the transport changed or the knob of the beats was written.
+    ///
+    /// ```
+    /// use tutti_nodes_control::sync::Song;
+    /// use tutti_units::{Frame, Samples};
+    ///
+    /// fn wakes(song: &mut Song, first: Frame, frames: Samples) -> bool {
+    ///     song.wakes(first, frames)
+    /// }
+    /// ```
     pub fn wakes(&mut self, first: Frame, frames: Samples) -> bool {
         self.transport.wakes(first, frames) || self.written()
     }
 
-    /// Returns whether the node may be skipped after the `frames` frames at `first`: see
-    /// [`transport_runs_evenly`]. A wave or sweep that follows no transport runs on evenly.
+    /// Returns whether the node may sleep after the `frames` frames at `first`.
+    ///
+    /// See [`transport_runs_evenly`]. It also returns true while there is no transport to follow,
+    /// at the wrong sample rate.
+    ///
+    /// # Panics
+    ///
+    /// In a debug build, panics if `frames` is 0.
+    ///
+    /// ```
+    /// use tutti_nodes_control::sync::Song;
+    /// use tutti_units::{Frame, Samples};
+    ///
+    /// fn may_sleep(song: &mut Song, first: Frame, frames: Samples) -> bool {
+    ///     song.runs_evenly(first, frames)
+    /// }
+    /// ```
     pub fn runs_evenly(&mut self, first: Frame, frames: Samples) -> bool {
         let last = first + Samples::new(frames.get() - 1);
         self.transport.read(first..first + frames, |transport| {
@@ -122,7 +191,10 @@ impl Song {
         })
     }
 
-    /// Returns the cycles that have passed at `frame`, for a wave or sweep that starts there.
+    /// Returns the cycles that have passed on `frame`, for a wave that starts there.
+    ///
+    /// With a transport at the wrong sample rate it returns where the wave has got to, or 0.
+    /// See [`Song`] for an example.
     pub fn cycles_at(&mut self, frame: Frame) -> f64 {
         let length = self.length(true);
         let lock = &self.lock;
@@ -133,8 +205,16 @@ impl Song {
             })
     }
 
-    /// Moves the song position on by the `frames` frames the wave or sweep ran without the node
-    /// being called.
+    /// Moves the song position on by `frames` frames the wave ran while the node was not called.
+    ///
+    /// ```
+    /// use tutti_nodes_control::sync::Song;
+    /// use tutti_units::Samples;
+    ///
+    /// fn skipped(song: &mut Song, frames: Samples) {
+    ///     song.advance(frames);
+    /// }
+    /// ```
     pub fn advance(&mut self, frames: Samples) {
         self.lock.advance(frames);
     }
@@ -147,8 +227,13 @@ impl Song {
         }
     }
 
-    /// Calls `each` for every frame of `cell`, in a call whose first frame is `first`, with the
-    /// frame in the block and the song's place there. The wave or sweep is taken to run each frame.
+    /// Calls `each` for every frame of `cell` with that frame and the song's [`Place`] there.
+    ///
+    /// `first` is the frame of the call's first frame, so `cell` counts from it. The wave is taken
+    /// to move on each frame. With a transport at the wrong sample rate it runs on at its last
+    /// speed.
+    ///
+    /// See [`Song`] for an example.
     pub fn play(
         &mut self,
         first: Frame,

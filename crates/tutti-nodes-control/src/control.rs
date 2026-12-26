@@ -1,4 +1,4 @@
-//! A control: a cell, how a control input moves it, the range it stays in and its port.
+//! A control: a knob, its control input and the range it stays in.
 
 use core::ops::{Range, RangeInclusive};
 use std::sync::Arc;
@@ -12,16 +12,14 @@ use tutti_units::Quantity;
 use crate::Ports;
 use crate::ports::Read;
 
-/// One control of a node: the cell an app writes, the mono control input that moves it, how the
-/// input moves it ([`Offset`]) and the range the result stays in.
+/// A number a node can be told to change while it plays, with its knob and its control input.
 ///
-/// A node adds the control input to its [`Ports`] with [`declare`](Self::declare), which keeps
-/// the port the declaration returns, so the node names the port nowhere else, and adds the cell to
-/// the cells whose writes wake the node ([`Ports::finish`]). Every read of the cell is recorded. A processor
-/// reads the control at a frame with [`value_at`](Self::value_at), and asks [`is_silent`](Self::is_silent)
-/// whether its input is silent in the block. A runner that takes a per-frame signal is given the
-/// input itself with [`modulation`](Self::modulation) and the control's [`value`](Self::value) as
-/// its base.
+/// The knob is a [`Param`] that your program keeps a clone of. The control input is a mono audio
+/// input that this adds to the node. See [How a control moves](crate#how-a-control-moves).
+///
+/// # Examples
+///
+/// A filter's cutoff, from 20 Hz to 20 kHz, where the input counts in octaves:
 ///
 /// ```
 /// use tutti_dsp_interpolation::Offset;
@@ -29,16 +27,20 @@ use crate::ports::Read;
 /// use tutti_param::Param;
 /// use tutti_units::Hz;
 ///
+/// let knob = Param::new(Hz::new(1_000.0));
 /// let mut ports = Ports::new();
-/// let cutoff = Control::declare(
-///     &mut ports,
-///     Param::new(Hz::new(1_000.0)),
-///     Offset::Octaves,
-///     Hz::new(20.0)..=Hz::new(20_000.0),
-/// );
+/// let range = Hz::new(20.0)..=Hz::new(20_000.0);
+/// let cutoff = Control::declare(&mut ports, knob.clone(), Offset::Octaves, range);
+///
 /// assert_eq!(cutoff.value(), 1_000.0);
-/// assert_eq!(ports.audio_inputs().len(), 1);
+/// assert_eq!(ports.audio_inputs().len(), 1); // the control input
+///
+/// // A value outside the range is kept in the knob, and limited when read.
+/// knob.store(Hz::new(96_000.0));
+/// assert_eq!(cutoff.value(), 20_000.0);
 /// ```
+///
+/// The [crate page](crate#examples) has a whole node that reads one.
 #[derive(Clone, Debug)]
 pub struct Control<U: ParamValue> {
     cell: Arc<Read<U>>,
@@ -49,9 +51,12 @@ pub struct Control<U: ParamValue> {
 }
 
 impl<U: ParamValue + Quantity + Send + Sync + 'static> Control<U> {
-    /// Adds a mono control input to `ports` and returns the control that reads it: `cell` moved by
-    /// the input as `offset` says, and kept inside `range`. The input has the
-    /// [`control_label`] of `cell`.
+    /// Adds a mono control input to `ports` and returns the control that reads it.
+    ///
+    /// `cell` is the knob, `offset` says how the input moves its value and `range` is where the
+    /// result stays. The input is labelled with [`control_label`] of `cell`.
+    ///
+    /// See [`Control`] for an example.
     pub fn declare(
         ports: &mut Ports,
         cell: Param<U>,
@@ -68,31 +73,59 @@ impl<U: ParamValue + Quantity + Send + Sync + 'static> Control<U> {
         }
     }
 
-    /// The port of the control input.
+    /// Returns the port of the control input.
     #[must_use]
     pub const fn port(&self) -> AudioInput {
         self.port
     }
 
-    /// The cell's value, kept inside the range: the control with nothing on its input.
+    /// Returns the knob's value, kept inside the range.
+    ///
+    /// This is the control's value when nothing is wired to its input. A NaN in the knob reads as
+    /// the low end of the range.
     #[must_use]
     pub fn value(&self) -> f64 {
         self.clamped(self.cell.load().get())
     }
 
-    /// Whether the control input is silent in this block, so the control is
-    /// [`value`](Self::value) at every frame of it.
+    /// Returns whether the control input is silent in this block.
+    ///
+    /// A silent input leaves the control at [`value`](Self::value) on every frame, so a node may
+    /// work that value out once.
+    ///
+    /// # Panics
+    ///
+    /// May panic if the control was declared on another node.
+    ///
+    /// # Examples
+    ///
+    /// In a processor, where `inputs` comes from `io.audio()`:
+    ///
+    /// ```
+    /// use tutti_graph_node::AudioInputs;
+    /// use tutti_nodes_control::Control;
+    /// use tutti_units::Hz;
+    ///
+    /// fn steady(cutoff: &Control<Hz>, inputs: &AudioInputs<'_, '_, f32>) -> Option<f64> {
+    ///     cutoff.is_silent(inputs).then(|| cutoff.value())
+    /// }
+    /// ```
     #[must_use]
     pub fn is_silent<F: Float>(&self, inputs: &AudioInputs<'_, '_, F>) -> bool {
         inputs.is_silent(self.port)
     }
 
-    /// The control at `frame` of the block: the cell moved by the control input at that frame,
-    /// kept inside the range. A silent input gives [`value`](Self::value) without reading it.
+    /// Returns the value of the control on frame `frame` of the block.
+    ///
+    /// This is the knob's value moved by the input on that frame, kept inside the range. A silent
+    /// input is not read, and gives [`value`](Self::value).
     ///
     /// # Panics
     ///
-    /// If `frame` is not a frame of the block, or the control was declared on another node.
+    /// Panics if the input carries a signal and `frame` is past the end of the block. May panic if
+    /// the control was declared on another node.
+    ///
+    /// See the [crate page](crate#examples) for an example.
     #[must_use]
     pub fn value_at<F: Float>(&self, inputs: &AudioInputs<'_, '_, F>, frame: usize) -> f64 {
         if inputs.is_silent(self.port) {
@@ -102,18 +135,34 @@ impl<U: ParamValue + Quantity + Send + Sync + 'static> Control<U> {
         self.clamped(self.offset.apply(self.cell.load().get(), offset))
     }
 
-    /// The control input over the frames `frames` of the block as a signal a runner adds to the
-    /// control: the input's own plane, not a copy, with the control's [`Offset`]. An unwired input
-    /// reads silence, which is a signal of zeros and moves nothing.
+    /// Returns the control input over some frames of the block, as a signal for a DSP processor.
     ///
-    /// The runner adds it to the value it was retargeted to ([`value`](Self::value)), so neither
-    /// the control's range nor its clamp applies to the sum: the runner keeps it in its own
-    /// domain. A frame that is not finite is 0.
+    /// Use it when the processor takes one value per frame itself. Give it [`value`](Self::value)
+    /// as the base, and it adds the [`Modulation`] frame by frame. Nothing is copied. An input with
+    /// no wire reads as zeros, which move nothing.
+    ///
+    /// The range of the control is not applied to the sum. The processor keeps it in its own
+    /// limits. [`Modulation::apply`] ignores a frame that is NaN or infinite.
     ///
     /// # Panics
     ///
-    /// If `frames` is not a range of frames of the block, or the control was declared on another
-    /// node.
+    /// Panics if `frames` reaches past the end of the block. May panic if the control was declared
+    /// on another node.
+    ///
+    /// # Examples
+    ///
+    /// The first 16 frames of a block, in a processor:
+    ///
+    /// ```
+    /// use tutti_dsp_interpolation::Modulation;
+    /// use tutti_graph_node::AudioInputs;
+    /// use tutti_nodes_control::Control;
+    /// use tutti_units::Hz;
+    ///
+    /// fn first_frames<'a>(cutoff: &Control<Hz>, inputs: &AudioInputs<'_, 'a, f32>) -> Modulation<'a, f32> {
+    ///     cutoff.modulation(inputs, 0..16)
+    /// }
+    /// ```
     #[must_use]
     pub fn modulation<'b, F: Float>(
         &self,
@@ -132,13 +181,15 @@ impl<U: ParamValue + Quantity + Send + Sync + 'static> Control<U> {
     }
 }
 
-/// Returns the label of the control input that moves `cell`, for finding that input in the
-/// declaration of a node (`Declaration::find_audio_input`).
+/// Returns the label of the control input that the knob `cell` moves.
 ///
-/// Every clone of a cell has the same label. No other cell has it while one of the clones, such as
-/// the node's own, exists.
+/// Use it to find that input, to wire something to it, when a node has several. Give the label to
+/// `Declaration::find_audio_input`.
 ///
-/// Do not save a label: a node that is built again has others, and so does another run.
+/// Every clone of a knob has the same label, and no other knob has it while a clone exists. Do not
+/// save a label: a node that is built again, or another launch of the program, has others.
+///
+/// # Examples
 ///
 /// ```
 /// use tutti_dsp_interpolation::Offset;

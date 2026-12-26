@@ -1,19 +1,18 @@
-//! [`PlaceSource`], [`Replacer`], [`PlaceReader`] and [`PlaceTable`]: a value the voices of a
-//! node sound, replaced while it plays.
+//! Replacing what the notes of a playing node sound.
 //!
 //! # The handshake
 //!
-//! The control side publishes a [`PlaceTable`]: places for values, one of them the place a new
-//! note sounds, under a number. A voice keeps its value's place, never the value. At the end of
-//! each block the processor writes how many voices sound at each place, and then the number of
-//! the table the block read.
+//! The control side publishes a [`PlaceTable`]: places for values, one of them the place a new note
+//! sounds, under a number. A voice keeps its value's place, never the value. At the end of each
+//! block the processor writes how many voices sound at each place, and then the number of the table
+//! the block read.
 //!
-//! The control side publishes only once it reads back the number it published last, so no table
-//! is passed over while the processor may be starting notes by it. It then lets a value go from a
-//! place that is not the new note's and that no voice sounds: no later block starts a note
-//! there, so a count of zero stays zero. It reads the number before the counts: a note on such a
-//! place was started by a block that read an earlier table, so by one before the block that wrote
-//! the number, and what that block counted is seen once the number is.
+//! The control side publishes only once it reads back the number it published last, so no table is
+//! passed over while the processor may be starting notes by it. It then lets a value go from a
+//! place that is not the new note's and that no voice sounds: no later block starts a note there,
+//! so a count of zero stays zero. It reads the number before the counts: a note on such a place was
+//! started by a block that read an earlier table, so by one before the block that wrote the number,
+//! and what that block counted is seen once the number is.
 
 use core::fmt;
 use core::num::NonZeroUsize;
@@ -26,8 +25,12 @@ use tutti_rt_seqlock::Generation;
 
 use crate::Published;
 
-/// The values a block reads: the one a new note sounds, and those whose notes still do, each at
-/// a place a voice keeps.
+/// The values a playing node can sound, each at a numbered *place*.
+///
+/// One place is where new notes start. The others keep older values that sounding notes still use.
+/// A *voice*, which plays one note, remembers its place and not the value.
+///
+/// See [`PlaceSource`] for an example.
 pub struct PlaceTable<T> {
     number: Generation,
     current: usize,
@@ -49,13 +52,15 @@ impl<T> PlaceTable<T> {
         }
     }
 
-    /// The place of the value a new note sounds.
+    /// Returns the place of the value a new note sounds.
     #[must_use]
     pub fn current(&self) -> usize {
         self.current
     }
 
-    /// The value at `place`.
+    /// Returns the value at `place`, or `None` if the place is empty or does not exist.
+    ///
+    /// See [`PlaceSource`] for an example.
     #[must_use]
     pub fn get(&self, place: usize) -> Option<&Arc<T>> {
         self.places.get(place)?.as_ref()
@@ -136,7 +141,51 @@ impl<T> Shared<T> {
     }
 }
 
-/// What a node's processors are made from. A clone is of the same values.
+/// Lets your program replace the sound of an instrument while its old notes play on.
+///
+/// Say an instrument plays a set of samples, and you load another. New notes should use the new
+/// set, and notes already sounding should finish with the old one. The audio thread must not copy
+/// or free either.
+///
+/// [`new`](Self::new) returns this and a [`Replacer`]. The node keeps this and asks it for a
+/// [`PlaceReader`] in `prepare`. Your program keeps the `Replacer`. Clones share the same values.
+///
+/// # Examples
+///
+/// One voice plays on while the value is replaced:
+///
+/// ```
+/// use std::num::NonZeroUsize;
+/// use std::sync::Arc;
+/// use arc_lend::Collector;
+/// use tutti_graph_node::{PrepareContext, RenderConfig};
+/// use tutti_nodes_control::PlaceSource;
+///
+/// let (source, mut replacer) = PlaceSource::new(Arc::new("piano"));
+/// # let (config, mut collector) = (RenderConfig::default(), Collector::new());
+/// # let mut cx = PrepareContext::new(&config, &mut collector);
+/// // In `prepare`, for a node of one voice.
+/// let mut reader = source.reader(&mut cx, NonZeroUsize::MIN)?;
+///
+/// // First block: a note starts. The voice keeps the place.
+/// let note = reader.read(|table| table.current());
+/// reader.report([note].into_iter());
+///
+/// let applied = replacer.set(Arc::new("organ"));
+///
+/// // Next block: the old note keeps its piano, and a new note would sound the organ.
+/// reader.read(|table| {
+///     assert_eq!(table.get(note).map(|value| **value), Some("piano"));
+///     assert_eq!(table.get(table.current()).map(|value| **value), Some("organ"));
+/// });
+/// reader.report([note].into_iter());
+/// assert!(replacer.applied().has_reached(applied));
+///
+/// // The note has ended: the piano comes back to your program, to be dropped there.
+/// reader.report(std::iter::empty());
+/// assert_eq!(replacer.collect(), [Arc::new("piano")]);
+/// # Ok::<(), tutti_nodes_control::ReaderInUse>(())
+/// ```
 pub struct PlaceSource<T>(Arc<Shared<T>>);
 
 impl<T> Clone for PlaceSource<T> {
@@ -152,7 +201,9 @@ impl<T> fmt::Debug for PlaceSource<T> {
 }
 
 impl<T: Send + Sync + 'static> PlaceSource<T> {
-    /// The source and the [`Replacer`] of a node whose new notes sound `first`.
+    /// Returns a source and its [`Replacer`], for a node whose new notes sound `first`.
+    ///
+    /// See [`PlaceSource`] for an example.
     #[must_use]
     pub fn new(first: Arc<T>) -> (Self, Replacer<T>) {
         let number = Generation::new(0);
@@ -174,12 +225,16 @@ impl<T: Send + Sync + 'static> PlaceSource<T> {
         (Self(shared), replacer)
     }
 
-    /// The processor's side, for a processor of `voices` voices. It allocates, so it is called
-    /// from `prepare`.
+    /// Returns the processor's side, for a processor with `voices` voices.
+    ///
+    /// It allocates, so call it from `prepare`.
     ///
     /// # Errors
     ///
-    /// A reader of this source lives: the [`Replacer`] hears one processor.
+    /// Returns [`ReaderInUse`] while an earlier reader of this source is alive. A [`Replacer`]
+    /// works with one processor at a time.
+    ///
+    /// See [`PlaceSource`] for an example.
     pub fn reader(
         &self,
         cx: &mut PrepareContext<'_>,
@@ -218,20 +273,19 @@ impl<T: Send + Sync + 'static> PlaceSource<T> {
     }
 }
 
-/// A second reader was asked of a [`PlaceSource`] whose first one lives.
+/// A second reader was asked of a [`PlaceSource`] while the first is alive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("a processor that lives reads these places")]
 pub struct ReaderInUse;
 
-/// The control side: gives a playing node another value for its new notes, while the sounding
-/// ones keep theirs.
+/// Your program's side of a [`PlaceSource`]: gives a playing node a new value for its new notes.
 ///
-/// The newest value wins. The node takes one table at a time, so a value set before it has run since
-/// the last [`set`](Self::set) **waits**, and only [`collect`](Self::collect) or another `set`
-/// installs it; a newer one takes the place of one that waits, which the node then never gets.
-/// Either also lets go of the values no note sounds any more, which `collect` hands
-/// back. At most voices + 2 values are kept for the node, and one waiting. A value let go may
-/// stay alive until the next `Graph::reclaim`.
+/// The newest value wins. The node takes one change per block, so a value set before it has taken
+/// the last one **waits**. Only [`collect`](Self::collect) or another [`set`](Self::set) passes it
+/// on. A newer value replaces one that waits, and the node then never gets the older one.
+///
+/// At most `voices + 2` values are kept for the node, and one waiting. A value given back may stay
+/// alive until the next `Graph::reclaim`.
 pub struct Replacer<T> {
     shared: Arc<Shared<T>>,
     /// The number of the value set last.
@@ -252,10 +306,15 @@ impl<T> fmt::Debug for Replacer<T> {
 }
 
 impl<T: Send + Sync + 'static> Replacer<T> {
-    /// Has the node's new notes sound `value`, now or, where the node has not taken the last
-    /// table, at a later [`collect`](Self::collect), and answers the number to compare
-    /// [`applied`](Self::applied) with. A value that waits is let go for it. It allocates; call it
-    /// off the audio thread.
+    /// Makes `value` what the node's new notes sound, and returns a number to check it with.
+    ///
+    /// The change reaches the node now, or, if it has not taken the last one, at a later
+    /// [`collect`](Self::collect). Compare the number with [`applied`](Self::applied). A value that
+    /// was waiting is dropped from the queue and comes back from `collect`.
+    ///
+    /// It allocates, so do not call it on the audio thread.
+    ///
+    /// See [`PlaceSource`] for an example.
     pub fn set(&mut self, value: Arc<T>) -> Generation {
         self.issued = next(self.issued);
         // A value let go and not yet handed back is kept again.
@@ -272,22 +331,37 @@ impl<T: Send + Sync + 'static> Replacer<T> {
         self.issued
     }
 
-    /// The number of the last value the node's new notes sound: a value is applied once this
-    /// [has reached](Generation::has_reached) the number its [`set`](Self::set) answered. One that a
-    /// newer set replaced counts as applied with the newer one. A value that waits is not applied
-    /// before a [`collect`](Self::collect) installs it and the node runs. A node that was never
-    /// prepared has applied none but its first.
+    /// Returns the number of the last value the node has taken for its new notes.
+    ///
+    /// Your value is in use once this [has reached](Generation::has_reached) the number
+    /// [`set`](Self::set) returned. One that a newer value replaced counts as applied with the
+    /// newer one.
+    ///
+    /// A waiting value is not applied until a [`collect`](Self::collect) passes it on and the node
+    /// runs. A node that was never prepared has applied only its first value.
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    /// use tutti_nodes_control::PlaceSource;
+    ///
+    /// let (_source, mut replacer) = PlaceSource::new(Arc::new(1));
+    /// let number = replacer.set(Arc::new(2));
+    /// // No processor has been made to take it.
+    /// assert!(!replacer.applied().has_reached(number));
+    /// ```
     #[must_use]
     pub fn applied(&self) -> Generation {
         self.shared.state().applied()
     }
 
-    /// Installs the waiting value, if the node has taken the last table, and lets go of the
-    /// values no note sounds. Hands back each value let go since the last call, those
-    /// [`set`](Self::set) let go among them: one is no longer kept for the node, though
-    /// it may stay alive until the next `Graph::reclaim`. A value set twice and still
-    /// kept in one place is not among them. It allocates and frees; call it off the audio
-    /// thread.
+    /// Passes on a waiting value if it can, and returns the values the node no longer keeps.
+    ///
+    /// Call it now and then, for instance once per frame of your user interface. It returns each
+    /// value given up since the last call, so that your program drops them. A value set twice and
+    /// still kept is not among them.
+    ///
+    /// It allocates and frees, so do not call it on the audio thread. See [`PlaceSource`] for an
+    /// example.
     pub fn collect(&mut self) -> Vec<Arc<T>> {
         self.install();
         core::mem::take(&mut self.gone)
@@ -373,8 +447,10 @@ impl<T: Send + Sync + 'static> Replacer<T> {
     }
 }
 
-/// The processor's side: it reads the table in force once a block and reports which of its
-/// places the voices sound.
+/// The processor's side of a [`PlaceSource`].
+///
+/// Each block: [`read`](Self::read) the table, start and sound notes, then [`report`](Self::report)
+/// which places still sound.
 pub struct PlaceReader<T> {
     tables: Published<PlaceTable<T>>,
     /// The number of the table the block read.
@@ -396,8 +472,11 @@ impl<T> fmt::Debug for PlaceReader<T> {
 }
 
 impl<T: Send + Sync + 'static> PlaceReader<T> {
-    /// Calls `block` with the table in force. A block reads once, before
-    /// [`report`](Self::report).
+    /// Calls `block` with the current table and returns its result.
+    ///
+    /// Call it once per block, before [`report`](Self::report).
+    ///
+    /// See [`PlaceSource`] for an example.
     pub fn read<R>(&mut self, block: impl FnOnce(&PlaceTable<T>) -> R) -> R {
         let read = &mut self.read;
         self.tables.read(|table| {
@@ -406,9 +485,12 @@ impl<T: Send + Sync + 'static> PlaceReader<T> {
         })
     }
 
-    /// Writes how many voices sound at each place, `voices` being the place of each, and then the
-    /// number of the table read. Every voice that sounds is told, at the end of every block: a
-    /// place left out is let go.
+    /// Tells the other side which places still sound, `voices` being the place of each voice.
+    ///
+    /// Name every sounding voice at the end of every block. A value at a place left out may be
+    /// given up.
+    ///
+    /// See [`PlaceSource`] for an example.
     pub fn report(&mut self, voices: impl Iterator<Item = usize>) {
         self.counts.fill(0);
         for place in voices {
@@ -422,8 +504,9 @@ impl<T: Send + Sync + 'static> PlaceReader<T> {
         self.taken.set(self.read);
     }
 
-    /// Whether a table was published since the last [`read`](Self::read): what the processor's
-    /// `wakes` answers.
+    /// Returns whether a new table arrived since the last [`read`](Self::read).
+    ///
+    /// Return this from the processor's `wakes`, so that a sleeping node takes the change.
     pub fn written(&mut self) -> bool {
         self.tables.written()
     }
