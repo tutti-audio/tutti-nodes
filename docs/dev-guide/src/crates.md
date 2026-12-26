@@ -1,78 +1,49 @@
-# The crates and their layering
+# The crates
 
-| Level | Crate | Depends on (of this repository) |
-|---|---|---|
-| 0 | `tutti-nodes-control` | none (std; depends on `tutti-graph-node`) |
-| 0 | `tutti-nodes-cut` | none (`no_std`) |
-| 0 | `tutti-nodes-idle` | none (`no_std`) |
-| 1 | `tutti-nodes-filter` | `-control`, `-idle` |
-| 1 | `tutti-nodes-oscillator` | `-control` |
-| 1 | `tutti-nodes-gain` | `-control`, `-idle` |
-| 1 | `tutti-nodes-dynamics` | `-control`, `-idle` |
-| 1 | `tutti-nodes-delay` | `-control`, `-idle` |
-| 1 | `tutti-nodes-resonator` | `-control`, `-idle` |
-| 1 | `tutti-nodes-synthesis` | `-control` |
-| 1 | `tutti-nodes-distortion` | `-control`, `-idle` |
-| 1 | `tutti-nodes-modulator` | `-control` |
-| 1 | `tutti-nodes-tap` | `-control` |
-| 2 | `tutti-nodes-modulation` | `-control`, `-idle`, `-tap` |
-| 1 | `tutti-nodes-metronome` | `-control`, `-idle` |
-| 1 | `tutti-nodes-spectral` | `-control` |
-| 1 | `tutti-nodes-convolution` | `-control`, `-idle` |
-| 1 | `tutti-nodes-reverb` | `-control`, `-idle`; `-convolution` behind `fft` |
-| 0 | `tutti-nodes-inlet` | none (std; depends on `tutti-graph-node`; `rubato`'s `Async`) |
-| 0 | `tutti-nodes-stream` | none (std; no node and no dependency on the graph; `rubato`'s `Fft`; `tutti-dsp-paging` under the feeder, `rtrb`, `tutti-rt-panic`; the decoders of tutti-audio-formats behind a feature each) |
-| 1 | `tutti-nodes-clip` | `-control`, `-stream` (std; `tutti-timeline`, `tutti-dsp-sample`, `tutti-dsp-splice`, `tutti-rt-slot` from outside) |
-| 1 | `tutti-nodes-meter` | `-control` |
-| 1 | `tutti-nodes-feedback` | none |
-| 1 | `tutti-nodes-spatial` | `-control`, `-idle` |
-| 1 | `tutti-nodes-plugin` | `-control`, `-idle` (`tutti-plugin` from outside) |
-| 1 | `tutti-nodes-cv` | `-control`, `-idle` |
-| 0 | `tutti-midi-effects` | none (`no_std`; `tutti-timeline` from outside) |
-| 1 | `tutti-nodes-instrument` | `-control`, `-cut`, `tutti-voice-allocation` |
-| 2 | `tutti-nodes-soundfont` | `tutti-nodes-instrument`, `tutti-voice-allocation` (`tutti-soundfont` from outside) |
-| 1 | `tutti-nodes-midi` | `-control`, `tutti-midi-effects` |
-| | `tutti-nodes-contract` (`testing/`, never published) | none; dev-dependency of every node crate |
-| | `tutti-nodes-test-plugin` (`testing/`, never published) | none (`tutti-plugin`'s test plugin, as a library the tests of `tutti-nodes-plugin` load) |
+This page says what kinds of crate there are and where a new thing goes. The table of every crate, with its
+level and what it contains, is in
+[CONTRIBUTING.md](https://github.com/tutti-audio/tutti-nodes/blob/main/CONTRIBUTING.md), and `cargo xtask
+check-layers` holds that table to the manifests.
 
-`tutti-nodes-soundfont` belongs to the instrument family: it has no node of its own, only the patch and the voice
-that `tutti-nodes-instrument`'s `Instrument` plays a SoundFont bank with, so it depends on that crate. It is apart so that
-an instrument without SoundFonts builds no bank code.
+## Four kinds of crate
 
-Every crate is a directory of `crates/` named after it, which the workspace's `members` glob finds, and `testing/` holds
-what is never published. A node family is one crate, `tutti-nodes-<what>`, and so are the crates with no node that the
-families share (`tutti-nodes-control`, `tutti-nodes-cut`, `tutti-nodes-idle`). A crate with no node and nothing of the graph, which a node
-crate adapts, is named for what it does (`tutti-midi-effects`, `tutti-voice-allocation`).
+**Node families** (`tutti-nodes-<what>`: filter, delay, reverb, meter and so on) contain nodes over one area
+of tutti-dsp. A node crate contains *adapters* only. It owns the cells of its controls (the settings an app
+moves), reads its ports, calls a runner of tutti-dsp (the object that does the signal processing) and states
+the runner's latency. Nothing a runner computes, such as a coefficient, a tail or a wave, is derived again here.
 
-A node crate holds adapters. It owns the cells of its controls, reads its ports through `Io`, calls a runner of tutti-dsp
-and states the runner's latency in its `Declaration`. Nothing a runner computes (a coefficient, a tail, a wave) is
-re-derived here.
+**What the families share** is in crates with no node of their own.
 
-The level-0 crates are the two rules every node shares. `tutti-nodes-control` is a control (`Control`: the cell, its control
-input on the node's `Declaration`, the range), how an input moves it (`tutti-dsp-interpolation`'s `Offset`), the input as a runner's per-frame signal (`Control::modulation`), a choice or a switch read on that grid with no control input (`Setting`), the grid it is read on (`Grid`,
-`run_range`), the record of the values a design was made for (`DesignedValues`), the reading of a published value (`Published`), the replacement of a value under sounding voices (`PlaceSource`), the lending of a value to each processor in turn (`Handoff`) and a transport's place on its grid (`transport_grid_position`, `transport_grid_cycles`). It is std and depends on the node interface,
-because a `Control` adds a port to a `Declaration` and reads an `AudioInputs`. `tutti-nodes-idle` is `RingOut`, the count,
-and `Idle`, the rule that clears the node's state in the call that reports, keeps the report against a tail that grows after it and says how many frames the renderer skipped; `rest` clears in every call that reports, and `rest_runner` clears once and reports as well when the dsp runner says it is at rest (`is_at_rest`); it takes the block's length and whether it was
-quiet, never an `Io`, so it stays `no_std`, depends on `tutti-units` only and builds for `x86_64-unknown-none`. A node crate
-reports idle on its own `Io`.
+- `tutti-nodes-control` is how a control works: the cell, the input that moves it, the grid it is read on, and
+  how a published value is read.
+- `tutti-nodes-idle` is how a node goes to sleep. It is `no_std` and does not depend on the node interface, so it
+  takes the block's length and whether it was quiet, never the graph's `Io`.
+- `tutti-nodes-cut` is the short fade of a voice an instrument cuts at once. It is a crate of its own because a
+  fade is no control, and `tutti-voice-allocation`, which picks the voice, renders no audio.
+- `tutti-nodes-stream` is recorded audio read by position, which the players share.
 
-`tutti-nodes-cut` is `CutFade`, the fade of a voice an instrument cuts at once. It is a crate of its own: a fade is no
-control, and `tutti-voice-allocation`, which says which voice is cut, renders no audio.
+**Pure crates**, `tutti-midi-effects` and `tutti-voice-allocation`, contain algorithms and nothing of the graph,
+which CI checks. They are `no_std`, so an instrument outside the graph takes them as they are.
+`tutti-midi-effects` is to the MIDI effect nodes what tutti-dsp is to the audio nodes.
 
-A MIDI node crate holds adapters too: it turns an event input into what a node driven by signals, or a plugin, takes.
-Which voice a note takes is `tutti-voice-allocation`'s, here; the note and channel rules are the receivers' and the
-reading of a packet `tutti-ump`'s (of `tutti-midi-spec`); what either lacks is added there, never worked around here.
+**Test crates** are in `testing/` and are never published: `tutti-nodes-contract` (the checks every node
+passes), `tutti-nodes-bench` (benchmarks) and `tutti-nodes-test-plugin` (the plugin that the tests of the
+plugin node load).
 
-`tutti-voice-allocation` has no node. It depends on nothing of the graph, which CI checks,
-and is `no_std`, so an instrument outside the graph takes it as it is.
+## Where a new thing goes
 
-`tutti-midi-effects` is the same kind of crate for the MIDI-to-MIDI effects: the algorithms live in it, with nothing of
-the graph, which the same CI step checks, and an effect node is a thin wrapper that owns the cells of its settings and
-passes its events through. It is to those nodes what tutti-dsp is to the audio nodes.
+- An algorithm goes to tutti-dsp first. The node here only adapts it.
+- A fact about a lower crate (a missing method, a table from a specification, a conversion) is added in that
+  crate, not worked around here.
+- The rules for a note and a channel are the receivers', and the reading of a MIDI packet is `tutti-ump`'s,
+  both of [tutti-midi-spec](https://github.com/tutti-audio/tutti-midi-spec). Which voice takes a note is
+  `tutti-voice-allocation`'s, here.
+- A SoundFont instrument is in the instrument family: `tutti-nodes-soundfont` has no node of its own, only the
+  patch and the voice that `tutti-nodes-instrument`'s `Instrument` plays a bank with. It is apart so that an
+  instrument without SoundFonts builds no bank code.
+- There is no `core`, `common` or `util` crate.
 
-Every crate of an upstream repository takes one revision (`tutti-units` with `tutti-param`, `tutti-buffers`,
-`tutti-graph`, `tutti-dsp`, `tutti-midi-spec`, `tutti-rt`, `tutti-timeline`, `tutti-soundfont`, `tutti-plugin`, `flush-denormals`), which is the one the graph and the dsp crates build against. `cargo xtask
-check-revisions` reads `Cargo.lock` for it, so a revision an upstream's manifest brings in counts too.
-
-The contract crate depends on `tutti-graph-node` with its `testing` feature, which a shipped build never turns on, so the
-node crates take it only as a dev-dependency.
+Every dependency on another tutti repository is pinned to one revision, the one tutti-graph and tutti-dsp build
+against, or the types do not unify. `cargo xtask check-revisions` reads `Cargo.lock`, so a revision that an
+upstream's manifest brings in counts too. The contract crate turns on the `testing` feature of
+`tutti-graph-node`, which a shipped build never does, so node crates take it only as a dev-dependency.

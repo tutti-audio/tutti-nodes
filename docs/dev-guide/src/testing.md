@@ -1,15 +1,16 @@
 # How to test
 
 A requirement of the [Reference](../../reference/src/README.md) is shown by a test, and its *Test* line names it. This
-chapter gives the rules a test follows and the commands that run each kind.
+page says what makes a test worth keeping here, what the contract crate checks for every node, and which commands to
+run.
 
 ## The rules
 
-- **A test pins an analytic figure, a spec value or an invariant.** The gain of a low-pass at its cutoff is `Q`, the period of
-  a 1 kHz sine at 48 kHz is 48 frames, and `10^(20/20)` is 10. A test never compares one render with another render of
-  the same code. Where two renders are compared, one side is built from a different path to the same figure (a control input
-  of +1 octave against a cell at twice the cutoff), or the oracle is the dsp crate used directly (the dsp `Filter` over the
-  same signal).
+- **A test pins an analytic figure, a spec value or an invariant.** The gain of a low-pass at its cutoff is `Q`. The
+  period of a 1 kHz sine at 48 kHz is 48 frames. `10^(20/20)` is 10.
+- **A test never compares one render with another render of the same code.** Where two renders are compared, one side is
+  built from a different path to the same figure (a control input of +1 octave against a cell at twice the cutoff), or
+  the oracle is the dsp crate used directly (the dsp `Filter` over the same signal).
 - **A test must be able to fail, and a deliberate break proves it.** Before a test is kept, break the code it covers (flip a
   sign, drop a clamp, change a constant) and see the test fail; restore the code. A test that cannot fail is deleted.
 - **A test of an area is one binary.** The integration tests of a crate are `tests/<area>/main.rs`, one `mod` per file.
@@ -19,7 +20,8 @@ chapter gives the rules a test follows and the commands that run each kind.
 
 ## The contract
 
-`tutti-nodes-contract` holds the checks that every node passes. Each takes `make`, a closure that builds a fresh
+The *contract* is the set of checks that every node passes, in `tutti-nodes-contract`. You give a check your node and
+it plays signals through it on a rig that drives one node (`NodeRig`). Each takes `make`, a closure that builds a fresh
 `Instance` of the node, the `Shape` of its audio inputs (how many are signals and how many are control inputs) and a
 `RenderConfig`; it panics with a message that names the rule. A node under test has audio inputs, audio outputs, event
 inputs, event outputs and in-place ports. An in-place audio port is a signal of the `Shape` that comes after the signal
@@ -57,7 +59,7 @@ checks of its own.
 
 ### The checks of a sink
 
-A sink (a meter, a tap) has no audio and no event output, so the checks above that compare outputs would compare nothing. Its
+A *sink* is a node with no output (a meter, a tap). It has no audio and no event output, so the checks above that compare outputs would compare nothing. Its
 checks take `make`, which builds a `Sink`: an `Instance` and a closure that reads what the node has published, called after
 every call of the node. A `SinkReading` names its slot, the graph frame it is stamped with, its value and how it is compared
 across cuts (`Combine`): `Latest`, the value at the frame it is stamped with; `Largest`, the largest over a stretch (a peak of
@@ -137,6 +139,9 @@ cargo deny check
 LOOM_MAX_PREEMPTIONS=3 cargo --config 'build.rustflags=["--cfg=loom","-Dwarnings"]' test -p tutti-nodes-convolution --release --test swap_loom
 LOOM_MAX_PREEMPTIONS=3 cargo --config 'build.rustflags=["--cfg=loom","-Dwarnings"]' test -p tutti-nodes-control --release --lib
 ```
+
+The `tutti-nodes-bench` crate under `testing/` has the benchmarks (`cargo bench -p tutti-nodes-bench`). A speed is a
+figure of a bench and never a test.
 
 The test profile builds at `opt-level = 1` (`[profile.test]` in the workspace `Cargo.toml`): the tests that run a
 reverb or an oversampler over seconds of audio take several times longer unoptimized. Debug assertions and overflow

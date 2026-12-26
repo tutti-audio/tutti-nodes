@@ -4,7 +4,14 @@
 
 # How the library is built
 
-- [The crates and their layering](crates.md)
+- [The crates](crates.md)
+- [Writing a node](writing-a-node.md)
+
+# How to work on it
+
 - [How to test](testing.md)
 - [Open points](open-points.md)
+
+# Appendices
+
 - [Decisions](decisions.md)

@@ -1,0 +1,76 @@
+# Writing a node
+
+This page walks through a node from the dsp type to the tests. The gain node
+(`crates/tutti-nodes-gain`) is a small complete one to read alongside it.
+
+## Before you start
+
+The algorithm has to exist in tutti-dsp. Find its runner and read what it states: its parameters and their
+ranges, its latency, its *tail* (how long it keeps sounding after the input stops) and whether it can say it
+is at rest. Your node passes those on. If something is missing, add it in tutti-dsp first.
+
+## The parts
+
+A node has three types.
+
+1. **The controls.** A struct of cells (`tutti_param::Param<U>`, one for each setting, typed in its unit),
+   deriving `tutti_param::Controls`. The app keeps it and writes to it from any thread.
+2. **The node.** What `new` returns beside the controls. It keeps a clone of each cell and its construction-time
+   choices, and implements `Node<F>`.
+3. **The processor.** What `prepare` builds. It does the work, on the audio thread.
+
+`new` returns `(node, controls)`. What the app only reads (counts, meters) goes in a `readings` field of the
+value it gets back.
+
+## `prepare`: declare the ports
+
+Build the declaration on `tutti_nodes_control::Ports`, in the order your documentation gives: signal inputs
+first, then control inputs, then outputs.
+
+- `Control::declare(&mut ports, cell, offset, range)` adds a control input for a cell. `offset` says how the
+  input adds to the value (`Linear`, `Octaves` or `Decibels`), and `range` is what the node can play.
+- `ports.setting(cell)` is for a choice or a switch, which has no input.
+- `ports.finish(processor)` wraps the processor so that a write to any cell wakes a sleeping node. There is no
+  other way from a `Ports` to a processor.
+
+Allocate every buffer here. A published value (a transport, a curve, a response) gets its reader here too,
+through `Published::new` or `PrepareContext::reader` (N110).
+
+## `process`: one block
+
+`process` must not allocate, lock, wait or log. In order:
+
+1. Ask `idle.is_first_call()`, then call `idle.start_block(first, frames)`. It answers how many frames the node
+   was skipped for. Move on whatever counts frames (a phase, a chunk) by that many.
+2. Read the controls at the points of the grid (`Grid::new(GRID).reads(..)`), or hand the control input to the
+   runner as a per-frame signal (`Control::modulation`). Make a new design only when a value moved
+   (`DesignedValues::update`).
+3. Run the runner. Write every sample of every output (N9). Views and runners return a `Result`;
+   `run_range` gives a silent fallback.
+4. Say whether the node can sleep. `idle.rest(quiet, frames, clear)` counts silent frames against the tail and
+   clears the state in the call that reports. A runner that says itself when it is at rest, or that is cleared
+   once and moved on by `advance`, takes `idle.rest_runner`. Then call `io.report_idle()`.
+
+Read every cell in every state from which the node can report idle. A cell that is not read wakes the node for
+ever.
+
+The rules that are easy to get wrong:
+
+- **Skipping must change no bit** (N8). Clear in the call that reports, or name the value the output rests at
+  (N113).
+- **The cut must change no bit** (N15). Read on the grid counted from frame 0 of the graph's outputs, never
+  from the start of a block.
+- **The tail is the dsp's** (N7), at `Idle::FLOOR`. Do not estimate one.
+- **A NaN or infinity** passes through once and is then cleared (N10).
+
+## Then test and list it
+
+1. Add an entry to the table of nodes (`testing/tutti-nodes-contract/tests/table/table.rs`), with the latency
+   and where the figure comes from (N111). `docs/check-nodes.sh` fails without it.
+2. Run the contract's checks on the node, in your crate's test binary, with a cell that moves.
+3. If the node has cells and can sleep, add a `skip_write` module: a write made while it is skipped is heard.
+4. Pin the figures: what the node shall measure, from theory or a specification.
+5. Write the crate page, the README row in CONTRIBUTING.md, and a rule in the
+   [Reference](../../reference/src/README.md) if the node makes a new promise.
+
+[How to test](testing.md) has the details.
