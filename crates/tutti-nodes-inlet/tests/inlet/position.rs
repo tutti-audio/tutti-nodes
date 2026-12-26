@@ -173,6 +173,9 @@ fn a_position_is_right_again_after_running_dry() {
         inlet.block();
     }
     let before = inlet.positions.latest().expect("frames played");
+    // The queue ran out inside a block, whose silence is no input frame.
+    let end = before.end_input.expect("the queue ran out").get();
+    assert_eq!(end, (TARGET + 1) as f64);
     inlet.block();
     assert_eq!(
         inlet.positions.latest(),

@@ -31,10 +31,12 @@ pub struct InletPosition {
     /// The first input frame played since the last gap, or since the start.
     pub first_input: SampleSpan,
     /// The first input frame that is not played without a gap any more: the queue ran out, or the
-    /// node was removed or prepared again. `None` while the node plays.
+    /// node's processor was dropped. `None` while the node plays.
     ///
-    /// A [`FollowingInlet`](crate::FollowingInlet) needs the frames after one to play it, so it ends
-    /// about 30 frames before the last one it took.
+    /// A graph drops the processor of a removed node at its next `reclaim`.
+    ///
+    /// A [`FollowingInlet`](crate::FollowingInlet) needs the frames after one to play it, so it
+    /// ends about 30 frames before the last one it took.
     pub end_input: Option<SampleSpan>,
 }
 
@@ -121,7 +123,7 @@ impl InletPositions {
     /// Returns the point of the last block that played a frame, or `None` before there is one.
     ///
     /// It does not wait. In the rare case that the node is writing every time it tries (64 times),
-    /// it gives `None` and a later call succeeds. After the queue ran out, it keeps the point from
+    /// it gives `None` and a later call succeeds. After the sound ended, it keeps the point from
     /// before the gap until the inlet plays again, with the [end](InletPosition::end_input) set.
     #[must_use]
     pub fn latest(&self) -> Option<InletPosition> {

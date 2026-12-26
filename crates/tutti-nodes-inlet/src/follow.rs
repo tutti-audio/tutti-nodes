@@ -487,8 +487,8 @@ impl<F: Float + rubato::Sample> FollowProcessor<F> {
         io.audio_output(out).silence();
     }
 
-    /// Says that nothing after the last frame made is played without a gap. What the resampler still
-    /// has then is never played.
+    /// Says that nothing after the last frame made is played without a gap. What the resampler
+    /// still has then is never played.
     fn end_position(&mut self) {
         let end = (self.cursor.at + self.cursor.step).min(self.ring.taken as f64);
         self.ring.position.end_at(SampleSpan::clamped(end));
