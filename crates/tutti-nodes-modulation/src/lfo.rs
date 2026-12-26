@@ -12,13 +12,13 @@ use tutti_nodes_control::{
     Control, DesignedValues, Grid, Ports, SyncedTransport, TransportReadings, TransportSource,
     transport_grid_cycles,
 };
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_rt_metrics::SharedCounter;
 use tutti_timeline::Playback;
 use tutti_units::{BeatDuration, Frame, Hz, Losses, SampleRate, Samples};
 
 /// The cell an app writes to move an [`Lfo`]; clones share it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct LfoControls {
     /// How many cycles a second the wave goes through; a negative rate runs it backwards. A control
     /// input moves it in octaves: +1 doubles it. The node reads it clamped to plus or minus half
@@ -27,12 +27,13 @@ pub struct LfoControls {
 }
 
 /// The cell an app writes to move an [`Lfo`] made [`synced`](Lfo::synced); clones share it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct SyncedLfoControls {
     /// The beats of one cycle: 1 is a quarter note. A length that is not above zero and finite
     /// holds the wave at the start of its first cycle.
     pub division: Param<BeatDuration>,
     /// What the app reads of the node.
+    #[controls(skip)]
     pub readings: TransportReadings,
 }
 

@@ -15,7 +15,7 @@ use tutti_graph_node::{
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Ballistics, CompressionRatio, Db, Seconds, Tail};
 
 /// The frames between two reads of the cells and the ratio's control input, at every frame that is a
@@ -28,7 +28,7 @@ const GRID: usize = 16;
 /// -144 dB) up to the dsp's `MAX_THRESHOLD`, the times and the hold from zero up, the range from the
 /// dsp's `MAX_RANGE` below zero up to 0 dB.
 /// What a control input adds at a frame is bounded by the dsp's domain and not by the cell's range.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct GateControls {
     /// The key level at or above which the gate opens, in dB. A control input adds dB.
     pub threshold: Param<Db>,
@@ -46,7 +46,7 @@ pub struct GateControls {
 /// The cells an app writes to move an [`Expander`]; clones share the cells.
 ///
 /// The ranges are the [`GateControls`]'s, and the ratio is kept from 1 up.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct ExpanderControls {
     /// The key level under which the expander turns the signal down, in dB. A control input adds
     /// dB.

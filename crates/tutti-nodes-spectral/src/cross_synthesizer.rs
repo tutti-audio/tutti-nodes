@@ -8,7 +8,7 @@ use tutti_dsp_spectral_mask::{self as dsp, CrossSynthesisError, Lifter};
 use tutti_dsp_stft::{FftFloat, HopSize, StftError, WindowLength};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Ports, Setting};
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_rt_metrics::{Counter, CounterWriter, counter};
 use tutti_units::{Losses, SampleRate};
 
@@ -21,13 +21,14 @@ pub struct CrossSynthesizerReadings {
 
 /// The cells an app writes to move a [`CrossSynthesizer`], and what it reads of it; clones share
 /// both.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct CrossSynthesizerControls {
     /// The envelope's cepstral cutoff. It has to be under half the window: a cutoff that is not is
     /// refused, the node keeps the one it has, and [`losses`](CrossSynthesizerReadings::losses)
     /// counts it.
     pub lifter: Param<Lifter>,
     /// What the app reads of the node.
+    #[controls(skip)]
     pub readings: CrossSynthesizerReadings,
 }
 

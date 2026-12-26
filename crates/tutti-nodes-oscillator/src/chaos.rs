@@ -8,7 +8,7 @@ use tutti_graph_node::{
     AudioInputs, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
-use tutti_param::{Param, ParamValue};
+use tutti_param::{Controls, Param, ParamValue};
 use tutti_rt_metrics::SharedCounter;
 use tutti_units::{Amplitude, Losses, Quantity};
 
@@ -21,7 +21,7 @@ const COEFFICIENTS: usize = 4;
 /// The cells of the coefficients of a system, one variant for each [`ChaosSystem`].
 ///
 /// A control input adds to its cell, and the sum is kept in the range of the cell's type.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 #[non_exhaustive]
 pub enum ChaosCoefficients {
     /// The logistic map's.
@@ -61,7 +61,7 @@ pub enum ChaosCoefficients {
 }
 
 /// The cells an app writes to move a [`Chaos`] node, and what it reads of it; clones share them.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct ChaosControls {
     /// The amplitude, a linear gain. A control input moves it in decibels, at every frame, and the
     /// result is kept at or below [`MAX_AMPLITUDE`](crate::MAX_AMPLITUDE).
@@ -69,6 +69,7 @@ pub struct ChaosControls {
     /// The coefficients of the system the node was built with.
     pub coefficients: ChaosCoefficients,
     /// What the app reads of the node.
+    #[controls(skip)]
     pub readings: ChaosReadings,
 }
 

@@ -12,14 +12,14 @@ use tutti_dsp_nonlinear::{
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::Control;
 use tutti_nodes_idle::Idle;
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Latency, Samples, Tail, Unit};
 
 /// The cell an app writes to move a [`Hysteresis`]; clones share it.
 ///
 /// The cell holds a [`HysteresisDrive`], -24 dB to +18 dB, and what a control input adds stops at
 /// those ends.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct HysteresisControls {
     /// The field into the material in decibels over one unit of the model's field scale per unit
     /// of signal. A control input adds decibels.

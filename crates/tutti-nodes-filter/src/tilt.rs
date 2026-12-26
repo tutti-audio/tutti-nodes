@@ -9,7 +9,7 @@ use tutti_dsp_recursive_design::Tilt as Design;
 use tutti_dsp_section::{MAX_GAIN, Series, SeriesFilter, SvfCoefficients};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, Ports};
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Db, Hz, SampleRate};
 
 /// The cells an app writes to move a [`Tilt`]; clones share the cells.
@@ -17,7 +17,7 @@ use tutti_units::{Db, Hz, SampleRate};
 /// The centre is clamped to [`MIN_CUTOFF`](crate::MIN_CUTOFF) up to 0.499 of the sample rate and
 /// the gain to the dsp's `MAX_GAIN` (200 dB) either way, where the filter reads them, after the
 /// control input has moved them; a cell keeps what was written.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct TiltControls {
     /// The pivot, where the gain is 0 dB. A control input moves it in octaves.
     pub centre: Param<Hz>,

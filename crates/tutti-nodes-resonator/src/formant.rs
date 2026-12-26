@@ -10,7 +10,7 @@ use tutti_dsp_synthesis::{FormantControls, Formants};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, DesignedValues, Ports, Setting};
 use tutti_nodes_idle::Idle;
-use tutti_param::{Param, Stepped};
+use tutti_param::{Controls, Param, Stepped};
 use tutti_units::{Mix, Samples, Tail};
 
 /// The kind of voice whose vowel table a [`FormantFilter`] plays.
@@ -68,7 +68,7 @@ const fn dsp_vowel(vowel: Vowel) -> dsp::Vowel {
 }
 
 /// The cells an app writes to move a [`FormantFilter`]; clones share the cells.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct FormantFilterControls {
     /// Whose vowel table.
     pub voice: Param<Voice>,

@@ -7,15 +7,18 @@ use tutti_dsp_dynamics::TruePeakMeter as Dsp;
 use tutti_graph_node::{
     AudioInput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
+use tutti_param::Controls;
 use tutti_rt_slot::SlotReceiver;
 use tutti_units::{Db, Frame};
 
 /// What an app writes to move a [`TruePeakMeter`]: the request that clears the kept peak.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct TruePeakControls {
     /// Clears the kept peak; the next block measures from nothing.
+    #[controls(skip)]
     pub reset: Reset,
     /// What the app reads of the meter.
+    #[controls(skip)]
     pub readings: TruePeakReadings,
 }
 

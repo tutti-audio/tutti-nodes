@@ -10,12 +10,12 @@ use tutti_graph_node::{
 };
 use tutti_nodes_control::{Control, ControlInputs, DesignedValues, Grid, Ports};
 use tutti_nodes_idle::Idle;
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Gain, Samples, Tail};
 
 /// The cells an app writes to move a [`Mix`], one weight per input in the order of the inputs;
 /// clones share the cells.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct MixControls {
     /// The weight of each input. A control input adds to it, and the sum is kept between
     /// [`MIN`](Self::MIN) and [`MAX`](Self::MAX).

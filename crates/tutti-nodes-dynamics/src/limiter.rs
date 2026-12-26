@@ -11,7 +11,7 @@ use tutti_graph_node::{
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Db, Seconds, Tail};
 
 /// The frames between two reads of the cells, at every frame that is a multiple of it.
@@ -40,7 +40,7 @@ pub enum Detection {
 /// Each cell is kept inside its range: the threshold and the ceiling within 300 dB either way, the
 /// release from the dsp limiter's `MIN_RELEASE` (1 ms) up.
 /// What a control input adds at a frame is bounded by the dsp's domain and not by the cell's range.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct LimiterControls {
     /// The level above which the gain falls, in dB; a signal under it is moved by the drive,
     /// `ceiling - threshold`. A control input adds dB.

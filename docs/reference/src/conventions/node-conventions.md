@@ -16,7 +16,8 @@ node always adds to its declaration, whether or not anything is wired to it. A n
 `tutti_nodes_control::Control::declare` on its `tutti_nodes_control::Ports` (a `Declaration` that records the cells), which
 keeps the port the declaration returns, so that the port is named once and the processor reads the control through the same
 value. The node shall return the cell's handle to the
-app together with the node, so that a write to a clone of the handle is a write to the cell the node reads. A node shall
+app together with the node, so that a write to a clone of the handle is a write to the cell the node reads. The struct of
+these handles shall derive `tutti_param::Controls`, with `#[controls(skip)]` on each field that is not a cell. A node shall
 add its signal ports first, then its control inputs, in the order its documentation gives; a node with no signal input adds
 the control inputs first.
 

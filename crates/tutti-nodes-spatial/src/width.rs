@@ -7,14 +7,14 @@ use tutti_dsp_interpolation::Offset;
 use tutti_dsp_spatial::StereoWidening;
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, Ports};
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Samples, StereoWidth};
 
 /// The cell an app writes to move a [`Width`]; clones share the cell.
 ///
 /// The width is clamped to `StereoWidth::MONO` (0) up to `StereoWidth::MAX` (12) where the node
 /// reads it, after the control input has moved it; the cell keeps what was written.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct WidthControls {
     /// The width of the image: 0 is the mono sum, 1 the pair as it is. A control input adds to it.
     pub width: Param<StereoWidth>,

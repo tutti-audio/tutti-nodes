@@ -15,7 +15,7 @@ use tutti_nodes_control::{
     TransportSource, run_range,
 };
 use tutti_nodes_idle::Idle;
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_rt_metrics::SharedCounter;
 use tutti_timeline::{Playback, Transport};
 use tutti_units::{Bpm, Feedback, Frame, Losses, Samples, Seconds, Tail};
@@ -29,7 +29,7 @@ pub const GRID: usize = 16;
 /// The time is clamped to `0..=max_delay` (the longest delay the node was built with) and the
 /// feedback to `0..=0.99` where the delay reads them; a cell keeps what was written. What a control
 /// input adds is clamped by the delay: the time into the line and the feedback into `0..=0.99`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct FeedbackDelayControls {
     /// The delay in seconds. A control input adds seconds, frame by frame.
     pub time: Param<Seconds>,
@@ -40,11 +40,12 @@ pub struct FeedbackDelayControls {
 
 /// The cells an app writes to move a [`FeedbackDelay`] made [`synced`](FeedbackDelay::synced);
 /// clones share the cells. Its time is its note at the transport's tempo and has no cell.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct SyncedFeedbackDelayControls {
     /// As [`FeedbackDelayControls::feedback`].
     pub feedback: Param<Feedback>,
     /// What the app reads of the node.
+    #[controls(skip)]
     pub readings: TransportReadings,
 }
 

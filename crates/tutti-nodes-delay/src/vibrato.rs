@@ -17,7 +17,7 @@ use tutti_nodes_control::{
     Control, DesignedValues, Grid, Ports, TransportReadings, TransportSource, run_range,
 };
 use tutti_nodes_idle::Idle;
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{BeatDuration, Cents, Frame, Hz, Samples, Seconds, Tail};
 
 /// The longest delay the line holds, which no centre and depth of the controls' ranges pass.
@@ -39,7 +39,7 @@ const MAX_RATE: Hz = Hz::new(20.0);
 /// where the delay reads them; a cell keeps what was written. What a control input adds is bounded
 /// by the delay alone: the centre and the depth stay inside the 50 ms line, a swing or a rate under
 /// zero is zero, and the rate stays under half a cycle a frame.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct VibratoControls {
     /// The delay the sweep is centred on. A control input adds seconds, frame by frame.
     pub centre: Param<Seconds>,
@@ -53,7 +53,7 @@ pub struct VibratoControls {
 
 /// The cells an app writes to move a [`Vibrato`] made [`synced`](Vibrato::synced); clones share
 /// the cells.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct SyncedVibratoControls {
     /// As [`VibratoControls::centre`].
     pub centre: Param<Seconds>,
@@ -63,6 +63,7 @@ pub struct SyncedVibratoControls {
     /// and finite holds the sweep at the start of its first cycle with no depth.
     pub division: Param<BeatDuration>,
     /// What the app reads of the node.
+    #[controls(skip)]
     pub readings: TransportReadings,
 }
 

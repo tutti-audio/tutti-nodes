@@ -15,7 +15,7 @@ use tutti_graph_node::{
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Ballistics, CompressionRatio, Db, Seconds, Tail};
 
 /// The frames between two reads of the cells and the control inputs of the ratio and the range, at
@@ -30,7 +30,7 @@ const GRID: usize = 16;
 /// within the dsp's `MAX_MAKEUP` either way and the range from 0 up to the dsp's `MAX_RANGE`, these
 /// last two with their control inputs where they are read on the grid (the ratio and the range). What
 /// the other control inputs add is bounded by the dsp's domain and not by these ranges.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct UpwardControls {
     /// The level the curve acts from, in dB: an upward compressor lifts the levels under it, an
     /// upward expander the levels over it. A control input adds dB.

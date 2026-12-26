@@ -10,16 +10,19 @@ use tutti_dsp_dynamics::{
 use tutti_graph_node::{
     AudioInput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
+use tutti_param::Controls;
 use tutti_rt_slot::SlotReceiver;
 use tutti_units::{Db, Frame, Seconds};
 
 /// What an app writes to move a [`LoudnessMeter`]: the request that starts the measurement again.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct LoudnessControls {
     /// Clears the integrated loudness and the loudness range, the windows of the momentary and
     /// short-term loudness and the true peaks; the next block measures from nothing.
+    #[controls(skip)]
     pub reset: Reset,
     /// What the app reads of the meter.
+    #[controls(skip)]
     pub readings: LoudnessReadings,
 }
 

@@ -7,7 +7,7 @@ use tutti_dsp_interpolation::Offset;
 use tutti_dsp_section::{Filter, Section};
 use tutti_graph_node::{AudioInputs, Declaration, Processor};
 use tutti_nodes_control::{Control, Ports};
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Drive, Hz, Resonance, SampleRate};
 
 /// The cells an app writes to move a [`Ladder`](crate::Ladder), a
@@ -17,7 +17,7 @@ use tutti_units::{Drive, Hz, Resonance, SampleRate};
 /// The cutoff is clamped to [`MIN_CUTOFF`](crate::MIN_CUTOFF) up to 0.499 of the sample rate, the
 /// resonance to 0 up to 1 and the drive to [`MIN_DRIVE`](crate::MIN_DRIVE) (0) up to [`MAX_DRIVE`](crate::MAX_DRIVE) (1000, 60 dB), where the
 /// filter reads them, after the control input has moved them; a cell keeps what was written.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct AnalogControls {
     /// The cutoff. A control input moves it in octaves.
     pub cutoff: Param<Hz>,

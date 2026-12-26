@@ -9,11 +9,11 @@ use tutti_dsp_spectral_mask::{
 };
 use tutti_graph_node::AudioInputs;
 use tutti_nodes_control::{Control, DesignedValues, Ports};
-use tutti_param::{Param, ParamValue};
+use tutti_param::{Controls, Param, ParamValue};
 use tutti_units::Quantity;
 
 /// The cells an app writes to move a [`SpectralSubtraction`]; clones share the cells.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct SubtractionControls {
     /// The over-subtraction factor. A control input adds to it, and the sum stops at
     /// [`OverSubtraction::MIN`] and [`OverSubtraction::MAX`].
@@ -24,7 +24,7 @@ pub struct SubtractionControls {
 
 /// The cells an app writes to move a [`Wiener`] or a [`LogSpectralAmplitude`]; clones share the
 /// cells.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct SmoothedControls {
     /// The weight of the decision-directed estimate. A control input adds to it, and the sum
     /// stops at [`Smoothing::MIN`] and [`Smoothing::MAX`].

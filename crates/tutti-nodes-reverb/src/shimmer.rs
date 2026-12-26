@@ -9,7 +9,7 @@ use tutti_dsp_reverb::{MaxDecay, Shimmer as Dsp};
 use tutti_dsp_stft::{ColaGeometry, FftFloat, HopSize, PitchShift, StftGeometry, WindowLength};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, DesignedValues, Ports};
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Db, Hz, Mix, Samples, Seconds, StereoWidth, Tail};
 
 /// The window of the shifter, 1024 frames: what the dsp suggests at 48 kHz.
@@ -22,7 +22,7 @@ const HOP: HopSize = HopSize::new(Samples::new(256)).unwrap();
 ///
 /// Each control is kept in its range where the reverb reads it, after the control input has moved
 /// it; a cell keeps what was written.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct ShimmerControls {
     /// The time to fall 60 dB at DC and in the low band, from [`MaxDecay::MIN`] (50 ms) to the
     /// `max_decay` the node was built with. A control input adds seconds.

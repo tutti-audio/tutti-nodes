@@ -10,7 +10,7 @@ use tutti_graph_node::{
     AudioInput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_rt_slot::SlotReceiver;
 use tutti_units::{Amplitude, Ballistics, Db, Frame, SampleRate, Seconds};
 
@@ -48,11 +48,12 @@ pub const RMS_TIME: Seconds = Seconds::new(0.3 / (2.0 * core::f64::consts::LN_10
 ///
 /// The time is clamped to zero up to [`MAX_TIME`] where the meter reads it, after the control
 /// input has moved it; the cell keeps what was written.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct LevelControls {
     /// The time constant. A control input moves it linearly, in seconds.
     pub time: Param<Seconds>,
     /// What the app reads of the meter.
+    #[controls(skip)]
     pub readings: LevelReadings,
 }
 

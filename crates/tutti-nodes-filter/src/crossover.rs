@@ -11,7 +11,7 @@ use tutti_graph_node::{
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_nodes_idle::Idle;
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Hz, SampleRate, Samples, Tail};
 
 /// How much higher than the split before it a split reads at least: 1 percent.
@@ -24,7 +24,7 @@ const SPACING: f64 = 1.01;
 /// that would be lower or the same is read just above it, and splits that would pass the top are read
 /// just below it); a cell keeps what was written. What a control input adds is kept by the dsp runner
 /// in its own domain (`CrossoverDesign::clamped`, which keeps the splits at least 0.1 percent apart).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct CrossoverControls {
     /// The frequency of each split, lowest band's edge first. A control input moves it in octaves.
     pub splits: Box<[Param<Hz>]>,

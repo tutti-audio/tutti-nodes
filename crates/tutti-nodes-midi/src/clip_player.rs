@@ -7,6 +7,7 @@ use tutti_graph_node::{
     Processor, RelativeRate,
 };
 use tutti_midi_effects::{Capacity, ClipTimeline, Counts};
+use tutti_param::Controls;
 use tutti_units::{Frame, Losses, Samples};
 
 use crate::clock::stopped_transport;
@@ -88,11 +89,13 @@ pub struct ClipPlayerReadings {
 }
 
 /// The handle of a [`ClipPlayer`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct ClipPlayerControls {
     /// The clip played. A publish allocates and frees: not for the audio thread.
+    #[controls(skip)]
     pub clip: Publisher<ClipTimeline>,
     /// What the app reads of the node.
+    #[controls(skip)]
     pub readings: ClipPlayerReadings,
 }
 

@@ -8,14 +8,14 @@ use tutti_dsp_reverb::{Freeverb as Dsp, FreeverbControls as Aim};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, DesignedValues, Ports, Setting};
 use tutti_nodes_idle::Idle;
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Db, Mix, Samples, Seconds, StereoWidth, Tail};
 
 /// The cells an app writes to move a [`Freeverb`]; clones share the cells.
 ///
 /// Each control is kept in its range where the reverb reads it, after the control input has moved
 /// it; a cell keeps what was written.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct FreeverbControls {
     /// The room size, `0` to `1`: the loop gain of each comb is `room * 0.28 + 0.7`. A control input
     /// adds to it.

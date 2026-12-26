@@ -9,14 +9,14 @@ use tutti_graph_node::{
     AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{Control, Ports};
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Amplitude, Hz, Normalized, SampleRate};
 
 /// The cells an app writes to move a [`PulseOscillator`]; clones share the cells.
 ///
 /// The frequency is the dsp oscillator's to limit: a frequency below zero, NaN or infinite stops
 /// the phase, and one above Nyquist plays at Nyquist.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct PulseControls {
     /// The frequency. A control input moves it in octaves, at every frame.
     pub frequency: Param<Hz>,

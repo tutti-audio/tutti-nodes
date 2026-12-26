@@ -15,6 +15,7 @@ use tutti_nodes_instrument::{
     SubtractiveControls, SubtractiveVoice, SvfFilter, SvfResponse, Unison, UnisonCopies,
     VoiceFilter, Wave,
 };
+use tutti_param::Controls;
 use tutti_ump::Ump;
 use tutti_ump::midi1::U7;
 use tutti_ump::midi1::channel_voice;
@@ -861,4 +862,25 @@ fn the_lfo_sweeps_the_pulse_width() {
     assert_ratio(top, std::f64::consts::FRAC_1_SQRT_2, 0.02, "at the top");
     let middle = second(24_000);
     assert!(middle < 0.05, "in the middle: {middle}");
+}
+
+/// The list has the parameters of the envelopes and of the filter that was chosen.
+#[test]
+fn the_controls_list_the_filter_and_the_envelopes_by_path() {
+    let names = |controls: &dyn Controls| -> Vec<String> {
+        let params = controls.params();
+        params.iter().map(|param| param.name().to_owned()).collect()
+    };
+    let svf = names(&SubtractiveVoice::new(SvfFilter).1);
+    for name in [
+        "cutoff",
+        "filter.q",
+        "filter_envelope.attack",
+        "amplitude_envelope.attack",
+    ] {
+        assert!(svf.iter().any(|listed| listed == name), "{name} in {svf:?}");
+    }
+    let ladder = names(&ladder(LadderType::LP24, LadderSaturation::Linear).1);
+    assert!(ladder.iter().any(|name| name == "filter.drive"));
+    assert!(!ladder.iter().any(|name| name == "filter.q"));
 }

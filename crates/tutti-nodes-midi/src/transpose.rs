@@ -3,7 +3,7 @@
 use tutti_buffers::Float;
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_midi_effects::Transposition;
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::Semitones;
 
 use crate::NOTES;
@@ -50,11 +50,12 @@ pub struct Transpose {
 }
 
 /// The handle of a [`Transpose`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct TransposeControls {
     /// The shift of the notes that start from the next call on.
     pub semitones: Param<Semitones>,
     /// What the node refused, dropped and could not match.
+    #[controls(skip)]
     pub readings: NoteReadings,
 }
 

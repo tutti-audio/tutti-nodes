@@ -6,7 +6,7 @@ use tutti_buffers::Float;
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_midi_effects::{Counts, RepeatSettings, StepTiming};
 use tutti_nodes_control::TransportSource;
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_rt_metrics::SharedCounter;
 use tutti_ump::{Group, Ump};
 use tutti_units::{BeatDuration, Frame, Hz, Losses, Normalized};
@@ -64,13 +64,14 @@ pub struct NoteRepeatReadings {
 }
 
 /// The handle of a [`NoteRepeat`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct NoteRepeatControls {
     /// The rate, or the beat division.
     pub step: StepControl,
     /// The length of a note as a fraction of its step.
     pub gate: Param<Normalized>,
     /// What the app reads of the node.
+    #[controls(skip)]
     pub readings: NoteRepeatReadings,
 }
 

@@ -11,7 +11,7 @@ use tutti_graph_node::{
 };
 use tutti_nodes_control::{Control, Ports};
 use tutti_nodes_idle::Idle;
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Drive, Samples};
 
 /// The cell an app writes to move a [`Waveshaper`]; clones share it.
@@ -19,7 +19,7 @@ use tutti_units::{Drive, Samples};
 /// The drive is kept from the dsp's `WaveshaperControls::MIN_DRIVE` (0) up to its `MAX_DRIVE` (a
 /// quarter of the largest `f32`, where a curve's products stop being finite) where the node reads
 /// it, after the control input has moved it; the cell keeps what was written.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct WaveshaperControls {
     /// The gain into the curve, or the levels per unit of a staircase. A control input moves it
     /// in octaves: +1 doubles it.

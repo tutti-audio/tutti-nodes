@@ -4,7 +4,7 @@ use tutti_buffers::Float;
 use tutti_dsp_interpolation::Ramp;
 use tutti_dsp_oscillator::{Oscillator, OscillatorStep, OscillatorWave};
 use tutti_dsp_section::{Svf, SvfCoefficients, SvfState};
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_ump::midi1::channel_voice::NoteNumber;
 use tutti_ump::midi2::Velocity;
 use tutti_units::{Amplitude, Hz, Normalized, Q, SampleRate, Samples, Seconds, Semitones};
@@ -39,7 +39,7 @@ pub const LFO_RATE: Hz = Hz::new(5.0);
 /// that is running goes on from the level it is at, a new sustain level is reached by a short
 /// glide, and a damped note stays within [`DAMP_TIME`]. A new note takes what the cells say at
 /// once.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct SynthControls {
     /// The cutoff of the low-pass filter; 2 kHz at first.
     pub cutoff: Param<Hz>,

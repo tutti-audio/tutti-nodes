@@ -17,7 +17,7 @@ use tutti_nodes_control::{
     Control, ControlInputs, DesignedValues, Grid, Ports, Setting, run_range,
 };
 use tutti_nodes_idle::Idle;
-use tutti_param::{Param, Stepped};
+use tutti_param::{Controls, Param, Stepped};
 use tutti_units::{Ballistics, CompressionRatio, Db, Hz, Samples, Seconds, Tail};
 
 /// The frames between two reads of the cells and the control inputs of the ratios, and between two
@@ -38,7 +38,7 @@ const VALUES: usize = MAX_SPLITS + BAND * (MAX_SPLITS + 1);
 /// from zero up and the makeup within the dsp's `MAX_MAKEUP` either way. What the other control
 /// inputs add is bounded by the dsp's domain and not by these ranges. The bypass and the solo are
 /// settings, read on the grid and with no control input.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct BandControls {
     /// The level above which the band is compressed, in dB. A control input adds dB.
     pub threshold: Param<Db>,
@@ -58,7 +58,7 @@ pub struct BandControls {
 }
 
 /// The cells an app writes to move a [`Multiband`]; clones share the cells.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct MultibandControls {
     /// The frequency of each split, lowest first: one fewer than there are bands. A control input
     /// moves it in octaves. A split is read from 1 Hz up to 0.499 of the sample rate and, where it

@@ -6,7 +6,7 @@ use tutti_dsp_interpolation::Offset;
 use tutti_dsp_section::Svf;
 use tutti_graph_node::AudioInputs;
 use tutti_nodes_control::{Control, Ports};
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Hz, Q, SampleRate};
 
 /// Which signal a node measures to decide how much gain to apply.
@@ -40,7 +40,7 @@ pub enum KeyFilterKind {
 ///
 /// The cutoff is kept inside the dsp's `Svf::cutoff_range` at the sample rate the node is prepared
 /// for, and the quality from `Svf::MIN_Q` up to `Svf::MAX_Q`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct KeyFilterControls {
     /// The corner of a high-pass, the centre of a band-pass. A control input moves it in octaves.
     pub cutoff: Param<Hz>,

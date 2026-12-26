@@ -10,7 +10,7 @@ use tutti_graph_node::{
     AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor, RenderConfig,
 };
 use tutti_nodes_control::{Control, Ports};
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Amplitude, Hz, SampleRate};
 
 /// The cells an app writes to move a [`SyncedOscillator`] or a [`MinBlepSynced`]; clones share the
@@ -18,7 +18,7 @@ use tutti_units::{Amplitude, Hz, SampleRate};
 ///
 /// The frequencies are the dsp oscillator's to limit: one below zero, NaN or infinite stops its
 /// phase, and one above Nyquist plays at Nyquist.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct SyncedControls {
     /// The master's frequency: each time the master wraps, the wave starts again, so it is the
     /// pitch heard. A control input moves it in octaves, at every frame.

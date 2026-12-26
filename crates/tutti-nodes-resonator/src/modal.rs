@@ -9,7 +9,7 @@ use tutti_dsp_synthesis::{ModalBank, ModalControls, ModalSignals, Modes};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, DesignedValues, Ports};
 use tutti_nodes_idle::Idle;
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Hz, Samples, Seconds, Tail};
 
 /// The lowest frequency the frequency cell reads as.
@@ -19,7 +19,7 @@ const LOWEST: Hz = Hz::new(1.0);
 const SHORTEST: Seconds = Seconds::new(0.001);
 
 /// The cells an app writes to move a [`ModalResonator`]; clones share the cells.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct ModalResonatorControls {
     /// The first mode's frequency, clamped to 1 Hz up to 0.499 of the sample rate; the other modes
     /// keep their ratios to it. A control input adds octaves to it.

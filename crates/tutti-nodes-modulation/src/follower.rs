@@ -10,14 +10,14 @@ use tutti_graph_node::{
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_nodes_idle::Idle;
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Ballistics, SampleRate, Seconds, Tail};
 
 /// The cells an app writes to move an [`EnvelopeFollower`]; clones share the cells.
 ///
 /// A time is a time constant: the frames in which the level covers `1 - 1/e` of the way to a
 /// constant input. A negative time reads as 0, which jumps to the input.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct EnvelopeFollowerControls {
     /// The time constant of a rise. A control input adds to it, in seconds.
     pub attack: Param<Seconds>,

@@ -13,7 +13,7 @@ use tutti_graph_node::{
 };
 use tutti_nodes_control::{Control, Ports};
 use tutti_nodes_cut::CutFade;
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_rt_metrics::SharedCounter;
 use tutti_ump::midi1::{MidiChannel, U7};
 use tutti_ump::{Form, Group, Ump, sysex7};
@@ -63,12 +63,13 @@ const PLANES: usize = 6;
 const OUTPUTS: usize = PLANES / 2;
 
 /// The cells an app writes to move an [`Instrument`]; clones share the cells.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct InstrumentControls {
     /// The gain over the whole output, a linear gain. A control input moves it in decibels, at
     /// every frame.
     pub level: Param<Amplitude>,
     /// The counts.
+    #[controls(skip)]
     pub readings: InstrumentReadings,
 }
 

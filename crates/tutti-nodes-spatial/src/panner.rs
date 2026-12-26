@@ -8,14 +8,14 @@ use tutti_dsp_interpolation::Offset;
 use tutti_dsp_spatial::{PanLaw, pan_gains};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, Ports};
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Pan, Samples};
 
 /// The cell an app writes to move a [`Panner`]; clones share the cell.
 ///
 /// The position is clamped to `Pan::LEFT` up to `Pan::RIGHT` where the node reads it, after the
 /// control input has moved it; the cell keeps what was written.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct PannerControls {
     /// The position from -1 (hard left) to 1 (hard right). A control input adds to it.
     pub pan: Param<Pan>,

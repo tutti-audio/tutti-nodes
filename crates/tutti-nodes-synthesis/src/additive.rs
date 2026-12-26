@@ -9,11 +9,11 @@ use tutti_dsp_synthesis as dsp;
 use tutti_dsp_synthesis::Partials;
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, DesignedValues, Ports};
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Amplitude, Hz, Samples};
 
 /// The cells an app writes to move an [`Additive`] bank; clones share the cells.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct AdditiveControls {
     /// The frequency the partials' ratios multiply, clamped to 0 up to half the sample rate. A
     /// control input adds octaves to it.

@@ -16,7 +16,7 @@ use tutti_nodes_control::{
     Control, DesignedValues, Grid, Ports, TransportReadings, TransportSource, run_range,
 };
 use tutti_nodes_idle::Idle;
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{BeatDuration, Feedback, Frame, Hz, Normalized, Phase, Samples, Tail};
 
 /// The fastest sweep the rate control allows.
@@ -26,7 +26,7 @@ const MAX_RATE: Hz = Hz::new(20.0);
 ///
 /// The rate is clamped to `0..=20` Hz, the depth to `0..=1` and the feedback to `0..=0.99`, where
 /// the phaser reads them, after the control input has moved them; a cell keeps what was written.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct PhaserControls {
     /// How fast the notches sweep. A control input moves it in octaves: +1 doubles it.
     pub rate: Param<Hz>,
@@ -40,7 +40,7 @@ pub struct PhaserControls {
 
 /// The cells an app writes to move a [`Phaser`] made [`synced`](Phaser::synced); clones share the
 /// cells.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct SyncedPhaserControls {
     /// The beats of one cycle of the sweep: 1 is a quarter note. A length that is not above zero
     /// and finite holds the sweep at the start of its first cycle.
@@ -50,6 +50,7 @@ pub struct SyncedPhaserControls {
     /// As [`PhaserControls::feedback`].
     pub feedback: Param<Feedback>,
     /// What the app reads of the node.
+    #[controls(skip)]
     pub readings: TransportReadings,
 }
 

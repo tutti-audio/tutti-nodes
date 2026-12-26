@@ -14,7 +14,7 @@ use tutti_graph_node::{
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Ballistics, CompressionRatio, Db, Hz, Q, Samples, Seconds, Tail};
 
 /// The frames between two reads of the cells and the ratio's control input, and between two designs
@@ -29,7 +29,7 @@ const GRID: usize = 16;
 /// up to the dsp's `MAX_THRESHOLD`, the ratio from 1 up, the times from zero up and the range from 0
 /// to the dsp's `DynamicEqControls::MAX_RANGE` (100 dB). The ratio is kept there with its control
 /// input; what the other control inputs add is kept by the dsp runner in its own domain.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct DynamicEqControls {
     /// The centre of the band. A control input moves it in octaves.
     pub centre: Param<Hz>,

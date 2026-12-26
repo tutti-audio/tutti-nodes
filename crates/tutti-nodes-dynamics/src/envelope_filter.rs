@@ -13,7 +13,7 @@ use tutti_graph_node::{
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Ballistics, Hz, Q, Samples, Seconds, Semitones, Tail};
 
 /// The frames between two reads of the cells, and between two designs of the filter: the cells are
@@ -27,7 +27,7 @@ const GRID: usize = 16;
 /// rate, the depth within the dsp's `EnvelopeFilterControls::MAX_DEPTH` (120 semitones) either way,
 /// the quality from its `Svf::MIN_Q` up to `Svf::MAX_Q` and the times from zero up. What a control
 /// input adds is kept by the dsp runner in the same ranges (the times at zero or more).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct EnvelopeFilterControls {
     /// The cutoff for a silent input. A control input moves it in octaves.
     pub base: Param<Hz>,

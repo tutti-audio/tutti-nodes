@@ -3,7 +3,7 @@
 
 use tutti_dsp_analog_filter::{LadderCoefficients, LadderControls, clamp_drive};
 use tutti_dsp_section::{Section, Svf, SvfCoefficients};
-use tutti_param::{Param, Stepped};
+use tutti_param::{Controls, Param, Stepped};
 use tutti_units::{Bipolar, Drive, Hz, Q, Resonance, SampleRate};
 
 pub use tutti_dsp_analog_filter::{LadderSaturation, LadderType};
@@ -73,7 +73,7 @@ pub enum SvfResponse {
 pub struct SvfFilter;
 
 /// The cells of an [`SvfFilter`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 #[non_exhaustive]
 pub struct SvfCells {
     /// The quality factor; `1 / sqrt(2)`, no peak, at first. It reaches what was written in a
@@ -153,7 +153,7 @@ impl Default for LadderFilter {
 }
 
 /// The cells of a [`LadderFilter`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 #[non_exhaustive]
 pub struct LadderCells {
     /// The feedback as a part of what makes the ladder oscillate by itself; 0 at first. It

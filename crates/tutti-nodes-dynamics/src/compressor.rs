@@ -14,7 +14,7 @@ use tutti_graph_node::{
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Ballistics, CompressionRatio, Db, Seconds, Tail};
 
 /// The frames between two reads of the cells and the ratio's control input, at every frame that is a
@@ -27,7 +27,7 @@ const GRID: usize = 16;
 /// -144 dB) up to the dsp's `MAX_THRESHOLD`, the ratio from 1 up (with its control input), the times
 /// from zero up, the makeup within the dsp's `MAX_MAKEUP` either way. What the other control inputs
 /// add is bounded by the dsp's domain and not by these ranges.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct CompressorControls {
     /// The level above which the signal is compressed, in dB. A control input adds dB.
     pub threshold: Param<Db>,

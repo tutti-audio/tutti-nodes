@@ -9,7 +9,7 @@ use tutti_dsp_recursive_design::CutDesign;
 use tutti_dsp_section::{Series, SeriesFilter, SvfCoefficients};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, Ports};
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Hz, SampleRate};
 
 /// The most sections a cut filter has: a Linkwitz-Riley filter of order 32.
@@ -20,7 +20,7 @@ const SECTIONS: usize = 16;
 /// The cutoff is clamped to [`MIN_CUTOFF`](crate::MIN_CUTOFF) up to 0.499 of the sample rate,
 /// where the filter reads it, after the control input has moved it; a cell keeps what was
 /// written.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct CutControls {
     /// The cutoff: the corner of a Butterworth filter, the point where a Linkwitz-Riley filter is
     /// 6.02 dB down, the passband edge of a Chebyshev I or an elliptic filter and the stopband

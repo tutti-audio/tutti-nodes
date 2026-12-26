@@ -11,7 +11,7 @@ use tutti_graph_node::{
     AudioInput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_rt_slot::SlotReceiver;
 use tutti_units::{Ballistics, Bipolar, Db, Frame, SampleRate, Seconds};
 
@@ -25,12 +25,13 @@ pub const STEREO_TIME: Seconds = crate::RMS_TIME;
 ///
 /// The time is clamped to zero up to [`MAX_TIME`](crate::MAX_TIME) where the meter reads it, after
 /// the control input has moved it; the cell keeps what was written.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct StereoControls {
     /// The time constant of the smoothing of every reading. A control input moves it linearly,
     /// in seconds.
     pub time: Param<Seconds>,
     /// What the app reads of the meter.
+    #[controls(skip)]
     pub readings: StereoReadings,
 }
 
