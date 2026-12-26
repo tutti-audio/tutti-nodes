@@ -222,6 +222,29 @@ fn a_mono_signal_reaches_both_ears_of_a_stereo_room() {
     }
 }
 
+/// A refusal names the reverb's two widths and the response's two, whichever side does not match.
+#[test]
+fn a_channel_refusal_names_both_widths_of_each_side() {
+    for (input, output, inputs, outputs) in [
+        (ChannelMap::MONO, ChannelMap::STEREO, 1, 1),
+        (ChannelMap::STEREO, ChannelMap::MONO, 1, 1),
+    ] {
+        let response = matrix(inputs, outputs, &[&taps(8, &[(1, 1.0)])]);
+        let refused = ConvolutionReverb::from_matrix(input, output, response, swap(0))
+            .map(|_| ())
+            .unwrap_err();
+        assert_eq!(
+            refused,
+            ResponseError::Refused(ResponseRefused::Channels {
+                inputs: input.channels(),
+                outputs: output.channels(),
+                found_inputs: ChannelCount::MONO,
+                found_outputs: ChannelCount::MONO,
+            })
+        );
+    }
+}
+
 #[test]
 fn a_new_response_is_faded_to_under_the_reverb() {
     let (node, controls) =

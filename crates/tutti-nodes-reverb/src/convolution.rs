@@ -1,7 +1,7 @@
 //! The convolution reverb node.
 
 use crate::stage::{Cells, GRID, Reading, Stage, WET_MAX, WET_MIN, amplitude, read};
-use tutti_buffers::{ChannelCount, ChannelMap, Float, Planes, PlanesMut};
+use tutti_buffers::{ChannelMap, Float, Planes, PlanesMut};
 use tutti_dsp_interpolation::{Offset, Ramp};
 use tutti_graph_node::{
     AudioInput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
@@ -199,23 +199,18 @@ impl<F: Float + FftFloat> ConvolutionReverb<F, MatrixImpulseResponse<F>> {
         response: MatrixImpulseResponse<F>,
         swap: Swap,
     ) -> Result<(Self, ConvolutionReverbControls<MatrixImpulseResponse<F>>), ResponseError> {
-        if response.outputs() != output.channels() {
-            return Err(wrong_outputs(output.channels(), response.outputs()));
+        if response.inputs() != input.channels() || response.outputs() != output.channels() {
+            return Err(ResponseRefused::Channels {
+                inputs: input.channels(),
+                outputs: output.channels(),
+                found_inputs: response.inputs(),
+                found_outputs: response.outputs(),
+            }
+            .into());
         }
         let latency = response.latency();
         Self::build(input, output, latency, response, swap)
     }
-}
-
-/// The refusal of a response of `found` outputs in a reverb of `outputs`.
-fn wrong_outputs(outputs: ChannelCount, found: ChannelCount) -> ResponseError {
-    ResponseRefused::Channels {
-        inputs: outputs,
-        outputs,
-        found_inputs: found,
-        found_outputs: found,
-    }
-    .into()
 }
 
 impl<F: Float + FftFloat, R: Response<Float = F>> ConvolutionReverb<F, R> {

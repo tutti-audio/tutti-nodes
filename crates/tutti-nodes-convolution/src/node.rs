@@ -1,6 +1,7 @@
 //! The two convolution nodes and the processor they share.
 
-use crate::response::{Response, wrong_width};
+use crate::ResponseRefused;
+use crate::response::Response;
 use crate::swap::{ResponseHandle, ResponseRunner, ResponseSlot, Swap};
 use crate::{ImpulseResponse, MatrixImpulseResponse, ResponseError};
 use tutti_buffers::{Block, ChannelMap, Float};
@@ -201,8 +202,14 @@ impl<F: Float + FftFloat> MatrixConvolver<F> {
         response: MatrixImpulseResponse<F>,
         swap: Swap,
     ) -> Result<(Self, ConvolverControls<MatrixImpulseResponse<F>>), ResponseError> {
-        if response.outputs() != output.channels() {
-            return Err(wrong_width(output.channels(), response.outputs()).into());
+        if response.inputs() != input.channels() || response.outputs() != output.channels() {
+            return Err(ResponseRefused::Channels {
+                inputs: input.channels(),
+                outputs: output.channels(),
+                found_inputs: response.inputs(),
+                found_outputs: response.outputs(),
+            }
+            .into());
         }
         let (slot, response) = ResponseSlot::new(input.channels(), response, swap)?;
         Ok((

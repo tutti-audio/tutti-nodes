@@ -352,6 +352,34 @@ fn a_response_that_is_not_of_the_nodes_widths_is_refused() {
     }
 }
 
+/// A refusal names the node's two widths and the response's two, whichever side does not match.
+#[test]
+fn a_channel_refusal_names_both_widths_of_each_side() {
+    for (input, output) in [
+        (ChannelMap::MONO, ChannelMap::STEREO),
+        (ChannelMap::STEREO, ChannelMap::MONO),
+    ] {
+        let two_two = matrix(
+            2,
+            2,
+            &[&[1.0], &[0.0], &[0.0], &[1.0]],
+            cut(P, Head::Direct),
+        );
+        let refused = MatrixConvolver::new(input, output, two_two, swap(0, 0))
+            .map(|_| ())
+            .unwrap_err();
+        assert_eq!(
+            refused,
+            ResponseError::Refused(ResponseRefused::Channels {
+                inputs: input.channels(),
+                outputs: output.channels(),
+                found_inputs: ChannelCount::STEREO,
+                found_outputs: ChannelCount::STEREO,
+            })
+        );
+    }
+}
+
 #[test]
 fn taps_that_cannot_be_transformed_are_refused() {
     let build = |taps: &[f64]| {
