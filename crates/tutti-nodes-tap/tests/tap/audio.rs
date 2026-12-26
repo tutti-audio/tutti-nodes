@@ -145,10 +145,11 @@ fn a_gap_appears_exactly_where_frames_were_lost() {
     assert_eq!(block(&mut rig, 30, 4, true), 10);
     // 34..38 fit and follow the 4 lost frames.
     assert_eq!(block(&mut rig, 34, 4, true), 10);
-    let span = |start, frames, gap| Span {
+    let span = |start, frames, lost| Span {
         start: Frame::new(start),
         frames: Samples::new(frames),
-        gap: Samples::new(gap),
+        gap: Samples::new(lost),
+        lost: Samples::new(lost),
     };
     assert_eq!(
         spans,
@@ -176,6 +177,7 @@ fn a_jump_of_the_output_frame_starts_a_span_and_a_jump_forward_is_a_gap() {
         start: Frame::new(start),
         frames: Samples::new(frames),
         gap: Samples::new(gap),
+        lost: Samples::ZERO,
     };
     // A jump back to frame 40 is a new span that no frames lie before.
     assert_eq!(
@@ -225,8 +227,74 @@ fn a_span_the_mark_ring_cannot_note_is_lost_whole_and_counted() {
         spans
             .iter()
             .skip(1)
-            .all(|(span, _)| span.gap == Samples::new(1))
+            .all(|(span, _)| span.gap == Samples::new(1) && span.lost == Samples::ZERO)
     );
+    // The next span that is noted says that one frame was lost, though two more were skipped.
+    fill(&mut rig, port, 1, 200);
+    run(&mut rig, 1, 200);
+    let next = drain(&mut reader, 4)[0].0;
+    let gap = 200 - (2 * MARKS as u64 - 1);
+    assert_eq!((next.gap.get() as u64, next.lost), (gap, Samples::new(1)));
+}
+
+#[test]
+fn a_span_counts_the_lost_frames_apart_from_a_jump() {
+    // 0..10 fit and 10..16 are lost. Then the output frame goes on, or jumps.
+    for (start, gap) in [(16u64, 6), (116, 106), (12, 2), (10, 0), (4, 0)] {
+        let (mut tap, mut reader) = AudioTap::<f32>::new(STEREO, Samples::new(10));
+        let mut rig = rig(&mut tap);
+        let port = audio_input(&rig);
+        fill(&mut rig, port, 16, 0);
+        run(&mut rig, 16, 0);
+        assert_eq!(drain(&mut reader, 16)[0].0.lost, Samples::ZERO);
+        fill(&mut rig, port, 4, start);
+        run(&mut rig, 4, start);
+        let spans = drain(&mut reader, 3);
+        let counts: Vec<_> = spans
+            .iter()
+            .map(|(span, _)| (span.gap.get(), span.lost.get()))
+            .collect();
+        // Only the first piece of the span counts them.
+        assert_eq!(counts, [(gap, 6), (0, 0)], "from frame {start}");
+        assert_eq!(spans[0].0.start, Frame::new(start));
+    }
+}
+
+#[test]
+fn the_lost_frames_of_the_spans_add_up_to_the_losses() {
+    let (mut tap, mut reader) = AudioTap::<f32>::new(STEREO, Samples::new(10));
+    let mut rig = rig(&mut tap);
+    let port = audio_input(&rig);
+    let (mut start, mut lost) = (0u64, 0);
+    for index in 0..200u64 {
+        let frames = 1 + (index * 7 % 13) as usize;
+        fill(&mut rig, port, frames, start);
+        run(&mut rig, frames, start);
+        // Now and then a jump, ahead or back.
+        start = match index % 11 {
+            3 => start + 40,
+            7 => start.saturating_sub(5),
+            _ => start + frames as u64,
+        };
+        if index % 3 == 0 {
+            let before = reader.losses().lost;
+            let spans = drain(&mut reader, 16);
+            lost += spans
+                .iter()
+                .map(|(span, _)| span.lost.get() as u64)
+                .sum::<u64>();
+            assert!(lost <= before);
+        }
+    }
+    // An empty queue and one more frame: all losses are before that.
+    drain(&mut reader, 16)
+        .iter()
+        .for_each(|(span, _)| lost += span.lost.get() as u64);
+    fill(&mut rig, port, 1, start);
+    run(&mut rig, 1, start);
+    lost += drain(&mut reader, 16)[0].0.lost.get() as u64;
+    assert!(lost > 0);
+    assert_eq!(lost, reader.losses().lost);
 }
 
 #[test]
@@ -285,6 +353,7 @@ fn a_tap_prepared_again_after_its_processor_dropped_goes_on_with_a_new_span() {
         start: Frame::new(start),
         frames: Samples::new(8),
         gap: Samples::new(gap),
+        lost: Samples::ZERO,
     };
     let spans: Vec<Span> = drain(&mut reader, 16)
         .into_iter()
