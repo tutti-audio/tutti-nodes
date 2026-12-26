@@ -11,85 +11,79 @@ use tutti_nodes_control::{Control, Ports};
 use tutti_param::{Controls, Param};
 use tutti_units::{Azimuth, Direction, Elevation, Samples};
 
-/// The cells an app writes to move an [`AmbisonicEncoder`]; clones share the cells.
+/// The knobs of an [`AmbisonicEncoder`]: the direction of the source.
 ///
-/// The bearing is clamped to -360 up to 360 degrees and wrapped to -180 up to 180 where the node
-/// reads it, after the control input has moved it, and the height to -90 up to 90 degrees; the
-/// cells keep what was written.
+/// Clones are the same knobs. A knob keeps what you wrote, and the node limits or wraps it when it
+/// reads it.
 #[derive(Clone, Debug, Controls)]
 pub struct AmbisonicEncoderControls {
-    /// The bearing of the source in degrees, counter-clockwise from the front. A control input
-    /// adds degrees to it.
+    /// The bearing of the source in degrees, counter-clockwise from the front. A control input adds
+    /// degrees.
     pub azimuth: Param<Azimuth>,
-    /// The height of the source above the horizontal plane in degrees. A control input adds
-    /// degrees to it.
+    /// The height of the source above the horizontal, -90 to 90 degrees. A control input adds
+    /// degrees.
     pub elevation: Param<Elevation>,
 }
 
-/// A mono source placed in an ambisonic sound field: channel `c` is the source times the real
-/// spherical harmonic `c` of its direction.
+/// Places a mono source in an ambisonic sound field.
 ///
-/// # Ports
+/// The field belongs to no speakers. Decode it with an
+/// [`AmbisonicDecoder`](crate::AmbisonicDecoder) for the ones you have. The *order* of the format
+/// sets how sharp directions are: order `n` has `(n + 1)²` channels.
 ///
-/// The declaration is, in this order:
+/// # Examples
 ///
-/// 1. audio input 0: the source, mono;
-/// 2. audio input 1: the bearing control input, mono, an offset in degrees;
-/// 3. audio input 2: the height control input, mono, an offset in degrees;
-/// 4. audio output 0: the field, of the ambisonic map of the [`AmbisonicFormat`] given to
-///    [`new`](Self::new).
-///
-/// The input and the output differ in width, so the node declares both maps and the graph refuses
-/// a wire to a port of another width. A control input left unwired reads silence, which moves
-/// nothing.
-///
-/// # Convention
-///
-/// The channels are in the AmbiX convention (Nachbar, Zotter, Deleflie and Sontacchi, "AmbiX - A
-/// Suggested Ambisonics Format", 2011): ACN order, `acn = n^2 + n + m` for the degree `n` and
-/// index `m` in `-n..=n`, with the real spherical harmonics without the Condon-Shortley phase,
-/// scaled SN3D, or N3D (SN3D times `sqrt(2n + 1)` in degree `n`). The first four channels are
-/// `1, y, z, x` with `x` ahead, `y` to the left and `z` up: a source at bearing `phi`
-/// (counter-clockwise from the front) and height `theta` has `y = sin(phi) cos(theta)`,
-/// `z = sin(theta)` and `x = cos(phi) cos(theta)`. A format of another order or scaling is
-/// refused by [`new`](Self::new).
-///
-/// # Controls
-///
-/// The coefficients are aimed at every frame that is a multiple of [`GRID`] (counted
-/// from frame 0 of the graph's outputs, so the output does not depend on where the blocks were
-/// cut), at the direction the controls have at that frame, and each moves in a straight line to
-/// its new value in [`GRID`] frames. A control input that is NaN or infinite at that
-/// frame moves nothing.
-///
-/// With the control inputs silent the cells are read once a block, at its first such frame, so a
-/// write made while a block renders is heard from the next one on.
-///
-/// # Latency, tail and idle
-///
-/// The latency and the tail are none. With the source and both control inputs silent the node
-/// reports idle, whether or not a glide has arrived. A write to a cell wakes a skipped node. The
-/// first call after a skip moves the coefficients on by the frames skipped
-/// (`AmbisonicEncoder::advance` of the dsp) before it reads a cell, so from that call on the node
-/// plays as one called all along does.
-///
-/// # Example
+/// A source to the left, at first order. Its four channels are W (everywhere), Y (left), Z (up) and
+/// X (front):
 ///
 /// ```
 /// use tutti_buffers::{AmbisonicFormat, AmbisonicOrder};
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_spatial::AmbisonicEncoder;
 /// use tutti_units::{Azimuth, Direction, Elevation};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let format = AmbisonicFormat::ambix(AmbisonicOrder::new(1).unwrap());
+/// let first_order = AmbisonicFormat::ambix(AmbisonicOrder::new(1).unwrap());
 /// let left = Direction::new(Azimuth::new(90.0), Elevation::default());
-/// let (mut encoder, controls) = AmbisonicEncoder::<f32>::new(format, left)?;
-/// controls.azimuth.store(Azimuth::new(0.0));
-/// let (declaration, _processor) = prepare_alone(&mut encoder, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_outputs().len(), 1);
+/// let (mut encoder, _knobs) = AmbisonicEncoder::<f32>::new(first_order, left)?;
+///
+/// let mut rig = NodeRig::prepare(&mut encoder, RenderConfig::default())?;
+/// let [source, ..] = rig.declaration().audio_inputs().indices::<3>()?;
+/// let [field] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(source).plane_mut(0).fill(0.5);
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(64), start)?;
+///
+/// let heard = rig.audio_output(field);
+/// for (channel, expected) in [0.5, 0.5, 0.0, 0.0].into_iter().enumerate() {
+///     assert!((heard.plane(channel)[63] - expected).abs() < 1e-6);
+/// }
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the source, mono |
+/// | audio input 1 | the bearing control input, mono: degrees |
+/// | audio input 2 | the height control input, mono: degrees |
+/// | audio output 0 | the field, with the channels of the format |
+///
+/// # The AmbiX convention
+///
+/// Channels are in ACN order, channel `n² + n + m` for degree `n` and index `m` in `-n..=n`. They
+/// are real spherical harmonics without the Condon-Shortley phase, scaled SN3D or N3D (SN3D times
+/// `sqrt(2n + 1)`). Any other order or scaling is refused.
+///
+/// At first order a source at bearing `phi` and height `theta` has `y = sin(phi) cos(theta)`,
+/// `z = sin(theta)` and `x = cos(phi) cos(theta)` (Nachbar, Zotter, Deleflie and Sontacchi, "AmbiX - A
+/// Suggested Ambisonics Format", 2011).
+///
+/// # Latency, tail and idle
+///
+/// The node has no latency and no tail. It rests once its inputs are silent. See
+/// [Resting and skipping](crate#resting-and-skipping).
 #[derive(Debug)]
 pub struct AmbisonicEncoder<F> {
     format: AmbisonicFormat,
@@ -99,12 +93,14 @@ pub struct AmbisonicEncoder<F> {
 }
 
 impl<F: Float> AmbisonicEncoder<F> {
-    /// An encoder to `format` with the source at `direction`, and the cells that move it.
+    /// Creates an encoder to `format` with the source at `direction`, and its knobs.
+    ///
+    /// See [`AmbisonicEncoder`] for an example.
     ///
     /// # Errors
     ///
-    /// [`HarmonicsError`] for a format other than ACN order with SN3D or N3D scaling and for a
-    /// direction whose bearing is NaN or infinite.
+    /// Returns [`HarmonicsError`] for a format other than ACN order with SN3D or N3D scaling, and
+    /// for a direction whose bearing is NaN or infinite.
     pub fn new(
         format: AmbisonicFormat,
         direction: Direction,

@@ -11,76 +11,77 @@ use tutti_nodes_idle::Idle;
 use tutti_param::{Controls, Param};
 use tutti_units::{Metres, Samples, Tail};
 
-/// The cell an app writes to move a [`Distance`]; clones share the cell.
-///
-/// The distance is clamped to 0 up to the design's `max_distance` where the node reads it, after
-/// the control input has moved it; the cell keeps what was written.
+/// The knob of a [`Distance`]. Clones are the same knob.
 #[derive(Clone, Debug, Controls)]
 pub struct DistanceControls {
-    /// The distance of the source from the listener. A control input adds metres to it.
+    /// How far the source is from the listener, up to the design's `max_distance`. A control input
+    /// adds metres.
     pub distance: Param<Metres>,
 }
 
-/// A source at a distance from the listener: the input delayed by the travel time, attenuated by
-/// the inverse-distance law and, if the design asks, low-passed by the air.
+/// Makes a source sound far away: later, quieter and, if you ask, duller.
 ///
-/// # Ports
+/// The sound is delayed by its travel time, and is 6 dB quieter for each doubling of the distance.
+/// While the distance changes the pitch bends, as a passing siren's does (the *Doppler effect*).
 ///
-/// The declaration is, in this order:
+/// # Examples
 ///
-/// 1. audio input 0: the source, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio input 1: the distance control input, mono, an offset in metres added to the distance;
-/// 3. audio output 0: the source at the distance, of the source's map.
-///
-/// A control input left unwired reads silence, which moves nothing.
-///
-/// # Controls
-///
-/// At distance `r` metres and reference distance `r_ref` the output is the input delayed by
-/// `r / c` (`c` the design's speed) times the gain `r_ref / max(r, r_ref)`: 6 dB less for each
-/// doubling of the distance beyond the reference, and no boost inside it. With an `air_cutoff` in
-/// the design the output also passes a one-pole low-pass of DC gain 1 whose cutoff is
-/// `air_cutoff * r_ref / max(r, r_ref)`, limited to the Nyquist frequency.
-///
-/// The distance is aimed at every frame that is a multiple of [`GRID`](crate::GRID) (counted from
-/// frame 0 of the graph's outputs, so the output does not depend on where the blocks were cut), at
-/// the value the control has at that frame. The dsp reaches it in the design's `glide` frames, or
-/// in as many as keep the delay at the design's `slew`, whichever is longer: a moving distance is
-/// the Doppler effect. A control input that is NaN or infinite at that frame moves nothing.
-///
-/// With the control inputs silent the cells are read once a block, at its first such frame, so a
-/// write made while a block renders is heard from the next one on.
-///
-/// # Latency, tail and idle
-///
-/// The latency is none: the delay is the effect. The tail is the dsp's (`Distance::tail`, to 120 dB
-/// down) for the distance it moves to or from: the delay and the frames of a read, which are exact,
-/// and with an air cutoff the air's ring-out. With the signal and the control input silent for it
-/// the node reports idle and clears the line and the air in that call, whether or not the distance
-/// has arrived at its aim.
-///
-/// A write to a cell wakes a skipped node. The first call after a skip moves the distance on by the
-/// frames skipped before it reads a cell, so the output is that of a node called all along. A node
-/// first called past frame 0 of the graph's outputs takes its cell's distance at once.
-///
-/// # Example
+/// A source 3.43 m away arrives about 10 ms late, at a bit under a third of its level:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_dsp_spatial::DistanceDesign;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
-/// use tutti_nodes_spatial::Distance;
+/// use tutti_nodes_spatial::{Distance, DistanceDesign};
 /// use tutti_units::Metres;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let design = DistanceDesign::new(Metres::new(50.0).unwrap());
-/// let (mut distance, controls) =
-///     Distance::<f32>::new(ChannelMap::MONO, design, Metres::new(3.43).unwrap());
-/// controls.distance.store(Metres::new(10.0).unwrap());
-/// let (declaration, _processor) = prepare_alone(&mut distance, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 2);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// let farthest = DistanceDesign::new(Metres::new(50.0).unwrap());
+/// let (mut distance, _knobs) =
+///     Distance::<f32>::new(ChannelMap::MONO, farthest, Metres::new(3.43).unwrap());
+///
+/// let mut rig = NodeRig::prepare(&mut distance, RenderConfig::default())?;
+/// let [source, _control] = rig.declaration().audio_inputs().indices()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(source).plane_mut(0).fill(1.0);
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(512), start)?;
+///
+/// let heard = rig.audio_output(out).plane(0);
+/// assert!(heard[..470].iter().all(|&y| y == 0.0));
+/// assert!((heard[511] - 1.0 / 3.43).abs() < 1e-3);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the source, with the channels given to [`new`](Self::new) |
+/// | audio input 1 | the distance control input, mono: metres |
+/// | audio output 0 | the source at the distance, with the same channels |
+///
+/// # The design
+///
+/// A [`DistanceDesign`] fixes the farthest distance, the reference distance, the speed of sound, an
+/// optional filter for the air, and how fast the distance may change.
+///
+/// At `r` metres the input is delayed by `r / c`, with `c` the speed, and multiplied by
+/// `r_ref / max(r, r_ref)`. Inside the reference distance it gets no louder.
+///
+/// With an `air_cutoff` the output also goes through a low-pass filter, whose cutoff is
+/// `air_cutoff * r_ref / max(r, r_ref)`, at most half the sample rate.
+///
+/// # Changing the distance
+///
+/// A new distance is reached in the design's `glide` frames, or in as many as keep the change of
+/// delay within its `slew`, whichever is longer. With nothing on the control input, a stored
+/// distance is read once a block.
+///
+/// # Latency, tail and idle
+///
+/// The node has no latency: the delay is the effect. It rests once the source has been silent for
+/// the delay (and the air filter's ring), even if the distance has not arrived. See
+/// [Resting and skipping](crate#resting-and-skipping).
 #[derive(Debug)]
 pub struct Distance<F> {
     map: ChannelMap,
@@ -90,10 +91,23 @@ pub struct Distance<F> {
 }
 
 impl<F: Float> Distance<F> {
-    /// A source over `map` built for `design`, at `distance`, and the cell that moves the distance.
+    /// Creates a source over `map` at `distance`, and the knob that moves it.
     ///
-    /// A design the dsp refuses (a slew that is not above zero, a farthest distance whose delay
-    /// is longer than the longest line) is refused by `prepare`.
+    /// A design that cannot be used (a `slew` that is not above zero, or a farthest distance too
+    /// long for a delay line) is refused when the graph prepares the node.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_nodes_spatial::{Distance, DistanceDesign};
+    /// use tutti_units::Metres;
+    ///
+    /// let design = DistanceDesign::new(Metres::new(50.0).unwrap());
+    /// let near = Metres::new(2.0).unwrap();
+    /// let (_node, knobs) = Distance::<f32>::new(ChannelMap::MONO, design, near);
+    /// assert_eq!(knobs.distance.load(), near);
+    /// ```
     #[must_use]
     pub fn new(
         map: ChannelMap,

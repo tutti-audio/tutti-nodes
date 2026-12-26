@@ -3,7 +3,7 @@ name = "tutti-nodes-spatial"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Spatial nodes for the tutti graph: pan, mid/side, width, polarity, distance, VBAP, ambisonic encode, rotate and decode, and the channel fold, each control a cell and a control input"
+description = "Placing sound in an audio graph: pan, width, distance, surround, headphones and ambisonics"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -55,6 +55,9 @@ tutti-nodes-contract = { path = "../../testing/tutti-nodes-contract" }
 # The allocation gate: the test binary installs `AllocDisabler`.
 assert_no_alloc.workspace = true
 tutti-graph-node = { workspace = true, features = ["testing"] }
+# The examples play a tone through a graph.
+tutti-graph.workspace = true
+tutti-nodes-oscillator = { path = "../tutti-nodes-oscillator" }
 
 [[test]]
 name = "spatial"

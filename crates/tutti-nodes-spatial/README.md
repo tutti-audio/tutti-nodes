@@ -1,45 +1,88 @@
 # tutti-nodes-spatial
 
-Spatial nodes for the tutti graph: nodes that place a source, widen a pair, delay and attenuate it by distance, and convert it between channel maps, over `tutti-dsp-spatial`.
+[![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
+[![rust 1.100+](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml)
 
-| Node | What it does | Ports, in order |
-|---|---|---|
-| `Panner<F>` | A mono source between two speakers under a `PanLaw` chosen when it is built (`Param<Pan>`, -1 to 1). | source (mono), position control input, feeds (stereo) |
-| `MidSide<F>` | A stereo pair to mid/side or back, as the `Conversion` says: `M = (L + R) / 2`, `S = (L - R) / 2`. | pair (stereo), pair (stereo) |
-| `Width<F>` | The side of a pair scaled by a `Param<StereoWidth>` (0, the mono sum, up to 12). | pair (stereo), width control input, pair (stereo) |
-| `Polarity<F>` | The sign of chosen channels flipped, of any `ChannelMap`. | signal, signal |
-| `Distance<F>` | A source at a distance (`Param<Metres>`): delayed by the travel time, attenuated by the inverse-distance law, optionally low-passed by the air. | signal, distance control input, signal |
-| `Vbap<F>` | A mono source panned to the speakers of a `SpeakerLayout` by vector base amplitude panning, widened by multiple-direction panning (`Param<Azimuth>`, `Param<Elevation>`, `Param<SpreadAngle>`). | source (mono), bearing, height and spread control inputs, one feed for each speaker |
-| `AmbisonicEncoder<F>` | A mono source placed in an AmbiX field (ACN order, SN3D or N3D) at a bearing and a height. | source (mono), bearing and height control inputs, field |
-| `AmbisonicRotator<F>` | A field turned: the front carried to a bearing and a height, after a roll (`Param<ArcDegrees>`). | field, bearing, height and roll control inputs, field |
-| `AmbisonicDecoder<F>` | A field decoded to the speakers of a layout by sampling or all-round decoding (`Decoding`). | field, one feed for each speaker |
-| `Hrtf<F>` (feature `fft`) | A mono source rendered for headphones through the measured responses of an `HrtfSet`, blended between the measured directions (`Param<Azimuth>`, `Param<Elevation>`). | source (mono), bearing and height control inputs, ears (stereo) |
-| `Fold<F>` | A signal converted from one `ChannelMap` to another: the ITU-R BS.775 downmix and its upmix, a speaker layout into another, an ambisonic format into another. | signal, signal |
+Placing sound in an audio graph: left or right, near or far, or all around the listener.
 
-```rust
-use tutti_graph_node::testing::prepare_alone;
-use tutti_graph_node::RenderConfig;
-use tutti_nodes_spatial::{PanLaw, Panner};
-use tutti_units::Pan;
+- Pan a mono sound, widen a stereo pair, or make a source sound far away.
+- Surround speakers, headphones and ambisonics.
+- Convert between sets of channels, such as 5.1 into stereo.
 
-let (mut panner, controls) = Panner::<f32>::new(PanLaw::Sine, Pan::default());
-// An app moves the position through the cell, from any thread.
-controls.pan.store(Pan::LEFT);
+The graph itself is [tutti-graph](https://github.com/tutti-audio/tutti-graph): it joins *nodes*, such as these, with wires and plays the result.
 
-let (declaration, _processor) = prepare_alone(&mut panner, &RenderConfig::default())?;
-assert_eq!(declaration.audio_inputs().len(), 2);
-assert_eq!(declaration.audio_outputs().len(), 1);
-# Ok::<(), tutti_graph_node::PrepareError>(())
+## Example
+
+```toml
+[dependencies]
+tutti-nodes-spatial = { git = "https://github.com/tutti-audio/tutti-nodes" }
+tutti-nodes-oscillator = { git = "https://github.com/tutti-audio/tutti-nodes" }
+tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "b5feee0967f840597a62ef34b561d3a23527499f" }
+tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "3c1b1b05e59207b4966eac702d26c956ed9b8d39" }
+tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "c7a169b9d93cc75959d4bd389025eefb3ce7f18a" }
 ```
 
-Each node that changes width declares its input and output maps explicitly, and the graph refuses a wire to a port of another width: the node never guesses what the app wired. A node that converts a width the app has not chosen does not exist; `Fold` is the node the app places where two maps differ.
+Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.
 
-Each control is a cell the app writes through the node's `*Controls` struct and a mono control input that the node always declares; the value on the input is added to the cell in the cell's own unit (`tutti-nodes-control`'s `Linear`: a pan position, a width, metres, degrees), and an unwired input adds nothing. A bearing, a height and a roll are in degrees, counter-clockwise from the front, and a bearing wraps.
+A mono tone is placed to the left in stereo, then moved to the middle:
 
-Every node that has a control aims it every 16 frames (`GRID`) at the value of its control, counted from frame 0 of the graph's outputs, so the output is the same bits whatever the renderer's block length, and the dsp glides to the aim in 16 frames (the distance in the design's `glide` or at its `slew`, whichever is longer). A write to a cell wakes a skipped node. The first call after a skip moves the glide on by the frames skipped (the dsp's `advance`; `Hrtf`'s convolvers with it) before it reads a cell, so a node plays as one called all along; a first call past frame 0 takes its cells' values at once and reads the control inputs from the next multiple of 16. A node reports idle once its signal and control inputs are silent, whether or not a glide has arrived; `Distance` and `Hrtf` also wait for the dsp's tail. The others have no tail.
+```rust
+use tutti_buffers::ChannelMap;
+use tutti_graph::{Graph, NodeKey, Port, Samples, Wire};
+use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
+use tutti_nodes_spatial::{PanLaw, Panner};
+use tutti_units::{Amplitude, Hz, Pan};
 
-The ambisonic nodes are in the AmbiX convention, ACN order with SN3D or N3D scaling, as `tutti-dsp-spatial` states it. `Hrtf` is behind the `fft` feature, because its partitioned convolver needs std's FFT; the `HrtfSet` it renders is built by the app for the rate the graph runs at, and `prepare` refuses a set of another rate (`HrtfRateMismatch`).
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let parts = Graph::<f32>::builder().build()?;
+    let (mut graph, mut renderer) = (parts.graph, parts.renderer);
 
-The crate adapts an algorithm to the node interface and holds no algorithm of its own.
+    // A node comes with its knobs. The node goes into the graph, and you keep the knobs.
+    let (tone, _) = Oscillator::<f32>::new(OscillatorWave::Sine, Hz::new(440.0), Amplitude::UNITY);
+    let (panner, knobs) = Panner::new(PanLaw::Sine, Pan::LEFT);
 
-The `serde` feature adds `Serialize` and `Deserialize` to the settings an app saves: `Decoding`, and the settings of `tutti-dsp-spatial`.
+    // Add the two nodes and a stereo speaker pair, each under a key you choose.
+    let (tone_key, pan_key) = (NodeKey::new(1), NodeKey::new(2));
+    let [tone_out] = graph.add(tone_key, tone)?.audio_outputs().indices()?;
+    let ports = graph.add(pan_key, panner)?;
+    let [source, _control] = ports.audio_inputs().indices()?;
+    let [pair] = ports.audio_outputs().indices()?; // one port of two channels
+    let speakers = graph.add_output(NodeKey::new(3), ChannelMap::STEREO)?;
+
+    // Wire them: tone to panner, panner to speakers.
+    graph.connect(Wire::audio(Port::new(tone_key, tone_out), Port::new(pan_key, source)))?;
+    graph.connect(Wire::audio(Port::new(pan_key, pair), speakers))?;
+    graph.commit()?;
+
+    // On the audio thread: the loudest sample of each speaker over 10 ms.
+    let mut loudest = || {
+        let mut peak = [0.0f32; 2];
+        renderer.render(Samples::new(480), |_, _, planes| {
+            for (side, peak) in peak.iter_mut().enumerate() {
+                *peak = planes.plane(side).iter().fold(*peak, |p, x| p.max(x.abs()));
+            }
+        });
+        peak
+    };
+    let [left, right] = loudest();
+    assert!(left > 0.99 && right == 0.0);
+
+    // From any thread: move it to the middle.
+    knobs.pan.store(Pan::default());
+    loudest(); // the sound glides over at the start of this one
+    let [left, right] = loudest();
+    assert!((left - 0.707).abs() < 0.01); // both 3 dB down
+    assert!((right - 0.707).abs() < 0.01);
+    Ok(())
+}
+```
+
+The [documentation of the crate](https://github.com/tutti-audio/tutti-nodes/blob/main/crates/tutti-nodes-spatial/src/lib.rs) says which node to use for what. Build it with `cargo doc --open -p tutti-nodes-spatial`.
+
+The optional `fft` feature adds the headphone renderer, and `serde` saves and loads settings. The crate needs the standard library, 64-bit atomics and Rust 1.100 or later.
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](https://github.com/tutti-audio/tutti-nodes/blob/main/LICENSE-APACHE) or [MIT license](https://github.com/tutti-audio/tutti-nodes/blob/main/LICENSE-MIT) at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in these crates by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

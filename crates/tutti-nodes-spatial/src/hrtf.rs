@@ -12,86 +12,86 @@ use tutti_nodes_control::{Control, Ports};
 use tutti_param::{Controls, Param};
 use tutti_units::{Azimuth, Direction, Elevation, Samples, Tail};
 
-/// The cells an app writes to move an [`Hrtf`]; clones share the cells.
+/// The knobs of an [`Hrtf`]: the direction of the source.
 ///
-/// The bearing is clamped to -360 up to 360 degrees and wrapped to -180 up to 180 where the node
-/// reads it, after the control input has moved it, and the height to -90 up to 90 degrees; the
-/// cells keep what was written.
+/// Clones are the same knobs. A knob keeps what you wrote, and the node limits or wraps it when it
+/// reads it.
 #[derive(Clone, Debug, Controls)]
 pub struct HrtfControls {
-    /// The bearing of the source in degrees, counter-clockwise from the front. A control input
-    /// adds degrees to it.
+    /// The bearing of the source in degrees, counter-clockwise from the front. A control input adds
+    /// degrees.
     pub azimuth: Param<Azimuth>,
-    /// The height of the source above the horizontal plane in degrees. A control input adds
-    /// degrees to it.
+    /// The height of the source above the horizontal, -90 to 90 degrees. A control input adds
+    /// degrees.
     pub elevation: Param<Elevation>,
 }
 
-/// A mono source rendered for headphones through measured head-related impulse responses.
+/// Places a mono source around a listener wearing headphones.
 ///
-/// # Ports
+/// It filters the source the way a head and ears would, with responses measured on a real head.
+/// These are *head-related impulse responses*, gathered in an [`HrtfSet`].
 ///
-/// The declaration is, in this order:
+/// # Examples
 ///
-/// 1. audio input 0: the source, mono;
-/// 2. audio input 1: the bearing control input, mono, an offset in degrees;
-/// 3. audio input 2: the height control input, mono, an offset in degrees;
-/// 4. audio output 0: the left and the right ear, stereo.
-///
-/// A control input left unwired reads silence, which moves nothing.
-///
-/// # Controls
-///
-/// The source is convolved with the responses of the vertices of the pair or triplet of measured
-/// directions the source direction lies in, blended by the coordinates of the direction in that base
-/// scaled to sum to 1 (`tutti_dsp_spatial::HrtfBinaural`). A source on a measured direction is that
-/// measurement's pair of responses alone. The weights are aimed at every frame that is a multiple
-/// of [`GRID`] (counted from frame 0 of the graph's outputs, so the output does not
-/// depend on where the blocks were cut) and glide in [`GRID`] frames. A direction no
-/// base of the set contains is the measurement nearest it by angle, and every direction has
-/// weights (a bearing that is NaN or infinite is the front). A control input that is NaN or
-/// infinite at that frame moves nothing.
-///
-/// The set (`HrtfSet::new`) is for one rate, and `prepare` refuses a graph at another: a
-/// [`PrepareError::Failed`] whose source is an
-/// [`HrtfRateMismatch`](crate::HrtfRateMismatch).
-///
-/// # Latency, tail and idle
-///
-/// The latency is none: the head of every response is a direct filter. The tail is the frames of a
-/// response after its first, exact, so with the source and both control inputs silent for it the
-/// node reports idle and clears the convolvers in that call, whether or not the weights have
-/// arrived at their aims.
-///
-/// A write to a cell wakes a skipped node. The first call after a skip moves the weights and the
-/// convolvers on by the frames skipped before it reads a cell, so the output is that of a node
-/// called all along. A node first called past frame 0 of the graph's outputs takes its cells'
-/// direction at once.
-///
-/// # Example
+/// A set of two measurements. A source in the direction of the first sounds as it measured:
 ///
 /// ```
 /// use std::sync::Arc;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_spatial::{Hrtf, HrtfMeasurement, HrtfSet};
 /// use tutti_units::{Azimuth, Direction, Elevation, SampleRate, Samples};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::Frame;
 ///
 /// let at = |azimuth| Direction::new(Azimuth::new(azimuth), Elevation::default());
 /// let loud = [1.0f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
-/// let quiet = [0.5f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+/// let soft = [0.5f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
 /// let measurements = [
-///     HrtfMeasurement { direction: at(30.0), left: &loud, right: &quiet },
-///     HrtfMeasurement { direction: at(-30.0), left: &quiet, right: &loud },
+///     HrtfMeasurement { direction: at(30.0), left: &loud, right: &soft },
+///     HrtfMeasurement { direction: at(-30.0), left: &soft, right: &loud },
 /// ];
 /// let rate = SampleRate::HZ_48000;
-/// let set = Arc::new(HrtfSet::<f32>::new(&measurements, rate, rate, Samples::new(8))?);
-/// let (mut hrtf, controls) = Hrtf::new(set, at(30.0));
-/// controls.azimuth.store(Azimuth::new(-30.0));
-/// let (declaration, _processor) = prepare_alone(&mut hrtf, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 3);
+/// let set = HrtfSet::<f32>::new(&measurements, rate, rate, Samples::new(8))?;
+/// let (mut hrtf, _knobs) = Hrtf::new(Arc::new(set), at(30.0));
+///
+/// let mut rig = NodeRig::prepare(&mut hrtf, RenderConfig::default())?;
+/// let [source, ..] = rig.declaration().audio_inputs().indices::<3>()?;
+/// let [ears] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(source).plane_mut(0)[0] = 1.0; // a click
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(64), start)?;
+///
+/// let heard = rig.audio_output(ears);
+/// assert!((heard.plane(0)[0] - 1.0).abs() < 1e-5); // the left ear
+/// assert!((heard.plane(1)[0] - 0.5).abs() < 1e-5);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the source, mono |
+/// | audio input 1 | the bearing control input, mono: degrees |
+/// | audio input 2 | the height control input, mono: degrees |
+/// | audio output 0 | the left and right ear, stereo |
+///
+/// # Between measurements
+///
+/// A direction between measured ones blends the two or three around it, with weights that sum to 1.
+/// One that nothing surrounds takes the nearest measurement. A new direction is reached in 16
+/// frames, and a bearing that is NaN or infinite counts as the front.
+///
+/// # The set's sample rate
+///
+/// An [`HrtfSet`] is made for one sample rate. A graph at another refuses the node:
+/// a [`PrepareError::Failed`] whose source is an [`HrtfRateMismatch`](crate::HrtfRateMismatch).
+///
+/// # Latency, tail and idle
+///
+/// The node has no latency. It rests once the source has been silent for the length of a response.
+/// See [Resting and skipping](crate#resting-and-skipping).
+///
+/// A NaN or an infinity in the output is passed on, and the node then forgets what it heard.
 #[derive(Debug)]
 pub struct Hrtf<F: Float + FftFloat> {
     set: Arc<HrtfSet<F>>,
@@ -100,7 +100,9 @@ pub struct Hrtf<F: Float + FftFloat> {
 }
 
 impl<F: Float + FftFloat> Hrtf<F> {
-    /// A renderer of `set` with the source at `direction`, and the cells that move it.
+    /// Creates a renderer of `set` with the source at `direction`, and its knobs.
+    ///
+    /// See [`Hrtf`] for an example.
     #[must_use]
     pub fn new(set: Arc<HrtfSet<F>>, direction: Direction) -> (Self, HrtfControls) {
         let controls = HrtfControls {

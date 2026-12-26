@@ -15,86 +15,80 @@ use tutti_nodes_control::{Control, Ports};
 use tutti_param::{Controls, Param};
 use tutti_units::{ArcDegrees, Azimuth, Direction, Elevation, Samples};
 
-/// The cells an app writes to move an [`AmbisonicRotator`]; clones share the cells.
+/// The knobs of an [`AmbisonicRotator`].
 ///
-/// The bearing and the roll are clamped to -360 up to 360 degrees and wrapped to -180 up to 180
-/// where the node reads them, after the control input has moved them, and the height to -90 up to
-/// 90 degrees; the cells keep what was written.
+/// Clones are the same knobs. A knob keeps what you wrote, and the node limits or wraps it when it
+/// reads it.
 #[derive(Clone, Debug, Controls)]
 pub struct AmbisonicRotatorControls {
-    /// The bearing the front of the field is carried to, in degrees, counter-clockwise from the
-    /// front. A control input adds degrees to it.
+    /// The bearing the front of the field is turned to, counter-clockwise. A control input adds
+    /// degrees.
     pub azimuth: Param<Azimuth>,
-    /// The height the front of the field is carried to, in degrees. A control input adds degrees
-    /// to it.
+    /// The height the front of the field is tipped to, -90 to 90 degrees. A control input adds
+    /// degrees.
     pub elevation: Param<Elevation>,
-    /// The roll of the field about its new front, an arc positive from the left toward the top. A
-    /// control input adds degrees to it.
+    /// The roll about the new front, positive from the left toward the top. A control input adds
+    /// degrees.
     pub roll: Param<ArcDegrees>,
 }
 
-/// A sound field turned: the rotation that carries the front to a direction, after a roll about
-/// the front.
+/// Turns a whole ambisonic sound field, as when a listener's head turns the other way.
 ///
-/// # Ports
+/// First it rolls the field about its front, then carries the front to a bearing and a height.
 ///
-/// The declaration is, in this order:
+/// # Examples
 ///
-/// 1. audio input 0: the field, of the ambisonic map of the [`AmbisonicFormat`] given to
-///    [`new`](Self::new);
-/// 2. audio input 1: the bearing control input, mono, an offset in degrees;
-/// 3. audio input 2: the height control input, mono, an offset in degrees;
-/// 4. audio input 3: the roll control input, mono, an offset in degrees;
-/// 5. audio output 0: the turned field, of the field's map.
-///
-/// A control input left unwired reads silence, which moves nothing.
-///
-/// # Convention
-///
-/// The field is in the AmbiX convention (ACN order, SN3D or N3D; the encoder's documentation
-/// states it). A rotation is block diagonal by degree and each block is orthogonal, so it
-/// preserves the energy of every degree and the sum of the squares of the channels of a frame
-/// (under SN3D, weighted by `2n + 1` per degree), and the scaling of a degree does not change the
-/// block. The roll is an arc ([`ArcDegrees`]), which a whole turn leaves
-/// where it was.
-///
-/// # Controls
-///
-/// The rotation is aimed at every frame that is a multiple of [`GRID`] (counted from
-/// frame 0 of the graph's outputs, so the output does not depend on where the blocks were cut),
-/// at the angles the controls have at that frame, and the dsp's rotator blends linearly from the
-/// matrix it has to the new one in [`GRID`] frames. A blend of two orthogonal
-/// matrices is not orthogonal, so the energy dips during a glide and is the input's again once it
-/// has arrived. A control input that is NaN or infinite at that frame moves nothing.
-///
-/// With the control inputs silent the cells are read once a block, at its first such frame, so a
-/// write made while a block renders is heard from the next one on.
-///
-/// # Latency, tail and idle
-///
-/// The latency and the tail are none. With the field and all three control inputs silent the node
-/// reports idle, whether or not a glide has arrived. A write to a cell wakes a skipped node. The
-/// first call after a skip moves the rotation on by the frames skipped (`AmbisonicRotator::advance`
-/// of the dsp) before it reads a cell, so from that call on the node plays as one called all along
-/// does.
-///
-/// # Example
+/// A sound from the front, turned 90 degrees, comes from the left:
 ///
 /// ```
 /// use tutti_buffers::{AmbisonicFormat, AmbisonicOrder};
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_spatial::AmbisonicRotator;
 /// use tutti_units::{ArcDegrees, Azimuth, Direction, Elevation};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let format = AmbisonicFormat::ambix(AmbisonicOrder::new(2).unwrap());
-/// let front = Direction::new(Azimuth::new(0.0), Elevation::default());
-/// let (mut rotator, controls) = AmbisonicRotator::<f32>::new(format, front, ArcDegrees::new(0.0))?;
-/// controls.azimuth.store(Azimuth::new(90.0));
-/// let (declaration, _processor) = prepare_alone(&mut rotator, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 4);
+/// let first_order = AmbisonicFormat::ambix(AmbisonicOrder::new(1).unwrap());
+/// let left = Direction::new(Azimuth::new(90.0), Elevation::default());
+/// let (mut rotator, _knobs) =
+///     AmbisonicRotator::<f32>::new(first_order, left, ArcDegrees::new(0.0))?;
+///
+/// let mut rig = NodeRig::prepare(&mut rotator, RenderConfig::default())?;
+/// let [field_in, ..] = rig.declaration().audio_inputs().indices::<4>()?;
+/// let [field_out] = rig.declaration().audio_outputs().indices()?;
+/// // The channels are W, Y, Z, X: a source in front has W and X.
+/// rig.audio_input_mut(field_in).plane_mut(0).fill(0.5);
+/// rig.audio_input_mut(field_in).plane_mut(3).fill(0.5);
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(64), start)?;
+///
+/// let heard = rig.audio_output(field_out);
+/// assert!((heard.plane(1)[63] - 0.5).abs() < 1e-6); // now it is Y, the left
+/// assert!(heard.plane(3)[63].abs() < 1e-6);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the field, with the channels of the format |
+/// | audio input 1 | the bearing control input, mono: degrees |
+/// | audio input 2 | the height control input, mono: degrees |
+/// | audio input 3 | the roll control input, mono: degrees |
+/// | audio output 0 | the turned field, with the same channels |
+///
+/// # Energy while turning
+///
+/// The field is in the AmbiX convention, as [`AmbisonicEncoder`](crate::AmbisonicEncoder) says. A
+/// turn keeps the energy of each degree.
+///
+/// While it glides to a new turn, the node blends the old matrix into the new one over 16 frames.
+/// The energy dips meanwhile and is back once it has arrived.
+///
+/// # Latency, tail and idle
+///
+/// The node has no latency and no tail. It rests once its inputs are silent. See
+/// [Resting and skipping](crate#resting-and-skipping).
 #[derive(Debug)]
 pub struct AmbisonicRotator<F> {
     format: AmbisonicFormat,
@@ -105,12 +99,14 @@ pub struct AmbisonicRotator<F> {
 }
 
 impl<F: Float> AmbisonicRotator<F> {
-    /// A rotator of `format` that carries the front to `front` after a `roll`, and the cells that
-    /// move them.
+    /// Creates a rotator that turns the front of a `format` field to `front` after a `roll`, and
+    /// its knobs.
+    ///
+    /// See [`AmbisonicRotator`] for an example.
     ///
     /// # Errors
     ///
-    /// [`AmbisonicFormatError`] for a format other than ACN order with SN3D or N3D scaling.
+    /// Returns [`AmbisonicFormatError`] for a format other than ACN order with SN3D or N3D scaling.
     pub fn new(
         format: AmbisonicFormat,
         front: Direction,

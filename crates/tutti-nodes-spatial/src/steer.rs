@@ -8,8 +8,7 @@ use tutti_nodes_control::{ControlInputs, DesignedValues, Grid, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_units::{Samples, Tail};
 
-/// The frames between two points at which a node aims its dsp at its controls, and the length of
-/// the glide each aim takes.
+/// The number of frames between two looks at the controls, and the length of a glide: 16.
 pub const GRID: usize = 16;
 
 /// A dsp aimed at `N` control values.

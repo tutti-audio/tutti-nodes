@@ -11,51 +11,64 @@ impl<F: Float> Apply<F> for Dsp<F> {
     }
 }
 
-/// A signal of one channel map converted to another's: the downmix of a surround layout to fewer
-/// speakers, the upmix to more, and the conversion of one ambisonic format to another.
+/// Converts one set of channels into another, such as 5.1 surround into stereo.
 ///
-/// # Ports
+/// A *downmix* plays a mix made for many speakers on fewer, and an *upmix* the other way. It also
+/// converts between ambisonic formats. The graph never converts channels on its own.
 ///
-/// The declaration is, in this order:
+/// # Examples
 ///
-/// 1. audio input 0: the signal, of the source map given to [`new`](Self::new);
-/// 2. audio output 0: the folded signal, of the destination map.
-///
-/// The input and the output differ in width where the maps do, so the node declares both maps and
-/// the graph refuses a wire to a port of another map. The graph never converts a width on its
-/// own: a fold is the node an app places where the maps differ. The node has no control.
-///
-/// # Figures
-///
-/// The coefficients are those of `tutti_dsp_spatial::Fold`. A speaker the destination lacks folds
-/// into the nearest ones at -3 dB (`1/sqrt(2)`, 0.7071) unless [`with_levels`](Self::with_levels)
-/// says otherwise, which is the downmix of ITU-R BS.775-2 (Annex 4, Table 2) for a stereo
-/// destination: `L' = L + 0.7071 C + 0.7071 LS` and `R' = R + 0.7071 C + 0.7071 RS` for a 5.1
-/// signal, the low-frequency channel dropped. A speaker both maps have goes across at gain 1, a
-/// lone centre feeds the front pair, an upmix writes silence to a speaker nothing feeds, a
-/// destination of one channel is a mono mix (front left and right alone are averaged, anything else
-/// is the stereo fold at -3 dB), and one ambisonic format is converted to another by harmonic (N3D
-/// is SN3D times `sqrt(2n + 1)` in degree `n`). A map of numbered channels only relabels at equal
-/// width. The matrix is not normalised: full scale on every channel of a 5.1 signal is 2.414 on
-/// each side of the stereo fold.
-///
-/// # Latency, tail and idle
-///
-/// The latency and the tail are none. With the signal silent the node reports idle.
-///
-/// # Example
+/// The centre of a 5.1 mix goes to both stereo sides, 3 dB quieter:
 ///
 /// ```
 /// use tutti_buffers::{ChannelMap, SoundSystem};
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_spatial::Fold;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let mut fold = Fold::<f32>::new(&ChannelMap::from(SoundSystem::Surround51), &ChannelMap::STEREO)?;
-/// let (declaration, _processor) = prepare_alone(&mut fold, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 1);
+/// let surround = ChannelMap::from(SoundSystem::Surround51);
+/// let mut fold = Fold::<f32>::new(&surround, &ChannelMap::STEREO)?;
+///
+/// let mut rig = NodeRig::prepare(&mut fold, RenderConfig::default())?;
+/// let [signal] = rig.declaration().audio_inputs().indices()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(signal).plane_mut(2).fill(1.0); // left, right, centre, ...
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(64), start)?;
+///
+/// let heard = rig.audio_output(out);
+/// assert!((heard.plane(0)[0] - 0.7071).abs() < 1e-4);
+/// assert!((heard.plane(1)[0] - 0.7071).abs() < 1e-4);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the source channels |
+/// | audio output 0 | the converted signal, with the destination channels |
+///
+/// # What goes where
+///
+/// - A speaker both have goes straight across.
+/// - A speaker the destination lacks goes to the nearest ones, 3 dB down (times 0.7071).
+/// - An upmix leaves silent the speakers that nothing feeds. A lone centre feeds the front pair.
+/// - A mono destination takes the average of a left and right pair, or else the stereo fold at -3
+///   dB.
+/// - One ambisonic format becomes another, channel by channel.
+/// - Numbered channels with no places are only relabelled, at equal width.
+///
+/// For a 5.1 signal into stereo this is the downmix of ITU-R BS.775-2 (Annex 4, Table 2):
+/// `L' = L + 0.7071 C + 0.7071 LS` and `R' = R + 0.7071 C + 0.7071 RS`, with the low-frequency
+/// channel dropped.
+///
+/// The result is not scaled down: a 5.1 signal at full scale everywhere gives 2.414 on each side.
+/// The coefficients are those of `tutti_dsp_spatial::Fold`.
+///
+/// # Latency, tail and idle
+///
+/// The node has no latency, no tail and no control. It rests once the signal is silent.
 #[derive(Debug)]
 pub struct Fold<F: Float> {
     inputs: ChannelMap,
@@ -64,20 +77,33 @@ pub struct Fold<F: Float> {
 }
 
 impl<F: Float> Fold<F> {
-    /// A fold from `inputs` into `outputs` at the levels of ITU-R BS.775.
+    /// Creates a conversion from `inputs` to `outputs` at the standard levels of ITU-R BS.775.
+    ///
+    /// See [`Fold`] for an example.
     ///
     /// # Errors
     ///
-    /// [`FoldError`] when a channel cannot be placed, never a silent drop.
+    /// Returns [`FoldError`] if a channel cannot be placed. A channel is never dropped silently.
     pub fn new(inputs: &ChannelMap, outputs: &ChannelMap) -> Result<Self, FoldError> {
         Self::with_levels(inputs, outputs, FoldLevels::default())
     }
 
-    /// A fold from `inputs` into `outputs` at the downmix levels `levels`.
+    /// Creates a conversion with your own downmix levels.
     ///
     /// # Errors
     ///
     /// As [`new`](Self::new).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::{ChannelMap, SoundSystem};
+    /// use tutti_nodes_spatial::{Fold, FoldLevels};
+    ///
+    /// let surround = ChannelMap::from(SoundSystem::Surround51);
+    /// let fold = Fold::<f32>::with_levels(&surround, &ChannelMap::STEREO, FoldLevels::default());
+    /// assert!(fold.is_ok());
+    /// ```
     pub fn with_levels(
         inputs: &ChannelMap,
         outputs: &ChannelMap,

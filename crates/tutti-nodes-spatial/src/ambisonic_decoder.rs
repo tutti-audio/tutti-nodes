@@ -7,19 +7,21 @@ use tutti_buffers::{AmbisonicFormat, Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_spatial::{AmbisonicDecoder as Dsp, SpeakerLayout};
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 
-/// How the decoding matrix of an [`AmbisonicDecoder`] is made.
+/// How an [`AmbisonicDecoder`] works out what each speaker plays.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Decoding {
-    /// Speaker `s` takes `(2n + 1) Y(n, m)` of its direction, over the number of speakers, of
-    /// channel `(n, m)`: the harmonics sampled at the speaker. Exact for a layout that is a
-    /// spherical `2 order + 1`-design (a cube at first order); for another layout the level and
-    /// the width depend on the direction.
+    /// Each speaker takes the field as heard from its own direction.
+    ///
+    /// It is exact for a regular layout, such as a cube at first order. On others the level and
+    /// width change with direction. Speaker `s` takes `(2n + 1) Y(n, m)` of its direction, over the
+    /// number of speakers, of channel `(n, m)`.
     Sampling,
-    /// All-round ambisonic decoding (Zotter and Frank, JAES 60(10), 2012): the field is decoded to
-    /// a dense set of virtual speakers and each is panned to the layout by vector base amplitude
-    /// panning. For layouts that are not regular.
+    /// *All-round decoding*, for layouts that are not regular.
+    ///
+    /// The field is decoded to many virtual speakers, and each is panned to the real ones (Zotter
+    /// and Frank, *JAES* 60(10), 2012).
     Allrad,
 }
 
@@ -29,51 +31,58 @@ impl<F: Float> Apply<F> for Dsp {
     }
 }
 
-/// An ambisonic field decoded to the speakers of a layout.
+/// Plays an ambisonic sound field on a set of loudspeakers.
 ///
-/// # Ports
+/// # Examples
 ///
-/// The declaration is, in this order:
-///
-/// 1. audio input 0: the field, of the ambisonic map of the [`AmbisonicFormat`] given to
-///    [`new`](Self::new);
-/// 2. audio output 0: one feed for each speaker of the layout, in the layout's order, of the
-///    [`ChannelMap`] given to `new`.
-///
-/// The input and the output differ in width, so the node declares both maps and the graph refuses
-/// a wire to a port of another width. The node has no control: the matrix is made when the node
-/// is built.
-///
-/// # Convention
-///
-/// The field is in the AmbiX convention, ACN order with SN3D or N3D scaling, as
-/// [`AmbisonicEncoder`](crate::AmbisonicEncoder) documents. Speaker `s` is the sum over the
-/// channels `c` of `matrix[s][c]` times channel `c`, the matrix of `tutti_dsp_spatial`'s
-/// `AmbisonicDecoder::sampling` or `allrad`.
-///
-/// # Latency, tail and idle
-///
-/// The latency and the tail are none. With the field silent the node reports idle.
-///
-/// # Example
+/// A field with sound only in W, the channel with no direction, on four speakers in a square. Each
+/// plays a quarter:
 ///
 /// ```
 /// use tutti_buffers::{AmbisonicFormat, AmbisonicOrder, ChannelMap};
-/// use tutti_dsp_spatial::SpeakerLayout;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
-/// use tutti_nodes_spatial::{AmbisonicDecoder, Decoding};
+/// use tutti_nodes_spatial::{AmbisonicDecoder, Decoding, SpeakerLayout};
 /// use tutti_units::{Azimuth, Direction, Elevation};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
 /// let at = |azimuth| Direction::new(Azimuth::new(azimuth), Elevation::default());
-/// let layout = SpeakerLayout::new(&[at(45.0), at(135.0), at(-135.0), at(-45.0)])?;
-/// let format = AmbisonicFormat::ambix(AmbisonicOrder::new(1).unwrap());
-/// let mut decoder =
-///     AmbisonicDecoder::<f32>::new(format, &layout, ChannelMap::default_for(4.into()), Decoding::Allrad)?;
-/// let (declaration, _processor) = prepare_alone(&mut decoder, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_outputs().len(), 1);
+/// let square = SpeakerLayout::new(&[at(45.0), at(135.0), at(-135.0), at(-45.0)])?;
+/// let first_order = AmbisonicFormat::ambix(AmbisonicOrder::new(1).unwrap());
+/// let mut decoder = AmbisonicDecoder::<f32>::new(
+///     first_order,
+///     &square,
+///     ChannelMap::default_for(4.into()),
+///     Decoding::Sampling,
+/// )?;
+///
+/// let mut rig = NodeRig::prepare(&mut decoder, RenderConfig::default())?;
+/// let [field] = rig.declaration().audio_inputs().indices()?;
+/// let [feeds] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(field).plane_mut(0).fill(1.0);
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(64), start)?;
+///
+/// let heard = rig.audio_output(feeds);
+/// assert!((0..4).all(|speaker| (heard.plane(speaker)[63] - 0.25).abs() < 1e-6));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the field, with the channels of the format |
+/// | audio output 0 | one channel for each speaker, in the layout's order |
+///
+/// # Convention
+///
+/// The field is in the AmbiX convention, as [`AmbisonicEncoder`](crate::AmbisonicEncoder) says. The
+/// matrix is that of `AmbisonicDecoder::sampling` or `allrad` in `tutti-dsp-spatial`, made when the
+/// node is built.
+///
+/// # Latency, tail and idle
+///
+/// The node has no latency, no tail and no control. It rests once the field is silent.
 #[derive(Debug)]
 pub struct AmbisonicDecoder<F> {
     format: AmbisonicFormat,
@@ -83,13 +92,16 @@ pub struct AmbisonicDecoder<F> {
 }
 
 impl<F: Float> AmbisonicDecoder<F> {
-    /// A decoder of `format` to the speakers of `layout`, written as the channels of `speakers`,
-    /// by `decoding`.
+    /// Creates a decoder of `format` to the speakers of `layout`, written to the channels of
+    /// `speakers`.
+    ///
+    /// See [`AmbisonicDecoder`] for an example.
     ///
     /// # Errors
     ///
-    /// [`DecoderError::Format`] for a format other than ACN order with SN3D or N3D scaling, and
-    /// [`DecoderError::Speakers`] when `speakers` is not as wide as the layout has speakers.
+    /// Returns [`DecoderError::Speakers`] if `speakers` does not have one channel for each speaker
+    /// of the layout, and [`DecoderError::Format`] for a format other than ACN order with SN3D or
+    /// N3D scaling.
     pub fn new(
         format: AmbisonicFormat,
         layout: &SpeakerLayout,

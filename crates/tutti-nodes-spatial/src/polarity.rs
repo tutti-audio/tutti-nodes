@@ -8,40 +8,50 @@ use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processo
 
 pub use tutti_dsp_spatial::ChannelOutOfRange;
 
-/// The sign of chosen channels flipped.
+/// Flips the sign of chosen channels, which turns their waves upside down.
 ///
-/// # Ports
+/// Use it to fix a microphone or a loudspeaker that is wired the other way round. The channels are
+/// chosen when the node is built, because a flip while playing would click.
 ///
-/// The declaration is, in this order:
+/// # Examples
 ///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio output 0: the signal with the chosen channels inverted, of the signal's map.
-///
-/// The node has no control: the channels it inverts are chosen when it is built, because a flip
-/// at a frame would click and a polarity switch belongs to the graph's wiring.
-///
-/// # Figures
-///
-/// An inverted channel is its input times -1 exactly (a zero stays a zero of the other sign and a
-/// NaN stays a NaN); the other channels are copied bit for bit.
-///
-/// # Latency, tail and idle
-///
-/// The latency and the tail are none. With the signal silent the node reports idle.
-///
-/// # Example
+/// Flipping the right channel:
 ///
 /// ```
 /// use tutti_buffers::{ChannelIndex, ChannelMap};
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_spatial::Polarity;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let mut flip_right = Polarity::<f32>::new(ChannelMap::STEREO, [ChannelIndex::new(1).unwrap()])?;
-/// let (declaration, _processor) = prepare_alone(&mut flip_right, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_outputs().len(), 1);
+/// let right = ChannelIndex::new(1).unwrap();
+/// let mut flip = Polarity::<f32>::new(ChannelMap::STEREO, [right])?;
+///
+/// let mut rig = NodeRig::prepare(&mut flip, RenderConfig::default())?;
+/// let [signal] = rig.declaration().audio_inputs().indices()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(signal).plane_mut(0).fill(0.5);
+/// rig.audio_input_mut(signal).plane_mut(1).fill(0.5);
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(64), start)?;
+///
+/// let heard = rig.audio_output(out);
+/// assert_eq!(heard.plane(0)[0], 0.5);
+/// assert_eq!(heard.plane(1)[0], -0.5);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to the constructor |
+/// | audio output 0 | the signal with the chosen channels inverted |
+///
+/// An inverted channel is its input times -1 exactly, and the others are copied unchanged.
+///
+/// # Latency, tail and idle
+///
+/// The node has no latency, no tail and no control. It rests once the signal is silent.
 #[derive(Debug)]
 pub struct Polarity<F> {
     map: ChannelMap,
@@ -50,11 +60,13 @@ pub struct Polarity<F> {
 }
 
 impl<F: Float> Polarity<F> {
-    /// A node over `map` that inverts `channels`.
+    /// Creates a node over `map` that inverts `channels`.
+    ///
+    /// See [`Polarity`] for an example.
     ///
     /// # Errors
     ///
-    /// [`ChannelOutOfRange`] for the first channel named that `map` lacks.
+    /// Returns [`ChannelOutOfRange`] for the first of `channels` that `map` does not have.
     pub fn new(
         map: ChannelMap,
         channels: impl IntoIterator<Item = ChannelIndex>,
@@ -66,7 +78,17 @@ impl<F: Float> Polarity<F> {
         })
     }
 
-    /// A node over `map` that inverts every channel.
+    /// Creates a node that inverts every channel of `map`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_nodes_spatial::Polarity;
+    ///
+    /// let flip = Polarity::<f32>::all(ChannelMap::STEREO);
+    /// # let _ = flip;
+    /// ```
     #[must_use]
     pub fn all(map: ChannelMap) -> Self {
         Self {

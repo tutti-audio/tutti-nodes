@@ -13,91 +13,84 @@ use tutti_nodes_control::{Control, Ports};
 use tutti_param::{Controls, Param};
 use tutti_units::{Azimuth, Direction, Elevation, Samples};
 
-/// The cells an app writes to move a [`Vbap`]; clones share the cells.
+/// The knobs of a [`Vbap`]: the direction of the source and its width.
 ///
-/// The bearing is clamped to -360 up to 360 degrees and wrapped to -180 up to 180 where the node
-/// reads it, after the control input has moved it, the height to -90 up to 90 degrees and the
-/// spread to 0 up to 180; the cells keep what was written.
+/// Clones are the same knobs. A knob keeps what you wrote, and the node limits or wraps it when it
+/// reads it.
 #[derive(Clone, Debug, Controls)]
 pub struct VbapControls {
-    /// The bearing of the source in degrees, counter-clockwise from the front. A control input
-    /// adds degrees to it.
+    /// The bearing of the source in degrees, counter-clockwise from the front. A control input adds
+    /// degrees.
     pub azimuth: Param<Azimuth>,
-    /// The height of the source above the horizontal plane in degrees. A control input adds
-    /// degrees to it.
+    /// The height of the source above the horizontal, -90 to 90 degrees. A control input adds
+    /// degrees.
     pub elevation: Param<Elevation>,
-    /// How wide the source is: the angle of its virtual sources from its direction, in degrees,
-    /// 0 for a point. A control input adds degrees to it.
+    /// How wide the source is, 0 (a point) to 180 degrees. A control input adds degrees.
     pub spread: Param<SpreadAngle>,
 }
 
-/// A mono source panned to the speakers of a layout by vector base amplitude panning (Pulkki,
-/// "Virtual Sound Source Positioning Using Vector Base Amplitude Panning", JAES 45(6), 1997).
+/// Places a mono source at a direction over a set of loudspeakers.
 ///
-/// # Ports
+/// You describe where the speakers stand, as a [`SpeakerLayout`]. The source is shared between the
+/// two or three speakers around its direction (*vector base amplitude panning*). Its loudness stays
+/// the same wherever it goes.
 ///
-/// The declaration is, in this order:
+/// # Examples
 ///
-/// 1. audio input 0: the source, mono;
-/// 2. audio input 1: the bearing control input, mono, an offset in degrees;
-/// 3. audio input 2: the height control input, mono, an offset in degrees;
-/// 4. audio input 3: the spread control input, mono, an offset in degrees;
-/// 5. audio output 0: one feed for each speaker of the layout, in the layout's order, of the
-///    [`ChannelMap`] given to [`new`](Self::new).
-///
-/// The input and the output differ in width, so the node declares both maps and the graph refuses
-/// a wire to a port of another width. A control input left unwired reads silence, which moves
-/// nothing.
-///
-/// # Controls
-///
-/// The gains are those of `SpeakerLayout::mdap_gains` for the direction and the spread the
-/// controls give. With a spread of 0, where the cell starts, they are the gains of a point
-/// (`SpeakerLayout::gains`): the speakers of the pair or triplet the direction lies in carry the
-/// source, scaled to unit power (`sum g^2 = 1`), and every other speaker is silent. A source on a
-/// speaker is that speaker alone; a source half way between two speakers of a pair is `1/sqrt(2)`
-/// on each. A wider source is panned by multiple-direction amplitude panning (Pulkki 1999) over
-/// virtual sources `spread` degrees from the direction, two to the sides on a planar layout and
-/// eight round it otherwise, their powers averaged.
-///
-/// The gains are solved at every frame that is a multiple of [`GRID`](crate::GRID) (counted from
-/// frame 0 of the graph's outputs, so the output does not depend on where the blocks were cut),
-/// when a control moved, and each gain moves in a straight line to its new value in
-/// [`GRID`](crate::GRID) frames. A direction no pair or triplet of the layout contains is panned
-/// to the speaker nearest it by angle, at gain 1, and every direction has gains (a bearing that is
-/// NaN or infinite is the front). A control input that is NaN or infinite at that frame moves
-/// nothing.
-///
-/// With the control inputs silent the cells are read once a block, at its first such frame, so a
-/// write made while a block renders is heard from the next one on.
-///
-/// # Latency, tail and idle
-///
-/// The latency is none. The tail is none: with the source and all three control inputs silent the node
-/// reports idle, whether or not every gain has arrived at its aim.
-///
-/// A write to a cell wakes a skipped node. The first call after a skip moves the gains on by the
-/// frames skipped before it reads a cell, so the output is that of a node called all along. A node
-/// first called past frame 0 of the graph's outputs takes its cells' direction at once.
-///
-/// # Example
+/// Two speakers at 30 degrees either side. A source on the left one plays there alone:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_dsp_spatial::{SpeakerLayout, SpreadAngle, VbapGains};
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
-/// use tutti_nodes_spatial::Vbap;
+/// use tutti_nodes_spatial::{SpeakerLayout, Vbap};
 /// use tutti_units::{Azimuth, Direction, Elevation};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
 /// let at = |azimuth| Direction::new(Azimuth::new(azimuth), Elevation::default());
 /// let layout = SpeakerLayout::new(&[at(30.0), at(-30.0)])?;
-/// let (mut vbap, controls) = Vbap::<f32>::new(layout, ChannelMap::STEREO, at(10.0))?;
-/// controls.azimuth.store(Azimuth::new(-10.0));
-/// let (declaration, _processor) = prepare_alone(&mut vbap, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 4);
+/// let (mut vbap, _knobs) = Vbap::<f32>::new(layout, ChannelMap::STEREO, at(30.0))?;
+///
+/// let mut rig = NodeRig::prepare(&mut vbap, RenderConfig::default())?;
+/// let [source, ..] = rig.declaration().audio_inputs().indices::<4>()?;
+/// let [feeds] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(source).plane_mut(0).fill(1.0);
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(64), start)?;
+///
+/// let heard = rig.audio_output(feeds);
+/// assert!((heard.plane(0)[63] - 1.0).abs() < 1e-6);
+/// assert!(heard.plane(1)[63].abs() < 1e-6);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the source, mono |
+/// | audio input 1 | the bearing control input, mono: degrees |
+/// | audio input 2 | the height control input, mono: degrees |
+/// | audio input 3 | the spread control input, mono: degrees |
+/// | audio output 0 | one channel for each speaker, in the layout's order |
+///
+/// # How the gains are made
+///
+/// The squares of the gains sum to 1. Half way between two speakers each gets `1/sqrt(2)`. A
+/// direction that no pair or triplet of speakers surrounds goes to the nearest speaker, at full
+/// level. A bearing that is NaN or infinite counts as the front.
+///
+/// A spread above 0 adds virtual sources around the direction (*multiple-direction panning*): two
+/// on a flat layout, eight otherwise.
+///
+/// # Algorithm
+///
+/// Pulkki, "Virtual Sound Source Positioning Using Vector Base Amplitude Panning", *JAES* 45(6),
+/// 1997, and for the spread Pulkki 1999. The gains are those of `SpeakerLayout::mdap_gains`.
+///
+/// # Latency, tail and idle
+///
+/// The node has no latency and no tail. It rests once its inputs are silent. See
+/// [Resting and skipping](crate#resting-and-skipping).
 #[derive(Debug)]
 pub struct Vbap<F> {
     layout: SpeakerLayout,
@@ -109,12 +102,30 @@ pub struct Vbap<F> {
 }
 
 impl<F: Float> Vbap<F> {
-    /// A panner over `layout`, writing the feeds of `speakers`, with a point source at
-    /// `direction`, and the cells that move and widen it.
+    /// Creates a panner over `layout`, writing to the channels of `speakers`, and its knobs.
+    ///
+    /// The source starts at `direction`, as a point.
     ///
     /// # Errors
     ///
-    /// [`SpeakerCount`] when `speakers` is not as wide as the layout has speakers.
+    /// Returns [`SpeakerCount`] if `speakers` does not have one channel for each speaker of the
+    /// layout.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_nodes_spatial::{SpeakerLayout, Vbap};
+    /// use tutti_units::{Azimuth, Direction, Elevation};
+    ///
+    /// let at = |azimuth| Direction::new(Azimuth::new(azimuth), Elevation::default());
+    /// let layout = SpeakerLayout::new(&[at(30.0), at(-30.0)])?;
+    ///
+    /// // Two speakers do not fit one channel.
+    /// let wrong = Vbap::<f32>::new(layout, ChannelMap::MONO, at(0.0));
+    /// assert!(wrong.is_err());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn new(
         layout: SpeakerLayout,
         speakers: ChannelMap,

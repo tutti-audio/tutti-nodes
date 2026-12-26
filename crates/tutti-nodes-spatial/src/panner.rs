@@ -11,34 +11,58 @@ use tutti_nodes_control::{Control, Ports};
 use tutti_param::{Controls, Param};
 use tutti_units::{Pan, Samples};
 
-/// The cell an app writes to move a [`Panner`]; clones share the cell.
-///
-/// The position is clamped to `Pan::LEFT` up to `Pan::RIGHT` where the node reads it, after the
-/// control input has moved it; the cell keeps what was written.
+/// The knob of a [`Panner`]. Clones are the same knob.
 #[derive(Clone, Debug, Controls)]
 pub struct PannerControls {
-    /// The position from -1 (hard left) to 1 (hard right). A control input adds to it.
+    /// The position, from -1 (hard left) through 0 to 1 (hard right). A control input adds to it.
+    ///
+    /// A value outside that range is limited when the node reads it.
     pub pan: Param<Pan>,
 }
 
-/// A mono source placed between a left and a right speaker by a pan law.
+/// Places a mono source between a left and a right speaker.
+///
+/// A *pan law* says how loud each speaker is as the source moves across. You choose it when the
+/// node is built.
+///
+/// # Examples
+///
+/// A source moved hard left comes out of the left speaker only:
+///
+/// ```
+/// use tutti_nodes_spatial::{PanLaw, Panner};
+/// use tutti_units::Pan;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
+///
+/// let (mut panner, _knobs) = Panner::<f32>::new(PanLaw::Sine, Pan::LEFT);
+///
+/// let mut rig = NodeRig::prepare(&mut panner, RenderConfig::default())?;
+/// let [source, _control] = rig.declaration().audio_inputs().indices()?;
+/// let [pair] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(source).plane_mut(0).fill(0.5);
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(64), start)?;
+///
+/// let heard = rig.audio_output(pair);
+/// assert!((heard.plane(0)[63] - 0.5).abs() < 1e-6);
+/// assert!(heard.plane(1)[63].abs() < 1e-6);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+///
+/// The [crate page](crate#examples) has one in a graph, moved while it plays.
 ///
 /// # Ports
 ///
-/// The declaration is, in this order:
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the source, mono |
+/// | audio input 1 | the position control input, mono |
+/// | audio output 0 | the left and right speaker, stereo |
 ///
-/// 1. audio input 0: the source, mono;
-/// 2. audio input 1: the position control input, mono, an offset added to the position;
-/// 3. audio output 0: the left and the right feed, stereo.
+/// # The pan laws
 ///
-/// The input and the output differ in width, so the node declares both maps and the graph refuses a
-/// wire to a port of another width. A control input left unwired reads silence, which moves nothing.
-///
-/// # Controls
-///
-/// The two feeds are the source times the gains `tutti_dsp_spatial::pan_gains` gives for the
-/// position under the [`PanLaw`] chosen when the node is built. With `p` the position, the laws
-/// are:
+/// With `p` the position, the two gains are:
 ///
 /// | Law | left | right |
 /// |---|---|---|
@@ -47,41 +71,13 @@ pub struct PannerControls {
 /// | `Sine` | `cos(pi (1 + p) / 4)` | `sin(pi (1 + p) / 4)` |
 /// | `Compromise` | `sqrt(cos(pi (1 + p) / 4) (1 - p) / 2)` | `sqrt(sin(pi (1 + p) / 4) (1 + p) / 2)` |
 ///
-/// The centre is 6 dB down on each side under `Linear` and 3 dB down under `SquareRoot` and `Sine`;
-/// the hard ends are `(1, 0)` and `(0, 1)` under every law.
-///
-/// Each gain is aimed at every frame that is a multiple of [`GRID`](crate::GRID) (counted from
-/// frame 0 of the graph's outputs, so the output does not depend on where the blocks were cut), at
-/// the value the position has at that frame, and moves in a straight line to it in
-/// [`GRID`](crate::GRID) frames. A block that starts between two points keeps the aim of the block
-/// before. A control input that is NaN or infinite at that frame moves nothing.
-///
-/// With the control inputs silent the cells are read once a block, at its first such frame, so a
-/// write made while a block renders is heard from the next one on.
+/// In the middle each side is 6 dB down under `Linear`, and 3 dB down under `SquareRoot` and
+/// `Sine`. At the hard ends every law gives `(1, 0)` and `(0, 1)`.
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is none. The tail is none: with the source and the control input silent the node
-/// reports idle, whether or not the gains have arrived at their aims.
-///
-/// A write to a cell wakes a skipped node. The first call after a skip moves the gains on by the
-/// frames skipped before it reads a cell, so the output is that of a node called all along. A node
-/// first called past frame 0 of the graph's outputs takes its cell's position at once.
-///
-/// # Example
-///
-/// ```
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
-/// use tutti_nodes_spatial::{PanLaw, Panner};
-/// use tutti_units::Pan;
-///
-/// let (mut panner, controls) = Panner::<f32>::new(PanLaw::Sine, Pan::default());
-/// controls.pan.store(Pan::LEFT);
-/// let (declaration, _processor) = prepare_alone(&mut panner, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 2);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
-/// ```
+/// The node has no latency and no tail. It rests once its inputs are silent. See
+/// [Resting and skipping](crate#resting-and-skipping).
 #[derive(Debug)]
 pub struct Panner<F> {
     law: PanLaw,
@@ -90,7 +86,18 @@ pub struct Panner<F> {
 }
 
 impl<F: Float> Panner<F> {
-    /// A panner under `law`, at `pan`, and the cell that moves the position.
+    /// Creates a panner with the law `law`, at `pan`, and its knob.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_spatial::{PanLaw, Panner};
+    /// use tutti_units::Pan;
+    ///
+    /// let (_node, knobs) = Panner::<f32>::new(PanLaw::Sine, Pan::default());
+    /// knobs.pan.store(Pan::RIGHT);
+    /// assert_eq!(knobs.pan.load(), Pan::RIGHT);
+    /// ```
     #[must_use]
     pub fn new(law: PanLaw, pan: Pan) -> (Self, PannerControls) {
         let controls = PannerControls {

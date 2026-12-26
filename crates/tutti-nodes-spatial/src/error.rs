@@ -4,12 +4,12 @@ use core::fmt;
 use tutti_buffers::ChannelCount;
 use tutti_dsp_spatial::AmbisonicFormatError;
 
-/// A speaker map whose width is not the number of speakers of the layout it is built with.
+/// The number of channels does not match the number of speakers in the layout.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SpeakerCount {
-    /// The speakers of the layout.
+    /// The number of speakers in the layout.
     pub speakers: usize,
-    /// The channels of the map.
+    /// The number of channels given.
     pub channels: ChannelCount,
 }
 
@@ -26,13 +26,13 @@ impl fmt::Display for SpeakerCount {
 
 impl std::error::Error for SpeakerCount {}
 
-/// Why an [`AmbisonicDecoder`](crate::AmbisonicDecoder) was not built.
+/// Why an [`AmbisonicDecoder`](crate::AmbisonicDecoder) could not be built.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum DecoderError {
     /// The format is not ACN order with SN3D or N3D scaling.
     Format(AmbisonicFormatError),
-    /// The output map is not as wide as the layout has speakers.
+    /// The output channels do not match the speakers of the layout.
     Speakers(SpeakerCount),
 }
 

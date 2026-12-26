@@ -10,67 +10,59 @@ use tutti_nodes_control::{Control, Ports};
 use tutti_param::{Controls, Param};
 use tutti_units::{Samples, StereoWidth};
 
-/// The cell an app writes to move a [`Width`]; clones share the cell.
-///
-/// The width is clamped to `StereoWidth::MONO` (0) up to `StereoWidth::MAX` (12) where the node
-/// reads it, after the control input has moved it; the cell keeps what was written.
+/// The knob of a [`Width`]. Clones are the same knob.
 #[derive(Clone, Debug, Controls)]
 pub struct WidthControls {
-    /// The width of the image: 0 is the mono sum, 1 the pair as it is. A control input adds to it.
+    /// The width of the image: 0 is mono, 1 leaves the pair as it is, up to 12. A control input
+    /// adds to it.
     pub width: Param<StereoWidth>,
 }
 
-/// The side of a stereo pair scaled with the mid kept: `L' = M + w S` and `R' = M - w S`, with
-/// `M = (L + R) / 2`, `S = (L - R) / 2` and `w` the width.
+/// Makes a stereo pair sound narrower or wider.
+///
+/// It keeps the *mid*, what both sides share, and scales the *side*, how they differ:
+/// `L' = M + w S` and `R' = M - w S`, with `M = (L + R) / 2`, `S = (L - R) / 2` and `w` the width.
+/// So widening does not make the middle louder. A width of 1 gives back the pair, to within
+/// rounding.
+///
+/// # Examples
+///
+/// A width of 0 gives both sides the same signal, the mid:
+///
+/// ```
+/// use tutti_nodes_spatial::Width;
+/// use tutti_units::StereoWidth;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
+///
+/// let (mut width, _knobs) = Width::<f32>::new(StereoWidth::MONO);
+///
+/// let mut rig = NodeRig::prepare(&mut width, RenderConfig::default())?;
+/// let [pair_in, _control] = rig.declaration().audio_inputs().indices()?;
+/// let [pair_out] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(pair_in).plane_mut(0).fill(0.5);
+/// rig.audio_input_mut(pair_in).plane_mut(1).fill(0.25);
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(64), start)?;
+///
+/// let heard = rig.audio_output(pair_out);
+/// assert_eq!(heard.plane(0)[63], 0.375);
+/// assert_eq!(heard.plane(1)[63], 0.375);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 ///
 /// # Ports
 ///
-/// The declaration is, in this order:
-///
-/// 1. audio input 0: the pair, stereo;
-/// 2. audio input 1: the width control input, mono, an offset added to the width;
-/// 3. audio output 0: the pair at the width, stereo.
-///
-/// A control input left unwired reads silence, which moves nothing.
-///
-/// # Controls
-///
-/// A width of 0 writes the mid to both channels, so the two channels are the same bits; a width of
-/// 1 is the pair as it is (to within the rounding of `M + S`); a larger width widens the image
-/// without making the mid louder.
-///
-/// The width is aimed at every frame that is a multiple of [`GRID`] (counted from
-/// frame 0 of the graph's outputs, so the output does not depend on where the blocks were cut), at
-/// the value the control has at that frame, and the dsp's `StereoWidening` moves in a straight line
-/// to it in [`GRID`] frames. A control input that is NaN or infinite at that frame
-/// moves nothing.
-///
-/// With the control inputs silent the cells are read once a block, at its first such frame, so a
-/// write made while a block renders is heard from the next one on.
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the pair, stereo |
+/// | audio input 1 | the width control input, mono |
+/// | audio output 0 | the pair at the new width, stereo |
 ///
 /// # Latency, tail and idle
 ///
-/// The latency and the tail are none. With the pair and the control input silent the node reports
-/// idle, whether or not the width has arrived at its aim.
-///
-/// A write to a cell wakes a skipped node. The first call after a skip moves the width on by the
-/// frames skipped before it reads a cell, so the output is that of a node called all along. A node
-/// first called past frame 0 of the graph's outputs takes its cell's width at once.
-///
-/// # Example
-///
-/// ```
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
-/// use tutti_nodes_spatial::Width;
-/// use tutti_units::StereoWidth;
-///
-/// let (mut width, controls) = Width::<f32>::new(StereoWidth::MONO);
-/// controls.width.store(StereoWidth::new(1.5).unwrap());
-/// let (declaration, _processor) = prepare_alone(&mut width, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 2);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
-/// ```
+/// The node has no latency and no tail. It rests once its inputs are silent. See
+/// [Resting and skipping](crate#resting-and-skipping).
 #[derive(Debug)]
 pub struct Width<F> {
     width: Param<StereoWidth>,
@@ -78,7 +70,18 @@ pub struct Width<F> {
 }
 
 impl<F: Float> Width<F> {
-    /// A widening at `width`, and the cell that moves it.
+    /// Creates a width node at `width`, and its knob.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_spatial::Width;
+    /// use tutti_units::StereoWidth;
+    ///
+    /// let (_node, knobs) = Width::<f32>::new(StereoWidth::MONO);
+    /// knobs.width.store(StereoWidth::new(1.5).unwrap()); // wider than recorded
+    /// assert_eq!(knobs.width.load(), StereoWidth::new(1.5).unwrap());
+    /// ```
     #[must_use]
     pub fn new(width: StereoWidth) -> (Self, WidthControls) {
         let controls = WidthControls {
