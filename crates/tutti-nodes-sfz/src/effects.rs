@@ -3,27 +3,62 @@
 use tutti_sfz_file::{Bus, Effect, Sfz};
 use tutti_units::Normalized;
 
-/// The effects a file states and the gains between their buses and the output, as the
-/// specification's routing graph has them (`assets/img/effect/routing.svg`):
+/// The effects a file asks for after the instrument, and the volume of each path to the output.
+///
+/// The node makes no effects itself. You wire them from other nodes, after the specification's
+/// routing graph (`assets/img/effect/routing.svg`):
 ///
 /// - the node's first output goes through the effects of [`main`](Self::main), then times
 ///   [`direct_to_main`](Self::direct_to_main) to the output;
-/// - its send `N` goes through the effects of [`fx`](Self::fx)`[N - 1]`, then to the output
-///   times [`to_main`](EffectBus::to_main) plus [`to_mix`](EffectBus::to_mix). The graph's Mix
-///   is added to the output as it is, so the two are two gains side by side.
+/// - its send `N` goes through the effects of [`fx`](Self::fx)`[N - 1]`, then to the output times
+///   [`to_main`](EffectBus::to_main) plus [`to_mix`](EffectBus::to_mix). The graph's Mix is added
+///   to the output as it is, so the two are two gains side by side.
 ///
-/// A bus with no effects passes what it is given to its gains. The node's other outputs go
-/// past all of this: the specification has one set of buses. `sfizz` has one for each output,
-/// by an `output` under `<effect>`, which is not read here.
+/// A bus (a path through a chain of effects) with no effects passes what it is given to its gains.
+/// The node's other outputs go past all of this: the specification has one set of buses. `sfizz`
+/// has one for each output, by an `output` under `<effect>`, which is not read here.
 ///
 /// The effects of a bus are in the order of the file. `dsp_order` states a signal flow of one
 /// player's effect block, not a place among them, and is passed on with the rest.
 ///
 /// A setting the file does not state is `None`: the specification gives no defaults. What an
-/// `*_onccN` makes of a setting is [`Bank::effect_value`](tutti_sfz::Bank::effect_value)'s,
-/// of [`LoadedSfz::bank`](crate::LoadedSfz::bank); each of an effect's
-/// [`modulations`](Effect::modulations) states the `*_smoothccN` time the app gives the
+/// `*_onccN` makes of a setting is [`Bank::effect_value`](tutti_sfz::Bank::effect_value)'s, of
+/// [`LoadedSfz::bank`](crate::LoadedSfz::bank). Each of an effect's
+/// [`modulations`](Effect::modulations) states the `*_smoothccN` time the program gives the
 /// controller's value.
+///
+/// # Examples
+///
+/// A file that sends a region to a reverb on `fx1`:
+///
+/// ```
+/// use tutti_units::Normalized;
+/// # use tutti_sfz::SampleSource;
+/// # use tutti_sfz_file::{Limits, NoIncludes, Text};
+/// # /// Where the recordings are: here nowhere, since `*sine` is a tone made by the crate.
+/// # struct NoFiles;
+/// # impl SampleSource for NoFiles {
+/// #     type Reader<'a> = std::io::Empty;
+/// #     type Error = std::io::Error;
+/// #     fn open(&self, _: &Text) -> Result<Self::Reader<'_>, Self::Error> {
+/// #         Err(std::io::ErrorKind::NotFound.into())
+/// #     }
+/// # }
+/// # fn load(text: &str) -> Result<std::sync::Arc<tutti_nodes_sfz::LoadedSfz<f32>>, Box<dyn std::error::Error>> {
+/// #     let sfz = tutti_sfz_file::parse(text.as_bytes(), &mut NoIncludes, &Limits::default())?;
+/// #     Ok(tutti_nodes_sfz::LoadSfz::new(sfz, NoFiles).run()?)
+/// # }
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+///
+/// let loaded = load("<region> sample=*sine effect1=50\n<effect> bus=fx1 type=fverb fx1tomain=100")?;
+/// let plan = loaded.effects();
+/// assert_eq!(plan.fx[0].effects.len(), 1);
+/// assert_eq!(plan.fx[0].to_main, Normalized::MAX);
+/// assert_eq!(plan.direct_to_main, Normalized::MAX); // 1 where not stated
+/// assert!(plan.main.is_empty());
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct EffectPlan {

@@ -41,15 +41,19 @@ use crate::stream::{Paging, Reading, is_streamed};
 use crate::tuning::{Tuner, manager_in};
 use crate::version::{Audio, Own, Version};
 
-/// The frames over which a voice silenced at once fades out, one of All Sound Off or of a
-/// reset: 1.3 ms at 48 kHz.
+/// The number of frames over which a voice silenced at once fades out, such as at All Sound Off or
+/// a reset.
+///
+/// That is 1.3 ms at 48 kHz. See [Voices](crate::SfzNode#voices).
 pub const CUT_FADE: Samples = Samples::new(64);
 
-/// How long a change of Master Volume or Balance takes to reach what sounds.
+/// The time over which a change of Master Volume or Balance reaches what sounds, 5 ms.
 pub const GAIN_RAMP: Seconds = Seconds::new(0.005);
 
-/// The largest level [`SfzHandle::level`](crate::SfzHandle) plays, a linear gain of one million
-/// (120 dB): a larger one reads as this, so the output of an `f32` graph stays finite.
+/// The highest [`level`](crate::SfzHandle::level) that is used, a linear gain of one million (120
+/// dB).
+///
+/// A larger value counts as this one, so the output of an `f32` graph stays finite.
 pub const MAX_LEVEL: f64 = 1.0e6;
 
 /// The source numbers above 127 that a message moves (`extensions/midi_ccs`).

@@ -205,12 +205,15 @@ impl VoiceSource for SfzSource {
     }
 }
 
-/// Loads the pages a streamed instrument's voices read, off the audio thread: what
-/// [`SfzHandle::feeder`](crate::SfzHandle::feeder) gives, once.
+/// The reader of a streamed instrument's recordings from their files, while its notes play.
 ///
-/// The app runs it, on a thread of its own or one it shares: it starts none, and each
-/// [`fill`](Self::fill) is one bounded step, at most one page read. Without it a note of a
-/// streamed sample sounds what is in memory of it and then silence, counted in
+/// [`SfzHandle::feeder`](crate::SfzHandle::feeder) gives it, once. See
+/// [Streaming from disk](crate#streaming-from-disk) for an example.
+///
+/// Run it off the audio thread, on a thread of its own or one it shares; it starts none. Each
+/// [`fill`](Self::fill) is one bounded step, at most one page (a piece of a recording) read.
+///
+/// Without it a note of a streamed recording sounds what is in memory and then silence, counted in
 /// [`SfzReadings::missing`](crate::SfzReadings::missing). It follows the instruments its handle
 /// sets. It may move between threads.
 pub struct SfzFeeder {
@@ -234,24 +237,30 @@ impl SfzFeeder {
         (Self { feeder }, pages)
     }
 
-    /// One step: at most one page read and sent, for the voice that would go short first. See
-    /// [`VoiceFeeder::fill`].
+    /// Reads and sends at most one page, for the voice that would run short first.
+    ///
+    /// See [`VoiceFeeder::fill`], and [Streaming from disk](crate#streaming-from-disk) for an
+    /// example.
     ///
     /// # Errors
     ///
-    /// [`FeedError::Detached`] once the node is gone.
+    /// Returns [`FeedError::Detached`] once the node is gone.
     pub fn fill(&mut self) -> Result<VoiceFilled, FeedError> {
         self.feeder.fill()
     }
 
-    /// The sample files that failed, each by the path the instrument names it by, and how. A
-    /// voice that reads one plays what was loaded of it and then silence, and the others are not
+    /// Returns the sample files that failed, each with the path the instrument names it by and how
+    /// it failed.
+    ///
+    /// A voice that reads one plays what was loaded of it and then silence. The others are not
     /// touched.
     pub fn faults(&self) -> impl Iterator<Item = (&Text, &Fault<OpenSampleError>)> {
         self.feeder.faults()
     }
 
     /// Forgets the faults, so that the next steps open those files again.
+    ///
+    /// See [Streaming from disk](crate#streaming-from-disk) for the feeder in use.
     ///
     /// # Errors
     ///
@@ -260,7 +269,9 @@ impl SfzFeeder {
         self.feeder.retry()
     }
 
-    /// The bytes of the page buffers alive now, beside what the banks keep in memory
+    /// Returns the bytes of the page buffers alive now.
+    ///
+    /// This is beside what the banks keep in memory
     /// ([`Bank::resident_bytes`](tutti_sfz::Bank::resident_bytes)).
     #[must_use]
     pub fn page_bytes(&self) -> usize {

@@ -1,4 +1,4 @@
-//! [`SfzNode`], the instrument, and [`SfzHandle`], what the app keeps of it.
+//! [`SfzNode`], the instrument, and [`SfzHandle`], what your program keeps of it.
 
 use core::fmt;
 use core::num::NonZeroUsize;
@@ -30,15 +30,27 @@ use crate::processor::{MAX_LEVEL, Parts, SfzProcessor};
 use crate::stream::{HandleStream, NodeStream, sides};
 use crate::version::Version;
 
-/// How many stereo outputs an [`SfzNode`] has, 1 to [`MAX`](Self::MAX), 1 by default.
+/// How many stereo outputs an [`SfzNode`] has, from 1 to [`MAX`](Self::MAX); 1 by default.
+///
+/// An SFZ file can send a region to an output of its own, such as each drum of a kit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Outputs(usize);
 
 impl Outputs {
-    /// The most a node has.
+    /// The most outputs a node has.
     pub const MAX: usize = 16;
 
-    /// `count` outputs, if a node can have that many.
+    /// Returns `count` outputs, or `None` if a node cannot have that many.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_sfz::Outputs;
+    ///
+    /// assert_eq!(Outputs::new(2).map(Outputs::get), Some(2));
+    /// assert_eq!(Outputs::new(0), None);
+    /// assert_eq!(Outputs::new(Outputs::MAX + 1), None);
+    /// ```
     #[must_use]
     pub const fn new(count: usize) -> Option<Self> {
         if count >= 1 && count <= Self::MAX {
@@ -48,7 +60,9 @@ impl Outputs {
         }
     }
 
-    /// How many.
+    /// Returns the number of outputs.
+    ///
+    /// See [`new`](Self::new) for an example.
     #[must_use]
     pub const fn get(self) -> usize {
         self.0
@@ -83,31 +97,47 @@ impl Default for Outputs {
     }
 }
 
-/// What an [`SfzNode`] is built with.
+/// The settings an [`SfzNode`] is made with.
+///
+/// Start from the default and change what you need:
+///
+/// ```
+/// use core::num::NonZeroUsize;
+/// use tutti_nodes_sfz::{Outputs, SfzConfig};
+///
+/// let config = SfzConfig {
+///     voices: NonZeroUsize::new(32).unwrap(),
+///     outputs: Outputs::new(4).unwrap(),
+///     ..SfzConfig::default()
+/// };
+/// assert_eq!(SfzConfig::default().voices.get(), 64);
+/// # let _ = config;
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
 pub struct SfzConfig {
-    /// How many voices sound at once, 64 unless said otherwise. A voice is one region sounding
-    /// one note, so one note can take several.
+    /// How many voices sound at once, 64 by default. A *voice* is one region sounding one note, so
+    /// one note can take several.
     pub voices: NonZeroUsize,
-    /// How many stereo outputs the node has, one unless said otherwise.
+    /// How many stereo outputs the node has, one by default.
     /// [`Bank::outputs`](tutti_sfz::Bank::outputs) is how many the file uses.
     pub outputs: Outputs,
-    /// The Group whose messages the node reads.
+    /// The Group (a set of 16 MIDI channels) whose messages the node reads.
     pub group: Group,
-    /// The Device ID the node answers to: it reads the Universal System Exclusive messages sent
-    /// to this ID or to all devices, of which General MIDI System On and Off reset it.
+    /// The device ID the node answers to. It reads the Universal System Exclusive messages sent to
+    /// this ID or to all devices, of which General MIDI System On and Off reset it.
     pub device: DeviceId,
-    /// The MPE zones the instrument starts in, and returns to at a reset; none unless said
-    /// otherwise. An MPE Configuration Message changes them.
+    /// The MPE zones the instrument starts in, and returns to at a reset; none by default. An MPE
+    /// Configuration Message changes them. See [MPE](SfzNode#mpe).
     pub zones: Option<Zones>,
-    /// What the random numbers of the file (`lorand`, `amp_random` and the like) follow from.
+    /// The start of the file's random numbers (`lorand`, `amp_random` and the like): the same seed
+    /// gives the same ones.
     pub seed: u64,
-    /// The tuning the node starts in: a key sounds at the pitch its word names, and a key whose
-    /// word is "no change" at equal temperament with A4 at 440 Hz; none, and every key in equal
-    /// temperament, unless said otherwise. [Tuning](SfzNode#tuning) says what keeps it and what
-    /// replaces it. A table is built from pitches by [`KeyTable::from_pitches`].
+    /// The tuning the node starts in: a key sounds at the pitch its entry names, and a key whose
+    /// entry is "no change" at equal temperament with A4 at 440 Hz. `None`, the default, is equal
+    /// temperament for every key. A table is built from pitches by [`KeyTable::from_pitches`].
+    /// [Tuning](SfzNode#tuning) says what keeps it and what replaces it.
     pub tuning: Option<KeyTable>,
 }
 
@@ -125,42 +155,146 @@ impl Default for SfzConfig {
     }
 }
 
-/// An SFZ instrument: notes in, stereo out.
+/// An SFZ instrument: MIDI notes in, stereo sound out.
 ///
-/// What a message starts, releases and turns off is [`tutti_sfz::Selector`]'s, and each voice is
-/// a [`tutti_sfz::Voice`]; their readings of the format are theirs.
+/// Make one with [`new`](Self::new) from a [`LoadedSfz`], and keep the [`SfzHandle`] it gives. What
+/// a message starts, releases and turns off follows [`tutti_sfz::Selector`], and each voice is a
+/// [`tutti_sfz::Voice`].
 ///
 /// # Ports
 ///
-/// 1. event input: the MIDI packets;
-/// 2. audio input 0: the level control input, mono, an offset in decibels;
-/// 3. audio outputs, stereo: [`SfzConfig::outputs`] of them, then four sends, `fx1` to `fx4`.
+/// | Port | Carries |
+/// |---|---|
+/// | event input 0 | MIDI messages, as packets |
+/// | audio input 0 | the level control input, mono: decibels to add to the level |
+/// | audio outputs, first | the notes, stereo: as many as [`SfzConfig::outputs`] |
+/// | audio outputs, last four | the sends `fx1` to `fx4`, stereo |
 ///
-/// A region sounds into the output its `output` opcode names, and past the last one the numbers
-/// go round (`output=2` of two outputs is the first), as [`tutti_sfz::Voice`] does. It adds
-/// what `effect1` to `effect4` give of it to the sends; a send nothing feeds is silent. What
-/// the file asks to be done with the sends and the first output is
-/// [`LoadedSfz::effects`]'s.
+/// A region sounds into the output its `output` opcode names. Past the last one the numbers go
+/// round (`output=2` of two outputs is the first), as in [`tutti_sfz::Voice`]. A region adds what
+/// `effect1` to `effect4` give of it to the sends; a send nothing feeds is silent. What the file
+/// asks to be done with the sends and the first output is [`LoadedSfz::effects`].
+///
+/// # Latency, tail and idle
+///
+/// The node has no latency: a note starts at the exact frame of its Note On. Its tail (how long a
+/// note sounds after its Note Off) is the file's, and has no stated end. The node reports idle when
+/// no voice sounds and no fade is to come, and wakes for a new message, level, instrument or
+/// controller value.
+///
+/// # Examples
+///
+/// Run the node alone, with a Note On at frame 100:
+///
+/// ```
+/// use tutti_events::Timed;
+/// use tutti_nodes_sfz::{SfzConfig, SfzNode};
+/// use tutti_ump::midi1::channel_voice::{self, NoteNumber};
+/// use tutti_ump::midi1::{MidiChannel, U7};
+/// use tutti_ump::{Address, Group, Message, Ump};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
+/// # use tutti_sfz::SampleSource;
+/// # use tutti_sfz_file::{Limits, NoIncludes, Text};
+/// # /// Where the recordings are: here nowhere, since `*sine` is a tone made by the crate.
+/// # struct NoFiles;
+/// # impl SampleSource for NoFiles {
+/// #     type Reader<'a> = std::io::Empty;
+/// #     type Error = std::io::Error;
+/// #     fn open(&self, _: &Text) -> Result<Self::Reader<'_>, Self::Error> {
+/// #         Err(std::io::ErrorKind::NotFound.into())
+/// #     }
+/// # }
+/// # fn load(text: &str) -> Result<std::sync::Arc<tutti_nodes_sfz::LoadedSfz<f32>>, Box<dyn std::error::Error>> {
+/// #     let sfz = tutti_sfz_file::parse(text.as_bytes(), &mut NoIncludes, &Limits::default())?;
+/// #     Ok(tutti_nodes_sfz::LoadSfz::new(sfz, NoFiles).run()?)
+/// # }
+///
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// let (mut node, _handle) = SfzNode::new(load("<region> sample=*sine")?, SfzConfig::default());
+/// let mut rig = NodeRig::<f32>::prepare(&mut node, RenderConfig::default())?;
+/// let [midi] = rig.declaration().event_inputs().indices()?;
+/// let [notes, fx1, ..] = rig.declaration().audio_outputs().indices::<5>()?;
+///
+/// let channel = Address { group: Group::MIN, channel: MidiChannel::new(0).unwrap() };
+/// let press = channel_voice::Message::note_on(NoteNumber::new(69).unwrap(), U7::new(100).unwrap());
+/// let note_on = Ump::from(Message::midi1(channel, press));
+/// let block = Samples::new(512);
+/// let at = Samples::new(100);
+/// rig.event_input_mut(midi).events_mut(block).push(Timed { offset: at, value: note_on })?;
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(block, start)?;
+///
+/// let left = rig.audio_output(notes).plane(0);
+/// assert!(left[..100].iter().all(|&x| x == 0.0)); // nothing before the Note On
+/// assert!(left[100..].iter().any(|&x| x != 0.0));
+/// // The file sends nothing to the first effect.
+/// assert!(rig.audio_output(fx1).plane(0).iter().all(|&x| x == 0.0));
+/// # Ok(())
+/// # }
+/// ```
+///
+/// The [crate page](crate#examples) has one in a graph.
 ///
 /// # Level, Master Volume and Balance
 ///
-/// The level ([`SfzHandle::level`] and its control input) is over every output, sends among
-/// them, at most [`MAX_LEVEL`]. So are Master Volume, by General MIDI 2's
-/// square law, and Master Balance, over the left and right of each
-/// ([`balance_gains`](tutti_general_midi::master::balance_gains)). A change of either reaches
-/// what sounds in [`GAIN_RAMP`](crate::GAIN_RAMP); with nothing sounding it is there at once.
-/// General MIDI System On and Off and System Reset give both their initial values.
+/// The level ([`SfzHandle::level`] and its control input) is over every output, sends among them,
+/// at most [`MAX_LEVEL`]. A new level is used from the next block, with no glide.
+///
+/// Master Volume, by General MIDI 2's square law, and Master Balance, over the left and right of
+/// each output ([`balance_gains`](tutti_general_midi::master::balance_gains)), are over every
+/// output too. A change of either reaches what sounds over [`GAIN_RAMP`](crate::GAIN_RAMP); with
+/// nothing sounding it is there at once. General MIDI System On and Off and System Reset give both
+/// their initial values.
 ///
 /// # Tuning
 ///
 /// The node starts in equal temperament with A4 at 440 Hz, or in the table of
-/// [`SfzConfig::tuning`], and the MIDI Tuning Standard's messages change it while it plays. The
-/// configured table is tuning program 0 of bank 0, and every `prepare` stores it anew. An
-/// instrument set later plays it too, and so does a [`fork`](SfzHandle::fork). A System Reset puts it there again and has every channel play it. A General MIDI System
-/// On or Off puts every channel in equal temperament, as General MIDI 2 asks of its initial
-/// status, and keeps the programs: a channel plays the table again once it selects it (RPN
-/// 00/03, value 0), or once a message stores into program 0. A message that stores into program
-/// 0 replaces the table like any other.
+/// [`SfzConfig::tuning`]. The MIDI Tuning Standard's messages change it while it plays.
+///
+/// The configured table is tuning program 0 of bank 0, and every `prepare` stores it anew. An
+/// instrument set later plays it too, and so does a [`fork`](SfzHandle::fork).
+///
+/// - A System Reset puts the table there again and has every channel play it.
+/// - A General MIDI System On or Off puts every channel in equal temperament, as General MIDI 2
+///   asks of its initial status, and keeps the programs. A channel plays the table again once it
+///   selects it (RPN 00/03, value 0), or once a message stores into program 0.
+/// - A message that stores into program 0 replaces the table like any other.
+///
+/// A note's pitch is the file's, moved by what the device says: MIDI Tuning (single note and
+/// scale/octave tunings, the tuning program and bank), Channel Fine and Coarse Tuning, Master Fine
+/// and Coarse Tuning, a MIDI 2.0 Per-Note Pitch Bend, and a note's own pitch (Registered Per-Note
+/// Controller #3 or the Pitch 7.9 attribute), which stands for its key and its tuning.
+///
+/// A retuned key is still a key: how far its pitch is from it goes through the region's
+/// `pitch_keytrack`, and the bends and the Channel and Master Tunings are added as they are. The
+/// SFZ specification says nothing of a device's tuning; `sfizz` retunes the key before
+/// `pitch_keytrack` too.
+///
+/// A sounding note moves when its tuning changes. A release region that a pedal delays sounds at
+/// its note's pitch. The node keeps a note past its voices for as long as fewer than 256 more than
+/// its voices have been struck since, and then that region takes its key's tuning. The pitch wheel
+/// bends by the region's `bend_up` and `bend_down`.
+///
+/// # MPE
+///
+/// With [`SfzConfig::zones`], or after an MPE Configuration Message, the node reads the zones of
+/// MPE 1.1 (M1-100) with `tutti-mpe`'s receiver. SFZ says nothing of MPE. In a zone:
+///
+/// - A note's pitch is bent by its Member Channel's Pitch Bend and its Manager Channel's, each over
+///   the zone's sensitivity, on top of what tuning gives any note of its key. The region's
+///   `bend_up` and `bend_down` are for channels in no zone.
+/// - Its Channel Pressure (`cc129`) is the larger of the two channels', and its `cc74` is its
+///   channel's offset by the manager's from the centre. A region is chosen, and a voice sounds, by
+///   these. Until a message sets `cc74`, the file's value stands. After its Note Off a note keeps
+///   its Member Channel's part.
+/// - Every other message of the Manager Channel is read on each channel of the zone, pedals,
+///   controllers, Program Change and Channel Tuning among them. What M1-100 has a receiver ignore
+///   on a Member Channel is ignored there. A Member Channel's Reset All Controllers leaves the
+///   pedals.
+/// - In Mono mode a Member Channel's new note stops the older one.
+/// - A channel that enters or leaves a zone has its keys up and its voices cut, and its wheel,
+///   pressure and `cc74` reset. One that joins as a member takes what its Manager Channel was told.
 ///
 /// # Events
 ///
@@ -217,11 +351,6 @@ impl Default for SfzConfig {
 /// With [`with_transport`](Self::with_transport) the file's tempo opcodes (`lobpm`,
 /// `delay_beats`, `sync_beats` and the like) read the transport at the frame of the note.
 /// Without one there is no tempo.
-///
-/// # Idle
-///
-/// The latency is none and the tail has no stated end. The node reports idle when no voice
-/// sounds and no fade is to come.
 pub struct SfzNode<F> {
     source: PlaceSource<Version<F>>,
     config: SfzConfig,
@@ -233,26 +362,27 @@ pub struct SfzNode<F> {
     stream: NodeStream,
 }
 
-/// The counts of an [`SfzNode`]. Each counts from when the node was made, and a clone reads the
-/// same count.
+/// What an [`SfzNode`] has counted.
+///
+/// Each count starts when the node is made, and a clone reads the same counts.
 #[derive(Debug, Clone)]
 pub struct SfzReadings {
     /// The voices that sounded at the end of the node's last block, those turned off and still
     /// fading among them.
     pub sounding: Gauge<u32>,
-    /// The regions a message would have started and no voice sounded (`refused`).
+    /// The regions a message would have started that no voice sounded, counted as `refused`.
     pub unvoiced: SharedCounter<Losses>,
-    /// The voices cut for another when the node had no voice left (`evicted`).
+    /// The voices cut for another when the node had no voice left, counted as `evicted`.
     pub stolen: SharedCounter<Losses>,
     /// The released keys that found no place to wait for their pedal and ended at once
     /// ([`tutti_sfz::Selector::overflows`]).
     pub overflows: SharedCounter<Losses>,
-    /// The transport changes published after the node rendered their frame (`lost`), and the
-    /// publications at another rate than the graph's, which the node did not follow
-    /// (`refused`): [`SyncedTransport`].
+    /// The transport changes published after the node rendered their frame (`lost`), and those at
+    /// another sample rate than the graph's, which the node did not follow (`refused`):
+    /// [`SyncedTransport`].
     pub transport_losses: SharedCounter<Losses>,
-    /// The output frames a voice of a streamed instrument gave without its sample, because a
-    /// page was not there in time: those it faded out over, and silence (`lost`).
+    /// The output frames a voice of a streamed instrument played without its recording because a
+    /// page was late: those it faded out over, and silence, counted as `lost`.
     pub missing: SharedCounter<Losses>,
 }
 
@@ -264,13 +394,18 @@ impl<F> fmt::Debug for SfzNode<F> {
     }
 }
 
-/// What the app keeps of an [`SfzNode`]: what it plays and what it has done.
+/// The controls of an [`SfzNode`]: its level, its counts, the instrument's own controllers and the
+/// instrument it plays.
+///
+/// Keep it when the node goes into the graph. See [`set`](Self::set) and
+/// [`set_controller`](Self::set_controller) for examples.
 #[derive(Controls)]
 pub struct SfzHandle<F> {
-    /// The gain of every output, sends among them, 1 to start with. The control input moves it
-    /// in decibels.
+    /// The volume of every output, sends among them, as a linear gain: 1 to start with.
+    ///
+    /// The node's control input adds to it in decibels.
     pub level: Param<Amplitude>,
-    /// The counts.
+    /// What the node has counted.
     #[controls(skip)]
     pub readings: SfzReadings,
     #[controls(skip)]
@@ -306,7 +441,11 @@ impl<F> fmt::Debug for SfzHandle<F> {
 }
 
 impl<F: Float> SfzNode<F> {
-    /// A node that plays `loaded`, and its handle.
+    /// Creates a node that plays `loaded`, and its handle.
+    ///
+    /// # Examples
+    ///
+    /// See [`SfzNode`](SfzNode#examples), which plays a note through one.
     #[must_use]
     pub fn new(loaded: Arc<LoadedSfz<F>>, config: SfzConfig) -> (Self, SfzHandle<F>) {
         Self::build(loaded, config, Amplitude::UNITY, Vec::new())
@@ -357,7 +496,43 @@ impl<F: Float> SfzNode<F> {
         (node, handle)
     }
 
-    /// The node reading the tempo and the song position of `transport`.
+    /// Returns the node reading the tempo and the song position of `transport`.
+    ///
+    /// The file's tempo opcodes (`lobpm`, `delay_beats`, `sync_beats` and the like) read the
+    /// transport at the frame of the note. Without one there is no tempo.
+    ///
+    /// # Examples
+    ///
+    /// A transport a plug-in host drives:
+    ///
+    /// ```
+    /// use tutti_nodes_control::HostTransportWriter;
+    /// use tutti_nodes_sfz::{SfzConfig, SfzNode};
+    /// use tutti_units::{SampleRate, Samples};
+    /// # use tutti_sfz::SampleSource;
+    /// # use tutti_sfz_file::{Limits, NoIncludes, Text};
+    /// # /// Where the recordings are: here nowhere, since `*sine` is a tone made by the crate.
+    /// # struct NoFiles;
+    /// # impl SampleSource for NoFiles {
+    /// #     type Reader<'a> = std::io::Empty;
+    /// #     type Error = std::io::Error;
+    /// #     fn open(&self, _: &Text) -> Result<Self::Reader<'_>, Self::Error> {
+    /// #         Err(std::io::ErrorKind::NotFound.into())
+    /// #     }
+    /// # }
+    /// # fn load(text: &str) -> Result<std::sync::Arc<tutti_nodes_sfz::LoadedSfz<f32>>, Box<dyn std::error::Error>> {
+    /// #     let sfz = tutti_sfz_file::parse(text.as_bytes(), &mut NoIncludes, &Limits::default())?;
+    /// #     Ok(tutti_nodes_sfz::LoadSfz::new(sfz, NoFiles).run()?)
+    /// # }
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    ///
+    /// let host = HostTransportWriter::new(SampleRate::HZ_48000, Samples::new(512));
+    /// let (node, _handle) = SfzNode::new(load("<region> sample=*sine")?, SfzConfig::default());
+    /// let node = node.with_transport(host.source());
+    /// # let _ = node;
+    /// # Ok(())
+    /// # }
+    /// ```
     #[must_use]
     pub fn with_transport(mut self, transport: impl Into<TransportSource>) -> Self {
         self.transport = Some(transport.into());
@@ -366,25 +541,70 @@ impl<F: Float> SfzNode<F> {
 }
 
 impl<F: Float> SfzHandle<F> {
-    /// Has the node play `loaded`, from the start of its next block: new notes sound the new
-    /// instrument, and a note that sounds goes on with the one it started with.
+    /// Makes the node play `loaded` from the start of its next block.
     ///
-    /// The file before still hears what ends its notes (note-offs, pedals, controllers), so
-    /// that they release as it says, release samples among them, and starts nothing else. It
-    /// is let go once its last voice has ended, with whatever it would still have started then.
-    /// The node keeps one file before: where a third is set while it sounds, its voices are
-    /// cut with the fade of [`CUT_FADE`](crate::CUT_FADE) frames.
+    /// New notes sound the new instrument, and a note that sounds goes on with the one it started
+    /// with. The newest one wins. The node takes one at a time, so one set before the node has run
+    /// since the last set **waits**, and only [`collect`](Self::collect) or another `set` hands it
+    /// over; a newer one takes the place of one that waits, which the node then never gets.
     ///
-    /// The channels keep what messages have told them; a controller no message has set takes
-    /// the new file's value. Keys that are down are not the new file's, and its switches,
-    /// counters and timers start afresh. What the app has set of an instrument's own
-    /// controllers holds for every file that has the number.
+    /// Returns the number to compare [`applied`](Self::applied) with. It allocates, so call it off
+    /// the audio thread.
     ///
-    /// The newest file wins. The node takes one at a time, so one set before it has run since the
-    /// last set **waits**, and only [`collect`](Self::collect) or another set hands it over; a
-    /// newer one takes the place of one that waits, which the node then never gets. Answers the
-    /// generation to compare [`applied`](Self::applied) with. It allocates; call it off the audio
-    /// thread.
+    /// # What the old file still hears
+    ///
+    /// The file before still hears what ends its notes (note-offs, pedals, controllers), so that
+    /// they release as it says, release samples among them. It starts nothing else. It is let go
+    /// once its last voice has ended, with whatever it would still have started then.
+    ///
+    /// The node keeps one file before: where a third is set while the first sounds, the first one's
+    /// voices are cut with the fade of [`CUT_FADE`](crate::CUT_FADE) frames.
+    ///
+    /// The channels keep what messages have told them; a controller no message has set takes the
+    /// new file's value. Keys that are down are not the new file's, and its switches, counters and
+    /// timers start afresh. What you have set of an instrument's own controllers holds for every
+    /// file that has the number.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    /// use tutti_nodes_sfz::{SfzConfig, SfzNode};
+    /// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+    /// # use tutti_units::{Frame, Samples};
+    /// # use tutti_sfz::SampleSource;
+    /// # use tutti_sfz_file::{Limits, NoIncludes, Text};
+    /// # /// Where the recordings are: here nowhere, since `*sine` is a tone made by the crate.
+    /// # struct NoFiles;
+    /// # impl SampleSource for NoFiles {
+    /// #     type Reader<'a> = std::io::Empty;
+    /// #     type Error = std::io::Error;
+    /// #     fn open(&self, _: &Text) -> Result<Self::Reader<'_>, Self::Error> {
+    /// #         Err(std::io::ErrorKind::NotFound.into())
+    /// #     }
+    /// # }
+    /// # fn load(text: &str) -> Result<std::sync::Arc<tutti_nodes_sfz::LoadedSfz<f32>>, Box<dyn std::error::Error>> {
+    /// #     let sfz = tutti_sfz_file::parse(text.as_bytes(), &mut NoIncludes, &Limits::default())?;
+    /// #     Ok(tutti_nodes_sfz::LoadSfz::new(sfz, NoFiles).run()?)
+    /// # }
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    ///
+    /// let first = load("<region> sample=*sine")?;
+    /// let (mut node, mut handle) = SfzNode::new(first.clone(), SfzConfig::default());
+    /// let mut rig = NodeRig::<f32>::prepare(&mut node, RenderConfig::default())?;
+    ///
+    /// let generation = handle.set(load("<region> sample=*saw")?);
+    /// assert!(!handle.applied().has_reached(generation)); // the node has not run yet
+    /// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+    /// rig.run(Samples::new(64), start)?;
+    /// assert!(handle.applied().has_reached(generation));
+    ///
+    /// // No note sounds the first instrument, so it comes back.
+    /// let gone = handle.collect();
+    /// assert!(gone.iter().any(|old| Arc::ptr_eq(old, &first)));
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn set(&mut self, loaded: Arc<LoadedSfz<F>>) -> Generation {
         let version = Version::new(Arc::clone(&loaded), self.config.seed, &self.set);
         // The feeder has the instrument before a voice can read it.
@@ -394,20 +614,25 @@ impl<F: Float> SfzHandle<F> {
         self.replacer.set(version)
     }
 
-    /// The generation of the last instrument the node's new notes sound: one is applied once this
-    /// [has reached](Generation::has_reached) what its [`set`](Self::set) answered. One that a newer
-    /// set replaced counts as applied with the newer one.
+    /// Returns the number of the last instrument that new notes sound.
+    ///
+    /// One is applied once this [has reached](Generation::has_reached) what its [`set`](Self::set)
+    /// returned. One that a newer `set` replaced counts as applied with the newer one. See
+    /// [`set`](Self::set) for an example.
     #[must_use]
     pub fn applied(&self) -> Generation {
         self.replacer.applied()
     }
 
-    /// Hands a waiting instrument to the node, if it has run since the last set, and gives back
-    /// each instrument it is done with, for which no voice of the node sounds, or which a newer one
-    /// replaced while it waited. One may stay alive
-    /// until the next `Graph::reclaim`. Call it regularly, where the app calls
-    /// `Graph::reclaim`: without it a waiting instrument is never played and one done with stays
-    /// in memory. It allocates and frees; call it off the audio thread.
+    /// Hands a waiting instrument to the node, and returns the instruments it is done with.
+    ///
+    /// The waiting one is handed over if the node has run since the last set. An instrument is done
+    /// with once no voice sounds it, or once a newer one replaced it while it waited. One may stay
+    /// alive until the next `Graph::reclaim`.
+    ///
+    /// Call it regularly, where your program calls `Graph::reclaim`: without it a waiting
+    /// instrument is never played and one done with stays in memory. It allocates and frees, so
+    /// call it off the audio thread. See [`set`](Self::set) for an example.
     pub fn collect(&mut self) -> Vec<Arc<LoadedSfz<F>>> {
         let gone = self.replacer.collect();
         self.versions
@@ -421,23 +646,62 @@ impl<F: Float> SfzHandle<F> {
             .collect()
     }
 
-    /// The feeder of the streamed instruments the node plays, those loaded with
-    /// [`LoadSfz::streamed`](crate::LoadSfz::streamed): the first call's, and `None` after. It
-    /// follows what [`set`](Self::set) sets. With no streamed instrument it has nothing to
-    /// read.
+    /// Returns the feeder of the node's streamed instruments on the first call, and `None` after.
+    ///
+    /// A *streamed* instrument is one loaded with [`LoadSfz::streamed`](crate::LoadSfz::streamed).
+    /// The feeder follows what [`set`](Self::set) sets. With no streamed instrument it has nothing
+    /// to read.
     ///
     /// An offline render needs none: a node prepared
     /// [`Offline`](tutti_graph_node::RenderMode::Offline) reads for itself as it renders.
+    ///
+    /// See [Streaming from disk](crate#streaming-from-disk) for an example.
     pub fn feeder(&mut self) -> Option<SfzFeeder> {
         self.stream.feeder.take()
     }
 
-    /// Another node with what this handle has set now, for a render of its own, such as a
-    /// bounce while this one plays: the instrument set last, the config, the level and the
-    /// instrument's own controllers. It has heard no message. A later call on either handle
-    /// does not reach the other. The transport is given to it by
-    /// [`with_transport`](SfzNode::with_transport), and its handle has a
-    /// feeder of its own to give.
+    /// Returns another node with what this handle has set now, for a render of its own.
+    ///
+    /// Use it for a *bounce* (a render to a file) while this node plays. A node has one processor
+    /// at a time, so a second `prepare` of the same node fails while the first one's lives.
+    ///
+    /// It copies the instrument set last, the config, the level and the instrument's own
+    /// controllers. It has heard no message, and a later call on either handle does not reach the
+    /// other. Give it the transport with [`with_transport`](SfzNode::with_transport); its handle
+    /// has a feeder of its own.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_sfz::{SfzConfig, SfzNode};
+    /// use tutti_units::Amplitude;
+    /// # use tutti_sfz::SampleSource;
+    /// # use tutti_sfz_file::{Limits, NoIncludes, Text};
+    /// # /// Where the recordings are: here nowhere, since `*sine` is a tone made by the crate.
+    /// # struct NoFiles;
+    /// # impl SampleSource for NoFiles {
+    /// #     type Reader<'a> = std::io::Empty;
+    /// #     type Error = std::io::Error;
+    /// #     fn open(&self, _: &Text) -> Result<Self::Reader<'_>, Self::Error> {
+    /// #         Err(std::io::ErrorKind::NotFound.into())
+    /// #     }
+    /// # }
+    /// # fn load(text: &str) -> Result<std::sync::Arc<tutti_nodes_sfz::LoadedSfz<f32>>, Box<dyn std::error::Error>> {
+    /// #     let sfz = tutti_sfz_file::parse(text.as_bytes(), &mut NoIncludes, &Limits::default())?;
+    /// #     Ok(tutti_nodes_sfz::LoadSfz::new(sfz, NoFiles).run()?)
+    /// # }
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    ///
+    /// let (_node, handle) = SfzNode::new(load("<region> sample=*sine")?, SfzConfig::default());
+    /// handle.level.store(Amplitude::clamped(0.5));
+    /// let (_bounce, other) = handle.fork();
+    /// assert_eq!(other.level.load(), Amplitude::clamped(0.5));
+    ///
+    /// handle.level.store(Amplitude::UNITY);
+    /// assert_eq!(other.level.load(), Amplitude::clamped(0.5)); // its own
+    /// # Ok(())
+    /// # }
+    /// ```
     #[must_use]
     pub fn fork(&self) -> (SfzNode<F>, Self) {
         SfzNode::build(
@@ -448,20 +712,58 @@ impl<F: Float> SfzHandle<F> {
         )
     }
 
-    /// Sets one of the instrument's own controllers: one above 137 that the file names
-    /// ([`Bank::instrument_controllers`](tutti_sfz::Bank::instrument_controllers)), which no
-    /// MIDI message carries. The node takes it at the start of its next block, before the
-    /// block's events, as a controller's message: it can start `on_loccN` regions and stop
-    /// `stop_loccN` ones (those of a file before are only stopped). Of several sets within a
-    /// block the last is taken. A value set before the node is in a graph starts nothing. It
-    /// stays set over a reset.
+    /// Sets one of the instrument's own controllers.
     ///
-    /// A host that automates such a controller by MIDI is not covered: no message reaches it.
+    /// These are controllers above 137 that the file names
+    /// ([`Bank::instrument_controllers`](tutti_sfz::Bank::instrument_controllers)); no MIDI message
+    /// carries them. A host that automates such a controller by MIDI is not covered.
+    ///
+    /// The node takes the value at the start of its next block, before the block's events, as a
+    /// controller's message. So it can start `on_loccN` regions and stop `stop_loccN` ones (those
+    /// of a file before are only stopped). Of several sets within a block the last is taken. A
+    /// value set before the node is in a graph starts nothing. It stays set over a reset.
     ///
     /// # Errors
     ///
-    /// [`ControllerError::Unknown`] where the instrument set last has no such controller of
+    /// Returns [`ControllerError::Unknown`] where the instrument set last has no such controller of
     /// its own.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_sfz::{ControllerError, SfzConfig, SfzNode};
+    /// use tutti_sfz_file::SourceNumber;
+    /// use tutti_units::Normalized;
+    /// # use tutti_sfz::SampleSource;
+    /// # use tutti_sfz_file::{Limits, NoIncludes, Text};
+    /// # /// Where the recordings are: here nowhere, since `*sine` is a tone made by the crate.
+    /// # struct NoFiles;
+    /// # impl SampleSource for NoFiles {
+    /// #     type Reader<'a> = std::io::Empty;
+    /// #     type Error = std::io::Error;
+    /// #     fn open(&self, _: &Text) -> Result<Self::Reader<'_>, Self::Error> {
+    /// #         Err(std::io::ErrorKind::NotFound.into())
+    /// #     }
+    /// # }
+    /// # fn load(text: &str) -> Result<std::sync::Arc<tutti_nodes_sfz::LoadedSfz<f32>>, Box<dyn std::error::Error>> {
+    /// #     let sfz = tutti_sfz_file::parse(text.as_bytes(), &mut NoIncludes, &Limits::default())?;
+    /// #     Ok(tutti_nodes_sfz::LoadSfz::new(sfz, NoFiles).run()?)
+    /// # }
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    ///
+    /// // Controller 200 is the file's own: it turns the volume up to 6 dB.
+    /// let text = "<region> sample=*sine volume_oncc200=6";
+    /// let (_node, mut handle) = SfzNode::new(load(text)?, SfzConfig::default());
+    /// let (own, midi) = (SourceNumber::new(200), SourceNumber::new(7));
+    /// let half = Normalized::new(0.5).unwrap();
+    ///
+    /// handle.set_controller(own, half)?;
+    /// assert_eq!(handle.controller(own), Ok(half));
+    /// // CC 7 is MIDI's, not the file's own.
+    /// assert_eq!(handle.set_controller(midi, half), Err(ControllerError::Unknown(midi)));
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn set_controller(
         &mut self,
         number: SourceNumber,
@@ -482,8 +784,10 @@ impl<F: Float> SfzHandle<F> {
         Ok(())
     }
 
-    /// The value of one of the instrument's own controllers: what was last set, else what the
-    /// file sets.
+    /// Returns the value of one of the instrument's own controllers: what was last set, else what
+    /// the file sets.
+    ///
+    /// See [`set_controller`](Self::set_controller) for an example.
     ///
     /// # Errors
     ///
@@ -500,7 +804,7 @@ impl<F: Float> SfzHandle<F> {
             .ok_or(ControllerError::Unknown(number))
     }
 
-    /// The instrument set last, applied or not.
+    /// Returns the instrument set last, applied or not.
     pub fn loaded(&self) -> &Arc<LoadedSfz<F>> {
         &self.loaded
     }

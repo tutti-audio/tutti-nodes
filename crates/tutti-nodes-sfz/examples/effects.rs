@@ -1,13 +1,15 @@
-//! An instrument with its effects: the app builds them from [`LoadedSfz::effects`] with nodes of
+//! Plays an SFZ instrument through the effects its file asks for: a delay and a reverb.
+//!
+//! The node makes no effects. This program builds them from [`LoadedSfz::effects`] with nodes of
 //! other crates, after the specification's routing graph.
 //!
-//! The file asks for a delay on `fx1`, whose feedback controller 20 moves, and a reverb on
-//! `fx2`. The sample is one frame at full scale, so what comes out shows the gain of each path.
+//! The file asks for a delay on `fx1`, whose feedback controller 20 moves, and a reverb on `fx2`.
+//! The recording is one frame at full scale, so what comes out shows the volume of each path.
 //!
-//! What this app decides, and another may decide otherwise: the nodes that stand for each effect,
-//! the settings it reads, and that the reverb is Freeverb whatever `reverb_type` says.
+//! Which node stands for each effect, which settings are read, and the reverb being Freeverb
+//! whatever `reverb_type` says, are this program's choices. Another may choose otherwise.
 //!
-//! `cargo run -p tutti-nodes-sfz --features decode-wav --example effects`
+//! Run it with `cargo run -p tutti-nodes-sfz --features decode-wav --example effects`.
 
 use std::error::Error;
 use std::io::Cursor;

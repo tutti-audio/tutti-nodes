@@ -1,152 +1,45 @@
 # tutti-nodes-sfz
 
-An SFZ instrument for the tutti graph: the notes of an event input played by the regions of an
-[SFZ](https://sfzformat.com) file.
+[![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
+[![rust 1.100+](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml)
 
-| Item | What it is |
-|---|---|
-| `SfzNode`, `SfzConfig` | The node: an event input's notes on voices of [`tutti-sfz`](https://github.com/tutti-audio/tutti-sfz), on stereo outputs and four sends. |
-| `Outputs` | How many stereo outputs a node has. |
-| `CUT_FADE` | The frames over which a voice silenced at once fades. |
-| `GAIN_RAMP` | How long a change of Master Volume or Balance takes to reach what sounds. |
-| `MAX_LEVEL` | The largest level a node plays. |
-| `SfzHandle` | What the app keeps of a node: its level, the instrument's own controllers, what it plays and what it has done. |
-| `ControllerError` | Why a controller could not be set or read. |
-| `SfzFeeder`, `VoiceFilled`, `Fault` | What reads the samples of a streamed instrument off the audio thread while its notes play, what one step of it did, and how a file failed. |
-| `StreamSettings`, `Lead` | How much of each sample a streamed load keeps in memory, and how many files it keeps open. |
-| `LoadSfz`, `LoadedSfz` | An instrument's text and its samples, made ready when the app runs it, at once or a step at a time. |
-| `EffectPlan`, `EffectBus` | The effects the file asks for after the node, by bus, and the gains between them and the output. |
+An SFZ instrument for an audio graph: send it MIDI notes and it plays the recorded sounds that an `.sfz` file describes.
 
-Which regions a note starts, releases and turns off, and how a region sounds, are
-`tutti-sfz`'s, whose documentation states how the format is read. The node keeps each channel's
-controllers and the voices.
+- Play pianos, drum kits and other instruments made of recordings.
+- Play instruments too large for memory straight from disk.
+- Change the volume or the instrument while it plays.
 
-The `serde` feature adds `Serialize` and `Deserialize` to `SfzConfig` and its `Outputs`.
+The graph itself is [tutti-graph](https://github.com/tutti-audio/tutti-graph): it joins *nodes*, such as this one, with wires and plays the result.
 
-## Streaming
+## Example
 
-A load asked to stream (`LoadSfz::streamed`) keeps in memory the start of every sample and what its loops and offsets
-need to sound at once; the rest a node reads from the files while the notes play. The app runs the node's feeder
-(`SfzHandle::feeder`) off the audio thread:
-
-```
-# fn main() -> Result<(), Box<dyn std::error::Error>> {
-use tutti_nodes_sfz::{LoadSfz, SfzConfig, SfzNode, StreamSettings, VoiceFilled};
-use tutti_sfz::SampleSource;
-use tutti_sfz_file::{Limits, NoIncludes, Text};
-
-/// A source that another thread can open again: here of no files.
-#[derive(Clone)]
-struct NoFiles;
-
-impl SampleSource for NoFiles {
-    type Reader<'a> = std::io::Empty;
-    type Error = std::io::Error;
-
-    fn open(&self, _: &Text) -> Result<Self::Reader<'_>, Self::Error> {
-        Err(std::io::ErrorKind::NotFound.into())
-    }
-}
-
-let sfz = tutti_sfz_file::parse(b"<region> sample=*sine", &mut NoIncludes, &Limits::default())?;
-let loaded = LoadSfz::<f32, _>::new(sfz, NoFiles)
-    .streamed(StreamSettings::default())
-    .run()?;
-let (_node, mut handle) = SfzNode::new(loaded, SfzConfig::default());
-let mut feeder = handle.feeder().expect("the first call");
-// On a thread of the app's: a step reads one page at most.
-while matches!(feeder.fill()?, VoiceFilled::Read { .. }) {}
-# Ok(())
-# }
+```toml
+[dependencies]
+tutti-nodes-sfz = { git = "https://github.com/tutti-audio/tutti-nodes" }
+tutti-nodes-inlet = { git = "https://github.com/tutti-audio/tutti-nodes" }
+tutti-sfz = { git = "https://github.com/tutti-audio/tutti-sfz", rev = "265c6a5b1ea59d50ec482160eea936300284496f" }
+tutti-sfz-file = { git = "https://github.com/tutti-audio/tutti-sfz", rev = "265c6a5b1ea59d50ec482160eea936300284496f" }
+tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "b5feee0967f840597a62ef34b561d3a23527499f" }
+tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "d361eac8f261bba60dfaf7f31cbbe60b7934d824" }
+tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "3c1b1b05e59207b4966eac702d26c956ed9b8d39" }
 ```
 
-- With no late page the output is bit for bit that of the instrument loaded whole.
-- A page that is not there in time fades its voice to silence over 64 frames and back once it is, the voice keeping
-  its time; `SfzReadings::missing` counts the frames. With no feeder run, notes sound what is in memory and then
-  silence.
-- A file that fails silences only the voices that read it past memory; `SfzFeeder::faults` names it.
-- A node prepared `Offline` reads for itself as it renders, so a bounce needs no feeder and is never late.
+Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.
 
-## Outputs, level and controllers
+Press one key and compute a second of its sound. The instrument is one line of SFZ, a tone the crate makes itself:
 
-A node has one stereo output, or as many as its config asks for, and after them the four sends
-of `effect1` to `effect4`, which the app wires to effect nodes. The level of its handle and
-control input, Master Volume and Master Balance are over all of them.
-
-A controller above 137 that a file names is the instrument's own: no MIDI message carries it,
-and the app sets it on the handle. A host automating one by MIDI is not covered.
-
-## Tuning
-
-A note's pitch is the file's, moved by what the device says: MIDI Tuning (single note and
-scale/octave tunings, the tuning program and bank), Channel Fine and Coarse Tuning, Master
-Fine and Coarse Tuning, a MIDI 2.0 Per-Note Pitch Bend, and a note's own pitch (Registered
-Per-Note Controller #3 or the Pitch 7.9 attribute), which stands for its key and its tuning.
-A retuned key is still a key: how far its pitch is from it goes through the region's
-`pitch_keytrack`, and the bends and the Channel and Master Tunings are added as they are.
-The specification says nothing of a device's tuning; `sfizz` retunes the key before
-`pitch_keytrack` too. A sounding note moves when its tuning changes. A release region that a
-pedal delays sounds at its note's pitch; the node keeps a note past its voices for as long
-as fewer than 256 more than its voices have been struck since, and then that region takes
-its key's tuning. The pitch wheel bends by the region's `bend_up` and `bend_down`.
-
-## MPE
-
-With [`SfzConfig::zones`], or after an MPE Configuration Message, the node reads the zones of
-MPE 1.1 (M1-100) with `tutti-mpe`'s receiver. In a zone:
-
-- A note's pitch is bent by its Member Channel's Pitch Bend and its Manager Channel's, each over
-  the zone's sensitivity, on top of what tuning gives any note of its key. The region's
-  `bend_up` and `bend_down` are of channels in no zone.
-- Its Channel Pressure (`cc129`) is the larger of the two channels', and its `cc74` is its
-  channel's offset by the manager's from the centre; a region is chosen, and a voice sounds, by
-  these. Until a message sets `cc74`, the file's value stands. After its Note Off a note keeps
-  its Member Channel's part.
-- Every other message of the Manager Channel is read on each channel of the zone, pedals,
-  controllers, Program Change and Channel Tuning among them. What M1-100 has a receiver ignore
-  on a Member Channel is ignored there. A Member Channel's Reset All Controllers leaves the
-  pedals.
-- In Mono mode a Member Channel's new note stops the older one.
-- A channel that enters or leaves a zone has its keys up and its voices cut, and its wheel,
-  pressure and `cc74` reset. One that joins as a member takes what its Manager Channel was
-  told.
-
-SFZ says nothing of MPE.
-
-## A new file
-
-`SfzHandle::set` hands a playing node another instrument. New notes sound it from the start of
-the next block, and a note that sounds goes on with the file it started with, which still hears
-note-offs, pedals and controllers and takes no note-on. One file before is kept: a third cuts
-the voices of the first. Call `SfzHandle::collect` where the app calls `Graph::reclaim`; it
-gives back each instrument no voice sounds any more. A bounce takes its own node from
-`SfzHandle::fork`. The newest file wins where one is set before the node has taken the last, and
-`SfzHandle::applied` says when it has taken it.
-
-## Effects
-
-The node makes no effects. `LoadedSfz::effects` says what the file asks for after it: the
-effects of the `main` bus and of `fx1` to `fx4`, the settings each states, and `directtomain`,
-`fxNtomain` and `fxNtomix`. The app wires them from other nodes, after the specification's
-routing graph: the first output through the main bus, each send through its bus, and every bus
-to the output at its gain. The other outputs pass all of it: the specification has one set of
-buses, where `sfizz` has one for each output. What a controller makes of a setting is
-`Bank::effect_value`. The `effects` example does this with a delay and a reverb, and moves the
-delay's feedback with a controller.
-
-## Loading
-
-An instrument is loaded off the audio thread, from text the app has parsed with
-`tutti-sfz-file`, and is then shared by every node that plays it. The sample formats are
-features, `decode-wav`, `decode-aiff`, `decode-flac`, `decode-vorbis` and `decode-mp3`, none on
-by default: a region whose sample cannot be decoded is left out and listed by `Bank::skipped`.
-
-```
+```rust
+use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
+use tutti_nodes_inlet::EventInlet;
 use tutti_nodes_sfz::{LoadSfz, SfzConfig, SfzNode};
 use tutti_sfz::SampleSource;
 use tutti_sfz_file::{Limits, NoIncludes, Text};
+use tutti_ump::midi1::channel_voice::{self, NoteNumber};
+use tutti_ump::midi1::{MidiChannel, U7};
+use tutti_ump::{Address, Group, Message, Ump};
+use tutti_units::Frame;
 
-/// Where the sample files are: here nowhere, the instrument being of a generator.
+/// Where the recordings are: here nowhere. The crate page reads them from a folder.
 struct NoFiles;
 
 impl SampleSource for NoFiles {
@@ -158,10 +51,45 @@ impl SampleSource for NoFiles {
     }
 }
 
-let text = b"<region> sample=*sine ampeg_release=0.1";
-let sfz = tutti_sfz_file::parse(text, &mut NoIncludes, &Limits::default())?;
-let loaded = LoadSfz::<f32, _>::new(sfz, NoFiles).run()?;
-let (_node, handle) = SfzNode::new(loaded, SfzConfig::default());
-assert_eq!(handle.readings.sounding.get(), 0);
-# Ok::<(), Box<dyn std::error::Error>>(())
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let sfz = tutti_sfz_file::parse(b"<region> sample=*sine", &mut NoIncludes, &Limits::default())?;
+    let loaded = LoadSfz::<f32, _>::new(sfz, NoFiles).run()?;
+    let parts = Graph::<f32>::builder().build()?;
+    let (mut graph, mut renderer) = (parts.graph, parts.renderer);
+
+    // The inlet brings your messages into the graph. The instrument plays them.
+    let (inlet, mut midi) = EventInlet::new(16);
+    let (instrument, _handle) = SfzNode::new(loaded, SfzConfig::default());
+    let (inlet_key, instrument_key) = (NodeKey::new(1), NodeKey::new(2));
+    let [midi_out] = graph.add(inlet_key, inlet)?.event_outputs().indices()?;
+    let ports = graph.add(instrument_key, instrument)?;
+    let [midi_in] = ports.event_inputs().indices()?;
+    let [notes, ..] = ports.audio_outputs().indices::<5>()?;
+    let speaker = graph.add_output(NodeKey::new(3), ChannelMap::STEREO)?;
+    let from = Port::new(inlet_key, midi_out);
+    graph.connect(Wire::event(from, Port::new(instrument_key, midi_in)))?;
+    graph.connect(Wire::audio(Port::new(instrument_key, notes), speaker))?;
+    graph.commit()?;
+
+    // Press A4 (key 69) at the first frame.
+    let channel = Address { group: Group::MIN, channel: MidiChannel::new(0).unwrap() };
+    let press = channel_voice::Message::note_on(NoteNumber::new(69).unwrap(), U7::new(100).unwrap());
+    midi.push(Frame::new(0), Ump::from(Message::midi1(channel, press)))?;
+
+    // On the audio thread: compute one second.
+    let mut left = Vec::new();
+    renderer.render(Samples::new(48_000), |_, _, planes| left.extend_from_slice(planes.plane(0)));
+    assert!(left.iter().any(|&x| x != 0.0));
+    Ok(())
+}
 ```
+
+The [documentation of the crate](https://github.com/tutti-audio/tutti-nodes/blob/main/crates/tutti-nodes-sfz/src/lib.rs) loads recordings from a folder, streams them from disk and adds the file's effects. Build it with `cargo doc --open -p tutti-nodes-sfz`. How the SFZ format is read is documented in [tutti-sfz](https://github.com/tutti-audio/tutti-sfz).
+
+No recording format is on by default: turn on `decode-wav`, `decode-aiff`, `decode-flac`, `decode-vorbis` or `decode-mp3`. The optional `serde` feature saves and loads the node's settings. The crate needs the standard library, 64-bit atomics and Rust 1.100 or later; that minimum is raised only in a minor release.
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](https://github.com/tutti-audio/tutti-nodes/blob/main/LICENSE-APACHE) or [MIT license](https://github.com/tutti-audio/tutti-nodes/blob/main/LICENSE-MIT) at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in these crates by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

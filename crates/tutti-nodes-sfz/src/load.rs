@@ -13,10 +13,13 @@ use tutti_sfz_file::Sfz;
 
 use crate::effects::EffectPlan;
 
-/// An instrument's text and where its samples come from, to be made a [`LoadedSfz`] by
-/// [`run`](Self::run), or by [`step`](Self::step) for an app that shows progress or can give up
-/// midway. Nothing is read until then: the app runs this where it may block and allocate, which
-/// is never the audio thread.
+/// The loading of an SFZ instrument: its parsed text and where its recordings come from.
+///
+/// [`run`](Self::run) does it all at once. [`step`](Self::step) does it a piece at a time, to show
+/// progress or give up midway. Nothing is read until then. Run it where it may block and allocate,
+/// never on the audio thread.
+///
+/// # Examples
 ///
 /// ```
 /// use tutti_nodes_sfz::{LoadError, LoadSfz};
@@ -68,21 +71,25 @@ impl<F, S: SampleSource> fmt::Debug for LoadSfz<F, S> {
     }
 }
 
-/// Why an instrument cannot be loaded. A sample that cannot be had is no such reason: its region
-/// is left out and listed by [`Bank::skipped`].
+/// Why an instrument cannot be loaded.
+///
+/// A recording that cannot be had is no such reason: its region is left out and listed by
+/// [`Bank::skipped`].
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum LoadError {
     /// No bank can be made of the instrument.
     #[error("the bank cannot be made: {0}")]
     Bank(#[from] BankError),
-    /// The table of an interpolation kernel a region asks for cannot be made.
+    /// The table of an interpolation method a region asks for cannot be made.
     #[error("an interpolation table cannot be made: {0}")]
     Sinc(#[from] BandLimitError),
 }
 
 impl<F: Float, S: SampleSource> LoadSfz<F, S> {
-    /// A load of `sfz`, whose sample files `samples` gives.
+    /// Creates a load of `sfz`, whose sample files `samples` gives.
+    ///
+    /// See [`LoadSfz`] for an example.
     pub fn new(sfz: Sfz, samples: S) -> Self {
         let loader = BankLoader::new(sfz, samples);
         Self {
@@ -93,13 +100,16 @@ impl<F: Float, S: SampleSource> LoadSfz<F, S> {
         }
     }
 
-    /// Has the load keep in memory only the start of each sample, and its loops, and a
-    /// [feeder](crate::SfzHandle::feeder) read the rest from the files while notes play. The
-    /// bank keeps `samples` to open them by. Say so before the first [`step`](Self::step): what
-    /// a step has read it has read whole.
+    /// Returns the load set to keep in memory only the start of each recording, and its loops.
     ///
-    /// Samples too short to be worth it, and those that cannot be read in pages, are loaded
+    /// A [feeder](crate::SfzHandle::feeder) then reads the rest from the files while notes play.
+    /// The bank keeps `samples` to open them by. Call it before the first [`step`](Self::step):
+    /// what a step has read it has read whole.
+    ///
+    /// Recordings too short to be worth it, and those that cannot be read in pages, are loaded
     /// whole ([`Bank::whole`]).
+    ///
+    /// See [Streaming from disk](crate#streaming-from-disk) for an example.
     pub fn streamed<R>(mut self, settings: StreamSettings) -> Self
     where
         S: Clone + Send + Sync + 'static,
@@ -111,14 +121,15 @@ impl<F: Float, S: SampleSource> LoadSfz<F, S> {
         self
     }
 
-    /// The sample files the instrument names, each counted once.
+    /// Returns how many sample files the instrument names, each counted once.
     #[must_use]
     pub fn files(&self) -> usize {
         self.files
     }
 
-    /// How many of the [`files`](Self::files) have been read. One that could not be had or
-    /// decoded counts too.
+    /// Returns how many of the [`files`](Self::files) have been read.
+    ///
+    /// One that could not be had or decoded counts too.
     #[must_use]
     pub fn files_read(&self) -> usize {
         self.loader
@@ -126,13 +137,45 @@ impl<F: Float, S: SampleSource> LoadSfz<F, S> {
             .map_or(self.files, BankLoader::files_read)
     }
 
-    /// One bounded step: reads at most one sample file, or makes the tables, which is the last.
-    /// [`ControlFlow::Break`] says the instrument is loaded, and every later call says the same;
+    /// Does one bounded step: reads at most one sample file, or makes the tables, which is the
+    /// last.
+    ///
+    /// [`ControlFlow::Break`] says the instrument is loaded, and every later call says the same.
     /// [`run`](Self::run) then returns it at once.
     ///
     /// # Errors
     ///
-    /// [`LoadError`]; every later call gives the same.
+    /// Returns [`LoadError`]; every later call gives the same.
+    ///
+    /// # Examples
+    ///
+    /// A load that can show its progress:
+    ///
+    /// ```
+    /// use tutti_nodes_sfz::LoadSfz;
+    /// # use tutti_sfz::SampleSource;
+    /// # use tutti_sfz_file::{Limits, NoIncludes, Text};
+    /// # /// Where the recordings are: here nowhere, since `*sine` is a tone made by the crate.
+    /// # struct NoFiles;
+    /// # impl SampleSource for NoFiles {
+    /// #     type Reader<'a> = std::io::Empty;
+    /// #     type Error = std::io::Error;
+    /// #     fn open(&self, _: &Text) -> Result<Self::Reader<'_>, Self::Error> {
+    /// #         Err(std::io::ErrorKind::NotFound.into())
+    /// #     }
+    /// # }
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    ///
+    /// let sfz = tutti_sfz_file::parse(b"<region> sample=*sine", &mut NoIncludes, &Limits::default())?;
+    /// let mut load = LoadSfz::<f32, _>::new(sfz, NoFiles);
+    /// while load.step()?.is_continue() {
+    ///     println!("{} of {} files", load.files_read(), load.files());
+    /// }
+    /// let loaded = load.run()?;
+    /// assert_eq!(loaded.bank().len(), 1);
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn step(&mut self) -> Result<ControlFlow<()>, LoadError> {
         if let Some(loader) = &mut self.loader {
             if loader.step()?.is_break()
@@ -161,12 +204,14 @@ impl<F: Float, S: SampleSource> LoadSfz<F, S> {
         Ok(ControlFlow::Break(()))
     }
 
-    /// Does all that is left of the load: decodes every sample the instrument names and makes its
-    /// tables. The result is shared by every node that plays it.
+    /// Does all that is left of the load: decodes every recording the instrument names and makes
+    /// its tables.
+    ///
+    /// The result is shared by every node that plays it. See [`LoadSfz`] for an example.
     ///
     /// # Errors
     ///
-    /// [`LoadError`].
+    /// Returns [`LoadError`].
     pub fn run(mut self) -> Result<Arc<LoadedSfz<F>>, LoadError> {
         loop {
             if self.step()?.is_break()
@@ -178,8 +223,10 @@ impl<F: Float, S: SampleSource> LoadSfz<F, S> {
     }
 }
 
-/// An instrument ready to play, into a graph of `F`: its [`Bank`] and the tables its voices read
-/// by. It does not change once made.
+/// An instrument ready to play, into a graph of `F` (`f32` or `f64` samples).
+///
+/// It holds the [`Bank`] and the tables its voices read by, and does not change once made. See
+/// [`LoadSfz`] for how to make one.
 pub struct LoadedSfz<F> {
     pub(crate) bank: Bank,
     pub(crate) sinc: SincTables<F>,
@@ -189,13 +236,15 @@ pub struct LoadedSfz<F> {
 }
 
 impl<F> LoadedSfz<F> {
-    /// The bank: what was left out of the file ([`Bank::skipped`] and its siblings) and how many
+    /// Returns the bank.
+    ///
+    /// It lists what was left out of the file ([`Bank::skipped`] and its siblings) and how many
     /// outputs it uses ([`Bank::outputs`]).
     pub fn bank(&self) -> &Bank {
         &self.bank
     }
 
-    /// The effects the file asks for after the node, and their routing.
+    /// Returns the effects the file asks for after the node, and their routing.
     pub fn effects(&self) -> &EffectPlan {
         &self.effects
     }
