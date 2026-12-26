@@ -16,5 +16,6 @@ mod mpe;
 mod notes;
 mod outputs;
 mod polyphony;
+mod streamed;
 mod support;
 mod tuning;

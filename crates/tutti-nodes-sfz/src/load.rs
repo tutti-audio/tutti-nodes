@@ -5,7 +5,13 @@ use core::ops::ControlFlow;
 use std::sync::Arc;
 
 use tutti_buffers::Float;
+#[cfg(streams)]
+use tutti_sfz::StreamSettings;
+#[cfg(streams)]
+use tutti_sfz::io::{Read, Seek};
 use tutti_sfz::{BandLimitError, Bank, BankError, BankLoader, SampleSource, SincTables};
+#[cfg(streams)]
+use tutti_sfz_file::RegionIndex;
 use tutti_sfz_file::Sfz;
 
 use crate::effects::EffectPlan;
@@ -44,8 +50,17 @@ pub struct LoadSfz<F, S: SampleSource> {
     loader: Option<BankLoader<S>>,
     files: usize,
     /// From then until the tables are.
-    bank: Option<(Bank, EffectPlan)>,
+    parsed: Option<Parsed>,
     loaded: Option<Arc<LoadedSfz<F>>>,
+}
+
+/// What a finished read of the files leaves for the tables.
+struct Parsed {
+    bank: Bank,
+    effects: EffectPlan,
+    /// Each region's number, at its place.
+    #[cfg(streams)]
+    regions: Box<[RegionIndex]>,
 }
 
 impl<F, S: SampleSource> fmt::Debug for LoadSfz<F, S> {
@@ -77,9 +92,28 @@ impl<F: Float, S: SampleSource> LoadSfz<F, S> {
         Self {
             files: loader.files(),
             loader: Some(loader),
-            bank: None,
+            parsed: None,
             loaded: None,
         }
+    }
+
+    /// Has the load keep in memory only the start of each sample, and its loops, and a
+    /// [feeder](crate::SfzHandle::feeder) read the rest from the files while notes play. The
+    /// bank keeps `samples` to open them by. Say so before the first [`step`](Self::step): what
+    /// a step has read it has read whole.
+    ///
+    /// Samples too short to be worth it, and those that cannot be read in pages, are loaded
+    /// whole ([`Bank::whole`]).
+    #[cfg(streams)]
+    pub fn streamed<R>(mut self, settings: StreamSettings) -> Self
+    where
+        S: Clone + Send + Sync + 'static,
+        S: for<'a> SampleSource<Reader<'a> = R>,
+        S::Error: Send + Sync + 'static,
+        R: Read + Seek + Send + 'static,
+    {
+        self.loader = self.loader.map(|loader| loader.streamed(settings));
+        self
     }
 
     /// The sample files the instrument names, each counted once.
@@ -110,17 +144,24 @@ impl<F: Float, S: SampleSource> LoadSfz<F, S> {
                 && let Some(loader) = self.loader.take()
             {
                 let (bank, sfz, _) = loader.into_parts();
-                self.bank = bank.map(|bank| (bank, EffectPlan::of(&sfz)));
+                self.parsed = bank.map(|bank| Parsed {
+                    bank,
+                    effects: EffectPlan::of(&sfz),
+                    #[cfg(streams)]
+                    regions: sfz.indexed_regions().map(|(index, _)| index).collect(),
+                });
             }
             return Ok(ControlFlow::Continue(()));
         }
-        if let Some((bank, _)) = &self.bank {
-            let sinc = SincTables::new(bank)?;
-            self.loaded = self.bank.take().map(|(bank, effects)| {
+        if let Some(parsed) = &self.parsed {
+            let sinc = SincTables::new(&parsed.bank)?;
+            self.loaded = self.parsed.take().map(|parsed| {
                 Arc::new(LoadedSfz {
-                    bank,
+                    bank: parsed.bank,
                     sinc,
-                    effects,
+                    effects: parsed.effects,
+                    #[cfg(streams)]
+                    regions: parsed.regions,
                 })
             });
         }
@@ -150,6 +191,9 @@ pub struct LoadedSfz<F> {
     pub(crate) bank: Bank,
     pub(crate) sinc: SincTables<F>,
     effects: EffectPlan,
+    /// Each region's number, at its place.
+    #[cfg(streams)]
+    pub(crate) regions: Box<[RegionIndex]>,
 }
 
 impl<F> LoadedSfz<F> {

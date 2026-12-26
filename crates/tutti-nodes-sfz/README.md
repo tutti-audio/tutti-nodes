@@ -12,6 +12,8 @@ An SFZ instrument for the tutti graph: the notes of an event input played by the
 | `MAX_LEVEL` | The largest level a node plays. |
 | `SfzHandle` | What the app keeps of a node: its level, the instrument's own controllers, what it plays and what it has done. |
 | `ControllerError` | Why a controller could not be set or read. |
+| `SfzFeeder`, `VoiceFilled`, `Fault` | What reads the samples of a streamed instrument off the audio thread while its notes play, what one step of it did, and how a file failed. |
+| `StreamSettings`, `Lead` | How much of each sample a streamed load keeps in memory, and how many files it keeps open. |
 | `LoadSfz`, `LoadedSfz` | An instrument's text and its samples, made ready when the app runs it, at once or a step at a time. |
 | `EffectPlan`, `EffectBus` | The effects the file asks for after the node, by bus, and the gains between them and the output. |
 
@@ -20,6 +22,53 @@ Which regions a note starts, releases and turns off, and how a region sounds, ar
 controllers and the voices.
 
 The `serde` feature adds `Serialize` and `Deserialize` to `SfzConfig` and its `Outputs`.
+
+## Streaming
+
+A load asked to stream (`LoadSfz::streamed`) keeps in memory the start of every sample and what its loops and offsets
+need to sound at once; the rest a node reads from the files while the notes play. The app runs the node's feeder
+(`SfzHandle::feeder`) off the audio thread. Streaming is there with any `decode-*` feature:
+
+```
+# #[cfg(any(feature = "decode-wav", feature = "decode-aiff", feature = "decode-flac", feature = "decode-vorbis", feature = "decode-mp3"))]
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+use tutti_nodes_sfz::{LoadSfz, SfzConfig, SfzNode, StreamSettings, VoiceFilled};
+use tutti_sfz::SampleSource;
+use tutti_sfz_file::{Limits, NoIncludes, Text};
+
+/// A source that another thread can open again: here of no files.
+#[derive(Clone)]
+struct NoFiles;
+
+impl SampleSource for NoFiles {
+    type Reader<'a> = std::io::Empty;
+    type Error = std::io::Error;
+
+    fn open(&self, _: &Text) -> Result<Self::Reader<'_>, Self::Error> {
+        Err(std::io::ErrorKind::NotFound.into())
+    }
+}
+
+let sfz = tutti_sfz_file::parse(b"<region> sample=*sine", &mut NoIncludes, &Limits::default())?;
+let loaded = LoadSfz::<f32, _>::new(sfz, NoFiles)
+    .streamed(StreamSettings::default())
+    .run()?;
+let (_node, mut handle) = SfzNode::new(loaded, SfzConfig::default());
+let mut feeder = handle.feeder().expect("the first call");
+// On a thread of the app's: a step reads one page at most.
+while matches!(feeder.fill()?, VoiceFilled::Read { .. }) {}
+# Ok(())
+# }
+# #[cfg(not(any(feature = "decode-wav", feature = "decode-aiff", feature = "decode-flac", feature = "decode-vorbis", feature = "decode-mp3")))]
+# fn main() {}
+```
+
+- With no late page the output is bit for bit that of the instrument loaded whole.
+- A page that is not there in time fades its voice to silence over 64 frames and back once it is, the voice keeping
+  its time; `SfzReadings::missing` counts the frames. With no feeder run, notes sound what is in memory and then
+  silence.
+- A file that fails silences only the voices that read it past memory; `SfzFeeder::faults` names it.
+- A node prepared `Offline` reads for itself as it renders, so a bounce needs no feeder and is never late.
 
 ## Outputs, level and controllers
 

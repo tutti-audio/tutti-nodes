@@ -7,7 +7,7 @@ use std::sync::Arc;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_sample::SamplePoint;
-use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
+use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor, RenderMode};
 use tutti_mpe::Zones;
 use tutti_nodes_control::{
     Control, PlaceSource, Ports, ReaderInUse, Replacer, SyncedTransport, TransportSource,
@@ -23,9 +23,12 @@ use tutti_universal_sysex::DeviceId;
 use tutti_universal_sysex::tuning::KeyTable;
 
 use crate::bus::SENDS;
+#[cfg(streams)]
+use crate::feeder::SfzFeeder;
 use crate::load::LoadedSfz;
-use crate::pool::Pool;
+use crate::pool::pool_size;
 use crate::processor::{MAX_LEVEL, Parts, SfzProcessor};
+use crate::stream::{HandleStream, NodeStream, sides};
 use crate::version::Version;
 
 /// How many stereo outputs an [`SfzNode`] has, 1 to [`MAX`](Self::MAX), 1 by default.
@@ -228,6 +231,7 @@ pub struct SfzNode<F> {
     set: Gauge<u64>,
     transport: Option<TransportSource>,
     readings: SfzReadings,
+    stream: NodeStream,
 }
 
 /// The counts of an [`SfzNode`]. Each counts from when the node was made, and a clone reads the
@@ -248,6 +252,9 @@ pub struct SfzReadings {
     /// publications at another rate than the graph's, which the node did not follow
     /// (`refused`): [`SyncedTransport`].
     pub transport_losses: SharedCounter<Losses>,
+    /// The output frames a voice of a streamed instrument gave without its sample, because a
+    /// page was not there in time: those it faded out over, and silence (`lost`).
+    pub missing: SharedCounter<Losses>,
 }
 
 impl<F> fmt::Debug for SfzNode<F> {
@@ -285,6 +292,8 @@ pub struct SfzHandle<F> {
     /// How many sets there have been.
     #[controls(skip)]
     count: u64,
+    #[controls(skip)]
+    stream: HandleStream,
 }
 
 impl<F> fmt::Debug for SfzHandle<F> {
@@ -318,11 +327,13 @@ impl<F: Float> SfzNode<F> {
             stolen: SharedCounter::new(),
             overflows: SharedCounter::new(),
             transport_losses: SharedCounter::new(),
+            missing: SharedCounter::new(),
         };
         let level = Param::new(level);
         let version = Version::new(Arc::clone(&loaded), config.seed, &set);
         let (source, replacer) = PlaceSource::new(Arc::clone(&version));
         let (sets, read) = gauge(0_u64);
+        let (node_stream, handle_stream) = sides(&loaded, pool_size(config.voices).get());
         let handle = SfzHandle {
             level: level.clone(),
             config,
@@ -333,6 +344,7 @@ impl<F: Float> SfzNode<F> {
             sets,
             count: 0,
             readings: readings.clone(),
+            stream: handle_stream,
         };
         let node = Self {
             source,
@@ -341,6 +353,7 @@ impl<F: Float> SfzNode<F> {
             set: read,
             transport: None,
             readings,
+            stream: node_stream,
         };
         (node, handle)
     }
@@ -375,6 +388,8 @@ impl<F: Float> SfzHandle<F> {
     /// thread.
     pub fn set(&mut self, loaded: Arc<LoadedSfz<F>>) -> Generation {
         let version = Version::new(Arc::clone(&loaded), self.config.seed, &self.set);
+        // The feeder has the instrument before a voice can read it.
+        self.stream.add(&loaded);
         self.loaded = loaded;
         self.versions.push(Arc::clone(&version));
         self.replacer.set(version)
@@ -398,16 +413,33 @@ impl<F: Float> SfzHandle<F> {
         let gone = self.replacer.collect();
         self.versions
             .retain(|version| !gone.iter().any(|g| Arc::ptr_eq(g, version)));
+        if !gone.is_empty() {
+            self.stream
+                .keep(self.versions.iter().map(|version| &version.loaded));
+        }
         gone.iter()
             .map(|version| Arc::clone(&version.loaded))
             .collect()
+    }
+
+    /// The feeder of the streamed instruments the node plays, those loaded with
+    /// [`LoadSfz::streamed`](crate::LoadSfz::streamed): the first call's, and `None` after. It
+    /// follows what [`set`](Self::set) sets. With no streamed instrument it has nothing to
+    /// read.
+    ///
+    /// An offline render needs none: a node prepared
+    /// [`Offline`](tutti_graph_node::RenderMode::Offline) reads for itself as it renders.
+    #[cfg(streams)]
+    pub fn feeder(&mut self) -> Option<SfzFeeder> {
+        self.stream.feeder.take()
     }
 
     /// Another node with what this handle has set now, for a render of its own, such as a
     /// bounce while this one plays: the instrument set last, the config, the level and the
     /// instrument's own controllers. It has heard no message. A later call on either handle
     /// does not reach the other. The transport is given to it by
-    /// [`with_transport`](SfzNode::with_transport).
+    /// [`with_transport`](SfzNode::with_transport), and its handle has a
+    /// feeder of its own to give.
     #[must_use]
     pub fn fork(&self) -> (SfzNode<F>, Self) {
         SfzNode::build(
@@ -503,11 +535,14 @@ impl<F: Float + SamplePoint<F>> Node<F> for SfzNode<F> {
             })
             .transpose()?;
         // A place for each voice the pool has.
-        let voices = Pool::<F>::size(self.config.voices);
+        let voices = pool_size(self.config.voices);
         let places = self
             .source
             .reader(cx, voices)
             .map_err(|e| PrepareError::Failed(Box::new(e)))?;
+        // An offline render reads for itself, and may block and allocate to.
+        let offline = cx.config().mode() == RenderMode::Offline;
+        let paging = self.stream.paging(offline, voices.get())?;
         let processor = SfzProcessor::new(Parts {
             places,
             config: self.config,
@@ -520,6 +555,7 @@ impl<F: Float + SamplePoint<F>> Node<F> for SfzNode<F> {
             transport,
             sounding: self.readings.sounding.reopen(),
             readings: self.readings.clone(),
+            paging,
         })
         .ok_or_else(|| PrepareError::Failed(Box::new(ReaderInUse)))?;
         Ok(ports.finish(processor))

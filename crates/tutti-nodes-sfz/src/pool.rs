@@ -96,8 +96,8 @@ impl<'a, W, F> Sources<'a, W, F> {
 #[derive(Debug)]
 pub(crate) struct Slot<F: Float> {
     pub(crate) voice: Voice<F>,
-    /// The pages of the voice's sample, empty where it is in memory whole.
-    pub(crate) window: Window,
+    /// What of [`Voice::missing`] the node's readings have.
+    pub(crate) counted: usize,
     pub(crate) sounding: Option<Sounding>,
 }
 
@@ -129,17 +129,17 @@ pub(crate) struct Pool<F: Float> {
     pub(crate) next_age: u64,
 }
 
-impl<F: Float + SamplePoint<F>> Pool<F> {
-    /// The voices a pool for `voices` has, those for the fading among them.
-    pub(crate) fn size(voices: NonZeroUsize) -> NonZeroUsize {
-        voices.saturating_add(FADING)
-    }
+/// The voices a pool for `voices` has, those for the fading among them.
+pub(crate) fn pool_size(voices: NonZeroUsize) -> NonZeroUsize {
+    voices.saturating_add(FADING)
+}
 
+impl<F: Float + SamplePoint<F>> Pool<F> {
     pub(crate) fn new(voices: usize, settings: VoiceSettings) -> Self {
         let slots = (0..voices + FADING)
             .map(|_| Slot {
                 voice: Voice::new(settings),
-                window: Window::new(),
+                counted: 0,
                 sounding: None,
             })
             .collect();
@@ -192,11 +192,10 @@ impl<F: Float + SamplePoint<F>> Pool<F> {
         place: usize,
         note: Option<u32>,
         bank: &Bank,
-        sources: Sources<'_, impl World, F>,
+        inputs: &Inputs<'_, impl World, F>,
     ) {
         let slot = &mut self.slots[index];
-        slot.voice
-            .start(bank, pending.strike, &sources.through(&slot.window));
+        slot.voice.start(bank, pending.strike, inputs);
         if pending.off {
             slot.voice.turn_off(bank);
         }

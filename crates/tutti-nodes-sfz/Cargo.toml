@@ -74,6 +74,12 @@ tutti-rt-metrics.workspace = true
 tutti-buffers.workspace = true
 # The `Error` derive of the loading error.
 thiserror.workspace = true
+# The feeder of streamed samples and the pages the voices read.
+tutti-nodes-stream = { path = "../tutti-nodes-stream", version = "0.1.0" }
+# `Pod`, what a voice states of where it reads.
+bytemuck.workspace = true
+# The slot the node's side of the pages is lent to a processor by.
+tutti-rt-slot.workspace = true
 # `Generation`: the count of the instruments set.
 tutti-rt-seqlock.workspace = true
 serde = { workspace = true, optional = true }
@@ -114,6 +120,11 @@ required-features = ["decode-wav"]
 [[bench]]
 name = "notes"
 harness = false
+
+[[bench]]
+name = "streamed"
+harness = false
+required-features = ["decode-wav"]
 
 [package.metadata.docs.rs]
 all-features = true

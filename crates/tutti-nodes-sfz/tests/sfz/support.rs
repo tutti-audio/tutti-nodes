@@ -25,10 +25,10 @@ use tutti_units::{Frame, Samples};
 pub(crate) const RATE: u32 = 48_000;
 
 /// Long enough that no test reaches the end of a sample.
-const LENGTH: usize = 96_000;
+pub(crate) const LENGTH: usize = 96_000;
 
 /// A WAV file of 32-bit float frames at [`RATE`], mono.
-fn wav(frames: impl ExactSizeIterator<Item = f32>) -> Vec<u8> {
+pub(crate) fn wav(frames: impl ExactSizeIterator<Item = f32>) -> Vec<u8> {
     fn chunk(out: &mut Vec<u8>, id: &[u8; 4], body: &[u8]) {
         out.extend_from_slice(id);
         out.extend_from_slice(&(body.len() as u32).to_le_bytes());
