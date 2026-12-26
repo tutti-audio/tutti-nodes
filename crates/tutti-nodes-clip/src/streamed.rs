@@ -114,6 +114,8 @@ pub type StreamedParts<F, T> = (StreamedClip<F>, StreamedClipHandle<F>, ClipFeed
 /// The memory grows with the channels, the lookahead, the margin, the cues and the fastest
 /// speed, up to the source's own pages and two more.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
 pub struct StreamCapacity {
     /// The frames of a page, a power of two: what one [`fill`](ClipFeeder::fill) reads.
     pub page: NonZeroUsize,

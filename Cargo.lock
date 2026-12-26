@@ -1725,6 +1725,7 @@ name = "tutti-dsp-interpolation"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=084cf4f64936fa1de08f75478ec80c42f08d0ddf#084cf4f64936fa1de08f75478ec80c42f08d0ddf"
 dependencies = [
+ "serde",
  "thiserror",
  "tutti-buffers",
  "tutti-dsp-window",
@@ -1849,6 +1850,7 @@ name = "tutti-dsp-sample"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=084cf4f64936fa1de08f75478ec80c42f08d0ddf#084cf4f64936fa1de08f75478ec80c42f08d0ddf"
 dependencies = [
+ "serde",
  "thiserror",
  "tutti-buffers",
  "tutti-dsp-interpolation",
@@ -1918,6 +1920,7 @@ source = "git+https://github.com/tutti-audio/tutti-dsp?rev=084cf4f64936fa1de08f7
 dependencies = [
  "libm",
  "realfft",
+ "serde",
  "thiserror",
  "tutti-buffers",
  "tutti-dsp-interpolation",
@@ -1963,6 +1966,7 @@ name = "tutti-dsp-window"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=084cf4f64936fa1de08f75478ec80c42f08d0ddf#084cf4f64936fa1de08f75478ec80c42f08d0ddf"
 dependencies = [
+ "serde",
  "tutti-units",
 ]
 
@@ -2346,6 +2350,8 @@ dependencies = [
  "assert_no_alloc",
  "criterion",
  "loom",
+ "serde",
+ "serde_json",
  "thiserror",
  "tutti-buffers",
  "tutti-dsp-interpolation",
@@ -3449,6 +3455,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-units?rev=07e77f48e05c94cc8afdfb6f98e0539a59d60da0#07e77f48e05c94cc8afdfb6f98e0539a59d60da0"
 dependencies = [
  "libm",
+ "serde",
  "thiserror",
  "tutti-units",
 ]
@@ -3469,6 +3476,7 @@ source = "git+https://github.com/tutti-audio/tutti-timeline?rev=f9e95f8a1b161416
 dependencies = [
  "arrayvec",
  "libm",
+ "serde",
  "thiserror",
  "tutti-music",
  "tutti-tempo",

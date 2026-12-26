@@ -8,6 +8,8 @@ use crate::level::ClipFade;
 use crate::material::Memory;
 use crate::settings::VocoderSettings;
 use crate::streamed::{ClipFeeder, StreamCapacity, StreamedClip};
+#[cfg(feature = "serde")]
+use crate::value::ValueForm;
 use crate::value::{ClipAudio, ClipMap, ClipValue, Streamed};
 use crate::vocoded::Vocoded;
 use arc_lend::Publisher;
@@ -133,6 +135,36 @@ impl<F: Float, A> StretchedClipValue<F, A> {
     #[must_use]
     pub fn clip(&self) -> &ClipValue<F, A> {
         &self.clip
+    }
+}
+
+/// A stretched streamed clip's value as it is saved.
+#[cfg(feature = "serde")]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename = "StretchedClipValue")]
+struct StretchedForm {
+    clip: ValueForm,
+    transients: Transients,
+}
+
+#[cfg(feature = "serde")]
+impl<F: Float> serde::Serialize for StretchedClipValue<F, Streamed> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        StretchedForm {
+            clip: ValueForm::from(&self.clip),
+            transients: self.transients,
+        }
+        .serialize(serializer)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de, F: Float> serde::Deserialize<'de> for StretchedClipValue<F, Streamed> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        StretchedForm::deserialize(deserializer).map(|form| Self {
+            clip: ClipValue::from(form.clip),
+            transients: form.transients,
+        })
     }
 }
 

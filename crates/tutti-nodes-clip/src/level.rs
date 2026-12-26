@@ -10,6 +10,7 @@ use tutti_units::{Gain, Seconds};
 /// ([`ClipValue::with_fade_out`](crate::ClipValue::with_fade_out)) runs it backward to silence
 /// on the clip's end. [`Law::Hold`] is silence and then full at once, a step.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ClipFade {
     /// How long the fade lasts. Zero is no fade.
     pub length: Seconds,

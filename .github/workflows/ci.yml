@@ -59,6 +59,12 @@ jobs:
       - run: cargo test --workspace --no-default-features --doc --locked
       # Each adapter of `tutti-nodes-stream` builds with its own format's feature alone.
       - run: for f in aiff flac mp3 vorbis wav; do cargo clippy -p tutti-nodes-stream --no-default-features --features $f --locked || exit 1; done
+      # Each crate with a `serde` feature builds with its own alone, so that a feature it does not
+      # forward is not hidden by another crate's.
+      - run: |
+          for crate in $(cargo metadata --no-deps --format-version 1 --locked | jq -r '.packages[] | select(.features.serde) | .name'); do
+            cargo clippy -p "$crate" --all-targets --features serde --locked || exit 1
+          done
       - run: cargo doc --workspace --no-deps --all-features --locked
         env:
           RUSTDOCFLAGS: -D warnings
@@ -88,6 +94,11 @@ jobs:
       - run: |
           for crate in $(cargo metadata --no-deps --format-version 1 --locked | jq -r '.packages[] | select(.publish != []) | select(.metadata.tutti["std-only"] != true) | .name'); do
             cargo build -p "$crate" --target thumbv7em-none-eabihf --locked
+          done
+      # `serde` keeps a crate `no_std`.
+      - run: |
+          for crate in $(cargo metadata --no-deps --format-version 1 --locked | jq -r '.packages[] | select(.publish != []) | select(.metadata.tutti["std-only"] != true) | select(.features.serde) | .name'); do
+            cargo build -p "$crate" --features serde --target thumbv7em-none-eabihf --locked || exit 1
           done
 
   # Each dependency's declared lower bound is a version that builds: resolve every direct

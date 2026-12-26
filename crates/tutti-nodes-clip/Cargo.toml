@@ -21,6 +21,15 @@ workspace = true
 [features]
 # `StretchedClip`: a clip whose pitch is kept at any speed, over a phase vocoder. It needs `std`.
 fft = ["dep:tutti-dsp-stft", "tutti-dsp-stft/fft"]
+# `Serialize` and `Deserialize` of what a project saves of a clip.
+serde = [
+    "dep:serde",
+    "tutti-units/serde",
+    "tutti-dsp-sample/serde",
+    "tutti-dsp-interpolation/serde",
+    "tutti-dsp-stft?/serde",
+    "tutti-timeline/serde",
+]
 
 [dependencies]
 # The phase vocoder and the transient detector of a stretched clip; `ColaGeometry` and
@@ -55,8 +64,12 @@ tutti-rt-notify.workspace = true
 # `Generation`: which `set` a node has applied; in the public API.
 tutti-rt-seqlock.workspace = true
 thiserror.workspace = true
+# `Arc` under `rc`: a clip's time map is shared.
+serde = { workspace = true, optional = true, features = ["rc"] }
 
 [dev-dependencies]
+# The `serde` feature's tests.
+serde_json.workspace = true
 # The graph the removal and latency tests render.
 tutti-graph.workspace = true
 tutti-graph-node = { workspace = true, features = ["testing"] }

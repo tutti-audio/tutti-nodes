@@ -132,6 +132,7 @@ impl<F: Float> fmt::Debug for ClipAudio<F> {
 /// Source time 0 is the sample's first frame in the direction of play, whatever the layout's
 /// region, and a negative source time reads silence.
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ClipMap {
     /// Over seconds from the clip's start, by the tempo map in force: the source plays at the
     /// slope's speed whatever the tempo.
@@ -159,6 +160,7 @@ pub struct Streamed;
 
 /// How a clip reads between two frames of its audio. It matters only away from a speed of 1.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ClipInterpolation {
     /// The Catmull-Rom cubic. It does not band-limit: above a speed of 1, what it reads folds.
     #[default]
@@ -379,5 +381,68 @@ impl<F: Float, A> ClipValue<F, A> {
             Direction::Reverse => self.layout.frames().get() - region.end.get(),
         };
         first as f64 / rate.get()
+    }
+}
+
+/// A streamed clip's value as it is saved: everything but its audio, which the source holds.
+#[cfg(feature = "serde")]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename = "ClipValue")]
+pub(crate) struct ValueForm {
+    layout: SampleLayout,
+    start: Beat,
+    length: Option<BeatDuration>,
+    map: Option<ClipMap>,
+    interpolation: ClipInterpolation,
+    gain: Gain,
+    fade_in: Option<ClipFade>,
+    fade_out: Option<ClipFade>,
+}
+
+#[cfg(feature = "serde")]
+impl<F: Float> From<&ClipValue<F, Streamed>> for ValueForm {
+    fn from(value: &ClipValue<F, Streamed>) -> Self {
+        Self {
+            layout: value.layout,
+            start: value.start,
+            length: value.length,
+            map: value.map.clone(),
+            interpolation: value.interpolation,
+            gain: value.gain,
+            fade_in: value.fade_in,
+            fade_out: value.fade_out,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<F: Float> From<ValueForm> for ClipValue<F, Streamed> {
+    fn from(form: ValueForm) -> Self {
+        Self {
+            audio: Streamed,
+            layout: form.layout,
+            start: form.start,
+            length: form.length,
+            map: form.map,
+            interpolation: form.interpolation,
+            gain: form.gain,
+            fade_in: form.fade_in,
+            fade_out: form.fade_out,
+            float: PhantomData,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<F: Float> serde::Serialize for ClipValue<F, Streamed> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        ValueForm::from(self).serialize(serializer)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de, F: Float> serde::Deserialize<'de> for ClipValue<F, Streamed> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        ValueForm::deserialize(deserializer).map(Self::from)
     }
 }
