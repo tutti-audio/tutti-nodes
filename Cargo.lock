@@ -3537,7 +3537,7 @@ dependencies = [
 [[package]]
 name = "tutti-timeline"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-timeline?rev=f9e95f8a1b1614165eb69a1ab05284fc7f6d7785#f9e95f8a1b1614165eb69a1ab05284fc7f6d7785"
+source = "git+https://github.com/tutti-audio/tutti-timeline?rev=4d100825a0fa3e507339475639e5a3676c4e9638#4d100825a0fa3e507339475639e5a3676c4e9638"
 dependencies = [
  "arrayvec",
  "libm",
