@@ -735,7 +735,7 @@ fn execute_silencing<V: NoteVoice>(
             // same way (`VoiceAllocator::role`).
             VoiceCommand::Retune { .. } | VoiceCommand::Role { .. } => {}
             // A voice being cut keeps the pitch it has.
-            VoiceCommand::Untune => {}
+            VoiceCommand::ResetPitches => {}
         }
     }
 }

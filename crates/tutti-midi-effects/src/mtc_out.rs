@@ -22,7 +22,7 @@ const QUARTERS: f64 = 4.0;
 const CYCLE: i64 = 8;
 
 /// The Full Messages and the NAK of a window, beside its Quarter Frames.
-const BESIDE: u64 = 8;
+const EXTRA_MESSAGES: u64 = 8;
 
 /// The part of a time code frame by which a time is read as on a boundary, so that the rounding
 /// of a sum of seconds does not move it past.
@@ -199,7 +199,7 @@ impl MtcOut {
     #[must_use]
     pub fn max_output(frames: Samples) -> usize {
         let quarters = (frames.get() as u64).div_ceil(MIN_STEP);
-        usize::try_from(quarters.saturating_add(BESIDE)).unwrap_or(usize::MAX)
+        usize::try_from(quarters.saturating_add(EXTRA_MESSAGES)).unwrap_or(usize::MAX)
     }
 
     /// Returns the most messages [`final_messages`](Self::final_messages) gives: the rest of a

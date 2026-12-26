@@ -352,7 +352,7 @@ impl NoteVoice for SynthVoice {
     }
 
     fn tune(&mut self, tune: Semitones) {
-        self.pitch.tune(tune);
+        self.pitch.set_tune(tune);
     }
 
     fn release(&mut self, _: Velocity) {
@@ -369,12 +369,12 @@ impl NoteVoice for SynthVoice {
 
     fn control(&mut self, control: NoteControl) {
         if let NoteControl::Pitch(pitch) = control {
-            self.pitch.tell(pitch.to_semitones());
+            self.pitch.set_told(pitch.to_semitones());
         }
     }
 
     fn reset_controls(&mut self) {
-        self.pitch.forget();
+        self.pitch.clear_told();
     }
 
     fn level(&self) -> Amplitude {
@@ -425,8 +425,8 @@ impl SynthVoice {
         }
         let cutoff = self.cutoff.block(Samples::new(out.len()));
         let resonance = self.resonance.block(Samples::new(out.len()));
-        let gliding = self.pitch.glide().is_moving();
-        let glide = self.pitch.glide().block(Samples::new(out.len()));
+        let gliding = self.pitch.glide_mut().is_moving();
+        let glide = self.pitch.glide_mut().block(Samples::new(out.len()));
         // An LFO is read only where a depth is not 0 or is on its way; it runs on either way.
         let in_use = |depth: &Ramp<f64>| depth.is_moving() || depth.target() != 0.0;
         let channel = &mut self.channel;

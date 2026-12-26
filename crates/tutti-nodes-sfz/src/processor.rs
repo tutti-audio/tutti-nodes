@@ -1120,7 +1120,7 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
     }
 
     fn read(&mut self, files: &mut Files<'_, F>, ump: Ump, frame: u64) {
-        let Some(allocation::Reading { timed_out, input }) =
+        let Some(allocation::ReadPacket { timed_out, input }) =
             self.input.read(ump, self.clock.instant(frame))
         else {
             return;

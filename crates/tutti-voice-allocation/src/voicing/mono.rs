@@ -29,10 +29,10 @@ impl<L: Layout> VoiceAllocator<L> {
         let open = self
             .notes
             .iter()
-            .any(|n| of_source(n) && n.released.is_none());
+            .any(|n| of_source(n) && n.release_number.is_none());
         for i in 0..self.notes.len() {
             let n = self.notes[i];
-            if of_source(&n) && !(open && n.released.is_some()) {
+            if of_source(&n) && !(open && n.release_number.is_some()) {
                 self.move_voice(i, to);
             }
         }
@@ -44,7 +44,7 @@ impl<L: Layout> VoiceAllocator<L> {
         let tune = self.note_tune(to.id);
         let n = &mut self.notes[i];
         let old = Retired::from_note(n);
-        n.released = None;
+        n.release_number = None;
         n.recapturable = true;
         n.key = to.key;
         n.strike = self.strike;
@@ -92,7 +92,7 @@ impl<L: Layout> VoiceAllocator<L> {
                 .iter()
                 .enumerate()
                 .filter(|(_, n)| n.channel == channel && n.tag == spec.tag && n.strike != strike)
-                .min_by_key(|(_, n)| (moving_from != Some(n.note), n.released.is_some()))
+                .min_by_key(|(_, n)| (moving_from != Some(n.note), n.release_number.is_some()))
                 .map(|(i, _)| i);
             match prior {
                 // Legato moves a voice still open; a Portamento Control moves one
@@ -101,7 +101,8 @@ impl<L: Layout> VoiceAllocator<L> {
                     if moving_from.is_some_and(|from| {
                         let n = &self.notes[i];
                         !n.damped
-                            && (n.note == from && n.released.is_none() || source == Some(n.key))
+                            && (n.note == from && n.release_number.is_none()
+                                || source == Some(n.key))
                     }) =>
                 {
                     self.move_voice(i, struck);
@@ -114,11 +115,11 @@ impl<L: Layout> VoiceAllocator<L> {
             }
         }
         // Layers the new key lacks go.
-        let release = self.count_release();
+        let release_number = self.take_release_number();
         for i in 0..self.notes.len() {
             let n = &mut self.notes[i];
-            if n.channel == channel && n.strike != strike && n.released.is_none() {
-                n.released = Some(release);
+            if n.channel == channel && n.strike != strike && n.release_number.is_none() {
+                n.release_number = Some(release_number);
                 n.recapturable = false;
                 let id = n.id;
                 self.push(VoiceCommand::Release {

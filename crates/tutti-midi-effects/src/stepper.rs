@@ -197,14 +197,14 @@ impl Stepper {
     }
 
     /// The room of an output beside one message for each packet read, over a window of `frames`
-    /// whose steps sound at most `a_step` notes each.
-    pub(crate) fn max_output(&self, frames: Samples, a_step: usize) -> usize {
+    /// whose steps sound at most `notes_per_step` notes each.
+    pub(crate) fn max_output(&self, frames: Samples, notes_per_step: usize) -> usize {
         // A window of `n` frames has at most `n / MIN_STEP + 1` steps, and a step before it may
         // end inside.
         let steps = (frames.get() as u64).div_ceil(MIN_STEP).saturating_add(2);
         usize::try_from(steps)
             .unwrap_or(usize::MAX)
-            .saturating_mul(2 * a_step)
+            .saturating_mul(2 * notes_per_step)
             .saturating_add(self.made.max_output())
             .saturating_add(self.through.max_output())
     }

@@ -212,7 +212,7 @@ pub enum VoiceCommand {
     /// from now on, with the per-note controllers at their defaults. This holds for voices that
     /// ended before the message too. A voice that fades out as a [`Cut`](Self::Cut) asks need
     /// not move.
-    Untune,
+    ResetPitches,
     /// Lets a voice go into a short release of your own choosing.
     ///
     /// This is what an exclusive group does to its earlier voices (SF2 2.04 section 8.1.2,

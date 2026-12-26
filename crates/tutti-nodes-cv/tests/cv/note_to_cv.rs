@@ -383,12 +383,12 @@ fn a_released_note_taken_again_raises_the_gate_with_no_trigger() {
         sent(100, control_change(84, 60 << 25)),
         sent(100, note_on(67, FULL)),
     ];
-    let cv = play(mono(), events, 2);
+    let signals = play(mono(), events, 2);
     assert_stream(
-        &cv.gate,
+        &signals.gate,
         |n| f64::from(u8::from(!(40..100).contains(&n))),
         0.0,
         "gate",
     );
-    assert_eq!(frames_at_one(&cv.trigger), [0]);
+    assert_eq!(frames_at_one(&signals.trigger), [0]);
 }

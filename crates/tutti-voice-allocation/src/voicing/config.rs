@@ -68,10 +68,10 @@ pub enum Steal {
 
 /// Which of the released voices (those fading after their key came up) is stolen first.
 ///
-/// See [`VoiceConfig::with_released`] for an example.
+/// See [`VoiceConfig::with_released_order`] for an example.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum Released {
+pub enum ReleasedOrder {
     /// The voice with the lowest envelope level.
     #[default]
     Quietest,
@@ -117,7 +117,7 @@ pub struct VoiceConfig {
     pub steal: Steal,
     /// Which released voice gives way, when [`steal`](Self::steal) takes one: a released voice
     /// is taken before a sounding one.
-    pub released: Released,
+    pub released_order: ReleasedOrder,
     /// Whether a voice with a [group](VoiceSpec::group) ends the others of that group.
     ///
     /// The General MIDI 2 drum groups on a Rhythm Channel work whatever this is
@@ -211,7 +211,7 @@ impl VoiceConfig {
             retrigger: Retrigger::Replace,
             polyphony,
             steal: Steal::By(Order::Oldest),
-            released: Released::Quietest,
+            released_order: ReleasedOrder::Quietest,
             exclusive_groups: false,
             sostenuto: true,
             redamper: false,
@@ -339,21 +339,22 @@ impl VoiceConfig {
         self
     }
 
-    /// Returns these settings with `released` choosing among released voices.
+    /// Returns these settings with `released_order` choosing among released voices.
     ///
     /// # Examples
     ///
     /// ```
     /// use core::num::NonZeroUsize;
-    /// use tutti_voice_allocation::{Released, VoiceConfig};
+    /// use tutti_voice_allocation::{ReleasedOrder, VoiceConfig};
     ///
     /// let rules = VoiceConfig::poly(NonZeroUsize::new(4).unwrap());
-    /// assert_eq!(rules.released, Released::Quietest);
-    /// assert_eq!(rules.with_released(Released::LongestAgo).released, Released::LongestAgo);
+    /// assert_eq!(rules.released_order, ReleasedOrder::Quietest);
+    /// let by_age = rules.with_released_order(ReleasedOrder::LongestAgo);
+    /// assert_eq!(by_age.released_order, ReleasedOrder::LongestAgo);
     /// ```
     #[must_use]
-    pub const fn with_released(mut self, released: Released) -> Self {
-        self.released = released;
+    pub const fn with_released_order(mut self, released_order: ReleasedOrder) -> Self {
+        self.released_order = released_order;
         self
     }
 

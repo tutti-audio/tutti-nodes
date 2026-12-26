@@ -17,7 +17,7 @@ pub(crate) struct GlidingPitch {
     note: NotePitch,
     /// The glide, and the rate, of a note no frame of which has been rendered: where it starts
     /// follows what the note is told.
-    starting: Option<(Glide, SampleRate)>,
+    pending_glide: Option<(Glide, SampleRate)>,
     /// The semitones the glide still has to go, moving to 0.
     glide: Ramp<f64>,
 }
@@ -29,7 +29,7 @@ impl GlidingPitch {
         let a4 = NoteNumber::masked(69);
         Self {
             note: NotePitch::new(a4, Semitones::new(0.0)),
-            starting: None,
+            pending_glide: None,
             glide: Ramp::new(0.0),
         }
     }
@@ -44,14 +44,14 @@ impl GlidingPitch {
         rate: SampleRate,
     ) {
         self.note = NotePitch::new(key, tune);
-        self.starting = glide.map(|glide| (glide, rate));
+        self.pending_glide = glide.map(|glide| (glide, rate));
         self.glide = Ramp::new(0.0);
-        self.aim();
+        self.restart_glide();
     }
 
     /// Starts the glide of a note not yet rendered where its source is from the note's pitch.
-    fn aim(&mut self) {
-        let Some((glide, rate)) = self.starting else {
+    fn restart_glide(&mut self) {
+        let Some((glide, rate)) = self.pending_glide else {
             return;
         };
         // `as` saturates, and a rate is positive.
@@ -61,31 +61,31 @@ impl GlidingPitch {
     }
 
     /// The glide, to render by: where it starts no longer moves.
-    pub(crate) fn glide(&mut self) -> &mut Ramp<f64> {
-        self.starting = None;
+    pub(crate) fn glide_mut(&mut self) -> &mut Ramp<f64> {
+        self.pending_glide = None;
         &mut self.glide
     }
 
     /// Takes the key's new tuning.
-    pub(crate) fn tune(&mut self, tune: Semitones) {
-        self.note.tune(tune);
-        self.aim();
+    pub(crate) fn set_tune(&mut self, tune: Semitones) {
+        self.note.set_tune(tune);
+        self.restart_glide();
     }
 
     /// Takes a per-note pitch.
-    pub(crate) fn tell(&mut self, pitch: Semitones) {
-        self.note.tell(pitch);
-        self.aim();
+    pub(crate) fn set_told(&mut self, pitch: Semitones) {
+        self.note.set_told(pitch);
+        self.restart_glide();
     }
 
     /// Drops the per-note pitch.
-    pub(crate) fn forget(&mut self) {
-        self.note.forget();
-        self.aim();
+    pub(crate) fn clear_told(&mut self) {
+        self.note.clear_told();
+        self.restart_glide();
     }
 
     /// The note's pitch where its glide ends.
     pub(crate) fn pitch(&self) -> f64 {
-        self.note.semitones().get()
+        self.note.pitch().get()
     }
 }

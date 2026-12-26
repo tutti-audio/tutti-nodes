@@ -18,7 +18,7 @@
 //! use tutti_voice_allocation::tutti_ump::midi2::{ChannelVoice, Velocity};
 //! use tutti_voice_allocation::tutti_ump::{Group, Message, Ump};
 //! use tutti_voice_allocation::{
-//!     DeviceId, Input, InputReader, Instant, Patch, Reading, Strike, VoiceAllocator,
+//!     DeviceId, Input, InputReader, Instant, Patch, ReadPacket, Strike, VoiceAllocator,
 //!     VoiceCommand, VoiceConfig, VoiceSpec,
 //! };
 //!
@@ -39,7 +39,7 @@
 //! let packet = Ump::from(Message::midi2(MidiChannel::MIN, note_on));
 //!
 //! // The reader reads no clock: you give it the time the packet arrived.
-//! let Some(Reading { input: Input::Midi2(channel, message), .. }) =
+//! let Some(ReadPacket { input: Input::Midi2(channel, message), .. }) =
 //!     reader.read(packet, Instant::from_micros(0))
 //! else {
 //!     unreachable!()
@@ -98,7 +98,7 @@ mod pitch;
 mod table;
 mod voicing;
 
-pub use edge::{FrameClock, Input, InputReader, Reading};
+pub use edge::{FrameClock, Input, InputReader, ReadPacket};
 pub use note_id::NoteId;
 pub use phase::Phase;
 pub use pitch::NotePitch;
@@ -133,7 +133,7 @@ pub use tutti_universal_sysex::device_control::master::Master;
 pub use tutti_universal_sysex::tuning::{Capacity, Count, NoSuchTuning};
 pub use tutti_universal_sysex::{Addressed, DeviceId};
 pub use voicing::{
-    Glide, Mode, Order, Patch, Released, Response, Retrigger, Steal, Strike, VoiceAllocator,
+    Glide, Mode, Order, Patch, ReleasedOrder, Response, Retrigger, Steal, Strike, VoiceAllocator,
     VoiceCommand, VoiceConfig, VoiceId, VoiceSpec,
 };
 

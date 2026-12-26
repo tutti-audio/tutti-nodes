@@ -138,7 +138,7 @@ mod zones;
 
 pub use command::{Glide, Patch, Response, Strike, VoiceCommand, VoiceId, VoiceSpec};
 use config::receiver_config;
-pub use config::{Mode, Order, Released, Retrigger, Steal, VoiceConfig};
+pub use config::{Mode, Order, ReleasedOrder, Retrigger, Steal, VoiceConfig};
 
 const CHANNELS: usize = 16;
 
@@ -179,7 +179,7 @@ struct Note {
     tag: u32,
     /// Which release of the allocator's let it go, counted up from 1, or `None` while it is
     /// not released.
-    released: Option<u64>,
+    release_number: Option<u64>,
     /// Already told to fade quickly: told only once.
     damped: bool,
     /// Whether the damper may take it again: not once a rule of this crate's own
@@ -442,8 +442,8 @@ impl<L: Layout> VoiceAllocator<L> {
             .map(|i| &self.notes[i])
     }
 
-    /// The place of a release in the order of releases.
-    fn count_release(&mut self) -> u64 {
+    /// The number of a new release: its place in the order of releases.
+    fn take_release_number(&mut self) -> u64 {
         self.releases += 1;
         self.releases
     }

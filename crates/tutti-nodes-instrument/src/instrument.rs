@@ -21,7 +21,7 @@ use tutti_ump::{Form, Group, Ump, sysex7};
 use tutti_units::{Amplitude, Frame, Losses, Samples, Seconds};
 use tutti_universal_sysex::tuning::KeyTable;
 use tutti_voice_allocation::{
-    Addressed, ControllerState, FrameClock, Input, InputReader, NoteVoice, Patch, Reading,
+    Addressed, ControllerState, FrameClock, Input, InputReader, NoteVoice, Patch, ReadPacket,
     VoiceConfig, VoiceTable,
 };
 
@@ -585,7 +585,7 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
         context: &V::Context,
         feed: &mut dyn VoiceFeed<V>,
     ) -> Option<Addressed> {
-        let Reading { timed_out, input } = self.input.read(ump, self.clock.instant(frame))?;
+        let ReadPacket { timed_out, input } = self.input.read(ump, self.clock.instant(frame))?;
         if timed_out {
             self.table.turn_voices_off(context);
         }

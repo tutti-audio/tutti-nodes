@@ -341,7 +341,7 @@ fn a_note_starts_at_the_frame_of_its_event() {
 /// own (M2-104 section 7.4.3, Pitch 7.9), whether it starts a voice or moves one.
 #[test]
 fn a_glide_to_a_told_pitch_starts_at_its_source() {
-    let told = |frame| {
+    let told_note = |frame| {
         sent(
             frame,
             ChannelVoice::NoteOn {
@@ -352,9 +352,9 @@ fn a_glide_to_a_told_pitch_starts_at_its_source() {
         )
     };
     // Key 60 sounds at 480 Hz. The longest Portamento Time, and a Portamento Control from it.
-    let slow = [control(0, 5, 127), control(0, 84, 60)];
+    let slow_portamento = [control(0, 5, 127), control(0, 84, 60)];
     let bank = one(vec![zone((0, 127), SINE, &[LEFT])]);
-    let started = [slow[0], slow[1], told(0)];
+    let started = [slow_portamento[0], slow_portamento[1], told_note(0)];
     let [left, ..] = streams(node(bank.clone()), started, 100);
     let heard = frequency(&left[..4_800]);
     assert!((heard - 480.0).abs() < 10.0, "a started note at {heard}");
@@ -363,7 +363,7 @@ fn a_glide_to_a_told_pitch_starts_at_its_source() {
         on(0, 60, 127),
         control(640, 5, 127),
         control(640, 84, 60),
-        told(640),
+        told_note(640),
     ];
     let [left, ..] = streams(node(bank), moved, 100);
     let heard = frequency(&left[640..5_440]);

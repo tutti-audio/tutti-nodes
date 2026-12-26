@@ -20,7 +20,7 @@ const PER_QUARTER: i64 = System::TIMING_CLOCKS_PER_QUARTER_NOTE as i64;
 const PER_MIDI_BEAT: i64 = 6;
 
 /// The messages of a jump and of a start, beside the Clocks of a window.
-const BESIDE: u64 = 8;
+const EXTRA_MESSAGES: u64 = 8;
 
 /// What a [`ClockOut`] could not send. Both counts saturate.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -203,7 +203,7 @@ impl ClockOut {
     #[must_use]
     pub fn max_output(frames: Samples) -> usize {
         let clocks = (frames.get() as u64).div_ceil(MIN_STEP);
-        usize::try_from(clocks.saturating_add(BESIDE)).unwrap_or(usize::MAX)
+        usize::try_from(clocks.saturating_add(EXTRA_MESSAGES)).unwrap_or(usize::MAX)
     }
 
     /// Returns the most messages [`final_stop`](Self::final_stop) gives.

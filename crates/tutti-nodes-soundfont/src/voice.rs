@@ -91,7 +91,7 @@ struct Note {
 impl Note {
     /// What the note's tuning adds to its key's pitch.
     fn offset(&self) -> Cents {
-        Cents::new(100.0 * self.pitch.offset().get())
+        Cents::new(100.0 * self.pitch.key_offset().get())
     }
 
     /// `glide` from the pitch the note sounds at.
@@ -221,7 +221,7 @@ pub struct SoundFontVoice {
     waiting: Option<Option<allocation::Glide>>,
     /// The glide of a move no frame of which has been rendered: where it starts follows what
     /// the note is told.
-    moved: Option<allocation::Glide>,
+    pending_move_glide: Option<allocation::Glide>,
     /// The voice's number among the instrument's.
     number: usize,
     /// The frames the notes before this one missed.
@@ -271,7 +271,7 @@ impl SoundFontVoice {
             region: None,
             named: Named::default(),
             waiting: None,
-            moved: None,
+            pending_move_glide: None,
             number: 0,
             lost: Samples::ZERO,
             windows: Windows::default(),
@@ -315,7 +315,7 @@ impl SoundFontVoice {
             sample_rate: self.rate,
         });
         self.waiting = None;
-        self.moved = None;
+        self.pending_move_glide = None;
     }
 
     /// Starts the waiting note on the channel `channel` has.
@@ -345,9 +345,9 @@ impl SoundFontVoice {
 impl SoundFontVoice {
     /// Gives the voice the note's offset. A move not yet rendered glides anew, from its source
     /// to where the note now is.
-    fn retune(&mut self) {
+    fn apply_offset(&mut self) {
         let offset = self.note.offset();
-        match self.moved {
+        match self.pending_move_glide {
             Some(glide) => {
                 let (key, velocity) = (self.note.pitch.key(), self.note.velocity);
                 let glide = self.note.glide(Some(glide));
@@ -451,7 +451,7 @@ impl NoteVoice for SoundFontVoice {
         if self.waiting.is_some() {
             self.waiting = Some(glide);
         } else {
-            self.moved = glide;
+            self.pending_move_glide = glide;
             let glide = self.note.glide(glide);
             self.voice
                 .resume(key, self.note.velocity, self.note.offset(), glide);
@@ -459,8 +459,8 @@ impl NoteVoice for SoundFontVoice {
     }
 
     fn tune(&mut self, tune: Semitones) {
-        self.note.pitch.tune(tune);
-        self.retune();
+        self.note.pitch.set_tune(tune);
+        self.apply_offset();
     }
 
     fn release(&mut self, _: Velocity) {
@@ -480,8 +480,8 @@ impl NoteVoice for SoundFontVoice {
     fn control(&mut self, control: NoteControl) {
         match control {
             NoteControl::Pitch(pitch) => {
-                self.note.pitch.tell(pitch.to_semitones());
-                self.retune();
+                self.note.pitch.set_told(pitch.to_semitones());
+                self.apply_offset();
             }
             NoteControl::Pressure(pressure) => {
                 self.note.pressure = pressure.to_u7();
@@ -492,9 +492,9 @@ impl NoteVoice for SoundFontVoice {
     }
 
     fn reset_controls(&mut self) {
-        self.note.pitch.forget();
+        self.note.pitch.clear_told();
         self.note.pressure = U7::MIN;
-        self.retune();
+        self.apply_offset();
         self.voice.set_pressure(U7::MIN);
     }
 
@@ -534,7 +534,7 @@ impl InstrumentVoice for SoundFontVoice {
             return;
         };
         self.start_waiting(channel, bank);
-        self.moved = None;
+        self.pending_move_glide = None;
         let offsets = self.offsets(channel, bank);
         let later = Offsets::later(channel.modulation.sound, self.named);
         // `as` saturates, and neither factor is negative.

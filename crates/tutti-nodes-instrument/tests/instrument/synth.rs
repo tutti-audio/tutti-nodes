@@ -467,7 +467,7 @@ fn a_glide_to_a_told_pitch_starts_at_its_source() {
         from_tune: Semitones::new(0.0),
         time: Seconds::new(2.0),
     };
-    let told = NoteControl::Pitch(Pitch::from(note_number(72)));
+    let told_pitch = NoteControl::Pitch(Pitch::from(note_number(72)));
     // The first 0.1 s, in which the glide goes 0.75 of its 15 semitones, half at the middle.
     let from_the_source = |voice: &mut SynthVoice| {
         let heard = frequency(&rendered(voice, 0.0, 4_800));
@@ -475,7 +475,7 @@ fn a_glide_to_a_told_pitch_starts_at_its_source() {
     };
     let (mut started, _) = voice(2_000.0);
     started.start(&note(69, Velocity::MAX, Some(glide)), &());
-    started.control(told);
+    started.control(told_pitch);
     from_the_source(&mut started);
 
     let (mut moved, _) = voice(2_000.0);
@@ -487,6 +487,6 @@ fn a_glide_to_a_told_pitch_starts_at_its_source() {
         Velocity::MAX,
         Some(glide),
     );
-    moved.control(told);
+    moved.control(told_pitch);
     from_the_source(&mut moved);
 }

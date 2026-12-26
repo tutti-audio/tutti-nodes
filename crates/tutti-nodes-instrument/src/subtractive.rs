@@ -892,7 +892,7 @@ impl<F: VoiceFilter> SubtractiveVoice<F> {
     /// Writes a chunk, which ends at the next grid point or before it.
     fn render_chunk<S: Float>(&mut self, bend: f64, left: &mut [S], mut right: Option<&mut [S]>) {
         let frames = Samples::new(left.len());
-        let glide = self.pitch.glide().block(frames);
+        let glide = self.pitch.glide_mut().block(frames);
         let pulse_width_1 = self.cells.pulse_width_1.block(frames);
         let pulse_width_2 = self.cells.pulse_width_2.block(frames);
         let tune_2 = self.cells.tune_2.block(frames);
@@ -1084,7 +1084,7 @@ impl<F: VoiceFilter> NoteVoice for SubtractiveVoice<F> {
     }
 
     fn tune(&mut self, tune: Semitones) {
-        self.pitch.tune(tune);
+        self.pitch.set_tune(tune);
     }
 
     fn release(&mut self, _: Velocity) {
@@ -1104,7 +1104,7 @@ impl<F: VoiceFilter> NoteVoice for SubtractiveVoice<F> {
 
     fn control(&mut self, control: NoteControl) {
         match control {
-            NoteControl::Pitch(pitch) => self.pitch.tell(pitch.to_semitones()),
+            NoteControl::Pitch(pitch) => self.pitch.set_told(pitch.to_semitones()),
             NoteControl::Pressure(value) => self.note.pressure.retarget(part(value)),
             NoteControl::Registered(RegisteredPerNoteController::SoundController5, value) => {
                 self.note.timbre.retarget(about_centre(value));
@@ -1117,7 +1117,7 @@ impl<F: VoiceFilter> NoteVoice for SubtractiveVoice<F> {
     }
 
     fn reset_controls(&mut self) {
-        self.pitch.forget();
+        self.pitch.clear_told();
         self.note.pressure.retarget(0.0);
         self.note.timbre.retarget(0.0);
         self.note.volume.retarget(1.0);

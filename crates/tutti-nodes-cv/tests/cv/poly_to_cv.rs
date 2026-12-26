@@ -325,11 +325,11 @@ fn a_released_voice_taken_again_raises_its_gate() {
             sent(100, control_change(84, 60 << 25)),
             sent(100, note_on(67, FULL)),
         ];
-        let [a] = play::<1>(node(1).with_steal(steal), events, 40);
-        let frames = a.gate.len();
-        assert_stream(&a.gate, gate(&[(0, 40), (100, frames)]), 0.0, "gate");
+        let [voice] = play::<1>(node(1).with_steal(steal), events, 40);
+        let frames = voice.gate.len();
+        assert_stream(&voice.gate, gate(&[(0, 40), (100, frames)]), 0.0, "gate");
         assert!(
-            (a.pitch[frames - 1] - octaves(67)).abs() < 1e-12,
+            (voice.pitch[frames - 1] - octaves(67)).abs() < 1e-12,
             "{steal:?}"
         );
     }
@@ -339,7 +339,7 @@ fn a_released_voice_taken_again_raises_its_gate() {
 /// (M2-104 section 7.4.3, Pitch 7.9).
 #[test]
 fn a_glide_to_a_told_pitch_starts_at_its_source() {
-    let told = ChannelVoice::NoteOn {
+    let told_note = ChannelVoice::NoteOn {
         note: note_number(69),
         velocity: tutti_ump::midi2::Velocity::MAX,
         attribute: Attribute::Pitch7_9(Pitch::from(note_number(72))),
@@ -347,8 +347,12 @@ fn a_glide_to_a_told_pitch_starts_at_its_source() {
     let events = [
         sent(0, control_change(5, u32::MAX)),
         sent(0, control_change(84, 57 << 25)),
-        sent(0, told),
+        sent(0, told_note),
     ];
-    let [a] = play::<1>(node(1), events, 1);
-    assert!((a.pitch[0] - octaves(57)).abs() < 1e-9, "{}", a.pitch[0]);
+    let [voice] = play::<1>(node(1), events, 1);
+    assert!(
+        (voice.pitch[0] - octaves(57)).abs() < 1e-9,
+        "{}",
+        voice.pitch[0]
+    );
 }

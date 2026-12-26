@@ -69,7 +69,7 @@ impl FrameClock {
 
 /// What one packet means to an instrument.
 ///
-/// An [`InputReader`] returns it, in a [`Reading`]. See the reader for an example.
+/// An [`InputReader`] returns it, in a [`ReadPacket`]. See the reader for an example.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Input<'a> {
     /// A Universal System Exclusive message for this device or for all devices.
@@ -99,7 +99,7 @@ pub enum Input<'a> {
 
 /// One packet of the reader's Group, as [`InputReader::read`] returns it.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Reading<'a> {
+pub struct ReadPacket<'a> {
     /// Whether the input had been silent too long after Active Sensing when the packet
     /// arrived. Turn every voice off
     /// ([`turn_voices_off`](crate::VoiceAllocator::turn_voices_off)) before you apply
@@ -130,14 +130,14 @@ pub struct Reading<'a> {
 /// use tutti_midi1::{MidiChannel, channel_voice::NoteNumber};
 /// use tutti_ump::midi2::{ChannelVoice, Velocity};
 /// use tutti_ump::{Group, Message, Ump};
-/// use tutti_voice_allocation::{DeviceId, Input, InputReader, Instant, Reading};
+/// use tutti_voice_allocation::{DeviceId, Input, InputReader, Instant, ReadPacket};
 ///
 /// let note = ChannelVoice::note_on(NoteNumber::new(60).unwrap(), Velocity::CENTER);
 /// let packet = Ump::from(Message::midi2(MidiChannel::MIN, note)); // on the first Group
 ///
 /// let mut reader = InputReader::new(Group::MIN, DeviceId::DEFAULT);
 /// let now = Instant::from_micros(0);
-/// let read = Reading { timed_out: false, input: Input::Midi2(MidiChannel::MIN, note) };
+/// let read = ReadPacket { timed_out: false, input: Input::Midi2(MidiChannel::MIN, note) };
 /// assert_eq!(reader.read(packet, now), Some(read));
 ///
 /// let mut elsewhere = InputReader::new(Group::new(1).unwrap(), DeviceId::DEFAULT);
@@ -167,7 +167,7 @@ pub struct InputReader {
     /// many times the size of any other packet's reading.
     message: Option<Addressed>,
     /// The Active Sensing of the Group.
-    sensing: Monitor,
+    active_sensing: Monitor,
 }
 
 impl InputReader {
@@ -183,7 +183,7 @@ impl InputReader {
             group,
             reader: Reader::new(group, device),
             message: None,
-            sensing: Monitor::new(),
+            active_sensing: Monitor::new(),
         }
     }
 
@@ -191,19 +191,19 @@ impl InputReader {
     /// Group or to none.
     ///
     /// See [`InputReader`] for an example.
-    pub fn read(&mut self, ump: Ump, now: Instant) -> Option<Reading<'_>> {
+    pub fn read(&mut self, ump: Ump, now: Instant) -> Option<ReadPacket<'_>> {
         if ump.group() != Some(self.group) {
             return None;
         }
         let decoded = ump.decode();
         if let Ok(Message::System(_, system::Message::RealTime(RealTime::ActiveSensing))) = decoded
         {
-            return Some(Reading {
-                timed_out: self.sensing.receive_active_sensing(now),
+            return Some(ReadPacket {
+                timed_out: self.active_sensing.receive_active_sensing(now),
                 input: Input::Other,
             });
         }
-        let timed_out = self.sensing.receive_other(now);
+        let timed_out = self.active_sensing.receive_other(now);
         // The reader takes every other packet: a message that is no part of a System Exclusive
         // message ends an open one (M2-104 section 7.7.1).
         if let Some(received) = self.reader.push(ump) {
@@ -212,12 +212,12 @@ impl InputReader {
                 // A Machine Control command in error: an instrument is no transport.
                 Received::CommandErrors { .. } => Input::Other,
             };
-            return Some(Reading { timed_out, input });
+            return Some(ReadPacket { timed_out, input });
         }
         let input = match decoded {
             Ok(Message::System(_, system::Message::RealTime(RealTime::Reset))) => {
                 self.reader.reset();
-                self.sensing = Monitor::new();
+                self.active_sensing = Monitor::new();
                 Input::SystemReset
             }
             Ok(Message::Midi1ChannelVoice(address, message)) => {
@@ -228,7 +228,7 @@ impl InputReader {
             }
             _ => Input::Other,
         };
-        Some(Reading { timed_out, input })
+        Some(ReadPacket { timed_out, input })
     }
 
     /// Returns when to call [`on_timeout`](Self::on_timeout) if no packet of the Group arrives
@@ -238,7 +238,7 @@ impl InputReader {
     /// for an example.
     #[must_use]
     pub fn deadline(&self) -> Option<Instant> {
-        self.sensing.deadline()
+        self.active_sensing.deadline()
     }
 
     /// Returns `true` if the input has been silent too long at `now`: turn every voice off.
@@ -247,6 +247,6 @@ impl InputReader {
     /// [`deadline`](Self::deadline). See [`InputReader`] for an example.
     #[must_use = "a timed out input turns off all voices"]
     pub fn on_timeout(&mut self, now: Instant) -> bool {
-        self.sensing.on_timeout(now)
+        self.active_sensing.on_timeout(now)
     }
 }
