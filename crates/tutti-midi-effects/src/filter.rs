@@ -41,6 +41,7 @@ pub type MidiFilter = NoteEffect<Pass>;
 /// registered parameter is Control Changes, and so is `Control` here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Kind {
     /// Note On and Note Off, with every per-note message of a note.
     Note,
@@ -134,6 +135,8 @@ impl Slot for Kind {
 
 /// What a [`MidiFilter`] keeps, its settings. The default keeps everything.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
 pub struct Pass {
     /// The Groups kept.
     pub groups: Set<Group>,

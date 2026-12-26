@@ -28,6 +28,8 @@ transpose.receive(Ump::masked([0x2090_3C64, 0, 0, 0]), |packet| {
 assert_eq!(out, [Ump::masked([0x2090_4364, 0, 0, 0])]);
 ```
 
+The `serde` feature, which enables no `std`, adds `Serialize` and `Deserialize` to the settings an app saves: `ArpSettings` and its `Pattern`, `DelaySettings`, `RepeatSettings`, `Routes`, `Pass` and its `Kind`, `Transposition`, and `VelocityLaw` with its `Exponent`.
+
 It is no node and takes nothing of the tutti graph. Part of [tutti-nodes](https://github.com/tutti-audio/tutti-nodes).
 
 ## License

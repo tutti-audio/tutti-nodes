@@ -84,6 +84,8 @@ impl DelayTiming<'_> {
 
 /// The settings of a [`MidiDelay`].
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
 pub struct DelaySettings {
     /// The echoes of each note, at most [`MAX_REPEATS`].
     pub repeats: u8,

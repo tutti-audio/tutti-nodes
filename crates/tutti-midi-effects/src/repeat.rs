@@ -13,6 +13,8 @@ use crate::stepper::{Choose, Stepper};
 
 /// The settings of a [`NoteRepeat`].
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
 pub struct RepeatSettings {
     /// The length of each note as a fraction of its step, at least one frame.
     pub gate: Normalized,

@@ -2219,6 +2219,8 @@ version = "0.1.0"
 dependencies = [
  "assert_no_alloc",
  "criterion",
+ "serde",
+ "serde_json",
  "tutti-general-midi",
  "tutti-midi-file",
  "tutti-midi-set",
@@ -2253,6 +2255,9 @@ dependencies = [
 name = "tutti-midi-set"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=d6119cf191ae0a56c231fbc5d53cfbbc54246f5c#d6119cf191ae0a56c231fbc5d53cfbbc54246f5c"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "tutti-midi1"
@@ -3490,6 +3495,7 @@ source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=d6119cf191ae0a5
 dependencies = [
  "bytemuck",
  "libm",
+ "serde",
  "thiserror",
  "tutti-midi-set",
  "tutti-midi1",

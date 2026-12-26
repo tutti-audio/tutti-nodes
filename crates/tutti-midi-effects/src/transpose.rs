@@ -35,6 +35,7 @@ pub type Transpose = NoteEffect<Transposition>;
 
 /// A shift in semitones, the settings of [`Transpose`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Transposition(pub i8);
 
 impl NoteMap for Transposition {

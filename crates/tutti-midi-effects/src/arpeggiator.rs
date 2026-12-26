@@ -20,6 +20,7 @@ pub const MAX_OCTAVES: u8 = 8;
 /// Over more than one octave the keys are played octave by octave: all of them, then all of them
 /// twelve semitones up, and so on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Pattern {
     /// From the lowest key up.
     #[default]
@@ -36,6 +37,8 @@ pub enum Pattern {
 
 /// The settings of an [`Arpeggiator`].
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
 pub struct ArpSettings {
     /// The order of the notes.
     pub pattern: Pattern,

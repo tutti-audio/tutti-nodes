@@ -40,6 +40,27 @@ impl Exponent {
     }
 }
 
+/// An exponent is saved as its number.
+#[cfg(feature = "serde")]
+impl serde::Serialize for Exponent {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_f64(self.0)
+    }
+}
+
+/// Read back through [`Exponent::new`].
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for Exponent {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = <f64 as serde::Deserialize>::deserialize(deserializer)?;
+        Self::new(value).ok_or_else(|| {
+            serde::de::Error::custom(format_args!(
+                "an exponent is a finite number above 0, not {value}"
+            ))
+        })
+    }
+}
+
 /// What the velocity of each Note On becomes.
 ///
 /// The law reads the velocity as a fraction of full scale, `0..=1`, of the 7 bits of a MIDI 1.0
@@ -69,6 +90,7 @@ impl Exponent {
 /// assert_eq!(half.apply(Ump::masked([0x2090_3C01, 0, 0, 0])), Ump::masked([0x2090_3C01, 0, 0, 0]));
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum VelocityLaw {
     /// The velocity to the power of the exponent.
     Power(Exponent),

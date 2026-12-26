@@ -36,6 +36,8 @@ const CHANNELS: usize = 16;
 
 /// Where each Group and channel goes, the settings of [`ChannelMap`]: a table of all 256.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
 pub struct Routes {
     /// By Group, then by channel.
     to: [[Address; CHANNELS]; GROUPS],

@@ -14,6 +14,10 @@ exclude.workspace = true
 [lints]
 workspace = true
 
+[features]
+# `Serialize` and `Deserialize` of the settings of the effects. It enables no `std`.
+serde = ["dep:serde", "tutti-units/serde", "tutti-ump/serde", "tutti-midi1/serde", "tutti-midi-set/serde"]
+
 [dependencies]
 tutti-ump = { workspace = true }
 # The receiver of the keys and pedals (`receiver`).
@@ -30,7 +34,11 @@ tutti-music = { workspace = true }
 # The transport a step clock and a delay read: plain values, with no graph and no clock of its own.
 tutti-timeline = { workspace = true }
 
+serde = { workspace = true, optional = true }
+
 [dev-dependencies]
+# The `serde` feature's tests.
+serde_json.workspace = true
 assert_no_alloc = { workspace = true }
 criterion = { workspace = true }
 # The tempo maps the transports of the tests are built from.
