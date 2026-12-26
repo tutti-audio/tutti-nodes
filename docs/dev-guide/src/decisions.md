@@ -933,4 +933,7 @@ of the fields, so renaming a field changes what a saved project calls it.
 - A field that is not a cell is marked `#[controls(skip)]`: the readings, the reset of a meter, and data published to the node,
   such as the pattern of an arpeggiator. Without the mark the struct does not compile, so no control is forgotten.
 - `PluginControls` does not derive it: the parameters of a plugin are listed by the plugin.
+- `Control::declare` labels each control input with `control_label` of the cell it moves, the address of the cell. A session
+  finds the input of a control by it, and no node says anything itself. The label is a number the graph never reads, so the
+  graph does not hold the cells.
 - Keys, saving and the session itself stay out of this repository.
