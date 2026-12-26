@@ -4,8 +4,9 @@ use core::ops::{Range, RangeInclusive};
 use std::sync::Arc;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::{Modulation, Offset};
-use tutti_graph_node::{AudioInput, AudioInputs};
-use tutti_param::{Param, ParamValue};
+use tutti_graph_node::{AudioInput, AudioInputs, PortLabel};
+use tutti_param::atomic_float::AtomicF64;
+use tutti_param::{Param, ParamCell, ParamValue};
 use tutti_units::Quantity;
 
 use crate::Ports;
@@ -49,19 +50,21 @@ pub struct Control<U: ParamValue> {
 
 impl<U: ParamValue + Quantity + Send + Sync + 'static> Control<U> {
     /// Adds a mono control input to `ports` and returns the control that reads it: `cell` moved by
-    /// the input as `offset` says, and kept inside `range`.
+    /// the input as `offset` says, and kept inside `range`. The input has the
+    /// [`control_label`] of `cell`.
     pub fn declare(
         ports: &mut Ports,
         cell: Param<U>,
         offset: Offset,
         range: RangeInclusive<U>,
     ) -> Self {
+        let port = ports.labelled_audio_input(ChannelMap::MONO, control_label(&cell.to_cell()));
         Self {
             cell: ports.read(cell, |value| value.get().to_bits()),
             offset,
             low: range.start().get(),
             high: range.end().get(),
-            port: ports.audio_input(ChannelMap::MONO),
+            port,
         }
     }
 
@@ -127,4 +130,30 @@ impl<U: ParamValue + Quantity + Send + Sync + 'static> Control<U> {
     fn clamped(&self, value: f64) -> f64 {
         value.max(self.low).min(self.high)
     }
+}
+
+/// Returns the label of the control input that moves `cell`, for finding that input in the
+/// declaration of a node (`Declaration::find_audio_input`).
+///
+/// Every clone of a cell has the same label. No other cell has it while one of the clones, such as
+/// the node's own, exists.
+///
+/// ```
+/// use tutti_dsp_interpolation::Offset;
+/// use tutti_nodes_control::{Control, Ports, control_label};
+/// use tutti_param::Param;
+/// use tutti_units::Hz;
+///
+/// let cutoff = Param::new(Hz::new(1_000.0));
+/// let mut ports = Ports::new();
+/// let range = Hz::new(20.0)..=Hz::new(20_000.0);
+/// let control = Control::declare(&mut ports, cutoff.clone(), Offset::Octaves, range);
+///
+/// let label = control_label(&cutoff.to_cell());
+/// assert_eq!(ports.find_audio_input(label), Some(control.port()));
+/// ```
+#[must_use]
+pub fn control_label(cell: &ParamCell) -> PortLabel {
+    let shared: Arc<AtomicF64> = cell.clone().into();
+    PortLabel::new(Arc::as_ptr(&shared).addr() as u64)
 }

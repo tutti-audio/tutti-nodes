@@ -20,7 +20,7 @@ mod song_lock;
 pub mod sync;
 mod transport_source;
 
-pub use control::Control;
+pub use control::{Control, control_label};
 pub use designed_values::DesignedValues;
 pub use grid::{ControlInputs, Grid, GridCell, run_range};
 pub use handoff::{Handoff, ProcessorAlive};
