@@ -57,7 +57,11 @@ pub enum Steal {
 }
 
 /// The declared differences between instruments.
+///
+/// With `serde`, a field left out is that of [`VoiceConfig::default`].
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
 pub struct VoiceConfig {
     /// Poly, mono or legato: each channel's mode until a Mono or Poly Mode On
     /// (CC 126, 127) moves it. A channel a Mono Mode On made monophonic plays

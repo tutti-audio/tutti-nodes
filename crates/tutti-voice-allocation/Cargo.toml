@@ -15,9 +15,14 @@ exclude.workspace = true
 workspace = true
 
 [features]
-# `Serialize` and `Deserialize` of the rules a preset names: `Mode`, `Retrigger`, `Order` and
-# `Steal`. It enables no `std`.
-serde = ["dep:serde"]
+# `Serialize` and `Deserialize` of `VoiceConfig` and the rules it names: `Mode`, `Retrigger`,
+# `Order` and `Steal`. It enables no `std`.
+serde = [
+    "dep:serde",
+    "tutti-midi-set/serde",
+    "tutti-units/serde",
+    "tutti-universal-sysex/serde",
+]
 
 [dependencies]
 tutti-ump = { workspace = true, features = ["receiver"] }
