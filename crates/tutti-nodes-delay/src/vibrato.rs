@@ -232,7 +232,7 @@ impl<F: Float> Vibrato<F> {
     ///     ChannelMap::STEREO,
     ///     Seconds::new(0.005),
     ///     Cents::new(30.0),
-    ///     transport.source(),
+    ///     &transport,
     ///     BeatDuration::new(0.5),
     /// );
     /// assert_eq!(knobs.division.load(), BeatDuration::new(0.5));

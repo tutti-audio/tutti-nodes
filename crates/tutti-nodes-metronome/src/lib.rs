@@ -32,7 +32,7 @@
 //! let parts = Graph::<f32>::builder().build()?;
 //! let (mut graph, mut renderer) = (parts.graph, parts.renderer);
 //!
-//! let (metronome, _controls) = Metronome::<f32>::new(transport.source());
+//! let (metronome, _controls) = Metronome::<f32>::new(&transport);
 //! let key = NodeKey::new(1);
 //! let [out] = graph.add(key, metronome)?.audio_outputs().indices()?;
 //! let speaker = graph.add_output(NodeKey::new(2), ChannelMap::MONO)?;
@@ -63,9 +63,8 @@
 //!
 //! # Where the beats come from
 //!
-//! [`Metronome::new`] takes the [`source`](TransportPublisher::source) of a
-//! [`TransportPublisher`], which you send a command when the tempo changes or the user presses
-//! play. Inside a plugin, give it the source of a
+//! [`Metronome::new`] takes a [`TransportPublisher`] by reference, which you send a command when
+//! the tempo changes or the user presses play. Inside a plugin, give it the source of a
 //! `HostTransportWriter` from `tutti-nodes-control` instead, which follows the host.
 //!
 //! # Types from other crates

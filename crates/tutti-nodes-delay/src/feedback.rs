@@ -232,21 +232,20 @@ impl<F: Float> FeedbackDelay<F> {
     /// let stereo = FeedbackDelay::<f32>::synced(
     ///     ChannelMap::STEREO,
     ///     longest,
-    ///     transport.source(),
+    ///     &transport,
     ///     notes,
     ///     feedback,
     /// );
     /// assert!(stereo.is_ok());
     ///
     /// // Two notes do not fit one channel.
-    /// let mono =
-    ///     FeedbackDelay::<f32>::synced(
-    ///         ChannelMap::MONO,
-    ///         longest,
-    ///         transport.source(),
-    ///         notes,
-    ///         feedback,
-    ///     );
+    /// let mono = FeedbackDelay::<f32>::synced(
+    ///     ChannelMap::MONO,
+    ///     longest,
+    ///     &transport,
+    ///     notes,
+    ///     feedback,
+    /// );
     /// assert!(mono.is_err());
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```

@@ -101,7 +101,7 @@ pub struct AutomationControls {
 ///
 /// let point = |at, value| Breakpoint { at: Beat::new(at), value, to_next: Law::Linear };
 /// let rise = BreakpointCurve::try_from(vec![point(0.0, 0.0), point(4.0, 1.0)])?;
-/// let (mut automation, _controls) = Automation::<f32>::new(transport.source(), rise);
+/// let (mut automation, _controls) = Automation::<f32>::new(&transport, rise);
 ///
 /// let mut rig = NodeRig::prepare(&mut automation, RenderConfig::default())?;
 /// let [out] = rig.declaration().audio_outputs().indices()?;
@@ -138,8 +138,7 @@ impl<F: Float> Automation<F> {
     ///     SampleRate::HZ_48000,
     ///     Samples::new(512),
     /// ));
-    /// let curve = BreakpointCurve::default();
-    /// let (_node, controls) = Automation::<f32>::new(transport.source(), curve);
+    /// let (_node, controls) = Automation::<f32>::new(&transport, BreakpointCurve::default());
     /// controls.curve.set(BreakpointCurve::default());
     /// ```
     #[must_use]

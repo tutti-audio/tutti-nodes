@@ -316,7 +316,7 @@ impl<F: Float> SweptDelay<F> {
     ///     DelayTime::new(Seconds::new(0.05)).unwrap(),
     ///     SyncedSweep::CHORUS,
     ///     Phase::new(0.25).unwrap(),
-    ///     transport.source(),
+    ///     &transport,
     ///     BeatDuration::new(4.0),
     /// );
     /// assert_eq!(knobs.division.load(), BeatDuration::new(4.0));

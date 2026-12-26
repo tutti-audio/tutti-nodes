@@ -55,7 +55,7 @@ use crate::song::transport_at;
 ///     transport: &TransportPublisher,
 ///     recording: &Param<bool>, // one value for all your plugin nodes
 /// ) -> (PluginNode<Processor<f32>>, PluginControls<Processor<f32>>) {
-///     let (node, controls) = PluginNode::new(processor, controller, setup, transport.source());
+///     let (node, controls) = PluginNode::new(processor, controller, setup, transport);
 ///     let node = node
 ///         .with_recording(recording)
 ///         .with_groups(GroupsSpanned::MIN)
@@ -226,7 +226,7 @@ impl<F: Float> PluginNode<server::Processor<F>> {
     /// ) -> (PluginNode<Processor<f32>>, PluginControls<Processor<f32>>) {
     ///     // A block of 512 frames at 48 kHz lasts about 10.7 ms.
     ///     let limit = Duration::from_millis(5);
-    ///     PluginNode::in_server(processor, controller, setup, transport.source(), limit)
+    ///     PluginNode::in_server(processor, controller, setup, transport, limit)
     /// }
     /// ```
     #[must_use]

@@ -160,7 +160,7 @@ impl MidiDelay {
     ///     .unwrap();
     /// let session = TransportPublisher::new(transport);
     ///
-    /// let (_node, controls) = MidiDelay::synced(session.source(), BeatDuration::new(0.5));
+    /// let (_node, controls) = MidiDelay::synced(&session, BeatDuration::new(0.5));
     /// assert!(matches!(controls.interval, IntervalControl::Division(_)));
     /// ```
     #[must_use]

@@ -110,7 +110,7 @@ impl MetronomeControls {
 ///     Samples::new(512),
 /// );
 /// let mut transport = TransportPublisher::new(stopped.clone());
-/// let (mut metronome, controls) = Metronome::<f32>::new(transport.source());
+/// let (mut metronome, controls) = Metronome::<f32>::new(&transport);
 ///
 /// // Count one bar in, and start the song when it ends.
 /// let bars = NonZeroU32::MIN;
@@ -166,7 +166,7 @@ impl<F: Float> Metronome<F> {
     ///     SampleRate::HZ_48000,
     ///     Samples::new(512),
     /// ));
-    /// let (_node, controls) = Metronome::<f32>::new(transport.source());
+    /// let (_node, controls) = Metronome::<f32>::new(&transport);
     /// assert_eq!(controls.level.load(), Db::new(0.0));
     /// controls.level.store(Db::new(-12.0)); // quieter
     /// ```
@@ -207,7 +207,7 @@ impl<F: Float> Metronome<F> {
     ///     Samples::new(512),
     /// ));
     /// let clicks = ClickControls { length: Seconds::new(0.05), ..ClickControls::DEFAULT };
-    /// let node = Metronome::<f32>::new(transport.source()).0.with_clicks(clicks);
+    /// let node = Metronome::<f32>::new(&transport).0.with_clicks(clicks);
     /// ```
     #[must_use]
     pub fn with_clicks(mut self, clicks: ClickControls) -> Self {

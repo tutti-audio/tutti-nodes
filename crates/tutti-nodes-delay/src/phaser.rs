@@ -219,7 +219,7 @@ impl<F: Float> Phaser<F> {
     ///     ChannelMap::STEREO,
     ///     stages,
     ///     SweepRange::DEFAULT,
-    ///     transport.source(),
+    ///     &transport,
     ///     BeatDuration::new(8.0),
     /// );
     /// assert_eq!(knobs.division.load(), BeatDuration::new(8.0));

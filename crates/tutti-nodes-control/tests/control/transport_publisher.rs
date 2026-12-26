@@ -32,7 +32,7 @@ impl Rig {
         let (config, mut collector) = (RenderConfig::default(), Collector::new());
         let mut cx = PrepareContext::new(&config, &mut collector);
         let losses = SharedCounter::new();
-        let node = SyncedTransport::new(transport.source(), losses.clone(), &mut cx).unwrap();
+        let node = SyncedTransport::new(&transport, losses.clone(), &mut cx).unwrap();
         Self {
             transport,
             node,

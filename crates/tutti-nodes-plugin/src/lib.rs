@@ -48,8 +48,7 @@
 //!         config.sample_rate(),
 //!         config.max_block().samples(),
 //!     ));
-//!     let source = transport.source();
-//!     let (mut node, mut controls) = PluginNode::new(processor, &controller, &setup, source);
+//!     let (mut node, mut controls) = PluginNode::new(processor, &controller, &setup, &transport);
 //!     let knob_input = node.add_control(knob, &value)?;
 //!
 //!     // Add it, a slow wave and a speaker to the graph, and wire them.
@@ -124,7 +123,7 @@
 //!     for (id, value) in stopped.pending {
 //!         controller.set(id, value)?;
 //!     }
-//!     let (node, controls) = PluginNode::new(processor, &controller, setup, transport.source());
+//!     let (node, controls) = PluginNode::new(processor, &controller, setup, transport);
 //!     // Add the node to the graph, wire it as the old one was, and commit. The graph then
 //!     // knows the new latency.
 //!     Ok((controller, node, controls))

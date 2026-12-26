@@ -159,8 +159,8 @@ impl<F: Float> Lfo<F> {
 
     /// Creates an LFO in time with a song, one cycle every `division` beats, and its knob.
     ///
-    /// `transport` is the [`source`](crate::TransportPublisher::source) of a
-    /// [`TransportPublisher`](crate::TransportPublisher), or another [`TransportSource`]. See
+    /// `transport` is a reference to a [`TransportPublisher`](crate::TransportPublisher), or
+    /// another [`TransportSource`]. See
     /// [Following a song](Self#following-a-song).
     ///
     /// # Examples
@@ -186,7 +186,7 @@ impl<F: Float> Lfo<F> {
     /// .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::ZERO })?;
     /// let transport = TransportPublisher::new(song);
     /// let one_beat = BeatDuration::new(1.0);
-    /// let (mut lfo, _controls) = Lfo::<f32>::synced(LfoWave::Sine, transport.source(), one_beat);
+    /// let (mut lfo, _controls) = Lfo::<f32>::synced(LfoWave::Sine, &transport, one_beat);
     ///
     /// let mut rig = NodeRig::prepare(&mut lfo, RenderConfig::default())?;
     /// let [out] = rig.declaration().audio_outputs().indices()?;

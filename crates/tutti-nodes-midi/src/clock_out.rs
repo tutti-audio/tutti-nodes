@@ -103,7 +103,7 @@ const BESIDE: u64 = 8;
 ///     .unwrap();
 /// let session = TransportPublisher::new(transport);
 ///
-/// let (mut node, _readings) = ClockOut::new(session.source());
+/// let (mut node, _readings) = ClockOut::new(&session);
 /// let heard = play(&mut node, &[], 1)?;
 /// assert!(heard.iter().any(|(_, packet)| matches!(
 ///     packet.decode(),
@@ -170,7 +170,7 @@ impl ClockOut {
     ///     .unwrap();
     /// let session = TransportPublisher::new(transport);
     ///
-    /// let (node, _readings) = ClockOut::new(session.source());
+    /// let (node, _readings) = ClockOut::new(&session);
     /// let node = node.with_group(Group::new(1).unwrap());
     /// ```
     #[must_use]

@@ -63,8 +63,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         config.sample_rate(),
         config.max_block().samples(),
     ));
-    let source = transport.source();
-    let (mut node, mut controls) = PluginNode::new(processor, &controller, &setup, source);
+    let (mut node, mut controls) = PluginNode::new(processor, &controller, &setup, &transport);
     let knob_input = node.add_control(knob, &value)?;
 
     // Add it, a slow wave and a speaker to the graph, and wire them.

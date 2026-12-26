@@ -18,8 +18,10 @@ use tutti_nodes_contract::{
     output_does_not_depend_on_the_cut, process_does_not_allocate, render as play_blocks,
     render_honouring_idle, script, silent_control_equals_cell, writes_every_output_sample,
 };
-use tutti_nodes_metronome::tutti_timeline::{LoopRegion, Playback, Transport};
-use tutti_nodes_metronome::{ClickControls, CountIn, Metronome, MetronomeControls};
+use tutti_nodes_metronome::tutti_timeline::{At, Command, LoopRegion, Playback, Transport};
+use tutti_nodes_metronome::{
+    ClickControls, CountIn, Metronome, MetronomeControls, TransportPublisher,
+};
 use tutti_tempo::{TempoMap, TempoPoint};
 use tutti_units::{Beat, Bpm, Db, Frame, SampleRate, Samples};
 
@@ -156,6 +158,16 @@ fn each_click_starts_on_the_frame_its_beat_is_reached_under_a_tempo_ramp() {
     assert!(clicks.len() > 9, "{clicks:?}");
     assert_ne!(clicks[1].0 - clicks[0].0, clicks[2].0 - clicks[1].0);
     assert_clicks(&render(metronome(song), frames, |_| {}), &clicks);
+}
+
+#[test]
+fn a_metronome_given_the_transport_publisher_follows_its_commands() {
+    let mut song = TransportPublisher::new(constant(MeterMap::default()));
+    let node = Metronome::<f64>::new(&song).0;
+    let play = Command::Play { at: At::NextBlock };
+    song.command(play, Frame::ZERO).unwrap();
+    let out = render(node, 2 * BEAT, |_| {});
+    assert_clicks(&out, &[(0, A), (BEAT, N)]);
 }
 
 #[test]

@@ -112,7 +112,7 @@ const FINAL: usize = 2;
 /// // Beat 0 is one hour.
 /// let labels = Labels { hours: 1, minutes: 0, seconds: 0, frames: 0 };
 /// let origin = TimeCode::new(Rate::Fps25, labels).unwrap();
-/// let (mut node, _readings) = MtcOut::new(session.source(), origin);
+/// let (mut node, _readings) = MtcOut::new(&session, origin);
 /// let heard = play(&mut node, &[], 1)?;
 /// assert!(matches!(heard[0].1.decode(), Ok(Message::SysEx7(..))));
 /// # Ok::<(), Box<dyn std::error::Error>>(())

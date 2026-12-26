@@ -87,7 +87,7 @@
 //! let (echo, _knobs) = FeedbackDelay::<f32>::synced(
 //!     ChannelMap::MONO,
 //!     DelayTime::new(Seconds::new(2.0)).unwrap(),
-//!     transport.source(),
+//!     &transport,
 //!     NoteTimes::linked(NoteDuration::QUARTER),
 //!     Feedback::new(0.5).unwrap(), // each repeat half as loud
 //! )?;

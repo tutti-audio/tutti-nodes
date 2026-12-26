@@ -180,12 +180,7 @@ impl<F: Float> AutoPan<F> {
     /// .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::ZERO })?;
     /// let transport = TransportPublisher::new(song);
     /// let (mut pan, _controls) =
-    ///     AutoPan::<f32>::synced(
-    ///         LfoWave::Sine,
-    ///         transport.source(),
-    ///         BeatDuration::new(1.0),
-    ///         Bipolar::MAX,
-    ///     );
+    ///     AutoPan::<f32>::synced(LfoWave::Sine, &transport, BeatDuration::new(1.0), Bipolar::MAX);
     ///
     /// let mut rig = NodeRig::prepare(&mut pan, RenderConfig::default())?;
     /// let [signal, _depth] = rig.declaration().audio_inputs().indices()?;

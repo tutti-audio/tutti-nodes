@@ -204,7 +204,7 @@ impl<F: Float> Tremolo<F> {
     /// let (mut tremolo, _controls) = Tremolo::<f32>::synced(
     ///     ChannelMap::MONO,
     ///     LfoWave::Sine,
-    ///     transport.source(),
+    ///     &transport,
     ///     BeatDuration::new(1.0),
     ///     Bipolar::MAX,
     /// );

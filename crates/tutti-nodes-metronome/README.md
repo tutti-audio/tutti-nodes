@@ -45,7 +45,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let parts = Graph::<f32>::builder().build()?;
     let (mut graph, mut renderer) = (parts.graph, parts.renderer);
 
-    let (metronome, _controls) = Metronome::<f32>::new(transport.source());
+    let (metronome, _controls) = Metronome::<f32>::new(&transport);
     let key = NodeKey::new(1);
     let [out] = graph.add(key, metronome)?.audio_outputs().indices()?;
     let speaker = graph.add_output(NodeKey::new(2), ChannelMap::MONO)?;

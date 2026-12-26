@@ -97,7 +97,7 @@ use tutti_timeline::Transport;
 /// timeline.packets = vec![(Beat::ZERO, note_on(60))];
 /// let clip = ClipTimeline::try_from(&timeline)?;
 ///
-/// let (mut node, _controls) = ClipPlayer::new(session.source(), clip);
+/// let (mut node, _controls) = ClipPlayer::new(&session, clip);
 /// let heard = play(&mut node, &[], 1)?;
 /// assert_eq!(started(&heard), [(0, 60)]);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
@@ -187,7 +187,7 @@ impl ClipPlayer {
     ///     .unwrap();
     /// let session = TransportPublisher::new(transport);
     ///
-    /// let (node, _controls) = ClipPlayer::new(session.source(), ClipTimeline::default());
+    /// let (node, _controls) = ClipPlayer::new(&session, ClipTimeline::default());
     /// let room = Capacity::new(Count::new(2).unwrap(), Count::new(128).unwrap());
     /// let node = node.with_tuning(room);
     /// ```
@@ -215,7 +215,7 @@ impl ClipPlayer {
     ///     .unwrap();
     /// let session = TransportPublisher::new(transport);
     ///
-    /// let (node, _controls) = ClipPlayer::new(session.source(), ClipTimeline::default());
+    /// let (node, _controls) = ClipPlayer::new(&session, ClipTimeline::default());
     /// let node = node.with_capacity(32);
     /// ```
     #[must_use]
@@ -243,7 +243,7 @@ impl ClipPlayer {
     ///     .unwrap();
     /// let session = TransportPublisher::new(transport);
     ///
-    /// let (node, _controls) = ClipPlayer::new(session.source(), ClipTimeline::default());
+    /// let (node, _controls) = ClipPlayer::new(&session, ClipTimeline::default());
     /// let node = node.with_events(4096);
     /// ```
     #[must_use]

@@ -40,7 +40,7 @@ use tutti_units::{Frame, Samples};
 /// assert_eq!(length, Samples::new(192_000));
 ///
 /// let mut song = TransportPublisher::new(transport);
-/// let (_node, controls) = Metronome::<f32>::new(song.source());
+/// let (_node, controls) = Metronome::<f32>::new(&song);
 /// let now = Frame::new(1_000); // the next frame to be rendered
 /// let play_at = Frame::new(now.get() + length.get() as u64);
 /// controls.count_in.set(Some(CountIn { play_at, bars }));

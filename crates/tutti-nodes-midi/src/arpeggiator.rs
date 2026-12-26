@@ -180,7 +180,7 @@ impl Arpeggiator {
     ///     .unwrap();
     /// let session = TransportPublisher::new(transport);
     ///
-    /// let (_node, controls) = Arpeggiator::synced(session.source(), BeatDuration::new(0.25), 1);
+    /// let (_node, controls) = Arpeggiator::synced(&session, BeatDuration::new(0.25), 1);
     /// assert!(matches!(controls.step, StepControl::Division(_)));
     /// ```
     #[must_use]

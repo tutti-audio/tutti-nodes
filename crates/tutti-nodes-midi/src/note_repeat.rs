@@ -139,7 +139,7 @@ impl NoteRepeat {
     ///     .unwrap();
     /// let session = TransportPublisher::new(transport);
     ///
-    /// let (_node, controls) = NoteRepeat::synced(session.source(), BeatDuration::new(0.25));
+    /// let (_node, controls) = NoteRepeat::synced(&session, BeatDuration::new(0.25));
     /// assert!(matches!(controls.step, StepControl::Division(_)));
     /// ```
     #[must_use]

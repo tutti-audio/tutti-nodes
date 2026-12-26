@@ -15,9 +15,10 @@ use crate::TransportSource;
 /// Plays, stops and moves through a song, and hands every change to the nodes that follow it.
 ///
 /// A *transport* is the play head of a song. This is a [`Machine`], which works out the frame each
-/// command takes effect on, joined to the nodes that read the result. Make one, give the nodes its
-/// [`source`](Self::source), and then only send it commands. Inside a plugin, whose host moves the
-/// song, use [`HostTransportWriter`](crate::HostTransportWriter) instead.
+/// command takes effect on, joined to the nodes that read the result. Make one, give each node `&`
+/// of it, and then only send it commands. [`source`](Self::source) is what such a node takes, for
+/// code that needs it as a value. Inside a plugin, whose host moves the song, use
+/// [`HostTransportWriter`](crate::HostTransportWriter) instead.
 ///
 /// It has no thread and no clock: you say which frame it is.
 ///
@@ -41,7 +42,7 @@ use crate::TransportSource;
 /// # let (config, mut collector) = (RenderConfig::default(), Collector::new());
 /// # let mut cx = PrepareContext::new(&config, &mut collector);
 /// // In the node's `prepare`.
-/// let mut node = SyncedTransport::new(transport.source(), SharedCounter::new(), &mut cx)?;
+/// let mut node = SyncedTransport::new(&transport, SharedCounter::new(), &mut cx)?;
 ///
 /// // In your program: play from frame 0, of which no node has computed any yet.
 /// transport.command(Command::Play { at: At::NextBlock }, Frame::ZERO)?;
@@ -382,6 +383,12 @@ impl PublishedTransport {
     /// ```
     pub fn reader(&self, cx: &mut PrepareContext<'_>) -> Reader<Transport> {
         cx.reader(&self.0)
+    }
+}
+
+impl From<&TransportPublisher> for TransportSource {
+    fn from(transport: &TransportPublisher) -> Self {
+        transport.source()
     }
 }
 
