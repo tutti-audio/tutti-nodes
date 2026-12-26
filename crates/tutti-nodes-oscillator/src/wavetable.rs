@@ -12,85 +12,85 @@ use tutti_nodes_control::{Control, Ports};
 use tutti_param::{Controls, Param};
 use tutti_units::{Amplitude, Hz, Normalized, SampleRate};
 
-/// The cells an app writes to move a [`WavetableOscillator`]; clones share the cells.
+/// The knobs of a [`WavetableOscillator`].
 ///
-/// The frequency is the dsp's to limit: a frequency below zero is read as zero, one above Nyquist
-/// as Nyquist, and a NaN or an infinity stops the phase.
+/// Clones are the same knobs, so any thread can have them.
 #[derive(Clone, Debug, Controls)]
 pub struct WavetableControls {
-    /// The frequency. A control input moves it in octaves, at every frame.
+    /// The pitch, in hertz. A control input moves it in octaves.
+    ///
+    /// A negative value is read as zero and one above half the sample rate as that limit. NaN or
+    /// infinity stops the wave.
     pub frequency: Param<Hz>,
-    /// The amplitude, a linear gain. A control input moves it in decibels, at every frame, and
-    /// the result is kept at or below [`MAX_AMPLITUDE`](crate::MAX_AMPLITUDE).
+    /// The height of the wave as a plain factor. A control input moves it in decibels.
+    ///
+    /// The node limits it to [`MAX_AMPLITUDE`](crate::MAX_AMPLITUDE).
     pub amplitude: Param<Amplitude>,
-    /// The position among the table's waveforms, `0..=1`: 0 is the first waveform, 1 the last, and
-    /// a position between two waveforms crossfades them. A control input adds to it, at every
-    /// frame, and the result stays in `0..=1`.
+    /// Which of the table's waveforms plays: 0 is the first and 1 the last.
+    ///
+    /// A position between two waveforms mixes them, fading from one to the next. A control input
+    /// adds to it, and the result stays between 0 and 1.
     pub position: Param<Normalized>,
 }
 
-/// A wavetable oscillator over tutti-dsp-synthesis' `WavetableOscillator`: a running phase reading
-/// a shared [`Wavetable`](crate::Wavetable) of single-cycle waveforms.
+/// An oscillator that plays waveforms you supply, at any pitch.
 ///
-/// The table is built on the control side (`Wavetable::new`, which allocates and runs FFTs) and
-/// given to the node in an [`Arc`]. It is band-limited in levels, and the dsp reads the two levels
-/// that suit the frequency of each frame, so the output has no partial the table does not hold
-/// above Nyquist: the deviation from the band-limited table is the dsp's interpolation bound
-/// (`Wavetable::interpolation_error`). The node has no latency.
+/// You give it a [`Wavetable`](crate::Wavetable): one or more single cycles of a wave. The
+/// *position* knob chooses among them, so moving it changes the colour of the sound while a note
+/// plays. For a plain sine or saw, [`Oscillator`](crate::Oscillator) needs no table.
 ///
-/// # Ports
+/// Build the table once, while setting up, and share it in an [`Arc`]. It holds simpler copies of
+/// each wave for high pitches, so that they do not add wrong pitches.
 ///
-/// The declaration is, in this order:
+/// # Examples
 ///
-/// 1. audio input 0: the frequency control input, mono, an offset in octaves;
-/// 2. audio input 1: the amplitude control input, mono, an offset in decibels;
-/// 3. audio input 2: the position control input, mono, a linear offset;
-/// 4. audio output 0: the wave, mono.
-///
-/// A control input left unwired reads silence, which moves nothing.
-///
-/// # Controls
-///
-/// The three control inputs are read at every frame, so a frequency control input at audio rate is
-/// frequency modulation. The dsp's step (the phase increment, the pair of levels and the pair of
-/// waveforms) is made again for every frame while the frequency or the position control input has
-/// sound, and once per block while both read silence.
-///
-/// # Phase
-///
-/// The phase is 0 at the node's first call and counts the frames the node has sounded since, as
-/// [`Oscillator`](crate::Oscillator)'s does: what a node plays depends on when it was added.
-///
-/// # Silence
-///
-/// An amplitude of exactly zero with a silent amplitude control input writes `+0.0` to the whole block, marks
-/// the output silent for the renderer and leaves the phase where it was. The node then reports idle,
-/// and the renderer skips it until a control input has sound or one of its cells is written. At any
-/// other amplitude it never reports.
-///
-/// # Example
+/// A table of one sine cycle, played at 12 kHz: four samples a cycle at 48 kHz.
 ///
 /// ```
 /// use std::sync::Arc;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_oscillator::{Wavetable, WavetableOscillator};
 /// use tutti_units::{Amplitude, Hz, Normalized};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
 /// let cycle: Vec<f32> = (0..64)
 ///     .map(|i| (core::f32::consts::TAU * i as f32 / 64.0).sin())
 ///     .collect();
-/// let table = Arc::new(Wavetable::new(&[&cycle]).unwrap());
-/// let (mut oscillator, _controls) = WavetableOscillator::new(
-///     table,
-///     Hz::new(440.0),
-///     Amplitude::new(0.5).unwrap(),
-///     Normalized::MIN,
-/// );
-/// let (declaration, _processor) = prepare_alone(&mut oscillator, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 3);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// let table = Arc::new(Wavetable::new(&[&cycle])?);
+/// let (mut oscillator, _knobs) =
+///     WavetableOscillator::new(table, Hz::new(12_000.0), Amplitude::UNITY, Normalized::MIN);
+///
+/// let mut rig = NodeRig::prepare(&mut oscillator, RenderConfig::default())?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(4), start)?;
+///
+/// let wave = rig.audio_output(out).plane(0);
+/// assert!((wave[1] - 1.0).abs() < 1e-4); // the peak of the sine
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the frequency control input, mono: octaves |
+/// | audio input 1 | the amplitude control input, mono: decibels |
+/// | audio input 2 | the position control input, mono: added to the position |
+/// | audio output 0 | the wave, mono |
+///
+/// # Latency, tail and idle
+///
+/// The node has no latency and no tail. Its wave starts at the beginning the first time it runs. It
+/// rests at an amplitude of zero, as [every source does](crate#latency-and-silence).
+///
+/// # Accuracy and cost
+///
+/// The output has no partial above half the sample rate beyond the small error of reading between
+/// table points (`Wavetable::interpolation_error` gives its bound).
+///
+/// While the frequency or position input carries a signal, the node redoes its table lookup set-up
+/// at every sample, which costs more than a steady pitch.
 #[derive(Debug)]
 pub struct WavetableOscillator<F: Float> {
     table: Arc<dsp::Wavetable<F>>,
@@ -100,8 +100,9 @@ pub struct WavetableOscillator<F: Float> {
 }
 
 impl<F: Float> WavetableOscillator<F> {
-    /// An oscillator of `table` at `frequency`, `amplitude` and `position`, and the cells that move
-    /// them.
+    /// Creates an oscillator that plays `table`, and the knobs that move it.
+    ///
+    /// See [`WavetableOscillator`] for an example.
     #[must_use]
     pub fn new(
         table: Arc<dsp::Wavetable<F>>,

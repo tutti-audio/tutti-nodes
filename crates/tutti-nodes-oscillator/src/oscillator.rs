@@ -12,67 +12,75 @@ use tutti_nodes_control::{Control, Ports};
 use tutti_param::{Controls, Param};
 use tutti_units::{Amplitude, Hz, SampleRate};
 
-/// The cells an app writes to move an [`Oscillator`]; clones share the cells.
+/// The knobs of an [`Oscillator`] or a [`MinBlepOscillator`](crate::MinBlepOscillator).
 ///
-/// The frequency is the dsp oscillator's to limit: a frequency below zero, NaN or infinite stops
-/// the phase, and one above Nyquist plays at Nyquist.
+/// Keep them when the node goes into the graph. Clones are the same knobs, so any thread can have
+/// them.
 #[derive(Clone, Debug, Controls)]
 pub struct OscillatorControls {
-    /// The frequency. A control input moves it in octaves, at every frame.
+    /// The pitch, in hertz. A control input moves it in octaves.
+    ///
+    /// Zero, a negative value, NaN or infinity stops the wave where it is. Above half the sample
+    /// rate (the highest frequency that can be played) it plays at that limit.
     pub frequency: Param<Hz>,
-    /// The amplitude, a linear gain. A control input moves it in decibels, at every frame, and
-    /// the result is kept at or below [`MAX_AMPLITUDE`](crate::MAX_AMPLITUDE).
+    /// The height of the wave as a plain factor: 1.0 reaches -1 and 1. A control input moves it in
+    /// decibels.
+    ///
+    /// The node limits it to [`MAX_AMPLITUDE`](crate::MAX_AMPLITUDE).
     pub amplitude: Param<Amplitude>,
 }
 
-/// A band-limited oscillator over tutti-dsp-oscillator, of a wave chosen when it is built.
+/// A tone: a sine, saw, square or triangle wave.
+///
+/// Choose the wave when you make the node. The frequency and the amplitude can move while it plays.
+/// The saw, square and triangle are *band-limited*: their sharp corners are rounded so that they do
+/// not add wrong pitches. A saw or square can then go a little past its amplitude next to a corner.
+///
+/// # Examples
+///
+/// A 12 kHz sine has four samples a cycle at 48 kHz. Here the node runs alone, without a graph:
+///
+/// ```
+/// use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
+/// use tutti_units::{Amplitude, Hz};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
+///
+/// let half = Amplitude::new(0.5).unwrap();
+/// let (mut tone, _knobs) = Oscillator::<f32>::new(OscillatorWave::Sine, Hz::new(12_000.0), half);
+///
+/// let mut rig = NodeRig::prepare(&mut tone, RenderConfig::default())?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(4), start)?;
+///
+/// let wave = rig.audio_output(out).plane(0);
+/// for (sample, expected) in wave.iter().zip([0.0, 0.5, 0.0, -0.5]) {
+///     assert!((sample - expected).abs() < 1e-6);
+/// }
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+///
+/// The [crate page](crate#examples) has one in a graph, with a second oscillator moving its pitch.
 ///
 /// # Ports
 ///
-/// The declaration is, in this order:
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the frequency control input, mono: octaves |
+/// | audio input 1 | the amplitude control input, mono: decibels |
+/// | audio output 0 | the wave, mono |
 ///
-/// 1. audio input 0: the frequency control input, mono, an offset in octaves;
-/// 2. audio input 1: the amplitude control input, mono, an offset in decibels;
-/// 3. audio output 0: the wave, mono.
+/// # Latency, tail and idle
 ///
-/// A control input left unwired reads silence, which moves nothing.
-///
-/// # Controls
-///
-/// Both control inputs are read at every frame, so a frequency control input at audio rate is
-/// frequency modulation: a +1 on it plays an octave above the cell. While both read silence the
-/// frequency and the amplitude are read once per block. No design is made from them, so the node
-/// has no grid and no record of what it was last aimed at.
+/// The node has no latency and no tail. It rests at an amplitude of zero, as
+/// [every source does](crate#latency-and-silence).
 ///
 /// # Phase
 ///
-/// The phase is 0 at the node's first call and counts the frames the node has sounded since. It is
-/// not read from the frames of the graph's outputs, so what a node plays depends on when it was
-/// added.
-///
-/// # Silence
-///
-/// An amplitude of exactly zero with a silent amplitude control input writes `+0.0` to the whole block, marks
-/// the output silent for the renderer and leaves the phase where it was. The node then reports idle,
-/// and the renderer skips it until a control input has sound or one of its cells is written. At any
-/// other amplitude it never reports.
-///
-/// # Example
-///
-/// ```
-/// use tutti_dsp_oscillator::OscillatorWave;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
-/// use tutti_nodes_oscillator::Oscillator;
-/// use tutti_units::{Amplitude, Hz};
-///
-/// let (mut oscillator, controls) =
-///     Oscillator::<f32>::new(OscillatorWave::Sine, Hz::new(440.0), Amplitude::new(0.5).unwrap());
-/// controls.frequency.store(Hz::new(880.0));
-/// let (declaration, _processor) = prepare_alone(&mut oscillator, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 2);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
-/// ```
+/// The *phase* is where in its cycle the wave is. It is 0 the first time the node runs, so what you
+/// hear depends on when the node was added. A new frequency carries on from the same phase, without
+/// a click.
 #[derive(Debug)]
 pub struct Oscillator<F> {
     wave: dsp::OscillatorWave,
@@ -82,7 +90,21 @@ pub struct Oscillator<F> {
 }
 
 impl<F: Float> Oscillator<F> {
-    /// An oscillator of `wave` at `frequency` and `amplitude`, and the cells that move them.
+    /// Creates an oscillator and the knobs that move it.
+    ///
+    /// # Examples
+    ///
+    /// A new frequency is stored in the knobs, from any thread:
+    ///
+    /// ```
+    /// use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
+    /// use tutti_units::{Amplitude, Hz};
+    ///
+    /// let (_node, knobs) =
+    ///     Oscillator::<f32>::new(OscillatorWave::Saw, Hz::new(440.0), Amplitude::UNITY);
+    /// knobs.frequency.store(Hz::new(880.0)); // one octave up
+    /// assert_eq!(knobs.frequency.load(), Hz::new(880.0));
+    /// ```
     #[must_use]
     pub fn new(
         wave: dsp::OscillatorWave,

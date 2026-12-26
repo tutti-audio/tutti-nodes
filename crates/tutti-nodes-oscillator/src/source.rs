@@ -7,8 +7,10 @@ use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
 use tutti_units::Amplitude;
 
-/// The largest amplitude the nodes play, a linear gain of one million (120 dB): a larger amplitude
-/// reads as this, so the output of an `f32` graph stays finite.
+/// The largest amplitude a source plays: a factor of one million, or 120 dB.
+///
+/// A larger amplitude, stored or reached through a control input, is limited to this. The output of
+/// an `f32` graph then stays finite.
 pub const MAX_AMPLITUDE: f64 = 1.0e6;
 
 /// Adds the amplitude control input to `ports`: `cell` moved by decibels and kept at or below
@@ -24,10 +26,10 @@ pub(crate) fn amplitude_control(ports: &mut Ports, cell: Param<Amplitude>) -> Co
 
 /// Writes a stream scaled by the amplitude to the mono output `out`.
 ///
-/// `fill` writes the stream's next `len` samples to the plane it is given, with the block's inputs. With the amplitude at
-/// exactly zero and its control input silent the plane is `+0.0`, the output is marked silent,
-/// `fill` is not called, so the stream stays where it was, and the node reports idle: a skipped
-/// call would do the same.
+/// `fill` writes the stream's next `len` samples to the plane it is given, with the block's inputs.
+/// With the amplitude at exactly zero and its control input silent the plane is `+0.0`, the output
+/// is marked silent, `fill` is not called, so the stream stays where it was, and the node reports
+/// idle: a skipped call would do the same.
 pub(crate) fn scaled_by_amplitude<F: Float>(
     io: &mut Io<'_, '_, F>,
     amplitude: &Control<Amplitude>,

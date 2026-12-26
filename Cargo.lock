@@ -2863,6 +2863,7 @@ dependencies = [
  "tutti-dsp-noise",
  "tutti-dsp-oscillator",
  "tutti-dsp-synthesis",
+ "tutti-graph",
  "tutti-graph-node",
  "tutti-nodes-contract",
  "tutti-nodes-control",

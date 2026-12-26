@@ -18,25 +18,25 @@ const GRID: usize = 16;
 /// The most coefficients a system has: the three of a flow and its step.
 const COEFFICIENTS: usize = 4;
 
-/// The cells of the coefficients of a system, one variant for each [`ChaosSystem`].
+/// The knobs for the numbers inside a [`Chaos`] node's rule, one variant for each [`ChaosSystem`].
 ///
-/// A control input adds to its cell, and the sum is kept in the range of the cell's type.
+/// Each has a control input that adds to it. The sum is kept in the range of the knob's type.
 #[derive(Clone, Debug, Controls)]
 #[non_exhaustive]
 pub enum ChaosCoefficients {
-    /// The logistic map's.
+    /// Of the logistic map.
     Logistic {
-        /// The rate `r`.
+        /// The rate `r`. Low values come to rest, and values near 4 are chaotic.
         rate: Param<dsp::LogisticRate>,
     },
-    /// The Henon map's.
+    /// Of the Henon map.
     Henon {
-        /// The parameter `a`.
+        /// The number `a` of the map.
         a: Param<dsp::HenonA>,
-        /// The parameter `b`.
+        /// The number `b` of the map.
         b: Param<dsp::HenonB>,
     },
-    /// The Lorenz system's.
+    /// Of the Lorenz system.
     Lorenz {
         /// The coefficient `sigma`.
         sigma: Param<dsp::Coefficient>,
@@ -44,10 +44,10 @@ pub enum ChaosCoefficients {
         rho: Param<dsp::Coefficient>,
         /// The coefficient `beta`.
         beta: Param<dsp::Coefficient>,
-        /// The integration step.
+        /// The size of the step taken each sample. Larger moves faster, which sounds higher.
         step: Param<dsp::StepSize>,
     },
-    /// The Rossler system's.
+    /// Of the Rossler system.
     Rossler {
         /// The coefficient `a`.
         a: Param<dsp::Coefficient>,
@@ -55,78 +55,101 @@ pub enum ChaosCoefficients {
         b: Param<dsp::Coefficient>,
         /// The coefficient `c`.
         c: Param<dsp::Coefficient>,
-        /// The integration step.
+        /// The size of the step taken each sample. Larger moves faster, which sounds higher.
         step: Param<dsp::StepSize>,
     },
 }
 
-/// The cells an app writes to move a [`Chaos`] node, and what it reads of it; clones share them.
+/// The knobs of a [`Chaos`] node, and the counts it reports.
+///
+/// Clones are the same knobs and counts, so any thread can have them.
 #[derive(Clone, Debug, Controls)]
 pub struct ChaosControls {
-    /// The amplitude, a linear gain. A control input moves it in decibels, at every frame, and the
-    /// result is kept at or below [`MAX_AMPLITUDE`](crate::MAX_AMPLITUDE).
+    /// The height of the output as a plain factor. A control input moves it in decibels.
+    ///
+    /// The node limits it to [`MAX_AMPLITUDE`](crate::MAX_AMPLITUDE).
     pub amplitude: Param<Amplitude>,
-    /// The coefficients of the system the node was built with.
+    /// The numbers of the system the node was made with.
     pub coefficients: ChaosCoefficients,
-    /// What the app reads of the node.
+    /// What the node reports.
     #[controls(skip)]
     pub readings: ChaosReadings,
 }
 
-/// What a [`Chaos`] node reports; clones share the counts.
+/// What has gone wrong in a [`Chaos`] node, as counts.
+///
+/// Clones share the counts.
 #[derive(Clone, Debug, Default)]
 pub struct ChaosReadings {
-    /// Since the node was built, and only growing: `refused` counts the changes of the
-    /// coefficients the dsp refused, because the new system's bound does not contain the start,
-    /// and `lost` the times the orbit left the bound and was put back at the start.
+    /// Counts since the node was made. They only grow.
+    ///
+    /// `refused` counts changes of the coefficients that were not applied. `lost` counts the times
+    /// the values ran away and were put back at the start.
     pub losses: SharedCounter<Losses>,
 }
 
-/// The system a [`Chaos`] node runs and the state it starts from.
+/// The rule a [`Chaos`] node follows, and the values it starts from.
 ///
-/// A map is iterated once a sample; a flow is integrated by one fourth-order Runge-Kutta step of
-/// its [`StepSize`](dsp::StepSize) a sample, in the flow's own time. A start the system's bound
-/// does not contain is refused by [`Chaos::new`].
+/// There are two kinds. A *map* gives the next value from this one, one step per sample, and sounds
+/// rough. A *flow* describes how values change over time and moves in small steps, and sounds
+/// smooth.
+///
+/// # Examples
+///
+/// Each constructor picks the usual start:
+///
+/// ```
+/// use tutti_nodes_oscillator::{ChaosSystem, HenonA, HenonB, LogisticRate, Lorenz, Rossler, StepSize};
+///
+/// let noisy = ChaosSystem::logistic(LogisticRate::new(3.9).unwrap());
+/// let rough = ChaosSystem::henon(HenonA::new(1.4).unwrap(), HenonB::new(0.3).unwrap());
+/// let smooth = ChaosSystem::lorenz(Lorenz::classical(), StepSize::new(0.01).unwrap());
+/// let wobble = ChaosSystem::rossler(Rossler::classical(), StepSize::new(0.05).unwrap());
+/// assert!(matches!(noisy, ChaosSystem::Logistic { start, .. } if start == 0.3));
+/// # let _ = (rough, smooth, wobble);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ChaosSystem {
-    /// The logistic map from `start`, in `(0, 1)`.
+    /// The logistic map, a rule with one number.
     Logistic {
         /// The map.
         map: dsp::Logistic,
-        /// The first state.
+        /// The first value, between 0 and 1, not including them.
         start: f64,
     },
-    /// The Henon map from `start`, the pair `(x, y)`.
+    /// The Henon map, a rule with two numbers.
     Henon {
         /// The map.
         map: dsp::Henon,
-        /// The first state.
+        /// The first values, `(x, y)`.
         start: [f64; 2],
     },
-    /// The Lorenz system from `start`, the triple `(x, y, z)`.
+    /// The Lorenz system, a flow that circles two points and jumps between them.
     Lorenz {
         /// The flow.
         flow: dsp::Lorenz,
-        /// The integration step.
+        /// How far the flow moves each sample, in its own time.
         step: dsp::StepSize,
-        /// The first state.
+        /// The first values, `(x, y, z)`.
         start: [f64; 3],
     },
-    /// The Rossler system from `start`, the triple `(x, y, z)`.
+    /// The Rossler system, a flow that circles one point, with sudden leaps.
     Rossler {
         /// The flow.
         flow: dsp::Rossler,
-        /// The integration step.
+        /// How far the flow moves each sample, in its own time.
         step: dsp::StepSize,
-        /// The first state.
+        /// The first values, `(x, y, z)`.
         start: [f64; 3],
     },
 }
 
 impl ChaosSystem {
-    /// The logistic map at `rate`, from the state 0.3.
+    /// Returns the logistic map at `rate`, starting from 0.3.
+    ///
+    /// See [`ChaosSystem`] for an example.
     #[must_use]
     pub const fn logistic(rate: dsp::LogisticRate) -> Self {
         Self::Logistic {
@@ -135,7 +158,9 @@ impl ChaosSystem {
         }
     }
 
-    /// The Henon map with the parameters `a` and `b`, from the origin.
+    /// Returns the Henon map with the numbers `a` and `b`, starting from the origin.
+    ///
+    /// See [`ChaosSystem`] for an example.
     #[must_use]
     pub const fn henon(a: dsp::HenonA, b: dsp::HenonB) -> Self {
         Self::Henon {
@@ -144,7 +169,9 @@ impl ChaosSystem {
         }
     }
 
-    /// The Lorenz system `flow` integrated by `step`, from the state `(1, 1, 1)`.
+    /// Returns the Lorenz system `flow`, moved by `step` each sample, starting from `(1, 1, 1)`.
+    ///
+    /// See [`ChaosSystem`] for an example.
     #[must_use]
     pub const fn lorenz(flow: dsp::Lorenz, step: dsp::StepSize) -> Self {
         Self::Lorenz {
@@ -154,7 +181,9 @@ impl ChaosSystem {
         }
     }
 
-    /// The Rossler system `flow` integrated by `step`, from the state `(1, 1, 1)`.
+    /// Returns the Rossler system `flow`, moved by `step` each sample, starting from `(1, 1, 1)`.
+    ///
+    /// See [`ChaosSystem`] for an example.
     #[must_use]
     pub const fn rossler(flow: dsp::Rossler, step: dsp::StepSize) -> Self {
         Self::Rossler {
@@ -296,29 +325,29 @@ impl<F: Float> Built<F> {
     }
 }
 
-/// Adds the control input of the logistic rate to `ports`: `cell` moved linearly and kept in the range of its
-/// type.
+/// Adds the control input of the logistic rate to `ports`: `cell` moved linearly and kept in the
+/// range of its type.
 fn rate_input(ports: &mut Ports, cell: &Param<dsp::LogisticRate>) -> Control<dsp::LogisticRate> {
     let range = dsp::LogisticRate::MIN..=dsp::LogisticRate::MAX;
     Control::declare(ports, cell.clone(), Offset::Linear, range)
 }
 
-/// Adds the control input of the Henon map's `a` to `ports`: `cell` moved linearly and kept in the range of its
-/// type.
+/// Adds the control input of the Henon map's `a` to `ports`: `cell` moved linearly and kept in the
+/// range of its type.
 fn henon_a_input(ports: &mut Ports, cell: &Param<dsp::HenonA>) -> Control<dsp::HenonA> {
     let range = dsp::HenonA::MIN..=dsp::HenonA::MAX;
     Control::declare(ports, cell.clone(), Offset::Linear, range)
 }
 
-/// Adds the control input of the Henon map's `b` to `ports`: `cell` moved linearly and kept in the range of its
-/// type.
+/// Adds the control input of the Henon map's `b` to `ports`: `cell` moved linearly and kept in the
+/// range of its type.
 fn henon_b_input(ports: &mut Ports, cell: &Param<dsp::HenonB>) -> Control<dsp::HenonB> {
     let range = dsp::HenonB::MIN..=dsp::HenonB::MAX;
     Control::declare(ports, cell.clone(), Offset::Linear, range)
 }
 
-/// Adds the control input of a coefficient of a flow to `ports`: `cell` moved linearly and kept in the range of its
-/// type.
+/// Adds the control input of a coefficient of a flow to `ports`: `cell` moved linearly and kept in
+/// the range of its type.
 fn coefficient_input(
     ports: &mut Ports,
     cell: &Param<dsp::Coefficient>,
@@ -327,8 +356,8 @@ fn coefficient_input(
     Control::declare(ports, cell.clone(), Offset::Linear, range)
 }
 
-/// Adds the control input of the step of a flow to `ports`: `cell` moved linearly and kept in the range of its
-/// type.
+/// Adds the control input of the step of a flow to `ports`: `cell` moved linearly and kept in the
+/// range of its type.
 fn step_input(ports: &mut Ports, cell: &Param<dsp::StepSize>) -> Control<dsp::StepSize> {
     let range = dsp::StepSize::MIN..=dsp::StepSize::MAX;
     Control::declare(ports, cell.clone(), Offset::Linear, range)
@@ -480,60 +509,71 @@ impl<F: Float> Orbit<F> {
     }
 }
 
-/// A chaos generator over tutti-dsp-chaos: a map iterated or a flow integrated once a sample, of a
-/// system chosen when it is built, whose coefficients move while it sounds.
+/// Sound from a rule that looks random but never is: *chaos*.
 ///
-/// The output is the dsp's, within `[-1, 1]` before the amplitude: `2x - 1` for the logistic map
-/// and the first coordinate scaled into that range for the others. An orbit that leaves the
-/// system's bound is put back at its start, so the output is always finite. The same system,
-/// writes and start give the same samples bit for bit, however a stretch is cut into blocks, and
-/// every prepare of the node starts the orbit again at its start. The system has one step a
-/// sample, so the node has no frequency control: the system's own coefficients, and the step of a
-/// flow, set how fast the output moves.
+/// The same start always gives the same output, yet a tiny change of a number soon gives another.
+/// Use it as a strange noise, or move its numbers while it plays. A [`ChaosSystem`] picks the rule.
+///
+/// The node has no frequency knob. The rule takes one step per sample, and its own numbers (and a
+/// flow's step) set how fast the output moves. For ordinary hiss use [`Noise`](crate::Noise).
+///
+/// # Examples
+///
+/// At a rate of 2.5 the logistic map is not chaotic: it comes to rest at 0.6, which the node
+/// outputs as `2 * 0.6 - 1 = 0.2`.
+///
+/// ```
+/// use tutti_nodes_oscillator::{Chaos, ChaosSystem, LogisticRate};
+/// use tutti_units::Amplitude;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
+///
+/// let system = ChaosSystem::logistic(LogisticRate::new(2.5).unwrap());
+/// let (mut chaos, knobs) = Chaos::<f32>::new(system, Amplitude::UNITY).unwrap();
+///
+/// let mut rig = NodeRig::prepare(&mut chaos, RenderConfig::default())?;
+/// let [_amplitude, _rate] = rig.declaration().audio_inputs().indices()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(256), start)?;
+///
+/// assert!((rig.audio_output(out).plane(0)[255] - 0.2).abs() < 1e-5);
+/// assert_eq!(knobs.readings.losses.get(), Default::default()); // nothing went wrong
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 ///
 /// # Ports
 ///
-/// The declaration is, in this order:
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the amplitude control input, mono: decibels |
+/// | audio inputs 1 and up | one control input per number of the system, mono: added to it |
+/// | audio output 0 | the output, mono |
 ///
-/// 1. audio input 0: the amplitude control input, mono, an offset in decibels;
-/// 2. a mono control input for each coefficient of the system, an offset added to it, in the order
-///    of the fields of its [`ChaosCoefficients`] variant;
-/// 3. audio output 0: the generator, mono.
+/// The number inputs follow the order of the fields of the [`ChaosCoefficients`] variant.
 ///
-/// There is no signal input and the node has no latency.
+/// # The output
 ///
-/// # Controls
+/// Before the amplitude it stays from -1 to 1: `2x - 1` for the logistic map, and the first value
+/// scaled into that range for the others. A value that runs away is put back at the start and
+/// counted in [`ChaosReadings`], so the output is always finite.
 ///
-/// The amplitude scales the output. Its control input is read at every frame; while it reads
-/// silence the amplitude is read once per block. The coefficients are read every 16 frames
-/// (counted from frame 0 of the graph's outputs) and the orbit takes them from the state it is in,
-/// so a change neither restarts it nor moves the output at that frame. A change the dsp refuses
-/// keeps every coefficient as it was and is counted in [`ChaosReadings`]: of the systems here only
-/// the Lorenz system refuses, when `sigma + rho` leaves its start outside its bound.
+/// The same system, start and changes give the same samples, however the sound is cut into blocks.
 ///
-/// # Silence
+/// # Changing the numbers while it plays
 ///
-/// An amplitude of exactly zero with a silent control input writes `+0.0` to the whole block, marks
-/// the output silent for the renderer and leaves the orbit where it was. The node then reports idle,
-/// and the renderer skips it until a control input has sound or one of its cells is written. At any
-/// other amplitude it never reports.
+/// The numbers are read every 16 samples, counted from the first sample the graph plays. The rule
+/// carries on from where it is, so the output does not jump at a change.
 ///
-/// # Example
+/// A change that would leave the start outside the range the system can handle is not applied, and
+/// is counted in [`ChaosReadings`]. Of these systems only Lorenz can do that, through
+/// `sigma + rho`.
 ///
-/// ```
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
-/// use tutti_nodes_oscillator::{Chaos, ChaosSystem, LogisticRate};
-/// use tutti_units::Amplitude;
+/// # Latency, tail and idle
 ///
-/// let system = ChaosSystem::logistic(LogisticRate::new(3.9).unwrap());
-/// let (mut chaos, controls) =
-///     Chaos::<f32>::new(system, Amplitude::new(0.5).unwrap()).unwrap();
-/// let (declaration, _processor) = prepare_alone(&mut chaos, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 2);
-/// assert_eq!(controls.readings.losses.get(), Default::default());
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
-/// ```
+/// The node has no latency and no tail. Preparing it again starts the rule over. It rests at an
+/// amplitude of zero, as [every source does](crate#latency-and-silence), and the rule waits with
+/// it.
 #[derive(Debug)]
 pub struct Chaos<F: Float> {
     built: Built<F>,
@@ -541,9 +581,28 @@ pub struct Chaos<F: Float> {
 }
 
 impl<F: Float> Chaos<F> {
-    /// A generator of `system` at `amplitude`, and the cells that move it, with what it reports
-    /// in [`readings`](ChaosControls::readings); `None` when the system's bound does not contain
-    /// its start.
+    /// Creates a chaos source, its knobs and its counts.
+    ///
+    /// Returns `None` if the system cannot handle its start: the start is outside the range its
+    /// values stay in.
+    ///
+    /// # Examples
+    ///
+    /// A logistic map must start between 0 and 1:
+    ///
+    /// ```
+    /// use tutti_nodes_oscillator::{Chaos, ChaosSystem, LogisticRate};
+    /// use tutti_units::Amplitude;
+    ///
+    /// let rate = LogisticRate::new(3.9).unwrap();
+    /// let mut system = ChaosSystem::logistic(rate);
+    /// assert!(Chaos::<f32>::new(system, Amplitude::UNITY).is_some());
+    ///
+    /// if let ChaosSystem::Logistic { start, .. } = &mut system {
+    ///     *start = 2.0;
+    /// }
+    /// assert!(Chaos::<f32>::new(system, Amplitude::UNITY).is_none());
+    /// ```
     #[must_use]
     pub fn new(system: ChaosSystem, amplitude: Amplitude) -> Option<(Self, ChaosControls)> {
         let built = Built::new(system)?;

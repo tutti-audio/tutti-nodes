@@ -1,4 +1,4 @@
-//! The hard-synced oscillator nodes, with PolyBLEP and PolyBLAMP or with a minBLEP at the reset.
+//! The hard-synced oscillator nodes.
 
 use crate::source::amplitude_control;
 use core::marker::PhantomData;
@@ -13,21 +13,26 @@ use tutti_nodes_control::{Control, Ports};
 use tutti_param::{Controls, Param};
 use tutti_units::{Amplitude, Hz, SampleRate};
 
-/// The cells an app writes to move a [`SyncedOscillator`] or a [`MinBlepSynced`]; clones share the
-/// cells.
+/// The knobs of a [`SyncedOscillator`] or a [`MinBlepSynced`].
 ///
-/// The frequencies are the dsp oscillator's to limit: one below zero, NaN or infinite stops its
-/// phase, and one above Nyquist plays at Nyquist.
+/// Clones are the same knobs, so any thread can have them.
+///
+/// For both frequencies, zero, a negative value, NaN or infinity stops that wave where it is, and
+/// one above half the sample rate is limited to it.
 #[derive(Clone, Debug, Controls)]
 pub struct SyncedControls {
-    /// The master's frequency: each time the master wraps, the wave starts again, so it is the
-    /// pitch heard. A control input moves it in octaves, at every frame.
+    /// The frequency of the *master*, which is the pitch you hear.
+    ///
+    /// Each time the master completes a cycle, the wave starts again. A control input moves it in
+    /// octaves.
     pub master: Param<Hz>,
-    /// The slave's frequency, that of the wave that is reset: it sets the timbre. A control input
-    /// moves it in octaves, at every frame.
+    /// The frequency of the *slave*, the wave that is restarted: it sets the colour of the sound.
+    ///
+    /// A control input moves it in octaves.
     pub slave: Param<Hz>,
-    /// The amplitude, a linear gain. A control input moves it in decibels, at every frame, and the
-    /// result is kept at or below [`MAX_AMPLITUDE`](crate::MAX_AMPLITUDE).
+    /// The height of the wave as a plain factor. A control input moves it in decibels.
+    ///
+    /// The node limits it to [`MAX_AMPLITUDE`](crate::MAX_AMPLITUDE).
     pub amplitude: Param<Amplitude>,
 }
 
@@ -146,50 +151,51 @@ impl<F: Float, W: Synced> Processor<F> for SyncedProcessor<W> {
     }
 }
 
-/// A hard-synced oscillator over tutti-dsp-oscillator's `SyncedOscillator`, of a wave chosen when
-/// it is built: a master phase resets the phase of the wave, and the reset is corrected with
-/// PolyBLEP (its jump) and PolyBLAMP (its change of slope).
+/// An oscillator that another one restarts, known as *hard sync*.
 ///
-/// The master is a frequency and not a signal: the dsp keeps its phase and places each reset from
-/// it, so the node has no sync input.
+/// You hear the pitch of the *master*. Sweeping the pitch of the other wave, the *slave*, gives the
+/// sharp sound of analogue synthesizers.
+///
+/// The master is only a frequency, so the node has no input to sync it from another signal. The
+/// jump and the corner a restart makes are band-limited (rounded, by PolyBLEP and PolyBLAMP).
+///
+/// # Examples
+///
+/// A 1 kHz master restarts a saw every 48 samples, so each period repeats the first:
+///
+/// ```
+/// use tutti_nodes_oscillator::{OscillatorWave, SyncedOscillator};
+/// use tutti_units::{Amplitude, Hz};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
+///
+/// let (master, slave) = (Hz::new(1_000.0), Hz::new(2_500.0));
+/// let (mut synced, _knobs) =
+///     SyncedOscillator::<f32>::new(OscillatorWave::Saw, master, slave, Amplitude::UNITY);
+///
+/// let mut rig = NodeRig::prepare(&mut synced, RenderConfig::default())?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(96), start)?;
+///
+/// let wave = rig.audio_output(out).plane(0);
+/// assert!((wave[49] - wave[1]).abs() < 1e-3);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 ///
 /// # Ports
 ///
-/// The declaration is, in this order:
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the master frequency control input, mono: octaves |
+/// | audio input 1 | the slave frequency control input, mono: octaves |
+/// | audio input 2 | the amplitude control input, mono: decibels |
+/// | audio output 0 | the wave, mono |
 ///
-/// 1. audio input 0: the master frequency control input, mono, an offset in octaves;
-/// 2. audio input 1: the slave frequency control input, mono, an offset in octaves;
-/// 3. audio input 2: the amplitude control input, mono, an offset in decibels;
-/// 4. audio output 0: the wave, mono.
+/// # Latency, tail and idle
 ///
-/// A control input left unwired reads silence, which moves nothing.
-///
-/// # Latency, phase and silence
-///
-/// There is no latency. Both phases are 0 at the node's first call and count the frames the node
-/// has sounded since. An amplitude of exactly zero with a silent amplitude control input writes
-/// `+0.0`, marks the output silent, leaves the phases where they were and reports idle; at any
-/// other amplitude the node never reports.
-///
-/// # Example
-///
-/// ```
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
-/// use tutti_nodes_oscillator::{OscillatorWave, SyncedOscillator};
-/// use tutti_units::{Amplitude, Hz};
-///
-/// let (mut synced, controls) = SyncedOscillator::<f32>::new(
-///     OscillatorWave::Saw,
-///     Hz::new(110.0),
-///     Hz::new(275.0),
-///     Amplitude::new(0.5).unwrap(),
-/// );
-/// controls.slave.store(Hz::new(330.0));
-/// let (declaration, _processor) = prepare_alone(&mut synced, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 3);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
-/// ```
+/// The node has no latency and no tail. Both waves start at the beginning the first time it runs.
+/// It rests at an amplitude of zero, as [every source does](crate#latency-and-silence).
 #[derive(Debug)]
 pub struct SyncedOscillator<F> {
     wave: dsp::OscillatorWave,
@@ -198,8 +204,9 @@ pub struct SyncedOscillator<F> {
 }
 
 impl<F: Float> SyncedOscillator<F> {
-    /// A synced oscillator of `wave` with a master at `master` and a slave at `slave`, at
-    /// `amplitude`, and the cells that move them.
+    /// Creates a synced oscillator and the knobs that move it.
+    ///
+    /// See [`SyncedOscillator`] for an example.
     #[must_use]
     pub fn new(
         wave: dsp::OscillatorWave,
@@ -228,38 +235,47 @@ impl<F: Float> Node<F> for SyncedOscillator<F> {
     }
 }
 
-/// A hard-synced saw or square whose jumps, the reset among them, are corrected with a minBLEP,
-/// over tutti-dsp-oscillator's `MinBlepSynced`.
+/// A hard-synced saw or square, smoothed with a table you build.
 ///
-/// The table is [`MinBlepOscillator`](crate::MinBlepOscillator)'s, built by the app and given to
-/// the node in an [`Arc`]. The wave away from a jump is the naive hard-synced wave, and the
-/// correction is causal, so the node has no latency.
+/// It plays what [`SyncedOscillator`] plays, but rounds each jump with a *minBLEP* table: a stored
+/// smooth step. Away from a jump the wave is the exact saw or square.
 ///
-/// The ports, the controls ([`SyncedControls`]), the phases and the silence rule are
-/// [`SyncedOscillator`]'s; the pending corrections stay where they were with the phases.
+/// The table is the one a [`MinBlepOscillator`](crate::MinBlepOscillator) uses. Build it once,
+/// while setting up, and share it in an [`Arc`].
 ///
-/// # Example
+/// # Examples
+///
+/// A tiny table of three points, enough to show the shape of a restart:
 ///
 /// ```
 /// use core::num::NonZeroUsize;
 /// use std::sync::Arc;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_oscillator::{MinBlepSynced, MinBlepTable, MinBlepWave};
 /// use tutti_units::{Amplitude, Hz};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let table = Arc::new(MinBlepTable::new(&[0.0, 0.5, 1.0], NonZeroUsize::MIN).unwrap());
-/// let (mut synced, _controls) = MinBlepSynced::<f32>::new(
-///     MinBlepWave::Saw,
-///     table,
-///     Hz::new(110.0),
-///     Hz::new(275.0),
-///     Amplitude::new(0.5).unwrap(),
-/// );
-/// let (declaration, _processor) = prepare_alone(&mut synced, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 3);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// let table = Arc::new(MinBlepTable::new(&[0.0, 0.5, 1.0], NonZeroUsize::MIN)?);
+/// let (master, slave) = (Hz::new(1_000.0), Hz::new(2_500.0));
+/// let (mut synced, _knobs) =
+///     MinBlepSynced::<f32>::new(MinBlepWave::Saw, table, master, slave, Amplitude::UNITY);
+///
+/// let mut rig = NodeRig::prepare(&mut synced, RenderConfig::default())?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(192), start)?;
+///
+/// // The master restarts the saw every 48 samples.
+/// let wave = rig.audio_output(out).plane(0);
+/// assert!((wave[154] - wave[106]).abs() < 1e-3);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports, latency and idle
+///
+/// The ports and the knobs ([`SyncedControls`]) are those of [`SyncedOscillator`], and so is what
+/// it does at an amplitude of zero. The node has no latency: nothing of a correction comes before
+/// its jump.
 #[derive(Debug)]
 pub struct MinBlepSynced<F> {
     wave: dsp::MinBlepWave,
@@ -269,8 +285,9 @@ pub struct MinBlepSynced<F> {
 }
 
 impl<F: Float> MinBlepSynced<F> {
-    /// A synced oscillator of `wave` corrected by `table`, with a master at `master` and a slave
-    /// at `slave`, at `amplitude`, and the cells that move them.
+    /// Creates a synced oscillator that smooths its jumps with `table`, and the knobs that move it.
+    ///
+    /// See [`MinBlepSynced`] for an example.
     #[must_use]
     pub fn new(
         wave: dsp::MinBlepWave,

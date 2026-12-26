@@ -4,29 +4,38 @@ use core::num::NonZeroUsize;
 use tutti_dsp_fir::{FirError, min_blep_step};
 use tutti_dsp_oscillator::{MinBlepError, MinBlepTable};
 
-/// What [`design_min_blep_table`] refuses.
+/// The error of [`design_min_blep_table`].
 #[derive(Clone, Copy, Debug, PartialEq, thiserror::Error)]
 #[non_exhaustive]
 pub enum MinBlepDesignError {
-    /// The filter design refuses the step: too few `crossings` for its transition to fit, or a
-    /// filter longer than the conversion takes.
+    /// The filter design failed.
+    ///
+    /// Either `crossings` is too small for the filter to fit, or the filter would be longer than
+    /// the conversion accepts.
     #[error(transparent)]
     Step(#[from] FirError),
-    /// The table refuses the step that was designed.
+    /// The designed step was refused by the table.
     #[error(transparent)]
     Table(#[from] MinBlepError),
 }
 
-/// The table of a [`MinBlepOscillator`](crate::MinBlepOscillator): the minimum-phase band-limited
-/// step of `tutti_dsp_fir::min_blep_step`, `oversampling` entries to the sample, over
-/// `crossings` zero crossings on each side of the windowed sinc it is made from. The table spans
-/// `2 * crossings + 1` samples. `tutti_dsp_fir::MIN_BLEP_OVERSAMPLING` and
-/// `tutti_dsp_fir::MIN_BLEP_CROSSINGS` are the pair of Brandt's figure 4.
+/// Builds the table a [`MinBlepOscillator`](crate::MinBlepOscillator) smooths its jumps with.
 ///
-/// It allocates and runs large transforms: call it when the app sets up, and share the table
-/// through an [`Arc`](std::sync::Arc).
+/// `oversampling` is the number of table entries to each sample. `crossings` sets the length: the
+/// table spans `2 * crossings + 1` samples, and a longer one is more exact. The constants
+/// `MIN_BLEP_OVERSAMPLING` and `MIN_BLEP_CROSSINGS` of `tutti-dsp-fir` are a good pair, that of
+/// figure 4 of E. Brandt, "Hard Sync Without Aliasing", ICMC 2001.
 ///
-/// # Example
+/// It allocates and takes a long time: call it while setting up, and share the table in an
+/// [`Arc`](std::sync::Arc). The step is the minimum-phase band-limited step of
+/// `tutti_dsp_fir::min_blep_step`.
+///
+/// # Errors
+///
+/// Returns [`MinBlepDesignError::Step`] if the filter cannot be designed, and
+/// [`MinBlepDesignError::Table`] if the table refuses the step.
+///
+/// # Examples
 ///
 /// ```
 /// use tutti_dsp_fir::{MIN_BLEP_CROSSINGS, MIN_BLEP_OVERSAMPLING};
@@ -36,10 +45,6 @@ pub enum MinBlepDesignError {
 /// assert_eq!(table.span(), 2 * MIN_BLEP_CROSSINGS.get() + 1);
 /// # Ok::<(), tutti_nodes_oscillator::MinBlepDesignError>(())
 /// ```
-///
-/// # Errors
-///
-/// A [`MinBlepDesignError`] when the filter design or the table refuses.
 pub fn design_min_blep_table(
     oversampling: NonZeroUsize,
     crossings: NonZeroUsize,

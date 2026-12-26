@@ -18,66 +18,61 @@ impl Tone for dsp::MinBlepOscillator {
     }
 }
 
-/// A saw or square oscillator whose jumps are corrected with a minBLEP, over tutti-dsp-oscillator's
-/// `MinBlepOscillator`.
+/// A saw or square wave, smoothed with a table you build.
 ///
-/// It is a different runner from [`Oscillator`](crate::Oscillator): the correction is a table the
-/// app builds when it sets up (`design_min_blep_table`, behind this crate's `min-blep-design`
-/// feature, or `MinBlepTable::new` over a step of the app's own; both allocate) and gives the node
-/// in an [`Arc`], so a table is shared by every node that plays it. The wave away from a jump is the naive wave,
-/// exactly; the table's span of samples after a jump follow the band-limited step. The correction
-/// is causal, so the node has no latency.
+/// A *minBLEP* table is a stored smooth step. The node uses it to round each jump of the wave, so
+/// that the jump does not add wrong pitches. Away from a jump the wave is the exact saw or square.
 ///
-/// # Ports
+/// For most uses [`Oscillator`](crate::Oscillator) is enough and needs no table. Build the table
+/// once, while setting up, and share it in an [`Arc`]. `design_min_blep_table` (feature
+/// `min-blep-design`) designs one. [`MinBlepTable::new`](dsp::MinBlepTable::new) takes a step of
+/// your own.
 ///
-/// The declaration is, in this order:
+/// # Examples
 ///
-/// 1. audio input 0: the frequency control input, mono, an offset in octaves;
-/// 2. audio input 1: the amplitude control input, mono, an offset in decibels;
-/// 3. audio output 0: the wave, mono.
-///
-/// # Controls
-///
-/// The same as [`Oscillator`](crate::Oscillator)'s, [`OscillatorControls`]: both control inputs
-/// are read at every frame, so a frequency control input at audio rate is frequency modulation, and
-/// each jump is placed with the step of the sample before it. While both read silence the
-/// frequency and the amplitude are read once per block.
-///
-/// # Phase
-///
-/// The phase is 0 at the node's first call and counts the frames the node has sounded since, as
-/// [`Oscillator`](crate::Oscillator)'s does: what a node plays depends on when it was added.
-///
-/// # Silence
-///
-/// An amplitude of exactly zero with a silent amplitude control input writes `+0.0` to the whole block, marks
-/// the output silent for the renderer and leaves the phase and the pending
-/// corrections where they were. The node then reports idle,
-/// and the renderer skips it until a control input has sound or one of its cells is written. At any
-/// other amplitude it never reports.
-///
-/// # Example
+/// A tiny table of three points. A saw at a quarter of the sample rate rises from -1:
 ///
 /// ```
 /// use core::num::NonZeroUsize;
 /// use std::sync::Arc;
-/// use tutti_dsp_oscillator::{MinBlepTable, MinBlepWave};
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
-/// use tutti_nodes_oscillator::MinBlepOscillator;
+/// use tutti_nodes_oscillator::{MinBlepOscillator, MinBlepTable, MinBlepWave};
 /// use tutti_units::{Amplitude, Hz};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let table = Arc::new(MinBlepTable::new(&[0.0, 0.5, 1.0], NonZeroUsize::MIN).unwrap());
-/// let (mut oscillator, _controls) = MinBlepOscillator::<f32>::new(
+/// let table = Arc::new(MinBlepTable::new(&[0.0, 0.5, 1.0], NonZeroUsize::MIN)?);
+/// let (mut saw, _knobs) = MinBlepOscillator::<f32>::new(
 ///     MinBlepWave::Saw,
 ///     table,
-///     Hz::new(440.0),
-///     Amplitude::new(0.5).unwrap(),
+///     Hz::new(12_000.0),
+///     Amplitude::UNITY,
 /// );
-/// let (declaration, _processor) = prepare_alone(&mut oscillator, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 2);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+///
+/// let mut rig = NodeRig::prepare(&mut saw, RenderConfig::default())?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(4), start)?;
+///
+/// assert_eq!(rig.audio_output(out).plane(0), [-1.0, -0.5, 0.0, 0.5]);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the frequency control input, mono: octaves |
+/// | audio input 1 | the amplitude control input, mono: decibels |
+/// | audio output 0 | the wave, mono |
+///
+/// The knobs are [`OscillatorControls`]. A frequency control input may move at audio speed. Each
+/// jump is placed using the frequency of the sample before it.
+///
+/// # Latency, tail and idle
+///
+/// The node has no latency: nothing of a correction comes before its jump. Its wave starts at the
+/// beginning the first time it runs. It rests at an amplitude of zero, as
+/// [every source does](crate#latency-and-silence), and any correction still pending waits with it.
 #[derive(Debug)]
 pub struct MinBlepOscillator<F> {
     wave: dsp::MinBlepWave,
@@ -88,8 +83,9 @@ pub struct MinBlepOscillator<F> {
 }
 
 impl<F: Float> MinBlepOscillator<F> {
-    /// An oscillator of `wave` corrected by `table`, at `frequency` and `amplitude`, and the
-    /// cells that move them.
+    /// Creates an oscillator that smooths its jumps with `table`, and the knobs that move it.
+    ///
+    /// See [`MinBlepOscillator`] for an example.
     #[must_use]
     pub fn new(
         wave: dsp::MinBlepWave,

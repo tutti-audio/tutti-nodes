@@ -12,68 +12,77 @@ use tutti_nodes_control::{Control, Ports};
 use tutti_param::{Controls, Param};
 use tutti_units::{Amplitude, Hz, Normalized, SampleRate};
 
-/// The cells an app writes to move a [`PulseOscillator`]; clones share the cells.
+/// The knobs of a [`PulseOscillator`].
 ///
-/// The frequency is the dsp oscillator's to limit: a frequency below zero, NaN or infinite stops
-/// the phase, and one above Nyquist plays at Nyquist.
+/// Clones are the same knobs, so any thread can have them.
 #[derive(Clone, Debug, Controls)]
 pub struct PulseControls {
-    /// The frequency. A control input moves it in octaves, at every frame.
+    /// The pitch, in hertz. A control input moves it in octaves.
+    ///
+    /// Zero, a negative value, NaN or infinity stops the wave where it is. Above half the sample
+    /// rate it plays at that limit.
     pub frequency: Param<Hz>,
-    /// The amplitude, a linear gain. A control input moves it in decibels, at every frame, and the
-    /// result is kept at or below [`MAX_AMPLITUDE`](crate::MAX_AMPLITUDE).
+    /// The height of the wave as a plain factor. A control input moves it in decibels.
+    ///
+    /// The node limits it to [`MAX_AMPLITUDE`](crate::MAX_AMPLITUDE).
     pub amplitude: Param<Amplitude>,
-    /// The width, the fraction of the cycle the wave is high: 0 (a constant at minus the
-    /// amplitude) to 1 (a constant at it), 0.5 a square. A control input adds to it, at every frame,
-    /// which is pulse-width modulation.
+    /// The part of each cycle the wave is high, from 0 to 1.
+    ///
+    /// At 0.5 it is a square. At 0 it is a constant at minus the amplitude, and at 1 a constant at
+    /// the amplitude. A control input adds to the width, which is called *pulse-width modulation*.
     pub width: Param<Normalized>,
 }
 
-/// A band-limited pulse wave of a variable width, over tutti-dsp-oscillator's `PulseOscillator`:
-/// high for the first `width` of a cycle and low for the rest, both edges corrected with PolyBLEP.
-/// The mean over a cycle is `(2 width - 1)` times the amplitude.
+/// A square wave whose high part you can widen or narrow.
+///
+/// The high part is the *width*. Moving it while a note plays gives the thick, moving sound of
+/// analogue synthesizers. For a plain square use [`Oscillator`](crate::Oscillator).
+///
+/// Both edges are band-limited (rounded, by a method called PolyBLEP) so that they do not add wrong
+/// pitches. The average over a cycle is `(2 * width - 1)` times the amplitude.
+///
+/// # Examples
+///
+/// At 1 kHz a cycle is 48 samples. With a width of 0.25 the first 12 are high:
+///
+/// ```
+/// use tutti_nodes_oscillator::PulseOscillator;
+/// use tutti_units::{Amplitude, Hz, Normalized};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
+///
+/// let quarter = Normalized::new(0.25).unwrap();
+/// let (mut pulse, _knobs) =
+///     PulseOscillator::<f32>::new(Hz::new(1_000.0), Amplitude::UNITY, quarter);
+///
+/// let mut rig = NodeRig::prepare(&mut pulse, RenderConfig::default())?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(48), start)?;
+///
+/// let wave = rig.audio_output(out).plane(0);
+/// assert!((wave[6] - 1.0).abs() < 1e-6); // high
+/// assert!((wave[30] + 1.0).abs() < 1e-6); // low
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 ///
 /// # Ports
 ///
-/// The declaration is, in this order:
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the frequency control input, mono: octaves |
+/// | audio input 1 | the amplitude control input, mono: decibels |
+/// | audio input 2 | the width control input, mono: added to the width |
+/// | audio output 0 | the wave, mono |
 ///
-/// 1. audio input 0: the frequency control input, mono, an offset in octaves;
-/// 2. audio input 1: the amplitude control input, mono, an offset in decibels;
-/// 3. audio input 2: the width control input, mono, added to the width;
-/// 4. audio output 0: the wave, mono.
+/// # Moving the width
 ///
-/// A control input left unwired reads silence, which moves nothing.
+/// Nothing smooths the width. A value stored between two blocks moves the falling edge at once.
 ///
-/// # Controls
+/// # Latency, tail and idle
 ///
-/// All three are read at every frame; while their inputs read silence, once per block. Nothing
-/// smooths the width: a cell written between two blocks moves the falling edge at the next frame.
-///
-/// # Latency, phase and silence
-///
-/// There is no latency. The phase is 0 at the node's first call and counts the frames the node has
-/// sounded since, as [`Oscillator`](crate::Oscillator)'s does. An amplitude of exactly zero with a
-/// silent amplitude control input writes `+0.0`, marks the output silent, leaves the phase where it
-/// was and reports idle; at any other amplitude the node never reports.
-///
-/// # Example
-///
-/// ```
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
-/// use tutti_nodes_oscillator::PulseOscillator;
-/// use tutti_units::{Amplitude, Hz, Normalized};
-///
-/// let (mut pulse, controls) = PulseOscillator::<f32>::new(
-///     Hz::new(440.0),
-///     Amplitude::new(0.5).unwrap(),
-///     Normalized::clamped(0.25),
-/// );
-/// controls.width.store(Normalized::clamped(0.1));
-/// let (declaration, _processor) = prepare_alone(&mut pulse, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 3);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
-/// ```
+/// The node has no latency and no tail. Its wave starts at the beginning the first time it runs. It
+/// rests at an amplitude of zero, as [every source does](crate#latency-and-silence).
 #[derive(Debug)]
 pub struct PulseOscillator<F> {
     frequency: Param<Hz>,
@@ -83,7 +92,9 @@ pub struct PulseOscillator<F> {
 }
 
 impl<F: Float> PulseOscillator<F> {
-    /// A pulse oscillator at `frequency`, `amplitude` and `width`, and the cells that move them.
+    /// Creates a pulse oscillator and the knobs that move it.
+    ///
+    /// See [`PulseOscillator`] for an example.
     #[must_use]
     pub fn new(frequency: Hz, amplitude: Amplitude, width: Normalized) -> (Self, PulseControls) {
         let controls = PulseControls {

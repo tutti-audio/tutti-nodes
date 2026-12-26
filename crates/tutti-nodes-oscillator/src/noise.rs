@@ -11,59 +11,71 @@ use tutti_nodes_control::{Control, Ports};
 use tutti_param::{Controls, Param};
 use tutti_units::Amplitude;
 
-/// The cell an app writes to move a [`Noise`] node; clones share it.
+/// The knob of a [`Noise`] node.
+///
+/// Clones are the same knob, so any thread can have one.
 #[derive(Clone, Debug, Controls)]
 pub struct NoiseControls {
-    /// The amplitude, a linear gain. A control input moves it in decibels, at every frame, and the
-    /// result is kept at or below [`MAX_AMPLITUDE`](crate::MAX_AMPLITUDE).
+    /// The height of the noise as a plain factor. A control input moves it in decibels.
+    ///
+    /// The node limits it to [`MAX_AMPLITUDE`](crate::MAX_AMPLITUDE).
     pub amplitude: Param<Amplitude>,
 }
 
-/// Seeded coloured noise over tutti-dsp-noise, of a colour and a seed chosen when it is built.
+/// Noise: random sound with no pitch, the hiss of wind, surf and snare drums.
 ///
-/// The stream is the dsp's: white is uniform in `[-1, 1)` (a variance of 1/3), pink falls 3 dB an
-/// octave, brown 6 dB an octave, blue and violet rise 3 and 6 dB an octave, at the frequencies
-/// [`NoiseColour`](crate::NoiseColour) states for 48 kHz (they scale with the sample rate). The same seed gives the same
-/// samples, and the samples continue unbroken from one block to the next, however a stretch is cut
-/// into blocks. Every prepare of the node starts the stream again at its seed.
+/// The *colour* says how the sound is spread over low and high pitches
+/// ([`NoiseColour`](crate::NoiseColour)). White is an even hiss, pink and brown are darker, blue
+/// and violet brighter.
+///
+/// The *seed* picks the sequence. The same seed gives the same samples, however the sound is cut
+/// into blocks. Give each voice its own seed so that they do not sound alike.
+///
+/// # Examples
+///
+/// Two nodes with one seed make the same noise. White noise stays within its amplitude:
+///
+/// ```
+/// use tutti_nodes_oscillator::{Noise, NoiseColour};
+/// use tutti_units::Amplitude;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
+///
+/// let play = || -> Result<Vec<f32>, Box<dyn std::error::Error>> {
+///     let half = Amplitude::new(0.5).unwrap();
+///     let (mut noise, _knobs) = Noise::<f32>::new(NoiseColour::White, 7, half);
+///     let mut rig = NodeRig::prepare(&mut noise, RenderConfig::default())?;
+///     let [out] = rig.declaration().audio_outputs().indices()?;
+/// #     let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+///     rig.run(Samples::new(256), start)?;
+///     Ok(rig.audio_output(out).plane(0).to_vec())
+/// };
+///
+/// let first = play()?;
+/// assert_eq!(first, play()?);
+/// assert!(first.iter().all(|x| x.abs() <= 0.5));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 ///
 /// # Ports
 ///
-/// The declaration is, in this order:
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the amplitude control input, mono: decibels |
+/// | audio output 0 | the noise, mono |
 ///
-/// 1. audio input 0: the amplitude control input, mono, an offset in decibels;
-/// 2. audio output 0: the noise, mono.
+/// # Latency, tail and idle
 ///
-/// There is no signal input and the node has no latency.
+/// The node has no latency and no tail. Preparing it again, as a graph does when its sample rate
+/// changes, starts the sequence over from the seed. It rests at an amplitude of zero, as
+/// [every source does](crate#latency-and-silence), and the sequence waits with it.
 ///
-/// # Controls
+/// # The colours
 ///
-/// The amplitude scales the stream. The control input is read at every frame; while it reads
-/// silence the amplitude is read once per block.
-///
-/// # Silence
-///
-/// An amplitude of exactly zero with a silent control input writes `+0.0` to the whole block, marks
-/// the output silent for the renderer and leaves the stream where it was. The node then reports idle,
-/// and the renderer skips it until a control input has sound or one of its cells is written. At any
-/// other amplitude it never reports.
-///
-/// # Example
-///
-/// ```
-/// use tutti_dsp_noise::NoiseColour;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
-/// use tutti_nodes_oscillator::Noise;
-/// use tutti_units::Amplitude;
-///
-/// let (mut noise, _controls) =
-///     Noise::<f32>::new(NoiseColour::Pink, 7, Amplitude::new(0.5).unwrap());
-/// let (declaration, _processor) = prepare_alone(&mut noise, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 1);
-/// assert_eq!(declaration.audio_outputs().len(), 1);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
-/// ```
+/// White noise is uniform from -1 up to 1, not including 1 (a variance of 1/3), before the
+/// amplitude. Pink falls 3 dB and brown 6 dB each octave (doubling of frequency). Blue and violet
+/// rise by the same amounts. The frequencies over which they do, stated on
+/// [`NoiseColour`](crate::NoiseColour) for 48 kHz, scale with the sample rate.
 #[derive(Debug)]
 pub struct Noise<F> {
     colour: dsp::NoiseColour,
@@ -73,8 +85,9 @@ pub struct Noise<F> {
 }
 
 impl<F: Float> Noise<F> {
-    /// Noise of `colour` from the start of the stream `seed` names, at `amplitude`, and the cell
-    /// that moves the amplitude.
+    /// Creates a noise source of `colour`, starting the sequence `seed` picks.
+    ///
+    /// It returns the node and the knob that moves its amplitude. See [`Noise`] for an example.
     #[must_use]
     pub fn new(colour: dsp::NoiseColour, seed: u64, amplitude: Amplitude) -> (Self, NoiseControls) {
         let controls = NoiseControls {
