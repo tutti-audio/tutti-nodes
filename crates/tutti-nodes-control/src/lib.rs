@@ -15,7 +15,7 @@
 //! input of the first, so their values add:
 //!
 //! ```
-//! use tutti_nodes_control::tutti_dsp_interpolation::Offset;
+//! use tutti_nodes_control::Offset;
 //! use tutti_graph::{
 //!     AudioOutput, ChannelMap, Declaration, Graph, Io, Node, NodeKey, Port, PrepareContext,
 //!     PrepareError, Processor, Samples, Wire,
@@ -117,7 +117,7 @@
 //! that the node chooses. An input with nothing wired to it is silent and moves nothing. Several
 //! wires into one control input add up.
 //!
-//! [`Offset`](tutti_dsp_interpolation::Offset) says what "moved" means:
+//! [`Offset`] says what "moved" means:
 //!
 //! | `Offset` | An input of 1.0 | Fits |
 //! |---|---|---|
@@ -182,6 +182,8 @@ pub use transport_source::{HostTransportWriter, TransportSource};
 pub use tutti_buffers;
 /// How a control input changes a knob's value, re-exported.
 pub use tutti_dsp_interpolation;
+/// How a control input's signal is added to a knob.
+pub use tutti_dsp_interpolation::Offset;
 /// The node side of the audio graph: the `Node` trait and what a node is prepared with,
 /// re-exported.
 pub use tutti_graph_node;

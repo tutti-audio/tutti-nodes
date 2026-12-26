@@ -26,7 +26,7 @@ A node with one control, run in a graph:
 
 ```rust
 use tutti_graph::{Graph, NodeKey, Port, Samples, Wire};
-use tutti_nodes_control::tutti_dsp_interpolation::Offset;
+use tutti_nodes_control::Offset;
 use tutti_graph::{
     AudioOutput, ChannelMap, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };

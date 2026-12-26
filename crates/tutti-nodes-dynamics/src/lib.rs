@@ -186,6 +186,8 @@ pub use transient::{TransientControls, TransientShaper};
 pub use tutti_buffers;
 /// The settings and errors of level detection this crate takes, re-exported.
 pub use tutti_dsp_dynamics;
+/// How much each channel counts in a [`Leveller`]'s loudness.
+pub use tutti_dsp_dynamics::{ChannelWeight, ChannelWeights};
 pub use tutti_dsp_dynamics::{
     DynamicMode, FilterResponse, Lookahead, TransientTime, TransientTimes, TransientTimesError,
 };

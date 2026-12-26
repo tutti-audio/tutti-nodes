@@ -13,12 +13,11 @@
 //! use std::sync::Arc;
 //! use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
 //! use tutti_nodes_clip::tutti_buffers::AudioBuf;
-//! use tutti_nodes_clip::tutti_dsp_sample::SampleLayout;
 //! use tutti_nodes_clip::tutti_graph_node::RenderConfig;
 //! use tutti_nodes_clip::tutti_timeline::tutti_tempo::TempoMap;
 //! use tutti_nodes_clip::tutti_timeline::{Playback, Transport};
 //! use tutti_nodes_clip::tutti_units::{Beat, Bpm, Frame, SampleRate};
-//! use tutti_nodes_clip::{Clip, ClipAudio, ClipValue, Publisher};
+//! use tutti_nodes_clip::{Clip, ClipAudio, ClipValue, Publisher, SampleLayout};
 //!
 //! let config = RenderConfig::default(); // as the graph: 48 kHz
 //! let parts = Graph::<f32>::builder().build()?;
@@ -183,11 +182,25 @@ pub use arc_lend::Publisher;
 pub use tutti_buffers;
 /// The curves of a clip's fades.
 pub use tutti_dsp_interpolation;
+/// The shapes a clip's fade takes.
+pub use tutti_dsp_interpolation::{Curvature, Decades, Exponent, FadeLaw, Law};
 /// The layout of a clip's audio.
 pub use tutti_dsp_sample;
+/// Where a clip's audio is read: its direction, its loop and its speed.
+pub use tutti_dsp_sample::{
+    Crossfade, Direction, Loop, LoopMode, LoopType, ReadRate, SampleLayout,
+};
 /// The window, hop and hop offset of a stretched clip's vocoder, and its transients.
 #[cfg(feature = "fft")]
 pub use tutti_dsp_stft;
+/// The settings of the time stretcher's frequency analysis.
+#[cfg(feature = "fft")]
+pub use tutti_dsp_stft::{
+    ColaGeometry, HopOffset, HopSize, StftGeometry, StftWindow, Transients, WindowLength,
+};
+/// The windows the time stretcher's analysis can use.
+#[cfg(feature = "fft")]
+pub use tutti_dsp_window::{CosineWindow, KaiserBeta, KaiserWindow};
 /// The node side of the audio graph: the `Node` trait and what a node is prepared with,
 /// re-exported.
 pub use tutti_graph_node;

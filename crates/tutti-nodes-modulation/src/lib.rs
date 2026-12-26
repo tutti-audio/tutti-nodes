@@ -153,12 +153,16 @@ pub use recorder::AutomationRecorder;
 pub use tutti_buffers;
 /// The curves and breakpoints of automation and envelopes, re-exported.
 pub use tutti_dsp_interpolation;
+/// The range of a logarithmic curve.
+pub use tutti_dsp_interpolation::Decades;
 pub use tutti_dsp_interpolation::{
     Breakpoint, BreakpointCurve, BreakpointError, Curvature, Exponent, Law,
 };
 /// The wave shapes of an [`Lfo`], re-exported.
 pub use tutti_dsp_oscillator;
 pub use tutti_dsp_oscillator::LfoWave;
+/// The width of an [`Lfo`]'s pulse wave.
+pub use tutti_dsp_oscillator::PulseWidth;
 /// The curve shapes of an [`Envelope`], re-exported.
 pub use tutti_dsp_synthesis;
 pub use tutti_dsp_synthesis::{EnvelopeCurve, EnvelopePace};

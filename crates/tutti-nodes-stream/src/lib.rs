@@ -160,6 +160,8 @@ pub use tutti_aiff;
 pub use tutti_buffers;
 /// The pages, slots and load plan under [`Feeder`] and [`Pages`].
 pub use tutti_dsp_paging;
+/// The stretch of pages a voice reads.
+pub use tutti_dsp_paging::Window;
 /// [`FrameAccess`](tutti_dsp_sample::FrameAccess), which [`Pages::slots`] is read through.
 pub use tutti_dsp_sample;
 /// The decoder of FLAC files, whose errors [`FlacSource`] gives.

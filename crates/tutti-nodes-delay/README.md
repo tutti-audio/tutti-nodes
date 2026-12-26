@@ -26,10 +26,9 @@ A tone comes out of a delay 10 ms late:
 
 ```rust
 use tutti_graph::{Graph, NodeKey, Port, Samples, Wire};
-use tutti_nodes_delay::FeedbackDelay;
 use tutti_nodes_delay::tutti_buffers::ChannelMap;
-use tutti_nodes_delay::tutti_dsp_delay_line::DelayTime;
 use tutti_nodes_delay::tutti_units::{Amplitude, Feedback, Hz, Seconds};
+use tutti_nodes_delay::{DelayTime, FeedbackDelay};
 use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

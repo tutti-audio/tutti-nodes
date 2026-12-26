@@ -180,6 +180,8 @@ pub use tutti_dsp_oscillator::MinBlepError;
 pub use tutti_dsp_oscillator::{MinBlepTable, MinBlepWave, OscillatorWave};
 /// The [`Wavetable`] a wavetable oscillator plays, re-exported.
 pub use tutti_dsp_synthesis;
+/// The length of a [`Wavetable`].
+pub use tutti_dsp_synthesis::TableSize;
 pub use tutti_dsp_synthesis::Wavetable;
 /// The node side of the audio graph: the `Node` trait and what a node is prepared with,
 /// re-exported.

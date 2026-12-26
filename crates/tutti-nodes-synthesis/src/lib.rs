@@ -126,6 +126,8 @@ pub use tutti_buffers;
 /// The oversampling settings of [`Fm`], re-exported.
 pub use tutti_dsp_fir;
 pub use tutti_dsp_fir::{Oversampling, OversamplingFactor};
+/// The settings of an [`Oversampling`] filter.
+pub use tutti_dsp_fir::{Passband, Stopband};
 /// The patches, partials and grain sources the synthesis nodes take, re-exported.
 pub use tutti_dsp_synthesis;
 pub use tutti_dsp_synthesis::{

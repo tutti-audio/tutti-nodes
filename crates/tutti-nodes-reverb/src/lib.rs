@@ -150,6 +150,10 @@ pub use stage::{GRID, MAX_PRE_DELAY, WET_MAX, WET_MIN, WIDTH_MAX};
 pub use tutti_buffers;
 /// The settings and errors of the reverb parts this crate takes, re-exported.
 pub use tutti_dsp_reverb;
+/// The sizes and layouts the reverbs are built from.
+pub use tutti_dsp_reverb::{
+    MaxDecay, SpringLayout, SpringLength, StageCount, Tap, VelvetDensity, VelvetLength,
+};
 /// The window and hop lengths of the frequency analysis, re-exported.
 #[cfg(feature = "fft")]
 pub use tutti_dsp_stft;
@@ -161,6 +165,11 @@ pub use tutti_graph_node;
 /// The impulse responses a `ConvolutionReverb` takes, re-exported.
 #[cfg(feature = "fft")]
 pub use tutti_nodes_convolution;
+/// The impulse responses of a `ConvolutionReverb`, and how one replaces another.
+#[cfg(feature = "fft")]
+pub use tutti_nodes_convolution::{
+    Head, ImpulseResponse, MatrixImpulseResponse, Partitioning, Swap,
+};
 /// The parameter values behind the knobs of a node, re-exported.
 pub use tutti_param;
 /// The units, such as hertz or samples, of the values this crate takes and gives, re-exported.

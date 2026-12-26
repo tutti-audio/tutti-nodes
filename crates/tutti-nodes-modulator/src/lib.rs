@@ -120,6 +120,8 @@ pub use tutti_buffers;
 /// The wave shapes that move these effects, re-exported.
 pub use tutti_dsp_oscillator;
 pub use tutti_dsp_oscillator::LfoWave;
+/// The width of a pulse wave.
+pub use tutti_dsp_oscillator::PulseWidth;
 /// The node side of the audio graph: the `Node` trait and what a node is prepared with,
 /// re-exported.
 pub use tutti_graph_node;

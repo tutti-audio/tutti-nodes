@@ -11,9 +11,8 @@
 //!
 //! ```
 //! use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
-//! use tutti_nodes_distortion::Waveshaper;
-//! use tutti_nodes_distortion::tutti_dsp_nonlinear::{Curve, Waveshape};
 //! use tutti_nodes_distortion::tutti_units::{Amplitude, Drive, Hz};
+//! use tutti_nodes_distortion::{Curve, Waveshape, Waveshaper};
 //! use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
 //!
 //! let parts = Graph::<f32>::builder().build()?;
@@ -157,6 +156,8 @@ pub use tutti_dsp_fir::OversamplingFactor;
 /// The drive settings and curve shapes of the distortion nodes, re-exported.
 pub use tutti_dsp_nonlinear;
 pub use tutti_dsp_nonlinear::{ClipperDrive, HysteresisDrive, TubeDrive};
+/// The curves and materials that shape the distortion.
+pub use tutti_dsp_nonlinear::{Curve, HysteresisMaterial, SecondOrderCurve, Waveshape};
 /// The dither and noise shaping settings of a [`Quantizer`], re-exported.
 pub use tutti_dsp_quantization;
 pub use tutti_dsp_quantization::{DitherShape, NoiseShaping, NoiseShapingError, SigmaDeltaOrder};

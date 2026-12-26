@@ -27,12 +27,11 @@ A recording placed on beat 1 of a song at 120 beats a minute is heard from frame
 use std::sync::Arc;
 use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
 use tutti_nodes_clip::tutti_buffers::AudioBuf;
-use tutti_nodes_clip::tutti_dsp_sample::SampleLayout;
 use tutti_nodes_clip::tutti_graph_node::RenderConfig;
 use tutti_nodes_clip::tutti_timeline::tutti_tempo::TempoMap;
 use tutti_nodes_clip::tutti_timeline::{Playback, Transport};
 use tutti_nodes_clip::tutti_units::{Beat, Bpm, Frame, SampleRate};
-use tutti_nodes_clip::{Clip, ClipAudio, ClipValue, Publisher};
+use tutti_nodes_clip::{Clip, ClipAudio, ClipValue, Publisher, SampleLayout};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config = RenderConfig::default(); // as the graph: 48 kHz

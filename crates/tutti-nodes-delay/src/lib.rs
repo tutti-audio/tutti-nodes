@@ -13,10 +13,9 @@
 //!
 //! ```
 //! use tutti_graph::{Graph, NodeKey, Port, Samples, Wire};
-//! use tutti_nodes_delay::FeedbackDelay;
 //! use tutti_nodes_delay::tutti_buffers::ChannelMap;
-//! use tutti_nodes_delay::tutti_dsp_delay_line::DelayTime;
 //! use tutti_nodes_delay::tutti_units::{Amplitude, Feedback, Hz, Seconds};
+//! use tutti_nodes_delay::{DelayTime, FeedbackDelay};
 //! use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
 //!
 //! let parts = Graph::<f32>::builder().build()?;
@@ -68,11 +67,10 @@
 //!
 //! ```
 //! use tutti_buffers::ChannelMap;
-//! use tutti_dsp_delay_line::{DelayTime, NoteTimes};
 //! use tutti_graph::{Graph, NodeKey, Port, Samples, Wire};
 //! use tutti_music::NoteDuration;
 //! use tutti_nodes_delay::tutti_timeline::Transport;
-//! use tutti_nodes_delay::{FeedbackDelay, Publisher};
+//! use tutti_nodes_delay::{DelayTime, FeedbackDelay, NoteTimes, Publisher};
 //! use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
 //! use tutti_tempo::TempoMap;
 //! use tutti_units::{Amplitude, Bpm, Feedback, Hz, SampleRate, Seconds};
@@ -204,8 +202,12 @@ pub use swept::{SweptDelay, SweptDelayControls, SyncedSweep, SyncedSweptDelayCon
 pub use tutti_buffers;
 /// Delay times in seconds or in note lengths, and why one is refused, re-exported.
 pub use tutti_dsp_delay_line;
+/// A delay time, in seconds or as note lengths.
+pub use tutti_dsp_delay_line::{DelayTime, NoteTimes};
 /// The sweep settings of the chorus, flanger and phaser, re-exported.
 pub use tutti_dsp_time_varying_delay;
+/// How far a swept delay or a phaser moves.
+pub use tutti_dsp_time_varying_delay::{Sweep, SweepRange};
 /// The node side of the audio graph: the `Node` trait and what a node is prepared with,
 /// re-exported.
 pub use tutti_graph_node;
