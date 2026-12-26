@@ -7,7 +7,7 @@ use tutti_graph_node::{
 };
 use tutti_midi_effects::{Counts, DelaySettings, MAX_REPEATS};
 use tutti_nodes_control::TransportSource;
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_rt_metrics::SharedCounter;
 use tutti_units::{BeatDuration, Frame, Losses, Normalized, Samples, Seconds};
 
@@ -74,7 +74,7 @@ pub struct MidiDelayReadings {
 }
 
 /// The handle of a [`MidiDelay`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct MidiDelayControls {
     /// The time or the beats between echoes.
     pub interval: IntervalControl,
@@ -83,6 +83,7 @@ pub struct MidiDelayControls {
     /// The factor from one velocity to the next.
     pub decay: Param<Normalized>,
     /// What the app reads of the node.
+    #[controls(skip)]
     pub readings: MidiDelayReadings,
 }
 

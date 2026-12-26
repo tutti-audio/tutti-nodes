@@ -8,7 +8,7 @@ use tutti_dsp_interpolation::Offset;
 use tutti_dsp_spatial::{AmbisonicEncoder as Dsp, Harmonics, HarmonicsError};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, Ports};
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Azimuth, Direction, Elevation, Samples};
 
 /// The cells an app writes to move an [`AmbisonicEncoder`]; clones share the cells.
@@ -16,7 +16,7 @@ use tutti_units::{Azimuth, Direction, Elevation, Samples};
 /// The bearing is clamped to -360 up to 360 degrees and wrapped to -180 up to 180 where the node
 /// reads it, after the control input has moved it, and the height to -90 up to 90 degrees; the
 /// cells keep what was written.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct AmbisonicEncoderControls {
     /// The bearing of the source in degrees, counter-clockwise from the front. A control input
     /// adds degrees to it.

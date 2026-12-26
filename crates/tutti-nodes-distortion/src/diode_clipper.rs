@@ -10,7 +10,7 @@ use tutti_dsp_nonlinear::{ClipperDrive, DiodeClipper as Dsp, DiodeClipperControl
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::Control;
 use tutti_nodes_idle::Idle;
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Hz, Latency, Samples, Tail, Unit};
 
 /// The cells an app writes to move a [`DiodeClipper`]; clones share the cells.
@@ -19,7 +19,7 @@ use tutti_units::{Hz, Latency, Samples, Tail, Unit};
 /// `MAX_CUTOFF_FRACTION` of the rate the circuit runs at where the node reads it, after the control
 /// input has moved it; its cell keeps what was written. The drive's cell holds a [`ClipperDrive`],
 /// -60 dB to +60 dB, and what a control input adds stops at those ends.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct DiodeClipperControls {
     /// The corner of the resistor and the capacitor, which a signal too small to switch the diodes
     /// on is low-passed at. A control input moves it in octaves.

@@ -7,6 +7,7 @@ use tutti_graph_node::{
     PrepareError, Processor, RelativeRate,
 };
 use tutti_midi_effects::{SentNotes, VelocityLaw};
+use tutti_param::Controls;
 use tutti_rt_metrics::SharedCounter;
 use tutti_units::{Frame, Losses, Samples};
 
@@ -53,12 +54,14 @@ pub struct VelocityCurveReadings {
 }
 
 /// The handle of a [`VelocityCurve`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct VelocityCurveControls {
     /// The law of the Note Ons from the next call on. A publish allocates and frees: not for the
     /// audio thread.
+    #[controls(skip)]
     pub law: Publisher<VelocityLaw>,
     /// What the app reads of the node.
+    #[controls(skip)]
     pub readings: VelocityCurveReadings,
 }
 

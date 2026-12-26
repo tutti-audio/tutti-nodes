@@ -28,6 +28,8 @@ stretch; a node whose runner takes its control per frame reads it at every frame
 
 ## 2026-12-21: the session is out of scope
 
+(The part on a list of controls is replaced by the 2026-12-26 entry on listing the controls.)
+
 The nodes work on the graph alone. There is no list of controls (`Controls`), no uniform address for a control and no session
 API in this repository: a node's constructor returns the node and a typed handle of its cells (`SvfControls`,
 `OscillatorControls`), and the session decides how to name and address them. The crates depend on the node interface and on
@@ -921,3 +923,17 @@ for the next block replaced the one in force too early for one node and too late
   are cells.
 - **A wave fades into the next** on the same phases, since a jump of wave is a step in the output.
 
+## 2026-12-26: a node's controls can be listed by name
+
+The struct of cells that a node's constructor returns derives `tutti_param::Controls`. It lists the cells by the names of
+their fields, for code that does not know the node: a session that carries values over when it builds a node again, a generic
+editor, a saved project. The derive has to be here, because it is written on the structs of these crates. The names are those
+of the fields, so renaming a field changes what a saved project calls it.
+
+- A field that is not a cell is marked `#[controls(skip)]`: the readings, the reset of a meter, and data published to the node,
+  such as the pattern of an arpeggiator. Without the mark the struct does not compile, so no control is forgotten.
+- `PluginControls` does not derive it: the parameters of a plugin are listed by the plugin.
+- `Control::declare` labels each control input with `control_label` of the cell it moves, the address of the cell. A session
+  finds the input of a control by it, and no node has to add anything. The label is only a number, so the declaration that
+  the graph keeps holds no cell.
+- Keys, saving and the session itself stay out of this repository.

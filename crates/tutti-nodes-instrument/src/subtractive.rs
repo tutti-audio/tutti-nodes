@@ -9,7 +9,7 @@ use tutti_dsp_interpolation::{Lerp, Ramp};
 use tutti_dsp_noise::Noise;
 use tutti_dsp_oscillator::{LfoWave, OscillatorStep, PulseWidth, UnisonTarget};
 use tutti_dsp_section::Section;
-use tutti_param::{Param, Stepped};
+use tutti_param::{Controls, Param, Stepped};
 use tutti_ump::midi1::channel_voice::NoteNumber;
 use tutti_ump::midi2::{ControlValue, RegisteredPerNoteController, Velocity};
 use tutti_units::{
@@ -69,7 +69,7 @@ pub enum LfoShape {
 }
 
 /// The cells of one envelope.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 #[non_exhaustive]
 pub struct EnvelopeControls {
     /// The attack time.
@@ -112,7 +112,7 @@ impl EnvelopeControls {
 /// [`GAIN_RAMP`], and the envelopes take their new times and levels where their stages stand.
 /// The mix and the LFO's depths are reached as the amounts are. A value in cents or hertz that
 /// is not finite is not taken: the one before it stays.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 #[non_exhaustive]
 pub struct SubtractiveControls<F: VoiceFilter> {
     /// The first oscillator's wave; a saw at first.

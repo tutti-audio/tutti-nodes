@@ -4,6 +4,7 @@ use arc_lend::Publisher;
 use tutti_buffers::Float;
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_midi_effects::Pass;
+use tutti_param::Controls;
 
 use crate::NOTES;
 use crate::notes::{self, Settings};
@@ -45,12 +46,14 @@ pub struct MidiFilter {
 }
 
 /// The handle of a [`MidiFilter`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct MidiFilterControls {
     /// What is kept of what comes from the next call on. A publish allocates and frees: not for
     /// the audio thread.
+    #[controls(skip)]
     pub pass: Publisher<Pass>,
     /// What the node refused, dropped and could not match.
+    #[controls(skip)]
     pub readings: NoteReadings,
 }
 

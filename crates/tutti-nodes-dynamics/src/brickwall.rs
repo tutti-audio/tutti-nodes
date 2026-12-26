@@ -11,7 +11,7 @@ use tutti_graph_node::{
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::Db;
 
 /// The frames between two reads of the cell, at every frame that is a multiple of it.
@@ -22,7 +22,7 @@ const GRID: usize = 16;
 /// The cell is kept from the level of silence (`Db::FLOOR`, -144 dB) up to the dsp's
 /// `MAX_THRESHOLD`.
 /// What a control input adds at a frame is bounded by the dsp's domain and not by the cell's range.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct BrickwallControls {
     /// The level no sample passes, in dB: 0 dB is full scale. A control input adds dB.
     pub ceiling: Param<Db>,

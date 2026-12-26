@@ -8,14 +8,14 @@ use tutti_dsp_spatial::{Distance as Dsp, DistanceDesign};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, Ports};
 use tutti_nodes_idle::Idle;
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Metres, Samples, Tail};
 
 /// The cell an app writes to move a [`Distance`]; clones share the cell.
 ///
 /// The distance is clamped to 0 up to the design's `max_distance` where the node reads it, after
 /// the control input has moved it; the cell keeps what was written.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct DistanceControls {
     /// The distance of the source from the listener. A control input adds metres to it.
     pub distance: Param<Metres>,

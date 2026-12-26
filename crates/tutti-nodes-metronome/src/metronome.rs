@@ -15,7 +15,7 @@ use tutti_nodes_control::{
     TransportSource,
 };
 use tutti_nodes_idle::Idle;
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_rt_metrics::SharedCounter;
 use tutti_timeline::{Playback, Transport};
 use tutti_units::{Db, Frame, Losses, Samples, Tail};
@@ -24,15 +24,17 @@ use tutti_units::{Db, Frame, Losses, Samples, Tail};
 const GRID: usize = 16;
 
 /// The cells an app writes to move a [`Metronome`]; clones share the cells.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct MetronomeControls {
     /// The gain of the clicks, within [`MetronomeControls::MIN`] and [`MetronomeControls::MAX`];
     /// [`Db::FLOOR`] is silence.
     pub level: Param<Db>,
     /// The count-in before the transport's play start, `None` for none: publishing `None` calls
     /// one off.
+    #[controls(skip)]
     pub count_in: Publisher<Option<CountIn>>,
     /// What the app reads of the node.
+    #[controls(skip)]
     pub readings: TransportReadings,
 }
 

@@ -5,7 +5,7 @@ use core::ops::Range;
 use tutti_graph_node::PrepareContext;
 use tutti_midi_effects::{DelayTiming, StepTiming};
 use tutti_nodes_control::{SyncedTransport, TransportRateError, TransportSource};
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_rt_metrics::SharedCounter;
 use tutti_timeline::Transport;
 use tutti_timeline::tutti_tempo::TempoMap;
@@ -13,7 +13,7 @@ use tutti_units::{BeatDuration, Bpm, Frame, Hz, Losses, SampleRate, Samples, Sec
 
 /// What an [`Arpeggiator`](crate::Arpeggiator) or a [`NoteRepeat`](crate::NoteRepeat) counts its
 /// steps by.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub enum StepControl {
     /// A free node: the steps a second.
     Rate(Param<Hz>),
@@ -22,7 +22,7 @@ pub enum StepControl {
 }
 
 /// How far apart the echoes of a [`MidiDelay`](crate::MidiDelay) are.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub enum IntervalControl {
     /// A free node: the time.
     Time(Param<Seconds>),

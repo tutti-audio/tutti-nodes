@@ -16,7 +16,7 @@ use tutti_graph_node::{
     Processor, RenderConfig,
 };
 use tutti_nodes_control::{Control, Ports};
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_rt_metrics::{Gauge, GaugeWriter, gauge};
 use tutti_rt_seqlock::Generation;
 use tutti_units::{Frame, PlaybackRate, SampleRate, Samples};
@@ -195,13 +195,20 @@ impl<F: Float> Player<F> {
 }
 
 /// The control side of a [`Player`]: it sets what the node plays and how fast.
+#[derive(Controls)]
 pub struct PlayerHandle<F: Float> {
+    #[controls(skip)]
     values: Publisher<Stored<F>>,
+    #[controls(skip)]
     channels: ChannelMap,
+    #[controls(skip)]
     rate: SampleRate,
     speed: Param<PlaybackRate>,
+    #[controls(skip)]
     issued: Generation,
+    #[controls(skip)]
     applied: Gauge<Generation>,
+    #[controls(skip)]
     playing: Gauge<bool>,
 }
 

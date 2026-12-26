@@ -7,14 +7,14 @@ use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, Ports};
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Db, Samples};
 
 /// The cell an app writes to move a [`Gain`]; clones share the cell.
 ///
 /// The gain is clamped to [`MIN`](Self::MIN) up to [`MAX`](Self::MAX) where the node reads it,
 /// after the control input has moved it; the cell keeps what was written.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct GainControls {
     /// The gain in decibels. A control input adds decibels to it.
     pub gain: Param<Db>,

@@ -5,12 +5,13 @@ use crate::support::{RATE, SHAPE, filter, samples, script};
 use tutti_buffers::ChannelMap;
 use tutti_buffers::{Block, ChannelCount, Planes, PlanesMut};
 use tutti_dsp_section::{Filter, Svf as Design, SvfCoefficients, SvfState};
-use tutti_graph_node::testing::NodeRig;
-use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::testing::{NodeRig, prepare_alone};
 use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig};
 use tutti_nodes_contract::{Instance, Source, Step, idle_is_honest, played};
 use tutti_nodes_contract::{amplitude, assert_near, assert_same_bits};
+use tutti_nodes_control::control_label;
 use tutti_nodes_filter::{MIN_CUTOFF, Response, Svf};
+use tutti_param::Controls;
 use tutti_units::{Frame, Hz, Q, SampleRate, Samples};
 
 const BUTTERWORTH: f64 = std::f64::consts::FRAC_1_SQRT_2;
@@ -526,4 +527,31 @@ fn a_modulated_output_is_the_same_bits_whatever_the_blocks_are_cut_at() {
             "blocks of {block} frames"
         );
     }
+}
+
+/// Code that does not know the node finds the input of a parameter from the lists of both.
+#[test]
+fn each_listed_parameter_names_its_control_input() {
+    let (mut node, controls) = Svf::<f32>::new(
+        ChannelMap::STEREO,
+        Response::LowPass,
+        Hz::new(1_000.0),
+        Q::BUTTERWORTH,
+    );
+    let rig = NodeRig::<f32>::prepare(&mut node, RenderConfig::default()).unwrap();
+    let declaration = rig.declaration();
+    let [_signal, cutoff, resonance] = declaration.audio_inputs().indices().unwrap();
+    let params = controls.params();
+    let inputs = params.iter().map(|param| {
+        let label = control_label(param.cell());
+        (param.name(), declaration.find_audio_input(label))
+    });
+    assert_eq!(
+        inputs.collect::<Vec<_>>(),
+        [
+            ("cutoff", Some(cutoff)),
+            ("resonance", Some(resonance)),
+            ("response", None)
+        ]
+    );
 }

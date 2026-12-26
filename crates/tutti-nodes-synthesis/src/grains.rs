@@ -8,7 +8,7 @@ use tutti_dsp_interpolation::Offset;
 use tutti_dsp_synthesis::{GrainSettings, GrainSource, Granular, MaxGrains};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, Ports};
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_rt_metrics::{Counter, CounterWriter, counter};
 use tutti_units::{Cents, Hz, Losses, Normalized, Seconds};
 
@@ -22,7 +22,7 @@ pub struct GrainReadings {
 
 /// The cells an app writes to move a [`Grains`] node, and what it reads of it; clones share
 /// both.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct GrainControls {
     /// The grains started each second, clamped to 0.01 up to the sample rate. A control input adds
     /// octaves to it.
@@ -39,6 +39,7 @@ pub struct GrainControls {
     /// How far a grain's onset is scattered. A control input adds to it.
     pub timing_jitter: Param<Normalized>,
     /// What the app reads of the node.
+    #[controls(skip)]
     pub readings: GrainReadings,
 }
 

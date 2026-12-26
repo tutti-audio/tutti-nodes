@@ -16,7 +16,7 @@ use tutti_nodes_control::{
     Control, DesignedValues, Grid, Ports, TransportReadings, TransportSource, run_range,
 };
 use tutti_nodes_idle::Idle;
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{BeatDuration, Feedback, Frame, Hz, Phase, Samples, Seconds, Tail};
 
 /// The fastest sweep the rate control allows. The dsp holds the oscillator's step under half a
@@ -29,7 +29,7 @@ pub(crate) const MAX_RATE: Hz = Hz::new(20.0);
 /// with), the rate to `0..=20` Hz and the feedback to `0..=0.99` where the delay reads them; a cell
 /// keeps what was written. What a control input adds is clamped by the delay: the centre and the
 /// depth into the line, the feedback into `0..=0.99`, and the rate under half a cycle a frame.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct SweptDelayControls {
     /// The delay the sweep is centred on. A control input adds seconds, frame by frame.
     pub centre: Param<Seconds>,
@@ -75,7 +75,7 @@ impl SyncedSweep {
 
 /// The cells an app writes to move a [`SweptDelay`] made [`synced`](SweptDelay::synced); clones
 /// share the cells.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct SyncedSweptDelayControls {
     /// As [`SweptDelayControls::centre`].
     pub centre: Param<Seconds>,
@@ -87,6 +87,7 @@ pub struct SyncedSweptDelayControls {
     /// As [`SweptDelayControls::feedback`].
     pub feedback: Param<Feedback>,
     /// What the app reads of the node.
+    #[controls(skip)]
     pub readings: TransportReadings,
 }
 

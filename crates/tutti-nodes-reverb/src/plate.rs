@@ -8,7 +8,7 @@ use tutti_dsp_reverb::{MaxDecay, PlateControls as Aim, PlateLayout, PlateReverb 
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, DesignedValues, Ports, Setting};
 use tutti_nodes_idle::Idle;
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Db, Hz, Mix, Samples, Seconds, StereoWidth, Tail};
 
 /// The lowest bandwidth, 10 Hz.
@@ -24,7 +24,7 @@ const RATE_MAX: Hz = Hz::new(5.0);
 ///
 /// Each control is kept in its range where the reverb reads it, after the control input has moved
 /// it; a cell keeps what was written.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct PlateControls {
     /// The time the tank's loop of eight delays takes to fall 60 dB, from 50 ms to the `max_decay` the
     /// node was built with. The lattices make the slowest frequency take up to 1.75 times as long. A

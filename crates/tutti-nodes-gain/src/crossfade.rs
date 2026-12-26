@@ -10,11 +10,11 @@ use tutti_graph_node::{
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_nodes_idle::Idle;
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Normalized, Samples, Tail};
 
 /// The cell an app writes to move a [`Crossfade`]; clones share the cell.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct CrossfadeControls {
     /// The position of the fade: 0 is the first signal alone and 1 the second alone. A control
     /// input adds to it, and the sum is kept between 0 and 1.

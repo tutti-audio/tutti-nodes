@@ -9,7 +9,7 @@ use tutti_dsp_synthesis as dsp;
 use tutti_dsp_synthesis::{FofControls as Design, MaxGrains};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, DesignedValues, Ports};
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_rt_metrics::{Counter, CounterWriter, counter};
 use tutti_units::{Amplitude, Hz, Losses, Seconds};
 
@@ -23,7 +23,7 @@ pub struct FofReadings {
 
 /// The cells an app writes to move an [`Fof`], and what it reads of it; clones share
 /// both.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct FofControls {
     /// The pitch: the rate grains start at, clamped to 1 Hz up to half the sample rate. A control
     /// input adds octaves to it, at every frame.
@@ -42,6 +42,7 @@ pub struct FofControls {
     /// The level of the sum. A control input adds decibels to it, at every frame.
     pub amplitude: Param<Amplitude>,
     /// What the app reads of the node.
+    #[controls(skip)]
     pub readings: FofReadings,
 }
 

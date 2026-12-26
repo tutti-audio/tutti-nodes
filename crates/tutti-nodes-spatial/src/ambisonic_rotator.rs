@@ -12,7 +12,7 @@ use tutti_dsp_interpolation::Offset;
 use tutti_dsp_spatial::{AmbisonicFormatError, AmbisonicRotator as Dsp, Rotation};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, Ports};
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{ArcDegrees, Azimuth, Direction, Elevation, Samples};
 
 /// The cells an app writes to move an [`AmbisonicRotator`]; clones share the cells.
@@ -20,7 +20,7 @@ use tutti_units::{ArcDegrees, Azimuth, Direction, Elevation, Samples};
 /// The bearing and the roll are clamped to -360 up to 360 degrees and wrapped to -180 up to 180
 /// where the node reads them, after the control input has moved them, and the height to -90 up to
 /// 90 degrees; the cells keep what was written.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct AmbisonicRotatorControls {
     /// The bearing the front of the field is carried to, in degrees, counter-clockwise from the
     /// front. A control input adds degrees to it.

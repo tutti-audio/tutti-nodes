@@ -15,7 +15,7 @@ use tutti_graph_node::{
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_nodes_idle::Idle;
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Normalized, SampleRate, Seconds, Tail};
 
 /// The longest time a stage cell reads as, 60 s.
@@ -25,7 +25,7 @@ pub const MAX_STAGE_TIME: Seconds = Seconds::new(60.0);
 ///
 /// A time is clamped to 0 up to [`MAX_STAGE_TIME`] and the sustain level to 0 up to 1, where the
 /// node reads them; a cell keeps what was written. A time of 0 is a stage that takes no frame.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct EnvelopeControls {
     /// Silence before the attack. A control input adds seconds to it.
     pub delay: Param<Seconds>,

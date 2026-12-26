@@ -12,7 +12,7 @@ use tutti_mpe::Zones;
 use tutti_nodes_control::{
     Control, PlaceSource, Ports, ReaderInUse, Replacer, SyncedTransport, TransportSource,
 };
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_rt_metrics::{Gauge, GaugeWriter, SharedCounter, gauge};
 use tutti_rt_seqlock::Generation;
 use tutti_sfz::ControllerError;
@@ -259,22 +259,31 @@ impl<F> fmt::Debug for SfzNode<F> {
 }
 
 /// What the app keeps of an [`SfzNode`]: what it plays and what it has done.
+#[derive(Controls)]
 pub struct SfzHandle<F> {
     /// The gain of every output, sends among them, 1 to start with. The control input moves it
     /// in decibels.
     pub level: Param<Amplitude>,
     /// The counts.
+    #[controls(skip)]
     pub readings: SfzReadings,
+    #[controls(skip)]
     config: SfzConfig,
+    #[controls(skip)]
     replacer: Replacer<Version<F>>,
     /// The versions not yet given back, the one set last at the end.
+    #[controls(skip)]
     versions: Vec<Arc<Version<F>>>,
     /// The instrument set last.
+    #[controls(skip)]
     loaded: Arc<LoadedSfz<F>>,
     /// What the app has set of instruments' own controllers, whatever file it set it for.
+    #[controls(skip)]
     set: Vec<(SourceNumber, Normalized)>,
+    #[controls(skip)]
     sets: GaugeWriter<u64>,
     /// How many sets there have been.
+    #[controls(skip)]
     count: u64,
 }
 

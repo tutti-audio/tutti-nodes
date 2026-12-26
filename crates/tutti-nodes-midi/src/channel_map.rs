@@ -4,6 +4,7 @@ use arc_lend::Publisher;
 use tutti_buffers::Float;
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_midi_effects::Routes;
+use tutti_param::Controls;
 
 use crate::NOTES;
 use crate::notes::{self, Settings};
@@ -42,12 +43,14 @@ pub struct ChannelMap {
 }
 
 /// The handle of a [`ChannelMap`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct ChannelMapControls {
     /// The routes of what comes from the next call on. A publish allocates and frees: not for the
     /// audio thread.
+    #[controls(skip)]
     pub routes: Publisher<Routes>,
     /// What the node refused, dropped and could not match.
+    #[controls(skip)]
     pub readings: NoteReadings,
 }
 

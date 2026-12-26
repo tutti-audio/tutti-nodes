@@ -8,7 +8,7 @@ use tutti_dsp_reverb::{MaxDecay, SpringControls as Aim, SpringLayout, SpringReve
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, DesignedValues, Ports};
 use tutti_nodes_idle::Idle;
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Db, Hz, Mix, Samples, Seconds, Tail};
 
 /// The lowest tone, 20 Hz.
@@ -18,7 +18,7 @@ const TONE_MIN: Hz = Hz::new(20.0);
 ///
 /// Each control is kept in its range where the reverb reads it, after the control input has moved
 /// it; a cell keeps what was written.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct SpringControls {
     /// The time the slowest trip of the loop takes to fall 60 dB, from 50 ms to the layout's longest
     /// decay. The other trips of the chirp are shorter and fall at least as fast. A control input adds

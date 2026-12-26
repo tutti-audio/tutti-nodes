@@ -14,7 +14,7 @@ use tutti_nodes_control::{
     Control, DesignedValues, Grid, Ports, TransportReadings, TransportSource, run_range,
 };
 use tutti_nodes_idle::Idle;
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{BeatDuration, Bipolar, Frame, Hz, Samples, Tail};
 
 /// The cells an app writes to move an [`AutoPan`]; clones share the cells.
@@ -22,7 +22,7 @@ use tutti_units::{BeatDuration, Bipolar, Frame, Hz, Samples, Tail};
 /// The rate is clamped to plus or minus half the sample rate it is prepared for and the depth to
 /// `-1..=1`, where the effect reads them, after the control input has moved them; a cell keeps what
 /// was written.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct AutoPanControls {
     /// How fast the position sweeps; a negative rate runs the wave backwards. A control input moves
     /// it in octaves: +1 doubles it.
@@ -34,7 +34,7 @@ pub struct AutoPanControls {
 
 /// The cells an app writes to move an [`AutoPan`] made [`synced`](AutoPan::synced); clones share the
 /// cells.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct SyncedAutoPanControls {
     /// The beats of one cycle: 1 is a quarter note. A length that is not above zero and finite
     /// holds the wave at the start of its first cycle.
@@ -42,6 +42,7 @@ pub struct SyncedAutoPanControls {
     /// As [`AutoPanControls::depth`].
     pub depth: Param<Bipolar>,
     /// What the app reads of the node.
+    #[controls(skip)]
     pub readings: TransportReadings,
 }
 

@@ -10,14 +10,14 @@ use tutti_graph_node::{
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Hz, SampleRate, Tail};
 
 /// The cell an app writes to move a [`RingModulator`]; clones share the cell.
 ///
 /// The frequency is clamped to `0..=` half the sample rate it is prepared for, where the effect
 /// reads it, after the control input has moved it; a cell keeps what was written.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct RingModulatorControls {
     /// The carrier's frequency. A control input moves it in octaves: +1 doubles it.
     pub frequency: Param<Hz>,

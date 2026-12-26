@@ -9,14 +9,14 @@ use tutti_graph_node::{
     AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{Control, Ports};
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Amplitude, Hz, Normalized, SampleRate};
 
 /// The cells an app writes to move a [`WavetableOscillator`]; clones share the cells.
 ///
 /// The frequency is the dsp's to limit: a frequency below zero is read as zero, one above Nyquist
 /// as Nyquist, and a NaN or an infinity stops the phase.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct WavetableControls {
     /// The frequency. A control input moves it in octaves, at every frame.
     pub frequency: Param<Hz>,

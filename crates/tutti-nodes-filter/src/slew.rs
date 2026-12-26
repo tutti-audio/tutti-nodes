@@ -10,7 +10,7 @@ use tutti_graph_node::{
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_nodes_idle::Idle;
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Ballistics, SampleRate, Seconds, Tail};
 
 use crate::design::GRID;
@@ -18,7 +18,7 @@ use crate::design::GRID;
 /// The cells an app writes to move a [`Slew`]; clones share the cells.
 ///
 /// Each time is kept from zero up; zero follows the signal at once.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct SlewControls {
     /// The time constant while the signal is above the output. A control input moves it in
     /// octaves.

@@ -9,14 +9,14 @@ use tutti_graph_node::{
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Hz, Tail};
 
 /// The cell an app writes to move a [`FrequencyShifter`]; clones share the cell.
 ///
 /// The shift is clamped to plus or minus half the sample rate it is prepared for, where the effect
 /// reads it, after the control input has moved it; a cell keeps what was written.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct FrequencyShifterControls {
     /// How far every frequency moves, up when positive and down when negative. A control input adds
     /// hertz to it.

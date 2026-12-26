@@ -8,17 +8,20 @@ use tutti_graph_node::{
     AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{Ports, Published, SyncedTransport, TransportReadings, TransportSource};
+use tutti_param::Controls;
 use tutti_rt_metrics::SharedCounter;
 use tutti_timeline::Playback;
 use tutti_units::{Frame, Losses, Samples};
 
 /// The cell an app publishes through to change what an [`Automation`] plays; clones share it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct AutomationControls {
     /// The curve played. One published in place of it is swapped whole at the start of the next
     /// call. A publish allocates and frees: not for the audio thread.
+    #[controls(skip)]
     pub curve: Publisher<BreakpointCurve>,
     /// What the app reads of the node.
+    #[controls(skip)]
     pub readings: TransportReadings,
 }
 

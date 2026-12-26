@@ -10,14 +10,14 @@ use tutti_graph_node::{
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{BitDepth, HoldFactor, Tail};
 
 /// The cells an app writes to move a [`BitCrusher`]; clones share the cells.
 ///
 /// The depth is kept from 1 to 32 bits and the hold from 1 frame up to `HoldFactor::MAX` where the
 /// node reads them, after the control input has moved them; a cell keeps what was written.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct BitCrusherControls {
     /// The word length of the quantizer, in bits; fractional values are taken. A control input
     /// adds bits.

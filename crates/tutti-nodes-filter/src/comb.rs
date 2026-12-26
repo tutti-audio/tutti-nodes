@@ -12,7 +12,7 @@ use tutti_dsp_section::OnePole;
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, Ports};
 use tutti_nodes_idle::Idle;
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Bipolar, Latency, Normalized, SampleRate, Samples, Tail};
 
 pub use tutti_dsp_delay_line::CombForm;
@@ -24,7 +24,7 @@ pub use tutti_dsp_delay_line::CombForm;
 /// loop's pole stops at 0.99, as the gain does: a damping past that is the darkest loop. Both are
 /// clamped where the filter reads them, after the control input has moved them; a cell keeps what
 /// was written.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct CombControls {
     /// The coefficient of the delayed signal. A control input moves it linearly.
     pub gain: Param<Bipolar>,

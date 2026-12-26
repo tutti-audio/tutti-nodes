@@ -9,11 +9,11 @@ use tutti_dsp_synthesis as dsp;
 use tutti_dsp_synthesis::{PulseCount, VosimControls as Design};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, DesignedValues, Ports};
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Amplitude, Hz, Normalized};
 
 /// The cells an app writes to move a [`Vosim`]; clones share the cells.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct VosimControls {
     /// The pitch: the rate of the pulse trains, clamped to 1 Hz up to half the sample rate. A
     /// control input adds octaves to it, at every frame.

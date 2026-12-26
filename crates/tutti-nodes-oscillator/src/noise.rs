@@ -8,11 +8,11 @@ use tutti_graph_node::{
     AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{Control, Ports};
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::Amplitude;
 
 /// The cell an app writes to move a [`Noise`] node; clones share it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct NoiseControls {
     /// The amplitude, a linear gain. A control input moves it in decibels, at every frame, and the
     /// result is kept at or below [`MAX_AMPLITUDE`](crate::MAX_AMPLITUDE).

@@ -8,7 +8,7 @@ use tutti_dsp_interpolation::Offset;
 use tutti_dsp_section::Svf;
 use tutti_graph_node::{AudioInputs, Declaration, Processor};
 use tutti_nodes_control::{Control, Ports};
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Db, Hz, Q, SampleRate};
 
 /// The cells an app writes to move an [`EqBand`](crate::EqBand) or a [`Bell`](crate::Bell);
@@ -18,7 +18,7 @@ use tutti_units::{Db, Hz, Q, SampleRate};
 /// the quality factor to `Svf::MIN_Q` up to `Svf::MAX_Q` (0.01 to 1000) and the gain to the range
 /// the node documents, where the band reads them, after the control input has moved them; a cell
 /// keeps what was written.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct EqControls {
     /// The centre of a bell, the corner of a shelf. A control input moves it in octaves.
     pub frequency: Param<Hz>,

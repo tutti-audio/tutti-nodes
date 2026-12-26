@@ -219,6 +219,10 @@ impl<P> PluginNode<P> {
     /// A CLAP parameter that can be modulated gets the signal as modulation: its value, and what the plugin shows and
     /// saves, stay `value`.
     ///
+    /// Give each parameter a `value` of its own. The label of the input, by which
+    /// [`control_label`](tutti_nodes_control::control_label) finds it, is that of `value`, and only the first of two
+    /// inputs with one label is found.
+    ///
     /// # Errors
     ///
     /// The node is as it was. The plugin does not let the parameter be automated or modulated, the parameter has a

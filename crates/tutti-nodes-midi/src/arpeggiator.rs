@@ -6,7 +6,7 @@ use arc_lend::Publisher;
 use tutti_buffers::Float;
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_midi_effects::{ArpSettings, Counts, Pattern, StepTiming};
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_rt_metrics::SharedCounter;
 use tutti_ump::{Group, Ump};
 use tutti_units::{BeatDuration, Frame, Hz, Losses, Normalized};
@@ -76,11 +76,12 @@ pub struct ArpeggiatorReadings {
 }
 
 /// The handle of an [`Arpeggiator`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct ArpeggiatorControls {
     /// The rate, or the beat division.
     pub step: StepControl,
     /// The order of the notes. A publish allocates and frees: not for the audio thread.
+    #[controls(skip)]
     pub pattern: Publisher<Pattern>,
     /// The octaves played: [`ArpSettings::octaves`].
     pub octaves: Param<u8>,
@@ -89,6 +90,7 @@ pub struct ArpeggiatorControls {
     /// Whether a chord stays once its keys are up.
     pub latch: Param<bool>,
     /// What the app reads of the node.
+    #[controls(skip)]
     pub readings: ArpeggiatorReadings,
 }
 

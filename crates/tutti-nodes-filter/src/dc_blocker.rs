@@ -8,7 +8,7 @@ use tutti_dsp_interpolation::Offset;
 use tutti_dsp_section::{Filter, FirstOrder};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, Ports};
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Hz, SampleRate};
 
 /// The cell an app writes to move a [`DcBlocker`]; clones share it.
@@ -16,7 +16,7 @@ use tutti_units::{Hz, SampleRate};
 /// The corner is clamped to [`MIN_CUTOFF`](crate::MIN_CUTOFF) up to 0.499 of the sample rate,
 /// where the filter reads it, after the control input has moved it; a cell keeps what was
 /// written.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct DcBlockerControls {
     /// The corner: a constant input decays with the time constant `1 / (2 pi corner)`. A control
     /// input moves it in octaves.

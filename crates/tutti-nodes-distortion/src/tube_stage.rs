@@ -10,14 +10,14 @@ use tutti_dsp_nonlinear::{TubeDrive, TubeStage as Dsp, TubeStageControls as Aim}
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::Control;
 use tutti_nodes_idle::Idle;
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Latency, Samples, Tail, Unit};
 
 /// The cell an app writes to move a [`TubeStage`]; clones share it.
 ///
 /// The cell holds a [`TubeDrive`], -60 dB to +30 dB, and what a control input adds stops at those
 /// ends.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct TubeStageControls {
     /// The gain into the tube in decibels over 1 V a unit of signal. A control input adds
     /// decibels.

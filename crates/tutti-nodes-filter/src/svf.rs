@@ -12,7 +12,7 @@ use tutti_dsp_section::{
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, Ports, Setting};
 use tutti_nodes_idle::Idle;
-use tutti_param::{Param, Stepped};
+use tutti_param::{Controls, Param, Stepped};
 use tutti_units::{Hz, Latency, Q, SampleRate, Samples, Tail};
 
 /// The cells an app writes to move a [`Svf`]; clones share the cells.
@@ -23,7 +23,7 @@ use tutti_units::{Hz, Latency, Q, SampleRate, Samples, Tail};
 /// adds is clamped by the filter to the dsp's own ranges: the resonance to the same one, the cutoff
 /// to `Svf::cutoff_range`, whose lower edge is 1 Hz, so an input may take the cutoff below the 20 Hz
 /// that bounds the cell.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct SvfControls {
     /// The cutoff or centre frequency. A control input moves it in octaves, frame by frame.
     pub cutoff: Param<Hz>,

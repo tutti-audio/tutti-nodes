@@ -8,7 +8,7 @@ use tutti_dsp_interpolation::Offset;
 use tutti_dsp_section::{MAX_GAIN, Series, SeriesFilter, SvfCoefficients};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, Ports};
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Db, SampleRate};
 
 pub use tutti_dsp_recursive_design::GraphicBands;
@@ -20,7 +20,7 @@ const MAX_BANDS: usize = 31;
 ///
 /// Each gain is clamped to the dsp's `MAX_GAIN` (200 dB) either way, where the filter reads it,
 /// after the control input has moved it; a cell keeps what was written.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct GraphicControls {
     /// The gain of each band, lowest band first, as many as the bank's
     /// [`count`](GraphicBands::count). A control input moves it linearly, in decibels.

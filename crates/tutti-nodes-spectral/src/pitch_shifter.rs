@@ -11,7 +11,7 @@ use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Mix, SampleRate, Samples, Semitones, StretchFactor, Tail};
 
 /// The step of the control grid, in frames: the shift and the mix are taken at every frame that is
@@ -19,7 +19,7 @@ use tutti_units::{Mix, SampleRate, Samples, Semitones, StretchFactor, Tail};
 const GRID: usize = 16;
 
 /// The cells an app writes to move a [`PitchShifter`]; clones share the cells.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct PitchShifterControls {
     /// The shift, in semitones, from -24 to 24. A control input adds to it, in semitones.
     pub semitones: Param<Semitones>,

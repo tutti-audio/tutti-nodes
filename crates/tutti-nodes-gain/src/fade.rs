@@ -6,11 +6,11 @@ use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::{Control, Ports};
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Normalized, Samples};
 
 /// The cell an app writes to start a [`Fade`]; clones share the cell.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct FadeControls {
     /// The level the fade is going to, 0 (silence) up to 1 (the signal as it is). A control input
     /// adds to it, and the sum is kept between 0 and 1.

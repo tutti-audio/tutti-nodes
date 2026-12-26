@@ -13,7 +13,7 @@ use tutti_graph_node::{
 };
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Ballistics, Db, Seconds, Tail};
 
 /// The frames between two reads of the cells, at every frame that is a multiple of it.
@@ -25,7 +25,7 @@ const GRID: usize = 16;
 /// `MAX_THRESHOLD` of the dsp (400 dB), the boost and the cut from 0 to the dsp's
 /// `LevellerControls::MAX_RANGE` (60 dB) and the times from zero up.
 /// What a control input adds at a frame is bounded by the dsp's domain and not by the cell's range.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct LevellerControls {
     /// The short-term loudness, in LKFS, the output is moved to. A control input adds dB.
     pub target: Param<Db>,

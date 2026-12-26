@@ -12,14 +12,14 @@ use tutti_nodes_convolution::{
     ResponseRefused, ResponseRunner, ResponseSlot, Swap,
 };
 use tutti_nodes_idle::Idle;
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_units::{Db, Frame, Latency, Samples, Seconds, StereoWidth, Tail};
 
 /// The cells an app writes to move a [`ConvolutionReverb`]; clones share the cells.
 ///
 /// Each control is kept in its range where the reverb reads it, after the control input has moved
 /// it; a cell keeps what was written.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct ConvolutionReverbControls {
     /// The pre-delay, `0` to [`MAX_PRE_DELAY`](crate::MAX_PRE_DELAY), before the convolution. A
     /// control input adds seconds.
