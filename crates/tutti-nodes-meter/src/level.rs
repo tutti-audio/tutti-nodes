@@ -32,8 +32,9 @@ pub enum Level {
     Peak,
     /// The *root mean square*: the average strength of the signal.
     ///
-    /// The reading rises and falls slowly. With the default time, [`RMS_TIME`], a steady signal
-    /// reaches 99% of its mean square in 300 ms, the rise time of a VU meter (IEC 60268-17).
+    /// The reading rises and falls slowly. With the default time, [`RMS_TIME`], the reading of a
+    /// steady signal reaches 99% of its level in 300 ms, the rise time of a VU meter
+    /// (IEC 60268-17).
     Rms,
 }
 
@@ -43,10 +44,12 @@ pub enum Level {
 /// 37% of itself.
 pub const PEAK_FALL_TIME: Seconds = Seconds::new(1.7 / core::f64::consts::LN_10);
 
-/// The default time of a [`Level::Rms`] meter: 99% of a steady signal's mean square in 300 ms.
+/// The default time of a [`Level::Rms`] meter: 99% of a steady signal's level in 300 ms.
 ///
-/// It is a *time constant*, `0.3 s / ln 100`, about 65 ms.
-pub const RMS_TIME: Seconds = Seconds::new(0.3 / (2.0 * core::f64::consts::LN_10));
+/// It is the *time constant* of the mean square, whose root is the reading:
+/// `0.3 s / -ln(1 - 0.99^2)`, about 77 ms.
+// The divisor is `-ln(1 - 0.99^2)`, which no `const` can work out.
+pub const RMS_TIME: Seconds = Seconds::new(0.3 / 3.917_035_547_251_688_7);
 
 /// The knob and the readings of a [`LevelMeter`].
 ///

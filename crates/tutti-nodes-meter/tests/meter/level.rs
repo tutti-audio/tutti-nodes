@@ -80,17 +80,20 @@ fn the_peak_falls_20_db_in_1_7_seconds() {
     assert!((PEAK_FALL_TIME.get() * 10f64.ln() - 1.7).abs() < 1e-12);
 }
 
-/// An RMS meter's default time is the VU meter's rise (IEC 60268-17): a steady signal reaches 99%
-/// of its power in 300 ms, so a constant 1.0 reads `10 log10 0.99` = -0.0436 dB at 300 ms.
+/// An RMS meter's default time is the VU meter's rise (IEC 60268-17): the reading of a steady signal,
+/// the level and not its square, reaches 99% in 300 ms, so a constant 1.0 reads `20 log10 0.99` =
+/// -0.0873 dB at 300 ms. The mean square is then `0.99^2`, which a time constant `tau` reaches as
+/// `1 - e^(-0.3 / tau)`.
 #[test]
-fn the_rms_reaches_99_percent_of_the_power_in_300_ms() {
+fn the_rms_reading_reaches_99_percent_in_300_ms() {
     let (mut node, controls) = LevelMeter::<f64>::new(ChannelMap::MONO, Level::Rms);
     let readings = controls.readings;
     let mut played = Played::new(&mut node);
     let one = |_: usize, _: u64| 1.0;
     let got = level_at_end(&mut played, &readings, frames(0.3), &one);
-    assert!((got - 10.0 * 0.99f64.log10()).abs() <= 0.006, "{got} dB");
-    assert!((RMS_TIME.get() * 100f64.ln() - 0.3).abs() < 1e-12);
+    assert!((got - 20.0 * 0.99f64.log10()).abs() <= 0.006, "{got} dB");
+    let reading = (-(-0.3 / RMS_TIME.get()).exp_m1()).sqrt();
+    assert!((reading - 0.99).abs() < 1e-12, "{reading}");
 }
 
 /// A time of zero reads the level at once: the peak is gone from the next block, the RMS is the

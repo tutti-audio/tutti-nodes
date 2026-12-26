@@ -1426,7 +1426,7 @@ takes it measures from nothing, and a reading of nothing yet is `None`.
 - A full-scale sine reads 0 dBFS on the peak meter (a quarter-rate sine of samples 0, 1, 0, -1) and
   -3.01 dBFS on the RMS meter.
 - The peak meter's default fall is 20 dB in 1.7 s (IEC 60268-18).
-- The RMS meter's default rise is 99% of the power in 300 ms (the VU meter of IEC 60268-17).
+- The RMS meter's default reading rises to 99% of a steady level in 300 ms (the VU meter of IEC 60268-17).
 - A 0 dBFS 997 Hz sine in one channel reads -3.01 LKFS (BS.1770-5 Annex 1). A stereo sine at -23.0 dBFS reads
   -23.0 LUFS momentary, short-term and integrated within 0.1 LU (EBU Tech 3341).
 - A part 30 dB under the rest is under the relative gate and leaves the integrated loudness where it was
@@ -1440,7 +1440,7 @@ takes it measures from nothing, and a reading of nothing yet is `None`.
   channels exactly -1 and 0.
 
 *Test* (`tutti-nodes-meter`): `a_full_scale_sine_peaks_at_0_dbfs`; `a_full_scale_sine_reads_minus_3_01_dbfs_on_an_rms_meter`;
-`the_peak_falls_20_db_in_1_7_seconds`; `the_rms_reaches_99_percent_of_the_power_in_300_ms`;
+`the_peak_falls_20_db_in_1_7_seconds`; `the_rms_reading_reaches_99_percent_in_300_ms`;
 `a_full_scale_997_hz_sine_in_one_channel_reads_minus_3_01_lkfs`; `a_stereo_sine_at_minus_23_dbfs_reads_minus_23_lufs`;
 `a_part_30_db_under_the_rest_is_gated_out_of_the_integrated_loudness`; `two_tones_10_lu_apart_have_a_range_of_10_lu`;
 `a_tone_with_samples_45_degrees_from_its_peaks_reads_0_db_tp_not_minus_3`; `the_channels_of_a_5_1_map_weigh_as_the_table_says`;
