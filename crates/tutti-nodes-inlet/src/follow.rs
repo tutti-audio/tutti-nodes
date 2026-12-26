@@ -487,6 +487,13 @@ impl<F: Float + rubato::Sample> FollowProcessor<F> {
         io.audio_output(out).silence();
     }
 
+    /// Says that nothing after the last frame made is played without a gap. What the resampler
+    /// still has then is never played.
+    fn end_position(&mut self) {
+        let end = (self.cursor.at + self.cursor.step).min(self.ring.taken as f64);
+        self.ring.position.end_at(SampleSpan::clamped(end));
+    }
+
     /// Starts to play when the ring of `in_ring` frames has the target and the frame the
     /// resampler's window takes ahead on its first read: drops the older frames and gives the
     /// fill the loop reads, the target. `None` while the ring has less.
@@ -506,6 +513,13 @@ impl<F: Float + rubato::Sample> FollowProcessor<F> {
         self.lead.set((self.target + OUTPUT_DELAY).get() as u64);
         self.state = State::Playing;
         Some(target)
+    }
+}
+
+/// A graph can go on without the node, and nobody knows for how long.
+impl<F: Float + rubato::Sample> Drop for FollowProcessor<F> {
+    fn drop(&mut self) {
+        self.end_position();
     }
 }
 
@@ -569,10 +583,13 @@ impl<F: Float + rubato::Sample> Processor<F> for FollowProcessor<F> {
                 output: start + Samples::new(offset),
                 input: SampleSpan::clamped(input),
                 ratio,
+                first_input: SampleSpan::clamped(self.cursor.first as f64),
+                end_input: None,
             });
         }
         if ready < need {
             // The ring is dry: the next start is from an empty window.
+            self.end_position();
             self.resampler.reset();
             if self.controller.set_point().is_none() {
                 self.cut_short = self.cut_short.saturating_add(1);

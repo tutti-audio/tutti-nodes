@@ -7,7 +7,7 @@ use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Mutex, PoisonError};
 use tutti_buffers::{ChannelCount, ChannelMap, Float, Interleaved, Planes, PlanesMut};
 use tutti_rt_metrics::Counter;
-use tutti_units::{Losses, SampleRate, Samples};
+use tutti_units::{Losses, SampleRate, SampleSpan, Samples};
 
 /// The producer's end of an audio inlet's queue.
 ///
@@ -192,6 +192,13 @@ pub(crate) struct RingEnd<F> {
     /// front, from 0.
     pub(crate) taken: u64,
     pub(crate) position: PositionWriter,
+}
+
+impl<F: Float> RingEnd<F> {
+    /// Says that the frames after those taken so far are not played without a gap.
+    pub(crate) fn end_position(&mut self) {
+        self.position.end_at(SampleSpan::clamped(self.taken as f64));
+    }
 }
 
 impl<F> core::fmt::Debug for RingEnd<F> {

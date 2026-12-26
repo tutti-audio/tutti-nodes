@@ -107,6 +107,7 @@ impl<F: Float> Node<F> for Inlet<F> {
         let out = ports.audio_output(self.map);
         let processor = InletProcessor {
             ring: consumer,
+            first_input: None,
             losses,
             width: self.map.channels().count(),
             out,
@@ -117,9 +118,18 @@ impl<F: Float> Node<F> for Inlet<F> {
 
 struct InletProcessor<F: Float> {
     ring: Loan<RingEnd<F>>,
+    /// The first frame played since the queue ran out, `None` while it is empty.
+    first_input: Option<SampleSpan>,
     losses: CounterWriter<Losses>,
     width: usize,
     out: AudioOutput,
+}
+
+/// A graph can go on without the node, and nobody knows for how long.
+impl<F: Float> Drop for InletProcessor<F> {
+    fn drop(&mut self) {
+        self.ring.end_position();
+    }
 }
 
 impl<F: Float> Processor<F> for InletProcessor<F> {
@@ -131,12 +141,19 @@ impl<F: Float> Processor<F> for InletProcessor<F> {
         let ready = (ring.consumer.slots() / self.width.max(1)).min(frames);
         pop_into(&mut ring.consumer, &mut out, 0, ready);
         if ready > 0 {
+            let input = SampleSpan::clamped(ring.taken as f64);
             ring.position.set(InletPosition {
                 output: start,
-                input: SampleSpan::clamped(ring.taken as f64),
+                input,
                 ratio: ClockRatio::UNITY,
+                first_input: *self.first_input.get_or_insert(input),
+                end_input: None,
             });
             ring.taken += ready as u64;
+        }
+        if ready < frames {
+            ring.end_position();
+            self.first_input = None;
         }
         for channel in 0..self.width {
             out.plane_mut(channel)[ready..frames].fill(F::SILENCE);
