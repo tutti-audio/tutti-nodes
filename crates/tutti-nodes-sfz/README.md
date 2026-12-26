@@ -96,7 +96,6 @@ features, `decode-wav`, `decode-aiff`, `decode-flac`, `decode-vorbis` and `decod
 by default: a region whose sample cannot be decoded is left out and listed by `Bank::skipped`.
 
 ```
-use std::borrow::Cow;
 use tutti_nodes_sfz::{LoadSfz, SfzConfig, SfzNode};
 use tutti_sfz::SampleSource;
 use tutti_sfz_file::{Limits, NoIncludes, Text};
@@ -105,9 +104,10 @@ use tutti_sfz_file::{Limits, NoIncludes, Text};
 struct NoFiles;
 
 impl SampleSource for NoFiles {
+    type Reader<'a> = std::io::Empty;
     type Error = std::io::Error;
 
-    fn sample(&mut self, _: &Text) -> Result<Cow<'_, [u8]>, Self::Error> {
+    fn open(&self, _: &Text) -> Result<Self::Reader<'_>, Self::Error> {
         Err(std::io::ErrorKind::NotFound.into())
     }
 }

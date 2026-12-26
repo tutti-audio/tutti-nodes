@@ -1,8 +1,8 @@
 //! Instruments over sample files of constants and ramps, and the rig that plays them.
 
 use core::num::NonZeroUsize;
-use std::borrow::Cow;
 use std::f64::consts::FRAC_PI_4;
+use std::io::Cursor;
 use std::sync::Arc;
 
 use assert_no_alloc::assert_no_alloc;
@@ -61,17 +61,18 @@ pub(crate) struct Files;
 pub(crate) struct NoFile;
 
 impl SampleSource for Files {
+    type Reader<'a> = Cursor<Vec<u8>>;
     type Error = NoFile;
 
-    fn sample(&mut self, path: &Text) -> Result<Cow<'_, [u8]>, NoFile> {
+    fn open(&self, path: &Text) -> Result<Cursor<Vec<u8>>, NoFile> {
         let path = path.as_bytes();
         if path == b"ramp.wav" {
-            return Ok(wav((0..LENGTH).map(|i| i as f32 / 100_000.0)).into());
+            return Ok(Cursor::new(wav((0..LENGTH).map(|i| i as f32 / 100_000.0))));
         }
         match path {
             [b'c', tenths @ b'0'..=b'9', b'.', b'w', b'a', b'v'] => {
                 let value = f32::from(tenths - b'0') / 10.0;
-                Ok(wav((0..LENGTH).map(|_| value)).into())
+                Ok(Cursor::new(wav((0..LENGTH).map(|_| value))))
             }
             _ => Err(NoFile),
         }

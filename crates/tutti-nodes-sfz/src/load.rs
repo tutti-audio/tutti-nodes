@@ -16,7 +16,6 @@ use crate::effects::EffectPlan;
 /// is never the audio thread.
 ///
 /// ```
-/// use std::borrow::Cow;
 /// use tutti_nodes_sfz::{LoadError, LoadSfz};
 /// use tutti_sfz::SampleSource;
 /// use tutti_sfz_file::{Limits, NoIncludes, Text};
@@ -25,9 +24,10 @@ use crate::effects::EffectPlan;
 /// struct NoFiles;
 ///
 /// impl SampleSource for NoFiles {
+///     type Reader<'a> = std::io::Empty;
 ///     type Error = std::io::Error;
 ///
-///     fn sample(&mut self, _: &Text) -> Result<Cow<'_, [u8]>, Self::Error> {
+///     fn open(&self, _: &Text) -> Result<Self::Reader<'_>, Self::Error> {
 ///         Err(std::io::ErrorKind::NotFound.into())
 ///     }
 /// }

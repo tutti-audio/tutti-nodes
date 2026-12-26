@@ -9,8 +9,8 @@
 //!
 //! `cargo run -p tutti-nodes-sfz --features decode-wav --example effects`
 
-use std::borrow::Cow;
 use std::error::Error;
+use std::io::Cursor;
 
 use tutti_buffers::{ChannelMap, MaxBlock};
 use tutti_dsp_delay_line::DelayTime;
@@ -45,9 +45,10 @@ const TEXT: &str = "
 struct Impulse;
 
 impl SampleSource for Impulse {
+    type Reader<'a> = Cursor<Vec<u8>>;
     type Error = std::io::Error;
 
-    fn sample(&mut self, _: &Text) -> Result<Cow<'_, [u8]>, Self::Error> {
+    fn open(&self, _: &Text) -> Result<Self::Reader<'_>, Self::Error> {
         let data: Vec<u8> = (0..64)
             .flat_map(|i| if i == 0 { 1.0_f32 } else { 0.0 }.to_le_bytes())
             .collect();
@@ -63,7 +64,7 @@ impl SampleSource for Impulse {
         file.extend(b"data");
         file.extend((data.len() as u32).to_le_bytes());
         file.extend(data);
-        Ok(file.into())
+        Ok(Cursor::new(file))
     }
 }
 

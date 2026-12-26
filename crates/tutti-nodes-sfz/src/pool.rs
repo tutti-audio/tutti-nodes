@@ -8,7 +8,8 @@ use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::{MidiChannel, U7};
 use tutti_rt_metrics::SharedCounter;
 use tutti_sfz::{
-    Bank, Inputs, NoteRecord, Orders, SoundingVoice, Strike, Voice, VoiceSettings, World,
+    Bank, Inputs, InstrumentState, NoteRecord, Orders, SincTables, SoundingVoice, Strike, Voice,
+    VoiceSettings, Window, World,
 };
 use tutti_sfz_file::RegionIndex;
 use tutti_units::{Amplitude, Losses};
@@ -72,10 +73,31 @@ impl Sounding {
     }
 }
 
+/// What a voice reads beside its bank and its own pages.
+pub(crate) struct Sources<'a, W, F> {
+    pub(crate) instrument: &'a InstrumentState,
+    pub(crate) world: &'a W,
+    pub(crate) sinc: &'a SincTables<F>,
+}
+
+impl<'a, W, F> Sources<'a, W, F> {
+    /// The voice's inputs, with its pages in `window`.
+    pub(crate) fn through(self, window: &'a Window) -> Inputs<'a, W, F> {
+        Inputs {
+            instrument: self.instrument,
+            world: self.world,
+            sinc: self.sinc,
+            window,
+        }
+    }
+}
+
 /// One voice and, while it sounds, what for.
 #[derive(Debug)]
 pub(crate) struct Slot<F: Float> {
     pub(crate) voice: Voice<F>,
+    /// The pages of the voice's sample, empty where it is in memory whole.
+    pub(crate) window: Window,
     pub(crate) sounding: Option<Sounding>,
 }
 
@@ -117,6 +139,7 @@ impl<F: Float + SamplePoint<F>> Pool<F> {
         let slots = (0..voices + FADING)
             .map(|_| Slot {
                 voice: Voice::new(settings),
+                window: Window::new(),
                 sounding: None,
             })
             .collect();
@@ -169,10 +192,11 @@ impl<F: Float + SamplePoint<F>> Pool<F> {
         place: usize,
         note: Option<u32>,
         bank: &Bank,
-        inputs: &Inputs<'_, impl World, F>,
+        sources: Sources<'_, impl World, F>,
     ) {
         let slot = &mut self.slots[index];
-        slot.voice.start(bank, pending.strike, inputs);
+        slot.voice
+            .start(bank, pending.strike, &sources.through(&slot.window));
         if pending.off {
             slot.voice.turn_off(bank);
         }

@@ -2,7 +2,6 @@
 
 use crate::rig::{Case, Made, Signal, assert_honest, case, plain, render, stopped};
 use core::num::NonZeroUsize;
-use std::borrow::Cow;
 use std::sync::Arc;
 use tutti_buffers::{
     AmbisonicFormat, AmbisonicOrder, ChannelCount, ChannelIndex, ChannelMap, Planes, SoundSystem,
@@ -785,9 +784,10 @@ fn sine_sfz<F: tutti_buffers::Float>() -> std::sync::Arc<LoadedSfz<F>> {
 struct NoFiles;
 
 impl tutti_sfz::SampleSource for NoFiles {
+    type Reader<'a> = std::io::Empty;
     type Error = std::io::Error;
 
-    fn sample(&mut self, _: &tutti_sfz_file::Text) -> Result<Cow<'_, [u8]>, Self::Error> {
+    fn open(&self, _: &tutti_sfz_file::Text) -> Result<Self::Reader<'_>, Self::Error> {
         Err(std::io::ErrorKind::NotFound.into())
     }
 }

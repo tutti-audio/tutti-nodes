@@ -3411,15 +3411,17 @@ dependencies = [
 [[package]]
 name = "tutti-sfz"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-sfz?rev=18f34c84a3e0332ee38189ff30df94c5ac91cf8b#18f34c84a3e0332ee38189ff30df94c5ac91cf8b"
+source = "git+https://github.com/tutti-audio/tutti-sfz?rev=8dda3080e25da639e3b350a7c5da2931912e9f6b#8dda3080e25da639e3b350a7c5da2931912e9f6b"
 dependencies = [
  "thiserror",
  "tutti-aiff",
+ "tutti-audio-file",
  "tutti-buffers",
  "tutti-dsp-interpolation",
  "tutti-dsp-noise",
  "tutti-dsp-nonlinear",
  "tutti-dsp-oscillator",
+ "tutti-dsp-paging",
  "tutti-dsp-quantization",
  "tutti-dsp-sample",
  "tutti-dsp-section",
@@ -3438,7 +3440,7 @@ dependencies = [
 [[package]]
 name = "tutti-sfz-file"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-sfz?rev=18f34c84a3e0332ee38189ff30df94c5ac91cf8b#18f34c84a3e0332ee38189ff30df94c5ac91cf8b"
+source = "git+https://github.com/tutti-audio/tutti-sfz?rev=8dda3080e25da639e3b350a7c5da2931912e9f6b#8dda3080e25da639e3b350a7c5da2931912e9f6b"
 dependencies = [
  "thiserror",
  "tutti-midi1",

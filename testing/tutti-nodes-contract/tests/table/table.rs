@@ -12,7 +12,6 @@ use crate::sinks::{
     audio_tap, event_tap, feedback_send, level_meter, loudness_meter, stereo_meter, true_peak_meter,
 };
 use core::num::NonZeroUsize;
-use std::borrow::Cow;
 use std::sync::Arc;
 use tutti_buffers::{
     AmbisonicFormat, AmbisonicOrder, AudioBuf, ChannelCount, ChannelIndex, ChannelMap, Interleaved,
@@ -1224,9 +1223,10 @@ fn sine_sfz<F: tutti_buffers::Float>() -> std::sync::Arc<LoadedSfz<F>> {
 struct NoFiles;
 
 impl tutti_sfz::SampleSource for NoFiles {
+    type Reader<'a> = std::io::Empty;
     type Error = std::io::Error;
 
-    fn sample(&mut self, _: &tutti_sfz_file::Text) -> Result<Cow<'_, [u8]>, Self::Error> {
+    fn open(&self, _: &tutti_sfz_file::Text) -> Result<Self::Reader<'_>, Self::Error> {
         Err(std::io::ErrorKind::NotFound.into())
     }
 }

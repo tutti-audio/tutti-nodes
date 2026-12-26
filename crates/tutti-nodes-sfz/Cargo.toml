@@ -35,7 +35,7 @@ workspace = true
 
 [dependencies]
 # `Bank`, `Selector` and `Voice`: what an SFZ instrument sounds.
-tutti-sfz.workspace = true
+tutti-sfz = { workspace = true, features = ["std"] }
 # The parsed text a bank is made from.
 tutti-sfz-file.workspace = true
 # `SamplePoint`, the floats a voice reads samples into.

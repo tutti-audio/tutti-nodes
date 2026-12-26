@@ -3,7 +3,6 @@
 //! block of an MPE player's traffic, one Per-Note Pitch Bend a voice.
 
 use core::num::NonZeroUsize;
-use std::borrow::Cow;
 
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use tutti_events::Timed;
@@ -34,9 +33,10 @@ struct NoFiles;
 struct NoFile;
 
 impl SampleSource for NoFiles {
+    type Reader<'a> = std::io::Empty;
     type Error = NoFile;
 
-    fn sample(&mut self, _: &Text) -> Result<Cow<'_, [u8]>, NoFile> {
+    fn open(&self, _: &Text) -> Result<std::io::Empty, NoFile> {
         Err(NoFile)
     }
 }

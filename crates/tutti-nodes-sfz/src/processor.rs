@@ -15,9 +15,7 @@ use tutti_mpe::Zones;
 use tutti_nodes_control::{Control, PlaceReader, PlaceTable, SyncedTransport};
 use tutti_nodes_cut::CutFade;
 use tutti_rt_metrics::{Gauge, GaugeWriter};
-use tutti_sfz::{
-    ChannelInputs, Inputs, Note, NoteRecord, Selector, Transport, Tuning, VoiceSettings,
-};
+use tutti_sfz::{ChannelInputs, Note, NoteRecord, Selector, Transport, Tuning, VoiceSettings};
 use tutti_sfz_file::SourceNumber;
 use tutti_timeline::PlayState;
 use tutti_ump::Ump;
@@ -35,7 +33,7 @@ use crate::bus::{BUSES, Buses, SENDS};
 use crate::channel::{Channel, Surroundings};
 use crate::load::LoadedSfz;
 use crate::node::{SfzConfig, SfzReadings};
-use crate::pool::{Carry, Pool, Slot, Sounding, Strikes};
+use crate::pool::{Carry, Pool, Slot, Sounding, Sources, Strikes};
 use crate::room::Room;
 use crate::tuning::{Tuner, manager_in};
 use crate::version::{Audio, Own, Version};
@@ -317,11 +315,12 @@ impl<F: Float + SamplePoint<F>> Voices<F> {
         tuning: Tuning,
         span: core::ops::Range<usize>,
     ) {
-        let inputs = Inputs {
+        let inputs = Sources {
             instrument: file.audio.selector.state(),
             world,
             sinc: &file.loaded.sinc,
-        };
+        }
+        .through(&slot.window);
         let frames = span.len();
         buses.add(&mut slot.voice, &file.loaded.bank, &inputs, tuning, span);
         if frames > 0
@@ -709,14 +708,18 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
                 transport,
                 sounding: &[],
             };
-            let inputs = Inputs {
-                instrument: file.audio.selector.state(),
-                world: &world,
-                sinc: &file.loaded.sinc,
-            };
-            self.voices
-                .pool
-                .start(slot, &pending, file.place, note, &file.loaded.bank, &inputs);
+            self.voices.pool.start(
+                slot,
+                &pending,
+                file.place,
+                note,
+                &file.loaded.bank,
+                Sources {
+                    instrument: file.audio.selector.state(),
+                    world: &world,
+                    sinc: &file.loaded.sinc,
+                },
+            );
         }
     }
 
