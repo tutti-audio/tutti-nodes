@@ -56,7 +56,7 @@ pub struct SmoothedControls {
 /// ```
 pub trait TunedRule: GainRule + Clone + Send + 'static {
     /// The knobs of the rule.
-    type Cells: Controls + Clone + Send + core::fmt::Debug + 'static;
+    type Cells: Controls + Clone + Send + Sync + core::fmt::Debug + 'static;
 
     /// What the running node reads the knobs and control inputs with.
     type Wired: Send + 'static;

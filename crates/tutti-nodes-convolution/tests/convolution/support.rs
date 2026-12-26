@@ -61,12 +61,13 @@ pub(crate) fn mono(
     longest: usize,
     fade: usize,
 ) -> (Convolver<f64>, ResponseHandle<ImpulseResponse<f64>>) {
-    Convolver::new(
+    let (node, controls) = Convolver::new(
         ChannelMap::MONO,
         response(&[taps], cut),
         swap(longest, fade),
     )
-    .unwrap()
+    .unwrap();
+    (node, controls.response)
 }
 
 /// A swap that takes `longest` frames and fades over `fade`.

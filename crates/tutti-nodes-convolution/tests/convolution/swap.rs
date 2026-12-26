@@ -12,7 +12,8 @@ use tutti_graph_node::{
 };
 use tutti_nodes_contract::assert_near;
 use tutti_nodes_convolution::{
-    Head, ImpulseResponse, MatrixConvolver, ResponseHandle, ResponseRunner, ResponseSlot,
+    ConvolverControls, Head, ImpulseResponse, MatrixConvolver, ResponseHandle, ResponseRunner,
+    ResponseSlot,
 };
 use tutti_nodes_idle::Idle;
 use tutti_units::{Samples, Tail};
@@ -36,7 +37,7 @@ fn a_fade_is_the_linear_mix_of_the_two_responses_and_ends_on_the_new_one() {
         let latency = if head == Head::Latent { P } else { 0 };
         let old = taps(70, &[(0, 1.0), (40, -0.5), (69, 0.25)]);
         let new = taps(90, &[(5, 0.5), (55, 0.5), (89, -0.25)]);
-        let (mut node, mut handle) = mono(&old, cut(P, head), 90, FADE);
+        let (mut node, handle) = mono(&old, cut(P, head), 90, FADE);
         let mut rig = Rig::new(&mut node);
         let mut out = rig.stream(AT / 64, 64, |_, n| noise(0, n));
         handle.set(response(&[&new], cut(P, head))).unwrap();
@@ -59,7 +60,7 @@ fn a_fade_is_the_linear_mix_of_the_two_responses_and_ends_on_the_new_one() {
 fn a_matrix_fades_to_its_new_response_alike() {
     const FADE: usize = 40;
     let path = |gain| matrix(1, 2, &[&[gain], &[2.0 * gain]], cut(P, Head::Direct));
-    let (mut node, mut handle) = MatrixConvolver::new(
+    let (mut node, ConvolverControls { response: handle }) = MatrixConvolver::new(
         ChannelMap::MONO,
         ChannelMap::STEREO,
         path(0.5),
@@ -80,7 +81,7 @@ fn a_matrix_fades_to_its_new_response_alike() {
 
 #[test]
 fn the_newest_response_set_in_a_fade_is_played_after_it_and_the_ones_between_never() {
-    let (mut node, mut handle) = mono(&[1.0], cut(P, Head::Direct), 16, 100);
+    let (mut node, handle) = mono(&[1.0], cut(P, Head::Direct), 16, 100);
     let mut rig = Rig::new(&mut node);
     rig.run(64, |_, _| 1.0);
     let delta = |gain: f64| response(&[&[gain]], cut(P, Head::Direct));
@@ -113,7 +114,7 @@ fn the_newest_response_set_in_a_fade_is_played_after_it_and_the_ones_between_nev
 
 #[test]
 fn a_response_set_before_any_block_replaces_the_one_set_before_it() {
-    let (mut node, mut handle) = mono(&[1.0], cut(P, Head::Direct), 0, 100);
+    let (mut node, handle) = mono(&[1.0], cut(P, Head::Direct), 0, 100);
     let mut rig = Rig::new(&mut node);
     rig.run(64, |_, _| 1.0);
     let delta = |gain: f64| response(&[&[gain]], cut(P, Head::Direct));
@@ -127,7 +128,7 @@ fn a_response_set_before_any_block_replaces_the_one_set_before_it() {
 
 #[test]
 fn a_node_prepared_again_is_on_the_response_set_last() {
-    let (mut node, mut handle) = mono(&[1.0], cut(P, Head::Direct), 0, 100);
+    let (mut node, handle) = mono(&[1.0], cut(P, Head::Direct), 0, 100);
     let mut rig = Rig::new(&mut node);
     rig.run(64, |_, _| 1.0);
     let delta = |gain: f64| response(&[&[gain]], cut(P, Head::Direct));
@@ -142,7 +143,7 @@ fn a_node_prepared_again_is_on_the_response_set_last() {
 
 #[test]
 fn a_set_is_applied_when_the_fade_has_ended() {
-    let (mut node, mut handle) = mono(&[1.0], cut(P, Head::Direct), 0, 100);
+    let (mut node, handle) = mono(&[1.0], cut(P, Head::Direct), 0, 100);
     let start = handle.applied();
     let mut rig = Rig::new(&mut node);
     rig.run(64, |_, _| 1.0);
@@ -162,7 +163,7 @@ fn a_set_is_applied_when_the_fade_has_ended() {
 
 #[test]
 fn a_node_that_has_rung_out_takes_the_new_response_at_once() {
-    let (mut node, mut handle) = mono(&[1.0], cut(P, Head::Direct), 0, 1_000);
+    let (mut node, handle) = mono(&[1.0], cut(P, Head::Direct), 0, 1_000);
     let mut rig = Rig::new(&mut node);
     rig.run(64, |_, _| 1.0);
     rig.run(64, |_, _| 0.0);
@@ -181,7 +182,7 @@ fn a_node_that_has_rung_out_takes_the_new_response_at_once() {
 
 #[test]
 fn a_node_that_has_had_no_sound_takes_the_new_response_at_once() {
-    let (mut node, mut handle) = mono(&[1.0], cut(P, Head::Direct), 0, 1_000);
+    let (mut node, handle) = mono(&[1.0], cut(P, Head::Direct), 0, 1_000);
     let mut rig = Rig::new(&mut node);
     handle
         .set(response(&[&[0.5]], cut(P, Head::Direct)))
@@ -193,7 +194,7 @@ fn a_node_that_has_had_no_sound_takes_the_new_response_at_once() {
 #[test]
 fn a_node_stays_awake_through_a_fade_and_applies_it() {
     // The delta has no tail at all, so only the fade keeps the node called over the silence.
-    let (mut node, mut handle) = mono(&[1.0], cut(P, Head::Direct), 0, 500);
+    let (mut node, handle) = mono(&[1.0], cut(P, Head::Direct), 0, 500);
     let mut rig = Rig::new(&mut node);
     rig.run(64, |_, _| 1.0);
     let set = handle
@@ -214,7 +215,7 @@ fn a_node_stays_awake_through_a_fade_and_applies_it() {
 fn a_longer_response_taken_before_the_node_has_rested_rings_out_to_its_own_tail() {
     let short = taps(31, &[(30, 0.5)]);
     let long = taps(301, &[(300, 0.5)]);
-    let (mut node, mut handle) = mono(&short, cut(P, Head::Direct), 301, 8);
+    let (mut node, handle) = mono(&short, cut(P, Head::Direct), 301, 8);
     let mut rig = Rig::new(&mut node);
     let impulse = |_, n: usize| f64::from(n == 0);
     let mut out = rig.stream(1, 16, impulse);
@@ -241,7 +242,7 @@ fn a_shorter_fade_still_counts_the_longer_tail() {
     // The fade goes to a response with no tail: the node is called to the end of the old echo,
     // which sounds in the fade.
     let echo = taps(201, &[(200, 0.5)]);
-    let (mut node, mut handle) = mono(&echo, cut(P, Head::Direct), 0, 400);
+    let (mut node, handle) = mono(&echo, cut(P, Head::Direct), 0, 400);
     let mut rig = Rig::new(&mut node);
     let impulse = |_, n: usize| f64::from(n == 0);
     let mut out = rig.stream(1, 16, impulse);
@@ -259,7 +260,7 @@ fn a_shorter_fade_still_counts_the_longer_tail() {
 
 #[test]
 fn a_nan_in_a_fade_clears_the_node_and_leaves_the_new_response() {
-    let (mut node, mut handle) = mono(&[1.0], cut(P, Head::Direct), 0, 1_000);
+    let (mut node, handle) = mono(&[1.0], cut(P, Head::Direct), 0, 1_000);
     let mut rig = Rig::new(&mut node);
     rig.run(64, |_, _| 1.0);
     let set = handle
@@ -273,7 +274,7 @@ fn a_nan_in_a_fade_clears_the_node_and_leaves_the_new_response() {
 
 #[test]
 fn a_node_has_one_processor_at_a_time_and_a_new_one_takes_the_last_response() {
-    let (mut node, mut handle) = mono(&[1.0], cut(P, Head::Direct), 0, 0);
+    let (mut node, handle) = mono(&[1.0], cut(P, Head::Direct), 0, 0);
     let first = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     assert!(matches!(
         prepare_alone(&mut node, &RenderConfig::default()).map(|_| ()),
@@ -296,7 +297,7 @@ fn a_node_has_one_processor_at_a_time_and_a_new_one_takes_the_last_response() {
 fn a_response_taken_after_the_old_one_has_rung_out_hears_nothing_from_before() {
     // The delta has rung out within the block of the impulse, and no block has been silent yet, so
     // the node has not reported: the new response starts from silence all the same.
-    let (mut node, mut handle) = mono(&[1.0], cut(P, Head::Direct), 101, 8);
+    let (mut node, handle) = mono(&[1.0], cut(P, Head::Direct), 101, 8);
     let mut rig = Rig::new(&mut node);
     let impulse = |_, n: usize| f64::from(n == 0);
     rig.run(64, impulse);
@@ -311,7 +312,7 @@ fn a_response_taken_after_the_old_one_has_rung_out_hears_nothing_from_before() {
 #[test]
 fn the_tail_of_a_fade_is_the_longer_of_the_two_responses() {
     let delta_at = |at: usize| response(&[&taps(at + 1, &[(at, 1.0)])], cut(P, Head::Direct));
-    let (mut slot, mut handle) =
+    let (mut slot, handle) =
         ResponseSlot::new(ChannelCount::MONO, delta_at(90), swap(91, 100)).unwrap();
     let mut runner = slot
         .prepare(&mut PrepareContext::new(
@@ -336,7 +337,7 @@ fn the_tail_of_a_fade_is_the_longer_of_the_two_responses() {
 
 #[test]
 fn the_response_a_fade_went_from_is_dropped_once_it_is_seen_applied() {
-    let (mut node, mut handle) = mono(&[1.0], cut(P, Head::Direct), 0, 100);
+    let (mut node, handle) = mono(&[1.0], cut(P, Head::Direct), 0, 100);
     let first = Arc::downgrade(&handle.current());
     let mut rig = Rig::new(&mut node);
     rig.run(64, |_, _| 1.0);
@@ -359,6 +360,45 @@ fn the_response_a_fade_went_from_is_dropped_once_it_is_seen_applied() {
     let out = rig.stream(3, 64, |_, _| 1.0);
     assert_near(out[191], 0.25, 1e-12, "the third response");
     assert!(handle.applied().has_reached(next));
+}
+
+#[test]
+fn clones_of_a_handle_replace_the_same_response() {
+    let (mut node, handle) = mono(&[1.0], cut(P, Head::Direct), 0, 0);
+    let mut rig = Rig::new(&mut node);
+    rig.run(64, |_, _| 1.0);
+    let one_tap = |gain: f64| response(&[&[gain]], cut(P, Head::Direct));
+    let generations: Vec<_> = std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..4)
+            .map(|_| {
+                let handle = handle.clone();
+                scope.spawn(move || {
+                    (0..50)
+                        .map(|_| handle.set(one_tap(0.5)).unwrap().get())
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        threads
+            .into_iter()
+            .flat_map(|thread| thread.join().unwrap())
+            .collect()
+    });
+    let distinct: std::collections::BTreeSet<_> = generations.iter().collect();
+    assert_eq!(
+        distinct.len(),
+        200,
+        "each response has a generation of its own"
+    );
+
+    let newest = handle.clone().set(one_tap(0.25)).unwrap();
+    assert!(Arc::ptr_eq(&handle.current(), &handle.clone().current()));
+    let played = rig.run(64, |_, _| 1.0);
+    assert_eq!(played[0].last(), Some(&0.25));
+    let other = handle.clone();
+    assert!(handle.applied().has_reached(newest));
+    assert!(other.applied().has_reached(newest));
+    assert!(generations.iter().all(|&set| set < newest.get()));
 }
 
 type Handle = Arc<Mutex<ResponseHandle<ImpulseResponse<f32>>>>;

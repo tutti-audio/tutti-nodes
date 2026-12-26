@@ -38,6 +38,8 @@ input that moves a control by that label.
 The node shall return the cell's handle to the app together with the node, so that a write to a clone of
 the handle is a write to the cell the node reads. The struct of these handles shall derive
 `tutti_param::Controls`, with `#[controls(skip)]` on each field that is not a cell.
+The readings that a node with no cell returns in their place shall derive it too, so that a session can keep
+them as it keeps controls.
 
 A node shall add its signal ports first, then its control inputs, in the order its documentation gives.
 A node with no signal input adds the control inputs first.
@@ -2267,6 +2269,8 @@ the new one's alone.
 
 - **The newest wins.** A response set during a fade waits for the fade's end, and takes the place of one that was
   waiting, which is never played.
+- **Any thread.** Clones of the handle set the response of the same node, from any thread, and each set has a
+  `Generation` of its own.
 - **Applied.** A response is applied (a `Generation` that the handle's `applied` has reached) once its fade has
   ended; one that a newer one replaced counts as applied with it.
 - **A response that has rung out** (the node has had no sound for its tail to `Idle::FLOOR`) is replaced at once,
@@ -2285,7 +2289,8 @@ the new one's alone.
 `a_node_taking_new_responses_allocates_and_frees_nothing`;
 `a_fade_does_not_depend_on_the_cut_and_honouring_the_reports_across_one_changes_no_bit`;
 `the_output_does_not_depend_on_the_cut_or_on_when_the_node_is_added`; `the_two_widths_play_the_same`;
-`a_response_set_while_skipped_is_heard_from_the_first_call_after_it`; `every_write_to_a_convolver_wakes_it`.
+`a_response_set_while_skipped_is_heard_from_the_first_call_after_it`; `every_write_to_a_convolver_wakes_it`;
+`clones_of_a_handle_replace_the_same_response`.
 
 <a id="n80"></a>**N80.** The convolution reverb shall be a pre-delay, a convolution (N76, N79) and a width as N64
 gives them, with a wet level and a dry level in decibels beside each other. The dry level starts at silence, so the

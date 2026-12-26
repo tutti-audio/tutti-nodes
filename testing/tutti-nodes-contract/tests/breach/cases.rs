@@ -528,7 +528,7 @@ fn reverbs() {
 fn convolution_reverb() {
     assert_honest(vec![one("convolution reverb", || {
         let room = response(&[0.0, 0.6, 0.0, 0.3]);
-        let (node, controls, _) =
+        let (node, controls) =
             ConvolutionReverb::<f32, _>::new(stereo(), room, Swap::default()).expect("a reverb");
         controls.pre_delay.store(Seconds::new(0.02));
         controls.dry.store(Db::new(0.0));
@@ -557,7 +557,7 @@ fn spectral() {
     assert_honest(vec![one("denoiser", || {
         let window = WindowLength::new(Samples::new(256)).expect("a window");
         let hop = HopSize::new(Samples::new(64)).expect("a hop");
-        let (node, _, _) = Denoiser::new(
+        let (node, _) = Denoiser::new(
             stereo(),
             window,
             hop,

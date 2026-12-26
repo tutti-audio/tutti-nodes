@@ -4,6 +4,7 @@ use crate::geometry::cola;
 use crate::rule::TunedRule;
 use crate::stream::{Engine, Streamed, ring};
 use arc_lend::{Publisher, Reader};
+use core::fmt;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float, Planes, PlanesMut};
 use tutti_dsp_spectral_mask::{
@@ -12,6 +13,7 @@ use tutti_dsp_spectral_mask::{
 use tutti_dsp_stft::{FftFloat, HopSize, StftError, WindowLength};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_control::Ports;
+use tutti_param::Controls;
 use tutti_spectrum::{Bin, ColumnCount, GridError, Spectrum, SpectrumMut};
 use tutti_units::{SampleRate, Seconds};
 
@@ -26,6 +28,41 @@ pub enum DenoiserError {
     #[error(transparent)]
     Bins(#[from] MaskError),
 }
+
+/// The knobs of the rule of a [`Denoiser`] made with [`new`](Denoiser::new), and its noise profile.
+///
+/// Clones are the same knobs and the same profile, so one can go to the thread that measures the
+/// noise.
+#[derive(Clone, Controls)]
+pub struct DenoiserControls<F, R: TunedRule> {
+    /// The settings of the rule, such as [`SubtractionControls`](crate::SubtractionControls).
+    pub rule: R::Cells,
+    /// The noise that the signal is compared with. See [`ProfileCell::publish`] to replace it.
+    #[controls(skip)]
+    pub profile: ProfileCell<F>,
+}
+
+// Derived, it would ask `Debug` of the rule, which is not a field.
+impl<F, R: TunedRule> fmt::Debug for DenoiserControls<F, R>
+where
+    ProfileCell<F>: fmt::Debug,
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DenoiserControls")
+            .field("rule", &self.rule)
+            .field("profile", &self.profile)
+            .finish()
+    }
+}
+
+// A session shares the controls between threads, whatever the rule.
+const _: () = {
+    const fn is_shared_by_threads<T: Send + Sync>() {}
+    const fn any_rule<R: TunedRule>() {
+        is_shared_by_threads::<DenoiserControls<f32, R>>();
+    }
+    any_rule::<dsp::SpectralSubtraction>();
+};
 
 /// Replaces the noise profile of a [`Denoiser`] while it plays. Clones replace the same one.
 ///
@@ -67,7 +104,7 @@ impl<F: Float + FftFloat> ProfileCell<F> {
     /// let window = WindowLength::new(Samples::new(1_024)).ok_or("window")?;
     /// let hop = HopSize::new(Samples::new(256)).ok_or("hop")?;
     /// let silent = |bins| NoiseProfile::<f32>::silent(ColumnCount::<Bin>::new(bins));
-    /// let (_node, _knobs, profile) = Denoiser::new(
+    /// let (_node, controls) = Denoiser::new(
     ///     ChannelMap::MONO,
     ///     window,
     ///     hop,
@@ -75,8 +112,8 @@ impl<F: Float + FftFloat> ProfileCell<F> {
     ///     silent(513), // 1024 / 2 + 1
     /// )?;
     ///
-    /// assert!(profile.publish(silent(513)).is_ok());
-    /// assert!(profile.publish(silent(257)).is_err());
+    /// assert!(controls.profile.publish(silent(513)).is_ok());
+    /// assert!(controls.profile.publish(silent(257)).is_err());
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn publish(&self, profile: NoiseProfile<F>) -> Result<(), MaskError> {
@@ -203,7 +240,7 @@ impl<F: Float + FftFloat> NoiseSource<F> for PublishedProfile<F> {
 ///
 /// - [`new`](Self::new) takes a [`NoiseProfile`]: how loud the noise is at each frequency, measured
 ///   from a stretch of noise alone with a [`NoiseAverager`](crate::NoiseAverager). Replace it while
-///   playing through the [`ProfileCell`].
+///   playing through [`DenoiserControls::profile`].
 /// - [`tracking`](Self::tracking) follows the noise in the input itself.
 ///
 /// The **rule** turns noise into gains:
@@ -259,7 +296,7 @@ impl<F: Float + FftFloat> NoiseSource<F> for PublishedProfile<F> {
 /// );
 /// let window = WindowLength::new(Samples::new(1_024)).ok_or("window")?;
 /// let hop = HopSize::new(Samples::new(256)).ok_or("hop")?;
-/// let (mut denoiser, _knobs, _profile) =
+/// let (mut denoiser, _controls) =
 ///     Denoiser::new(ChannelMap::MONO, window, hop, rule, noise)?;
 ///
 /// let mut rig = NodeRig::prepare(&mut denoiser, RenderConfig::default()).map_err(|e| e.to_string())?;
@@ -340,8 +377,8 @@ impl<F: Float + FftFloat, R: TunedRule, N: NoiseSetting<F>> Denoiser<F, R, N> {
 }
 
 impl<F: Float + FftFloat, R: TunedRule> Denoiser<F, R> {
-    /// Creates a denoiser that compares against `profile`, with the knobs of its rule and the
-    /// handle that replaces the profile.
+    /// Creates a denoiser that compares against `profile`, and its controls: the knobs of its rule,
+    /// and the profile, to replace it.
     ///
     /// `map` is the channels of the signal, and `window` and `hop` the pieces it is processed in.
     ///
@@ -360,15 +397,15 @@ impl<F: Float + FftFloat, R: TunedRule> Denoiser<F, R> {
         hop: HopSize,
         rule: R,
         profile: NoiseProfile<F>,
-    ) -> Result<(Self, R::Cells, ProfileCell<F>), DenoiserError> {
+    ) -> Result<(Self, DenoiserControls<F, R>), DenoiserError> {
         let bins = Self::checked(window, hop, &rule)?;
         check_bins(bins, profile.bins())?;
-        let cell = ProfileCell {
+        let profile = ProfileCell {
             bins,
             publisher: Publisher::new(profile),
         };
-        let (node, controls) = Self::build(map, window, hop, rule, cell.clone());
-        Ok((node, controls, cell))
+        let (node, rule) = Self::build(map, window, hop, rule, profile.clone());
+        Ok((node, DenoiserControls { rule, profile }))
     }
 }
 

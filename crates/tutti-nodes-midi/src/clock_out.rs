@@ -13,6 +13,7 @@ use tutti_units::{Frame, Losses, Samples};
 use crate::clock::stopped_transport;
 use crate::stepped::{releases, write};
 use tutti_nodes_control::{SyncedTransport, TransportSource};
+use tutti_param::Controls;
 use tutti_timeline::Transport;
 
 /// Sends the song's position to other devices as MIDI Beat Clock, so that they play in time.
@@ -117,15 +118,18 @@ pub struct ClockOut {
 
 /// The counts of a [`ClockOut`]. Each counts from when the node was made, and a clone reads the
 /// same count.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct ClockOutReadings {
     /// The messages the output refused: [`ClockCounts::refused`].
+    #[controls(skip)]
     pub losses: SharedCounter<Losses>,
     /// The starts of playback that no Song Position Pointer can reach: [`ClockCounts::unplaced`].
+    #[controls(skip)]
     pub unplaced: SharedCounter<Losses>,
     /// Transport changes the node did not follow.
     ///
     /// As for [`ArpeggiatorReadings`](crate::ArpeggiatorReadings::transport_losses).
+    #[controls(skip)]
     pub transport_losses: SharedCounter<Losses>,
 }
 

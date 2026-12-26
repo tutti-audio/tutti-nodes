@@ -15,11 +15,12 @@ use tutti_nodes_contract::{
     writes_every_output_sample,
 };
 use tutti_nodes_spectral::{
-    Bin, ColumnCount, Denoiser, DenoiserError, FftFloat, HopSize, LogSpectralAmplitude,
-    NoiseProfile, OverSubtraction, ProfileCell, SearchWindow, SmoothedControls, Smoothing,
-    SpectralFloor, SpectralSubtraction, Spectrum, SubtractionControls, TunedRule, Wiener,
-    WindowLength,
+    Bin, ColumnCount, Denoiser, DenoiserControls, DenoiserError, FftFloat, HopSize,
+    LogSpectralAmplitude, NoiseProfile, OverSubtraction, ProfileCell, SearchWindow,
+    SmoothedControls, Smoothing, SpectralFloor, SpectralSubtraction, Spectrum, SubtractionControls,
+    TunedRule, Wiener, WindowLength,
 };
+use tutti_param::Controls;
 use tutti_units::{Latency, SampleRate, Samples, Seconds, Tail};
 
 const SHAPE: Shape = Shape {
@@ -65,7 +66,7 @@ fn denoiser<F: Float + FftFloat, R: TunedRule>(
     frames: usize,
     rule: R,
     level: f64,
-) -> (Denoiser<F, R>, R::Cells, ProfileCell<F>) {
+) -> (Denoiser<F, R>, DenoiserControls<F, R>) {
     Denoiser::new(map, window(frames), hop(frames), rule, flat(frames, level)).expect("a denoiser")
 }
 
@@ -74,8 +75,8 @@ fn subtraction<F: Float + FftFloat>(
     frames: usize,
     level: f64,
 ) -> (Fixed<F>, ProfileCell<F>) {
-    let (node, _, cell) = denoiser(map, frames, SpectralSubtraction::default(), level);
-    (node, cell)
+    let (node, controls) = denoiser(map, frames, SpectralSubtraction::default(), level);
+    (node, controls.profile)
 }
 
 fn geometry(frames: usize) -> ColaGeometry {
@@ -119,7 +120,7 @@ fn the_denoiser_raises_the_snr_of_a_sine_in_noise_by_fifteen_decibels() {
         Smoothing::new(0.98).unwrap(),
         SpectralFloor::new(0.05).unwrap(),
     );
-    let (wiener, _, _) = Denoiser::new(
+    let (wiener, _) = Denoiser::new(
         ChannelMap::MONO,
         window(1_024),
         hop(1_024),
@@ -421,13 +422,13 @@ fn assert_written<R: TunedRule>(
     change: impl FnOnce(&mut R),
     what: &str,
 ) {
-    let (node, controls, _) = denoiser::<f64, _>(ChannelMap::MONO, 256, rule.clone(), level());
+    let (node, controls) = denoiser::<f64, _>(ChannelMap::MONO, 256, rule.clone(), level());
     let out = drive_writing(
         node,
         RenderConfig::default(),
         &[mixture()],
         MOVED_AT,
-        move || write(&controls),
+        move || write(&controls.rule),
     );
     let want = dsp_changed(rule.clone(), change);
     assert_ne!(
@@ -447,7 +448,7 @@ fn assert_added<R: TunedRule>(
     change: impl FnOnce(&mut R),
     what: &str,
 ) {
-    let (node, _, _) = denoiser::<f64, _>(ChannelMap::MONO, 256, rule.clone(), level());
+    let (node, _) = denoiser::<f64, _>(ChannelMap::MONO, 256, rule.clone(), level());
     let step = (0..8_192)
         .map(|n| if n < MOVED_AT { 0.0 } else { offset })
         .collect();
@@ -594,7 +595,7 @@ fn every_cell_of_the_denoiser_wakes_it() {
         );
     };
     shape_wakes(&mut || {
-        let (node, controls, _) = denoiser::<f64, _>(
+        let (node, controls) = denoiser::<f64, _>(
             ChannelMap::MONO,
             256,
             SpectralSubtraction::default(),
@@ -603,7 +604,7 @@ fn every_cell_of_the_denoiser_wakes_it() {
         let SubtractionControls {
             over_subtraction,
             floor,
-        } = controls;
+        } = controls.rule;
         let writes = vec![
             CellWrite::new("over-subtraction", move || {
                 over_subtraction.store(OverSubtraction::new(5.0).unwrap());
@@ -615,8 +616,8 @@ fn every_cell_of_the_denoiser_wakes_it() {
         (Instance::new(node), writes)
     });
     shape_wakes(&mut || {
-        let (node, controls, _) = denoiser::<f64, _>(ChannelMap::MONO, 256, wiener_rule(), level());
-        let SmoothedControls { smoothing, floor } = controls;
+        let (node, controls) = denoiser::<f64, _>(ChannelMap::MONO, 256, wiener_rule(), level());
+        let SmoothedControls { smoothing, floor } = controls.rule;
         let writes = vec![
             CellWrite::new("smoothing", move || {
                 smoothing.store(Smoothing::new(0.9).unwrap())
@@ -627,4 +628,15 @@ fn every_cell_of_the_denoiser_wakes_it() {
         ];
         (Instance::new(node), writes)
     });
+}
+
+#[test]
+fn a_denoisers_controls_name_the_settings_of_its_rule() {
+    let (_node, controls) = denoiser::<f64, _>(ChannelMap::MONO, 256, wiener_rule(), level());
+    let names: Vec<_> = controls
+        .params()
+        .iter()
+        .map(|param| param.name().to_owned())
+        .collect();
+    assert_eq!(names, ["rule.smoothing", "rule.floor"]);
 }

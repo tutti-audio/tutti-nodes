@@ -282,12 +282,11 @@ fn a_graph_at_another_rate_is_refused_by_name() {
 
 #[test]
 fn a_set_the_node_cannot_take_is_refused_and_given_back() {
-    let (_node, mut handle) = mono(&[1.0], cut(P, Head::Direct), 64, 0);
+    let (_node, handle) = mono(&[1.0], cut(P, Head::Direct), 64, 0);
     let at = |rate| {
         ImpulseResponse::<f64>::new(&Planes::mono(&[1.0]), rate, cut(P, Head::Direct)).unwrap()
     };
-    let refused = |handle: &mut tutti_nodes_convolution::ResponseHandle<_>,
-                   response: ImpulseResponse<f64>| {
+    let refused = |response: ImpulseResponse<f64>| {
         let frames = response.len();
         match handle.set(response) {
             Err(RefusedResponse { response, reason }) => {
@@ -298,32 +297,29 @@ fn a_set_the_node_cannot_take_is_refused_and_given_back() {
         }
     };
     assert!(matches!(
-        refused(&mut handle, at(SampleRate::HZ_44100)),
+        refused(at(SampleRate::HZ_44100)),
         ResponseRefused::Rate { .. }
     ));
     let long = taps(65 + P, &[(0, 1.0)]);
     assert!(matches!(
-        refused(&mut handle, response(&[&long], cut(P, Head::Direct))),
+        refused(response(&[&long], cut(P, Head::Direct))),
         ResponseRefused::TooLong { .. }
     ));
     assert!(matches!(
-        refused(&mut handle, response(&[&[1.0]], cut(2 * P, Head::Direct))),
+        refused(response(&[&[1.0]], cut(2 * P, Head::Direct))),
         ResponseRefused::Partition { .. }
     ));
     assert!(matches!(
-        refused(&mut handle, response(&[&[1.0]], cut(P, Head::Latent))),
+        refused(response(&[&[1.0]], cut(P, Head::Latent))),
         ResponseRefused::Latency { .. }
     ));
     let delayed: ImpulseResponse<f64> = response(&[&[1.0]], cut(P, Head::Direct));
     assert!(matches!(
-        refused(&mut handle, delayed.with_delay(Samples::new(1)).unwrap()),
+        refused(delayed.with_delay(Samples::new(1)).unwrap()),
         ResponseRefused::Latency { .. }
     ));
     assert!(matches!(
-        refused(
-            &mut handle,
-            response(&[&[1.0], &[1.0]], cut(P, Head::Direct))
-        ),
+        refused(response(&[&[1.0], &[1.0]], cut(P, Head::Direct))),
         ResponseRefused::Channels { .. }
     ));
     // 64 frames, the longest the node was made for, are taken.

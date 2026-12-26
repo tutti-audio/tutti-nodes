@@ -16,6 +16,7 @@ use tutti_units::{Losses, Samples, Seconds};
 use crate::NOTES;
 use crate::events::each_event;
 use crate::sent::{keep_for, releases};
+use tutti_param::Controls;
 
 /// The Groups, and the channels of each.
 const SIXTEEN: usize = 16;
@@ -112,12 +113,13 @@ pub struct ToMidi2 {
 }
 
 /// The counts of a [`ToMidi2`]. A clone reads the same count.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Controls)]
 pub struct ToMidi2Readings {
     /// What was lost since the node was made.
     ///
     /// That is a Data Entry that a Reset All Controllers discarded, the packets the output refused,
     /// and the Note Ons past the node's capacity.
+    #[controls(skip)]
     pub losses: SharedCounter<Losses>,
 }
 
