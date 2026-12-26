@@ -13,69 +13,70 @@ use tutti_nodes_idle::Idle;
 use tutti_param::{Controls, Param};
 use tutti_units::{Normalized, Samples, Tail};
 
-/// The cell an app writes to move a [`Crossfade`]; clones share the cell.
+/// The fader of a [`Crossfade`] node.
+///
+/// Clones are the same fader, so any thread can have one.
 #[derive(Clone, Debug, Controls)]
 pub struct CrossfadeControls {
-    /// The position of the fade: 0 is the first signal alone and 1 the second alone. A control
-    /// input adds to it, and the sum is kept between 0 and 1.
+    /// Where the fader is: 0 gives the first signal alone, and 1 the second alone.
     pub position: Param<Normalized>,
 }
 
-/// A blend of two signals by a position, under a fade law chosen when it is built.
+/// Fades from one signal to another, as the crossfader of a DJ mixer does.
+///
+/// The position says how far: 0 is the first signal alone, 1 the second alone. A new position is
+/// reached in a short glide. See [Changing a control](crate#changing-a-control).
+///
+/// # Which law?
+///
+/// A [`FadeLaw`], chosen when the node is made, says how loud each signal is in between:
+///
+/// - [`FadeLaw::EqualPower`] is for two different sounds, which keep their loudness. In the middle
+///   each is 3 dB down (a factor of 1/sqrt(2)), and the squares of the two factors sum to 1.
+/// - [`FadeLaw::EqualAmplitude`] is for two versions of one sound, such as a dry and a filtered
+///   one. In the middle each is at one half, and the two factors sum to 1.
+///
+/// The factors are those of [`FadeLaw::gains_at`].
 ///
 /// # Ports
 ///
-/// The declaration is, in this order:
-///
-/// 1. audio input 0: the first signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio input 1: the second signal, of the same map;
-/// 3. audio input 2: the position control input, mono, an offset added to the position;
-/// 4. audio output 0: the blend, of the signals' map.
-///
-/// A control input left unwired reads silence, which moves nothing.
-///
-/// # Controls
-///
-/// The output is the first signal times `out` plus the second times `in`, where `(out, in)` are the
-/// gains `tutti_dsp_interpolation::FadeLaw::gains_at` gives at the position: at position 0 the first
-/// signal alone and at 1 the second alone, and between them a smootherstep of the position under
-/// [`FadeLaw::EqualAmplitude`] (the gains sum to 1, so two copies of one signal come through at
-/// their level; 0.5 at the middle) or [`FadeLaw::EqualPower`] (the squares of the gains sum to 1, so
-/// two unrelated signals keep their loudness; each is 1/sqrt(2), 3.01 dB down, at the middle).
-/// The law is read at the position as it is, with no rounding.
-///
-/// The gains are aimed at every frame that is a multiple of [`GRID`] (counted from frame 0 of the
-/// graph's outputs, so the output does not depend on where the blocks were cut), at the position the
-/// control has at that frame, and each moves in a straight line (`tutti_dsp_interpolation::Ramp`) to
-/// its aim in [`GRID`] frames. A control input that is NaN or infinite at that frame moves nothing.
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the first signal, with the channels given to [`new`](Self::new) |
+/// | audio input 1 | the second signal, with the same channels |
+/// | audio input 2 | the position control input, mono: what to add to the position |
+/// | audio output 0 | the blend, with the signals' channels |
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is none. The tail is none: with both signals and the control input silent, and the
-/// gains arrived at their aim, the node reports idle. A write to the cell wakes a skipped node
-/// (`Processor::wakes`), so from the write's block on it plays as a node called all along does, the
-/// ramps the write starts with it. A node first called past frame 0 takes the gains to their aim at
-/// once.
+/// The node has no latency and no tail. It rests once every input is silent and the glide is over.
+/// Moving the position wakes it.
 ///
-/// # Example
+/// # Examples
+///
+/// Halfway between two unrelated sounds, here by running the node alone, without a graph:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_dsp_interpolation::FadeLaw;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
-/// use tutti_nodes_gain::Crossfade;
+/// use tutti_nodes_gain::{Crossfade, FadeLaw};
 /// use tutti_units::Normalized;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (mut fade, controls) = Crossfade::<f32>::new(
-///     ChannelMap::STEREO,
-///     FadeLaw::EqualPower,
-///     Normalized::new(0.0).unwrap(),
-/// );
-/// controls.position.store(Normalized::new(0.5).unwrap());
-/// let (declaration, _processor) = prepare_alone(&mut fade, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 3);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// let middle = Normalized::new(0.5).unwrap();
+/// let (mut fade, _fader) = Crossfade::<f32>::new(ChannelMap::MONO, FadeLaw::EqualPower, middle);
+///
+/// let mut rig = NodeRig::prepare(&mut fade, RenderConfig::default())?;
+/// let [first, _second, _control] = rig.declaration().audio_inputs().indices()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(first).plane_mut(0).fill(1.0);
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(64), start)?;
+///
+/// // The first sound is at 1/sqrt(2): half its power.
+/// let half_power = core::f32::consts::FRAC_1_SQRT_2;
+/// assert!((rig.audio_output(out).plane(0)[63] - half_power).abs() < 1e-6);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
 pub struct Crossfade<F> {
@@ -86,7 +87,21 @@ pub struct Crossfade<F> {
 }
 
 impl<F: Float> Crossfade<F> {
-    /// A crossfade of two signals of `map` under `law`, at `position`, and the cell that moves it.
+    /// Creates a crossfade between two signals with the channels of `map`, and its fader.
+    ///
+    /// It starts at `position`, with no glide.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_nodes_gain::{Crossfade, FadeLaw};
+    /// use tutti_units::Normalized;
+    ///
+    /// let first = Normalized::new(0.0).unwrap();
+    /// let (_node, fader) = Crossfade::<f32>::new(ChannelMap::STEREO, FadeLaw::EqualPower, first);
+    /// fader.position.store(Normalized::new(1.0).unwrap()); // over to the second signal
+    /// ```
     #[must_use]
     pub fn new(map: ChannelMap, law: FadeLaw, position: Normalized) -> (Self, CrossfadeControls) {
         let controls = CrossfadeControls {

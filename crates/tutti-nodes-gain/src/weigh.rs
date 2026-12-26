@@ -5,8 +5,11 @@ use core::ops::Range;
 use tutti_buffers::{Float, Planes, PlanesMut};
 use tutti_dsp_interpolation::RampBlock;
 
-/// The frames between two points at which a node aims its gains at its controls, and the steps of
-/// the ramp each aim takes.
+/// How many frames pass between two looks at a control: 16, a third of a millisecond at 48 kHz.
+///
+/// It is also the length of the glide to a new gain, except in a [`Fade`](crate::Fade), whose
+/// length you choose. A *frame* is one sample of every channel. See
+/// [Changing a control](crate#changing-a-control).
 pub const GRID: usize = 16;
 
 /// Writes +0.0 to the frames `range` of every channel of `output`, the start of a sum.

@@ -2639,10 +2639,12 @@ dependencies = [
  "serde_json",
  "tutti-buffers",
  "tutti-dsp-interpolation",
+ "tutti-graph",
  "tutti-graph-node",
  "tutti-nodes-contract",
  "tutti-nodes-control",
  "tutti-nodes-idle",
+ "tutti-nodes-oscillator",
  "tutti-param",
  "tutti-units",
 ]

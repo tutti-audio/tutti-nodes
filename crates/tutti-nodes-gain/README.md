@@ -1,43 +1,71 @@
 # tutti-nodes-gain
 
-Gain nodes for the tutti graph: four nodes that multiply signals by gains that ramp to their targets, and one that multiplies
-a signal by a signal.
+[![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
+[![rust 1.100+](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml)
 
-| Node | What it does | Ports, in order |
-|---|---|---|
-| `Gain<F>` | The signal times a gain in decibels (`Param<Db>`, -144 dB, which is exact silence, up to +60 dB). | signal, gain control input, output |
-| `Mix<F>` | The sum of N signals (N is the number of weights it is built with), each times its weight (`Param<Gain>`, -16 to 16). | N signals, N weight control inputs, output |
-| `Crossfade<F>` | Two signals blended by a position (`Param<Normalized>`: 0 the first alone, 1 the second alone) under a `FadeLaw` chosen when it is built. | first signal, second signal, position control input, output |
-| `Fade<F>` | The signal times a level (`Param<Normalized>`) that takes a length in frames, chosen when it is built, to reach each new level: a fade in is a write of 1 and a fade out a write of 0. | signal, level control input, output |
-| `Vca<F>` | The signal times a gain signal, frame by frame: what an envelope drives. It has no cell. | signal, gain signal, output |
+Volume controls for an audio graph: turn a signal up or down, fade it, or mix it with others.
 
-Each control is a cell the app writes through the node's `*Controls` struct and a mono control input that the node always
-declares; the value on the input is added to the cell in the cell's own unit (`tutti-nodes-control`'s `Linear`: decibels for
-the gain, the weight for a mix), and an unwired input adds nothing.
+- A volume knob in decibels, a mixer, a crossfader, and fades of an exact length.
+- Move them from any thread, or let another signal move them.
+- Changes glide, so they do not click.
 
-```rust
-use tutti_buffers::ChannelMap;
-use tutti_graph_node::testing::prepare_alone;
-use tutti_graph_node::RenderConfig;
-use tutti_nodes_gain::Gain;
-use tutti_units::Db;
+The graph itself is [tutti-graph](https://github.com/tutti-audio/tutti-graph): it joins *nodes*, such as these, with wires and plays the result.
 
-let (mut gain, controls) = Gain::<f32>::new(ChannelMap::STEREO, Db::new(-6.0));
-// An app moves the gain through the cell, from any thread.
-controls.gain.store(Db::new(-12.0));
+## Example
 
-let (declaration, _processor) = prepare_alone(&mut gain, &RenderConfig::default())?;
-assert_eq!(declaration.audio_inputs().len(), 2);
-assert_eq!(declaration.audio_outputs().len(), 1);
-# Ok::<(), tutti_graph_node::PrepareError>(())
+```toml
+[dependencies]
+tutti-nodes-gain = { git = "https://github.com/tutti-audio/tutti-nodes" }
+tutti-nodes-oscillator = { git = "https://github.com/tutti-audio/tutti-nodes" }
+tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "b5feee0967f840597a62ef34b561d3a23527499f" }
+tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "3c1b1b05e59207b4966eac702d26c956ed9b8d39" }
 ```
 
-Each gain is aimed every 16 frames (`GRID`) at the value of its control, counted from frame 0 of the graph's outputs, so the
-output is the same bits whatever the renderer's block length, and moves in a straight line (`tutti_dsp_interpolation::Ramp`) to
-the aim: in 16 frames for a gain, a weight and a crossfade, and in the fade's own length for a fade, which reaches its level at
-exactly that many frames. Each of the four ramped nodes reports idle once its signals and control inputs are silent and every gain
-has arrived, and `Vca` in any block where either of its inputs is silent; none has a tail.
+Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.
 
-The crate adapts an algorithm to the node interface and holds no algorithm of its own.
+A 440 Hz tone goes through a volume control to a speaker:
 
-The `serde` feature turns on `Serialize` and `Deserialize` of the settings of the crates below that this one takes.
+```rust
+use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
+use tutti_nodes_gain::Gain;
+use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
+use tutti_units::{Amplitude, Db, Hz};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let parts = Graph::<f32>::builder().build()?;
+    let (mut graph, mut renderer) = (parts.graph, parts.renderer);
+
+    // Add two nodes and a speaker, each under a key you choose.
+    let (tone, _) = Oscillator::<f32>::new(OscillatorWave::Sine, Hz::new(440.0), Amplitude::UNITY);
+    let (gain, _volume) = Gain::new(ChannelMap::MONO, Db::new(-6.0));
+    let (tone_key, gain_key) = (NodeKey::new(1), NodeKey::new(2));
+    let [tone_out] = graph.add(tone_key, tone)?.audio_outputs().indices()?;
+    let ports = graph.add(gain_key, gain)?;
+    let [signal, _control] = ports.audio_inputs().indices()?;
+    let [gain_out] = ports.audio_outputs().indices()?;
+    let speaker = graph.add_output(NodeKey::new(3), ChannelMap::MONO)?;
+
+    // Wire them: tone to gain, gain to speaker.
+    graph.connect(Wire::audio(Port::new(tone_key, tone_out), Port::new(gain_key, signal)))?;
+    graph.connect(Wire::audio(Port::new(gain_key, gain_out), speaker))?;
+    graph.commit()?;
+
+    // On the audio thread: compute 480 samples, 10 ms.
+    let mut peak = 0.0f32;
+    renderer.render(Samples::new(480), |_, _, planes| {
+        peak = planes.plane(0).iter().fold(peak, |p, x| p.max(x.abs()));
+    });
+    assert!((peak - 0.5).abs() < 0.01); // -6 dB is about half as large
+    Ok(())
+}
+```
+
+The [documentation of the crate](https://github.com/tutti-audio/tutti-nodes/blob/main/crates/tutti-nodes-gain/src/lib.rs) turns the volume down while the tone plays, and says which node to use for what. Build it with `cargo doc --open -p tutti-nodes-gain`.
+
+The optional `serde` feature saves and loads the fade law. The crate needs the standard library, 64-bit atomics and Rust 1.100 or later; that minimum is raised only in a minor release.
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](https://github.com/tutti-audio/tutti-nodes/blob/main/LICENSE-APACHE) or [MIT license](https://github.com/tutti-audio/tutti-nodes/blob/main/LICENSE-MIT) at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in these crates by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

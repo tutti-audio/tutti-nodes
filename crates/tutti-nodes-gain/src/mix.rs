@@ -13,12 +13,14 @@ use tutti_nodes_idle::Idle;
 use tutti_param::{Controls, Param};
 use tutti_units::{Gain, Samples, Tail};
 
-/// The cells an app writes to move a [`Mix`], one weight per input in the order of the inputs;
-/// clones share the cells.
+/// The knobs of a [`Mix`] node, one for each signal, in the order of its inputs.
+///
+/// Clones are the same knobs, so any thread can have them.
 #[derive(Clone, Debug, Controls)]
 pub struct MixControls {
-    /// The weight of each input. A control input adds to it, and the sum is kept between
-    /// [`MIN`](Self::MIN) and [`MAX`](Self::MAX).
+    /// The weight of each signal: the factor it is multiplied by.
+    ///
+    /// The node limits it to [`MIN`](Self::MIN) to [`MAX`](Self::MAX) when it reads it.
     pub weights: Vec<Param<Gain>>,
 }
 
@@ -30,56 +32,55 @@ impl MixControls {
     pub const MAX: Gain = Gain::new(16.0);
 }
 
-/// A sum of signals, each times its own weight.
+/// A small mixer: adds signals together, each at its own level.
+///
+/// The level of a signal is its *weight*, a plain factor and not decibels: 1 adds the signal as it
+/// is, 0.5 at half size and 0 not at all. A negative weight turns the wave upside down. Weights go
+/// from [`MixControls::MIN`] to [`MixControls::MAX`], and nothing scales the sum down, so many loud
+/// signals can go over full scale.
+///
+/// A new weight is reached in a short glide. See [Changing a control](crate#changing-a-control).
 ///
 /// # Ports
 ///
-/// For `N` weights given to [`new`](Self::new) the declaration is, in this order:
+/// For `N` weights:
 ///
-/// 1. audio inputs 0 to `N - 1`: the signals, each of the [`ChannelMap`] given to `new`;
-/// 2. audio inputs `N` to `2N - 1`: one weight control input per signal, mono, an offset added to
-///    that signal's weight;
-/// 3. audio output 0: the sum, of the signals' map.
+/// | Port | Carries |
+/// |---|---|
+/// | audio inputs 0 to `N - 1` | the signals, with the channels given to [`new`](Self::new) |
+/// | audio inputs `N` to `2N - 1` | a control input for each weight, mono: what to add to it |
+/// | audio output 0 | the sum, with the signals' channels |
 ///
-/// A control input left unwired reads silence, which moves nothing. With no weights the node has
-/// the output alone and writes silence.
-///
-/// # Controls
-///
-/// The output is the sum over the signals of the signal times its weight. A weight is a
-/// [`Gain`] from [`MixControls::MIN`] up to [`MixControls::MAX`]: a negative weight inverts the
-/// signal, and the weights are not normalised, so a node of `N` equal weights of 1 adds the
-/// signals.
-///
-/// Each weight is aimed at every frame that is a multiple of [`GRID`] (counted from frame 0 of the
-/// graph's outputs, so the output does not depend on where the blocks were cut), at the value its
-/// control has at that frame, and moves in a straight line (`tutti_dsp_interpolation::Ramp`) to it
-/// in [`GRID`] frames. With every weight's control input silent the cells are read once a block, at
-/// its first such frame, so a write made while a block renders is heard from the next one on. A
-/// control input that is NaN or infinite at that frame moves nothing.
+/// With no weights the node has only its output, which is silent.
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is none. The tail is none: with every signal and every control input silent, and
-/// every weight arrived at its aim, the node reports idle. A write to a cell wakes a skipped node
-/// (`Processor::wakes`), so from the write's block on it plays as a node called all along does, the
-/// ramps the write starts with it. A node first called past frame 0 takes the weights to their aims
-/// at once.
+/// The node has no latency and no tail. It rests once every input is silent and every glide is
+/// over. Changing a weight wakes it.
 ///
-/// # Example
+/// # Examples
+///
+/// Add half of a second signal to a first one, here by running the node alone, without a graph:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_gain::Mix;
 /// use tutti_units::Gain;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (mut mix, controls) = Mix::<f32>::new(ChannelMap::STEREO, &[Gain::UNITY, Gain::new(0.5)]);
-/// controls.weights[1].store(Gain::new(0.25));
-/// let (declaration, _processor) = prepare_alone(&mut mix, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 4);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// let (mut mix, _weights) = Mix::<f32>::new(ChannelMap::MONO, &[Gain::UNITY, Gain::new(0.5)]);
+///
+/// let mut rig = NodeRig::prepare(&mut mix, RenderConfig::default())?;
+/// let [first, second, _, _] = rig.declaration().audio_inputs().indices()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(first).plane_mut(0).fill(0.25);
+/// rig.audio_input_mut(second).plane_mut(0).fill(0.5);
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(64), start)?;
+///
+/// assert_eq!(rig.audio_output(out).plane(0), [0.25 + 0.5 * 0.5; 64]);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
 pub struct Mix<F> {
@@ -89,8 +90,21 @@ pub struct Mix<F> {
 }
 
 impl<F: Float> Mix<F> {
-    /// A mix of `weights.len()` signals of `map`, the weight of each as given, and the cells that
-    /// move the weights.
+    /// Creates a mixer with one input for each of `weights`, and the knobs that move them.
+    ///
+    /// Every signal has the channels of `map`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_nodes_gain::Mix;
+    /// use tutti_units::Gain;
+    ///
+    /// let (_node, controls) = Mix::<f32>::new(ChannelMap::STEREO, &[Gain::UNITY, Gain::UNITY]);
+    /// controls.weights[1].store(Gain::new(0.25)); // the second signal, at a quarter
+    /// assert_eq!(controls.weights.len(), 2);
+    /// ```
     #[must_use]
     pub fn new(map: ChannelMap, weights: &[Gain]) -> (Self, MixControls) {
         let controls = MixControls {

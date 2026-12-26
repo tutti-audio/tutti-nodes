@@ -9,70 +9,67 @@ use tutti_nodes_control::{Control, Ports};
 use tutti_param::{Controls, Param};
 use tutti_units::{Normalized, Samples};
 
-/// The cell an app writes to start a [`Fade`]; clones share the cell.
+/// The level a [`Fade`] node goes to. Writing one starts a fade.
+///
+/// Clones are the same control, so any thread can have one.
 #[derive(Clone, Debug, Controls)]
 pub struct FadeControls {
-    /// The level the fade is going to, 0 (silence) up to 1 (the signal as it is). A control input
-    /// adds to it, and the sum is kept between 0 and 1.
+    /// The level to go to: 0 is silence, and 1 the signal as it is.
     pub level: Param<Normalized>,
 }
 
-/// A signal times a level that takes a fixed number of frames to reach each new value: a fade in
-/// or a fade out that the app starts by writing the level it is to reach.
+/// Fades a signal in or out over a length you choose.
+///
+/// Write 1 to [`FadeControls::level`] to fade in and 0 to fade out. The level is a factor on the
+/// signal. It moves in a straight line and arrives after exactly the length given to
+/// [`new`](Self::new).
+///
+/// A level written during a fade starts a new fade from where the level is, over the full length
+/// again. A length of 0 jumps.
+///
+/// To fade from one signal to another, use [`Crossfade`](crate::Crossfade).
 ///
 /// # Ports
 ///
-/// The declaration is, in this order:
-///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio input 1: the level control input, mono, an offset added to the level;
-/// 3. audio output 0: the signal times the level, of the signal's map.
-///
-/// A control input left unwired reads silence, which moves nothing.
-///
-/// # Controls
-///
-/// The level is aimed at every frame that is a multiple of [`GRID`](crate::GRID) (counted from
-/// frame 0 of the graph's outputs, so the output does not depend on where the blocks were cut), at
-/// the value the control has at that frame. When it differs from the level the fade is going to,
-/// the level moves in a straight line (`tutti_dsp_interpolation::Ramp`) from where it is to the new
-/// one in exactly `length` frames: frame `k` after the aim, counting from 1 at the first frame, is
-/// the fraction `k / length` of the way, so the level is the new one at frame `length` and from
-/// then on. A level written during a fade starts a new one from where the level is, again over
-/// `length` frames. With the control input silent the cell is read once a block, at its first such
-/// frame, so a write made while a block renders is heard from the next one on. A length of 0 reaches the level at the aim. A control input that is NaN or
-/// infinite at that frame moves nothing.
-///
-/// The level multiplies the signal, so a fade from 0 to 1 is a fade in and one from 1 to 0 a fade
-/// out. A fade between two signals is the crossfade node.
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
+/// | audio input 1 | the level control input, mono: what to add to the level |
+/// | audio output 0 | the result, with the signal's channels |
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is none. The tail is none: with the signal and the control input silent, and the
-/// level arrived at its aim, the node reports idle. A write to the cell wakes a skipped node
-/// (`Processor::wakes`), so the fade starts in the write's block, as in a node called all along. A
-/// node first called past frame 0 takes the level to its aim at once.
+/// The node has no latency and no tail. It rests once both inputs are silent and the fade is over.
+/// Writing a level wakes it, and [Changing a control](crate#changing-a-control) says when the fade
+/// starts.
 ///
-/// # Example
+/// # Examples
+///
+/// Fade in over 100 samples, here by running the node alone, without a graph:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_gain::Fade;
-/// use tutti_units::{Normalized, Samples};
+/// use tutti_units::Normalized;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// // A second at 48 kHz, starting silent.
-/// let (mut fade, controls) = Fade::<f32>::new(
-///     ChannelMap::STEREO,
-///     Samples::new(48_000),
-///     Normalized::new(0.0).unwrap(),
-/// );
-/// // The app starts the fade in.
-/// controls.level.store(Normalized::new(1.0).unwrap());
-/// let (declaration, _processor) = prepare_alone(&mut fade, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 2);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// let silent = Normalized::new(0.0).unwrap();
+/// let (mut fade, controls) = Fade::<f32>::new(ChannelMap::MONO, Samples::new(100), silent);
+///
+/// let mut rig = NodeRig::prepare(&mut fade, RenderConfig::default())?;
+/// let [signal, _control] = rig.declaration().audio_inputs().indices()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(signal).plane_mut(0).fill(1.0);
+///
+/// controls.level.store(Normalized::new(1.0).unwrap()); // fade in
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(128), start)?;
+///
+/// let heard = rig.audio_output(out);
+/// assert!((heard.plane(0)[49] - 0.5).abs() < 1e-6); // sample 50 of 100: halfway
+/// assert_eq!(heard.plane(0)[99], 1.0);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
 pub struct Fade<F> {
@@ -83,8 +80,24 @@ pub struct Fade<F> {
 }
 
 impl<F: Float> Fade<F> {
-    /// A fade over `map` that takes `length` frames to reach each level, starting at `level`, and
-    /// the cell that starts it.
+    /// Creates a fade for a signal with the channels of `map`, and the control that starts it.
+    ///
+    /// It starts at `level`. Every later level is reached in `length` frames (samples of each
+    /// channel).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_nodes_gain::Fade;
+    /// use tutti_units::{Normalized, SampleRate, Seconds};
+    ///
+    /// // Starts silent, and fades in or out over half a second.
+    /// let length = Seconds::new(0.5).to_samples_ceil(SampleRate::HZ_48000);
+    /// let silent = Normalized::new(0.0).unwrap();
+    /// let (_node, controls) = Fade::<f32>::new(ChannelMap::STEREO, length, silent);
+    /// controls.level.store(Normalized::new(1.0).unwrap());
+    /// ```
     #[must_use]
     pub fn new(map: ChannelMap, length: Samples, level: Normalized) -> (Self, FadeControls) {
         let controls = FadeControls {

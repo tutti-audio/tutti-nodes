@@ -6,40 +6,52 @@ use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 
-/// A signal times a gain signal, frame by frame: the amplifier of a voice, which an envelope on
-/// its gain input opens and shuts.
+/// Multiplies one signal by another: an amplifier whose volume a signal controls.
+///
+/// This is how a synthesizer shapes a note. An envelope (a volume curve) goes into the gain input,
+/// and opens and closes the sound. The name is that of the analog part, a *voltage-controlled
+/// amplifier*.
+///
+/// The gain is a plain factor, one for each sample. It is not limited: above 1 is louder, and below
+/// 0 turns the wave upside down. Nothing smooths it, since it is a signal already. There is no
+/// knob: with nothing wired to the gain input, the output is silent.
 ///
 /// # Ports
 ///
-/// The declaration is, in this order:
-///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio input 1: the gain signal, mono, a linear factor;
-/// 3. audio output 0: the signal times the gain, of the signal's map.
-///
-/// The gain is the signal on input 1 and nothing else: there is no cell, so an unwired gain input
-/// reads 0 and the output is silent. It is not limited: a gain above 1 amplifies and a gain below 0
-/// inverts. Nothing smooths it, since it is already a signal.
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
+/// | audio input 1 | the gain, mono: a factor for each sample |
+/// | audio output 0 | the product, with the signal's channels |
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is none and there is no state. A block in which either input is silent is `+0.0`,
-/// marked silent for the renderer, and the node reports idle in it; the renderer skips it while
-/// both inputs stay silent. A NaN or an infinity on either input is passed on in its frame and
-/// kept nowhere.
+/// The node has no latency, no tail and no state. It rests while either input is silent.
 ///
-/// # Example
+/// A NaN or an infinity on an input reaches the output in the same sample, and is not kept.
+///
+/// # Examples
+///
+/// Shape a signal with a falling curve, here by running the node alone, without a graph:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_gain::Vca;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let mut vca = Vca::<f32>::new(ChannelMap::STEREO);
-/// let (declaration, _processor) = prepare_alone(&mut vca, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 2);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// let mut vca = Vca::<f32>::new(ChannelMap::MONO);
+///
+/// let mut rig = NodeRig::prepare(&mut vca, RenderConfig::default())?;
+/// let [signal, gain] = rig.declaration().audio_inputs().indices()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(signal).plane_mut(0).fill(0.5);
+/// rig.audio_input_mut(gain).plane_mut(0)[..4].copy_from_slice(&[1.0, 0.5, 0.25, 0.0]);
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(4), start)?;
+///
+/// assert_eq!(rig.audio_output(out).plane(0), [0.5, 0.25, 0.125, 0.0]);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
 pub struct Vca<F> {
@@ -48,7 +60,9 @@ pub struct Vca<F> {
 }
 
 impl<F: Float> Vca<F> {
-    /// An amplifier over `map`.
+    /// Creates an amplifier for a signal with the channels of `map`.
+    ///
+    /// See [`Vca`] for an example.
     #[must_use]
     pub const fn new(map: ChannelMap) -> Self {
         Self {
