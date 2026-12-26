@@ -240,8 +240,9 @@ impl<R: Response> Clone for ResponseHandle<R> {
 
 impl<R: Response> fmt::Debug for ResponseHandle<R> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let issued = *self.lock_issued();
         f.debug_struct("ResponseHandle")
-            .field("issued", &*self.lock_issued())
+            .field("issued", &issued)
             .field("applied", &self.applied.get())
             .finish_non_exhaustive()
     }

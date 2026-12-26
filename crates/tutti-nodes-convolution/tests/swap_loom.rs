@@ -103,3 +103,39 @@ fn every_fade_starts_where_the_last_ended_and_the_newest_response_is_reached() {
         }
     });
 }
+
+#[test]
+fn two_control_threads_and_a_release_leave_the_newest_response() {
+    loom::model(|| {
+        let swap = Swap {
+            longest: Samples::ZERO,
+            fade: Seconds::ZERO,
+        };
+        let (mut slot, handle) = ResponseSlot::new(ChannelCount::MONO, gain(1.0), swap).unwrap();
+        let mut runner = slot
+            .prepare(&mut PrepareContext::new(
+                &RenderConfig::default(),
+                &mut Collector::new(),
+            ))
+            .unwrap();
+        let mut out = Vec::new();
+        block(&mut runner, &mut out);
+        // Once this one is applied, the next `applied` releases the first response.
+        handle.set(gain(0.5)).unwrap();
+        block(&mut runner, &mut out);
+
+        let other = handle.clone();
+        let loader = thread::spawn(move || other.set(gain(0.25)).unwrap());
+        let audio = thread::spawn(move || {
+            block(&mut runner, &mut out);
+            (runner, out)
+        });
+        let _ = handle.applied();
+        let newest = loader.join().unwrap();
+        let (mut runner, mut out) = audio.join().unwrap();
+        block(&mut runner, &mut out);
+        block(&mut runner, &mut out);
+        assert!(handle.applied().has_reached(newest));
+        assert_eq!(out.last(), Some(&0.25));
+    });
+}

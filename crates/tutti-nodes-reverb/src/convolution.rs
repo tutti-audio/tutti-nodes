@@ -136,8 +136,7 @@ pub struct ConvolutionReverb<F: Float + FftFloat, R: Response<Float = F> = Impul
 }
 
 impl<F: Float + FftFloat> ConvolutionReverb<F> {
-    /// Creates a reverb where each channel of `map` goes through the response, and its knobs and
-    /// handle.
+    /// Creates a reverb where each channel of `map` goes through the response, and its knobs.
     ///
     /// A response of one channel serves every channel; otherwise it has one channel for each
     /// channel of `map`. See [`ConvolutionReverb`] for an example.

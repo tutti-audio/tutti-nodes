@@ -393,7 +393,8 @@ fn clones_of_a_handle_replace_the_same_response() {
 
     let newest = handle.clone().set(one_tap(0.25)).unwrap();
     assert!(Arc::ptr_eq(&handle.current(), &handle.clone().current()));
-    rig.run(64, |_, _| 1.0);
+    let played = rig.run(64, |_, _| 1.0);
+    assert_eq!(played[0].last(), Some(&0.25));
     let other = handle.clone();
     assert!(handle.applied().has_reached(newest));
     assert!(other.applied().has_reached(newest));

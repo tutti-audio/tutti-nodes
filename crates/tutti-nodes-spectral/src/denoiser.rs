@@ -4,6 +4,7 @@ use crate::geometry::cola;
 use crate::rule::TunedRule;
 use crate::stream::{Engine, Streamed, ring};
 use arc_lend::{Publisher, Reader};
+use core::fmt;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float, Planes, PlanesMut};
 use tutti_dsp_spectral_mask::{
@@ -32,7 +33,7 @@ pub enum DenoiserError {
 ///
 /// Clones are the same knobs and the same profile, so one can go to the thread that measures the
 /// noise.
-#[derive(Clone, Debug, Controls)]
+#[derive(Clone, Controls)]
 pub struct DenoiserControls<F, R: TunedRule> {
     /// The settings of the rule, such as [`SubtractionControls`](crate::SubtractionControls).
     pub rule: R::Cells,
@@ -40,6 +41,28 @@ pub struct DenoiserControls<F, R: TunedRule> {
     #[controls(skip)]
     pub profile: ProfileCell<F>,
 }
+
+// Derived, it would ask `Debug` of the rule, which is not a field.
+impl<F, R: TunedRule> fmt::Debug for DenoiserControls<F, R>
+where
+    ProfileCell<F>: fmt::Debug,
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DenoiserControls")
+            .field("rule", &self.rule)
+            .field("profile", &self.profile)
+            .finish()
+    }
+}
+
+// A session shares the controls between threads, whatever the rule.
+const _: () = {
+    const fn is_shared_by_threads<T: Send + Sync>() {}
+    const fn any_rule<R: TunedRule>() {
+        is_shared_by_threads::<DenoiserControls<f32, R>>();
+    }
+    any_rule::<dsp::SpectralSubtraction>();
+};
 
 /// Replaces the noise profile of a [`Denoiser`] while it plays. Clones replace the same one.
 ///

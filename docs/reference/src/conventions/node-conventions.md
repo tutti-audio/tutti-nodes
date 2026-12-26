@@ -38,8 +38,8 @@ input that moves a control by that label.
 The node shall return the cell's handle to the app together with the node, so that a write to a clone of
 the handle is a write to the cell the node reads. The struct of these handles shall derive
 `tutti_param::Controls`, with `#[controls(skip)]` on each field that is not a cell.
-A struct with no cell, such as the readings of a node, shall derive it too, so that a session can keep the
-controls of every node.
+The readings that a node with no cell returns in their place shall derive it too, so that a session can keep
+them as it keeps controls.
 
 A node shall add its signal ports first, then its control inputs, in the order its documentation gives.
 A node with no signal input adds the control inputs first.
